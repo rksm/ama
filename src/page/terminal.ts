@@ -5,7 +5,8 @@
 //
 // The block reads the pane again after each change of Herdr's state, and
 // polls while the agent works. Reads go one at a time, and none go while the
-// page is hidden. When the agent is gone, the block keeps its last text.
+// page is hidden. When the agent is gone, or a read fails, the block keeps
+// its last text.
 
 import { renderAnsi } from "./ansi.ts";
 
@@ -81,15 +82,19 @@ export function terminalBlock(
     }
     reading = true;
     const wanted = source;
-    let text: string;
+    let text: string | undefined;
     try {
       text = await read(wanted);
     } catch (err) {
-      text = `Could not read the pane: ${err instanceof Error ? err.message : String(err)}`;
+      // A failed read keeps the last screen, such as when the pane closed
+      // during the read. Only an empty block shows the error.
+      if (!shown) {
+        text = `Could not read the pane: ${err instanceof Error ? err.message : String(err)}`;
+      }
     }
     reading = false;
     // An answer for the other source comes too late.
-    if (wanted === source && text !== shown) {
+    if (text !== undefined && wanted === source && text !== shown) {
       renderAnsi(block, text);
       shown = text;
     }

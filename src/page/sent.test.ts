@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
-import type { Entry } from "../conversation/entries.ts";
+import { claudeItems } from "../conversation/claude.ts";
+import { codexItems } from "../conversation/codex.ts";
+import { clip, type Entry } from "../conversation/entries.ts";
 import { unrecorded, without } from "./sent.ts";
 
 const prompt = (text: string, queued = false): Entry => ({
@@ -20,8 +22,53 @@ const reply = (text: string): Entry => ({
   final: true,
 });
 
-test("a prompt with the same trimmed text takes a sent prompt away", () => {
-  expect(unrecorded(["fix it"], [prompt("  fix it\n")])).toEqual([]);
+test("a prompt with the same text takes a sent prompt away", () => {
+  expect(unrecorded(["fix it"], [prompt("fix it")])).toEqual([]);
+});
+
+test("a long prompt with outer whitespace takes its sent prompt away, from each parser through clip", () => {
+  // The page sends what Robert typed, and keeps it trimmed as the mark.
+  const typed = ` \n${"a".repeat(3_000)}${"b".repeat(3_000)}\n `;
+  const time = "2026-11-02T10:00:00.000Z";
+  const lines = {
+    claude: claudeItems(
+      {
+        type: "user",
+        timestamp: time,
+        message: { role: "user", content: typed },
+      },
+      undefined,
+    ),
+    "codex legacy": codexItems(
+      {
+        timestamp: time,
+        type: "event_msg",
+        payload: { type: "user_message", message: typed },
+      },
+      undefined,
+    ),
+    "codex paginated": codexItems(
+      {
+        timestamp: time,
+        type: "event_msg",
+        payload: {
+          type: "item_completed",
+          item: {
+            type: "UserMessage",
+            content: [{ type: "text", text: typed }],
+          },
+        },
+      },
+      undefined,
+    ),
+  };
+  for (const [parser, items] of Object.entries(lines)) {
+    const entries = items.map((item) => clip({ ...item, at: 0, n: 0 }));
+    expect(entries.map((e) => [parser, e.kind, e.clipped])).toEqual([
+      [parser, "prompt", 6_000],
+    ]);
+    expect(unrecorded([typed.trim()], entries)).toEqual([]);
+  }
 });
 
 test("a queued prompt counts too", () => {

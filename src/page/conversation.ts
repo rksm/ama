@@ -19,7 +19,7 @@ import type {
   OlderPage,
 } from "../server/conversation.ts";
 import { STATUS, statusOf, when } from "../view/view.ts";
-import { createAgentPanel } from "./agent-panel.ts";
+import { agentUrl, createAgentPanel } from "./agent-panel.ts";
 import {
   blocks,
   type CallBlock,
@@ -55,8 +55,7 @@ const [machine = "", pane = ""] = location.pathname
   .split("/")
   .slice(2)
   .map(decodeURIComponent);
-const api = (action: string) =>
-  `/api/agents/${encodeURIComponent(machine)}/${encodeURIComponent(pane)}/${action}`;
+const api = (action: string) => agentUrl(machine, pane, action);
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -82,6 +81,9 @@ type AgentMessage = Extract<LiveMessage, { type: "agent" }>;
 /** The last agent message that had an agent. When the agent goes, the header keeps it. */
 let agentMessage: AgentMessage | null = null;
 let gone = false;
+/** Herdr's state of the agent, or null before the page knows the agent and after it is gone. */
+const herdrStatus = () =>
+  gone ? null : (agentMessage?.agent?.herdr.agent_status ?? null);
 let connected = true;
 /** A read error shows until the stream opens again. */
 let readFailed = false;
@@ -218,7 +220,7 @@ const terminal = terminalBlock(
 function updateTerminal(): void {
   terminal.update({
     transcript,
-    status: gone ? null : (agentMessage?.agent?.herdr.agent_status ?? null),
+    status: herdrStatus(),
     remote: agentMessage?.remote ?? false,
   });
 }
@@ -721,18 +723,21 @@ agentPanel.open({ machine, pane });
 
 /** Shows the prompt form or the answer view by the agent's status, and no panel while there is no agent. */
 function renderPanel(): void {
-  const status = gone
-    ? null
-    : (agentMessage?.agent?.herdr.agent_status ?? null);
+  const status = herdrStatus();
   byId("dock").hidden = status === null;
   agentPanel.update(status);
 }
 
 /**
  * Takes away the sent prompts that entries from the live stream record.
- * lessismore: a page sent again after a reconnect holds older prompts too,
- * and one with the same text takes a mark away early. Revisit when that
- * shows up in use.
+ * lessismore: marks match by text alone, which has three limits. A page
+ * sent again after a reconnect holds older prompts too, and one with the
+ * same text takes a mark away early. Two long prompts that share their
+ * first and last 2,000 characters clip to the same text, so either can take
+ * away the other's mark. Built-in Claude commands such as /model become
+ * context, not prompts, so their mark stays until the page reloads. The
+ * marks only show; what reaches the agent is never affected. Revisit when
+ * one of these shows up in use.
  */
 function settle(arrived: Entry[]): void {
   sent = unrecorded(sent, arrived);

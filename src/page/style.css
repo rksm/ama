@@ -19,6 +19,26 @@
   --done: #2e7d4f;
   --done-bg: #e1f2e7;
   --stale: #8a8880;
+  /* The ANSI colors of pane text (ansi.ts). Red, green, yellow, blue, and
+     magenta are the status colors, so they follow the theme already. */
+  --ansi-fg: var(--text);
+  --ansi-bg: var(--code-bg);
+  --ansi-0: #1f1f1d;
+  --ansi-1: var(--blocked);
+  --ansi-2: var(--done);
+  --ansi-3: var(--waiting);
+  --ansi-4: var(--working);
+  --ansi-5: var(--progress);
+  --ansi-6: #0f7c86;
+  --ansi-7: #6b6a64;
+  --ansi-8: #8a8880;
+  --ansi-9: #e0533f;
+  --ansi-10: #3c9a60;
+  --ansi-11: #c27a00;
+  --ansi-12: #2f5fd0;
+  --ansi-13: #8a6ee0;
+  --ansi-14: #1a98a3;
+  --ansi-15: #a09e96;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -41,6 +61,18 @@
     --done: #7fd6a0;
     --done-bg: #1d3a28;
     --stale: #8f8d85;
+    /* The ANSI colors that are not status colors. */
+    --ansi-0: #5c5b56;
+    --ansi-6: #6fd3dc;
+    --ansi-7: #d6d4cd;
+    --ansi-8: #8f8d85;
+    --ansi-9: #ffaa9e;
+    --ansi-10: #a3e8bd;
+    --ansi-11: #ffd08f;
+    --ansi-12: #a6d4ff;
+    --ansi-13: #d2c6ff;
+    --ansi-14: #9be6ec;
+    --ansi-15: #ffffff;
   }
 }
 :root[data-theme="dark"] {
@@ -63,46 +95,7 @@
   --done: #7fd6a0;
   --done-bg: #1d3a28;
   --stale: #8f8d85;
-}
-/* ---------------------------------------------------------------------------
-   The ANSI colors of pane text (ansi.ts), for every page. Red, green, yellow,
-   blue, and magenta are the status colors, so they follow the theme already. */
-:root {
-  --ansi-fg: var(--text);
-  --ansi-bg: var(--code-bg);
-  --ansi-0: #1f1f1d;
-  --ansi-1: var(--blocked);
-  --ansi-2: var(--done);
-  --ansi-3: var(--waiting);
-  --ansi-4: var(--working);
-  --ansi-5: var(--progress);
-  --ansi-6: #0f7c86;
-  --ansi-7: #6b6a64;
-  --ansi-8: #8a8880;
-  --ansi-9: #e0533f;
-  --ansi-10: #3c9a60;
-  --ansi-11: #c27a00;
-  --ansi-12: #2f5fd0;
-  --ansi-13: #8a6ee0;
-  --ansi-14: #1a98a3;
-  --ansi-15: #a09e96;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --ansi-0: #5c5b56;
-    --ansi-6: #6fd3dc;
-    --ansi-7: #d6d4cd;
-    --ansi-8: #8f8d85;
-    --ansi-9: #ffaa9e;
-    --ansi-10: #a3e8bd;
-    --ansi-11: #ffd08f;
-    --ansi-12: #a6d4ff;
-    --ansi-13: #d2c6ff;
-    --ansi-14: #9be6ec;
-    --ansi-15: #ffffff;
-  }
-}
-:root[data-theme="dark"] {
+  /* The ANSI colors that are not status colors. */
   --ansi-0: #5c5b56;
   --ansi-6: #6fd3dc;
   --ansi-7: #d6d4cd;
@@ -115,8 +108,6 @@
   --ansi-14: #9be6ec;
   --ansi-15: #ffffff;
 }
-/* The end of the ANSI colors.
-   --------------------------------------------------------------------------- */
 * {
   box-sizing: border-box;
 }
