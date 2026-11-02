@@ -138,9 +138,8 @@ if (panes.length === 0) {
 function print(result: Record<string, unknown>) {
   if (flags.json) return console.log(JSON.stringify(result));
   const { pane_id, workspace, effort, seconds, summary, line, error } = result;
-  const head = [pane_id, workspace, effort, `${seconds}s`]
-    .filter(Boolean)
-    .join("  ");
+  const time = seconds === undefined ? "" : `${seconds}s`;
+  const head = [pane_id, workspace, effort, time].filter(Boolean).join("  ");
   if (error) return console.log(`${head}  ERROR ${error}\n`);
   if (line) return console.log(`${head}  workspace: ${line}\n`);
   const s = summary as AgentSummary;
