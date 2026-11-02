@@ -37,7 +37,15 @@ import {
 } from "../view/view.ts";
 import { act, agentUrl, createAgentPanel } from "./agent-panel.ts";
 import { soloChip, toggleGroup } from "./clicks.ts";
-import { badge, esc, fmt, iconButton, iconLink, noteHtml } from "./html.ts";
+import {
+  badge,
+  esc,
+  fmt,
+  iconButton,
+  iconLink,
+  noteHtml,
+  setByHand,
+} from "./html.ts";
 import { moves } from "./motion.ts";
 import { refuseFrame, SAVED_VIEW, showTheme } from "./start.ts";
 
@@ -211,7 +219,7 @@ function rowHtml(row: Row): string {
       ? `<span class="tag">${esc(herdr.agent)}</span>`
       : "";
   return `<tr class="${classes}" data-key="${esc(`agent ${id}`)}">
-    <td data-label="Status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" popovertarget="status-menu" data-act="status" ${ids}>${STATUS[row.status].label}</button><span class="tag" title="Herdr state">${esc(herdr.agent_status)}</span>${row.agent.manualStatus ? `<span class="tag" title="The next summary replaces it">set by hand</span>` : ""}</td>
+    <td data-label="Status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" popovertarget="status-menu" data-act="status" ${ids}>${STATUS[row.status].label}</button><span class="tag" title="Herdr state">${esc(herdr.agent_status)}</span>${row.agent.manualStatus ? setByHand("The next summary replaces it") : ""}</td>
     <td data-label="Workspace">${esc(row.workspaceLabel)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}${row.agent.tabLabel ? `<span class="tab" title="Tab">${esc(row.agent.tabLabel)}</span>` : ""}</td>
     <td data-label="Pane" class="pane">${copyButton("copy-pane", id, "Copy pane ID", herdr.pane_id, `<code>${esc(herdr.pane_id)}</code>`)}${sessionLine}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}</td>
     <td data-label="What it works on">${work}</td>

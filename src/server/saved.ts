@@ -130,7 +130,7 @@ export function isStoredSummary(value: unknown): value is StoredSummary {
   );
 }
 
-function isManualStatus(value: unknown): value is ManualStatus {
+export function isManualStatus(value: unknown): value is ManualStatus {
   return STATUSES.includes(value as ManualStatus);
 }
 

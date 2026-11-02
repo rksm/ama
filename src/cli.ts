@@ -398,9 +398,11 @@ export function closedMarkdown(
         hour: "2-digit",
         minute: "2-digit",
       });
-      const next = e.status
-        ? [`${STATUS[e.status].label}: ${e.next}`]
-        : ["not summarized"];
+      // A status set by hand shows in place of the summary's, as for agents.
+      const status = e.status
+        ? `${STATUS[e.status].label}${e.manualStatus ? ", set by hand" : ""}`
+        : "not summarized";
+      const next = [e.next ? `${status}: ${e.next}` : status];
       for (const link of e.links) next.push(`[${link.label}](${link.url})`);
       if (e.outdated) next.push("(outdated)");
       const row = [

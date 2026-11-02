@@ -5,7 +5,8 @@
 // The page bundle imports this file, so, like view.ts, it imports only types
 // and page-safe code, and uses no server APIs.
 
-import type { AgentSummary, Link } from "../ai/summary.ts";
+import type { Link } from "../ai/summary.ts";
+import type { ManualStatus } from "../server/state.ts";
 import { paramErrors, type SessionJson, unknownMachine } from "./view.ts";
 
 export const CLOSED_PARAMS = ["machine", "search", "before"] as const;
@@ -89,7 +90,10 @@ export interface ClosedAgentJson {
   cwd: string | null;
   session: SessionJson | null;
   work: string | null;
-  status: AgentSummary["status"] | null;
+  /** The status set by hand, else the summary's status. Null without either. */
+  status: ManualStatus | null;
+  /** The status Robert set by hand before the agent closed. */
+  manualStatus: ManualStatus | null;
   next: string | null;
   links: Link[];
   summarizedAt: string | null;

@@ -18,6 +18,11 @@ export function badge(status: Status): string {
   return `<span class="badge s-${status}">${STATUS[status].label}</span>`;
 }
 
+/** The mark next to a status that Robert set by hand. */
+export function setByHand(title: string): string {
+  return `<span class="tag" title="${esc(title)}">set by hand</span>`;
+}
+
 /**
  * A summary's "State and next step": the next step, its web links, the line
  * `ran` that says when the summary ran, and the outdated mark.

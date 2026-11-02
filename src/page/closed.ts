@@ -9,7 +9,15 @@ import {
   dayGroups,
 } from "../view/closed.ts";
 import { age, shortSession, when } from "../view/view.ts";
-import { badge, esc, fmt, iconButton, iconLink, noteHtml } from "./html.ts";
+import {
+  badge,
+  esc,
+  fmt,
+  iconButton,
+  iconLink,
+  noteHtml,
+  setByHand,
+} from "./html.ts";
 import { refuseFrame, showSavedTheme } from "./start.ts";
 
 refuseFrame();
@@ -123,10 +131,11 @@ function rowHtml(e: ClosedAgentJson, now: number): string {
   const last = e.lastActivity
     ? `${when(Date.parse(e.lastActivity))}<br><span class="age">${age(Date.parse(e.lastActivity), now)}</span>`
     : `<span class="muted">—</span>`;
-  const note =
-    e.status && e.summarizedAt
-      ? `${badge(e.status)} ${noteHtml(e.next ?? "", e.links, `summarized ${age(Date.parse(e.summarizedAt), now)}`, e.outdated)}`
-      : badge("unsummarized");
+  // A status set by hand shows in place of the summary's, as on the overview.
+  const status = `${badge(e.status ?? "unsummarized")}${e.manualStatus ? setByHand("Set by hand before the agent closed") : ""}`;
+  const note = e.summarizedAt
+    ? `${status} ${noteHtml(e.next ?? "", e.links, `summarized ${age(Date.parse(e.summarizedAt), now)}`, e.outdated)}`
+    : status;
   const id = `data-id="${esc(e.id)}"`;
   const reopen = e.transcriptDeleted
     ? `<span class="muted">transcript deleted</span>`

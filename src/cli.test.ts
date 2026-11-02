@@ -453,6 +453,7 @@ const closedJson = (patch: Partial<ClosedAgentJson>): ClosedAgentJson => ({
   session: { agent: "claude", kind: "id", value: "s1" },
   work: null,
   status: null,
+  manualStatus: null,
   next: null,
   links: [],
   summarizedAt: null,
@@ -509,6 +510,20 @@ test("closed Markdown shows a table per day", () => {
       "| 18:00 | agent-1 · review | claude, porter | Port the \\| page | Needs you: Merge it. [PR 7](https://github.com/o/r/pull/7) (outdated) | transcript deleted |",
     ].join("\n"),
   );
+  // A status set by hand shows in place of the summary's, also without one.
+  const handSet = closedMarkdown(
+    {
+      ...CLOSED,
+      entries: [
+        closedJson({ status: "done", manualStatus: "done", next: "Merge it." }),
+        closedJson({ status: "in_progress", manualStatus: "in_progress" }),
+      ],
+    },
+    page,
+    new Date(2026, 10, 2, 12).getTime(),
+  );
+  expect(handSet).toContain("| Done, set by hand: Merge it. |");
+  expect(handSet).toContain("| In progress, set by hand |");
   expect(
     closedMarkdown({ ...CLOSED, entries: [], before: null }, page, 0),
   ).toBe(

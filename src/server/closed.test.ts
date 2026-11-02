@@ -84,6 +84,7 @@ function entry(
     workspaceLabel: "demo",
     tabLabel: "1",
     summary: null,
+    manualStatus: null,
     lastActivity: null,
     outdated: false,
     ...patch,
@@ -267,6 +268,22 @@ test("closed.json loads like the summaries file", async () => {
     ];
     await writeFile(file, JSON.stringify([...kept, ...bad]));
     expect(await loadClosed(file)).toEqual(kept);
+
+    // A status set by hand that is missing, as in files from before it, or
+    // wrong counts as none, as in summaries.json.
+    const old = [entry(), entry(), entry({ manualStatus: "done" })];
+    const { manualStatus: _, ...withoutField } = old[0] as ClosedEntry;
+    await writeFile(
+      file,
+      JSON.stringify([
+        withoutField,
+        { ...old[1], manualStatus: "working" },
+        old[2],
+      ]),
+    );
+    expect((await loadClosed(file)).map((e) => [e.id, e.manualStatus])).toEqual(
+      old.map((e) => [e.id, e.manualStatus]),
+    );
 
     // A file that does not parse, or is no list, is moved aside.
     for (const text of ['[{"id": "half', '{"entries": []}']) {
@@ -475,6 +492,7 @@ test("GET /api/closed lists the entries with their actions", async () => {
     session: { agent: "claude", kind: "id", value: "kept" },
     work: "Port the page",
     status: "needs_you",
+    manualStatus: null,
     next: "Merge it.",
     links: [{ label: "PR 7", url: "https://github.com/rksm/x/pull/7" }],
     summarizedAt: "2026-11-02T08:00:00.000Z",
@@ -508,6 +526,39 @@ test("the transcript check reads this machine even while its Herdr is down", asy
   store.setStatus("here", "offline", "herdr is down");
   const answer = (await (await get("/api/closed")).json()) as ClosedAgentsJson;
   expect(answer.entries.map((e) => e.transcriptDeleted)).toEqual([true]);
+});
+
+test("a status set by hand shows in place of the summary's, also without a summary", async () => {
+  const summarized = entry({
+    manualStatus: "done",
+    summary: {
+      summary: {
+        work: "Port it",
+        status: "needs_you",
+        next: "Merge.",
+        links: [],
+      },
+      ranAt: Date.UTC(2026, 10, 2, 8),
+      lastActivity: null,
+      stateChangeSeq: 1,
+      effort: "low",
+      runMs: 1,
+    },
+  });
+  const unsummarized = entry({ manualStatus: "in_progress" });
+  const { get } = setup([summarized, unsummarized]);
+  const answer = (await (await get("/api/closed")).json()) as ClosedAgentsJson;
+  expect(
+    answer.entries.map((e) => [
+      e.status,
+      e.manualStatus,
+      e.next,
+      e.summarizedAt,
+    ]),
+  ).toEqual([
+    ["done", "done", "Merge.", "2026-11-02T08:00:00.000Z"],
+    ["in_progress", "in_progress", null, null],
+  ]);
 });
 
 test("GET /api/closed filters, pages, and names each bad parameter", async () => {

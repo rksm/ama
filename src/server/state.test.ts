@@ -483,12 +483,30 @@ test("an agent whose pane holds no agent any more is recorded with what the stor
     workspaceLabel: "first",
     tabLabel: "1",
     summary: stored(null, 2_000),
+    manualStatus: null,
     lastActivity: 3_000,
     outdated: true,
   });
   // Once gone, it is recorded once.
   store.applyAgents("local", layout.agents.slice(1), 10_000);
   expect(closed.saved()).toHaveLength(1);
+});
+
+test("an entry keeps the status set by hand, with or without a summary", () => {
+  const { store, closed } = storeWithClosed();
+  const [main, , solo] = layout.agents as [HerdrAgent, HerdrAgent, HerdrAgent];
+  store.setSummary(summaryKey("local", main), stored(null));
+  store.setManualStatus(summaryKey("local", main), "done");
+  store.setManualStatus(summaryKey("local", solo), "in_progress");
+  store.applyAgents("local", []);
+  expect(
+    closed
+      .saved()
+      .map((e) => [e.herdr.pane_id, e.summary !== null, e.manualStatus]),
+  ).toEqual([
+    ["w1:p1", true, "done"],
+    ["w2:p1", false, "in_progress"],
+  ]);
 });
 
 test("an entry keeps the labels of the last snapshot that held its agent", () => {

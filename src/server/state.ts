@@ -373,6 +373,7 @@ export class Store {
         workspaceLabel: labels.workspace,
         tabLabel: labels.tab,
         summary: view.summary,
+        manualStatus: view.manualStatus,
         lastActivity: view.lastActivity,
         outdated: view.outdated,
       });

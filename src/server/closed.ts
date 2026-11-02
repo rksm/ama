@@ -17,8 +17,8 @@ import {
 import { findMachine, iso, sessionJson, webLinks } from "../view/view.ts";
 import { checkAction, errorResponse } from "./checks.ts";
 import { type ConversationReader, serveTranscript } from "./conversation.ts";
-import { isStoredSummary, isTime, loadJson } from "./saved.ts";
-import type { Store, StoredSummary } from "./state.ts";
+import { isManualStatus, isStoredSummary, isTime, loadJson } from "./saved.ts";
+import type { ManualStatus, Store, StoredSummary } from "./state.ts";
 
 /** An agent that left Herdr, with what the store knew about it then. */
 export interface ClosedEntry {
@@ -37,6 +37,8 @@ export interface ClosedEntry {
   workspaceLabel: string | null;
   tabLabel: string;
   summary: StoredSummary | null;
+  /** The status Robert set by hand. It wins over the summary's status. */
+  manualStatus: ManualStatus | null;
   lastActivity: number | null;
   outdated: boolean;
 }
@@ -168,7 +170,12 @@ export function closedFile(stateDir: string): string {
 export function loadClosed(file: string): Promise<ClosedEntry[]> {
   return loadJson<ClosedEntry[]>(file, [], (data) => {
     if (!Array.isArray(data)) throw new Error("not a list");
-    return data.filter(isClosedEntry);
+    // As in summaries.json, a status set by hand that is missing, as in
+    // files from before it, or wrong counts as none.
+    return data.filter(isClosedEntry).map((e) => ({
+      ...e,
+      manualStatus: isManualStatus(e.manualStatus) ? e.manualStatus : null,
+    }));
   });
 }
 
@@ -358,7 +365,8 @@ async function entriesJson(
       cwd: herdr.cwd ?? null,
       session: sessionJson(herdr.agent_session),
       work: summary?.summary.work ?? null,
-      status: summary?.summary.status ?? null,
+      status: e.manualStatus ?? summary?.summary.status ?? null,
+      manualStatus: e.manualStatus,
       next: summary?.summary.next ?? null,
       links: webLinks(summary?.summary.links ?? []),
       summarizedAt: iso(summary?.ranAt ?? null),
