@@ -88,8 +88,9 @@ Fields:
 - work: what the agent works on, in one line of at most 80 characters. Name the task, not the agent.
 - status: one of these:
   - needs_you: the agent waits for Robert: a question, an approval, a review, a merge, a deploy, or something Robert must do by hand.
-  - in_progress: the work continues without Robert, for example a PR that waits for CI or workers that still run, or the agent stopped in the middle of a task.
-  - done: the work is finished. An offer to do more work does not count as waiting.
+  - in_progress: the work continues without Robert, for example a PR that waits for CI or workers that the agent started and that still run, or the agent stopped in the middle of a task.
+  - done: the work is finished. An offer to do more, such as a cleanup or a follow-up, does not count as waiting.
+  Judge the whole task, not only the last reply. A question that Robert has not answered, or a PR that waits for his review or merge, still needs him when a side question came after it.
 - next: one or two sentences: the next step, or the question the agent waits on.
 - links: the pull requests, issues, and Linear tickets the work is about, each with a short label such as "PR #12". Copy each URL exactly as it appears below. Leave the list empty when there are none.
 

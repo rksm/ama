@@ -1,0 +1,108 @@
+#+TITLE: Reasoning effort for the summaries: low or none
+#+DATE: [2026-11-02 Mon]
+
+* Result
+
+The default effort is ~low~ (~DEFAULT_EFFORT~ in =src/ai/summary.ts=).
+
+- ~none~ saves no time. Over 132 agent summaries per effort, ~low~ took 3.6 s on average and ~none~ 4.2 s. ~none~ also had the longer tail.
+- ~low~ is more consistent. Between two runs on the same input, ~none~ changed the status of 6 of 44 agents and ~low~ of 3.
+- ~low~ is right more often. Where the answers differed, ~low~ had 7 of 18 right with the first prompt and 8 of 9 with the second. ~none~ had 6 of 18 and 7 of 9.
+
+The comparison also showed that the prompt mattered more than the effort. The first prompt let the model judge only the last reply. The second prompt asks it to judge the whole task, and both efforts got better.
+
+* Setup
+
+- Agents :: all 44 agents on 2026-11-02: 41 in the ~storm~ session and 3 on agent-1. Herdr showed 42 as idle and 2 as working.
+- Input :: the transcript excerpt of each agent. Every agent had a transcript. The command line read each input once and sent it to both efforts.
+- Call :: the isolated ~codex exec~ call from =src/ai/summary.ts=, with ~gpt-6-luna~ and Codex 0.166.0, 6 calls at once. Each call still sends about 14.6k input tokens: the base instructions, the skill list, and the global =AGENTS.md= from the Codex home folder.
+- Workspace lines :: 20 workspaces, one call per workspace and effort.
+
+The runs:
+
+| Run | Order per agent | Prompt                   |
+|-----+-----------------+--------------------------|
+|   1 | ~none~, ~low~   | 1: judges the last reply |
+|   2 | ~low~, ~none~   | 1                        |
+|   3 | ~low~, ~none~   | 2: judges the whole task |
+
+Run 2 swaps the order. In run 1, the second call might have been faster through the provider's prompt cache. The order made almost no difference: 3.8 s for the first call and 3.7 s for the second.
+
+To repeat a run:
+
+#+BEGIN_SRC sh
+just summarize --session storm --effort low,none --json > storm.jsonl
+just summarize --machine agent-1 --effort low,none --json > agent-1.jsonl
+#+END_SRC
+
+* Run time
+
+Seconds per agent summary:
+
+| Run | Effort | Mean | Median | 90th percentile |  Max |
+|-----+--------+------+--------+-----------------+------|
+|   1 | none   |  3.8 |    3.3 |             5.4 | 12.3 |
+|   1 | low    |  3.3 |    3.0 |             4.1 |  7.1 |
+|   2 | none   |  4.1 |    3.7 |             6.1 |  9.0 |
+|   2 | low    |  3.8 |    3.7 |             4.9 |  7.1 |
+|   3 | none   |  4.8 |    4.4 |             7.0 | 12.4 |
+|   3 | low    |  3.7 |    3.3 |             4.8 |  6.3 |
+
+A workspace line took about 3 s with both efforts: a mean of 2.7 to 3.3 s with ~none~ and 3.0 to 3.5 s with ~low~. I did not compare the text of the workspace lines.
+
+All agent and workspace summaries of storm took about 3 minutes per run, for both efforts together.
+
+* Statuses
+
+| Comparison              | Agents with a different status |
+|-------------------------+--------------------------------|
+| ~none~ and ~low~, run 1 | 2 of 44                        |
+| ~none~ and ~low~, run 2 | 3 of 44                        |
+| ~none~ and ~low~, run 3 | 3 of 44                        |
+| ~none~, run 1 and run 2 | 6 of 44                        |
+| ~low~, run 1 and run 2  | 3 of 44                        |
+
+Between runs 1 and 2, the input changed only for 3 agents, and none of them is among the disagreements.
+
+* Disagreements
+
+I read the input of every agent whose status differed in any run, and judged the right status. The columns give how many answers were right: two runs with prompt 1, one run with prompt 2.
+
+| Agent         | Workspace                   | Situation                                                                | Right       | 1: none | 1: low  | 2: none | 2: low |
+|---------------+-----------------------------+--------------------------------------------------------------------------+-------------+---------+---------+---------+--------|
+| storm w2X:pA  | SDK                         | Reports what is left of the SDK redesign. Two decisions are Robert's.    | needs_you   | 1 of 2  | 2 of 2  | yes     | yes    |
+| storm w3B:p4N | scaling                     | Explained PR follow-ups on request. PR #5855 waits for Robert's merge.   | needs_you   | 1 of 2  | 0 of 2  | no      | yes    |
+| storm w4P:p2  | workspace                   | Email review is finished. It lists mails that Robert must answer.        | needs_you   | 1 of 2  | 2 of 2  | yes     | yes    |
+| storm w58:p1  | planetscale db              | Database move is finished. It asks whether to keep the dump.             | needs_you   | 1 of 2  | 1 of 2  | yes     | yes    |
+| storm w58:pG  | planetscale db              | PR is merged. It only offers a cleanup.                                  | done        | 0 of 2  | 1 of 2  | yes     | yes    |
+| storm w5A:p1  | core - lite dependency sync | Coordinator. The two workers it started still run.                       | in_progress | 1 of 2  | 0 of 2  | no      | yes    |
+| storm w5A:p2  | core - lite dependency sync | Answered a side question. "Should I mark CORE-2578 Done?" is still open. | needs_you   | 1 of 2  | 1 of 2  | yes     | yes    |
+| storm w4G:p1  | gmbh bookkeeping            | Last request is done. A worker still waits for Robert to start it.       | needs_you   | 0 of 2  | 0 of 2  | yes     | yes    |
+| agent-1 wJ:pK | example.org-code-review     | PR review is written up and cleaned up, but not posted.                  | needs_you   | 0 of 2  | 0 of 2  | yes     | no     |
+|---------------+-----------------------------+--------------------------------------------------------------------------+-------------+---------+---------+---------+--------|
+| Total         |                             |                                                                          |             | 6 of 18 | 7 of 18 | 7 of 9  | 8 of 9 |
+
+The judgments for w4P:p2 and wJ:pK are close calls. In both, the agent finished its own task, but its result waits for Robert to act on it. I counted both as ~needs_you~, because the dashboard should send Robert there.
+
+The last two rows changed only with prompt 2. With prompt 1, all four answers said ~done~ for both. For w4G:p1, ~low~ gave the right status with a stale reason: it asked Robert to send a reply that he had already sent.
+
+I did not read the 35 agents where all answers agreed in every run.
+
+* The prompt change
+
+With prompt 1, most errors had one cause: the model judged only the last reply. A side question at the end hid an open question or a PR that waited for a merge. Prompt 2 adds these points:
+
+- Judge the whole task, not only the last reply.
+- A question that Robert has not answered, or a PR that waits for his review or merge, still needs him after a side question.
+- Workers that the agent started and that still run count as ~in_progress~.
+- An offer of a cleanup or a follow-up does not count as waiting.
+
+Prompt 2 moved the counts from 25 ~done~ and 16 ~needs_you~ to 21 ~done~ and 19 ~needs_you~ (with ~low~).
+
+* Codex isolation check
+
+The brief asks to verify once that no hooks and no MCP servers load. On 2026-11-02, with Codex 0.166.0, I ran the summary call under ~strace -f -e trace=execve~. Robert's =hooks.json= starts =moshi-hook= and =herdr-agent-state.sh=, and his MCP servers start through ~npx~ or connect over HTTP. None of them started:
+
+- The processes were the ~codex~ wrapper, the Codex binary, and two ~bash~ runs for Codex's shell snapshot. Path lookups for ~getconf~ and ~lsb_release~ also showed up.
+- The debug log (~RUST_LOG=debug~) showed no MCP connection and no hook run.
+- An isolated call used about 14.6k input tokens. The brief says that Robert's config adds about 15k tokens per run.
