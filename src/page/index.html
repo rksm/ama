@@ -113,7 +113,8 @@
     <!-- The status menu that a row's status badge opens. main.ts places it under the badge. -->
     <div id="status-menu" class="status-menu" popover></div>
 
-    <!-- The agent panel. It lives outside the table, so live updates keep its typed text and focus. -->
+    <!-- The agent panel. It lives outside the table, so live updates keep its typed text and focus.
+         main.ts puts the prompt form and the answer view of agent-panel.ts in below the head. -->
     <dialog id="panel" class="panel" aria-labelledby="panel-title">
       <div class="panel-head">
         <div>
@@ -122,34 +123,6 @@
         </div>
         <button type="button" id="panel-close" aria-label="Close">✕</button>
       </div>
-      <div id="panel-answer" hidden>
-        <div class="panel-row">
-          <span class="muted">The agent waits for an answer.</span>
-          <button type="button" id="panel-reload">Reload screen</button>
-        </div>
-        <pre id="panel-screen"></pre>
-        <div class="panel-row" id="panel-keybuttons">
-          <button type="button" data-key="enter">Enter</button>
-          <button type="button" data-key="esc">Esc</button>
-          <button type="button" data-key="y">y</button>
-          <button type="button" data-key="n">n</button>
-          <button type="button" data-key="1">1</button>
-          <button type="button" data-key="2">2</button>
-          <button type="button" data-key="3">3</button>
-          <button type="button" data-key="4">4</button>
-          <button type="button" data-key="up">Up</button>
-          <button type="button" data-key="down">Down</button>
-        </div>
-        <form id="panel-keys-form" class="panel-row">
-          <input id="panel-keys" autocomplete="off" placeholder="Other keys, such as tab or ctrl+c" />
-          <button type="submit">Send keys</button>
-        </form>
-      </div>
-      <form id="panel-prompt-form" hidden>
-        <textarea id="panel-prompt" rows="5" placeholder="Prompt for this agent. Ctrl+Enter sends it."></textarea>
-        <div class="panel-row"><button type="submit" id="panel-send">Send</button></div>
-      </form>
-      <p id="panel-result" role="status"></p>
     </dialog>
   </body>
 </html>

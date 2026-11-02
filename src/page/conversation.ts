@@ -19,6 +19,7 @@ import type {
   OlderPage,
 } from "../server/conversation.ts";
 import { STATUS, statusOf, when } from "../view/view.ts";
+import { createAgentPanel } from "./agent-panel.ts";
 import {
   blocks,
   type CallBlock,
@@ -28,6 +29,8 @@ import {
   runLabel,
 } from "./blocks.ts";
 import * as markdown from "./markdown.ts";
+import { unrecorded, without } from "./sent.ts";
+import { terminalBlock } from "./terminal.ts";
 
 // Another site could load the page in an invisible frame and trick Robert
 // into clicking it. See main.ts.
@@ -91,6 +94,8 @@ function receive(message: LiveMessage): void {
     // A reconnect can send the same session's page again.
     if (session !== undefined && message.session !== session) {
       notice("A new session started. The page shows it from here on.");
+      // The page starts over, and so do the prompts it sent.
+      sent = [];
     }
     session = message.session;
     epoch++;
@@ -104,12 +109,15 @@ function receive(message: LiveMessage): void {
     loadingOlder = false;
     olderError = null;
     for (const entry of message.page?.entries ?? []) add(entry);
+    settle(message.page?.entries ?? []);
     render();
     pinned = true;
     root.scrollTop = root.scrollHeight;
     watchTop();
+    updateTerminal();
   } else if (message.type === "entries") {
     for (const entry of message.entries) add(entry);
+    settle(message.entries);
     scheduleRender();
   } else if (message.type === "agent") {
     // An agent that the server does not list never had a view: keep the
@@ -121,6 +129,8 @@ function receive(message: LiveMessage): void {
       renderTop();
     }
     renderHeader();
+    updateTerminal();
+    renderPanel();
   } else {
     readFailed = true;
     notice(`Could not read the transcript: ${message.error}`);
@@ -194,6 +204,23 @@ function tag(text: string, title: string): HTMLElement {
   const node = el("span", "tag", text);
   node.title = title;
   return node;
+}
+
+// The pane's text, for agents without a transcript and behind the "Show
+// terminal" switch. See terminal.ts.
+const terminal = terminalBlock(
+  byId("terminal"),
+  byId<HTMLInputElement>("show-terminal"),
+  async (source) =>
+    (await getJson<{ text: string }>(`screen?source=${source}`)).text,
+);
+
+function updateTerminal(): void {
+  terminal.update({
+    transcript,
+    status: gone ? null : (agentMessage?.agent?.herdr.agent_status ?? null),
+    remote: agentMessage?.remote ?? false,
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -593,8 +620,9 @@ function renderTop(): void {
   else if (!transcript) {
     top.replaceChildren(
       // A new Claude agent writes its transcript only at its first prompt,
-      // and the server reads again until then.
-      "No transcript to show.",
+      // and the server reads again until then. The terminal block below
+      // shows the pane's recent lines in the meantime.
+      "No transcript to show. Below are the pane's recent lines.",
     );
   } else if (before === null) {
     top.replaceChildren("The start of the conversation.");
@@ -661,6 +689,69 @@ const topObserver = new IntersectionObserver(
 function watchTop(): void {
   topObserver.unobserve(byId("top"));
   topObserver.observe(byId("top"));
+}
+
+// ---------------------------------------------------------------------------
+// The prompt and answer panel at the bottom (agent-panel.ts). A prompt sent
+// from it shows at once below the entries, marked "sent", until the live
+// stream brings a prompt with the same text (sent.ts).
+
+/**
+ * The prompts this page sent that the transcript has not recorded yet,
+ * trimmed, oldest first. For an agent without a transcript, they stay until
+ * the page reloads.
+ */
+let sent: string[] = [];
+
+const agentPanel = createAgentPanel({
+  notice,
+  onPrompt: async (text, error) => {
+    const mark = text.trim();
+    sent = [...sent, mark];
+    renderSent();
+    // A failed send shows its error in the panel, and no mark.
+    if (await error) {
+      sent = without(sent, mark);
+      renderSent();
+    }
+  },
+});
+byId("dock").append(agentPanel.node);
+agentPanel.open({ machine, pane });
+
+/** Shows the prompt form or the answer view by the agent's status, and no panel while there is no agent. */
+function renderPanel(): void {
+  const status = gone
+    ? null
+    : (agentMessage?.agent?.herdr.agent_status ?? null);
+  byId("dock").hidden = status === null;
+  agentPanel.update(status);
+}
+
+/**
+ * Takes away the sent prompts that entries from the live stream record.
+ * lessismore: a page sent again after a reconnect holds older prompts too,
+ * and one with the same text takes a mark away early. Revisit when that
+ * shows up in use.
+ */
+function settle(arrived: Entry[]): void {
+  sent = unrecorded(sent, arrived);
+  renderSent();
+}
+
+function renderSent(): void {
+  const title =
+    "Sent from this page. It shows here until the transcript records it.";
+  byId("sent").replaceChildren(
+    ...sent.map((text) => {
+      const node = el("article", "prompt sent");
+      node.append(
+        head("Prompt", null, tag("sent", title)),
+        html("markdown", markdown.prompt(text)),
+      );
+      return node;
+    }),
+  );
 }
 
 // ---------------------------------------------------------------------------

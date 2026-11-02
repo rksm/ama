@@ -2,10 +2,19 @@
    The import puts it first, so the rules here win over it. */
 @import "./style.css";
 
+/* main fills the window, so the panel at the bottom sits at the window's bottom even when the conversation is short. */
+body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+}
 main {
+  flex: 1;
+  width: 100%;
   max-width: 1100px;
   margin: 0 auto;
   padding-top: 12px;
+  padding-bottom: 16px;
 }
 
 /* The bar stays on top. Its padding lines its content up with main's. */
@@ -378,6 +387,40 @@ pre.output.error {
   }
 }
 
+/* A prompt sent from this page that the transcript has not recorded yet. */
+.prompt.sent {
+  border-style: dashed;
+  border-left-style: solid;
+}
+
+/* The prompt and answer panel (agent-panel.ts) stays at the bottom, like the bar at the top, and lines its content up with main's. */
+.dock {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  max-height: 70vh;
+  overflow-y: auto;
+  overflow-anchor: none;
+  padding: 8px max(16px, calc((100% - 1100px) / 2 + 16px));
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+/* The prompt box takes three lines, with Send beside it, so the panel leaves room for the conversation. */
+.dock .prompt-form:not([hidden]) {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.dock textarea {
+  height: calc(3lh + 12px);
+}
+.dock .prompt-form .panel-row {
+  margin: 0;
+}
+.dock .result {
+  margin: 6px 0 0;
+}
+
 /* Code colors from the theme's status colors, so they follow light and dark. */
 .hljs-keyword,
 .hljs-literal,
@@ -415,4 +458,18 @@ pre.output.error {
 }
 .hljs-deletion {
   color: var(--blocked);
+}
+
+/* ---------------------------------------------------------------------------
+   The terminal block (terminal.ts). style.css holds its ANSI colors. */
+.terminal {
+  color: var(--ansi-fg);
+  background: var(--ansi-bg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* Lines close together, so box-drawing characters join. */
+  line-height: 1.2;
+  margin: 12px 0 0;
+}
+.terminal:empty {
+  display: none;
 }

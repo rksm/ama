@@ -64,6 +64,59 @@
   --done-bg: #1d3a28;
   --stale: #8f8d85;
 }
+/* ---------------------------------------------------------------------------
+   The ANSI colors of pane text (ansi.ts), for every page. Red, green, yellow,
+   blue, and magenta are the status colors, so they follow the theme already. */
+:root {
+  --ansi-fg: var(--text);
+  --ansi-bg: var(--code-bg);
+  --ansi-0: #1f1f1d;
+  --ansi-1: var(--blocked);
+  --ansi-2: var(--done);
+  --ansi-3: var(--waiting);
+  --ansi-4: var(--working);
+  --ansi-5: var(--progress);
+  --ansi-6: #0f7c86;
+  --ansi-7: #6b6a64;
+  --ansi-8: #8a8880;
+  --ansi-9: #e0533f;
+  --ansi-10: #3c9a60;
+  --ansi-11: #c27a00;
+  --ansi-12: #2f5fd0;
+  --ansi-13: #8a6ee0;
+  --ansi-14: #1a98a3;
+  --ansi-15: #a09e96;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ansi-0: #5c5b56;
+    --ansi-6: #6fd3dc;
+    --ansi-7: #d6d4cd;
+    --ansi-8: #8f8d85;
+    --ansi-9: #ffaa9e;
+    --ansi-10: #a3e8bd;
+    --ansi-11: #ffd08f;
+    --ansi-12: #a6d4ff;
+    --ansi-13: #d2c6ff;
+    --ansi-14: #9be6ec;
+    --ansi-15: #ffffff;
+  }
+}
+:root[data-theme="dark"] {
+  --ansi-0: #5c5b56;
+  --ansi-6: #6fd3dc;
+  --ansi-7: #d6d4cd;
+  --ansi-8: #8f8d85;
+  --ansi-9: #ffaa9e;
+  --ansi-10: #a3e8bd;
+  --ansi-11: #ffd08f;
+  --ansi-12: #a6d4ff;
+  --ansi-13: #d2c6ff;
+  --ansi-14: #9be6ec;
+  --ansi-15: #ffffff;
+}
+/* The end of the ANSI colors.
+   --------------------------------------------------------------------------- */
 * {
   box-sizing: border-box;
 }
@@ -439,6 +492,7 @@ td.actions {
   white-space: nowrap;
 }
 .panel button,
+.agent-panel button,
 .confirm button,
 button.refresh,
 .button,
@@ -575,8 +629,9 @@ tr.group .error {
   gap: 6px;
   margin: 6px 0;
 }
-.panel textarea,
-.panel input {
+/* The prompt form and the answer view of agent-panel.ts, in the overview's panel and on the conversation page. */
+.agent-panel textarea,
+.agent-panel input {
   font: inherit;
   color: var(--text);
   background: var(--surface-2);
@@ -584,15 +639,17 @@ tr.group .error {
   border-radius: 6px;
   padding: 5px 8px;
 }
-.panel textarea {
+.agent-panel textarea {
   width: 100%;
   resize: vertical;
 }
-.panel input {
+.agent-panel input {
   flex: 1 1 200px;
 }
-#panel-screen {
-  background: var(--code-bg);
+/* The screen's colors are the ANSI default colors, so inverse text with the default colors lines up with it. */
+.agent-panel .answer-screen {
+  color: var(--ansi-fg);
+  background: var(--ansi-bg);
   border-radius: 6px;
   padding: 8px;
   margin: 0;
@@ -600,7 +657,7 @@ tr.group .error {
   overflow: auto;
   font-size: 12px;
 }
-#panel-result:empty {
+.agent-panel .result:empty {
   display: none;
 }
 

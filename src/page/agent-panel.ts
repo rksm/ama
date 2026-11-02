@@ -1,0 +1,216 @@
+// The prompt and answer part of an agent's panel. The overview's agent panel
+// and the conversation page both show it, so the two cannot drift.
+//
+// While the agent lives and is not blocked, it shows the prompt form: drafts
+// per agent, Ctrl+Enter or Cmd+Enter sends, and the Send button waits while
+// a prompt is on its way. While the agent is blocked, it shows the answer
+// view: the pane's visible text, key buttons, and a field for typed keys.
+// See BRIEF.org, "Agent actions".
+
+import type { AgentStatus } from "../herdr/client.ts";
+import { renderAnsi } from "./ansi.ts";
+
+export function agentUrl(machine: string, pane: string, action: string) {
+  return `/api/agents/${encodeURIComponent(machine)}/${encodeURIComponent(pane)}/${action}`;
+}
+
+/** Sends an action. Returns the error, or undefined when it worked. */
+export async function act(
+  machine: string,
+  pane: string,
+  action: "prompt" | "keys" | "focus" | "close" | "status",
+  body: object = {},
+): Promise<string | undefined> {
+  try {
+    const res = await fetch(agentUrl(machine, pane, action), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (res.ok) return undefined;
+    const reply = await res.json().catch(() => undefined);
+    return reply?.error ?? `HTTP ${res.status}`;
+  } catch (err) {
+    return String(err);
+  }
+}
+
+export interface AgentPanel {
+  /** The panel's element. The page puts it where it wants it. */
+  node: HTMLElement;
+  /** Switches to an agent, or to none. Loads the agent's draft and clears the rest. */
+  open(agent: { machine: string; pane: string } | null): void;
+  /**
+   * Shows the agent's Herdr status: the answer view while it is blocked, the
+   * prompt form while it lives otherwise, and neither when it is gone (null).
+   */
+  update(status: AgentStatus | null): void;
+  /** Puts the focus in the keys field while the agent is blocked, else in the prompt box. */
+  focus(): void;
+}
+
+export function createAgentPanel(options: {
+  /** Shows a failed send whose agent the panel no longer shows. */
+  notice: (text: string) => void;
+  /** Learns of each prompt as it sets off, with the promise of its error. */
+  onPrompt?: (text: string, error: Promise<string | undefined>) => void;
+}): AgentPanel {
+  const node = document.createElement("div");
+  node.className = "agent-panel";
+  // Static markup only: nothing from an agent goes in here.
+  node.innerHTML = `
+    <div class="answer" hidden>
+      <div class="panel-row">
+        <span class="muted">The agent waits for an answer.</span>
+        <button type="button" class="reload">Reload screen</button>
+      </div>
+      <pre class="answer-screen"></pre>
+      <div class="panel-row key-buttons">
+        <button type="button" data-key="enter">Enter</button>
+        <button type="button" data-key="esc">Esc</button>
+        <button type="button" data-key="y">y</button>
+        <button type="button" data-key="n">n</button>
+        <button type="button" data-key="1">1</button>
+        <button type="button" data-key="2">2</button>
+        <button type="button" data-key="3">3</button>
+        <button type="button" data-key="4">4</button>
+        <button type="button" data-key="up">Up</button>
+        <button type="button" data-key="down">Down</button>
+      </div>
+      <form class="panel-row keys-form">
+        <input autocomplete="off" aria-label="Keys" placeholder="Other keys, such as tab or ctrl+c" />
+        <button type="submit">Send keys</button>
+      </form>
+    </div>
+    <form class="prompt-form" hidden>
+      <textarea rows="5" aria-label="Prompt" placeholder="Prompt for this agent. Ctrl+Enter sends it."></textarea>
+      <div class="panel-row"><button type="submit" class="send">Send</button></div>
+    </form>
+    <p class="result" role="status"></p>`;
+  const part = <T extends HTMLElement>(selector: string) =>
+    node.querySelector(selector) as T;
+  const answer = part("div.answer");
+  const screen = part("pre.answer-screen");
+  const keysForm = part<HTMLFormElement>("form.keys-form");
+  const keysInput = part<HTMLInputElement>("form.keys-form input");
+  const promptForm = part<HTMLFormElement>("form.prompt-form");
+  const promptBox = part<HTMLTextAreaElement>("textarea");
+  const sendButton = part<HTMLButtonElement>("button.send");
+  const result = part("p.result");
+
+  /** The agent the panel shows. `blocked` remembers its last state, to load the screen when it becomes blocked. */
+  let agent: { machine: string; pane: string; blocked: boolean } | null = null;
+  /** Unsent prompts, per agent. */
+  const drafts = new Map<string, string>();
+  /** Agents with a prompt on its way. A prompt runs code, so their Send button waits until it arrives. */
+  const sending = new Set<string>();
+  /** Counts screen reads. Over SSH their replies can arrive out of order. */
+  let screenReads = 0;
+
+  const agentKey = () => (agent ? `${agent.machine}/${agent.pane}` : "");
+
+  async function loadScreen(): Promise<void> {
+    if (!agent) return;
+    const read = ++screenReads;
+    const key = agentKey();
+    const { machine, pane } = agent;
+    let text: string;
+    try {
+      const res = await fetch(agentUrl(machine, pane, "screen?source=visible"));
+      const reply = await res.json();
+      text = res.ok ? reply.text : `Could not read the screen: ${reply.error}`;
+    } catch (err) {
+      text = `Could not read the screen: ${err}`;
+    }
+    // The screen comes with colors. renderAnsi puts in text, never HTML.
+    if (read === screenReads && agentKey() === key) renderAnsi(screen, text);
+  }
+
+  /** Shows a send's result, if the panel still shows its agent. Else a failure goes to the page's notice. */
+  function showResult(
+    key: string,
+    pane: string,
+    error: string | undefined,
+    sent: string,
+  ): void {
+    if (agentKey() === key) result.textContent = error ?? sent;
+    else if (error) options.notice(`Sending to ${pane} failed: ${error}`);
+  }
+
+  async function sendKeys(keys: string[]): Promise<void> {
+    if (!agent) return;
+    const key = agentKey();
+    const { machine, pane } = agent;
+    const error = await act(machine, pane, "keys", { keys });
+    showResult(key, pane, error, `Sent ${keys.join(" ")}.`);
+    // Give the agent a moment to redraw before reading its screen again.
+    if (agentKey() === key) setTimeout(loadScreen, 500);
+  }
+
+  part("button.reload").addEventListener("click", loadScreen);
+  part("div.key-buttons").addEventListener("click", (e) => {
+    const key = (e.target as HTMLElement).closest<HTMLElement>("button")
+      ?.dataset.key;
+    if (key) sendKeys([key]);
+  });
+  keysForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const keys = keysInput.value.trim().split(/\s+/).filter(Boolean);
+    if (!keys.length) return;
+    keysInput.value = "";
+    sendKeys(keys);
+  });
+
+  promptBox.addEventListener("input", () => {
+    if (agent) drafts.set(agentKey(), promptBox.value);
+  });
+  promptBox.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      promptForm.requestSubmit();
+    }
+  });
+  promptForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const key = agentKey();
+    if (!agent || sending.has(key) || !promptBox.value.trim()) return;
+    const { machine, pane } = agent;
+    const text = promptBox.value;
+    sending.add(key);
+    sendButton.disabled = true;
+    const sent = act(machine, pane, "prompt", { text });
+    options.onPrompt?.(text, sent);
+    const error = await sent;
+    sending.delete(key);
+    sendButton.disabled = sending.has(agentKey());
+    // Keep anything typed while the prompt was on its way.
+    if (!error && drafts.get(key) === text) drafts.delete(key);
+    if (!error && agentKey() === key && promptBox.value === text) {
+      promptBox.value = "";
+    }
+    showResult(key, pane, error, "Sent.");
+  });
+
+  return {
+    node,
+    open(next) {
+      agent = next && { ...next, blocked: false };
+      promptBox.value = drafts.get(agentKey()) ?? "";
+      keysInput.value = "";
+      screen.textContent = "";
+      result.textContent = "";
+      sendButton.disabled = sending.has(agentKey());
+    },
+    update(status) {
+      if (!agent) return;
+      const blocked = status === "blocked";
+      answer.hidden = !blocked;
+      promptForm.hidden = status === null || blocked;
+      if (blocked && !agent.blocked) loadScreen();
+      agent.blocked = blocked;
+    },
+    focus() {
+      (agent?.blocked ? keysInput : promptBox).focus();
+    },
+  };
+}

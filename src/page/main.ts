@@ -36,6 +36,7 @@ import {
   when,
   workspaceFilterStands,
 } from "../view/view.ts";
+import { act, agentUrl, createAgentPanel } from "./agent-panel.ts";
 import { soloChip, toggleGroup } from "./clicks.ts";
 import { moves } from "./motion.ts";
 
@@ -637,67 +638,36 @@ for (const th of document.querySelectorAll<HTMLElement>("th.sortable")) {
 // ---------------------------------------------------------------------------
 // Agent actions and the agent panel
 
-/** The agent the panel shows. `blocked` remembers its last state, to load the screen when it becomes blocked. */
-let panel: { machine: string; pane: string; blocked: boolean } | null = null;
-/** Unsent prompts, per agent. */
-const drafts = new Map<string, string>();
-/** Agents with a prompt on its way. A prompt runs code, so their Send button waits until it arrives. */
-const sending = new Set<string>();
+/** The agent the panel shows. */
+let panel: { machine: string; pane: string } | null = null;
+/** The panel's prompt form and answer view, shared with the conversation page. */
+const agentPanel = createAgentPanel({
+  notice: (text) => {
+    byId("notice").textContent = text;
+  },
+});
+byId("panel").append(agentPanel.node);
 /** The copy button that just copied, as "<data-act> <data-id>". Renders keep its "Copied" mark. */
 let copiedButton: string | null = null;
 let copiedTimer: ReturnType<typeof setTimeout> | undefined;
-/** Counts screen reads. Over SSH their replies can arrive out of order. */
-let screenReads = 0;
-
-const panelKey = () => (panel ? `${panel.machine}/${panel.pane}` : "");
-
-function agentUrl(machine: string, pane: string, action: string): string {
-  return `/api/agents/${encodeURIComponent(machine)}/${encodeURIComponent(pane)}/${action}`;
-}
-
-/** Sends an action. Returns the error, or undefined when it worked. */
-async function act(
-  machine: string,
-  pane: string,
-  action: "prompt" | "keys" | "focus" | "close" | "status",
-  body: object = {},
-): Promise<string | undefined> {
-  try {
-    const res = await fetch(agentUrl(machine, pane, action), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    if (res.ok) return undefined;
-    const reply = await res.json().catch(() => undefined);
-    return reply?.error ?? `HTTP ${res.status}`;
-  } catch (err) {
-    return String(err);
-  }
-}
 
 function openPanel(machine: string, pane: string): void {
-  panel = { machine, pane, blocked: false };
-  byId<HTMLTextAreaElement>("panel-prompt").value =
-    drafts.get(panelKey()) ?? "";
-  byId<HTMLInputElement>("panel-keys").value = "";
-  byId("panel-screen").textContent = "";
-  byId("panel-result").textContent = "";
+  panel = { machine, pane };
+  agentPanel.open(panel);
   byId<HTMLDialogElement>("panel").show();
   updatePanel();
-  const blocked = panel.blocked;
-  byId(blocked ? "panel-keys" : "panel-prompt").focus();
+  agentPanel.focus();
 }
 
 function closePanel(): void {
   panel = null;
+  agentPanel.open(null);
   byId<HTMLDialogElement>("panel").close();
 }
 
 /** Shows the panel's agent as it is now. Runs on every render. */
 function updatePanel(): void {
   if (!panel) return;
-  byId<HTMLButtonElement>("panel-send").disabled = sending.has(panelKey());
   const target = targets.get(panel.machine);
   const agent = target?.agents.get(panel.pane);
   const workspace = target?.info.workspaces.find(
@@ -709,51 +679,7 @@ function updatePanel(): void {
   byId("panel-sub").innerHTML = agent
     ? `${badge(statusOf(agent))}<span class="tag">${esc(agent.herdr.agent_status)}</span> ${esc(target?.info.label)}`
     : "This agent is gone.";
-  const blocked = agent?.herdr.agent_status === "blocked";
-  byId("panel-answer").hidden = !blocked;
-  byId("panel-prompt-form").hidden = !agent || blocked;
-  if (blocked && !panel.blocked) loadScreen();
-  panel.blocked = blocked;
-}
-
-async function loadScreen(): Promise<void> {
-  if (!panel) return;
-  const read = ++screenReads;
-  const key = panelKey();
-  const { machine, pane } = panel;
-  let text: string;
-  try {
-    const res = await fetch(agentUrl(machine, pane, "screen"));
-    const reply = await res.json();
-    text = res.ok ? reply.text : `Could not read the screen: ${reply.error}`;
-  } catch (err) {
-    text = `Could not read the screen: ${err}`;
-  }
-  if (read === screenReads && panelKey() === key) {
-    byId("panel-screen").textContent = text;
-  }
-}
-
-/** Shows a send's result in its agent's panel. If the panel has moved on, a failure shows above the table. */
-function showResult(
-  key: string,
-  pane: string,
-  error: string | undefined,
-  sent: string,
-): void {
-  if (panelKey() === key) byId("panel-result").textContent = error ?? sent;
-  else if (error)
-    byId("notice").textContent = `Sending to ${pane} failed: ${error}`;
-}
-
-async function sendKeys(keys: string[]): Promise<void> {
-  if (!panel) return;
-  const key = panelKey();
-  const { machine, pane } = panel;
-  const error = await act(machine, pane, "keys", { keys });
-  showResult(key, pane, error, `Sent ${keys.join(" ")}.`);
-  // Give the agent a moment to redraw before reading its screen again.
-  if (panelKey() === key) setTimeout(loadScreen, 500);
+  agentPanel.update(agent?.herdr.agent_status ?? null);
 }
 
 byId("rows").addEventListener("click", async (e) => {
@@ -971,49 +897,6 @@ document.addEventListener("keydown", (e) => {
     !statusMenu.matches(":popover-open")
   )
     closePanel();
-});
-byId("panel-reload").addEventListener("click", loadScreen);
-byId("panel-keybuttons").addEventListener("click", (e) => {
-  const key = (e.target as HTMLElement).closest<HTMLElement>("button")?.dataset
-    .key;
-  if (key) sendKeys([key]);
-});
-byId("panel-keys-form").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const input = byId<HTMLInputElement>("panel-keys");
-  const keys = input.value.trim().split(/\s+/).filter(Boolean);
-  if (!keys.length) return;
-  input.value = "";
-  sendKeys(keys);
-});
-
-const promptBox = byId<HTMLTextAreaElement>("panel-prompt");
-promptBox.addEventListener("input", () => {
-  if (panel) drafts.set(panelKey(), promptBox.value);
-});
-promptBox.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-    e.preventDefault();
-    byId<HTMLFormElement>("panel-prompt-form").requestSubmit();
-  }
-});
-byId("panel-prompt-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const key = panelKey();
-  if (!panel || sending.has(key) || !promptBox.value.trim()) return;
-  const { machine, pane } = panel;
-  const text = promptBox.value;
-  sending.add(key);
-  updatePanel();
-  const error = await act(machine, pane, "prompt", { text });
-  sending.delete(key);
-  updatePanel();
-  // Keep anything typed while the prompt was on its way.
-  if (!error && drafts.get(key) === text) drafts.delete(key);
-  if (!error && panelKey() === key && promptBox.value === text) {
-    promptBox.value = "";
-  }
-  showResult(key, pane, error, "Sent.");
 });
 
 render();
