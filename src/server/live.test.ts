@@ -136,7 +136,7 @@ test("after events_lost it subscribes again and reloads", async () => {
   herdr.agents = [agent("w1:p1", "working", 2)];
   herdr.loseEvents();
 
-  await waitFor(() => view()?.status === "offline", "offline");
+  await waitFor(() => view()?.status === "connecting", "reconnecting");
   expect(view()?.error).toContain("events_lost");
   await waitFor(() => view()?.status === "online", "online again");
   expect(herdr.calls.filter((c) => c === "subscribe").length).toBe(2);
@@ -171,5 +171,18 @@ test("stop closes the subscription and ends the polling", async () => {
   await Bun.sleep(60);
 
   expect(herdr.calls).toContain("close");
+  expect(herdr.calls.length).toBe(calls);
+});
+
+test("stop during the retry wait ends the loop", async () => {
+  const herdr = new FakeHerdr();
+  herdr.failures = Array(10).fill("ssh: no route to host");
+  const { view } = start(herdr);
+  await waitFor(() => view()?.status === "offline", "offline");
+
+  stopFollowing();
+  const calls = herdr.calls.length;
+  await Bun.sleep(100);
+
   expect(herdr.calls.length).toBe(calls);
 });

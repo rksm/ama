@@ -9,8 +9,8 @@
 // - otherwise, every `pollMs`: poll `agent.list` for status changes
 //
 // When anything fails or the subscription ends (for example with
-// `events_lost`), the loop drops the connection, marks the target offline,
-// waits, and starts over.
+// `events_lost`), the loop drops the connection, waits, and starts over. The
+// target shows as offline only when a connection attempt fails.
 
 import {
   errorMessage,
@@ -65,14 +65,24 @@ export function follow(
   client: HerdrClient,
   options: FollowOptions,
 ): { stop(): void } {
-  const stopped = Promise.withResolvers<void>();
   let isStopped = false;
   let subscription: Subscription | undefined;
   let reachedOnline = false;
+  let wake = () => {};
+
+  /** Waits `ms`, or less when `wake()` runs: on an event, when the subscription ends, or on `stop()`. */
+  function pause(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, ms);
+      wake = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+    });
+  }
 
   async function connectAndSync(): Promise<string> {
     let stale = true;
-    let wake = () => {};
     subscription = await client.subscribe(target, STRUCTURE_EVENTS, () => {
       stale = true;
       wake();
@@ -95,15 +105,10 @@ export function follow(
         store.applyAgents(target.id, await client.listAgents(target));
         nextPoll = Date.now() + options.pollMs;
       }
-      if (stale || reason !== undefined) continue;
-      const woken = new Promise<void>((resolve) => {
-        wake = resolve;
-      });
-      await Promise.race([
-        woken,
-        Bun.sleep(Math.max(0, nextPoll - Date.now())),
-        stopped.promise,
-      ]);
+      // An event, the end, or stop() during the reads above has no pause to wake, so check before pausing.
+      if (!stale && reason === undefined && !isStopped) {
+        await pause(Math.max(0, nextPoll - Date.now()));
+      }
     }
     return reason ?? "stopped";
   }
@@ -122,14 +127,17 @@ export function follow(
         subscription = undefined;
       }
       if (isStopped) return;
-      // A connection that got online starts the backoff over.
+      // A connection that got online starts the backoff over. The page shows
+      // it as reconnecting, not as an outage, since a dropped subscription or
+      // `events_lost` usually recovers at once.
       failures = reachedOnline ? 1 : failures + 1;
       const delay = Math.min(
         options.retryMs * 2 ** (failures - 1),
         MAX_RETRY_MS,
       );
-      store.setStatus(target.id, "offline", reason, Date.now() + delay);
-      await Promise.race([Bun.sleep(delay), stopped.promise]);
+      const status = reachedOnline ? "connecting" : "offline";
+      store.setStatus(target.id, status, reason, Date.now() + delay);
+      await pause(delay);
     }
   }
 
@@ -138,7 +146,7 @@ export function follow(
     stop() {
       isStopped = true;
       subscription?.close();
-      stopped.resolve();
+      wake();
     },
   };
 }
