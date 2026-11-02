@@ -22,6 +22,7 @@ The page replaces a one-off page at `~/Documents/workspace/reports/2026-10-31_he
 Run all commands in the nix dev shell. Direnv loads it, or prefix a command with `nix develop -c`. The shell provides bun, just, `tsc` (TypeScript 7), and biome. `herdr`, `codex`, and `ssh` come from the system on purpose, so that they match Robert's running Herdr, his Codex login, and his SSH config.
 
 - Run `just check` (types, lint, formatting) and `just test` before each commit.
+- Run `just smoke` after changes to the Herdr client or the live state. It runs the dashboard against a throwaway Herdr session.
 - Run `just fmt` to fix formatting.
 - Run `just --list` for the other recipes: `dev`, `build`, `serve`.
 
@@ -31,24 +32,24 @@ Tools belong in `flake.nix`. `package.json` holds only libraries and type packag
 
 Folders marked "planned" do not exist yet. Create each one in the step that needs it.
 
-- `src/main.ts`: the entry point. It reads the flags and their environment variables and starts the server. It is a stub until step 3.
-- `src/herdr/` (planned, step 2): the Herdr client. It sends one request per socket connection, loads snapshots, holds event subscriptions, and reaches remote machines through the SSH bridge.
-- `src/server/` (planned, steps 3, 5, 6): the HTTP routes, the live state, the SSE stream, the refresh queue, the summary store, and the agent actions.
-- `src/page/` (planned, step 3): the page. HTML, CSS, and plain TypeScript with DOM code, without a UI framework. `bun build` bundles it.
+- `src/main.ts`: the entry point. It reads the flags and their environment variables and starts the server.
+- `src/herdr/`: the Herdr client. `client.ts` sends requests and holds subscriptions through `herdr remote-api-bridge`, locally or over SSH. `targets.ts` lists the targets: this machine and the enabled saved machines.
+- `src/server/`: `state.ts` holds the view and the change messages, `live.ts` keeps one target in sync, and `server.ts` serves the page, the state, and the SSE stream. Steps 5 and 6 add the refresh queue, the summary store, and the agent actions.
+- `src/page/`: the page. HTML, CSS, and plain TypeScript with DOM code, without a UI framework. Bun bundles it through the HTML import in `server.ts`.
 - `src/ai/` (planned, steps 4, 5): transcripts, last activity, excerpts, and Codex summaries. See [The AI module](#the-ai-module).
 - `nix/` (planned, step 7): the package and the home-manager module.
 - `docs/` (planned): notes in Org mode, such as `docs/effort.org` from step 8.
 
-Tests sit next to the code they test, as `*.test.ts`. Test data sits in a `fixtures/` folder inside the module folder.
+Tests sit next to the code they test, as `*.test.ts`. Test data sits in a `fixtures/` folder inside the module folder. The smoke test is `test/smoke.ts`. Its name keeps it out of `just test`.
 
 ## The AI module
 
 `src/ai/` reads transcripts and calls Codex. It takes and returns plain data, so a second worker can build it in parallel with the rest:
 
-- Input: one agent entry as `agent.list` returns it and the way to reach the agent's machine. A summary call also takes the workspace label.
+- Input: one agent entry as `agent.list` returns it and the way to reach the agent's machine. A summary call also takes the workspace label. The server keeps the agent entry as `AgentView.herdr` (type `HerdrAgent` in `src/herdr/client.ts`).
 - Output: the agent's last activity, the transcript excerpt, and the summary.
 - `src/ai/` imports nothing from `src/herdr/`, `src/server/`, or `src/page/`. It declares the input fields it reads under Herdr's own field names, such as `agent_session`, `pane_id`, `cwd`, and `agent_status`. The Herdr client's agent type then fits without conversion.
-- The way to reach a machine is an `ssh` field. It is null for this machine. For a remote machine, it is the SSH command prefix that the Herdr client also uses, such as `["ssh", "-T", "-o", "BatchMode=yes", …, "agent-1"]`. The Herdr client builds this prefix, so the SSH options have a single home.
+- The way to reach a machine is an `ssh` field. It is null for this machine. For a remote machine, it is the SSH command prefix that the Herdr client also uses, such as `["ssh", "-T", "-o", "BatchMode=yes", …, "agent-1"]`. `sshPrefix` in `src/herdr/targets.ts` builds it, and the server passes `Target.ssh` on.
 - The AI module checks the Codex output against the schema and drops each link whose URL is not in the input.
 
 The server owns everything around these calls:
@@ -59,3 +60,11 @@ The server owns everything around these calls:
 - all Herdr calls
 
 When an agent has no transcript, the AI module returns no excerpt. The server then reads the pane with `agent.read` (`source: recent-unwrapped`) and passes that text to the summary call.
+
+## Lessons
+
+- Herdr finds a subcommand such as `remote-api-bridge` only after it strips `--session NAME`. A command line with an empty session turns into a TUI launch. `checkSessionName` in `src/herdr/targets.ts` guards against that.
+- Herdr subscriptions take dot names such as `pane.created`, but the events arrive with names such as `pane_created`. The dashboard treats every event as "reload the snapshot", so it never compares names.
+- Herdr drops an agent that `herdr pane report-agent` reported once it sees an idle shell in the pane. To fake an agent in a test session, first run a long command in the pane, such as `exec sleep 600`. `test/smoke.ts` shows how.
+- A `bun build --target bun` bundle finds the page's files only when it runs from inside `dist/`. So `just build` compiles one executable. When Nix packages it, the build must not strip it: the bundle sits at the end of the file.
+- To stop a process you started, find it by its port (`ss -ltnp`) or keep its PID. `pkill -f PATTERN` also matches the shell that runs the command, and kills it.

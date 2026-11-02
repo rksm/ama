@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Herdr Agents</title>
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="./main.ts"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Herdr agents</h1>
+      <p class="sub" id="sub">Connecting…</p>
+      <div id="banners"></div>
+
+      <div class="toolbar">
+        <!-- Step 5 adds "Refresh all" and its "force" toggle here. -->
+        <div class="field">
+          <span>Show</span>
+          <div class="seg" id="preset">
+            <button type="button" data-preset="all">All</button>
+            <button type="button" data-preset="open">Not done</button>
+            <button type="button" data-preset="done">Done</button>
+            <button type="button" data-preset="you">Needs you</button>
+          </div>
+        </div>
+        <div class="chips" id="chips"></div>
+        <div class="field">
+          <span>Group</span>
+          <select id="group">
+            <option value="workspace">Workspace</option>
+            <option value="status">Status</option>
+            <option value="machine">Machine</option>
+            <option value="none">None</option>
+          </select>
+        </div>
+        <div class="field">
+          <span>Sort</span>
+          <select id="sort">
+            <option value="date-desc">Newest activity first</option>
+            <option value="date-asc">Oldest activity first</option>
+            <option value="status">Status</option>
+            <option value="workspace">Workspace</option>
+          </select>
+        </div>
+        <div class="field">
+          <span>Machine</span>
+          <select id="machine"></select>
+        </div>
+        <label class="check"
+          ><input type="checkbox" id="hideStale" /> Hide stale (idle &gt; <span id="staleDays">7</span> days)</label
+        >
+        <div class="field search"><input type="search" id="q" placeholder="Search work, notes, pane…" /></div>
+        <div class="field">
+          <span>Theme</span>
+          <select id="theme">
+            <option value="auto">Auto</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th class="sortable" data-sort="status">Status</th>
+            <th class="sortable" data-sort="workspace">Workspace</th>
+            <th>Pane</th>
+            <th>What it works on</th>
+            <th class="sortable" data-sort="date">Last activity</th>
+            <th>State and next step</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+
+      <footer id="footer"></footer>
+    </main>
+  </body>
+</html>

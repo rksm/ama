@@ -8,14 +8,17 @@ default:
 install:
     bun install --frozen-lockfile
 
-# Run the server and reload it on changes.
+# Run the server and restart it on changes.
 dev *args: install
-    bun --hot src/main.ts {{ args }}
+    bun --watch src/main.ts {{ args }}
 
 # Run the unit tests.
-# --pass-with-no-tests is for the empty project; drop it once tests exist.
 test *args: install
-    bun test --pass-with-no-tests {{ args }}
+    bun test {{ args }}
+
+# Run the smoke test against a throwaway Herdr session.
+smoke: install
+    bun test ./test/smoke.ts
 
 # Check types, lint, and formatting.
 check: install
@@ -26,10 +29,11 @@ check: install
 fmt:
     biome check --write .
 
-# Bundle the server and the page into dist/.
+# Build one executable with the server and the page in it.
+# A plain `--target bun` bundle finds the page's files only from inside dist/.
 build: install
-    bun build src/main.ts --target bun --outdir dist
+    bun build src/main.ts --compile --production --outfile dist/herdr-dashboard
 
-# Build, then run the bundled server.
+# Build, then run the executable.
 serve *args: build
-    bun dist/main.js {{ args }}
+    dist/herdr-dashboard {{ args }}

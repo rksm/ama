@@ -1,3 +1,47 @@
-// The dashboard server. Step 3 of BRIEF.org builds it.
-console.error("herdr-dashboard: the server does not exist yet.");
-process.exit(1);
+// Starts the dashboard. Each flag also reads an environment variable.
+
+import { parseArgs } from "node:util";
+import { localTarget, savedMachineTargets } from "./herdr/targets.ts";
+import { startDashboard } from "./server/server.ts";
+
+const { values } = parseArgs({
+  options: {
+    session: { type: "string" },
+    port: { type: "string" },
+    "stale-days": { type: "string" },
+  },
+});
+
+const env = process.env;
+// Without a session, the local herdr resolves it from HERDR_SOCKET_PATH, HERDR_SESSION, or its default.
+const session = values.session ?? env.HERDR_DASHBOARD_SESSION;
+const port = positiveInteger(
+  "--port",
+  values.port ?? env.HERDR_DASHBOARD_PORT ?? "4780",
+);
+const staleDays = positiveInteger(
+  "--stale-days",
+  values["stale-days"] ?? env.HERDR_DASHBOARD_STALE_DAYS ?? "7",
+);
+
+const targets = [localTarget(session), ...(await savedMachineTargets())];
+const dashboard = startDashboard({ targets, port, staleDays });
+console.log(
+  `herdr-dashboard: ${dashboard.url} (${targets.map((t) => t.label).join(", ")})`,
+);
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.on(signal, () => {
+    dashboard.stop();
+    process.exit(0);
+  });
+}
+
+function positiveInteger(flag: string, value: string): number {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n <= 0)
+    throw new Error(
+      `${flag} needs a positive whole number, got ${JSON.stringify(value)}`,
+    );
+  return n;
+}

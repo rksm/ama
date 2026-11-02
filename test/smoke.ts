@@ -1,0 +1,185 @@
+// Smoke test against a throwaway Herdr session. Run it with `just smoke`.
+//
+// It starts `herdr --session hd-smoke-<pid> server`, runs the dashboard
+// against it, and checks that a new workspace, a new agent, and an agent's
+// status change reach the SSE stream. The agent is a pane running `sleep` that
+// reports itself with `herdr pane report-agent`: Herdr drops a reported agent
+// once it sees an idle shell in the pane. The test stops and deletes only its
+// own session.
+
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { request } from "../src/herdr/client.ts";
+import { localTarget } from "../src/herdr/targets.ts";
+import { startDashboard } from "../src/server/server.ts";
+import type { AgentView, Change, WorkspaceView } from "../src/server/state.ts";
+
+const SESSION = `hd-smoke-${process.pid}`;
+
+// Without HERDR_* variables, nothing in this process can resolve to Robert's
+// session. Every command also names the test session explicitly.
+for (const key of Object.keys(process.env)) {
+  if (key.startsWith("HERDR_")) delete process.env[key];
+}
+
+async function herdr(...args: string[]) {
+  const proc = Bun.spawn(["herdr", "--session", SESSION, ...args], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [out, err, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  if (code !== 0) throw new Error(`herdr ${args.join(" ")}: ${err.trim()}`);
+  return out.trim() ? JSON.parse(out) : null;
+}
+
+async function waitFor(check: () => boolean | Promise<boolean>, what: string) {
+  for (const deadline = Date.now() + 15_000; Date.now() < deadline; ) {
+    try {
+      if (await check()) return;
+    } catch {
+      // Not ready yet.
+    }
+    await Bun.sleep(100);
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+// The page's view of the test session, built from the SSE stream alone.
+const seen = {
+  workspaces: [] as WorkspaceView[],
+  agents: new Map<string, AgentView>(),
+};
+function apply(change: Change) {
+  if (change.type === "state") {
+    const target = change.state.targets[0];
+    seen.workspaces = target?.workspaces ?? [];
+    seen.agents = new Map(target?.agents.map((a) => [a.herdr.pane_id, a]));
+  } else if (change.type === "target") {
+    seen.workspaces = change.target.workspaces;
+  } else {
+    for (const a of change.upsert) seen.agents.set(a.herdr.pane_id, a);
+    for (const paneId of change.remove) seen.agents.delete(paneId);
+  }
+}
+
+let server: Bun.Subprocess | undefined;
+let dashboard: ReturnType<typeof startDashboard> | undefined;
+const sse = new AbortController();
+let paneId = "";
+
+beforeAll(async () => {
+  server = Bun.spawn(["herdr", "--session", SESSION, "server"], {
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  await waitFor(async () => {
+    await request(localTarget(SESSION), "ping");
+    return true;
+  }, "the test session");
+  const created = await herdr(
+    "workspace",
+    "create",
+    "--cwd",
+    "/tmp",
+    "--label",
+    "smoke",
+  );
+  paneId = created.result.root_pane.pane_id;
+
+  dashboard = startDashboard({
+    targets: [localTarget(SESSION)],
+    port: 0,
+    staleDays: 7,
+  });
+  const response = await fetch(new URL("api/events", dashboard.url), {
+    signal: sse.signal,
+  });
+  if (!response.body) throw new Error("no SSE body");
+  readEvents(response.body);
+  await waitFor(
+    () => seen.workspaces.some((w) => w.label === "smoke"),
+    "the first state",
+  );
+}, 30_000);
+
+async function readEvents(body: ReadableStream<Uint8Array>) {
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    for await (const chunk of body) {
+      buffer += decoder.decode(chunk, { stream: true });
+      for (
+        let end = buffer.indexOf("\n\n");
+        end >= 0;
+        end = buffer.indexOf("\n\n")
+      ) {
+        const message = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        if (message.startsWith("data: ")) apply(JSON.parse(message.slice(6)));
+      }
+    }
+  } catch {
+    // The test aborted the stream.
+  }
+}
+
+afterAll(async () => {
+  sse.abort();
+  dashboard?.stop();
+  await herdr("server", "stop").catch(() => {});
+  server?.kill();
+  await server?.exited;
+  const del = Bun.spawn(["herdr", "session", "delete", SESSION], {
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  await del.exited;
+});
+
+test("a new workspace reaches the SSE stream", async () => {
+  await herdr("workspace", "create", "--cwd", "/tmp", "--label", "smoke-2");
+  await waitFor(
+    () => seen.workspaces.some((w) => w.label === "smoke-2"),
+    "workspace smoke-2",
+  );
+}, 20_000);
+
+test("a new agent and its status change reach the SSE stream", async () => {
+  await herdr("pane", "run", paneId, "exec sleep 600");
+  await waitFor(async () => {
+    const info = await herdr("pane", "process-info", "--pane", paneId);
+    return info.result.process_info.foreground_processes.some(
+      (p: { name: string }) => p.name === "sleep",
+    );
+  }, "sleep in the pane");
+
+  const report = (state: string) =>
+    herdr(
+      "pane",
+      "report-agent",
+      paneId,
+      "--source",
+      "custom:smoke",
+      "--agent",
+      "smoke-bot",
+      "--state",
+      state,
+    );
+
+  await report("idle");
+  await waitFor(
+    () => seen.agents.get(paneId)?.herdr.agent === "smoke-bot",
+    "the new agent",
+  );
+  expect(seen.agents.get(paneId)?.herdr.agent_status).toBe("idle");
+
+  await report("working");
+  await waitFor(
+    () => seen.agents.get(paneId)?.herdr.agent_status === "working",
+    "the status change",
+  );
+  expect(seen.agents.get(paneId)?.lastActivity).not.toBeNull();
+}, 40_000);
