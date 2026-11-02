@@ -35,7 +35,7 @@ Folders marked "planned" do not exist yet. Create each one in the step that need
 
 - `src/main.ts`: the entry point. It reads the flags and their environment variables and starts the server.
 - `src/herdr/`: the Herdr client. `client.ts` sends requests and holds subscriptions through `herdr remote-api-bridge`, locally or over SSH. `targets.ts` lists the targets: this machine and the enabled saved machines.
-- `src/server/`: `state.ts` holds the view and the change messages, `live.ts` keeps one target in sync, and `server.ts` serves the page, the state, and the SSE stream. Steps 5 and 6 add the refresh queue, the summary store, and the agent actions.
+- `src/server/`: `state.ts` holds the view and the change messages, `live.ts` keeps one target in sync, and `server.ts` serves the page, the state, and the SSE stream. `actions.ts` runs the agent actions, and `checks.ts` holds the request checks against other web pages. Step 5 adds the refresh queue and the summary store.
 - `src/page/`: the page. HTML, CSS, and plain TypeScript with DOM code, without a UI framework. Bun bundles it through the HTML import in `server.ts`.
 - `src/ai/`: `transcript.ts` reads an agent's transcript and returns its last activity and an excerpt. `summary.ts` asks Codex for the summaries and checks the answer. See [The AI module](#the-ai-module).
 - `src/summarize.ts`: summarizes agents without the server, for manual runs and effort comparisons. Run it with `just summarize`.
@@ -68,8 +68,9 @@ When an agent has no transcript, the AI module returns no excerpt. The server th
 
 - Herdr finds a subcommand such as `remote-api-bridge` only after it strips `--session NAME`. If the session value goes missing, for example as an empty shell variable, `remote-api-bridge` becomes the session name and herdr starts its TUI. `checkSessionName` and `shellQuote` in `src/herdr/` guard against that.
 - Herdr subscriptions take dot names such as `pane.created`, but the events arrive with names such as `pane_created`. The dashboard treats every event as "reload the snapshot", so it never compares names.
-- Herdr drops an agent that `herdr pane report-agent` reported once it sees an idle shell in the pane. To fake an agent in a test session, first run a long command in the pane, such as `exec sleep 600`. `test/smoke.ts` shows how.
+- To fake an agent in a test session, run a stand-in process that Herdr recognizes, then set its status with `herdr pane report-agent`. Herdr drops a reported agent when it sees an idle shell, and it prompts or sends keys only to agents it knows whose process it sees. It identifies the process by `argv[0]`, so `exec -a omp bash -c '…'` works. `test/smoke.ts` shows how. NixOS's coreutils are one binary that also reads `argv[0]`, so `exec -a omp cat` fails.
 - A `bun build --target bun` bundle finds the page's files only when it runs from inside `dist/`. So `just build` compiles one executable. When Nix packages it, the build must not strip it: the bundle sits at the end of the file.
+- On the wire, `agent.read` takes `source: "recent_unwrapped"`. The CLI and BRIEF.org spell it `recent-unwrapped`.
 - `Bun.spawn` passes on the environment that the process started with. Deleting a key from `process.env` does not reach child processes. To run a child without some variables, such as Codex without `HERDR_*`, pass `env` explicitly.
 - The socket API spells read sources with an underscore, such as `recent_unwrapped`. The `herdr agent read --source` flag spells them with a hyphen.
 - To stop a process you started, find it by its port (`ss -ltnp`) or keep its PID. `pkill -f PATTERN` also matches the shell that runs the command, and kills it.

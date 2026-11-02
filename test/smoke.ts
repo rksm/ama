@@ -1,19 +1,27 @@
 // Smoke test against a throwaway Herdr session. Run it with `just smoke`.
 //
-// It starts `herdr --session hd-smoke-<pid> server`, runs the dashboard
-// against it, and checks that a new workspace, a new agent, and an agent's
-// status change reach the SSE stream. The agent is a pane running `sleep` that
-// reports itself with `herdr pane report-agent`: Herdr drops a reported agent
-// once it sees an idle shell in the pane. The test stops and deletes only its
-// own session.
+// It starts `herdr --session hd-smoke-<pid> server` and runs the dashboard
+// against it. It checks that a new workspace, a new agent, and an agent's
+// status change reach the SSE stream, and that prompt, keys, and focus reach
+// the agent through the dashboard's HTTP API. The test stops and deletes only
+// its own session.
+//
+// The agent is a stand-in. Herdr prompts only agents it knows, and only while
+// it sees their process in the pane, so the stand-in runs bash under the name
+// "omp" (Herdr reads argv[0]). It echoes each line it gets as "got: <line>".
+// The test sets its status with `herdr pane report-agent`.
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { request } from "../src/herdr/client.ts";
 import { localTarget } from "../src/herdr/targets.ts";
 import { startDashboard } from "../src/server/server.ts";
 import type { AgentView, Change, WorkspaceView } from "../src/server/state.ts";
 
 const SESSION = `hd-smoke-${process.pid}`;
+const FAKE_AGENT = join(tmpdir(), `${SESSION}-agent.sh`);
 
 // Every command names the test session with --session, which wins over the
 // HERDR_* variables. As a second guard, `just smoke` starts this test without
@@ -76,6 +84,7 @@ let server: Bun.Subprocess | undefined;
 let dashboard: ReturnType<typeof startDashboard> | undefined;
 const sse = new AbortController();
 let paneId = "";
+let otherWorkspace = "";
 
 beforeAll(async () => {
   server = Bun.spawn(["herdr", "--session", SESSION, "server"], {
@@ -134,6 +143,7 @@ async function readEvents(body: ReadableStream<Uint8Array>) {
 }
 
 afterAll(async () => {
+  rmSync(FAKE_AGENT, { force: true });
   sse.abort();
   dashboard?.stop();
   await herdr("server", "stop").catch(() => {});
@@ -147,7 +157,15 @@ afterAll(async () => {
 }, 30_000); // `herdr server stop` may wait up to 15 s
 
 test("a new workspace reaches the SSE stream", async () => {
-  await herdr("workspace", "create", "--cwd", "/tmp", "--label", "smoke-2");
+  const created = await herdr(
+    "workspace",
+    "create",
+    "--cwd",
+    "/tmp",
+    "--label",
+    "smoke-2",
+  );
+  otherWorkspace = created.result.workspace.workspace_id;
   await waitFor(
     () => seen.workspaces.some((w) => w.label === "smoke-2"),
     "workspace smoke-2",
@@ -155,13 +173,15 @@ test("a new workspace reaches the SSE stream", async () => {
 }, 20_000);
 
 test("a new agent and its status change reach the SSE stream", async () => {
-  await herdr("pane", "run", paneId, "exec sleep 600");
-  await waitFor(async () => {
-    const info = await herdr("pane", "process-info", "--pane", paneId);
-    return info.result.process_info.foreground_processes.some(
-      (p: { name: string }) => p.name === "sleep",
-    );
-  }, "sleep in the pane");
+  await Bun.write(
+    FAKE_AGENT,
+    `exec -a omp bash -c 'while IFS= read -r line; do echo "got: $line"; done'\n`,
+  );
+  await herdr("pane", "run", paneId, `exec bash ${FAKE_AGENT}`);
+  await waitFor(
+    () => seen.agents.get(paneId)?.herdr.agent === "omp",
+    "the new agent",
+  );
 
   const report = (state: string) =>
     herdr(
@@ -171,17 +191,16 @@ test("a new agent and its status change reach the SSE stream", async () => {
       "--source",
       "custom:smoke",
       "--agent",
-      "smoke-bot",
+      "omp",
       "--state",
       state,
     );
 
   await report("idle");
   await waitFor(
-    () => seen.agents.get(paneId)?.herdr.agent === "smoke-bot",
-    "the new agent",
+    () => seen.agents.get(paneId)?.herdr.agent_status === "idle",
+    "the reported state",
   );
-  expect(seen.agents.get(paneId)?.herdr.agent_status).toBe("idle");
 
   await report("working");
   await waitFor(
@@ -189,4 +208,42 @@ test("a new agent and its status change reach the SSE stream", async () => {
     "the status change",
   );
   expect(seen.agents.get(paneId)?.lastActivity).not.toBeNull();
+}, 40_000);
+
+test("prompt, keys, and focus reach the agent through the HTTP API", async () => {
+  const base = dashboard?.url;
+  if (!base) throw new Error("no dashboard");
+  const post = (action: string, body: object, origin = base.origin) =>
+    fetch(new URL(`api/agents/local/${paneId}/${action}`, base), {
+      method: "POST",
+      headers: { Origin: origin, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const screen = async () => {
+    const res = await fetch(new URL(`api/agents/local/${paneId}/screen`, base));
+    return ((await res.json()) as { text: string }).text;
+  };
+
+  expect((await post("prompt", { text: "hello from smoke" })).status).toBe(200);
+  await waitFor(
+    async () => (await screen()).includes("got: hello from smoke"),
+    "the prompt",
+  );
+
+  expect((await post("keys", { keys: ["x", "Y", "enter"] })).status).toBe(200);
+  await waitFor(async () => (await screen()).includes("got: xY"), "the keys");
+
+  await herdr("workspace", "focus", otherWorkspace);
+  expect((await post("focus", {})).status).toBe(200);
+  const snapshot = await herdr("api", "snapshot");
+  expect(snapshot.result.snapshot.focused_pane_id).toBe(paneId);
+
+  // Another site's page gets no further than the Origin check.
+  const evil = await post(
+    "prompt",
+    { text: "rm -rf ~" },
+    "https://evil.example",
+  );
+  expect(evil.status).toBe(403);
+  expect(await screen()).not.toContain("rm -rf");
 }, 40_000);

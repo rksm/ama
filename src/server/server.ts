@@ -1,8 +1,11 @@
-// The HTTP server: the page, the full state, and the SSE stream of changes.
+// The HTTP server: the page, the full state, the SSE stream of changes, and
+// the agent actions.
 
 import type { Server } from "bun";
 import * as herdr from "../herdr/client.ts";
 import page from "../page/index.html";
+import { handleAgentRequest } from "./actions.ts";
+import { checkHost } from "./checks.ts";
 import { follow } from "./live.ts";
 import { type Change, Store } from "./state.ts";
 
@@ -26,12 +29,17 @@ export function startDashboard({ targets, port, staleDays }: DashboardOptions) {
     port,
     // `bun build --production` sets NODE_ENV. A built server then serves the bundled page.
     development: process.env.NODE_ENV !== "production",
+    // The largest body is a prompt of at most 20,000 characters.
+    maxRequestBodySize: 1024 * 1024,
     routes: {
       "/": page,
       "/api/state": (req, server) =>
-        checkHost(req, server) ?? Response.json(store.state()),
+        checkHost(req, server.port) ?? Response.json(store.state()),
       "/api/events": (req, server) =>
-        checkHost(req, server) ?? eventStream(req, server, store),
+        checkHost(req, server.port) ?? eventStream(req, server, store),
+      "/api/agents/:machine/:pane/:action": (req, server) =>
+        checkHost(req, server.port) ??
+        handleAgentRequest(req, req.params, store, targets, herdr),
     },
     fetch: () => new Response("Not found", { status: 404 }),
   });
@@ -43,23 +51,6 @@ export function startDashboard({ targets, port, staleDays }: DashboardOptions) {
       server.stop(true);
     },
   };
-}
-
-/**
- * Rejects requests whose Host header is not this server. This keeps a web
- * page from reading the dashboard through DNS rebinding.
- */
-function checkHost(
-  req: Request,
-  server: Server<undefined>,
-): Response | undefined {
-  const host = req.headers.get("host");
-  if (
-    host === `127.0.0.1:${server.port}` ||
-    host === `localhost:${server.port}`
-  )
-    return undefined;
-  return new Response("Forbidden host", { status: 403 });
 }
 
 /** Sends the full state, then each change, as Server-Sent Events. */

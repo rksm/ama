@@ -260,7 +260,9 @@ function rowHtml(row: Row): string {
     row.date === null
       ? `<span class="muted">—</span>`
       : `${when(row.date)}<br><span class="age">${age(row.date)}</span>`;
-  // Step 5 adds the progress mark, the "outdated" tag, and the Refresh button per row; step 6 adds the actions.
+  const ids = `data-machine="${esc(row.target.id)}" data-pane="${esc(herdr.pane_id)}"`;
+  const answerOrPrompt = herdr.agent_status === "blocked" ? "Answer" : "Prompt";
+  // Step 5 adds the progress mark, the "outdated" tag, and the Refresh button per row.
   return `<tr class="${classes}">
     <td data-label="Status">${badge(row.status)}<span class="tag" title="Herdr state">${esc(herdr.agent_status)}</span></td>
     <td data-label="Workspace">${esc(row.workspace)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}</td>
@@ -268,6 +270,7 @@ function rowHtml(row: Row): string {
     <td data-label="What it works on">${work}</td>
     <td data-label="Last activity" class="when">${date}${stale ? `<span class="tag">stale</span>` : ""}</td>
     <td data-label="State and next step" class="note">${note}</td>
+    <td data-label="Actions" class="actions"><button type="button" data-act="focus" ${ids}>Focus</button> <button type="button" data-act="open" ${ids}>${answerOrPrompt}</button></td>
   </tr>`;
 }
 
@@ -279,12 +282,12 @@ function groupHtml(key: string, rows: Row[]): string {
     .map(([s, n]) => `${n} ${STATUS[s].label.toLowerCase()}`)
     .join(", ");
   // Step 5 adds the workspace's AI line and its Refresh button here.
-  return `<tr class="group"><td colspan="6">${esc(key)}<span class="meta">${counts}</span></td></tr>`;
+  return `<tr class="group"><td colspan="7">${esc(key)}<span class="meta">${counts}</span></td></tr>`;
 }
 
 function bodyHtml(rows: Row[]): string {
   if (!rows.length)
-    return `<tr><td colspan="6" class="empty">No agents match these filters.</td></tr>`;
+    return `<tr><td colspan="7" class="empty">No agents match these filters.</td></tr>`;
   if (view.group === "none") return rows.map(rowHtml).join("");
   // Groups keep the order of their first row, so they follow the chosen sort.
   const groups = new Map<string, Row[]>();
@@ -335,7 +338,16 @@ let shownMachineOptions = "";
 function render(): void {
   const rows = allRows();
   const shown = visible(rows).sort(COMPARE[view.sort]);
+  // The table is rebuilt, so put the keyboard focus back on the same row button.
+  const focused = byId("rows").contains(document.activeElement)
+    ? (document.activeElement as HTMLElement).dataset
+    : undefined;
   byId("rows").innerHTML = bodyHtml(shown);
+  if (focused?.act && focused.machine && focused.pane) {
+    const selector = `button[data-act="${focused.act}"][data-machine="${CSS.escape(focused.machine)}"][data-pane="${CSS.escape(focused.pane)}"]`;
+    byId("rows").querySelector<HTMLElement>(selector)?.focus();
+  }
+  updatePanel();
 
   byId("chips").innerHTML = ALL_STATUSES.map(
     (s) =>
@@ -395,7 +407,8 @@ function render(): void {
   save();
 }
 
-// lessismore: every change re-renders the whole table. Revisit when rows get inputs (step 6), since a re-render loses typed text.
+// Every change rebuilds the whole table. Nothing in it holds typed text: that
+// lives in the agent panel below, outside the table.
 let renderQueued = false;
 function scheduleRender(): void {
   if (renderQueued) return;
@@ -469,5 +482,155 @@ for (const th of document.querySelectorAll<HTMLElement>("th.sortable")) {
     render();
   });
 }
+
+// ---------------------------------------------------------------------------
+// Agent actions and the agent panel
+
+/** The agent the panel shows. `blocked` remembers its last state, to load the screen when it becomes blocked. */
+let panel: { machine: string; pane: string; blocked: boolean } | null = null;
+/** Unsent prompts, per agent. */
+const drafts = new Map<string, string>();
+
+const panelKey = () => (panel ? `${panel.machine}/${panel.pane}` : "");
+
+function agentUrl(machine: string, pane: string, action: string): string {
+  return `/api/agents/${encodeURIComponent(machine)}/${encodeURIComponent(pane)}/${action}`;
+}
+
+/** Sends an action. Returns the error, or undefined when it worked. */
+async function act(
+  machine: string,
+  pane: string,
+  action: "prompt" | "keys" | "focus",
+  body: object = {},
+): Promise<string | undefined> {
+  try {
+    const res = await fetch(agentUrl(machine, pane, action), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (res.ok) return undefined;
+    const reply = await res.json().catch(() => undefined);
+    return reply?.error ?? `HTTP ${res.status}`;
+  } catch (err) {
+    return String(err);
+  }
+}
+
+function openPanel(machine: string, pane: string): void {
+  panel = { machine, pane, blocked: false };
+  byId<HTMLTextAreaElement>("panel-prompt").value =
+    drafts.get(panelKey()) ?? "";
+  byId("panel-screen").textContent = "";
+  byId("panel-result").textContent = "";
+  byId<HTMLDialogElement>("panel").show();
+  updatePanel();
+  const blocked = panel.blocked;
+  byId(blocked ? "panel-keys" : "panel-prompt").focus();
+}
+
+function closePanel(): void {
+  panel = null;
+  byId<HTMLDialogElement>("panel").close();
+}
+
+/** Shows the panel's agent as it is now. Runs on every render. */
+function updatePanel(): void {
+  if (!panel) return;
+  const target = targets.get(panel.machine);
+  const agent = target?.agents.get(panel.pane);
+  const workspace = target?.info.workspaces.find(
+    (w) => w.id === agent?.herdr.workspace_id,
+  );
+  const name = agent?.herdr.name ? ` (${agent.herdr.name})` : "";
+  byId("panel-title").textContent =
+    `${workspace?.label ?? target?.info.label ?? ""} · ${panel.pane}${name}`;
+  byId("panel-sub").innerHTML = agent
+    ? `${badge(statusOf(agent))}<span class="tag">${esc(agent.herdr.agent_status)}</span> ${esc(target?.info.label)}`
+    : "This agent is gone.";
+  const blocked = agent?.herdr.agent_status === "blocked";
+  byId("panel-answer").hidden = !blocked;
+  byId("panel-prompt-form").hidden = !agent || blocked;
+  if (blocked && !panel.blocked) loadScreen();
+  panel.blocked = blocked;
+}
+
+async function loadScreen(): Promise<void> {
+  if (!panel) return;
+  const key = panelKey();
+  const { machine, pane } = panel;
+  let text: string;
+  try {
+    const res = await fetch(agentUrl(machine, pane, "screen"));
+    const reply = await res.json();
+    text = res.ok ? reply.text : `Could not read the screen: ${reply.error}`;
+  } catch (err) {
+    text = `Could not read the screen: ${err}`;
+  }
+  if (panelKey() === key) byId("panel-screen").textContent = text;
+}
+
+async function sendKeys(keys: string[]): Promise<void> {
+  if (!panel) return;
+  const error = await act(panel.machine, panel.pane, "keys", { keys });
+  byId("panel-result").textContent = error ?? `Sent ${keys.join(" ")}.`;
+  // Give the agent a moment to redraw before reading its screen again.
+  setTimeout(loadScreen, 500);
+}
+
+byId("rows").addEventListener("click", async (e) => {
+  const button = (e.target as HTMLElement).closest<HTMLElement>(
+    "button[data-act]",
+  );
+  const { act: action, machine, pane } = button?.dataset ?? {};
+  if (!machine || !pane) return;
+  if (action === "open") return openPanel(machine, pane);
+  const error = await act(machine, pane, "focus");
+  byId("notice").textContent = error ? `Focus failed: ${error}` : "";
+});
+
+byId("panel-close").addEventListener("click", closePanel);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && panel) closePanel();
+});
+byId("panel-reload").addEventListener("click", loadScreen);
+byId("panel-keybuttons").addEventListener("click", (e) => {
+  const key = (e.target as HTMLElement).closest<HTMLElement>("button")?.dataset
+    .key;
+  if (key) sendKeys([key]);
+});
+byId("panel-keys-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const input = byId<HTMLInputElement>("panel-keys");
+  const keys = input.value.trim().split(/\s+/).filter(Boolean);
+  if (!keys.length) return;
+  input.value = "";
+  sendKeys(keys);
+});
+
+const promptBox = byId<HTMLTextAreaElement>("panel-prompt");
+promptBox.addEventListener("input", () => {
+  if (panel) drafts.set(panelKey(), promptBox.value);
+});
+promptBox.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+    e.preventDefault();
+    byId<HTMLFormElement>("panel-prompt-form").requestSubmit();
+  }
+});
+byId("panel-prompt-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!panel || !promptBox.value.trim()) return;
+  const key = panelKey();
+  const error = await act(panel.machine, panel.pane, "prompt", {
+    text: promptBox.value,
+  });
+  if (!error) {
+    drafts.delete(key);
+    if (panelKey() === key) promptBox.value = "";
+  }
+  byId("panel-result").textContent = error ?? "Sent.";
+});
 
 render();

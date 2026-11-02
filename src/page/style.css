@@ -313,6 +313,86 @@ td.pane .name {
   text-align: center;
   color: var(--muted);
 }
+td.actions {
+  white-space: nowrap;
+}
+.actions button,
+.panel button {
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+.notice:empty {
+  display: none;
+}
+.notice {
+  color: var(--blocked);
+  margin: 0 0 12px;
+}
+
+.panel {
+  position: fixed;
+  inset: auto 16px 16px auto;
+  margin: 0;
+  width: min(640px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  z-index: 10;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
+}
+.panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.panel-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+}
+.panel textarea,
+.panel input {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+.panel textarea {
+  width: 100%;
+  resize: vertical;
+}
+.panel input {
+  flex: 1 1 200px;
+}
+#panel-screen {
+  background: var(--code-bg);
+  border-radius: 6px;
+  padding: 8px;
+  margin: 0;
+  max-height: 40vh;
+  overflow: auto;
+  font-size: 12px;
+}
+#panel-result:empty {
+  display: none;
+}
+
 footer {
   color: var(--muted);
   font-size: 12px;

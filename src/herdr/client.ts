@@ -6,7 +6,10 @@
 // bridge resolves the session the way the herdr CLI does. Herdr answers one
 // request per connection, so each request starts its own bridge.
 //
-// Every method this module calls only reads state.
+// The live state only reads. The agent actions at the end of this file write
+// to Herdr; only src/server/actions.ts calls them, after it checked the
+// request and its input. Their input travels as JSON on the bridge's stdin,
+// never on a command line.
 
 export type AgentStatus = "idle" | "working" | "blocked" | "done" | "unknown";
 
@@ -118,6 +121,59 @@ export async function listAgents(target: Target): Promise<HerdrAgent[]> {
   if (!Array.isArray(result.agents))
     throw new Error("agent.list: agents missing");
   return result.agents as HerdrAgent[];
+}
+
+/** The text that the agent's pane shows now. */
+export async function readScreen(
+  target: Target,
+  paneId: string,
+): Promise<string> {
+  const params = { target: paneId, source: "visible" };
+  const result = expectType(
+    await request(target, "agent.read", params),
+    "pane_read",
+  );
+  const read = result.read as { text?: unknown } | undefined;
+  if (typeof read?.text !== "string")
+    throw new Error("agent.read: text missing");
+  return read.text;
+}
+
+// The agent actions. They write to Herdr.
+
+/** Types `text` into the agent and presses Enter. Herdr refuses while the agent is blocked. */
+export async function promptAgent(
+  target: Target,
+  paneId: string,
+  text: string,
+): Promise<void> {
+  const result = await request(target, "agent.prompt", {
+    target: paneId,
+    text,
+  });
+  expectType(result, "agent_prompted");
+}
+
+export async function sendKeys(
+  target: Target,
+  paneId: string,
+  keys: string[],
+): Promise<void> {
+  expectType(
+    await request(target, "agent.send_keys", { target: paneId, keys }),
+    "ok",
+  );
+}
+
+/** Shows the agent's pane in the Herdr client. */
+export async function focusAgent(
+  target: Target,
+  paneId: string,
+): Promise<void> {
+  expectType(
+    await request(target, "agent.focus", { target: paneId }),
+    "agent_info",
+  );
 }
 
 /**

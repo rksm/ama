@@ -91,6 +91,10 @@ export class Store {
     return { staleDays: this.staleDays, targets };
   }
 
+  agent(targetId: string, paneId: string): AgentView | undefined {
+    return this.targets.get(targetId)?.agents.get(paneId);
+  }
+
   /** Calls `listener` with each change until the returned function is called. */
   listen(listener: (change: Change) => void): () => void {
     this.listeners.add(listener);
