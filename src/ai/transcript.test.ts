@@ -1,8 +1,11 @@
 import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type Agent,
   buildExcerpt,
+  claudeMessages,
   type Message,
   readTranscript,
 } from "./transcript.ts";
@@ -22,6 +25,10 @@ function agent(name: string, kind: string, value: string): Agent {
 }
 
 test("claude: real prompts and replies, latest real time", async () => {
+  // The fixture also holds what must not show up: tool calls and output,
+  // skill text, a task notification, a sidechain, a message from another
+  // Claude session, an interruption, a local /copy command, a synthetic
+  // reply, and a cut last line.
   const claude = agent("claude", "id", "11111111-1111-4111-8111-111111111111");
   expect(await readTranscript(claude, machine)).toEqual({
     // Not the synthetic entry at 12:00, not the last line at 10:04:50.
@@ -29,6 +36,8 @@ test("claude: real prompts and replies, latest real time", async () => {
     excerpt: [
       "User:\nAdd a dark mode to the settings page.",
       "Agent:\nI'll look at the settings page first.",
+      // Typed while the agent worked, so queued.
+      "User:\nAlso keep the colors of the logo.",
       "User:\n/review the theme toggle",
       "Agent:\nThe toggle works. PR: https://github.com/example/app/pull/7",
       "Agent:\nShould I merge it?",
@@ -64,7 +73,7 @@ test("pi: the active branch only", async () => {
     excerpt: [
       "User:\nPlan the database migration.",
       "Agent:\nHere is a plan in three steps.",
-      "User:\nWrite step one.",
+      "User:\n/skill:writer Write step one.",
       "Agent:\nStep one is written.",
     ].join("\n\n"),
   });
@@ -93,10 +102,40 @@ test("no transcript: unknown agent, no session, or no file", async () => {
   expect(
     await readTranscript(agent("claude", "id", "missing"), machine),
   ).toEqual(none);
-  // Quotes keep a hostile session value from running as shell code.
-  expect(
-    await readTranscript(agent("pi", "path", "x'; echo hi; '"), null),
-  ).toEqual(none);
+  // A path must be absolute, and an ID must not leave its folder.
+  expect(await readTranscript(agent("pi", "path", "-t"), null)).toEqual(none);
+  const outside = agent(
+    "claude",
+    "id",
+    "../-tmp-demo/11111111-1111-4111-8111-111111111111",
+  );
+  expect(await readTranscript(outside, machine)).toEqual(none);
+});
+
+test("a hostile session value does not run as shell code", async () => {
+  const marker = join(tmpdir(), `herdr-dashboard-test-${process.pid}`);
+  // The first would run without quotes, the second with quotes that a
+  // quote inside the value can end.
+  for (const value of [
+    `/x; touch ${marker}-1; ls /x`,
+    `/x'; touch ${marker}-2; '`,
+  ]) {
+    expect(await readTranscript(agent("pi", "path", value), null)).toEqual({
+      lastActivity: null,
+      excerpt: null,
+    });
+  }
+  expect(existsSync(`${marker}-1`) || existsSync(`${marker}-2`)).toBe(false);
+});
+
+test("claude: a prompt that only mentions a command tag stays as typed", () => {
+  const text = "Why keep <command-name>/copy</command-name> lines?";
+  const entry = {
+    type: "user",
+    origin: { kind: "human" },
+    message: { content: text },
+  };
+  expect(claudeMessages([entry]).map((m) => m.text)).toEqual([text]);
 });
 
 test("a failing remote command is an error, not a missing transcript", async () => {
@@ -128,14 +167,23 @@ test("excerpt: last three prompts, then the newest replies up to 12k", () => {
   expect(excerpt.startsWith("[…]\n\nUser:\nprompt 3")).toBe(true);
 });
 
-test("excerpt: clips a long message at both ends", () => {
-  const long = `start ${"y".repeat(10_000)} end`;
+test("excerpt: clips a long message at both ends, between words", () => {
+  const long = `start ${"word ".repeat(2_000)}end`;
   const excerpt =
     buildExcerpt([{ role: "assistant", text: long, time: null }]) ?? "";
   expect(excerpt.length).toBeLessThan(3_100);
   expect(excerpt).toStartWith("Agent:\nstart");
   expect(excerpt).toEndWith("end");
-  expect(excerpt).toContain("\n[…]\n");
+  expect(excerpt).toMatch(/word \n\[…\]\n word/);
+});
+
+test("excerpt: never keeps a URL cut short", () => {
+  const url = "https://github.com/example/app/pull/1234";
+  // The URL crosses the cut after 1,500 characters.
+  const long = `${"a".repeat(1_480)} ${url} ${"b ".repeat(2_000)}${url}`;
+  const excerpt =
+    buildExcerpt([{ role: "assistant", text: long, time: null }]) ?? "";
+  expect(excerpt.match(/https:\S*/g)).toEqual([url]);
 });
 
 test("excerpt: nothing to show", () => {

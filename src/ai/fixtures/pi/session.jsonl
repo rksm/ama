@@ -4,7 +4,7 @@
 {"type":"message","id":"a3","parentId":"a2","timestamp":"2026-10-29T08:00:20.000Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Three steps."},{"type":"text","text":"Here is a plan in three steps."}]}}
 {"type":"message","id":"b1","parentId":"a3","timestamp":"2026-10-29T08:01:00.000Z","message":{"role":"user","content":[{"type":"text","text":"Use a single step instead."}]}}
 {"type":"message","id":"b2","parentId":"b1","timestamp":"2026-10-29T08:01:30.000Z","message":{"role":"assistant","content":[{"type":"text","text":"One step it is."}]}}
-{"type":"message","id":"c1","parentId":"a3","timestamp":"2026-10-29T08:02:00.000Z","message":{"role":"user","content":[{"type":"text","text":"Write step one."}]}}
+{"type":"message","id":"c1","parentId":"a3","timestamp":"2026-10-29T08:02:00.000Z","message":{"role":"user","content":[{"type":"text","text":"<skill name=\"writer\" location=\"/tmp/skills/writer/SKILL.md\">\nWrite in short sentences.\n</skill>\n\nWrite step one."}]}}
 {"type":"message","id":"c2","parentId":"c1","timestamp":"2026-10-29T08:02:10.000Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"t1","name":"write","arguments":{}}]}}
 {"type":"message","id":"c3","parentId":"c2","timestamp":"2026-10-29T08:02:11.000Z","message":{"role":"toolResult","content":[{"type":"text","text":"written"}]}}
 {"type":"message","id":"c4","parentId":"c3","timestamp":"2026-10-29T08:02:30.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Step one is written."}]}}

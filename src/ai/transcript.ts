@@ -38,15 +38,22 @@ export async function readTranscript(
   const session = agent.agent_session;
   const format = session && FORMATS[session.agent];
   if (!session || !format) return NO_TRANSCRIPT;
+  // Agents report their own session reference to Herdr, so check it: a path
+  // must be absolute, and an ID must not leave its folder.
+  const { kind, value } = session;
+  if (kind === "path" ? !value.startsWith("/") : value.includes("/")) {
+    return NO_TRANSCRIPT;
+  }
   const paths =
-    session.kind === "path"
-      ? [shellQuote(session.value)]
-      : format.paths?.(shellQuote(session.value));
+    kind === "path" ? [shellQuote(value)] : format.paths?.(shellQuote(value));
   if (!paths) return NO_TRANSCRIPT;
 
-  // One script finds and prints the newest matching file. It runs the same
-  // way here and on a remote machine, where it reaches `sh` through SSH.
-  const script = `f=$(ls -t ${paths.join(" ")} 2>/dev/null | head -n 1); [ -n "$f" ] && exec cat "$f"`;
+  // One script finds the newest matching file and prints its end. It runs
+  // the same way here and on a remote machine, where it reaches `sh` through
+  // SSH. Codex rollouts can reach hundreds of MB, but the recent messages sit
+  // at the end. The cut first line does not parse and is skipped, and a Pi
+  // branch ends where its older entries were cut off.
+  const script = `f=$(ls -t ${paths.join(" ")} 2>/dev/null | head -n 1); [ -n "$f" ] && exec tail -c ${TAIL_BYTES} "$f"`;
   const proc = Bun.spawn([...(ssh ?? []), "sh", "-s"], {
     stdin: new Blob([script]),
     stdout: "pipe",
@@ -71,8 +78,9 @@ export async function readTranscript(
   };
 }
 
-// lessismore: reads the whole transcript, up to a few MB for long Claude
-// sessions. Revisit when remote reads get slow.
+// lessismore: reads only the last 8 MB, so a long session can lose prompts
+// older than that. Revisit when excerpts miss the task an agent works on.
+const TAIL_BYTES = 8_000_000;
 
 type Format = {
   /** Shell globs, from the home folder, for a session ID that is already quoted. */
@@ -123,18 +131,37 @@ type ClaudeEntry = {
   isCompactSummary?: boolean;
   origin?: { kind?: string } | null;
   message?: { model?: string; content?: Content };
+  attachment?: {
+    type?: string;
+    commandMode?: string;
+    origin?: { kind?: string } | null;
+    prompt?: Content;
+  };
 };
 
 // User entries that Claude Code writes itself: command output, shell
-// escapes, reminders, interruptions, and the summary after a compaction.
-// A local command such as /copy or /model starts with <command-name> and
-// never reaches the agent. A skill command starts with <command-message>.
+// escapes, reminders, interruptions, messages from other Claude sessions,
+// and the summary after a compaction. A local command such as /copy or
+// /model starts with <command-name> and never reaches the agent.
 const CLAUDE_INJECTED =
-  /^(<(task-notification|local-command-[a-z]+|bash-[a-z]+|system-reminder|command-name)>|\[Request interrupted|This session is being continued)/;
+  /^(<(task-notification|local-command-[a-z]+|bash-[a-z]+|system-reminder|command-name)>|\[Request interrupted|This session is being continued|Another Claude session sent a message)/;
 
 export function claudeMessages(entries: ClaudeEntry[]): Message[] {
   const messages: Message[] = [];
   for (const e of entries) {
+    // A prompt typed while the agent works arrives as a queued command.
+    const queued = e.attachment;
+    if (
+      e.type === "attachment" &&
+      queued?.type === "queued_command" &&
+      queued.commandMode === "prompt" &&
+      queued.origin?.kind === "human"
+    ) {
+      const text = textOf(queued.prompt);
+      if (text)
+        messages.push({ role: "user", text, time: e.timestamp ?? null });
+      continue;
+    }
     const role = e.type;
     if (role !== "user" && role !== "assistant") continue;
     if (e.isMeta || e.isSidechain || e.isCompactSummary) continue;
@@ -147,10 +174,11 @@ export function claudeMessages(entries: ClaudeEntry[]): Message[] {
       // agents are not the user. Older entries have no origin.
       if (e.origin && e.origin.kind !== "human") continue;
       if (CLAUDE_INJECTED.test(text)) continue;
-      const command = text.match(/<command-name>(.*?)<\/command-name>/s);
-      if (command) {
+      // A skill command, shown as "/name args".
+      if (text.startsWith("<command-message>")) {
+        const name = text.match(/<command-name>(.*?)<\/command-name>/s);
         const args = text.match(/<command-args>(.*?)<\/command-args>/s);
-        text = `${command[1]} ${args?.[1] ?? ""}`.trim();
+        text = `${name?.[1] ?? ""} ${args?.[1] ?? ""}`.trim();
       }
     }
     if (text) messages.push({ role, text, time: e.timestamp ?? null });
@@ -216,7 +244,10 @@ export function piMessages(entries: PiEntry[]): Message[] {
   const messages: Message[] = [];
   for (const e of [...branch].reverse()) {
     const role = e.message?.role;
-    const text = textOf(e.message?.content);
+    // Pi writes a /skill: call as the whole skill text, then the arguments.
+    const text = textOf(e.message?.content)
+      .replace(/^<skill name="([^"]*)"[^>]*>[\s\S]*?<\/skill>\s*/, "/skill:$1 ")
+      .trim();
     if (
       e.type === "message" &&
       (role === "user" || role === "assistant") &&
@@ -310,8 +341,12 @@ export function buildExcerpt(messages: Message[]): string | null {
 
 function clip(text: string, max: number): string {
   if (text.length <= max) return text;
+  // Cut between words, so that no URL gets cut short and still passes the
+  // link filter.
   const half = Math.floor(max / 2);
-  return `${text.slice(0, half)}\n[…]\n${text.slice(-half)}`;
+  const head = text.slice(0, half).replace(/\S*$/, "");
+  const tail = text.slice(-half).replace(/^\S*/, "");
+  return `${head}\n[…]\n${tail}`;
 }
 
 function shellQuote(s: string): string {
