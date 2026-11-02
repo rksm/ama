@@ -1,0 +1,286 @@
+import { describe, expect, test } from "bun:test";
+import {
+  type Context,
+  type KeyPress,
+  keepSelection,
+  keyName,
+  lookup,
+  matchesWords,
+  move,
+  SECTIONS,
+  type ShownRow,
+} from "./keys.ts";
+
+const press = (key: string, mods: Partial<KeyPress> = {}): KeyPress => ({
+  key,
+  code: "",
+  ctrlKey: false,
+  altKey: false,
+  shiftKey: false,
+  metaKey: false,
+  isComposing: false,
+  ...mods,
+});
+
+/** The key name outside a text field. */
+const name = (key: string, mods: Partial<KeyPress> = {}) =>
+  keyName(press(key, mods), false);
+
+describe("keyName", () => {
+  test("a printable key is its character, with Shift in it", () => {
+    expect(name("n")).toBe("n");
+    expect(name("N", { shiftKey: true })).toBe("N");
+    expect(name("?", { shiftKey: true })).toBe("?");
+    expect(name("<", { shiftKey: true, altKey: true })).toBe("M-<");
+  });
+
+  test("Ctrl and Alt come first, in Emacs order", () => {
+    expect(name("n", { ctrlKey: true })).toBe("C-n");
+    expect(name("x", { altKey: true })).toBe("M-x");
+    expect(name("x", { ctrlKey: true, altKey: true })).toBe("C-M-x");
+  });
+
+  test("named keys, with Shift spelled out", () => {
+    expect(name("Enter")).toBe("RET");
+    expect(name("Enter", { ctrlKey: true })).toBe("C-RET");
+    expect(name("Tab")).toBe("TAB");
+    expect(name("Tab", { shiftKey: true })).toBe("S-TAB");
+    expect(name(" ")).toBe("SPC");
+    expect(name("Escape")).toBe("ESC");
+    expect(name("ArrowDown")).toBe("↓");
+    expect(name("PageUp")).toBe("PgUp");
+    expect(name("F5")).toBe("F5");
+  });
+
+  test("Meta (Cmd) is super, s-", () => {
+    expect(name("Enter", { metaKey: true })).toBe("s-RET");
+    expect(name("c", { metaKey: true })).toBe("s-c");
+    expect(name("Enter", { ctrlKey: true, metaKey: true })).toBe("C-s-RET");
+  });
+
+  test("Option on macOS composes, so its letters come from the key's place", () => {
+    const option = { altKey: true, code: "KeyX" };
+    expect(name("≈", option)).toBe("M-x");
+    expect(name("˛", { ...option, shiftKey: true })).toBe("M-X");
+    expect(name("Dead", { altKey: true, code: "KeyN" })).toBe("M-n");
+  });
+
+  test("in a text field, Option types as usual", () => {
+    const option = press("Dead", { altKey: true, code: "KeyN" });
+    expect(keyName(option, true)).toBe("M-Dead");
+    expect(keyName(press("≈", { altKey: true, code: "KeyX" }), true)).toBe(
+      "M-≈",
+    );
+  });
+
+  test("Alt on Linux keeps the typed character", () => {
+    expect(name("x", { altKey: true, code: "KeyX" })).toBe("M-x");
+    const shifted = { altKey: true, shiftKey: true, code: "Comma" };
+    expect(name("<", shifted)).toBe("M-<");
+  });
+
+  test("modifiers alone and composing keys have no name", () => {
+    expect(name("Control", { ctrlKey: true })).toBeUndefined();
+    expect(name("Shift", { shiftKey: true })).toBeUndefined();
+    expect(name("Meta", { metaKey: true })).toBeUndefined();
+    expect(name("a", { isComposing: true })).toBeUndefined();
+  });
+});
+
+describe("the binding table", () => {
+  // The contexts that apply together, as the page picks them.
+  const ACTIVE: Context[][] = [
+    ["list", "everywhere"],
+    ["panel", "everywhere"],
+  ];
+
+  test("no sequence is bound twice, or starts another, where both apply", () => {
+    for (const contexts of ACTIVE) {
+      const sequences = SECTIONS.filter((s) =>
+        contexts.includes(s.context),
+      ).flatMap((s) => s.commands.flatMap((c) => [...c.keys]));
+      expect(new Set(sequences).size).toBe(sequences.length);
+      for (const a of sequences) {
+        expect(sequences.filter((b) => b.startsWith(`${a} `))).toEqual([]);
+      }
+    }
+  });
+
+  test("every command has its own name", () => {
+    const names = SECTIONS.flatMap((s) => s.commands.map((c) => c.name));
+    expect(new Set(names).size).toBe(names.length);
+  });
+});
+
+describe("lookup", () => {
+  const LIST: Context[] = ["list", "everywhere"];
+  const PANEL: Context[] = ["panel", "everywhere"];
+  const TEXT: Context[] = ["everywhere"];
+
+  test("a bound key runs its command", () => {
+    expect(lookup([], "n", LIST)).toEqual({
+      type: "run",
+      command: "next-row",
+      arg: false,
+    });
+    expect(lookup([], "M-x", TEXT)).toEqual({
+      type: "run",
+      command: "palette",
+      arg: false,
+    });
+  });
+
+  test("a key means what its context says", () => {
+    expect(lookup([], "M-n", LIST)).toMatchObject({ command: "next-group" });
+    expect(lookup([], "M-n", PANEL)).toMatchObject({ command: "next-agent" });
+    expect(lookup([], "n", TEXT)).toEqual({ type: "unbound" });
+    expect(lookup([], "TAB", PANEL)).toEqual({ type: "unbound" });
+  });
+
+  test("a key that starts no binding stays with the browser", () => {
+    expect(lookup([], "C-f", LIST)).toEqual({ type: "unbound" });
+    expect(lookup([], "s-c", PANEL)).toEqual({ type: "unbound" });
+    // C-c copies in the list. Only the panel has C-c C-c.
+    expect(lookup([], "C-c", LIST)).toEqual({ type: "unbound" });
+  });
+
+  test("a prefix waits, and lists the keys that can follow", () => {
+    expect(lookup([], "C-x", LIST)).toEqual({
+      type: "prefix",
+      next: [{ key: "n", label: "+prefix" }],
+    });
+    expect(lookup(["C-x"], "n", LIST)).toEqual({
+      type: "prefix",
+      next: [
+        { key: "s", label: "Narrow to the row's workspace" },
+        { key: "w", label: "Widen: all machines and workspaces, no search" },
+      ],
+    });
+    expect(lookup(["C-x", "n"], "s", LIST)).toMatchObject({
+      command: "narrow",
+    });
+    expect(lookup([], "C-c", PANEL)).toMatchObject({ type: "prefix" });
+    expect(lookup(["C-c"], "C-c", PANEL)).toMatchObject({ command: "send" });
+    expect(lookup([], "s-RET", PANEL)).toMatchObject({ command: "send" });
+  });
+
+  test("a pending prefix and a key that binds nothing are undefined", () => {
+    expect(lookup(["C-x"], "z", LIST)).toEqual({ type: "undefined" });
+    expect(lookup(["t"], "q", LIST)).toEqual({ type: "undefined" });
+  });
+
+  test("C-g and ESC quit a pending sequence", () => {
+    expect(lookup(["C-x", "n"], "C-g", LIST)).toEqual({ type: "quit" });
+    expect(lookup(["C-u"], "ESC", LIST)).toEqual({ type: "quit" });
+    expect(lookup([], "ESC", LIST)).toMatchObject({ command: "cancel" });
+  });
+
+  test("C-u waits and goes to the command after it", () => {
+    expect(lookup([], "C-u", LIST)).toEqual({ type: "prefix", next: [] });
+    expect(lookup(["C-u"], "g", LIST)).toEqual({
+      type: "run",
+      command: "refresh-all",
+      arg: true,
+    });
+    expect(lookup(["C-u"], "t", LIST)).toMatchObject({ type: "prefix" });
+    expect(lookup(["C-u", "t"], "b", LIST)).toEqual({
+      type: "run",
+      command: "chip-blocked",
+      arg: true,
+    });
+    expect(lookup(["C-u"], "C-u", LIST)).toEqual({ type: "undefined" });
+    expect(lookup(["C-u"], "z", LIST)).toEqual({ type: "undefined" });
+  });
+});
+
+// Two groups, as the table shows them: a header, then its agents.
+const ROWS: ShownRow[] = [
+  { key: "group a", header: true, waiting: false, group: "a" },
+  { key: "agent 1", header: false, waiting: false, group: "a" },
+  { key: "agent 2", header: false, waiting: true, group: "a" },
+  { key: "group b", header: true, waiting: false, group: "b" },
+  { key: "agent 3", header: false, waiting: false, group: "b" },
+  { key: "agent 4", header: false, waiting: true, group: "b" },
+];
+
+describe("move", () => {
+  test("without a selection, every move selects the first row", () => {
+    expect(move(ROWS, undefined, "last-row", 3)).toBe("group a");
+    expect(move(ROWS, "agent gone", "next-waiting", 3)).toBe("group a");
+    expect(move([], undefined, "next-row", 3)).toBeUndefined();
+  });
+
+  test("by row, to the ends, and by screen, without wrapping", () => {
+    expect(move(ROWS, "agent 1", "next-row", 3)).toBe("agent 2");
+    expect(move(ROWS, "agent 1", "previous-row", 3)).toBe("group a");
+    expect(move(ROWS, "group a", "previous-row", 3)).toBe("group a");
+    expect(move(ROWS, "agent 4", "next-row", 3)).toBe("agent 4");
+    expect(move(ROWS, "agent 2", "first-row", 3)).toBe("group a");
+    expect(move(ROWS, "agent 2", "last-row", 3)).toBe("agent 4");
+    expect(move(ROWS, "agent 1", "page-down", 3)).toBe("agent 3");
+    expect(move(ROWS, "agent 3", "page-down", 3)).toBe("agent 4");
+    expect(move(ROWS, "agent 1", "page-up", 3)).toBe("group a");
+  });
+
+  test("by group header", () => {
+    expect(move(ROWS, "agent 1", "next-group", 3)).toBe("group b");
+    expect(move(ROWS, "group b", "next-group", 3)).toBe("group b");
+    expect(move(ROWS, "agent 3", "previous-group", 3)).toBe("group b");
+    expect(move(ROWS, "group b", "previous-group", 3)).toBe("group a");
+    expect(move(ROWS, "agent 4", "group-header", 3)).toBe("group b");
+    expect(move(ROWS, "group b", "group-header", 3)).toBe("group b");
+  });
+
+  test("to agents that wait for Robert, and to agents only", () => {
+    expect(move(ROWS, "group a", "next-waiting", 3)).toBe("agent 2");
+    expect(move(ROWS, "agent 2", "next-waiting", 3)).toBe("agent 4");
+    expect(move(ROWS, "agent 4", "next-waiting", 3)).toBe("agent 4");
+    expect(move(ROWS, "agent 3", "previous-waiting", 3)).toBe("agent 2");
+    expect(move(ROWS, "agent 2", "next-agent", 3)).toBe("agent 3");
+    expect(move(ROWS, "agent 3", "previous-agent", 3)).toBe("agent 2");
+    expect(move(ROWS, "agent 1", "previous-agent", 3)).toBe("agent 1");
+  });
+
+  test("a view without groups has no headers", () => {
+    const flat = ROWS.filter((r) => !r.header);
+    expect(move(flat, "agent 2", "group-header", 3)).toBe("agent 2");
+    expect(move(flat, "agent 2", "next-group", 3)).toBe("agent 2");
+  });
+});
+
+describe("keepSelection", () => {
+  const without = (...keys: string[]) =>
+    ROWS.filter((r) => !keys.includes(r.key));
+
+  test("no selection stays none", () => {
+    expect(keepSelection(ROWS, ROWS, undefined)).toBeUndefined();
+  });
+
+  test("the selection follows its row to a new place", () => {
+    const reordered = [...ROWS].reverse();
+    expect(keepSelection(ROWS, reordered, "agent 2")).toBe("agent 2");
+  });
+
+  test("a folded group's header takes the selection", () => {
+    expect(keepSelection(ROWS, without("agent 3", "agent 4"), "agent 4")).toBe(
+      "group b",
+    );
+  });
+
+  test("otherwise the row now at the old position takes it", () => {
+    expect(keepSelection(ROWS, without("agent 1"), "agent 1")).toBe("agent 2");
+    expect(keepSelection(ROWS, without("agent 4"), "agent 4")).toBe("agent 3");
+    // The group went with its last agent.
+    const lone = ROWS.slice(0, 5);
+    expect(keepSelection(lone, ROWS.slice(0, 3), "agent 3")).toBe("agent 2");
+    expect(keepSelection(ROWS, [], "agent 1")).toBeUndefined();
+  });
+});
+
+test("a palette entry stays when it contains every typed word", () => {
+  expect(matchesWords("Workspace: storm · dashboard", "dash STORM")).toBe(true);
+  expect(matchesWords("Workspace: storm · dashboard", "storm agent-1")).toBe(
+    false,
+  );
+  expect(matchesWords("Theme: Dark", "  ")).toBe(true);
+});

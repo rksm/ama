@@ -96,8 +96,40 @@
       <footer id="footer"></footer>
     </main>
 
+    <!-- The echo area: the keys of a pending sequence and short replies to keys. -->
+    <p id="echo" role="status"></p>
+
+    <!-- The help. main.ts fills it from the binding table in keys.ts. -->
+    <dialog id="help" class="modal help" aria-labelledby="help-title">
+      <form method="dialog" class="panel-head">
+        <strong id="help-title">Keys</strong>
+        <button type="submit" aria-label="Close">✕</button>
+      </form>
+      <div id="help-sections"></div>
+      <p class="muted">
+        In the Close dialog, y closes and n cancels. In the palette, ↑ and ↓ (also C-p and C-n, M-p and M-n) pick an
+        entry, and RET runs it.
+      </p>
+      <p class="muted">C-n works only in a Chrome app window: browsers keep it for a new window. n and ↓ work everywhere.</p>
+    </dialog>
+
+    <!-- The command palette (palette.ts). -->
+    <dialog id="palette" class="modal palette" aria-label="Command palette">
+      <input
+        id="palette-input"
+        role="combobox"
+        aria-controls="palette-list"
+        aria-expanded="true"
+        aria-autocomplete="list"
+        autocomplete="off"
+        autofocus
+      />
+      <!-- biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: ARIA in HTML allows a listbox on ul, and the entries are li. -->
+      <ul id="palette-list" role="listbox"></ul>
+    </dialog>
+
     <!-- The confirmation before closing an agent. Cancel has the focus, so Enter does not close by accident. -->
-    <dialog id="close-dialog" class="confirm" aria-labelledby="close-title">
+    <dialog id="close-dialog" class="modal confirm" aria-labelledby="close-title">
       <form method="dialog">
         <strong id="close-title">Close this agent?</strong>
         <p id="close-work" class="close-work"></p>

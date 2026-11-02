@@ -47,6 +47,8 @@ export interface AgentPanel {
   update(status: AgentStatus | null): void;
   /** Puts the focus in the keys field while the agent is blocked, else in the prompt box. */
   focus(): void;
+  /** Sends the prompt, as the Send button does, while the prompt form shows. */
+  send(): void;
 }
 
 export function createAgentPanel(options: {
@@ -211,6 +213,9 @@ export function createAgentPanel(options: {
     },
     focus() {
       (agent?.blocked ? keysInput : promptBox).focus();
+    },
+    send() {
+      if (!promptForm.hidden) promptForm.requestSubmit();
     },
   };
 }

@@ -21,6 +21,11 @@ test *args: install
 smoke: install
     for v in $(env | grep -o '^HERDR_[A-Za-z0-9_]*'); do unset "$v"; done; bun test ./test/smoke.ts
 
+# Press the page's keys in headless Chrome, against a throwaway Herdr session.
+# Like smoke, it runs without any HERDR_* variable.
+keys: install
+    for v in $(env | grep -o '^HERDR_[A-Za-z0-9_]*'); do unset "$v"; done; bun test ./test/keys.ts
+
 # Check types, lint, and formatting.
 check: install
     tsc --noEmit

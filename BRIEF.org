@@ -163,6 +163,58 @@ One module, =src/view/view.ts=, holds the view: the merged status, the filters, 
 
 List agents only. Plain shells, editors, and servers do not appear.
 
+** Keyboard
+
+Keys drive the whole page, in the style of an Emacs list buffer such as dired, ibuffer, magit, or org-agenda: plain letters act on the selected row, and Emacs chords are extra names for the same commands. =docs/keys.org= holds the decisions and what Firefox and Chrome let a page capture.
+
+- The page keeps one selected row: an agent or a group header. A click on a row, or on a button in it, selects the row. A focused button in a row selects its row before a key acts. The selection follows its agent through live updates. When its row disappears because Robert folded its group, the group header takes the selection. When the row disappears for another reason, the row now at its old place takes it. The page scrolls the selected row into view only after a key move.
+- The selected row has a tint and a bar in the accent color on its left edge. A selected group header has an outline instead of the bar. The bar turns gray while the keys go to the agent panel or a text field. The row has ~aria-current="true"~.
+- One table in =src/page/keys.ts= holds the bindings, in Emacs notation: =C-= is Ctrl, =M-= is Alt, =s-= is Cmd or Super. The help overlay and the command palette read it.
+- The page calls ~preventDefault~ only for the keys that it binds where the focus is, and while a prefix waits for its next key. Every other key keeps its browser meaning.
+- In a text field, only =M-x=, =C-g=, =ESC=, and the panel keys apply. =ESC= and =C-g= leave the field and keep its text. A focused button or link keeps =RET=, =SPC=, =TAB=, and =S-TAB=.
+- A browser never passes =C-n= to a page in a normal window. A Chrome app window passes it. =n= and =↓= work everywhere.
+- On macOS, Option composes characters. Outside text fields, an =M-= letter key takes its letter from the physical key. In a text field, Option types as usual, so =ñ= or =π= never act as a key there. =M-<= and =M->= do not work on macOS. =Home= and =End= do the same.
+
+In the list:
+
+| Keys                             | Command                                                                                      |
+|----------------------------------+----------------------------------------------------------------------------------------------|
+| =n=, =C-n=, =↓=                  | next row                                                                                     |
+| =p=, =C-p=, =↑=                  | previous row                                                                                 |
+| =M-n=, =M-p=                     | next or previous group header                                                                |
+| =u=                              | the selected row's group header                                                              |
+| =N=, =P=                         | next or previous agent that waits for Robert: Blocked or Needs you                           |
+| =M-<=, =M->=, =Home=, =End=      | first or last row                                                                            |
+| =C-v=, =M-v=, =PgDn=, =PgUp=     | one screen down or up                                                                        |
+| =TAB=                            | fold or unfold the selected group. On an agent row, fold its group and select the header     |
+| =S-TAB=                          | fold all groups, or unfold all when all are folded                                           |
+| =←=, =→=                         | fold or unfold. On an agent row, =←= selects its group header                                |
+| =RET=                            | agent: open the agent panel, Prompt or Answer. Group header: fold or unfold                  |
+| =f=                              | focus the agent in Herdr                                                                     |
+| =r=                              | refresh the agent's summary, or on a workspace header the workspace's                        |
+| =k=                              | close the agent, after the Close dialog                                                      |
+| =w=, =W=                         | copy the pane ID, copy the session ID                                                        |
+| =o=                              | open the summary's link. With several links, pick one in the palette                         |
+| =v=                              | open the agent's conversation page                                                           |
+| =C-x n s=                        | narrow: set the Workspace filter to the selected row's workspace                             |
+| =C-x n w=                        | widen: Machine and Workspace back to All, and no search                                      |
+| =g=                              | Refresh all                                                                                  |
+| =1= =2= =3= =4=                  | the presets All, Not done, Done, Needs you                                                   |
+| =t= then =b= =w= =y= =i= =d= =u= | turn a status chip on or off: Blocked, Working, Needs you, In progress, Done, Not summarized |
+| =/=, =C-s=                       | go to the search field                                                                       |
+| =?=                              | show the keys                                                                                |
+| =C-u=                            | prefix argument: the next =g= or =r= forces, and the next =t= selects only that chip         |
+
+Everywhere, also in text fields: =M-x= opens the command palette. =C-g= and =ESC= cancel, in this order: a waiting prefix, the panel, a text field.
+
+In the agent panel: =C-RET=, =s-RET=, and =C-c C-c= send the prompt. =C-c= copies while text is selected. =M-n= and =M-p= show the next or previous agent and move the selection with it. At the ends the panel stays as it is.
+
+In the Close dialog, =y= closes and =n= cancels. Cancel has the focus, so =RET= cancels too.
+
+The command palette lists every command with its keys, and the settings without keys of their own: Group by, Sort by, Machine, Workspace, Theme, Hide stale, Show sub-agents, the force switch, Show the hidden warnings, Reset the filters, and Copy the view link. Typed words filter the list. An entry stays when its label contains every word, in any case. =↑=, =↓=, =C-p=, =C-n=, =M-p=, and =M-n= move in the list, =RET= runs the entry, and =C-g= or =ESC= closes the palette.
+
+An echo area at the bottom left shows a waiting prefix and the keys that can follow it. For three seconds it also shows short replies, such as "Copied w1:p3" or "No agent selected".
+
 ** Statuses
 
 The page shows five statuses:
@@ -422,7 +474,8 @@ Commit after each step and push to the private repo.
 9. Rewrite the ~herdr-overview~ skill.
 10. Give the view one home in =src/view/view.ts=. Add ~GET /api/agents~, the ~wait~ option of ~POST /api/refresh~, the CLI, and the filters in the page's URL. Put the package on ~PATH~, and move the ~herdr-overview~ skill to the CLI.
 11. Add the agent conversation page, read-only and live. Prompting, keys, and the rest of [[*Agent conversation page]] follow.
-12. Add [[*Recently closed agents]]: first recording and storage, the API, and the CLI, then the page and the read-only conversation.
+12. Let keys drive the page, as in [[*Keyboard]].
+13. Add [[*Recently closed agents]]: first recording and storage, the API, and the CLI, then the page and the read-only conversation.
 
 * Checks
 
@@ -430,6 +483,7 @@ Commit after each step and push to the private repo.
 - ~bun test~ also covers the view module, the HTTP API with its filters, its 400s, its ~Host~ checks, and the refresh wait, and the CLI against a fake server.
 - ~bun test~ also covers what counts as closed and what does not, a session that shows up again, the labels an entry keeps, =closed.json=, and ~GET /api/closed~ with its filters, its pages, and its 400s.
 - One smoke test starts a throwaway named Herdr session with ~herdr --session <test-name> server~, runs the dashboard against it, and checks that a new pane and a status change reach the SSE stream. It also runs the CLI against the dashboard. It closes a stand-in agent and finds it in ~GET /api/closed~ and in ~herdr-dashboard closed~. It stops only that session afterwards.
+- A browser check (~just keys~) opens the page in headless Chrome against a throwaway Herdr session with stand-in agents, presses the keys of [[*Keyboard]], and checks the page. It closes only its own stand-in.
 - ~just check~ passes: types and lint.
 - Manual check before step 7: the page shows storm's and agent-1's agents, with the same statuses and filters as the one-off page. A "Refresh all" finishes, and a forced one shows the time per agent.
 

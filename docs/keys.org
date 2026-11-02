@@ -1,0 +1,98 @@
+#+TITLE: Keyboard shortcuts: research and decisions
+#+DATE: [2026-11-02 Mon]
+
+* About this note
+
+BRIEF.org's "Keyboard" section lists the keys and their rules. This note keeps what led there: which keys Firefox and Chrome pass to a page, the decisions Robert took on 2026-11-02, the conflicts with the browser, and the alternatives.
+
+The idea: keys work like a list buffer in Emacs (dired, ibuffer, magit, org-agenda). Plain letters act on the selected row, and Emacs chords are extra names for the same commands. The page takes a key only where it binds one.
+
+* What the browsers let a page capture
+
+** How I tested
+
+A throwaway script ran each browser on its own Xvfb display and presses each combination with =xdotool= (XTEST). The browser gets real X key events, so it applies its own shortcuts first, as with a real keyboard. The test page logs every =keydown= and calls =preventDefault()= on it. After each key, the script checks whether the page got the event and whether the browser did something anyway: blur, a new tab or window, a closed tab, a dialog. Each run uses a throwaway profile.
+
+- Chrome 155.0.8059.84 :: a normal window, an app window (~google-chrome --app URL~), browser fullscreen (=--start-fullscreen=), and page fullscreen with the Keyboard Lock API (=navigator.keyboard.lock()=, which succeeded).
+- Firefox 158.0.1 :: a normal window, page fullscreen, and the pref ~permissions.default.shortcuts~ set to 2. The Firefox profiles have the extensions that Robert's NixOS policy installs.
+- Keys :: =C-a= to =C-z=, =C-S-a= to =C-S-z=, =M-a= to =M-z=, F-keys, and about 50 others: =TAB=, =S-TAB=, =Esc=, =?=, =/=, =C-SPC=, =C-RET=, =C-TAB=, =C-PgUp=, =M-<=, =M->=, =M-arrows=, =C-M-x=, and more.
+
+To test this again, for example after a browser update, use real key events like these. Key events sent through the DevTools protocol skip the browser's shortcuts, so they cannot show what a browser keeps. Under Xvfb, =xdotool= sends F-keys with Alt held; send them by keycode instead, such as =xdotool key 67= for F1.
+
+** Results
+
+Verified by the test:
+
+| Window                             | Keys the page never gets                                                                     |
+|------------------------------------+----------------------------------------------------------------------------------------------|
+| Chrome, normal window              | =C-n=, =C-t=, =C-w=, =C-S-n=, =C-S-w=, =C-TAB=, =C-S-TAB=, =C-PgUp=, =C-PgDn=, =C-F4=        |
+| Chrome, app window                 | none                                                                                         |
+| Chrome, browser fullscreen         | none                                                                                         |
+| Chrome, fullscreen + Keyboard Lock | none                                                                                         |
+| Firefox, normal window             | =C-n=, =C-t=, =C-w=, =C-q=, =C-S-w=, =C-S-p=, =C-TAB=, =C-S-TAB=, =C-PgUp=, =C-PgDn=, =C-F4= |
+| Firefox, page fullscreen           | the same, and =Esc= leaves fullscreen                                                        |
+| Firefox, shortcuts permission 2    | almost every =C-= and =M-= combination                                                       |
+
+- In both browsers, the page gets every other tested key first. When it calls =preventDefault()=, the browser does nothing. That covers =C-l=, =C-k=, =C-f=, =C-g=, =C-h=, =C-p=, =C-s=, =C-u=, =C-v=, =C-x=, all =M-= letters (Firefox's menu keys =M-f=, =M-e=, =M-v= too), =/= and ='= (Firefox's quick find), F1 to F12, =C-S-i= (DevTools), =M-<=, =M->=.
+- Firefox did something on =C-m= in both runs. I did not find out what. Avoid it.
+- =C-S-t= and =C-S-q= (Chrome) and =C-S-n= and =C-S-t= (Firefox) reached the page, but only because there was no closed tab or window to reopen. Do not use them.
+- The pref ~permissions.default.shortcuts~ set to 2 is Firefox's "Block" for "Override keyboard shortcuts". It does the opposite of what we need: the browser then handles every shortcut, and the page sees none. So no setting lets a page take =C-n= in Firefox.
+- In Chrome, the app window frees every key. That holds for ~google-chrome --app=http://127.0.0.1:4780~ (tested). An installed web app (Chrome menu, "Install page as app") opens the same kind of window. I know that from Chrome's source code and did not test it.
+
+From documentation, not tested:
+
+- Firefox has no Keyboard Lock API and no app windows on Linux.
+- Keyboard Lock only adds keys that the desktop would take, such as =M-TAB=. My Xvfb setup has no desktop to test that with, and the dashboard does not need those keys.
+
+** Robert's desktop and extensions
+
+Read from his settings, not tested:
+
+- GNOME takes Super with anything, =M-SPC=, =M-TAB=, =M-`=, =M-Esc=, =M-F2=, =M-F4= to =M-F8=, =M-F10=, =C-M-TAB= and =C-M-Esc=. Plain Ctrl and Alt letters reach the browser.
+- Firefox extensions: =M-S-d= and =M-S-a= (Dark Reader), =C-.= (1Password, Containers), =C-S-l= (1Password, Toggle dark mode), =C-y= (Open Tabs Next to Current), =C-S-1= to =C-S-0= (Containers).
+- Chrome extensions: =M-a=, =M-l=, =M-r=, =M-s=, =M-S-c=, =M-S-r=, =M-S-x=, =C-S-x= (1Password), =C-S-e=, =C-S-k=, =C-S-l= (org-capture), =C-S-.=.
+- In my Firefox test profile, the page got =C-.=, =M-S-d=, =C-S-l= and =C-S-1= before the extensions. I did not check that the extensions' shortcuts were active there. Chrome runs extension shortcuts before the page. The proposal avoids all of these keys.
+- The keyboard layout is US. The page reads characters from =event.key=, so =?= and =<= also work on other layouts.
+
+** Text fields
+
+- The GTK key theme "Emacs" gives Emacs editing in Firefox text fields: =C-a=, =C-e=, =C-f=, =C-b=, =C-k=, =M-b=, =C-p= and =C-n= worked in a textarea (tested). With it, =C-n= in a text field moves the cursor and reaches the page, so Firefox does not open a window. On GNOME, =gsettings set org.gnome.desktop.interface gtk-key-theme Emacs= turns it on. It changes text fields in every GTK 3 app, and =C-a= no longer selects all. I tested it through =settings.ini= under X11, not in Robert's Wayland session.
+- Chrome 155 ignores the key theme (tested). In Chrome, text fields keep the default keys.
+
+* Conflicts with the browser
+
+- The dashboard calls =preventDefault()= only for the keys it binds, and only where they apply. All other keys keep their browser meaning: =C-f= find, =C-l= address bar, =C-r= reload, =C-+= zoom, =C-c= copy, =C-a= select all, =M-←= back.
+- Most bindings are plain keys. No browser binds plain letters, and the page can stop Firefox's quick find on =/= (tested).
+- The bindings override these browser keys in the list: =C-p= (print), =C-v= (paste, which does nothing outside a text field), =C-s= (save page), =C-u= (view source), =C-x= (cut, nothing outside a text field), =C-g= (Firefox: find next), =M-v= (Firefox: View menu). In text fields, they keep their browser meaning.
+- =C-n= is the only binding that a normal window holds back. Nothing frees it in Firefox. A Chrome app window frees it. So =C-n= is an extra name, and =n= and =↓= always work.
+- No binding uses a key that GNOME or one of Robert's extensions takes.
+
+* Alternatives
+
+- Chords first :: Emacs global keys only: =C-n=, =C-p=, =C-f=, =C-b= to move, =C-c= prefixes for actions (=C-c C-r= refresh, =C-c C-k= close, =C-c C-o= open link). It is closer to Emacs editing, but =C-n= fails in Firefox and in normal Chrome windows, =C-c= clashes with copying, every action takes more keys, and =C-f= and =C-b= lose find and Firefox's bookmarks sidebar.
+- Keep =TAB= for focus :: =TAB= keeps moving the focus everywhere, and folding moves to =←=, =→= and =RET= on a header. The page then behaves like any web page for keyboard users, but it drops org-mode's =TAB= and =S-TAB=.
+- Real focus on rows :: the selected row takes the DOM focus (ARIA treegrid, roving =tabindex=). Screen readers support it better, but each live update rebuilds the table, so the page must restore the focus each time without jumping the scroll. That means more code.
+- =g= and =G= :: =g= refreshes the selected row and =G= refreshes all, as in magit, where =G= refreshes all buffers. Then =r= is free.
+- No palette :: fewer concepts and less code. The rare settings stay mouse-only.
+- Single-key answers :: in the Answer panel, =y=, =n=, =1= to =4=, =RET= and =Esc= go straight to the agent. That is faster, but one stray key answers an approval dialog. Today it takes the key name and =RET= in the field, which is two keys and safe.
+- Emacs editing in text fields by the dashboard :: a lot of code for little gain. The GTK key theme gives it in Firefox for free.
+
+* Decisions
+
+Robert took the recommendation on each question on 2026-11-02:
+
+1. Plain keys first. Chords are extra names for the same commands.
+2. =C-n= stays as an extra name, although only a Chrome app window passes it.
+3. =TAB= and =S-TAB= fold as in org-mode. =TAB= moves the focus only from a focused control.
+4. =g= refreshes all, and =r= refreshes the selected row.
+5. The Close dialog takes =y= and =n=.
+6. The palette is part of the first version. Group and Sort have no keys of their own.
+7. =C-c C-c= sends a prompt, next to =C-RET=. In the prompt box, =C-c= copies while text is selected, and starts =C-c C-c= otherwise.
+8. =M-n= and =M-p= step through the agents in the panel.
+9. Help opens on =?= only.
+10. The echo area shows the pending prefix and the keys that can follow it.
+11. Narrowing uses =C-x n s= and =C-x n w=.
+12. =N= and =P= jump between the agents that wait for Robert.
+13. The Chrome app window launcher is not part of this feature.
+
+=v= came later: the conversation page added a link to each row, and =v= follows it.

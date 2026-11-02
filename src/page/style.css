@@ -39,6 +39,9 @@
   --ansi-13: #8a6ee0;
   --ansi-14: #1a98a3;
   --ansi-15: #a09e96;
+  /* The selected row (see keys.ts). Both follow the theme's accent. */
+  --selected-bg: color-mix(in srgb, var(--accent) 12%, transparent);
+  --selected-bar: var(--accent);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -350,6 +353,24 @@ tr.stale td,
 tr.offline td {
   color: var(--muted);
 }
+/* The selected row (see keys.ts): a light tint, and a bar in the accent
+   color on its left edge. A group header has its status mark there, so it
+   gets an outline instead. */
+tr.selected td {
+  background-image: linear-gradient(var(--selected-bg), var(--selected-bg));
+}
+tr.agent.selected td:first-child {
+  box-shadow: inset 3px 0 var(--selected-bar);
+}
+tr.group.selected td {
+  outline: 2px solid var(--selected-bar);
+  outline-offset: -2px;
+}
+/* While the keys go to the agent panel or a text field, the bar turns gray,
+   like the cursor of an inactive Emacs window. */
+body.keys-elsewhere {
+  --selected-bar: var(--muted);
+}
 td.when {
   white-space: nowrap;
 }
@@ -487,7 +508,7 @@ td.actions {
 }
 .panel button,
 .agent-panel button,
-.confirm button,
+.modal button,
 button.refresh,
 .button,
 .icon {
@@ -659,7 +680,7 @@ tr.group .error {
   display: none;
 }
 
-.confirm {
+.modal {
   width: min(480px, calc(100vw - 32px));
   background: var(--surface);
   color: var(--text);
@@ -667,7 +688,7 @@ tr.group .error {
   border-radius: 10px;
   padding: 16px;
 }
-.confirm::backdrop {
+.modal::backdrop {
   background: rgb(0 0 0 / 0.4);
 }
 .confirm ul {
@@ -684,6 +705,97 @@ tr.group .error {
   color: var(--surface);
   background: var(--blocked);
   border-color: var(--blocked);
+}
+
+/* The echo area, at the bottom left as in Emacs. */
+#echo {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  z-index: 11;
+  max-width: calc(100vw - 32px);
+  margin: 0;
+  padding: 4px 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.15);
+  font:
+    13px / 1.4 ui-monospace,
+    monospace;
+  white-space: pre-wrap;
+}
+#echo:empty {
+  display: none;
+}
+kbd {
+  font:
+    12px ui-monospace,
+    monospace;
+  background: var(--code-bg);
+  border-radius: 4px;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+.modal.help {
+  width: min(880px, calc(100vw - 32px));
+}
+#help-sections {
+  columns: 2 340px;
+  column-gap: 24px;
+}
+#help-sections section {
+  break-inside: avoid;
+}
+#help-sections h3 {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin: 12px 0 4px;
+}
+#help-sections dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 3px 12px;
+  margin: 0;
+}
+#help-sections dd {
+  margin: 0;
+}
+
+.modal.palette {
+  width: min(560px, calc(100vw - 32px));
+  margin-top: 12vh;
+  padding: 8px;
+}
+#palette-input {
+  width: 100%;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+#palette-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  max-height: 50vh;
+  overflow: auto;
+}
+#palette-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+#palette-list li[aria-selected="true"] {
+  background: var(--selected-bg);
 }
 
 footer {
@@ -736,5 +848,13 @@ footer {
   }
   tr.group td {
     border-bottom: 1px solid var(--border);
+  }
+  /* A card stacks its cells, so the card itself carries the selection. */
+  tr.agent.selected {
+    background-image: linear-gradient(var(--selected-bg), var(--selected-bg));
+    box-shadow: inset 3px 0 var(--selected-bar);
+  }
+  tr.agent.selected td {
+    background-image: none;
   }
 }
