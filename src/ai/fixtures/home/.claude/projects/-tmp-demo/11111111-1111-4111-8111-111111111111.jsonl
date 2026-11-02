@@ -12,6 +12,8 @@
 {"type":"assistant","timestamp":"2026-10-30T10:05:00.000Z","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"text","text":"The toggle works. PR: https://github.com/example/app/pull/7"}]}}
 {"type":"user","timestamp":"2026-10-30T10:04:30.000Z","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}
 {"type":"assistant","timestamp":"2026-10-30T10:04:50.000Z","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"text","text":"Should I merge it?"}]}}
+{"type":"user","timestamp":"2026-10-30T10:04:55.000Z","message":{"role":"user","content":"<command-name>/copy</command-name>\n            <command-message>copy</command-message>\n            <command-args></command-args>"}}
+{"type":"user","timestamp":"2026-10-30T10:04:55.000Z","message":{"role":"user","content":"<local-command-stdout>Copied to clipboard</local-command-stdout>"}}
 {"type":"assistant","timestamp":"2026-10-30T12:00:00.000Z","message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"No response requested."}]}}
 {"type":"system","timestamp":"2026-10-30T12:00:01.000Z","subtype":"local_command"}
 {"type":"assistant","timestamp":"2026-10-30T13:00

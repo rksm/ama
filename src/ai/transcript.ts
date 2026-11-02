@@ -127,8 +127,10 @@ type ClaudeEntry = {
 
 // User entries that Claude Code writes itself: command output, shell
 // escapes, reminders, interruptions, and the summary after a compaction.
+// A local command such as /copy or /model starts with <command-name> and
+// never reaches the agent. A skill command starts with <command-message>.
 const CLAUDE_INJECTED =
-  /^(<(task-notification|local-command-[a-z]+|bash-[a-z]+|system-reminder)>|\[Request interrupted|This session is being continued)/;
+  /^(<(task-notification|local-command-[a-z]+|bash-[a-z]+|system-reminder|command-name)>|\[Request interrupted|This session is being continued)/;
 
 export function claudeMessages(entries: ClaudeEntry[]): Message[] {
   const messages: Message[] = [];
