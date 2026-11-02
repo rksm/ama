@@ -9,6 +9,7 @@ import {
   filtersQuery,
   findMachine,
   parseFilters,
+  shortSession,
   statusOf,
   unknownNames,
   viewJson,
@@ -335,6 +336,7 @@ test("the JSON names agents and workspaces by machine label", () => {
     status: "done",
     herdrStatus: "idle",
     title: null,
+    session: null,
     work: "Some work",
     next: "Next step.",
     links: [],
@@ -345,6 +347,45 @@ test("the JSON names agents and workspaces by machine label", () => {
     progress: null,
     error: null,
   });
+});
+
+test("the JSON carries the session reference without its source", () => {
+  const session = {
+    source: "herdr:claude",
+    agent: "claude",
+    kind: "id" as const,
+    value: "0fb2158a-c705-4a0c-847a-16a289c3f979",
+  };
+  const s = state();
+  s.targets[0]?.agents.splice(0, 1, agent("w1:p1", { agent_session: session }));
+  const json = viewJson(s, DEFAULT_FILTERS, NOW);
+  const agents = json.groups.flatMap((g) => g.agents);
+  expect(agents.find((a) => a.id === "storm:w1:p1")?.session).toEqual({
+    agent: "claude",
+    kind: "id",
+    value: "0fb2158a-c705-4a0c-847a-16a289c3f979",
+  });
+});
+
+test("a session's short form is its ID's first 8 characters", () => {
+  const ref = (kind: "id" | "path", value: string) => ({
+    source: "test",
+    agent: "test",
+    kind,
+    value,
+  });
+  expect(shortSession(ref("id", "0fb2158a-c705-4a0c-847a-16a289c3f979"))).toBe(
+    "0fb2158a",
+  );
+  expect(
+    shortSession(
+      ref(
+        "path",
+        "/home/sample/.pi/agent/sessions/--etc-nixos--/2026-09-03T08-06-08-442Z_01a0664d-c73a-7e1d-98f1-5638da65c612.jsonl",
+      ),
+    ),
+  ).toBe("01a0664d");
+  expect(shortSession(ref("path", "/tmp/session.jsonl"))).toBe("session");
 });
 
 test("rows with equal keys come out in the same order from any input order", () => {

@@ -7,6 +7,7 @@
 // server APIs.
 
 import type { Link } from "../ai/summary.ts";
+import type { AgentSession } from "../herdr/client.ts";
 import type {
   AgentView,
   Progress,
@@ -487,6 +488,8 @@ export interface AgentJson {
   herdrStatus: string;
   /** The terminal title. Claude sets it to the session's topic. */
   title: string | null;
+  /** The agent's session reference, such as Claude's session UUID or the path of Pi's session file. */
+  session: SessionJson | null;
   work: string | null;
   next: string | null;
   links: Link[];
@@ -498,6 +501,32 @@ export interface AgentJson {
   progress: Progress | null;
   /** Why the last refresh of the agent failed. */
   error: string | null;
+}
+
+export interface SessionJson {
+  /** The agent program that reported the session, such as claude, codex, or pi. */
+  agent: string;
+  kind: "id" | "path";
+  /** The ID, or the path to the session file: what resuming the session needs. */
+  value: string;
+}
+
+/**
+ * The first 8 characters of the session ID. For a session file, such as Pi's
+ * "2026-09-03T08-06-08-442Z_01a0664d-….jsonl", the ID is the part of the file
+ * name after the last "_".
+ */
+export function shortSession({ kind, value }: AgentSession): string {
+  const id =
+    kind === "path"
+      ? (value
+          .split("/")
+          .pop()
+          ?.replace(/\.[^.]*$/, "")
+          .split("_")
+          .pop() ?? value)
+      : value;
+  return id.slice(0, 8);
 }
 
 /** The links that open a web page. Any other scheme, such as javascript:, never shows. */
@@ -565,6 +594,13 @@ function agentJson(row: Row): AgentJson {
     status: row.status,
     herdrStatus: herdr.agent_status,
     title: herdr.terminal_title_stripped || null,
+    session: herdr.agent_session
+      ? {
+          agent: herdr.agent_session.agent,
+          kind: herdr.agent_session.kind,
+          value: herdr.agent_session.value,
+        }
+      : null,
     work: summary?.summary.work ?? null,
     next: summary?.summary.next ?? null,
     links: webLinks(summary?.summary.links ?? []),

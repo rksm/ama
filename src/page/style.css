@@ -246,12 +246,39 @@ th.sortable:hover {
 th .arrow {
   margin-left: 4px;
 }
+/* A group header reads as one block: its name line and its AI line sit close
+   together, with more space around the block, and a bar on the left in the
+   color of the group's first status in the status order. */
 tr.group td {
+  position: relative;
   background: var(--surface-2);
   font-weight: 600;
-  padding-top: 10px;
-  padding-bottom: 6px;
+  padding: 12px 12px 10px 16px;
   cursor: pointer;
+}
+tr.group .mark {
+  position: absolute;
+  inset: 6px auto 6px 5px;
+  width: 4px;
+  border-radius: 2px;
+}
+tr.group .mark.s-blocked {
+  background: var(--blocked);
+}
+tr.group .mark.s-working {
+  background: var(--working);
+}
+tr.group .mark.s-needs_you {
+  background: var(--waiting);
+}
+tr.group .mark.s-in_progress {
+  background: var(--progress);
+}
+tr.group .mark.s-done {
+  background: var(--done);
+}
+tr.group .mark.s-unsummarized {
+  background: var(--stale);
 }
 .group-toggle {
   font: inherit;
@@ -264,7 +291,7 @@ tr.group td {
 .group-toggle::before {
   content: "▸";
   display: inline-block;
-  width: 1em;
+  width: 14px;
   color: var(--muted);
 }
 .group-toggle[aria-expanded="true"]::before {
@@ -288,6 +315,29 @@ td.when .age {
 }
 td.pane {
   white-space: nowrap;
+}
+/* The pane ID copies itself on click. It still reads as text. */
+button.copy {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: copy;
+}
+button.copy:hover code {
+  outline: 1px solid var(--border);
+}
+button.copy[data-copied]::after {
+  content: "Copied";
+  margin-left: 4px;
+  font-size: 11px;
+  color: var(--done);
+}
+td.pane .session {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
 }
 td.pane .name {
   display: block;
@@ -362,19 +412,19 @@ button.icon {
   padding: 2px 8px;
   cursor: pointer;
 }
-/* Icon buttons fit a table row. On a touch screen they grow to a size a finger can hit. */
+/* Icon buttons fit a line of text. On a touch screen they grow to a size a finger can hit. */
 button.icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 22px;
+  height: 22px;
   padding: 0;
   vertical-align: middle;
 }
 button.icon svg {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   fill: none;
   stroke: currentColor;
   stroke-width: 2;
@@ -425,10 +475,13 @@ button:focus-visible {
   letter-spacing: normal;
   font-size: 13px;
 }
+/* The AI line belongs to the header above: indented under the name, smaller, and muted. */
 .ws-line {
   font-weight: 400;
-  color: var(--text);
-  margin-top: 2px;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--muted);
+  margin: 2px 0 0 14px;
 }
 .note .ran {
   color: var(--muted);
@@ -440,6 +493,9 @@ button:focus-visible {
   font-size: 12px;
   font-weight: 400;
   margin-top: 2px;
+}
+tr.group .error {
+  margin-left: 14px;
 }
 .notice:empty {
   display: none;

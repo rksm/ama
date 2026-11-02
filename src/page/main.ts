@@ -28,12 +28,14 @@ import {
   type Sort,
   STATUS,
   type Status,
+  shortSession,
   statusOf,
   webLinks,
   when,
   workspaceFilterStands,
 } from "../view/view.ts";
 import { soloChip, toggleGroup } from "./clicks.ts";
+import { moves } from "./motion.ts";
 
 // Another site could load the dashboard in an invisible frame and trick
 // Robert into clicking its buttons; the framed page's requests would pass
@@ -222,15 +224,38 @@ function rowHtml(row: Row): string {
     herdr.agent_status === "blocked"
       ? "Answer this agent's question"
       : "Prompt this agent";
-  return `<tr class="${classes}">
+  const id = `${row.target.id}/${herdr.pane_id}`;
+  const session = herdr.agent_session;
+  // The session line names the agent program, so the tag next to the pane ID shows only without one.
+  const sessionLine = session
+    ? `<span class="session">${copyButton("copy-session", id, `Copy session ${session.kind === "path" ? "file" : "ID"}\n${session.value}`, session.value, `${esc(session.agent)} ${esc(shortSession(session))}`)}</span>`
+    : herdr.agent && herdr.agent !== "claude"
+      ? `<span class="tag">${esc(herdr.agent)}</span>`
+      : "";
+  return `<tr class="${classes}" data-key="${esc(`agent ${id}`)}">
     <td data-label="Status">${badge(row.status)}<span class="tag" title="Herdr state">${esc(herdr.agent_status)}</span></td>
     <td data-label="Workspace">${esc(row.workspaceLabel)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}</td>
-    <td data-label="Pane" class="pane"><code>${esc(herdr.pane_id)}</code>${herdr.agent && herdr.agent !== "claude" ? `<span class="tag">${esc(herdr.agent)}</span>` : ""}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}</td>
+    <td data-label="Pane" class="pane">${copyButton("copy-pane", id, "Copy pane ID", herdr.pane_id, `<code>${esc(herdr.pane_id)}</code>`)}${sessionLine}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}</td>
     <td data-label="What it works on">${work}</td>
     <td data-label="Last activity" class="when">${date}${stale ? `<span class="tag">stale</span>` : ""}</td>
     <td data-label="State and next step" class="note">${note}${ran}${failed}</td>
     <td data-label="Actions" class="actions">${iconButton("focus", "Focus this agent in Herdr", `data-act="focus" ${ids}`)} ${iconButton("prompt", answerOrPrompt, `data-act="open" ${ids}`)} ${refreshButton("Refresh this agent's summary", progress, `data-act="refresh" ${ids}`)}</td>
   </tr>`;
+}
+
+/**
+ * A button that copies `value` and shows `content`, such as the pane ID. For
+ * a second after a copy, it says "Copied"; renders keep that mark.
+ */
+function copyButton(
+  act: string,
+  id: string,
+  title: string,
+  value: string,
+  content: string,
+): string {
+  const copied = copiedButton === `${act} ${id}`;
+  return `<button type="button" class="copy" data-act="${act}" data-id="${esc(id)}" data-copy="${esc(value)}" title="${esc(copied ? "Copied" : title)}"${copied ? " data-copied" : ""}>${content}</button>`;
 }
 
 /** A group's header. The whole header collapses or expands the group; its button makes that reachable by keyboard. */
@@ -239,8 +264,13 @@ function groupHtml({ key, label, rows }: RowGroup, open: boolean): string {
     .filter(([, n]) => n)
     .map(([s, n]) => `${n} ${STATUS[s as Status].label.toLowerCase()}`)
     .join(", ");
+  // The group's first status in the status order colors the bar on its left.
+  const first = rows.reduce(
+    (a, r) => (STATUS[r.status].order < STATUS[a].order ? r.status : a),
+    rows[0]?.status ?? "unsummarized",
+  );
   const toggle = `<button type="button" class="group-toggle" data-act="toggle" data-id="${esc(key)}" aria-expanded="${open}" title="Collapse or expand. Alt-click: all groups.">${esc(label)}</button>`;
-  return `<tr class="group" data-group="${esc(key)}"><td colspan="7">${toggle}<span class="meta">${counts}</span>${view.group === "workspace" ? workspaceHtml(rows[0]) : ""}</td></tr>`;
+  return `<tr class="group" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}"><td colspan="7"><span class="mark s-${first}" aria-hidden="true"></span>${toggle}<span class="meta">${counts}</span>${view.group === "workspace" ? workspaceHtml(rows[0]) : ""}</td></tr>`;
 }
 
 /** The workspace's AI line and its Refresh button, in its group header. */
@@ -363,14 +393,50 @@ function setOptions(id: string, options: [value: string, text: string][]) {
   }
 }
 
-function render(): void {
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+/** The top edge of each table row, by its data-key. */
+function rowTops(): Map<string, number> {
+  const tops = new Map<string, number>();
+  for (const tr of byId("rows").querySelectorAll<HTMLElement>("tr[data-key]"))
+    tops.set(tr.dataset.key ?? "", tr.getBoundingClientRect().top);
+  return tops;
+}
+
+/**
+ * Slides each moved row from its old place to its new one, and fades new rows
+ * in. The old places include a running slide, so a quick next update starts
+ * from where the eye is. Gone rows vanish at once.
+ */
+function animateMoves(before: Map<string, number>): void {
+  const plan = moves(before, rowTops());
+  for (const tr of byId("rows").querySelectorAll<HTMLElement>("tr[data-key]")) {
+    const move = plan.get(tr.dataset.key ?? "");
+    if (move === undefined) continue;
+    tr.animate(
+      move === "new"
+        ? [{ opacity: 0 }, { opacity: 1 }]
+        : [{ transform: `translateY(${move}px)` }, { transform: "none" }],
+      { duration: 250, easing: "ease-out" },
+    );
+  }
+}
+
+/**
+ * Renders the page. Only live updates animate (see scheduleRender): Robert's
+ * own changes to filters, grouping, or collapsed groups switch at once.
+ */
+function render(animate = false): void {
   const state = currentState();
   const table = buildView(state, view, Date.now());
   // The table is rebuilt, so put the keyboard focus back on the same row button.
   const focused = byId("rows").contains(document.activeElement)
     ? (document.activeElement as HTMLElement).dataset
     : undefined;
+  const before =
+    animate && !reducedMotion.matches ? rowTops() : new Map<string, number>();
   byId("rows").innerHTML = bodyHtml(table.groups);
+  if (before.size) animateMoves(before);
   if (focused?.act && focused.id) {
     const selector = `button[data-act="${CSS.escape(focused.act)}"][data-id="${CSS.escape(focused.id)}"]`;
     byId("rows").querySelector<HTMLElement>(selector)?.focus();
@@ -448,14 +514,15 @@ function render(): void {
 }
 
 // Every change rebuilds the whole table. Nothing in it holds typed text: that
-// lives in the agent panel below, outside the table.
+// lives in the agent panel below, outside the table. Live updates come this
+// way, so their moves animate.
 let renderQueued = false;
 function scheduleRender(): void {
   if (renderQueued) return;
   renderQueued = true;
   requestAnimationFrame(() => {
     renderQueued = false;
-    render();
+    render(true);
   });
 }
 // Keeps the ages ("5 min ago") current.
@@ -556,6 +623,9 @@ let panel: { machine: string; pane: string; blocked: boolean } | null = null;
 const drafts = new Map<string, string>();
 /** Agents with a prompt on its way. A prompt runs code, so their Send button waits until it arrives. */
 const sending = new Set<string>();
+/** The copy button that just copied, as "<data-act> <data-id>". Renders keep its "Copied" mark. */
+let copiedButton: string | null = null;
+let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 /** Counts screen reads. Over SSH their replies can arrive out of order. */
 let screenReads = 0;
 
@@ -679,6 +749,9 @@ byId("rows").addEventListener("click", async (e) => {
     view.collapsed = toggleGroup(view.collapsed, group, shown, e.altKey);
     return render();
   }
+  if (button && (action === "copy-pane" || action === "copy-session")) {
+    return copy(button);
+  }
   if (!machine) return;
   if (action === "refresh-workspace" && workspace) {
     return refresh({ scope: "workspace", machine, workspace_id: workspace });
@@ -692,6 +765,24 @@ byId("rows").addEventListener("click", async (e) => {
   // A success leaves the notice alone: it may hold a failed send that Robert has not read yet.
   if (error) byId("notice").textContent = `Focus failed: ${error}`;
 });
+
+/** Runs a copy button (see copyButton). */
+async function copy(button: HTMLElement): Promise<void> {
+  const { act, id, copy: value = "" } = button.dataset;
+  try {
+    await navigator.clipboard.writeText(value);
+  } catch (err) {
+    byId("notice").textContent = `Could not copy ${value}: ${err}`;
+    return;
+  }
+  copiedButton = `${act} ${id}`;
+  clearTimeout(copiedTimer);
+  copiedTimer = setTimeout(() => {
+    copiedButton = null;
+    render();
+  }, 1000);
+  render();
+}
 
 byId("refresh-all").addEventListener("click", () => refresh({ scope: "all" }));
 

@@ -94,6 +94,7 @@ const agentJson = (patch: Partial<AgentJson>): AgentJson => ({
   status: "done",
   herdrStatus: "idle",
   title: null,
+  session: null,
   work: "Ship the | parser",
   next: "Nothing.",
   links: [],
