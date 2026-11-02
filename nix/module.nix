@@ -1,4 +1,5 @@
-# A home-manager module that runs the dashboard as a systemd user service.
+# A home-manager module that runs the dashboard as a systemd user service
+# and puts its executable, with the CLI, on PATH.
 #
 # The service takes herdr, codex, and ssh from PATH on purpose: they must
 # match Robert's running Herdr, his Codex setup, and his SSH config. NixOS
@@ -45,6 +46,9 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    # The same executable runs the CLI for agents: `herdr-dashboard agents`.
+    home.packages = [ cfg.package ];
+
     systemd.user.services.herdr-dashboard = {
       Unit.Description = "Herdr dashboard";
       Service = {

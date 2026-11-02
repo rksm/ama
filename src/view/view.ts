@@ -1,0 +1,559 @@
+// The dashboard's view: which agents show for a set of filters, with their
+// merged status, in which order and in which groups. The page renders it as
+// HTML, GET /api/agents returns it as JSON, and the CLI prints that JSON. One
+// module for all three keeps them alike.
+//
+// The page bundle imports this file, so it imports only types and uses no
+// server APIs.
+
+import type { Link } from "../ai/summary.ts";
+import type {
+  AgentView,
+  Progress,
+  State,
+  TargetInfo,
+  TargetStatus,
+  WorkspaceView,
+} from "../server/state.ts";
+
+export type Status =
+  | "blocked"
+  | "working"
+  | "needs_you"
+  | "in_progress"
+  | "done"
+  | "unsummarized";
+
+export const STATUS: Record<Status, { label: string; order: number }> = {
+  blocked: { label: "Blocked", order: 0 },
+  working: { label: "Working", order: 1 },
+  needs_you: { label: "Needs you", order: 2 },
+  in_progress: { label: "In progress", order: 3 },
+  done: { label: "Done", order: 4 },
+  unsummarized: { label: "Not summarized", order: 5 },
+};
+export const ALL_STATUSES = Object.keys(STATUS) as Status[];
+
+/** The page's "Show" buttons. */
+export const PRESETS = {
+  all: ALL_STATUSES,
+  open: ["blocked", "working", "needs_you", "in_progress", "unsummarized"],
+  done: ["done"],
+  you: ["blocked", "needs_you"],
+} satisfies Record<string, Status[]>;
+export type Preset = keyof typeof PRESETS;
+
+/** Herdr's state wins while it is blocked or working. Otherwise the AI status shows. */
+export function statusOf(agent: AgentView): Status {
+  const herdrStatus = agent.herdr.agent_status;
+  if (herdrStatus === "blocked" || herdrStatus === "working")
+    return herdrStatus;
+  return agent.summary?.summary.status ?? "unsummarized";
+}
+
+export const SORTS = ["date-desc", "date-asc", "status", "workspace"] as const;
+export type Sort = (typeof SORTS)[number];
+export const GROUPS = ["workspace", "status", "machine", "none"] as const;
+export type Group = (typeof GROUPS)[number];
+
+export interface Filters {
+  statuses: Status[];
+  /** "all", or a machine's ID or label. */
+  machine: string;
+  /** "all", or "<machine>:<workspace ID>", such as "storm:w1". */
+  workspace: string;
+  /** Text to find in the agent's workspace, pane, name, title, directory, work, or next step. */
+  search: string;
+  hideStale: boolean;
+  sort: Sort;
+  group: Group;
+}
+
+export const DEFAULT_FILTERS: Filters = {
+  statuses: ALL_STATUSES,
+  machine: "all",
+  workspace: "all",
+  search: "",
+  hideStale: false,
+  sort: "date-desc",
+  group: "workspace",
+};
+
+// ---------------------------------------------------------------------------
+// Names
+//
+// The API, the CLI, and the page's URL name a machine by its ID or its label,
+// since saved machines have long hexadecimal IDs. A workspace is
+// "<machine>:<workspace ID>" and an agent "<machine>:<pane ID>". Pane IDs
+// hold a colon themselves, so a name splits at its first colon.
+
+/** A machine by its ID or, failing that, its label. */
+export function findMachine<T extends { id: string; label: string }>(
+  machines: readonly T[],
+  name: string,
+): T | undefined {
+  return (
+    machines.find((m) => m.id === name) ??
+    machines.find((m) => m.label === name)
+  );
+}
+
+/** Splits "<machine>:<rest>" at the first colon. */
+export function splitName(name: string): [string, string] | undefined {
+  const at = name.indexOf(":");
+  return at > 0 && at < name.length - 1
+    ? [name.slice(0, at), name.slice(at + 1)]
+    : undefined;
+}
+
+/** The workspace that "<machine>:<workspace ID>" names. */
+export function findWorkspace(
+  targets: readonly TargetInfo[],
+  name: string,
+): { target: TargetInfo; workspace: WorkspaceView } | undefined {
+  const [machine, id] = splitName(name) ?? [];
+  if (!machine) return undefined;
+  const target = findMachine(targets, machine);
+  const workspace = target?.workspaces.find((w) => w.id === id);
+  return target && workspace ? { target, workspace } : undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Query parameters
+//
+// The page's URL and the API use the same parameters. "show" picks one of
+// the page's presets; "status" lists statuses. A missing parameter keeps its
+// default, so the defaults never appear in a query.
+
+export const PARAMS = [
+  "show",
+  "status",
+  "machine",
+  "workspace",
+  "search",
+  "stale",
+  "sort",
+  "group",
+] as const;
+
+/**
+ * Reads filters from query parameters. A bad parameter adds an error and
+ * keeps its default: the API answers 400, and the page ignores it.
+ */
+export function parseFilters(params: URLSearchParams): {
+  filters: Filters;
+  errors: string[];
+} {
+  const filters = { ...DEFAULT_FILTERS };
+  const errors: string[] = [];
+  for (const name of new Set(params.keys())) {
+    if (!(PARAMS as readonly string[]).includes(name))
+      errors.push(`unknown parameter "${name}"; use ${PARAMS.join(", ")}`);
+    else if (params.getAll(name).length > 1)
+      errors.push(`give "${name}" only once`);
+  }
+  const choose = <T extends string>(
+    name: string,
+    allowed: readonly T[],
+  ): T | undefined => {
+    const value = params.get(name);
+    if (value === null) return undefined;
+    if ((allowed as readonly string[]).includes(value)) return value as T;
+    errors.push(`${name} must be one of ${allowed.join(", ")}, not "${value}"`);
+    return undefined;
+  };
+
+  const show = choose("show", Object.keys(PRESETS) as Preset[]);
+  const status = params.get("status");
+  if (show && status !== null) errors.push("give show or status, not both");
+  else if (show) filters.statuses = PRESETS[show];
+  else if (status !== null) {
+    const listed = status.split(",").filter(Boolean);
+    const unknown = listed.filter(
+      (s) => !(ALL_STATUSES as string[]).includes(s),
+    );
+    if (unknown.length) {
+      errors.push(
+        `unknown status ${unknown.map((s) => `"${s}"`).join(", ")}; use ${ALL_STATUSES.join(", ")}`,
+      );
+    } else filters.statuses = ALL_STATUSES.filter((s) => listed.includes(s));
+  }
+  filters.machine = params.get("machine") ?? filters.machine;
+  filters.workspace = params.get("workspace") ?? filters.workspace;
+  filters.search = params.get("search") ?? filters.search;
+  const stale = choose("stale", ["show", "hide"]);
+  if (stale) filters.hideStale = stale === "hide";
+  filters.sort = choose("sort", SORTS) ?? filters.sort;
+  filters.group = choose("group", GROUPS) ?? filters.group;
+  return { filters, errors };
+}
+
+/** Errors for a machine or workspace filter that names nothing the server lists. */
+export function unknownNames(
+  filters: Filters,
+  targets: readonly TargetInfo[],
+): string[] {
+  const errors: string[] = [];
+  if (filters.machine !== "all" && !findMachine(targets, filters.machine)) {
+    errors.push(
+      `no machine "${filters.machine}"; the machines are ${targets.map((t) => t.label).join(", ")}`,
+    );
+  }
+  if (
+    filters.workspace !== "all" &&
+    !findWorkspace(targets, filters.workspace)
+  ) {
+    errors.push(
+      `no workspace "${filters.workspace}"; name one as <machine>:<workspace ID>, such as ${targets[0]?.label ?? "storm"}:w1`,
+    );
+  }
+  return errors;
+}
+
+/** The filters as a query string, without the defaults. "" for the default view. */
+export function filtersQuery(filters: Filters): string {
+  const params = new URLSearchParams();
+  const statuses = ALL_STATUSES.filter((s) => filters.statuses.includes(s));
+  const preset = (Object.keys(PRESETS) as Preset[]).find(
+    (p) =>
+      PRESETS[p].length === statuses.length &&
+      PRESETS[p].every((s) => statuses.includes(s)),
+  );
+  if (preset && preset !== "all") params.set("show", preset);
+  else if (!preset) params.set("status", statuses.join(","));
+  for (const name of ["machine", "workspace", "search"] as const) {
+    if (filters[name] !== DEFAULT_FILTERS[name])
+      params.set(name, filters[name]);
+  }
+  if (filters.hideStale) params.set("stale", "hide");
+  if (filters.sort !== DEFAULT_FILTERS.sort) params.set("sort", filters.sort);
+  if (filters.group !== DEFAULT_FILTERS.group)
+    params.set("group", filters.group);
+  return params.toString();
+}
+
+// ---------------------------------------------------------------------------
+// Rows and groups
+
+export interface Row {
+  target: TargetInfo;
+  agent: AgentView;
+  status: Status;
+  workspace: WorkspaceView | undefined;
+  /** The workspace's label, or its ID when the snapshot has no such workspace. */
+  workspaceLabel: string;
+  /** Last activity in ms since the epoch, or null when unknown. */
+  date: number | null;
+  /** Idle for longer than the server's stale days. */
+  stale: boolean;
+}
+
+export interface RowGroup {
+  /** Names the grouping too, such as "status done", so it stays apart from other groupings. */
+  key: string;
+  /** Null for the one group of the grouping "none". */
+  label: string | null;
+  rows: Row[];
+}
+
+export interface View {
+  /** Every agent the server lists, for the counts. */
+  rows: Row[];
+  /** The agents that pass the filters, sorted. */
+  shown: Row[];
+  /** The shown agents in groups, in the order of each group's first row. */
+  groups: RowGroup[];
+}
+
+/** Newest first; unknown dates last. */
+const byDateDesc = (a: Row, b: Row) =>
+  (b.date ?? -Infinity) - (a.date ?? -Infinity);
+
+const COMPARE: Record<Sort, (a: Row, b: Row) => number> = {
+  "date-desc": byDateDesc,
+  "date-asc": (a, b) => (a.date ?? Infinity) - (b.date ?? Infinity),
+  status: (a, b) =>
+    STATUS[a.status].order - STATUS[b.status].order || byDateDesc(a, b),
+  workspace: (a, b) =>
+    a.target.label.localeCompare(b.target.label) ||
+    a.workspaceLabel.localeCompare(b.workspaceLabel) ||
+    byDateDesc(a, b),
+};
+
+/** Groups by ID, so two workspaces with the same label stay apart; the label is the header. */
+const GROUP: Record<
+  Exclude<Group, "none">,
+  (row: Row) => { id: string; label: string }
+> = {
+  workspace: (row) => ({
+    id: `${row.target.id} ${row.agent.herdr.workspace_id}`,
+    label: `${row.target.label} · ${row.workspaceLabel}`,
+  }),
+  status: (row) => ({ id: row.status, label: STATUS[row.status].label }),
+  machine: (row) => ({ id: row.target.id, label: row.target.label }),
+};
+
+export function buildView(state: State, filters: Filters, now: number): View {
+  const rows: Row[] = [];
+  for (const { agents, ...target } of state.targets) {
+    for (const agent of agents) {
+      const workspace = target.workspaces.find(
+        (w) => w.id === agent.herdr.workspace_id,
+      );
+      const date = agent.lastActivity;
+      rows.push({
+        target,
+        agent,
+        status: statusOf(agent),
+        workspace,
+        workspaceLabel: workspace?.label ?? agent.herdr.workspace_id,
+        date,
+        stale: date !== null && (now - date) / 86_400_000 > state.staleDays,
+      });
+    }
+  }
+
+  const machine =
+    filters.machine === "all"
+      ? undefined
+      : (findMachine(state.targets, filters.machine) ?? null);
+  const workspace =
+    filters.workspace === "all"
+      ? undefined
+      : (findWorkspace(state.targets, filters.workspace) ?? null);
+  const search = filters.search.trim().toLowerCase();
+  const shown = rows
+    .filter(
+      (row) =>
+        filters.statuses.includes(row.status) &&
+        // A name that matches nothing (null) shows no agents.
+        (machine === undefined || row.target.id === machine?.id) &&
+        (workspace === undefined ||
+          (row.target.id === workspace?.target.id &&
+            row.agent.herdr.workspace_id === workspace.workspace.id)) &&
+        !(filters.hideStale && row.stale) &&
+        (!search || searchText(row).includes(search)),
+    )
+    .sort(COMPARE[filters.sort]);
+
+  if (filters.group === "none") {
+    return {
+      rows,
+      shown,
+      groups: shown.length ? [{ key: "none", label: null, rows: shown }] : [],
+    };
+  }
+  const groups = new Map<string, RowGroup>();
+  for (const row of shown) {
+    const { id, label } = GROUP[filters.group](row);
+    const key = `${filters.group} ${id}`;
+    const group = groups.get(key) ?? { key, label, rows: [] };
+    group.rows.push(row);
+    groups.set(key, group);
+  }
+  return { rows, shown, groups: [...groups.values()] };
+}
+
+function searchText({ agent, workspaceLabel }: Row): string {
+  const { herdr } = agent;
+  const summary = agent.summary?.summary;
+  return [
+    workspaceLabel,
+    herdr.pane_id,
+    herdr.name,
+    herdr.agent,
+    herdr.terminal_title_stripped,
+    herdr.cwd,
+    summary?.work,
+    summary?.next,
+  ]
+    .join(" ")
+    .toLowerCase();
+}
+
+export function countStatuses(rows: readonly Row[]): Record<Status, number> {
+  const counts = Object.fromEntries(ALL_STATUSES.map((s) => [s, 0])) as Record<
+    Status,
+    number
+  >;
+  for (const row of rows) counts[row.status]++;
+  return counts;
+}
+
+// ---------------------------------------------------------------------------
+// The JSON of GET /api/agents
+
+export interface AgentsJson {
+  /** The filters as a query string without the defaults. The page at "/?<query>" shows the same view. */
+  query: string;
+  filters: Filters;
+  /** Hidden sub-agents are not tracked, so no view lists them. The page's "Show sub-agents" switch changes this. */
+  subAgentsHidden: boolean;
+  staleDays: number;
+  /** All agents, before the filters. */
+  total: number;
+  shown: number;
+  /** All agents by status, like the page's status chips. */
+  counts: Record<Status, number>;
+  machines: MachineJson[];
+  /** The workspaces of the shown agents, with their AI lines. */
+  workspaces: WorkspaceJson[];
+  /** The shown agents in the page's groups. With group "none", one group without a label. */
+  groups: GroupJson[];
+}
+
+export interface MachineJson {
+  id: string;
+  label: string;
+  status: TargetStatus;
+  /** Why the last connection failed or ended. */
+  error: string | null;
+  /** When the next connection attempt starts. */
+  retryAt: string | null;
+}
+
+export interface WorkspaceJson {
+  /** "<machine>:<workspace ID>". */
+  id: string;
+  label: string;
+  /** The workspace's AI line. */
+  line: string | null;
+  lineAt: string | null;
+  progress: Progress | null;
+  error: string | null;
+}
+
+export interface GroupJson {
+  key: string;
+  label: string | null;
+  counts: Record<Status, number>;
+  agents: AgentJson[];
+}
+
+export interface AgentJson {
+  /** "<machine>:<pane ID>", for `herdr-dashboard refresh --agent`. */
+  id: string;
+  /** The machine's label. */
+  machine: string;
+  /** "<machine>:<workspace ID>". */
+  workspace: string;
+  workspaceLabel: string;
+  pane: string;
+  /** The agent's name in Herdr. */
+  name: string | null;
+  /** The agent program, such as claude or codex. */
+  agent: string | null;
+  /** The merged status: Herdr's state while blocked or working, else the AI status. */
+  status: Status;
+  herdrStatus: string;
+  /** The terminal title. Claude sets it to the session's topic. */
+  title: string | null;
+  work: string | null;
+  next: string | null;
+  links: Link[];
+  lastActivity: string | null;
+  stale: boolean;
+  /** The agent did something after its summary ran. */
+  outdated: boolean;
+  summarizedAt: string | null;
+  progress: Progress | null;
+  /** Why the last refresh of the agent failed. */
+  error: string | null;
+}
+
+/** The links that open a web page. Any other scheme, such as javascript:, never shows. */
+export const webLinks = (links: Link[]) =>
+  links.filter((l) => /^https?:\/\//.test(l.url));
+
+const iso = (ms: number | null) =>
+  ms === null ? null : new Date(ms).toISOString();
+
+export function viewJson(
+  state: State,
+  filters: Filters,
+  now: number,
+): AgentsJson {
+  const view = buildView(state, filters, now);
+  const workspaces = new Map<string, WorkspaceJson>();
+  for (const row of view.shown) {
+    const id = `${row.target.label}:${row.agent.herdr.workspace_id}`;
+    if (workspaces.has(id)) continue;
+    const w = row.workspace;
+    workspaces.set(id, {
+      id,
+      label: row.workspaceLabel,
+      line: w?.line?.line ?? null,
+      lineAt: iso(w?.line?.ranAt ?? null),
+      progress: w?.progress ?? null,
+      error: w?.error ?? null,
+    });
+  }
+  return {
+    query: filtersQuery(filters),
+    filters,
+    subAgentsHidden: !state.showSubAgents,
+    staleDays: state.staleDays,
+    total: view.rows.length,
+    shown: view.shown.length,
+    counts: countStatuses(view.rows),
+    machines: state.targets.map((t) => ({
+      id: t.id,
+      label: t.label,
+      status: t.status,
+      error: t.error,
+      retryAt: iso(t.retryAt),
+    })),
+    workspaces: [...workspaces.values()],
+    groups: view.groups.map((g) => ({
+      key: g.key,
+      label: g.label,
+      counts: countStatuses(g.rows),
+      agents: g.rows.map(agentJson),
+    })),
+  };
+}
+
+function agentJson(row: Row): AgentJson {
+  const { herdr, summary } = row.agent;
+  return {
+    id: `${row.target.label}:${herdr.pane_id}`,
+    machine: row.target.label,
+    workspace: `${row.target.label}:${herdr.workspace_id}`,
+    workspaceLabel: row.workspaceLabel,
+    pane: herdr.pane_id,
+    name: herdr.name ?? null,
+    agent: herdr.agent ?? null,
+    status: row.status,
+    herdrStatus: herdr.agent_status,
+    title: herdr.terminal_title_stripped || null,
+    work: summary?.summary.work ?? null,
+    next: summary?.summary.next ?? null,
+    links: webLinks(summary?.summary.links ?? []),
+    lastActivity: iso(row.date),
+    stale: row.stale,
+    outdated: row.agent.outdated,
+    summarizedAt: iso(summary?.ranAt ?? null),
+    progress: row.agent.progress,
+    error: row.agent.error,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Times, as the page and the CLI show them
+
+export const when = (ms: number) =>
+  new Date(ms).toLocaleString("en-GB", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
+export function age(ms: number, now: number): string {
+  const minutes = (now - ms) / 60_000;
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${Math.round(minutes)} min ago`;
+  if (minutes < 24 * 60) return `${Math.round(minutes / 60)} h ago`;
+  return `${Math.round(minutes / (24 * 60))} d ago`;
+}

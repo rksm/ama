@@ -1,0 +1,384 @@
+// The CLI: its arguments, its Markdown, and the real executable against a
+// fake dashboard that records the requests. The smoke test runs the CLI
+// against the real server.
+
+import { afterEach, expect, test } from "bun:test";
+import { join } from "node:path";
+import { markdown, parseCommand } from "./cli.ts";
+import type { AgentJson, AgentsJson } from "./view/view.ts";
+
+const MAIN = join(import.meta.dir, "main.ts");
+
+test("filters pass on as query parameters, and --url and the environment pick the server", () => {
+  const command = parseCommand(
+    ["agents", "--show", "you", "--machine", "agent-1", "--format", "json"],
+    { HERDR_DASHBOARD_URL: "http://localhost:4790" },
+  );
+  expect(command.name).toBe("agents");
+  expect(command.format).toBe("json");
+  expect(command.url.href).toBe("http://localhost:4790/");
+  expect(command.query.toString()).toBe("show=you&machine=agent-1");
+  expect(command.refresh).toBeUndefined();
+  const defaults = parseCommand(["agents"], {});
+  expect([defaults.url.origin, defaults.format]).toEqual([
+    "http://127.0.0.1:4780",
+    "md",
+  ]);
+  expect(
+    parseCommand(["agents", "--url", "http://127.0.0.1:4791"], {
+      HERDR_DASHBOARD_URL: "http://127.0.0.1:4790",
+    }).url.port,
+  ).toBe("4791");
+});
+
+test("refresh picks its scope from --workspace or --agent", () => {
+  expect(parseCommand(["refresh"], {}).refresh).toEqual({
+    scope: "all",
+    force: false,
+    wait: false,
+  });
+  const workspace = parseCommand(
+    ["refresh", "--workspace", "storm:w1", "--force", "--wait"],
+    {},
+  );
+  expect(workspace.refresh).toEqual({
+    scope: "workspace",
+    machine: "storm",
+    workspace_id: "w1",
+    force: true,
+    wait: true,
+  });
+  // The workspace also filters what it prints.
+  expect(workspace.query.toString()).toBe("workspace=storm%3Aw1");
+  expect(
+    parseCommand(["refresh", "--agent", "agent-1:w5G:p2"], {}).refresh,
+  ).toEqual({
+    scope: "agent",
+    machine: "agent-1",
+    pane_id: "w5G:p2",
+    force: false,
+    wait: false,
+  });
+});
+
+test("bad arguments fail with exit code 2", () => {
+  for (const [args, message] of [
+    [[], 'unknown command "undefined"'],
+    [["agent"], 'unknown command "agent"'],
+    [["agents", "extra"], 'unexpected "extra"'],
+    [["agents", "--colour", "red"], "Unknown option '--colour'"],
+    [["agents", "--format", "html"], '--format must be md or json, not "html"'],
+    [["agents", "--url", "ftp://x"], '--url needs an http URL, not "ftp://x"'],
+    [["agents", "--wait"], "--agent, --force, and --wait belong to refresh"],
+    [
+      ["refresh", "--agent", "storm:w1:p1", "--workspace", "storm:w1"],
+      "give --workspace or --agent, not both",
+    ],
+    [
+      ["refresh", "--agent", "storm"],
+      "--agent takes MACHINE:PANE, such as storm:w1:p1",
+    ],
+  ] as [string[], string][]) {
+    expect(() => parseCommand(args, {})).toThrow(message);
+  }
+});
+
+const agentJson = (patch: Partial<AgentJson>): AgentJson => ({
+  id: "storm:w1:p1",
+  machine: "storm",
+  workspace: "storm:w1",
+  workspaceLabel: "alpha",
+  pane: "w1:p1",
+  name: null,
+  agent: "claude",
+  status: "done",
+  herdrStatus: "idle",
+  title: null,
+  work: "Ship the | parser",
+  next: "Nothing.",
+  links: [],
+  lastActivity: "2026-11-02T11:00:00.000Z",
+  stale: false,
+  outdated: false,
+  summarizedAt: null,
+  progress: null,
+  error: null,
+  ...patch,
+});
+
+const counts = (
+  patch: Partial<AgentsJson["counts"]>,
+): AgentsJson["counts"] => ({
+  blocked: 0,
+  working: 0,
+  needs_you: 0,
+  in_progress: 0,
+  done: 0,
+  unsummarized: 0,
+  ...patch,
+});
+
+const VIEW: AgentsJson = {
+  query: "show=open",
+  filters: {
+    statuses: [
+      "blocked",
+      "working",
+      "needs_you",
+      "in_progress",
+      "unsummarized",
+    ],
+    machine: "all",
+    workspace: "all",
+    search: "",
+    hideStale: false,
+    sort: "date-desc",
+    group: "workspace",
+  },
+  subAgentsHidden: true,
+  staleDays: 7,
+  total: 3,
+  shown: 2,
+  counts: counts({ done: 1, working: 1, unsummarized: 1 }),
+  machines: [
+    {
+      id: "local",
+      label: "storm",
+      status: "online",
+      error: null,
+      retryAt: null,
+    },
+    {
+      id: "d8f90e",
+      label: "tuxedo",
+      status: "offline",
+      error: "ssh: connect timed out",
+      retryAt: null,
+    },
+  ],
+  workspaces: [
+    {
+      id: "storm:w1",
+      label: "alpha",
+      line: "Alpha ships the parser.",
+      lineAt: null,
+      progress: null,
+      error: null,
+    },
+  ],
+  groups: [
+    {
+      key: "workspace local w1",
+      label: "storm · alpha",
+      counts: counts({ working: 1, unsummarized: 1 }),
+      agents: [
+        agentJson({
+          status: "working",
+          herdrStatus: "working",
+          progress: "running",
+          links: [{ label: "PR 12", url: "https://github.com/o/r/pull/12" }],
+          outdated: true,
+        }),
+        agentJson({
+          id: "storm:w1:p2",
+          pane: "w1:p2",
+          agent: "codex",
+          name: "reviewer",
+          status: "unsummarized",
+          work: null,
+          next: null,
+          title: "Review PR 12",
+          lastActivity: "2026-10-20T12:00:00.000Z",
+          stale: true,
+          error: "codex failed",
+        }),
+      ],
+    },
+  ],
+};
+
+test("Markdown shows the machines, then a table per group like the page", () => {
+  const text = markdown(
+    VIEW,
+    new URL("http://127.0.0.1:4780"),
+    Date.parse("2026-11-02T12:00:00.000Z"),
+  );
+  // Times show in the local time zone.
+  const at = (iso: string) =>
+    new Date(iso).toLocaleString("en-GB", {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  expect(text).toBe(
+    [
+      "Herdr agents: 2 of 3 shown. Page: http://127.0.0.1:4780/?show=open",
+      "tuxedo is unreachable: ssh: connect timed out.",
+      "Sub-agents are hidden.",
+      "",
+      "## storm · alpha (1 working, 1 not summarized)",
+      "",
+      "Alpha ships the parser.",
+      "",
+      "| Status | Workspace | Agent | What it works on | Last activity | State and next step |",
+      "|---|---|---|---|---|---|",
+      `| Working, refreshing | alpha | \`storm:w1:p1\` | Ship the \\| parser | ${at("2026-11-02T11:00:00.000Z")} (1 h ago) | Nothing. [PR 12](https://github.com/o/r/pull/12) (outdated) |`,
+      `| Not summarized (idle) | alpha | \`storm:w1:p2\` (codex, reviewer) | _Review PR 12_ | ${at("2026-10-20T12:00:00.000Z")} (13 d ago, stale) | not summarized Refresh failed: codex failed |`,
+    ].join("\n"),
+  );
+  expect(
+    markdown({ ...VIEW, groups: [], machines: [] }, new URL("http://h:1"), 0),
+  ).toBe(
+    "Herdr agents: 2 of 3 shown. Page: http://h:1/?show=open\nSub-agents are hidden.\n\nNo agents match these filters.",
+  );
+});
+
+// ---------------------------------------------------------------------------
+// The executable against a fake dashboard
+
+interface Seen {
+  method: string;
+  path: string;
+  headers: Record<string, string>;
+  body: unknown;
+}
+
+let stopFake = () => {};
+afterEach(() => stopFake());
+
+/** A fake dashboard. `answer` returns each response by path. */
+function fakeDashboard(answer: (path: string) => Response) {
+  const seen: Seen[] = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const url = new URL(req.url);
+      seen.push({
+        method: req.method,
+        path: `${url.pathname}${url.search}`,
+        headers: Object.fromEntries(req.headers),
+        body: req.method === "POST" ? await req.json() : undefined,
+      });
+      return answer(url.pathname);
+    },
+  });
+  stopFake = () => server.stop(true);
+  return { seen, url: `http://127.0.0.1:${server.port}` };
+}
+
+async function run(args: string[], url: string) {
+  const proc = Bun.spawn(["bun", MAIN, ...args], {
+    env: { ...process.env, HERDR_DASHBOARD_URL: url },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { stdout, stderr, code };
+}
+
+test("agents prints the view as JSON or Markdown", async () => {
+  const fake = fakeDashboard(() => Response.json(VIEW));
+  const json = await run(
+    ["agents", "--show", "open", "--format", "json"],
+    fake.url,
+  );
+  expect(json.code).toBe(0);
+  expect(JSON.parse(json.stdout)).toEqual(VIEW);
+  expect(fake.seen[0]?.path).toBe("/api/agents?show=open");
+  const md = await run(["agents"], fake.url);
+  expect(md.stdout).toStartWith(
+    `Herdr agents: 2 of 3 shown. Page: ${fake.url}/?show=open`,
+  );
+}, 15_000);
+
+test("refresh --wait sends the server's required Origin and JSON, and prints the view", async () => {
+  const fake = fakeDashboard(() =>
+    Response.json({ queued: 1, done: true, view: VIEW }),
+  );
+  const result = await run(
+    [
+      "refresh",
+      "--agent",
+      "storm:w1:p1",
+      "--force",
+      "--wait",
+      "--show",
+      "open",
+    ],
+    fake.url,
+  );
+  expect(result.code).toBe(0);
+  expect(result.stdout).toContain("## storm · alpha");
+  const [request] = fake.seen;
+  expect(request?.method).toBe("POST");
+  expect(request?.path).toBe("/api/refresh?show=open");
+  expect(request?.headers.origin).toBe(fake.url);
+  expect(request?.headers["content-type"]).toBe("application/json");
+  expect(request?.body).toEqual({
+    scope: "agent",
+    machine: "storm",
+    pane_id: "w1:p1",
+    force: true,
+    wait: true,
+  });
+}, 15_000);
+
+test("refresh without --wait starts the refresh, then prints the view", async () => {
+  const fake = fakeDashboard((path) =>
+    path === "/api/refresh"
+      ? Response.json({ queued: 4 }, { status: 202 })
+      : Response.json(VIEW),
+  );
+  const result = await run(["refresh", "--format", "json"], fake.url);
+  expect(result.code).toBe(0);
+  expect(result.stderr).toBe("Queued 4 agents for a summary.\n");
+  expect(fake.seen.map((s) => `${s.method} ${s.path}`)).toEqual([
+    "POST /api/refresh",
+    "GET /api/agents",
+  ]);
+}, 15_000);
+
+test("a wait that ran out prints the view so far and exits with 3", async () => {
+  const fake = fakeDashboard(() =>
+    Response.json({ queued: 1, done: false, view: VIEW }, { status: 202 }),
+  );
+  const result = await run(["refresh", "--wait"], fake.url);
+  expect(result.code).toBe(3);
+  expect(result.stdout).toContain("## storm · alpha");
+  expect(result.stderr).toContain("The refresh still runs");
+}, 15_000);
+
+test("the server's errors and silence give clear messages and exit codes", async () => {
+  const bad = fakeDashboard(() =>
+    Response.json({ error: 'sort must be one of …, not "x"' }, { status: 400 }),
+  );
+  const badSort = await run(["agents", "--sort", "x"], bad.url);
+  expect([badSort.code, badSort.stderr]).toEqual([
+    2,
+    'sort must be one of …, not "x"\nRun herdr-dashboard --help for the usage.\n',
+  ]);
+  stopFake();
+
+  const old = fakeDashboard(() => new Response("Not found", { status: 404 }));
+  const oldServer = await run(["agents"], old.url);
+  expect([oldServer.code, oldServer.stderr]).toEqual([
+    1,
+    `The dashboard at ${old.url} has no /api/agents. It may run an older version.\n`,
+  ]);
+  stopFake();
+
+  // The port is free again, so nothing answers.
+  const down = await run(["agents"], old.url);
+  expect(down.code).toBe(1);
+  expect(down.stderr).toStartWith(
+    `The dashboard at ${old.url} does not answer:`,
+  );
+  expect(down.stderr).toContain("systemctl --user start herdr-dashboard");
+}, 20_000);

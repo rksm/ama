@@ -10,6 +10,10 @@
 // `concurrency` jobs run at once. A workspace's line runs once none of its
 // agents waits any more, and only when one of their summaries is newer than
 // the line, or with "force".
+//
+// Each refresh reports when its agents and lines are done, also those it
+// joined that an earlier refresh had queued. The jobs do not depend on
+// anyone waiting for them.
 
 import {
   type AgentSummary,
@@ -79,7 +83,7 @@ export class Refresher {
   /** Workspace lines with a job, by line key. */
   private readonly lineJobs = new Map<
     string,
-    { again: boolean; force: boolean }
+    { again: boolean; force: boolean; done: Promise<void> }
   >();
   private readonly abort = new AbortController();
   private running = 0;
@@ -91,16 +95,21 @@ export class Refresher {
     private readonly options: RefreshOptions,
   ) {}
 
-  /** Starts a refresh. Returns how many agents it queued for a check. */
-  refresh(request: RefreshRequest): number {
+  /**
+   * Starts a refresh. Returns how many agents it queued for a check, and a
+   * promise that resolves when its agents and workspace lines are done.
+   */
+  refresh(request: RefreshRequest): { queued: number; done: Promise<void> } {
     const { agents, workspaces } = this.plan(request);
     const force = request.force || request.scope === "agent";
     let queued = 0;
+    const jobs: Promise<void>[] = [];
     for (const { target, view } of agents) {
       const key = summaryKey(target.id, view.herdr);
       const waiting = this.agentJobs.get(key);
       if (waiting) {
         waiting.force ||= force;
+        jobs.push(waiting.done);
         continue;
       }
       this.store.setProgress(key, "queued");
@@ -112,12 +121,14 @@ export class Refresher {
       };
       this.agentJobs.set(key, job);
       job.done = this.runAgent(target, view.herdr.pane_id, key, job);
+      jobs.push(job.done);
       queued++;
     }
     for (const [target, workspaceId] of workspaces) {
-      this.queueLine(target, workspaceId, request.force);
+      jobs.push(this.queueLine(target, workspaceId, request.force));
     }
-    return queued;
+    // The jobs never reject: they record their errors in the store.
+    return { queued, done: Promise.all(jobs).then(() => {}) };
   }
 
   /** Aborts the running Codex calls and ends the refreshes. */
@@ -225,18 +236,25 @@ export class Refresher {
 
   /**
    * Queues a workspace's line. While its job runs, a later refresh only asks
-   * it to check once more, so one line never runs twice at once.
+   * it to check once more, so one line never runs twice at once. Returns
+   * the job's end, which comes after that extra check.
    */
-  private queueLine(target: Target, workspaceId: string, force: boolean) {
+  private queueLine(
+    target: Target,
+    workspaceId: string,
+    force: boolean,
+  ): Promise<void> {
     const key = lineKey(target.id, workspaceId);
-    const job = this.lineJobs.get(key);
-    if (job) {
-      job.again = true;
-      job.force ||= force;
-      return;
+    const waiting = this.lineJobs.get(key);
+    if (waiting) {
+      waiting.again = true;
+      waiting.force ||= force;
+      return waiting.done;
     }
-    this.lineJobs.set(key, { again: true, force });
-    this.runLine(target, workspaceId, key);
+    const job = { again: true, force, done: Promise.resolve() };
+    this.lineJobs.set(key, job);
+    job.done = this.runLine(target, workspaceId, key);
+    return job.done;
   }
 
   private async runLine(target: Target, workspaceId: string, key: string) {

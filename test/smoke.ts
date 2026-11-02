@@ -6,6 +6,9 @@
 // the agent through the dashboard's HTTP API. The test stops and deletes only
 // its own session.
 //
+// It also runs the CLI against the dashboard: GET /api/agents, and a refresh
+// that waits for its summary.
+//
 // The agent is a stand-in. Herdr prompts only agents it knows, and only while
 // it sees their process in the pane, so the stand-in runs bash under the name
 // "omp" (Herdr reads argv[0]). It echoes each line it gets as "got: <line>".
@@ -13,12 +16,13 @@
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { request } from "../src/herdr/client.ts";
 import { localTarget } from "../src/herdr/targets.ts";
 import { startDashboard } from "../src/server/server.ts";
 import type { AgentView, Change, WorkspaceView } from "../src/server/state.ts";
+import type { AgentsJson } from "../src/view/view.ts";
 
 const SESSION = `hd-smoke-${process.pid}`;
 const FAKE_AGENT = join(tmpdir(), `${SESSION}-agent.sh`);
@@ -337,4 +341,70 @@ test("a refresh summarizes the agent and its workspace with Codex", async () => 
       "The smoke workspace echoes lines.",
     "the workspace line",
   );
+}, 40_000);
+
+test("the CLI and GET /api/agents show the agent, and a refresh waits for its summary", async () => {
+  const base = dashboard?.url;
+  if (!base) throw new Error("no dashboard");
+  // The earlier test put the fake codex on PATH; give it a new answer.
+  process.env.FAKE_CODEX_OUTPUT = JSON.stringify({
+    work: "Echo lines, again",
+    status: "needs_you",
+    next: "Say what to echo.",
+    links: [],
+    line: "The smoke workspace waits.",
+  });
+  const cli = async (...args: string[]) => {
+    const proc = Bun.spawn(
+      ["bun", join(import.meta.dir, "..", "src", "main.ts"), ...args],
+      {
+        env: { ...process.env, HERDR_DASHBOARD_URL: base.origin },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    return { stdout, stderr, code };
+  };
+  const id = `${hostname()}:${paneId}`;
+
+  const refreshed = await cli(
+    "refresh",
+    "--agent",
+    id,
+    "--wait",
+    "--format",
+    "json",
+  );
+  expect([refreshed.code, refreshed.stderr]).toEqual([0, ""]);
+  const view = JSON.parse(refreshed.stdout) as AgentsJson;
+  const agent = view.groups.flatMap((g) => g.agents).find((a) => a.id === id);
+  expect(agent?.work).toBe("Echo lines, again");
+  expect(agent?.status).toBe("needs_you");
+  expect(agent?.progress).toBeNull();
+
+  const workspace = agent?.workspace ?? "";
+  const res = await fetch(
+    new URL(
+      `api/agents?show=you&workspace=${encodeURIComponent(workspace)}`,
+      base,
+    ),
+  );
+  const filtered = (await res.json()) as AgentsJson;
+  expect(filtered.groups.flatMap((g) => g.agents).map((a) => a.id)).toEqual([
+    id,
+  ]);
+
+  const md = await cli("agents", "--workspace", workspace);
+  expect(md.code).toBe(0);
+  expect(md.stdout).toContain(`\`${id}\``);
+  expect(md.stdout).toContain("Say what to echo.");
+
+  const bad = await cli("agents", "--machine", "nowhere");
+  expect(bad.code).toBe(2);
+  expect(bad.stderr).toContain('no machine "nowhere"');
 }, 40_000);

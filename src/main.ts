@@ -1,23 +1,24 @@
-// Starts the dashboard. Each flag also reads an environment variable.
+// Starts the dashboard server, or runs a CLI command against a running one
+// (see cli.ts). Each server flag also reads an environment variable.
 
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { DEFAULT_EFFORT, EFFORTS, type Effort } from "./ai/summary.ts";
+import { runCli, USAGE } from "./cli.ts";
 import { errorMessage } from "./herdr/client.ts";
 import { localTarget, savedMachineTargets } from "./herdr/targets.ts";
 import { startDashboard } from "./server/server.ts";
 
-const { values } = parseArgs({
-  options: {
-    session: { type: "string" },
-    port: { type: "string" },
-    effort: { type: "string" },
-    concurrency: { type: "string" },
-    "stale-days": { type: "string" },
-    "state-dir": { type: "string" },
-  },
-});
+const args = process.argv.slice(2);
+if (args[0] === "agents" || args[0] === "refresh") {
+  process.exit(await runCli(args, process.env));
+}
+const values = serverFlags(args);
+if (values.help) {
+  console.log(USAGE);
+  process.exit(0);
+}
 
 const env = process.env;
 // Without a session, the local herdr resolves it from HERDR_SOCKET_PATH, HERDR_SESSION, or its default.
@@ -77,4 +78,27 @@ function positiveInteger(flag: string, value: string): number {
       `${flag} needs a positive whole number, got ${JSON.stringify(value)}`,
     );
   return n;
+}
+
+/** The server's flags. Without a command, the binary runs the server, as the systemd unit expects. */
+function serverFlags(args: string[]) {
+  try {
+    return parseArgs({
+      args,
+      options: {
+        session: { type: "string" },
+        port: { type: "string" },
+        effort: { type: "string" },
+        concurrency: { type: "string" },
+        "stale-days": { type: "string" },
+        "state-dir": { type: "string" },
+        help: { type: "boolean", short: "h" },
+      },
+    }).values;
+  } catch (err) {
+    console.error(
+      `${errorMessage(err)}\nRun herdr-dashboard --help for the usage.`,
+    );
+    process.exit(2);
+  }
 }

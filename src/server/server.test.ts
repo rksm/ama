@@ -1,0 +1,317 @@
+// The HTTP API through a real server on a free port, with a store that the
+// test fills and a fake for Codex and the transcript reads.
+
+import { afterEach, expect, test } from "bun:test";
+import type { AgentSummary } from "../ai/summary.ts";
+import type { HerdrAgent, Target } from "../herdr/client.ts";
+import type { AgentsJson } from "../view/view.ts";
+import type { ActionClient } from "./actions.ts";
+import { type RefreshClient, Refresher } from "./refresh.ts";
+import { serve } from "./server.ts";
+import { Store } from "./state.ts";
+
+const local: Target = { id: "local", label: "storm", ssh: null };
+const remote: Target = { id: "d8f90e", label: "agent-1", ssh: ["ssh"] };
+
+function agent(pane: string, patch: Partial<HerdrAgent> = {}): HerdrAgent {
+  return {
+    pane_id: pane,
+    workspace_id: pane.split(":")[0] ?? "w1",
+    tab_id: `${pane.split(":")[0]}:t1`,
+    agent: "claude",
+    agent_status: "idle",
+    agent_session: {
+      source: "herdr:claude",
+      agent: "claude",
+      kind: "id",
+      value: `session-${pane}`,
+    },
+    state_change_seq: 1,
+    ...patch,
+  };
+}
+
+/** Codex answers once the test opens the gate. */
+class Gate {
+  private open = false;
+  private waiting: (() => void)[] = [];
+  calls = 0;
+  pass(): void {
+    this.open = true;
+    for (const resolve of this.waiting.splice(0)) resolve();
+  }
+  async wait(): Promise<void> {
+    this.calls++;
+    if (!this.open) await new Promise<void>((r) => this.waiting.push(r));
+  }
+}
+
+let stop = () => {};
+afterEach(() => stop());
+
+function setup(waitMs = 5_000) {
+  const store = new Store(7, [local, remote]);
+  store.applySnapshot("local", {
+    workspaces: [
+      { workspace_id: "w1", label: "alpha", number: 1 },
+      { workspace_id: "w2", label: "beta", number: 2 },
+    ],
+    tabs: [
+      { tab_id: "w1:t1", label: "1" },
+      { tab_id: "w2:t1", label: "1" },
+    ],
+    agents: [
+      agent("w1:p1", { agent_status: "working" }),
+      agent("w2:p1", { agent_status: "blocked", name: "reviewer" }),
+    ],
+  });
+  store.setStatus("d8f90e", "offline", "ssh: no route", Date.now() + 60_000);
+  const gate = new Gate();
+  const client: RefreshClient = {
+    readTranscript: async () => ({
+      lastActivity: null,
+      excerpt: "User:\nWork.",
+      firstPrompt: null,
+    }),
+    readRecent: async () => "",
+    summarizeAgent: async (input): Promise<AgentSummary> => {
+      await gate.wait();
+      return {
+        work: `work of ${input.agent.pane_id}`,
+        status: "done",
+        next: "Nothing.",
+        links: [],
+      };
+    },
+    summarizeWorkspace: async (workspace) => {
+      await gate.wait();
+      return `line of ${workspace}`;
+    },
+  };
+  const refresher = new Refresher(store, [local, remote], {
+    client,
+    effort: "low",
+    concurrency: 4,
+    save: () => {},
+  });
+  const server = serve({
+    port: 0,
+    store,
+    refresher,
+    targets: [local, remote],
+    actions: {} as ActionClient,
+    waitMs,
+  });
+  stop = () => {
+    refresher.stop();
+    server.stop(true);
+  };
+  const base = `http://127.0.0.1:${server.port}`;
+  const get = (path: string) => fetch(`${base}${path}`);
+  const post = (path: string, body: object, signal?: AbortSignal) =>
+    fetch(`${base}${path}`, {
+      method: "POST",
+      headers: { Origin: base, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    });
+  return { store, gate, base, get, post };
+}
+
+const agentIds = (view: AgentsJson) =>
+  view.groups.flatMap((g) => g.agents.map((a) => a.id));
+
+test("GET /api/agents returns the page's view", async () => {
+  const { get } = setup();
+  const res = await get("/api/agents");
+  expect(res.status).toBe(200);
+  const view = (await res.json()) as AgentsJson;
+  expect(view.query).toBe("");
+  expect(view.subAgentsHidden).toBe(true);
+  expect(agentIds(view).sort()).toEqual(["storm:w1:p1", "storm:w2:p1"]);
+  expect(view.groups.map((g) => g.label).sort()).toEqual([
+    "storm · alpha",
+    "storm · beta",
+  ]);
+  expect(view.machines.map((m) => [m.label, m.status])).toEqual([
+    ["storm", "connecting"],
+    ["agent-1", "offline"],
+  ]);
+});
+
+test("GET /api/agents applies the page's filters", async () => {
+  const { get } = setup();
+  const ids = async (query: string) =>
+    agentIds((await (await get(`/api/agents?${query}`)).json()) as AgentsJson);
+  expect(await ids("show=you")).toEqual(["storm:w2:p1"]);
+  expect(await ids("status=working")).toEqual(["storm:w1:p1"]);
+  expect(await ids("workspace=storm:w2")).toEqual(["storm:w2:p1"]);
+  expect(await ids("workspace=local:w1")).toEqual(["storm:w1:p1"]);
+  expect(await ids("machine=agent-1")).toEqual([]);
+  expect(await ids("search=REVIEWER")).toEqual(["storm:w2:p1"]);
+  expect(await ids("sort=status&group=none")).toEqual([
+    "storm:w2:p1",
+    "storm:w1:p1",
+  ]);
+  const grouped = (await (
+    await get("/api/agents?group=status&sort=status")
+  ).json()) as AgentsJson;
+  expect(grouped.query).toBe("sort=status&group=status");
+  expect(grouped.groups.map((g) => g.label)).toEqual(["Blocked", "Working"]);
+});
+
+test("bad filters get a 400 that names them", async () => {
+  const { get } = setup();
+  const error = async (query: string) => {
+    const res = await get(`/api/agents?${query}`);
+    expect(res.status).toBe(400);
+    return ((await res.json()) as { error: string }).error;
+  };
+  expect(await error("sort=newest")).toBe(
+    'sort must be one of date-desc, date-asc, status, workspace, not "newest"',
+  );
+  expect(await error("machine=tuxedo&statuss=done")).toBe(
+    'unknown parameter "statuss"; use show, status, machine, workspace, search, stale, sort, group; no machine "tuxedo"; the machines are storm, agent-1',
+  );
+  expect(await error("workspace=w1")).toContain('no workspace "w1"');
+  const post = await fetch(
+    `${(await get("/api/agents")).url.replace(/\?.*/, "")}`,
+    { method: "POST" },
+  );
+  expect(post.status).toBe(405);
+});
+
+test("every route with data refuses another Host", async () => {
+  const { base } = setup();
+  for (const [path, method] of [
+    ["/api/state", "GET"],
+    ["/api/agents", "GET"],
+    ["/api/events", "GET"],
+    ["/api/settings", "POST"],
+    ["/api/agents/local/w1:p1/screen", "GET"],
+    ["/api/refresh", "POST"],
+  ] as const) {
+    const res = await fetch(`${base}${path}`, {
+      method,
+      // DNS rebinding: a page on evil.example reaches 127.0.0.1 under its own name.
+      headers: {
+        Host: "evil.example",
+        Origin: "http://evil.example",
+        "Content-Type": "application/json",
+      },
+      body: method === "POST" ? "{}" : undefined,
+    });
+    expect([path, res.status]).toEqual([path, 403]);
+  }
+});
+
+test("a refresh with wait answers when its summaries are done", async () => {
+  const { gate, post } = setup();
+  const pending = post("/api/refresh?show=you", { scope: "all", wait: true });
+  await Bun.sleep(20);
+  expect(gate.calls).toBeGreaterThan(0);
+  gate.pass();
+  const res = await pending;
+  expect(res.status).toBe(200);
+  const reply = (await res.json()) as {
+    queued: number;
+    done: boolean;
+    view: AgentsJson;
+  };
+  expect([reply.queued, reply.done]).toEqual([2, true]);
+  // The view follows the query: only the blocked agent, with its new summary.
+  expect(reply.view.query).toBe("show=you");
+  const [only] = reply.view.groups.flatMap((g) => g.agents);
+  expect(only?.work).toBe("work of w2:p1");
+  expect(only?.progress).toBeNull();
+  expect(reply.view.workspaces[0]?.line).toBe("line of beta");
+});
+
+test("a wait that runs out answers 202 with the view so far, and the refresh goes on", async () => {
+  const { store, gate, post } = setup(50);
+  const res = await post("/api/refresh", {
+    scope: "agent",
+    machine: "storm", // a label works like the ID
+    pane_id: "w1:p1",
+    wait: true,
+  });
+  expect(res.status).toBe(202);
+  const reply = (await res.json()) as { done: boolean; view: AgentsJson };
+  expect(reply.done).toBe(false);
+  const running = reply.view.groups
+    .flatMap((g) => g.agents)
+    .find((a) => a.id === "storm:w1:p1");
+  expect(running?.progress).toBe("running");
+  gate.pass();
+  await Bun.sleep(20);
+  expect(store.agent("local", "w1:p1")?.summary?.summary.work).toBe(
+    "work of w1:p1",
+  );
+});
+
+test("a refresh goes on when its waiting client leaves", async () => {
+  const { store, gate, post } = setup();
+  const leave = new AbortController();
+  const pending = post(
+    "/api/refresh",
+    { scope: "agent", machine: "local", pane_id: "w2:p1", wait: true },
+    leave.signal,
+  ).catch(() => "left");
+  await Bun.sleep(20);
+  leave.abort();
+  expect(await pending).toBe("left");
+  gate.pass();
+  await Bun.sleep(20);
+  expect(store.agent("local", "w2:p1")?.summary?.summary.work).toBe(
+    "work of w2:p1",
+  );
+});
+
+test("two waiting refreshes of the same agents both end when it is done", async () => {
+  const { gate, post } = setup();
+  const first = post("/api/refresh", { scope: "all", wait: true });
+  await Bun.sleep(10);
+  const second = post("/api/refresh", {
+    scope: "workspace",
+    machine: "local",
+    workspace_id: "w1",
+    wait: true,
+  });
+  await Bun.sleep(10);
+  gate.pass();
+  const replies = (await Promise.all(
+    [first, second].map(async (p) => (await p).json()),
+  )) as { queued: number; done: boolean }[];
+  // The second joined the job the first had queued.
+  expect(replies.map((r) => [r.queued, r.done])).toEqual([
+    [2, true],
+    [0, true],
+  ]);
+  expect(gate.calls).toBe(4); // two agents and two lines, each once
+});
+
+test("a refresh with bad filters or a bad body starts nothing", async () => {
+  const { gate, post } = setup();
+  const badQuery = await post("/api/refresh?group=size", {
+    scope: "all",
+    wait: true,
+  });
+  expect(badQuery.status).toBe(400);
+  const badWait = await post("/api/refresh", { scope: "all", wait: "yes" });
+  expect(badWait.status).toBe(400);
+  const noAgent = await post("/api/refresh", {
+    scope: "agent",
+    machine: "storm",
+    pane_id: "w9:p9",
+  });
+  expect(noAgent.status).toBe(404);
+  await Bun.sleep(10);
+  expect(gate.calls).toBe(0);
+});
+
+test("a refresh without wait answers at once, as the page expects", async () => {
+  const { post } = setup();
+  const res = await post("/api/refresh", { scope: "all" });
+  expect(res.status).toBe(202);
+  expect(await res.json()).toEqual({ queued: 2 });
+});

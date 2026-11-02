@@ -4,14 +4,14 @@ import { soloChip, toggleGroup } from "./clicks.ts";
 const ALL = ["a", "b", "c"];
 
 test("ctrl-click selects only the clicked chip", () => {
-  expect(soloChip(new Set(ALL), "b", ALL)).toEqual(new Set(["b"]));
-  expect(soloChip(new Set(["a", "b"]), "a", ALL)).toEqual(new Set(["a"]));
-  expect(soloChip(new Set(["a"]), "b", ALL)).toEqual(new Set(["b"]));
-  expect(soloChip(new Set<string>(), "c", ALL)).toEqual(new Set(["c"]));
+  expect(soloChip(ALL, "b", ALL)).toEqual(["b"]);
+  expect(soloChip(["a", "b"], "a", ALL)).toEqual(["a"]);
+  expect(soloChip(["a"], "b", ALL)).toEqual(["b"]);
+  expect(soloChip([], "c", ALL)).toEqual(["c"]);
 });
 
 test("ctrl-click on the only selected chip selects every chip", () => {
-  expect(soloChip(new Set(["b"]), "b", ALL)).toEqual(new Set(ALL));
+  expect(soloChip(["b"], "b", ALL)).toEqual(ALL);
 });
 
 test("a click collapses or expands one group", () => {

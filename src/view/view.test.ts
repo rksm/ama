@@ -1,0 +1,346 @@
+import { expect, test } from "bun:test";
+import type { AgentSummary } from "../ai/summary.ts";
+import type { HerdrAgent } from "../herdr/client.ts";
+import type { AgentView, State, TargetView } from "../server/state.ts";
+import {
+  buildView,
+  DEFAULT_FILTERS,
+  type Filters,
+  filtersQuery,
+  findMachine,
+  parseFilters,
+  statusOf,
+  unknownNames,
+  viewJson,
+} from "./view.ts";
+
+const NOW = Date.parse("2026-11-02T12:00:00Z");
+const HOUR = 3_600_000;
+
+function agent(
+  pane: string,
+  patch: Partial<HerdrAgent> = {},
+  extra: Partial<AgentView> = {},
+): AgentView {
+  return {
+    herdr: {
+      pane_id: pane,
+      workspace_id: pane.split(":")[0] ?? "w1",
+      tab_id: `${pane}-tab`,
+      agent: "claude",
+      agent_status: "idle",
+      state_change_seq: 1,
+      ...patch,
+    },
+    lastActivity: NOW - HOUR,
+    summary: null,
+    outdated: false,
+    progress: null,
+    error: null,
+    ...extra,
+  };
+}
+
+const summary = (
+  status: AgentSummary["status"],
+  work = "Some work",
+): AgentView["summary"] => ({
+  summary: { work, status, next: "Next step.", links: [] },
+  ranAt: NOW - 2 * HOUR,
+  lastActivity: NOW - 2 * HOUR,
+  stateChangeSeq: 1,
+  effort: "low",
+  runMs: 1000,
+});
+
+function target(
+  id: string,
+  label: string,
+  agents: AgentView[],
+  patch: Partial<TargetView> = {},
+): TargetView {
+  return {
+    id,
+    label,
+    status: "online",
+    error: null,
+    retryAt: null,
+    workspaces: [ws("w1", "alpha"), ws("w2", "beta")],
+    agents,
+    ...patch,
+  };
+}
+
+const ws = (id: string, label: string) => ({
+  id,
+  label,
+  number: Number(id.slice(1)),
+  line: null,
+  progress: null,
+  error: null,
+});
+
+/** storm: w1:p1 working, w1:p2 done (10 days idle), w2:p1 needs you. agent-1: w1:p1 not summarized. */
+function state(): State {
+  return {
+    staleDays: 7,
+    showSubAgents: false,
+    targets: [
+      target("local", "storm", [
+        agent("w1:p1", { agent_status: "working" }),
+        agent(
+          "w1:p2",
+          {},
+          { summary: summary("done"), lastActivity: NOW - 240 * HOUR },
+        ),
+        agent(
+          "w2:p1",
+          { name: "reviewer" },
+          {
+            summary: summary("needs_you", "Review the PR"),
+            lastActivity: NOW - 3 * HOUR,
+          },
+        ),
+      ]),
+      target("d8f90e", "agent-1", [
+        agent("w1:p1", {}, { lastActivity: NOW - 2 * HOUR }),
+      ]),
+    ],
+  };
+}
+
+const ids = (filters: Partial<Filters>) =>
+  buildView(state(), { ...DEFAULT_FILTERS, ...filters }, NOW).shown.map(
+    (r) => `${r.target.label}:${r.agent.herdr.pane_id}`,
+  );
+
+test("Herdr's blocked and working win over the AI status", () => {
+  expect(statusOf(agent("w1:p1", { agent_status: "blocked" }))).toBe("blocked");
+  expect(
+    statusOf(
+      agent("w1:p1", { agent_status: "working" }, { summary: summary("done") }),
+    ),
+  ).toBe("working");
+  expect(statusOf(agent("w1:p1", {}, { summary: summary("done") }))).toBe(
+    "done",
+  );
+  expect(statusOf(agent("w1:p1"))).toBe("unsummarized");
+});
+
+test("the default view shows every agent, newest first", () => {
+  expect(ids({})).toEqual([
+    "storm:w1:p1",
+    "agent-1:w1:p1",
+    "storm:w2:p1",
+    "storm:w1:p2",
+  ]);
+});
+
+test("filters by status, machine, workspace, search, and staleness", () => {
+  expect(ids({ statuses: ["needs_you", "done"] })).toEqual([
+    "storm:w2:p1",
+    "storm:w1:p2",
+  ]);
+  // A machine by label or ID.
+  expect(ids({ machine: "agent-1" })).toEqual(["agent-1:w1:p1"]);
+  expect(ids({ machine: "d8f90e" })).toEqual(["agent-1:w1:p1"]);
+  expect(ids({ workspace: "storm:w2" })).toEqual(["storm:w2:p1"]);
+  expect(ids({ workspace: "local:w1" })).toEqual([
+    "storm:w1:p1",
+    "storm:w1:p2",
+  ]);
+  expect(ids({ search: "REVIEW" })).toEqual(["storm:w2:p1"]);
+  expect(ids({ hideStale: true })).not.toContain("storm:w1:p2");
+  // A name that matches nothing shows nothing.
+  expect(ids({ machine: "tuxedo" })).toEqual([]);
+});
+
+test("sorts by oldest activity, status, and workspace", () => {
+  expect(ids({ sort: "date-asc" })).toEqual([
+    "storm:w1:p2",
+    "storm:w2:p1",
+    "agent-1:w1:p1",
+    "storm:w1:p1",
+  ]);
+  expect(ids({ sort: "status" })).toEqual([
+    "storm:w1:p1",
+    "storm:w2:p1",
+    "storm:w1:p2",
+    "agent-1:w1:p1",
+  ]);
+  expect(ids({ sort: "workspace" })).toEqual([
+    "agent-1:w1:p1",
+    "storm:w1:p1",
+    "storm:w1:p2",
+    "storm:w2:p1",
+  ]);
+});
+
+test("groups follow the order of their first row", () => {
+  const groups = (group: Filters["group"]) =>
+    buildView(state(), { ...DEFAULT_FILTERS, group }, NOW).groups.map(
+      (g) => `${g.key} = ${g.label} (${g.rows.length})`,
+    );
+  expect(groups("workspace")).toEqual([
+    "workspace local w1 = storm · alpha (2)",
+    "workspace d8f90e w1 = agent-1 · alpha (1)",
+    "workspace local w2 = storm · beta (1)",
+  ]);
+  expect(groups("status")).toEqual([
+    "status working = Working (1)",
+    "status unsummarized = Not summarized (1)",
+    "status needs_you = Needs you (1)",
+    "status done = Done (1)",
+  ]);
+  expect(groups("machine")).toEqual([
+    "machine local = storm (3)",
+    "machine d8f90e = agent-1 (1)",
+  ]);
+  expect(groups("none")).toEqual(["none = null (4)"]);
+});
+
+test("query parameters round-trip, and the defaults stay out", () => {
+  expect(filtersQuery(DEFAULT_FILTERS)).toBe("");
+  const filters: Filters = {
+    statuses: ["needs_you", "blocked"],
+    machine: "storm",
+    workspace: "storm:w1",
+    search: "pr 12",
+    hideStale: true,
+    sort: "status",
+    group: "none",
+  };
+  const query = filtersQuery(filters);
+  expect(query).toBe(
+    "show=you&machine=storm&workspace=storm%3Aw1&search=pr+12&stale=hide&sort=status&group=none",
+  );
+  expect(parseFilters(new URLSearchParams(query))).toEqual({
+    filters: { ...filters, statuses: ["blocked", "needs_you"] },
+    errors: [],
+  });
+  // A list that is no preset stays a list; an empty list shows nothing.
+  expect(
+    filtersQuery({ ...DEFAULT_FILTERS, statuses: ["done", "working"] }),
+  ).toBe("status=working%2Cdone");
+  expect(filtersQuery({ ...DEFAULT_FILTERS, statuses: [] })).toBe("status=");
+  expect(parseFilters(new URLSearchParams("status=")).filters.statuses).toEqual(
+    [],
+  );
+});
+
+test("bad parameters give one error each and keep their defaults", () => {
+  const { filters, errors } = parseFilters(
+    new URLSearchParams(
+      "show=mine&status=done&sort=new&group=x&stale=yes&color=red&machine=a&machine=b",
+    ),
+  );
+  expect(errors).toEqual([
+    'unknown parameter "color"; use show, status, machine, workspace, search, stale, sort, group',
+    'give "machine" only once',
+    'show must be one of all, open, done, you, not "mine"',
+    'stale must be one of show, hide, not "yes"',
+    'sort must be one of date-desc, date-asc, status, workspace, not "new"',
+    'group must be one of workspace, status, machine, none, not "x"',
+  ]);
+  // "status" still applies, since "show" was invalid.
+  expect(filters.statuses).toEqual(["done"]);
+  expect(filters.sort).toBe("date-desc");
+  expect(
+    parseFilters(new URLSearchParams("show=open&status=done")).errors,
+  ).toEqual(["give show or status, not both"]);
+  expect(parseFilters(new URLSearchParams("status=done,later")).errors).toEqual(
+    [
+      'unknown status "later"; use blocked, working, needs_you, in_progress, done, unsummarized',
+    ],
+  );
+});
+
+test("names of machines and workspaces must exist", () => {
+  const { targets } = state();
+  expect(findMachine(targets, "storm")?.id).toBe("local");
+  expect(findMachine(targets, "local")?.id).toBe("local");
+  expect(
+    unknownNames(
+      { ...DEFAULT_FILTERS, machine: "tuxedo", workspace: "storm:w9" },
+      targets,
+    ),
+  ).toEqual([
+    'no machine "tuxedo"; the machines are storm, agent-1',
+    'no workspace "storm:w9"; name one as <machine>:<workspace ID>, such as storm:w1',
+  ]);
+  expect(
+    unknownNames({ ...DEFAULT_FILTERS, workspace: "w1" }, targets),
+  ).toHaveLength(1);
+  expect(
+    unknownNames(
+      { ...DEFAULT_FILTERS, machine: "agent-1", workspace: "agent-1:w2" },
+      targets,
+    ),
+  ).toEqual([]);
+});
+
+test("the JSON names agents and workspaces by machine label", () => {
+  const s = state();
+  s.targets[0]?.workspaces.splice(0, 1, {
+    ...ws("w1", "alpha"),
+    line: { line: "Alpha ships.", ranAt: NOW - HOUR, effort: "low", runMs: 1 },
+  });
+  s.targets[1] = {
+    ...(s.targets[1] as TargetView),
+    status: "offline",
+    error: "ssh failed",
+    retryAt: NOW + HOUR,
+  };
+  const json = viewJson(
+    s,
+    { ...DEFAULT_FILTERS, statuses: ["working", "done", "unsummarized"] },
+    NOW,
+  );
+  expect(json.query).toBe("status=working%2Cdone%2Cunsummarized");
+  expect(json.subAgentsHidden).toBe(true);
+  expect([json.total, json.shown]).toEqual([4, 3]);
+  expect(json.counts).toEqual({
+    blocked: 0,
+    working: 1,
+    needs_you: 1,
+    in_progress: 0,
+    done: 1,
+    unsummarized: 1,
+  });
+  expect(json.machines[1]).toEqual({
+    id: "d8f90e",
+    label: "agent-1",
+    status: "offline",
+    error: "ssh failed",
+    retryAt: "2026-11-02T13:00:00.000Z",
+  });
+  expect(json.workspaces.map((w) => [w.id, w.line])).toEqual([
+    ["storm:w1", "Alpha ships."],
+    ["agent-1:w1", null],
+  ]);
+  expect(json.groups.map((g) => [g.label, g.agents.map((a) => a.id)])).toEqual([
+    ["storm · alpha", ["storm:w1:p1", "storm:w1:p2"]],
+    ["agent-1 · alpha", ["agent-1:w1:p1"]],
+  ]);
+  expect(json.groups[0]?.agents[1]).toEqual({
+    id: "storm:w1:p2",
+    machine: "storm",
+    workspace: "storm:w1",
+    workspaceLabel: "alpha",
+    pane: "w1:p2",
+    name: null,
+    agent: "claude",
+    status: "done",
+    herdrStatus: "idle",
+    title: null,
+    work: "Some work",
+    next: "Next step.",
+    links: [],
+    lastActivity: "2026-10-23T12:00:00.000Z",
+    stale: true,
+    outdated: false,
+    summarizedAt: "2026-11-02T10:00:00.000Z",
+    progress: null,
+    error: null,
+  });
+});

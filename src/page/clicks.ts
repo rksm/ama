@@ -3,12 +3,12 @@
 
 /** Ctrl-click on a chip: select only that chip, or every chip when it already is the only one. */
 export function soloChip<T>(
-  selected: ReadonlySet<T>,
+  selected: readonly T[],
   chip: T,
   all: readonly T[],
-): Set<T> {
-  const alone = selected.size === 1 && selected.has(chip);
-  return new Set(alone ? all : [chip]);
+): T[] {
+  const alone = selected.length === 1 && selected[0] === chip;
+  return alone ? [...all] : [chip];
 }
 
 /**

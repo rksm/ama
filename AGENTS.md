@@ -1,6 +1,6 @@
 # herdr-dashboard
 
-A local web dashboard of all Herdr workspaces and coding agents. The server reads live state from Herdr on this machine and on the saved remote machines. It pushes changes to a single page over Server-Sent Events. When Robert clicks Refresh, the server asks Codex for a summary of each agent. A summary says what the agent works on, whether it has finished, and what it waits for.
+A local web dashboard of all Herdr workspaces and coding agents. The server reads live state from Herdr on this machine and on the saved remote machines. It pushes changes to a single page over Server-Sent Events. When Robert clicks Refresh, the server asks Codex for a summary of each agent. A summary says what the agent works on, whether it has finished, and what it waits for. Agents read the same view through `GET /api/agents` and the CLI (`herdr-dashboard agents`, `herdr-dashboard refresh`).
 
 `BRIEF.org` is the spec. Read it before you change behavior. Its sections "Facts about Herdr" and "Facts about Codex" hold the protocol and CLI details, and "Steps" gives the build order. Treat the decisions in the brief as settled. If one cannot work, stop and report it instead of working around it.
 
@@ -14,7 +14,8 @@ The page replaces a one-off page at `~/Documents/workspace/reports/2026-10-31_he
 - Run `herdr server stop` only for your own test session.
 - Bind the server to `127.0.0.1` only.
 - Deploy the NixOS change only after Robert confirms it.
-- The server runs Codex only when Robert clicks Refresh. In the server, `src/server/refresh.ts` is the only caller of the summary functions. Keep it that way.
+- The server runs Codex only on a refresh request: a Refresh button, or `POST /api/refresh`, which the CLI's `refresh` sends. In the server, `src/server/refresh.ts` is the only caller of the summary functions. Keep it that way.
+- Run test instances of the server on another port, such as 4791. The deployed service listens on 4780.
 - Commit each step to `main` and push it. This project uses no pull requests.
 - Keep the design simple, the code small, and the language plain, as Robert's global `CLAUDE.md` asks.
 
@@ -23,7 +24,7 @@ The page replaces a one-off page at `~/Documents/workspace/reports/2026-10-31_he
 Run all commands in the nix dev shell. Direnv loads it, or prefix a command with `nix develop -c`. The shell provides bun, just, `tsc` (TypeScript 7), and biome. `herdr`, `codex`, and `ssh` come from the system on purpose, so that they match Robert's running Herdr, his Codex login, and his SSH config.
 
 - Run `just check` (types, lint, formatting) and `just test` before each commit.
-- Run `just smoke` after changes to the Herdr client or the live state. It runs the dashboard against a throwaway Herdr session.
+- Run `just smoke` after changes to the Herdr client, the live state, the HTTP API, or the CLI. It runs the dashboard and the CLI against a throwaway Herdr session.
 - Run `just fmt` to fix formatting.
 - Run `nix flake check` after changes to the build, the dependencies, or `nix/`. It builds the package and checks that the executable serves the page.
 - Run `just --list` for the other recipes: `dev`, `build`, `serve`.
@@ -32,9 +33,11 @@ Tools belong in `flake.nix`. `package.json` holds only libraries and type packag
 
 ## Layout
 
-- `src/main.ts`: the entry point. It reads the flags and their environment variables and starts the server.
+- `src/main.ts`: the entry point. Without a command, it reads the server flags and their environment variables and starts the server. The commands `agents` and `refresh` run the CLI in `src/cli.ts`.
+- `src/view/view.ts`: the view. See [The view, the API, and the CLI](#the-view-the-api-and-the-cli).
+- `src/cli.ts`: the CLI. It calls the running server over HTTP and prints its view as Markdown or JSON.
 - `src/herdr/`: the Herdr client. `client.ts` sends requests and holds subscriptions through `herdr remote-api-bridge`, locally or over SSH. `targets.ts` lists the targets: this machine and the enabled saved machines.
-- `src/server/`: `state.ts` holds the view and the change messages, `live.ts` keeps one target in sync, and `server.ts` serves the page, the state, and the SSE stream. `actions.ts` runs the agent actions, and `checks.ts` holds the request checks against other web pages. `activity.ts` reads transcripts for last activity, `refresh.ts` runs the AI summaries, and `saved.ts` keeps them in `summaries.json` in `--state-dir`.
+- `src/server/`: `state.ts` holds the state and the change messages, `live.ts` keeps one target in sync, and `server.ts` serves the page, the state, the view as JSON, the SSE stream, and the refreshes. `actions.ts` runs the agent actions, and `checks.ts` holds the request checks against other web pages. `activity.ts` reads transcripts for last activity, `refresh.ts` runs the AI summaries, and `saved.ts` keeps them in `summaries.json` in `--state-dir`.
 - `src/page/`: the page. HTML, CSS, and plain TypeScript with DOM code, without a UI framework. Bun bundles it through the HTML import in `server.ts`.
 - `src/ai/`: `transcript.ts` reads an agent's transcript and returns its last activity and an excerpt. `summary.ts` asks Codex for the summaries and checks the answer. See [The AI module](#the-ai-module).
 - `src/summarize.ts`: summarizes agents without the server, for manual runs and effort comparisons. Run it with `just summarize`.
@@ -42,6 +45,15 @@ Tools belong in `flake.nix`. `package.json` holds only libraries and type packag
 - `docs/`: notes in Org mode. `effort.org` compares the reasoning efforts `low` and `none`.
 
 Tests sit next to the code they test, as `*.test.ts`. Test data sits in a `fixtures/` folder inside the module folder. The smoke test is `test/smoke.ts`. Its name keeps it out of `just test`.
+
+## The view, the API, and the CLI
+
+`src/view/view.ts` is the one home of the view: the merged status, the filters and their query parameters, the sort, the groups, and the JSON of `GET /api/agents`. The page and the server both import it, so it imports only types and uses no Bun or DOM APIs. A change to what the page shows goes there, and the page and the API change together.
+
+- The page's URL, `GET /api/agents`, `POST /api/refresh`, and the CLI flags use the same filter names. BRIEF.org's "HTTP API" section lists them.
+- The CLI talks to the server only over HTTP. It passes the filter flags on as query parameters, and the server checks them, so the rules live in one place.
+- A machine is its ID or its label, a workspace is `<machine>:<workspace ID>`, and an agent is `<machine>:<pane ID>`. `findMachine` and `splitName` in the view module read these names.
+- Every route with data calls `checkHost` first. Routes that change something also call `checkAction`.
 
 ## The AI module
 
@@ -73,3 +85,5 @@ When an agent has no transcript, the AI module returns no excerpt. The server th
 - On the wire, `agent.read` takes `source: "recent_unwrapped"`. The CLI flag `herdr agent read --source` and BRIEF.org spell it `recent-unwrapped`.
 - `Bun.spawn` passes on the environment that the process started with. Deleting a key from `process.env` does not reach child processes. To run a child without some variables, such as Codex without `HERDR_*`, pass `env` explicitly.
 - To stop a process you started, find it by its port (`ss -ltnp`) or keep its PID. `pkill -f PATTERN` also matches the shell that runs the command, and kills it.
+- `Bun.serve` closes a request after 10 s without traffic, and Bun's `fetch` gives up after 5 minutes without traffic. A long request, such as a refresh with `wait`, calls `server.timeout(req, 0)` on the server and passes `timeout: false` to `fetch`.
+- `nix build` and `nix flake check` see only the files that git tracks. Stage a new file before you run them.

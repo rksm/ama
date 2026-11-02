@@ -1,12 +1,36 @@
 // The dashboard page. It keeps a copy of the server's state, updated over
-// Server-Sent Events, and renders it with the filters of the one-off page.
+// Server-Sent Events, and renders the view of src/view/view.ts with the
+// filters of the one-off page. The filters also live in the page's URL.
 
 import type {
   AgentView,
   Change,
   Progress,
+  State,
   TargetInfo,
 } from "../server/state.ts";
+import {
+  ALL_STATUSES,
+  age,
+  buildView,
+  countStatuses,
+  DEFAULT_FILTERS,
+  type Filters,
+  filtersQuery,
+  findMachine,
+  findWorkspace,
+  type Group,
+  PRESETS,
+  parseFilters,
+  type Row,
+  type RowGroup,
+  type Sort,
+  STATUS,
+  type Status,
+  statusOf,
+  webLinks,
+  when,
+} from "../view/view.ts";
 import { soloChip, toggleGroup } from "./clicks.ts";
 
 // Another site could load the dashboard in an invisible frame and trick
@@ -17,39 +41,6 @@ import { soloChip, toggleGroup } from "./clicks.ts";
 if (window.top !== window.self) {
   document.body.textContent = `The dashboard does not run inside a frame. Open ${location.href} directly.`;
   throw new Error("the dashboard refuses to run inside a frame");
-}
-
-type Status =
-  | "blocked"
-  | "working"
-  | "needs_you"
-  | "in_progress"
-  | "done"
-  | "unsummarized";
-
-const STATUS: Record<Status, { label: string; order: number }> = {
-  blocked: { label: "Blocked", order: 0 },
-  working: { label: "Working", order: 1 },
-  needs_you: { label: "Needs you", order: 2 },
-  in_progress: { label: "In progress", order: 3 },
-  done: { label: "Done", order: 4 },
-  unsummarized: { label: "Not summarized", order: 5 },
-};
-const ALL_STATUSES = Object.keys(STATUS) as Status[];
-
-const PRESETS: Record<string, Status[]> = {
-  all: ALL_STATUSES,
-  open: ["blocked", "working", "needs_you", "in_progress", "unsummarized"],
-  done: ["done"],
-  you: ["blocked", "needs_you"],
-};
-
-/** Herdr's state wins while it is blocked or working. Otherwise the AI status shows. */
-function statusOf(agent: AgentView): Status {
-  const herdrStatus = agent.herdr.agent_status;
-  if (herdrStatus === "blocked" || herdrStatus === "working")
-    return herdrStatus;
-  return agent.summary?.summary.status ?? "unsummarized";
 }
 
 // ---------------------------------------------------------------------------
@@ -75,8 +66,12 @@ function apply(change: Change): void {
         agents: new Map(agents.map((a) => [a.herdr.pane_id, a])),
       });
     }
-    // A saved filter for a machine that is gone would hide every agent.
-    if (!targets.has(view.machine)) view.machine = "all";
+    // A saved filter for a machine or workspace that is gone would hide every agent.
+    const infos = change.state.targets;
+    if (view.machine !== "all" && !findMachine(infos, view.machine))
+      view.machine = "all";
+    if (view.workspace !== "all" && !findWorkspace(infos, view.workspace))
+      view.workspace = "all";
   } else if (change.type === "target") {
     const target = targets.get(change.target.id);
     if (target) target.info = change.target;
@@ -89,6 +84,18 @@ function apply(change: Change): void {
       target.agents.set(agent.herdr.pane_id, agent);
     for (const paneId of change.remove) target.agents.delete(paneId);
   }
+}
+
+/** The page's copy of the server's state, in the shape the view takes. */
+function currentState(): State {
+  return {
+    staleDays,
+    showSubAgents,
+    targets: [...targets.values()].map(({ info, agents }) => ({
+      ...info,
+      agents: [...agents.values()],
+    })),
+  };
 }
 
 const events = new EventSource("/api/events");
@@ -104,16 +111,10 @@ events.onerror = () => {
 };
 
 // ---------------------------------------------------------------------------
-// View settings, kept in localStorage
+// View settings: the filters, kept in the URL and in localStorage, and the
+// page's own settings, kept in localStorage only
 
-type Sort = "date-desc" | "date-asc" | "status" | "workspace";
-type Group = "workspace" | "status" | "machine" | "none";
-interface View {
-  statuses: Status[];
-  group: Group;
-  sort: Sort;
-  machine: string;
-  hideStale: boolean;
+interface View extends Filters {
   theme: "auto" | "light" | "dark";
   /**
    * Collapsed groups, keyed by grouping and group ID, such as "status done".
@@ -127,11 +128,7 @@ interface View {
 
 const STORAGE_KEY = "herdr-dashboard-view";
 const DEFAULTS: View = {
-  statuses: ALL_STATUSES,
-  group: "workspace",
-  sort: "date-desc",
-  machine: "all",
-  hideStale: false,
+  ...DEFAULT_FILTERS,
   theme: "auto",
   collapsed: [],
   hiddenWarnings: [],
@@ -139,111 +136,38 @@ const DEFAULTS: View = {
 let view: View = { ...DEFAULTS };
 try {
   const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null");
-  if (saved) view = { ...DEFAULTS, ...saved };
+  if (saved) view = { ...DEFAULTS, ...saved, search: "" };
 } catch {
   // Storage is unavailable: use the defaults.
 }
-let statuses = new Set(view.statuses);
-let query = "";
+// A URL with a query names the whole view, so a bookmark shows what it
+// showed. A URL without one shows the saved filters.
+const urlParams = new URLSearchParams(location.search);
+if (urlParams.size) {
+  const { filters, errors } = parseFilters(urlParams);
+  view = { ...view, ...filters };
+  if (errors.length)
+    byId("notice").textContent = `Ignored in the URL: ${errors.join("; ")}.`;
+}
+byId<HTMLInputElement>("q").value = view.search;
 
+/** Saves the settings, and puts the filters into the URL. */
 function save(): void {
-  view.statuses = [...statuses];
+  // A new visit starts without a search. The URL keeps it.
+  const { search: _, ...saved } = view;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(view));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
   } catch {
     // Storage is unavailable: the settings last until the page reloads.
+  }
+  const query = filtersQuery(view);
+  if (query !== location.search.slice(1)) {
+    history.replaceState(null, "", query ? `?${query}` : location.pathname);
   }
 }
 
 // ---------------------------------------------------------------------------
 // Rendering
-
-interface Row {
-  target: TargetInfo;
-  agent: AgentView;
-  status: Status;
-  workspace: string;
-  /** Last activity in ms since the epoch, or null when unknown. */
-  date: number | null;
-}
-
-function allRows(): Row[] {
-  const rows: Row[] = [];
-  for (const { info, agents } of targets.values()) {
-    for (const agent of agents.values()) {
-      const workspace =
-        info.workspaces.find((w) => w.id === agent.herdr.workspace_id)?.label ??
-        agent.herdr.workspace_id;
-      rows.push({
-        target: info,
-        agent,
-        status: statusOf(agent),
-        workspace,
-        date: agent.lastActivity,
-      });
-    }
-  }
-  return rows;
-}
-
-const isStale = (row: Row) =>
-  row.date !== null && (Date.now() - row.date) / 86_400_000 > staleDays;
-
-/** Newest first; unknown dates last. */
-const byDateDesc = (a: Row, b: Row) =>
-  (b.date ?? -Infinity) - (a.date ?? -Infinity);
-
-const COMPARE: Record<Sort, (a: Row, b: Row) => number> = {
-  "date-desc": byDateDesc,
-  "date-asc": (a, b) => (a.date ?? Infinity) - (b.date ?? Infinity),
-  status: (a, b) =>
-    STATUS[a.status].order - STATUS[b.status].order || byDateDesc(a, b),
-  workspace: (a, b) =>
-    a.target.label.localeCompare(b.target.label) ||
-    a.workspace.localeCompare(b.workspace) ||
-    byDateDesc(a, b),
-};
-
-/** Groups by ID, so two workspaces with the same label stay apart; the label is the header. */
-const GROUP: Record<
-  Exclude<Group, "none">,
-  (row: Row) => { id: string; label: string }
-> = {
-  workspace: (row) => ({
-    id: `${row.target.id} ${row.agent.herdr.workspace_id}`,
-    label: `${row.target.label} · ${row.workspace}`,
-  }),
-  status: (row) => ({ id: row.status, label: STATUS[row.status].label }),
-  machine: (row) => ({ id: row.target.id, label: row.target.label }),
-};
-
-function visible(rows: Row[]): Row[] {
-  const q = query.trim().toLowerCase();
-  return rows.filter(
-    (row) =>
-      statuses.has(row.status) &&
-      (view.machine === "all" || row.target.id === view.machine) &&
-      !(view.hideStale && isStale(row)) &&
-      (!q || searchText(row).includes(q)),
-  );
-}
-
-function searchText({ agent, workspace }: Row): string {
-  const { herdr } = agent;
-  const summary = agent.summary?.summary;
-  return [
-    workspace,
-    herdr.pane_id,
-    herdr.name,
-    herdr.agent,
-    herdr.terminal_title_stripped,
-    herdr.cwd,
-    summary?.work,
-    summary?.next,
-  ]
-    .join(" ")
-    .toLowerCase();
-}
 
 const esc = (s: unknown) =>
   String(s).replace(
@@ -252,22 +176,6 @@ const esc = (s: unknown) =>
   );
 /** Escapes text and shows `backticks` as code, as the one-off page did. */
 const fmt = (s: string) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
-const when = (ms: number) =>
-  new Date(ms).toLocaleString("en-GB", {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-
-function age(ms: number): string {
-  const minutes = (Date.now() - ms) / 60_000;
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${Math.round(minutes)} min ago`;
-  if (minutes < 24 * 60) return `${Math.round(minutes / 60)} h ago`;
-  return `${Math.round(minutes / (24 * 60))} d ago`;
-}
 
 function badge(status: Status): string {
   return `<span class="badge s-${status}">${STATUS[status].label}</span>`;
@@ -277,14 +185,13 @@ function rowHtml(row: Row): string {
   const { herdr, progress, error, outdated } = row.agent;
   const stored = row.agent.summary;
   const summary = stored?.summary;
-  const stale = isStale(row);
+  const stale = row.stale;
   const classes = [
     "agent",
     stale ? "stale" : "",
     row.target.status === "offline" ? "offline" : "",
   ].join(" ");
-  const links = (summary?.links ?? [])
-    .filter((l) => /^https?:\/\//.test(l.url))
+  const links = webLinks(summary?.links ?? [])
     .map(
       (l) =>
         `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>`,
@@ -299,7 +206,7 @@ function rowHtml(row: Row): string {
     ? `${fmt(summary.next || "—")}${links ? `<div class="links">${links}</div>` : ""}`
     : `<span class="muted">not summarized</span>`;
   const ran = stored
-    ? `<div class="ran">summarized ${age(stored.ranAt)} in ${(stored.runMs / 1000).toFixed(1)} s${outdated ? `<span class="tag" title="The agent did something after this summary.">outdated</span>` : ""}</div>`
+    ? `<div class="ran">summarized ${age(stored.ranAt, Date.now())} in ${(stored.runMs / 1000).toFixed(1)} s${outdated ? `<span class="tag" title="The agent did something after this summary.">outdated</span>` : ""}</div>`
     : "";
   const failed = error
     ? `<div class="error">Refresh failed: ${esc(error)}</div>`
@@ -307,7 +214,7 @@ function rowHtml(row: Row): string {
   const date =
     row.date === null
       ? `<span class="muted">—</span>`
-      : `${when(row.date)}<br><span class="age">${age(row.date)}</span>`;
+      : `${when(row.date)}<br><span class="age">${age(row.date, Date.now())}</span>`;
   const ids = `data-id="${esc(`${row.target.id}/${herdr.pane_id}`)}" data-machine="${esc(row.target.id)}" data-pane="${esc(herdr.pane_id)}"`;
   const answerOrPrompt =
     herdr.agent_status === "blocked"
@@ -315,7 +222,7 @@ function rowHtml(row: Row): string {
       : "Prompt this agent";
   return `<tr class="${classes}">
     <td data-label="Status">${badge(row.status)}<span class="tag" title="Herdr state">${esc(herdr.agent_status)}</span></td>
-    <td data-label="Workspace">${esc(row.workspace)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}</td>
+    <td data-label="Workspace">${esc(row.workspaceLabel)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}</td>
     <td data-label="Pane" class="pane"><code>${esc(herdr.pane_id)}</code>${herdr.agent && herdr.agent !== "claude" ? `<span class="tag">${esc(herdr.agent)}</span>` : ""}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}</td>
     <td data-label="What it works on">${work}</td>
     <td data-label="Last activity" class="when">${date}${stale ? `<span class="tag">stale</span>` : ""}</td>
@@ -325,17 +232,10 @@ function rowHtml(row: Row): string {
 }
 
 /** A group's header. The whole header collapses or expands the group; its button makes that reachable by keyboard. */
-function groupHtml(
-  key: string,
-  label: string,
-  rows: Row[],
-  open: boolean,
-): string {
-  const counts = ALL_STATUSES.map(
-    (s) => [s, rows.filter((r) => r.status === s).length] as const,
-  )
+function groupHtml({ key, label, rows }: RowGroup, open: boolean): string {
+  const counts = Object.entries(countStatuses(rows))
     .filter(([, n]) => n)
-    .map(([s, n]) => `${n} ${STATUS[s].label.toLowerCase()}`)
+    .map(([s, n]) => `${n} ${STATUS[s as Status].label.toLowerCase()}`)
     .join(", ");
   const toggle = `<button type="button" class="group-toggle" data-act="toggle" data-id="${esc(key)}" aria-expanded="${open}" title="Collapse or expand. Alt-click: all groups.">${esc(label)}</button>`;
   return `<tr class="group" data-group="${esc(key)}"><td colspan="7">${toggle}<span class="meta">${counts}</span>${view.group === "workspace" ? workspaceHtml(rows[0]) : ""}</td></tr>`;
@@ -345,7 +245,7 @@ function groupHtml(
 function workspaceHtml(row: Row | undefined): string {
   if (!row) return "";
   const id = row.agent.herdr.workspace_id;
-  const workspace = row.target.workspaces.find((w) => w.id === id);
+  const { workspace } = row;
   const ids = `data-id="${esc(`${row.target.id}/${id}`)}" data-machine="${esc(row.target.id)}" data-workspace="${esc(id)}"`;
   const line = workspace?.line
     ? `<div class="ws-line">${fmt(workspace.line.line)}</div>`
@@ -389,27 +289,16 @@ function refreshButton(
   );
 }
 
-function bodyHtml(rows: Row[]): string {
-  if (!rows.length)
+function bodyHtml(groups: RowGroup[]): string {
+  if (!groups.length)
     return `<tr><td colspan="7" class="empty">No agents match these filters.</td></tr>`;
-  if (view.group === "none") return rows.map(rowHtml).join("");
-  // Groups keep the order of their first row, so they follow the chosen sort.
-  // The key names the grouping too, so collapsing the status group "done"
-  // leaves the other groupings alone.
-  const groups = new Map<string, { label: string; rows: Row[] }>();
-  for (const row of rows) {
-    const { id, label } = GROUP[view.group](row);
-    const key = `${view.group} ${id}`;
-    const group = groups.get(key) ?? { label, rows: [] };
-    group.rows.push(row);
-    groups.set(key, group);
-  }
-  return [...groups]
-    .map(([key, { label, rows }]) => {
-      const open = !view.collapsed.includes(key);
+  return groups
+    .map((group) => {
+      // The one group of the grouping "none" has no header.
+      if (group.label === null) return group.rows.map(rowHtml).join("");
+      const open = !view.collapsed.includes(group.key);
       return (
-        groupHtml(key, label, rows, open) +
-        (open ? rows.map(rowHtml).join("") : "")
+        groupHtml(group, open) + (open ? group.rows.map(rowHtml).join("") : "")
       );
     })
     .join("");
@@ -456,34 +345,51 @@ function headerHtml(): { sub: string; banners: string } {
   return { sub, banners: banners.join("") };
 }
 
-let shownMachineOptions = "";
+/** The options each select shows now. Rebuilding the options would close an open list. */
+const shownOptions = new Map<string, string>();
+
+function setOptions(id: string, options: [value: string, text: string][]) {
+  const select = byId<HTMLSelectElement>(id);
+  const html = options
+    .map(
+      ([value, text]) => `<option value="${esc(value)}">${esc(text)}</option>`,
+    )
+    .join("");
+  if (shownOptions.get(id) !== html) {
+    select.innerHTML = html;
+    shownOptions.set(id, html);
+  }
+}
 
 function render(): void {
-  const rows = allRows();
-  const shown = visible(rows).sort(COMPARE[view.sort]);
+  const state = currentState();
+  const table = buildView(state, view, Date.now());
   // The table is rebuilt, so put the keyboard focus back on the same row button.
   const focused = byId("rows").contains(document.activeElement)
     ? (document.activeElement as HTMLElement).dataset
     : undefined;
-  byId("rows").innerHTML = bodyHtml(shown);
+  byId("rows").innerHTML = bodyHtml(table.groups);
   if (focused?.act && focused.id) {
     const selector = `button[data-act="${CSS.escape(focused.act)}"][data-id="${CSS.escape(focused.id)}"]`;
     byId("rows").querySelector<HTMLElement>(selector)?.focus();
   }
   updatePanel();
 
+  const counts = countStatuses(table.rows);
   byId("chips").innerHTML = ALL_STATUSES.map(
     (s) =>
-      `<button type="button" class="chip s-${s}" data-status="${s}" aria-pressed="${statuses.has(s)}" title="Ctrl-click: only this status, or all again">${STATUS[s].label} ${rows.filter((r) => r.status === s).length}</button>`,
+      `<button type="button" class="chip s-${s}" data-status="${s}" aria-pressed="${view.statuses.includes(s)}" title="Ctrl-click: only this status, or all again">${STATUS[s].label} ${counts[s]}</button>`,
   ).join("");
   for (const button of document.querySelectorAll<HTMLElement>(
     "#preset button",
   )) {
-    const preset = PRESETS[button.dataset.preset ?? ""] ?? [];
+    const preset: Status[] =
+      PRESETS[button.dataset.preset as keyof typeof PRESETS] ?? [];
     button.setAttribute(
       "aria-pressed",
       String(
-        preset.length === statuses.size && preset.every((s) => statuses.has(s)),
+        preset.length === view.statuses.length &&
+          preset.every((s) => view.statuses.includes(s)),
       ),
     );
   }
@@ -499,21 +405,26 @@ function render(): void {
       );
   }
 
-  const machine = byId<HTMLSelectElement>("machine");
-  const machineOptions = [`<option value="all">All</option>`]
-    .concat(
-      [...targets.values()].map(
-        ({ info }) =>
-          `<option value="${esc(info.id)}">${esc(info.label)}</option>`,
-      ),
-    )
-    .join("");
-  // Rebuilding the options would close the list while it is open.
-  if (machineOptions !== shownMachineOptions) {
-    machine.innerHTML = machineOptions;
-    shownMachineOptions = machineOptions;
-  }
-  machine.value = targets.has(view.machine) ? view.machine : "all";
+  // The selects name machines by label, as the URL does.
+  setOptions("machine", [
+    ["all", "All"],
+    ...state.targets.map((t): [string, string] => [t.label, t.label]),
+  ]);
+  byId<HTMLSelectElement>("machine").value =
+    findMachine(state.targets, view.machine)?.label ?? "all";
+  setOptions("workspace", [
+    ["all", "All"],
+    ...state.targets.flatMap((t) =>
+      t.workspaces.map((w): [string, string] => [
+        `${t.label}:${w.id}`,
+        `${t.label} · ${w.label}`,
+      ]),
+    ),
+  ]);
+  const workspace = findWorkspace(state.targets, view.workspace);
+  byId<HTMLSelectElement>("workspace").value = workspace
+    ? `${workspace.target.label}:${workspace.workspace.id}`
+    : "all";
   byId<HTMLSelectElement>("group").value = view.group;
   byId<HTMLSelectElement>("sort").value = view.sort;
   byId<HTMLSelectElement>("theme").value = view.theme;
@@ -523,8 +434,10 @@ function render(): void {
   if (view.theme === "auto") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = view.theme;
 
-  const running = rows.filter((r) => r.agent.progress === "running").length;
-  const queued = rows.filter((r) => r.agent.progress === "queued").length;
+  const running = table.rows.filter(
+    (r) => r.agent.progress === "running",
+  ).length;
+  const queued = table.rows.filter((r) => r.agent.progress === "queued").length;
   byId("refreshing").textContent =
     running || queued ? `Refreshing ${running}, ${queued} queued` : "";
 
@@ -532,7 +445,7 @@ function render(): void {
   byId("sub").innerHTML = header.sub;
   byId("banners").innerHTML = header.banners;
   byId("footer").textContent =
-    `Showing ${shown.length} of ${rows.length} agents.`;
+    `Showing ${table.shown.length} of ${table.rows.length} agents.`;
   save();
 }
 
@@ -563,19 +476,18 @@ byId("chips").addEventListener("click", (e) => {
   if (!status) return;
   // Cmd-click on macOS, where ctrl-click opens the context menu.
   if (e.ctrlKey || e.metaKey)
-    statuses = soloChip(statuses, status, ALL_STATUSES);
-  else if (statuses.has(status)) statuses.delete(status);
-  else statuses.add(status);
+    view.statuses = soloChip(view.statuses, status, ALL_STATUSES);
+  else if (view.statuses.includes(status))
+    view.statuses = view.statuses.filter((s) => s !== status);
+  else view.statuses = [...view.statuses, status];
   render();
 });
 byId("preset").addEventListener("click", (e) => {
-  const preset =
-    PRESETS[
-      (e.target as HTMLElement).closest<HTMLElement>("button")?.dataset
-        .preset ?? ""
-    ];
+  const name = (e.target as HTMLElement).closest<HTMLElement>("button")?.dataset
+    .preset as keyof typeof PRESETS | undefined;
+  const preset: Status[] | undefined = name && PRESETS[name];
   if (!preset) return;
-  statuses = new Set(preset);
+  view.statuses = [...preset];
   render();
 });
 byId<HTMLSelectElement>("group").addEventListener("change", (e) => {
@@ -588,6 +500,10 @@ byId<HTMLSelectElement>("sort").addEventListener("change", (e) => {
 });
 byId<HTMLSelectElement>("machine").addEventListener("change", (e) => {
   view.machine = (e.target as HTMLSelectElement).value;
+  render();
+});
+byId<HTMLSelectElement>("workspace").addEventListener("change", (e) => {
+  view.workspace = (e.target as HTMLSelectElement).value;
   render();
 });
 byId<HTMLSelectElement>("theme").addEventListener("change", (e) => {
@@ -617,7 +533,7 @@ byId<HTMLInputElement>("showSubAgents").addEventListener(
   },
 );
 byId<HTMLInputElement>("q").addEventListener("input", (e) => {
-  query = (e.target as HTMLInputElement).value;
+  view.search = (e.target as HTMLInputElement).value;
   render();
 });
 for (const th of document.querySelectorAll<HTMLElement>("th.sortable")) {

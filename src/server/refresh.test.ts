@@ -178,14 +178,14 @@ test("refresh all skips agents without new activity, unless forced", async () =>
   expect(store.agent("local", "w1:p2")?.outdated).toBe(true);
   ai.calls = [];
   // Both agents get a transcript read; only the one that worked gets Codex.
-  expect(refresher.refresh({ scope: "all", force: false })).toBe(2);
+  expect(refresher.refresh({ scope: "all", force: false }).queued).toBe(2);
   await settle(ai);
   expect(ai.calls.filter((c) => c.startsWith("summarize"))).toEqual([
     "summarize w1:p2",
   ]);
 
   ai.calls = [];
-  expect(refresher.refresh({ scope: "all", force: true })).toBe(2);
+  expect(refresher.refresh({ scope: "all", force: true }).queued).toBe(2);
   await settle(ai);
   expect(ai.calls.filter((c) => c.startsWith("summarize"))).toHaveLength(2);
 });
@@ -205,7 +205,7 @@ test("a single agent always runs, and a workspace refresh covers only its agents
       machine: "local",
       paneId: "w1:p1",
       force: false,
-    }),
+    }).queued,
   ).toBe(1);
   expect(
     refresher.refresh({
@@ -213,7 +213,7 @@ test("a single agent always runs, and a workspace refresh covers only its agents
       machine: "local",
       workspaceId: "w2",
       force: true,
-    }),
+    }).queued,
   ).toBe(1);
   await settle(ai);
   expect(ai.calls.filter((c) => c.startsWith("summarize")).sort()).toEqual([
@@ -238,16 +238,16 @@ test("no more than --concurrency Codex calls run at once", async () => {
 
 test("an agent that is queued or running is not queued again", async () => {
   const { ai, refresher } = setup([agent("w1:p1")]);
-  expect(refresher.refresh({ scope: "all", force: true })).toBe(1);
+  expect(refresher.refresh({ scope: "all", force: true }).queued).toBe(1);
   await Bun.sleep(1);
-  expect(refresher.refresh({ scope: "all", force: true })).toBe(0);
+  expect(refresher.refresh({ scope: "all", force: true }).queued).toBe(0);
   expect(
     refresher.refresh({
       scope: "agent",
       machine: "local",
       paneId: "w1:p1",
       force: true,
-    }),
+    }).queued,
   ).toBe(0);
   await settle(ai);
   expect(ai.calls.filter((c) => c.startsWith("summarize"))).toHaveLength(1);
@@ -445,7 +445,7 @@ test("a single-agent refresh of a queued agent still runs Codex", async () => {
       machine: "local",
       paneId: "w1:p2",
       force: false,
-    }),
+    }).queued,
   ).toBe(0);
   await settle(ai);
   expect(ai.calls.filter((c) => c.startsWith("summarize"))).toEqual([
@@ -509,4 +509,67 @@ test("a summary that lands while the line runs leads to a new line", async () =>
   expect(ai.calls.filter((c) => c.startsWith("line"))).toEqual([
     "line first (2)",
   ]);
+});
+
+/** Whether the promise has resolved, after the refresher's promises ran. */
+async function isDone(promise: Promise<void>): Promise<boolean> {
+  let done = false;
+  promise.then(() => {
+    done = true;
+  });
+  await Bun.sleep(1);
+  return done;
+}
+
+test("a refresh is done when its agents and its workspace line are", async () => {
+  const { store, ai, refresher } = setup([agent("w1:p1"), agent("w1:p2")]);
+  const { done } = refresher.refresh({
+    scope: "workspace",
+    machine: "local",
+    workspaceId: "w1",
+    force: false,
+  });
+  expect(await isDone(done)).toBe(false);
+  // The agents finish; the line still runs.
+  ai.finish();
+  await Bun.sleep(1);
+  expect(ai.calls).toContain("line first (2)");
+  expect(await isDone(done)).toBe(false);
+  await settle(ai);
+  expect(await isDone(done)).toBe(true);
+  expect(
+    store.state().targets[0]?.workspaces.find((w) => w.id === "w1")?.line?.line,
+  ).toBe("line of first");
+});
+
+test("a refresh that joins queued jobs waits for them too", async () => {
+  const { ai, refresher } = setup([agent("w1:p1")]);
+  const first = refresher.refresh({ scope: "all", force: false });
+  const second = refresher.refresh({
+    scope: "agent",
+    machine: "local",
+    paneId: "w1:p1",
+    force: false,
+  });
+  expect(second.queued).toBe(0);
+  expect(await isDone(second.done)).toBe(false);
+  await settle(ai);
+  expect(await isDone(first.done)).toBe(true);
+  expect(await isDone(second.done)).toBe(true);
+  expect(ai.calls.filter((c) => c.startsWith("summarize"))).toHaveLength(1);
+});
+
+test("a refresh with nothing to do is done at once", async () => {
+  const { refresher } = setup([]);
+  expect(
+    await isDone(refresher.refresh({ scope: "all", force: false }).done),
+  ).toBe(true);
+});
+
+test("a stopped refresher ends the waits", async () => {
+  const { refresher } = setup([agent("w1:p1")]);
+  const { done } = refresher.refresh({ scope: "all", force: false });
+  refresher.stop();
+  await Bun.sleep(5);
+  expect(await isDone(done)).toBe(true);
 });

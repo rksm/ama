@@ -1,6 +1,7 @@
 # Starts the packaged executable and fetches the page and its script. Herdr
 # is missing in the build sandbox, so the server shows no agents, but it
-# must still serve the page. This also catches a stripped executable.
+# must still serve the page, and the CLI must read its empty view. This also
+# catches a stripped executable.
 {
   runCommand,
   curl,
@@ -22,6 +23,9 @@ runCommand "herdr-dashboard-check"
     script=$(grep -o '<script[^>]* src="/[^"]*"' page.html | sed 's/.* src="//; s/"$//')
     curl -sSf "$url$script" -o script.js
     test -s script.js
+    # The same executable is the CLI.
+    herdr-dashboard agents --format json --url $url > agents.json
+    grep '"total": 0' agents.json
     kill %1
     touch $out
   ''

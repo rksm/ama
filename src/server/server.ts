@@ -1,11 +1,18 @@
-// The HTTP server: the page, the full state, the SSE stream of changes, the
-// agent actions, and the refreshes.
+// The HTTP server: the page, the full state, the page's view as JSON, the
+// SSE stream of changes, the agent actions, and the refreshes.
 
 import type { Server } from "bun";
 import type { Effort } from "../ai/summary.ts";
 import * as herdr from "../herdr/client.ts";
 import page from "../page/index.html";
-import { handleAgentRequest } from "./actions.ts";
+import {
+  type Filters,
+  findMachine,
+  parseFilters,
+  unknownNames,
+  viewJson,
+} from "../view/view.ts";
+import { type ActionClient, handleAgentRequest } from "./actions.ts";
 import { trackActivity } from "./activity.ts";
 import { checkAction, checkHost, errorResponse } from "./checks.ts";
 import { follow } from "./live.ts";
@@ -16,7 +23,7 @@ import {
   UnknownTarget,
 } from "./refresh.ts";
 import { loadSaved, savedFile, saver } from "./saved.ts";
-import { type Change, Store } from "./state.ts";
+import { type Change, type State, Store } from "./state.ts";
 
 export interface DashboardOptions {
   targets: herdr.Target[];
@@ -46,34 +53,7 @@ export async function startDashboard(options: DashboardOptions) {
       retryMs: 1_000,
     }),
   );
-
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port,
-    // `bun build --production` sets NODE_ENV. A built server then serves the bundled page.
-    development: process.env.NODE_ENV !== "production",
-    // The largest body is a prompt of at most 20,000 characters.
-    maxRequestBodySize: 1024 * 1024,
-    routes: {
-      "/": page,
-      "/api/state": (req, server) =>
-        checkHost(req, server.port) ?? Response.json(store.state()),
-      "/api/events": (req, server) =>
-        checkHost(req, server.port) ?? eventStream(req, server, store),
-      "/api/settings": (req, server) =>
-        checkHost(req, server.port) ??
-        checkAction(req) ??
-        updateSettings(req, store),
-      "/api/agents/:machine/:pane/:action": (req, server) =>
-        checkHost(req, server.port) ??
-        handleAgentRequest(req, req.params, store, targets, herdr),
-      "/api/refresh": (req, server) =>
-        checkHost(req, server.port) ??
-        checkAction(req) ??
-        startRefresh(req, refresher),
-    },
-    fetch: () => new Response("Not found", { status: 404 }),
-  });
+  const server = serve({ port, store, refresher, targets, actions: herdr });
 
   return {
     url: server.url,
@@ -88,43 +68,154 @@ export async function startDashboard(options: DashboardOptions) {
   };
 }
 
+/** How long a refresh with "wait" holds its request at most. */
+export const WAIT_MS = 5 * 60_000;
+
+export interface ServeOptions {
+  port: number;
+  store: Store;
+  refresher: Refresher;
+  targets: herdr.Target[];
+  /** The Herdr calls of the agent actions. */
+  actions: ActionClient;
+  waitMs?: number;
+}
+
+/**
+ * The HTTP server on 127.0.0.1. Every route with data checks the Host
+ * header first, against DNS rebinding; see checks.ts. The page and its
+ * files hold no data.
+ */
+export function serve(options: ServeOptions): Server<undefined> {
+  const { store, refresher, targets, actions } = options;
+  const waitMs = options.waitMs ?? WAIT_MS;
+  return Bun.serve({
+    hostname: "127.0.0.1",
+    port: options.port,
+    // `bun build --production` sets NODE_ENV. A built server then serves the bundled page.
+    development: process.env.NODE_ENV !== "production",
+    // The largest body is a prompt of at most 20,000 characters.
+    maxRequestBodySize: 1024 * 1024,
+    routes: {
+      "/": page,
+      "/api/state": (req, server) =>
+        checkHost(req, server.port) ?? Response.json(store.state()),
+      "/api/agents": (req, server) =>
+        checkHost(req, server.port) ?? listAgents(req, store),
+      "/api/events": (req, server) =>
+        checkHost(req, server.port) ?? eventStream(req, server, store),
+      "/api/settings": (req, server) =>
+        checkHost(req, server.port) ??
+        checkAction(req) ??
+        updateSettings(req, store),
+      "/api/agents/:machine/:pane/:action": (req, server) =>
+        checkHost(req, server.port) ??
+        handleAgentRequest(req, req.params, store, targets, actions),
+      "/api/refresh": (req, server) =>
+        checkHost(req, server.port) ??
+        checkAction(req) ??
+        startRefresh(req, server, store, refresher, targets, waitMs),
+    },
+    fetch: () => new Response("Not found", { status: 404 }),
+  });
+}
+
+/** GET /api/agents: the page's view as JSON, for the filters in the query. */
+function listAgents(req: Request, store: Store): Response {
+  if (req.method !== "GET") return errorResponse(405, "use GET");
+  const state = store.state();
+  const filters = readFilters(req, state);
+  if (filters instanceof Response) return filters;
+  return Response.json(viewJson(state, filters, Date.now()));
+}
+
+/** The filters in the request's query, or a 400 that names every bad parameter. */
+function readFilters(req: Request, state: State): Filters | Response {
+  const { filters, errors } = parseFilters(new URL(req.url).searchParams);
+  errors.push(...unknownNames(filters, state.targets));
+  return errors.length ? errorResponse(400, errors.join("; ")) : filters;
+}
+
 /**
  * Starts a refresh: `{scope: "all" | "workspace" | "agent", machine,
- * workspace_id, pane_id, force}`. Answers at once with the number of queued
- * agents; the SSE stream shows the progress.
+ * workspace_id, pane_id, force, wait}`. A machine is its ID or its label.
+ * Without "wait", it answers at once with the number of queued agents; the
+ * SSE stream shows the progress. With "wait", it answers when the refresh is
+ * done, or after `waitMs`, with the view for the filters in the query. The
+ * refresh goes on when the wait ends or the client leaves.
  */
 async function startRefresh(
   req: Request,
+  server: Server<undefined>,
+  store: Store,
   refresher: Refresher,
+  targets: herdr.Target[],
+  waitMs: number,
 ): Promise<Response> {
+  const filters = readFilters(req, store.state());
+  if (filters instanceof Response) return filters;
   const body = await req.json().catch(() => undefined);
   const scope = body?.scope;
   const strings = [body?.machine, body?.workspace_id, body?.pane_id];
+  const flags = [body?.force, body?.wait];
   if (
     !["all", "workspace", "agent"].includes(scope) ||
     !strings.every((s) => s === undefined || typeof s === "string") ||
-    !(body.force === undefined || typeof body.force === "boolean")
+    !flags.every((f) => f === undefined || typeof f === "boolean")
   ) {
     return errorResponse(
       400,
-      'send {scope: "all" | "workspace" | "agent", machine, workspace_id, pane_id, force}',
+      'send {scope: "all" | "workspace" | "agent", machine, workspace_id, pane_id, force, wait}',
     );
   }
   const request: RefreshRequest = {
     scope,
-    machine: body.machine,
+    machine:
+      body.machine === undefined
+        ? undefined
+        : (findMachine(targets, body.machine)?.id ?? body.machine),
     workspaceId: body.workspace_id,
     paneId: body.pane_id,
     force: body.force ?? false,
   };
+  let started: ReturnType<Refresher["refresh"]>;
   try {
-    return Response.json(
-      { queued: refresher.refresh(request) },
-      { status: 202 },
-    );
+    started = refresher.refresh(request);
   } catch (err) {
     if (err instanceof UnknownTarget) return errorResponse(404, err.message);
     throw err;
+  }
+  if (!body.wait) {
+    return Response.json({ queued: started.queued }, { status: 202 });
+  }
+  // Bun closes a request after 10 s without traffic; the wait has its own limit.
+  server.timeout(req, 0);
+  const done = await within(started.done, waitMs, req.signal);
+  const view = viewJson(store.state(), filters, Date.now());
+  return Response.json(
+    { queued: started.queued, done, view },
+    { status: done ? 200 : 202 },
+  );
+}
+
+/** Waits for `done`, but no longer than `ms` and only while the client stays. Returns whether it came. */
+async function within(
+  done: Promise<void>,
+  ms: number,
+  signal: AbortSignal,
+): Promise<boolean> {
+  let stop = () => {};
+  let timer: Timer | undefined;
+  const end = new Promise<false>((resolve) => {
+    stop = () => resolve(false);
+    timer = setTimeout(stop, ms);
+    signal.addEventListener("abort", stop, { once: true });
+  });
+  try {
+    return await Promise.race([done.then(() => true), end]);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", stop);
   }
 }
 
