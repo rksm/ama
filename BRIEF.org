@@ -249,6 +249,43 @@ Guards, on top of [[*HTTP API]]'s:
 
 Later, in this order: keys (with the overview's keys), subagent conversations, and a CLI command ~herdr-dashboard conversation <agent>~.
 
+** Recently closed agents
+
+A page at =/closed= lists the agents that left Herdr in the last 365 days, with what the dashboard knew about them when they left. A link in the overview's toolbar leads to it.
+
+What counts as closed:
+- An agent counts as closed when Herdr's agent list no longer has an agent in its pane. This covers a close from the dashboard, a close in Herdr, and an agent that exits and leaves a shell in its pane.
+- A pane that keeps an agent but changes its session, as after Claude's ~/clear~, does not count.
+- Sub-agents never count. The server records an agent only when it knows the agent's tab label and the label is not a sub-agent tab (see [[*Live state]]).
+- Hiding sub-agents, renaming a tab, and a machine going offline do not count, since Herdr still lists the agent or the server keeps it.
+- When an agent with the same machine and session shows up again, as after a Herdr restart, its entry leaves the list. Agents without a session have no such check.
+- The server records only the closes it sees. It misses a close while it is down. For a close while a machine is offline, the close time is when the server reached the machine again.
+
+An entry, copied when the agent leaves:
+- A random ID, the close time, and how the agent left: ~dashboard~ when the dashboard's Close action closed it, ~herdr~ otherwise. The Close action marks the pane before it calls ~pane.close~ and drops the mark when the call fails.
+- The machine, and the agent's fields as Herdr last reported them (~AgentView.herdr~): the agent program, its name, the session reference, the cwd, the terminal title, and the pane, tab, and workspace IDs.
+- The workspace and tab labels from the last snapshot that held the agent.
+- The stored summary, the last activity, and the outdated mark.
+
+Storage:
+- =closed.json= in ~--state-dir~ holds the list. The server reads and writes it the same way as =summaries.json= (see [[*Storage]]).
+- Entries older than 365 days leave the list.
+- Forget removes one entry for good, without a confirmation.
+
+The page:
+- Entries show newest first, grouped by the day they closed: "Today", "Yesterday", then dates such as "Fri 30 Oct".
+- Each entry shows the close time and how the agent left, the machine, the workspace, the tab, the agent program and name, the terminal title, the cwd, and the session reference. Its summary shows as on the overview: work, status, next, and links, with the summary's age and the outdated mark. The entry also shows the last activity.
+- A search box and a machine select filter the list. They use the overview's parameter names, ~search~ and ~machine~, also in the page's URL. The search ignores case and matches the work, the next step, the terminal title, the name, the workspace, the tab, and the cwd.
+- The server sends the newest 100 matches. A "Load older" button fetches the next 100.
+- The page does not update live. New entries show after a reload.
+- Each entry has three actions:
+  - Copy resume command :: a shell command that changes to the cwd and resumes the session: ~claude --resume <id>~, ~codex resume <id>~, ~pi --session <path>~, or ~grok --resume <id>~. It runs on the entry's machine. An agent without a session, or of another program, has no resume command.
+  - Conversation :: a link to =/closed/<id>=. It opens the page of [[*Agent conversation page]] read-only: the newest entries, older pages, and whole lines on request, but no live updates. Its header shows the entry and when the agent closed. An agent whose transcript the dashboard does not read has no link.
+  - Forget :: removes the entry.
+- When the transcript is gone, the entry says "transcript deleted" in place of the conversation link and the resume command. Claude deletes transcripts after 30 days by default. For each answer, the server checks the entries' transcripts with one script per machine; the entries of a machine that does not answer keep both actions.
+
+=src/view/closed.ts= is the one home of the closed list's view: its query parameters and their checks, the search, the JSON of ~GET /api/closed~, the resume command, and the day groups. The server, the page, and the CLI import it.
+
 ** HTTP API
 
 | Method | Path | Purpose |
@@ -270,6 +307,13 @@ Later, in this order: keys (with the overview's keys), subagent conversations, a
 | GET | ~/api/agents/<machine>/<pane>/live~ | Server-Sent Events: the newest page of entries, then each new entry, the agent's view, and session changes |
 | GET | ~/api/agents/<machine>/<pane>/conversation?before=<offset>~ | the page of entries that ends before ~offset~: ~{entries, before}~, with ~before~ null at the file's start |
 | GET | ~/api/agents/<machine>/<pane>/entry?at=<offset>~ | the entries of one transcript line in full |
+| GET | ~/closed~ | the page of recently closed agents |
+| GET | ~/api/closed?machine=<machine>&search=<text>&before=<cursor>~ | the newest 100 closed agents that match: ~{machines, entries, before}~, with ~before~ the cursor of the next page, or null after the last |
+| GET | ~/api/closed/<id>~ | one closed agent |
+| POST | ~/api/closed/<id>/forget~ | removes the entry |
+| GET | ~/closed/<id>~ | a closed agent's conversation page |
+| GET | ~/api/closed/<id>/conversation?before=<offset>~ | as for a listed agent; without ~before~, the newest page |
+| GET | ~/api/closed/<id>/entry?at=<offset>~ | as for a listed agent |
 
 Every route with data checks the ~Host~ header first, so a page cannot read it through DNS rebinding, and only Robert gets in from the tailnet. The page and its files hold no data. The routes that change something also check ~Origin~ and take only JSON (see [[*Agent actions]]).
 
@@ -309,6 +353,7 @@ The executable that runs the server is also the CLI for agents. Without a comman
 
 - ~herdr-dashboard agents [filters] [--format md|json]~ prints the view. ~md~, the default, prints a Markdown table per group, like the page.
 - ~herdr-dashboard refresh [--workspace W | --agent A] [--force] [--wait] [filters] [--format md|json]~ starts a refresh of all agents, of one workspace, or of one agent, then prints the view. Only ~--workspace~ and ~--agent~ narrow the refresh; the other filters narrow the output.
+- ~herdr-dashboard closed [--machine M] [--search TEXT] [--format md|json]~ prints the newest 100 closed agents that match, as ~GET /api/closed~ returns them. ~md~ prints a Markdown table per day.
 - ~--url~, or ~HERDR_DASHBOARD_URL~, names the server. The default is ~http://127.0.0.1:4780~.
 - The CLI sends the ~Origin~ header and the JSON body that the server requires, so the server's checks stay as they are.
 - Exit codes: 0 done, 1 the dashboard failed or did not answer, 2 bad arguments, 3 the wait ran out and the output shows the summaries so far.
@@ -355,12 +400,14 @@ Commit after each step and push to the private repo.
 9. Rewrite the ~herdr-overview~ skill.
 10. Give the view one home in =src/view/view.ts=. Add ~GET /api/agents~, the ~wait~ option of ~POST /api/refresh~, the CLI, and the filters in the page's URL. Put the package on ~PATH~, and move the ~herdr-overview~ skill to the CLI.
 11. Add the agent conversation page, read-only and live. Prompting, keys, and the rest of [[*Agent conversation page]] follow.
+12. Add [[*Recently closed agents]]: first recording and storage, the API, and the CLI, then the page and the read-only conversation.
 
 * Checks
 
 - ~bun test~ covers the state logic (snapshot plus events and polls give the right view), the transcript readers, and how the server parses and checks AI output, including the link filter.
 - ~bun test~ also covers the view module, the HTTP API with its filters, its 400s, its ~Host~ checks, and the refresh wait, and the CLI against a fake server.
-- One smoke test starts a throwaway named Herdr session with ~herdr --session <test-name> server~, runs the dashboard against it, and checks that a new pane and a status change reach the SSE stream. It also runs the CLI against the dashboard. It stops only that session afterwards.
+- ~bun test~ also covers what counts as closed and what does not, a session that shows up again, the labels an entry keeps, =closed.json=, and ~GET /api/closed~ with its filters, its pages, and its 400s.
+- One smoke test starts a throwaway named Herdr session with ~herdr --session <test-name> server~, runs the dashboard against it, and checks that a new pane and a status change reach the SSE stream. It also runs the CLI against the dashboard. It closes a stand-in agent and finds it in ~GET /api/closed~ and in ~herdr-dashboard closed~. It stops only that session afterwards.
 - ~just check~ passes: types and lint.
 - Manual check before step 7: the page shows storm's and agent-1's agents, with the same statuses and filters as the one-off page. A "Refresh all" finishes, and a forced one shows the time per agent.
 
