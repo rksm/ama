@@ -1,0 +1,243 @@
+#+TITLE: herdr-dashboard: project brief
+#+DATE: [2026-11-02 Mon]
+
+* Goal
+
+Build a local web dashboard of all Herdr workspaces and coding agents. It shows live Herdr state. On request, it also shows short AI summaries: what each agent works on, whether its work is done, and what it waits for.
+
+The dashboard replaces a one-off page that an agent wrote by hand: [[file:~/Documents/workspace/reports/2026-10-31_herdr-agents.html]]. Open it first. Keep its look, its filters, and its status model. The new project makes the same view live and repeatable.
+
+* Ground rules
+
+- Never run bare ~herdr~: it starts the TUI.
+- Never send input to, close, or restart anything in Robert's running Herdr session (~storm~) or on agent-1 while you build or test. Tests use a throwaway named session.
+- Never run ~herdr server stop~ except for your own test session.
+- Bind the server to ~127.0.0.1~ only.
+- Deploy the NixOS change only after Robert confirms it.
+- Follow Robert's global ~CLAUDE.md~: simple design, little code, plain language.
+
+* Facts about Herdr
+
+These come from Herdr 0.9.5 and its source. Robert's fork is at =~/projects/ai/herdr=. Check details there and with ~herdr api schema --json~.
+
+** Socket API
+
+- Socket path :: the default session uses =~/.config/herdr/herdr.sock=. A named session uses =~/.config/herdr/sessions/<name>/herdr.sock=. Herdr resolves the target in this order: ~--session~ flag, ~HERDR_SOCKET_PATH~, ~HERDR_SESSION~, default session. ~herdr session list --json~ lists sessions with ~running~ and ~socket_path~.
+- Robert's session :: on storm, the running session is named ~storm~. The default session is not running.
+- Framing :: newline-delimited JSON, one request per connection. A request is ~{"id", "method", "params"}~. A reply is ~{"id", "result"}~ or ~{"id", "error": {"code", "message"}}~. A second request on the same connection fails.
+- Methods the dashboard needs :: ~session.snapshot~, ~agent.list~, ~agent.read~, ~agent.prompt~, ~agent.send_keys~, ~agent.focus~, ~events.subscribe~, ~ping~.
+
+** Snapshot
+
+~session.snapshot~ returns ~workspaces~, ~tabs~, ~panes~, ~agents~ and the focused IDs. On storm it is about 65 KB for 19 workspaces and 39 agents. It has labels, ~agent_status~, ~agent_session~, ~cwd~, ~terminal_title~ and, for agents, ~state_change_seq~. It has no message content.
+
+** Events
+
+- ~events.subscribe~ takes ~{"subscriptions": [{"type": ...}, ...]}~. It answers ~subscription_started~ and then streams one event per line until the connection closes.
+- There is no wildcard. List each type. The list is fixed for the life of the connection.
+- General events cover the whole session: ~workspace.*~, ~tab.*~, ~pane.created~, ~pane.closed~, ~pane.exited~, ~pane.updated~, ~pane.moved~, ~pane.agent_detected~.
+- Agent status changes (~pane.agent_status_changed~) are only offered per pane, with a ~pane_id~. Do not use them: each per-pane subscription makes the server check that pane every 100 ms. With 40 of them, Herdr used about 5 times its idle CPU.
+- Herdr keeps the last 512 events. A client that falls behind gets ~events_lost~ and must resync with a new snapshot.
+- Event names mix two styles, for example ~workspace_focused~ and ~pane.agent_status_changed~. Handle both.
+
+** Remote machines
+
+- ~herdr machine list --json~ returns the saved machines with ~id~, ~label~, ~target~, ~session~ and ~enabled~. Today: agent-1 (session ~agent-1~) and tuxedo (often unreachable).
+- ~herdr --machine X~ works by running ~ssh -T <target> 'exec herdr --session <session> remote-api-bridge'~ for each request. The bridge passes bytes between stdin/stdout and the remote socket, so streaming works too. A test subscription to agent-1 started in about 0.5 s. A snapshot took about 0.9 s.
+- Use the same bridge directly. Use ~-o BatchMode=yes~ so SSH never prompts, and SSH connection sharing (~ControlMaster~, ~ControlPersist~) so each request does not pay for a new SSH login.
+
+** Agent sessions and transcripts
+
+Each agent has ~agent_session~ with ~agent~, ~kind~, ~source~ and ~value~. Herdr does not resolve transcript paths. Map them yourself:
+
+| Agent | ~value~ | Transcript |
+|-------+---------+------------|
+| claude | session UUID | =~/.claude/projects/*/<id>.jsonl= |
+| codex | thread ID | =~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<id>.jsonl=, or =archived_sessions/= |
+| pi | absolute path | the path itself (Pi v3 JSONL) |
+| grok | session ID | =~/.grok/sessions/<url-encoded cwd>/<id>/= (not checked) |
+
+Other agent kinds have no known transcript. Use ~agent.read~ for them.
+
+Lessons from the one-off page:
+- Claude writes synthetic entries (~"model": "<synthetic>"~, text "No response requested.") when Herdr restores a session. Ignore them for last activity.
+- Lines in a transcript can be out of order. Take the latest timestamp, not the last line.
+- Pi sessions are trees. Follow the active branch through ~id~ and ~parentId~.
+
+* Facts about Codex
+
+- Use model ~gpt-6-luna~.
+- Reasoning effort ~none~ works, ~minimal~ is rejected, and ~low~ works. Trivial calls took 2.3 to 3.5 s with ~none~ and 3.2 to 3.7 s with ~low~.
+- With Robert's config, every run loads his Codex hooks (including Herdr's agent-state hook) and his MCP servers. That costs about 15k tokens per run. ~--ignore-user-config~ avoids this and still works.
+- ~--output-schema~ with ~-o <file>~ gave valid JSON in every test.
+
+* What to build
+
+** Project setup
+
+- Folder =~/projects/ai/herdr-dashboard=, a Git repository, pushed to a new private GitHub repo ~rksm/herdr-dashboard~.
+- TypeScript on Bun. A nix flake provides the dev shell (bun, just, and the rest) and the package. Dependencies are allowed when they pay off. Choose a packaging method that works with them, such as a fixed-output derivation for ~node_modules~.
+- A ~justfile~ with the usual recipes: ~dev~, ~test~, ~check~ (types and lint), ~build~, ~serve~.
+- An ~AGENTS.md~ with the project's facts and commands, and a ~CLAUDE.md~ that only contains ~@AGENTS.md~.
+- Frontend: one page in plain TypeScript and DOM code, bundled by ~bun build~. No UI framework.
+
+** Server and configuration
+
+- Flags, each with an environment variable: ~--session~ (default: Herdr's own resolution), ~--port~ (pick a free default), ~--effort~ (default ~low~), ~--concurrency~ (default 6), ~--stale-days~ (default 7), ~--state-dir~ (default =~/.local/state/herdr-dashboard=).
+- Targets: the local session plus every enabled saved machine. Show an unreachable machine as a banner with its error, and retry with backoff.
+
+** Live state
+
+1. On start, load ~session.snapshot~ from every target.
+2. Keep one ~events.subscribe~ connection per target for the general event types. On a structure event, reload that target's snapshot. On ~events_lost~ or a dropped connection, reconnect and reload.
+3. Poll ~agent.list~ for status: every 2 s locally and every 10 s on remote machines. Compare ~state_change_seq~ and push only the changes.
+4. Track last activity per agent: the latest real message time from its transcript, or the time the server saw a status change. Update it when the agent's status changes, not on every poll.
+5. Push changes to the page with Server-Sent Events. The page never polls.
+
+** Page
+
+Port the one-off page and keep these parts:
+- The show presets: All, Not done, Done, Needs you.
+- The status chips with counts.
+- Group by workspace, status, machine, or none.
+- Sort by newest or oldest activity, status, or workspace, also by clicking the column headers.
+- The machine filter, "Hide stale", and the text search.
+- Light and dark themes, a layout that works on a phone, and settings kept in ~localStorage~.
+
+Add these parts:
+- A Refresh button for all agents, one per workspace header, and one per agent row.
+- A "force" toggle next to Refresh all.
+- A progress mark per agent while its summary runs.
+- An "outdated" tag on a summary when its agent has worked since then.
+- The AI line of each workspace in its group header.
+- The agent actions from [[*Agent actions]].
+
+List agents only. Plain shells, editors, and servers do not appear.
+
+** Statuses
+
+The page shows five statuses:
+
+| Status | Source | Meaning |
+|--------+--------+---------|
+| Blocked | Herdr | Herdr sees an approval or question dialog. |
+| Working | Herdr | The agent is running a turn. |
+| Needs you | AI | The agent waits for Robert: a question, an approval, a merge, a deploy, or something Robert must do by hand. |
+| In progress | AI | Work continues without Robert, for example an open PR in CI or running workers, or the agent stopped in the middle of a task. |
+| Done | AI | The work is finished. An optional offer for more work does not count as waiting. |
+
+Herdr's state wins while it is ~blocked~ or ~working~. For ~idle~, ~done~ and ~unknown~ agents, show the AI status. Before an agent has a summary, show its Herdr state and "not summarized". Always show the raw Herdr state as a small badge.
+
+** AI summaries
+
+AI work runs only when Robert clicks Refresh. Nothing calls Codex on its own.
+
+Scopes:
+- All agents :: on all targets.
+- One workspace :: its agents, then the workspace line.
+- One agent :: always runs.
+
+"Refresh all" and a workspace refresh skip agents with no activity since their last summary, unless "force" is on. Run up to ~--concurrency~ summaries at once.
+
+Input for one agent:
+1. Read the transcript tail. Take the last few real user prompts and the last assistant messages, about 12k characters in total. Leave out injected context, tool output, and synthetic entries.
+2. For an agent on a remote machine, read the transcript there over SSH.
+3. If there is no transcript, use ~agent.read~ with ~source: recent-unwrapped~.
+4. Add the workspace label, the pane's working directory, and Herdr's state.
+
+The Codex call:
+- ~codex exec --ignore-user-config --ephemeral --skip-git-repo-check -s read-only -m gpt-6-luna -c model_reasoning_effort=<effort> --output-schema <schema> -o <out>~, with the prompt on stdin.
+- Run it in a temporary directory.
+- Remove every ~HERDR_*~ variable from its environment, so the run never reports to Herdr.
+- Verify once that no hooks and no MCP servers load.
+
+Output per agent (JSON schema):
+- ~work~ :: one line, at most about 80 characters: what the agent works on.
+- ~status~ :: ~needs_you~, ~in_progress~ or ~done~.
+- ~next~ :: one or two sentences: the next step, or the question the agent waits on.
+- ~links~ :: label and URL for PRs, issues, and Linear tickets.
+
+Keep a link only if its URL appears in the input. Drop any other link.
+
+Output per workspace: one line. A second, cheap Codex call writes it from the agent summaries of that workspace.
+
+** Storage
+
+- Store the summaries in one JSON file in ~--state-dir~.
+- Key each summary by machine plus agent session (~agent_session.value~). For an agent without a session reference, use machine plus pane ID.
+- Store with each summary: the time it ran, the agent's last activity at that time, its ~state_change_seq~, the effort, and the run time.
+- A summary is outdated when the agent's last activity is newer than the stored one.
+
+** Agent actions
+
+- Prompt :: a text box and a Send button per agent. The server calls ~agent.prompt~ without waiting. The live status then shows the result.
+- Answer a dialog :: for a blocked agent, show the pane's visible text (~agent.read~, ~source: visible~) and buttons for common keys: Enter, Esc, y, n, 1 to 4, up, down. Also allow typed keys. The server calls ~agent.send_keys~.
+- Focus :: a button that calls ~agent.focus~.
+
+Actions work for remote agents too, through the bridge.
+
+Protect the actions. A page on another site can send requests to ~localhost~, and a prompt runs code as Robert:
+- Accept actions only as POST with a JSON body.
+- Check that ~Host~ is ~127.0.0.1:<port>~ or ~localhost:<port>~, and that ~Origin~ matches it.
+- Send no CORS headers.
+
+** HTTP API
+
+A sketch. Change it if something simpler fits.
+
+| Method | Path | Purpose |
+|--------+------+---------|
+| GET | ~/~ | the page |
+| GET | ~/api/state~ | full state: targets, workspaces, agents, summaries |
+| GET | ~/api/events~ | Server-Sent Events with changes |
+| POST | ~/api/refresh~ | ~{scope: "all" or "workspace" or "agent", machine, workspace_id, pane_id, force}~ |
+| POST | ~/api/agents/<machine>/<pane>/prompt~ | ~{text}~ |
+| POST | ~/api/agents/<machine>/<pane>/keys~ | ~{keys}~ |
+| POST | ~/api/agents/<machine>/<pane>/focus~ | |
+
+** NixOS service
+
+- The flake exports a home-manager module with options for ~enable~, ~session~, ~port~, ~effort~, and ~package~.
+- It runs the server as a systemd user service. The service must find ~herdr~, ~codex~ and ~ssh~, and use Robert's SSH config and Codex login.
+- Wire it into =/etc/nixos= for storm only:
+  1. Add the flake input. The repo is private, so use an SSH URL.
+  2. Enable the module in storm's home configuration with ~session = "storm"~.
+  3. Show Robert the diff.
+  4. Deploy only after he confirms.
+
+** herdr-overview skill
+
+Rewrite =~/projects/ai/skillshare/skills/herdr-overview/SKILL.md=. Its header has the wrong name (~pr-implementation~). The new skill does this:
+1. Call ~POST /api/refresh~ with scope ~all~.
+2. Wait for the refresh to finish.
+3. Print the table from ~GET /api/state~.
+4. Give the URL of the page.
+
+* Steps
+
+Commit after each step and push to the private repo.
+
+1. Set up the project: flake, dev shell, ~justfile~, ~AGENTS.md~, Git, and the GitHub repo.
+2. Build the Herdr client: requests, snapshot, subscription, and the SSH bridge for machines.
+3. Serve the page with live state over SSE, without AI. Port the one-off page.
+4. Read transcripts and compute last activity, with fixture-based tests for Claude, Codex, and Pi.
+5. Add AI summaries, refresh scopes, storage, and outdated marks.
+6. Add the agent actions and their request checks.
+7. Package it, write the home-manager module, and prepare the =/etc/nixos= change for Robert.
+8. Compare ~low~ and ~none~ on Robert's real agents. Run both efforts on every agent (read-only), and compare run time and statuses. Read the disagreements and judge which is right. Write the result to ~docs/effort.org~ and set the default.
+9. Rewrite the ~herdr-overview~ skill.
+
+* Checks
+
+- ~bun test~ covers the state logic (snapshot plus events and polls give the right view), the transcript readers, and how the server parses and checks AI output, including the link filter.
+- One smoke test starts a throwaway named Herdr session with ~herdr --session <test-name> server~, runs the dashboard against it, and checks that a new pane and a status change reach the SSE stream. It stops only that session afterwards.
+- ~just check~ passes: types and lint.
+- Manual check before step 7: the page shows storm's and agent-1's agents, with the same statuses and filters as the one-off page. A "Refresh all" finishes, and a forced one shows the time per agent.
+
+* Out of scope
+
+- Network access beyond ~localhost~, and login.
+- Creating or closing workspaces, tabs, or panes.
+- Automatic AI runs.
+- A history of past summaries.
+- Hosts other than storm.
