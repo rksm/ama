@@ -383,3 +383,10 @@ test("a refresh without wait answers at once, as the page expects", async () => 
   expect(res.status).toBe(202);
   expect(await res.json()).toEqual({ queued: 2 });
 });
+
+test("a closed agent's page is the conversation page", async () => {
+  const { get } = setup();
+  const res = await get("/closed/c1");
+  expect(res.status).toBe(200);
+  expect(await res.text()).toContain("<title>Agent conversation</title>");
+});

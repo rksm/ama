@@ -3,6 +3,10 @@
 // older pages when the top comes into view, and loads a whole transcript
 // line on request.
 //
+// At /closed/<id>, the page shows a closed agent read-only: it loads the
+// entry for the header and the newest page once, and opens no live stream.
+// Older pages and whole lines load as for a listed agent.
+//
 // The page keeps the entries it loaded and derives the blocks from all of
 // them on each change (blocks.ts), so every way an entry arrives takes one
 // path. A block whose entries are the same objects keeps its DOM node, and
@@ -18,6 +22,7 @@ import type {
   LiveMessage,
   OlderPage,
 } from "../server/conversation.ts";
+import type { ClosedAgentJson } from "../view/closed.ts";
 import { STATUS, statusOf, when } from "../view/view.ts";
 import { agentUrl, createAgentPanel } from "./agent-panel.ts";
 import {
@@ -51,11 +56,19 @@ try {
   // Storage is unavailable: follow the system's theme.
 }
 
-const [machine = "", pane = ""] = location.pathname
+const [section, ...names] = location.pathname
   .split("/")
-  .slice(2)
+  .slice(1)
   .map(decodeURIComponent);
-const api = (action: string) => agentUrl(machine, pane, action);
+/** The ID at /closed/<id>, or null on a listed agent's page. */
+const closedId = section === "closed" ? (names[0] ?? "") : null;
+const [machine = "", pane = ""] = closedId === null ? names : [];
+/** The closed agent's API path. A GET of it answers the entry. */
+const closedBase = `/api/closed/${encodeURIComponent(closedId ?? "")}`;
+const api = (action: string) =>
+  closedId === null
+    ? agentUrl(machine, pane, action)
+    : `${closedBase}/${action}`;
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -87,6 +100,8 @@ const herdrStatus = () =>
 let connected = true;
 /** A read error shows until the stream opens again. */
 let readFailed = false;
+/** A closed agent's entry, once it loaded. The header then shows it. */
+let closedEntry: ClosedAgentJson | null = null;
 
 // ---------------------------------------------------------------------------
 // The live stream
@@ -127,7 +142,7 @@ function receive(message: LiveMessage): void {
     if (message.agent || !agentMessage) agentMessage = message;
     if (!message.agent) {
       gone = true;
-      live.close();
+      live?.close();
       renderTop();
     }
     renderHeader();
@@ -148,10 +163,22 @@ function notice(text: string): void {
   byId("notice").textContent = text;
 }
 
-async function getJson<T>(path: string): Promise<T> {
-  const res = await fetch(api(path));
+/** A failed request, with the server's error and the HTTP status. */
+class RequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+async function getJson<T>(url: string): Promise<T> {
+  const res = await fetch(url);
   const reply = await res.json().catch(() => undefined);
-  if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
+  if (!res.ok) {
+    throw new RequestError(reply?.error ?? `HTTP ${res.status}`, res.status);
+  }
   return reply as T;
 }
 
@@ -163,33 +190,64 @@ const errorText = (err: unknown) =>
 
 function renderHeader(): void {
   const agent = agentMessage?.agent;
-  const where = [agentMessage?.workspace, agentMessage?.tab, pane].filter(
-    (part) => part,
-  );
+  // A closed agent shows its entry, without the pane: its ID names nothing
+  // any more, and Herdr can reuse it. A listed agent shows the live
+  // stream's last agent message, and the names in the URL until it comes.
+  const shown = closedEntry
+    ? {
+        machine: closedEntry.machine,
+        workspace: closedEntry.workspaceLabel,
+        tab: closedEntry.tabLabel,
+        pane: null,
+        name: closedEntry.name,
+        work: closedEntry.work,
+        next: closedEntry.next,
+      }
+    : {
+        machine: agentMessage?.machine ?? machine,
+        workspace: agentMessage?.workspace ?? null,
+        tab: agentMessage?.tab ?? null,
+        pane,
+        name: agent?.herdr.name ?? null,
+        work: agent?.summary?.summary.work ?? null,
+        next: agent?.summary?.summary.next ?? null,
+      };
+  const where = [shown.workspace, shown.tab, shown.pane].filter((part) => part);
   byId("title").textContent = where.join(" · ");
-  document.title = `${agent?.herdr.name || pane} · ${agentMessage?.workspace ?? machine}`;
+  document.title = [shown.name || shown.pane, shown.workspace ?? shown.machine]
+    .filter((part) => part)
+    .join(" · ");
 
   const state: (Node | string)[] = [];
-  if (gone) {
+  if (closedEntry) {
+    const how =
+      closedEntry.closedBy === "dashboard" ? "by the dashboard" : "in Herdr";
+    state.push(el("span", "badge s-unsummarized", "Closed"));
+    state.push(
+      tag(
+        `${when(Date.parse(closedEntry.closedAt))}, ${how}`,
+        "When and how the agent closed",
+      ),
+    );
+  } else if (gone) {
     state.push(el("span", "badge s-unsummarized", "Gone"));
   } else if (agent) {
     const status = statusOf(agent);
     state.push(el("span", `badge s-${status}`, STATUS[status].label));
     state.push(tag(agent.herdr.agent_status, "Herdr state"));
   }
-  state.push(tag(agentMessage?.machine ?? machine, "Machine"));
-  if (agent?.herdr.name) state.push(tag(agent.herdr.name, "Pane name"));
+  state.push(tag(shown.machine, "Machine"));
+  if (shown.name) state.push(tag(shown.name, "Pane name"));
   // The server ends the stream on purpose to read again, so a closed
   // stream that the browser reopens is normal.
   if (!connected && !gone) {
-    const stopped = live.readyState === EventSource.CLOSED;
+    const stopped = live?.readyState === EventSource.CLOSED;
     state.push(tag(stopped ? "stopped" : "reconnecting", "Live stream"));
   }
   byId("state").replaceChildren(...state);
 
-  const summary = agent?.summary?.summary;
-  byId("summary").innerHTML = summary
-    ? `<p class="work">${markdown.inline(summary.work)}</p>${summary.next ? `<p class="next">${markdown.inline(summary.next)}</p>` : ""}`
+  byId("summary").innerHTML = shown.work
+    ? `<p class="work">${markdown.inline(shown.work)}</p>${shown.next ? `<p class="next">${markdown.inline(shown.next)}</p>` : ""}`
     : "";
 
   const working = !gone && agent?.herdr.agent_status === "working";
@@ -214,7 +272,7 @@ const terminal = terminalBlock(
   byId("terminal"),
   byId<HTMLInputElement>("show-terminal"),
   async (source) =>
-    (await getJson<{ text: string }>(`screen?source=${source}`)).text,
+    (await getJson<{ text: string }>(api(`screen?source=${source}`))).text,
 );
 
 function updateTerminal(): void {
@@ -596,7 +654,7 @@ async function loadLine(button: HTMLButtonElement): Promise<void> {
   const started = epoch;
   button.disabled = true;
   try {
-    const line = await getJson<LineEntries>(`entry?at=${at}`);
+    const line = await getJson<LineEntries>(api(`entry?at=${at}`));
     if (started !== epoch) return;
     // Matched by `at` alone: a full load can number the line's items
     // differently, as it lacks the Pi branch divider at the start of a line.
@@ -623,8 +681,11 @@ function renderTop(): void {
     top.replaceChildren(
       // A new Claude agent writes its transcript only at its first prompt,
       // and the server reads again until then. The terminal block below
-      // shows the pane's recent lines in the meantime.
-      "No transcript to show. Below are the pane's recent lines.",
+      // shows the pane's recent lines in the meantime. A closed agent has no
+      // pane.
+      closedId === null
+        ? "No transcript to show. Below are the pane's recent lines."
+        : "No transcript to show.",
     );
   } else if (before === null) {
     top.replaceChildren("The start of the conversation.");
@@ -658,7 +719,7 @@ async function loadOlder(): Promise<void> {
   olderError = null;
   renderTop();
   try {
-    const page = await getJson<OlderPage>(`conversation?before=${before}`);
+    const page = await getJson<OlderPage>(api(`conversation?before=${before}`));
     if (started !== epoch) return;
     // The older entries go in above the view. The browser's scroll anchoring
     // keeps the view still, but Chrome's does not at the very top of the
@@ -719,7 +780,8 @@ const agentPanel = createAgentPanel({
   },
 });
 byId("dock").append(agentPanel.node);
-agentPanel.open({ machine, pane });
+// A closed agent takes no prompts.
+agentPanel.open(closedId === null ? { machine, pane } : null);
 
 /** Shows the prompt form or the answer view by the agent's status, and no panel while there is no agent. */
 function renderPanel(): void {
@@ -776,25 +838,67 @@ new ResizeObserver(() => {
   if (pinned) root.scrollTop = root.scrollHeight;
 }).observe(document.body);
 
-renderHeader();
 renderTop();
 
-const live = new EventSource(api("live"));
-live.onmessage = (e) => receive(JSON.parse(e.data) as LiveMessage);
-live.onopen = () => {
-  connected = true;
-  // A failure shows until the stream works again. A new one sets it again.
-  if (readFailed) {
-    readFailed = false;
-    notice("");
-  }
+/** A listed agent's live stream. A closed agent's page has none. */
+const live = closedId === null ? new EventSource(api("live")) : null;
+if (live) {
   renderHeader();
-};
-// EventSource reconnects by itself and resumes after the last event ID.
-live.onerror = () => {
-  connected = false;
-  if (live.readyState === EventSource.CLOSED && !gone) {
-    notice("The live stream stopped. Reload the page to try again.");
+  live.onmessage = (e) => receive(JSON.parse(e.data) as LiveMessage);
+  live.onopen = () => {
+    connected = true;
+    // A failure shows until the stream works again. A new one sets it again.
+    if (readFailed) {
+      readFailed = false;
+      notice("");
+    }
+    renderHeader();
+  };
+  // EventSource reconnects by itself and resumes after the last event ID.
+  live.onerror = () => {
+    connected = false;
+    if (live.readyState === EventSource.CLOSED && !gone) {
+      notice("The live stream stopped. Reload the page to try again.");
+    }
+    renderHeader();
+  };
+} else {
+  void openClosed();
+}
+
+/**
+ * Loads a closed agent's entry for the header, then its newest page. A 404
+ * means that the list no longer holds the entry, or that the transcript is
+ * gone. Either way, the page then shows no entries.
+ */
+async function openClosed(): Promise<void> {
+  const back = byId<HTMLAnchorElement>("back");
+  back.href = "/closed";
+  back.textContent = "← Recently closed";
+  // A closed agent has no pane to show. The switch's label sets its own
+  // display, which would beat the hidden attribute.
+  byId("show-terminal").closest("label")?.remove();
+  let page: OlderPage | null = null;
+  try {
+    closedEntry = await getJson<ClosedAgentJson>(closedBase);
+    renderHeader();
+    page = await getJson<OlderPage>(api("conversation"));
+  } catch (err) {
+    const missing = err instanceof RequestError && err.status === 404;
+    // Without the entry, the first request failed.
+    if (!closedEntry) {
+      notice(
+        missing
+          ? "This agent is not in the list of recently closed agents. It was forgotten, or it closed more than 365 days ago."
+          : `Could not load the closed agent: ${errorText(err)}`,
+      );
+    } else {
+      notice(
+        missing
+          ? "The transcript is deleted."
+          : `Could not read the transcript: ${errorText(err)}`,
+      );
+    }
   }
-  renderHeader();
-};
+  receive({ type: "page", session: null, page });
+}

@@ -165,6 +165,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/": page,
       "/agents/:machine/:pane": conversationPage,
       "/closed": closedPage,
+      "/closed/:id": conversationPage,
       "/api/state": (req, server) =>
         checkHost(req, server.port, tailnet) ?? Response.json(store.state()),
       "/api/agents": (req, server) =>
