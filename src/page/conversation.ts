@@ -80,17 +80,13 @@ type AgentMessage = Extract<LiveMessage, { type: "agent" }>;
 let agentMessage: AgentMessage | null = null;
 let gone = false;
 let connected = true;
-/** A read error shows until the stream delivers entries again. */
+/** A read error shows until the stream opens again. */
 let readFailed = false;
 
 // ---------------------------------------------------------------------------
 // The live stream
 
 function receive(message: LiveMessage): void {
-  if (readFailed && (message.type === "page" || message.type === "entries")) {
-    readFailed = false;
-    notice("");
-  }
   if (message.type === "page") {
     // A reconnect can send the same session's page again.
     if (session !== undefined && message.session !== session) {
@@ -171,7 +167,12 @@ function renderHeader(): void {
   }
   state.push(tag(agentMessage?.machine ?? machine, "Machine"));
   if (agent?.herdr.name) state.push(tag(agent.herdr.name, "Pane name"));
-  if (!connected && !gone) state.push(tag("not connected", "Live stream"));
+  // The server ends the stream on purpose to read again, so a closed
+  // stream that the browser reopens is normal.
+  if (!connected && !gone) {
+    const stopped = live.readyState === EventSource.CLOSED;
+    state.push(tag(stopped ? "stopped" : "reconnecting", "Live stream"));
+  }
   byId("state").replaceChildren(...state);
 
   const summary = agent?.summary?.summary;
@@ -686,6 +687,11 @@ const live = new EventSource(api("live"));
 live.onmessage = (e) => receive(JSON.parse(e.data) as LiveMessage);
 live.onopen = () => {
   connected = true;
+  // A failure shows until the stream works again. A new one sets it again.
+  if (readFailed) {
+    readFailed = false;
+    notice("");
+  }
   renderHeader();
 };
 // EventSource reconnects by itself and resumes after the last event ID.

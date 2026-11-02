@@ -166,8 +166,9 @@ function userItems(e: Line, time: string | null): Item[] {
 }
 
 // Attachments that are bookkeeping or nudges: the tool list, the token
-// budget, facts that Claude keeps current, the note on the permission mode,
-// and reminders that repeat through a session. Other types show, so that a
+// budget, facts that Claude keeps current, and reminders that repeat
+// through a session. The auto mode note shows: it tells the agent how to
+// choose its tools. Other types show, so that a
 // new one shows up.
 const HIDDEN_ATTACHMENTS = new Set([
   "deferred_tools_delta",
@@ -175,7 +176,6 @@ const HIDDEN_ATTACHMENTS = new Set([
   "date",
   "model",
   "environment",
-  "auto_mode",
   "silent_turn_reminder",
   "bash_output_audience_note",
   "task_reminder",
