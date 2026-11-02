@@ -3,6 +3,7 @@ import {
   bridgeCommand,
   HerdrError,
   listAgents,
+  readPane,
   request,
   subscribe,
   type Target,
@@ -40,6 +41,19 @@ test("a request returns the reply's result", async () => {
     `echo '{"id":"agent.list","result":{"type":"agent_list","agents":[{"pane_id":"w1:p1"}]}}'`,
   );
   expect(await listAgents(machine)).toEqual([{ pane_id: "w1:p1" } as never]);
+});
+
+test("only a read of recent lines asks for a line count", async () => {
+  // The fake answers whether the request line held a line count.
+  const machine = fakeMachine(
+    `case "$request" in *'"lines"'*) t=counted;; *) t=uncounted;; esac
+echo '{"id":"agent.read","result":{"type":"pane_read","read":{"text":"'$t'"}}}'`,
+  );
+  expect(await readPane(machine, "w1:p1", "recent", "ansi")).toBe("counted");
+  expect(await readPane(machine, "w1:p1", "recent_unwrapped")).toBe(
+    "uncounted",
+  );
+  expect(await readPane(machine, "w1:p1", "visible")).toBe("uncounted");
 });
 
 test("an error reply becomes a HerdrError", async () => {

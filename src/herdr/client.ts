@@ -153,7 +153,9 @@ export async function readPane(
   source: "visible" | "recent" | "recent_unwrapped",
   format: "text" | "ansi" = "text",
 ): Promise<string> {
-  const lines = source === "visible" ? {} : { lines: RECENT_LINES };
+  // Herdr refuses a text read with a line count while an agent on the
+  // alternate screen works, so only the screen route's `recent` asks for one.
+  const lines = source === "recent" ? { lines: RECENT_LINES } : {};
   const params = { target: paneId, source, format, ...lines };
   const result = expectType(
     await request(target, "agent.read", params),
@@ -165,7 +167,7 @@ export async function readPane(
   return read.text;
 }
 
-/** How many recent lines a read of `recent` or `recent_unwrapped` returns. */
+/** How many lines a read of `recent` returns. */
 const RECENT_LINES = 300;
 
 // The agent actions. They write to Herdr.
