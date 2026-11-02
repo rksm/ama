@@ -117,17 +117,20 @@ ${agents.join("\n")}`;
 }
 
 /**
- * Checks Codex's answer against the schema. Keeps only http(s) links whose
- * URL appears in the input, so the page never shows a made-up link.
+ * Checks Codex's answer against the schema, and rejects an empty work or
+ * next line. Keeps only links whose URL is a whole http(s) URL of the input,
+ * so the page never shows a made-up link.
  */
 export function checkAgentSummary(
   output: unknown,
   input: string,
 ): AgentSummary {
-  const o = output as Partial<Record<keyof AgentSummary, unknown>> | null;
+  const o = (output ?? {}) as Partial<Record<keyof AgentSummary, unknown>>;
+  const work = typeof o.work === "string" ? o.work.trim() : "";
+  const next = typeof o.next === "string" ? o.next.trim() : "";
   if (
-    typeof o?.work !== "string" ||
-    typeof o.next !== "string" ||
+    !work ||
+    !next ||
     !STATUSES.includes(o.status as Status) ||
     !Array.isArray(o.links)
   ) {
@@ -135,23 +138,29 @@ export function checkAgentSummary(
       `Codex output does not match the schema: ${JSON.stringify(output)}`,
     );
   }
+  // Compare whole URLs, so that .../pull/123 does not pass for .../pull/1234.
+  // Trailing punctuation belongs to the sentence, not to the URL.
+  const known = new Set(
+    input
+      .match(/https?:\/\/[^\s<>()"'`\]]+/g)
+      ?.map((url) => url.replace(/[.,;:!?*]+$/, "")),
+  );
   const links = new Map<string, Link>();
   for (const link of o.links as Partial<Link>[]) {
     const { label, url } = link ?? {};
     if (
       typeof label === "string" &&
       typeof url === "string" &&
-      /^https?:\/\/\S+$/.test(url) &&
-      input.includes(url) &&
+      known.has(url) &&
       !links.has(url)
     ) {
       links.set(url, { label: label.trim(), url });
     }
   }
   return {
-    work: o.work.trim(),
+    work,
     status: o.status as Status,
-    next: o.next.trim(),
+    next,
     links: [...links.values()],
   };
 }

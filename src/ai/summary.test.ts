@@ -34,6 +34,8 @@ test("output that does not match the schema throws", () => {
     { ...summary, status: "blocked" },
     { ...summary, work: 3 },
     { ...summary, next: undefined },
+    { ...summary, work: "  " },
+    { ...summary, next: "" },
     { ...summary, links: "none" },
   ]) {
     expect(() => checkAgentSummary(bad, input)).toThrow("does not match");
@@ -47,6 +49,8 @@ test("only links whose URL appears in the input stay", () => {
     { label: "PR #8", url: "https://github.com/example/app/pull/8" },
     // Changed: the input has no trailing slash.
     { label: "PR #7", url: "https://github.com/example/app/pull/7/" },
+    // Shortened: a different PR than the one in the input.
+    { label: "PR #7", url: "https://github.com/example/app/pull/" },
     // A duplicate.
     { label: "again", url: "https://github.com/example/app/pull/7" },
     // Not a web link, even though the text appears in the input.
@@ -65,6 +69,21 @@ test("only links whose URL appears in the input stay", () => {
       `see ${script}`,
     ).links,
   ).toEqual([]);
+});
+
+test("a link must match a whole URL of the input", () => {
+  const text =
+    "See [PR #12](https://github.com/example/app/pull/12), **https://linear.app/x/issue/AB-34**, and https://github.com/example/app/pull/1234.";
+  const links = [
+    "https://github.com/example/app/pull/12",
+    "https://linear.app/x/issue/AB-34",
+    "https://github.com/example/app/pull/1234",
+    "https://github.com/example/app/pull/123",
+    "https://linear.app/x/issue/AB-3",
+  ].map((url) => ({ label: "x", url }));
+  expect(
+    checkAgentSummary({ ...summary, links }, text).links.map((l) => l.url),
+  ).toEqual(links.slice(0, 3).map((l) => l.url));
 });
 
 test("a workspace line is a non-empty string", () => {
