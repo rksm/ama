@@ -39,16 +39,9 @@ import { act, agentUrl, createAgentPanel } from "./agent-panel.ts";
 import { soloChip, toggleGroup } from "./clicks.ts";
 import { badge, esc, fmt, iconButton, iconLink, noteHtml } from "./html.ts";
 import { moves } from "./motion.ts";
+import { refuseFrame, SAVED_VIEW, showTheme } from "./start.ts";
 
-// Another site could load the dashboard in an invisible frame and trick
-// Robert into clicking its buttons; the framed page's requests would pass
-// the server's Origin check. So the page refuses to run in a frame. Every
-// action needs this script, and a sandboxed frame sends `Origin: null`,
-// which the server refuses.
-if (window.top !== window.self) {
-  document.body.textContent = `The dashboard does not run inside a frame. Open ${location.href} directly.`;
-  throw new Error("the dashboard refuses to run inside a frame");
-}
+refuseFrame();
 
 // ---------------------------------------------------------------------------
 // Live state
@@ -133,7 +126,6 @@ interface View extends Filters {
   hiddenWarnings: string[];
 }
 
-const STORAGE_KEY = "herdr-dashboard-view";
 const DEFAULTS: View = {
   ...DEFAULT_FILTERS,
   theme: "auto",
@@ -142,7 +134,7 @@ const DEFAULTS: View = {
 };
 let view: View = { ...DEFAULTS };
 try {
-  const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null");
+  const saved = JSON.parse(localStorage.getItem(SAVED_VIEW) ?? "null");
   if (saved) view = { ...DEFAULTS, ...saved, search: "" };
 } catch {
   // Storage is unavailable: use the defaults.
@@ -163,7 +155,7 @@ function save(): void {
   // A new visit starts without a search. The URL keeps it.
   const { search: _, ...saved } = view;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+    localStorage.setItem(SAVED_VIEW, JSON.stringify(saved));
   } catch {
     // Storage is unavailable: the settings last until the page reloads.
   }
@@ -478,8 +470,7 @@ function render(animate = false): void {
   byId<HTMLInputElement>("hideStale").checked = view.hideStale;
   byId<HTMLInputElement>("showSubAgents").checked = showSubAgents;
   byId("staleDays").textContent = String(staleDays);
-  if (view.theme === "auto") delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme = view.theme;
+  showTheme(view.theme);
 
   const running = table.rows.filter(
     (r) => r.agent.progress === "running",

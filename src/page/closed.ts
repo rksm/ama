@@ -10,25 +10,10 @@ import {
 } from "../view/closed.ts";
 import { age, shortSession, when } from "../view/view.ts";
 import { badge, esc, fmt, iconButton, iconLink, noteHtml } from "./html.ts";
+import { refuseFrame, showSavedTheme } from "./start.ts";
 
-// Another site could load the page in an invisible frame and trick Robert
-// into clicking it. See main.ts.
-if (window.top !== window.self) {
-  document.body.textContent = `This page does not run inside a frame. Open ${location.href} directly.`;
-  throw new Error("the page refuses to run inside a frame");
-}
-
-// The overview keeps the theme in its saved view.
-try {
-  const saved = JSON.parse(
-    localStorage.getItem("herdr-dashboard-view") ?? "{}",
-  );
-  if (saved?.theme === "light" || saved?.theme === "dark") {
-    document.documentElement.dataset.theme = saved.theme;
-  }
-} catch {
-  // Storage is unavailable: follow the system's theme.
-}
+refuseFrame();
+showSavedTheme();
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;

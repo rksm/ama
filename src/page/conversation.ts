@@ -35,26 +35,11 @@ import {
 } from "./blocks.ts";
 import * as markdown from "./markdown.ts";
 import { unrecorded, without } from "./sent.ts";
+import { refuseFrame, showSavedTheme } from "./start.ts";
 import { terminalBlock } from "./terminal.ts";
 
-// Another site could load the page in an invisible frame and trick Robert
-// into clicking it. See main.ts.
-if (window.top !== window.self) {
-  document.body.textContent = `This page does not run inside a frame. Open ${location.href} directly.`;
-  throw new Error("the page refuses to run inside a frame");
-}
-
-// The overview keeps the theme in its saved view.
-try {
-  const saved = JSON.parse(
-    localStorage.getItem("herdr-dashboard-view") ?? "{}",
-  );
-  if (saved?.theme === "light" || saved?.theme === "dark") {
-    document.documentElement.dataset.theme = saved.theme;
-  }
-} catch {
-  // Storage is unavailable: follow the system's theme.
-}
+refuseFrame();
+showSavedTheme();
 
 const [section, ...names] = location.pathname
   .split("/")
