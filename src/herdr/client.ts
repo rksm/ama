@@ -143,15 +143,18 @@ export async function listAgents(target: Target): Promise<HerdrAgent[]> {
 }
 
 /**
- * The agent's pane text: what it shows now (`visible`), or its recent lines
- * without soft wraps (`recent_unwrapped`).
+ * The agent's pane text: what it shows now (`visible`), its recent lines
+ * (`recent`), or its recent lines without soft wraps (`recent_unwrapped`).
+ * With `ansi`, the text keeps its colors as SGR escape sequences.
  */
 export async function readPane(
   target: Target,
   paneId: string,
-  source: "visible" | "recent_unwrapped",
+  source: "visible" | "recent" | "recent_unwrapped",
+  format: "text" | "ansi" = "text",
 ): Promise<string> {
-  const params = { target: paneId, source };
+  const lines = source === "visible" ? {} : { lines: RECENT_LINES };
+  const params = { target: paneId, source, format, ...lines };
   const result = expectType(
     await request(target, "agent.read", params),
     "pane_read",
@@ -161,6 +164,9 @@ export async function readPane(
     throw new Error("agent.read: text missing");
   return read.text;
 }
+
+/** How many recent lines a read of `recent` or `recent_unwrapped` returns. */
+const RECENT_LINES = 300;
 
 // The agent actions. They write to Herdr.
 

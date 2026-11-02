@@ -71,8 +71,8 @@ function setup() {
 
   const calls: unknown[][] = [];
   const client: ActionClient = {
-    async readPane(target, pane) {
-      calls.push(["screen", target.id, pane]);
+    async readPane(target, pane, source, format) {
+      calls.push(["screen", target.id, pane, source, format]);
       return "Allow this command? (y/n)";
     },
     async promptAgent(target, pane, text) {
@@ -93,7 +93,8 @@ function setup() {
   };
 
   async function send(url: string, body?: unknown, method = "POST") {
-    const [machineId = "", pane = "", action = ""] = url.split("/");
+    const [where = ""] = url.split("?");
+    const [machineId = "", pane = "", action = ""] = where.split("/");
     const req = new Request(`http://127.0.0.1:4780/api/agents/${url}`, {
       method,
       headers: {
@@ -147,6 +148,11 @@ test("keys, focus, and the screen reach the agent", async () => {
   const screen = await send("local/w1:p1/screen", undefined, "GET");
   expect(screen.json).toEqual({ text: "Allow this command? (y/n)" });
   expect(calls.map((c) => c[0])).toEqual(["keys", "focus", "screen"]);
+  expect(calls.at(-1)).toEqual(["screen", "local", "w1:p1", "visible", "ansi"]);
+  await send("local/w1:p1/screen?source=recent", undefined, "GET");
+  expect(calls.at(-1)?.[3]).toBe("recent");
+  const bad = await send("local/w1:p1/screen?source=all", undefined, "GET");
+  expect(bad.status).toBe(400);
 });
 
 test("only agents that the page lists can be reached", async () => {

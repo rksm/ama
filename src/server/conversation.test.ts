@@ -225,6 +225,7 @@ test("the stream for an agent that the server does not list says it is gone and 
     type: "agent",
     agent: null,
     machine,
+    remote: false,
     workspace: null,
     tab: null,
   });
@@ -250,6 +251,7 @@ test("before a machine's first snapshot, or while it is offline, a missing agent
     type: "agent",
     agent: { herdr: { pane_id: "w1:p1" } },
     machine: "agent-1",
+    remote: true,
   });
 
   store.setStatus("d8f90e", "offline", "ssh: no route");
@@ -398,6 +400,7 @@ test("when the agent leaves, the stream sends null and ends", async () => {
     type: "agent",
     agent: null,
     machine: "storm",
+    remote: false,
     workspace: "alpha",
     tab: "main",
   });

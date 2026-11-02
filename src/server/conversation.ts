@@ -52,6 +52,8 @@ export type LiveMessage =
       agent: AgentView | null;
       /** The machine's label. */
       machine: string;
+      /** The machine is reached over SSH, so polls of its panes are slower. */
+      remote: boolean;
       workspace: string | null;
       tab: string | null;
     }
@@ -116,6 +118,7 @@ export async function handleConversationRequest(
       type: "agent",
       agent: null,
       machine: target?.label ?? path.machine,
+      remote: (target?.ssh ?? null) !== null,
       workspace: null,
       tab: null,
     };
@@ -212,7 +215,13 @@ function liveStream(
       /** Null when the agent is gone: the message keeps the last labels. */
       const sendAgent = (view: AgentView | null) => {
         if (view) labels = store.labels(target.id, view.herdr);
-        send({ type: "agent", agent: view, machine: target.label, ...labels });
+        send({
+          type: "agent",
+          agent: view,
+          machine: target.label,
+          remote: target.ssh !== null,
+          ...labels,
+        });
       };
 
       /** Sends the current session's newest page, unless `from` resumes it, and follows on. */

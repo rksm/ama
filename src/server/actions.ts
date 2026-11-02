@@ -1,6 +1,8 @@
 // The agent actions behind /api/agents/<machine>/<pane>/<action>:
 //
-// - GET  screen: the text the pane shows now, for answering a dialog
+// - GET  screen?source=visible|recent: the text the pane shows now, or its
+//   recent lines, with colors as ANSI escape sequences. For answering a
+//   dialog, and for agents without a transcript
 // - POST prompt {text}: type a prompt and press Enter
 // - POST keys {keys}: send keys, such as ["down", "enter"]
 // - POST focus: show the pane in the Herdr client
@@ -25,7 +27,8 @@ export interface ActionClient {
   readPane(
     target: Target,
     paneId: string,
-    source: "visible" | "recent_unwrapped",
+    source: "visible" | "recent" | "recent_unwrapped",
+    format?: "text" | "ansi",
   ): Promise<string>;
   promptAgent(target: Target, paneId: string, text: string): Promise<void>;
   sendKeys(target: Target, paneId: string, keys: string[]): Promise<void>;
@@ -96,8 +99,12 @@ export async function handleAgentRequest(
   const pane = path.pane;
 
   if (action === "screen") {
+    const source = new URL(req.url).searchParams.get("source") ?? "visible";
+    if (source !== "visible" && source !== "recent") {
+      return errorResponse(400, 'source must be "visible" or "recent"');
+    }
     return callHerdr(async () => ({
-      text: await client.readPane(target, pane, "visible"),
+      text: await client.readPane(target, pane, source, "ansi"),
     }));
   }
   if (action === "focus")
