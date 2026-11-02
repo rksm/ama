@@ -284,7 +284,7 @@ The page:
   - Forget :: removes the entry.
 - When the transcript is gone, the entry says "transcript deleted" in place of the conversation link and the resume command. Claude deletes transcripts after 30 days by default. For each answer, the server checks the entries' transcripts with one script per machine; the entries of a machine that does not answer keep both actions.
 
-=src/view/closed.ts= holds what the server, the page, and the CLI share: the query parameters and their checks, the JSON of ~GET /api/closed~, and the day groups. Like =src/view/view.ts=, it imports only types. The server owns the rest: the list and its file, the search, the pages of 100, the resume command, and the transcript check.
+=src/view/closed.ts= holds what the server, the page, and the CLI share: the query parameters and their checks, the JSON of ~GET /api/closed~, and the day groups. Like =src/view/view.ts=, it holds no server code: it imports types and the page-safe functions of =src/view/view.ts=. The server owns the rest: the list and its file, the search, the pages of 100, the resume command, and the transcript check.
 
 ** HTTP API
 
@@ -305,7 +305,7 @@ The page:
 | POST | ~/api/agents/<machine>/<pane>/close~ | ~{agent, session, tab, workspace}~ as the GET returned; 409 when any of them changed |
 | GET | ~/agents/<machine>/<pane>~ | the agent's conversation page |
 | GET | ~/api/agents/<machine>/<pane>/live~ | Server-Sent Events: the newest page of entries, then each new entry, the agent's view, and session changes |
-| GET | ~/api/agents/<machine>/<pane>/conversation?before=<offset>~ | the page of entries that ends before ~offset~: ~{entries, before}~, with ~before~ null at the file's start |
+| GET | ~/api/agents/<machine>/<pane>/conversation?before=<offset>~ | the page of entries that ends before ~offset~: ~{entries, before}~, with ~before~ null at the file's start; without ~before~, the newest page |
 | GET | ~/api/agents/<machine>/<pane>/entry?at=<offset>~ | the entries of one transcript line in full |
 | GET | ~/closed~ | the page of recently closed agents |
 | GET | ~/api/closed?machine=<machine>&search=<text>&before=<cursor>~ | the newest 100 closed agents that match: ~{machines, entries, before}~, with ~before~ the cursor of the next page, or null after the last |
