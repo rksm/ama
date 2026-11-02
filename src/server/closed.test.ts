@@ -106,14 +106,14 @@ test("an added entry gets a random ID and saves", () => {
   expect(saves).toBe(2);
 });
 
-test("entries older than 365 days leave on load, and before each add, query, and find", () => {
+test("entries older than 365 days leave before each add, query, and find", () => {
   const old = entry({ closedAt: NOW - 366 * DAY });
   const recent = entry({ closedAt: NOW - 364 * DAY });
   let saves = 0;
   const loaded = new ClosedList([old, recent], () => saves++);
+  loaded.find(recent.id);
   expect([loaded.saved(), saves]).toEqual([[recent], 1]);
   // Nothing else is old, so nothing saves.
-  loaded.find(recent.id);
   loaded.query(null, "", null);
   expect(saves).toBe(1);
 

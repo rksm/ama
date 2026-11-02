@@ -57,9 +57,7 @@ export class ClosedList {
   constructor(
     private entries: ClosedEntry[],
     private readonly save: () => void = () => {},
-  ) {
-    this.prune();
-  }
+  ) {}
 
   /** What closed.json holds. */
   saved(): ClosedEntry[] {
