@@ -59,6 +59,7 @@ The server owns everything around these calls:
 
 - when to call the AI module, with up to `--concurrency` summaries at once
 - skipping agents without new activity, unless "force" is on
+- leaving out hidden sub-agents: they never enter the store in `src/server/state.ts`, so refreshes and transcript reads that start from the store skip them
 - storing the summaries and marking outdated ones
 - all Herdr calls
 

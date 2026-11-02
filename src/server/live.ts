@@ -31,6 +31,7 @@ export const STRUCTURE_EVENTS = [
   "workspace.closed",
   "tab.created",
   "tab.closed",
+  "tab.renamed", // a rename can move an agent in or out of the sub-agents
   "tab.moved",
   "pane.created",
   "pane.closed",

@@ -74,7 +74,7 @@ function apply(change: Change) {
     seen.agents = new Map(target?.agents.map((a) => [a.herdr.pane_id, a]));
   } else if (change.type === "target") {
     seen.workspaces = change.target.workspaces;
-  } else {
+  } else if (change.type === "agents") {
     for (const a of change.upsert) seen.agents.set(a.herdr.pane_id, a);
     for (const paneId of change.remove) seen.agents.delete(paneId);
   }
@@ -247,3 +247,14 @@ test("prompt, keys, and focus reach the agent through the HTTP API", async () =>
   expect(evil.status).toBe(403);
   expect(await screen()).not.toContain("rm -rf");
 }, 40_000);
+
+test("a tab rename hides and shows a sub-agent", async () => {
+  const tab = seen.agents.get(paneId)?.herdr.tab_id;
+  if (!tab) throw new Error("no agent tab");
+
+  await herdr("tab", "rename", tab, "[sub cl] smoke worker");
+  await waitFor(() => !seen.agents.has(paneId), "the sub-agent to go");
+
+  await herdr("tab", "rename", tab, "smoke worker");
+  await waitFor(() => seen.agents.has(paneId), "the agent to come back");
+}, 30_000);

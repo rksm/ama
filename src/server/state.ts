@@ -6,6 +6,15 @@
 
 import type { HerdrAgent, HerdrWorkspace, Snapshot } from "../herdr/client.ts";
 
+/**
+ * A sub-agent runs in a tab whose label starts with a tag in brackets whose
+ * first word is "sub", such as "[sub cl] review" or "[sub]". Delegation
+ * workers use these labels. "[subway]" and "[sub-cl]" are not such tags.
+ */
+export function isSubAgentTab(label: string): boolean {
+  return /^\[sub(\s[^\]]*)?\]/.test(label);
+}
+
 export type TargetStatus = "connecting" | "online" | "offline";
 
 export interface WorkspaceView {
@@ -48,6 +57,8 @@ export interface TargetView extends TargetInfo {
 
 export interface State {
   staleDays: number;
+  /** The "Show sub-agents" switch. A server restart turns it off. */
+  showSubAgents: boolean;
   targets: TargetView[];
 }
 
@@ -55,16 +66,27 @@ export interface State {
 export type Change =
   | { type: "state"; state: State }
   | { type: "target"; target: TargetInfo }
+  | { type: "settings"; showSubAgents: boolean }
   | { type: "agents"; target: string; upsert: AgentView[]; remove: string[] };
 
 interface TargetEntry {
   info: TargetInfo;
+  /**
+   * The agents the page shows. Hidden sub-agents never enter this map, so
+   * nothing that works from the store sees them: the page, the actions, and
+   * step 5's refreshes and transcript reads.
+   */
   agents: Map<string, AgentView>;
+  /** Tab labels by tab ID, from the last snapshot. */
+  tabs: Map<string, string>;
+  /** The last agent list from Herdr, hidden sub-agents included, so the switch can apply at once. */
+  polled: HerdrAgent[];
 }
 
 export class Store {
   private readonly targets = new Map<string, TargetEntry>();
   private readonly listeners = new Set<(change: Change) => void>();
+  private showSubAgents = false;
 
   constructor(
     readonly staleDays: number,
@@ -79,7 +101,12 @@ export class Store {
         retryAt: null,
         workspaces: [],
       };
-      this.targets.set(id, { info, agents: new Map() });
+      this.targets.set(id, {
+        info,
+        agents: new Map(),
+        tabs: new Map(),
+        polled: [],
+      });
     }
   }
 
@@ -88,7 +115,11 @@ export class Store {
       ...t.info,
       agents: [...t.agents.values()],
     }));
-    return { staleDays: this.staleDays, targets };
+    return {
+      staleDays: this.staleDays,
+      showSubAgents: this.showSubAgents,
+      targets,
+    };
   }
 
   agent(targetId: string, paneId: string): AgentView | undefined {
@@ -99,6 +130,15 @@ export class Store {
   listen(listener: (change: Change) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  setShowSubAgents(show: boolean): void {
+    if (show === this.showSubAgents) return;
+    this.showSubAgents = show;
+    this.emit({ type: "settings", showSubAgents: show });
+    for (const [id, target] of this.targets) {
+      this.applyAgents(id, target.polled);
+    }
   }
 
   setStatus(
@@ -115,15 +155,22 @@ export class Store {
       .map(workspaceView)
       .sort((a, b) => a.number - b.number);
     this.updateInfo(id, { workspaces });
+    this.entry(id).tabs = new Map(
+      snapshot.tabs.map((tab) => [tab.tab_id, tab.label]),
+    );
     this.applyAgents(id, snapshot.agents, now);
   }
 
   /** Replaces the target's agents and pushes only those that changed. */
   applyAgents(id: string, agents: HerdrAgent[], now = Date.now()): void {
     const target = this.entry(id);
+    target.polled = agents;
+    const shown = this.showSubAgents
+      ? agents
+      : agents.filter((a) => !isSubAgentTab(target.tabs.get(a.tab_id) ?? ""));
     const next = new Map<string, AgentView>();
     const upsert: AgentView[] = [];
-    for (const raw of agents) {
+    for (const raw of shown) {
       const herdr = pickAgent(raw);
       const old = target.agents.get(herdr.pane_id);
       if (old && Bun.deepEquals(old.herdr, herdr)) {

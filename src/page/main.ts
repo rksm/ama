@@ -40,6 +40,8 @@ function statusOf(agent: AgentView): Status {
 // Live state
 
 let staleDays = 7;
+/** The server's "Show sub-agents" switch. While it is off, the server sends no sub-agents. */
+let showSubAgents = false;
 const targets = new Map<
   string,
   { info: TargetInfo; agents: Map<string, AgentView> }
@@ -49,6 +51,7 @@ let serverDown = false;
 function apply(change: Change): void {
   if (change.type === "state") {
     staleDays = change.state.staleDays;
+    showSubAgents = change.state.showSubAgents;
     targets.clear();
     for (const { agents, ...info } of change.state.targets) {
       targets.set(info.id, {
@@ -61,6 +64,8 @@ function apply(change: Change): void {
   } else if (change.type === "target") {
     const target = targets.get(change.target.id);
     if (target) target.info = change.target;
+  } else if (change.type === "settings") {
+    showSubAgents = change.showSubAgents;
   } else {
     const target = targets.get(change.target);
     if (!target) return;
@@ -395,6 +400,7 @@ function render(): void {
   byId<HTMLSelectElement>("sort").value = view.sort;
   byId<HTMLSelectElement>("theme").value = view.theme;
   byId<HTMLInputElement>("hideStale").checked = view.hideStale;
+  byId<HTMLInputElement>("showSubAgents").checked = showSubAgents;
   byId("staleDays").textContent = String(staleDays);
   if (view.theme === "auto") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = view.theme;
@@ -466,6 +472,24 @@ byId<HTMLInputElement>("hideStale").addEventListener("change", (e) => {
   view.hideStale = (e.target as HTMLInputElement).checked;
   render();
 });
+// The server owns this switch, so the checkbox follows what the server says.
+byId<HTMLInputElement>("showSubAgents").addEventListener(
+  "change",
+  async (e) => {
+    const show = (e.target as HTMLInputElement).checked;
+    (e.target as HTMLInputElement).checked = showSubAgents;
+    try {
+      const res = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ showSubAgents: show }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    } catch (err) {
+      byId("notice").textContent = `Could not change the setting: ${err}`;
+    }
+  },
+);
 byId<HTMLInputElement>("q").addEventListener("input", (e) => {
   query = (e.target as HTMLInputElement).value;
   render();

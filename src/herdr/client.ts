@@ -40,8 +40,14 @@ export interface HerdrWorkspace {
   number: number;
 }
 
+export interface HerdrTab {
+  tab_id: string;
+  label: string;
+}
+
 export interface Snapshot {
   workspaces: HerdrWorkspace[];
+  tabs: HerdrTab[];
   agents: HerdrAgent[];
 }
 
@@ -110,8 +116,12 @@ export async function snapshot(target: Target): Promise<Snapshot> {
     "session_snapshot",
   );
   const snap = result.snapshot as Snapshot;
-  if (!Array.isArray(snap?.workspaces) || !Array.isArray(snap.agents)) {
-    throw new Error("session.snapshot: workspaces or agents missing");
+  if (
+    !Array.isArray(snap?.workspaces) ||
+    !Array.isArray(snap.tabs) ||
+    !Array.isArray(snap.agents)
+  ) {
+    throw new Error("session.snapshot: workspaces, tabs, or agents missing");
   }
   return snap;
 }

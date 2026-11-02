@@ -93,6 +93,11 @@ Lessons from the one-off page:
 3. Poll ~agent.list~ for status: every 2 s locally and every 10 s on remote machines. Compare ~state_change_seq~ and push only the changes.
 4. Track last activity per agent: the latest real message time from its transcript, or the time the server saw a status change. Update it when the agent's status changes, not on every poll.
 5. Push changes to the page with Server-Sent Events. The page never polls.
+6. Hide sub-agents unless the page's "Show sub-agents" switch is on. A sub-agent is an agent whose tab label starts with a tag in brackets whose first word is ~sub~: ~[sub]~, or ~[sub~, a space, and more text up to ~]~. Examples are ~[sub cl] dashboard core~ and ~[sub cx] review~. Delegation workers use these labels. ~[subway]~ and ~[sub-cl]~ are not sub-agent tags.
+   - The switch is a server setting. The page reads and changes it. It starts off, and a server restart turns it off again.
+   - While it is off, the server leaves sub-agents out entirely. They are not in the state sent to the page, and the server pushes no updates for them. It reads no transcripts and tracks no last activity for them. "Refresh all" and workspace refreshes skip them.
+   - Polling ~agent.list~ stays one call per target. The server filters the result.
+   - A tab rename moves an agent in or out of the sub-agents.
 
 ** Page
 
@@ -111,6 +116,7 @@ Add these parts:
 - An "outdated" tag on a summary when its agent has worked since then.
 - The AI line of each workspace in its group header.
 - The agent actions from [[*Agent actions]].
+- A "Show sub-agents" switch, off by default (see [[*Live state]]). Counts, groups, and workspace headers ignore hidden agents. A workspace with only sub-agents disappears while they are hidden.
 
 List agents only. Plain shells, editors, and servers do not appear.
 

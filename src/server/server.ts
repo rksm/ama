@@ -5,7 +5,7 @@ import type { Server } from "bun";
 import * as herdr from "../herdr/client.ts";
 import page from "../page/index.html";
 import { handleAgentRequest } from "./actions.ts";
-import { checkHost } from "./checks.ts";
+import { checkAction, checkHost, errorResponse } from "./checks.ts";
 import { follow } from "./live.ts";
 import { type Change, Store } from "./state.ts";
 
@@ -37,6 +37,10 @@ export function startDashboard({ targets, port, staleDays }: DashboardOptions) {
         checkHost(req, server.port) ?? Response.json(store.state()),
       "/api/events": (req, server) =>
         checkHost(req, server.port) ?? eventStream(req, server, store),
+      "/api/settings": (req, server) =>
+        checkHost(req, server.port) ??
+        checkAction(req) ??
+        updateSettings(req, store),
       "/api/agents/:machine/:pane/:action": (req, server) =>
         checkHost(req, server.port) ??
         handleAgentRequest(req, req.params, store, targets, herdr),
@@ -51,6 +55,16 @@ export function startDashboard({ targets, port, staleDays }: DashboardOptions) {
       server.stop(true);
     },
   };
+}
+
+/** Changes the settings that the server owns. The SSE stream tells every page. */
+async function updateSettings(req: Request, store: Store): Promise<Response> {
+  const body = await req.json().catch(() => undefined);
+  if (typeof body?.showSubAgents !== "boolean") {
+    return errorResponse(400, "showSubAgents must be true or false");
+  }
+  store.setShowSubAgents(body.showSubAgents);
+  return Response.json({ showSubAgents: body.showSubAgents });
 }
 
 /** Sends the full state, then each change, as Server-Sent Events. */

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { HerdrAgent } from "../herdr/client.ts";
-import { type Change, Store } from "./state.ts";
+import { type Change, isSubAgentTab, Store } from "./state.ts";
 
 function agent(paneId: string, patch: Partial<HerdrAgent> = {}): HerdrAgent {
   return {
@@ -27,6 +27,7 @@ const snapshot = {
     { workspace_id: "w2", label: "second", number: 2 },
     { workspace_id: "w1", label: "first", number: 1 },
   ],
+  tabs: [],
   agents: [agent("w1:p1"), agent("w2:p1", { workspace_id: "w2" })],
 };
 
@@ -127,4 +128,127 @@ test("a status is pushed once, until it changes", () => {
     error: null,
     retryAt: null,
   });
+});
+
+test("a sub-agent tab starts with [sub and a closing bracket", () => {
+  for (const label of [
+    "[sub cl] dashboard core",
+    "[sub cx] review",
+    "[sub]",
+    "[sub cl]",
+    "[sub  cl] two spaces",
+  ]) {
+    expect(isSubAgentTab(label)).toBe(true);
+  }
+  for (const label of [
+    "[subway] trip",
+    "[sub-cl] review",
+    "[subcl] review",
+    "[sub cl review", // no closing bracket
+    "sub cl] review",
+    "sub cl review",
+    "[Sub cl] review",
+    " [sub cl] review",
+    "review [sub cl]",
+    "[su] review",
+    "",
+  ]) {
+    expect(isSubAgentTab(label)).toBe(false);
+  }
+});
+
+const withSubAgents = {
+  workspaces: [
+    { workspace_id: "w1", label: "main", number: 1 },
+    { workspace_id: "w2", label: "only sub-agents", number: 2 },
+  ],
+  tabs: [
+    { tab_id: "w1:t1", label: "1" },
+    { tab_id: "w1:t2", label: "[sub cl] worker" },
+    { tab_id: "w2:t1", label: "[sub cx] review" },
+  ],
+  agents: [
+    agent("w1:p1"),
+    agent("w1:p2", { tab_id: "w1:t2" }),
+    agent("w2:p1", { workspace_id: "w2", tab_id: "w2:t1" }),
+  ],
+};
+
+const shownPanes = (store: Store) =>
+  store.state().targets[0]?.agents.map((a) => a.herdr.pane_id);
+
+test("hidden sub-agents are not in the state, and their changes push nothing", () => {
+  const { store, changes } = storeWithLog();
+  store.applySnapshot("local", withSubAgents);
+  expect(shownPanes(store)).toEqual(["w1:p1"]);
+  expect(store.state().showSubAgents).toBe(false);
+  changes.length = 0;
+
+  store.applyAgents("local", [
+    agent("w1:p1"),
+    agent("w1:p2", {
+      tab_id: "w1:t2",
+      agent_status: "working",
+      state_change_seq: 2,
+    }),
+    agent("w2:p1", { workspace_id: "w2", tab_id: "w2:t1" }),
+  ]);
+
+  expect(changes).toEqual([]);
+  expect(store.agent("local", "w1:p2")).toBeUndefined();
+});
+
+test("the switch shows and hides sub-agents at once, with no old activity", () => {
+  const { store, changes } = storeWithLog();
+  store.applySnapshot("local", withSubAgents);
+  // A status change while hidden leaves no last activity behind.
+  store.applyAgents("local", [
+    agent("w1:p1"),
+    agent("w1:p2", { tab_id: "w1:t2", state_change_seq: 2 }),
+    agent("w2:p1", { workspace_id: "w2", tab_id: "w2:t1" }),
+  ]);
+  changes.length = 0;
+
+  store.setShowSubAgents(true);
+  expect(changes[0]).toEqual({ type: "settings", showSubAgents: true });
+  const shown = changes[1];
+  if (shown?.type !== "agents") throw new Error("expected an agents change");
+  expect(shown.upsert.map((a) => [a.herdr.pane_id, a.lastActivity])).toEqual([
+    ["w1:p2", null],
+    ["w2:p1", null],
+  ]);
+  expect(shownPanes(store)).toEqual(["w1:p1", "w1:p2", "w2:p1"]);
+  changes.length = 0;
+
+  store.setShowSubAgents(false);
+  const hidden = changes[1];
+  if (hidden?.type !== "agents") throw new Error("expected an agents change");
+  expect(hidden.remove).toEqual(["w1:p2", "w2:p1"]);
+  expect(shownPanes(store)).toEqual(["w1:p1"]);
+});
+
+test("a tab rename moves an agent in or out of the sub-agents", () => {
+  const { store, changes } = storeWithLog();
+  store.applySnapshot("local", withSubAgents);
+  changes.length = 0;
+
+  const renamed = withSubAgents.tabs.map((t) =>
+    t.tab_id === "w1:t2" ? { ...t, label: "worker" } : t,
+  );
+  store.applySnapshot("local", { ...withSubAgents, tabs: renamed });
+  expect(shownPanes(store)).toEqual(["w1:p1", "w1:p2"]);
+
+  store.applySnapshot("local", withSubAgents);
+  expect(shownPanes(store)).toEqual(["w1:p1"]);
+  expect(changes.map((c) => c.type === "agents" && c.remove)).toEqual([
+    [],
+    ["w1:p2"],
+  ]);
+});
+
+test("an agent in a tab that no snapshot has named yet is shown", () => {
+  const { store } = storeWithLog();
+  store.applySnapshot("local", withSubAgents);
+  store.applyAgents("local", [agent("w3:p1", { tab_id: "w3:t1" })]);
+  expect(shownPanes(store)).toEqual(["w3:p1"]);
 });
