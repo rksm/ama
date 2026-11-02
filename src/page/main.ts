@@ -3,6 +3,16 @@
 
 import type { AgentView, Change, TargetInfo } from "../server/state.ts";
 
+// Another site could load the dashboard in an invisible frame and trick
+// Robert into clicking its buttons; the framed page's requests would pass
+// the server's Origin check. So the page refuses to run in a frame. Every
+// action needs this script, and a sandboxed frame sends `Origin: null`,
+// which the server refuses.
+if (window.top !== window.self) {
+  document.body.textContent = `The dashboard does not run inside a frame. Open ${location.href} directly.`;
+  throw new Error("the dashboard refuses to run inside a frame");
+}
+
 type Status =
   | "blocked"
   | "working"
@@ -546,6 +556,7 @@ function openPanel(machine: string, pane: string): void {
   panel = { machine, pane, blocked: false };
   byId<HTMLTextAreaElement>("panel-prompt").value =
     drafts.get(panelKey()) ?? "";
+  byId<HTMLInputElement>("panel-keys").value = "";
   byId("panel-screen").textContent = "";
   byId("panel-result").textContent = "";
   byId<HTMLDialogElement>("panel").show();
@@ -597,7 +608,9 @@ async function loadScreen(): Promise<void> {
 
 async function sendKeys(keys: string[]): Promise<void> {
   if (!panel) return;
+  const key = panelKey();
   const error = await act(panel.machine, panel.pane, "keys", { keys });
+  if (panelKey() !== key) return;
   byId("panel-result").textContent = error ?? `Sent ${keys.join(" ")}.`;
   // Give the agent a moment to redraw before reading its screen again.
   setTimeout(loadScreen, 500);
@@ -643,17 +656,20 @@ promptBox.addEventListener("keydown", (e) => {
     byId<HTMLFormElement>("panel-prompt-form").requestSubmit();
   }
 });
+const sendButton = byId<HTMLButtonElement>("panel-send");
 byId("panel-prompt-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  if (!panel || !promptBox.value.trim()) return;
+  // A prompt runs code, so a second Enter while it is on its way must not send it again.
+  if (!panel || sendButton.disabled || !promptBox.value.trim()) return;
   const key = panelKey();
-  const error = await act(panel.machine, panel.pane, "prompt", {
-    text: promptBox.value,
-  });
-  if (!error) {
-    drafts.delete(key);
-    if (panelKey() === key) promptBox.value = "";
-  }
+  const text = promptBox.value;
+  sendButton.disabled = true;
+  const error = await act(panel.machine, panel.pane, "prompt", { text });
+  sendButton.disabled = false;
+  // Keep anything typed while the prompt was on its way.
+  if (!error && drafts.get(key) === text) drafts.delete(key);
+  if (panelKey() !== key) return;
+  if (!error && promptBox.value === text) promptBox.value = "";
   byId("panel-result").textContent = error ?? "Sent.";
 });
 
