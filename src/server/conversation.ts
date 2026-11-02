@@ -267,8 +267,8 @@ function liveStream(
         }
       };
 
-      // lessismore: a renamed workspace or tab shows after the agent's next
-      // change. Revisit when the page must show renames at once.
+      // lessismore: a renamed workspace shows after the agent's next change.
+      // Revisit when the page must show workspace renames at once.
       const unlisten = store.listen((change) => {
         if (change.type !== "agents" || change.target !== target.id) return;
         if (change.remove.includes(pane)) {
