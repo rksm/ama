@@ -56,6 +56,8 @@ function apply(change: Change): void {
         agents: new Map(agents.map((a) => [a.herdr.pane_id, a])),
       });
     }
+    // A saved filter for a machine that is gone would hide every agent.
+    if (!targets.has(view.machine)) view.machine = "all";
   } else if (change.type === "target") {
     const target = targets.get(change.target.id);
     if (target) target.info = change.target;
@@ -302,6 +304,7 @@ function headerHtml(): { sub: string; banners: string } {
       banners: `<div class="banner">The dashboard server is unreachable. Retrying…</div>`,
     };
   }
+  if (targets.size === 0) return { sub: "Connecting…", banners: "" };
   const parts: string[] = [];
   const banners: string[] = [];
   for (const { info, agents } of targets.values()) {
