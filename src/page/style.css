@@ -313,9 +313,6 @@ td.pane .name {
   text-align: center;
   color: var(--muted);
 }
-td.actions {
-  white-space: nowrap;
-}
 .actions button,
 .panel button {
   font: inherit;
@@ -326,6 +323,53 @@ td.actions {
   border-radius: 6px;
   padding: 2px 8px;
   cursor: pointer;
+}
+button.refresh,
+.group-refresh {
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+.group-refresh {
+  margin-left: 8px;
+  font-weight: 400;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+#refreshing {
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: 13px;
+}
+.progress {
+  display: inline-block;
+  margin-left: 6px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--progress);
+}
+.ws-line {
+  font-weight: 400;
+  color: var(--text);
+  margin-top: 2px;
+}
+.note .ran {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 2px;
+}
+.error {
+  color: var(--blocked);
+  font-size: 12px;
+  font-weight: 400;
+  margin-top: 2px;
 }
 .notice:empty {
   display: none;
@@ -399,7 +443,8 @@ footer {
   margin-top: 16px;
 }
 
-@media (max-width: 760px) {
+/* The seven columns need about 1030 px; below that, each agent becomes a card. */
+@media (max-width: 1050px) {
   input[type="search"] {
     min-width: 0;
     width: 100%;

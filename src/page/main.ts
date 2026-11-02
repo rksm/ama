@@ -1,7 +1,12 @@
 // The dashboard page. It keeps a copy of the server's state, updated over
 // Server-Sent Events, and renders it with the filters of the one-off page.
 
-import type { AgentView, Change, TargetInfo } from "../server/state.ts";
+import type {
+  AgentView,
+  Change,
+  Progress,
+  TargetInfo,
+} from "../server/state.ts";
 
 // Another site could load the dashboard in an invisible frame and trick
 // Robert into clicking its buttons; the framed page's requests would pass
@@ -43,7 +48,7 @@ function statusOf(agent: AgentView): Status {
   const herdrStatus = agent.herdr.agent_status;
   if (herdrStatus === "blocked" || herdrStatus === "working")
     return herdrStatus;
-  return agent.summary?.status ?? "unsummarized";
+  return agent.summary?.summary.status ?? "unsummarized";
 }
 
 // ---------------------------------------------------------------------------
@@ -206,7 +211,8 @@ function visible(rows: Row[]): Row[] {
 }
 
 function searchText({ agent, workspace }: Row): string {
-  const { herdr, summary } = agent;
+  const { herdr } = agent;
+  const summary = agent.summary?.summary;
   return [
     workspace,
     herdr.pane_id,
@@ -250,7 +256,9 @@ function badge(status: Status): string {
 }
 
 function rowHtml(row: Row): string {
-  const { herdr, summary } = row.agent;
+  const { herdr, progress, error, outdated } = row.agent;
+  const stored = row.agent.summary;
+  const summary = stored?.summary;
   const stale = isStale(row);
   const classes = [
     "agent",
@@ -263,7 +271,8 @@ function rowHtml(row: Row): string {
       (l) =>
         `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>`,
     )
-    .join("");
+    // The space lets a long list of links wrap between links.
+    .join(" ");
   // Without a summary, the terminal title is the best hint: Claude sets it to the session's topic.
   const work = summary
     ? fmt(summary.work)
@@ -271,21 +280,26 @@ function rowHtml(row: Row): string {
   const note = summary
     ? `${fmt(summary.next || "—")}${links ? `<div class="links">${links}</div>` : ""}`
     : `<span class="muted">not summarized</span>`;
+  const ran = stored
+    ? `<div class="ran">summarized ${age(stored.ranAt)} in ${(stored.runMs / 1000).toFixed(1)} s${outdated ? `<span class="tag" title="The agent did something after this summary.">outdated</span>` : ""}</div>`
+    : "";
+  const failed = error
+    ? `<div class="error">Refresh failed: ${esc(error)}</div>`
+    : "";
   const date =
     row.date === null
       ? `<span class="muted">—</span>`
       : `${when(row.date)}<br><span class="age">${age(row.date)}</span>`;
-  const ids = `data-machine="${esc(row.target.id)}" data-pane="${esc(herdr.pane_id)}"`;
+  const ids = `data-id="${esc(`${row.target.id}/${herdr.pane_id}`)}" data-machine="${esc(row.target.id)}" data-pane="${esc(herdr.pane_id)}"`;
   const answerOrPrompt = herdr.agent_status === "blocked" ? "Answer" : "Prompt";
-  // Step 5 adds the progress mark, the "outdated" tag, and the Refresh button per row.
   return `<tr class="${classes}">
-    <td data-label="Status">${badge(row.status)}<span class="tag" title="Herdr state">${esc(herdr.agent_status)}</span></td>
+    <td data-label="Status">${badge(row.status)}<span class="tag" title="Herdr state">${esc(herdr.agent_status)}</span>${progressMark(progress)}</td>
     <td data-label="Workspace">${esc(row.workspace)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}</td>
     <td data-label="Pane" class="pane"><code>${esc(herdr.pane_id)}</code>${herdr.agent && herdr.agent !== "claude" ? `<span class="tag">${esc(herdr.agent)}</span>` : ""}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}</td>
     <td data-label="What it works on">${work}</td>
     <td data-label="Last activity" class="when">${date}${stale ? `<span class="tag">stale</span>` : ""}</td>
-    <td data-label="State and next step" class="note">${note}</td>
-    <td data-label="Actions" class="actions"><button type="button" data-act="focus" ${ids}>Focus</button> <button type="button" data-act="open" ${ids}>${answerOrPrompt}</button></td>
+    <td data-label="State and next step" class="note">${note}${ran}${failed}</td>
+    <td data-label="Actions" class="actions"><button type="button" data-act="focus" ${ids}>Focus</button> <button type="button" data-act="open" ${ids}>${answerOrPrompt}</button> <button type="button" data-act="refresh" ${ids}${progress ? " disabled" : ""}>Refresh</button></td>
   </tr>`;
 }
 
@@ -296,8 +310,27 @@ function groupHtml(key: string, rows: Row[]): string {
     .filter(([, n]) => n)
     .map(([s, n]) => `${n} ${STATUS[s].label.toLowerCase()}`)
     .join(", ");
-  // Step 5 adds the workspace's AI line and its Refresh button here.
-  return `<tr class="group"><td colspan="7">${esc(key)}<span class="meta">${counts}</span></td></tr>`;
+  return `<tr class="group"><td colspan="7">${esc(key)}<span class="meta">${counts}</span>${view.group === "workspace" ? workspaceHtml(rows[0]) : ""}</td></tr>`;
+}
+
+/** The workspace's AI line and its Refresh button, in its group header. */
+function workspaceHtml(row: Row | undefined): string {
+  if (!row) return "";
+  const id = row.agent.herdr.workspace_id;
+  const workspace = row.target.workspaces.find((w) => w.id === id);
+  const ids = `data-id="${esc(`${row.target.id}/${id}`)}" data-machine="${esc(row.target.id)}" data-workspace="${esc(id)}"`;
+  const line = workspace?.line
+    ? `<div class="ws-line">${fmt(workspace.line.line)}</div>`
+    : "";
+  const failed = workspace?.error
+    ? `<div class="error">Refresh failed: ${esc(workspace.error)}</div>`
+    : "";
+  return ` <button type="button" class="group-refresh" data-act="refresh-workspace" ${ids}${workspace?.progress ? " disabled" : ""}>Refresh</button>${progressMark(workspace?.progress)}${line}${failed}`;
+}
+
+function progressMark(progress: Progress | null | undefined): string {
+  if (!progress) return "";
+  return `<span class="progress">${progress === "running" ? "summarizing…" : "queued"}</span>`;
 }
 
 function bodyHtml(rows: Row[]): string {
@@ -344,7 +377,7 @@ function headerHtml(): { sub: string; banners: string } {
       );
     }
   }
-  const sub = `Live: ${parts.join(", ")}. Last activity is the last status change this server saw.`;
+  const sub = `Live: ${parts.join(", ")}. Last activity is the newest message of each transcript, or the last status change this server saw.`;
   return { sub, banners: banners.join("") };
 }
 
@@ -358,8 +391,8 @@ function render(): void {
     ? (document.activeElement as HTMLElement).dataset
     : undefined;
   byId("rows").innerHTML = bodyHtml(shown);
-  if (focused?.act && focused.machine && focused.pane) {
-    const selector = `button[data-act="${focused.act}"][data-machine="${CSS.escape(focused.machine)}"][data-pane="${CSS.escape(focused.pane)}"]`;
+  if (focused?.act && focused.id) {
+    const selector = `button[data-act="${CSS.escape(focused.act)}"][data-id="${CSS.escape(focused.id)}"]`;
     byId("rows").querySelector<HTMLElement>(selector)?.focus();
   }
   updatePanel();
@@ -414,6 +447,11 @@ function render(): void {
   byId("staleDays").textContent = String(staleDays);
   if (view.theme === "auto") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = view.theme;
+
+  const running = rows.filter((r) => r.agent.progress === "running").length;
+  const queued = rows.filter((r) => r.agent.progress === "queued").length;
+  byId("refreshing").textContent =
+    running || queued ? `Summarizing ${running}, ${queued} queued` : "";
 
   const header = headerHtml();
   byId("sub").innerHTML = header.sub;
@@ -640,13 +678,42 @@ byId("rows").addEventListener("click", async (e) => {
   const button = (e.target as HTMLElement).closest<HTMLElement>(
     "button[data-act]",
   );
-  const { act: action, machine, pane } = button?.dataset ?? {};
-  if (!machine || !pane) return;
+  const { act: action, machine, pane, workspace } = button?.dataset ?? {};
+  if (!machine) return;
+  if (action === "refresh-workspace" && workspace) {
+    return refresh({ scope: "workspace", machine, workspace_id: workspace });
+  }
+  if (!pane) return;
   if (action === "open") return openPanel(machine, pane);
+  if (action === "refresh") {
+    return refresh({ scope: "agent", machine, pane_id: pane });
+  }
   const error = await act(machine, pane, "focus");
   // A success leaves the notice alone: it may hold a failed send that Robert has not read yet.
   if (error) byId("notice").textContent = `Focus failed: ${error}`;
 });
+
+byId("refresh-all").addEventListener("click", () => refresh({ scope: "all" }));
+
+/** Asks the server for summaries. The SSE stream then shows their progress. */
+async function refresh(request: object): Promise<void> {
+  const force = byId<HTMLInputElement>("force").checked;
+  try {
+    const res = await fetch("/api/refresh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...request, force }),
+    });
+    const reply = await res.json().catch(() => undefined);
+    if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
+    if (reply.queued === 0 && !force) {
+      byId("notice").textContent =
+        "No agent did anything since its last summary. Turn on force to summarize anyway.";
+    }
+  } catch (err) {
+    byId("notice").textContent = `Refresh failed: ${err}`;
+  }
+}
 
 byId("panel-close").addEventListener("click", closePanel);
 document.addEventListener("keydown", (e) => {

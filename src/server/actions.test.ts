@@ -31,7 +31,7 @@ function setup() {
 
   const calls: unknown[][] = [];
   const client: ActionClient = {
-    async readScreen(target, pane) {
+    async readPane(target, pane) {
       calls.push(["screen", target.id, pane]);
       return "Allow this command? (y/n)";
     },

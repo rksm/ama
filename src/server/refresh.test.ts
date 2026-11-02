@@ -1,0 +1,411 @@
+import { expect, test } from "bun:test";
+import type { AgentSummary, SummaryInput } from "../ai/summary.ts";
+import type { Transcript } from "../ai/transcript.ts";
+import type { HerdrAgent, Target } from "../herdr/client.ts";
+import { type RefreshClient, Refresher, UnknownTarget } from "./refresh.ts";
+import { lineKey, Store, summaryKey } from "./state.ts";
+
+const local: Target = { id: "local", label: "storm", ssh: null };
+
+function agent(pane: string, patch: Partial<HerdrAgent> = {}): HerdrAgent {
+  return {
+    pane_id: pane,
+    workspace_id: "w1",
+    tab_id: "w1:t1",
+    agent: "claude",
+    agent_status: "idle",
+    agent_session: {
+      source: "herdr:claude",
+      agent: "claude",
+      kind: "id",
+      value: `session-${pane}`,
+    },
+    state_change_seq: 1,
+    ...patch,
+  };
+}
+
+const summary = (work: string): AgentSummary => ({
+  work,
+  status: "done",
+  next: "Nothing.",
+  links: [],
+});
+
+/**
+ * A fake for the AI and Herdr calls. Each Codex call waits until the test
+ * calls `finish()`, so a test can see what runs at once.
+ */
+class FakeAi implements RefreshClient {
+  calls: string[] = [];
+  inputs: SummaryInput[] = [];
+  signals: AbortSignal[] = [];
+  transcripts = new Map<string, Transcript>();
+  running = 0;
+  mostAtOnce = 0;
+  failWith: string | undefined;
+  private pending: (() => void)[] = [];
+
+  async readTranscript(a: HerdrAgent): Promise<Transcript> {
+    this.calls.push(`transcript ${a.pane_id}`);
+    return (
+      this.transcripts.get(a.pane_id) ?? {
+        lastActivity: "2026-11-02T10:00:00.000Z",
+        excerpt: `User:\nWork on ${a.pane_id}.`,
+        firstPrompt: null,
+      }
+    );
+  }
+
+  async readRecent(_target: Target, pane: string): Promise<string> {
+    this.calls.push(`pane ${pane}`);
+    return `screen of ${pane}`;
+  }
+
+  summarizeAgent = async (
+    input: SummaryInput,
+    _effort: string,
+    signal?: AbortSignal,
+  ): Promise<AgentSummary> => {
+    this.calls.push(`summarize ${input.agent.pane_id}`);
+    this.inputs.push(input);
+    if (signal) this.signals.push(signal);
+    await this.slot(signal);
+    if (this.failWith) throw new Error(this.failWith);
+    return summary(`work of ${input.agent.pane_id}`);
+  };
+
+  summarizeWorkspace = async (
+    workspace: string,
+    summaries: AgentSummary[],
+    _effort: string,
+    signal?: AbortSignal,
+  ): Promise<string> => {
+    this.calls.push(`line ${workspace} (${summaries.length})`);
+    await this.slot(signal);
+    return `line of ${workspace}`;
+  };
+
+  /** Lets every waiting Codex call finish. */
+  finish(): void {
+    for (const resolve of this.pending.splice(0)) resolve();
+  }
+
+  private async slot(signal?: AbortSignal): Promise<void> {
+    this.running++;
+    this.mostAtOnce = Math.max(this.mostAtOnce, this.running);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        this.pending.push(resolve);
+        signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    } finally {
+      this.running--;
+    }
+  }
+}
+
+function setup(agents: HerdrAgent[], concurrency = 6) {
+  const store = new Store(7, [local]);
+  store.applySnapshot("local", {
+    workspaces: [
+      { workspace_id: "w1", label: "first", number: 1 },
+      { workspace_id: "w2", label: "second", number: 2 },
+    ],
+    tabs: [
+      { tab_id: "w1:t1", label: "1" },
+      { tab_id: "w2:t1", label: "1" },
+      { tab_id: "w2:t2", label: "[sub cl] worker" },
+    ],
+    agents,
+  });
+  const ai = new FakeAi();
+  let saves = 0;
+  const refresher = new Refresher(store, [local], {
+    client: ai,
+    effort: "low",
+    concurrency,
+    save: () => saves++,
+  });
+  return { store, ai, refresher, saves: () => saves };
+}
+
+/** Lets the refresher's promises run, then lets the Codex calls finish, until nothing runs. */
+async function settle(ai: FakeAi) {
+  for (let i = 0; i < 20; i++) {
+    await Bun.sleep(1);
+    ai.finish();
+  }
+}
+
+test("a refresh stores each summary with the fields BRIEF.org asks for", async () => {
+  const { store, ai, refresher, saves } = setup([agent("w1:p1")]);
+  refresher.refresh({
+    scope: "agent",
+    machine: "local",
+    paneId: "w1:p1",
+    force: false,
+  });
+  await settle(ai);
+
+  const view = store.agent("local", "w1:p1");
+  expect(view?.summary?.summary.work).toBe("work of w1:p1");
+  expect(view?.summary?.lastActivity).toBe(
+    Date.parse("2026-11-02T10:00:00.000Z"),
+  );
+  expect(view?.summary?.stateChangeSeq).toBe(1);
+  expect(view?.summary?.effort).toBe("low");
+  expect(view?.summary?.runMs).toBeGreaterThanOrEqual(0);
+  expect(view?.progress).toBeNull();
+  expect(view?.outdated).toBe(false);
+  expect(
+    store.saved().summaries[summaryKey("local", agent("w1:p1"))],
+  ).toBeDefined();
+  expect(saves()).toBeGreaterThan(0);
+});
+
+test("refresh all skips agents without new activity, unless forced", async () => {
+  const { store, ai, refresher } = setup([agent("w1:p1"), agent("w1:p2")]);
+  refresher.refresh({ scope: "all", force: false });
+  await settle(ai);
+  expect(ai.calls.filter((c) => c.startsWith("summarize"))).toHaveLength(2);
+
+  // w1:p2 works: its status change makes its summary outdated.
+  store.applyAgents("local", [
+    agent("w1:p1"),
+    agent("w1:p2", { state_change_seq: 2 }),
+  ]);
+  expect(store.agent("local", "w1:p2")?.outdated).toBe(true);
+  ai.calls = [];
+  expect(refresher.refresh({ scope: "all", force: false })).toBe(1);
+  await settle(ai);
+  expect(ai.calls.filter((c) => c.startsWith("summarize"))).toEqual([
+    "summarize w1:p2",
+  ]);
+
+  ai.calls = [];
+  expect(refresher.refresh({ scope: "all", force: true })).toBe(2);
+  await settle(ai);
+  expect(ai.calls.filter((c) => c.startsWith("summarize"))).toHaveLength(2);
+});
+
+test("a single agent always runs, and a workspace refresh covers only its agents", async () => {
+  const { ai, refresher } = setup([
+    agent("w1:p1"),
+    agent("w2:p1", { workspace_id: "w2", tab_id: "w2:t1" }),
+  ]);
+  refresher.refresh({ scope: "all", force: false });
+  await settle(ai);
+  ai.calls = [];
+
+  expect(
+    refresher.refresh({
+      scope: "agent",
+      machine: "local",
+      paneId: "w1:p1",
+      force: false,
+    }),
+  ).toBe(1);
+  expect(
+    refresher.refresh({
+      scope: "workspace",
+      machine: "local",
+      workspaceId: "w2",
+      force: true,
+    }),
+  ).toBe(1);
+  await settle(ai);
+  expect(ai.calls.filter((c) => c.startsWith("summarize")).sort()).toEqual([
+    "summarize w1:p1",
+    "summarize w2:p1",
+  ]);
+});
+
+test("no more than --concurrency Codex calls run at once", async () => {
+  const agents = Array.from({ length: 7 }, (_, i) => agent(`w1:p${i}`));
+  const { ai, refresher } = setup(agents, 3);
+  refresher.refresh({ scope: "all", force: false });
+  for (let i = 0; i < 10; i++) {
+    await Bun.sleep(1);
+    expect(ai.running).toBeLessThanOrEqual(3);
+    ai.finish();
+  }
+  await settle(ai);
+  expect(ai.mostAtOnce).toBe(3);
+  expect(ai.calls.filter((c) => c.startsWith("summarize"))).toHaveLength(7);
+});
+
+test("an agent that is queued or running is not queued again", async () => {
+  const { ai, refresher } = setup([agent("w1:p1")]);
+  expect(refresher.refresh({ scope: "all", force: true })).toBe(1);
+  await Bun.sleep(1);
+  expect(refresher.refresh({ scope: "all", force: true })).toBe(0);
+  expect(
+    refresher.refresh({
+      scope: "agent",
+      machine: "local",
+      paneId: "w1:p1",
+      force: true,
+    }),
+  ).toBe(0);
+  await settle(ai);
+  expect(ai.calls.filter((c) => c.startsWith("summarize"))).toHaveLength(1);
+});
+
+test("the workspace line runs once after its agents, and only for news", async () => {
+  const { store, ai, refresher } = setup([agent("w1:p1"), agent("w1:p2")]);
+  refresher.refresh({
+    scope: "workspace",
+    machine: "local",
+    workspaceId: "w1",
+    force: false,
+  });
+  // A second refresh while the first one runs adds no second line.
+  refresher.refresh({ scope: "all", force: false });
+  await settle(ai);
+
+  const lines = ai.calls.filter((c) => c.startsWith("line"));
+  expect(lines).toEqual(["line first (2)"]);
+  expect(ai.calls.indexOf("line first (2)")).toBeGreaterThan(
+    ai.calls.lastIndexOf("summarize w1:p2"),
+  );
+  const w1 = store.state().targets[0]?.workspaces.find((w) => w.id === "w1");
+  expect(w1?.line?.line).toBe("line of first");
+  expect(w1?.progress).toBeNull();
+
+  // Nothing new: no agent runs, and neither does the line.
+  ai.calls = [];
+  refresher.refresh({ scope: "all", force: false });
+  await settle(ai);
+  expect(ai.calls).toEqual([]);
+});
+
+test("an agent without a transcript is summarized from its pane", async () => {
+  const { ai, refresher } = setup([agent("w1:p1")]);
+  ai.transcripts.set("w1:p1", {
+    lastActivity: null,
+    excerpt: null,
+    firstPrompt: null,
+  });
+  refresher.refresh({
+    scope: "agent",
+    machine: "local",
+    paneId: "w1:p1",
+    force: false,
+  });
+  await settle(ai);
+  expect(ai.calls).toContain("pane w1:p1");
+  expect(ai.inputs[0]).toMatchObject({ text: "screen of w1:p1", from: "pane" });
+});
+
+test("the summary gets the first prompt and the agent's terminal title", async () => {
+  const { ai, refresher } = setup([
+    agent("w1:p1", { terminal_title_stripped: "GmbH seat move" }),
+  ]);
+  ai.transcripts.set("w1:p1", {
+    lastActivity: null,
+    excerpt: "User:\nBook the photo test.",
+    firstPrompt: "Move the GmbH seat to Berlin.",
+  });
+  refresher.refresh({
+    scope: "agent",
+    machine: "local",
+    paneId: "w1:p1",
+    force: false,
+  });
+  await settle(ai);
+  expect(ai.inputs[0]?.firstPrompt).toBe("Move the GmbH seat to Berlin.");
+  expect(ai.inputs[0]?.agent.terminal_title_stripped).toBe("GmbH seat move");
+  expect(ai.inputs[0]?.workspace).toBe("first");
+});
+
+test("a failed summary shows its error until a refresh works", async () => {
+  const { store, ai, refresher } = setup([agent("w1:p1")]);
+  ai.failWith = "codex failed (exit 1)";
+  refresher.refresh({
+    scope: "agent",
+    machine: "local",
+    paneId: "w1:p1",
+    force: false,
+  });
+  await settle(ai);
+  expect(store.agent("local", "w1:p1")?.error).toBe("codex failed (exit 1)");
+  expect(store.agent("local", "w1:p1")?.summary).toBeNull();
+
+  ai.failWith = undefined;
+  refresher.refresh({
+    scope: "agent",
+    machine: "local",
+    paneId: "w1:p1",
+    force: false,
+  });
+  await settle(ai);
+  expect(store.agent("local", "w1:p1")?.error).toBeNull();
+});
+
+test("stop aborts the running calls and starts no queued ones", async () => {
+  const agents = Array.from({ length: 4 }, (_, i) => agent(`w1:p${i}`));
+  const { store, ai, refresher } = setup(agents, 2);
+  refresher.refresh({ scope: "all", force: false });
+  await Bun.sleep(5);
+  expect(ai.running).toBe(2);
+
+  refresher.stop();
+  await Bun.sleep(5);
+  expect(ai.signals.every((s) => s.aborted)).toBe(true);
+  expect(ai.calls.filter((c) => c.startsWith("summarize"))).toHaveLength(2);
+  const views = store.state().targets[0]?.agents ?? [];
+  expect(views.map((v) => [v.progress, v.error])).toEqual(
+    views.map(() => [null, null]),
+  );
+  expect(store.state().targets[0]?.workspaces.map((w) => w.progress)).toEqual([
+    null,
+    null,
+  ]);
+});
+
+test("an agent that left before its turn is skipped", async () => {
+  const { store, ai, refresher } = setup([agent("w1:p1"), agent("w1:p2")], 1);
+  refresher.refresh({ scope: "all", force: false });
+  await Bun.sleep(1);
+  // w1:p2 still waits for the one slot. Its pane closes.
+  store.applyAgents("local", [agent("w1:p1")]);
+  await settle(ai);
+  expect(ai.calls).not.toContain("summarize w1:p2");
+  expect(
+    store.saved().summaries[summaryKey("local", agent("w1:p2"))],
+  ).toBeUndefined();
+});
+
+test("hidden sub-agents take no part in a refresh", async () => {
+  const { ai, refresher } = setup([
+    agent("w1:p1"),
+    agent("w2:p2", { workspace_id: "w2", tab_id: "w2:t2" }),
+  ]);
+  refresher.refresh({ scope: "all", force: true });
+  await settle(ai);
+  expect(ai.calls.some((c) => c.includes("w2:p2"))).toBe(false);
+  expect(() =>
+    refresher.refresh({
+      scope: "agent",
+      machine: "local",
+      paneId: "w2:p2",
+      force: false,
+    }),
+  ).toThrow(UnknownTarget);
+});
+
+test("a refresh of something the page does not list is refused", () => {
+  const { refresher } = setup([agent("w1:p1")]);
+  for (const request of [
+    { scope: "agent" as const, machine: "local", paneId: "w9:p9" },
+    { scope: "agent" as const, machine: "nope", paneId: "w1:p1" },
+    { scope: "workspace" as const, machine: "local", workspaceId: "w9" },
+    { scope: "workspace" as const, machine: "local" },
+  ]) {
+    expect(() => refresher.refresh({ ...request, force: false })).toThrow(
+      UnknownTarget,
+    );
+  }
+  expect(lineKey("local", "w1")).toBe("local workspace w1");
+});

@@ -14,7 +14,7 @@ The page replaces a one-off page at `~/Documents/workspace/reports/2026-10-31_he
 - Run `herdr server stop` only for your own test session.
 - Bind the server to `127.0.0.1` only.
 - Deploy the NixOS change only after Robert confirms it.
-- The server runs Codex only when Robert clicks Refresh.
+- The server runs Codex only when Robert clicks Refresh. In the server, `src/server/refresh.ts` is the only caller of the summary functions. Keep it that way.
 - Commit each step to `main` and push it. This project uses no pull requests.
 - Keep the design simple, the code small, and the language plain, as Robert's global `CLAUDE.md` asks.
 
@@ -34,7 +34,7 @@ Tools belong in `flake.nix`. `package.json` holds only libraries and type packag
 
 - `src/main.ts`: the entry point. It reads the flags and their environment variables and starts the server.
 - `src/herdr/`: the Herdr client. `client.ts` sends requests and holds subscriptions through `herdr remote-api-bridge`, locally or over SSH. `targets.ts` lists the targets: this machine and the enabled saved machines.
-- `src/server/`: `state.ts` holds the view and the change messages, `live.ts` keeps one target in sync, and `server.ts` serves the page, the state, and the SSE stream. `actions.ts` runs the agent actions, and `checks.ts` holds the request checks against other web pages. Step 5 adds the refresh queue and the summary store.
+- `src/server/`: `state.ts` holds the view and the change messages, `live.ts` keeps one target in sync, and `server.ts` serves the page, the state, and the SSE stream. `actions.ts` runs the agent actions, and `checks.ts` holds the request checks against other web pages. `activity.ts` reads transcripts for last activity, `refresh.ts` runs the AI summaries, and `saved.ts` keeps them in `summaries.json` in `--state-dir`.
 - `src/page/`: the page. HTML, CSS, and plain TypeScript with DOM code, without a UI framework. Bun bundles it through the HTML import in `server.ts`.
 - `src/ai/`: `transcript.ts` reads an agent's transcript and returns its last activity and an excerpt. `summary.ts` asks Codex for the summaries and checks the answer. See [The AI module](#the-ai-module).
 - `src/summarize.ts`: summarizes agents without the server, for manual runs and effort comparisons. Run it with `just summarize`.
@@ -70,7 +70,6 @@ When an agent has no transcript, the AI module returns no excerpt. The server th
 - Herdr subscriptions take dot names such as `pane.created`, but the events arrive with names such as `pane_created`. The dashboard treats every event as "reload the snapshot", so it never compares names.
 - To fake an agent in a test session, run a stand-in process that Herdr recognizes, then set its status with `herdr pane report-agent`. Herdr drops a reported agent when it sees an idle shell, and it prompts or sends keys only to agents it knows whose process it sees. It identifies the process by `argv[0]`, so `exec -a omp bash -c '…'` works. `test/smoke.ts` shows how. NixOS's coreutils are one binary that also reads `argv[0]`, so `exec -a omp cat` fails.
 - A `bun build --target bun` bundle finds the page's files only when it runs from inside `dist/`. So `just build` compiles one executable. When Nix packages it, the build must not strip it: the bundle sits at the end of the file.
-- On the wire, `agent.read` takes `source: "recent_unwrapped"`. The CLI and BRIEF.org spell it `recent-unwrapped`.
+- On the wire, `agent.read` takes `source: "recent_unwrapped"`. The CLI flag `herdr agent read --source` and BRIEF.org spell it `recent-unwrapped`.
 - `Bun.spawn` passes on the environment that the process started with. Deleting a key from `process.env` does not reach child processes. To run a child without some variables, such as Codex without `HERDR_*`, pass `env` explicitly.
-- The socket API spells read sources with an underscore, such as `recent_unwrapped`. The `herdr agent read --source` flag spells them with a hyphen.
 - To stop a process you started, find it by its port (`ss -ltnp`) or keep its PID. `pkill -f PATTERN` also matches the shell that runs the command, and kills it.

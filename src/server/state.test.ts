@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
 import type { HerdrAgent } from "../herdr/client.ts";
-import { type Change, isSubAgentTab, Store } from "./state.ts";
+import {
+  type Change,
+  isOutdated,
+  isSubAgentTab,
+  Store,
+  summaryKey,
+} from "./state.ts";
 
 function agent(paneId: string, patch: Partial<HerdrAgent> = {}): HerdrAgent {
   return {
@@ -263,4 +269,99 @@ test("an agent in a tab that no snapshot has named yet waits for one", () => {
     agents: [agent("w3:p1", { tab_id: "w3:t1" })],
   });
   expect(shownPanes(store)).toEqual(["w3:p1"]);
+});
+
+const stored = (lastActivity: number | null, ranAt = 1_000) => ({
+  summary: { work: "w", status: "done" as const, next: "n", links: [] },
+  ranAt,
+  lastActivity,
+  stateChangeSeq: 1,
+  effort: "low",
+  runMs: 10,
+});
+
+test("a summary is outdated when the agent did something after it ran", () => {
+  expect(isOutdated(null, 5)).toBe(false);
+  expect(isOutdated(stored(5), null)).toBe(false);
+  expect(isOutdated(stored(5), 5)).toBe(false);
+  expect(isOutdated(stored(5), 6)).toBe(true);
+  expect(isOutdated(stored(null), 6)).toBe(true);
+});
+
+test("a saved summary follows its agent session, also into another pane", () => {
+  const session = {
+    source: "herdr:claude",
+    agent: "claude",
+    kind: "id" as const,
+    value: "abc",
+  };
+  const key = summaryKey("local", agent("w1:p1", { agent_session: session }));
+  const store = new Store(7, [{ id: "local", label: "storm" }], {
+    summaries: { [key]: stored(5) },
+    lines: {},
+  });
+  store.applySnapshot("local", {
+    workspaces: [],
+    tabs: TABS,
+    agents: [agent("w1:p9", { agent_session: session })],
+  });
+  expect(store.agent("local", "w1:p9")?.summary?.summary.work).toBe("w");
+  // Without a session reference, the pane is the key.
+  expect(summaryKey("local", agent("w1:p9"))).toBe("local pane w1:p9");
+});
+
+test("transcript activity moves last activity forward and marks the summary outdated", () => {
+  const { store, changes } = storeWithLog();
+  store.applyAgents("local", [agent("w1:p1")], 1_000);
+  const key = summaryKey("local", agent("w1:p1"));
+  store.setSummary(key, stored(null, 2_000));
+  changes.length = 0;
+
+  store.addActivity("local", agent("w1:p1"), 3_000);
+  expect(store.agent("local", "w1:p1")).toMatchObject({
+    lastActivity: 3_000,
+    outdated: true,
+  });
+  // An older time changes nothing.
+  store.addActivity("local", agent("w1:p1"), 2_500);
+  expect(store.agent("local", "w1:p1")?.lastActivity).toBe(3_000);
+  // A read for an agent session that has left the pane is dropped.
+  const other = agent("w1:p1", {
+    agent_session: { source: "s", agent: "claude", kind: "id", value: "old" },
+  });
+  store.addActivity("local", other, 9_000);
+  expect(store.agent("local", "w1:p1")?.lastActivity).toBe(3_000);
+  expect(changes).toHaveLength(1);
+});
+
+test("progress, errors, and lines reach the views and the SSE stream", () => {
+  const { store, changes } = storeWithLog();
+  store.applySnapshot("local", snapshot);
+  changes.length = 0;
+  const key = summaryKey("local", agent("w1:p1"));
+
+  store.setProgress(key, "running");
+  expect(store.agent("local", "w1:p1")?.progress).toBe("running");
+  store.setError(key, "codex failed");
+  store.setProgress(key, null);
+  expect(store.agent("local", "w1:p1")).toMatchObject({
+    progress: null,
+    error: "codex failed",
+  });
+
+  store.setLine("local workspace w1", {
+    line: "All done.",
+    ranAt: 1,
+    effort: "low",
+    runMs: 1,
+  });
+  const w1 = store.state().targets[0]?.workspaces.find((w) => w.id === "w1");
+  expect(w1?.line?.line).toBe("All done.");
+  expect(changes.map((c) => c.type)).toEqual([
+    "agents",
+    "agents",
+    "agents",
+    "target",
+  ]);
+  expect(Object.keys(store.saved().lines)).toEqual(["local workspace w1"]);
 });

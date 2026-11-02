@@ -1,22 +1,45 @@
-// The HTTP server: the page, the full state, the SSE stream of changes, and
-// the agent actions.
+// The HTTP server: the page, the full state, the SSE stream of changes, the
+// agent actions, and the refreshes.
 
 import type { Server } from "bun";
+import type { Effort } from "../ai/summary.ts";
 import * as herdr from "../herdr/client.ts";
 import page from "../page/index.html";
 import { handleAgentRequest } from "./actions.ts";
+import { trackActivity } from "./activity.ts";
 import { checkAction, checkHost, errorResponse } from "./checks.ts";
 import { follow } from "./live.ts";
+import {
+  Refresher,
+  type RefreshRequest,
+  realClient,
+  UnknownTarget,
+} from "./refresh.ts";
+import { loadSaved, savedFile, saver } from "./saved.ts";
 import { type Change, Store } from "./state.ts";
 
 export interface DashboardOptions {
   targets: herdr.Target[];
   port: number;
   staleDays: number;
+  effort: Effort;
+  concurrency: number;
+  stateDir: string;
 }
 
-export function startDashboard({ targets, port, staleDays }: DashboardOptions) {
-  const store = new Store(staleDays, targets);
+export async function startDashboard(options: DashboardOptions) {
+  const { targets, port, staleDays, effort, concurrency } = options;
+  const file = savedFile(options.stateDir);
+  const store = new Store(staleDays, targets, await loadSaved(file));
+  const save = saver(file, () => store.saved());
+  // Listens before the first snapshot, so it sees every agent arrive.
+  const stopTracking = trackActivity(store, targets);
+  const refresher = new Refresher(store, targets, {
+    client: realClient,
+    effort,
+    concurrency,
+    save,
+  });
   const followers = targets.map((target) =>
     follow(target, store, herdr, {
       pollMs: target.ssh ? 10_000 : 2_000,
@@ -44,6 +67,10 @@ export function startDashboard({ targets, port, staleDays }: DashboardOptions) {
       "/api/agents/:machine/:pane/:action": (req, server) =>
         checkHost(req, server.port) ??
         handleAgentRequest(req, req.params, store, targets, herdr),
+      "/api/refresh": (req, server) =>
+        checkHost(req, server.port) ??
+        checkAction(req) ??
+        startRefresh(req, refresher),
     },
     fetch: () => new Response("Not found", { status: 404 }),
   });
@@ -52,9 +79,51 @@ export function startDashboard({ targets, port, staleDays }: DashboardOptions) {
     url: server.url,
     stop() {
       for (const follower of followers) follower.stop();
+      refresher.stop();
+      stopTracking();
       server.stop(true);
     },
   };
+}
+
+/**
+ * Starts a refresh: `{scope: "all" | "workspace" | "agent", machine,
+ * workspace_id, pane_id, force}`. Answers at once with the number of queued
+ * agents; the SSE stream shows the progress.
+ */
+async function startRefresh(
+  req: Request,
+  refresher: Refresher,
+): Promise<Response> {
+  const body = await req.json().catch(() => undefined);
+  const scope = body?.scope;
+  const strings = [body?.machine, body?.workspace_id, body?.pane_id];
+  if (
+    !["all", "workspace", "agent"].includes(scope) ||
+    !strings.every((s) => s === undefined || typeof s === "string") ||
+    !(body.force === undefined || typeof body.force === "boolean")
+  ) {
+    return errorResponse(
+      400,
+      'send {scope: "all" | "workspace" | "agent", machine, workspace_id, pane_id, force}',
+    );
+  }
+  const request: RefreshRequest = {
+    scope,
+    machine: body.machine,
+    workspaceId: body.workspace_id,
+    paneId: body.pane_id,
+    force: body.force ?? false,
+  };
+  try {
+    return Response.json(
+      { queued: refresher.refresh(request) },
+      { status: 202 },
+    );
+  } catch (err) {
+    if (err instanceof UnknownTarget) return errorResponse(404, err.message);
+    throw err;
+  }
 }
 
 /** Changes the settings that the server owns. The SSE stream tells every page. */

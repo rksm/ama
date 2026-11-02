@@ -12,7 +12,7 @@
 // The test sets its status with `herdr pane report-agent`.
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { request } from "../src/herdr/client.ts";
@@ -22,6 +22,7 @@ import type { AgentView, Change, WorkspaceView } from "../src/server/state.ts";
 
 const SESSION = `hd-smoke-${process.pid}`;
 const FAKE_AGENT = join(tmpdir(), `${SESSION}-agent.sh`);
+const STATE_DIR = join(tmpdir(), `${SESSION}-state`);
 
 // Every command names the test session with --session, which wins over the
 // HERDR_* variables. As a second guard, `just smoke` starts this test without
@@ -81,7 +82,7 @@ function apply(change: Change) {
 }
 
 let server: Bun.Subprocess | undefined;
-let dashboard: ReturnType<typeof startDashboard> | undefined;
+let dashboard: Awaited<ReturnType<typeof startDashboard>> | undefined;
 const sse = new AbortController();
 let paneId = "";
 let otherWorkspace = "";
@@ -105,10 +106,13 @@ beforeAll(async () => {
   );
   paneId = created.result.root_pane.pane_id;
 
-  dashboard = startDashboard({
+  dashboard = await startDashboard({
     targets: [localTarget(SESSION)],
     port: 0,
     staleDays: 7,
+    effort: "low",
+    concurrency: 2,
+    stateDir: STATE_DIR,
   });
   const response = await fetch(new URL("api/events", dashboard.url), {
     signal: sse.signal,
@@ -144,6 +148,7 @@ async function readEvents(body: ReadableStream<Uint8Array>) {
 
 afterAll(async () => {
   rmSync(FAKE_AGENT, { force: true });
+  rmSync(STATE_DIR, { recursive: true, force: true });
   sse.abort();
   dashboard?.stop();
   await herdr("server", "stop").catch(() => {});
@@ -258,3 +263,78 @@ test("a tab rename hides and shows a sub-agent", async () => {
   await herdr("tab", "rename", tab, "smoke worker");
   await waitFor(() => seen.agents.has(paneId), "the agent to come back");
 }, 30_000);
+
+test("a refresh summarizes the agent and its workspace with Codex", async () => {
+  const base = dashboard?.url;
+  if (!base) throw new Error("no dashboard");
+  // The fake codex of the AI module's tests answers for both an agent and a
+  // workspace, and logs its last call. The server passes on process.env.
+  const log = join(STATE_DIR, "codex.log");
+  mkdirSync(STATE_DIR, { recursive: true });
+  process.env.PATH = `${join(import.meta.dir, "..", "src", "ai", "fixtures", "bin")}:${process.env.PATH}`;
+  process.env.FAKE_CODEX_LOG = log;
+  process.env.FAKE_CODEX_OUTPUT = JSON.stringify({
+    work: "Echo the lines it gets",
+    status: "done",
+    next: "Nothing.",
+    links: [],
+    line: "The smoke workspace echoes lines.",
+  });
+  // Nothing has called Codex before a refresh.
+  expect(await Bun.file(log).exists()).toBe(false);
+
+  const refresh = (body: object) =>
+    fetch(new URL("api/refresh", base), {
+      method: "POST",
+      headers: { Origin: base.origin, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const res = await refresh({
+    scope: "agent",
+    machine: "local",
+    pane_id: paneId,
+  });
+  expect(res.status).toBe(202);
+  await waitFor(
+    () =>
+      seen.agents.get(paneId)?.summary?.summary.work ===
+      "Echo the lines it gets",
+    "the summary",
+  );
+  // The stand-in has no transcript, so the pane's text stood in.
+  expect(await Bun.file(log).text()).toContain(
+    "Recent terminal text of the agent's pane",
+  );
+  const saved = await Bun.file(join(STATE_DIR, "summaries.json")).json();
+  expect(Object.keys(saved.summaries)).toEqual([`local pane ${paneId}`]);
+
+  // The agent works: its summary is outdated.
+  await herdr(
+    "pane",
+    "report-agent",
+    paneId,
+    "--source",
+    "custom:smoke",
+    "--agent",
+    "omp",
+    "--state",
+    "idle",
+  );
+  await waitFor(
+    () => seen.agents.get(paneId)?.outdated === true,
+    "the outdated mark",
+  );
+
+  const workspace = seen.agents.get(paneId)?.herdr.workspace_id;
+  await refresh({
+    scope: "workspace",
+    machine: "local",
+    workspace_id: workspace,
+  });
+  await waitFor(
+    () =>
+      seen.workspaces.find((w) => w.id === workspace)?.line?.line ===
+      "The smoke workspace echoes lines.",
+    "the workspace line",
+  );
+}, 40_000);

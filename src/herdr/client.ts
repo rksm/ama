@@ -133,12 +133,16 @@ export async function listAgents(target: Target): Promise<HerdrAgent[]> {
   return result.agents as HerdrAgent[];
 }
 
-/** The text that the agent's pane shows now. */
-export async function readScreen(
+/**
+ * The agent's pane text: what it shows now (`visible`), or its recent lines
+ * without soft wraps (`recent_unwrapped`).
+ */
+export async function readPane(
   target: Target,
   paneId: string,
+  source: "visible" | "recent_unwrapped",
 ): Promise<string> {
-  const params = { target: paneId, source: "visible" };
+  const params = { target: paneId, source };
   const result = expectType(
     await request(target, "agent.read", params),
     "pane_read",

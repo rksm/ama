@@ -62,13 +62,15 @@ const WORKSPACE_SCHEMA = {
   properties: { line: { type: "string" } },
 };
 
+/** Codex runs until it answers, `signal` aborts it, or it times out. */
 export async function summarizeAgent(
   input: SummaryInput,
   effort: Effort,
+  signal?: AbortSignal,
 ): Promise<AgentSummary> {
   const prompt = agentPrompt(input);
   return checkAgentSummary(
-    await runCodex(prompt, AGENT_SCHEMA, effort),
+    await runCodex(prompt, AGENT_SCHEMA, effort, signal),
     prompt,
   );
 }
@@ -78,9 +80,12 @@ export async function summarizeWorkspace(
   workspace: string,
   summaries: AgentSummary[],
   effort: Effort,
+  signal?: AbortSignal,
 ): Promise<string> {
   const prompt = workspacePrompt(workspace, summaries);
-  return checkWorkspaceLine(await runCodex(prompt, WORKSPACE_SCHEMA, effort));
+  return checkWorkspaceLine(
+    await runCodex(prompt, WORKSPACE_SCHEMA, effort, signal),
+  );
 }
 
 export function agentPrompt({
@@ -194,6 +199,7 @@ async function runCodex(
   prompt: string,
   schema: object,
   effort: Effort,
+  signal?: AbortSignal,
 ): Promise<unknown> {
   const dir = await mkdtemp(join(tmpdir(), "herdr-dashboard-codex-"));
   try {
@@ -230,6 +236,7 @@ async function runCodex(
         stdout: "ignore",
         stderr: "pipe",
         timeout: CODEX_TIMEOUT_MS,
+        signal,
       },
     );
     const [stderr, code] = await Promise.all([

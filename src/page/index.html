@@ -15,7 +15,13 @@
       <p id="notice" class="notice" role="status"></p>
 
       <div class="toolbar">
-        <!-- Step 5 adds "Refresh all" and its "force" toggle here. -->
+        <div class="field">
+          <button type="button" id="refresh-all" class="refresh">Refresh all</button>
+          <label class="check" title="Also summarize agents that did nothing since their last summary"
+            ><input type="checkbox" id="force" /> force</label
+          >
+          <span id="refreshing" class="muted"></span>
+        </div>
         <div class="field">
           <span>Show</span>
           <div class="seg" id="preset">

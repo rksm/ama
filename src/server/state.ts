@@ -1,9 +1,11 @@
-// The dashboard's view of all targets. The live loops write into the store;
-// the store tells its listeners (the SSE streams) what changed.
+// The dashboard's view of all targets. The live loops, the activity tracker,
+// and the refreshes write into the store; the store tells its listeners (the
+// SSE streams, the activity tracker) what changed.
 //
 // The page imports these types, so this file is the contract between the
 // server and the page.
 
+import type { AgentSummary } from "../ai/summary.ts";
 import type { HerdrAgent, HerdrWorkspace, Snapshot } from "../herdr/client.ts";
 
 /**
@@ -17,27 +19,87 @@ export function isSubAgentTab(label: string): boolean {
 
 export type TargetStatus = "connecting" | "online" | "offline";
 
+/** A stored agent summary, with what BRIEF.org's "Storage" asks to keep. */
+export interface StoredSummary {
+  summary: AgentSummary;
+  /** When the summary ran, in ms since the epoch. */
+  ranAt: number;
+  /** The agent's last activity when the summary ran. */
+  lastActivity: number | null;
+  stateChangeSeq: number;
+  effort: string;
+  runMs: number;
+}
+
+export interface StoredLine {
+  line: string;
+  ranAt: number;
+  effort: string;
+  runMs: number;
+}
+
+/** A refresh of one agent or one workspace line: waiting for a slot, or running. */
+export type Progress = "queued" | "running";
+
+/** The saved part of the store: the summaries file. */
+export interface Saved {
+  summaries: Record<string, StoredSummary>;
+  lines: Record<string, StoredLine>;
+}
+
 export interface WorkspaceView {
   id: string;
   label: string;
   number: number;
-  // Step 5 adds the AI line of the workspace here.
-}
-
-/** The AI summary of one agent, as BRIEF.org defines its output. Step 5 fills it. */
-export interface AgentSummary {
-  work: string;
-  status: "needs_you" | "in_progress" | "done";
-  next: string;
-  links: { label: string; url: string }[];
+  /** The AI line about the workspace. */
+  line: StoredLine | null;
+  progress: Progress | null;
+  /** Why the last refresh of the line failed. */
+  error: string | null;
 }
 
 export interface AgentView {
   /** The agent's fields as Herdr reports them. The AI module takes this object as its input. */
   herdr: HerdrAgent;
-  /** When the agent last did something, in ms since the epoch. For now, the time the server saw its last status change. */
+  /**
+   * When the agent last did something, in ms since the epoch: its newest
+   * real transcript message, or the last status change the server saw.
+   */
   lastActivity: number | null;
-  summary: AgentSummary | null;
+  summary: StoredSummary | null;
+  /** The agent did something after its summary ran. */
+  outdated: boolean;
+  progress: Progress | null;
+  /** Why the last refresh of the agent failed. */
+  error: string | null;
+}
+
+/**
+ * Stored summaries and runs belong to an agent session, so they follow a
+ * session that Herdr restores into another pane. An agent without a session
+ * reference has only its pane.
+ */
+export function summaryKey(targetId: string, agent: HerdrAgent): string {
+  const session = agent.agent_session?.value;
+  return session
+    ? `${targetId} session ${session}`
+    : `${targetId} pane ${agent.pane_id}`;
+}
+
+export function lineKey(targetId: string, workspaceId: string): string {
+  return `${targetId} workspace ${workspaceId}`;
+}
+
+/** BRIEF.org: a summary is outdated when the agent's last activity is newer. */
+export function isOutdated(
+  summary: StoredSummary | null,
+  lastActivity: number | null,
+): boolean {
+  return (
+    summary !== null &&
+    lastActivity !== null &&
+    (summary.lastActivity === null || lastActivity > summary.lastActivity)
+  );
 }
 
 export interface TargetInfo {
@@ -81,17 +143,27 @@ interface TargetEntry {
   tabs: Map<string, string>;
   /** The last agent list from Herdr, hidden sub-agents included, so the switch can apply at once. */
   polled: HerdrAgent[];
+  /** The workspaces of the last snapshot. */
+  workspaces: HerdrWorkspace[];
 }
 
 export class Store {
   private readonly targets = new Map<string, TargetEntry>();
   private readonly listeners = new Set<(change: Change) => void>();
   private showSubAgents = false;
+  private readonly summaries: Map<string, StoredSummary>;
+  private readonly lines: Map<string, StoredLine>;
+  /** Runs and failures, by summary key or line key. */
+  private readonly progress = new Map<string, Progress>();
+  private readonly errors = new Map<string, string>();
 
   constructor(
     readonly staleDays: number,
     targets: { id: string; label: string }[],
+    saved: Saved = { summaries: {}, lines: {} },
   ) {
+    this.summaries = new Map(Object.entries(saved.summaries));
+    this.lines = new Map(Object.entries(saved.lines));
     for (const { id, label } of targets) {
       const info: TargetInfo = {
         id,
@@ -106,6 +178,7 @@ export class Store {
         agents: new Map(),
         tabs: new Map(),
         polled: [],
+        workspaces: [],
       });
     }
   }
@@ -124,6 +197,60 @@ export class Store {
 
   agent(targetId: string, paneId: string): AgentView | undefined {
     return this.targets.get(targetId)?.agents.get(paneId);
+  }
+
+  saved(): Saved {
+    return {
+      summaries: Object.fromEntries(this.summaries),
+      lines: Object.fromEntries(this.lines),
+    };
+  }
+
+  /**
+   * Moves the agent's last activity forward to `time`, if the pane still
+   * holds the same agent session.
+   */
+  addActivity(targetId: string, agent: HerdrAgent, time: number): void {
+    const target = this.entry(targetId);
+    const view = target.agents.get(agent.pane_id);
+    if (
+      !view ||
+      summaryKey(targetId, view.herdr) !== summaryKey(targetId, agent)
+    ) {
+      return;
+    }
+    if (view.lastActivity !== null && view.lastActivity >= time) return;
+    const updated = this.agentView(targetId, view.herdr, time);
+    target.agents.set(agent.pane_id, updated);
+    this.emit({
+      type: "agents",
+      target: targetId,
+      upsert: [updated],
+      remove: [],
+    });
+  }
+
+  setSummary(key: string, summary: StoredSummary): void {
+    this.summaries.set(key, summary);
+    this.errors.delete(key);
+    this.rebuild(key);
+  }
+
+  setLine(key: string, line: StoredLine): void {
+    this.lines.set(key, line);
+    this.errors.delete(key);
+    this.rebuild(key);
+  }
+
+  setProgress(key: string, progress: Progress | null): void {
+    if (progress) this.progress.set(key, progress);
+    else this.progress.delete(key);
+    this.rebuild(key);
+  }
+
+  setError(key: string, error: string): void {
+    this.errors.set(key, error);
+    this.rebuild(key);
   }
 
   /** Calls `listener` with each change until the returned function is called. */
@@ -151,13 +278,10 @@ export class Store {
   }
 
   applySnapshot(id: string, snapshot: Snapshot, now = Date.now()): void {
-    const workspaces = snapshot.workspaces
-      .map(workspaceView)
-      .sort((a, b) => a.number - b.number);
-    this.updateInfo(id, { workspaces });
-    this.entry(id).tabs = new Map(
-      snapshot.tabs.map((tab) => [tab.tab_id, tab.label]),
-    );
+    const target = this.entry(id);
+    target.workspaces = snapshot.workspaces;
+    this.updateInfo(id, { workspaces: this.workspaceViews(id) });
+    target.tabs = new Map(snapshot.tabs.map((tab) => [tab.tab_id, tab.label]));
     this.applyAgents(id, snapshot.agents, now);
   }
 
@@ -185,11 +309,8 @@ export class Store {
       const statusChanged =
         old !== undefined &&
         old.herdr.state_change_seq !== herdr.state_change_seq;
-      const view: AgentView = {
-        herdr,
-        lastActivity: statusChanged ? now : (old?.lastActivity ?? null),
-        summary: old?.summary ?? null,
-      };
+      const lastActivity = statusChanged ? now : (old?.lastActivity ?? null);
+      const view = this.agentView(id, herdr, lastActivity);
       next.set(herdr.pane_id, view);
       upsert.push(view);
     }
@@ -199,6 +320,59 @@ export class Store {
     target.agents = next;
     if (upsert.length || remove.length)
       this.emit({ type: "agents", target: id, upsert, remove });
+  }
+
+  private agentView(
+    targetId: string,
+    herdr: HerdrAgent,
+    lastActivity: number | null,
+  ): AgentView {
+    const key = summaryKey(targetId, herdr);
+    const summary = this.summaries.get(key) ?? null;
+    return {
+      herdr,
+      lastActivity,
+      summary,
+      outdated: isOutdated(summary, lastActivity),
+      progress: this.progress.get(key) ?? null,
+      error: this.errors.get(key) ?? null,
+    };
+  }
+
+  private workspaceViews(targetId: string): WorkspaceView[] {
+    return this.entry(targetId)
+      .workspaces.map((w) => {
+        const key = lineKey(targetId, w.workspace_id);
+        return {
+          id: w.workspace_id,
+          label: w.label,
+          number: w.number,
+          line: this.lines.get(key) ?? null,
+          progress: this.progress.get(key) ?? null,
+          error: this.errors.get(key) ?? null,
+        };
+      })
+      .sort((a, b) => a.number - b.number);
+  }
+
+  /** Rebuilds the views of the agents and workspaces that `key` names, and pushes those that changed. */
+  private rebuild(key: string): void {
+    for (const [id, target] of this.targets) {
+      const upsert: AgentView[] = [];
+      for (const view of target.agents.values()) {
+        if (summaryKey(id, view.herdr) !== key) continue;
+        const updated = this.agentView(id, view.herdr, view.lastActivity);
+        if (Bun.deepEquals(updated, view)) continue;
+        target.agents.set(view.herdr.pane_id, updated);
+        upsert.push(updated);
+      }
+      if (upsert.length) {
+        this.emit({ type: "agents", target: id, upsert, remove: [] });
+      }
+      if (target.workspaces.some((w) => lineKey(id, w.workspace_id) === key)) {
+        this.updateInfo(id, { workspaces: this.workspaceViews(id) });
+      }
+    }
   }
 
   private updateInfo(id: string, patch: Partial<TargetInfo>): void {
@@ -218,10 +392,6 @@ export class Store {
   private emit(change: Change): void {
     for (const listener of this.listeners) listener(change);
   }
-}
-
-function workspaceView(w: HerdrWorkspace): WorkspaceView {
-  return { id: w.workspace_id, label: w.label, number: w.number };
 }
 
 /**

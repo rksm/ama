@@ -1,0 +1,70 @@
+import { expect, test } from "bun:test";
+import type { Transcript } from "../ai/transcript.ts";
+import type { HerdrAgent, Target } from "../herdr/client.ts";
+import { trackActivity } from "./activity.ts";
+import { Store } from "./state.ts";
+
+const local: Target = { id: "local", label: "storm", ssh: null };
+const tabs = [
+  { tab_id: "w1:t1", label: "1" },
+  { tab_id: "w1:t2", label: "[sub cl] worker" },
+];
+
+function agent(pane: string, patch: Partial<HerdrAgent> = {}): HerdrAgent {
+  return {
+    pane_id: pane,
+    workspace_id: "w1",
+    tab_id: "w1:t1",
+    agent: "claude",
+    agent_status: "idle",
+    state_change_seq: 1,
+    ...patch,
+  };
+}
+
+function setup() {
+  const store = new Store(7, [local]);
+  const reads: string[] = [];
+  const read = async (a: HerdrAgent): Promise<Transcript> => {
+    reads.push(a.pane_id);
+    return {
+      lastActivity: "2026-11-02T10:00:00.000Z",
+      excerpt: null,
+      firstPrompt: null,
+    };
+  };
+  const stop = trackActivity(store, [local], read);
+  const snapshot = (agents: HerdrAgent[]) =>
+    store.applySnapshot("local", { workspaces: [], tabs, agents });
+  return { store, reads, stop, snapshot };
+}
+
+test("the transcript is read when an agent appears and after a status change only", async () => {
+  const { store, reads, stop, snapshot } = setup();
+  snapshot([agent("w1:p1")]);
+  await Bun.sleep(5);
+  expect(reads).toEqual(["w1:p1"]);
+  expect(store.agent("local", "w1:p1")?.lastActivity).toBe(
+    Date.parse("2026-11-02T10:00:00.000Z"),
+  );
+
+  // A poll with a new title but the same status count reads nothing.
+  store.applyAgents("local", [
+    agent("w1:p1", { terminal_title_stripped: "x" }),
+  ]);
+  await Bun.sleep(5);
+  expect(reads).toEqual(["w1:p1"]);
+
+  store.applyAgents("local", [agent("w1:p1", { state_change_seq: 2 })]);
+  await Bun.sleep(5);
+  expect(reads).toEqual(["w1:p1", "w1:p1"]);
+  stop();
+});
+
+test("hidden sub-agents are never read", async () => {
+  const { reads, stop, snapshot } = setup();
+  snapshot([agent("w1:p1"), agent("w1:p2", { tab_id: "w1:t2" })]);
+  await Bun.sleep(5);
+  expect(reads).toEqual(["w1:p1"]);
+  stop();
+});

@@ -14,7 +14,11 @@ import type { Store } from "./state.ts";
 
 /** The Herdr calls the actions make. Tests pass a fake. */
 export interface ActionClient {
-  readScreen(target: Target, paneId: string): Promise<string>;
+  readPane(
+    target: Target,
+    paneId: string,
+    source: "visible" | "recent_unwrapped",
+  ): Promise<string>;
   promptAgent(target: Target, paneId: string, text: string): Promise<void>;
   sendKeys(target: Target, paneId: string, keys: string[]): Promise<void>;
   focusAgent(target: Target, paneId: string): Promise<void>;
@@ -55,7 +59,7 @@ export async function handleAgentRequest(
 
   if (action === "screen") {
     return callHerdr(async () => ({
-      text: await client.readScreen(target, pane),
+      text: await client.readPane(target, pane, "visible"),
     }));
   }
   if (action === "focus")
