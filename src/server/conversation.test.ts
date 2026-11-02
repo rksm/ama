@@ -3,7 +3,7 @@
 
 import { afterEach, expect, test } from "bun:test";
 import type { Entry } from "../conversation/entries.ts";
-import type { Page } from "../conversation/read.ts";
+import type { Follower, Page } from "../conversation/read.ts";
 import type { HerdrAgent, Snapshot, Target } from "../herdr/client.ts";
 import type { ActionClient } from "./actions.ts";
 import type {
@@ -48,12 +48,15 @@ interface FakeFollower {
   session: string | undefined;
   from: number;
   send: (entries: Entry[], end: number) => void;
-  /** Ends the follower as a dropped SSH connection would. */
-  end: (reason: string) => void;
+  /** Ends the follower by itself, as a dropped SSH connection or a replaced file would. */
+  end: (result: Awaited<Follower["ended"]>) => void;
   stopped: boolean;
 }
 
-/** Transcripts by session: s1 and s2 have one; an agent without a session has none. */
+/**
+ * Transcripts by session: s1 and s2 have one, and s3 has none yet. The
+ * dashboard reads the transcript of each agent with a session.
+ */
 function fakeReader() {
   const pages: Record<string, Page> = {
     s1: { entries: [reply(0, "first")], before: null, end: 100 },
@@ -73,7 +76,7 @@ function fakeReader() {
       return [reply(0, "x".repeat(5_000))];
     },
     follow(agent, _ssh, from, onEntries) {
-      const ended = Promise.withResolvers<string>();
+      const ended = Promise.withResolvers<Awaited<Follower["ended"]>>();
       const follower: FakeFollower = {
         session: agent.agent_session?.value,
         from,
@@ -86,12 +89,13 @@ function fakeReader() {
         ended: ended.promise,
         stop() {
           follower.stopped = true;
-          ended.resolve("stopped");
+          ended.resolve({ reason: "stopped", fresh: false });
         },
       };
     },
+    readsTranscript: (agent) => agent.agent_session !== undefined,
   };
-  return { reader, followers };
+  return { reader, pages, followers };
 }
 
 let stop = () => {};
@@ -101,9 +105,13 @@ function setup() {
   const store = new Store(7, [local, remote]);
   store.applySnapshot(
     "local",
-    snapshot([agent("w1:p1", "s1"), agent("w1:p2", null)]),
+    snapshot([
+      agent("w1:p1", "s1"),
+      agent("w1:p2", null),
+      agent("w1:p3", "s3"),
+    ]),
   );
-  const { reader, followers } = fakeReader();
+  const { reader, pages, followers } = fakeReader();
   const refresher = new Refresher(store, [local, remote], {
     client: {} as RefreshClient,
     effort: "low",
@@ -122,7 +130,7 @@ function setup() {
   const base = `http://127.0.0.1:${server.port}/api/agents`;
   const get = (path: string, init?: RequestInit) =>
     fetch(`${base}/${path}`, init);
-  return { store, reader, followers, server, get };
+  return { store, reader, pages, followers, server, get };
 }
 
 /** Reads a live stream one event at a time; null when the stream ended. */
@@ -131,7 +139,11 @@ function events(res: Response) {
   const body = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
-  return async (): Promise<{ id?: string; message: LiveMessage } | null> => {
+  return async (): Promise<{
+    id?: string;
+    retry?: string;
+    message: LiveMessage;
+  } | null> => {
     while (!buffer.includes("\n\n")) {
       const { value, done } = await body.read();
       if (done) return null;
@@ -141,8 +153,9 @@ function events(res: Response) {
     const lines = buffer.slice(0, end).split("\n");
     buffer = buffer.slice(end + 2);
     const id = lines.find((l) => l.startsWith("id: "))?.slice(4);
+    const retry = lines.find((l) => l.startsWith("retry: "))?.slice(7);
     const data = lines.find((l) => l.startsWith("data: "))?.slice(6) ?? "";
-    return { id, message: JSON.parse(data) };
+    return { id, retry, message: JSON.parse(data) };
   };
 }
 
@@ -179,13 +192,13 @@ test("an offset must be a whole number", async () => {
   expect((await get("storm/w1:p1/entry?before=0")).status).toBe(400);
 });
 
-test("without a transcript, the reads answer 404 and the stream sends no page", async () => {
-  const { get, followers } = setup();
+test("without a transcript that the dashboard reads, the reads answer 404 and the stream sends no page", async () => {
+  const { get, followers, store } = setup();
   expect((await get("storm/w1:p2/conversation?before=10")).status).toBe(404);
   expect((await get("storm/w1:p2/entry?at=0")).status).toBe(404);
   expect((await get("storm/w1:p1/entry?at=7")).status).toBe(404);
   expect((await get("storm/w9:p9/conversation?before=10")).status).toBe(404);
-  expect((await get("agent-1/w1:p1/live")).status).toBe(404);
+  expect((await get("agent-1/w1:p1/entry?at=0")).status).toBe(404);
 
   const next = events(await get("storm/w1:p2/live"));
   expect((await next())?.message.type).toBe("agent");
@@ -195,13 +208,65 @@ test("without a transcript, the reads answer 404 and the stream sends no page", 
     message: { type: "page", session: null, page: null },
   });
   expect(followers).toEqual([]);
+  // A reconnect could not help, so the stream goes on with the agent's changes.
+  store.applyAgents("local", [{ ...agent("w1:p2", null), name: "shell" }]);
+  expect((await next())?.message).toMatchObject({
+    type: "agent",
+    agent: { herdr: { name: "shell" } },
+  });
 });
 
-test("a reader error answers 502 on the reads and an error message on the stream", async () => {
-  const { get, reader, store } = setup();
+test("the stream for an agent that the server does not list says it is gone and ends", async () => {
+  const { get } = setup();
+  const gone = (machine: string): LiveMessage => ({
+    type: "agent",
+    agent: null,
+    machine,
+    workspace: null,
+    tab: null,
+  });
+  const res = await get("d8f90e/w1:p1/live");
+  expect(res.headers.get("content-type")).toBe("text/event-stream");
+  expect(await res.text()).toBe(
+    `retry: 5000\ndata: ${JSON.stringify(gone("agent-1"))}\n\n`,
+  );
+  // A machine that the server does not list keeps the name from the URL.
+  const next = events(await get("nowhere/w1:p1/live"));
+  expect((await next())?.message).toEqual(gone("nowhere"));
+  expect(await next()).toBeNull();
+});
+
+test("a missing transcript ends the stream, and a reconnect reads again", async () => {
+  const { get, pages, followers } = setup();
+  const next = events(await get("storm/w1:p3/live"));
+  expect((await next())?.message.type).toBe("agent");
+  expect(await next()).toEqual({
+    id: "",
+    message: { type: "page", session: "s3", page: null },
+  });
+  expect(await next()).toBeNull();
+
+  // Claude writes its transcript at the first prompt.
+  pages.s3 = { entries: [reply(0, "hello")], before: null, end: 30 };
+  const again = events(await get("storm/w1:p3/live"));
+  await again();
+  expect(await again()).toEqual({
+    id: "s3 30",
+    message: {
+      type: "page",
+      session: "s3",
+      page: { entries: [reply(0, "hello")], before: null },
+    },
+  });
+  expect(followers.map((f) => [f.session, f.from])).toEqual([["s3", 30]]);
+});
+
+test("a reader error answers 502 on the reads, and on the stream an error message and the end", async () => {
+  const { get, reader } = setup();
   const refused = async (): Promise<never> => {
     throw new Error("ssh: connection refused");
   };
+  const newestPage = reader.newestPage;
   reader.olderPage = refused;
   reader.newestPage = refused;
   const res = await get("storm/w1:p1/conversation?before=10");
@@ -212,15 +277,18 @@ test("a reader error answers 502 on the reads and an error message on the stream
 
   const next = events(await get("storm/w1:p1/live"));
   await next();
-  expect((await next())?.message).toEqual({
-    type: "error",
-    error: "ssh: connection refused",
+  expect(await next()).toEqual({
+    message: { type: "error", error: "ssh: connection refused" },
   });
-  // The stream goes on with the agent's changes.
-  store.applyAgents("local", [{ ...agent("w1:p1", "s1"), name: "fixer" }]);
-  expect((await next())?.message).toMatchObject({
-    type: "agent",
-    agent: { herdr: { name: "fixer" } },
+  expect(await next()).toBeNull();
+
+  // The read works again, so the reconnect gets the page.
+  reader.newestPage = newestPage;
+  const again = events(await get("storm/w1:p1/live"));
+  await again();
+  expect((await again())?.message).toMatchObject({
+    type: "page",
+    session: "s1",
   });
 });
 
@@ -233,6 +301,7 @@ test("the live stream sends the agent, the newest page, and new entries with the
 
   const first = await next();
   expect(first?.id).toBeUndefined();
+  expect(first?.retry).toBe("5000");
   expect(first?.message).toMatchObject({
     type: "agent",
     agent: { herdr: { pane_id: "w1:p1" } },
@@ -316,13 +385,37 @@ test("when the agent leaves, the stream sends null and ends", async () => {
   expect(followers[0]?.stopped).toBe(true);
 });
 
-test("the stream ends when its follower ends, so the browser reconnects", async () => {
+test("when its follower ends, the stream sends the reason and ends, so the browser resumes", async () => {
   const { get, followers } = setup();
   const next = events(await get("storm/w1:p1/live"));
   await next();
   await next();
-  followers[0]?.end("ssh: connection closed");
+  followers[0]?.end({ reason: "ssh: connection closed", fresh: false });
+  expect(await next()).toEqual({
+    message: { type: "error", error: "ssh: connection closed" },
+  });
   expect(await next()).toBeNull();
+});
+
+test("when its follower's cursor can never work again, the stream starts over with a fresh page", async () => {
+  const { get, followers } = setup();
+  const next = events(
+    await get("storm/w1:p1/live", { headers: { "Last-Event-ID": "s1 150" } }),
+  );
+  await next();
+  // Such as after a sync replaced the file under the same session.
+  followers[0]?.end({ reason: "byte 150 does not start a line", fresh: true });
+  expect(await next()).toEqual({
+    id: "s1 100",
+    message: {
+      type: "page",
+      session: "s1",
+      page: { entries: [reply(0, "first")], before: null },
+    },
+  });
+  expect(followers.map((f) => f.from)).toEqual([150, 100]);
+  followers[1]?.send([reply(100, "more")], 150);
+  expect((await next())?.message.type).toBe("entries");
 });
 
 test("the follower stops when the client leaves or the server stops", async () => {

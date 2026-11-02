@@ -80,11 +80,17 @@ type AgentMessage = Extract<LiveMessage, { type: "agent" }>;
 let agentMessage: AgentMessage | null = null;
 let gone = false;
 let connected = true;
+/** A read error shows until the stream delivers entries again. */
+let readFailed = false;
 
 // ---------------------------------------------------------------------------
 // The live stream
 
 function receive(message: LiveMessage): void {
+  if (readFailed && (message.type === "page" || message.type === "entries")) {
+    readFailed = false;
+    notice("");
+  }
   if (message.type === "page") {
     // A reconnect can send the same session's page again.
     if (session !== undefined && message.session !== session) {
@@ -110,14 +116,17 @@ function receive(message: LiveMessage): void {
     for (const entry of message.entries) add(entry);
     scheduleRender();
   } else if (message.type === "agent") {
-    if (message.agent) agentMessage = message;
-    else {
+    // An agent that the server does not list never had a view: keep the
+    // message anyway, for the machine's label.
+    if (message.agent || !agentMessage) agentMessage = message;
+    if (!message.agent) {
       gone = true;
       live.close();
       renderTop();
     }
     renderHeader();
   } else {
+    readFailed = true;
     notice(`Could not read the transcript: ${message.error}`);
   }
 }
@@ -577,10 +586,14 @@ async function loadLine(button: HTMLButtonElement): Promise<void> {
 
 function renderTop(): void {
   const top = byId("top");
-  if (transcript === undefined) top.replaceChildren("Loading…");
+  // Gone before the first page, such as an agent that the server does not
+  // list: the line at the end says so.
+  if (transcript === undefined) top.replaceChildren(gone ? "" : "Loading…");
   else if (!transcript) {
     top.replaceChildren(
-      "This agent has no transcript that the dashboard reads.",
+      // A new Claude agent writes its transcript only at its first prompt,
+      // and the server reads again until then.
+      "No transcript to show.",
     );
   } else if (before === null) {
     top.replaceChildren("The start of the conversation.");
