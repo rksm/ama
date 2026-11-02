@@ -265,7 +265,7 @@ An entry, copied when the agent leaves:
 - A random ID, the close time, and how the agent left: ~dashboard~ when the dashboard's Close action closed it, ~herdr~ otherwise. The Close action marks the pane before it calls ~pane.close~ and drops the mark when the call fails.
 - The machine, and the agent's fields as Herdr last reported them (~AgentView.herdr~): the agent program, its name, the session reference, the cwd, the terminal title, and the pane, tab, and workspace IDs.
 - The workspace and tab labels from the last snapshot that held the agent.
-- The stored summary, the last activity, and the outdated mark.
+- The stored summary, the status set by hand (see [[*Statuses]]), the last activity, and the outdated mark. The page and the CLI show a status set by hand in place of the AI status, with its "set by hand" mark, as the overview does.
 
 Storage:
 - =closed.json= in ~--state-dir~ holds the list. The server reads and writes it the same way as =summaries.json= (see [[*Storage]]).
