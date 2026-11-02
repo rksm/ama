@@ -10,17 +10,23 @@
 // that waits for its summary. At the end, it closes two stand-in agents of
 // its own: one alone in its tab, and one next to a shell.
 //
+// Last, it follows a stand-in Claude agent on its conversation page's live
+// stream. The dashboard finds a Claude transcript by its session ID in
+// ~/.claude/projects/*/, so the test writes a fake one into
+// ~/.claude/projects/-tmp-<session>/ and deletes that folder at the end.
+//
 // The agent is a stand-in. Herdr prompts only agents it knows, and only while
 // it sees their process in the pane, so the stand-in runs bash under the name
 // "omp" (Herdr reads argv[0]). It echoes each line it gets as "got: <line>".
 // The test sets its status with `herdr pane report-agent`.
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, rmSync } from "node:fs";
-import { hostname, tmpdir } from "node:os";
+import { appendFileSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { homedir, hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { request } from "../src/herdr/client.ts";
 import { localTarget } from "../src/herdr/targets.ts";
+import type { LiveMessage } from "../src/server/conversation.ts";
 import { startDashboard } from "../src/server/server.ts";
 import type { AgentView, Change, WorkspaceView } from "../src/server/state.ts";
 import type { AgentsJson } from "../src/view/view.ts";
@@ -30,6 +36,12 @@ const FAKE_AGENT = join(tmpdir(), `${SESSION}-agent.sh`);
 // Herdr takes a reported session only for an agent it knows, such as claude.
 const FAKE_CLAUDE = join(tmpdir(), `${SESSION}-claude.sh`);
 const STATE_DIR = join(tmpdir(), `${SESSION}-state`);
+const TRANSCRIPT_DIR = join(
+  homedir(),
+  ".claude",
+  "projects",
+  `-tmp-${SESSION}`,
+);
 
 // Every command names the test session with --session, which wins over the
 // HERDR_* variables. As a second guard, `just smoke` starts this test without
@@ -112,6 +124,10 @@ beforeAll(async () => {
     "smoke",
   );
   paneId = created.result.root_pane.pane_id;
+  await Bun.write(
+    FAKE_CLAUDE,
+    `exec -a claude bash -c 'while IFS= read -r line; do echo "got: $line"; done'\n`,
+  );
 
   dashboard = await startDashboard({
     targets: [localTarget(SESSION)],
@@ -125,14 +141,18 @@ beforeAll(async () => {
     signal: sse.signal,
   });
   if (!response.body) throw new Error("no SSE body");
-  readEvents(response.body);
+  readEvents<Change>(response.body, apply);
   await waitFor(
     () => seen.workspaces.some((w) => w.label === "smoke"),
     "the first state",
   );
 }, 30_000);
 
-async function readEvents(body: ReadableStream<Uint8Array>) {
+/** Passes the data and the ID of each SSE event on, until the stream ends. */
+async function readEvents<T>(
+  body: ReadableStream<Uint8Array>,
+  onEvent: (data: T, id: string | undefined) => void,
+) {
   const decoder = new TextDecoder();
   let buffer = "";
   try {
@@ -143,9 +163,12 @@ async function readEvents(body: ReadableStream<Uint8Array>) {
         end >= 0;
         end = buffer.indexOf("\n\n")
       ) {
-        const message = buffer.slice(0, end);
+        const lines = buffer.slice(0, end).split("\n");
         buffer = buffer.slice(end + 2);
-        if (message.startsWith("data: ")) apply(JSON.parse(message.slice(6)));
+        const field = (name: string) =>
+          lines.find((l) => l.startsWith(`${name}: `))?.slice(name.length + 2);
+        const data = field("data");
+        if (data) onEvent(JSON.parse(data), field("id"));
       }
     }
   } catch {
@@ -157,6 +180,7 @@ afterAll(async () => {
   rmSync(FAKE_AGENT, { force: true });
   rmSync(FAKE_CLAUDE, { force: true });
   rmSync(STATE_DIR, { recursive: true, force: true });
+  rmSync(TRANSCRIPT_DIR, { recursive: true, force: true });
   sse.abort();
   await dashboard?.stop();
   await herdr("server", "stop").catch(() => {});
@@ -439,10 +463,6 @@ test("closing an agent closes its pane, and its tab when it was alone there", as
   const paired = (
     await herdr("pane", "split", shell, "--direction", "right", "--no-focus")
   ).result.pane.pane_id;
-  await Bun.write(
-    FAKE_CLAUDE,
-    `exec -a claude bash -c 'while IFS= read -r line; do echo "got: $line"; done'\n`,
-  );
   for (const pane of [lone, paired]) {
     await herdr("pane", "run", pane, `exec bash ${FAKE_CLAUDE}`);
   }
@@ -532,4 +552,100 @@ test("closing an agent closes its pane, and its tab when it was alone there", as
     () => !seen.agents.has(lone) && !seen.agents.has(paired),
     "the closed agents to leave the page",
   );
+}, 40_000);
+
+test("the live stream sends the conversation, and a prompt reaches the agent", async () => {
+  const base = dashboard?.url;
+  if (!base) throw new Error("no dashboard");
+  const pane = (
+    await herdr("workspace", "create", "--cwd", "/tmp", "--label", "chat")
+  ).result.root_pane.pane_id;
+  await herdr("pane", "run", pane, `exec bash ${FAKE_CLAUDE}`);
+  await waitFor(
+    () => seen.agents.get(pane)?.herdr.agent === "claude",
+    "the stand-in",
+  );
+  const session = crypto.randomUUID();
+  const file = join(TRANSCRIPT_DIR, `${session}.jsonl`);
+  const line = (type: "user" | "assistant", text: string) =>
+    `${JSON.stringify({ type, timestamp: new Date().toISOString(), message: { role: type, content: text } })}\n`;
+  mkdirSync(TRANSCRIPT_DIR, { recursive: true });
+  await Bun.write(
+    file,
+    line("user", "Echo what I type.") + line("assistant", "I will."),
+  );
+  await herdr(
+    "pane",
+    "report-agent-session",
+    pane,
+    "--source",
+    "herdr:claude",
+    "--agent",
+    "claude",
+    "--agent-session-id",
+    session,
+  );
+  await waitFor(
+    () => seen.agents.get(pane)?.herdr.agent_session?.value === session,
+    "the session",
+  );
+
+  const api = (action: string) =>
+    new URL(`api/agents/local/${pane}/${action}`, base);
+  const post = (action: string, body: object) =>
+    fetch(api(action), {
+      method: "POST",
+      headers: { Origin: base.origin, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  // A transcript read can change the agent's last activity, so an update of
+  // the agent may come between the messages that the test waits for.
+  const live: { message: LiveMessage; id: string | undefined }[] = [];
+  const find = (type: LiveMessage["type"]) =>
+    live.find((m) => m.message.type === type);
+  const res = await fetch(api("live"), { signal: sse.signal });
+  if (!res.body) throw new Error("no live body");
+  const ended = readEvents<LiveMessage>(res.body, (message, id) =>
+    live.push({ message, id }),
+  );
+
+  await waitFor(() => find("page") !== undefined, "the page");
+  expect(live[0]?.message).toMatchObject({
+    type: "agent",
+    agent: { herdr: { pane_id: pane } },
+  });
+  expect(find("page")).toMatchObject({
+    id: `${session} ${statSync(file).size}`,
+    message: {
+      session,
+      page: {
+        before: null,
+        entries: [
+          { kind: "prompt", text: "Echo what I type." },
+          { kind: "reply", text: "I will." },
+        ],
+      },
+    },
+  });
+
+  appendFileSync(file, line("assistant", "Done."));
+  await waitFor(() => find("entries") !== undefined, "the new entry");
+  expect(find("entries")).toMatchObject({
+    id: `${session} ${statSync(file).size}`,
+    message: { entries: [{ kind: "reply", text: "Done." }] },
+  });
+
+  expect((await post("prompt", { text: "hello claude" })).status).toBe(200);
+  // The recent lines may hold ANSI escape sequences for colors.
+  await waitFor(async () => {
+    const screen = await (await fetch(api("screen?source=recent"))).json();
+    return (screen as { text: string }).text.includes("got: hello claude");
+  }, "the prompt in the recent lines");
+
+  // Closing the agent ends the stream, and with it the transcript's follower.
+  expect(
+    (await post("close", await (await fetch(api("close"))).json())).status,
+  ).toBe(200);
+  await ended;
+  expect(live.at(-1)?.message).toMatchObject({ type: "agent", agent: null });
 }, 40_000);
