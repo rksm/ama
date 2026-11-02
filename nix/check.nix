@@ -1,0 +1,27 @@
+# Starts the packaged executable and fetches the page and its script. Herdr
+# is missing in the build sandbox, so the server shows no agents, but it
+# must still serve the page. This also catches a stripped executable.
+{
+  runCommand,
+  curl,
+  herdr-dashboard,
+}:
+runCommand "herdr-dashboard-check"
+  {
+    nativeBuildInputs = [
+      curl
+      herdr-dashboard
+    ];
+  }
+  ''
+    export HOME=$TMPDIR
+    herdr-dashboard --port 4780 &
+    url=http://127.0.0.1:4780
+    curl -sSf --retry 30 --retry-connrefused --retry-delay 1 $url/ > page.html
+    grep '<title>Herdr Agents</title>' page.html
+    script=$(grep -o '<script[^>]* src="/[^"]*"' page.html | sed 's/.* src="//; s/"$//')
+    curl -sSf "$url$script" -o script.js
+    test -s script.js
+    kill %1
+    touch $out
+  ''

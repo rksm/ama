@@ -4,7 +4,7 @@
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
   outputs =
-    { nixpkgs, ... }:
+    { self, nixpkgs }:
     let
       forAllSystems = nixpkgs.lib.genAttrs [
         "x86_64-linux"
@@ -13,9 +13,18 @@
       ];
     in
     {
-      # Placeholder: step 7 of BRIEF.org adds packages.default here, with a
-      # fixed-output derivation for node_modules if the project has runtime
-      # dependencies by then, and homeManagerModules.default.
+      packages = forAllSystems (system: {
+        default = nixpkgs.legacyPackages.${system}.callPackage ./nix/package.nix { };
+      });
+
+      homeManagerModules.default = import ./nix/module.nix self;
+
+      # `nix flake check` builds the package and checks that it serves the page.
+      checks = forAllSystems (system: {
+        default = nixpkgs.legacyPackages.${system}.callPackage ./nix/check.nix {
+          herdr-dashboard = self.packages.${system}.default;
+        };
+      });
 
       devShells = forAllSystems (
         system:

@@ -25,13 +25,12 @@ Run all commands in the nix dev shell. Direnv loads it, or prefix a command with
 - Run `just check` (types, lint, formatting) and `just test` before each commit.
 - Run `just smoke` after changes to the Herdr client or the live state. It runs the dashboard against a throwaway Herdr session.
 - Run `just fmt` to fix formatting.
+- Run `nix flake check` after changes to the build, the dependencies, or `nix/`. It builds the package and checks that the executable serves the page.
 - Run `just --list` for the other recipes: `dev`, `build`, `serve`.
 
-Tools belong in `flake.nix`. `package.json` holds only libraries and type packages. Add a dependency only when it pays off. The version of `@types/bun` matches the Bun version from the flake. After `nix flake update`, run `bun add -d @types/bun@$(bun --version)`.
+Tools belong in `flake.nix`. `package.json` holds only libraries and type packages. Add a dependency only when it pays off. The version of `@types/bun` matches the Bun version from the flake. After `nix flake update`, run `bun add -d @types/bun@$(bun --version)`. After a change to the runtime dependencies, `nix build` fails on the hash of `node_modules`. Put the hash that it reports into `nix/package.nix`.
 
 ## Layout
-
-Folders marked "planned" do not exist yet. Create each one in the step that needs it.
 
 - `src/main.ts`: the entry point. It reads the flags and their environment variables and starts the server.
 - `src/herdr/`: the Herdr client. `client.ts` sends requests and holds subscriptions through `herdr remote-api-bridge`, locally or over SSH. `targets.ts` lists the targets: this machine and the enabled saved machines.
@@ -39,7 +38,7 @@ Folders marked "planned" do not exist yet. Create each one in the step that need
 - `src/page/`: the page. HTML, CSS, and plain TypeScript with DOM code, without a UI framework. Bun bundles it through the HTML import in `server.ts`.
 - `src/ai/`: `transcript.ts` reads an agent's transcript and returns its last activity and an excerpt. `summary.ts` asks Codex for the summaries and checks the answer. See [The AI module](#the-ai-module).
 - `src/summarize.ts`: summarizes agents without the server, for manual runs and effort comparisons. Run it with `just summarize`.
-- `nix/` (planned, step 7): the package and the home-manager module.
+- `nix/`: `package.nix` builds the executable, `module.nix` is the home-manager module with the systemd user service, and `check.nix` is the check that `nix flake check` runs.
 - `docs/`: notes in Org mode. `effort.org` compares the reasoning efforts `low` and `none`.
 
 Tests sit next to the code they test, as `*.test.ts`. Test data sits in a `fixtures/` folder inside the module folder. The smoke test is `test/smoke.ts`. Its name keeps it out of `just test`.
