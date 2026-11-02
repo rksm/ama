@@ -6,6 +6,7 @@ import type { Server } from "bun";
 import type { Effort } from "../ai/summary.ts";
 import * as transcripts from "../conversation/read.ts";
 import * as herdr from "../herdr/client.ts";
+import closedPage from "../page/closed.html";
 import conversationPage from "../page/conversation.html";
 import page from "../page/index.html";
 import {
@@ -163,6 +164,7 @@ export function serve(options: ServeOptions): Server<undefined> {
     routes: {
       "/": page,
       "/agents/:machine/:pane": conversationPage,
+      "/closed": closedPage,
       "/api/state": (req, server) =>
         checkHost(req, server.port, tailnet) ?? Response.json(store.state()),
       "/api/agents": (req, server) =>

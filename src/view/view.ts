@@ -547,7 +547,10 @@ export interface SessionJson {
  * "2026-09-03T08-06-08-442Z_01a0664d-….jsonl", the ID is the part of the file
  * name after the last "_".
  */
-export function shortSession({ kind, value }: AgentSession): string {
+export function shortSession({
+  kind,
+  value,
+}: Pick<AgentSession, "kind" | "value">): string {
   const id =
     kind === "path"
       ? (value

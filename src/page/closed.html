@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'"
+    />
+    <title>Recently closed agents</title>
+    <link rel="stylesheet" href="./closed.css" />
+    <script type="module" src="./closed.ts"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Recently closed agents</h1>
+      <p class="sub">
+        Agents that left Herdr in the last 365 days, newest first, with what the dashboard knew about them then. New
+        ones show after a reload.
+      </p>
+      <p id="notice" class="notice" role="status"></p>
+
+      <div class="toolbar">
+        <a href="/">← All agents</a>
+        <div class="field">
+          <span>Machine</span>
+          <select id="machine"></select>
+        </div>
+        <div class="field search">
+          <input
+            type="search"
+            id="q"
+            aria-label="Search"
+            placeholder="Search work, next step, title, name, workspace, tab, cwd"
+          />
+        </div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Closed</th>
+            <th>Workspace</th>
+            <th>Agent</th>
+            <th>What it worked on</th>
+            <th>Last activity</th>
+            <th>State and next step</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+
+      <footer>
+        <span id="count"></span>
+        <button type="button" class="button" id="older" hidden>Load older</button>
+      </footer>
+    </main>
+  </body>
+</html>

@@ -370,7 +370,8 @@ button.copy {
 button.copy:hover code {
   outline: 1px solid var(--border);
 }
-button.copy[data-copied]::after {
+/* A copy button says "Copied" for a second. An icon button widens to say it. */
+button[data-copied]::after {
   content: "Copied";
   margin-left: 4px;
   font-size: 11px;
@@ -506,6 +507,10 @@ button.refresh,
   height: 22px;
   padding: 0;
   vertical-align: middle;
+}
+.icon[data-copied] {
+  width: auto;
+  padding: 0 6px;
 }
 .icon svg {
   width: 14px;

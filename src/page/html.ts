@@ -1,0 +1,75 @@
+// The HTML pieces that the overview and the page of closed agents share.
+// Text from Herdr, a transcript, or a summary goes in through esc or fmt.
+
+import type { Link } from "../ai/summary.ts";
+import { STATUS, type Status, webLinks } from "../view/view.ts";
+
+export const esc = (s: unknown) =>
+  String(s).replace(
+    /[&<>"]/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c,
+  );
+
+/** Escapes text and shows `backticks` as code, as the one-off page did. */
+export const fmt = (s: string) =>
+  esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
+
+export function badge(status: Status): string {
+  return `<span class="badge s-${status}">${STATUS[status].label}</span>`;
+}
+
+/**
+ * A summary's "State and next step": the next step, its web links, the line
+ * `ran` that says when the summary ran, and the outdated mark.
+ */
+export function noteHtml(
+  next: string,
+  links: Link[],
+  ran: string,
+  outdated: boolean,
+): string {
+  const shown = webLinks(links)
+    .map(
+      (l) =>
+        `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>`,
+    )
+    // The space lets a long list of links wrap between links.
+    .join(" ");
+  const mark = outdated
+    ? `<span class="tag" title="The agent did something after this summary.">outdated</span>`
+    : "";
+  return `${fmt(next || "—")}${shown ? `<div class="links">${shown}</div>` : ""}<div class="ran">${esc(ran)}${mark}</div>`;
+}
+
+// Line icons drawn in the text color, so they follow the theme. style.css sizes and strokes them.
+const ICONS = {
+  refresh: `<path d="M20 12a8 8 0 1 1-2.34-5.66L20 9"/><path d="M20 4v5h-5"/>`,
+  focus: `<circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>`,
+  prompt: `<path d="M4 5h16v11H9l-5 4z"/>`,
+  close: `<path d="M6 6l12 12M18 6 6 18"/>`,
+  // Ends a process, unlike the X, which only hides something.
+  power: `<path d="M12 3v8"/><path d="M6.34 6.34a8 8 0 1 0 11.32 0"/>`,
+  // A page with lines: the agent's conversation.
+  page: `<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h6"/>`,
+  // Two sheets: copies something.
+  copy: `<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>`,
+};
+
+/** A button that shows only an icon. Its label is both the tooltip and the name for screen readers. */
+export function iconButton(
+  icon: keyof typeof ICONS,
+  label: string,
+  attrs: string,
+): string {
+  return `<button type="button" class="icon" title="${esc(label)}" aria-label="${esc(label)}" ${attrs}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[icon]}</svg></button>`;
+}
+
+/** A link that looks like an icon button. It is a real link, so a middle click opens it in a new tab. */
+export function iconLink(
+  icon: keyof typeof ICONS,
+  label: string,
+  href: string,
+  attrs = "",
+): string {
+  return `<a class="icon" href="${esc(href)}" title="${esc(label)}" aria-label="${esc(label)}" ${attrs}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[icon]}</svg></a>`;
+}

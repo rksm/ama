@@ -32,12 +32,12 @@ import {
   type Status,
   shortSession,
   statusOf,
-  webLinks,
   when,
   workspaceFilterStands,
 } from "../view/view.ts";
 import { act, agentUrl, createAgentPanel } from "./agent-panel.ts";
 import { soloChip, toggleGroup } from "./clicks.ts";
+import { badge, esc, fmt, iconButton, iconLink, noteHtml } from "./html.ts";
 import { moves } from "./motion.ts";
 
 // Another site could load the dashboard in an invisible frame and trick
@@ -176,18 +176,6 @@ function save(): void {
 // ---------------------------------------------------------------------------
 // Rendering
 
-const esc = (s: unknown) =>
-  String(s).replace(
-    /[&<>"]/g,
-    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c,
-  );
-/** Escapes text and shows `backticks` as code, as the one-off page did. */
-const fmt = (s: string) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
-
-function badge(status: Status): string {
-  return `<span class="badge s-${status}">${STATUS[status].label}</span>`;
-}
-
 function rowHtml(row: Row): string {
   const { herdr, progress, error, outdated } = row.agent;
   const stored = row.agent.summary;
@@ -198,23 +186,18 @@ function rowHtml(row: Row): string {
     stale ? "stale" : "",
     row.target.status === "offline" ? "offline" : "",
   ].join(" ");
-  const links = webLinks(summary?.links ?? [])
-    .map(
-      (l) =>
-        `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>`,
-    )
-    // The space lets a long list of links wrap between links.
-    .join(" ");
   // Without a summary, the terminal title is the best hint: Claude sets it to the session's topic.
   const work = summary
     ? fmt(summary.work)
     : `<span class="muted">${esc(herdr.terminal_title_stripped || "—")}</span>`;
-  const note = summary
-    ? `${fmt(summary.next || "—")}${links ? `<div class="links">${links}</div>` : ""}`
+  const note = stored
+    ? noteHtml(
+        stored.summary.next,
+        stored.summary.links,
+        `summarized ${age(stored.ranAt, Date.now())} in ${(stored.runMs / 1000).toFixed(1)} s`,
+        outdated,
+      )
     : `<span class="muted">not summarized</span>`;
-  const ran = stored
-    ? `<div class="ran">summarized ${age(stored.ranAt, Date.now())} in ${(stored.runMs / 1000).toFixed(1)} s${outdated ? `<span class="tag" title="The agent did something after this summary.">outdated</span>` : ""}</div>`
-    : "";
   const failed = error
     ? `<div class="error">Refresh failed: ${esc(error)}</div>`
     : "";
@@ -241,7 +224,7 @@ function rowHtml(row: Row): string {
     <td data-label="Pane" class="pane">${copyButton("copy-pane", id, "Copy pane ID", herdr.pane_id, `<code>${esc(herdr.pane_id)}</code>`)}${sessionLine}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}</td>
     <td data-label="What it works on">${work}</td>
     <td data-label="Last activity" class="when">${date}${stale ? `<span class="tag">stale</span>` : ""}</td>
-    <td data-label="State and next step" class="note">${note}${ran}${failed}</td>
+    <td data-label="State and next step" class="note">${note}${failed}</td>
     <td data-label="Actions" class="actions">${conversationLink(row)} ${iconButton("focus", "Focus this agent in Herdr", `data-act="focus" ${ids}`)} ${iconButton("prompt", answerOrPrompt, `data-act="open" ${ids}`)} ${refreshButton("Refresh this agent's summary", progress, `data-act="refresh" ${ids}`)} ${iconButton("power", "Close this agent", `data-act="close" ${ids}`)}</td>
   </tr>`;
 }
@@ -291,38 +274,17 @@ function workspaceHtml(row: Row | undefined): string {
   return ` ${refreshButton("Refresh this workspace's summaries", workspace?.progress, `data-act="refresh-workspace" ${ids}`)}${line}${failed}`;
 }
 
-// Line icons drawn in the text color, so they follow the theme. style.css sizes and strokes them.
-const ICONS = {
-  refresh: `<path d="M20 12a8 8 0 1 1-2.34-5.66L20 9"/><path d="M20 4v5h-5"/>`,
-  focus: `<circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>`,
-  prompt: `<path d="M4 5h16v11H9l-5 4z"/>`,
-  close: `<path d="M6 6l12 12M18 6 6 18"/>`,
-  // Ends a process, unlike the X, which only hides something.
-  power: `<path d="M12 3v8"/><path d="M6.34 6.34a8 8 0 1 0 11.32 0"/>`,
-  // A page with lines: the agent's conversation.
-  page: `<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h6"/>`,
-};
-
-/** A button that shows only an icon. Its label is both the tooltip and the name for screen readers. */
-function iconButton(
-  icon: keyof typeof ICONS,
-  label: string,
-  attrs: string,
-): string {
-  return `<button type="button" class="icon" title="${esc(label)}" aria-label="${esc(label)}" ${attrs}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[icon]}</svg></button>`;
-}
-
-/**
- * The link to the agent's conversation page. It is a real link, so a middle
- * click opens it in a new tab. Its data-act and data-id let a render put the
- * focus back on it.
- */
+/** The link to the agent's conversation page. Its data-act and data-id let a render put the focus back on it. */
 function conversationLink(row: Row): string {
   const { label } = row.target;
   const pane = row.agent.herdr.pane_id;
   const href = `/agents/${encodeURIComponent(label)}/${encodeURIComponent(pane)}`;
-  const title = "Open the conversation";
-  return `<a class="icon" href="${esc(href)}" title="${title}" aria-label="${title}" data-act="conversation" data-id="${esc(`${row.target.id}/${pane}`)}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.page}</svg></a>`;
+  return iconLink(
+    "page",
+    "Open the conversation",
+    href,
+    `data-act="conversation" data-id="${esc(`${row.target.id}/${pane}`)}"`,
+  );
 }
 
 /** A Refresh button. It is off while its summary waits or runs, and its icon spins while the summary runs. */

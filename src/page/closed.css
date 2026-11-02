@@ -1,0 +1,28 @@
+/* The page of recently closed agents. style.css holds the colors, themes, table, tags, and buttons it shares with the overview.
+   The import puts it first, so the rules here win over it. */
+@import "./style.css";
+
+/* A day's header row. */
+tr.day td {
+  background: var(--surface-2);
+  font-weight: 600;
+}
+/* The smaller lines under a cell's first line, such as the tab, the session, and the cwd. */
+.detail {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+/* The search box is the page's main control, so it takes the rest of the toolbar. */
+.field.search {
+  flex-grow: 1;
+}
+.field.search input {
+  width: 100%;
+}
