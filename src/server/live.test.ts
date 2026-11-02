@@ -199,7 +199,8 @@ test("a failing read backs off, though the closed subscription ends later", asyn
   await Bun.sleep(200);
 
   expect(view()?.error).toBe("snapshot broke");
-  // The waits are 10, 20, 40, and 80 ms, so at most 5 attempts fit in 200 ms.
+  // The waits are 10, 20, 40, and 80 ms, so 5 attempts fit in 200 ms. The
+  // limit allows one more for a slow machine; without backoff there are hundreds.
   const attempts = herdr.calls.filter((c) => c === "subscribe").length;
   expect(attempts).toBeLessThanOrEqual(6);
 });

@@ -93,6 +93,7 @@ export function follow(
       wake();
     });
 
+    // Deadlines use performance.now(): unlike Date.now(), a clock change does not move it.
     let nextPoll = 0;
     while (reason === undefined && !isStopped) {
       if (stale) {
@@ -100,14 +101,14 @@ export function follow(
         store.applySnapshot(target.id, await client.snapshot(target));
         store.setStatus(target.id, "online");
         reachedOnline = true;
-        nextPoll = Date.now() + options.pollMs;
-      } else if (Date.now() >= nextPoll) {
+        nextPoll = performance.now() + options.pollMs;
+      } else if (performance.now() >= nextPoll) {
         store.applyAgents(target.id, await client.listAgents(target));
-        nextPoll = Date.now() + options.pollMs;
+        nextPoll = performance.now() + options.pollMs;
       }
       // An event, the end, or stop() during the reads above has no pause to wake, so check before pausing.
       if (!stale && reason === undefined && !isStopped) {
-        await pause(Math.max(0, nextPoll - Date.now()));
+        await pause(Math.max(0, nextPoll - performance.now()));
       }
     }
     return reason ?? "stopped";
@@ -136,11 +137,11 @@ export function follow(
         MAX_RETRY_MS,
       );
       const status = reachedOnline ? "connecting" : "offline";
-      const retryAt = Date.now() + delay;
-      store.setStatus(target.id, status, reason, retryAt);
+      store.setStatus(target.id, status, reason, Date.now() + delay);
       // The subscription that just closed may still call wake() when it ends.
-      while (!isStopped && Date.now() < retryAt) {
-        await pause(retryAt - Date.now());
+      const retryAt = performance.now() + delay;
+      while (!isStopped && performance.now() < retryAt) {
+        await pause(retryAt - performance.now());
       }
     }
   }
