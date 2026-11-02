@@ -25,7 +25,8 @@ These come from Herdr 0.9.5 and its source. Robert's fork is at =~/projects/ai/h
 - Socket path :: the default session uses =~/.config/herdr/herdr.sock=. A named session uses =~/.config/herdr/sessions/<name>/herdr.sock=. Herdr resolves the target in this order: ~--session~ flag, ~HERDR_SOCKET_PATH~, ~HERDR_SESSION~, default session. ~herdr session list --json~ lists sessions with ~running~ and ~socket_path~.
 - Robert's session :: on storm, the running session is named ~storm~. The default session is not running.
 - Framing :: newline-delimited JSON, one request per connection. A request is ~{"id", "method", "params"}~. A reply is ~{"id", "result"}~ or ~{"id", "error": {"code", "message"}}~. A second request on the same connection fails.
-- Methods the dashboard needs :: ~session.snapshot~, ~agent.list~, ~agent.read~, ~agent.prompt~, ~agent.send_keys~, ~agent.focus~, ~events.subscribe~, ~ping~.
+- Methods the dashboard needs :: ~session.snapshot~, ~agent.list~, ~agent.read~, ~agent.prompt~, ~agent.send_keys~, ~agent.focus~, ~pane.close~, ~events.subscribe~, ~ping~.
+- Closing :: Herdr has no call that closes an agent. ~pane.close {pane_id}~ closes a pane and ends its process. Herdr then closes the pane's tab when it was the tab's last pane, and the tab's workspace when that was its last tab. An unknown pane gives ~pane_not_found~. ~session.snapshot~ has ~panes~ with their ~tab_id~, and ~tabs~ with their ~workspace_id~.
 
 ** Snapshot
 
@@ -191,6 +192,7 @@ Output per workspace: one line. A second, cheap Codex call writes it from the ag
 - Prompt :: a text box and a Send button per agent. The server calls ~agent.prompt~ without waiting. The live status then shows the result.
 - Answer a dialog :: for a blocked agent, show the pane's visible text (~agent.read~, ~source: visible~) and buttons for common keys: Enter, Esc, y, n, 1 to 4, up, down. Also allow typed keys. The server calls ~agent.send_keys~.
 - Focus :: a button that calls ~agent.focus~.
+- Close :: an icon button, "Close this agent". Closing ends the agent's process, so the button only opens a confirmation. The page first asks the server what closing takes with it. The confirmation names the agent and its pane, its tab when the pane is the tab's only pane, and its workspace when that tab is the workspace's last tab. Cancel has the focus, and Escape cancels. On Close, the server checks again that the pane holds the same agent: the same program and the same session as the confirmation named. Then it calls ~pane.close~, and Herdr closes the tab and the workspace by itself. When another agent, or none, holds the pane, the server answers 409 and closes nothing. Herdr answers one request per connection, so a takeover between that check and the close stays possible. There is no CLI command for it.
 
 Actions work for remote agents too, through the bridge.
 
@@ -213,6 +215,8 @@ Protect the actions. A page on another site can send requests to ~localhost~, an
 | POST | ~/api/agents/<machine>/<pane>/prompt~ | ~{text}~ |
 | POST | ~/api/agents/<machine>/<pane>/keys~ | ~{keys}~ |
 | POST | ~/api/agents/<machine>/<pane>/focus~ | |
+| GET | ~/api/agents/<machine>/<pane>/close~ | the agent's program, session, and name, and the tab and workspace that close with it |
+| POST | ~/api/agents/<machine>/<pane>/close~ | ~{agent, session}~ as the GET returned; 409 when the pane holds another agent now |
 
 Every route with data checks the ~Host~ header first, so a page cannot read it through DNS rebinding. The page and its files hold no data. The routes that change something also check ~Origin~ and take only JSON (see [[*Agent actions]]).
 

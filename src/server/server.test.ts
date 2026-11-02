@@ -189,6 +189,8 @@ test("every route with data refuses another Host", async () => {
     ["/api/events", "GET"],
     ["/api/settings", "POST"],
     ["/api/agents/local/w1:p1/screen", "GET"],
+    ["/api/agents/local/w1:p1/close", "GET"],
+    ["/api/agents/local/w1:p1/close", "POST"],
     ["/api/refresh", "POST"],
   ] as const) {
     const res = await fetch(`${base}${path}`, {

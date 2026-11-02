@@ -11,6 +11,7 @@ The page replaces a one-off page at `~/Documents/workspace/reports/2026-10-31_he
 - Always give `herdr` a subcommand. Bare `herdr` starts the TUI.
 - The dashboard's code, its tests, and your manual test runs only read from Robert's running Herdr session (`storm`) and from agent-1. They never send input to, close, or restart existing workspaces, tabs, or agents there. Tests use a throwaway named session.
 - That rule does not forbid agent workflows that Robert asks for, such as reviewers started through Herdr. Such a workflow creates its own tabs, and it prompts and closes only those.
+- The Close action ends an agent's process. Tests and manual checks, browser checks too, close only stand-in agents in a throwaway session.
 - Run `herdr server stop` only for your own test session.
 - Bind the server to `127.0.0.1` only.
 - Deploy the NixOS change only after Robert confirms it.
@@ -87,3 +88,4 @@ When an agent has no transcript, the AI module returns no excerpt. The server th
 - To stop a process you started, find it by its port (`ss -ltnp`) or keep its PID. `pkill -f PATTERN` also matches the shell that runs the command, and kills it.
 - `Bun.serve` closes a request after 10 s without traffic, and Bun's `fetch` gives up after 5 minutes without traffic. A long request, such as a refresh with `wait`, calls `server.timeout(req, 0)` on the server and passes `timeout: false` to `fetch`.
 - `nix build` and `nix flake check` see only the files that git tracks. Stage a new file before you run them.
+- Herdr takes a reported session (`herdr pane report-agent-session`) only for an agent it knows. A stand-in run as `exec -a claude …` and reported with `--source herdr:claude --agent claude --agent-session-id ID` gets one; an `omp` stand-in does not. The first report sticks.

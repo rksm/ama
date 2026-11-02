@@ -401,6 +401,7 @@ td.actions {
   white-space: nowrap;
 }
 .panel button,
+.confirm button,
 button.refresh,
 button.icon {
   font: inherit;
@@ -561,6 +562,26 @@ tr.group .error {
 }
 #panel-result:empty {
   display: none;
+}
+
+.confirm {
+  width: min(480px, calc(100vw - 32px));
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px;
+}
+.confirm::backdrop {
+  background: rgb(0 0 0 / 0.4);
+}
+.confirm ul {
+  padding-left: 20px;
+}
+.confirm button.danger {
+  color: var(--surface);
+  background: var(--blocked);
+  border-color: var(--blocked);
 }
 
 footer {

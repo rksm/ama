@@ -51,6 +51,12 @@ export interface Snapshot {
   agents: HerdrAgent[];
 }
 
+/** A snapshot with its layout: which pane sits in which tab, and which tab in which workspace. */
+export interface LayoutSnapshot extends Snapshot {
+  tabs: (HerdrTab & { workspace_id: string })[];
+  panes: { pane_id: string; tab_id: string }[];
+}
+
 /** One Herdr session and the way to reach it. */
 export interface Target {
   /** "local", or the id of a saved machine. */
@@ -110,18 +116,21 @@ export async function request(
   }
 }
 
-export async function snapshot(target: Target): Promise<Snapshot> {
+export async function snapshot(target: Target): Promise<LayoutSnapshot> {
   const result = expectType(
     await request(target, "session.snapshot"),
     "session_snapshot",
   );
-  const snap = result.snapshot as Snapshot;
+  const snap = result.snapshot as LayoutSnapshot;
   if (
     !Array.isArray(snap?.workspaces) ||
     !Array.isArray(snap.tabs) ||
+    !Array.isArray(snap.panes) ||
     !Array.isArray(snap.agents)
   ) {
-    throw new Error("session.snapshot: workspaces, tabs, or agents missing");
+    throw new Error(
+      "session.snapshot: workspaces, tabs, panes, or agents missing",
+    );
   }
   return snap;
 }
@@ -188,6 +197,14 @@ export async function focusAgent(
     await request(target, "agent.focus", { target: paneId }),
     "agent_info",
   );
+}
+
+/**
+ * Closes a pane and ends its process. Herdr closes the pane's tab with its
+ * last pane, and the tab's workspace with its last tab.
+ */
+export async function closePane(target: Target, paneId: string): Promise<void> {
+  expectType(await request(target, "pane.close", { pane_id: paneId }), "ok");
 }
 
 /**

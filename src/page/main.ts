@@ -2,6 +2,7 @@
 // Server-Sent Events, and renders the view of src/view/view.ts with the
 // filters of the one-off page. The filters also live in the page's URL.
 
+import type { ClosePlan } from "../server/actions.ts";
 import type {
   AgentView,
   Change,
@@ -239,7 +240,7 @@ function rowHtml(row: Row): string {
     <td data-label="What it works on">${work}</td>
     <td data-label="Last activity" class="when">${date}${stale ? `<span class="tag">stale</span>` : ""}</td>
     <td data-label="State and next step" class="note">${note}${ran}${failed}</td>
-    <td data-label="Actions" class="actions">${iconButton("focus", "Focus this agent in Herdr", `data-act="focus" ${ids}`)} ${iconButton("prompt", answerOrPrompt, `data-act="open" ${ids}`)} ${refreshButton("Refresh this agent's summary", progress, `data-act="refresh" ${ids}`)}</td>
+    <td data-label="Actions" class="actions">${iconButton("focus", "Focus this agent in Herdr", `data-act="focus" ${ids}`)} ${iconButton("prompt", answerOrPrompt, `data-act="open" ${ids}`)} ${refreshButton("Refresh this agent's summary", progress, `data-act="refresh" ${ids}`)} ${iconButton("close", "Close this agent", `data-act="close" ${ids}`)}</td>
   </tr>`;
 }
 
@@ -639,7 +640,7 @@ function agentUrl(machine: string, pane: string, action: string): string {
 async function act(
   machine: string,
   pane: string,
-  action: "prompt" | "keys" | "focus",
+  action: "prompt" | "keys" | "focus" | "close",
   body: object = {},
 ): Promise<string | undefined> {
   try {
@@ -758,6 +759,7 @@ byId("rows").addEventListener("click", async (e) => {
   }
   if (!pane) return;
   if (action === "open") return openPanel(machine, pane);
+  if (action === "close") return askClose(machine, pane);
   if (action === "refresh") {
     return refresh({ scope: "agent", machine, pane_id: pane });
   }
@@ -785,6 +787,58 @@ async function copy(button: HTMLElement): Promise<void> {
 }
 
 byId("refresh-all").addEventListener("click", () => refresh({ scope: "all" }));
+
+// ---------------------------------------------------------------------------
+// Closing an agent ends its process, so a click only asks. The dialog names
+// what goes, and the server closes the pane only while it holds that agent.
+
+const closeDialog = byId<HTMLDialogElement>("close-dialog");
+/** The agent the open close dialog asks about. */
+let closing: { machine: string; pane: string; plan: ClosePlan } | null = null;
+
+async function askClose(machine: string, pane: string): Promise<void> {
+  let plan: ClosePlan;
+  try {
+    const res = await fetch(agentUrl(machine, pane, "close"));
+    const reply = await res.json();
+    if (!res.ok) throw new Error(reply.error ?? `HTTP ${res.status}`);
+    plan = reply;
+  } catch (err) {
+    byId("notice").textContent =
+      `Close failed: ${err instanceof Error ? err.message : err}`;
+    return;
+  }
+  // A slow answer for another row must not change an open dialog.
+  if (closeDialog.open) return;
+  closing = { machine, pane, plan };
+  const where = targets.get(machine)?.info.label ?? machine;
+  const who = `${plan.agent ?? "unknown"} agent${plan.name ? ` "${plan.name}"` : ""}`;
+  const items = [`the ${who} in pane ${plan.pane} on ${where}`];
+  if (plan.tab)
+    items.push(`tab "${plan.tab.label}", since the pane is its only pane`);
+  if (plan.workspace)
+    items.push(
+      `workspace "${plan.workspace.label}", since the tab is its last tab`,
+    );
+  byId("close-items").innerHTML = items
+    .map((item) => `<li>${esc(item)}</li>`)
+    .join("");
+  closeDialog.returnValue = "";
+  closeDialog.showModal();
+}
+
+// The dialog's form closes it: "close" from the Close button, "" from Cancel or Escape.
+closeDialog.addEventListener("close", async () => {
+  const asked = closing;
+  closing = null;
+  if (!asked || closeDialog.returnValue !== "close") return;
+  const { machine, pane, plan } = asked;
+  const error = await act(machine, pane, "close", {
+    agent: plan.agent,
+    session: plan.session,
+  });
+  if (error) byId("notice").textContent = `Closing ${pane} failed: ${error}`;
+});
 
 // Hiding a banner only hides the banner. The machine's agents and the machine filter stay.
 byId("banners").addEventListener("click", (e) => {
@@ -817,7 +871,8 @@ async function refresh(request: object): Promise<void> {
 
 byId("panel-close").addEventListener("click", closePanel);
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && panel) closePanel();
+  // Escape in the close dialog cancels only the dialog.
+  if (e.key === "Escape" && panel && !closeDialog.open) closePanel();
 });
 byId("panel-reload").addEventListener("click", loadScreen);
 byId("panel-keybuttons").addEventListener("click", (e) => {

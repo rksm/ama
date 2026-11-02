@@ -7,7 +7,8 @@
 // its own session.
 //
 // It also runs the CLI against the dashboard: GET /api/agents, and a refresh
-// that waits for its summary.
+// that waits for its summary. At the end, it closes two stand-in agents of
+// its own: one alone in its tab, and one next to a shell.
 //
 // The agent is a stand-in. Herdr prompts only agents it knows, and only while
 // it sees their process in the pane, so the stand-in runs bash under the name
@@ -26,6 +27,8 @@ import type { AgentsJson } from "../src/view/view.ts";
 
 const SESSION = `hd-smoke-${process.pid}`;
 const FAKE_AGENT = join(tmpdir(), `${SESSION}-agent.sh`);
+// Herdr takes a reported session only for an agent it knows, such as claude.
+const FAKE_CLAUDE = join(tmpdir(), `${SESSION}-claude.sh`);
 const STATE_DIR = join(tmpdir(), `${SESSION}-state`);
 
 // Every command names the test session with --session, which wins over the
@@ -152,6 +155,7 @@ async function readEvents(body: ReadableStream<Uint8Array>) {
 
 afterAll(async () => {
   rmSync(FAKE_AGENT, { force: true });
+  rmSync(FAKE_CLAUDE, { force: true });
   rmSync(STATE_DIR, { recursive: true, force: true });
   sse.abort();
   await dashboard?.stop();
@@ -407,4 +411,116 @@ test("the CLI and GET /api/agents show the agent, and a refresh waits for its su
   const bad = await cli("agents", "--machine", "nowhere");
   expect(bad.code).toBe(2);
   expect(bad.stderr).toContain('no machine "nowhere"');
+}, 40_000);
+
+test("closing an agent closes its pane, and its tab when it was alone there", async () => {
+  const base = dashboard?.url;
+  if (!base) throw new Error("no dashboard");
+  const created = (
+    await herdr("workspace", "create", "--cwd", "/tmp", "--label", "close")
+  ).result;
+  const workspaceId = created.workspace.workspace_id;
+  const loneTab = created.tab.tab_id;
+  const lone = created.root_pane.pane_id;
+  const pairTab = (
+    await herdr(
+      "tab",
+      "create",
+      "--workspace",
+      workspaceId,
+      "--cwd",
+      "/tmp",
+      "--label",
+      "pair",
+      "--no-focus",
+    )
+  ).result;
+  const shell = pairTab.root_pane.pane_id;
+  const paired = (
+    await herdr("pane", "split", shell, "--direction", "right", "--no-focus")
+  ).result.pane.pane_id;
+  await Bun.write(
+    FAKE_CLAUDE,
+    `exec -a claude bash -c 'while IFS= read -r line; do echo "got: $line"; done'\n`,
+  );
+  for (const pane of [lone, paired]) {
+    await herdr("pane", "run", pane, `exec bash ${FAKE_CLAUDE}`);
+  }
+  await waitFor(
+    () =>
+      [lone, paired].every((p) => seen.agents.get(p)?.herdr.agent === "claude"),
+    "the stand-ins",
+  );
+  for (const pane of [lone, paired]) {
+    await herdr(
+      "pane",
+      "report-agent-session",
+      pane,
+      "--source",
+      "herdr:claude",
+      "--agent",
+      "claude",
+      "--agent-session-id",
+      `smoke-${pane}`,
+    );
+  }
+  await waitFor(
+    () =>
+      [lone, paired].every(
+        (p) => seen.agents.get(p)?.herdr.agent_session?.value === `smoke-${p}`,
+      ),
+    "the sessions",
+  );
+
+  const url = (pane: string) => new URL(`api/agents/local/${pane}/close`, base);
+  const ask = async (pane: string) => (await fetch(url(pane))).json();
+  const close = (pane: string, body: object) =>
+    fetch(url(pane), {
+      method: "POST",
+      headers: { Origin: base.origin, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  // Alone in its tab: the tab goes too, and the workspace keeps its other tab.
+  const lonePlan = await ask(lone);
+  expect(lonePlan).toMatchObject({
+    agent: "claude",
+    session: `smoke-${lone}`,
+    tab: { id: loneTab },
+    workspace: null,
+  });
+  const other = await close(lone, { agent: "claude", session: "someone-else" });
+  expect(other.status).toBe(409);
+  const closed = await close(lone, {
+    agent: lonePlan.agent,
+    session: lonePlan.session,
+  });
+  expect(closed.status).toBe(200);
+
+  // Next to a shell: only the pane goes.
+  const pairPlan = await ask(paired);
+  expect([pairPlan.tab, pairPlan.workspace]).toEqual([null, null]);
+  const closedPair = await close(paired, {
+    agent: pairPlan.agent,
+    session: pairPlan.session,
+  });
+  expect(closedPair.status).toBe(200);
+
+  const snap = (await herdr("api", "snapshot")).result.snapshot as {
+    workspaces: { workspace_id: string }[];
+    tabs: { tab_id: string }[];
+    panes: { pane_id: string }[];
+  };
+  const panes = snap.panes.map((p) => p.pane_id);
+  expect(panes).toContain(shell);
+  expect(panes).not.toContain(lone);
+  expect(panes).not.toContain(paired);
+  const tabs = snap.tabs.map((t) => t.tab_id);
+  expect(tabs).toContain(pairTab.tab.tab_id);
+  expect(tabs).not.toContain(loneTab);
+  expect(snap.workspaces.map((w) => w.workspace_id)).toContain(workspaceId);
+  await waitFor(
+    () => !seen.agents.has(lone) && !seen.agents.has(paired),
+    "the closed agents to leave the page",
+  );
 }, 40_000);
