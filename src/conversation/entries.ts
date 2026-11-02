@@ -1,0 +1,142 @@
+// The entries of an agent's conversation: one shape for every transcript
+// format, so the page renders only this. A parser per format (claude.ts,
+// codex.ts, pi.ts, grok.ts) turns one transcript line into items. read.ts
+// places them in the file and clips them for the page.
+//
+// Transcripts only grow, so the byte offset of a line names its entries for
+// good. It is their ID, the cursor for older pages, and the ID of each live
+// event.
+//
+// The page imports this file, so it uses no Bun or DOM APIs.
+
+/** What a parser makes of one transcript line, in the order of the line. */
+export type Item = { time: string | null } & (
+  | { kind: "prompt"; text: string; queued: boolean; images: Image[] }
+  /** Markdown. `final` is false for a progress note, such as Codex's commentary. */
+  | { kind: "reply"; text: string; final: boolean }
+  /** Only thinking with text. Signature-only or encrypted thinking makes no item. */
+  | { kind: "thinking"; text: string }
+  /**
+   * A tool call. `title` is a short line for the collapsed call, such as the
+   * command or the file path. `input` is the readable input: a command, a
+   * path, or pretty JSON.
+   */
+  | { kind: "call"; id: string; tool: string; title: string; input: string }
+  /** A tool's result, matched to its call by `id`. `diff` is a unified diff of a file edit. */
+  | {
+      kind: "result";
+      id: string;
+      output: string;
+      error: boolean;
+      diff: string | null;
+      images: Image[];
+    }
+  /** A mark in the conversation: a compaction (`text` holds the summary), an interruption, a new session, a changed Pi branch. */
+  | { kind: "divider"; label: string; text: string }
+  /** Context the agent's program injected: system reminders, hook output, skill text. The page hides it unless asked. */
+  | { kind: "context"; label: string; text: string }
+  /** A transcript line too large to send with its page. The entry route loads it. */
+  | { kind: "large"; label: string; bytes: number }
+);
+
+export type Entry = Item & {
+  /** The byte offset of the entry's transcript line. */
+  at: number;
+  /** The entry's place in its line: a Claude line can hold several blocks. */
+  n: number;
+  /** The length of the longest text before clip() cut it, when it did. */
+  clipped?: number;
+};
+
+export interface Image {
+  mime: string;
+  /** The decoded size. */
+  bytes: number;
+  /** A data URL, or null for a type the page does not show. */
+  data: string | null;
+}
+
+/** Image types the page shows. SVG can carry script, so it is not one of them. */
+const IMAGE_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+]);
+
+/** An image from base64 data, as the transcripts store it. */
+export function image(mime: string, base64: string): Image {
+  const bytes = Math.floor((base64.length * 3) / 4);
+  const shown = IMAGE_TYPES.has(mime) && /^[A-Za-z0-9+/]*={0,2}$/.test(base64);
+  return { mime, bytes, data: shown ? `data:${mime};base64,${base64}` : null };
+}
+
+/** An image from a data URL, as Codex stores it. */
+export function imageFromUrl(url: string): Image | null {
+  const match = url.match(/^data:([^;,]+);base64,(.*)$/s);
+  return match ? image(match[1] ?? "", match[2] ?? "") : null;
+}
+
+/**
+ * The entry for a line that the reader cut, so it does not parse. Its label
+ * names the `type` fields at the start of the line, such as "response_item
+ * custom_tool_call_output", and its time comes from there too.
+ */
+export function largeItem(start: string, bytes: number): Item {
+  const types = [...start.slice(0, 600).matchAll(/"type":"([^"]{1,60})"/g)]
+    .map((m) => m[1])
+    .slice(0, 3);
+  const time = start.slice(0, 600).match(/"timestamp":"([^"]{1,40})"/)?.[1];
+  return {
+    kind: "large",
+    label: types.join(" ") || "transcript line",
+    bytes,
+    time: time ?? null,
+  };
+}
+
+export const CLIP_CHARS = 4_000;
+const HALF = CLIP_CHARS / 2;
+const TITLE_CHARS = 200;
+
+/**
+ * Cuts each text longer than CLIP_CHARS to its first and last 2,000
+ * characters, for the page. Image data stays: the reader already cut lines
+ * above 1 MB.
+ */
+export function clip(entry: Entry): Entry {
+  let clipped: number | undefined;
+  const cut = (text: string) => {
+    if (text.length <= CLIP_CHARS) return text;
+    clipped = Math.max(clipped ?? 0, text.length);
+    return `${text.slice(0, HALF)}\n[…]\n${text.slice(-HALF)}`;
+  };
+  let out: Entry;
+  switch (entry.kind) {
+    case "prompt":
+    case "reply":
+    case "thinking":
+    case "divider":
+    case "context":
+      out = { ...entry, text: cut(entry.text) };
+      break;
+    case "call":
+      // A title is one line. Some one-line commands run to many kB.
+      out = {
+        ...entry,
+        title: entry.title.slice(0, TITLE_CHARS),
+        input: cut(entry.input),
+      };
+      break;
+    case "result":
+      out = {
+        ...entry,
+        output: cut(entry.output),
+        diff: entry.diff === null ? null : cut(entry.diff),
+      };
+      break;
+    case "large":
+      out = entry;
+  }
+  return clipped === undefined ? out : { ...out, clipped };
+}

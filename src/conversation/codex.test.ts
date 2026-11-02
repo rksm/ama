@@ -1,0 +1,383 @@
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { codexItems } from "./codex.ts";
+import { image } from "./entries.ts";
+
+const fixtures = join(import.meta.dir, "fixtures", "codex");
+
+// Invented lines in the shapes of real ones. A test finds a line by its
+// "fixture" label, which real lines lack. Lines without a label must make
+// no items.
+function lines(file: string): Record<string, unknown>[] {
+  const text = readFileSync(join(fixtures, file), "utf8");
+  return text
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+}
+
+const paginated = lines("paginated.jsonl");
+const legacy = lines("legacy.jsonl");
+
+/** The items of the labeled line, with the line before it as `previous`. */
+function items(rollout: Record<string, unknown>[], label: string) {
+  const i = rollout.findIndex((l) => l.fixture === label);
+  if (i === -1) throw new Error(`no fixture line ${label}`);
+  return codexItems(rollout[i], rollout[i - 1]);
+}
+
+const PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+test("bookkeeping, injected context, and the response items that repeat items make nothing", () => {
+  for (const rollout of [paginated, legacy]) {
+    rollout.forEach((line, i) => {
+      if (line.fixture) return;
+      expect(codexItems(line, rollout[i - 1])).toEqual([]);
+    });
+  }
+});
+
+test("paginated: a prompt, with the pasted image from the line before", () => {
+  expect(items(paginated, "prompt")).toEqual([
+    {
+      kind: "prompt",
+      text: "[Image #1] The cart badge covers the logo.",
+      queued: false,
+      images: [image("image/png", PNG)],
+      time: "2026-11-01T10:00:08.000Z",
+    },
+  ]);
+});
+
+test("paginated: commentary is a progress note, a final answer is final", () => {
+  expect(items(paginated, "commentary")).toMatchObject([
+    {
+      kind: "reply",
+      text: "I'll look for the badge styles first.",
+      final: false,
+    },
+  ]);
+  expect(items(paginated, "final")).toMatchObject([
+    {
+      kind: "reply",
+      text: "The badge sits 4px lower now, and the cart tests pass.",
+      final: true,
+    },
+  ]);
+});
+
+test("paginated: only reasoning with a summary is thinking", () => {
+  expect(items(paginated, "reasoning-summary")).toMatchObject([
+    {
+      kind: "thinking",
+      text: "**Checking the layout**\n\nThe badge sits above the logo.",
+    },
+  ]);
+});
+
+test("paginated: a command, its folder, and its output", () => {
+  expect(items(paginated, "command")).toEqual([
+    {
+      kind: "call",
+      id: "call_c1",
+      tool: "shell",
+      title: "rg -n badge src",
+      input: "# in /home/dev/shop\nrg -n badge src",
+      time: "2026-11-01T10:00:13.000Z",
+    },
+    {
+      kind: "result",
+      id: "call_c1",
+      output: "src/cart.css:12:.badge { top: 0; }\n",
+      error: false,
+      diff: null,
+      images: [],
+      time: "2026-11-01T10:00:13.000Z",
+    },
+  ]);
+});
+
+test("paginated: a command that exits with an error, titled by its first line", () => {
+  expect(items(paginated, "command-failed")).toMatchObject([
+    { kind: "call", title: "npm test -- cart" },
+    { kind: "result", output: "1 failing: the badge overlaps\n", error: true },
+  ]);
+});
+
+test("paginated: a file change is one unified diff, renames and new and deleted files too", () => {
+  const paths = [
+    "/home/dev/shop/src/cart.css",
+    "/home/dev/shop/src/util.ts → /home/dev/shop/src/helpers.ts",
+    "/home/dev/shop/src/badge.css",
+    "/home/dev/shop/src/old.css",
+  ];
+  expect(items(paginated, "file-change")).toMatchObject([
+    {
+      kind: "call",
+      id: "call_f1",
+      tool: "patch",
+      title: paths.join(", "),
+      input: paths.join("\n"),
+    },
+    {
+      kind: "result",
+      id: "call_f1",
+      output:
+        "Success. Updated the following files:\nM src/cart.css\nM src/helpers.ts\nA src/badge.css\nD src/old.css\n",
+      error: false,
+      diff: [
+        "--- /home/dev/shop/src/cart.css",
+        "+++ /home/dev/shop/src/cart.css",
+        "@@ -12 +12 @@",
+        "-.badge { top: 0; }",
+        "+.badge { top: 4px; }",
+        "--- /home/dev/shop/src/util.ts",
+        "+++ /home/dev/shop/src/helpers.ts",
+        "@@ -1 +1 @@",
+        "-export const a = 1;",
+        "+export const a = 2;",
+        "--- /dev/null",
+        "+++ /home/dev/shop/src/badge.css",
+        "@@ -0,0 +1,3 @@",
+        "+.badge {",
+        "+  right: 0;",
+        "+}",
+        "--- /home/dev/shop/src/old.css",
+        "+++ /dev/null",
+        "@@ -1,1 +0,0 @@",
+        "-.old {}",
+        "",
+      ].join("\n"),
+    },
+  ]);
+});
+
+test("paginated: an MCP call with its arguments, its result, and its images", () => {
+  expect(items(paginated, "mcp")).toMatchObject([
+    {
+      kind: "call",
+      id: "call_m1",
+      tool: "linear.get_issue",
+      title: '{"id":"SHOP-12","includeComments":false}',
+      input: '{\n  "id": "SHOP-12",\n  "includeComments": false\n}',
+    },
+    {
+      kind: "result",
+      id: "call_m1",
+      output: "SHOP-12: The badge covers the logo",
+      error: false,
+      images: [image("image/png", PNG)],
+    },
+  ]);
+});
+
+test("paginated: a failed MCP call shows its error", () => {
+  expect(items(paginated, "mcp-failed")).toMatchObject([
+    { kind: "call", tool: "linear.save_comment" },
+    { kind: "result", output: "tool call failed: timed out", error: true },
+  ]);
+});
+
+test("paginated: a viewed image shows its path, and the script's output shows the image", () => {
+  expect(items(paginated, "image-view")).toEqual([
+    {
+      kind: "call",
+      id: "call_v1",
+      tool: "view_image",
+      title: "/home/dev/shop/shots/cart.png",
+      input: "/home/dev/shop/shots/cart.png",
+      time: "2026-11-01T10:00:24.000Z",
+    },
+  ]);
+  expect(items(paginated, "script-images")).toEqual([
+    {
+      kind: "call",
+      id: "call_s2",
+      tool: "exec",
+      title: "1 image",
+      input: "",
+      time: "2026-11-01T10:00:25.000Z",
+    },
+    {
+      kind: "result",
+      id: "call_s2",
+      output: "Script completed\nWall time 0.2 seconds\nOutput:\n\ncart.png",
+      error: false,
+      diff: null,
+      images: [image("image/png", PNG)],
+      time: "2026-11-01T10:00:25.000Z",
+    },
+  ]);
+});
+
+test("paginated: a web search with its results, and a sleep", () => {
+  expect(items(paginated, "web-search")).toMatchObject([
+    {
+      kind: "call",
+      id: "ws_1",
+      tool: "web_search",
+      title: "css badge covers logo",
+    },
+    {
+      kind: "result",
+      id: "ws_1",
+      output:
+        "z-index - CSS\nhttps://developer.mozilla.org/en-US/docs/Web/CSS/z-index\n\nStacking contexts\nhttps://example.org/stacking",
+    },
+  ]);
+  expect(items(paginated, "sleep")).toMatchObject([
+    { kind: "call", tool: "sleep", title: "30 s" },
+  ]);
+});
+
+test("paginated: subagent activity and messages between agents are context", () => {
+  expect(items(paginated, "subagent")).toMatchObject([
+    { kind: "context", label: "Subagent started", text: "/root/reviewer" },
+  ]);
+  expect(items(paginated, "agent-message")).toMatchObject([
+    {
+      kind: "context",
+      label: "Message from /root/reviewer",
+      text: "The badge fix looks right.",
+    },
+  ]);
+  expect(items(paginated, "collab")).toMatchObject([
+    { kind: "context", label: "Subagent wait" },
+  ]);
+});
+
+test("a compaction shows once, with its message when it has one", () => {
+  expect(items(paginated, "compacted")).toMatchObject([
+    {
+      kind: "divider",
+      label: "Compacted",
+      text: "The badge moved 4px down. The cart tests pass.",
+    },
+  ]);
+  expect(items(legacy, "compacted")).toMatchObject([
+    { kind: "divider", label: "Compacted", text: "" },
+  ]);
+});
+
+test("an interruption and a rollback are dividers", () => {
+  expect(items(paginated, "aborted")).toMatchObject([
+    { kind: "divider", label: "Interrupted", text: "" },
+  ]);
+  expect(items(paginated, "rolled-back")).toMatchObject([
+    { kind: "divider", label: "Rolled back", text: "2 turns" },
+  ]);
+});
+
+test("paginated: an unknown item shows as a note", () => {
+  expect(items(paginated, "unknown")).toMatchObject([
+    {
+      kind: "context",
+      label: "HookRun",
+      text: '{\n  "type": "HookRun",\n  "id": "hook_1",\n  "hook": "stop",\n  "status": "completed"\n}',
+    },
+  ]);
+});
+
+test("legacy: prompts with images, replies, reasoning, and plans", () => {
+  expect(items(legacy, "prompt")).toEqual([
+    {
+      kind: "prompt",
+      text: "Add a coupon field to the checkout.",
+      queued: false,
+      images: [image("image/png", PNG)],
+      time: "2026-08-01T09:00:06.000Z",
+    },
+  ]);
+  expect(items(legacy, "commentary")).toMatchObject([
+    { kind: "reply", text: "I'll find the checkout form.", final: false },
+  ]);
+  expect(items(legacy, "final")).toMatchObject([
+    { kind: "reply", final: true },
+  ]);
+  expect(items(legacy, "reasoning")).toMatchObject([
+    { kind: "thinking", text: "**Finding the checkout form**" },
+  ]);
+  expect(items(legacy, "plan")).toMatchObject([
+    {
+      kind: "reply",
+      text: "1. Add the field.\n2. Check the code on submit.",
+      final: true,
+    },
+  ]);
+});
+
+test("legacy: a shell call, and its output with an error in the header", () => {
+  expect(items(legacy, "shell-call")).toEqual([
+    {
+      kind: "call",
+      id: "call_l1",
+      tool: "shell",
+      title: "npm run lint",
+      input: "# in /home/dev/shop\nnpm run lint",
+      time: "2026-08-01T09:00:11.000Z",
+    },
+  ]);
+  expect(items(legacy, "shell-output")).toMatchObject([
+    {
+      kind: "result",
+      id: "call_l1",
+      output: expect.stringContaining('npm error Missing script: "lint"'),
+      error: true,
+    },
+  ]);
+});
+
+test("legacy: a script and its output with images", () => {
+  expect(items(legacy, "script-call")).toMatchObject([
+    {
+      kind: "call",
+      id: "call_s1",
+      tool: "exec",
+      title: 'const r = await tools.exec_command({cmd: "ls src"});',
+    },
+  ]);
+  expect(items(legacy, "script-output")).toMatchObject([
+    {
+      kind: "result",
+      id: "call_s1",
+      output:
+        "Script completed\nWall time 0.4 seconds\nOutput:\n\ncart.ts\ncheckout.ts\n",
+      error: false,
+      images: [image("image/png", PNG)],
+    },
+  ]);
+});
+
+test("legacy: a patch is titled by its files", () => {
+  expect(items(legacy, "patch-call")).toMatchObject([
+    {
+      kind: "call",
+      id: "call_p1",
+      tool: "patch",
+      title: "src/checkout.ts, src/coupon.ts",
+      input: expect.stringMatching(/^\*\*\* Begin Patch\n/),
+    },
+  ]);
+  expect(items(legacy, "patch-output")).toMatchObject([
+    { kind: "result", id: "call_p1", error: false, diff: null },
+  ]);
+});
+
+test("legacy: an MCP tool by its server, and arguments that do not parse as text", () => {
+  expect(items(legacy, "mcp-call")).toMatchObject([
+    { kind: "call", tool: "linear.get_issue", title: '{"id":"SHOP-31"}' },
+  ]);
+  expect(items(legacy, "mcp-output")).toMatchObject([
+    { kind: "result", id: "call_m1", output: "SHOP-31: Coupon field" },
+  ]);
+  expect(items(legacy, "bad-arguments")).toMatchObject([
+    {
+      kind: "call",
+      tool: "update_plan",
+      title: "{not json",
+      input: "{not json",
+    },
+  ]);
+});

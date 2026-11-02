@@ -1,0 +1,252 @@
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { claudeItems } from "./claude.ts";
+import { image } from "./entries.ts";
+
+const fixtures = join(import.meta.dir, "fixtures", "claude");
+
+function lines(file: string): Record<string, unknown>[] {
+  const text = readFileSync(join(fixtures, file), "utf8");
+  return text
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+}
+
+const conversation = lines("conversation.jsonl");
+
+/** The items of the fixture line with this uuid. */
+function items(uuid: string) {
+  const line = conversation.find((l) => l.uuid === uuid);
+  if (!line) throw new Error(`no fixture line ${uuid}`);
+  return claudeItems(line, undefined);
+}
+
+const PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+test("a typed prompt", () => {
+  expect(items("typed-prompt")).toEqual([
+    {
+      kind: "prompt",
+      text: "Add a retry to the upload client.",
+      queued: false,
+      images: [],
+      time: "2026-11-01T09:00:00.000Z",
+    },
+  ]);
+});
+
+test("a prompt with a pasted image", () => {
+  expect(items("prompt-image")).toEqual([
+    {
+      kind: "prompt",
+      text: "[Image #1] The button overlaps the footer.",
+      queued: false,
+      images: [image("image/png", PNG)],
+      time: "2026-11-01T09:01:00.000Z",
+    },
+  ]);
+});
+
+test("a skill command shows as /name args", () => {
+  expect(items("skill-command")).toMatchObject([
+    { kind: "prompt", text: "/review src/upload.ts", queued: false },
+  ]);
+});
+
+test("a prompt typed while the agent works is queued", () => {
+  expect(items("queued-prompt")).toEqual([
+    {
+      kind: "prompt",
+      text: "Also log each retry.",
+      queued: true,
+      images: [],
+      time: "2026-11-01T09:00:18.000Z",
+    },
+  ]);
+});
+
+test("thinking with text", () => {
+  // Thinking with only a signature, the most common kind, is in no-items.jsonl.
+  expect(items("thinking")).toEqual([
+    {
+      kind: "thinking",
+      text: "The client sends each upload once. A retry belongs in send().",
+      time: "2026-11-01T09:00:05.000Z",
+    },
+  ]);
+});
+
+test("text before a tool call is a progress note, text that ends the turn is final", () => {
+  expect(items("progress")).toEqual([
+    {
+      kind: "reply",
+      text: "I'll look at the recent commits first.",
+      final: false,
+      time: "2026-11-01T09:00:06.000Z",
+    },
+  ]);
+  expect(items("final-reply")).toMatchObject([
+    {
+      kind: "reply",
+      text: "Uploads now retry three times, and each retry is logged.",
+      final: true,
+    },
+  ]);
+});
+
+test("tool calls get a short title and a readable input", () => {
+  expect(items("bash-call")).toEqual([
+    {
+      kind: "call",
+      id: "toolu_demo_bash",
+      tool: "Bash",
+      title: "Show recent commits",
+      input: "git log --oneline -3\ngit status --short",
+      time: "2026-11-01T09:00:07.000Z",
+    },
+  ]);
+  // Without a description, the command's first line.
+  expect(items("bash-call-plain")).toMatchObject([
+    { title: "cat > notes.txt <<'EOF'" },
+  ]);
+  const path = "/home/demo/app/src/upload.ts";
+  expect(items("edit-call")).toMatchObject([
+    { tool: "Edit", title: path, input: path },
+  ]);
+  expect(items("write-call")).toMatchObject([
+    {
+      tool: "Write",
+      title: "/home/demo/app/src/retry.ts",
+      input: expect.stringMatching(/^export async function retry<T>/),
+    },
+  ]);
+  expect(items("read-call")).toMatchObject([
+    {
+      tool: "Read",
+      title: "/home/demo/app/shot.png",
+      input: '{\n  "file_path": "/home/demo/app/shot.png"\n}',
+    },
+  ]);
+  // Another tool: its first short string field, and pretty JSON.
+  const input = {
+    body: "Uploads fail on flaky networks.\nAdd a retry.",
+    title: "Retry failed uploads",
+    team: "WEB",
+  };
+  expect(items("mcp-call")).toMatchObject([
+    {
+      tool: "mcp__tracker__create_issue",
+      title: "Retry failed uploads",
+      input: JSON.stringify(input, null, 2),
+    },
+  ]);
+});
+
+test("a tool result keeps its output as it is", () => {
+  expect(items("bash-result")).toEqual([
+    {
+      kind: "result",
+      id: "toolu_demo_bash",
+      output: "a1b2c3d Add the upload client\n M src/upload.ts",
+      error: false,
+      diff: null,
+      images: [],
+      time: "2026-11-01T09:00:08.000Z",
+    },
+  ]);
+});
+
+test("an edit's result carries its patch as a unified diff, a new file none", () => {
+  expect(items("edit-result")).toMatchObject([
+    {
+      id: "toolu_demo_edit",
+      output:
+        "The file /home/demo/app/src/upload.ts has been updated successfully.",
+      diff: [
+        "@@ -10,3 +10,3 @@",
+        " export function upload(file: File) {",
+        "-  return send(file);",
+        "+  return retry(() => send(file), 3);",
+        " }",
+      ].join("\n"),
+    },
+  ]);
+  expect(items("write-result")).toMatchObject([
+    { id: "toolu_demo_write", diff: null },
+  ]);
+});
+
+test("a tool result with an image", () => {
+  expect(items("image-result")).toMatchObject([
+    { id: "toolu_demo_read", output: "", images: [image("image/png", PNG)] },
+  ]);
+});
+
+test("a failed tool result", () => {
+  expect(items("failed-result")).toMatchObject([
+    {
+      id: "toolu_demo_mcp",
+      output: "Error: the tracker is offline.\nTry again later.",
+      error: true,
+      diff: null,
+    },
+  ]);
+});
+
+test("injected text is context, labeled by its leading tag", () => {
+  const context = (uuid: string) =>
+    items(uuid).map((i) => (i.kind === "context" ? i.label : i.kind));
+  expect(context("reminder")).toEqual(["system-reminder"]);
+  expect(context("skill-text")).toEqual(["context"]);
+  expect(context("task-notification")).toEqual(["task-notification"]);
+  expect(context("queued-notification")).toEqual(["task-notification"]);
+  // An older line without an origin, known by its text.
+  expect(context("peer-message")).toEqual(["context"]);
+  expect(items("local-command")).toEqual([
+    {
+      kind: "context",
+      label: "local-command-stdout",
+      text: "<local-command-stdout>Set model to Opus</local-command-stdout>",
+      time: "2026-11-01T09:05:00.000Z",
+    },
+  ]);
+});
+
+test("dividers for a compaction, an interruption, and an API error", () => {
+  expect(items("compact-summary")).toEqual([
+    {
+      kind: "divider",
+      label: "Compacted",
+      text: "This session is being continued from a previous conversation that ran out of context.\n\nSummary:\n1. The user asked for a retry in the upload client.",
+      time: "2026-11-01T09:07:00.000Z",
+    },
+  ]);
+  expect(items("interrupted")).toEqual([
+    {
+      kind: "divider",
+      label: "Interrupted",
+      text: "",
+      time: "2026-11-01T09:06:00.000Z",
+    },
+  ]);
+  expect(items("api-error")).toEqual([
+    {
+      kind: "divider",
+      label: "API error",
+      text: "API Error: 429 Rate limited. Try again later.",
+      time: "2026-11-01T09:08:00.000Z",
+    },
+  ]);
+});
+
+test("bookkeeping, signature-only thinking, synthetic replies, and sidechains make no items", () => {
+  for (const line of lines("no-items.jsonl")) {
+    expect({ line, items: claudeItems(line, undefined) }).toEqual({
+      line,
+      items: [],
+    });
+  }
+});

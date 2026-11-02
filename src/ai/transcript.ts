@@ -84,9 +84,39 @@ ${head}
 echo
 echo '${TAIL_START}'
 ${tail}`;
-  // A stuck command would otherwise hold a refresh slot for good. Every wait
-  // races this deadline: after a kill, a child of `sh`, or the shared SSH
-  // master of a remote machine, can keep the pipes open.
+  const text = await runScript(script, ssh, signal);
+  if (text === null) return NO_TRANSCRIPT;
+
+  const split = text.indexOf(`\n${TAIL_START}\n`);
+  const messages = format.parse(parseLines(text.slice(split + 1)));
+  const first = format
+    .parse(parseLines(text.slice(0, Math.max(split, 0))))
+    .find((m) => m.role === "user");
+  // The excerpt keeps the last few prompts. The first one needs no second copy when it is one of them.
+  const kept = messages.filter((m) => m.role === "user").slice(-PROMPT_COUNT);
+  const inExcerpt = kept.some(
+    (m) => m.text === first?.text && m.time === first.time,
+  );
+  return {
+    lastActivity: latestTime(messages),
+    excerpt: buildExcerpt(messages),
+    firstPrompt: first && !inExcerpt ? clip(first.text, PROMPT_CHARS) : null,
+  };
+}
+
+/**
+ * Runs a transcript script here, or on a remote machine through `ssh`, and
+ * returns its output. The script exits with 1 when it finds no transcript:
+ * then the answer is null.
+ */
+export async function runScript(
+  script: string,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  // A stuck command would otherwise hold a refresh slot or a request for
+  // good. Every wait races this deadline: after a kill, a child of `sh`, or
+  // the shared SSH master of a remote machine, can keep the pipes open.
   const deadline = AbortSignal.any([
     AbortSignal.timeout(READ_TIMEOUT_MS),
     ...(signal ? [signal] : []),
@@ -113,28 +143,13 @@ ${tail}`;
   ]);
   const [text, stderr] = await Promise.race([output, late]);
   const code = await Promise.race([proc.exited, late]);
-  if (code === 1) return NO_TRANSCRIPT;
+  if (code === 1) return null;
   if (code !== 0) {
     throw new Error(
       `reading the transcript failed (${code}): ${stderr.trim()}`,
     );
   }
-
-  const split = text.indexOf(`\n${TAIL_START}\n`);
-  const messages = format.parse(parseLines(text.slice(split + 1)));
-  const first = format
-    .parse(parseLines(text.slice(0, Math.max(split, 0))))
-    .find((m) => m.role === "user");
-  // The excerpt keeps the last few prompts. The first one needs no second copy when it is one of them.
-  const kept = messages.filter((m) => m.role === "user").slice(-PROMPT_COUNT);
-  const inExcerpt = kept.some(
-    (m) => m.text === first?.text && m.time === first.time,
-  );
-  return {
-    lastActivity: latestTime(messages),
-    excerpt: buildExcerpt(messages),
-    firstPrompt: first && !inExcerpt ? clip(first.text, PROMPT_CHARS) : null,
-  };
+  return text;
 }
 
 const READ_TIMEOUT_MS = 30_000;
@@ -221,7 +236,7 @@ type ClaudeEntry = {
 // escapes, reminders, interruptions, messages from other Claude sessions,
 // and the summary after a compaction. A local command such as /copy or
 // /model starts with <command-name> and never reaches the agent.
-const CLAUDE_INJECTED =
+export const CLAUDE_INJECTED =
   /^(<(task-notification|local-command-[a-z]+|bash-[a-z]+|system-reminder|command-name)>|\[Request interrupted|This session is being continued|Another Claude session sent a message)/;
 
 export function claudeMessages(entries: ClaudeEntry[]): Message[] {
@@ -427,6 +442,6 @@ function clip(text: string, max: number): string {
   return `${head}\n[…]\n${tail}`;
 }
 
-function shellQuote(s: string): string {
+export function shellQuote(s: string): string {
   return `'${s.replaceAll("'", `'\\''`)}'`;
 }

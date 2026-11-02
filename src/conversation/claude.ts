@@ -1,0 +1,250 @@
+// The entries of a Claude Code transcript line. See entries.ts for the model.
+// The conversation lives in user and assistant lines, queued_command
+// attachments, and local_command system lines. The other lines are
+// bookkeeping: titles, modes, file history, API requests, hooks, turn times.
+
+import { CLAUDE_INJECTED } from "../ai/transcript.ts";
+import { type Image, type Item, image } from "./entries.ts";
+
+type Content = string | Block[];
+
+type Block =
+  | { type: "text"; text: string }
+  | { type: "thinking"; thinking: string }
+  | {
+      type: "tool_use";
+      id: string;
+      name: string;
+      input: Record<string, unknown>;
+    }
+  | {
+      type: "tool_result";
+      tool_use_id: string;
+      content?: Content;
+      is_error?: boolean;
+    }
+  | {
+      type: "image";
+      source: { type: string; media_type: string; data: string };
+    };
+
+type Hunk = {
+  oldStart: number;
+  oldLines: number;
+  newStart: number;
+  newLines: number;
+  /** Each starts with " ", "-", or "+". */
+  lines: string[];
+};
+
+type Line = {
+  type?: string;
+  subtype?: string;
+  timestamp?: string;
+  isMeta?: boolean;
+  isSidechain?: boolean;
+  isCompactSummary?: boolean;
+  isApiErrorMessage?: boolean;
+  origin?: { kind?: string } | null;
+  /** A system line's text. */
+  content?: string;
+  message?: { model?: string; stop_reason?: string | null; content?: Content };
+  /** An object, or a string for some errors, which has no patch either. */
+  toolUseResult?: { structuredPatch?: Hunk[] } | null;
+  attachment?: {
+    type?: string;
+    commandMode?: string;
+    origin?: { kind?: string } | null;
+    prompt?: Content;
+  };
+};
+
+/** The items of one parsed transcript line. Claude needs no `previous`. */
+export function claudeItems(line: unknown, _previous: unknown): Item[] {
+  const e = line as Line;
+  const time = e.timestamp ?? null;
+  // Old versions wrote subagent work into the main transcript. Newer ones
+  // give each subagent its own file.
+  if (e.isSidechain) return [];
+  if (e.type === "assistant") return assistantItems(e, time);
+  if (e.type === "user") return userItems(e, time);
+  // Prompts typed while the agent works, and task notifications that arrive
+  // meanwhile, reach the agent as queued commands. No user line repeats them.
+  if (e.type === "attachment" && e.attachment?.type === "queued_command") {
+    const { prompt, commandMode, origin } = e.attachment;
+    const { text, images } = textAndImages(prompt);
+    if (commandMode === "prompt" && origin?.kind === "human") {
+      return [
+        { kind: "prompt", text: text.trim(), queued: true, images, time },
+      ];
+    }
+    return [context(text, time)];
+  }
+  // A local command, such as /model, and its output.
+  if (e.type === "system" && e.subtype === "local_command" && e.content) {
+    return [context(e.content, time)];
+  }
+  // The isCompactSummary user line marks a compaction, so its system
+  // compact_boundary line makes no item.
+  return [];
+}
+
+function assistantItems(e: Line, time: string | null): Item[] {
+  const blocks = blocksOf(e.message?.content);
+  // An API error is a <synthetic> line too.
+  if (e.isApiErrorMessage) {
+    const { text } = textAndImages(blocks);
+    return [{ kind: "divider", label: "API error", text: text.trim(), time }];
+  }
+  // Claude writes "No response requested." as <synthetic> when Herdr
+  // restores a session.
+  if (e.message?.model === "<synthetic>") return [];
+  // Claude writes each block of a message as a line of its own, and each
+  // line carries the stop reason of the whole message. Text in a message that
+  // goes on to call a tool is a progress note.
+  const final = e.message?.stop_reason !== "tool_use";
+  return blocks.flatMap((b): Item[] => {
+    if (b.type === "text" && b.text.trim()) {
+      return [{ kind: "reply", text: b.text.trim(), final, time }];
+    }
+    // Most thinking blocks hold only a signature.
+    if (b.type === "thinking" && b.thinking.trim()) {
+      return [{ kind: "thinking", text: b.thinking.trim(), time }];
+    }
+    if (b.type === "tool_use") return [callItem(b.id, b.name, b.input, time)];
+    return [];
+  });
+}
+
+function userItems(e: Line, time: string | null): Item[] {
+  const blocks = blocksOf(e.message?.content);
+  const items: Item[] = [];
+  for (const b of blocks) {
+    if (b.type !== "tool_result") continue;
+    const { text, images } = textAndImages(b.content);
+    items.push({
+      kind: "result",
+      id: b.tool_use_id,
+      output: text,
+      error: b.is_error === true,
+      // Claude writes one tool result per line, so the line's patch is its.
+      diff: unifiedDiff(e.toolUseResult?.structuredPatch),
+      images,
+      time,
+    });
+  }
+  const prompt = textAndImages(blocks);
+  const text = prompt.text.trim();
+  const images = prompt.images;
+  if (!text && images.length === 0) return items;
+  if (e.isCompactSummary) {
+    items.push({ kind: "divider", label: "Compacted", text, time });
+  } else if (text.startsWith("[Request interrupted")) {
+    items.push({ kind: "divider", label: "Interrupted", text: "", time });
+  } else if (
+    // Newer versions mark who sent a prompt; older lines have no origin.
+    e.isMeta ||
+    (e.origin && e.origin.kind !== "human") ||
+    CLAUDE_INJECTED.test(text)
+  ) {
+    items.push(context(text, time));
+  } else if (text.startsWith("<command-message>")) {
+    // A skill command, shown as "/name args".
+    const name = text.match(/<command-name>(.*?)<\/command-name>/s)?.[1];
+    const args = text.match(/<command-args>(.*?)<\/command-args>/s)?.[1];
+    const command = `${name ?? ""} ${args ?? ""}`.trim();
+    items.push({ kind: "prompt", text: command, queued: false, images, time });
+  } else {
+    items.push({ kind: "prompt", text, queued: false, images, time });
+  }
+  return items;
+}
+
+/** Injected text, labeled by its leading tag, such as "system-reminder". */
+function context(text: string, time: string | null): Item {
+  const trimmed = text.trim();
+  const label = trimmed.match(/^<([a-z-]+)[\s>]/)?.[1] ?? "context";
+  return { kind: "context", label, text: trimmed, time };
+}
+
+// The short title and the readable input of common tools, as the fields of
+// their input that hold them. The title is the first field with text. Other
+// tools get their first short string field as the title, and pretty JSON as
+// the input. An edit's change shows as the diff of its result.
+const TOOLS: Record<string, { title: string[]; input?: string }> = {
+  Bash: { title: ["description", "command"], input: "command" },
+  Read: { title: ["file_path"] },
+  Edit: { title: ["file_path"], input: "file_path" },
+  // A new file has no diff, so its content is the input.
+  Write: { title: ["file_path"], input: "content" },
+  NotebookEdit: { title: ["notebook_path"] },
+  Glob: { title: ["pattern"] },
+  Grep: { title: ["pattern"] },
+  Agent: { title: ["description"] },
+  Task: { title: ["description"] },
+  WebFetch: { title: ["url"] },
+  WebSearch: { title: ["query"] },
+  Skill: { title: ["skill"] },
+  ToolSearch: { title: ["query"] },
+};
+
+function callItem(
+  id: string,
+  tool: string,
+  input: Record<string, unknown>,
+  time: string | null,
+): Item {
+  const known = TOOLS[tool];
+  const isText = (v: unknown): v is string =>
+    typeof v === "string" && v.trim() !== "";
+  const title = known
+    ? known.title.map((k) => input[k]).find(isText)
+    : Object.values(input)
+        .filter(isText)
+        .find((v) => v.length <= 100 && !v.includes("\n"));
+  const readable = known?.input ? input[known.input] : undefined;
+  return {
+    kind: "call",
+    id,
+    tool,
+    title: title?.trim().split("\n")[0] ?? "",
+    input:
+      typeof readable === "string" ? readable : JSON.stringify(input, null, 2),
+    time,
+  };
+}
+
+/** The hunks of an edit as a unified diff, or null without hunks. */
+function unifiedDiff(hunks: Hunk[] | undefined): string | null {
+  if (!hunks?.length) return null;
+  return hunks
+    .map((h) =>
+      [
+        `@@ -${h.oldStart},${h.oldLines} +${h.newStart},${h.newLines} @@`,
+        ...h.lines,
+      ].join("\n"),
+    )
+    .join("\n");
+}
+
+function blocksOf(content: Content | undefined): Block[] {
+  if (typeof content === "string") return [{ type: "text", text: content }];
+  return Array.isArray(content) ? content : [];
+}
+
+/** The text of the text blocks, untrimmed, and the images. */
+function textAndImages(content: Content | undefined): {
+  text: string;
+  images: Image[];
+} {
+  const blocks = blocksOf(content);
+  const text = blocks
+    .flatMap((b) => (b.type === "text" ? [b.text] : []))
+    .join("\n");
+  const images = blocks.flatMap((b) =>
+    b.type === "image" && b.source.type === "base64"
+      ? [image(b.source.media_type, b.source.data)]
+      : [],
+  );
+  return { text, images };
+}

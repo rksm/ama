@@ -1,0 +1,505 @@
+// The entries of a Codex rollout line. See entries.ts for the model.
+//
+// Codex writes a rollout in one of two shapes. Since 0.147 it writes
+// "paginated" rollouts: item_completed events hold the conversation, one
+// complete item each, such as a prompt, a reply, or a command with its
+// output. The response items next to them repeat it for the model, with code
+// mode's JavaScript, so the parser skips them. Only two kinds hold what no
+// item does: the images that a script returns, and messages from other
+// agents. Older "legacy" rollouts have no such items. Their user_message and
+// agent_message events hold the messages, and their response items are the
+// only record of tool calls.
+//
+// A parser sees one line, so the line must tell the shapes apart: each line
+// of a paginated rollout carries an `ordinal`, and no legacy line does. That
+// held for all 1.7 million lines on storm, from Codex 0.34 to 0.166.
+//
+// Both shapes mark a compaction with a compacted line, and then with a
+// ContextCompaction item or a context_compacted event. Only the compacted
+// line makes a divider, as it holds the message.
+
+import { type Image, type Item, image, imageFromUrl } from "./entries.ts";
+
+type Line = {
+  timestamp?: string;
+  ordinal?: number;
+  type?: string;
+  payload?: Payload;
+};
+
+/** The payload fields that the parser reads, of all line types. */
+type Payload = {
+  type?: string;
+  /** A user_message, agent_message, or compacted line's text. */
+  message?: string;
+  /** A user_message's images, as data URLs. */
+  images?: string[];
+  phase?: string;
+  /** An agent_reasoning event's text. */
+  text?: string;
+  num_turns?: number;
+  item?: TurnItem;
+  // Response items:
+  role?: string;
+  author?: string;
+  content?: Block[];
+  name?: string;
+  namespace?: string;
+  call_id?: string;
+  /** A function call's arguments, as JSON. */
+  arguments?: string;
+  /** A custom tool call's input, such as a patch or JavaScript. */
+  input?: string;
+  output?: string | Block[];
+};
+
+/** An item_completed item, a TurnItem in Codex. Its type names its fields. */
+type TurnItem = {
+  type?: string;
+  id?: string;
+  /** UserMessage and AgentMessage */
+  content?: Block[];
+  phase?: string;
+  /** Reasoning */
+  summary_text?: string[];
+  /** CommandExecution */
+  command?: string[];
+  cwd?: string;
+  aggregated_output?: string;
+  exit_code?: number | null;
+  status?: string;
+  /** FileChange, by path */
+  changes?: Record<string, FileChange>;
+  stdout?: string;
+  stderr?: string;
+  /** McpToolCall, and CollabAgentToolCall's tool */
+  server?: string;
+  tool?: string;
+  arguments?: unknown;
+  result?: { content?: Block[] } | null;
+  error?: { message?: string } | null;
+  /** ImageView */
+  path?: string;
+  /** Extension and SubAgentActivity */
+  kind?: string;
+  query?: string;
+  action?: unknown;
+  results?: { title?: string; url?: string }[];
+  durationMs?: number;
+  agent_path?: string;
+  /** Plan */
+  text?: string;
+};
+
+type Block = {
+  type?: string;
+  text?: string;
+  /** An input_image's data URL. */
+  image_url?: string;
+  /** An MCP image's base64 data. */
+  data?: string;
+  mimeType?: string;
+};
+
+type FileChange =
+  | { type: "add" | "delete"; content: string }
+  | { type: "update"; unified_diff: string; move_path: string | null };
+
+type Time = string | null;
+
+/**
+ * The items of one parsed transcript line. `previous` is the line before it
+ * in the file, or undefined.
+ */
+export function codexItems(line: unknown, previous: unknown): Item[] {
+  const { timestamp, ordinal, type, payload: p } = (line ?? {}) as Line;
+  if (!p) return [];
+  const time = timestamp ?? null;
+  if (type === "compacted") {
+    return [
+      { kind: "divider", label: "Compacted", text: p.message ?? "", time },
+    ];
+  }
+  if (type === "event_msg") {
+    return eventItems(p, previous as Line | undefined, time);
+  }
+  if (type !== "response_item") return [];
+  // A message from another agent, such as a subagent's report. No other line
+  // holds it.
+  if (p.type === "agent_message") {
+    const label = `Message from ${p.author ?? "an agent"}`;
+    return [{ kind: "context", label, text: textOf(p.content), time }];
+  }
+  if (ordinal === undefined) return legacyToolItems(p, time); // see the top
+  // The images that a script returns show only in its output.
+  if (p.type !== "custom_tool_call_output" && p.type !== "function_call_output")
+    return [];
+  const result = outputResult(p, time);
+  const count = result.images.length;
+  if (count === 0) return [];
+  const title = count === 1 ? "1 image" : `${count} images`;
+  return [
+    { kind: "call", id: result.id, tool: "exec", title, input: "", time },
+    result,
+  ];
+}
+
+function eventItems(
+  p: Payload,
+  previous: Line | undefined,
+  time: Time,
+): Item[] {
+  switch (p.type) {
+    case "item_completed":
+      return p.item ? turnItems(p.item, previous, time) : [];
+    // The legacy events of prompts, replies, and reasoning. The response
+    // items next to them carry injected context too.
+    case "user_message": {
+      const text = p.message ?? "";
+      const images = (p.images ?? []).flatMap((url) => imageFromUrl(url) ?? []);
+      return text || images.length > 0
+        ? [{ kind: "prompt", text, queued: false, images, time }]
+        : [];
+    }
+    case "agent_message":
+      return reply(p.message ?? "", p.phase, time);
+    case "agent_reasoning":
+      return p.text ? [{ kind: "thinking", text: p.text, time }] : [];
+    case "turn_aborted":
+      return [{ kind: "divider", label: "Interrupted", text: "", time }];
+    // The turns before it stay in the file, though Codex dropped them.
+    case "thread_rolled_back": {
+      const n = p.num_turns ?? 1;
+      const turns = n === 1 ? "1 turn" : `${n} turns`;
+      return [{ kind: "divider", label: "Rolled back", text: turns, time }];
+    }
+  }
+  return [];
+}
+
+function turnItems(
+  item: TurnItem,
+  previous: Line | undefined,
+  time: Time,
+): Item[] {
+  const id = item.id ?? "";
+  switch (item.type) {
+    case "UserMessage": {
+      // The item names a pasted image by its path only. The line before it
+      // is the prompt as the model got it, with the image data.
+      // lessismore: a prompt loses its images when the line before is cut
+      // or not read, such as one above 1 MB or a prompt loaded in full.
+      // Revisit when pasted screenshots go missing on the page.
+      const pasted = item.content?.some((b) => b.type === "local_image");
+      const before = previous?.payload;
+      const images =
+        pasted && before?.role === "user" ? imagesOf(before.content) : [];
+      const text = textOf(item.content);
+      return [{ kind: "prompt", text, queued: false, images, time }];
+    }
+    case "AgentMessage":
+      return reply(textOf(item.content), item.phase, time);
+    // A plan that the agent proposes in plan mode.
+    case "Plan":
+      return item.text
+        ? [{ kind: "reply", text: item.text, final: true, time }]
+        : [];
+    case "Reasoning": {
+      // Codex encrypts its reasoning. A few items hold a summary.
+      const text = (item.summary_text ?? []).join("\n\n");
+      return text ? [{ kind: "thinking", text, time }] : [];
+    }
+    case "CommandExecution": {
+      // Codex runs each command as [shell, "-lc", script].
+      const [, flag, script] = item.command ?? [];
+      const command =
+        (flag === "-lc" || flag === "-c") && script !== undefined
+          ? script
+          : (item.command ?? []).join(" ");
+      const error = item.exit_code !== 0 || item.status === "failed";
+      const output = item.aggregated_output ?? "";
+      return [
+        shellCall(id, command, item.cwd, time),
+        { kind: "result", id, output, error, diff: null, images: [], time },
+      ];
+    }
+    case "FileChange": {
+      const changes = Object.entries(item.changes ?? {});
+      const paths = changes.map(([path, c]) =>
+        c.type === "update" && c.move_path ? `${path} → ${c.move_path}` : path,
+      );
+      const output = [item.stdout, item.stderr].filter(Boolean).join("\n");
+      const diff = changes.map(([path, c]) => fileDiff(path, c)).join("");
+      return [
+        {
+          kind: "call",
+          id,
+          tool: "patch",
+          title: titleOf(paths.join(", ")),
+          input: paths.join("\n"),
+          time,
+        },
+        {
+          kind: "result",
+          id,
+          output,
+          error: item.status === "failed",
+          diff,
+          images: [],
+          time,
+        },
+      ];
+    }
+    case "McpToolCall": {
+      const content = item.result?.content;
+      return [
+        jsonCall(id, `${item.server}.${item.tool}`, item.arguments, time),
+        {
+          kind: "result",
+          id,
+          output: item.error?.message ?? textOf(content),
+          error: item.status === "failed",
+          diff: null,
+          images: imagesOf(content),
+          time,
+        },
+      ];
+    }
+    // The page does not show files from disk. The script's output that
+    // follows holds the image.
+    case "ImageView": {
+      const path = item.path ?? "";
+      return [
+        {
+          kind: "call",
+          id,
+          tool: "view_image",
+          title: titleOf(path),
+          input: path,
+          time,
+        },
+      ];
+    }
+    case "Extension":
+      if (item.kind === "web.search") {
+        const output = (item.results ?? [])
+          .map((r) => `${r.title ?? ""}\n${r.url ?? ""}`)
+          .join("\n\n");
+        return [
+          {
+            kind: "call",
+            id,
+            tool: "web_search",
+            title: titleOf(item.query ?? ""),
+            input: JSON.stringify(item.action ?? {}, null, 2),
+            time,
+          },
+          {
+            kind: "result",
+            id,
+            output,
+            error: false,
+            diff: null,
+            images: [],
+            time,
+          },
+        ];
+      }
+      if (item.kind === "clock.sleep") {
+        const title = `${(item.durationMs ?? 0) / 1000} s`;
+        return [{ kind: "call", id, tool: "sleep", title, input: "", time }];
+      }
+      break;
+    case "SubAgentActivity":
+      return [
+        {
+          kind: "context",
+          label: `Subagent ${item.kind}`,
+          text: item.agent_path ?? "",
+          time,
+        },
+      ];
+    case "CollabAgentToolCall":
+      return [
+        {
+          kind: "context",
+          label: `Subagent ${item.tool}`,
+          text: item.status ?? "",
+          time,
+        },
+      ];
+    case "ContextCompaction":
+      return [];
+  }
+  // A new kind of item shows as a note, so a change of the format shows up.
+  const label = item.type ?? "item";
+  return [
+    { kind: "context", label, text: JSON.stringify(item, null, 2), time },
+  ];
+}
+
+/** A reply. Codex marks progress notes as commentary. */
+function reply(text: string, phase: string | undefined, time: Time): Item[] {
+  if (!text) return [];
+  return [{ kind: "reply", text, final: phase !== "commentary", time }];
+}
+
+// The tool calls of a legacy rollout: a function call with JSON arguments,
+// or a custom tool call with text input, and the output in a line of its own.
+//
+// lessismore: the patch_apply_end, mcp_tool_call_end, and web_search_end
+// events do not show, though the script is the only other record of the
+// edits, MCP calls, and web searches that code mode made. Revisit when the
+// page shows legacy sessions often.
+function legacyToolItems(p: Payload, time: Time): Item[] {
+  const id = p.call_id ?? "";
+  const name = p.name ?? "";
+  switch (p.type) {
+    case "function_call": {
+      let args: unknown = p.arguments;
+      try {
+        args = JSON.parse(p.arguments ?? "");
+      } catch {} // keep the text
+      const shell = args as {
+        cmd?: unknown;
+        command?: unknown;
+        workdir?: string;
+      } | null;
+      const command =
+        name === "exec_command"
+          ? shell?.cmd
+          : name === "shell_command"
+            ? shell?.command
+            : undefined;
+      if (typeof command === "string") {
+        return [shellCall(id, command, shell?.workdir, time)];
+      }
+      // Such as "mcp__linear" for an MCP server, or "collaboration".
+      const tool = p.namespace
+        ? `${p.namespace.replace(/^mcp__|__$/g, "")}.${name}`
+        : name;
+      return [jsonCall(id, tool, args, time)];
+    }
+    case "custom_tool_call": {
+      const input = p.input ?? "";
+      if (name === "apply_patch") {
+        // The patch names each file in a line such as "*** Update File: <path>".
+        const paths = [
+          ...input.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm),
+        ].map((m) => m[1]);
+        const title = titleOf(paths.join(", "));
+        return [{ kind: "call", id, tool: "patch", title, input, time }];
+      }
+      // Such as code mode's JavaScript, in a call named "exec".
+      const title = titleOf(input);
+      return [{ kind: "call", id, tool: name, title, input, time }];
+    }
+    case "function_call_output":
+    case "custom_tool_call_output":
+      return [outputResult(p, time)];
+  }
+  return [];
+}
+
+/** A tool's output in a response item: text, or blocks of text and images. */
+function outputResult(
+  p: Payload,
+  time: Time,
+): Extract<Item, { kind: "result" }> {
+  const blocks = typeof p.output === "string" ? [{ text: p.output }] : p.output;
+  const output = textOf(blocks);
+  // The output starts with a header that ends at "Output:", such as
+  // "Script failed" or "Process exited with code 1".
+  const header = output.split("\nOutput:\n", 1)[0] ?? "";
+  return {
+    kind: "result",
+    id: p.call_id ?? "",
+    output,
+    error: FAILED.test(header),
+    diff: null,
+    images: imagesOf(blocks),
+    time,
+  };
+}
+
+const FAILED =
+  /^(Script failed|Process exited with code [^0]|apply_patch verification failed)/m;
+
+/** A shell command and the folder it ran in. */
+function shellCall(
+  id: string,
+  command: string,
+  cwd: string | undefined,
+  time: Time,
+): Item {
+  return {
+    kind: "call",
+    id,
+    tool: "shell",
+    title: titleOf(command),
+    input: cwd ? `# in ${cwd}\n${command}` : command,
+    time,
+  };
+}
+
+/** A call whose input is JSON, or text that does not parse. */
+function jsonCall(id: string, tool: string, args: unknown, time: Time): Item {
+  const text = typeof args === "string";
+  return {
+    kind: "call",
+    id,
+    tool,
+    title: titleOf(text ? args : JSON.stringify(args ?? {})),
+    input: text ? args : JSON.stringify(args ?? {}, null, 2),
+    time,
+  };
+}
+
+/**
+ * One file's change as a unified diff with file headers. Codex keeps an
+ * update as its hunks, and a new or deleted file as its content.
+ */
+function fileDiff(path: string, change: FileChange): string {
+  if (change.type === "update") {
+    const to = change.move_path ?? path;
+    return `--- ${path}\n+++ ${to}\n${change.unified_diff}`;
+  }
+  const lines = change.content.split("\n");
+  if (lines.at(-1) === "") lines.pop(); // after the last newline
+  const n = lines.length;
+  if (change.type === "add") {
+    const header = `--- /dev/null\n+++ ${path}\n@@ -0,0 +1,${n} @@\n`;
+    return header + lines.map((l) => `+${l}\n`).join("");
+  }
+  const header = `--- ${path}\n+++ /dev/null\n@@ -1,${n} +0,0 @@\n`;
+  return header + lines.map((l) => `-${l}\n`).join("");
+}
+
+/** The text of the blocks that hold text, one block per line. */
+function textOf(blocks: Block[] | undefined): string {
+  if (!Array.isArray(blocks)) return "";
+  return blocks
+    .flatMap((b) => (typeof b.text === "string" ? [b.text] : []))
+    .join("\n");
+}
+
+/** Data URLs in prompts and tool output, and base64 data in MCP results. */
+function imagesOf(blocks: Block[] | undefined): Image[] {
+  if (!Array.isArray(blocks)) return [];
+  return blocks.flatMap((b) => {
+    if (b.type === "input_image" && b.image_url) {
+      return imageFromUrl(b.image_url) ?? [];
+    }
+    if (b.type === "image" && b.data) return [image(b.mimeType ?? "", b.data)];
+    return [];
+  });
+}
+
+/** A call's title: the first line of a text, cut to fit a collapsed call. */
+function titleOf(text: string): string {
+  const line = text.trim().split("\n", 1)[0] ?? "";
+  return line.length > TITLE_CHARS ? `${line.slice(0, TITLE_CHARS)}…` : line;
+}
+
+// Long one-line commands are common: a fifth of all titles on storm.
+const TITLE_CHARS = 200;

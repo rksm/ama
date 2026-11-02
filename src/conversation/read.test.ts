@@ -1,0 +1,212 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Agent } from "../ai/transcript.ts";
+import type { Entry } from "./entries.ts";
+import { follow, lineEntries, newestPage, olderPage } from "./read.ts";
+
+// The Pi parser turns each line below into one prompt entry. The tests that
+// check entries depend on it.
+
+const MB = 1_048_576;
+let home: string;
+// Stands in for ["ssh", …, "host"]: a machine whose home is `home`.
+let machine: string[];
+
+beforeAll(async () => {
+  home = await mkdtemp(join(tmpdir(), "herdr-dashboard-test-"));
+  machine = ["env", `HOME=${home}`];
+});
+afterAll(() => rm(home, { recursive: true }));
+
+function pi(path: string): Agent {
+  return {
+    agent: "pi",
+    agent_session: { agent: "pi", kind: "path", value: path },
+    pane_id: "w1:p1",
+    agent_status: "idle",
+  };
+}
+
+/** A Pi prompt line. Each line's parent is the line before, so no branch changes. */
+function piLine(i: number, text: string): string {
+  return JSON.stringify({
+    type: "message",
+    id: `e${i}`,
+    parentId: i === 0 ? null : `e${i - 1}`,
+    timestamp: "2026-11-02T10:00:00.000Z",
+    message: { role: "user", content: [{ type: "text", text }] },
+  });
+}
+
+/** Writes the lines, each with its newline, and returns the path and the byte offset of each line. */
+async function transcript(name: string, lines: string[], rest = "") {
+  const path = join(home, name);
+  await writeFile(path, lines.map((l) => `${l}\n`).join("") + rest);
+  const offsets: number[] = [];
+  let at = 0;
+  for (const line of lines) {
+    offsets.push(at);
+    at += Buffer.byteLength(line) + 1;
+  }
+  return { path, offsets, end: at };
+}
+
+/** About 1.8 MB, ending with a line that is still being written. */
+function longSession() {
+  const lines = Array.from({ length: 3000 }, (_, i) =>
+    piLine(i, `prompt ${i} ${"x".repeat(400)}`),
+  );
+  return transcript("long.jsonl", lines, piLine(3000, "half").slice(0, 40));
+}
+
+const text = (e: Entry | undefined) => (e?.kind === "prompt" ? e.text : null);
+
+test("the newest page drops the cut first line and leaves out a partial last line", async () => {
+  const { path, offsets, end } = await longSession();
+  const page = await newestPage(pi(path), machine);
+  // The first window holds the last MB. It cuts the line it starts in.
+  const windowStart = end + 40 - MB;
+  const first = offsets.findIndex((o) => o > windowStart);
+  expect(page?.end).toBe(end);
+  expect(page?.before).toBe(offsets[first] ?? -1);
+  expect(page?.entries.map((e) => e.at)).toEqual(offsets.slice(first));
+  expect(text(page?.entries.at(-1))).toStartWith("prompt 2999 ");
+});
+
+test("older pages reach the file's start", async () => {
+  const { path, offsets } = await longSession();
+  let page = await newestPage(pi(path), machine);
+  const all = [...(page?.entries ?? [])];
+  while (page?.before != null) {
+    page = await olderPage(pi(path), machine, page.before);
+    all.unshift(...(page?.entries ?? []));
+  }
+  expect(page?.before).toBeNull();
+  expect(all.map((e) => e.at)).toEqual(offsets);
+});
+
+test("a line above 1 MB comes as a large entry and loads in full", async () => {
+  const big = piLine(1, "y".repeat(2 * MB));
+  const { path, offsets } = await transcript("large.jsonl", [
+    piLine(0, "before"),
+    big,
+    piLine(2, "after"),
+  ]);
+  const page = await newestPage(pi(path), machine);
+  expect(page?.before).toBeNull();
+  expect(page?.entries.map((e) => e.at)).toEqual(offsets);
+  expect(page?.entries.map((e) => e.kind)).toEqual([
+    "prompt",
+    "large",
+    "prompt",
+  ]);
+  expect(page?.entries[1]).toMatchObject({
+    label: "message text",
+    bytes: Buffer.byteLength(big),
+    time: "2026-11-02T10:00:00.000Z",
+  });
+  const full = await lineEntries(pi(path), machine, offsets[1] ?? -1);
+  expect(text(full?.[0])).toHaveLength(2 * MB);
+});
+
+test("a line that makes the parser throw makes no entries", async () => {
+  // A parser reads fields of the line, so a `null` line makes it throw.
+  const { path, offsets } = await transcript("throws.jsonl", [
+    piLine(0, "one"),
+    "null",
+    piLine(2, "three"),
+  ]);
+  const page = await newestPage(pi(path), machine);
+  expect(page?.entries.map((e) => e.at)).toEqual(
+    offsets.filter((_, i) => i !== 1),
+  );
+  expect(await lineEntries(pi(path), machine, offsets[1] ?? -1)).toBeNull();
+});
+
+test("offsets that do not start a line get nothing", async () => {
+  const { path, offsets, end } = await transcript("short.jsonl", [
+    piLine(0, "one"),
+    piLine(1, "two"),
+  ]);
+  const inside = (offsets[1] ?? 0) + 1;
+  expect(await lineEntries(pi(path), machine, inside)).toBeNull();
+  expect(await lineEntries(pi(path), machine, end)).toBeNull();
+  expect(await olderPage(pi(path), machine, inside)).toBeNull();
+  expect(await olderPage(pi(path), machine, end + 1)).toBeNull();
+  const follower = follow(pi(path), machine, inside, () => {});
+  expect(await follower.ended).toBe(`byte ${inside} does not start a line`);
+});
+
+test("an agent without a readable transcript gets null", async () => {
+  const claude = (value: string): Agent => ({
+    ...pi(""),
+    agent: "claude",
+    agent_session: { agent: "claude", kind: "id", value },
+  });
+  const agents: Agent[] = [
+    { ...pi(""), agent_session: null },
+    { ...pi(""), agent_session: { agent: "vim", kind: "id", value: "x" } },
+    pi("relative/session.jsonl"),
+    pi(join(home, "session.txt")),
+    pi(join(home, "missing.jsonl")),
+    claude("../escape"),
+    claude("no-such-session"),
+  ];
+  for (const agent of agents) {
+    expect(await newestPage(agent, machine)).toBeNull();
+  }
+});
+
+test("finds a Claude transcript by its session ID", async () => {
+  const id = "44444444-4444-4444-8444-444444444444";
+  const dir = join(home, ".claude", "projects", "-tmp-demo");
+  await mkdir(dir, { recursive: true });
+  const line = JSON.stringify({
+    type: "user",
+    timestamp: "2026-11-02T10:00:00.000Z",
+    message: { role: "user", content: "Add a dark mode." },
+  });
+  await writeFile(join(dir, `${id}.jsonl`), `${line}\n`);
+  const agent: Agent = {
+    ...pi(""),
+    agent: "claude",
+    agent_session: { agent: "claude", kind: "id", value: id },
+  };
+  const page = await newestPage(agent, machine);
+  expect(page).toMatchObject({ before: null, end: line.length + 1 });
+  expect(text(page?.entries[0])).toBe("Add a dark mode.");
+});
+
+test("follow picks up new lines, also a line written in two parts, until stopped", async () => {
+  const { path, end } = await transcript("live.jsonl", [piLine(0, "first")]);
+  const batches: [string | null, number, number][] = [];
+  const follower = follow(pi(path), machine, end, (entries, after) => {
+    for (const e of entries) batches.push([text(e), e.at, after]);
+  });
+  // Bytes, not characters, count.
+  const second = piLine(1, "Grüße 🎉");
+  await appendFile(path, `${second}\n`);
+  await until(() => batches.length === 1);
+  const third = piLine(2, "third");
+  await appendFile(path, third.slice(0, 50));
+  await Bun.sleep(200);
+  await appendFile(path, `${third.slice(50)}\n`);
+  await until(() => batches.length === 2);
+  const thirdAt = end + Buffer.byteLength(second) + 1;
+  expect(batches).toEqual([
+    ["Grüße 🎉", end, thirdAt],
+    ["third", thirdAt, thirdAt + third.length + 1],
+  ]);
+
+  follower.stop();
+  expect(await follower.ended).toBe("stopped");
+  // No tail outlives the follower.
+  await until(() => Bun.spawnSync(["pgrep", "-f", path]).exitCode === 1);
+});
+
+async function until(done: () => boolean) {
+  for (let i = 0; i < 500 && !done(); i++) await Bun.sleep(10);
+  expect(done()).toBe(true);
+}
