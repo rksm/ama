@@ -8,8 +8,8 @@
 //
 // They only read, so they take no checkAction. The client never names a file:
 // the reader finds it from the agent that the page lists. For an agent that
-// the server does not list, the reads answer 404, and the live stream says
-// that the agent is gone, since EventSource cannot read a 404.
+// the server does not list, the reads answer 404. EventSource cannot read a
+// 404, so the live stream says that the agent is gone instead.
 //
 // See BRIEF.org, "Agent conversation page".
 
@@ -31,10 +31,9 @@ import type { AgentView, Store } from "./state.ts";
 /** A message on an agent's live stream. The page imports this type. */
 export type LiveMessage =
   /**
-   * First, after the agent's session changed, and after the cursor broke:
-   * the newest page, or null when the agent has no transcript that the
-   * dashboard reads, or none yet. Its SSE ID is "<session> <end>", so a
-   * reconnect resumes after it.
+   * First, and after the agent's session changed: the newest page, or null
+   * when the agent has no transcript that the dashboard reads, or none yet.
+   * Its SSE ID is "<session> <end>", so a reconnect resumes after it.
    */
   | {
       type: "page";
@@ -45,8 +44,8 @@ export type LiveMessage =
   | { type: "entries"; entries: Entry[] }
   /**
    * The agent as the overview shows it: once after each connect, then on
-   * each change. Null when the agent is gone or the server does not list
-   * it; the stream then ends.
+   * each change. Null when the agent is gone, or when its machine is online
+   * or unknown and does not list it; the stream then ends.
    */
   | {
       type: "agent";
@@ -105,11 +104,18 @@ export async function handleConversationRequest(
   if (req.method !== "GET") return errorResponse(405, "use GET");
   const found = findAgent(path, store, targets);
   if (!found && path.action === "live") {
-    const machine = findMachine(targets, path.machine)?.label ?? path.machine;
+    const target = findMachine(targets, path.machine);
+    const status =
+      target && store.state().targets.find((t) => t.id === target.id)?.status;
+    // Before a machine's first snapshot, or while it is offline, a missing
+    // agent may still be there. The browser tries again after RETRY.
+    if (status && status !== "online") {
+      return new Response(RETRY, { headers: STREAM_HEADERS });
+    }
     const gone: LiveMessage = {
       type: "agent",
       agent: null,
-      machine,
+      machine: target?.label ?? path.machine,
       workspace: null,
       tab: null,
     };
@@ -163,12 +169,12 @@ export async function handleConversationRequest(
  * is empty: the server cannot tell that a reconnect still reads the same
  * file, so the reconnect gets a fresh page.
  *
- * When the cursor can never work again, as after the file was replaced, the
- * stream starts over with a fresh page. When a read fails, when following
- * ends otherwise, or when an agent whose transcript the dashboard reads has
- * no file yet, the stream ends. The browser then connects again after RETRY,
- * and the server reads again. Claude, for one, writes its file only at the
- * first prompt.
+ * The stream ends when a read fails, when following ends, and when an agent
+ * whose transcript the dashboard reads has no file yet: Claude, for one,
+ * writes it only at the first prompt. The browser then connects again after
+ * RETRY, and the server reads again. Before the end, the stream sends the
+ * error, or it clears the event ID when the cursor can never work again,
+ * as after the file was replaced, so that the reconnect gets a fresh page.
  */
 function liveStream(
   req: Request,
@@ -192,15 +198,16 @@ function liveStream(
       // Ends what reading the current session started: the page read and the follower.
       let reading: AbortController | undefined;
 
-      /** Sends a message while the stream is open. See event(). */
-      const send = (message: LiveMessage, id?: string) => {
+      const write = (text: string) => {
         if (closed) return;
         try {
-          controller.enqueue(encoder.encode(event(message, id)));
+          controller.enqueue(encoder.encode(text));
         } catch {
           close(); // the client went away
         }
       };
+      const send = (message: LiveMessage, id?: string) =>
+        write(event(message, id));
 
       /** Null when the agent is gone: the message keeps the last labels. */
       const sendAgent = (view: AgentView | null) => {
@@ -246,15 +253,12 @@ function liveStream(
           current.signal.addEventListener("abort", () => follower.stop());
           follower.ended.then(({ reason, fresh }) => {
             if (current.signal.aborted) return;
-            // A fresh page replaces a cursor that can never work again. After
-            // other ends, such as SSH dropped, the browser resumes with
-            // Last-Event-ID.
-            if (fresh) {
-              void read(null);
-            } else {
-              send({ type: "error", error: reason });
-              close();
-            }
+            // An empty ID line without data clears the browser's last event
+            // ID and dispatches no event. After other ends, such as SSH
+            // dropped, the browser resumes with Last-Event-ID.
+            if (fresh) write("id:\n\n");
+            else send({ type: "error", error: reason });
+            close();
           });
         } catch (err) {
           if (current.signal.aborted) return;
@@ -294,7 +298,7 @@ function liveStream(
         }
       };
 
-      controller.enqueue(encoder.encode(RETRY));
+      write(RETRY);
       sendAgent(agent);
       void read(resumeOffset(req.headers.get("last-event-id"), session));
     },

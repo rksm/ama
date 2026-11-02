@@ -98,10 +98,11 @@ ${tail}`;
 
 /**
  * The script lines that set $f to the newest transcript file of `session`,
- * or exit with 1. Null when the session reference fails the check, or when
- * an ID names no place the dashboard knows. A Grok session is a folder of
- * files, and the caller names the one it reads: summaries read
- * chat_history.jsonl, the conversation page reads updates.jsonl.
+ * or exit with 1, or with 3 when the user cannot read it. Null when the
+ * session reference fails the check, or when an ID names no place the
+ * dashboard knows. A Grok session is a folder of files, and the caller
+ * names the one it reads: summaries read chat_history.jsonl, the
+ * conversation page reads updates.jsonl.
  */
 export function findTranscript(
   session: AgentSession,
@@ -135,7 +136,8 @@ export function findTranscript(
   }
   if (!paths) return null;
   return `f=$(ls -t ${paths.join(" ")} 2>/dev/null | head -n 1)
-[ -n "$f" ] || exit 1`;
+[ -n "$f" ] || exit 1
+[ -r "$f" ] || { echo "cannot read $f" >&2; exit 3; }`;
 }
 
 /**

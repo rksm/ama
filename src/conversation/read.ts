@@ -327,7 +327,8 @@ export function readsTranscript(agent: Agent): boolean {
 
 /**
  * The agent's transcript: the script lines that set $f to its newest file,
- * or exit with 1, and the parser of its lines. Null for an agent whose
+ * or exit with 1 without one and 3 when it cannot be read, and the parser of
+ * its lines. Null for an agent whose
  * transcript the dashboard does not read.
  */
 function transcript(agent: Agent): { find: string; parse: Parse } | null {

@@ -1,5 +1,12 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  chmod,
+  mkdir,
+  mkdtemp,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Agent } from "../ai/transcript.ts";
@@ -200,6 +207,14 @@ test("a follower says whether its cursor can work again", async () => {
   // As when SSH drops: ssh ends with 255.
   const dropped = await ended(pi(path), ["sh", "-c", "exit 255"], 0);
   expect(dropped.fresh).toBe(false);
+});
+
+test("a transcript that cannot be read is an error, not an empty page", async () => {
+  const { path } = await transcript("locked.jsonl", [piLine(0, "one")]);
+  await chmod(path, 0o000);
+  await expect(newestPage(pi(path), machine)).rejects.toThrow("cannot read");
+  const { fresh } = await follow(pi(path), machine, 0, () => {}).ended;
+  expect(fresh).toBe(false); // the browser tries again after the retry delay
 });
 
 test("finds a Claude transcript by its session ID", async () => {

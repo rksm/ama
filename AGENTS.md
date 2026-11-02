@@ -13,7 +13,7 @@ The page replaces a one-off page at `~/Documents/workspace/reports/2026-10-31_he
 - That rule does not forbid agent workflows that Robert asks for, such as reviewers started through Herdr. Such a workflow creates its own tabs, and it prompts and closes only those.
 - The Close action ends an agent's process. Tests and manual checks, browser checks too, close only stand-in agents in a throwaway session.
 - Run `herdr server stop` only for your own test session.
-- Bind the server to `127.0.0.1` only.
+- Bind the server to `127.0.0.1` only. Robert's other machines reach it through `tailscale serve`, for his Tailscale login only. See the section "Tailscale" in BRIEF.org.
 - Deploy the NixOS change only after Robert confirms it.
 - The server runs Codex only on a refresh request: a Refresh button, or `POST /api/refresh`, which the CLI's `refresh` sends. In the server, `src/server/refresh.ts` is the only caller of the summary functions. Keep it that way.
 - Run test instances of the server on another port, such as 4791. The deployed service listens on 4780.
@@ -38,7 +38,7 @@ Tools belong in `flake.nix`. `package.json` holds only libraries and type packag
 - `src/view/view.ts`: the view. See [The view, the API, and the CLI](#the-view-the-api-and-the-cli).
 - `src/cli.ts`: the CLI. It calls the running server over HTTP and prints its view as Markdown or JSON.
 - `src/herdr/`: the Herdr client. `client.ts` sends requests and holds subscriptions through `herdr remote-api-bridge`, locally or over SSH. `targets.ts` lists the targets: this machine and the enabled saved machines.
-- `src/server/`: `state.ts` holds the state and the change messages, `live.ts` keeps one target in sync, and `server.ts` serves the page, the state, the view as JSON, the SSE stream, and the refreshes. `actions.ts` runs the agent actions, and `checks.ts` holds the request checks against other web pages. `activity.ts` reads transcripts for last activity, `refresh.ts` runs the AI summaries, and `saved.ts` keeps them in `summaries.json` in `--state-dir`. `conversation.ts` serves an agent's conversation: its live stream, older pages, and single transcript lines.
+- `src/server/`: `state.ts` holds the state and the change messages, `live.ts` keeps one target in sync, and `server.ts` serves the page, the state, the view as JSON, the SSE stream, and the refreshes. `actions.ts` runs the agent actions, and `checks.ts` holds the request checks against other web pages and other tailnet users. `activity.ts` reads transcripts for last activity, `refresh.ts` runs the AI summaries, and `saved.ts` keeps them in `summaries.json` in `--state-dir`. `conversation.ts` serves an agent's conversation: its live stream, older pages, and single transcript lines.
 - `src/page/`: the pages. HTML, CSS, and plain TypeScript with DOM code, without a UI framework. Bun bundles them through the HTML imports in `server.ts`. `index.html` and `main.ts` are the overview. `conversation.html` and `conversation.ts` are an agent's conversation page, with `blocks.ts` (how entries group into blocks) and `markdown.ts` (markdown-it and highlight.js, set up for transcript text).
 - `src/conversation/`: an agent's conversation. `entries.ts` is the entry model that the page renders. `claude.ts`, `codex.ts`, `pi.ts`, and `grok.ts` turn one transcript line into entries. `read.ts` reads pages of entries, single lines, and new lines as they come, on this machine or over SSH. It imports the script runner from `src/ai/transcript.ts`.
 - `src/ai/`: `transcript.ts` reads an agent's transcript and returns its last activity and an excerpt. `summary.ts` asks Codex for the summaries and checks the answer. See [The AI module](#the-ai-module).
@@ -96,5 +96,6 @@ When an agent has no transcript, the AI module returns no excerpt. The server th
 - Claude writes its transcript in bursts: a tool call shows up together with its result. So a running tool never shows on the conversation page.
 - GNU `tail -F` notices that its reader went away only when its output is a pipe. `Bun.spawn` gives a child a socket, so a follower's `tail` outlives a server that dies without calling `stop()`. `--pid=$PPID` ends it then. On agent-1, a stopped follower left no `tail` behind. `stop()` still kills the process: cancelling Bun's read of its output did not end `tail`.
 - Chrome does not anchor the scroll position at 0, so the conversation page keeps the distance to the bottom itself when it adds older entries.
+- Bun's dev server answers 403 "Host header does not match the dev server" for the pages when the Host is not `127.0.0.1` or `localhost`, such as the tailnet name. Test the tailnet path with a built server.
 - The CSP meta tag of both pages blocks Bun's hot reload under `just dev`. Reload the page by hand. A built server has no such errors.
 - Bun's dev server can put two linked stylesheets in the wrong order, so `conversation.css` imports `style.css` instead.

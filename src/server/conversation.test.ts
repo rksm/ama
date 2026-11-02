@@ -111,6 +111,8 @@ function setup() {
       agent("w1:p3", "s3"),
     ]),
   );
+  // As live.ts does after a snapshot. agent-1 is still connecting.
+  store.setStatus("local", "online");
   const { reader, pages, followers } = fakeReader();
   const refresher = new Refresher(store, [local, remote], {
     client: {} as RefreshClient,
@@ -225,15 +227,32 @@ test("the stream for an agent that the server does not list says it is gone and 
     workspace: null,
     tab: null,
   });
-  const res = await get("d8f90e/w1:p1/live");
+  const res = await get("local/w9:p9/live");
   expect(res.headers.get("content-type")).toBe("text/event-stream");
   expect(await res.text()).toBe(
-    `retry: 5000\ndata: ${JSON.stringify(gone("agent-1"))}\n\n`,
+    `retry: 5000\ndata: ${JSON.stringify(gone("storm"))}\n\n`,
   );
   // A machine that the server does not list keeps the name from the URL.
   const next = events(await get("nowhere/w1:p1/live"));
   expect((await next())?.message).toEqual(gone("nowhere"));
   expect(await next()).toBeNull();
+});
+
+test("before a machine's first snapshot, or while it is offline, a missing agent's stream only asks the browser to try again", async () => {
+  const { get, store } = setup();
+  expect(await (await get("agent-1/w1:p1/live")).text()).toBe("retry: 5000\n");
+
+  store.applySnapshot("d8f90e", snapshot([agent("w1:p1", "s1")]));
+  store.setStatus("d8f90e", "online");
+  const next = events(await get("agent-1/w1:p1/live"));
+  expect((await next())?.message).toMatchObject({
+    type: "agent",
+    agent: { herdr: { pane_id: "w1:p1" } },
+    machine: "agent-1",
+  });
+
+  store.setStatus("d8f90e", "offline", "ssh: no route");
+  expect(await (await get("d8f90e/w9:p9/live")).text()).toBe("retry: 5000\n");
 });
 
 test("a missing transcript ends the stream, and a reconnect reads again", async () => {
@@ -397,14 +416,18 @@ test("when its follower ends, the stream sends the reason and ends, so the brows
   expect(await next()).toBeNull();
 });
 
-test("when its follower's cursor can never work again, the stream starts over with a fresh page", async () => {
+test("when its follower's cursor can never work again, the stream clears the event ID and ends", async () => {
   const { get, followers } = setup();
-  const next = events(
-    await get("storm/w1:p1/live", { headers: { "Last-Event-ID": "s1 150" } }),
-  );
-  await next();
+  const res = await get("storm/w1:p1/live", {
+    headers: { "Last-Event-ID": "s1 150" },
+  });
   // Such as after a sync replaced the file under the same session.
   followers[0]?.end({ reason: "byte 150 does not start a line", fresh: true });
+  expect(await res.text()).toEndWith("\n\nid:\n\n");
+
+  // Without an ID, the reconnect gets a fresh page.
+  const next = events(await get("storm/w1:p1/live"));
+  await next();
   expect(await next()).toEqual({
     id: "s1 100",
     message: {
@@ -414,8 +437,6 @@ test("when its follower's cursor can never work again, the stream starts over wi
     },
   });
   expect(followers.map((f) => f.from)).toEqual([150, 100]);
-  followers[1]?.send([reply(100, "more")], 150);
-  expect((await next())?.message.type).toBe("entries");
 });
 
 test("the follower stops when the client leaves or the server stops", async () => {
