@@ -1,0 +1,155 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  type AgentSummary,
+  checkAgentSummary,
+  checkWorkspaceLine,
+  summarizeAgent,
+  summarizeWorkspace,
+} from "./summary.ts";
+
+const summary: AgentSummary = {
+  work: "Add a dark mode",
+  status: "needs_you",
+  next: "Merge the PR.",
+  links: [{ label: "PR #7", url: "https://github.com/example/app/pull/7" }],
+};
+const input = "Agent:\nOpened https://github.com/example/app/pull/7.";
+
+test("a valid summary passes, with trimmed text", () => {
+  expect(
+    checkAgentSummary(
+      { ...summary, work: "  Add a dark mode\n", next: " Merge the PR. " },
+      input,
+    ),
+  ).toEqual(summary);
+});
+
+test("output that does not match the schema throws", () => {
+  for (const bad of [
+    null,
+    "text",
+    { ...summary, status: "blocked" },
+    { ...summary, work: 3 },
+    { ...summary, next: undefined },
+    { ...summary, links: "none" },
+  ]) {
+    expect(() => checkAgentSummary(bad, input)).toThrow("does not match");
+  }
+});
+
+test("only links whose URL appears in the input stay", () => {
+  const links = [
+    { label: "PR #7", url: "https://github.com/example/app/pull/7" },
+    // Made up: not in the input.
+    { label: "PR #8", url: "https://github.com/example/app/pull/8" },
+    // Changed: the input has no trailing slash.
+    { label: "PR #7", url: "https://github.com/example/app/pull/7/" },
+    // A duplicate.
+    { label: "again", url: "https://github.com/example/app/pull/7" },
+    // Not a web link, even though the text appears in the input.
+    { label: "Agent", url: "Agent" },
+    // Broken items.
+    { label: "no url" },
+    null,
+  ];
+  expect(checkAgentSummary({ ...summary, links }, input).links).toEqual(
+    summary.links,
+  );
+  const script = "javascript:alert(1)";
+  expect(
+    checkAgentSummary(
+      { ...summary, links: [{ label: "x", url: script }] },
+      `see ${script}`,
+    ).links,
+  ).toEqual([]);
+});
+
+test("a workspace line is a non-empty string", () => {
+  expect(checkWorkspaceLine({ line: " Dark mode waits for a merge. " })).toBe(
+    "Dark mode waits for a merge.",
+  );
+  for (const bad of [null, {}, { line: "  " }, { line: 1 }]) {
+    expect(() => checkWorkspaceLine(bad)).toThrow("does not match");
+  }
+});
+
+// The fake codex in fixtures/bin records how it was called. All test files
+// share one process, so put back every variable these tests change.
+const log = join(import.meta.dir, "fixtures", "codex.log");
+const changed = [
+  "PATH",
+  "FAKE_CODEX_LOG",
+  "FAKE_CODEX_OUTPUT",
+  "FAKE_CODEX_EXIT",
+  "HERDR_PANE_ID",
+  "HERDR_SOCKET_PATH",
+];
+const saved = changed.map((name) => [name, process.env[name]] as const);
+beforeEach(() => {
+  process.env.PATH = `${join(import.meta.dir, "fixtures", "bin")}:${process.env.PATH}`;
+  process.env.FAKE_CODEX_LOG = log;
+  process.env.HERDR_PANE_ID = "w1:p1";
+  process.env.HERDR_SOCKET_PATH = "/tmp/herdr.sock";
+});
+afterEach(async () => {
+  for (const [name, value] of saved) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  await rm(log, { force: true });
+});
+
+test("summarizeAgent runs an isolated codex and checks its answer", async () => {
+  process.env.FAKE_CODEX_OUTPUT = JSON.stringify(summary);
+  const result = await summarizeAgent(
+    {
+      agent: {
+        agent: "claude",
+        pane_id: "w1:p1",
+        cwd: "/tmp/demo",
+        agent_status: "idle",
+      },
+      workspace: "demo",
+      text: input,
+      from: "transcript",
+    },
+    "none",
+  );
+  expect(result).toEqual(summary);
+
+  const calls = await Bun.file(log).text();
+  expect(calls).toContain(
+    "args: exec --ignore-user-config --ephemeral --skip-git-repo-check -s read-only -m gpt-6-luna -c model_reasoning_effort=none --output-schema schema.json -o out.json\n",
+  );
+  expect(calls).not.toContain("HERDR_");
+  expect(calls).toContain('"enum":["needs_you","in_progress","done"]');
+  expect(calls).toContain("Workspace: demo\n");
+  expect(calls).toContain("Herdr state: idle\n");
+  expect(calls).toContain(input);
+  // It ran in a temporary directory, removed afterwards.
+  const cwd = calls.match(/^cwd: (.*)$/m)?.[1] ?? "";
+  expect(cwd).toContain("herdr-dashboard-codex-");
+  expect(existsSync(cwd)).toBe(false);
+});
+
+test("summarizeWorkspace sends the agent summaries", async () => {
+  process.env.FAKE_CODEX_OUTPUT = '{"line":"Dark mode waits for a merge."}';
+  expect(await summarizeWorkspace("demo", [summary], "low")).toBe(
+    "Dark mode waits for a merge.",
+  );
+  const calls = await Bun.file(log).text();
+  expect(calls).toContain("model_reasoning_effort=low");
+  expect(calls).toContain('workspace "demo"');
+  expect(calls).toContain("- [needs_you] Add a dark mode. Next: Merge the PR.");
+});
+
+test("a failed codex run throws with its error output", async () => {
+  process.env.FAKE_CODEX_OUTPUT = "";
+  process.env.FAKE_CODEX_EXIT = "3";
+  await expect(summarizeWorkspace("demo", [summary], "low")).rejects.toThrow(
+    "codex failed (exit 3): fake codex error",
+  );
+});

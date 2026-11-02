@@ -1,0 +1,19 @@
+#!/bin/sh
+# Stands in for codex in tests. It records how it was called and answers
+# with $FAKE_CODEX_OUTPUT and $FAKE_CODEX_EXIT.
+log=$FAKE_CODEX_LOG
+echo "args: $*" > "$log"
+echo "cwd: $PWD" >> "$log"
+env | grep '^HERDR_' >> "$log" || true
+while [ $# -gt 0 ]; do
+  case $1 in
+    -o) out=$2 ;;
+    --output-schema) schema=$2 ;;
+  esac
+  shift
+done
+echo "schema: $(cat "$schema")" >> "$log"
+echo "stdin: $(cat)" >> "$log"
+printf '%s' "$FAKE_CODEX_OUTPUT" > "$out"
+echo "fake codex error" >&2
+exit "${FAKE_CODEX_EXIT:-0}"

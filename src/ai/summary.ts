@@ -1,0 +1,228 @@
+// Asks Codex for a short summary of one agent or one workspace. Each call
+// is an isolated `codex exec` run: no user config (and so no hooks or MCP
+// servers), no saved session, a read-only sandbox, no HERDR_* variables, and
+// a temporary working directory.
+
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Agent } from "./transcript.ts";
+
+export const MODEL = "gpt-6-luna";
+// Codex rejects "minimal".
+export const EFFORTS = ["none", "low", "medium", "high"] as const;
+export type Effort = (typeof EFFORTS)[number];
+// See docs/effort.org.
+export const DEFAULT_EFFORT: Effort = "low";
+
+export const STATUSES = ["needs_you", "in_progress", "done"] as const;
+export type Status = (typeof STATUSES)[number];
+export type Link = { label: string; url: string };
+export type AgentSummary = {
+  work: string;
+  status: Status;
+  next: string;
+  links: Link[];
+};
+
+export type SummaryInput = {
+  agent: Agent;
+  workspace: string;
+  /** The transcript excerpt, or the pane's recent text without a transcript. */
+  text: string;
+  from: "transcript" | "pane";
+};
+
+const AGENT_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["work", "status", "next", "links"],
+  properties: {
+    work: { type: "string" },
+    status: { type: "string", enum: STATUSES },
+    next: { type: "string" },
+    links: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["label", "url"],
+        properties: { label: { type: "string" }, url: { type: "string" } },
+      },
+    },
+  },
+};
+
+const WORKSPACE_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["line"],
+  properties: { line: { type: "string" } },
+};
+
+export async function summarizeAgent(
+  input: SummaryInput,
+  effort: Effort,
+): Promise<AgentSummary> {
+  const prompt = agentPrompt(input);
+  return checkAgentSummary(
+    await runCodex(prompt, AGENT_SCHEMA, effort),
+    prompt,
+  );
+}
+
+/** One line about a workspace, written from the summaries of its agents. */
+export async function summarizeWorkspace(
+  workspace: string,
+  summaries: AgentSummary[],
+  effort: Effort,
+): Promise<string> {
+  const prompt = workspacePrompt(workspace, summaries);
+  return checkWorkspaceLine(await runCodex(prompt, WORKSPACE_SCHEMA, effort));
+}
+
+export function agentPrompt({ agent, workspace, text, from }: SummaryInput) {
+  return `You write the status of one coding agent for Robert's dashboard. Robert runs many coding agents in Herdr, a terminal multiplexer. Answer from the text below only. Do not run commands.
+
+Fields:
+- work: what the agent works on, in one line of at most 80 characters. Name the task, not the agent.
+- status: one of these:
+  - needs_you: the agent waits for Robert: a question, an approval, a review, a merge, a deploy, or something Robert must do by hand.
+  - in_progress: the work continues without Robert, for example a PR that waits for CI or workers that still run, or the agent stopped in the middle of a task.
+  - done: the work is finished. An offer to do more work does not count as waiting.
+- next: one or two sentences: the next step, or the question the agent waits on.
+- links: the pull requests, issues, and Linear tickets the work is about, each with a short label such as "PR #12". Copy each URL exactly as it appears below. Leave the list empty when there are none.
+
+Herdr state is what Herdr sees in the terminal now: working (the agent runs a turn), blocked (an approval or question dialog is open), idle or done (the agent waits for input), or unknown.
+
+Workspace: ${workspace}
+Agent: ${agent.agent ?? "unknown"}
+Directory: ${agent.cwd ?? "unknown"}
+Herdr state: ${agent.agent_status}
+
+${from === "transcript" ? 'Recent messages, oldest first. "[…]" marks left-out parts.' : "Recent terminal text of the agent's pane:"}
+-----
+${text}
+-----`;
+}
+
+export function workspacePrompt(workspace: string, summaries: AgentSummary[]) {
+  const agents = summaries.map(
+    (s) => `- [${s.status}] ${s.work}. Next: ${s.next}`,
+  );
+  return `Write one line of at most 100 characters for Robert's dashboard about the workspace "${workspace}": what its agents work on, and whether any of them waits for Robert. Answer from the agent summaries below only. Do not run commands.
+
+${agents.join("\n")}`;
+}
+
+/**
+ * Checks Codex's answer against the schema. Keeps only http(s) links whose
+ * URL appears in the input, so the page never shows a made-up link.
+ */
+export function checkAgentSummary(
+  output: unknown,
+  input: string,
+): AgentSummary {
+  const o = output as Partial<Record<keyof AgentSummary, unknown>> | null;
+  if (
+    typeof o?.work !== "string" ||
+    typeof o.next !== "string" ||
+    !STATUSES.includes(o.status as Status) ||
+    !Array.isArray(o.links)
+  ) {
+    throw new Error(
+      `Codex output does not match the schema: ${JSON.stringify(output)}`,
+    );
+  }
+  const links = new Map<string, Link>();
+  for (const link of o.links as Partial<Link>[]) {
+    const { label, url } = link ?? {};
+    if (
+      typeof label === "string" &&
+      typeof url === "string" &&
+      /^https?:\/\/\S+$/.test(url) &&
+      input.includes(url) &&
+      !links.has(url)
+    ) {
+      links.set(url, { label: label.trim(), url });
+    }
+  }
+  return {
+    work: o.work.trim(),
+    status: o.status as Status,
+    next: o.next.trim(),
+    links: [...links.values()],
+  };
+}
+
+export function checkWorkspaceLine(output: unknown): string {
+  const line = (output as { line?: unknown } | null)?.line;
+  if (typeof line !== "string" || !line.trim()) {
+    throw new Error(
+      `Codex output does not match the schema: ${JSON.stringify(output)}`,
+    );
+  }
+  return line.trim();
+}
+
+const CODEX_TIMEOUT_MS = 180_000;
+
+async function runCodex(
+  prompt: string,
+  schema: object,
+  effort: Effort,
+): Promise<unknown> {
+  const dir = await mkdtemp(join(tmpdir(), "herdr-dashboard-codex-"));
+  try {
+    await Bun.write(join(dir, "schema.json"), JSON.stringify(schema));
+    // Without HERDR_* variables, Herdr's agent hooks cannot report this run
+    // as an agent of the pane the server runs in.
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([name]) => !name.startsWith("HERDR_"),
+      ),
+    );
+    const proc = Bun.spawn(
+      [
+        "codex",
+        "exec",
+        "--ignore-user-config",
+        "--ephemeral",
+        "--skip-git-repo-check",
+        "-s",
+        "read-only",
+        "-m",
+        MODEL,
+        "-c",
+        `model_reasoning_effort=${effort}`,
+        "--output-schema",
+        "schema.json",
+        "-o",
+        "out.json",
+      ],
+      {
+        cwd: dir,
+        env,
+        stdin: new Blob([prompt]),
+        stdout: "ignore",
+        stderr: "pipe",
+        timeout: CODEX_TIMEOUT_MS,
+      },
+    );
+    const [stderr, code] = await Promise.all([
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    if (code !== 0) {
+      const reason = proc.signalCode
+        ? `killed by ${proc.signalCode}`
+        : `exit ${code}`;
+      throw new Error(
+        `codex failed (${reason}): ${stderr.trim().split("\n").slice(-5).join("\n")}`,
+      );
+    }
+    return JSON.parse(await Bun.file(join(dir, "out.json")).text());
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
