@@ -1,7 +1,9 @@
 // The entries of a Claude Code transcript line. See entries.ts for the model.
 // The conversation lives in user and assistant lines, queued_command
-// attachments, and local_command system lines. The other lines are
-// bookkeeping: titles, modes, file history, API requests, hooks, turn times.
+// attachments, and local_command system lines. Other attachments, such as
+// hook output and skill listings, are context. The other lines are
+// bookkeeping: titles, modes, file history, API requests, hook summaries,
+// turn times.
 
 import { CLAUDE_INJECTED } from "../ai/transcript.ts";
 import { type Image, type Item, image } from "./entries.ts";
@@ -57,6 +59,8 @@ type Line = {
     origin?: { kind?: string } | null;
     prompt?: Content;
   };
+  /** An attachment's text as the agent got it, each in a system-reminder. */
+  rendered?: { content: string }[];
 };
 
 /** The items of one parsed transcript line. Claude needs no `previous`. */
@@ -80,6 +84,7 @@ export function claudeItems(line: unknown, _previous: unknown): Item[] {
     }
     return [context(text, time)];
   }
+  if (e.type === "attachment") return attachmentItems(e, time);
   // A local command, such as /model, and its output.
   if (e.type === "system" && e.subtype === "local_command" && e.content) {
     return [context(e.content, time)];
@@ -158,6 +163,43 @@ function userItems(e: Line, time: string | null): Item[] {
     items.push({ kind: "prompt", text, queued: false, images, time });
   }
   return items;
+}
+
+// Attachments that are bookkeeping or nudges: the tool list, the token
+// budget, facts that Claude keeps current, the note on the permission mode,
+// and reminders that repeat through a session. Other types show, so that a
+// new one shows up.
+const HIDDEN_ATTACHMENTS = new Set([
+  "deferred_tools_delta",
+  "total_tokens_reminder",
+  "date",
+  "model",
+  "environment",
+  "auto_mode",
+  "silent_turn_reminder",
+  "bash_output_audience_note",
+  "task_reminder",
+  "skill_mention",
+]);
+
+/**
+ * An attachment as context, labeled by its type, such as "hook success" or
+ * "skill listing". Its text is what Claude gave the agent. Claude gives none
+ * for its own records, such as the allowed tools, or for a hook without
+ * output.
+ */
+function attachmentItems(e: Line, time: string | null): Item[] {
+  const type = e.attachment?.type ?? "";
+  if (HIDDEN_ATTACHMENTS.has(type)) return [];
+  const text = (e.rendered ?? [])
+    // Without the wrapper, the page's preview shows the first line of text.
+    .map((r) =>
+      r.content.replace(/^<system-reminder>\n|\n<\/system-reminder>$/g, ""),
+    )
+    .join("\n\n")
+    .trim();
+  if (!text) return [];
+  return [{ kind: "context", label: type.replaceAll("_", " "), text, time }];
 }
 
 /** Injected text, labeled by its leading tag, such as "system-reminder". */

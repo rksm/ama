@@ -215,6 +215,30 @@ test("injected text is context, labeled by its leading tag", () => {
   ]);
 });
 
+test("an attachment's text is context, labeled by its type", () => {
+  expect(items("hook-success")).toEqual([
+    {
+      kind: "context",
+      label: "hook success",
+      text: "SessionStart:startup hook success: Loaded the project notes.",
+      time: "2026-11-01T08:59:58.000Z",
+    },
+  ]);
+  expect(items("skill-listing")).toMatchObject([
+    {
+      label: "skill listing",
+      text: "The following skills are available for use with the Skill tool:\n\n- review: Review a diff.",
+    },
+  ]);
+  // A file that a prompt names comes as a Read call and its result.
+  expect(items("attached-file")).toMatchObject([
+    {
+      label: "file",
+      text: 'Called the Read tool with the following input: {"file_path":"/home/demo/app/NOTES.md"}\n\nResult of calling the Read tool:\n1\t# Notes',
+    },
+  ]);
+});
+
 test("dividers for a compaction, an interruption, and an API error", () => {
   expect(items("compact-summary")).toEqual([
     {
@@ -242,7 +266,7 @@ test("dividers for a compaction, an interruption, and an API error", () => {
   ]);
 });
 
-test("bookkeeping, signature-only thinking, synthetic replies, and sidechains make no items", () => {
+test("bookkeeping, empty hook results, signature-only thinking, synthetic replies, and sidechains make no items", () => {
   for (const line of lines("no-items.jsonl")) {
     expect({ line, items: claudeItems(line, undefined) }).toEqual({
       line,
