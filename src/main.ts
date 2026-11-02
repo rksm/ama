@@ -1,6 +1,7 @@
 // Starts the dashboard. Each flag also reads an environment variable.
 
 import { parseArgs } from "node:util";
+import { errorMessage } from "./herdr/client.ts";
 import { localTarget, savedMachineTargets } from "./herdr/targets.ts";
 import { startDashboard } from "./server/server.ts";
 
@@ -24,7 +25,12 @@ const staleDays = positiveInteger(
   values["stale-days"] ?? env.HERDR_DASHBOARD_STALE_DAYS ?? "7",
 );
 
-const targets = [localTarget(session), ...(await savedMachineTargets())];
+// A broken machine list must not take this machine's agents down with it.
+const machines = await savedMachineTargets().catch((err) => {
+  console.error(`following only this machine: ${errorMessage(err)}`);
+  return [];
+});
+const targets = [localTarget(session), ...machines];
 const dashboard = startDashboard({ targets, port, staleDays });
 console.log(
   `herdr-dashboard: ${dashboard.url} (${targets.map((t) => t.label).join(", ")})`,

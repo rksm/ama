@@ -4,7 +4,7 @@
 import { mkdirSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Target } from "./client.ts";
+import { errorMessage, type Target } from "./client.ts";
 
 /** Session names go into a command line, so allow only plain names. */
 export function checkSessionName(name: string): string {
@@ -44,12 +44,19 @@ export async function savedMachineTargets(): Promise<Target[]> {
   const machines = JSON.parse(out) as SavedMachine[];
   return machines
     .filter((m) => m.enabled)
-    .map((m) => ({
-      id: m.id,
-      label: m.label,
-      session: checkSessionName(m.session),
-      ssh: sshPrefix(m.target),
-    }));
+    .flatMap((m) => {
+      try {
+        const session = checkSessionName(m.session);
+        return [
+          { id: m.id, label: m.label, session, ssh: sshPrefix(m.target) },
+        ];
+      } catch (err) {
+        console.error(
+          `skipping saved machine ${m.label}: ${errorMessage(err)}`,
+        );
+        return [];
+      }
+    });
 }
 
 /**
