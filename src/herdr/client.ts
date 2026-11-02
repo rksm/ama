@@ -244,18 +244,24 @@ function startBridge(target: Target, message: object) {
     stderr: "pipe",
   });
   let timedOut = false;
+  let giveUp = () => {};
   const timer = setTimeout(() => {
     timedOut = true;
     proc.kill();
+    giveUp();
   }, TIMEOUT_MS);
   proc.stdin.write(`${JSON.stringify(message)}\n`);
   proc.stdin.flush();
 
   const lines = readLines(proc.stdout);
-  const firstLine = lines.next().then((first) => {
-    clearTimeout(timer);
-    return first.done ? undefined : first.value;
-  });
+  // The timeout ends the wait itself: after the kill, a process that still
+  // holds stdout, such as a shared SSH master, could keep it open.
+  const firstLine = Promise.race([
+    lines.next().then((first) => (first.done ? undefined : first.value)),
+    new Promise<undefined>((resolve) => {
+      giveUp = () => resolve(undefined);
+    }),
+  ]).finally(() => clearTimeout(timer));
 
   /** The error for a bridge that ended without a reply. */
   async function failure(): Promise<Error> {
@@ -267,7 +273,13 @@ function startBridge(target: Target, message: object) {
       return new Error(
         `no reply from ${target.label} within ${TIMEOUT_MS / 1000} s`,
       );
-    const stderr = (await new Response(proc.stderr).text()).trim();
+    // For the same reason, stderr gets a second, not more.
+    const stderr = (
+      await Promise.race([
+        new Response(proc.stderr).text(),
+        Bun.sleep(1_000).then(() => ""),
+      ])
+    ).trim();
     return new Error(
       stderr.split("\n").at(-1) ||
         `the bridge to ${target.label} exited with code ${code}`,

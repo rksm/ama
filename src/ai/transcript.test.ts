@@ -270,6 +270,18 @@ test("excerpt: nothing to show", () => {
   expect(buildExcerpt([])).toBeNull();
 });
 
+test("the deadline ends a read whose pipes another process keeps open", async () => {
+  const claude = agent("claude", "id", "11111111-1111-4111-8111-111111111111");
+  // The background sleep keeps stdout open after the main process is killed,
+  // as a stuck child of sh or a shared SSH master does.
+  const held = ["sh", "-c", "(sleep 3 &); exec sleep 30", "held-ssh"];
+  const start = performance.now();
+  await expect(
+    readTranscript(claude, held, AbortSignal.timeout(100)),
+  ).rejects.toThrow("or the server stopped");
+  expect(performance.now() - start).toBeLessThan(2_000);
+});
+
 test("an abort ends a transcript read that hangs", async () => {
   const claude = agent("claude", "id", "11111111-1111-4111-8111-111111111111");
   // Stands in for an SSH session whose remote command never returns.

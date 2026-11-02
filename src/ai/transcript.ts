@@ -84,24 +84,34 @@ ${head}
 echo
 echo '${TAIL_START}'
 ${tail}`;
+  // A stuck command would otherwise hold a refresh slot for good. Every wait
+  // races this deadline: after a kill, a child of `sh`, or the shared SSH
+  // master of a remote machine, can keep the pipes open.
+  const deadline = AbortSignal.any([
+    AbortSignal.timeout(READ_TIMEOUT_MS),
+    ...(signal ? [signal] : []),
+  ]);
+  const late = new Promise<never>((_, reject) =>
+    deadline.addEventListener("abort", () =>
+      reject(
+        new Error(
+          `reading the transcript took more than ${READ_TIMEOUT_MS / 1000} s, or the server stopped`,
+        ),
+      ),
+    ),
+  );
   const proc = Bun.spawn([...(ssh ?? []), "sh", "-s"], {
     stdin: new Blob([script]),
     stdout: "pipe",
     stderr: "pipe",
-    // A stuck remote command would otherwise hold a refresh slot for good.
-    timeout: READ_TIMEOUT_MS,
-    signal,
+    signal: deadline,
   });
-  const [text, stderr, code] = await Promise.all([
+  const output = Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
-    proc.exited,
   ]);
-  if (proc.signalCode) {
-    throw new Error(
-      `reading the transcript took more than ${READ_TIMEOUT_MS / 1000} s, or the server stopped`,
-    );
-  }
+  const [text, stderr] = await Promise.race([output, late]);
+  const code = await Promise.race([proc.exited, late]);
   if (code === 1) return NO_TRANSCRIPT;
   if (code !== 0) {
     throw new Error(
