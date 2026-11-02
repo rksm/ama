@@ -12,6 +12,7 @@ import {
   statusOf,
   unknownNames,
   viewJson,
+  workspaceKnown,
 } from "./view.ts";
 
 const NOW = Date.parse("2026-11-02T12:00:00Z");
@@ -199,8 +200,9 @@ test("groups follow the order of their first row", () => {
   expect(groups("none")).toEqual(["none = null (4)"]);
 });
 
-test("query parameters round-trip, and the defaults stay out", () => {
-  expect(filtersQuery(DEFAULT_FILTERS)).toBe("");
+test("query parameters round-trip, and only the statuses always show", () => {
+  // A link to "/" would show the browser's saved filters instead.
+  expect(filtersQuery(DEFAULT_FILTERS)).toBe("show=all");
   const filters: Filters = {
     statuses: ["needs_you", "blocked"],
     machine: "storm",
@@ -343,4 +345,38 @@ test("the JSON names agents and workspaces by machine label", () => {
     progress: null,
     error: null,
   });
+});
+
+test("rows with equal keys come out in the same order from any input order", () => {
+  const same = { lastActivity: null };
+  const agents = ["w2:p1", "w1:p2", "w1:p1"].map((p) => agent(p, {}, same));
+  const order = (list: AgentView[], sort: Filters["sort"]) => {
+    const s = state();
+    s.targets = [target("local", "storm", list)];
+    return buildView(s, { ...DEFAULT_FILTERS, sort }, NOW).shown.map(
+      (r) => r.agent.herdr.pane_id,
+    );
+  };
+  for (const sort of [
+    "date-desc",
+    "date-asc",
+    "status",
+    "workspace",
+  ] as const) {
+    expect(order(agents, sort)).toEqual(order([...agents].reverse(), sort));
+  }
+  expect(order(agents, "date-desc")).toEqual(["w1:p1", "w1:p2", "w2:p1"]);
+});
+
+test("a workspace filter stands while its machine has listed no workspaces", () => {
+  const { targets } = state();
+  const connecting = { ...(targets[1] as TargetView), workspaces: [] };
+  const all = [targets[0] as TargetView, connecting];
+  expect(workspaceKnown(all, "agent-1:w3")).toBe(true);
+  expect(workspaceKnown(all, "storm:w3")).toBe(false);
+  expect(workspaceKnown(all, "tuxedo:w1")).toBe(false);
+  expect(workspaceKnown(all, "all")).toBe(true);
+  expect(
+    unknownNames({ ...DEFAULT_FILTERS, workspace: "agent-1:w3" }, all),
+  ).toEqual([]);
 });

@@ -250,7 +250,7 @@ function print(command: Command, view: AgentsJson): void {
 
 /** The view as Markdown: a note on the machines, then a table per group, like the page. */
 export function markdown(view: AgentsJson, base: URL, now: number): string {
-  const page = new URL(view.query ? `/?${view.query}` : "/", base);
+  const page = new URL(`/?${view.query}`, base);
   const lines = [
     `Herdr agents: ${view.shown} of ${view.total} shown. Page: ${page}`,
   ];

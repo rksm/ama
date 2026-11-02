@@ -22,6 +22,7 @@ import {
   type Group,
   PRESETS,
   parseFilters,
+  presetOf,
   type Row,
   type RowGroup,
   type Sort,
@@ -30,6 +31,7 @@ import {
   statusOf,
   webLinks,
   when,
+  workspaceKnown,
 } from "../view/view.ts";
 import { soloChip, toggleGroup } from "./clicks.ts";
 
@@ -66,12 +68,6 @@ function apply(change: Change): void {
         agents: new Map(agents.map((a) => [a.herdr.pane_id, a])),
       });
     }
-    // A saved filter for a machine or workspace that is gone would hide every agent.
-    const infos = change.state.targets;
-    if (view.machine !== "all" && !findMachine(infos, view.machine))
-      view.machine = "all";
-    if (view.workspace !== "all" && !findWorkspace(infos, view.workspace))
-      view.workspace = "all";
   } else if (change.type === "target") {
     const target = targets.get(change.target.id);
     if (target) target.info = change.target;
@@ -84,6 +80,12 @@ function apply(change: Change): void {
       target.agents.set(agent.herdr.pane_id, agent);
     for (const paneId of change.remove) target.agents.delete(paneId);
   }
+  // A saved filter for a machine or workspace that is gone would hide every
+  // agent. A machine's workspaces come with its first snapshot, after the state.
+  const infos = [...targets.values()].map((t) => t.info);
+  if (view.machine !== "all" && !findMachine(infos, view.machine))
+    view.machine = "all";
+  if (!workspaceKnown(infos, view.workspace)) view.workspace = "all";
 }
 
 /** The page's copy of the server's state, in the shape the view takes. */
@@ -383,14 +385,9 @@ function render(): void {
   for (const button of document.querySelectorAll<HTMLElement>(
     "#preset button",
   )) {
-    const preset: Status[] =
-      PRESETS[button.dataset.preset as keyof typeof PRESETS] ?? [];
     button.setAttribute(
       "aria-pressed",
-      String(
-        preset.length === view.statuses.length &&
-          preset.every((s) => view.statuses.includes(s)),
-      ),
+      String(button.dataset.preset === presetOf(view.statuses)),
     );
   }
   for (const th of document.querySelectorAll<HTMLElement>("th.sortable")) {

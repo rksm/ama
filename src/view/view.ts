@@ -43,6 +43,15 @@ export const PRESETS = {
 } satisfies Record<string, Status[]>;
 export type Preset = keyof typeof PRESETS;
 
+/** The preset whose statuses are exactly these, if any. */
+export function presetOf(statuses: readonly Status[]): Preset | undefined {
+  return (Object.keys(PRESETS) as Preset[]).find(
+    (p) =>
+      PRESETS[p].length === statuses.length &&
+      PRESETS[p].every((s) => statuses.includes(s)),
+  );
+}
+
 /** Herdr's state wins while it is blocked or working. Otherwise the AI status shows. */
 export function statusOf(agent: AgentView): Status {
   const herdrStatus = agent.herdr.agent_status;
@@ -118,12 +127,32 @@ export function findWorkspace(
   return target && workspace ? { target, workspace } : undefined;
 }
 
+/**
+ * Whether a workspace filter can stand. A machine lists its workspaces only
+ * after its first snapshot, so a workspace on a machine without a list
+ * stands until the list arrives. Then a bookmark survives a restart of the
+ * dashboard.
+ */
+export function workspaceKnown(
+  targets: readonly TargetInfo[],
+  name: string,
+): boolean {
+  if (name === "all") return true;
+  const [machine] = splitName(name) ?? [];
+  const target =
+    machine === undefined ? undefined : findMachine(targets, machine);
+  if (!target) return false;
+  return (
+    target.workspaces.length === 0 || findWorkspace(targets, name) !== undefined
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Query parameters
 //
 // The page's URL and the API use the same parameters. "show" picks one of
 // the page's presets; "status" lists statuses. A missing parameter keeps its
-// default, so the defaults never appear in a query.
+// default.
 
 export const PARAMS = [
   "show",
@@ -199,10 +228,7 @@ export function unknownNames(
       `no machine "${filters.machine}"; the machines are ${targets.map((t) => t.label).join(", ")}`,
     );
   }
-  if (
-    filters.workspace !== "all" &&
-    !findWorkspace(targets, filters.workspace)
-  ) {
+  if (!workspaceKnown(targets, filters.workspace)) {
     errors.push(
       `no workspace "${filters.workspace}"; name one as <machine>:<workspace ID>, such as ${targets[0]?.label ?? "storm"}:w1`,
     );
@@ -210,17 +236,17 @@ export function unknownNames(
   return errors;
 }
 
-/** The filters as a query string, without the defaults. "" for the default view. */
+/**
+ * The filters as a query string. It always names the statuses, as "show" or
+ * "status", and leaves out the other defaults. Since the page reads a URL
+ * with a query as the whole view, "/?<query>" always shows this view.
+ */
 export function filtersQuery(filters: Filters): string {
   const params = new URLSearchParams();
   const statuses = ALL_STATUSES.filter((s) => filters.statuses.includes(s));
-  const preset = (Object.keys(PRESETS) as Preset[]).find(
-    (p) =>
-      PRESETS[p].length === statuses.length &&
-      PRESETS[p].every((s) => statuses.includes(s)),
-  );
-  if (preset && preset !== "all") params.set("show", preset);
-  else if (!preset) params.set("status", statuses.join(","));
+  const preset = presetOf(statuses);
+  if (preset) params.set("show", preset);
+  else params.set("status", statuses.join(","));
   for (const name of ["machine", "workspace", "search"] as const) {
     if (filters[name] !== DEFAULT_FILTERS[name])
       params.set(name, filters[name]);
@@ -265,13 +291,22 @@ export interface View {
   groups: RowGroup[];
 }
 
-/** Newest first; unknown dates last. */
+/**
+ * The last key of every sort. The page and the server get their agents in
+ * different orders, so rows with equal keys need it to come out alike.
+ */
+const byPane = (a: Row, b: Row) =>
+  a.target.id.localeCompare(b.target.id) ||
+  a.agent.herdr.pane_id.localeCompare(b.agent.herdr.pane_id);
+
+/** Newest first; unknown dates last. Two unknown dates give NaN, which counts as a tie. */
 const byDateDesc = (a: Row, b: Row) =>
-  (b.date ?? -Infinity) - (a.date ?? -Infinity);
+  (b.date ?? -Infinity) - (a.date ?? -Infinity) || byPane(a, b);
 
 const COMPARE: Record<Sort, (a: Row, b: Row) => number> = {
   "date-desc": byDateDesc,
-  "date-asc": (a, b) => (a.date ?? Infinity) - (b.date ?? Infinity),
+  "date-asc": (a, b) =>
+    (a.date ?? Infinity) - (b.date ?? Infinity) || byPane(a, b),
   status: (a, b) =>
     STATUS[a.status].order - STATUS[b.status].order || byDateDesc(a, b),
   workspace: (a, b) =>
@@ -384,7 +419,7 @@ export function countStatuses(rows: readonly Row[]): Record<Status, number> {
 // The JSON of GET /api/agents
 
 export interface AgentsJson {
-  /** The filters as a query string without the defaults. The page at "/?<query>" shows the same view. */
+  /** The filters as a query string. The page at "/?<query>" shows the same view. */
   query: string;
   filters: Filters;
   /** Hidden sub-agents are not tracked, so no view lists them. The page's "Show sub-agents" switch changes this. */

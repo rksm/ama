@@ -126,7 +126,7 @@ test("GET /api/agents returns the page's view", async () => {
   const res = await get("/api/agents");
   expect(res.status).toBe(200);
   const view = (await res.json()) as AgentsJson;
-  expect(view.query).toBe("");
+  expect(view.query).toBe("show=all");
   expect(view.subAgentsHidden).toBe(true);
   expect(agentIds(view).sort()).toEqual(["storm:w1:p1", "storm:w2:p1"]);
   expect(view.groups.map((g) => g.label).sort()).toEqual([
@@ -156,7 +156,7 @@ test("GET /api/agents applies the page's filters", async () => {
   const grouped = (await (
     await get("/api/agents?group=status&sort=status")
   ).json()) as AgentsJson;
-  expect(grouped.query).toBe("sort=status&group=status");
+  expect(grouped.query).toBe("show=all&sort=status&group=status");
   expect(grouped.groups.map((g) => g.label)).toEqual(["Blocked", "Working"]);
 });
 

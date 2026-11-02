@@ -121,10 +121,10 @@ Add these parts:
 - Collapsible groups, in every grouping except "None". A click on a group header collapses or expands the group. The name in the header is a button, so Enter and Space work too. A collapsed group keeps its header: name, counts, and the workspace's AI line. An alt-click gives every group the clicked group's new state. A click on the header's Refresh button does not toggle. The page keeps the collapsed groups in ~localStorage~, keyed by the grouping and the group ID. Live updates continue for collapsed groups.
 - Ctrl-click on a status chip (Cmd-click on macOS) selects only that chip. On the only selected chip, it selects all chips. A plain click turns one chip on or off.
 - A Workspace select next to the Machine select. It filters to one workspace.
-- The filters in the page's URL, with the parameter names of [[*HTTP API]]. On load, a URL with a query sets all filters, and a missing parameter takes its default. A URL without a query takes the filters from ~localStorage~. Each change writes the filters back with ~history.replaceState~, so a view can be bookmarked. The search stays out of ~localStorage~, so a new visit starts without it. The theme, the collapsed groups, and the hidden warnings stay in ~localStorage~ only.
+- The filters in the page's URL, with the parameter names of [[*HTTP API]]. On load, a URL with a query sets all filters, and a missing parameter takes its default. A URL without a query takes the filters from ~localStorage~. Each change writes the filters back with ~history.replaceState~, so a view can be bookmarked. The written query always names the statuses, so it is never empty. The search stays out of ~localStorage~, so a new visit starts without it. The theme, the collapsed groups, and the hidden warnings stay in ~localStorage~ only.
+- A close button on each "unreachable" banner. It hides the banner of that machine, across reloads and later outages, and changes nothing else. While a hidden machine is offline, a muted note such as "1 hidden warning" stays. A click on it shows the hidden banners again and forgets the hidden machines.
 
 One module, =src/view/view.ts=, holds the view: the merged status, the filters, the sort, and the groups. The page renders it as HTML, and ~GET /api/agents~ returns it as JSON, so both list the same agents for the same filters.
-- A close button on each "unreachable" banner. It hides the banner of that machine, across reloads and later outages, and changes nothing else. While a hidden machine is offline, a muted note such as "1 hidden warning" stays. A click on it shows the hidden banners again and forgets the hidden machines.
 
 List agents only. Plain shells, editors, and servers do not appear.
 
@@ -231,10 +231,10 @@ Filters, the same in the page's URL, in ~GET /api/agents~, in ~POST /api/refresh
 | ~sort~ | ~date-desc~, ~date-asc~, ~status~, ~workspace~ | ~date-desc~ |
 | ~group~ | ~workspace~, ~status~, ~machine~, ~none~ | ~workspace~ |
 
-~show~ and ~status~ exclude each other. An unknown parameter, a repeated one, a bad value, or a machine or workspace that the server does not list gets a 400 that names each problem.
+~show~ and ~status~ exclude each other. An unknown parameter, a repeated one, a bad value, or a machine or workspace that the server does not list gets a 400 that names each problem. A machine lists its workspaces only after its first snapshot, so until then any workspace on it passes. The page drops a filter for a machine or workspace that is gone by the same rule.
 
 ~GET /api/agents~ returns:
-- ~query~: the filters as a query string without the defaults. The page at ~/?<query>~ shows the same view.
+- ~query~: the filters as a query string. It always names the statuses and leaves out the other defaults. The page at ~/?<query>~ shows the same view.
 - ~filters~, ~staleDays~, ~total~, ~shown~, and ~counts~: all agents by status, like the chips.
 - ~subAgentsHidden~: the server does not track hidden sub-agents, so no view lists them.
 - ~machines~: each machine with its status, error, and next retry.
