@@ -88,6 +88,7 @@ const agentJson = (patch: Partial<AgentJson>): AgentJson => ({
   machine: "storm",
   workspace: "storm:w1",
   workspaceLabel: "alpha",
+  tabLabel: null,
   pane: "w1:p1",
   name: null,
   agent: "claude",
@@ -176,6 +177,7 @@ const VIEW: AgentsJson = {
         agentJson({
           status: "working",
           herdrStatus: "working",
+          tabLabel: "parser",
           progress: "running",
           links: [{ label: "PR 12", url: "https://github.com/o/r/pull/12" }],
           outdated: true,
@@ -223,9 +225,9 @@ test("Markdown shows the machines, then a table per group like the page", () => 
       "",
       "Alpha ships the parser.",
       "",
-      "| Status | Workspace | Agent | What it works on | Last activity | State and next step |",
+      "| Status | Workspace · tab | Agent | What it works on | Last activity | State and next step |",
       "|---|---|---|---|---|---|",
-      `| Working, refreshing | alpha | \`storm:w1:p1\` | Ship the \\| parser | ${at("2026-11-02T11:00:00.000Z")} (1 h ago) | Nothing. [PR 12](https://github.com/o/r/pull/12) (outdated) |`,
+      `| Working, refreshing | alpha · parser | \`storm:w1:p1\` | Ship the \\| parser | ${at("2026-11-02T11:00:00.000Z")} (1 h ago) | Nothing. [PR 12](https://github.com/o/r/pull/12) (outdated) |`,
       `| Not summarized (idle) | alpha | \`storm:w1:p2\` (codex, reviewer) | _Review PR 12_ | ${at("2026-10-20T12:00:00.000Z")} (13 d ago, stale) | not summarized Refresh failed: codex failed |`,
     ].join("\n"),
   );

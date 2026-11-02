@@ -71,6 +71,23 @@ test("the same agents again push nothing, even when unused fields change", () =>
   expect(changes).toEqual([]);
 });
 
+test("a tab rename pushes the agents in the tab with its new label", () => {
+  const { store, changes } = storeWithLog();
+  store.applySnapshot("local", snapshot);
+  expect(store.agent("local", "w1:p1")?.tabLabel).toBe("1");
+  changes.length = 0;
+
+  const tabs = [{ tab_id: "w1:t1", label: "parser" }];
+  store.applySnapshot("local", { ...snapshot, tabs });
+
+  const [change] = changes;
+  if (change?.type !== "agents") throw new Error("expected an agents change");
+  expect(change.upsert.map((a) => [a.herdr.pane_id, a.tabLabel])).toEqual([
+    ["w1:p1", "parser"],
+    ["w2:p1", "parser"],
+  ]);
+});
+
 test("a poll pushes only the agent whose status changed and stamps its activity", () => {
   const { store, changes } = storeWithLog();
   store.applySnapshot("local", snapshot, 1_000);

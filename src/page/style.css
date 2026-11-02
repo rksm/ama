@@ -339,7 +339,8 @@ td.pane .session {
   color: var(--muted);
   font-size: 12px;
 }
-td.pane .name {
+td.pane .name,
+td .tab {
   display: block;
   color: var(--muted);
   font-size: 12px;

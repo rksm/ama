@@ -34,6 +34,7 @@ function agent(
       state_change_seq: 1,
       ...patch,
     },
+    tabLabel: null,
     lastActivity: NOW - HOUR,
     summary: null,
     outdated: false,
@@ -82,7 +83,7 @@ const ws = (id: string, label: string) => ({
   error: null,
 });
 
-/** storm: w1:p1 working, w1:p2 done (10 days idle), w2:p1 needs you. agent-1: w1:p1 not summarized. */
+/** storm: w1:p1 working, w1:p2 done (10 days idle, tab "release notes"), w2:p1 needs you. agent-1: w1:p1 not summarized. */
 function state(): State {
   return {
     staleDays: 7,
@@ -93,7 +94,11 @@ function state(): State {
         agent(
           "w1:p2",
           {},
-          { summary: summary("done"), lastActivity: NOW - 240 * HOUR },
+          {
+            tabLabel: "release notes",
+            summary: summary("done"),
+            lastActivity: NOW - 240 * HOUR,
+          },
         ),
         agent(
           "w2:p1",
@@ -152,6 +157,7 @@ test("filters by status, machine, workspace, search, and staleness", () => {
     "storm:w1:p2",
   ]);
   expect(ids({ search: "REVIEW" })).toEqual(["storm:w2:p1"]);
+  expect(ids({ search: "release" })).toEqual(["storm:w1:p2"]);
   expect(ids({ hideStale: true })).not.toContain("storm:w1:p2");
   // A name that matches nothing shows nothing.
   expect(ids({ machine: "tuxedo" })).toEqual([]);
@@ -330,6 +336,7 @@ test("the JSON names agents and workspaces by machine label", () => {
     machine: "storm",
     workspace: "storm:w1",
     workspaceLabel: "alpha",
+    tabLabel: "release notes",
     pane: "w1:p2",
     name: null,
     agent: "claude",

@@ -61,6 +61,8 @@ export interface WorkspaceView {
 export interface AgentView {
   /** The agent's fields as Herdr reports them. The AI module takes this object as its input. */
   herdr: HerdrAgent;
+  /** The label of the agent's tab, from the last snapshot. */
+  tabLabel: string | null;
   /**
    * When the agent last did something, in ms since the epoch: its newest
    * real transcript message, or the last status change the server saw.
@@ -322,8 +324,13 @@ export class Store {
     const upsert: AgentView[] = [];
     for (const raw of shown) {
       const herdr = pickAgent(raw);
+      const tabLabel = target.tabs.get(herdr.tab_id) ?? null;
       const old = target.agents.get(herdr.pane_id);
-      if (old && Bun.deepEquals(old.herdr, herdr)) {
+      if (
+        old &&
+        Bun.deepEquals(old.herdr, herdr) &&
+        old.tabLabel === tabLabel
+      ) {
         next.set(herdr.pane_id, old);
         continue;
       }
@@ -355,6 +362,7 @@ export class Store {
     const summary = this.summaries.get(key) ?? null;
     return {
       herdr,
+      tabLabel: this.entry(targetId).tabs.get(herdr.tab_id) ?? null,
       lastActivity,
       summary,
       outdated: isOutdated(summary, lastActivity, herdr.state_change_seq),

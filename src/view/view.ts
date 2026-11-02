@@ -72,7 +72,7 @@ export interface Filters {
   machine: string;
   /** "all", or "<machine>:<workspace ID>", such as "storm:w1". */
   workspace: string;
-  /** Text to find in the agent's workspace, pane, name, title, directory, work, or next step. */
+  /** Text to find in the agent's workspace, tab, pane, name, title, directory, work, or next step. */
   search: string;
   hideStale: boolean;
   sort: Sort;
@@ -399,6 +399,7 @@ function searchText({ agent, workspaceLabel }: Row): string {
   const summary = agent.summary?.summary;
   return [
     workspaceLabel,
+    agent.tabLabel,
     herdr.pane_id,
     herdr.name,
     herdr.agent,
@@ -478,6 +479,8 @@ export interface AgentJson {
   /** "<machine>:<workspace ID>". */
   workspace: string;
   workspaceLabel: string;
+  /** The label of the agent's tab. */
+  tabLabel: string | null;
   pane: string;
   /** The agent's name in Herdr. */
   name: string | null;
@@ -588,6 +591,7 @@ function agentJson(row: Row): AgentJson {
     machine: row.target.label,
     workspace: `${row.target.label}:${herdr.workspace_id}`,
     workspaceLabel: row.workspaceLabel,
+    tabLabel: row.agent.tabLabel,
     pane: herdr.pane_id,
     name: herdr.name ?? null,
     agent: herdr.agent ?? null,
