@@ -92,6 +92,8 @@ test("codex: keeps the prompt of a rollout full of tool output", async () => {
     });
     const lines = [
       message("UserMessage", "Port the parser."),
+      // A crash during a write can leave NUL bytes.
+      "\0".repeat(1_200),
       ...Array(10).fill(output),
       message("AgentMessage", "Ported."),
     ];

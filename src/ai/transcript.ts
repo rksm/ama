@@ -52,9 +52,10 @@ export async function readTranscript(
   // the same way here and on a remote machine, where it reaches `sh` through
   // SSH. Transcripts can reach hundreds of MB, but the recent messages sit at
   // the end. The cut first line does not parse and is skipped, and a Pi
-  // branch ends where its older entries were cut off.
+  // branch ends where its older entries were cut off. grep needs -a, or a
+  // file with a NUL byte, as a crash can leave, counts as binary.
   const read = format.lines
-    ? `LC_ALL=C grep -F ${format.lines.map((l) => `-e ${shellQuote(l)}`).join(" ")} "$f" | tail -c ${TAIL_BYTES}`
+    ? `LC_ALL=C grep -a -F ${format.lines.map((l) => `-e ${shellQuote(l)}`).join(" ")} "$f" | tail -c ${TAIL_BYTES}`
     : `tail -c ${TAIL_BYTES} "$f"`;
   const script = `f=$(ls -t ${paths.join(" ")} 2>/dev/null | head -n 1)
 [ -n "$f" ] || exit 1
