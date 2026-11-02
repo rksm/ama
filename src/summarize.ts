@@ -9,10 +9,17 @@ import {
   type Effort,
   summarizeAgent,
   summarizeWorkspace,
-} from "./summary.ts";
-import { type Agent, readTranscript, type Transcript } from "./transcript.ts";
+} from "./ai/summary.ts";
+import { readTranscript, type Transcript } from "./ai/transcript.ts";
+import {
+  type HerdrAgent,
+  request,
+  snapshot,
+  type Target,
+} from "./herdr/client.ts";
+import { localTarget, savedMachineTargets } from "./herdr/targets.ts";
 
-const USAGE = `Usage: bun src/ai/cli.ts [options] [PANE_ID…]
+const USAGE = `Usage: bun src/summarize.ts [options] [PANE_ID…]
 
 Summarizes the given agents, or every agent and then each workspace.
 
@@ -24,12 +31,6 @@ Options:
 
 // Summaries that run at once, like the server's default --concurrency.
 const CONCURRENCY = 6;
-
-type SnapshotAgent = Agent & { workspace_id: string };
-type Snapshot = {
-  agents: SnapshotAgent[];
-  workspaces: { workspace_id: string; label: string }[];
-};
 
 const { values: flags, positionals: panes } = parseArgs({
   options: {
@@ -48,22 +49,16 @@ if (flags.help || !efforts.every((e) => EFFORTS.includes(e))) {
 }
 
 const target = flags.machine
-  ? ["--machine", flags.machine]
-  : flags.session
-    ? ["--session", flags.session]
-    : [];
-const ssh = flags.machine ? await sshPrefix(flags.machine) : null;
-const snapshot: Snapshot = JSON.parse(await herdr(...target, "api", "snapshot"))
-  .result.snapshot;
-const labels = new Map(
-  snapshot.workspaces.map((w) => [w.workspace_id, w.label]),
-);
-const agents = snapshot.agents.filter(
+  ? await machineTarget(flags.machine)
+  : localTarget(flags.session);
+const snap = await snapshot(target);
+const labels = new Map(snap.workspaces.map((w) => [w.workspace_id, w.label]));
+const agents = snap.agents.filter(
   (a) => panes.length === 0 || panes.includes(a.pane_id),
 );
 
 const summaries: {
-  agent: SnapshotAgent;
+  agent: HerdrAgent;
   effort: Effort;
   summary: AgentSummary;
 }[] = [];
@@ -72,18 +67,9 @@ await eachLimit(agents, CONCURRENCY, async (agent) => {
   let transcript: Transcript;
   let text: string;
   try {
-    transcript = await readTranscript(agent, ssh);
+    transcript = await readTranscript(agent, target.ssh);
     // Without a transcript, the pane's recent text stands in, as in the server.
-    text =
-      transcript.excerpt ??
-      (await herdr(
-        ...target,
-        "agent",
-        "read",
-        agent.pane_id,
-        "--source",
-        "recent-unwrapped",
-      ));
+    text = transcript.excerpt ?? (await paneText(agent.pane_id));
   } catch (error) {
     return print({ pane_id: agent.pane_id, workspace, error: String(error) });
   }
@@ -151,31 +137,19 @@ function seconds(start: number) {
   return Math.round((performance.now() - start) / 100) / 10;
 }
 
-async function herdr(...args: string[]): Promise<string> {
-  const proc = Bun.spawn(["herdr", ...args], {
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [out, err, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  if (code !== 0)
-    throw new Error(`herdr ${args.join(" ")} failed: ${err.trim()}`);
-  return out;
+async function machineTarget(machine: string): Promise<Target> {
+  const targets = await savedMachineTargets();
+  const found = targets.find((t) => t.id === machine || t.label === machine);
+  if (!found) throw new Error(`no enabled saved machine ${machine}`);
+  return found;
 }
 
-// lessismore: a plain copy of the SSH prefix that the Herdr client builds for
-// the server, without connection sharing. Revisit when src/herdr/ exists and
-// this tool can move out of src/ai/ to use it.
-async function sshPrefix(machine: string): Promise<string[]> {
-  const machines: { id: string; label: string; target: string }[] = JSON.parse(
-    await herdr("machine", "list", "--json"),
-  );
-  const m = machines.find((m) => m.id === machine || m.label === machine);
-  if (!m) throw new Error(`no saved machine ${machine}`);
-  return ["ssh", "-T", "-o", "BatchMode=yes", m.target];
+async function paneText(pane: string): Promise<string> {
+  const reply = (await request(target, "agent.read", {
+    target: pane,
+    source: "recent_unwrapped",
+  })) as { read?: { text?: string } };
+  return reply.read?.text ?? "";
 }
 
 async function eachLimit<T>(

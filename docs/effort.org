@@ -31,8 +31,8 @@ Run 2 swaps the order. In run 1, the second call might have been faster through 
 To repeat a run, run these commands in the dev shell. ~just summarize~ would add the output of ~bun install~ to the files.
 
 #+BEGIN_SRC sh
-bun src/ai/cli.ts --session storm --effort low,none --json > storm.jsonl
-bun src/ai/cli.ts --machine agent-1 --effort low,none --json > agent-1.jsonl
+bun src/summarize.ts --session storm --effort low,none --json > storm.jsonl
+bun src/summarize.ts --machine agent-1 --effort low,none --json > agent-1.jsonl
 #+END_SRC
 
 * Run time

@@ -30,9 +30,9 @@ check: install
 fmt:
     biome check --write .
 
-# Summarize agents with Codex, without the server. See src/ai/cli.ts.
+# Summarize agents with Codex, without the server. See src/summarize.ts.
 summarize *args: install
-    bun src/ai/cli.ts {{ args }}
+    bun src/summarize.ts {{ args }}
 
 # Build one executable with the server and the page in it.
 # A plain `--target bun` bundle finds the page's files only from inside dist/.
