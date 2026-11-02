@@ -577,22 +577,28 @@ test("closed agents show in GET /api/closed and in the CLI", async () => {
   const res = await fetch(new URL("api/closed", base));
   const answer = (await res.json()) as ClosedAgentsJson;
   expect(answer.machines).toEqual([hostname()]);
-  expect(
-    answer.entries.map((e) => [e.agent, e.closedBy, e.session?.value ?? null]),
-  ).toEqual([
-    ["omp", "herdr", null],
-    ["claude", "dashboard", `smoke-${paired}`],
-    ["claude", "dashboard", `smoke-${lone}`],
-  ]);
-  const [omp, pair] = answer.entries;
+  const bySession = (value: string | null) =>
+    answer.entries.find((e) => (e.session?.value ?? null) === value);
+  const omp = bySession(null);
+  const loneEntry = bySession(`smoke-${lone}`);
+  const pair = bySession(`smoke-${paired}`);
+  expect(answer.entries).toHaveLength(3);
+  // One snapshot can see both dashboard closes, so only the stand-in that
+  // closed in Herdr later comes first for sure.
+  expect(answer.entries[0]).toBe(omp);
   expect(omp).toMatchObject({
+    agent: "omp",
+    closedBy: "herdr",
     tabLabel: "smoke worker",
     work: "Echo lines, again",
     resume: null,
     transcriptDeleted: false,
   });
+  expect(loneEntry).toMatchObject({ agent: "claude", closedBy: "dashboard" });
   // The stand-ins have no transcript, so the check finds none.
   expect(pair).toMatchObject({
+    agent: "claude",
+    closedBy: "dashboard",
     tabLabel: "pair",
     workspaceLabel: "close",
     resume: null,
