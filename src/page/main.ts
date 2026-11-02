@@ -193,10 +193,17 @@ const COMPARE: Record<Sort, (a: Row, b: Row) => number> = {
     byDateDesc(a, b),
 };
 
-const GROUP_KEY: Record<Exclude<Group, "none">, (row: Row) => string> = {
-  workspace: (row) => `${row.target.label} · ${row.workspace}`,
-  status: (row) => STATUS[row.status].label,
-  machine: (row) => row.target.label,
+/** Groups by ID, so two workspaces with the same label stay apart; the label is the header. */
+const GROUP: Record<
+  Exclude<Group, "none">,
+  (row: Row) => { id: string; label: string }
+> = {
+  workspace: (row) => ({
+    id: `${row.target.id} ${row.agent.herdr.workspace_id}`,
+    label: `${row.target.label} · ${row.workspace}`,
+  }),
+  status: (row) => ({ id: row.status, label: STATUS[row.status].label }),
+  machine: (row) => ({ id: row.target.id, label: row.target.label }),
 };
 
 function visible(rows: Row[]): Row[] {
@@ -330,7 +337,7 @@ function workspaceHtml(row: Row | undefined): string {
 
 function progressMark(progress: Progress | null | undefined): string {
   if (!progress) return "";
-  return `<span class="progress">${progress === "running" ? "summarizing…" : "queued"}</span>`;
+  return `<span class="progress">${progress === "running" ? "refreshing…" : "queued"}</span>`;
 }
 
 function bodyHtml(rows: Row[]): string {
@@ -338,13 +345,17 @@ function bodyHtml(rows: Row[]): string {
     return `<tr><td colspan="7" class="empty">No agents match these filters.</td></tr>`;
   if (view.group === "none") return rows.map(rowHtml).join("");
   // Groups keep the order of their first row, so they follow the chosen sort.
-  const groups = new Map<string, Row[]>();
+  const groups = new Map<string, { label: string; rows: Row[] }>();
   for (const row of rows) {
-    const key = GROUP_KEY[view.group](row);
-    groups.set(key, [...(groups.get(key) ?? []), row]);
+    const { id, label } = GROUP[view.group](row);
+    const group = groups.get(id) ?? { label, rows: [] };
+    group.rows.push(row);
+    groups.set(id, group);
   }
-  return [...groups]
-    .map(([key, items]) => groupHtml(key, items) + items.map(rowHtml).join(""))
+  return [...groups.values()]
+    .map(
+      ({ label, rows }) => groupHtml(label, rows) + rows.map(rowHtml).join(""),
+    )
     .join("");
 }
 
@@ -451,7 +462,7 @@ function render(): void {
   const running = rows.filter((r) => r.agent.progress === "running").length;
   const queued = rows.filter((r) => r.agent.progress === "queued").length;
   byId("refreshing").textContent =
-    running || queued ? `Summarizing ${running}, ${queued} queued` : "";
+    running || queued ? `Refreshing ${running}, ${queued} queued` : "";
 
   const header = headerHtml();
   byId("sub").innerHTML = header.sub;
@@ -706,10 +717,6 @@ async function refresh(request: object): Promise<void> {
     });
     const reply = await res.json().catch(() => undefined);
     if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
-    if (reply.queued === 0 && !force) {
-      byId("notice").textContent =
-        "No agent did anything since its last summary. Turn on force to summarize anyway.";
-    }
   } catch (err) {
     byId("notice").textContent = `Refresh failed: ${err}`;
   }
