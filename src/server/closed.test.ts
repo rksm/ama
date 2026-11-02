@@ -283,7 +283,8 @@ test("the transcript check finds deleted transcripts with one script per machine
   );
   const all = [kept, gone, piKept, piGone, noSession, elsewhere];
 
-  const deleted = await deletedTranscripts(all, [machine]);
+  const signal = AbortSignal.timeout(10_000);
+  const deleted = await deletedTranscripts(all, [machine], signal);
   expect([...deleted].sort()).toEqual([gone.id, piGone.id].sort());
 
   // A machine that does not answer keeps its entries' actions. SSH exits
@@ -293,7 +294,25 @@ test("the transcript check finds deleted transcripts with one script per machine
     label: "storm",
     ssh: ["sh", "-c", "exit 255"],
   };
-  expect(await deletedTranscripts(all, [down])).toEqual(new Set());
+  expect(await deletedTranscripts(all, [down], signal)).toEqual(new Set());
+});
+
+test("the transcript check gives up on a slow machine at the deadline", async () => {
+  // SSH that hangs, as on a network that dropped.
+  const slow: Target = {
+    id: "local",
+    label: "storm",
+    ssh: ["sh", "-c", "sleep 5"],
+  };
+  const gone = entry({}, { agent_session: session("claude", "gone") });
+  const started = performance.now();
+  const deleted = await deletedTranscripts(
+    [gone],
+    [slow],
+    AbortSignal.timeout(200),
+  );
+  expect(deleted).toEqual(new Set());
+  expect(performance.now() - started).toBeLessThan(2_000);
 });
 
 // ---------------------------------------------------------------------------
@@ -326,12 +345,13 @@ const reader: ConversationReader = {
 let stop = () => {};
 afterEach(() => stop());
 
-function setup(entries: ClosedEntry[]) {
-  const remote: Target = { id: "m1", label: "agent-1", ssh: ["false"] };
-  const targets = [machine, remote];
+const remote: Target = { id: "m1", label: "agent-1", ssh: ["false"] };
+
+function setup(entries: ClosedEntry[], targets = [machine, remote]) {
   const closed = new ClosedList(entries);
   const store = new Store(7, targets, undefined, closed);
-  store.setStatus("local", "online");
+  // As live.ts does after the first snapshot. agent-1 stays connecting.
+  store.setStatus(targets[0]?.id ?? "", "online");
   const refresher = new Refresher(store, targets, {
     client: {} as RefreshClient,
     effort: "low",
@@ -357,7 +377,7 @@ function setup(entries: ClosedEntry[]) {
       headers: { Origin: base, "Content-Type": "application/json", ...headers },
       body: "{}",
     });
-  return { closed, get, post };
+  return { closed, store, get, post };
 }
 
 const error = async (res: Response) => [
@@ -437,6 +457,18 @@ test("GET /api/closed lists the entries with their actions", async () => {
     // agent-1 is not online, so its transcripts go unchecked.
     [offline.id, true, true, false],
   ]);
+});
+
+test("the transcript check reads this machine even while its Herdr is down", async () => {
+  const here: Target = { id: "here", label: "here", ssh: null };
+  const gone = entry(
+    { target: "here" },
+    { agent_session: session("pi", "/nowhere/s.jsonl", "path") },
+  );
+  const { get, store } = setup([gone], [here, remote]);
+  store.setStatus("here", "offline", "herdr is down");
+  const answer = (await (await get("/api/closed")).json()) as ClosedAgentsJson;
+  expect(answer.entries.map((e) => e.transcriptDeleted)).toEqual([true]);
 });
 
 test("GET /api/closed filters, pages, and names each bad parameter", async () => {

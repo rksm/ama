@@ -43,6 +43,11 @@ export interface ClosedEntry {
 
 const KEEP_MS = 365 * 86_400_000;
 const PAGE_SIZE = 100;
+/**
+ * How long an answer waits for the transcript check. Bun closes a request
+ * after 10 s without traffic, so a machine whose SSH hangs must not hold it.
+ */
+const CHECK_MS = 5_000;
 
 /**
  * The closed agents. The store adds them; the routes read and forget them.
@@ -210,12 +215,14 @@ export function resumeCommand(herdr: HerdrAgent): string | null {
 /**
  * The IDs of the entries whose transcript is gone. One script per machine
  * looks for the transcript of each of its entries, as the conversation page
- * finds it. The entries of a machine that is not in `targets`, or whose
- * script fails, count as kept, so they keep their actions.
+ * finds it. The entries of a machine that is not in `targets`, whose script
+ * fails, or that does not answer before `signal` aborts, count as kept, so
+ * they keep their actions.
  */
 export async function deletedTranscripts(
   entries: ClosedEntry[],
   targets: Target[],
+  signal: AbortSignal,
 ): Promise<Set<string>> {
   const deleted = new Set<string>();
   await Promise.all(
@@ -233,7 +240,8 @@ export async function deletedTranscripts(
       // file, and the script prints that exit code.
       const script = checks.map((c) => `(\n${c.find}\n)\necho $?`).join("\n");
       try {
-        const codes = (await runScript(script, target.ssh))?.split("\n") ?? [];
+        const output = await runScript(script, target.ssh, signal);
+        const codes = output?.split("\n") ?? [];
         checks.forEach((c, i) => {
           if (codes[i] === "1") deleted.add(c.id);
         });
@@ -248,11 +256,7 @@ export async function deletedTranscripts(
 // ---------------------------------------------------------------------------
 // The routes
 
-/**
- * GET /api/closed: the newest matches of the query. The transcript check
- * skips machines that are not online, since an unreachable one would hold
- * the answer until SSH gives up.
- */
+/** GET /api/closed: the newest matches of the query. */
 export async function listClosed(
   req: Request,
   closed: ClosedList,
@@ -270,7 +274,7 @@ export async function listClosed(
   const page = closed.query(target, query.search, query.before);
   const answer: ClosedAgentsJson = {
     machines: targets.map((t) => t.label),
-    entries: await entriesJson(page.entries, store, targets),
+    entries: await entriesJson(page.entries, store, targets, req.signal),
     before: page.before && cursorText(page.before),
   };
   return Response.json(answer);
@@ -305,7 +309,7 @@ export async function handleClosedRequest(
   const entry = closed.find(id);
   if (!entry) return errorResponse(404, "no such closed agent");
   if (action === undefined) {
-    const [json] = await entriesJson([entry], store, targets);
+    const [json] = await entriesJson([entry], store, targets, req.signal);
     return Response.json(json);
   }
   const target = targets.find((t) => t.id === entry.target);
@@ -314,10 +318,16 @@ export async function handleClosedRequest(
   return serveTranscript(req, action, entry.herdr, target.ssh, reader);
 }
 
+/**
+ * The entries as JSON, with the transcript check. The check skips a remote
+ * machine that is not online, since it would most likely use up the whole
+ * deadline. This machine always answers, even while its Herdr is down.
+ */
 async function entriesJson(
   entries: ClosedEntry[],
   store: Store,
   targets: Target[],
+  request: AbortSignal,
 ): Promise<ClosedAgentJson[]> {
   const online = store
     .state()
@@ -325,7 +335,8 @@ async function entriesJson(
     .map((t) => t.id);
   const deleted = await deletedTranscripts(
     entries,
-    targets.filter((t) => online.includes(t.id)),
+    targets.filter((t) => t.ssh === null || online.includes(t.id)),
+    AbortSignal.any([AbortSignal.timeout(CHECK_MS), request]),
   );
   return entries.map((e) => {
     const { herdr, summary } = e;
