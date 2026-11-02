@@ -132,8 +132,10 @@ export function findWorkspace(
  * after its first snapshot, so a workspace on a machine without a list
  * stands until the list arrives. Then a bookmark survives a restart of the
  * dashboard.
+ * lessismore: a snapshot without workspaces looks like no snapshot. Revisit
+ * when a Herdr session can run without a workspace.
  */
-export function workspaceKnown(
+export function workspaceFilterStands(
   targets: readonly TargetInfo[],
   name: string,
 ): boolean {
@@ -228,7 +230,7 @@ export function unknownNames(
       `no machine "${filters.machine}"; the machines are ${targets.map((t) => t.label).join(", ")}`,
     );
   }
-  if (!workspaceKnown(targets, filters.workspace)) {
+  if (!workspaceFilterStands(targets, filters.workspace)) {
     errors.push(
       `no workspace "${filters.workspace}"; name one as <machine>:<workspace ID>, such as ${targets[0]?.label ?? "storm"}:w1`,
     );

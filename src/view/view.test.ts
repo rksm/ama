@@ -12,7 +12,7 @@ import {
   statusOf,
   unknownNames,
   viewJson,
-  workspaceKnown,
+  workspaceFilterStands,
 } from "./view.ts";
 
 const NOW = Date.parse("2026-11-02T12:00:00Z");
@@ -372,10 +372,10 @@ test("a workspace filter stands while its machine has listed no workspaces", () 
   const { targets } = state();
   const connecting = { ...(targets[1] as TargetView), workspaces: [] };
   const all = [targets[0] as TargetView, connecting];
-  expect(workspaceKnown(all, "agent-1:w3")).toBe(true);
-  expect(workspaceKnown(all, "storm:w3")).toBe(false);
-  expect(workspaceKnown(all, "tuxedo:w1")).toBe(false);
-  expect(workspaceKnown(all, "all")).toBe(true);
+  expect(workspaceFilterStands(all, "agent-1:w3")).toBe(true);
+  expect(workspaceFilterStands(all, "storm:w3")).toBe(false);
+  expect(workspaceFilterStands(all, "tuxedo:w1")).toBe(false);
+  expect(workspaceFilterStands(all, "all")).toBe(true);
   expect(
     unknownNames({ ...DEFAULT_FILTERS, workspace: "agent-1:w3" }, all),
   ).toEqual([]);

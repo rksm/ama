@@ -31,7 +31,7 @@ import {
   statusOf,
   webLinks,
   when,
-  workspaceKnown,
+  workspaceFilterStands,
 } from "../view/view.ts";
 import { soloChip, toggleGroup } from "./clicks.ts";
 
@@ -85,7 +85,7 @@ function apply(change: Change): void {
   const infos = [...targets.values()].map((t) => t.info);
   if (view.machine !== "all" && !findMachine(infos, view.machine))
     view.machine = "all";
-  if (!workspaceKnown(infos, view.workspace)) view.workspace = "all";
+  if (!workspaceFilterStands(infos, view.workspace)) view.workspace = "all";
 }
 
 /** The page's copy of the server's state, in the shape the view takes. */
@@ -409,19 +409,23 @@ function render(): void {
   ]);
   byId<HTMLSelectElement>("machine").value =
     findMachine(state.targets, view.machine)?.label ?? "all";
-  setOptions("workspace", [
-    ["all", "All"],
-    ...state.targets.flatMap((t) =>
-      t.workspaces.map((w): [string, string] => [
-        `${t.label}:${w.id}`,
-        `${t.label} · ${w.label}`,
-      ]),
-    ),
-  ]);
+  // A filter can name a workspace that its machine has not listed yet. The
+  // select shows it, so the filter in effect is visible and "All" clears it.
   const workspace = findWorkspace(state.targets, view.workspace);
+  const workspaceOptions: [string, string][] = [["all", "All"]];
+  for (const t of state.targets) {
+    for (const w of t.workspaces)
+      workspaceOptions.push([`${t.label}:${w.id}`, `${t.label} · ${w.label}`]);
+  }
+  if (view.workspace !== "all" && !workspace)
+    workspaceOptions.push([
+      view.workspace,
+      `${view.workspace} (not listed yet)`,
+    ]);
+  setOptions("workspace", workspaceOptions);
   byId<HTMLSelectElement>("workspace").value = workspace
     ? `${workspace.target.label}:${workspace.workspace.id}`
-    : "all";
+    : view.workspace;
   byId<HTMLSelectElement>("group").value = view.group;
   byId<HTMLSelectElement>("sort").value = view.sort;
   byId<HTMLSelectElement>("theme").value = view.theme;
