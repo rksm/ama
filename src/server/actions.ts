@@ -5,15 +5,14 @@
 // - POST keys {keys}: send keys, such as ["down", "enter"]
 // - POST focus: show the pane in the Herdr client
 // - GET  close: who the agent is now, and what closing it takes with it
-// - POST close {agent, session}: close the agent's pane, if it still holds
-//   that agent
+// - POST close {agent, session, tab, workspace}: close the agent's pane, if
+//   closing it still takes just what the confirmation named
 //
 // Every input is checked here, at the edge. The machine and the pane must name
 // an agent the page lists: Herdr would also take an agent name as a target.
 
 import {
   errorMessage,
-  type HerdrAgent,
   type LayoutSnapshot,
   type Target,
 } from "../herdr/client.ts";
@@ -31,25 +30,33 @@ export interface ActionClient {
   sendKeys(target: Target, paneId: string, keys: string[]): Promise<void>;
   focusAgent(target: Target, paneId: string): Promise<void>;
   snapshot(target: Target): Promise<LayoutSnapshot>;
-  listAgents(target: Target): Promise<HerdrAgent[]>;
   closePane(target: Target, paneId: string): Promise<void>;
 }
 
-/** The agent in a pane: its program and its session. A close names it, so it never closes an agent that took over the pane since. */
-export interface AgentIdentity {
+/**
+ * What a close takes: the agent in the pane, by its program and session,
+ * and the tab and workspace that go with the pane. The confirmation names
+ * it, and the close request sends it back, so the server closes nothing
+ * else. An agent without a session is known by its program alone.
+ */
+export interface CloseTarget {
   agent: string | null;
   session: string | null;
+  /** The pane's tab, when the pane is its only pane. Herdr closes a tab with its last pane. */
+  tab: string | null;
+  /** The tab's workspace, when the tab is its last tab. Herdr closes a workspace with its last tab. */
+  workspace: string | null;
 }
 
-/** What closing an agent takes with it. Herdr closes a tab with its last pane, and a workspace with its last tab. */
-export interface ClosePlan extends AgentIdentity {
+/** The answer of GET close: the close target, and what the confirmation shows. */
+export interface ClosePlan extends CloseTarget {
+  pane: string;
   /** The agent's name in Herdr. */
   name: string | null;
-  pane: string;
-  /** The pane's tab, when the pane is its only pane. */
-  tab: { id: string; label: string } | null;
-  /** The tab's workspace, when the tab is its last tab. */
-  workspace: { id: string; label: string } | null;
+  /** The terminal title. Claude sets it to the session's topic. */
+  title: string | null;
+  tabLabel: string | null;
+  workspaceLabel: string | null;
 }
 
 export interface AgentPath {
@@ -98,27 +105,38 @@ export async function handleAgentRequest(
     return callHerdr(async () => {
       const plan = closePlan(await client.snapshot(target), pane);
       // The dialog must name the agent of the row that Robert clicked.
-      if (!plan || !sameAgent(listed.herdr, plan)) throw changed(target, pane);
+      const row = listed.herdr;
+      if (
+        plan?.agent !== (row.agent ?? null) ||
+        plan.session !== (row.agent_session?.value ?? null)
+      ) {
+        throw new Changed(
+          `pane ${pane} on ${target.label} holds another agent than the page shows, or none`,
+        );
+      }
       return plan;
     });
   }
 
   const body = await req.json().catch(() => undefined);
   if (action === "close") {
-    if (!isIdentity(body)) {
+    if (!isCloseTarget(body)) {
       return errorResponse(
         400,
-        "send the agent and session that GET close returned: {agent, session}",
+        "send what GET close returned: {agent, session, tab, workspace}",
       );
     }
     return callHerdr(async () => {
       // Right before the close, so an agent that took over the pane since
-      // the dialog stays. Herdr answers one request per connection, so a
-      // takeover between this read and the close stays possible.
-      const now = (await client.listAgents(target)).find(
-        (a) => a.pane_id === pane,
-      );
-      if (!now || !sameAgent(now, body)) throw changed(target, pane);
+      // the confirmation, or a tab or workspace it did not name, stays.
+      // Herdr answers one request per connection, so a change between this
+      // read and the close stays possible.
+      const plan = closePlan(await client.snapshot(target), pane);
+      if (!plan || !sameTarget(plan, body)) {
+        throw new Changed(
+          `pane ${pane} on ${target.label} changed since the confirmation; nothing was closed`,
+        );
+      }
       await client.closePane(target, pane);
     });
   }
@@ -151,24 +169,20 @@ async function callHerdr(call: () => Promise<unknown>) {
   }
 }
 
-/** The pane holds another agent, or none, than the one asked about. */
+/** The pane changed since the page asked: it gets a 409. */
 class Changed extends Error {}
 
-const changed = (target: Target, pane: string) =>
-  new Changed(
-    `pane ${pane} on ${target.label} holds another agent now, or none; nothing was closed`,
-  );
+const CLOSE_TARGET = ["agent", "session", "tab", "workspace"] as const;
 
-export function sameAgent(agent: HerdrAgent, identity: AgentIdentity): boolean {
-  return (
-    (agent.agent ?? null) === identity.agent &&
-    (agent.agent_session?.value ?? null) === identity.session
-  );
+function sameTarget(a: CloseTarget, b: CloseTarget): boolean {
+  return CLOSE_TARGET.every((key) => a[key] === b[key]);
 }
 
-function isIdentity(body: unknown): body is AgentIdentity {
-  const { agent, session } = (body ?? {}) as Record<string, unknown>;
-  return [agent, session].every((v) => v === null || typeof v === "string");
+function isCloseTarget(body: unknown): body is CloseTarget {
+  const fields = (body ?? {}) as Record<string, unknown>;
+  return CLOSE_TARGET.every(
+    (key) => fields[key] === null || typeof fields[key] === "string",
+  );
 }
 
 /** What closing the pane's agent takes with it, or undefined when the pane holds no agent. */
@@ -180,24 +194,24 @@ export function closePlan(
   const pane = snap.panes.find((p) => p.pane_id === paneId);
   if (!agent || !pane) return undefined;
   const tab = snap.tabs.find((t) => t.tab_id === pane.tab_id);
-  const tabCloses =
-    snap.panes.filter((p) => p.tab_id === pane.tab_id).length === 1;
   const workspace = snap.workspaces.find(
     (w) => w.workspace_id === tab?.workspace_id,
   );
+  const tabCloses =
+    snap.panes.filter((p) => p.tab_id === pane.tab_id).length === 1;
   const workspaceCloses =
     tabCloses &&
     snap.tabs.filter((t) => t.workspace_id === tab?.workspace_id).length === 1;
   return {
     agent: agent.agent ?? null,
     session: agent.agent_session?.value ?? null,
-    name: agent.name ?? null,
+    tab: tabCloses ? pane.tab_id : null,
+    workspace: workspaceCloses ? (tab?.workspace_id ?? null) : null,
     pane: paneId,
-    tab: tabCloses && tab ? { id: tab.tab_id, label: tab.label } : null,
-    workspace:
-      workspaceCloses && workspace
-        ? { id: workspace.workspace_id, label: workspace.label }
-        : null,
+    name: agent.name ?? null,
+    title: agent.terminal_title_stripped || null,
+    tabLabel: tab?.label ?? null,
+    workspaceLabel: workspace?.label ?? null,
   };
 }
 

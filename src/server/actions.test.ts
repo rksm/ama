@@ -87,9 +87,6 @@ function setup() {
     async snapshot(target) {
       return live[target.id] as LayoutSnapshot;
     },
-    async listAgents(target) {
-      return (live[target.id] as LayoutSnapshot).agents;
-    },
     async closePane(target, pane) {
       calls.push(["close", target.id, pane]);
     },
@@ -244,6 +241,8 @@ test("a hidden sub-agent cannot be reached", async () => {
   const close = await send("local/w1:p1/close", {
     agent: "claude",
     session: "s1",
+    tab: null,
+    workspace: null,
   });
   expect(close.status).toBe(404);
   expect(calls).toEqual([]);
@@ -251,46 +250,49 @@ test("a hidden sub-agent cannot be reached", async () => {
 
 test("the close plan names the tab and the workspace that close with the pane", () => {
   const { local: here, m1 } = layouts() as Record<string, LayoutSnapshot>;
-  const identity = { agent: "claude", name: null };
   // Next to a shell: only the pane goes.
   expect(closePlan(here as LayoutSnapshot, "w1:p1")).toEqual({
-    ...identity,
+    agent: "claude",
     session: "s1",
-    pane: "w1:p1",
     tab: null,
     workspace: null,
+    pane: "w1:p1",
+    name: null,
+    title: null,
+    tabLabel: "1",
+    workspaceLabel: "herdr",
   });
   // Alone in its tab, with another tab left: the tab goes too.
-  expect(closePlan(here as LayoutSnapshot, "w1:p2")).toEqual({
-    ...identity,
-    session: "s2",
-    pane: "w1:p2",
-    tab: { id: "w1:t2", label: "review" },
+  expect(closePlan(here as LayoutSnapshot, "w1:p2")).toMatchObject({
+    tab: "w1:t2",
     workspace: null,
+    tabLabel: "review",
   });
   // Alone in the last tab: the workspace goes too.
-  expect(closePlan(m1 as LayoutSnapshot, "wJ:pK")).toEqual({
-    ...identity,
+  expect(closePlan(m1 as LayoutSnapshot, "wJ:pK")).toMatchObject({
     session: "sK",
-    pane: "wJ:pK",
-    tab: { id: "wJ:t1", label: "1" },
-    workspace: { id: "wJ", label: "remote" },
+    tab: "wJ:t1",
+    workspace: "wJ",
+    workspaceLabel: "remote",
   });
   // A shell or an unknown pane holds no agent.
   expect(closePlan(here as LayoutSnapshot, "w1:p3")).toBeUndefined();
   expect(closePlan(here as LayoutSnapshot, "w9:p9")).toBeUndefined();
 });
 
+/** What GET close returned for the pane: the body of the close request. */
+const confirmed = {
+  "w1:p1": { agent: "claude", session: "s1", tab: null, workspace: null },
+  "wJ:pK": { agent: "claude", session: "sK", tab: "wJ:t1", workspace: "wJ" },
+};
+
 test("GET close tells who the agent is and what goes with it, here and on a saved machine", async () => {
   const { calls, send } = setup();
   const here = await send("local/w1:p2/close", undefined, "GET");
   expect(here.status).toBe(200);
-  expect(here.json.tab).toEqual({ id: "w1:t2", label: "review" });
+  expect([here.json.tab, here.json.tabLabel]).toEqual(["w1:t2", "review"]);
   const remote = await send("m1/wJ:pK/close", undefined, "GET");
-  expect([remote.json.session, remote.json.workspace?.label]).toEqual([
-    "sK",
-    "remote",
-  ]);
+  expect(remote.json).toMatchObject(confirmed["wJ:pK"]);
   // Reading closes nothing.
   expect(calls).toEqual([]);
 });
@@ -301,40 +303,46 @@ test("GET close refuses when the pane holds another agent than the page lists", 
   const res = await send("local/w1:p1/close", undefined, "GET");
   expect(res.status).toBe(409);
   expect(res.json.error).toBe(
-    "pane w1:p1 on storm holds another agent now, or none; nothing was closed",
+    "pane w1:p1 on storm holds another agent than the page shows, or none",
   );
 });
 
-test("POST close closes the pane on its own machine, when it still holds the same agent", async () => {
+test("POST close closes the pane on its own machine, when nothing changed since the confirmation", async () => {
   const { calls, send } = setup();
-  const res = await send("m1/wJ:pK/close", { agent: "claude", session: "sK" });
+  const res = await send("m1/wJ:pK/close", confirmed["wJ:pK"]);
   expect([res.status, res.json]).toEqual([200, { ok: true }]);
   expect(calls).toEqual([["close", "m1", "wJ:pK"]]);
 });
 
-test("POST close refuses an agent that took over the pane, or a pane without one", async () => {
+test("POST close refuses when the agent or what goes with the pane changed", async () => {
   const { calls, live, send } = setup();
-  const sameKindNewSession = { agent: "claude", session: "s0" };
-  expect((await send("local/w1:p1/close", sameKindNewSession)).status).toBe(
-    409,
+  const sent = confirmed["w1:p1"];
+  const refused = async (body: object) => {
+    const res = await send("local/w1:p1/close", body);
+    expect(res.status).toBe(409);
+    return res.json.error;
+  };
+  // Another session, or another program.
+  expect(await refused({ ...sent, session: "s0" })).toBe(
+    "pane w1:p1 on storm changed since the confirmation; nothing was closed",
   );
-  const otherKind = { agent: "codex", session: "s1" };
-  expect((await send("local/w1:p1/close", otherKind)).status).toBe(409);
-  // The agent left the pane since the dialog opened.
-  (live.local as LayoutSnapshot).agents.splice(0, 1);
-  expect(
-    (await send("local/w1:p1/close", { agent: "claude", session: "s1" }))
-      .status,
-  ).toBe(409);
+  await refused({ ...sent, agent: "codex" });
+  // The shell next to the agent exited, so the tab would close too.
+  const layout = live.local as LayoutSnapshot;
+  layout.panes = layout.panes.filter((p) => p.pane_id !== "w1:p3");
+  await refused(sent);
+  // The agent left the pane.
+  layout.agents.splice(0, 1);
+  await refused({ ...sent, tab: "w1:t1" });
   expect(calls).toEqual([]);
 });
 
-test("POST close needs the agent's identity, and the request checks of every action", async () => {
+test("POST close needs the whole close target, and the request checks of every action", async () => {
   const { calls, client, send, store } = setup();
   for (const body of [
     {},
-    { agent: "claude" },
-    { agent: 1, session: null },
+    { agent: "claude", session: "s1" },
+    { ...confirmed["w1:p1"], tab: 1 },
     null,
   ]) {
     expect((await send("local/w1:p1/close", body)).status).toBe(400);
@@ -348,7 +356,7 @@ test("POST close needs the agent's identity, and the request checks of every act
         origin: "https://evil.example",
         "content-type": "application/json",
       },
-      body: JSON.stringify({ agent: "claude", session: "s1" }),
+      body: JSON.stringify(confirmed["w1:p1"]),
     },
   );
   const path = { machine: "local", pane: "w1:p1", action: "close" };

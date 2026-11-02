@@ -240,7 +240,7 @@ function rowHtml(row: Row): string {
     <td data-label="What it works on">${work}</td>
     <td data-label="Last activity" class="when">${date}${stale ? `<span class="tag">stale</span>` : ""}</td>
     <td data-label="State and next step" class="note">${note}${ran}${failed}</td>
-    <td data-label="Actions" class="actions">${iconButton("focus", "Focus this agent in Herdr", `data-act="focus" ${ids}`)} ${iconButton("prompt", answerOrPrompt, `data-act="open" ${ids}`)} ${refreshButton("Refresh this agent's summary", progress, `data-act="refresh" ${ids}`)} ${iconButton("close", "Close this agent", `data-act="close" ${ids}`)}</td>
+    <td data-label="Actions" class="actions">${iconButton("focus", "Focus this agent in Herdr", `data-act="focus" ${ids}`)} ${iconButton("prompt", answerOrPrompt, `data-act="open" ${ids}`)} ${refreshButton("Refresh this agent's summary", progress, `data-act="refresh" ${ids}`)} ${iconButton("power", "Close this agent", `data-act="close" ${ids}`)}</td>
   </tr>`;
 }
 
@@ -295,6 +295,8 @@ const ICONS = {
   focus: `<circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>`,
   prompt: `<path d="M4 5h16v11H9l-5 4z"/>`,
   close: `<path d="M6 6l12 12M18 6 6 18"/>`,
+  // Ends a process, unlike the X, which only hides something.
+  power: `<path d="M12 3v8"/><path d="M6.34 6.34a8 8 0 1 0 11.32 0"/>`,
 };
 
 /** A button that shows only an icon. Its label is both the tooltip and the name for screen readers. */
@@ -795,8 +797,11 @@ byId("refresh-all").addEventListener("click", () => refresh({ scope: "all" }));
 const closeDialog = byId<HTMLDialogElement>("close-dialog");
 /** The agent the open close dialog asks about. */
 let closing: { machine: string; pane: string; plan: ClosePlan } | null = null;
+/** Counts close requests. A slow answer for an earlier click opens no dialog. */
+let closeAsks = 0;
 
 async function askClose(machine: string, pane: string): Promise<void> {
+  const ask = ++closeAsks;
   let plan: ClosePlan;
   try {
     const res = await fetch(agentUrl(machine, pane, "close"));
@@ -808,17 +813,23 @@ async function askClose(machine: string, pane: string): Promise<void> {
       `Close failed: ${err instanceof Error ? err.message : err}`;
     return;
   }
-  // A slow answer for another row must not change an open dialog.
-  if (closeDialog.open) return;
+  if (ask !== closeAsks || closeDialog.open) return;
   closing = { machine, pane, plan };
-  const where = targets.get(machine)?.info.label ?? machine;
+  // On storm nearly every agent is "claude", so the dialog names the agent
+  // by its work, its workspace, and its tab, as the row shows them.
+  const target = targets.get(machine);
+  const work =
+    target?.agents.get(pane)?.summary?.summary.work ?? plan.title ?? "";
   const who = `${plan.agent ?? "unknown"} agent${plan.name ? ` "${plan.name}"` : ""}`;
-  const items = [`the ${who} in pane ${plan.pane} on ${where}`];
+  byId("close-work").textContent = work;
+  byId("close-where").textContent =
+    `The ${who} in workspace "${plan.workspaceLabel ?? "?"}", tab "${plan.tabLabel ?? "?"}", pane ${plan.pane} on ${target?.info.label ?? machine}.`;
+  const items = [`its pane ${plan.pane}`];
   if (plan.tab)
-    items.push(`tab "${plan.tab.label}", since the pane is its only pane`);
+    items.push(`tab "${plan.tabLabel}", since the pane is its only pane`);
   if (plan.workspace)
     items.push(
-      `workspace "${plan.workspace.label}", since the tab is its last tab`,
+      `workspace "${plan.workspaceLabel}", since the tab is its last tab`,
     );
   byId("close-items").innerHTML = items
     .map((item) => `<li>${esc(item)}</li>`)
@@ -827,15 +838,20 @@ async function askClose(machine: string, pane: string): Promise<void> {
   closeDialog.showModal();
 }
 
-// The dialog's form closes it: "close" from the Close button, "" from Cancel or Escape.
+// The dialog's form closes it with the button's value: "close" from Close,
+// "cancel" from Cancel. Escape leaves the "" set above.
 closeDialog.addEventListener("close", async () => {
   const asked = closing;
   closing = null;
   if (!asked || closeDialog.returnValue !== "close") return;
   const { machine, pane, plan } = asked;
+  // What the dialog named. The server closes only while this still holds.
+  const { agent, session, tab, workspace } = plan;
   const error = await act(machine, pane, "close", {
-    agent: plan.agent,
-    session: plan.session,
+    agent,
+    session,
+    tab,
+    workspace,
   });
   if (error) byId("notice").textContent = `Closing ${pane} failed: ${error}`;
 });

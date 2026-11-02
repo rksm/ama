@@ -486,14 +486,21 @@ test("closing an agent closes its pane, and its tab when it was alone there", as
   expect(lonePlan).toMatchObject({
     agent: "claude",
     session: `smoke-${lone}`,
-    tab: { id: loneTab },
+    tab: loneTab,
     workspace: null,
   });
-  const other = await close(lone, { agent: "claude", session: "someone-else" });
+  const other = await close(lone, {
+    agent: "claude",
+    session: "someone-else",
+    tab: loneTab,
+    workspace: null,
+  });
   expect(other.status).toBe(409);
   const closed = await close(lone, {
     agent: lonePlan.agent,
     session: lonePlan.session,
+    tab: lonePlan.tab,
+    workspace: lonePlan.workspace,
   });
   expect(closed.status).toBe(200);
 
@@ -503,6 +510,8 @@ test("closing an agent closes its pane, and its tab when it was alone there", as
   const closedPair = await close(paired, {
     agent: pairPlan.agent,
     session: pairPlan.session,
+    tab: pairPlan.tab,
+    workspace: pairPlan.workspace,
   });
   expect(closedPair.status).toBe(200);
 

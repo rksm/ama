@@ -578,6 +578,13 @@ tr.group .error {
 .confirm ul {
   padding-left: 20px;
 }
+.confirm .close-work {
+  font-weight: 600;
+  margin-bottom: 0;
+}
+.confirm .close-work:empty {
+  display: none;
+}
 .confirm button.danger {
   color: var(--surface);
   background: var(--blocked);
