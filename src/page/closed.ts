@@ -37,6 +37,11 @@ let machines: string[] = [];
 /** The cursor of the next older page, or null after the last. */
 let before: string | null = null;
 let loading = false;
+/**
+ * The entries that Forget removed. An answer to a request from before the
+ * Forget can still hold them, so the page drops them from every answer.
+ */
+const forgotten = new Set<string>();
 /** Counts requests. An answer that arrives after a newer request is dropped. */
 let requests = 0;
 
@@ -75,7 +80,8 @@ async function load(older: boolean): Promise<void> {
   if (request !== requests) return;
   loading = false;
   if (answer) {
-    entries = older ? [...entries, ...answer.entries] : answer.entries;
+    const kept = answer.entries.filter((e) => !forgotten.has(e.id));
+    entries = older ? [...entries, ...kept] : kept;
     machines = answer.machines;
     before = answer.before;
   } else if (!older) {
@@ -136,7 +142,7 @@ function rowHtml(e: ClosedAgentJson, now: number): string {
           ? iconLink("page", "Open the conversation", e.conversation)
           : "",
       ].join(" ");
-  return `<tr class="agent">
+  return `<tr class="agent" data-id="${esc(e.id)}">
     <td data-label="Closed" class="when">${time} ${how}<br><span class="age">${age(closedAt, now)}</span></td>
     <td data-label="Workspace">${esc(e.workspaceLabel ?? "—")}<span class="tag">${esc(e.machine)}</span><span class="detail">tab ${esc(e.tabLabel)}</span></td>
     <td data-label="Agent">${agent}</td>
@@ -146,6 +152,9 @@ function rowHtml(e: ClosedAgentJson, now: number): string {
     <td data-label="Actions" class="actions">${reopen} ${iconButton("close", "Forget this agent", `data-act="forget" ${id}`)}</td>
   </tr>`;
 }
+
+const countText = () =>
+  `Showing ${entries.length} closed ${entries.length === 1 ? "agent" : "agents"}.`;
 
 function render(): void {
   const now = Date.now();
@@ -167,8 +176,7 @@ function render(): void {
     )
     .join("");
   machineSelect.value = filters.machine;
-  byId("count").textContent =
-    `Showing ${entries.length} closed ${entries.length === 1 ? "agent" : "agents"}.`;
+  byId("count").textContent = countText();
   olderButton.hidden = before === null;
   olderButton.disabled = loading;
 }
@@ -234,12 +242,26 @@ async function forget(button: HTMLButtonElement, id: string): Promise<void> {
     byId("notice").textContent = `Could not forget the agent: ${error}`;
     return;
   }
+  forgotten.add(id);
   const index = entries.findIndex((e) => e.id === id);
   entries = entries.filter((e) => e.id !== id);
-  render();
-  // The render dropped the focus with the row. It goes to the next entry's
-  // Forget button, else to the previous entry's, else to the search box. Focus
-  // that Robert moved elsewhere in the meantime stays where it is.
+  if (entries.length) {
+    // Only the entry's row goes, and its day's header when the day has no
+    // rows left, so the other rows keep their focus.
+    const row = byId("rows").querySelector(`tr[data-id="${CSS.escape(id)}"]`);
+    const header = row?.previousElementSibling;
+    const next = row?.nextElementSibling;
+    if (header?.matches("tr.day") && (!next || next.matches("tr.day"))) {
+      header.remove();
+    }
+    row?.remove();
+    byId("count").textContent = countText();
+  } else {
+    render();
+  }
+  // The disabled Forget button gave the focus to the body. Unless Robert
+  // moved it elsewhere in the meantime, it goes to the next entry's Forget
+  // button, else to the previous entry's, else to the search box.
   if (document.activeElement !== document.body) return;
   const neighbor = entries[index] ?? entries[index - 1];
   const neighborButton =

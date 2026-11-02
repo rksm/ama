@@ -852,9 +852,9 @@ if (live) {
 }
 
 /**
- * Loads a closed agent's entry for the header, then its newest page. A 404
- * means that the list no longer holds the entry, or that the transcript is
- * gone. Either way, the page then shows no entries.
+ * Loads a closed agent's entry for the header, then its newest page. The
+ * entry says whether there is a transcript to read. Without one, or when a
+ * request fails, the page shows no entries.
  */
 async function openClosed(): Promise<void> {
   const back = byId<HTMLAnchorElement>("back");
@@ -866,23 +866,26 @@ async function openClosed(): Promise<void> {
   let page: OlderPage | null = null;
   try {
     closedEntry = await getJson<ClosedAgentJson>(closedBase);
-    renderHeader();
-    page = await getJson<OlderPage>(api("conversation"));
   } catch (err) {
-    const missing = err instanceof RequestError && err.status === 404;
-    // Without the entry, the first request failed.
-    if (!closedEntry) {
-      notice(
-        missing
-          ? "This agent is not in the list of recently closed agents. It was forgotten, or it closed more than 365 days ago."
-          : `Could not load the closed agent: ${errorText(err)}`,
-      );
+    notice(
+      err instanceof RequestError && err.status === 404
+        ? "This agent is not in the list of recently closed agents. It was forgotten, or it closed more than 365 days ago."
+        : `Could not load the closed agent: ${errorText(err)}`,
+    );
+  }
+  if (closedEntry) {
+    renderHeader();
+    if (closedEntry.transcriptDeleted) {
+      notice("The transcript is deleted.");
+    } else if (!closedEntry.conversation) {
+      notice("The dashboard does not read this agent's transcript.");
     } else {
-      notice(
-        missing
-          ? "The transcript is deleted."
-          : `Could not read the transcript: ${errorText(err)}`,
-      );
+      try {
+        page = await getJson<OlderPage>(api("conversation"));
+      } catch (err) {
+        // A 404 here can also mean that the entry was forgotten meanwhile.
+        notice(`Could not read the transcript: ${errorText(err)}`);
+      }
     }
   }
   receive({ type: "page", session: null, page });
