@@ -91,6 +91,13 @@ ${tail}`;
     AbortSignal.timeout(READ_TIMEOUT_MS),
     ...(signal ? [signal] : []),
   ]);
+  const proc = Bun.spawn([...(ssh ?? []), "sh", "-s"], {
+    stdin: new Blob([script]),
+    stdout: "pipe",
+    stderr: "pipe",
+    signal: deadline,
+  });
+  // Made after the spawn: a spawn that throws must not leave it unhandled.
   const late = new Promise<never>((_, reject) =>
     deadline.addEventListener("abort", () =>
       reject(
@@ -100,12 +107,6 @@ ${tail}`;
       ),
     ),
   );
-  const proc = Bun.spawn([...(ssh ?? []), "sh", "-s"], {
-    stdin: new Blob([script]),
-    stdout: "pipe",
-    stderr: "pipe",
-    signal: deadline,
-  });
   const output = Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
