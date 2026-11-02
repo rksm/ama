@@ -112,11 +112,15 @@ Port the one-off page and keep these parts:
 Add these parts:
 - A Refresh button for all agents, one per workspace header, and one per agent row.
 - A "force" toggle next to Refresh all.
-- A progress mark per agent while its summary runs.
+- A progress mark per agent and per workspace while its summary runs: the Refresh icon spins. Under reduced motion it stays still and only takes the progress color.
 - An "outdated" tag on a summary when its agent has worked since then.
 - The AI line of each workspace in its group header.
 - The agent actions from [[*Agent actions]].
 - A "Show sub-agents" switch, off by default (see [[*Live state]]). Counts, groups, and workspace headers ignore hidden agents. A workspace with only sub-agents disappears while they are hidden.
+- Icon buttons for the actions of a workspace and an agent: Refresh, Focus, and Prompt or Answer. Each has a tooltip and an ~aria-label~ that says what it does. They keep a visible focus ring and grow on touch screens. "Refresh all" and the controls in the agent panel keep their text.
+- Collapsible groups, in every grouping except "None". A click on a group header collapses or expands the group. The name in the header is a button, so Enter and Space work too. A collapsed group keeps its header: name, counts, and the workspace's AI line. An alt-click gives every group the clicked group's new state. A click on the header's Refresh button does not toggle. The page keeps the collapsed groups in ~localStorage~, keyed by the grouping and the group ID. Live updates continue for collapsed groups.
+- Ctrl-click on a status chip (Cmd-click on macOS) selects only that chip. On the only selected chip, it selects all chips. A plain click turns one chip on or off.
+- A close button on each "unreachable" banner. It hides the banner of that machine, across reloads and later outages, and changes nothing else. While a hidden machine is offline, a muted note such as "1 hidden warning" stays. A click on it shows the hidden banners again and forgets the hidden machines.
 
 List agents only. Plain shells, editors, and servers do not appear.
 

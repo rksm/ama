@@ -7,6 +7,7 @@ import type {
   Progress,
   TargetInfo,
 } from "../server/state.ts";
+import { soloChip, toggleGroup } from "./clicks.ts";
 
 // Another site could load the dashboard in an invisible frame and trick
 // Robert into clicking its buttons; the framed page's requests would pass
@@ -114,6 +115,14 @@ interface View {
   machine: string;
   hideStale: boolean;
   theme: "auto" | "light" | "dark";
+  /**
+   * Collapsed groups, keyed by grouping and group ID, such as "status done".
+   * lessismore: keys of closed workspaces stay in the list. Revisit when the
+   * list grows large or a new workspace starts out collapsed.
+   */
+  collapsed: string[];
+  /** Machines whose "unreachable" banner Robert hid. */
+  hiddenWarnings: string[];
 }
 
 const STORAGE_KEY = "herdr-dashboard-view";
@@ -124,6 +133,8 @@ const DEFAULTS: View = {
   machine: "all",
   hideStale: false,
   theme: "auto",
+  collapsed: [],
+  hiddenWarnings: [],
 };
 let view: View = { ...DEFAULTS };
 try {
@@ -298,26 +309,36 @@ function rowHtml(row: Row): string {
       ? `<span class="muted">—</span>`
       : `${when(row.date)}<br><span class="age">${age(row.date)}</span>`;
   const ids = `data-id="${esc(`${row.target.id}/${herdr.pane_id}`)}" data-machine="${esc(row.target.id)}" data-pane="${esc(herdr.pane_id)}"`;
-  const answerOrPrompt = herdr.agent_status === "blocked" ? "Answer" : "Prompt";
+  const answerOrPrompt =
+    herdr.agent_status === "blocked"
+      ? "Answer this agent's question"
+      : "Prompt this agent";
   return `<tr class="${classes}">
-    <td data-label="Status">${badge(row.status)}<span class="tag" title="Herdr state">${esc(herdr.agent_status)}</span>${progressMark(progress)}</td>
+    <td data-label="Status">${badge(row.status)}<span class="tag" title="Herdr state">${esc(herdr.agent_status)}</span></td>
     <td data-label="Workspace">${esc(row.workspace)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}</td>
     <td data-label="Pane" class="pane"><code>${esc(herdr.pane_id)}</code>${herdr.agent && herdr.agent !== "claude" ? `<span class="tag">${esc(herdr.agent)}</span>` : ""}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}</td>
     <td data-label="What it works on">${work}</td>
     <td data-label="Last activity" class="when">${date}${stale ? `<span class="tag">stale</span>` : ""}</td>
     <td data-label="State and next step" class="note">${note}${ran}${failed}</td>
-    <td data-label="Actions" class="actions"><button type="button" data-act="focus" ${ids}>Focus</button> <button type="button" data-act="open" ${ids}>${answerOrPrompt}</button> <button type="button" data-act="refresh" ${ids}${progress ? " disabled" : ""}>Refresh</button></td>
+    <td data-label="Actions" class="actions">${iconButton("focus", "Focus this agent in Herdr", `data-act="focus" ${ids}`)} ${iconButton("prompt", answerOrPrompt, `data-act="open" ${ids}`)} ${refreshButton("Refresh this agent's summary", progress, `data-act="refresh" ${ids}`)}</td>
   </tr>`;
 }
 
-function groupHtml(key: string, rows: Row[]): string {
+/** A group's header. The whole header collapses or expands the group; its button makes that reachable by keyboard. */
+function groupHtml(
+  key: string,
+  label: string,
+  rows: Row[],
+  open: boolean,
+): string {
   const counts = ALL_STATUSES.map(
     (s) => [s, rows.filter((r) => r.status === s).length] as const,
   )
     .filter(([, n]) => n)
     .map(([s, n]) => `${n} ${STATUS[s].label.toLowerCase()}`)
     .join(", ");
-  return `<tr class="group"><td colspan="7">${esc(key)}<span class="meta">${counts}</span>${view.group === "workspace" ? workspaceHtml(rows[0]) : ""}</td></tr>`;
+  const toggle = `<button type="button" class="group-toggle" data-act="toggle" data-id="${esc(key)}" aria-expanded="${open}" title="Collapse or expand. Alt-click: all groups.">${esc(label)}</button>`;
+  return `<tr class="group" data-group="${esc(key)}"><td colspan="7">${toggle}<span class="meta">${counts}</span>${view.group === "workspace" ? workspaceHtml(rows[0]) : ""}</td></tr>`;
 }
 
 /** The workspace's AI line and its Refresh button, in its group header. */
@@ -332,12 +353,40 @@ function workspaceHtml(row: Row | undefined): string {
   const failed = workspace?.error
     ? `<div class="error">Refresh failed: ${esc(workspace.error)}</div>`
     : "";
-  return ` <button type="button" class="group-refresh" data-act="refresh-workspace" ${ids}${workspace?.progress ? " disabled" : ""}>Refresh</button>${progressMark(workspace?.progress)}${line}${failed}`;
+  return ` ${refreshButton("Refresh this workspace's summaries", workspace?.progress, `data-act="refresh-workspace" ${ids}`)}${line}${failed}`;
 }
 
-function progressMark(progress: Progress | null | undefined): string {
-  if (!progress) return "";
-  return `<span class="progress">${progress === "running" ? "refreshing…" : "queued"}</span>`;
+// Line icons drawn in the text color, so they follow the theme. style.css sizes and strokes them.
+const ICONS = {
+  refresh: `<path d="M20 12a8 8 0 1 1-2.34-5.66L20 9"/><path d="M20 4v5h-5"/>`,
+  focus: `<circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>`,
+  prompt: `<path d="M4 5h16v11H9l-5 4z"/>`,
+  close: `<path d="M6 6l12 12M18 6 6 18"/>`,
+};
+
+/** A button that shows only an icon. Its label is both the tooltip and the name for screen readers. */
+function iconButton(
+  icon: keyof typeof ICONS,
+  label: string,
+  attrs: string,
+): string {
+  return `<button type="button" class="icon" title="${esc(label)}" aria-label="${esc(label)}" ${attrs}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[icon]}</svg></button>`;
+}
+
+/** A Refresh button. It is off while its summary waits or runs, and its icon spins while the summary runs. */
+function refreshButton(
+  label: string,
+  progress: Progress | null | undefined,
+  attrs: string,
+): string {
+  if (!progress) return iconButton("refresh", label, attrs);
+  const state =
+    progress === "running" ? "Summarizing…" : "Waiting to summarize";
+  return iconButton(
+    "refresh",
+    state,
+    `${attrs} data-progress="${progress}" disabled`,
+  );
 }
 
 function bodyHtml(rows: Row[]): string {
@@ -345,17 +394,24 @@ function bodyHtml(rows: Row[]): string {
     return `<tr><td colspan="7" class="empty">No agents match these filters.</td></tr>`;
   if (view.group === "none") return rows.map(rowHtml).join("");
   // Groups keep the order of their first row, so they follow the chosen sort.
+  // The key names the grouping too, so collapsing the status group "done"
+  // leaves the other groupings alone.
   const groups = new Map<string, { label: string; rows: Row[] }>();
   for (const row of rows) {
     const { id, label } = GROUP[view.group](row);
-    const group = groups.get(id) ?? { label, rows: [] };
+    const key = `${view.group} ${id}`;
+    const group = groups.get(key) ?? { label, rows: [] };
     group.rows.push(row);
-    groups.set(id, group);
+    groups.set(key, group);
   }
-  return [...groups.values()]
-    .map(
-      ({ label, rows }) => groupHtml(label, rows) + rows.map(rowHtml).join(""),
-    )
+  return [...groups]
+    .map(([key, { label, rows }]) => {
+      const open = !view.collapsed.includes(key);
+      return (
+        groupHtml(key, label, rows, open) +
+        (open ? rows.map(rowHtml).join("") : "")
+      );
+    })
     .join("");
 }
 
@@ -369,6 +425,7 @@ function headerHtml(): { sub: string; banners: string } {
   if (targets.size === 0) return { sub: "Connecting…", banners: "" };
   const parts: string[] = [];
   const banners: string[] = [];
+  let hidden = 0;
   for (const { info, agents } of targets.values()) {
     if (info.status === "connecting")
       parts.push(`connecting to ${esc(info.label)}`);
@@ -378,15 +435,22 @@ function headerHtml(): { sub: string; banners: string } {
       parts.push(
         `${agents.size} ${agents.size === 1 ? "agent" : "agents"} on ${esc(info.label)}`,
       );
-    if (info.status === "offline") {
+    if (info.status === "offline" && view.hiddenWarnings.includes(info.id)) {
+      hidden++;
+    } else if (info.status === "offline") {
       const retry =
         info.retryAt && info.retryAt > Date.now()
           ? ` Retrying at ${new Date(info.retryAt).toLocaleTimeString("en-GB")}.`
           : " Retrying now.";
       banners.push(
-        `<div class="banner"><strong>${esc(info.label)}</strong> is unreachable: ${esc(info.error ?? "unknown error")}.${retry}</div>`,
+        `<div class="banner"><span><strong>${esc(info.label)}</strong> is unreachable: ${esc(info.error ?? "unknown error")}.${retry}</span>${iconButton("close", "Hide this warning", `data-hide="${esc(info.id)}"`)}</div>`,
       );
     }
+  }
+  if (hidden) {
+    banners.push(
+      `<button type="button" class="show-warnings" title="Show the hidden warnings again">${hidden} hidden ${hidden === 1 ? "warning" : "warnings"}</button>`,
+    );
   }
   const sub = `Live: ${parts.join(", ")}. Last activity is the newest message of each transcript, or the last status change this server saw.`;
   return { sub, banners: banners.join("") };
@@ -410,7 +474,7 @@ function render(): void {
 
   byId("chips").innerHTML = ALL_STATUSES.map(
     (s) =>
-      `<button type="button" class="chip s-${s}" data-status="${s}" aria-pressed="${statuses.has(s)}">${STATUS[s].label} ${rows.filter((r) => r.status === s).length}</button>`,
+      `<button type="button" class="chip s-${s}" data-status="${s}" aria-pressed="${statuses.has(s)}" title="Ctrl-click: only this status, or all again">${STATUS[s].label} ${rows.filter((r) => r.status === s).length}</button>`,
   ).join("");
   for (const button of document.querySelectorAll<HTMLElement>(
     "#preset button",
@@ -497,7 +561,10 @@ byId("chips").addEventListener("click", (e) => {
   const status = (e.target as HTMLElement).closest<HTMLElement>(".chip")
     ?.dataset.status as Status | undefined;
   if (!status) return;
-  if (statuses.has(status)) statuses.delete(status);
+  // Cmd-click on macOS, where ctrl-click opens the context menu.
+  if (e.ctrlKey || e.metaKey)
+    statuses = soloChip(statuses, status, ALL_STATUSES);
+  else if (statuses.has(status)) statuses.delete(status);
   else statuses.add(status);
   render();
 });
@@ -686,10 +753,18 @@ async function sendKeys(keys: string[]): Promise<void> {
 }
 
 byId("rows").addEventListener("click", async (e) => {
-  const button = (e.target as HTMLElement).closest<HTMLElement>(
-    "button[data-act]",
-  );
+  const target = e.target as Element;
+  const button = target.closest<HTMLElement>("button[data-act]");
   const { act: action, machine, pane, workspace } = button?.dataset ?? {};
+  // A click anywhere on a group header, except on its Refresh button, collapses or expands the group.
+  const group = target.closest<HTMLElement>("tr.group")?.dataset.group;
+  if (group && (!button || action === "toggle")) {
+    const shown = [
+      ...byId("rows").querySelectorAll<HTMLElement>("tr.group"),
+    ].map((tr) => tr.dataset.group ?? "");
+    view.collapsed = toggleGroup(view.collapsed, group, shown, e.altKey);
+    return render();
+  }
   if (!machine) return;
   if (action === "refresh-workspace" && workspace) {
     return refresh({ scope: "workspace", machine, workspace_id: workspace });
@@ -705,6 +780,19 @@ byId("rows").addEventListener("click", async (e) => {
 });
 
 byId("refresh-all").addEventListener("click", () => refresh({ scope: "all" }));
+
+// Hiding a banner only hides the banner. The machine's agents and the machine filter stay.
+byId("banners").addEventListener("click", (e) => {
+  const button = (e.target as Element).closest<HTMLElement>("button");
+  if (button?.dataset.hide) {
+    view.hiddenWarnings = [...view.hiddenWarnings, button.dataset.hide];
+  } else if (button?.classList.contains("show-warnings")) {
+    view.hiddenWarnings = [];
+  } else {
+    return;
+  }
+  render();
+});
 
 /** Asks the server for summaries. The SSE stream then shows their progress. */
 async function refresh(request: object): Promise<void> {
