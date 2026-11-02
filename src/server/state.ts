@@ -8,7 +8,7 @@
 
 import type { AgentSummary } from "../ai/summary.ts";
 import type { HerdrAgent, HerdrWorkspace, Snapshot } from "../herdr/client.ts";
-import { ClosedList } from "./closed.ts";
+import type { ClosedList } from "./closed.ts";
 
 /**
  * A sub-agent runs in a tab whose label starts with a tag in brackets whose
@@ -180,7 +180,8 @@ export class Store {
     readonly staleDays: number,
     targets: { id: string; label: string }[],
     saved: Saved = { summaries: {}, lines: {}, manualStatuses: {} },
-    private readonly closed = new ClosedList([]),
+    /** Where the store records closed agents. The server always passes one. */
+    private readonly closed?: ClosedList,
   ) {
     this.summaries = new Map(Object.entries(saved.summaries));
     this.lines = new Map(Object.entries(saved.lines));
@@ -363,7 +364,7 @@ export class Store {
       if (panes.has(pane)) continue;
       const labels = this.labels(id, view.herdr);
       if (labels.tab === null || isSubAgentTab(labels.tab)) continue;
-      this.closed.add({
+      this.closed?.add({
         closedAt: now,
         closedBy: target.closing.has(pane) ? "dashboard" : "herdr",
         target: id,
@@ -384,7 +385,7 @@ export class Store {
     const sessions = agents.flatMap((a) =>
       a.agent_session ? [a.agent_session.value] : [],
     );
-    this.closed.reopened(id, new Set(sessions));
+    this.closed?.reopened(id, new Set(sessions));
   }
 
   /** Replaces the target's agents and pushes only those that changed. */
