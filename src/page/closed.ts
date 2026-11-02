@@ -158,6 +158,12 @@ const countText = () =>
 
 function render(): void {
   const now = Date.now();
+  // Forget can empty the loaded entries while older ones remain.
+  const empty = loading
+    ? "Loading…"
+    : before !== null
+      ? "No entries left here. Load older shows more."
+      : "No closed agents match these filters.";
   byId("rows").innerHTML = entries.length
     ? dayGroups(entries, now)
         .map(
@@ -165,7 +171,7 @@ function render(): void {
             `<tr class="day"><td colspan="7">${esc(day.label)}</td></tr>${day.entries.map((e) => rowHtml(e, now)).join("")}`,
         )
         .join("")
-    : `<tr><td colspan="7" class="empty">${loading ? "Loading…" : "No closed agents match these filters."}</td></tr>`;
+    : `<tr><td colspan="7" class="empty">${empty}</td></tr>`;
   // A filter for a machine that the server does not list still shows, so "All" can clear it.
   const names = ["all", ...machines];
   if (!names.includes(filters.machine)) names.push(filters.machine);
@@ -230,7 +236,9 @@ async function forget(button: HTMLButtonElement, id: string): Promise<void> {
       headers: { "Content-Type": "application/json" },
       body: "{}",
     });
-    if (!res.ok) {
+    // A 404 means that the entry is gone already, as after a Forget in
+    // another tab, so it counts as done.
+    if (!res.ok && res.status !== 404) {
       const reply = await res.json().catch(() => undefined);
       error = reply?.error ?? `HTTP ${res.status}`;
     }
@@ -239,6 +247,10 @@ async function forget(button: HTMLButtonElement, id: string): Promise<void> {
   }
   if (error) {
     button.disabled = false;
+    // The disabled button gave the focus to the body, so it gets it back.
+    if (button.isConnected && document.activeElement === document.body) {
+      button.focus();
+    }
     byId("notice").textContent = `Could not forget the agent: ${error}`;
     return;
   }
@@ -261,13 +273,14 @@ async function forget(button: HTMLButtonElement, id: string): Promise<void> {
   }
   // The disabled Forget button gave the focus to the body. Unless Robert
   // moved it elsewhere in the meantime, it goes to the next entry's Forget
-  // button, else to the previous entry's, else to the search box.
+  // button, else to the previous entry's, else to the search box. A button
+  // that waits for its own Forget is disabled and takes no focus.
   if (document.activeElement !== document.body) return;
   const neighbor = entries[index] ?? entries[index - 1];
   const neighborButton =
     neighbor &&
     byId("rows").querySelector<HTMLElement>(
-      `button[data-act="forget"][data-id="${CSS.escape(neighbor.id)}"]`,
+      `button[data-act="forget"][data-id="${CSS.escape(neighbor.id)}"]:not(:disabled)`,
     );
   (neighborButton || searchBox).focus();
 }
