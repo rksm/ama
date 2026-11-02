@@ -418,10 +418,7 @@ function render(): void {
       workspaceOptions.push([`${t.label}:${w.id}`, `${t.label} · ${w.label}`]);
   }
   if (view.workspace !== "all" && !workspace)
-    workspaceOptions.push([
-      view.workspace,
-      `${view.workspace} (not listed yet)`,
-    ]);
+    workspaceOptions.push([view.workspace, `${view.workspace} (not listed)`]);
   setOptions("workspace", workspaceOptions);
   byId<HTMLSelectElement>("workspace").value = workspace
     ? `${workspace.target.label}:${workspace.workspace.id}`

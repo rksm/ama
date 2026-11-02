@@ -132,8 +132,10 @@ export function findWorkspace(
  * after its first snapshot, so a workspace on a machine without a list
  * stands until the list arrives. Then a bookmark survives a restart of the
  * dashboard.
- * lessismore: a snapshot without workspaces looks like no snapshot. Revisit
- * when a Herdr session can run without a workspace.
+ * lessismore: a machine whose snapshot lists no workspaces, which Herdr
+ * allows, also keeps a workspace filter, and the page shows it as not
+ * listed. Revisit when that confuses someone, or when the store marks a
+ * machine's first snapshot.
  */
 export function workspaceFilterStands(
   targets: readonly TargetInfo[],
