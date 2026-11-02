@@ -9,7 +9,8 @@ The page replaces a one-off page at `~/Documents/workspace/reports/2026-10-31_he
 ## Ground rules
 
 - Always give `herdr` a subcommand. Bare `herdr` starts the TUI.
-- Treat Robert's running Herdr session (`storm`) and the machine agent-1 as read-only. Reading state is fine. Never send input to, close, or restart anything there. Tests use a throwaway named session.
+- The dashboard's code, its tests, and your manual test runs only read from Robert's running Herdr session (`storm`) and from agent-1. They never send input to, close, or restart existing workspaces, tabs, or agents there. Tests use a throwaway named session.
+- That rule does not forbid agent workflows that Robert asks for, such as reviewers started through Herdr. Such a workflow creates its own tabs, and it prompts and closes only those.
 - Run `herdr server stop` only for your own test session.
 - Bind the server to `127.0.0.1` only.
 - Deploy the NixOS change only after Robert confirms it.
@@ -63,8 +64,9 @@ When an agent has no transcript, the AI module returns no excerpt. The server th
 
 ## Lessons
 
-- Herdr finds a subcommand such as `remote-api-bridge` only after it strips `--session NAME`. A command line with an empty session turns into a TUI launch. `checkSessionName` in `src/herdr/targets.ts` guards against that.
+- Herdr finds a subcommand such as `remote-api-bridge` only after it strips `--session NAME`. If the session value goes missing, for example as an empty shell variable, `remote-api-bridge` becomes the session name and herdr starts its TUI. `checkSessionName` and `shellQuote` in `src/herdr/` guard against that.
 - Herdr subscriptions take dot names such as `pane.created`, but the events arrive with names such as `pane_created`. The dashboard treats every event as "reload the snapshot", so it never compares names.
 - Herdr drops an agent that `herdr pane report-agent` reported once it sees an idle shell in the pane. To fake an agent in a test session, first run a long command in the pane, such as `exec sleep 600`. `test/smoke.ts` shows how.
 - A `bun build --target bun` bundle finds the page's files only when it runs from inside `dist/`. So `just build` compiles one executable. When Nix packages it, the build must not strip it: the bundle sits at the end of the file.
+- `Bun.spawn` passes on the environment that the process started with. Deleting a key from `process.env` does not reach child processes. To run a child without some variables, such as Codex without `HERDR_*`, pass `env` explicitly.
 - To stop a process you started, find it by its port (`ss -ltnp`) or keep its PID. `pkill -f PATTERN` also matches the shell that runs the command, and kills it.

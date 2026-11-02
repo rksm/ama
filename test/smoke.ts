@@ -15,10 +15,17 @@ import type { AgentView, Change, WorkspaceView } from "../src/server/state.ts";
 
 const SESSION = `hd-smoke-${process.pid}`;
 
-// Without HERDR_* variables, nothing in this process can resolve to Robert's
-// session. Every command also names the test session explicitly.
-for (const key of Object.keys(process.env)) {
-  if (key.startsWith("HERDR_")) delete process.env[key];
+// Every command names the test session with --session, which wins over the
+// HERDR_* variables. As a second guard, `just smoke` starts this test without
+// any of them. Deleting them here would not help: Bun.spawn passes on the
+// environment that the process started with.
+const inherited = Object.keys(process.env).filter((k) =>
+  k.startsWith("HERDR_"),
+);
+if (inherited.length) {
+  throw new Error(
+    `run this test with \`just smoke\`; it got ${inherited.join(", ")}`,
+  );
 }
 
 async function herdr(...args: string[]) {
@@ -137,7 +144,7 @@ afterAll(async () => {
     stderr: "ignore",
   });
   await del.exited;
-});
+}, 30_000); // `herdr server stop` may wait up to 15 s
 
 test("a new workspace reaches the SSE stream", async () => {
   await herdr("workspace", "create", "--cwd", "/tmp", "--label", "smoke-2");

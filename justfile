@@ -17,8 +17,9 @@ test *args: install
     bun test {{ args }}
 
 # Run the smoke test against a throwaway Herdr session.
+# It runs without any HERDR_* variable, so nothing in it can reach Robert's session.
 smoke: install
-    bun test ./test/smoke.ts
+    for v in $(env | grep -o '^HERDR_[A-Za-z0-9_]*'); do unset "$v"; done; bun test ./test/smoke.ts
 
 # Check types, lint, and formatting.
 check: install
