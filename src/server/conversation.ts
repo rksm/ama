@@ -3,17 +3,19 @@
 // - GET live: Server-Sent Events. The newest page of entries, then each new
 //   entry, the agent's view, and session changes. See LiveMessage.
 // - GET conversation?before=<offset>: the page of entries that ends before
-//   the offset.
+//   the offset, or the newest page without it.
 // - GET entry?at=<offset>: the entries of one transcript line in full.
 //
 // They only read, so they take no checkAction. The client never names a file:
 // the reader finds it from the agent that the page lists. For an agent that
 // the server does not list, the reads answer 404. EventSource cannot read a
-// 404, so the live stream says that the agent is gone instead.
+// 404, so the live stream says that the agent is gone instead. A closed
+// agent's reads (see closed.ts) share serveTranscript.
 //
 // See BRIEF.org, "Agent conversation page".
 
 import type { Server } from "bun";
+import type { Agent, Ssh } from "../ai/transcript.ts";
 import type { Entry } from "../conversation/entries.ts";
 import type {
   follow,
@@ -129,30 +131,42 @@ export async function handleConversationRequest(
   if (path.action === "live") {
     return liveStream(req, server, store, target, agent, reader);
   }
+  return serveTranscript(req, path.action, agent.herdr, target.ssh, reader);
+}
 
-  const name = path.action === "conversation" ? "before" : "at";
-  const offset = byteOffset(new URL(req.url).searchParams.get(name));
-  if (offset === null) {
-    return errorResponse(400, `${name} must be a byte offset: a whole number`);
-  }
+/**
+ * GET conversation?before=<offset> and GET entry?at=<offset> of an agent
+ * that the server lists or a closed one: the page of entries that ends
+ * before the offset, or the newest page without `before`, and the entries
+ * of one line in full. `action` is "conversation" or "entry".
+ */
+export async function serveTranscript(
+  req: Request,
+  action: string,
+  agent: Agent,
+  ssh: Ssh,
+  reader: ConversationReader,
+): Promise<Response> {
+  const params = new URL(req.url).searchParams;
+  const badOffset = (name: string) =>
+    errorResponse(400, `${name} must be a byte offset: a whole number`);
   try {
-    if (path.action === "conversation") {
-      const page = await reader.olderPage(
-        agent.herdr,
-        target.ssh,
-        offset,
-        req.signal,
-      );
+    if (action === "conversation") {
+      const before = params.has("before")
+        ? byteOffset(params.get("before"))
+        : undefined;
+      if (before === null) return badOffset("before");
+      const page =
+        before === undefined
+          ? await reader.newestPage(agent, ssh, req.signal)
+          : await reader.olderPage(agent, ssh, before, req.signal);
       if (!page) return errorResponse(404, "no transcript");
       const older: OlderPage = { entries: page.entries, before: page.before };
       return Response.json(older, { headers: NO_STORE });
     }
-    const entries = await reader.lineEntries(
-      agent.herdr,
-      target.ssh,
-      offset,
-      req.signal,
-    );
+    const at = byteOffset(params.get("at"));
+    if (at === null) return badOffset("at");
+    const entries = await reader.lineEntries(agent, ssh, at, req.signal);
     if (!entries) return errorResponse(404, "no transcript or no such line");
     const line: LineEntries = { entries };
     return Response.json(line, { headers: NO_STORE });

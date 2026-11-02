@@ -146,7 +146,14 @@ export async function handleAgentRequest(
           `pane ${pane} on ${target.label} changed since the confirmation; nothing was closed`,
         );
       }
-      await client.closePane(target, pane);
+      // The closed list notes that the dashboard closed it.
+      store.setClosing(target.id, pane, true);
+      try {
+        await client.closePane(target, pane);
+      } catch (err) {
+        store.setClosing(target.id, pane, false);
+        throw err;
+      }
     });
   }
   if (action === "prompt") {

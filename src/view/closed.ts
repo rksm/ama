@@ -1,0 +1,138 @@
+// The recently closed agents, as the server, the page, and the CLI share
+// them: the query parameters of GET /api/closed and their checks, its JSON,
+// and the day groups. The server owns the rest; see src/server/closed.ts.
+//
+// The page bundle imports this file, so, like view.ts, it imports only types
+// and page-safe code, and uses no server APIs.
+
+import type { AgentSummary, Link } from "../ai/summary.ts";
+import { paramErrors, type SessionJson, unknownMachine } from "./view.ts";
+
+export const CLOSED_PARAMS = ["machine", "search", "before"] as const;
+
+export interface ClosedQuery {
+  /** "all", or a machine's ID or label. */
+  machine: string;
+  /** Text to find, ignoring case, in the work, next step, title, name, workspace, tab, and cwd. */
+  search: string;
+  /** The page starts after this place in the list, or with the newest entry when null. */
+  before: Cursor | null;
+}
+
+/**
+ * A place in the list, which runs newest first, and by ID among entries
+ * closed at the same time. A page that starts after it stays right when
+ * entries come or go between pages.
+ */
+export interface Cursor {
+  closedAt: number;
+  id: string;
+}
+
+/** The cursor as the `before` parameter. Clients pass it on as it is. */
+export const cursorText = (c: Cursor) => `${c.closedAt}_${c.id}`;
+
+/**
+ * Reads the query of GET /api/closed. A bad parameter adds an error and
+ * keeps its default; the server answers 400 with all errors.
+ */
+export function parseClosedQuery(
+  params: URLSearchParams,
+  machines: readonly { id: string; label: string }[],
+): { query: ClosedQuery; errors: string[] } {
+  const errors = paramErrors(params, CLOSED_PARAMS);
+  const machine = params.get("machine") ?? "all";
+  errors.push(...unknownMachine(machine, machines));
+  const query: ClosedQuery = {
+    machine,
+    search: params.get("search") ?? "",
+    before: null,
+  };
+  const before = params.get("before");
+  if (before !== null) {
+    const [, closedAt = "", id = ""] = /^(\d+)_(.+)$/.exec(before) ?? [];
+    if (Number.isSafeInteger(Number(closedAt)) && id) {
+      query.before = { closedAt: Number(closedAt), id };
+    } else {
+      errors.push("before must be a cursor that an earlier answer gave");
+    }
+  }
+  return { query, errors };
+}
+
+/** The answer of GET /api/closed. */
+export interface ClosedAgentsJson {
+  /** The labels of the machines the server lists, for the page's select. */
+  machines: string[];
+  /** The newest 100 matches, newest first. */
+  entries: ClosedAgentJson[];
+  /** The `before` parameter of the next page, or null after the last. */
+  before: string | null;
+}
+
+/** One closed agent, with what the dashboard knew about it when it left. */
+export interface ClosedAgentJson {
+  id: string;
+  closedAt: string;
+  /** "dashboard" when the dashboard's Close action closed it. */
+  closedBy: "dashboard" | "herdr";
+  /** The machine's label. */
+  machine: string;
+  workspaceLabel: string | null;
+  tabLabel: string;
+  /** The agent program, such as claude or codex. */
+  agent: string | null;
+  /** The agent's name in Herdr. */
+  name: string | null;
+  /** The terminal title. Claude sets it to the session's topic. */
+  title: string | null;
+  cwd: string | null;
+  session: SessionJson | null;
+  work: string | null;
+  status: AgentSummary["status"] | null;
+  next: string | null;
+  links: Link[];
+  summarizedAt: string | null;
+  /** The agent did something after its summary ran. */
+  outdated: boolean;
+  lastActivity: string | null;
+  /** A shell command for the entry's machine that resumes the session in its directory. */
+  resume: string | null;
+  /** The path of the read-only conversation page, when the dashboard reads the transcript. */
+  conversation: string | null;
+  /** The transcript is gone, so there is nothing to resume or read. */
+  transcriptDeleted: boolean;
+}
+
+/** The entries, newest first, by the day they closed: "Today", "Yesterday", then dates such as "Fri 30 Oct". */
+export function dayGroups<T extends { closedAt: string }>(
+  entries: readonly T[],
+  now: number,
+): { label: string; entries: T[] }[] {
+  const groups = new Map<string, T[]>();
+  for (const entry of entries) {
+    const label = dayLabel(Date.parse(entry.closedAt), now);
+    const group = groups.get(label) ?? [];
+    group.push(entry);
+    groups.set(label, group);
+  }
+  return [...groups].map(([label, entries]) => ({ label, entries }));
+}
+
+function dayLabel(ms: number, now: number): string {
+  const today = new Date(now);
+  const yesterday = new Date(
+    today.getFullYear(),
+    today.getMonth(),
+    today.getDate() - 1,
+  );
+  const day = new Date(ms);
+  if (day.toDateString() === today.toDateString()) return "Today";
+  if (day.toDateString() === yesterday.toDateString()) return "Yesterday";
+  // Within 365 days, the weekday tells two years' dates apart.
+  return day.toLocaleDateString("en-GB", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  });
+}

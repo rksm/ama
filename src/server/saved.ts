@@ -1,5 +1,6 @@
-// The summaries file: one JSON file in --state-dir with the stored agent
-// summaries and workspace lines.
+// The JSON files in --state-dir: how they load and save, and the summaries
+// file with the stored agent summaries and workspace lines. closed.ts keeps
+// the list of closed agents in a file of its own.
 
 import { mkdir, open, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
@@ -15,25 +16,11 @@ export function savedFile(stateDir: string): string {
   return join(stateDir, "summaries.json");
 }
 
-/**
- * Reads the file. A missing file means no summaries yet. Any other read
- * error stops the server, since the next save would replace a file that may
- * still hold summaries. A file that does not parse is moved aside for the
- * same reason. Entries of the wrong shape, as a hand edit can leave, are
- * dropped.
- */
-export async function loadSaved(file: string): Promise<Saved> {
+export function loadSaved(file: string): Promise<Saved> {
   const empty: Saved = { summaries: {}, lines: {}, manualStatuses: {} };
-  let text: string;
-  try {
-    text = await readFile(file, "utf8");
-  } catch (err) {
-    if ((err as { code?: string }).code === "ENOENT") return empty;
-    throw err;
-  }
-  try {
-    const saved = JSON.parse(text) as Partial<Saved>;
-    if (!isRecord(saved.summaries) || !isRecord(saved.lines)) {
+  return loadJson(file, empty, (data) => {
+    const saved = data as Partial<Saved> | null;
+    if (!isRecord(saved?.summaries) || !isRecord(saved.lines)) {
       throw new Error("summaries or lines missing");
     }
     return {
@@ -44,6 +31,30 @@ export async function loadSaved(file: string): Promise<Saved> {
         ? keep(saved.manualStatuses, isManualStatus)
         : {},
     };
+  });
+}
+
+/**
+ * Reads a JSON file with `read`, which throws when the data has the wrong
+ * shape and drops entries of the wrong shape, as a hand edit can leave. A
+ * missing file gives `empty`. Any other read error stops the server, since
+ * the next save would replace a file that may still hold data. A file that
+ * does not parse, or that `read` rejects, is moved aside for the same reason.
+ */
+export async function loadJson<T>(
+  file: string,
+  empty: T,
+  read: (data: unknown) => T,
+): Promise<T> {
+  let text: string;
+  try {
+    text = await readFile(file, "utf8");
+  } catch (err) {
+    if ((err as { code?: string }).code === "ENOENT") return empty;
+    throw err;
+  }
+  try {
+    return read(JSON.parse(text));
   } catch (err) {
     const aside = `${file}.corrupt-${Date.now()}`;
     await rename(file, aside);
@@ -59,7 +70,7 @@ export async function loadSaved(file: string): Promise<Saved> {
  * temporary file first and then replaces the file, so a crash leaves either
  * the old or the new file, never half of one.
  */
-export function saver(file: string, read: () => Saved) {
+export function saver(file: string, read: () => unknown) {
   let writing = false;
   let dirty = false;
   let running = Promise.resolve();
@@ -108,7 +119,7 @@ function keep<T>(
   );
 }
 
-function isStoredSummary(value: unknown): value is StoredSummary {
+export function isStoredSummary(value: unknown): value is StoredSummary {
   const v = value as StoredSummary | null;
   return (
     typeof v?.ranAt === "number" &&

@@ -1,10 +1,12 @@
 // The command-line client: `herdr-dashboard agents` prints the page's view,
-// and `herdr-dashboard refresh` asks for new summaries first. Both talk to
+// `herdr-dashboard refresh` asks for new summaries first, and
+// `herdr-dashboard closed` prints the recently closed agents. They talk to
 // the running dashboard over HTTP, so the server's view and its request
 // checks stay the only ones. The filter flags pass on as query parameters,
 // and the server checks them.
 
 import { parseArgs } from "node:util";
+import { type ClosedAgentsJson, dayGroups } from "./view/closed.ts";
 import {
   type AgentJson,
   type AgentsJson,
@@ -16,6 +18,9 @@ import {
 } from "./view/view.ts";
 
 export const DEFAULT_URL = "http://127.0.0.1:4780";
+
+/** The CLI's commands. Without one, the executable runs the server. */
+export const COMMANDS = ["agents", "refresh", "closed"] as const;
 
 export const USAGE = `Usage:
   herdr-dashboard [--session NAME] [--port N] [--effort none|low|medium|high]
@@ -35,6 +40,11 @@ export const USAGE = `Usage:
       since their last summary, unless --force. With --wait, it prints once
       the summaries are done, or after 5 minutes. Only --workspace and
       --agent narrow the refresh; the other filters narrow what it prints.
+
+  herdr-dashboard closed [--machine NAME] [--search TEXT] [--format md|json]
+                         [--url URL]
+      Prints the newest 100 agents that closed in the last 365 days and
+      match, with a resume command for each, in a table per day.
 
 Filters, as on the page and in GET /api/agents:
   --show all|open|done|you     the page's presets; "you" is blocked and needs_you
@@ -67,7 +77,7 @@ class Failure extends Error {
 }
 
 export interface Command {
-  name: "agents" | "refresh";
+  name: (typeof COMMANDS)[number];
   url: URL;
   format: "md" | "json";
   /** The filters, as query parameters. */
@@ -94,9 +104,9 @@ export function parseCommand(
     throw new Failure((err as Error).message, 2);
   }
   const { values, positionals } = parsed;
-  const [name, ...extra] = positionals;
-  if (name !== "agents" && name !== "refresh")
-    throw new Failure(`unknown command "${name}"`, 2);
+  const [given, ...extra] = positionals;
+  const name = COMMANDS.find((c) => c === given);
+  if (!name) throw new Failure(`unknown command "${given}"`, 2);
   if (extra.length) throw new Failure(`unexpected "${extra[0]}"`, 2);
 
   const format = values.format ?? "md";
@@ -113,6 +123,17 @@ export function parseCommand(
     if (value !== undefined) query.set(param, value);
   }
   const command: Command = { name, url, format, query };
+  if (name === "closed") {
+    const other = Object.keys(values).find(
+      (key) => !["machine", "search", "format", "url"].includes(key),
+    );
+    if (other)
+      throw new Failure(
+        `closed takes only --machine, --search, --format, and --url, not --${other}`,
+        2,
+      );
+    return command;
+  }
   if (name === "agents") {
     if (values.agent !== undefined || values.force || values.wait)
       throw new Failure("--agent, --force, and --wait belong to refresh", 2);
@@ -171,6 +192,15 @@ export async function runCli(
     const { url, query, refresh } = command;
     const withQuery = (path: string) =>
       new URL(`${path}${query.size ? `?${query}` : ""}`, url);
+    if (command.name === "closed") {
+      const closed = (await call(withQuery("/api/closed"))) as ClosedAgentsJson;
+      console.log(
+        command.format === "json"
+          ? JSON.stringify(closed, null, 2)
+          : closedMarkdown(closed, withQuery("/closed"), Date.now()),
+      );
+      return 0;
+    }
     if (!refresh) {
       print(command, (await call(withQuery("/api/agents"))) as AgentsJson);
       return 0;
@@ -342,4 +372,51 @@ function nextCell(agent: AgentJson): string {
   if (agent.outdated) parts.push("(outdated)");
   if (agent.error) parts.push(`Refresh failed: ${agent.error}`);
   return parts.join(" ");
+}
+
+/** The closed agents as Markdown: a table per day, newest first, like the page. */
+export function closedMarkdown(
+  answer: ClosedAgentsJson,
+  page: URL,
+  now: number,
+): string {
+  const lines = [
+    `Recently closed agents: the newest ${answer.entries.length} that match. Page: ${page}`,
+  ];
+  if (answer.before) lines.push("The page loads older ones.");
+  if (!answer.entries.length) lines.push("", "No closed agents match.");
+  for (const day of dayGroups(answer.entries, now)) {
+    lines.push(
+      "",
+      `## ${day.label}`,
+      "",
+      "| Closed | Where | Agent | What it worked on | State and next step | Resume |",
+      "|---|---|---|---|---|---|",
+    );
+    for (const e of day.entries) {
+      const time = new Date(e.closedAt).toLocaleTimeString("en-GB", {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      const next = e.status
+        ? [`${STATUS[e.status].label}: ${e.next}`]
+        : ["not summarized"];
+      for (const link of e.links) next.push(`[${link.label}](${link.url})`);
+      if (e.outdated) next.push("(outdated)");
+      const row = [
+        e.closedBy === "dashboard" ? `${time}, by the dashboard` : time,
+        [e.machine, e.workspaceLabel, e.tabLabel].filter(Boolean).join(" · "),
+        [e.agent, e.name].filter(Boolean).join(", ") || "—",
+        e.work ?? (e.title ? `_${e.title}_` : "—"),
+        next.join(" "),
+        e.transcriptDeleted
+          ? "transcript deleted"
+          : e.resume
+            ? `\`${e.resume}\``
+            : "—",
+      ];
+      lines.push(`| ${row.map(cell).join(" | ")} |`);
+    }
+  }
+  return lines.join("\n");
 }

@@ -5,14 +5,14 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { DEFAULT_EFFORT, EFFORTS, type Effort } from "./ai/summary.ts";
-import { runCli, USAGE } from "./cli.ts";
+import { COMMANDS, runCli, USAGE } from "./cli.ts";
 import { errorMessage } from "./herdr/client.ts";
 import { localTarget, savedMachineTargets } from "./herdr/targets.ts";
 import type { Tailnet } from "./server/checks.ts";
 import { startDashboard } from "./server/server.ts";
 
 const args = process.argv.slice(2);
-if (args[0] === "agents" || args[0] === "refresh") {
+if (COMMANDS.some((command) => command === args[0])) {
   process.exit(await runCli(args, process.env));
 }
 const values = serverFlags(args);

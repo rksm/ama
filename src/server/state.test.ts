@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { HerdrAgent } from "../herdr/client.ts";
+import { ClosedList } from "./closed.ts";
 import {
   type Change,
   isOutdated,
@@ -415,4 +416,187 @@ test("another agent session in a pane starts without the old last activity", () 
   });
   store.applyAgents("local", [restored], 6_000);
   expect(store.agent("local", "w1:p1")?.lastActivity).toBeNull();
+});
+
+// ---------------------------------------------------------------------------
+// Closed agents
+
+const s = (value: string) => ({
+  agent_session: {
+    source: "herdr:claude",
+    agent: "claude",
+    kind: "id" as const,
+    value,
+  },
+});
+
+/** Workspace w1 with tab w1:t1 and sub-agent tab w1:t2, and workspace w2 with one tab and one agent. */
+const layout = {
+  workspaces: [
+    { workspace_id: "w1", label: "first", number: 1 },
+    { workspace_id: "w2", label: "second", number: 2 },
+  ],
+  tabs: [
+    { tab_id: "w1:t1", label: "1" },
+    { tab_id: "w1:t2", label: "[sub cl] worker" },
+    { tab_id: "w2:t1", label: "solo" },
+  ],
+  agents: [
+    agent("w1:p1", s("s1")),
+    agent("w1:p2", { ...s("s2"), tab_id: "w1:t2" }),
+    agent("w2:p1", { ...s("s3"), workspace_id: "w2", tab_id: "w2:t1" }),
+  ],
+};
+
+function storeWithClosed() {
+  const closed = new ClosedList([]);
+  const store = new Store(
+    7,
+    [{ id: "local", label: "storm" }],
+    undefined,
+    closed,
+  );
+  store.applySnapshot("local", layout, 1_000);
+  const panes = () => closed.saved().map((e) => e.herdr.pane_id);
+  return { store, closed, panes };
+}
+
+test("an agent whose pane holds no agent any more is recorded with what the store knew", async () => {
+  const { store, closed } = storeWithClosed();
+  const key = summaryKey("local", agent("w1:p1", s("s1")));
+  store.setSummary(key, stored(null, 2_000));
+  store.addActivity("local", agent("w1:p1", s("s1")), 3_000);
+
+  // The agent exited and left a shell, or its pane closed: either way,
+  // Herdr's list no longer has an agent in the pane.
+  store.applyAgents("local", layout.agents.slice(1), 9_000);
+
+  const [entry, ...rest] = closed.saved();
+  expect(rest).toEqual([]);
+  expect(entry).toEqual({
+    id: expect.any(String),
+    closedAt: 9_000,
+    closedBy: "herdr",
+    target: "local",
+    machine: "storm",
+    herdr: agent("w1:p1", s("s1")),
+    workspaceLabel: "first",
+    tabLabel: "1",
+    summary: stored(null, 2_000),
+    lastActivity: 3_000,
+    outdated: true,
+  });
+  // Once gone, it is recorded once.
+  store.applyAgents("local", layout.agents.slice(1), 10_000);
+  expect(closed.saved()).toHaveLength(1);
+});
+
+test("an entry keeps the labels of the last snapshot that held its agent", () => {
+  const { store, closed } = storeWithClosed();
+  // A rename while the agent runs shows in its entry.
+  const renamed = layout.tabs.map((t) =>
+    t.tab_id === "w2:t1" ? { ...t, label: "renamed" } : t,
+  );
+  store.applySnapshot("local", { ...layout, tabs: renamed });
+  // Its pane was the workspace's last, so the next snapshot has neither the
+  // tab nor the workspace.
+  store.applySnapshot("local", {
+    workspaces: layout.workspaces.slice(0, 1),
+    tabs: layout.tabs.slice(0, 2),
+    agents: layout.agents.slice(0, 2),
+  });
+  expect(
+    closed.saved().map((e) => [e.workspaceLabel, e.tabLabel, e.herdr.pane_id]),
+  ).toEqual([["second", "renamed", "w2:p1"]]);
+});
+
+test("sub-agents never count as closed, shown or hidden", () => {
+  const { store, panes } = storeWithClosed();
+  const [main, sub, solo] = layout.agents as [
+    HerdrAgent,
+    HerdrAgent,
+    HerdrAgent,
+  ];
+  // A hidden sub-agent leaves.
+  store.applyAgents("local", [main, solo]);
+  // A shown one leaves.
+  store.applyAgents("local", [main, sub, solo]);
+  store.setShowSubAgents(true);
+  expect(store.agent("local", sub.pane_id)).toBeDefined();
+  store.applyAgents("local", [main, solo]);
+  expect(panes()).toEqual([]);
+});
+
+test("hiding sub-agents, a rename into a sub-agent tab, and a new session in the pane are no closes", () => {
+  const { store, panes } = storeWithClosed();
+  store.setShowSubAgents(true);
+  store.setShowSubAgents(false);
+  const tabs = layout.tabs.map((t) =>
+    t.tab_id === "w2:t1" ? { ...t, label: "[sub] solo" } : t,
+  );
+  store.applySnapshot("local", { ...layout, tabs });
+  expect(store.agent("local", "w2:p1")).toBeUndefined();
+  // As after Claude's /clear.
+  store.applyAgents("local", [
+    agent("w1:p1", s("s1-cleared")),
+    ...layout.agents.slice(1),
+  ]);
+  expect(panes()).toEqual([]);
+});
+
+test("an agent in a tab that no snapshot named is not recorded", () => {
+  const { store, panes } = storeWithClosed();
+  store.setShowSubAgents(true);
+  store.applyAgents("local", [
+    ...layout.agents,
+    agent("w3:p1", { tab_id: "w3:t1" }),
+  ]);
+  expect(store.agent("local", "w3:p1")).toBeDefined();
+  store.applyAgents("local", layout.agents);
+  expect(panes()).toEqual([]);
+});
+
+test("an agent whose session shows up again leaves the list, but not one without a session", () => {
+  const closed = new ClosedList([]);
+  const store = new Store(
+    7,
+    [
+      { id: "local", label: "storm" },
+      { id: "m1", label: "agent-1" },
+    ],
+    undefined,
+    closed,
+  );
+  const tabs = [{ tab_id: "w1:t1", label: "1" }];
+  const snap = (agents: HerdrAgent[]) => ({ workspaces: [], tabs, agents });
+  store.applySnapshot("local", snap([agent("w1:p1", s("s1")), agent("w1:p2")]));
+  store.applySnapshot("m1", snap([agent("w1:p1", s("s1"))]));
+  store.applySnapshot("local", snap([]));
+  store.applySnapshot("m1", snap([]));
+  expect(closed.saved()).toHaveLength(3);
+
+  // After a Herdr restart: the session is back, in another pane. A new agent
+  // without a session in the old pane is not the same agent.
+  store.applySnapshot("local", snap([agent("w1:p7", s("s1")), agent("w1:p2")]));
+  expect(closed.saved().map((e) => [e.target, e.herdr.pane_id])).toEqual([
+    ["local", "w1:p2"],
+    ["m1", "w1:p1"],
+  ]);
+});
+
+test("a close by the dashboard is marked, and the mark goes with it", () => {
+  const { store, closed } = storeWithClosed();
+  store.setClosing("local", "w1:p1", true);
+  store.setClosing("local", "w2:p1", true);
+  // The close of w2:p1 failed.
+  store.setClosing("local", "w2:p1", false);
+  store.applyAgents("local", []);
+  // A new agent in the same pane closes in Herdr.
+  store.applyAgents("local", [agent("w1:p1", s("s4"))]);
+  store.applyAgents("local", []);
+  expect(closed.saved().map((e) => [e.herdr.pane_id, e.closedBy])).toEqual([
+    ["w1:p1", "dashboard"],
+    ["w2:p1", "herdr"],
+    ["w1:p1", "herdr"],
+  ]);
 });

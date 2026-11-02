@@ -1,12 +1,14 @@
 // The dashboard's view of all targets. The live loops, the activity tracker,
 // and the refreshes write into the store; the store tells its listeners (the
-// SSE streams, the activity tracker) what changed.
+// SSE streams, the activity tracker) what changed. It also records the agents
+// that leave Herdr in the closed list.
 //
 // The page imports these types, so this file is the contract between the
 // server and the page.
 
 import type { AgentSummary } from "../ai/summary.ts";
 import type { HerdrAgent, HerdrWorkspace, Snapshot } from "../herdr/client.ts";
+import { ClosedList } from "./closed.ts";
 
 /**
  * A sub-agent runs in a tab whose label starts with a tag in brackets whose
@@ -171,11 +173,14 @@ export class Store {
   /** Runs and failures, by summary key or line key. */
   private readonly progress = new Map<string, Progress>();
   private readonly errors = new Map<string, string>();
+  /** The panes that the dashboard's Close action closes, as "<target> <pane>". */
+  private readonly closing = new Set<string>();
 
   constructor(
     readonly staleDays: number,
     targets: { id: string; label: string }[],
     saved: Saved = { summaries: {}, lines: {}, manualStatuses: {} },
+    private readonly closed = new ClosedList([]),
   ) {
     this.summaries = new Map(Object.entries(saved.summaries));
     this.lines = new Map(Object.entries(saved.lines));
@@ -302,7 +307,7 @@ export class Store {
     this.showSubAgents = show;
     this.emit({ type: "settings", showSubAgents: show });
     for (const [id, target] of this.targets) {
-      this.applyAgents(id, target.polled);
+      this.replaceAgents(id, target.polled, Date.now());
     }
   }
 
@@ -315,16 +320,70 @@ export class Store {
     this.updateInfo(id, { status, error, retryAt });
   }
 
+  /**
+   * Marks the pane as closed by the dashboard, before the Close action asks
+   * Herdr to close it, or drops the mark when that failed.
+   */
+  setClosing(targetId: string, paneId: string, closing: boolean): void {
+    const key = `${targetId} ${paneId}`;
+    if (closing) this.closing.add(key);
+    else this.closing.delete(key);
+  }
+
   applySnapshot(id: string, snapshot: Snapshot, now = Date.now()): void {
     const target = this.entry(id);
+    // Before the labels change, so that an entry keeps the labels of the
+    // last snapshot that held its agent.
+    this.recordClosed(id, snapshot.agents, now);
     target.workspaces = snapshot.workspaces;
     this.updateInfo(id, { workspaces: this.workspaceViews(id) });
     target.tabs = new Map(snapshot.tabs.map((tab) => [tab.tab_id, tab.label]));
-    this.applyAgents(id, snapshot.agents, now);
+    this.replaceAgents(id, snapshot.agents, now);
+  }
+
+  /** Applies Herdr's agent list, hidden sub-agents included. */
+  applyAgents(id: string, agents: HerdrAgent[], now = Date.now()): void {
+    this.recordClosed(id, agents, now);
+    this.replaceAgents(id, agents, now);
+  }
+
+  /**
+   * Records the agents that the store shows and whose pane holds no agent in
+   * Herdr's list any more: closed, or exited to a shell. Sub-agents never
+   * count, nor do agents in a tab that no snapshot has named, since it may be
+   * a sub-agent's. Then drops the entries of the sessions that the list holds
+   * again. Pane IDs can repeat, so entries without a session stay.
+   */
+  private recordClosed(id: string, agents: HerdrAgent[], now: number): void {
+    const target = this.entry(id);
+    const panes = new Set(agents.map((a) => a.pane_id));
+    for (const view of target.agents.values()) {
+      const pane = view.herdr.pane_id;
+      if (panes.has(pane)) continue;
+      const byDashboard = this.closing.delete(`${id} ${pane}`);
+      const labels = this.labels(id, view.herdr);
+      if (labels.tab === null || isSubAgentTab(labels.tab)) continue;
+      this.closed.add({
+        closedAt: now,
+        closedBy: byDashboard ? "dashboard" : "herdr",
+        target: id,
+        machine: target.info.label,
+        herdr: view.herdr,
+        workspaceLabel: labels.workspace,
+        tabLabel: labels.tab,
+        summary: view.summary,
+        lastActivity: view.lastActivity,
+        outdated: view.outdated,
+      });
+    }
+    const sessions = agents.flatMap((a) =>
+      a.agent_session ? [a.agent_session.value] : [],
+    );
+    this.closed.reopened(id, new Set(sessions));
   }
 
   /** Replaces the target's agents and pushes only those that changed. */
-  applyAgents(id: string, agents: HerdrAgent[], now = Date.now()): void {
+  private replaceAgents(id: string, agents: HerdrAgent[], now: number): void {
     const target = this.entry(id);
     target.polled = agents;
     // A tab that no snapshot has named yet might be a sub-agent's. The event

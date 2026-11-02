@@ -8,7 +8,9 @@
 //
 // It also runs the CLI against the dashboard: GET /api/agents, and a refresh
 // that waits for its summary. At the end, it closes two stand-in agents of
-// its own: one alone in its tab, and one next to a shell.
+// its own through the dashboard, one alone in its tab and one next to a
+// shell, and a third in Herdr. It finds all three in GET /api/closed and in
+// `herdr-dashboard closed`.
 //
 // Last, it follows a stand-in Claude agent on its conversation page's live
 // stream. The dashboard finds a Claude transcript by its session ID in
@@ -29,6 +31,7 @@ import { localTarget } from "../src/herdr/targets.ts";
 import type { LiveMessage } from "../src/server/conversation.ts";
 import { startDashboard } from "../src/server/server.ts";
 import type { AgentView, Change, WorkspaceView } from "../src/server/state.ts";
+import type { ClosedAgentsJson } from "../src/view/closed.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 
 const SESSION = `hd-smoke-${process.pid}`;
@@ -371,6 +374,26 @@ test("a refresh summarizes the agent and its workspace with Codex", async () => 
   );
 }, 40_000);
 
+/** Runs the CLI against the dashboard. */
+async function cli(...args: string[]) {
+  const base = dashboard?.url;
+  if (!base) throw new Error("no dashboard");
+  const proc = Bun.spawn(
+    ["bun", join(import.meta.dir, "..", "src", "main.ts"), ...args],
+    {
+      env: { ...process.env, HERDR_DASHBOARD_URL: base.origin },
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { stdout, stderr, code };
+}
+
 test("the CLI and GET /api/agents show the agent, and a refresh waits for its summary", async () => {
   const base = dashboard?.url;
   if (!base) throw new Error("no dashboard");
@@ -382,22 +405,6 @@ test("the CLI and GET /api/agents show the agent, and a refresh waits for its su
     links: [],
     line: "The smoke workspace waits.",
   });
-  const cli = async (...args: string[]) => {
-    const proc = Bun.spawn(
-      ["bun", join(import.meta.dir, "..", "src", "main.ts"), ...args],
-      {
-        env: { ...process.env, HERDR_DASHBOARD_URL: base.origin },
-        stdout: "pipe",
-        stderr: "pipe",
-      },
-    );
-    const [stdout, stderr, code] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ]);
-    return { stdout, stderr, code };
-  };
   const id = `${hostname()}:${paneId}`;
 
   const refreshed = await cli(
@@ -552,7 +559,60 @@ test("closing an agent closes its pane, and its tab when it was alone there", as
     () => !seen.agents.has(lone) && !seen.agents.has(paired),
     "the closed agents to leave the page",
   );
+  closedByDashboard.push(lone, paired);
 }, 40_000);
+
+/** The panes that the test above closed through the dashboard. */
+const closedByDashboard: string[] = [];
+
+test("closed agents show in GET /api/closed and in the CLI", async () => {
+  const base = dashboard?.url;
+  if (!base) throw new Error("no dashboard");
+  const [lone, paired] = closedByDashboard;
+  if (!lone || !paired) throw new Error("the close test did not run");
+  // The first stand-in closes in Herdr.
+  await herdr("pane", "close", paneId);
+  await waitFor(() => !seen.agents.has(paneId), "the stand-in to leave");
+
+  const res = await fetch(new URL("api/closed", base));
+  const answer = (await res.json()) as ClosedAgentsJson;
+  expect(answer.machines).toEqual([hostname()]);
+  expect(
+    answer.entries.map((e) => [e.agent, e.closedBy, e.session?.value ?? null]),
+  ).toEqual([
+    ["omp", "herdr", null],
+    ["claude", "dashboard", `smoke-${paired}`],
+    ["claude", "dashboard", `smoke-${lone}`],
+  ]);
+  const [omp, pair] = answer.entries;
+  expect(omp).toMatchObject({
+    tabLabel: "smoke worker",
+    work: "Echo lines, again",
+    resume: null,
+    transcriptDeleted: false,
+  });
+  // The stand-ins have no transcript, so the check finds none.
+  expect(pair).toMatchObject({
+    tabLabel: "pair",
+    workspaceLabel: "close",
+    resume: null,
+    conversation: null,
+    transcriptDeleted: true,
+  });
+
+  const md = await cli("closed", "--search", "pair");
+  expect(md.code).toBe(0);
+  expect(md.stdout).toContain("## Today");
+  expect(md.stdout).toContain(`${hostname()} · close · pair`);
+  expect(md.stdout).not.toContain("smoke worker");
+  const json = await cli("closed", "--machine", hostname(), "--format", "json");
+  expect(JSON.parse(json.stdout)).toEqual(answer);
+  await waitFor(
+    async () =>
+      (await Bun.file(join(STATE_DIR, "closed.json")).json()).length === 3,
+    "closed.json",
+  );
+}, 30_000);
 
 test("the live stream sends the conversation, and a prompt reaches the agent", async () => {
   const base = dashboard?.url;

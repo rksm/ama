@@ -1,6 +1,6 @@
 # herdr-dashboard
 
-A local web dashboard of all Herdr workspaces and coding agents. The server reads live state from Herdr on this machine and on the saved remote machines. It pushes changes to a single page over Server-Sent Events. When Robert clicks Refresh, the server asks Codex for a summary of each agent. A summary says what the agent works on, whether it has finished, and what it waits for. Agents read the same view through `GET /api/agents` and the CLI (`herdr-dashboard agents`, `herdr-dashboard refresh`).
+A local web dashboard of all Herdr workspaces and coding agents. The server reads live state from Herdr on this machine and on the saved remote machines. It pushes changes to a single page over Server-Sent Events. When Robert clicks Refresh, the server asks Codex for a summary of each agent. A summary says what the agent works on, whether it has finished, and what it waits for. Agents read the same view through `GET /api/agents` and the CLI (`herdr-dashboard agents`, `herdr-dashboard refresh`). The server also keeps a list of the agents that closed in the last 365 days, with what it knew about them (`GET /api/closed`, `herdr-dashboard closed`).
 
 `BRIEF.org` is the spec. Read it before you change behavior. Its sections "Facts about Herdr" and "Facts about Codex" hold the protocol and CLI details, and "Steps" gives the build order. Treat the decisions in the brief as settled. If one cannot work, stop and report it instead of working around it.
 
@@ -34,11 +34,12 @@ Tools belong in `flake.nix`. `package.json` holds only libraries and type packag
 
 ## Layout
 
-- `src/main.ts`: the entry point. Without a command, it reads the server flags and their environment variables and starts the server. The commands `agents` and `refresh` run the CLI in `src/cli.ts`.
+- `src/main.ts`: the entry point. Without a command, it reads the server flags and their environment variables and starts the server. The commands `agents`, `refresh`, and `closed` run the CLI in `src/cli.ts`.
 - `src/view/view.ts`: the view. See [The view, the API, and the CLI](#the-view-the-api-and-the-cli).
+- `src/view/closed.ts`: what the server, the page, and the CLI share about the closed agents: the query parameters of `GET /api/closed` and their checks, its JSON, and the day groups.
 - `src/cli.ts`: the CLI. It calls the running server over HTTP and prints its view as Markdown or JSON.
 - `src/herdr/`: the Herdr client. `client.ts` sends requests and holds subscriptions through `herdr remote-api-bridge`, locally or over SSH. `targets.ts` lists the targets: this machine and the enabled saved machines.
-- `src/server/`: `state.ts` holds the state and the change messages, `live.ts` keeps one target in sync, and `server.ts` serves the page, the state, the view as JSON, the SSE stream, and the refreshes. `actions.ts` runs the agent actions, and `checks.ts` holds the request checks against other web pages and other tailnet users. `activity.ts` reads transcripts for last activity, `refresh.ts` runs the AI summaries, and `saved.ts` keeps them in `summaries.json` in `--state-dir`. `conversation.ts` serves an agent's conversation: its live stream, older pages, and single transcript lines.
+- `src/server/`: `state.ts` holds the state and the change messages, `live.ts` keeps one target in sync, and `server.ts` serves the page, the state, the view as JSON, the SSE stream, and the refreshes. `actions.ts` runs the agent actions, and `checks.ts` holds the request checks against other web pages and other tailnet users. `activity.ts` reads transcripts for last activity, `refresh.ts` runs the AI summaries, and `saved.ts` keeps them in `summaries.json` in `--state-dir`. `saved.ts` also holds how the files in `--state-dir` load and save. `conversation.ts` serves an agent's conversation: its live stream, older pages, and single transcript lines. `closed.ts` holds the closed agents: the list that the store records them in, its file `closed.json`, the search and pages, the resume command, the transcript check, and the routes under `/api/closed`.
 - `src/page/`: the pages. HTML, CSS, and plain TypeScript with DOM code, without a UI framework. Bun bundles them through the HTML imports in `server.ts`. `index.html` and `main.ts` are the overview. `conversation.html` and `conversation.ts` are an agent's conversation page, with `blocks.ts` (how entries group into blocks) and `markdown.ts` (markdown-it and highlight.js, set up for transcript text).
 - `src/conversation/`: an agent's conversation. `entries.ts` is the entry model that the page renders. `claude.ts`, `codex.ts`, `pi.ts`, and `grok.ts` turn one transcript line into entries. `read.ts` reads pages of entries, single lines, and new lines as they come, on this machine or over SSH. It imports the transcript lookup (`findTranscript`, the one home of the transcript paths and the session check) and the script runner from `src/ai/transcript.ts`.
 - `src/ai/`: `transcript.ts` reads an agent's transcript and returns its last activity and an excerpt. `summary.ts` asks Codex for the summaries and checks the answer. See [The AI module](#the-ai-module).
@@ -56,6 +57,7 @@ Tests sit next to the code they test, as `*.test.ts`. Test data sits in a `fixtu
 - The CLI talks to the server only over HTTP. It passes the filter flags on as query parameters, and the server checks them, so the rules live in one place.
 - A machine is its ID or its label, a workspace is `<machine>:<workspace ID>`, and an agent is `<machine>:<pane ID>`. `findMachine` and `splitName` in the view module read these names.
 - Every route with data calls `checkHost` first. Routes that change something also call `checkAction`.
+- The closed agents follow the same rules. `src/view/closed.ts` holds what the page, the server, and the CLI share. The server owns the rest: the list, the search, the pages, the resume command, and the transcript check.
 
 ## The AI module
 

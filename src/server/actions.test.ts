@@ -6,6 +6,7 @@ import {
   type Target,
 } from "../herdr/client.ts";
 import { type ActionClient, closePlan, handleAgentRequest } from "./actions.ts";
+import { ClosedList } from "./closed.ts";
 import { Store, summaryKey } from "./state.ts";
 
 const local: Target = { id: "local", label: "storm", ssh: null };
@@ -63,7 +64,8 @@ function layouts(): Record<string, LayoutSnapshot> {
 }
 
 function setup() {
-  const store = new Store(7, [local, machine]);
+  const closed = new ClosedList([]);
+  const store = new Store(7, [local, machine], undefined, closed);
   // What Herdr holds now. A test changes it to play a takeover.
   const live = layouts();
   store.applySnapshot("local", layouts().local as LayoutSnapshot);
@@ -109,7 +111,7 @@ function setup() {
     const res = await handleAgentRequest(req, path, store, targets, client);
     return { status: res.status, json: await res.json() };
   }
-  return { calls, client, send, store, live };
+  return { calls, client, send, store, live, closed };
 }
 
 test("a prompt reaches the agent, on this machine and on a saved one", async () => {
@@ -334,6 +336,28 @@ test("POST close closes the pane on its own machine, when nothing changed since 
   const res = await send("m1/wJ:pK/close", confirmed["wJ:pK"]);
   expect([res.status, res.json]).toEqual([200, { ok: true }]);
   expect(calls).toEqual([["close", "m1", "wJ:pK"]]);
+});
+
+test("the closed list notes a close by the dashboard, but not one that failed", async () => {
+  const { client, closed, send, store } = setup();
+  expect((await send("m1/wJ:pK/close", confirmed["wJ:pK"])).status).toBe(200);
+  client.closePane = async () => {
+    throw new HerdrError("pane_not_found", "no pane w1:p2");
+  };
+  const lone = {
+    agent: "claude",
+    session: "s2",
+    tab: "w1:t2",
+    workspace: null,
+  };
+  expect((await send("local/w1:p2/close", lone)).status).toBe(502);
+  // The next polls miss both agents.
+  store.applyAgents("m1", []);
+  store.applyAgents("local", [agent("w1:p1", "w1:t1", "s1")]);
+  expect(closed.saved().map((e) => [e.herdr.pane_id, e.closedBy])).toEqual([
+    ["wJ:pK", "dashboard"],
+    ["w1:p2", "herdr"],
+  ]);
 });
 
 test("POST close refuses when the agent or what goes with the pane changed", async () => {

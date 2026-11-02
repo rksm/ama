@@ -6,6 +6,7 @@ import type { Entry } from "../conversation/entries.ts";
 import type { Follower, Page } from "../conversation/read.ts";
 import type { HerdrAgent, Snapshot, Target } from "../herdr/client.ts";
 import type { ActionClient } from "./actions.ts";
+import { ClosedList } from "./closed.ts";
 import type {
   ConversationReader,
   LiveMessage,
@@ -128,6 +129,7 @@ function setup() {
     actions: {} as ActionClient,
     conversations: reader,
     save: () => {},
+    closed: new ClosedList([]),
   });
   stop = () => server.stop(true);
   const base = `http://127.0.0.1:${server.port}/api/agents`;
@@ -176,10 +178,19 @@ test("an older page and a line in full, with the machine's label or ID", async (
   expect(await line.json()).toEqual({ entries: [reply(0, "x".repeat(5_000))] });
 });
 
+test("without an offset, the conversation is the newest page", async () => {
+  const { get } = setup();
+  const newest = await get("storm/w1:p1/conversation");
+  expect(newest.headers.get("cache-control")).toBe("no-store");
+  expect((await newest.json()) as OlderPage).toEqual({
+    entries: [reply(0, "first")],
+    before: null,
+  });
+});
+
 test("an offset must be a whole number", async () => {
   const { get } = setup();
   for (const query of [
-    "",
     "before=",
     "before=-1",
     "before=1.5",

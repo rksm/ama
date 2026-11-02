@@ -1,6 +1,6 @@
 // The HTTP server: the pages, the full state, the page's view as JSON, the
 // SSE stream of changes, the agent actions and conversations, the statuses
-// set by hand, and the refreshes.
+// set by hand, the refreshes, and the closed agents.
 
 import type { Server } from "bun";
 import type { Effort } from "../ai/summary.ts";
@@ -24,6 +24,13 @@ import {
   errorResponse,
   type Tailnet,
 } from "./checks.ts";
+import {
+  ClosedList,
+  closedFile,
+  handleClosedRequest,
+  listClosed,
+  loadClosed,
+} from "./closed.ts";
 import {
   CONVERSATION_ACTIONS,
   type ConversationReader,
@@ -59,7 +66,10 @@ export interface DashboardOptions {
 export async function startDashboard(options: DashboardOptions) {
   const { targets, port, staleDays, effort, concurrency } = options;
   const file = savedFile(options.stateDir);
-  const store = new Store(staleDays, targets, await loadSaved(file));
+  const closedPath = closedFile(options.stateDir);
+  const closedSaver = saver(closedPath, () => closed.saved());
+  const closed = new ClosedList(await loadClosed(closedPath), closedSaver.save);
+  const store = new Store(staleDays, targets, await loadSaved(file), closed);
   const { save, flushed } = saver(file, () => store.saved());
   // Listens before the first snapshot, so it sees every agent arrive.
   const stopTracking = trackActivity(store, targets);
@@ -84,17 +94,18 @@ export async function startDashboard(options: DashboardOptions) {
     actions: herdr,
     conversations: transcripts,
     save,
+    closed,
   });
 
   return {
     url: server.url,
-    /** Stops everything and waits for a summary that is being saved. */
+    /** Stops everything and waits for the files that are being saved. */
     async stop() {
       for (const follower of followers) follower.stop();
       refresher.stop();
       stopTracking();
       server.stop(true);
-      await flushed();
+      await Promise.all([flushed(), closedSaver.flushed()]);
     },
   };
 }
@@ -114,6 +125,7 @@ export interface ServeOptions {
   conversations: ConversationReader;
   /** Saves the store's summaries and statuses set by hand. */
   save: () => void;
+  closed: ClosedList;
   waitMs?: number;
 }
 
@@ -124,9 +136,23 @@ export interface ServeOptions {
  * data.
  */
 export function serve(options: ServeOptions): Server<undefined> {
-  const { tailnet, store, refresher, targets, actions, conversations, save } =
-    options;
+  const {
+    tailnet,
+    store,
+    refresher,
+    targets,
+    actions,
+    conversations,
+    save,
+    closed,
+  } = options;
   const waitMs = options.waitMs ?? WAIT_MS;
+  const closedEntry = (
+    req: Request & { params: { id: string; action?: string } },
+    server: Server<undefined>,
+  ) =>
+    checkHost(req, server.port, tailnet) ??
+    handleClosedRequest(req, req.params, closed, store, targets, conversations);
   return Bun.serve({
     hostname: "127.0.0.1",
     port: options.port,
@@ -168,6 +194,11 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         startRefresh(req, server, store, refresher, targets, waitMs),
+      "/api/closed": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        listClosed(req, closed, store, targets),
+      "/api/closed/:id": closedEntry,
+      "/api/closed/:id/:action": closedEntry,
     },
     fetch: () => new Response("Not found", { status: 404 }),
   });

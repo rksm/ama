@@ -4,7 +4,8 @@
 
 import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
-import { markdown, parseCommand } from "./cli.ts";
+import { closedMarkdown, markdown, parseCommand } from "./cli.ts";
+import type { ClosedAgentJson, ClosedAgentsJson } from "./view/closed.ts";
 import type { AgentJson, AgentsJson } from "./view/view.ts";
 
 const MAIN = join(import.meta.dir, "main.ts");
@@ -78,9 +79,35 @@ test("bad arguments fail with exit code 2", () => {
       ["refresh", "--agent", "storm"],
       "--agent takes MACHINE:PANE, such as storm:w1:p1",
     ],
+    [
+      ["closed", "--show", "done"],
+      "closed takes only --machine, --search, --format, and --url, not --show",
+    ],
+    [["closed", "--wait"], "closed takes only"],
   ] as [string[], string][]) {
     expect(() => parseCommand(args, {})).toThrow(message);
   }
+});
+
+test("closed passes on the machine and the search", () => {
+  const command = parseCommand(
+    [
+      "closed",
+      "--machine",
+      "agent-1",
+      "--search",
+      "review",
+      "--format",
+      "json",
+    ],
+    {},
+  );
+  expect([command.name, command.format, command.query.toString()]).toEqual([
+    "closed",
+    "json",
+    "machine=agent-1&search=review",
+  ]);
+  expect(command.refresh).toBeUndefined();
 });
 
 const agentJson = (patch: Partial<AgentJson>): AgentJson => ({
@@ -408,3 +435,110 @@ test("the server's errors and silence give clear messages and exit codes", async
   );
   expect(down.stderr).toContain("systemctl --user start herdr-dashboard");
 }, 20_000);
+
+// ---------------------------------------------------------------------------
+// closed
+
+const closedJson = (patch: Partial<ClosedAgentJson>): ClosedAgentJson => ({
+  id: "c1",
+  closedAt: new Date(2026, 10, 2, 9, 5).toISOString(),
+  closedBy: "herdr",
+  machine: "storm",
+  workspaceLabel: "alpha",
+  tabLabel: "review",
+  agent: "claude",
+  name: null,
+  title: "Fix the build",
+  cwd: "/tmp",
+  session: { agent: "claude", kind: "id", value: "s1" },
+  work: null,
+  status: null,
+  next: null,
+  links: [],
+  summarizedAt: null,
+  outdated: false,
+  lastActivity: null,
+  resume: "cd '/tmp' && claude --resume 's1'",
+  conversation: "/closed/c1",
+  transcriptDeleted: false,
+  ...patch,
+});
+
+const CLOSED: ClosedAgentsJson = {
+  machines: ["storm", "agent-1"],
+  entries: [
+    closedJson({ closedBy: "dashboard" }),
+    closedJson({
+      id: "c2",
+      closedAt: new Date(2026, 9, 30, 18, 0).toISOString(),
+      machine: "agent-1",
+      workspaceLabel: null,
+      name: "porter",
+      work: "Port the | page",
+      status: "needs_you",
+      next: "Merge it.",
+      links: [{ label: "PR 7", url: "https://github.com/o/r/pull/7" }],
+      outdated: true,
+      resume: null,
+      conversation: null,
+      transcriptDeleted: true,
+    }),
+  ],
+  before: "1_c2",
+};
+
+test("closed Markdown shows a table per day", () => {
+  const page = new URL("http://127.0.0.1:4780/closed?machine=storm");
+  expect(
+    closedMarkdown(CLOSED, page, new Date(2026, 10, 2, 12).getTime()),
+  ).toBe(
+    [
+      "Recently closed agents: the newest 2 that match. Page: http://127.0.0.1:4780/closed?machine=storm",
+      "The page loads older ones.",
+      "",
+      "## Today",
+      "",
+      "| Closed | Where | Agent | What it worked on | State and next step | Resume |",
+      "|---|---|---|---|---|---|",
+      "| 09:05, by the dashboard | storm · alpha · review | claude | _Fix the build_ | not summarized | `cd '/tmp' && claude --resume 's1'` |",
+      "",
+      "## Fri 30 Oct",
+      "",
+      "| Closed | Where | Agent | What it worked on | State and next step | Resume |",
+      "|---|---|---|---|---|---|",
+      "| 18:00 | agent-1 · review | claude, porter | Port the \\| page | Needs you: Merge it. [PR 7](https://github.com/o/r/pull/7) (outdated) | transcript deleted |",
+    ].join("\n"),
+  );
+  expect(
+    closedMarkdown({ ...CLOSED, entries: [], before: null }, page, 0),
+  ).toBe(
+    "Recently closed agents: the newest 0 that match. Page: http://127.0.0.1:4780/closed?machine=storm\n\nNo closed agents match.",
+  );
+});
+
+test("closed prints the newest closed agents as JSON or Markdown", async () => {
+  const fake = fakeDashboard(() => Response.json(CLOSED));
+  const json = await run(
+    ["closed", "--machine", "storm", "--search", "fix it", "--format", "json"],
+    fake.url,
+  );
+  expect([json.code, json.stderr]).toEqual([0, ""]);
+  expect(JSON.parse(json.stdout)).toEqual(CLOSED);
+  expect(fake.seen[0]?.path).toBe("/api/closed?machine=storm&search=fix+it");
+  const md = await run(["closed"], fake.url);
+  expect(md.code).toBe(0);
+  expect(md.stdout).toStartWith(
+    `Recently closed agents: the newest 2 that match. Page: ${fake.url}/closed\n`,
+  );
+  expect(fake.seen[1]?.path).toBe("/api/closed");
+  stopFake();
+
+  const bad = fakeDashboard(() =>
+    Response.json({ error: 'no machine "tuxedo"' }, { status: 400 }),
+  );
+  const badMachine = await run(["closed", "--machine", "tuxedo"], bad.url);
+  expect([badMachine.code, badMachine.stderr]).toEqual([
+    2,
+    'no machine "tuxedo"\nRun herdr-dashboard --help for the usage.\n',
+  ]);
+}, 15_000);

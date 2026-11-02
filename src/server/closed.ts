@@ -1,0 +1,362 @@
+// The recently closed agents: the list that the store records them in, its
+// file closed.json in --state-dir, the search and the pages of GET
+// /api/closed, the resume command, the transcript check, and the routes
+// under /api/closed/<id>. See BRIEF.org, "Recently closed agents".
+
+import { join } from "node:path";
+import { findTranscript, runScript, shellQuote } from "../ai/transcript.ts";
+import { readsTranscript } from "../conversation/read.ts";
+import type { HerdrAgent, Target } from "../herdr/client.ts";
+import {
+  type ClosedAgentJson,
+  type ClosedAgentsJson,
+  type Cursor,
+  cursorText,
+  parseClosedQuery,
+} from "../view/closed.ts";
+import { findMachine, iso, sessionJson, webLinks } from "../view/view.ts";
+import { checkAction, errorResponse } from "./checks.ts";
+import { type ConversationReader, serveTranscript } from "./conversation.ts";
+import { isStoredSummary, loadJson } from "./saved.ts";
+import type { Store, StoredSummary } from "./state.ts";
+
+/** An agent that left Herdr, with what the store knew about it then. */
+export interface ClosedEntry {
+  /** Random, from crypto.randomUUID(). */
+  id: string;
+  /** When the store saw the agent leave, in ms since the epoch. */
+  closedAt: number;
+  /** "dashboard" when the dashboard's Close action closed it. */
+  closedBy: "dashboard" | "herdr";
+  /** The machine's ID, as in Target.id. */
+  target: string;
+  /** The machine's label then. */
+  machine: string;
+  /** The agent's fields as Herdr last reported them. */
+  herdr: HerdrAgent;
+  workspaceLabel: string | null;
+  tabLabel: string;
+  summary: StoredSummary | null;
+  lastActivity: number | null;
+  outdated: boolean;
+}
+
+const KEEP_MS = 365 * 86_400_000;
+const PAGE_SIZE = 100;
+
+/**
+ * The closed agents. The store adds them; the routes read and forget them.
+ * Each change calls `save`. Entries older than 365 days leave the list when
+ * it loads and when an entry comes in.
+ */
+export class ClosedList {
+  private entries: ClosedEntry[];
+
+  constructor(
+    entries: ClosedEntry[],
+    private readonly save: () => void = () => {},
+  ) {
+    this.entries = entries.filter((e) => e.closedAt > Date.now() - KEEP_MS);
+  }
+
+  /** What closed.json holds. */
+  saved(): ClosedEntry[] {
+    return this.entries;
+  }
+
+  add(entry: Omit<ClosedEntry, "id">): void {
+    const kept = this.entries.filter(
+      (e) => e.closedAt > entry.closedAt - KEEP_MS,
+    );
+    this.entries = [...kept, { id: crypto.randomUUID(), ...entry }];
+    this.save();
+  }
+
+  /** Drops the entries of sessions that Herdr lists again on the machine, as after a Herdr restart. */
+  reopened(target: string, sessions: ReadonlySet<string>): void {
+    const kept = this.entries.filter((e) => {
+      const session = e.herdr.agent_session?.value;
+      return (
+        e.target !== target || session === undefined || !sessions.has(session)
+      );
+    });
+    if (kept.length === this.entries.length) return;
+    this.entries = kept;
+    this.save();
+  }
+
+  find(id: string): ClosedEntry | undefined {
+    return this.entries.find((e) => e.id === id);
+  }
+
+  /** Removes the entry for good. False when there is no such entry. */
+  forget(id: string): boolean {
+    const kept = this.entries.filter((e) => e.id !== id);
+    if (kept.length === this.entries.length) return false;
+    this.entries = kept;
+    this.save();
+    return true;
+  }
+
+  /**
+   * The newest PAGE_SIZE entries on the machine (`target`, or all for null)
+   * that match the search and come after the cursor, and the cursor of the
+   * next page, or null after the last.
+   */
+  query(
+    target: string | null,
+    search: string,
+    before: Cursor | null,
+  ): { entries: ClosedEntry[]; before: Cursor | null } {
+    const text = search.trim().toLowerCase();
+    const matches = this.entries
+      .filter(
+        (e) =>
+          (target === null || e.target === target) &&
+          (!text || searchText(e).includes(text)) &&
+          (before === null || newestFirst(e, before) > 0),
+      )
+      .sort(newestFirst);
+    const entries = matches.slice(0, PAGE_SIZE);
+    const last = entries.at(-1);
+    return {
+      entries,
+      before:
+        matches.length > PAGE_SIZE && last
+          ? { closedAt: last.closedAt, id: last.id }
+          : null,
+    };
+  }
+}
+
+/** The list's order. IDs order the entries of the same close time, so a cursor names one place. */
+function newestFirst(a: Cursor, b: Cursor): number {
+  return b.closedAt - a.closedAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+}
+
+function searchText(e: ClosedEntry): string {
+  const summary = e.summary?.summary;
+  return [
+    summary?.work,
+    summary?.next,
+    e.herdr.terminal_title_stripped,
+    e.herdr.name,
+    e.workspaceLabel,
+    e.tabLabel,
+    e.herdr.cwd,
+  ]
+    .join(" ")
+    .toLowerCase();
+}
+
+// ---------------------------------------------------------------------------
+// The file
+
+export function closedFile(stateDir: string): string {
+  return join(stateDir, "closed.json");
+}
+
+/** Reads closed.json as saved.ts reads the summaries file. */
+export function loadClosed(file: string): Promise<ClosedEntry[]> {
+  return loadJson<ClosedEntry[]>(file, [], (data) => {
+    if (!Array.isArray(data)) throw new Error("not a list");
+    return data.filter(isClosedEntry);
+  });
+}
+
+/** Checks the fields that the list, the JSON, and the shell commands read. */
+function isClosedEntry(value: unknown): value is ClosedEntry {
+  const v = value as ClosedEntry | null;
+  const session = v?.herdr?.agent_session;
+  return (
+    typeof v?.id === "string" &&
+    typeof v.closedAt === "number" &&
+    (v.closedBy === "dashboard" || v.closedBy === "herdr") &&
+    typeof v.target === "string" &&
+    typeof v.machine === "string" &&
+    (v.workspaceLabel === null || typeof v.workspaceLabel === "string") &&
+    typeof v.tabLabel === "string" &&
+    typeof v.herdr?.pane_id === "string" &&
+    (v.herdr.cwd === undefined || typeof v.herdr.cwd === "string") &&
+    (session === undefined ||
+      (typeof session?.agent === "string" &&
+        typeof session.kind === "string" &&
+        typeof session.value === "string")) &&
+    (v.summary === null || isStoredSummary(v.summary)) &&
+    (v.lastActivity === null || typeof v.lastActivity === "number") &&
+    typeof v.outdated === "boolean"
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Resuming, and the transcript check
+
+const RESUME = new Map([
+  ["claude", "claude --resume"],
+  ["codex", "codex resume"],
+  ["pi", "pi --session"],
+  ["grok", "grok --resume"],
+]);
+
+/** A shell command that changes to the agent's directory and resumes its session, or null. */
+export function resumeCommand(herdr: HerdrAgent): string | null {
+  const session = herdr.agent_session;
+  const resume = session && RESUME.get(session.agent);
+  if (!session || !resume) return null;
+  const command = `${resume} ${shellQuote(session.value)}`;
+  return herdr.cwd ? `cd ${shellQuote(herdr.cwd)} && ${command}` : command;
+}
+
+/**
+ * The IDs of the entries whose transcript is gone. One script per machine
+ * looks for the transcript of each of its entries, as the conversation page
+ * finds it. The entries of a machine that is not in `targets`, or whose
+ * script fails, count as kept, so they keep their actions.
+ */
+export async function deletedTranscripts(
+  entries: ClosedEntry[],
+  targets: Target[],
+): Promise<Set<string>> {
+  const deleted = new Set<string>();
+  await Promise.all(
+    targets.map(async (target) => {
+      const checks = entries.flatMap((e) => {
+        const session = e.herdr.agent_session;
+        const find =
+          e.target === target.id &&
+          session &&
+          findTranscript(session, "updates.jsonl");
+        return find ? [{ id: e.id, find }] : [];
+      });
+      if (!checks.length) return;
+      // Each lookup runs in a subshell, which exits with 1 when it finds no
+      // file, and the script prints that exit code.
+      const script = checks.map((c) => `(\n${c.find}\n)\necho $?`).join("\n");
+      try {
+        const codes = (await runScript(script, target.ssh))?.split("\n") ?? [];
+        checks.forEach((c, i) => {
+          if (codes[i] === "1") deleted.add(c.id);
+        });
+      } catch {
+        // The machine did not answer.
+      }
+    }),
+  );
+  return deleted;
+}
+
+// ---------------------------------------------------------------------------
+// The routes
+
+/**
+ * GET /api/closed: the newest matches of the query. The transcript check
+ * skips machines that are not online, since an unreachable one would hold
+ * the answer until SSH gives up.
+ */
+export async function listClosed(
+  req: Request,
+  closed: ClosedList,
+  store: Store,
+  targets: Target[],
+): Promise<Response> {
+  if (req.method !== "GET") return errorResponse(405, "use GET");
+  const params = new URL(req.url).searchParams;
+  const { query, errors } = parseClosedQuery(params, targets);
+  if (errors.length) return errorResponse(400, errors.join("; "));
+  const target =
+    query.machine === "all"
+      ? null
+      : (findMachine(targets, query.machine)?.id ?? null);
+  const page = closed.query(target, query.search, query.before);
+  const answer: ClosedAgentsJson = {
+    machines: targets.map((t) => t.label),
+    entries: await entriesJson(page.entries, store, targets),
+    before: page.before && cursorText(page.before),
+  };
+  return Response.json(answer);
+}
+
+/**
+ * The routes under /api/closed/<id>:
+ *
+ * - GET: the entry
+ * - POST forget: removes it
+ * - GET conversation?before=<offset> and GET entry?at=<offset>: its
+ *   transcript, as for a listed agent. Without `before`, the newest page.
+ */
+export async function handleClosedRequest(
+  req: Request,
+  path: { id: string; action?: string },
+  closed: ClosedList,
+  store: Store,
+  targets: Target[],
+  reader: ConversationReader,
+): Promise<Response> {
+  const { id, action } = path;
+  if (action === "forget") {
+    const rejected = checkAction(req);
+    if (rejected) return rejected;
+    if (!closed.forget(id)) return errorResponse(404, "no such closed agent");
+    return Response.json({ ok: true });
+  }
+  if (action !== undefined && action !== "conversation" && action !== "entry")
+    return errorResponse(404, "no such action");
+  if (req.method !== "GET") return errorResponse(405, "use GET");
+  const entry = closed.find(id);
+  if (!entry) return errorResponse(404, "no such closed agent");
+  if (action === undefined) {
+    const [json] = await entriesJson([entry], store, targets);
+    return Response.json(json);
+  }
+  const target = targets.find((t) => t.id === entry.target);
+  if (!target)
+    return errorResponse(404, `the dashboard no longer lists ${entry.machine}`);
+  return serveTranscript(req, action, entry.herdr, target.ssh, reader);
+}
+
+async function entriesJson(
+  entries: ClosedEntry[],
+  store: Store,
+  targets: Target[],
+): Promise<ClosedAgentJson[]> {
+  const online = store
+    .state()
+    .targets.filter((t) => t.status === "online")
+    .map((t) => t.id);
+  const deleted = await deletedTranscripts(
+    entries,
+    targets.filter((t) => online.includes(t.id)),
+  );
+  return entries.map((e) => {
+    const { herdr, summary } = e;
+    const target = targets.find((t) => t.id === e.target);
+    const gone = deleted.has(e.id);
+    return {
+      id: e.id,
+      closedAt: new Date(e.closedAt).toISOString(),
+      closedBy: e.closedBy,
+      machine: target?.label ?? e.machine,
+      workspaceLabel: e.workspaceLabel,
+      tabLabel: e.tabLabel,
+      agent: herdr.agent ?? null,
+      name: herdr.name ?? null,
+      title: herdr.terminal_title_stripped || null,
+      cwd: herdr.cwd ?? null,
+      session: sessionJson(herdr.agent_session),
+      work: summary?.summary.work ?? null,
+      status: summary?.summary.status ?? null,
+      next: summary?.summary.next ?? null,
+      links: webLinks(summary?.summary.links ?? []),
+      summarizedAt: iso(summary?.ranAt ?? null),
+      outdated: e.outdated,
+      lastActivity: iso(e.lastActivity),
+      resume: gone ? null : resumeCommand(herdr),
+      // The conversation routes read only on a machine the dashboard lists.
+      conversation:
+        !gone && target && readsTranscript(herdr)
+          ? `/closed/${encodeURIComponent(e.id)}`
+          : null,
+      transcriptDeleted: gone,
+    };
+  });
+}

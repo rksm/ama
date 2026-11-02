@@ -1,0 +1,544 @@
+// The closed list, its file, the resume command, the transcript check, and
+// the routes under /api/closed through a real server on a free port.
+
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { readdirSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Entry } from "../conversation/entries.ts";
+import type { HerdrAgent, Target } from "../herdr/client.ts";
+import type { ClosedAgentJson, ClosedAgentsJson } from "../view/closed.ts";
+import type { ActionClient } from "./actions.ts";
+import {
+  type ClosedEntry,
+  ClosedList,
+  deletedTranscripts,
+  loadClosed,
+  resumeCommand,
+} from "./closed.ts";
+import type { ConversationReader } from "./conversation.ts";
+import { type RefreshClient, Refresher } from "./refresh.ts";
+import { saver } from "./saved.ts";
+import { serve } from "./server.ts";
+import { Store } from "./state.ts";
+
+const DAY = 86_400_000;
+const NOW = Date.now();
+
+let home: string;
+// Stands in for ["ssh", …, "host"]: a machine whose home is `home`.
+let machine: Target;
+const PI_FILE = join(
+  import.meta.dir,
+  "..",
+  "conversation",
+  "fixtures",
+  "pi",
+  "session.jsonl",
+);
+
+beforeAll(async () => {
+  home = await mkdtemp(join(tmpdir(), "herdr-dashboard-test-"));
+  machine = { id: "local", label: "storm", ssh: ["env", `HOME=${home}`] };
+  await mkdir(join(home, ".claude", "projects", "-tmp"), { recursive: true });
+  await writeFile(join(home, ".claude", "projects", "-tmp", "kept.jsonl"), "");
+});
+afterAll(() => rm(home, { recursive: true }));
+
+function session(agent: string, value: string, kind: "id" | "path" = "id") {
+  return { source: `herdr:${agent}`, agent, kind, value };
+}
+
+let count = 0;
+function entry(
+  patch: Partial<ClosedEntry> = {},
+  herdr: Partial<HerdrAgent> = {},
+): ClosedEntry {
+  count++;
+  return {
+    id: `id-${String(count).padStart(4, "0")}`,
+    closedAt: NOW - count * 1_000,
+    closedBy: "herdr",
+    target: "local",
+    machine: "storm",
+    herdr: {
+      pane_id: `w1:p${count}`,
+      workspace_id: "w1",
+      tab_id: "w1:t1",
+      agent: "claude",
+      agent_status: "idle",
+      agent_session: session("claude", "kept"),
+      cwd: "/home/sample/projects/demo",
+      terminal_title_stripped: "Fix the build",
+      state_change_seq: 3,
+      ...herdr,
+    },
+    workspaceLabel: "demo",
+    tabLabel: "1",
+    summary: null,
+    lastActivity: null,
+    outdated: false,
+    ...patch,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The list
+
+test("an added entry gets a random ID and saves; entries older than 365 days leave", () => {
+  let saves = 0;
+  const old = entry({ closedAt: NOW - 366 * DAY });
+  const recent = entry({ closedAt: NOW - 364 * DAY });
+  const list = new ClosedList([old, recent], () => saves++);
+  expect(list.saved()).toEqual([recent]);
+
+  const { id: _, ...fresh } = entry({ closedAt: NOW + 2 * DAY });
+  list.add(fresh);
+  list.add(fresh);
+  const [first, second, ...rest] = list.saved();
+  expect(rest).toEqual([]);
+  expect(first).toMatchObject({ ...fresh, id: expect.any(String) });
+  expect(first?.id).not.toBe(second?.id);
+  expect(saves).toBe(2);
+});
+
+test("forget removes one entry for good", () => {
+  let saves = 0;
+  const [a, b] = [entry(), entry()];
+  const list = new ClosedList([a, b], () => saves++);
+  expect(list.forget("nope")).toBe(false);
+  expect(list.forget(a.id)).toBe(true);
+  expect(list.find(a.id)).toBeUndefined();
+  expect(list.find(b.id)).toBe(b);
+  expect(saves).toBe(1);
+});
+
+test("the query filters by machine and by search text, newest first", () => {
+  const work = entry({
+    summary: {
+      summary: {
+        work: "Port the page",
+        status: "done",
+        next: "Merge PR 7",
+        links: [],
+      },
+      ranAt: 1,
+      lastActivity: null,
+      stateChangeSeq: 1,
+      effort: "low",
+      runMs: 1,
+    },
+  });
+  const remote = entry(
+    { target: "m1", tabLabel: "[review]" },
+    { name: "Blake" },
+  );
+  const plain = entry({ workspaceLabel: null }, { cwd: undefined });
+  const list = new ClosedList([plain, remote, work]);
+  const ids = (target: string | null, search: string) =>
+    list.query(target, search, null).entries.map((e) => e.id);
+  expect(ids(null, "")).toEqual([work.id, remote.id, plain.id]);
+  expect(ids("m1", "")).toEqual([remote.id]);
+  for (const search of [
+    "port THE",
+    "merge pr",
+    "fix the build",
+    "blake",
+    "DEMO",
+    "[review]",
+    "projects/demo",
+  ]) {
+    expect([search, ids(null, search).length > 0]).toEqual([search, true]);
+  }
+  expect(ids(null, "  merge  ")).toEqual([work.id]);
+  expect(ids("local", "blake")).toEqual([]);
+});
+
+test("pages of 100 follow a cursor that holds when entries share a time, come, or go", () => {
+  // 250 entries, in groups of 10 that close at the same time.
+  const entries = Array.from({ length: 250 }, (_, i) =>
+    entry({
+      id: crypto.randomUUID(),
+      closedAt: NOW - Math.floor(i / 10) * 1_000,
+    }),
+  );
+  const list = new ClosedList([...entries].reverse());
+  const first = list.query(null, "", null);
+  expect(first.entries).toHaveLength(100);
+  expect(first.before).not.toBeNull();
+
+  // Between the pages, a new agent closes, and two entries are forgotten:
+  // the last one of the first page and one of the second page.
+  const { id: _, ...fresh } = entry({ closedAt: NOW + 1_000 });
+  list.add(fresh);
+  const lastShown = first.entries.at(-1)?.id ?? "";
+  const nextUp = list.query(null, "", first.before).entries[0]?.id ?? "";
+  list.forget(lastShown);
+  list.forget(nextUp);
+
+  const second = list.query(null, "", first.before);
+  const third = list.query(null, "", second.before);
+  expect(third.before).toBeNull();
+  const seen = [...first.entries, ...second.entries, ...third.entries].map(
+    (e) => e.id,
+  );
+  // Every entry once, in order, except the one forgotten before its page came.
+  const expected = [...entries]
+    .sort((a, b) => b.closedAt - a.closedAt || (a.id < b.id ? 1 : -1))
+    .map((e) => e.id)
+    .filter((id) => id !== nextUp);
+  expect(seen).toEqual(expected);
+  expect([second.entries.length, third.entries.length]).toEqual([100, 49]);
+});
+
+// ---------------------------------------------------------------------------
+// The file
+
+test("closed.json loads like the summaries file", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "herdr-dashboard-test-"));
+  try {
+    const file = join(dir, "closed.json");
+    // Missing: an empty list.
+    expect(await loadClosed(file)).toEqual([]);
+
+    // Saved and loaded again.
+    const kept = [
+      entry(),
+      entry({ workspaceLabel: null }, { agent_session: undefined }),
+    ];
+    const { save, flushed } = saver(file, () => kept);
+    save();
+    await flushed();
+    expect(await loadClosed(file)).toEqual(kept);
+
+    // Entries of the wrong shape are dropped.
+    const bad = [
+      { ...entry(), closedBy: "someone" },
+      { ...entry(), closedAt: "yesterday" },
+      entry({}, { cwd: 7 as unknown as string }),
+      entry(
+        {},
+        {
+          agent_session: { value: 1 } as unknown as HerdrAgent["agent_session"],
+        },
+      ),
+      { ...entry(), summary: { work: "w" } },
+      null,
+    ];
+    await writeFile(file, JSON.stringify([...kept, ...bad]));
+    expect(await loadClosed(file)).toEqual(kept);
+
+    // A file that does not parse, or is no list, is moved aside.
+    for (const text of ['[{"id": "half', '{"entries": []}']) {
+      await writeFile(file, text);
+      expect(await loadClosed(file)).toEqual([]);
+      await Bun.sleep(2); // The name of the moved file holds the time in ms.
+    }
+    const names = readdirSync(dir).sort();
+    expect(names).toHaveLength(2);
+    expect(names.every((n) => n.startsWith("closed.json.corrupt-"))).toBe(true);
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Resuming, and the transcript check
+
+test("the resume command changes to the directory and resumes the session", () => {
+  const resume = (agent: string, value: string, cwd?: string) =>
+    resumeCommand({
+      ...entry().herdr,
+      agent_session: session(agent, value),
+      cwd,
+    });
+  expect(resume("claude", "1a2b", "/tmp/it's here")).toBe(
+    "cd '/tmp/it'\\''s here' && claude --resume '1a2b'",
+  );
+  expect(resume("codex", "019a")).toBe("codex resume '019a'");
+  expect(resume("pi", "/home/r/.pi/s.jsonl", "/tmp")).toBe(
+    "cd '/tmp' && pi --session '/home/r/.pi/s.jsonl'",
+  );
+  expect(resume("grok", "4444")).toBe("grok --resume '4444'");
+  expect(resume("omp", "x")).toBeNull();
+  expect(resume("constructor", "x")).toBeNull();
+  expect(
+    resumeCommand({ ...entry().herdr, agent_session: undefined }),
+  ).toBeNull();
+});
+
+test("the transcript check finds deleted transcripts with one script per machine", async () => {
+  const kept = entry();
+  const gone = entry({}, { agent_session: session("claude", "gone") });
+  const piKept = entry({}, { agent_session: session("pi", PI_FILE, "path") });
+  const piGone = entry(
+    {},
+    { agent_session: session("pi", "/nowhere/s.jsonl", "path") },
+  );
+  const noSession = entry({}, { agent_session: undefined });
+  const elsewhere = entry(
+    { target: "m1" },
+    { agent_session: session("claude", "gone") },
+  );
+  const all = [kept, gone, piKept, piGone, noSession, elsewhere];
+
+  const deleted = await deletedTranscripts(all, [machine]);
+  expect([...deleted].sort()).toEqual([gone.id, piGone.id].sort());
+
+  // A machine that does not answer keeps its entries' actions. SSH exits
+  // with 255 when it cannot connect.
+  const down: Target = {
+    id: "local",
+    label: "storm",
+    ssh: ["sh", "-c", "exit 255"],
+  };
+  expect(await deletedTranscripts(all, [down])).toEqual(new Set());
+});
+
+// ---------------------------------------------------------------------------
+// The routes
+
+function reply(at: number, text: string): Entry {
+  return { kind: "reply", text, final: true, time: null, at, n: 0 };
+}
+
+/** Transcripts by session: only "kept" has one. */
+const reader: ConversationReader = {
+  async newestPage(agent) {
+    if (agent.agent_session?.value !== "kept") return null;
+    return { entries: [reply(50, "newest")], before: 50, end: 100 };
+  },
+  async olderPage(agent, _ssh, before) {
+    if (agent.agent_session?.value !== "kept") return null;
+    return { entries: [reply(0, "older")], before: null, end: before };
+  },
+  async lineEntries(agent, _ssh, at) {
+    if (agent.agent_session?.value !== "kept" || at !== 0) return null;
+    return [reply(0, "whole line")];
+  },
+  follow() {
+    throw new Error("closed agents are not followed");
+  },
+  readsTranscript: () => true,
+};
+
+let stop = () => {};
+afterEach(() => stop());
+
+function setup(entries: ClosedEntry[]) {
+  const remote: Target = { id: "m1", label: "agent-1", ssh: ["false"] };
+  const targets = [machine, remote];
+  const closed = new ClosedList(entries);
+  const store = new Store(7, targets, undefined, closed);
+  store.setStatus("local", "online");
+  const refresher = new Refresher(store, targets, {
+    client: {} as RefreshClient,
+    effort: "low",
+    concurrency: 1,
+    save: () => {},
+  });
+  const server = serve({
+    port: 0,
+    store,
+    refresher,
+    targets,
+    actions: {} as ActionClient,
+    conversations: reader,
+    save: () => {},
+    closed,
+  });
+  stop = () => server.stop(true);
+  const base = `http://127.0.0.1:${server.port}`;
+  const get = (path: string) => fetch(`${base}${path}`);
+  const post = (path: string, headers: Record<string, string> = {}) =>
+    fetch(`${base}${path}`, {
+      method: "POST",
+      headers: { Origin: base, "Content-Type": "application/json", ...headers },
+      body: "{}",
+    });
+  return { closed, get, post };
+}
+
+const error = async (res: Response) => [
+  res.status,
+  ((await res.json()) as { error: string }).error,
+];
+
+test("GET /api/closed lists the entries with their actions", async () => {
+  const kept = entry(
+    {
+      closedBy: "dashboard",
+      lastActivity: Date.UTC(2026, 10, 2, 9),
+      outdated: true,
+      summary: {
+        summary: {
+          work: "Port the page",
+          status: "needs_you",
+          next: "Merge it.",
+          links: [
+            { label: "PR 7", url: "https://github.com/rksm/x/pull/7" },
+            { label: "bad", url: "javascript:alert(1)" },
+          ],
+        },
+        ranAt: Date.UTC(2026, 10, 2, 8),
+        lastActivity: null,
+        stateChangeSeq: 1,
+        effort: "low",
+        runMs: 1,
+      },
+    },
+    { name: "porter" },
+  );
+  const gone = entry({}, { agent_session: session("claude", "gone") });
+  const offline = entry(
+    { target: "m1", machine: "agent-1" },
+    { agent_session: session("codex", "gone") },
+  );
+  const { get } = setup([kept, gone, offline]);
+
+  const res = await get("/api/closed");
+  expect(res.status).toBe(200);
+  const answer = (await res.json()) as ClosedAgentsJson;
+  expect(answer.machines).toEqual(["storm", "agent-1"]);
+  expect(answer.before).toBeNull();
+  expect(answer.entries[0]).toEqual({
+    id: kept.id,
+    closedAt: new Date(kept.closedAt).toISOString(),
+    closedBy: "dashboard",
+    machine: "storm",
+    workspaceLabel: "demo",
+    tabLabel: "1",
+    agent: "claude",
+    name: "porter",
+    title: "Fix the build",
+    cwd: "/home/sample/projects/demo",
+    session: { agent: "claude", kind: "id", value: "kept" },
+    work: "Port the page",
+    status: "needs_you",
+    next: "Merge it.",
+    links: [{ label: "PR 7", url: "https://github.com/rksm/x/pull/7" }],
+    summarizedAt: "2026-11-02T08:00:00.000Z",
+    outdated: true,
+    lastActivity: "2026-11-02T09:00:00.000Z",
+    resume: "cd '/home/sample/projects/demo' && claude --resume 'kept'",
+    conversation: `/closed/${kept.id}`,
+    transcriptDeleted: false,
+  } satisfies ClosedAgentJson);
+  const actions = answer.entries.map((e) => [
+    e.id,
+    e.resume !== null,
+    e.conversation !== null,
+    e.transcriptDeleted,
+  ]);
+  expect(actions).toEqual([
+    [kept.id, true, true, false],
+    [gone.id, false, false, true],
+    // agent-1 is not online, so its transcripts go unchecked.
+    [offline.id, true, true, false],
+  ]);
+});
+
+test("GET /api/closed filters, pages, and names each bad parameter", async () => {
+  const entries = Array.from({ length: 120 }, () => entry());
+  const remote = entry({ target: "m1" }, { name: "far away" });
+  const { get } = setup([...entries, remote]);
+  const answer = async (query: string) =>
+    (await (await get(`/api/closed?${query}`)).json()) as ClosedAgentsJson;
+
+  const first = await answer("");
+  expect(first.entries).toHaveLength(100);
+  const second = await answer(`before=${first.before}`);
+  expect(second.before).toBeNull();
+  expect([...first.entries, ...second.entries].map((e) => e.id)).toEqual(
+    [...entries, remote].map((e) => e.id),
+  );
+  expect((await answer("machine=agent-1")).entries.map((e) => e.id)).toEqual([
+    remote.id,
+  ]);
+  expect(
+    (await answer("machine=m1&search=FAR")).entries.map((e) => e.id),
+  ).toEqual([remote.id]);
+  expect((await answer("machine=storm&search=far")).entries).toEqual([]);
+
+  expect(
+    await error(await get("/api/closed?machine=tuxedo&before=x&page=2")),
+  ).toEqual([
+    400,
+    'unknown parameter "page"; use machine, search, before; no machine "tuxedo"; the machines are storm, agent-1; before must be a cursor that an earlier answer gave',
+  ]);
+  expect(
+    (await fetch((await get("/api/closed")).url, { method: "POST" })).status,
+  ).toBe(405);
+});
+
+test("one entry, and forget with the checks of an action", async () => {
+  const [a, b] = [entry(), entry()];
+  const { get, post } = setup([a, b]);
+  expect(
+    ((await (await get(`/api/closed/${a.id}`)).json()) as ClosedAgentJson).id,
+  ).toBe(a.id);
+  expect(await error(await get("/api/closed/nope"))).toEqual([
+    404,
+    "no such closed agent",
+  ]);
+  expect((await post(`/api/closed/${a.id}`)).status).toBe(405);
+
+  expect((await get(`/api/closed/${a.id}/forget`)).status).toBe(405);
+  expect(
+    (
+      await post(`/api/closed/${a.id}/forget`, {
+        Origin: "https://evil.example",
+      })
+    ).status,
+  ).toBe(403);
+  expect(
+    (await post(`/api/closed/${a.id}/forget`, { "Content-Type": "text/plain" }))
+      .status,
+  ).toBe(415);
+  expect((await get(`/api/closed/${a.id}`)).status).toBe(200);
+
+  const forgot = await post(`/api/closed/${a.id}/forget`);
+  expect([forgot.status, await forgot.json()]).toEqual([200, { ok: true }]);
+  expect((await get(`/api/closed/${a.id}`)).status).toBe(404);
+  expect((await post(`/api/closed/${a.id}/forget`)).status).toBe(404);
+  const list = (await (await get("/api/closed")).json()) as ClosedAgentsJson;
+  expect(list.entries.map((e) => e.id)).toEqual([b.id]);
+});
+
+test("a closed agent's conversation reads as a listed agent's", async () => {
+  const kept = entry();
+  const gone = entry({}, { agent_session: session("claude", "gone") });
+  const unlisted = entry({ target: "tuxedo", machine: "tuxedo" });
+  const { get } = setup([kept, gone, unlisted]);
+  const path = (e: ClosedEntry, rest: string) => `/api/closed/${e.id}/${rest}`;
+
+  const newest = await get(path(kept, "conversation"));
+  expect(newest.headers.get("cache-control")).toBe("no-store");
+  expect(await newest.json()).toEqual({
+    entries: [reply(50, "newest")],
+    before: 50,
+  });
+  expect(
+    await (await get(path(kept, "conversation?before=50"))).json(),
+  ).toEqual({
+    entries: [reply(0, "older")],
+    before: null,
+  });
+  const line = await get(path(kept, "entry?at=0"));
+  expect(line.headers.get("cache-control")).toBe("no-store");
+  expect(await line.json()).toEqual({ entries: [reply(0, "whole line")] });
+
+  expect((await get(path(kept, "conversation?before=x"))).status).toBe(400);
+  expect((await get(path(kept, "entry"))).status).toBe(400);
+  expect(await error(await get(path(gone, "conversation")))).toEqual([
+    404,
+    "no transcript",
+  ]);
+  expect(await error(await get(path(unlisted, "conversation")))).toEqual([
+    404,
+    "the dashboard no longer lists tuxedo",
+  ]);
+  expect((await get("/api/closed/nope/conversation")).status).toBe(404);
+  expect((await get(path(kept, "live"))).status).toBe(404);
+});

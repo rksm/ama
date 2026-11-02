@@ -190,13 +190,7 @@ export function parseFilters(params: URLSearchParams): {
   errors: string[];
 } {
   const filters = { ...DEFAULT_FILTERS };
-  const errors: string[] = [];
-  for (const name of new Set(params.keys())) {
-    if (!(PARAMS as readonly string[]).includes(name))
-      errors.push(`unknown parameter "${name}"; use ${PARAMS.join(", ")}`);
-    else if (params.getAll(name).length > 1)
-      errors.push(`give "${name}" only once`);
-  }
+  const errors = paramErrors(params, PARAMS);
   const choose = <T extends string>(
     name: string,
     allowed: readonly T[],
@@ -233,23 +227,44 @@ export function parseFilters(params: URLSearchParams): {
   return { filters, errors };
 }
 
+/** Errors for each parameter that is not in `names`, or that repeats. */
+export function paramErrors(
+  params: URLSearchParams,
+  names: readonly string[],
+): string[] {
+  const errors: string[] = [];
+  for (const name of new Set(params.keys())) {
+    if (!names.includes(name))
+      errors.push(`unknown parameter "${name}"; use ${names.join(", ")}`);
+    else if (params.getAll(name).length > 1)
+      errors.push(`give "${name}" only once`);
+  }
+  return errors;
+}
+
 /** Errors for a machine or workspace filter that names nothing the server lists. */
 export function unknownNames(
   filters: Filters,
   targets: readonly TargetInfo[],
 ): string[] {
-  const errors: string[] = [];
-  if (filters.machine !== "all" && !findMachine(targets, filters.machine)) {
-    errors.push(
-      `no machine "${filters.machine}"; the machines are ${targets.map((t) => t.label).join(", ")}`,
-    );
-  }
+  const errors = unknownMachine(filters.machine, targets);
   if (!workspaceFilterStands(targets, filters.workspace)) {
     errors.push(
       `no workspace "${filters.workspace}"; name one as <machine>:<workspace ID>, such as ${targets[0]?.label ?? "storm"}:w1`,
     );
   }
   return errors;
+}
+
+/** The error, if any, for a machine filter that names no machine the server lists. */
+export function unknownMachine(
+  name: string,
+  machines: readonly { id: string; label: string }[],
+): string[] {
+  if (name === "all" || findMachine(machines, name)) return [];
+  return [
+    `no machine "${name}"; the machines are ${machines.map((m) => m.label).join(", ")}`,
+  ];
 }
 
 /**
@@ -549,8 +564,16 @@ export function shortSession({ kind, value }: AgentSession): string {
 export const webLinks = (links: Link[]) =>
   links.filter((l) => /^https?:\/\//.test(l.url));
 
-const iso = (ms: number | null) =>
+export const iso = (ms: number | null) =>
   ms === null ? null : new Date(ms).toISOString();
+
+export function sessionJson(
+  session: AgentSession | undefined,
+): SessionJson | null {
+  return session
+    ? { agent: session.agent, kind: session.kind, value: session.value }
+    : null;
+}
 
 export function viewJson(
   state: State,
@@ -612,13 +635,7 @@ function agentJson(row: Row): AgentJson {
     manualStatus: row.agent.manualStatus,
     herdrStatus: herdr.agent_status,
     title: herdr.terminal_title_stripped || null,
-    session: herdr.agent_session
-      ? {
-          agent: herdr.agent_session.agent,
-          kind: herdr.agent_session.kind,
-          value: herdr.agent_session.value,
-        }
-      : null,
+    session: sessionJson(herdr.agent_session),
     work: summary?.summary.work ?? null,
     next: summary?.summary.next ?? null,
     links: webLinks(summary?.summary.links ?? []),

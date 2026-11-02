@@ -6,6 +6,7 @@ import type { AgentSummary } from "../ai/summary.ts";
 import type { HerdrAgent, Target } from "../herdr/client.ts";
 import type { AgentsJson } from "../view/view.ts";
 import type { ActionClient } from "./actions.ts";
+import { ClosedList } from "./closed.ts";
 import type { ConversationReader } from "./conversation.ts";
 import { type RefreshClient, Refresher } from "./refresh.ts";
 import { serve } from "./server.ts";
@@ -106,6 +107,7 @@ function setup(waitMs = 5_000) {
     actions: {} as ActionClient,
     conversations: {} as ConversationReader,
     save: () => saves.count++,
+    closed: new ClosedList([]),
     waitMs,
   });
   stop = () => {
@@ -202,6 +204,11 @@ test("every route with data refuses another Host", async () => {
     ["/api/agents/local/w1:p1/conversation?before=0", "GET"],
     ["/api/agents/local/w1:p1/entry?at=0", "GET"],
     ["/api/refresh", "POST"],
+    ["/api/closed", "GET"],
+    ["/api/closed/c1", "GET"],
+    ["/api/closed/c1/forget", "POST"],
+    ["/api/closed/c1/conversation", "GET"],
+    ["/api/closed/c1/entry?at=0", "GET"],
   ] as const) {
     const res = await fetch(`${base}${path}`, {
       method,
