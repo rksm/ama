@@ -1,0 +1,4 @@
+{"timestamp":"2026-04-01T08:00:00.000Z","type":"session_meta","payload":{"id":"33333333-3333-4333-8333-333333333333","cwd":"/tmp/demo","cli_version":"0.120.0"}}
+{"timestamp":"2026-04-01T08:00:00.500Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>\n  <cwd>/tmp/demo</cwd>\n</environment_context>"}]}}
+{"timestamp":"2026-04-01T08:00:01.000Z","type":"event_msg","payload":{"type":"user_message","message":"Update the README.","images":[]}}
+{"timestamp":"2026-04-01T08:01:00.000Z","type":"event_msg","payload":{"type":"agent_message","message":"Done. The README lists the new flags."}}

@@ -1,0 +1,317 @@
+// Reads an agent's transcript, on this machine or over SSH, and returns the
+// time of its last real message and an excerpt for the summary prompt.
+
+/** The fields of a Herdr agent entry (`agent.list`) that the AI module reads. */
+export type Agent = {
+  agent?: string | null;
+  agent_session?: AgentSession | null;
+  pane_id: string;
+  cwd?: string | null;
+  agent_status: string;
+};
+
+export type AgentSession = { agent: string; kind: string; value: string };
+
+/** The SSH command prefix for a remote machine, or null for this machine. */
+export type Ssh = readonly string[] | null;
+
+export type Transcript = {
+  /** ISO time of the latest real message, or null when unknown. */
+  lastActivity: string | null;
+  /** Recent prompts and replies, or null when there is no transcript. */
+  excerpt: string | null;
+};
+
+/** A prompt a person typed, or text the agent wrote back. */
+export type Message = {
+  role: "user" | "assistant";
+  text: string;
+  time: string | null;
+};
+
+const NO_TRANSCRIPT: Transcript = { lastActivity: null, excerpt: null };
+
+export async function readTranscript(
+  agent: Agent,
+  ssh: Ssh,
+): Promise<Transcript> {
+  const session = agent.agent_session;
+  const format = session && FORMATS[session.agent];
+  if (!session || !format) return NO_TRANSCRIPT;
+  const paths =
+    session.kind === "path"
+      ? [shellQuote(session.value)]
+      : format.paths?.(shellQuote(session.value));
+  if (!paths) return NO_TRANSCRIPT;
+
+  // One script finds and prints the newest matching file. It runs the same
+  // way here and on a remote machine, where it reaches `sh` through SSH.
+  const script = `f=$(ls -t ${paths.join(" ")} 2>/dev/null | head -n 1); [ -n "$f" ] && exec cat "$f"`;
+  const proc = Bun.spawn([...(ssh ?? []), "sh", "-s"], {
+    stdin: new Blob([script]),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [text, stderr, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  if (code === 1) return NO_TRANSCRIPT;
+  if (code !== 0) {
+    throw new Error(
+      `reading the transcript failed (${code}): ${stderr.trim()}`,
+    );
+  }
+
+  const messages = format.parse(parseLines(text));
+  return {
+    lastActivity: latestTime(messages),
+    excerpt: buildExcerpt(messages),
+  };
+}
+
+// lessismore: reads the whole transcript, up to a few MB for long Claude
+// sessions. Revisit when remote reads get slow.
+
+type Format = {
+  /** Shell globs, from the home folder, for a session ID that is already quoted. */
+  paths?: (id: string) => string[];
+  parse: (entries: unknown[]) => Message[];
+};
+
+const FORMATS: Record<string, Format> = {
+  claude: {
+    paths: (id) => [`~/.claude/projects/*/${id}.jsonl`],
+    parse: (entries) => claudeMessages(entries as ClaudeEntry[]),
+  },
+  codex: {
+    paths: (id) => [
+      `~/.codex/sessions/*/*/*/rollout-*-${id}.jsonl`,
+      `~/.codex/archived_sessions/rollout-*-${id}.jsonl`,
+    ],
+    parse: (entries) => codexMessages(entries as CodexEntry[]),
+  },
+  // Herdr gives Pi sessions as a path.
+  pi: { parse: (entries) => piMessages(entries as PiEntry[]) },
+  grok: {
+    paths: (id) => [`~/.grok/sessions/*/${id}/chat_history.jsonl`],
+    parse: (entries) => grokMessages(entries as GrokEntry[]),
+  },
+};
+
+type Block = { type?: string; text?: string };
+type Content = string | Block[] | undefined;
+
+function textOf(content: Content): string {
+  if (typeof content === "string") return content.trim();
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter(
+      (b) => b.type?.toLowerCase() === "text" && typeof b.text === "string",
+    )
+    .map((b) => b.text)
+    .join("\n")
+    .trim();
+}
+
+type ClaudeEntry = {
+  type?: string;
+  timestamp?: string;
+  isMeta?: boolean;
+  isSidechain?: boolean;
+  isCompactSummary?: boolean;
+  origin?: { kind?: string } | null;
+  message?: { model?: string; content?: Content };
+};
+
+// User entries that Claude Code writes itself: command output, shell
+// escapes, reminders, interruptions, and the summary after a compaction.
+const CLAUDE_INJECTED =
+  /^(<(task-notification|local-command-[a-z]+|bash-[a-z]+|system-reminder)>|\[Request interrupted|This session is being continued)/;
+
+export function claudeMessages(entries: ClaudeEntry[]): Message[] {
+  const messages: Message[] = [];
+  for (const e of entries) {
+    const role = e.type;
+    if (role !== "user" && role !== "assistant") continue;
+    if (e.isMeta || e.isSidechain || e.isCompactSummary) continue;
+    // Claude writes "No response requested." as <synthetic> when Herdr
+    // restores a session. It is not activity.
+    if (role === "assistant" && e.message?.model === "<synthetic>") continue;
+    let text = textOf(e.message?.content);
+    if (role === "user") {
+      // Newer versions mark who sent a prompt: task notifications and other
+      // agents are not the user. Older entries have no origin.
+      if (e.origin && e.origin.kind !== "human") continue;
+      if (CLAUDE_INJECTED.test(text)) continue;
+      const command = text.match(/<command-name>(.*?)<\/command-name>/s);
+      if (command) {
+        const args = text.match(/<command-args>(.*?)<\/command-args>/s);
+        text = `${command[1]} ${args?.[1] ?? ""}`.trim();
+      }
+    }
+    if (text) messages.push({ role, text, time: e.timestamp ?? null });
+  }
+  return messages;
+}
+
+type CodexEntry = {
+  type?: string;
+  timestamp?: string;
+  payload?: {
+    type?: string;
+    message?: string;
+    item?: { type?: string; content?: Content };
+  };
+};
+
+// Codex event messages hold only what the user typed and what the agent
+// answered. The response items next to them also carry injected context.
+// Versions up to 0.14x write user_message and agent_message, later ones
+// item_completed with a UserMessage or AgentMessage item.
+export function codexMessages(entries: CodexEntry[]): Message[] {
+  const messages: Message[] = [];
+  for (const e of entries) {
+    const p = e.payload;
+    if (e.type !== "event_msg" || !p) continue;
+    const kind = p.type === "item_completed" ? p.item?.type : p.type;
+    const role =
+      kind === "user_message" || kind === "UserMessage"
+        ? "user"
+        : kind === "agent_message" || kind === "AgentMessage"
+          ? "assistant"
+          : null;
+    const text = textOf(
+      p.type === "item_completed" ? p.item?.content : p.message,
+    );
+    if (role && text) messages.push({ role, text, time: e.timestamp ?? null });
+  }
+  return messages;
+}
+
+type PiEntry = {
+  type?: string;
+  id?: string;
+  parentId?: string | null;
+  timestamp?: string;
+  message?: { role?: string; content?: Content };
+};
+
+// A Pi session is a tree. The last entry is the leaf Pi restores, and its
+// ancestors form the active branch. Other branches were abandoned.
+export function piMessages(entries: PiEntry[]): Message[] {
+  const tree = entries.filter(
+    (e) => typeof e.id === "string" && "parentId" in e,
+  );
+  const byId = new Map(tree.map((e) => [e.id, e]));
+  const branch = new Set<PiEntry>(); // leaf first; a cycle ends the walk
+  let entry = tree.at(-1);
+  while (entry && !branch.has(entry)) {
+    branch.add(entry);
+    entry = byId.get(entry.parentId ?? undefined);
+  }
+  const messages: Message[] = [];
+  for (const e of [...branch].reverse()) {
+    const role = e.message?.role;
+    const text = textOf(e.message?.content);
+    if (
+      e.type === "message" &&
+      (role === "user" || role === "assistant") &&
+      text
+    ) {
+      messages.push({ role, text, time: e.timestamp ?? null });
+    }
+  }
+  return messages;
+}
+
+type GrokEntry = {
+  type?: string;
+  content?: Content;
+  prompt_index?: number;
+  synthetic_reason?: string;
+};
+
+// Grok marks injected user entries with synthetic_reason and numbers the
+// prompts a person typed. Its entries have no timestamps.
+export function grokMessages(entries: GrokEntry[]): Message[] {
+  const messages: Message[] = [];
+  for (const e of entries) {
+    let text = textOf(e.content);
+    if (e.type === "user") {
+      if (e.prompt_index === undefined || e.synthetic_reason) continue;
+      text = text.replace(/^<user_query>\s*([\s\S]*?)\s*<\/user_query>$/, "$1");
+    } else if (e.type !== "assistant") continue;
+    if (text) messages.push({ role: e.type, text, time: null });
+  }
+  return messages;
+}
+
+// Skips lines that are not JSON, such as a line the agent is still writing.
+function parseLines(text: string): unknown[] {
+  return text.split("\n").flatMap((line) => {
+    try {
+      return [JSON.parse(line)];
+    } catch {
+      return [];
+    }
+  });
+}
+
+// Transcript lines can be out of order, so take the latest time, not the
+// last line.
+export function latestTime(messages: Message[]): string | null {
+  let latest = -Infinity;
+  for (const m of messages) {
+    const t = Date.parse(m.time ?? ""); // NaN without a time
+    if (t > latest) latest = t;
+  }
+  return latest === -Infinity ? null : new Date(latest).toISOString();
+}
+
+const EXCERPT_CHARS = 12_000;
+const PROMPT_COUNT = 3;
+const PROMPT_CHARS = 2_000;
+const REPLY_CHARS = 3_000;
+
+/**
+ * Keeps the last few prompts, which say what the agent was asked to do, and
+ * fills the rest of about 12k characters with the newest replies.
+ */
+export function buildExcerpt(messages: Message[]): string | null {
+  const clipped = messages.map((m) => ({
+    ...m,
+    text: clip(m.text, m.role === "user" ? PROMPT_CHARS : REPLY_CHARS),
+  }));
+  const prompts = clipped.filter((m) => m.role === "user").slice(-PROMPT_COUNT);
+  const keep = new Set(prompts);
+  let size = prompts.reduce((sum, m) => sum + m.text.length, 0);
+  for (const m of clipped.toReversed()) {
+    if (m.role === "user") continue;
+    size += m.text.length;
+    if (size > EXCERPT_CHARS) break;
+    keep.add(m);
+  }
+  if (keep.size === 0) return null;
+
+  const parts: string[] = [];
+  let last = -1;
+  clipped.forEach((m, i) => {
+    if (!keep.has(m)) return;
+    if (i > last + 1) parts.push("[…]");
+    parts.push(`${m.role === "user" ? "User" : "Agent"}:\n${m.text}`);
+    last = i;
+  });
+  return parts.join("\n\n");
+}
+
+function clip(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const half = Math.floor(max / 2);
+  return `${text.slice(0, half)}\n[…]\n${text.slice(-half)}`;
+}
+
+function shellQuote(s: string): string {
+  return `'${s.replaceAll("'", `'\\''`)}'`;
+}
