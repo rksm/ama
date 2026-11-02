@@ -90,16 +90,22 @@ export function lineKey(targetId: string, workspaceId: string): string {
   return `${targetId} workspace ${workspaceId}`;
 }
 
-/** BRIEF.org: a summary is outdated when the agent's last activity is newer. */
+/**
+ * BRIEF.org: a summary is outdated when the agent's last activity is newer.
+ * A different status count also counts: it catches work while the server was
+ * down for an agent without transcript times. Herdr resets the count when
+ * its own server restarts, which costs one extra summary.
+ */
 export function isOutdated(
   summary: StoredSummary | null,
   lastActivity: number | null,
+  stateChangeSeq: number,
 ): boolean {
-  return (
-    summary !== null &&
+  if (summary === null) return false;
+  const newer =
     lastActivity !== null &&
-    (summary.lastActivity === null || lastActivity > summary.lastActivity)
-  );
+    (summary.lastActivity === null || lastActivity > summary.lastActivity);
+  return newer || summary.stateChangeSeq !== stateChangeSeq;
 }
 
 export interface TargetInfo {
@@ -306,10 +312,13 @@ export class Store {
         next.set(herdr.pane_id, old);
         continue;
       }
-      const statusChanged =
+      // Another agent session in the same pane starts without a last activity.
+      const same =
         old !== undefined &&
-        old.herdr.state_change_seq !== herdr.state_change_seq;
-      const lastActivity = statusChanged ? now : (old?.lastActivity ?? null);
+        summaryKey(id, old.herdr) === summaryKey(id, herdr);
+      const statusChanged =
+        same && old.herdr.state_change_seq !== herdr.state_change_seq;
+      const lastActivity = statusChanged ? now : same ? old.lastActivity : null;
       const view = this.agentView(id, herdr, lastActivity);
       next.set(herdr.pane_id, view);
       upsert.push(view);
@@ -333,7 +342,7 @@ export class Store {
       herdr,
       lastActivity,
       summary,
-      outdated: isOutdated(summary, lastActivity),
+      outdated: isOutdated(summary, lastActivity, herdr.state_change_seq),
       progress: this.progress.get(key) ?? null,
       error: this.errors.get(key) ?? null,
     };

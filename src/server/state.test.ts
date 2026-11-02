@@ -281,11 +281,14 @@ const stored = (lastActivity: number | null, ranAt = 1_000) => ({
 });
 
 test("a summary is outdated when the agent did something after it ran", () => {
-  expect(isOutdated(null, 5)).toBe(false);
-  expect(isOutdated(stored(5), null)).toBe(false);
-  expect(isOutdated(stored(5), 5)).toBe(false);
-  expect(isOutdated(stored(5), 6)).toBe(true);
-  expect(isOutdated(stored(null), 6)).toBe(true);
+  // stored() ran at status count 1.
+  expect(isOutdated(null, 5, 1)).toBe(false);
+  expect(isOutdated(stored(5), null, 1)).toBe(false);
+  expect(isOutdated(stored(5), 5, 1)).toBe(false);
+  expect(isOutdated(stored(5), 6, 1)).toBe(true);
+  expect(isOutdated(stored(null), 6, 1)).toBe(true);
+  // Work while the server was down, by an agent without transcript times.
+  expect(isOutdated(stored(null), null, 2)).toBe(true);
 });
 
 test("a saved summary follows its agent session, also into another pane", () => {
@@ -364,4 +367,18 @@ test("progress, errors, and lines reach the views and the SSE stream", () => {
     "target",
   ]);
   expect(Object.keys(store.saved().lines)).toEqual(["local workspace w1"]);
+});
+
+test("another agent session in a pane starts without the old last activity", () => {
+  const { store } = storeWithLog();
+  store.applyAgents("local", [agent("w1:p1")], 1_000);
+  store.applyAgents("local", [agent("w1:p1", { state_change_seq: 2 })], 5_000);
+  expect(store.agent("local", "w1:p1")?.lastActivity).toBe(5_000);
+
+  const restored = agent("w1:p1", {
+    state_change_seq: 2,
+    agent_session: { source: "s", agent: "claude", kind: "id", value: "old" },
+  });
+  store.applyAgents("local", [restored], 6_000);
+  expect(store.agent("local", "w1:p1")?.lastActivity).toBeNull();
 });

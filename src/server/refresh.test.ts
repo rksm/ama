@@ -177,7 +177,8 @@ test("refresh all skips agents without new activity, unless forced", async () =>
   ]);
   expect(store.agent("local", "w1:p2")?.outdated).toBe(true);
   ai.calls = [];
-  expect(refresher.refresh({ scope: "all", force: false })).toBe(1);
+  // Both agents get a transcript read; only the one that worked gets Codex.
+  expect(refresher.refresh({ scope: "all", force: false })).toBe(2);
   await settle(ai);
   expect(ai.calls.filter((c) => c.startsWith("summarize"))).toEqual([
     "summarize w1:p2",
@@ -273,11 +274,11 @@ test("the workspace line runs once after its agents, and only for news", async (
   expect(w1?.line?.line).toBe("line of first");
   expect(w1?.progress).toBeNull();
 
-  // Nothing new: no agent runs, and neither does the line.
+  // Nothing new: no agent gets Codex, and neither does the line.
   ai.calls = [];
   refresher.refresh({ scope: "all", force: false });
   await settle(ai);
-  expect(ai.calls).toEqual([]);
+  expect(ai.calls.filter((c) => !c.startsWith("transcript"))).toEqual([]);
 });
 
 test("an agent without a transcript is summarized from its pane", async () => {
@@ -408,4 +409,104 @@ test("a refresh of something the page does not list is refused", () => {
     );
   }
   expect(lineKey("local", "w1")).toBe("local workspace w1");
+});
+
+test("an agent that keeps working in one turn gets a new summary", async () => {
+  const { store, ai, refresher } = setup([
+    agent("w1:p1", { agent_status: "working" }),
+  ]);
+  refresher.refresh({ scope: "all", force: false });
+  await settle(ai);
+  // Twenty minutes later: still the same turn and status count, but newer messages.
+  ai.transcripts.set("w1:p1", {
+    lastActivity: "2026-11-02T10:20:00.000Z",
+    excerpt: "User:\nGo on.",
+    firstPrompt: null,
+  });
+  ai.calls = [];
+  refresher.refresh({ scope: "all", force: false });
+  await settle(ai);
+  expect(ai.calls).toContain("summarize w1:p1");
+  expect(store.agent("local", "w1:p1")?.summary?.lastActivity).toBe(
+    Date.parse("2026-11-02T10:20:00.000Z"),
+  );
+});
+
+test("a single-agent refresh of a queued agent still runs Codex", async () => {
+  const { ai, refresher } = setup([agent("w1:p1"), agent("w1:p2")], 1);
+  refresher.refresh({ scope: "all", force: false });
+  await settle(ai);
+  ai.calls = [];
+  // w1:p1 holds the one slot, so w1:p2 waits, queued without force.
+  refresher.refresh({ scope: "all", force: false });
+  expect(
+    refresher.refresh({
+      scope: "agent",
+      machine: "local",
+      paneId: "w1:p2",
+      force: false,
+    }),
+  ).toBe(0);
+  await settle(ai);
+  expect(ai.calls.filter((c) => c.startsWith("summarize"))).toEqual([
+    "summarize w1:p2",
+  ]);
+});
+
+test("a new session in the pane during the read stores nothing for the old one", async () => {
+  const { store, ai, refresher } = setup([agent("w1:p1")]);
+  ai.readTranscript = async () => {
+    // Session B takes over the pane while A's transcript is read.
+    store.applyAgents("local", [
+      agent("w1:p1", {
+        agent_session: { source: "s", agent: "claude", kind: "id", value: "B" },
+      }),
+    ]);
+    return { lastActivity: null, excerpt: null, firstPrompt: null };
+  };
+  refresher.refresh({
+    scope: "agent",
+    machine: "local",
+    paneId: "w1:p1",
+    force: false,
+  });
+  await settle(ai);
+  expect(ai.calls).not.toContain("pane w1:p1");
+  expect(ai.calls).not.toContain("summarize w1:p1");
+  expect(Object.keys(store.saved().summaries)).toEqual([]);
+});
+
+test("a summary that lands while the line runs leads to a new line", async () => {
+  const { store, ai, refresher } = setup([agent("w1:p1"), agent("w1:p2")]);
+  refresher.refresh({
+    scope: "workspace",
+    machine: "local",
+    workspaceId: "w1",
+    force: false,
+  });
+  // Let the agents finish, so the line call starts and waits.
+  for (let i = 0; i < 5; i++) {
+    await Bun.sleep(1);
+    if (ai.calls.some((c) => c.startsWith("line"))) break;
+    ai.finish();
+  }
+  expect(ai.running).toBe(1);
+  // A new summary of w1:p1 lands while the line call runs.
+  const old = store.agent("local", "w1:p1")?.summary;
+  if (!old) throw new Error("no summary");
+  const key = summaryKey("local", agent("w1:p1"));
+  store.setSummary(key, { ...old, ranAt: Date.now() + 1 });
+  ai.finish();
+  await Bun.sleep(5);
+  ai.calls = [];
+  refresher.refresh({
+    scope: "workspace",
+    machine: "local",
+    workspaceId: "w1",
+    force: false,
+  });
+  await settle(ai);
+  expect(ai.calls.filter((c) => c.startsWith("line"))).toEqual([
+    "line first (2)",
+  ]);
 });

@@ -2,11 +2,14 @@
 // They are the only path to Codex.
 //
 // A refresh takes its agents from the store, so hidden sub-agents never
-// take part. "All" and workspace refreshes skip agents without activity since
-// their last summary, unless "force" is on. An agent that is already queued
-// or running is not queued again. Up to `concurrency` Codex calls run at
-// once. A workspace's line runs once none of its agents waits any more, and
-// only when one of their summaries is newer than the line, or with "force".
+// take part. Each agent's job first reads its transcript, which brings its
+// last activity up to date. "All" and workspace refreshes then skip the
+// Codex call for an agent whose summary is still current, unless "force" is
+// on. An agent that is already queued or running is not queued again; a
+// later forced or single-agent request makes its job run Codex anyway. Up to
+// `concurrency` jobs run at once. A workspace's line runs once none of its
+// agents waits any more, and only when one of their summaries is newer than
+// the line, or with "force".
 
 import {
   type AgentSummary,
@@ -33,7 +36,11 @@ export interface RefreshRequest {
 
 /** The calls a refresh makes. Tests pass fakes. */
 export interface RefreshClient {
-  readTranscript(agent: HerdrAgent, ssh: Target["ssh"]): Promise<Transcript>;
+  readTranscript(
+    agent: HerdrAgent,
+    ssh: Target["ssh"],
+    signal?: AbortSignal,
+  ): Promise<Transcript>;
   /** The pane's recent text, for an agent without a transcript. */
   readRecent(target: Target, paneId: string): Promise<string>;
   summarizeAgent: typeof summarizeAgent;
@@ -46,6 +53,14 @@ export const realClient: RefreshClient = {
   summarizeAgent,
   summarizeWorkspace,
 };
+
+interface AgentJob {
+  targetId: string;
+  workspaceId: string;
+  /** Run Codex even when the summary is current. */
+  force: boolean;
+  done: Promise<void>;
+}
 
 /** A refresh that names a machine, workspace, or agent the page does not list. */
 export class UnknownTarget extends Error {}
@@ -60,10 +75,7 @@ export interface RefreshOptions {
 
 export class Refresher {
   /** Agents that are queued or running, by summary key. */
-  private readonly agentJobs = new Map<
-    string,
-    { targetId: string; workspaceId: string; done: Promise<void> }
-  >();
+  private readonly agentJobs = new Map<string, AgentJob>();
   /** Workspace lines with a job, by line key. */
   private readonly lineJobs = new Map<
     string,
@@ -79,23 +91,27 @@ export class Refresher {
     private readonly options: RefreshOptions,
   ) {}
 
-  /** Starts a refresh. Returns how many agents it queued. */
+  /** Starts a refresh. Returns how many agents it queued for a check. */
   refresh(request: RefreshRequest): number {
     const { agents, workspaces } = this.plan(request);
+    const force = request.force || request.scope === "agent";
     let queued = 0;
     for (const { target, view } of agents) {
       const key = summaryKey(target.id, view.herdr);
-      if (this.agentJobs.has(key)) continue;
-      const skip = request.scope !== "agent" && !request.force;
-      if (skip && view.summary && !view.outdated) continue;
+      const waiting = this.agentJobs.get(key);
+      if (waiting) {
+        waiting.force ||= force;
+        continue;
+      }
       this.store.setProgress(key, "queued");
-      const job = {
+      const job: AgentJob = {
         targetId: target.id,
         workspaceId: view.herdr.workspace_id,
+        force,
         done: Promise.resolve(),
       };
       this.agentJobs.set(key, job);
-      job.done = this.runAgent(target, view.herdr.pane_id, key);
+      job.done = this.runAgent(target, view.herdr.pane_id, key, job);
       queued++;
     }
     for (const [target, workspaceId] of workspaces) {
@@ -143,36 +159,40 @@ export class Refresher {
     target: Target,
     paneId: string,
     key: string,
+    job: AgentJob,
   ): Promise<void> {
     const { store } = this;
     const { client, effort } = this.options;
     const signal = this.abort.signal;
+    // The agent may be gone, hidden, or another session since the refresh
+    // began or since the last read.
+    const current = () => {
+      const view = store.agent(target.id, paneId);
+      return view && summaryKey(target.id, view.herdr) === key ? view : null;
+    };
     const free = await this.slot();
     try {
-      // The agent may be gone, hidden, or replaced since the refresh began.
-      const view = store.agent(target.id, paneId);
-      if (
-        signal.aborted ||
-        !view ||
-        summaryKey(target.id, view.herdr) !== key
-      ) {
-        return;
-      }
-      const agent = view.herdr;
+      const first = current();
+      if (signal.aborted || !first) return;
       store.setProgress(key, "running");
       const start = performance.now();
-      const transcript = await client.readTranscript(agent, target.ssh);
+      const transcript = await client.readTranscript(
+        first.herdr,
+        target.ssh,
+        signal,
+      );
       if (transcript.lastActivity) {
-        store.addActivity(
-          target.id,
-          agent,
-          Date.parse(transcript.lastActivity),
-        );
+        const time = Date.parse(transcript.lastActivity);
+        store.addActivity(target.id, first.herdr, time);
       }
+      const checked = current();
+      if (!checked) return;
+      if (!job.force && checked.summary && !checked.outdated) return;
       const text =
         transcript.excerpt ?? (await client.readRecent(target, paneId));
-      // What the agent had done when the summary ran.
-      const lastActivity = store.agent(target.id, paneId)?.lastActivity ?? null;
+      const view = current();
+      if (!view) return;
+      const agent = view.herdr;
       const summary = await client.summarizeAgent(
         {
           agent,
@@ -187,7 +207,8 @@ export class Refresher {
       store.setSummary(key, {
         summary,
         ranAt: Date.now(),
-        lastActivity,
+        // What the agent had done when the summary ran.
+        lastActivity: view.lastActivity,
         stateChangeSeq: agent.state_change_seq,
         effort,
         runMs: Math.round(performance.now() - start),
@@ -255,18 +276,21 @@ export class Refresher {
     const { store } = this;
     const { client, effort } = this.options;
     const signal = this.abort.signal;
-    const info = store.state().targets.find((t) => t.id === target.id);
-    const line = info?.workspaces.find((w) => w.id === workspaceId)?.line;
-    const summaries = (info?.agents ?? [])
-      .filter((a) => a.herdr.workspace_id === workspaceId)
-      .flatMap((a) => (a.summary ? [a.summary] : []));
-    if (summaries.length === 0) return;
-    if (!force && line && summaries.every((s) => s.ranAt <= line.ranAt)) {
-      return;
-    }
     const free = await this.slot();
     try {
       if (signal.aborted) return;
+      // Collected with the slot in hand, and the line is stamped with this
+      // time, so a summary that lands during the call counts as newer.
+      const collectedAt = Date.now();
+      const info = store.state().targets.find((t) => t.id === target.id);
+      const line = info?.workspaces.find((w) => w.id === workspaceId)?.line;
+      const summaries = (info?.agents ?? [])
+        .filter((a) => a.herdr.workspace_id === workspaceId)
+        .flatMap((a) => (a.summary ? [a.summary] : []));
+      if (summaries.length === 0) return;
+      if (!force && line && summaries.every((s) => s.ranAt <= line.ranAt)) {
+        return;
+      }
       store.setProgress(key, "running");
       const start = performance.now();
       const text = await client.summarizeWorkspace(
@@ -277,7 +301,7 @@ export class Refresher {
       );
       store.setLine(key, {
         line: text,
-        ranAt: Date.now(),
+        ranAt: collectedAt,
         effort,
         runMs: Math.round(performance.now() - start),
       });
