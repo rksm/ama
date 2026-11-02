@@ -31,6 +31,10 @@ export function trackActivity(
     while (reading < READS_AT_ONCE) {
       const job = queue.shift();
       if (!job) return;
+      // The agent may have left, or been hidden, while its read waited.
+      const now = store.agent(job.target.id, job.agent.pane_id);
+      const key = summaryKey(job.target.id, job.agent);
+      if (!now || summaryKey(job.target.id, now.herdr) !== key) continue;
       reading++;
       read(job.agent, job.target.ssh)
         .then(({ lastActivity }) => {
@@ -54,7 +58,7 @@ export function trackActivity(
     }
   }
 
-  return store.listen((change) => {
+  const unlisten = store.listen((change) => {
     if (change.type !== "agents") return;
     const target = byId.get(change.target);
     if (!target) return;
@@ -68,4 +72,8 @@ export function trackActivity(
     }
     pump();
   });
+  return () => {
+    unlisten();
+    queue.length = 0;
+  };
 }

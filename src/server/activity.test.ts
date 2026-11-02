@@ -68,3 +68,31 @@ test("hidden sub-agents are never read", async () => {
   expect(reads).toEqual(["w1:p1"]);
   stop();
 });
+
+test("queued reads of agents that left are dropped, and stop drops the rest", async () => {
+  const store = new Store(7, [local]);
+  const reads: string[] = [];
+  let release = () => {};
+  const read = async (a: HerdrAgent): Promise<Transcript> => {
+    reads.push(a.pane_id);
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { lastActivity: null, excerpt: null, firstPrompt: null };
+  };
+  const stop = trackActivity(store, [local], read);
+  const agents = Array.from({ length: 6 }, (_, i) => agent(`w1:p${i}`));
+  store.applySnapshot("local", { workspaces: [], tabs, agents });
+  await Bun.sleep(1);
+  expect(reads).toHaveLength(4);
+
+  // w1:p4 leaves while its read waits; then tracking stops.
+  store.applyAgents(
+    "local",
+    agents.filter((a) => a.pane_id !== "w1:p4"),
+  );
+  stop();
+  release();
+  await Bun.sleep(5);
+  expect(reads).toHaveLength(4);
+});
