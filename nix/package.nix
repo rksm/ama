@@ -32,7 +32,7 @@ let
     installPhase = "cp -r node_modules $out";
     dontFixup = true;
     outputHashMode = "recursive";
-    outputHash = "sha256-pQpattmS9VmO3ZIQUFn66az8GSmB4IvYhTTCFn6SUmo=";
+    outputHash = "sha256-4BPWAPpQRELUdtrtLx8eBS/ZpS5k5eR7/7ev6S8MbNU=";
   };
 in
 stdenvNoCC.mkDerivation {
@@ -50,7 +50,9 @@ stdenvNoCC.mkDerivation {
   buildPhase = ''
     runHook preBuild
     export HOME=$TMPDIR
-    ln -s ${nodeModules} node_modules
+    # A copy, not a link: Bun resolves a package's own imports from its real
+    # path, and a store path has no node_modules folder above the packages.
+    cp -r ${nodeModules} node_modules
     bun build src/main.ts --compile --production --outfile herdr-dashboard
     runHook postBuild
   '';

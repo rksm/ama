@@ -1,0 +1,296 @@
+// The agent conversation routes behind /api/agents/<machine>/<pane>/<action>:
+//
+// - GET live: Server-Sent Events. The newest page of entries, then each new
+//   entry, the agent's view, and session changes. See LiveMessage.
+// - GET conversation?before=<offset>: the page of entries that ends before
+//   the offset.
+// - GET entry?at=<offset>: the entries of one transcript line in full.
+//
+// They only read, so they take no checkAction. The client never names a file:
+// the reader finds it from the agent that the page lists.
+//
+// See BRIEF.org, "Agent conversation page".
+
+import type { Server } from "bun";
+import type { Entry } from "../conversation/entries.ts";
+import type {
+  follow,
+  lineEntries,
+  newestPage,
+  olderPage,
+} from "../conversation/read.ts";
+import { errorMessage, type Target } from "../herdr/client.ts";
+import { type AgentPath, findAgent } from "./actions.ts";
+import { errorResponse } from "./checks.ts";
+import type { AgentView, Store } from "./state.ts";
+
+/** A message on an agent's live stream. The page imports this type. */
+export type LiveMessage =
+  /**
+   * First, and after the agent's session changed: the newest page, or null
+   * when the agent has no transcript that the dashboard reads. Its SSE ID is
+   * "<session> <end>", so a reconnect resumes after it.
+   */
+  | {
+      type: "page";
+      session: string | null;
+      page: { entries: Entry[]; before: number | null } | null;
+    }
+  /** New entries at the end of the transcript. SSE ID: "<session> <end>". */
+  | { type: "entries"; entries: Entry[] }
+  /**
+   * The agent as the overview shows it: once after each connect, then on
+   * each change. Null when the agent is gone; the stream then ends.
+   */
+  | {
+      type: "agent";
+      agent: AgentView | null;
+      /** The machine's label. */
+      machine: string;
+      workspace: string | null;
+      tab: string | null;
+    }
+  /** Reading the transcript failed. The page shows it; the stream goes on. */
+  | { type: "error"; error: string };
+
+/** The answer of GET conversation. */
+export interface OlderPage {
+  entries: Entry[];
+  /** Where the next older page ends, or null at the file's start. */
+  before: number | null;
+}
+
+/** The answer of GET entry. */
+export interface LineEntries {
+  entries: Entry[];
+}
+
+/** The transcript reads of src/conversation/read.ts. Tests pass a fake. */
+export interface ConversationReader {
+  newestPage: typeof newestPage;
+  olderPage: typeof olderPage;
+  lineEntries: typeof lineEntries;
+  follow: typeof follow;
+}
+
+export const CONVERSATION_ACTIONS = new Set(["live", "conversation", "entry"]);
+
+// Transcripts hold secrets from tool output, so the browser keeps no copy on disk.
+const NO_STORE = { "Cache-Control": "no-store" };
+
+/** Handles one request for an action in CONVERSATION_ACTIONS. The caller has checked its Host header. */
+export async function handleConversationRequest(
+  req: Request,
+  server: Server<undefined>,
+  path: AgentPath,
+  store: Store,
+  targets: Target[],
+  reader: ConversationReader,
+): Promise<Response> {
+  if (req.method !== "GET") return errorResponse(405, "use GET");
+  const found = findAgent(path, store, targets);
+  if (!found) return errorResponse(404, "no such agent");
+  const { target, agent } = found;
+  if (path.action === "live") {
+    return liveStream(req, server, store, target, agent, reader);
+  }
+
+  const name = path.action === "conversation" ? "before" : "at";
+  const offset = byteOffset(new URL(req.url).searchParams.get(name));
+  if (offset === null) {
+    return errorResponse(400, `${name} must be a byte offset: a whole number`);
+  }
+  try {
+    if (path.action === "conversation") {
+      const page = await reader.olderPage(
+        agent.herdr,
+        target.ssh,
+        offset,
+        req.signal,
+      );
+      if (!page) return errorResponse(404, "no transcript");
+      const older: OlderPage = { entries: page.entries, before: page.before };
+      return Response.json(older, { headers: NO_STORE });
+    }
+    const entries = await reader.lineEntries(
+      agent.herdr,
+      target.ssh,
+      offset,
+      req.signal,
+    );
+    if (!entries) return errorResponse(404, "no transcript or no such line");
+    const line: LineEntries = { entries };
+    return Response.json(line, { headers: NO_STORE });
+  } catch (err) {
+    return errorResponse(502, errorMessage(err));
+  }
+}
+
+/**
+ * GET live: see LiveMessage. The stream reads the agent's current session.
+ * When the session changes, it stops following, sends the new session's
+ * newest page, and follows that. A reconnect whose Last-Event-ID names the
+ * current session follows on from there without a page.
+ *
+ * The SSE ID is "<session> <end>", with the session URI-encoded, so that it
+ * holds no space or line break. Without a session or without a page, the ID
+ * is empty: the server cannot tell that a reconnect still reads the same
+ * file, so the reconnect gets a fresh page.
+ */
+function liveStream(
+  req: Request,
+  server: Server<undefined>,
+  store: Store,
+  target: Target,
+  first: AgentView,
+  reader: ConversationReader,
+): Response {
+  // An agent can stay quiet for hours, so the connection must not time out while idle.
+  server.timeout(req, 0);
+  const encoder = new TextEncoder();
+  const pane = first.herdr.pane_id;
+  let close = () => {};
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      let closed = false;
+      let agent = first;
+      let session = sessionOf(first);
+      let labels = store.labels(target.id, first.herdr);
+      // Ends what reading the current session started: the page read and the follower.
+      let reading: AbortController | undefined;
+
+      /** Sends a message. An ID of undefined leaves the browser's last event ID as it is. */
+      const send = (message: LiveMessage, id?: string) => {
+        if (closed) return;
+        const idLine = id === undefined ? "" : `id: ${id}\n`;
+        try {
+          controller.enqueue(
+            encoder.encode(`${idLine}data: ${JSON.stringify(message)}\n\n`),
+          );
+        } catch {
+          close(); // the client went away
+        }
+      };
+
+      /** Null when the agent is gone: the message keeps the last labels. */
+      const sendAgent = (view: AgentView | null) => {
+        if (view) labels = store.labels(target.id, view.herdr);
+        send({ type: "agent", agent: view, machine: target.label, ...labels });
+      };
+
+      /** Sends the current session's newest page, unless `from` resumes it, and follows on. */
+      const read = async (from: number | null) => {
+        reading?.abort();
+        const current = new AbortController();
+        reading = current;
+        const herdr = agent.herdr;
+        const name = session;
+        try {
+          if (from === null) {
+            const page = await reader.newestPage(
+              herdr,
+              target.ssh,
+              current.signal,
+            );
+            if (current.signal.aborted) return;
+            send(
+              {
+                type: "page",
+                session: name,
+                page: page && { entries: page.entries, before: page.before },
+              },
+              page ? eventId(name, page.end) : "",
+            );
+            if (!page) return;
+            from = page.end;
+          }
+          const onEntries = (entries: Entry[], end: number) => {
+            if (current.signal.aborted) return;
+            send({ type: "entries", entries }, eventId(name, end));
+          };
+          const follower = reader.follow(herdr, target.ssh, from, onEntries);
+          current.signal.addEventListener("abort", () => follower.stop());
+          // The process exited or SSH dropped. The browser reconnects with
+          // Last-Event-ID, and a new follower picks up there.
+          follower.ended.then(() => {
+            if (!current.signal.aborted) close();
+          });
+        } catch (err) {
+          if (!current.signal.aborted) {
+            send({ type: "error", error: errorMessage(err) });
+          }
+        }
+      };
+
+      // lessismore: a renamed workspace or tab shows after the agent's next
+      // change. Revisit when the page must show renames at once.
+      const unlisten = store.listen((change) => {
+        if (change.type !== "agents" || change.target !== target.id) return;
+        if (change.remove.includes(pane)) {
+          sendAgent(null);
+          close();
+          return;
+        }
+        const updated = change.upsert.find((a) => a.herdr.pane_id === pane);
+        if (!updated) return;
+        agent = updated;
+        sendAgent(updated);
+        if (sessionOf(updated) !== session) {
+          session = sessionOf(updated);
+          void read(null);
+        }
+      });
+
+      close = () => {
+        if (closed) return;
+        closed = true;
+        unlisten();
+        reading?.abort();
+        try {
+          controller.close();
+        } catch {
+          // The client cancelled the stream already.
+        }
+      };
+
+      sendAgent(agent);
+      void read(resumeOffset(req.headers.get("last-event-id"), session));
+    },
+    cancel() {
+      close();
+    },
+  });
+  // A client that leaves and server.stop(true) also abort the request.
+  req.signal.addEventListener("abort", () => close());
+  return new Response(body, {
+    headers: { "Content-Type": "text/event-stream", ...NO_STORE },
+  });
+}
+
+function sessionOf(agent: AgentView): string | null {
+  return agent.herdr.agent_session?.value ?? null;
+}
+
+/** The SSE ID after the entries that end at byte `end`. See liveStream. */
+function eventId(session: string | null, end: number): string {
+  return session === null ? "" : `${encodeURIComponent(session)} ${end}`;
+}
+
+/** The byte offset in a Last-Event-ID that names `session`, or null. */
+function resumeOffset(
+  lastId: string | null,
+  session: string | null,
+): number | null {
+  if (lastId === null || session === null) return null;
+  const prefix = `${encodeURIComponent(session)} `;
+  return lastId.startsWith(prefix)
+    ? byteOffset(lastId.slice(prefix.length))
+    : null;
+}
+
+/** A byte offset from the client: digits only, and a safe integer. Else null. */
+function byteOffset(text: string | null): number | null {
+  if (text === null || !/^\d+$/.test(text)) return null;
+  const offset = Number(text);
+  return Number.isSafeInteger(offset) ? offset : null;
+}

@@ -201,6 +201,38 @@ Protect the actions. A page on another site can send requests to ~localhost~, an
 - Check that ~Host~ is ~127.0.0.1:<port>~ or ~localhost:<port>~, and that ~Origin~ matches it.
 - Send no CORS headers.
 
+** Agent conversation page
+
+Each agent has a page of its own at =/agents/<machine>/<pane>=, such as =/agents/agent-1/wJ:pK=. It shows the agent's whole conversation, follows it live, and later takes prompts. The machine is its label, as in the page's URL filters. An icon button in each overview row's Actions column links to it. It is a real link, so a middle click opens a new tab.
+
+Content:
+- Prompts and replies, rendered as Markdown with code highlighting (markdown-it and highlight.js with about 12 languages, on this page only). Prompts typed while the agent worked show as queued.
+- Tool calls with their results, thinking, and diffs of file edits. Tool calls and thinking start collapsed. A run of tool calls between two replies folds into one block, such as "14 tool calls (Bash ×9, Read ×4, Edit)".
+- Dividers for compactions, interruptions, new sessions, and changes of a Pi branch. Pi sessions show in file order.
+- Injected context, such as system reminders, hook output, and skill listings, hides behind a "Show context" switch.
+- Thinking only when the transcript holds its text. Claude stores most thinking as a signature only, and Codex encrypts its reasoning.
+- Images below 1 MB load with their page. Larger ones, and any transcript line above 1 MB, load on a click.
+- Text above 4,000 characters shows its first and last 2,000, with a button that loads the whole entry.
+- A header with the workspace, tab, pane, machine, the merged status, Herdr's state, and the AI summary. "Working…" under the last entry while Herdr says the agent works.
+- When the agent closes, the page keeps what it loaded and says so. When its session changes, such as after Claude's ~/clear~, the page starts over with the new session and says so.
+
+Reading:
+- One entry model for all formats (=src/conversation/entries.ts=), one parser per format.
+- Transcripts only grow, so the byte offset of a line names its entries: it is their ID, the cursor for older pages, and the ID of each live event.
+- The server reads byte windows from the end of the file with one ~sh~ script, on this machine or over SSH, as transcript reads for summaries do. The script cuts each line at 1 MB before it leaves the machine. A cut line becomes a "large" entry that loads on a click.
+- The newest page reads 1 MB windows back from the end until it holds 100 entries or the server has read 8 MB. Older pages load when Robert scrolls to the top.
+- The server follows the end of the file with ~tail -c +<offset> -F~, here or over SSH, while a page is open. The page's own SSE stream sends the new entries, with the byte offset after them as the event ID, so a reconnect resumes where it stopped.
+- Claude's transcript paths are those of [[*Agent sessions and transcripts]]. For Grok, the page reads =updates.jsonl= in the session folder, which has times. A Pi session path must be absolute and end in =.jsonl=.
+
+Guards, on top of [[*HTTP API]]'s:
+- The client never names a file or a path. The server finds the file from the agent it lists, and checks that each offset is a whole number.
+- The page renders Markdown with HTML off and allows only ~http~, ~https~, and ~mailto~ links. Markdown images render as links, so a transcript cannot make the page load a remote URL. Everything else goes in as text.
+- Both pages carry a Content Security Policy in a meta tag: scripts and connections from the page's own origin only, images from it or from ~data:~ URLs.
+- Images show only as PNG, JPEG, GIF, or WebP data URLs in an ~<img>~.
+- Transcript routes send ~Cache-Control: no-store~.
+
+Later, in this order: prompting and answering dialogs from the page (shared with the overview's agent panel), keys (with the overview's keys), the pane's recent text for agents without a transcript and a "Show terminal" switch, subagent conversations, and a CLI command ~herdr-dashboard conversation <agent>~.
+
 ** HTTP API
 
 | Method | Path | Purpose |
@@ -217,6 +249,10 @@ Protect the actions. A page on another site can send requests to ~localhost~, an
 | POST | ~/api/agents/<machine>/<pane>/focus~ | |
 | GET | ~/api/agents/<machine>/<pane>/close~ | the close target ~{agent, session, tab, workspace}~, where ~tab~ and ~workspace~ are the IDs that close with the pane or null, and for the confirmation the ~pane~, ~name~, ~work~, ~title~, ~tabLabel~, and ~workspaceLabel~ |
 | POST | ~/api/agents/<machine>/<pane>/close~ | ~{agent, session, tab, workspace}~ as the GET returned; 409 when any of them changed |
+| GET | ~/agents/<machine>/<pane>~ | the agent's conversation page |
+| GET | ~/api/agents/<machine>/<pane>/live~ | Server-Sent Events: the newest page of entries, then each new entry, the agent's view, and session changes |
+| GET | ~/api/agents/<machine>/<pane>/conversation?before=<offset>~ | the page of entries that ends before ~offset~: ~{entries, before}~, with ~before~ null at the file's start |
+| GET | ~/api/agents/<machine>/<pane>/entry?at=<offset>~ | the entries of one transcript line in full |
 
 Every route with data checks the ~Host~ header first, so a page cannot read it through DNS rebinding. The page and its files hold no data. The routes that change something also check ~Origin~ and take only JSON (see [[*Agent actions]]).
 
@@ -291,6 +327,7 @@ Commit after each step and push to the private repo.
 8. Compare ~low~ and ~none~ on Robert's real agents. Run both efforts on every agent (read-only), and compare run time and statuses. Read the disagreements and judge which is right. Write the result to ~docs/effort.org~ and set the default.
 9. Rewrite the ~herdr-overview~ skill.
 10. Give the view one home in =src/view/view.ts=. Add ~GET /api/agents~, the ~wait~ option of ~POST /api/refresh~, the CLI, and the filters in the page's URL. Put the package on ~PATH~, and move the ~herdr-overview~ skill to the CLI.
+11. Add the agent conversation page, read-only and live. Prompting, keys, and the rest of [[*Agent conversation page]] follow.
 
 * Checks
 

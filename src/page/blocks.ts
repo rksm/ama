@@ -1,0 +1,111 @@
+// How the conversation page groups entries into blocks. The page keeps the
+// entries it loaded and derives the blocks from all of them on each change,
+// so older pages, live entries, and reloaded lines all take one path.
+
+import type { Entry } from "../conversation/entries.ts";
+
+type Of<K extends Entry["kind"]> = Extract<Entry, { kind: K }>;
+
+/** A tool call and its result, matched by ID. Either can be missing: a result can arrive before its call when older pages load, and after it live. */
+export interface CallBlock {
+  kind: "call";
+  key: string;
+  id: string;
+  call: Of<"call"> | null;
+  result: Of<"result"> | null;
+}
+
+/** Any other entry. */
+export interface EntryBlock {
+  kind: "entry";
+  key: string;
+  entry: Exclude<Entry, { kind: "call" | "result" }>;
+}
+
+/** Two or more calls between two prompts, replies, or dividers, with what sits between them. */
+export interface RunBlock {
+  kind: "run";
+  items: (CallBlock | EntryBlock)[];
+}
+
+export type Block = CallBlock | EntryBlock | RunBlock;
+
+export const keyOf = (entry: Entry) => `${entry.at} ${entry.n}`;
+
+/** Groups entries, sorted by place, into blocks. */
+export function blocks(entries: Entry[]): Block[] {
+  const results = new Map<string, Of<"result">>();
+  const calls = new Set<string>();
+  for (const entry of entries) {
+    if (entry.kind === "result") results.set(entry.id, entry);
+    if (entry.kind === "call") calls.add(entry.id);
+  }
+  const out: Block[] = [];
+  let stretch: (CallBlock | EntryBlock)[] = [];
+  const endStretch = () => {
+    if (stretch.filter((b) => b.kind === "call").length >= 2) {
+      out.push({ kind: "run", items: stretch });
+    } else {
+      out.push(...stretch);
+    }
+    stretch = [];
+  };
+  for (const entry of entries) {
+    if (
+      entry.kind === "prompt" ||
+      entry.kind === "reply" ||
+      entry.kind === "divider"
+    ) {
+      endStretch();
+      out.push({ kind: "entry", key: keyOf(entry), entry });
+    } else if (entry.kind === "call") {
+      const result = results.get(entry.id) ?? null;
+      stretch.push({
+        kind: "call",
+        key: keyOf(entry),
+        id: entry.id,
+        call: entry,
+        result,
+      });
+    } else if (entry.kind === "result") {
+      // A result whose call is loaded shows with its call.
+      if (!calls.has(entry.id)) {
+        stretch.push({
+          kind: "call",
+          key: keyOf(entry),
+          id: entry.id,
+          call: null,
+          result: entry,
+        });
+      }
+    } else {
+      stretch.push({ kind: "entry", key: keyOf(entry), entry });
+    }
+  }
+  endStretch();
+  return out;
+}
+
+/** The entries a block shows. A block whose entries stay the same objects needs no new DOM. */
+export function entriesOf(block: Block): Entry[] {
+  if (block.kind === "entry") return [block.entry];
+  if (block.kind === "call") {
+    return [block.call, block.result].filter((e) => e !== null);
+  }
+  return block.items.flatMap(entriesOf);
+}
+
+/** A run's one line, such as "14 tool calls (Bash ×9, Read ×4, Edit), 1 failed". */
+export function runLabel(run: RunBlock): string {
+  const calls = run.items.filter((b) => b.kind === "call");
+  const counts = new Map<string, number>();
+  for (const { call } of calls) {
+    if (call) counts.set(call.tool, (counts.get(call.tool) ?? 0) + 1);
+  }
+  // A stable sort keeps tools with the same count in the order they first ran.
+  const tools = [...counts]
+    .sort((a, b) => b[1] - a[1])
+    .map(([tool, n]) => (n > 1 ? `${tool} ×${n}` : tool));
+  const failed = calls.filter((b) => b.result?.error).length;
+  return `${calls.length} tool calls${tools.length ? ` (${tools.join(", ")})` : ""}${failed ? `, ${failed} failed` : ""}`;
+}

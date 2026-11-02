@@ -205,6 +205,21 @@ export class Store {
     return this.targets.get(targetId)?.agents.get(paneId);
   }
 
+  /** The labels of the agent's workspace and tab, from the last snapshot. */
+  labels(
+    targetId: string,
+    agent: HerdrAgent,
+  ): { workspace: string | null; tab: string | null } {
+    const target = this.entry(targetId);
+    const workspace = target.workspaces.find(
+      (w) => w.workspace_id === agent.workspace_id,
+    );
+    return {
+      workspace: workspace?.label ?? null,
+      tab: target.tabs.get(agent.tab_id) ?? null,
+    };
+  }
+
   saved(): Saved {
     return {
       summaries: Object.fromEntries(this.summaries),

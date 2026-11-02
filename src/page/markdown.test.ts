@@ -1,0 +1,53 @@
+import { expect, test } from "bun:test";
+import { prompt, reply } from "./markdown.ts";
+
+test("raw HTML stays text", () => {
+  const html = reply('<script>alert(1)</script> <img src="https://x.test/a">');
+  expect(html).not.toContain("<script");
+  expect(html).not.toContain("<img");
+  expect(html).toContain("&lt;script&gt;");
+});
+
+test("links take only http, https, and mailto, and open in a new tab", () => {
+  expect(reply("[a](javascript:alert(1))")).not.toContain("<a");
+  expect(reply("[a](file:///etc/passwd)")).not.toContain("<a");
+  expect(reply("[a](mailto:robert@example.com)")).toContain(
+    'href="mailto:robert@example.com"',
+  );
+  expect(reply("See https://example.com/x")).toContain(
+    '<a href="https://example.com/x" target="_blank" rel="noopener noreferrer">',
+  );
+});
+
+test("a link to anything else shows its text, with the address as its title", () => {
+  expect(
+    reply("See [readings.csv](/home/sample/data/readings%20old.csv)."),
+  ).toBe(
+    '<p>See <span title="/home/sample/data/readings old.csv">readings.csv</span>.</p>\n',
+  );
+  expect(reply('[a](javascript:alert("x"))')).toContain(
+    '<span title="javascript:alert(&quot;x&quot;)">a</span>',
+  );
+});
+
+test("an image becomes a link to its URL, so the page loads nothing", () => {
+  const html = reply("![chart](https://example.com/a.png?secret=1)");
+  expect(html).not.toContain("<img");
+  expect(html).toContain(
+    '<a href="https://example.com/a.png?secret=1" target="_blank" rel="noopener noreferrer">Image: chart</a>',
+  );
+  // markdown-it allows data: images by default; this page does not.
+  expect(reply("![x](data:image/png;base64,AAAA)")).not.toContain("<a");
+});
+
+test("code blocks get colors, and their text stays escaped", () => {
+  const html = reply('```ts\nconst a = "<b>";\n```');
+  expect(html).toContain('<span class="hljs-keyword">const</span>');
+  expect(html).toContain("&lt;b&gt;");
+  expect(html).not.toContain("<b>");
+});
+
+test("a prompt keeps its line breaks", () => {
+  expect(prompt("one\ntwo")).toContain("<br>");
+  expect(reply("one\ntwo")).not.toContain("<br>");
+});

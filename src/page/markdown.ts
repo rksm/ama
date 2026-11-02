@@ -1,0 +1,109 @@
+// Markdown for the conversation page: markdown-it with highlight.js, set up
+// once. A transcript holds text from web pages and tool output that an
+// attacker can shape, so the output must not run script or load anything:
+// raw HTML stays text, links take only http, https, and mailto, and a
+// Markdown image becomes a link to its URL instead of an <img>. highlight.js
+// escapes the code it colors.
+
+import hljs from "highlight.js/lib/core";
+import bash from "highlight.js/lib/languages/bash";
+import css from "highlight.js/lib/languages/css";
+import diff from "highlight.js/lib/languages/diff";
+import go from "highlight.js/lib/languages/go";
+import javascript from "highlight.js/lib/languages/javascript";
+import json from "highlight.js/lib/languages/json";
+import nix from "highlight.js/lib/languages/nix";
+import python from "highlight.js/lib/languages/python";
+import rust from "highlight.js/lib/languages/rust";
+import shell from "highlight.js/lib/languages/shell";
+import sql from "highlight.js/lib/languages/sql";
+import typescript from "highlight.js/lib/languages/typescript";
+import xml from "highlight.js/lib/languages/xml";
+import yaml from "highlight.js/lib/languages/yaml";
+import MarkdownIt from "markdown-it";
+
+for (const [name, language] of Object.entries({
+  bash,
+  css,
+  diff,
+  go,
+  javascript,
+  json,
+  nix,
+  python,
+  rust,
+  shell,
+  sql,
+  typescript,
+  xml,
+  yaml,
+})) {
+  hljs.registerLanguage(name, language);
+}
+
+/** The only links the page makes. */
+const isWebLink = (url: string) => /^(https?|mailto):/i.test(url);
+
+function setUp(breaks: boolean) {
+  const md = new MarkdownIt({
+    html: false,
+    linkify: true,
+    breaks,
+    // An empty string tells markdown-it to escape the code itself.
+    highlight: (code, lang) =>
+      hljs.getLanguage(lang)
+        ? hljs.highlight(code, { language: lang, ignoreIllegals: true }).value
+        : "",
+  });
+  // markdown-it shows a link that validateLink refuses as raw Markdown. So
+  // the parser takes every link, and the renderers below link only web
+  // addresses. Others, such as the local file paths that Codex writes, show
+  // their text with the address as its title.
+  md.validateLink = () => true;
+  const { escapeHtml } = md.utils;
+  const titleOf = (url: string) =>
+    `title="${escapeHtml(md.normalizeLinkText(url))}"`;
+  md.renderer.rules.link_open = (tokens, idx, options, _env, self) => {
+    const token = tokens[idx];
+    const href = String(token?.attrGet("href") ?? "");
+    if (!isWebLink(href)) return `<span ${titleOf(href)}>`;
+    token?.attrSet("target", "_blank");
+    token?.attrSet("rel", "noopener noreferrer");
+    return self.renderToken(tokens, idx, options);
+  };
+  md.renderer.rules.link_close = (tokens, idx, options, _env, self) => {
+    // Links do not nest, so the nearest link_open before this one opened it.
+    const open = tokens.slice(0, idx).findLast((t) => t.type === "link_open");
+    return isWebLink(String(open?.attrGet("href") ?? ""))
+      ? self.renderToken(tokens, idx, options)
+      : "</span>";
+  };
+  md.renderer.rules.image = (tokens, idx, options, env, self) => {
+    const token = tokens[idx];
+    const src = String(token?.attrGet("src") ?? "");
+    const alt = self.renderInlineAsText(token?.children ?? [], options, env);
+    const text = escapeHtml(`Image: ${alt || md.normalizeLinkText(src)}`);
+    if (!isWebLink(src)) return `<span ${titleOf(src)}>${text}</span>`;
+    return `<a href="${escapeHtml(src)}" target="_blank" rel="noopener noreferrer">${text}</a>`;
+  };
+  return md;
+}
+
+const replies = setUp(false);
+// A prompt is typed text: each line break is meant.
+const prompts = setUp(true);
+
+/** HTML for an agent's reply. */
+export function reply(text: string): string {
+  return replies.render(text);
+}
+
+/** HTML for a prompt. */
+export function prompt(text: string): string {
+  return prompts.render(text);
+}
+
+/** HTML for one line of text, such as a summary line with `code`. */
+export function inline(text: string): string {
+  return replies.renderInline(text);
+}

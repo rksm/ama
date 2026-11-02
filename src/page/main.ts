@@ -240,7 +240,7 @@ function rowHtml(row: Row): string {
     <td data-label="What it works on">${work}</td>
     <td data-label="Last activity" class="when">${date}${stale ? `<span class="tag">stale</span>` : ""}</td>
     <td data-label="State and next step" class="note">${note}${ran}${failed}</td>
-    <td data-label="Actions" class="actions">${iconButton("focus", "Focus this agent in Herdr", `data-act="focus" ${ids}`)} ${iconButton("prompt", answerOrPrompt, `data-act="open" ${ids}`)} ${refreshButton("Refresh this agent's summary", progress, `data-act="refresh" ${ids}`)} ${iconButton("power", "Close this agent", `data-act="close" ${ids}`)}</td>
+    <td data-label="Actions" class="actions">${conversationLink(row)} ${iconButton("focus", "Focus this agent in Herdr", `data-act="focus" ${ids}`)} ${iconButton("prompt", answerOrPrompt, `data-act="open" ${ids}`)} ${refreshButton("Refresh this agent's summary", progress, `data-act="refresh" ${ids}`)} ${iconButton("power", "Close this agent", `data-act="close" ${ids}`)}</td>
   </tr>`;
 }
 
@@ -297,6 +297,8 @@ const ICONS = {
   close: `<path d="M6 6l12 12M18 6 6 18"/>`,
   // Ends a process, unlike the X, which only hides something.
   power: `<path d="M12 3v8"/><path d="M6.34 6.34a8 8 0 1 0 11.32 0"/>`,
+  // A page with lines: the agent's conversation.
+  page: `<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h6"/>`,
 };
 
 /** A button that shows only an icon. Its label is both the tooltip and the name for screen readers. */
@@ -306,6 +308,19 @@ function iconButton(
   attrs: string,
 ): string {
   return `<button type="button" class="icon" title="${esc(label)}" aria-label="${esc(label)}" ${attrs}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[icon]}</svg></button>`;
+}
+
+/**
+ * The link to the agent's conversation page. It is a real link, so a middle
+ * click opens it in a new tab. Its data-act and data-id let a render put the
+ * focus back on it.
+ */
+function conversationLink(row: Row): string {
+  const { label } = row.target;
+  const pane = row.agent.herdr.pane_id;
+  const href = `/agents/${encodeURIComponent(label)}/${encodeURIComponent(pane)}`;
+  const title = "Open the conversation";
+  return `<a class="icon" href="${esc(href)}" title="${title}" aria-label="${title}" data-act="conversation" data-id="${esc(`${row.target.id}/${pane}`)}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.page}</svg></a>`;
 }
 
 /** A Refresh button. It is off while its summary waits or runs, and its icon spins while the summary runs. */
@@ -441,7 +456,7 @@ function render(animate = false): void {
   byId("rows").innerHTML = bodyHtml(table.groups);
   if (before.size) animateMoves(before);
   if (focused?.act && focused.id) {
-    const selector = `button[data-act="${CSS.escape(focused.act)}"][data-id="${CSS.escape(focused.id)}"]`;
+    const selector = `[data-act="${CSS.escape(focused.act)}"][data-id="${CSS.escape(focused.id)}"]`;
     byId("rows").querySelector<HTMLElement>(selector)?.focus();
   }
   updatePanel();

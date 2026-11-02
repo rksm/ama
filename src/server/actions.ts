@@ -16,8 +16,9 @@ import {
   type LayoutSnapshot,
   type Target,
 } from "../herdr/client.ts";
+import { findMachine } from "../view/view.ts";
 import { checkAction, errorResponse } from "./checks.ts";
-import type { Store } from "./state.ts";
+import type { AgentView, Store } from "./state.ts";
 
 /** The Herdr calls the actions make. Tests pass a fake. */
 export interface ActionClient {
@@ -89,12 +90,10 @@ export async function handleAgentRequest(
     if (rejected) return rejected;
   }
 
-  const target = targets.find((t) => t.id === path.machine);
+  const found = findAgent(path, store, targets);
+  if (!found) return errorResponse(404, "no such agent");
+  const { target, agent: listed } = found;
   const pane = path.pane;
-  const listed = target && store.agent(target.id, pane);
-  if (!target || !listed) {
-    return errorResponse(404, "no such agent");
-  }
 
   if (action === "screen") {
     return callHerdr(async () => ({
@@ -161,6 +160,20 @@ export async function handleAgentRequest(
     );
   }
   return callHerdr(() => client.sendKeys(target, pane, keys));
+}
+
+/**
+ * The machine, by its ID or its label, and the agent in the pane, if the page
+ * lists it. Every agent route looks up its agent here.
+ */
+export function findAgent(
+  path: { machine: string; pane: string },
+  store: Store,
+  targets: Target[],
+): { target: Target; agent: AgentView } | undefined {
+  const target = findMachine(targets, path.machine);
+  const agent = target && store.agent(target.id, path.pane);
+  return target && agent ? { target, agent } : undefined;
 }
 
 async function callHerdr(call: () => Promise<unknown>) {

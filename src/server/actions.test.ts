@@ -117,7 +117,10 @@ test("a prompt reaches the agent, on this machine and on a saved one", async () 
     (await send("local/w1:p1/prompt", { text: "Fix the test.\nThen push." }))
       .status,
   ).toBe(200);
-  expect((await send("m1/wJ:pK/prompt", { text: "go on" })).status).toBe(200);
+  // A machine is its ID or its label.
+  expect((await send("agent-1/wJ:pK/prompt", { text: "go on" })).status).toBe(
+    200,
+  );
   expect(calls).toEqual([
     ["prompt", "local", "w1:p1", "Fix the test.\nThen push."],
     ["prompt", "m1", "wJ:pK", "go on"],

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'"
+    />
+    <title>Agent conversation</title>
+    <link rel="stylesheet" href="./conversation.css" />
+    <script type="module" src="./conversation.ts"></script>
+  </head>
+  <body>
+    <header class="bar">
+      <a href="/" class="back">← All agents</a>
+      <h1 id="title">Agent conversation</h1>
+      <span id="state"></span>
+      <span class="controls">
+        <label class="check"><input type="checkbox" id="show-context" autocomplete="off" /> Show context</label>
+        <button type="button" class="button" id="expand-all">Expand all</button>
+        <button type="button" class="button" id="collapse-all">Collapse all</button>
+      </span>
+      <p id="notice" class="notice" role="status"></p>
+    </header>
+    <main>
+      <div id="summary" class="summary"></div>
+      <div id="top" class="top"></div>
+      <div id="entries"></div>
+      <p id="end" class="end" role="status"></p>
+    </main>
+  </body>
+</html>

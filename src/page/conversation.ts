@@ -1,0 +1,685 @@
+// The agent conversation page at /agents/<machine label>/<pane>. It follows
+// the agent's live stream (LiveMessage in src/server/conversation.ts), loads
+// older pages when the top comes into view, and loads a whole transcript
+// line on request.
+//
+// The page keeps the entries it loaded and derives the blocks from all of
+// them on each change (blocks.ts), so every way an entry arrives takes one
+// path. A block whose entries are the same objects keeps its DOM node, and
+// nodes that stay never move. So open blocks stay open, and the browser's
+// scroll anchoring keeps the view still when entries appear above it.
+//
+// Transcripts hold text that an attacker can shape. Everything goes in as
+// text, except Markdown, which goes through markdown.ts.
+
+import type { Entry, Image } from "../conversation/entries.ts";
+import type {
+  LineEntries,
+  LiveMessage,
+  OlderPage,
+} from "../server/conversation.ts";
+import { STATUS, statusOf, when } from "../view/view.ts";
+import {
+  blocks,
+  type CallBlock,
+  type EntryBlock,
+  entriesOf,
+  keyOf,
+  runLabel,
+} from "./blocks.ts";
+import * as markdown from "./markdown.ts";
+
+// Another site could load the page in an invisible frame and trick Robert
+// into clicking it. See main.ts.
+if (window.top !== window.self) {
+  document.body.textContent = `This page does not run inside a frame. Open ${location.href} directly.`;
+  throw new Error("the page refuses to run inside a frame");
+}
+
+// The overview keeps the theme in its saved view.
+try {
+  const saved = JSON.parse(
+    localStorage.getItem("herdr-dashboard-view") ?? "{}",
+  );
+  if (saved?.theme === "light" || saved?.theme === "dark") {
+    document.documentElement.dataset.theme = saved.theme;
+  }
+} catch {
+  // Storage is unavailable: follow the system's theme.
+}
+
+const [machine = "", pane = ""] = location.pathname
+  .split("/")
+  .slice(2)
+  .map(decodeURIComponent);
+const api = (action: string) =>
+  `/api/agents/${encodeURIComponent(machine)}/${encodeURIComponent(pane)}/${action}`;
+
+const byId = <T extends HTMLElement = HTMLElement>(id: string) =>
+  document.getElementById(id) as T;
+const container = byId("entries");
+
+// ---------------------------------------------------------------------------
+// State
+
+/** The entries of the current session that the page loaded, by keyOf. */
+const entries = new Map<string, Entry>();
+/** The session that the last page named. Undefined before the first page. */
+let session: string | null | undefined;
+/** Counts pages. An answer that arrives after a new page belongs to the old one. */
+let epoch = 0;
+/** False when the agent has no transcript that the dashboard reads. Undefined before the first page. */
+let transcript: boolean | undefined;
+/** Where the next older page ends, or null at the file's start. */
+let before: number | null = null;
+let loadingOlder = false;
+let olderError: string | null = null;
+
+type AgentMessage = Extract<LiveMessage, { type: "agent" }>;
+/** The last agent message that had an agent. When the agent goes, the header keeps it. */
+let agentMessage: AgentMessage | null = null;
+let gone = false;
+let connected = true;
+
+// ---------------------------------------------------------------------------
+// The live stream
+
+function receive(message: LiveMessage): void {
+  if (message.type === "page") {
+    // A reconnect can send the same session's page again.
+    if (session !== undefined && message.session !== session) {
+      notice("A new session started. The page shows it from here on.");
+    }
+    session = message.session;
+    epoch++;
+    entries.clear();
+    opened.clear();
+    container.replaceChildren();
+    nodes = new Map();
+    runs = new Map();
+    transcript = message.page !== null;
+    before = message.page?.before ?? null;
+    loadingOlder = false;
+    olderError = null;
+    for (const entry of message.page?.entries ?? []) add(entry);
+    render();
+    pinned = true;
+    root.scrollTop = root.scrollHeight;
+    watchTop();
+  } else if (message.type === "entries") {
+    for (const entry of message.entries) add(entry);
+    scheduleRender();
+  } else if (message.type === "agent") {
+    if (message.agent) agentMessage = message;
+    else {
+      gone = true;
+      live.close();
+      renderTop();
+    }
+    renderHeader();
+  } else {
+    notice(`Could not read the transcript: ${message.error}`);
+  }
+}
+
+/** Adds an entry. One with the same place replaces the old one. */
+function add(entry: Entry): void {
+  entries.set(keyOf(entry), entry);
+}
+
+function notice(text: string): void {
+  byId("notice").textContent = text;
+}
+
+async function getJson<T>(path: string): Promise<T> {
+  const res = await fetch(api(path));
+  const reply = await res.json().catch(() => undefined);
+  if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
+  return reply as T;
+}
+
+const errorText = (err: unknown) =>
+  err instanceof Error ? err.message : String(err);
+
+// ---------------------------------------------------------------------------
+// The header
+
+function renderHeader(): void {
+  const agent = agentMessage?.agent;
+  const where = [agentMessage?.workspace, agentMessage?.tab, pane].filter(
+    (part) => part,
+  );
+  byId("title").textContent = where.join(" · ");
+  document.title = `${agent?.herdr.name || pane} · ${agentMessage?.workspace ?? machine}`;
+
+  const state: (Node | string)[] = [];
+  if (gone) {
+    state.push(el("span", "badge s-unsummarized", "Gone"));
+  } else if (agent) {
+    const status = statusOf(agent);
+    state.push(el("span", `badge s-${status}`, STATUS[status].label));
+    state.push(tag(agent.herdr.agent_status, "Herdr state"));
+  }
+  state.push(tag(agentMessage?.machine ?? machine, "Machine"));
+  if (agent?.herdr.name) state.push(tag(agent.herdr.name, "Pane name"));
+  if (!connected && !gone) state.push(tag("not connected", "Live stream"));
+  byId("state").replaceChildren(...state);
+
+  const summary = agent?.summary?.summary;
+  byId("summary").innerHTML = summary
+    ? `<p class="work">${markdown.inline(summary.work)}</p>${summary.next ? `<p class="next">${markdown.inline(summary.next)}</p>` : ""}`
+    : "";
+
+  const working = !gone && agent?.herdr.agent_status === "working";
+  const end = byId("end");
+  end.textContent = gone
+    ? "This agent is gone. The page keeps what it loaded."
+    : working
+      ? "Working…"
+      : "";
+  end.classList.toggle("working", working);
+}
+
+function tag(text: string, title: string): HTMLElement {
+  const node = el("span", "tag", text);
+  node.title = title;
+  return node;
+}
+
+// ---------------------------------------------------------------------------
+// Rendering the entries
+
+/** The node of each call or entry on the page, by block key, with the entries it shows. */
+let nodes = new Map<string, { shows: Entry[]; node: HTMLElement }>();
+/** The header of each run of calls on the page, by the keys of its items. */
+let runs = new Map<string, HTMLElement>();
+
+function render(): void {
+  const sorted = [...entries.values()].sort((a, b) => a.at - b.at || a.n - b.n);
+  // The new order of the nodes. A Set keeps the order in which they are added.
+  const order = new Set<HTMLElement>();
+  const nextNodes: typeof nodes = new Map();
+  const nextRuns: typeof runs = new Map();
+  const place = (block: CallBlock | EntryBlock, run: HTMLElement | null) => {
+    const shows = entriesOf(block);
+    const old = nodes.get(block.key);
+    const node =
+      old && sameEntries(old.shows, shows) ? old.node : buildNode(block);
+    nextNodes.set(block.key, { shows, node });
+    node.classList.toggle("in-run", run !== null);
+    node.hidden = run !== null && !isExpanded(run);
+    order.add(node);
+  };
+  for (const block of blocks(sorted)) {
+    if (block.kind !== "run") {
+      place(block, null);
+      continue;
+    }
+    // A run keeps its header while it grows at either end, so it stays open.
+    const header =
+      block.items
+        .map((item) => runs.get(item.key))
+        .find((found) => found && !order.has(found)) ?? runHeader();
+    const label = runLabel(block);
+    const toggle = header.firstElementChild as HTMLElement;
+    if (toggle.textContent !== label) toggle.textContent = label;
+    order.add(header);
+    for (const item of block.items) {
+      nextRuns.set(item.key, header);
+      place(item, header);
+    }
+  }
+  // Remove the nodes that go, then insert the new ones. Nodes that stay do
+  // not move, so the browser's scroll anchoring keeps the view still.
+  for (const child of [...container.children]) {
+    if (!order.has(child as HTMLElement)) child.remove();
+  }
+  let cursor = container.firstElementChild;
+  for (const node of order) {
+    if (node === cursor) cursor = node.nextElementSibling;
+    else container.insertBefore(node, cursor);
+  }
+  nodes = nextNodes;
+  runs = nextRuns;
+  renderTop();
+}
+
+const sameEntries = (a: Entry[], b: Entry[]) =>
+  a.length === b.length && a.every((entry, i) => entry === b[i]);
+
+// Live entries can come in bursts. They render once per frame.
+let renderQueued = false;
+function scheduleRender(): void {
+  if (renderQueued) return;
+  renderQueued = true;
+  requestAnimationFrame(() => {
+    renderQueued = false;
+    render();
+  });
+}
+
+function runHeader(): HTMLElement {
+  const node = el("div", "run");
+  const toggle = el("button", "run-toggle");
+  toggle.type = "button";
+  toggle.setAttribute("aria-expanded", "false");
+  node.append(toggle);
+  return node;
+}
+
+const isExpanded = (run: HTMLElement) =>
+  run.firstElementChild?.getAttribute("aria-expanded") === "true";
+
+function buildNode(block: CallBlock | EntryBlock): HTMLElement {
+  const node = block.kind === "call" ? callNode(block) : entryNode(block.entry);
+  node.classList.add("entry");
+  return node;
+}
+
+function callNode({ id, call, result }: CallBlock): HTMLElement {
+  const line = [el("span", "tool", call?.tool ?? "Result")];
+  // Some calls have no title, such as AskUserQuestion and some MCP tools.
+  const title = call ? call.title : "its call is further up";
+  if (title) line.push(el("span", "title", title));
+  if (result?.error) line.push(el("span", "failed", "failed"));
+  return details("call", [`call ${id}`], line, (body) => {
+    // Some inputs are empty, such as those of Codex's image scripts.
+    if (call?.input.trim()) body.append(el("pre", "input", call.input));
+    if (!result) {
+      body.append(el("p", "muted", "No result yet."));
+    } else {
+      if (result.diff) body.append(diffNode(result.diff));
+      if (result.output.trim()) {
+        body.append(
+          el("pre", result.error ? "output error" : "output", result.output),
+        );
+      } else if (!result.diff && !result.images.length) {
+        body.append(el("p", "muted", "No output."));
+      }
+      body.append(...images(result.images));
+    }
+    body.append(...showAll([call, result]));
+  });
+}
+
+function entryNode(entry: EntryBlock["entry"]): HTMLElement {
+  const key = keyOf(entry);
+  switch (entry.kind) {
+    case "prompt": {
+      const node = el("article", "prompt");
+      const queued = entry.queued
+        ? [tag("queued", "Typed while the agent worked")]
+        : [];
+      node.append(
+        head("Prompt", entry.time, ...queued),
+        html("markdown", markdown.prompt(entry.text)),
+        ...images(entry.images),
+        ...showAll([entry]),
+      );
+      return node;
+    }
+    case "reply": {
+      // A reply that is not final is a progress note, such as Codex's commentary.
+      const node = el("article", entry.final ? "reply" : "reply progress");
+      node.append(
+        head(entry.final ? "Reply" : "Progress note", entry.time),
+        html("markdown", markdown.reply(entry.text)),
+        ...showAll([entry]),
+      );
+      return node;
+    }
+    case "thinking":
+    case "context":
+      return details(
+        entry.kind,
+        [key],
+        [
+          el(
+            "span",
+            "kind",
+            entry.kind === "thinking" ? "Thinking" : entry.label,
+          ),
+          el("span", "preview", firstLine(entry.text)),
+        ],
+        (body) =>
+          body.append(el("div", "text", entry.text), ...showAll([entry])),
+      );
+    case "divider": {
+      const node = el("div", "divider");
+      node.append(head(entry.label, entry.time));
+      if (entry.text) {
+        node.append(
+          details("divider-text", [key], ["Details"], (body) =>
+            body.append(el("div", "text", entry.text), ...showAll([entry])),
+          ),
+        );
+      }
+      return node;
+    }
+    case "large": {
+      const node = el("div", "large");
+      node.append(
+        head("Large transcript line", entry.time),
+        el("span", "label", entry.label),
+        " ",
+        lineButton(entry.at, `Load (${size(entry.bytes)})`),
+      );
+      return node;
+    }
+  }
+}
+
+/** An entry's first line: who, and when. */
+function head(who: string, time: string | null, ...extra: Node[]): HTMLElement {
+  const node = el("div", "head");
+  node.append(el("span", "who", who));
+  const ms = time === null ? Number.NaN : Date.parse(time);
+  if (!Number.isNaN(ms)) {
+    const stamp = el("time", "", when(ms));
+    stamp.dateTime = time ?? "";
+    node.append(" ", stamp);
+  }
+  node.append(...extra);
+  return node;
+}
+
+const firstLine = (text: string) =>
+  text.trimStart().split("\n", 1)[0]?.slice(0, 200) ?? "";
+
+/**
+ * Colors the lines of a unified diff. Codex, Grok, and Pi put "--- " and
+ * "+++ " file headers before each file's hunks.
+ */
+function diffNode(diff: string): HTMLElement {
+  const node = el("pre", "diff");
+  for (const line of diff.split("\n")) {
+    const kind = /^(---|\+\+\+) /.test(line)
+      ? "file"
+      : line.startsWith("@@")
+        ? "hunk"
+        : line.startsWith("+")
+          ? "add"
+          : line.startsWith("-")
+            ? "del"
+            : "";
+    node.append(el("span", kind, `${line}\n`));
+  }
+  return node;
+}
+
+/** The server sends image data only for PNG, JPEG, GIF, and WebP. */
+function images(list: Image[]): HTMLElement[] {
+  return list.map((image) => {
+    const about = `${image.mime}, ${size(image.bytes)}`;
+    if (!image.data)
+      return el(
+        "p",
+        "muted",
+        `An image (${about}) that the page does not show.`,
+      );
+    const img = el("img");
+    img.src = image.data;
+    img.alt = `An image (${about})`;
+    return img;
+  });
+}
+
+/** "Show all" buttons for clipped entries, one per transcript line. `clipped` counts characters. */
+function showAll(list: (Entry | null)[]): HTMLElement[] {
+  const lines = new Map<number, number>();
+  for (const entry of list) {
+    if (entry?.clipped) {
+      lines.set(entry.at, Math.max(lines.get(entry.at) ?? 0, entry.clipped));
+    }
+  }
+  return [...lines].map(([at, length]) =>
+    lineButton(at, `Show all (${length.toLocaleString("en-US")} characters)`),
+  );
+}
+
+/** A button that loads the whole transcript line at `at`. */
+function lineButton(at: number, label: string): HTMLElement {
+  const button = el("button", "button", label);
+  button.type = "button";
+  button.dataset.at = String(at);
+  return button;
+}
+
+function size(bytes: number): string {
+  if (bytes < 1000) return `${bytes} B`;
+  if (bytes < 1e6) return `${Math.round(bytes / 1000)} kB`;
+  return `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tagName: K,
+  className = "",
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tagName);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+/** A div with HTML from markdown.ts. */
+function html(className: string, content: string): HTMLElement {
+  const node = el("div", className);
+  node.innerHTML = content;
+  return node;
+}
+
+// ---------------------------------------------------------------------------
+// Collapsed blocks. Their bodies render when they first open.
+
+/** The keys of the open <details>, so a block that is built again opens again. */
+const opened = new Set<string>();
+/** Each <details>' keys, and its body's builder until the body is built. */
+const folds = new WeakMap<
+  HTMLDetailsElement,
+  { keys: string[]; build?: () => void }
+>();
+
+function details(
+  className: string,
+  keys: string[],
+  line: (Node | string)[],
+  build: (body: HTMLElement) => void,
+): HTMLDetailsElement {
+  const node = el("details", className);
+  const summary = el("summary");
+  summary.append(...line);
+  const body = el("div", "body");
+  node.append(summary, body);
+  folds.set(node, { keys, build: () => build(body) });
+  if (keys.some((key) => opened.has(key))) setOpen(node, true);
+  return node;
+}
+
+function setOpen(node: HTMLDetailsElement, open: boolean): void {
+  node.open = open;
+  const fold = folds.get(node);
+  if (!fold) return;
+  for (const key of fold.keys) {
+    if (open) opened.add(key);
+    else opened.delete(key);
+  }
+  if (open && fold.build) {
+    fold.build();
+    fold.build = undefined;
+  }
+}
+
+// A click on a summary opens its <details> without setOpen. The toggle
+// event does not bubble, so the listener captures it.
+container.addEventListener(
+  "toggle",
+  (e) => {
+    const node = e.target as HTMLDetailsElement;
+    setOpen(node, node.open);
+  },
+  true,
+);
+
+container.addEventListener("click", (e) => {
+  const target = e.target as Element;
+  const toggle = target.closest(".run-toggle");
+  if (toggle) {
+    toggle.setAttribute(
+      "aria-expanded",
+      String(!isExpanded(toggle.parentElement as HTMLElement)),
+    );
+    render();
+    return;
+  }
+  const button = target.closest<HTMLButtonElement>("button[data-at]");
+  if (button) loadLine(button);
+});
+
+function setAll(open: boolean): void {
+  for (const toggle of container.querySelectorAll(".run-toggle")) {
+    toggle.setAttribute("aria-expanded", String(open));
+  }
+  for (const node of container.querySelectorAll("details")) setOpen(node, open);
+  render();
+}
+byId("expand-all").addEventListener("click", () => setAll(true));
+byId("collapse-all").addEventListener("click", () => setAll(false));
+
+const showContext = byId<HTMLInputElement>("show-context");
+showContext.addEventListener("change", () => {
+  document.body.classList.toggle("show-context", showContext.checked);
+});
+
+/** Loads one transcript line in full and puts its entries in place of the clipped ones. */
+async function loadLine(button: HTMLButtonElement): Promise<void> {
+  const at = Number(button.dataset.at);
+  const started = epoch;
+  button.disabled = true;
+  try {
+    const line = await getJson<LineEntries>(`entry?at=${at}`);
+    if (started !== epoch) return;
+    // Matched by `at` alone: a full load can number the line's items
+    // differently, as it lacks the Pi branch divider at the start of a line.
+    for (const [key, entry] of entries) {
+      if (entry.at === at) entries.delete(key);
+    }
+    for (const entry of line.entries) add(entry);
+    render();
+  } catch (err) {
+    button.disabled = false;
+    notice(`Could not load the whole entry: ${errorText(err)}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Older pages load when the top comes near the view.
+
+function renderTop(): void {
+  const top = byId("top");
+  if (transcript === undefined) top.replaceChildren("Loading…");
+  else if (!transcript) {
+    top.replaceChildren(
+      "This agent has no transcript that the dashboard reads.",
+    );
+  } else if (before === null) {
+    top.replaceChildren("The start of the conversation.");
+  } else if (gone) {
+    // The server reads only the transcripts of agents it lists.
+    top.replaceChildren("The agent is gone, so older entries do not load.");
+  } else {
+    const button = el(
+      "button",
+      "button",
+      loadingOlder
+        ? "Loading…"
+        : olderError
+          ? "Try again"
+          : "Load older entries",
+    );
+    button.type = "button";
+    button.disabled = loadingOlder;
+    button.addEventListener("click", loadOlder);
+    top.replaceChildren(
+      olderError ? `Could not load older entries: ${olderError} ` : "",
+      button,
+    );
+  }
+}
+
+async function loadOlder(): Promise<void> {
+  if (before === null || loadingOlder || gone) return;
+  const started = epoch;
+  loadingOlder = true;
+  olderError = null;
+  renderTop();
+  try {
+    const page = await getJson<OlderPage>(`conversation?before=${before}`);
+    if (started !== epoch) return;
+    // The older entries go in above the view. The browser's scroll anchoring
+    // keeps the view still, but Chrome's does not at the very top of the
+    // page. So the page keeps its distance from the bottom itself, after the
+    // live entries that wait for the next frame went in below.
+    render();
+    const fromBottom = root.scrollHeight - root.scrollTop;
+    for (const entry of page.entries) add(entry);
+    before = page.before;
+    loadingOlder = false;
+    render();
+    root.scrollTop = root.scrollHeight - fromBottom;
+    watchTop();
+  } catch (err) {
+    if (started !== epoch) return;
+    loadingOlder = false;
+    olderError = errorText(err);
+    renderTop();
+  }
+}
+
+// The top loads the next older page while it is within a screen of the view.
+const topObserver = new IntersectionObserver(
+  (records) => {
+    if (records.some((r) => r.isIntersecting) && !olderError) loadOlder();
+  },
+  { rootMargin: "100% 0px 0px 0px" },
+);
+/** Observes the top again. The observer then reports it once, even if it stayed in view after a load. */
+function watchTop(): void {
+  topObserver.unobserve(byId("top"));
+  topObserver.observe(byId("top"));
+}
+
+// ---------------------------------------------------------------------------
+// While the reader is at the bottom, the bottom stays in view.
+
+const root = document.documentElement;
+let pinned = true;
+addEventListener(
+  "scroll",
+  () => {
+    pinned = root.scrollTop + root.clientHeight >= root.scrollHeight - 40;
+  },
+  { passive: true },
+);
+// The page grows when entries arrive, render, or open, and when images load.
+new ResizeObserver(() => {
+  if (pinned) root.scrollTop = root.scrollHeight;
+}).observe(document.body);
+
+renderHeader();
+renderTop();
+
+const live = new EventSource(api("live"));
+live.onmessage = (e) => receive(JSON.parse(e.data) as LiveMessage);
+live.onopen = () => {
+  connected = true;
+  renderHeader();
+};
+// EventSource reconnects by itself and resumes after the last event ID.
+live.onerror = () => {
+  connected = false;
+  if (live.readyState === EventSource.CLOSED && !gone) {
+    notice("The live stream stopped. Reload the page to try again.");
+  }
+  renderHeader();
+};

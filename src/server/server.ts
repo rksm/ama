@@ -1,9 +1,12 @@
-// The HTTP server: the page, the full state, the page's view as JSON, the
-// SSE stream of changes, the agent actions, and the refreshes.
+// The HTTP server: the pages, the full state, the page's view as JSON, the
+// SSE stream of changes, the agent actions and conversations, and the
+// refreshes.
 
 import type { Server } from "bun";
 import type { Effort } from "../ai/summary.ts";
+import * as transcripts from "../conversation/read.ts";
 import * as herdr from "../herdr/client.ts";
+import conversationPage from "../page/conversation.html";
 import page from "../page/index.html";
 import {
   type Filters,
@@ -15,6 +18,11 @@ import {
 import { type ActionClient, handleAgentRequest } from "./actions.ts";
 import { trackActivity } from "./activity.ts";
 import { checkAction, checkHost, errorResponse } from "./checks.ts";
+import {
+  CONVERSATION_ACTIONS,
+  type ConversationReader,
+  handleConversationRequest,
+} from "./conversation.ts";
 import { follow } from "./live.ts";
 import {
   Refresher,
@@ -53,7 +61,14 @@ export async function startDashboard(options: DashboardOptions) {
       retryMs: 1_000,
     }),
   );
-  const server = serve({ port, store, refresher, targets, actions: herdr });
+  const server = serve({
+    port,
+    store,
+    refresher,
+    targets,
+    actions: herdr,
+    conversations: transcripts,
+  });
 
   return {
     url: server.url,
@@ -78,16 +93,18 @@ export interface ServeOptions {
   targets: herdr.Target[];
   /** The Herdr calls of the agent actions. */
   actions: ActionClient;
+  /** The transcript reads of the conversation routes. */
+  conversations: ConversationReader;
   waitMs?: number;
 }
 
 /**
  * The HTTP server on 127.0.0.1. Every route with data checks the Host
- * header first, against DNS rebinding; see checks.ts. The page and its
+ * header first, against DNS rebinding; see checks.ts. The pages and their
  * files hold no data.
  */
 export function serve(options: ServeOptions): Server<undefined> {
-  const { store, refresher, targets, actions } = options;
+  const { store, refresher, targets, actions, conversations } = options;
   const waitMs = options.waitMs ?? WAIT_MS;
   return Bun.serve({
     hostname: "127.0.0.1",
@@ -98,6 +115,7 @@ export function serve(options: ServeOptions): Server<undefined> {
     maxRequestBodySize: 1024 * 1024,
     routes: {
       "/": page,
+      "/agents/:machine/:pane": conversationPage,
       "/api/state": (req, server) =>
         checkHost(req, server.port) ?? Response.json(store.state()),
       "/api/agents": (req, server) =>
@@ -110,7 +128,16 @@ export function serve(options: ServeOptions): Server<undefined> {
         updateSettings(req, store),
       "/api/agents/:machine/:pane/:action": (req, server) =>
         checkHost(req, server.port) ??
-        handleAgentRequest(req, req.params, store, targets, actions),
+        (CONVERSATION_ACTIONS.has(req.params.action)
+          ? handleConversationRequest(
+              req,
+              server,
+              req.params,
+              store,
+              targets,
+              conversations,
+            )
+          : handleAgentRequest(req, req.params, store, targets, actions)),
       "/api/refresh": (req, server) =>
         checkHost(req, server.port) ??
         checkAction(req) ??

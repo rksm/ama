@@ -6,6 +6,7 @@ import type { AgentSummary } from "../ai/summary.ts";
 import type { HerdrAgent, Target } from "../herdr/client.ts";
 import type { AgentsJson } from "../view/view.ts";
 import type { ActionClient } from "./actions.ts";
+import type { ConversationReader } from "./conversation.ts";
 import { type RefreshClient, Refresher } from "./refresh.ts";
 import { serve } from "./server.ts";
 import { Store } from "./state.ts";
@@ -100,6 +101,7 @@ function setup(waitMs = 5_000) {
     refresher,
     targets: [local, remote],
     actions: {} as ActionClient,
+    conversations: {} as ConversationReader,
     waitMs,
   });
   stop = () => {
@@ -191,6 +193,9 @@ test("every route with data refuses another Host", async () => {
     ["/api/agents/local/w1:p1/screen", "GET"],
     ["/api/agents/local/w1:p1/close", "GET"],
     ["/api/agents/local/w1:p1/close", "POST"],
+    ["/api/agents/local/w1:p1/live", "GET"],
+    ["/api/agents/local/w1:p1/conversation?before=0", "GET"],
+    ["/api/agents/local/w1:p1/entry?at=0", "GET"],
     ["/api/refresh", "POST"],
   ] as const) {
     const res = await fetch(`${base}${path}`, {

@@ -1,0 +1,110 @@
+import { expect, test } from "bun:test";
+import type { Entry } from "../conversation/entries.ts";
+import { type Block, blocks, type RunBlock, runLabel } from "./blocks.ts";
+
+// Each entry sits on its own transcript line, after the ones made before it.
+let lastAt = 0;
+function place() {
+  lastAt += 100;
+  return { at: lastAt, n: 0, time: null };
+}
+const prompt = (): Entry => ({
+  ...place(),
+  kind: "prompt",
+  text: "Do it",
+  queued: false,
+  images: [],
+});
+const reply = (): Entry => ({
+  ...place(),
+  kind: "reply",
+  text: "Done",
+  final: true,
+});
+const thinking = (): Entry => ({ ...place(), kind: "thinking", text: "Hmm" });
+const call = (id: string, tool = "Bash"): Entry => ({
+  ...place(),
+  kind: "call",
+  id,
+  tool,
+  title: id,
+  input: id,
+});
+const result = (id: string, error = false): Entry => ({
+  ...place(),
+  kind: "result",
+  id,
+  output: "ok",
+  error,
+  diff: null,
+  images: [],
+});
+
+/** Each block as a short string, such as "prompt" or "run(a b)". */
+function shape(list: Block[]): string[] {
+  const one = (block: Block): string =>
+    block.kind === "run"
+      ? `run(${block.items.map(one).join(" ")})`
+      : block.kind === "call"
+        ? `${block.call ? "" : "?"}${block.id}${block.result ? "" : "…"}`
+        : block.entry.kind;
+  return list.map(one);
+}
+
+test("two or more calls between replies fold into one run, with what sits between them", () => {
+  const entries = [
+    prompt(),
+    call("a"),
+    result("a"),
+    thinking(),
+    call("b"),
+    result("b"),
+    reply(),
+  ];
+  expect(shape(blocks(entries))).toEqual([
+    "prompt",
+    "run(a thinking b)",
+    "reply",
+  ]);
+});
+
+test("a single call stays its own block", () => {
+  const entries = [prompt(), thinking(), call("a"), result("a"), reply()];
+  expect(shape(blocks(entries))).toEqual(["prompt", "thinking", "a", "reply"]);
+});
+
+test("a divider ends a run", () => {
+  const divider: Entry = {
+    ...place(),
+    kind: "divider",
+    label: "Compacted",
+    text: "",
+  };
+  const entries = [call("a"), call("b"), divider, call("c"), call("d")];
+  expect(shape(blocks(entries))).toEqual([
+    "run(a… b…)",
+    "divider",
+    "run(c… d…)",
+  ]);
+});
+
+test("a result shows alone until its call loads, then with its call", () => {
+  const first = call("a");
+  const second = result("a");
+  expect(shape(blocks([second]))).toEqual(["?a"]);
+  expect(shape(blocks([first, second]))).toEqual(["a"]);
+});
+
+test("a run's label counts the calls by tool, most used first, and the failures", () => {
+  const entries = [
+    call("1", "Read"),
+    call("2", "Bash"),
+    call("3", "Edit"),
+    call("4", "Bash"),
+    call("5", "Read"),
+    call("6", "Bash"),
+    result("6", true),
+  ];
+  const run = blocks(entries)[0] as RunBlock;
+  expect(runLabel(run)).toBe("6 tool calls (Bash ×3, Read ×2, Edit), 1 failed");
+});
