@@ -36,7 +36,7 @@ These come from Herdr 0.9.5 and its source. Robert's fork is at =~/projects/ai/h
 
 Found by tests against Herdr 0.9.5 with stand-ins that log their input:
 - A read with ~format: "ansi"~ is a snapshot. It sends the pane no input, and Herdr serves it while the agent works. For an app on the alternate screen, it gives only the visible screen.
-- A text read of ~recent~ or ~recent_unwrapped~ on an idle agent whose app uses the alternate screen makes Herdr scroll the app's history: it sends the app mouse-wheel events (3 up and 6 down in the test). Claude Code uses the alternate screen. The summaries' fallback read (~recent_unwrapped~, for agents without a transcript) does this.
+- A text read of ~recent~ or ~recent_unwrapped~ on an idle agent whose app uses the alternate screen makes Herdr scroll the app's history: it sends the app mouse-wheel events (3 up and 6 down in the test). Claude Code uses the alternate screen in Robert's setup (~"tui": "fullscreen"~ in its settings). The summaries' fallback read (~recent_unwrapped~, for agents without a transcript) does this.
 - With a line count, Herdr refuses a text read while such an agent works (~agent_not_idle~). Without one, it serves a snapshot.
 - So the conversation page reads panes only as ANSI.
 

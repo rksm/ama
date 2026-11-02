@@ -41,6 +41,8 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.useRealTimers();
+  // Bun runs every test file in one process.
+  delete (globalThis as { document?: unknown }).document;
 });
 
 function setup() {
