@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { checkAction, checkHost } from "./checks.ts";
 
 const PORT = 4780;
+const TAILNET = { host: "storm.example.ts.net", user: "robert@example.com" };
 
 function request(headers: Record<string, string>, method = "POST") {
   return new Request(`http://127.0.0.1:${PORT}/api/agents/local/w1:p1/focus`, {
@@ -18,10 +19,10 @@ const fromPage = {
 
 test("the Host must name this server", () => {
   expect(
-    checkHost(request({ host: `127.0.0.1:${PORT}` }), PORT),
+    checkHost(request({ host: `127.0.0.1:${PORT}` }), PORT, undefined),
   ).toBeUndefined();
   expect(
-    checkHost(request({ host: `localhost:${PORT}` }), PORT),
+    checkHost(request({ host: `localhost:${PORT}` }), PORT, TAILNET),
   ).toBeUndefined();
   for (const host of [
     `evil.example:${PORT}`, // DNS rebinding: the page's own name reaches 127.0.0.1
@@ -29,9 +30,25 @@ test("the Host must name this server", () => {
     "127.0.0.1",
     `127.0.0.1.evil.example:${PORT}`,
   ]) {
-    expect(checkHost(request({ host }), PORT)?.status).toBe(403);
+    expect(checkHost(request({ host }), PORT, TAILNET)?.status).toBe(403);
   }
-  expect(checkHost(request({}), PORT)?.status).toBe(403);
+  expect(checkHost(request({}), PORT, TAILNET)?.status).toBe(403);
+});
+
+test("the tailnet name passes only with the tailnet user's login", () => {
+  const fromRobert = {
+    host: TAILNET.host,
+    "tailscale-user-login": TAILNET.user,
+  };
+  expect(checkHost(request(fromRobert), PORT, TAILNET)).toBeUndefined();
+  expect(checkHost(request(fromRobert), PORT, undefined)?.status).toBe(403);
+  for (const headers of [
+    { host: TAILNET.host }, // a tagged device, or a request that skips tailscale serve
+    { ...fromRobert, "tailscale-user-login": "blake@example.com" },
+    { ...fromRobert, host: `evil.example:${PORT}` }, // a rebinding page that sets the login itself
+  ]) {
+    expect(checkHost(request(headers), PORT, TAILNET)?.status).toBe(403);
+  }
 });
 
 test("an action from the dashboard's own page passes", () => {
@@ -46,13 +63,22 @@ test("an action from the dashboard's own page passes", () => {
       }),
     ),
   ).toBeUndefined();
+  expect(
+    checkAction(
+      request({
+        ...fromPage,
+        host: TAILNET.host,
+        origin: `https://${TAILNET.host}`,
+      }),
+    ),
+  ).toBeUndefined();
 });
 
 test("an action needs an Origin that matches the Host", () => {
   for (const origin of [
     "https://evil.example",
     "null", // a sandboxed frame or a file
-    `https://127.0.0.1:${PORT}`,
+    `http://127.0.0.1:${PORT + 1}`,
     `http://localhost:${PORT}`, // a different origin than the Host 127.0.0.1
   ]) {
     expect(checkAction(request({ ...fromPage, origin }))?.status).toBe(403);

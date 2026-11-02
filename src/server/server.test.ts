@@ -13,6 +13,7 @@ import { Store } from "./state.ts";
 
 const local: Target = { id: "local", label: "storm", ssh: null };
 const remote: Target = { id: "d8f90e", label: "agent-1", ssh: ["ssh"] };
+const tailnet = { host: "storm.example.ts.net", user: "robert@example.com" };
 
 function agent(pane: string, patch: Partial<HerdrAgent> = {}): HerdrAgent {
   return {
@@ -97,6 +98,7 @@ function setup(waitMs = 5_000) {
   });
   const server = serve({
     port: 0,
+    tailnet,
     store,
     refresher,
     targets: [local, remote],
@@ -210,6 +212,27 @@ test("every route with data refuses another Host", async () => {
     });
     expect([path, res.status]).toEqual([path, 403]);
   }
+});
+
+test("the tailnet user reaches the API through tailscale serve", async () => {
+  const { base } = setup();
+  const headers = {
+    Host: tailnet.host,
+    "Tailscale-User-Login": tailnet.user,
+    Origin: `https://${tailnet.host}`,
+    "Content-Type": "application/json",
+  };
+  expect((await fetch(`${base}/api/agents`, { headers })).status).toBe(200);
+  const settings = await fetch(`${base}/api/settings`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ showSubAgents: true }),
+  });
+  expect(settings.status).toBe(200);
+  const other = { ...headers, "Tailscale-User-Login": "blake@example.com" };
+  expect((await fetch(`${base}/api/agents`, { headers: other })).status).toBe(
+    403,
+  );
 });
 
 test("a refresh with wait answers when its summaries are done", async () => {

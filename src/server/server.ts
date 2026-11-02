@@ -17,7 +17,12 @@ import {
 } from "../view/view.ts";
 import { type ActionClient, handleAgentRequest } from "./actions.ts";
 import { trackActivity } from "./activity.ts";
-import { checkAction, checkHost, errorResponse } from "./checks.ts";
+import {
+  checkAction,
+  checkHost,
+  errorResponse,
+  type Tailnet,
+} from "./checks.ts";
 import {
   CONVERSATION_ACTIONS,
   type ConversationReader,
@@ -40,6 +45,8 @@ export interface DashboardOptions {
   effort: Effort;
   concurrency: number;
   stateDir: string;
+  /** Accept requests that `tailscale serve` forwards from this tailnet user. */
+  tailnet?: Tailnet;
 }
 
 export async function startDashboard(options: DashboardOptions) {
@@ -63,6 +70,7 @@ export async function startDashboard(options: DashboardOptions) {
   );
   const server = serve({
     port,
+    tailnet: options.tailnet,
     store,
     refresher,
     targets,
@@ -88,6 +96,7 @@ export const WAIT_MS = 5 * 60_000;
 
 export interface ServeOptions {
   port: number;
+  tailnet?: Tailnet;
   store: Store;
   refresher: Refresher;
   targets: herdr.Target[];
@@ -99,12 +108,14 @@ export interface ServeOptions {
 }
 
 /**
- * The HTTP server on 127.0.0.1. Every route with data checks the Host
- * header first, against DNS rebinding; see checks.ts. The pages and their
- * files hold no data.
+ * The HTTP server on 127.0.0.1, and on the tailnet through `tailscale serve`.
+ * Every route with data checks the Host header first, against DNS rebinding
+ * and other tailnet users; see checks.ts. The pages and their files hold no
+ * data.
  */
 export function serve(options: ServeOptions): Server<undefined> {
-  const { store, refresher, targets, actions, conversations } = options;
+  const { tailnet, store, refresher, targets, actions, conversations } =
+    options;
   const waitMs = options.waitMs ?? WAIT_MS;
   return Bun.serve({
     hostname: "127.0.0.1",
@@ -117,17 +128,17 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/": page,
       "/agents/:machine/:pane": conversationPage,
       "/api/state": (req, server) =>
-        checkHost(req, server.port) ?? Response.json(store.state()),
+        checkHost(req, server.port, tailnet) ?? Response.json(store.state()),
       "/api/agents": (req, server) =>
-        checkHost(req, server.port) ?? listAgents(req, store),
+        checkHost(req, server.port, tailnet) ?? listAgents(req, store),
       "/api/events": (req, server) =>
-        checkHost(req, server.port) ?? eventStream(req, server, store),
+        checkHost(req, server.port, tailnet) ?? eventStream(req, server, store),
       "/api/settings": (req, server) =>
-        checkHost(req, server.port) ??
+        checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         updateSettings(req, store),
       "/api/agents/:machine/:pane/:action": (req, server) =>
-        checkHost(req, server.port) ??
+        checkHost(req, server.port, tailnet) ??
         (CONVERSATION_ACTIONS.has(req.params.action)
           ? handleConversationRequest(
               req,
@@ -139,7 +150,7 @@ export function serve(options: ServeOptions): Server<undefined> {
             )
           : handleAgentRequest(req, req.params, store, targets, actions)),
       "/api/refresh": (req, server) =>
-        checkHost(req, server.port) ??
+        checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         startRefresh(req, server, store, refresher, targets, waitMs),
     },

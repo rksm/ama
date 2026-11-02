@@ -20,7 +20,10 @@ export const DEFAULT_URL = "http://127.0.0.1:4780";
 export const USAGE = `Usage:
   herdr-dashboard [--session NAME] [--port N] [--effort none|low|medium|high]
                   [--concurrency N] [--stale-days N] [--state-dir DIR]
-      Runs the dashboard server on 127.0.0.1.
+                  [--tailnet-host HOST --tailnet-user LOGIN]
+      Runs the dashboard server on 127.0.0.1. With the tailnet flags, it also
+      takes requests that \`tailscale serve\` forwards for HOST, but only from
+      the Tailscale login LOGIN.
 
   herdr-dashboard agents [FILTERS] [--format md|json] [--url URL]
       Prints the agents as the page shows them.

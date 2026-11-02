@@ -43,6 +43,28 @@ in
       example = "none";
       description = "The Codex reasoning effort for summaries. Null uses the dashboard's default.";
     };
+    # `tailscale serve` needs root or the Tailscale operator, so the host's
+    # NixOS config runs it, not this module.
+    tailnet = lib.mkOption {
+      type = lib.types.nullOr (
+        lib.types.submodule {
+          options = {
+            host = lib.mkOption {
+              type = lib.types.str;
+              example = "storm.example.ts.net";
+              description = "The name that `tailscale serve` answers on, with a port other than 443.";
+            };
+            user = lib.mkOption {
+              type = lib.types.str;
+              example = "robert@example.com";
+              description = "The only Tailscale login that may use the dashboard.";
+            };
+          };
+        }
+      );
+      default = null;
+      description = "Also take requests that `tailscale serve` forwards from the tailnet. Null takes requests on 127.0.0.1 only.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -53,7 +75,12 @@ in
       Unit.Description = "Herdr dashboard";
       Service = {
         ExecStart = lib.escapeShellArgs (
-          [ (lib.getExe cfg.package) ] ++ lib.cli.toCommandLineGNU { } { inherit (cfg) session port effort; }
+          [ (lib.getExe cfg.package) ]
+          ++ lib.cli.toCommandLineGNU { } {
+            inherit (cfg) session port effort;
+            tailnet-host = cfg.tailnet.host or null;
+            tailnet-user = cfg.tailnet.user or null;
+          }
         );
         Restart = "on-failure";
         RestartSec = 5;

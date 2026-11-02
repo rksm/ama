@@ -12,7 +12,7 @@ The dashboard replaces a one-off page that an agent wrote by hand: [[file:~/Docu
 - Never run bare ~herdr~: it starts the TUI.
 - Never send input to, close, or restart anything in Robert's running Herdr session (~storm~) or on agent-1 while you build or test. Tests use a throwaway named session.
 - Never run ~herdr server stop~ except for your own test session.
-- Bind the server to ~127.0.0.1~ only.
+- Bind the server to ~127.0.0.1~ only. Robert's other machines reach it through ~tailscale serve~ (see [[*Tailscale]]).
 - Deploy the NixOS change only after Robert confirms it.
 - Follow Robert's global ~CLAUDE.md~: simple design, little code, plain language.
 
@@ -84,7 +84,7 @@ Lessons from the one-off page:
 
 ** Server and configuration
 
-- Flags, each with an environment variable: ~--session~ (default: Herdr's own resolution), ~--port~ (pick a free default), ~--effort~ (default ~low~), ~--concurrency~ (default 6), ~--stale-days~ (default 7), ~--state-dir~ (default =~/.local/state/herdr-dashboard=).
+- Flags, each with an environment variable: ~--session~ (default: Herdr's own resolution), ~--port~ (pick a free default), ~--effort~ (default ~low~), ~--concurrency~ (default 6), ~--stale-days~ (default 7), ~--state-dir~ (default =~/.local/state/herdr-dashboard=), ~--tailnet-host~ and ~--tailnet-user~ (default: none, see [[*Tailscale]]).
 - Targets: the local session plus every enabled saved machine. Show an unreachable machine as a banner with its error, and retry with backoff.
 
 ** Live state
@@ -198,7 +198,7 @@ Actions work for remote agents too, through the bridge.
 
 Protect the actions. A page on another site can send requests to ~localhost~, and a prompt runs code as Robert:
 - Accept actions only as POST with a JSON body.
-- Check that ~Host~ is ~127.0.0.1:<port>~ or ~localhost:<port>~, and that ~Origin~ matches it.
+- Check that ~Host~ is ~127.0.0.1:<port>~ or ~localhost:<port>~, or the tailnet name with Robert's login (see [[*Tailscale]]), and that ~Origin~ matches it.
 - Send no CORS headers.
 
 ** Agent conversation page
@@ -254,7 +254,7 @@ Later, in this order: prompting and answering dialogs from the page (shared with
 | GET | ~/api/agents/<machine>/<pane>/conversation?before=<offset>~ | the page of entries that ends before ~offset~: ~{entries, before}~, with ~before~ null at the file's start |
 | GET | ~/api/agents/<machine>/<pane>/entry?at=<offset>~ | the entries of one transcript line in full |
 
-Every route with data checks the ~Host~ header first, so a page cannot read it through DNS rebinding. The page and its files hold no data. The routes that change something also check ~Origin~ and take only JSON (see [[*Agent actions]]).
+Every route with data checks the ~Host~ header first, so a page cannot read it through DNS rebinding, and only Robert gets in from the tailnet. The page and its files hold no data. The routes that change something also check ~Origin~ and take only JSON (see [[*Agent actions]]).
 
 Names:
 - A machine is its ID or its label. Saved machines have long hexadecimal IDs, so the CLI and the JSON use labels, such as ~agent-1~. This machine is ~local~ or its host name.
@@ -298,7 +298,7 @@ The executable that runs the server is also the CLI for agents. Without a comman
 
 ** NixOS service
 
-- The flake exports a home-manager module with options for ~enable~, ~session~, ~port~, ~effort~, and ~package~.
+- The flake exports a home-manager module with options for ~enable~, ~session~, ~port~, ~effort~, ~tailnet~, and ~package~.
 - The module also puts the package on Robert's ~PATH~, for the CLI.
 - It runs the server as a systemd user service. The service must find ~herdr~, ~codex~ and ~ssh~, and use Robert's SSH config and Codex login.
 - Wire it into =/etc/nixos= for storm only:
@@ -306,6 +306,16 @@ The executable that runs the server is also the CLI for agents. Without a comman
   2. Enable the module in storm's home configuration with ~session = "storm"~.
   3. Show Robert the diff.
   4. Deploy only after he confirms.
+
+** Tailscale
+
+Robert opens the dashboard from his other machines at =https://storm.example.ts.net=. storm is on the ~example.org~ tailnet, which has other users and tagged devices, and a prompt runs code as Robert. So only Robert's Tailscale login gets in.
+
+- ~tailscale serve~ on storm forwards HTTPS on port 443 to ~127.0.0.1:4780~. The server still listens on ~127.0.0.1~ only.
+- ~tailscale serve~ keeps the ~Host~ header, with its port when it is not 443. It sets ~Tailscale-User-Login~ to the sender's login and replaces any such header that the sender sent. Tagged devices get none.
+- The server takes a request with ~Host~ ~--tailnet-host~ only when ~Tailscale-User-Login~ is ~--tailnet-user~. A DNS-rebinding page sends its own name as ~Host~, so a made-up login header does not get it in.
+- Actions from the tailnet come with the ~Origin~ ~https://<tailnet host>~.
+- The home-manager module passes both flags from its ~tailnet~ option, ~{ host, user }~. ~tailscale serve~ needs root, so storm's NixOS config runs it as a system service.
 
 ** herdr-overview skill
 
@@ -339,7 +349,7 @@ Commit after each step and push to the private repo.
 
 * Out of scope
 
-- Network access beyond ~localhost~, and login.
+- Network access beyond ~localhost~ and ~tailscale serve~, and login.
 - Creating or closing workspaces, tabs, or panes.
 - Automatic AI runs.
 - A history of past summaries.

@@ -8,6 +8,7 @@ import { DEFAULT_EFFORT, EFFORTS, type Effort } from "./ai/summary.ts";
 import { runCli, USAGE } from "./cli.ts";
 import { errorMessage } from "./herdr/client.ts";
 import { localTarget, savedMachineTargets } from "./herdr/targets.ts";
+import type { Tailnet } from "./server/checks.ts";
 import { startDashboard } from "./server/server.ts";
 
 const args = process.argv.slice(2);
@@ -45,6 +46,15 @@ const stateDir =
   values["state-dir"] ??
   env.HERDR_DASHBOARD_STATE_DIR ??
   join(homedir(), ".local", "state", "herdr-dashboard");
+const tailnetHost = values["tailnet-host"] ?? env.HERDR_DASHBOARD_TAILNET_HOST;
+const tailnetUser = values["tailnet-user"] ?? env.HERDR_DASHBOARD_TAILNET_USER;
+let tailnet: Tailnet | undefined;
+if (tailnetHost || tailnetUser) {
+  if (!tailnetHost || !tailnetUser) {
+    throw new Error("--tailnet-host and --tailnet-user go together");
+  }
+  tailnet = { host: tailnetHost, user: tailnetUser };
+}
 
 // A broken machine list must not take this machine's agents down with it.
 const machines = await savedMachineTargets().catch((err) => {
@@ -59,6 +69,7 @@ const dashboard = await startDashboard({
   effort,
   concurrency,
   stateDir,
+  tailnet,
 });
 console.log(
   `herdr-dashboard: ${dashboard.url} (${targets.map((t) => t.label).join(", ")})`,
@@ -92,6 +103,8 @@ function serverFlags(args: string[]) {
         concurrency: { type: "string" },
         "stale-days": { type: "string" },
         "state-dir": { type: "string" },
+        "tailnet-host": { type: "string" },
+        "tailnet-user": { type: "string" },
         help: { type: "boolean", short: "h" },
       },
     }).values;
