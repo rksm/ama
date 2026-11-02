@@ -43,9 +43,11 @@ const NO_TRANSCRIPT: Transcript = {
   firstPrompt: null,
 };
 
+/** `signal` stops the read early, as the server's stop does. */
 export async function readTranscript(
   agent: Agent,
   ssh: Ssh,
+  signal?: AbortSignal,
 ): Promise<Transcript> {
   const session = agent.agent_session;
   const format = session && FORMATS[session.agent];
@@ -86,12 +88,20 @@ ${tail}`;
     stdin: new Blob([script]),
     stdout: "pipe",
     stderr: "pipe",
+    // A stuck remote command would otherwise hold a refresh slot for good.
+    timeout: READ_TIMEOUT_MS,
+    signal,
   });
   const [text, stderr, code] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
     proc.exited,
   ]);
+  if (proc.signalCode) {
+    throw new Error(
+      `reading the transcript took more than ${READ_TIMEOUT_MS / 1000} s, or the server stopped`,
+    );
+  }
   if (code === 1) return NO_TRANSCRIPT;
   if (code !== 0) {
     throw new Error(
@@ -101,18 +111,22 @@ ${tail}`;
 
   const split = text.indexOf(`\n${TAIL_START}\n`);
   const messages = format.parse(parseLines(text.slice(split + 1)));
-  const excerpt = buildExcerpt(messages);
   const first = format
     .parse(parseLines(text.slice(0, Math.max(split, 0))))
     .find((m) => m.role === "user");
-  const firstPrompt = first ? clip(first.text, PROMPT_CHARS) : null;
+  // The excerpt keeps the last few prompts. The first one needs no second copy when it is one of them.
+  const kept = messages.filter((m) => m.role === "user").slice(-PROMPT_COUNT);
+  const inExcerpt = kept.some(
+    (m) => m.text === first?.text && m.time === first.time,
+  );
   return {
     lastActivity: latestTime(messages),
-    excerpt,
-    firstPrompt:
-      firstPrompt && !excerpt?.includes(firstPrompt) ? firstPrompt : null,
+    excerpt: buildExcerpt(messages),
+    firstPrompt: first && !inExcerpt ? clip(first.text, PROMPT_CHARS) : null,
   };
 }
+
+const READ_TIMEOUT_MS = 30_000;
 
 // The first prompt sits within the first 8 kB of every transcript on storm.
 const HEAD_BYTES = 256_000;

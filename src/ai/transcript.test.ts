@@ -129,13 +129,14 @@ test("a long session keeps its first prompt beside the excerpt", async () => {
     const prompts = ["Move the GmbH seat to Berlin.", "a", "b", "c", "d"];
     const lines = prompts.flatMap((p, i) => [
       entry("user", p, i),
-      entry("assistant", `Reply ${i}`, i),
+      // A reply that quotes the first prompt does not hold the prompt itself.
+      entry("assistant", `Reply ${i}: Move the GmbH seat to Berlin.`, i),
     ]);
     await Bun.write(join(dir, `${id}.jsonl`), lines.join("\n"));
     const claude = agent("claude", "id", id);
     const t = await readTranscript(claude, ["env", `HOME=${home}`]);
     expect(t.firstPrompt).toBe("Move the GmbH seat to Berlin.");
-    expect(t.excerpt).not.toContain("Berlin");
+    expect(t.excerpt).not.toContain("User:\nMove the GmbH");
     expect(t.excerpt).toContain("User:\nb");
   } finally {
     await rm(home, { recursive: true, force: true });
@@ -267,4 +268,15 @@ test("excerpt: never keeps a URL cut short", () => {
 
 test("excerpt: nothing to show", () => {
   expect(buildExcerpt([])).toBeNull();
+});
+
+test("an abort ends a transcript read that hangs", async () => {
+  const claude = agent("claude", "id", "11111111-1111-4111-8111-111111111111");
+  // Stands in for an SSH session whose remote command never returns.
+  const stuck = ["sh", "-c", "exec sleep 30", "stuck-ssh"];
+  const start = performance.now();
+  await expect(
+    readTranscript(claude, stuck, AbortSignal.timeout(100)),
+  ).rejects.toThrow("or the server stopped");
+  expect(performance.now() - start).toBeLessThan(5_000);
 });
