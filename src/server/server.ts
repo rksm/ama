@@ -31,7 +31,7 @@ export async function startDashboard(options: DashboardOptions) {
   const { targets, port, staleDays, effort, concurrency } = options;
   const file = savedFile(options.stateDir);
   const store = new Store(staleDays, targets, await loadSaved(file));
-  const save = saver(file, () => store.saved());
+  const { save, flushed } = saver(file, () => store.saved());
   // Listens before the first snapshot, so it sees every agent arrive.
   const stopTracking = trackActivity(store, targets);
   const refresher = new Refresher(store, targets, {
@@ -77,11 +77,13 @@ export async function startDashboard(options: DashboardOptions) {
 
   return {
     url: server.url,
-    stop() {
+    /** Stops everything and waits for a summary that is being saved. */
+    async stop() {
       for (const follower of followers) follower.stop();
       refresher.stop();
       stopTracking();
       server.stop(true);
+      await flushed();
     },
   };
 }

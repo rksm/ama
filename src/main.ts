@@ -64,8 +64,8 @@ console.log(
 );
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.on(signal, () => {
-    dashboard.stop();
+  process.on(signal, async () => {
+    await dashboard.stop();
     process.exit(0);
   });
 }

@@ -150,7 +150,7 @@ afterAll(async () => {
   rmSync(FAKE_AGENT, { force: true });
   rmSync(STATE_DIR, { recursive: true, force: true });
   sse.abort();
-  dashboard?.stop();
+  await dashboard?.stop();
   await herdr("server", "stop").catch(() => {});
   server?.kill();
   await server?.exited;

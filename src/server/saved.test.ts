@@ -42,16 +42,13 @@ test("saves write the newest data, one write at a time", async () => {
   await withDir(async (dir) => {
     const file = join(dir, "state", "summaries.json");
     let data = saved("first");
-    const save = saver(file, () => data);
+    const { save, flushed } = saver(file, () => data);
     save();
     data = saved("second");
     save();
     data = saved("third");
     save();
-    for (let i = 0; i < 50 && !(await Bun.file(file).exists()); i++) {
-      await Bun.sleep(5);
-    }
-    await Bun.sleep(50);
+    await flushed();
     expect(await loadSaved(file)).toEqual(saved("third"));
     // No temporary file stays behind.
     expect(readdirSync(join(dir, "state"))).toEqual(["summaries.json"]);
@@ -66,5 +63,36 @@ test("an unreadable file is moved aside, not overwritten", async () => {
     const names = readdirSync(dir);
     expect(names).toHaveLength(1);
     expect(names[0]).toStartWith("summaries.json.corrupt-");
+  });
+});
+
+test("a file that cannot be read stops the server instead of being replaced", async () => {
+  await withDir(async (dir) => {
+    // A folder where the file should be gives a read error other than "missing".
+    const file = join(dir, "summaries.json");
+    await Bun.write(join(file, "x"), "");
+    await expect(loadSaved(file)).rejects.toThrow();
+  });
+});
+
+test("entries of the wrong shape are dropped", async () => {
+  await withDir(async (dir) => {
+    const file = join(dir, "summaries.json");
+    const good = saved("good").summaries;
+    await Bun.write(
+      file,
+      JSON.stringify({
+        summaries: {
+          ...good,
+          "local pane w1:p2": { ranAt: 1 },
+          "local pane w1:p3": {
+            ...Object.values(good)[0],
+            summary: { work: "w", next: "n", status: "maybe", links: [] },
+          },
+        },
+        lines: { "local workspace w1": { line: 1, ranAt: 1 } },
+      }),
+    );
+    expect(await loadSaved(file)).toEqual({ summaries: good, lines: {} });
   });
 });
