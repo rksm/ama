@@ -189,6 +189,9 @@ function startBridge(target: Target, message: object) {
 
   /** The error for a bridge that ended without a reply. */
   async function failure(): Promise<Error> {
+    // stdout has ended without a reply. A bridge that still runs a second later is stuck.
+    await Promise.race([proc.exited, Bun.sleep(1_000)]);
+    proc.kill();
     const code = await proc.exited;
     if (timedOut)
       return new Error(

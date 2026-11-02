@@ -60,6 +60,11 @@ test("a bridge that fails reports the last line of its stderr", async () => {
   );
 });
 
+test("a bridge that closes stdout but keeps running is killed", async () => {
+  const machine = fakeMachine(`echo 'stuck' >&2; exec 1>&-; exec sleep 30`);
+  await expect(request(machine, "ping")).rejects.toThrow("stuck");
+});
+
 test("a subscription passes on events until Herdr ends it", async () => {
   const machine = fakeMachine(`
     echo '{"id":"subscribe","result":{"type":"subscription_started"}}'
