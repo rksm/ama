@@ -644,7 +644,8 @@ byId("rows").addEventListener("click", async (e) => {
   if (!machine || !pane) return;
   if (action === "open") return openPanel(machine, pane);
   const error = await act(machine, pane, "focus");
-  byId("notice").textContent = error ? `Focus failed: ${error}` : "";
+  // A success leaves the notice alone: it may hold a failed send that Robert has not read yet.
+  if (error) byId("notice").textContent = `Focus failed: ${error}`;
 });
 
 byId("panel-close").addEventListener("click", closePanel);
