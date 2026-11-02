@@ -1,6 +1,6 @@
 // The HTTP server: the pages, the full state, the page's view as JSON, the
-// SSE stream of changes, the agent actions and conversations, and the
-// refreshes.
+// SSE stream of changes, the agent actions and conversations, the statuses
+// set by hand, and the refreshes.
 
 import type { Server } from "bun";
 import type { Effort } from "../ai/summary.ts";
@@ -11,11 +11,12 @@ import page from "../page/index.html";
 import {
   type Filters,
   findMachine,
+  MANUAL_STATUSES,
   parseFilters,
   unknownNames,
   viewJson,
 } from "../view/view.ts";
-import { type ActionClient, handleAgentRequest } from "./actions.ts";
+import { type ActionClient, findAgent, handleAgentRequest } from "./actions.ts";
 import { trackActivity } from "./activity.ts";
 import {
   checkAction,
@@ -36,7 +37,13 @@ import {
   UnknownTarget,
 } from "./refresh.ts";
 import { loadSaved, savedFile, saver } from "./saved.ts";
-import { type Change, type State, Store } from "./state.ts";
+import {
+  type Change,
+  type ManualStatus,
+  type State,
+  Store,
+  summaryKey,
+} from "./state.ts";
 
 export interface DashboardOptions {
   targets: herdr.Target[];
@@ -76,6 +83,7 @@ export async function startDashboard(options: DashboardOptions) {
     targets,
     actions: herdr,
     conversations: transcripts,
+    save,
   });
 
   return {
@@ -104,6 +112,8 @@ export interface ServeOptions {
   actions: ActionClient;
   /** The transcript reads of the conversation routes. */
   conversations: ConversationReader;
+  /** Saves the store's summaries and statuses set by hand. */
+  save: () => void;
   waitMs?: number;
 }
 
@@ -114,7 +124,7 @@ export interface ServeOptions {
  * data.
  */
 export function serve(options: ServeOptions): Server<undefined> {
-  const { tailnet, store, refresher, targets, actions, conversations } =
+  const { tailnet, store, refresher, targets, actions, conversations, save } =
     options;
   const waitMs = options.waitMs ?? WAIT_MS;
   return Bun.serve({
@@ -149,6 +159,11 @@ export function serve(options: ServeOptions): Server<undefined> {
               conversations,
             )
           : handleAgentRequest(req, req.params, store, targets, actions)),
+      // Bun picks this route over the one above for /status.
+      "/api/agents/:machine/:pane/status": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        setManualStatus(req, req.params, store, targets, save),
       "/api/refresh": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
@@ -265,6 +280,31 @@ async function updateSettings(req: Request, store: Store): Promise<Response> {
   }
   store.setShowSubAgents(body.showSubAgents);
   return Response.json({ showSubAgents: body.showSubAgents });
+}
+
+/**
+ * Sets the agent's status by hand: `{status}`, one of MANUAL_STATUSES. It
+ * holds until the agent's next summary. The SSE stream tells every page.
+ */
+async function setManualStatus(
+  req: Request,
+  path: { machine: string; pane: string },
+  store: Store,
+  targets: herdr.Target[],
+  save: () => void,
+): Promise<Response> {
+  const status = (await req.json().catch(() => undefined))?.status;
+  if (!MANUAL_STATUSES.includes(status)) {
+    return errorResponse(400, `status must be ${MANUAL_STATUSES.join(", ")}`);
+  }
+  const found = findAgent(path, store, targets);
+  if (!found) return errorResponse(404, "no such agent");
+  store.setManualStatus(
+    summaryKey(found.target.id, found.agent.herdr),
+    status as ManualStatus,
+  );
+  save();
+  return Response.json({ status });
 }
 
 /** Sends the full state, then each change, as Server-Sent Events. */

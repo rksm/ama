@@ -127,6 +127,7 @@ function setup() {
     targets: [local, remote],
     actions: {} as ActionClient,
     conversations: reader,
+    save: () => {},
   });
   stop = () => server.stop(true);
   const base = `http://127.0.0.1:${server.port}/api/agents`;

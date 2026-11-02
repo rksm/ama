@@ -147,6 +147,8 @@ The page shows five statuses:
 
 Herdr's state wins while it is ~blocked~ or ~working~. For ~idle~, ~done~ and ~unknown~ agents, show the AI status. Before an agent has a summary, show its Herdr state and "not summarized". Always show the raw Herdr state as a small badge.
 
+The AI sometimes gets the status wrong, and it cannot see what Robert did outside the transcript. So Robert can set the status by hand: a click on a row's status badge opens a menu with Needs you, In progress, and Done. A status set by hand wins over Herdr's state and the AI status, until the agent's next summary replaces it. A refresh that skips the agent keeps it. The row marks it "set by hand", and the workspace line gets it in place of the AI status.
+
 ** AI summaries
 
 AI work runs only on a refresh request: a Refresh button on the page, or ~POST /api/refresh~ from the CLI's ~refresh~ command. Nothing calls Codex on its own.
@@ -187,6 +189,7 @@ Output per workspace: one line. A second, cheap Codex call writes it from the ag
 - Key each summary by machine plus agent session (~agent_session.value~). For an agent without a session reference, use machine plus pane ID.
 - Store with each summary: the time it ran, the agent's last activity at that time, its ~state_change_seq~, the effort, and the run time.
 - A summary is outdated when the agent's last activity is newer than the stored one.
+- Store the statuses set by hand in the same file, with the same key.
 
 ** Agent actions
 
@@ -248,6 +251,7 @@ Later, in this order: prompting and answering dialogs from the page (shared with
 | POST | ~/api/agents/<machine>/<pane>/prompt~ | ~{text}~ |
 | POST | ~/api/agents/<machine>/<pane>/keys~ | ~{keys}~ |
 | POST | ~/api/agents/<machine>/<pane>/focus~ | |
+| POST | ~/api/agents/<machine>/<pane>/status~ | ~{status}~: ~needs_you~, ~in_progress~, or ~done~, set by hand until the agent's next summary |
 | GET | ~/api/agents/<machine>/<pane>/close~ | the close target ~{agent, session, tab, workspace}~, where ~tab~ and ~workspace~ are the IDs that close with the pane or null, and for the confirmation the ~pane~, ~name~, ~work~, ~title~, ~tabLabel~, and ~workspaceLabel~ |
 | POST | ~/api/agents/<machine>/<pane>/close~ | ~{agent, session, tab, workspace}~ as the GET returned; 409 when any of them changed |
 | GET | ~/agents/<machine>/<pane>~ | the agent's conversation page |
@@ -283,7 +287,7 @@ Filters, the same in the page's URL, in ~GET /api/agents~, in ~POST /api/refresh
 - ~subAgentsHidden~: the server does not track hidden sub-agents, so no view lists them.
 - ~machines~: each machine with its status, error, and next retry.
 - ~workspaces~: the workspaces of the shown agents, with their AI lines.
-- ~groups~: the page's groups, each with its label, counts, and agents. With ~group=none~, one group without a label holds all agents. Each agent has its name, its tab label (~tabLabel~), its session reference (~session~: ~agent~, ~kind~, and ~value~, or null), the merged status, Herdr's state, work, next, links, last activity, the stale and outdated marks, the progress, and the last refresh error.
+- ~groups~: the page's groups, each with its label, counts, and agents. With ~group=none~, one group without a label holds all agents. Each agent has its name, its tab label (~tabLabel~), its session reference (~session~: ~agent~, ~kind~, and ~value~, or null), the merged status, the status set by hand (~manualStatus~, or null), Herdr's state, work, next, links, last activity, the stale and outdated marks, the progress, and the last refresh error.
 
 ~POST /api/refresh~ without ~wait~ answers 202 at once with the number of queued agents. With ~wait: true~, it answers when the refresh is done: its agents and its workspace lines, also those it joined from an earlier refresh. It waits at most 5 minutes. The answer is ~{queued, done, view}~, with the view for the filters in the query. It is 200 when the refresh is done and 202 with ~done: false~ when the wait ran out. The refresh goes on after the wait ends or the client leaves.
 

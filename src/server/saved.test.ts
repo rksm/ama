@@ -27,6 +27,7 @@ const saved = (work: string): Saved => ({
     },
   },
   lines: {},
+  manualStatuses: { "local pane w1:p1": "needs_you" },
 });
 
 test("a missing file means no summaries", async () => {
@@ -34,6 +35,7 @@ test("a missing file means no summaries", async () => {
     expect(await loadSaved(join(dir, "summaries.json"))).toEqual({
       summaries: {},
       lines: {},
+      manualStatuses: {},
     });
   });
 });
@@ -59,7 +61,11 @@ test("an unreadable file is moved aside, not overwritten", async () => {
   await withDir(async (dir) => {
     const file = join(dir, "summaries.json");
     await Bun.write(file, '{"summaries": {"half');
-    expect(await loadSaved(file)).toEqual({ summaries: {}, lines: {} });
+    expect(await loadSaved(file)).toEqual({
+      summaries: {},
+      lines: {},
+      manualStatuses: {},
+    });
     const names = readdirSync(dir);
     expect(names).toHaveLength(1);
     expect(names[0]).toStartWith("summaries.json.corrupt-");
@@ -91,8 +97,29 @@ test("entries of the wrong shape are dropped", async () => {
           },
         },
         lines: { "local workspace w1": { line: 1, ranAt: 1 } },
+        manualStatuses: {
+          "local pane w1:p1": "done",
+          "local pane w1:p2": "working",
+        },
       }),
     );
-    expect(await loadSaved(file)).toEqual({ summaries: good, lines: {} });
+    expect(await loadSaved(file)).toEqual({
+      summaries: good,
+      lines: {},
+      manualStatuses: { "local pane w1:p1": "done" },
+    });
+  });
+});
+
+test("a file from before manual statuses loads", async () => {
+  await withDir(async (dir) => {
+    const file = join(dir, "summaries.json");
+    const { summaries } = saved("old");
+    await Bun.write(file, JSON.stringify({ summaries, lines: {} }));
+    expect(await loadSaved(file)).toEqual({
+      summaries,
+      lines: {},
+      manualStatuses: {},
+    });
   });
 });

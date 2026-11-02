@@ -37,6 +37,7 @@ function agent(
     tabLabel: null,
     lastActivity: NOW - HOUR,
     summary: null,
+    manualStatus: null,
     outdated: false,
     progress: null,
     error: null,
@@ -132,6 +133,21 @@ test("Herdr's blocked and working win over the AI status", () => {
     "done",
   );
   expect(statusOf(agent("w1:p1"))).toBe("unsummarized");
+});
+
+test("a status set by hand wins over Herdr and the AI", () => {
+  expect(
+    statusOf(
+      agent(
+        "w1:p1",
+        { agent_status: "blocked" },
+        { summary: summary("needs_you"), manualStatus: "done" },
+      ),
+    ),
+  ).toBe("done");
+  expect(statusOf(agent("w1:p1", {}, { manualStatus: "in_progress" }))).toBe(
+    "in_progress",
+  );
 });
 
 test("the default view shows every agent, newest first", () => {
@@ -341,6 +357,7 @@ test("the JSON names agents and workspaces by machine label", () => {
     name: null,
     agent: "claude",
     status: "done",
+    manualStatus: null,
     herdrStatus: "idle",
     title: null,
     session: null,

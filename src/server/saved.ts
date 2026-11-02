@@ -4,7 +4,12 @@
 import { mkdir, open, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { STATUSES } from "../ai/summary.ts";
-import type { Saved, StoredLine, StoredSummary } from "./state.ts";
+import type {
+  ManualStatus,
+  Saved,
+  StoredLine,
+  StoredSummary,
+} from "./state.ts";
 
 export function savedFile(stateDir: string): string {
   return join(stateDir, "summaries.json");
@@ -18,7 +23,7 @@ export function savedFile(stateDir: string): string {
  * dropped.
  */
 export async function loadSaved(file: string): Promise<Saved> {
-  const empty: Saved = { summaries: {}, lines: {} };
+  const empty: Saved = { summaries: {}, lines: {}, manualStatuses: {} };
   let text: string;
   try {
     text = await readFile(file, "utf8");
@@ -34,6 +39,10 @@ export async function loadSaved(file: string): Promise<Saved> {
     return {
       summaries: keep(saved.summaries, isStoredSummary),
       lines: keep(saved.lines, isStoredLine),
+      // Files from before manual statuses have none.
+      manualStatuses: isRecord(saved.manualStatuses)
+        ? keep(saved.manualStatuses, isManualStatus)
+        : {},
     };
   } catch (err) {
     const aside = `${file}.corrupt-${Date.now()}`;
@@ -108,6 +117,10 @@ function isStoredSummary(value: unknown): value is StoredSummary {
     STATUSES.includes(v.summary.status) &&
     Array.isArray(v.summary.links)
   );
+}
+
+function isManualStatus(value: unknown): value is ManualStatus {
+  return STATUSES.includes(value as ManualStatus);
 }
 
 function isStoredLine(value: unknown): value is StoredLine {

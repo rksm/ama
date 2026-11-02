@@ -41,10 +41,15 @@ export interface StoredLine {
 /** A refresh of one agent or one workspace line: waiting for a slot, or running. */
 export type Progress = "queued" | "running";
 
+/** A status that Robert sets by hand. The agent's next summary replaces it. */
+export type ManualStatus = AgentSummary["status"];
+
 /** The saved part of the store: the summaries file. */
 export interface Saved {
   summaries: Record<string, StoredSummary>;
   lines: Record<string, StoredLine>;
+  /** By summary key. */
+  manualStatuses: Record<string, ManualStatus>;
 }
 
 export interface WorkspaceView {
@@ -69,6 +74,7 @@ export interface AgentView {
    */
   lastActivity: number | null;
   summary: StoredSummary | null;
+  manualStatus: ManualStatus | null;
   /** The agent did something after its summary ran. */
   outdated: boolean;
   progress: Progress | null;
@@ -161,6 +167,7 @@ export class Store {
   private showSubAgents = false;
   private readonly summaries: Map<string, StoredSummary>;
   private readonly lines: Map<string, StoredLine>;
+  private readonly manualStatuses: Map<string, ManualStatus>;
   /** Runs and failures, by summary key or line key. */
   private readonly progress = new Map<string, Progress>();
   private readonly errors = new Map<string, string>();
@@ -168,10 +175,11 @@ export class Store {
   constructor(
     readonly staleDays: number,
     targets: { id: string; label: string }[],
-    saved: Saved = { summaries: {}, lines: {} },
+    saved: Saved = { summaries: {}, lines: {}, manualStatuses: {} },
   ) {
     this.summaries = new Map(Object.entries(saved.summaries));
     this.lines = new Map(Object.entries(saved.lines));
+    this.manualStatuses = new Map(Object.entries(saved.manualStatuses));
     for (const { id, label } of targets) {
       const info: TargetInfo = {
         id,
@@ -226,6 +234,7 @@ export class Store {
     return {
       summaries: Object.fromEntries(this.summaries),
       lines: Object.fromEntries(this.lines),
+      manualStatuses: Object.fromEntries(this.manualStatuses),
     };
   }
 
@@ -255,7 +264,13 @@ export class Store {
 
   setSummary(key: string, summary: StoredSummary): void {
     this.summaries.set(key, summary);
+    this.manualStatuses.delete(key);
     this.errors.delete(key);
+    this.rebuild(key);
+  }
+
+  setManualStatus(key: string, status: ManualStatus): void {
+    this.manualStatuses.set(key, status);
     this.rebuild(key);
   }
 
@@ -365,6 +380,7 @@ export class Store {
       tabLabel: this.entry(targetId).tabs.get(herdr.tab_id) ?? null,
       lastActivity,
       summary,
+      manualStatus: this.manualStatuses.get(key) ?? null,
       outdated: isOutdated(summary, lastActivity, herdr.state_change_seq),
       progress: this.progress.get(key) ?? null,
       error: this.errors.get(key) ?? null,

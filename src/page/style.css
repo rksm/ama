@@ -377,6 +377,43 @@ td .tab {
   color: var(--muted);
   background: var(--surface-2);
 }
+/* A row's status badge opens the status menu. */
+button.badge {
+  font-family: inherit;
+  border: 0;
+  cursor: pointer;
+}
+button.badge:hover {
+  outline: 1px solid currentColor;
+}
+/* Above the table. main.ts sets top and left. */
+.status-menu {
+  position: absolute;
+  inset: auto;
+  margin: 0;
+  padding: 6px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
+}
+/* Not on .status-menu itself: that would beat the browser's rule that hides a closed popover. */
+.status-menu:popover-open {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.status-menu .badge {
+  padding: 3px 10px;
+}
+@media (pointer: coarse) {
+  .status-menu .badge {
+    min-height: 44px;
+  }
+}
+
 .tag {
   display: inline-block;
   font-size: 11px;

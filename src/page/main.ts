@@ -21,6 +21,7 @@ import {
   findMachine,
   findWorkspace,
   type Group,
+  MANUAL_STATUSES,
   PRESETS,
   parseFilters,
   presetOf,
@@ -234,7 +235,7 @@ function rowHtml(row: Row): string {
       ? `<span class="tag">${esc(herdr.agent)}</span>`
       : "";
   return `<tr class="${classes}" data-key="${esc(`agent ${id}`)}">
-    <td data-label="Status">${badge(row.status)}<span class="tag" title="Herdr state">${esc(herdr.agent_status)}</span></td>
+    <td data-label="Status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" popovertarget="status-menu" data-act="status" ${ids}>${STATUS[row.status].label}</button><span class="tag" title="Herdr state">${esc(herdr.agent_status)}</span>${row.agent.manualStatus ? `<span class="tag" title="The next summary replaces it">set by hand</span>` : ""}</td>
     <td data-label="Workspace">${esc(row.workspaceLabel)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}${row.agent.tabLabel ? `<span class="tab" title="Tab">${esc(row.agent.tabLabel)}</span>` : ""}</td>
     <td data-label="Pane" class="pane">${copyButton("copy-pane", id, "Copy pane ID", herdr.pane_id, `<code>${esc(herdr.pane_id)}</code>`)}${sessionLine}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}</td>
     <td data-label="What it works on">${work}</td>
@@ -459,6 +460,7 @@ function render(animate = false): void {
     const selector = `[data-act="${CSS.escape(focused.act)}"][data-id="${CSS.escape(focused.id)}"]`;
     byId("rows").querySelector<HTMLElement>(selector)?.focus();
   }
+  placeStatusMenu();
   updatePanel();
 
   const counts = countStatuses(table.rows);
@@ -657,7 +659,7 @@ function agentUrl(machine: string, pane: string, action: string): string {
 async function act(
   machine: string,
   pane: string,
-  action: "prompt" | "keys" | "focus" | "close",
+  action: "prompt" | "keys" | "focus" | "close" | "status",
   body: object = {},
 ): Promise<string | undefined> {
   try {
@@ -780,6 +782,7 @@ byId("rows").addEventListener("click", async (e) => {
   if (action === "refresh") {
     return refresh({ scope: "agent", machine, pane_id: pane });
   }
+  if (action === "status") return aimStatusMenu(machine, pane);
   const error = await act(machine, pane, "focus");
   // A success leaves the notice alone: it may hold a failed send that Robert has not read yet.
   if (error) byId("notice").textContent = `Focus failed: ${error}`;
@@ -804,6 +807,63 @@ async function copy(button: HTMLElement): Promise<void> {
 }
 
 byId("refresh-all").addEventListener("click", () => refresh({ scope: "all" }));
+
+// ---------------------------------------------------------------------------
+// Setting a status by hand. A click on a row's status badge opens a menu of
+// the statuses the AI gives. The badge is the menu's popovertarget, so the
+// browser opens and closes the menu. The menu lives outside the table, like
+// the panel, so a live update does not close it; each render moves it under
+// its agent's new badge.
+
+const statusMenu = byId("status-menu");
+statusMenu.innerHTML = MANUAL_STATUSES.map(
+  (s) =>
+    `<button type="button" class="badge s-${s}" data-status="${s}">${STATUS[s].label}</button>`,
+).join("");
+/** The agent whose status the open menu sets. */
+let statusFor: { machine: string; pane: string } | null = null;
+
+/**
+ * Runs on a badge click, before the browser toggles the menu. A click while
+ * the menu is open only closes it, as with a select.
+ */
+function aimStatusMenu(machine: string, pane: string): void {
+  if (statusMenu.matches(":popover-open")) return;
+  statusFor = { machine, pane };
+  placeStatusMenu();
+}
+
+/** Puts the open menu under its agent's badge, or closes it when the badge is gone. */
+function placeStatusMenu(): void {
+  if (!statusFor) return;
+  const id = `${statusFor.machine}/${statusFor.pane}`;
+  const badge = byId("rows").querySelector(
+    `[data-act="status"][data-id="${CSS.escape(id)}"]`,
+  );
+  if (!badge) {
+    statusMenu.hidePopover();
+    return;
+  }
+  const rect = badge.getBoundingClientRect();
+  statusMenu.style.top = `${rect.bottom + scrollY + 4}px`;
+  statusMenu.style.left = `${rect.left + scrollX}px`;
+}
+
+statusMenu.addEventListener("toggle", (e) => {
+  if ((e as ToggleEvent).newState === "closed") statusFor = null;
+  // A render puts the focus on a new badge, so keyboard users start in the menu.
+  else statusMenu.querySelector("button")?.focus();
+});
+
+statusMenu.addEventListener("click", async (e) => {
+  const status = (e.target as Element).closest<HTMLElement>("button")?.dataset
+    .status;
+  if (!status || !statusFor) return;
+  const { machine, pane } = statusFor;
+  statusMenu.hidePopover();
+  const error = await act(machine, pane, "status", { status });
+  if (error) byId("notice").textContent = `Setting the status failed: ${error}`;
+});
 
 // ---------------------------------------------------------------------------
 // Closing an agent ends its process, so a click only asks. The dialog names
@@ -903,8 +963,14 @@ async function refresh(request: object): Promise<void> {
 
 byId("panel-close").addEventListener("click", closePanel);
 document.addEventListener("keydown", (e) => {
-  // Escape in the close dialog cancels only the dialog.
-  if (e.key === "Escape" && panel && !closeDialog.open) closePanel();
+  // Escape in the close dialog or the status menu closes only that.
+  if (
+    e.key === "Escape" &&
+    panel &&
+    !closeDialog.open &&
+    !statusMenu.matches(":popover-open")
+  )
+    closePanel();
 });
 byId("panel-reload").addEventListener("click", loadScreen);
 byId("panel-keybuttons").addEventListener("click", (e) => {

@@ -302,9 +302,20 @@ export class Refresher {
       const collectedAt = Date.now();
       const info = store.state().targets.find((t) => t.id === target.id);
       const line = info?.workspaces.find((w) => w.id === workspaceId)?.line;
-      const summaries = (info?.agents ?? [])
-        .filter((a) => a.herdr.workspace_id === workspaceId)
-        .flatMap((a) => (a.summary ? [a.summary] : []));
+      // A status set by hand stands in for the AI's.
+      const summaries = (info?.agents ?? []).flatMap((a) =>
+        a.herdr.workspace_id === workspaceId && a.summary
+          ? [
+              {
+                ranAt: a.summary.ranAt,
+                summary: {
+                  ...a.summary.summary,
+                  status: a.manualStatus ?? a.summary.summary.status,
+                },
+              },
+            ]
+          : [],
+      );
       if (summaries.length === 0) return;
       if (!force && line && summaries.every((s) => s.ranAt <= line.ranAt)) {
         return;

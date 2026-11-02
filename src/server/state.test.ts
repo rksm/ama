@@ -319,6 +319,7 @@ test("a saved summary follows its agent session, also into another pane", () => 
   const store = new Store(7, [{ id: "local", label: "storm" }], {
     summaries: { [key]: stored(5) },
     lines: {},
+    manualStatuses: {},
   });
   store.applySnapshot("local", {
     workspaces: [],
@@ -328,6 +329,22 @@ test("a saved summary follows its agent session, also into another pane", () => 
   expect(store.agent("local", "w1:p9")?.summary?.summary.work).toBe("w");
   // Without a session reference, the pane is the key.
   expect(summaryKey("local", agent("w1:p9"))).toBe("local pane w1:p9");
+});
+
+test("a status set by hand shows until the next summary, and is saved", () => {
+  const { store, changes } = storeWithLog();
+  store.applyAgents("local", [agent("w1:p1", { agent_status: "working" })]);
+  const key = summaryKey("local", agent("w1:p1"));
+  changes.length = 0;
+
+  store.setManualStatus(key, "done");
+  expect(store.agent("local", "w1:p1")?.manualStatus).toBe("done");
+  expect(store.saved().manualStatuses).toEqual({ [key]: "done" });
+  expect(changes).toHaveLength(1);
+
+  store.setSummary(key, stored(null));
+  expect(store.agent("local", "w1:p1")?.manualStatus).toBeNull();
+  expect(store.saved().manualStatuses).toEqual({});
 });
 
 test("transcript activity moves last activity forward and marks the summary outdated", () => {

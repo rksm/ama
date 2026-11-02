@@ -10,6 +10,7 @@ import type { Link } from "../ai/summary.ts";
 import type { AgentSession } from "../herdr/client.ts";
 import type {
   AgentView,
+  ManualStatus,
   Progress,
   State,
   TargetInfo,
@@ -34,6 +35,12 @@ export const STATUS: Record<Status, { label: string; order: number }> = {
   unsummarized: { label: "Not summarized", order: 5 },
 };
 export const ALL_STATUSES = Object.keys(STATUS) as Status[];
+/** The statuses Robert can set by hand: those the AI gives. */
+export const MANUAL_STATUSES: readonly ManualStatus[] = [
+  "needs_you",
+  "in_progress",
+  "done",
+];
 
 /** The page's "Show" buttons. */
 export const PRESETS = {
@@ -53,8 +60,12 @@ export function presetOf(statuses: readonly Status[]): Preset | undefined {
   );
 }
 
-/** Herdr's state wins while it is blocked or working. Otherwise the AI status shows. */
+/**
+ * A status set by hand wins until the agent's next summary. Then Herdr's
+ * state wins while it is blocked or working. Otherwise the AI status shows.
+ */
 export function statusOf(agent: AgentView): Status {
+  if (agent.manualStatus) return agent.manualStatus;
   const herdrStatus = agent.herdr.agent_status;
   if (herdrStatus === "blocked" || herdrStatus === "working")
     return herdrStatus;
@@ -486,8 +497,10 @@ export interface AgentJson {
   name: string | null;
   /** The agent program, such as claude or codex. */
   agent: string | null;
-  /** The merged status: Herdr's state while blocked or working, else the AI status. */
+  /** The merged status: the status set by hand, else Herdr's state while blocked or working, else the AI status. */
   status: Status;
+  /** The status Robert set by hand, until the agent's next summary. */
+  manualStatus: ManualStatus | null;
   herdrStatus: string;
   /** The terminal title. Claude sets it to the session's topic. */
   title: string | null;
@@ -596,6 +609,7 @@ function agentJson(row: Row): AgentJson {
     name: herdr.name ?? null,
     agent: herdr.agent ?? null,
     status: row.status,
+    manualStatus: row.agent.manualStatus,
     herdrStatus: herdr.agent_status,
     title: herdr.terminal_title_stripped || null,
     session: herdr.agent_session

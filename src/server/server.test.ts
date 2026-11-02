@@ -96,6 +96,7 @@ function setup(waitMs = 5_000) {
     concurrency: 4,
     save: () => {},
   });
+  const saves = { count: 0 };
   const server = serve({
     port: 0,
     tailnet,
@@ -104,6 +105,7 @@ function setup(waitMs = 5_000) {
     targets: [local, remote],
     actions: {} as ActionClient,
     conversations: {} as ConversationReader,
+    save: () => saves.count++,
     waitMs,
   });
   stop = () => {
@@ -119,7 +121,7 @@ function setup(waitMs = 5_000) {
       body: JSON.stringify(body),
       signal,
     });
-  return { store, gate, base, get, post };
+  return { store, gate, base, get, post, saves };
 }
 
 const agentIds = (view: AgentsJson) =>
@@ -195,6 +197,7 @@ test("every route with data refuses another Host", async () => {
     ["/api/agents/local/w1:p1/screen", "GET"],
     ["/api/agents/local/w1:p1/close", "GET"],
     ["/api/agents/local/w1:p1/close", "POST"],
+    ["/api/agents/local/w1:p1/status", "POST"],
     ["/api/agents/local/w1:p1/live", "GET"],
     ["/api/agents/local/w1:p1/conversation?before=0", "GET"],
     ["/api/agents/local/w1:p1/entry?at=0", "GET"],
@@ -212,6 +215,34 @@ test("every route with data refuses another Host", async () => {
     });
     expect([path, res.status]).toEqual([path, 403]);
   }
+});
+
+test("POST status sets a status by hand, also over Herdr's, and saves it", async () => {
+  const { get, post, saves } = setup();
+  const res = await post("/api/agents/storm/w1:p1/status", { status: "done" });
+  expect(res.status).toBe(200);
+  expect(saves.count).toBe(1);
+  const view = (await (await get("/api/agents")).json()) as AgentsJson;
+  const row = view.groups
+    .flatMap((g) => g.agents)
+    .find((a) => a.id === "storm:w1:p1");
+  expect([row?.status, row?.manualStatus, row?.herdrStatus]).toEqual([
+    "done",
+    "done",
+    "working",
+  ]);
+  for (const [path, body, status] of [
+    ["/api/agents/storm/w1:p1/status", { status: "working" }, 400],
+    ["/api/agents/storm/w1:p1/status", {}, 400],
+    ["/api/agents/storm/w9:p1/status", { status: "done" }, 404],
+  ] as const) {
+    expect([path, body, (await post(path, body)).status]).toEqual([
+      path,
+      body,
+      status,
+    ]);
+  }
+  expect(saves.count).toBe(1);
 });
 
 test("the tailnet user reaches the API through tailscale serve", async () => {

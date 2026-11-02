@@ -309,16 +309,17 @@ const cell = (text: string) =>
 
 function statusCell(agent: AgentJson): string {
   const label = STATUS[agent.status].label;
-  // Herdr's state shows when the AI status stands in for it.
+  // Herdr's state shows when the AI status, or one set by hand, stands in for it.
   const herdr =
     agent.status === agent.herdrStatus ? "" : ` (${agent.herdrStatus})`;
+  const manual = agent.manualStatus ? ", set by hand" : "";
   const progress =
     agent.progress === "running"
       ? ", refreshing"
       : agent.progress === "queued"
         ? ", queued"
         : "";
-  return `${label}${herdr}${progress}`;
+  return `${label}${herdr}${manual}${progress}`;
 }
 
 function agentCell(agent: AgentJson): string {

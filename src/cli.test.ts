@@ -93,6 +93,7 @@ const agentJson = (patch: Partial<AgentJson>): AgentJson => ({
   name: null,
   agent: "claude",
   status: "done",
+  manualStatus: null,
   herdrStatus: "idle",
   title: null,
   session: null,
@@ -236,6 +237,28 @@ test("Markdown shows the machines, then a table per group like the page", () => 
   ).toBe(
     "Herdr agents: 2 of 3 shown. Page: http://h:1/?show=open\nSub-agents are hidden.\n\nNo agents match these filters.",
   );
+  const byHand = agentJson({
+    status: "done",
+    manualStatus: "done",
+    herdrStatus: "working",
+  });
+  expect(
+    markdown(
+      {
+        ...VIEW,
+        groups: [
+          {
+            key: "k",
+            label: null,
+            counts: counts({ done: 1 }),
+            agents: [byHand],
+          },
+        ],
+      },
+      new URL("http://h:1"),
+      0,
+    ),
+  ).toContain("| Done (working), set by hand |");
 });
 
 // ---------------------------------------------------------------------------

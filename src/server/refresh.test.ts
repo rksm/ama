@@ -39,6 +39,8 @@ const summary = (work: string): AgentSummary => ({
 class FakeAi implements RefreshClient {
   calls: string[] = [];
   inputs: SummaryInput[] = [];
+  /** The statuses each workspace line got. */
+  lineStatuses: string[][] = [];
   signals: AbortSignal[] = [];
   transcripts = new Map<string, Transcript>();
   running = 0;
@@ -82,6 +84,7 @@ class FakeAi implements RefreshClient {
     signal?: AbortSignal,
   ): Promise<string> => {
     this.calls.push(`line ${workspace} (${summaries.length})`);
+    this.lineStatuses.push(summaries.map((s) => s.status));
     await this.slot(signal);
     return `line of ${workspace}`;
   };
@@ -279,6 +282,29 @@ test("the workspace line runs once after its agents, and only for news", async (
   refresher.refresh({ scope: "all", force: false });
   await settle(ai);
   expect(ai.calls.filter((c) => !c.startsWith("transcript"))).toEqual([]);
+});
+
+test("the workspace line gets a status set by hand instead of the AI's", async () => {
+  const { store, ai, refresher } = setup([agent("w1:p1")]);
+  // A single-agent refresh writes no line.
+  refresher.refresh({
+    scope: "agent",
+    machine: "local",
+    paneId: "w1:p1",
+    force: false,
+  });
+  await settle(ai);
+  store.setManualStatus(summaryKey("local", agent("w1:p1")), "needs_you");
+  // The summary is current, so it stays, and so does the status set by hand.
+  refresher.refresh({
+    scope: "workspace",
+    machine: "local",
+    workspaceId: "w1",
+    force: false,
+  });
+  await settle(ai);
+  expect(ai.lineStatuses).toEqual([["needs_you"]]);
+  expect(store.agent("local", "w1:p1")?.manualStatus).toBe("needs_you");
 });
 
 test("an agent without a transcript is summarized from its pane", async () => {
