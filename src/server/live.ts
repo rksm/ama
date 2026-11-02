@@ -136,8 +136,12 @@ export function follow(
         MAX_RETRY_MS,
       );
       const status = reachedOnline ? "connecting" : "offline";
-      store.setStatus(target.id, status, reason, Date.now() + delay);
-      await pause(delay);
+      const retryAt = Date.now() + delay;
+      store.setStatus(target.id, status, reason, retryAt);
+      // The subscription that just closed may still call wake() when it ends.
+      while (!isStopped && Date.now() < retryAt) {
+        await pause(retryAt - Date.now());
+      }
     }
   }
 

@@ -19,11 +19,14 @@ class FakeHerdr implements HerdrClient {
   calls: string[] = [];
   /** The next subscribe calls fail with these errors. */
   failures: string[] = [];
+  /** When set, every snapshot fails with this error. */
+  snapshotFailure: string | undefined;
   onEvent = () => {};
   private endSubscription = (_reason: string) => {};
 
   async snapshot() {
     this.calls.push("snapshot");
+    if (this.snapshotFailure) throw new Error(this.snapshotFailure);
     return { workspaces: this.workspaces, agents: this.agents };
   }
 
@@ -47,7 +50,8 @@ class FakeHerdr implements HerdrClient {
       ended: ended.promise,
       close: () => {
         this.calls.push("close");
-        ended.resolve("closed");
+        // Like a killed bridge, the stream ends a moment after close().
+        setTimeout(() => ended.resolve("closed"), 1);
       },
     };
   }
@@ -185,4 +189,17 @@ test("stop during the retry wait ends the loop", async () => {
   await Bun.sleep(100);
 
   expect(herdr.calls.length).toBe(calls);
+});
+
+test("a failing read backs off, though the closed subscription ends later", async () => {
+  const herdr = new FakeHerdr();
+  herdr.snapshotFailure = "snapshot broke";
+  const { view } = start(herdr);
+
+  await Bun.sleep(200);
+
+  expect(view()?.error).toBe("snapshot broke");
+  // The waits are 10, 20, 40, and 80 ms, so at most 5 attempts fit in 200 ms.
+  const attempts = herdr.calls.filter((c) => c === "subscribe").length;
+  expect(attempts).toBeLessThanOrEqual(6);
 });

@@ -35,7 +35,7 @@ export interface TargetInfo {
   id: string;
   label: string;
   status: TargetStatus;
-  /** Why the target is offline. */
+  /** Why the last connection failed or ended. */
   error: string | null;
   /** When the next connection attempt starts, in ms since the epoch. */
   retryAt: number | null;
