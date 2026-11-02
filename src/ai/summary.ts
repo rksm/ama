@@ -31,6 +31,8 @@ export type SummaryInput = {
   /** The transcript excerpt, or the pane's recent text without a transcript. */
   text: string;
   from: "transcript" | "pane";
+  /** The session's first prompt, when the excerpt does not hold it. */
+  firstPrompt?: string | null;
 };
 
 const AGENT_SCHEMA = {
@@ -81,11 +83,25 @@ export async function summarizeWorkspace(
   return checkWorkspaceLine(await runCodex(prompt, WORKSPACE_SCHEMA, effort));
 }
 
-export function agentPrompt({ agent, workspace, text, from }: SummaryInput) {
+export function agentPrompt({
+  agent,
+  workspace,
+  text,
+  from,
+  firstPrompt,
+}: SummaryInput) {
+  const first = firstPrompt
+    ? `The session's first prompt:
+-----
+${firstPrompt}
+-----
+
+`
+    : "";
   return `You write the status of one coding agent for Robert's dashboard. Robert runs many coding agents in Herdr, a terminal multiplexer. Answer from the text below only. Do not run commands.
 
 Fields:
-- work: what the agent works on, in one line of at most 80 characters. Name the task, not the agent.
+- work: what the agent works on, in one line of at most 80 characters. Name the task, not the agent. The recent messages may cover only one step of a larger task, which the first prompt and the terminal title show: name the larger task. When the session moved on to another task, name both, such as "Tax advisor handover; now the AWS support case".
 - status: one of these:
   - needs_you: the agent waits for Robert: a question, an approval, a review, a merge, a deploy, or something Robert must do by hand.
   - in_progress: the work continues without Robert, for example a PR that waits for CI or workers that the agent started and that still run, or the agent stopped in the middle of a task.
@@ -99,9 +115,10 @@ Herdr state is what Herdr sees in the terminal now: working (the agent runs a tu
 Workspace: ${workspace}
 Agent: ${agent.agent ?? "unknown"}
 Directory: ${agent.cwd ?? "unknown"}
+Terminal title: ${agent.terminal_title_stripped || "none"}
 Herdr state: ${agent.agent_status}
 
-${from === "transcript" ? 'Recent messages, oldest first. "[…]" marks left-out parts.' : "Recent terminal text of the agent's pane:"}
+${first}${from === "transcript" ? 'Recent messages, oldest first. "[…]" marks left-out parts.' : "Recent terminal text of the agent's pane:"}
 -----
 ${text}
 -----`;

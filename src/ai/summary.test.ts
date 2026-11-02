@@ -4,6 +4,7 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type AgentSummary,
+  agentPrompt,
   checkAgentSummary,
   checkWorkspaceLine,
   summarizeAgent,
@@ -173,4 +174,39 @@ test("a failed codex run throws with its error output", async () => {
   await expect(summarizeWorkspace("demo", [summary], "low")).rejects.toThrow(
     "codex failed (exit 3): fake codex error",
   );
+});
+
+test("the prompt carries the first prompt and the terminal title", () => {
+  const agent = {
+    agent: "claude",
+    pane_id: "w1:p1",
+    agent_status: "idle",
+    terminal_title_stripped: "GmbH seat move to Berlin",
+  };
+  const input = {
+    agent,
+    workspace: "GmbH Move",
+    text: "User:\nBook the notary photo test.",
+    from: "transcript" as const,
+  };
+  const withFirst = agentPrompt({
+    ...input,
+    firstPrompt: "Move the GmbH seat to Berlin.",
+  });
+  expect(withFirst).toContain("Terminal title: GmbH seat move to Berlin\n");
+  expect(withFirst).toContain(
+    "The session's first prompt:\n-----\nMove the GmbH seat to Berlin.\n-----",
+  );
+  // The first prompt comes before the recent messages.
+  expect(withFirst.indexOf("Move the GmbH")).toBeLessThan(
+    withFirst.indexOf("Book the notary"),
+  );
+
+  const without = agentPrompt({
+    ...input,
+    agent: { ...agent, terminal_title_stripped: null },
+    firstPrompt: null,
+  });
+  expect(without).toContain("Terminal title: none\n");
+  expect(without).not.toContain("first prompt:");
 });

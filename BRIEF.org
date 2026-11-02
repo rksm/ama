@@ -150,6 +150,7 @@ Input for one agent:
 2. For an agent on a remote machine, read the transcript there over SSH.
 3. If there is no transcript, use ~agent.read~ with ~source: recent-unwrapped~.
 4. Add the workspace label, the pane's working directory, and Herdr's state.
+5. Add the session's first prompt, clipped to about 2k characters like the other prompts, and the agent's terminal title. In a long session the original task drops out of the excerpt, and the work line would describe only the latest sub-task. Leave the first prompt out when the excerpt holds it.
 
 The Codex call:
 - ~codex exec --ignore-user-config --ephemeral --skip-git-repo-check -s read-only -m gpt-6-luna -c model_reasoning_effort=<effort> --output-schema <schema> -o <out>~, with the prompt on stdin.

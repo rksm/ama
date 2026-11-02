@@ -86,8 +86,9 @@ await eachLimit(agents, CONCURRENCY, async (agent) => {
       effort,
     };
     try {
+      const { firstPrompt } = transcript;
       const summary = await summarizeAgent(
-        { agent, workspace, text, from },
+        { agent, workspace, text, from, firstPrompt },
         effort,
       );
       summaries.push({ agent, effort, summary });

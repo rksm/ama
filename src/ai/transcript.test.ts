@@ -43,6 +43,7 @@ test("claude: real prompts and replies, latest real time", async () => {
       "Agent:\nThe toggle works. PR: https://github.com/example/app/pull/7",
       "Agent:\nShould I merge it?",
     ].join("\n\n"),
+    firstPrompt: null, // the excerpt holds it
   });
 });
 
@@ -55,6 +56,7 @@ test("codex: item_completed events, without injected context", async () => {
       "Agent:\nI'll run the test first.",
       "Agent:\nThe test waited on a timer. I fixed it, and all tests pass.",
     ].join("\n\n"),
+    firstPrompt: null,
   });
 });
 
@@ -64,6 +66,7 @@ test("codex: an archived session in the older event format", async () => {
     lastActivity: "2026-04-01T08:01:00.000Z",
     excerpt:
       "User:\nUpdate the README.\n\nAgent:\nDone. The README lists the new flags.",
+    firstPrompt: null,
   });
 });
 
@@ -109,6 +112,36 @@ test("codex: keeps the prompt of a rollout full of tool output", async () => {
   }
 });
 
+test("a long session keeps its first prompt beside the excerpt", async () => {
+  // The excerpt keeps only the last three prompts, so the first one, which
+  // states the original task, would drop out.
+  const home = await mkdtemp(join(tmpdir(), "herdr-dashboard-test-"));
+  try {
+    const id = "55555555-5555-4555-8555-555555555555";
+    const dir = join(home, ".claude", "projects", "-tmp-demo");
+    await mkdir(dir, { recursive: true });
+    const entry = (type: string, text: string, minute: number) =>
+      JSON.stringify({
+        type,
+        timestamp: `2026-11-02T10:0${minute}:00.000Z`,
+        message: { content: [{ type: "text", text }] },
+      });
+    const prompts = ["Move the GmbH seat to Berlin.", "a", "b", "c", "d"];
+    const lines = prompts.flatMap((p, i) => [
+      entry("user", p, i),
+      entry("assistant", `Reply ${i}`, i),
+    ]);
+    await Bun.write(join(dir, `${id}.jsonl`), lines.join("\n"));
+    const claude = agent("claude", "id", id);
+    const t = await readTranscript(claude, ["env", `HOME=${home}`]);
+    expect(t.firstPrompt).toBe("Move the GmbH seat to Berlin.");
+    expect(t.excerpt).not.toContain("Berlin");
+    expect(t.excerpt).toContain("User:\nb");
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test("pi: the active branch only", async () => {
   const pi = agent("pi", "path", join(fixtures, "pi", "session.jsonl"));
   expect(await readTranscript(pi, null)).toEqual({
@@ -119,6 +152,7 @@ test("pi: the active branch only", async () => {
       "User:\n/skill:writer Write step one.",
       "Agent:\nStep one is written.",
     ].join("\n\n"),
+    firstPrompt: null,
   });
 });
 
@@ -131,11 +165,12 @@ test("grok: typed prompts and replies, no times", async () => {
       "Agent:\nI'll find the flag.",
       "Agent:\nThe flag is renamed.",
     ].join("\n\n"),
+    firstPrompt: null,
   });
 });
 
 test("no transcript: unknown agent, no session, or no file", async () => {
-  const none = { lastActivity: null, excerpt: null };
+  const none = { lastActivity: null, excerpt: null, firstPrompt: null };
   expect(await readTranscript(agent("opencode", "id", "x"), machine)).toEqual(
     none,
   );
@@ -166,6 +201,7 @@ test("a hostile session value does not run as shell code", async () => {
     expect(await readTranscript(agent("pi", "path", value), null)).toEqual({
       lastActivity: null,
       excerpt: null,
+      firstPrompt: null,
     });
   }
   expect(existsSync(`${marker}-1`) || existsSync(`${marker}-2`)).toBe(false);

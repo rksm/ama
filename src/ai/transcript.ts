@@ -1,5 +1,6 @@
 // Reads an agent's transcript, on this machine or over SSH, and returns the
-// time of its last real message and an excerpt for the summary prompt.
+// time of its last real message, an excerpt for the summary prompt, and the
+// session's first prompt.
 
 /** The fields of a Herdr agent entry (`agent.list`) that the AI module reads. */
 export type Agent = {
@@ -8,6 +9,8 @@ export type Agent = {
   pane_id: string;
   cwd?: string | null;
   agent_status: string;
+  /** The terminal title. Claude sets it to the session's topic. */
+  terminal_title_stripped?: string | null;
 };
 
 export type AgentSession = { agent: string; kind: string; value: string };
@@ -20,6 +23,11 @@ export type Transcript = {
   lastActivity: string | null;
   /** Recent prompts and replies, or null when there is no transcript. */
   excerpt: string | null;
+  /**
+   * The session's first prompt, which usually states the original task. Null
+   * when the excerpt holds it already, or when there is no transcript.
+   */
+  firstPrompt: string | null;
 };
 
 /** A prompt a person typed, or text the agent wrote back. */
@@ -29,7 +37,11 @@ export type Message = {
   time: string | null;
 };
 
-const NO_TRANSCRIPT: Transcript = { lastActivity: null, excerpt: null };
+const NO_TRANSCRIPT: Transcript = {
+  lastActivity: null,
+  excerpt: null,
+  firstPrompt: null,
+};
 
 export async function readTranscript(
   agent: Agent,
@@ -48,18 +60,28 @@ export async function readTranscript(
     kind === "path" ? [shellQuote(value)] : format.paths?.(shellQuote(value));
   if (!paths) return NO_TRANSCRIPT;
 
-  // One script finds the newest matching file and prints its end. It runs
-  // the same way here and on a remote machine, where it reaches `sh` through
-  // SSH. Transcripts can reach hundreds of MB, but the recent messages sit at
-  // the end. The cut first line does not parse and is skipped, and a Pi
-  // branch ends where its older entries were cut off. grep needs -a, or a
-  // file with a NUL byte, as a crash can leave, counts as binary.
-  const read = format.lines
-    ? `LC_ALL=C grep -a -F ${format.lines.map((l) => `-e ${shellQuote(l)}`).join(" ")} "$f" | tail -c ${TAIL_BYTES}`
+  // One script finds the newest matching file and prints its start and its
+  // end. It runs the same way here and on a remote machine, where it reaches
+  // `sh` through SSH. Transcripts can reach hundreds of MB, but the first
+  // prompt sits near the start and the recent messages at the end. Cut lines
+  // do not parse and are skipped, and a Pi branch ends where its older
+  // entries were cut off. grep needs -a, or a file with a NUL byte, as a
+  // crash can leave, counts as binary.
+  const grep = format.lines
+    ? `LC_ALL=C grep -a -F ${format.lines.map((l) => `-e ${shellQuote(l)}`).join(" ")}`
+    : "";
+  const head = format.lines
+    ? `${grep} -m ${HEAD_LINES} "$f" | head -c ${HEAD_BYTES}`
+    : `head -c ${HEAD_BYTES} "$f"`;
+  const tail = format.lines
+    ? `${grep} "$f" | tail -c ${TAIL_BYTES}`
     : `tail -c ${TAIL_BYTES} "$f"`;
   const script = `f=$(ls -t ${paths.join(" ")} 2>/dev/null | head -n 1)
 [ -n "$f" ] || exit 1
-${read}`;
+${head}
+echo
+echo '${TAIL_START}'
+${tail}`;
   const proc = Bun.spawn([...(ssh ?? []), "sh", "-s"], {
     stdin: new Blob([script]),
     stdout: "pipe",
@@ -77,12 +99,27 @@ ${read}`;
     );
   }
 
-  const messages = format.parse(parseLines(text));
+  const split = text.indexOf(`\n${TAIL_START}\n`);
+  const messages = format.parse(parseLines(text.slice(split + 1)));
+  const excerpt = buildExcerpt(messages);
+  const first = format
+    .parse(parseLines(text.slice(0, Math.max(split, 0))))
+    .find((m) => m.role === "user");
+  const firstPrompt = first ? clip(first.text, PROMPT_CHARS) : null;
   return {
     lastActivity: latestTime(messages),
-    excerpt: buildExcerpt(messages),
+    excerpt,
+    firstPrompt:
+      firstPrompt && !excerpt?.includes(firstPrompt) ? firstPrompt : null,
   };
 }
+
+// The first prompt sits within the first 8 kB of every transcript on storm.
+const HEAD_BYTES = 256_000;
+const HEAD_LINES = 20;
+// A line between the start and the end of the file. It is not JSON, so it
+// cannot be a transcript line.
+const TAIL_START = "--- tail ---";
 
 // lessismore: reads only the last 8 MB, so a long Claude or Pi session can
 // lose prompts older than that. Codex keeps its message lines first, which
