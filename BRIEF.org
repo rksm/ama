@@ -284,7 +284,7 @@ The page:
   - Forget :: removes the entry.
 - When the transcript is gone, the entry says "transcript deleted" in place of the conversation link and the resume command. Claude deletes transcripts after 30 days by default. For each answer, the server checks the entries' transcripts with one script per machine; the entries of a machine that does not answer keep both actions.
 
-=src/view/closed.ts= is the one home of the closed list's view: its query parameters and their checks, the search, the JSON of ~GET /api/closed~, the resume command, and the day groups. The server, the page, and the CLI import it.
+=src/view/closed.ts= holds what the server, the page, and the CLI share: the query parameters and their checks, the JSON of ~GET /api/closed~, and the day groups. Like =src/view/view.ts=, it imports only types. The server owns the rest: the list and its file, the search, the pages of 100, the resume command, and the transcript check.
 
 ** HTTP API
 
