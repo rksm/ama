@@ -802,26 +802,27 @@ let closeAsks = 0;
 
 async function askClose(machine: string, pane: string): Promise<void> {
   const ask = ++closeAsks;
-  let plan: ClosePlan;
+  let plan: ClosePlan | undefined;
+  let error: string | undefined;
   try {
     const res = await fetch(agentUrl(machine, pane, "close"));
     const reply = await res.json();
-    if (!res.ok) throw new Error(reply.error ?? `HTTP ${res.status}`);
-    plan = reply;
+    if (res.ok) plan = reply;
+    else error = reply.error ?? `HTTP ${res.status}`;
   } catch (err) {
-    byId("notice").textContent =
-      `Close failed: ${err instanceof Error ? err.message : err}`;
-    return;
+    error = err instanceof Error ? err.message : String(err);
   }
   if (ask !== closeAsks || closeDialog.open) return;
+  if (!plan) {
+    byId("notice").textContent = `Close failed: ${error}`;
+    return;
+  }
   closing = { machine, pane, plan };
   // On storm nearly every agent is "claude", so the dialog names the agent
   // by its work, its workspace, and its tab, as the row shows them.
   const target = targets.get(machine);
-  const work =
-    target?.agents.get(pane)?.summary?.summary.work ?? plan.title ?? "";
   const who = `${plan.agent ?? "unknown"} agent${plan.name ? ` "${plan.name}"` : ""}`;
-  byId("close-work").textContent = work;
+  byId("close-work").textContent = plan.work ?? plan.title ?? "";
   byId("close-where").textContent =
     `The ${who} in workspace "${plan.workspaceLabel ?? "?"}", tab "${plan.tabLabel ?? "?"}", pane ${plan.pane} on ${target?.info.label ?? machine}.`;
   const items = [`its pane ${plan.pane}`];

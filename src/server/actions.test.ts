@@ -6,7 +6,7 @@ import {
   type Target,
 } from "../herdr/client.ts";
 import { type ActionClient, closePlan, handleAgentRequest } from "./actions.ts";
-import { Store } from "./state.ts";
+import { Store, summaryKey } from "./state.ts";
 
 const local: Target = { id: "local", label: "storm", ssh: null };
 const machine: Target = {
@@ -251,33 +251,34 @@ test("a hidden sub-agent cannot be reached", async () => {
 test("the close plan names the tab and the workspace that close with the pane", () => {
   const { local: here, m1 } = layouts() as Record<string, LayoutSnapshot>;
   // Next to a shell: only the pane goes.
-  expect(closePlan(here as LayoutSnapshot, "w1:p1")).toEqual({
+  expect(closePlan(here as LayoutSnapshot, "w1:p1", null)).toEqual({
     agent: "claude",
     session: "s1",
     tab: null,
     workspace: null,
     pane: "w1:p1",
     name: null,
+    work: null,
     title: null,
     tabLabel: "1",
     workspaceLabel: "herdr",
   });
   // Alone in its tab, with another tab left: the tab goes too.
-  expect(closePlan(here as LayoutSnapshot, "w1:p2")).toMatchObject({
+  expect(closePlan(here as LayoutSnapshot, "w1:p2", null)).toMatchObject({
     tab: "w1:t2",
     workspace: null,
     tabLabel: "review",
   });
   // Alone in the last tab: the workspace goes too.
-  expect(closePlan(m1 as LayoutSnapshot, "wJ:pK")).toMatchObject({
+  expect(closePlan(m1 as LayoutSnapshot, "wJ:pK", null)).toMatchObject({
     session: "sK",
     tab: "wJ:t1",
     workspace: "wJ",
     workspaceLabel: "remote",
   });
   // A shell or an unknown pane holds no agent.
-  expect(closePlan(here as LayoutSnapshot, "w1:p3")).toBeUndefined();
-  expect(closePlan(here as LayoutSnapshot, "w9:p9")).toBeUndefined();
+  expect(closePlan(here as LayoutSnapshot, "w1:p3", null)).toBeUndefined();
+  expect(closePlan(here as LayoutSnapshot, "w9:p9", null)).toBeUndefined();
 });
 
 /** What GET close returned for the pane: the body of the close request. */
@@ -287,10 +288,22 @@ const confirmed = {
 };
 
 test("GET close tells who the agent is and what goes with it, here and on a saved machine", async () => {
-  const { calls, send } = setup();
+  const { calls, send, store } = setup();
+  store.setSummary(summaryKey("local", agent("w1:p2", "w1:t2", "s2")), {
+    summary: { work: "Review PR 12", status: "done", next: "", links: [] },
+    ranAt: 0,
+    lastActivity: null,
+    stateChangeSeq: 1,
+    effort: "low",
+    runMs: 1,
+  });
   const here = await send("local/w1:p2/close", undefined, "GET");
   expect(here.status).toBe(200);
-  expect([here.json.tab, here.json.tabLabel]).toEqual(["w1:t2", "review"]);
+  expect([here.json.tab, here.json.tabLabel, here.json.work]).toEqual([
+    "w1:t2",
+    "review",
+    "Review PR 12",
+  ]);
   const remote = await send("m1/wJ:pK/close", undefined, "GET");
   expect(remote.json).toMatchObject(confirmed["wJ:pK"]);
   // Reading closes nothing.

@@ -215,7 +215,7 @@ Protect the actions. A page on another site can send requests to ~localhost~, an
 | POST | ~/api/agents/<machine>/<pane>/prompt~ | ~{text}~ |
 | POST | ~/api/agents/<machine>/<pane>/keys~ | ~{keys}~ |
 | POST | ~/api/agents/<machine>/<pane>/focus~ | |
-| GET | ~/api/agents/<machine>/<pane>/close~ | the agent's program, session, and name, and the tab and workspace that close with it |
+| GET | ~/api/agents/<machine>/<pane>/close~ | the close target ~{agent, session, tab, workspace}~, where ~tab~ and ~workspace~ are the IDs that close with the pane or null, and for the confirmation the ~pane~, ~name~, ~work~, ~title~, ~tabLabel~, and ~workspaceLabel~ |
 | POST | ~/api/agents/<machine>/<pane>/close~ | ~{agent, session, tab, workspace}~ as the GET returned; 409 when any of them changed |
 
 Every route with data checks the ~Host~ header first, so a page cannot read it through DNS rebinding. The page and its files hold no data. The routes that change something also check ~Origin~ and take only JSON (see [[*Agent actions]]).

@@ -53,6 +53,8 @@ export interface ClosePlan extends CloseTarget {
   pane: string;
   /** The agent's name in Herdr. */
   name: string | null;
+  /** The work line of the agent's summary, as the page shows it. */
+  work: string | null;
   /** The terminal title. Claude sets it to the session's topic. */
   title: string | null;
   tabLabel: string | null;
@@ -103,7 +105,8 @@ export async function handleAgentRequest(
     return callHerdr(() => client.focusAgent(target, pane));
   if (action === "close" && read) {
     return callHerdr(async () => {
-      const plan = closePlan(await client.snapshot(target), pane);
+      const work = listed.summary?.summary.work ?? null;
+      const plan = closePlan(await client.snapshot(target), pane, work);
       // The dialog must name the agent of the row that Robert clicked.
       const row = listed.herdr;
       if (
@@ -131,7 +134,7 @@ export async function handleAgentRequest(
       // the confirmation, or a tab or workspace it did not name, stays.
       // Herdr answers one request per connection, so a change between this
       // read and the close stays possible.
-      const plan = closePlan(await client.snapshot(target), pane);
+      const plan = closePlan(await client.snapshot(target), pane, null);
       if (!plan || !sameTarget(plan, body)) {
         throw new Changed(
           `pane ${pane} on ${target.label} changed since the confirmation; nothing was closed`,
@@ -185,10 +188,14 @@ function isCloseTarget(body: unknown): body is CloseTarget {
   );
 }
 
-/** What closing the pane's agent takes with it, or undefined when the pane holds no agent. */
+/**
+ * What closing the pane's agent takes with it, or undefined when the pane
+ * holds no agent. `work` comes from the store, which keeps the summaries.
+ */
 export function closePlan(
   snap: LayoutSnapshot,
   paneId: string,
+  work: string | null,
 ): ClosePlan | undefined {
   const agent = snap.agents.find((a) => a.pane_id === paneId);
   const pane = snap.panes.find((p) => p.pane_id === paneId);
@@ -209,6 +216,7 @@ export function closePlan(
     workspace: workspaceCloses ? (tab?.workspace_id ?? null) : null,
     pane: paneId,
     name: agent.name ?? null,
+    work,
     title: agent.terminal_title_stripped || null,
     tabLabel: tab?.label ?? null,
     workspaceLabel: workspace?.label ?? null,
