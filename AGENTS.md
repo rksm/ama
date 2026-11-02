@@ -37,9 +37,10 @@ Folders marked "planned" do not exist yet. Create each one in the step that need
 - `src/herdr/`: the Herdr client. `client.ts` sends requests and holds subscriptions through `herdr remote-api-bridge`, locally or over SSH. `targets.ts` lists the targets: this machine and the enabled saved machines.
 - `src/server/`: `state.ts` holds the view and the change messages, `live.ts` keeps one target in sync, and `server.ts` serves the page, the state, and the SSE stream. Steps 5 and 6 add the refresh queue, the summary store, and the agent actions.
 - `src/page/`: the page. HTML, CSS, and plain TypeScript with DOM code, without a UI framework. Bun bundles it through the HTML import in `server.ts`.
-- `src/ai/` (planned, steps 4, 5): transcripts, last activity, excerpts, and Codex summaries. See [The AI module](#the-ai-module).
+- `src/ai/`: `transcript.ts` reads an agent's transcript and returns its last activity and an excerpt. `summary.ts` asks Codex for the summaries and checks the answer. See [The AI module](#the-ai-module).
+- `src/summarize.ts`: summarizes agents without the server, for manual runs and effort comparisons. Run it with `just summarize`.
 - `nix/` (planned, step 7): the package and the home-manager module.
-- `docs/` (planned): notes in Org mode, such as `docs/effort.org` from step 8.
+- `docs/`: notes in Org mode. `effort.org` compares the reasoning efforts `low` and `none`.
 
 Tests sit next to the code they test, as `*.test.ts`. Test data sits in a `fixtures/` folder inside the module folder. The smoke test is `test/smoke.ts`. Its name keeps it out of `just test`.
 
@@ -52,6 +53,7 @@ Tests sit next to the code they test, as `*.test.ts`. Test data sits in a `fixtu
 - `src/ai/` imports nothing from `src/herdr/`, `src/server/`, or `src/page/`. It declares the input fields it reads under Herdr's own field names, such as `agent_session`, `pane_id`, `cwd`, and `agent_status`. The Herdr client's agent type then fits without conversion.
 - The way to reach a machine is an `ssh` field. It is null for this machine. For a remote machine, it is the SSH command prefix that the Herdr client also uses, such as `["ssh", "-T", "-o", "BatchMode=yes", …, "agent-1"]`. `sshPrefix` in `src/herdr/targets.ts` builds it, and the server passes `Target.ssh` on.
 - The AI module checks the Codex output against the schema and drops each link whose URL is not in the input.
+- The interface: `readTranscript(agent, ssh)` returns `{ lastActivity, excerpt }`. `summarizeAgent({ agent, workspace, text, from }, effort)` returns `{ work, status, next, links }`, and `summarizeWorkspace(label, summaries, effort)` returns one line. `DEFAULT_EFFORT` is `low`, after `docs/effort.org`.
 
 The server owns everything around these calls:
 
@@ -60,7 +62,7 @@ The server owns everything around these calls:
 - storing the summaries and marking outdated ones
 - all Herdr calls
 
-When an agent has no transcript, the AI module returns no excerpt. The server then reads the pane with `agent.read` (`source: recent-unwrapped`) and passes that text to the summary call.
+When an agent has no transcript, the AI module returns no excerpt. The server then reads the pane with `agent.read` (`source: "recent_unwrapped"`) and passes that text to the summary call.
 
 ## Lessons
 
@@ -69,4 +71,5 @@ When an agent has no transcript, the AI module returns no excerpt. The server th
 - Herdr drops an agent that `herdr pane report-agent` reported once it sees an idle shell in the pane. To fake an agent in a test session, first run a long command in the pane, such as `exec sleep 600`. `test/smoke.ts` shows how.
 - A `bun build --target bun` bundle finds the page's files only when it runs from inside `dist/`. So `just build` compiles one executable. When Nix packages it, the build must not strip it: the bundle sits at the end of the file.
 - `Bun.spawn` passes on the environment that the process started with. Deleting a key from `process.env` does not reach child processes. To run a child without some variables, such as Codex without `HERDR_*`, pass `env` explicitly.
+- The socket API spells read sources with an underscore, such as `recent_unwrapped`. The `herdr agent read --source` flag spells them with a hyphen.
 - To stop a process you started, find it by its port (`ss -ltnp`) or keep its PID. `pkill -f PATTERN` also matches the shell that runs the command, and kills it.
