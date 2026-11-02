@@ -148,13 +148,9 @@ export function checkAgentSummary(
   const links = new Map<string, Link>();
   for (const link of o.links as Partial<Link>[]) {
     const { label, url } = link ?? {};
-    if (
-      typeof label === "string" &&
-      typeof url === "string" &&
-      known.has(url) &&
-      !links.has(url)
-    ) {
-      links.set(url, { label: label.trim(), url });
+    const text = typeof label === "string" ? label.trim() : "";
+    if (text && typeof url === "string" && known.has(url) && !links.has(url)) {
+      links.set(url, { label: text, url });
     }
   }
   return {

@@ -50,10 +50,15 @@ export async function readTranscript(
 
   // One script finds the newest matching file and prints its end. It runs
   // the same way here and on a remote machine, where it reaches `sh` through
-  // SSH. Codex rollouts can reach hundreds of MB, but the recent messages sit
-  // at the end. The cut first line does not parse and is skipped, and a Pi
+  // SSH. Transcripts can reach hundreds of MB, but the recent messages sit at
+  // the end. The cut first line does not parse and is skipped, and a Pi
   // branch ends where its older entries were cut off.
-  const script = `f=$(ls -t ${paths.join(" ")} 2>/dev/null | head -n 1); [ -n "$f" ] && exec tail -c ${TAIL_BYTES} "$f"`;
+  const read = format.lines
+    ? `LC_ALL=C grep -F ${format.lines.map((l) => `-e ${shellQuote(l)}`).join(" ")} "$f" | tail -c ${TAIL_BYTES}`
+    : `tail -c ${TAIL_BYTES} "$f"`;
+  const script = `f=$(ls -t ${paths.join(" ")} 2>/dev/null | head -n 1)
+[ -n "$f" ] || exit 1
+${read}`;
   const proc = Bun.spawn([...(ssh ?? []), "sh", "-s"], {
     stdin: new Blob([script]),
     stdout: "pipe",
@@ -78,13 +83,16 @@ export async function readTranscript(
   };
 }
 
-// lessismore: reads only the last 8 MB, so a long session can lose prompts
-// older than that. Revisit when excerpts miss the task an agent works on.
+// lessismore: reads only the last 8 MB, so a long Claude or Pi session can
+// lose prompts older than that. Codex keeps its message lines first, which
+// fit. Revisit when excerpts miss the task an agent works on.
 const TAIL_BYTES = 8_000_000;
 
 type Format = {
   /** Shell globs, from the home folder, for a session ID that is already quoted. */
   paths?: (id: string) => string[];
+  /** Text that marks message lines, when other lines fill most of the file. */
+  lines?: string[];
   parse: (entries: unknown[]) => Message[];
 };
 
@@ -97,6 +105,13 @@ const FORMATS: Record<string, Format> = {
     paths: (id) => [
       `~/.codex/sessions/*/*/*/rollout-*-${id}.jsonl`,
       `~/.codex/archived_sessions/rollout-*-${id}.jsonl`,
+    ],
+    // Tool output makes up most of a long rollout.
+    lines: [
+      '"type":"user_message"',
+      '"type":"agent_message"',
+      '"type":"UserMessage"',
+      '"type":"AgentMessage"',
     ],
     parse: (entries) => codexMessages(entries as CodexEntry[]),
   },

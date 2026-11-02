@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -64,6 +65,46 @@ test("codex: an archived session in the older event format", async () => {
     excerpt:
       "User:\nUpdate the README.\n\nAgent:\nDone. The README lists the new flags.",
   });
+});
+
+test("codex: keeps the prompt of a rollout full of tool output", async () => {
+  // More than the 8 MB tail lies between the prompt and the reply.
+  const home = await mkdtemp(join(tmpdir(), "herdr-dashboard-test-"));
+  try {
+    const id = "66666666-6666-4666-8666-666666666666";
+    const dir = join(home, ".codex", "sessions", "2026", "11", "02");
+    await mkdir(dir, { recursive: true });
+    const message = (type: string, text: string) =>
+      JSON.stringify({
+        timestamp: "2026-11-02T10:00:00.000Z",
+        type: "event_msg",
+        payload: {
+          type: "item_completed",
+          item: { type, content: [{ type: "text", text }] },
+        },
+      });
+    const output = JSON.stringify({
+      type: "response_item",
+      payload: {
+        type: "custom_tool_call_output",
+        output: "x".repeat(1_000_000),
+      },
+    });
+    const lines = [
+      message("UserMessage", "Port the parser."),
+      ...Array(10).fill(output),
+      message("AgentMessage", "Ported."),
+    ];
+    await Bun.write(
+      join(dir, `rollout-2026-11-02T10-00-00-${id}.jsonl`),
+      lines.join("\n"),
+    );
+    const codex = agent("codex", "id", id);
+    const t = await readTranscript(codex, ["env", `HOME=${home}`]);
+    expect(t.excerpt).toBe("User:\nPort the parser.\n\nAgent:\nPorted.");
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
 });
 
 test("pi: the active branch only", async () => {

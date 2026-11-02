@@ -44,6 +44,8 @@ test("output that does not match the schema throws", () => {
 
 test("only links whose URL appears in the input stay", () => {
   const links = [
+    // No label: a later link to the same URL still counts.
+    { label: "  ", url: "https://github.com/example/app/pull/7" },
     { label: "PR #7", url: "https://github.com/example/app/pull/7" },
     // Made up: not in the input.
     { label: "PR #8", url: "https://github.com/example/app/pull/8" },
