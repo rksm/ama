@@ -165,9 +165,14 @@ export class Store {
   applyAgents(id: string, agents: HerdrAgent[], now = Date.now()): void {
     const target = this.entry(id);
     target.polled = agents;
+    // A tab that no snapshot has named yet might be a sub-agent's. The event
+    // for the new tab brings a snapshot a moment later.
     const shown = this.showSubAgents
       ? agents
-      : agents.filter((a) => !isSubAgentTab(target.tabs.get(a.tab_id) ?? ""));
+      : agents.filter((a) => {
+          const label = target.tabs.get(a.tab_id);
+          return label !== undefined && !isSubAgentTab(label);
+        });
     const next = new Map<string, AgentView>();
     const upsert: AgentView[] = [];
     for (const raw of shown) {

@@ -21,8 +21,13 @@ function setup() {
     agent_status: "idle" as const,
     state_change_seq: 1,
   });
-  store.applyAgents("local", [agent("w1:p1")]);
-  store.applyAgents("m1", [agent("wJ:pK")]);
+  const tabs = [{ tab_id: "w1:t1", label: "1" }];
+  store.applySnapshot("local", {
+    workspaces: [],
+    tabs,
+    agents: [agent("w1:p1")],
+  });
+  store.applySnapshot("m1", { workspaces: [], tabs, agents: [agent("wJ:pK")] });
 
   const calls: unknown[][] = [];
   const client: ActionClient = {
@@ -57,7 +62,7 @@ function setup() {
     const res = await handleAgentRequest(req, path, store, targets, client);
     return { status: res.status, json: await res.json() };
   }
-  return { calls, client, send };
+  return { calls, client, send, store };
 }
 
 test("a prompt reaches the agent, on this machine and on a saved one", async () => {
@@ -178,4 +183,21 @@ test("a Herdr error comes back with its message", async () => {
   const res = await send("local/w1:p1/prompt", { text: "hi" });
   expect(res.status).toBe(502);
   expect(res.json.error).toBe("agent_blocked: agent w1:p1 is blocked");
+});
+
+test("a hidden sub-agent cannot be reached", async () => {
+  const { calls, send, store } = setup();
+  const tabs = [{ tab_id: "w1:t1", label: "[sub cl] worker" }];
+  store.applySnapshot("local", { workspaces: [], tabs, agents: [] });
+  store.applyAgents("local", [
+    {
+      pane_id: "w1:p1",
+      workspace_id: "w1",
+      tab_id: "w1:t1",
+      agent_status: "idle",
+      state_change_seq: 1,
+    },
+  ]);
+  expect((await send("local/w1:p1/focus", {})).status).toBe(404);
+  expect(calls).toEqual([]);
 });

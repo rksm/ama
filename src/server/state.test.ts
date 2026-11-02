@@ -15,8 +15,12 @@ function agent(paneId: string, patch: Partial<HerdrAgent> = {}): HerdrAgent {
   };
 }
 
+/** Every agent's tab, w1:t1, as a snapshot names it. */
+const TABS = [{ tab_id: "w1:t1", label: "1" }];
+
 function storeWithLog() {
   const store = new Store(7, [{ id: "local", label: "storm" }]);
+  store.applySnapshot("local", { workspaces: [], tabs: TABS, agents: [] });
   const changes: Change[] = [];
   store.listen((change) => changes.push(change));
   return { store, changes };
@@ -27,7 +31,7 @@ const snapshot = {
     { workspace_id: "w2", label: "second", number: 2 },
     { workspace_id: "w1", label: "first", number: 1 },
   ],
-  tabs: [],
+  tabs: TABS,
   agents: [agent("w1:p1"), agent("w2:p1", { workspace_id: "w2" })],
 };
 
@@ -246,9 +250,17 @@ test("a tab rename moves an agent in or out of the sub-agents", () => {
   ]);
 });
 
-test("an agent in a tab that no snapshot has named yet is shown", () => {
+test("an agent in a tab that no snapshot has named yet waits for one", () => {
   const { store } = storeWithLog();
   store.applySnapshot("local", withSubAgents);
   store.applyAgents("local", [agent("w3:p1", { tab_id: "w3:t1" })]);
+  expect(shownPanes(store)).toEqual([]);
+
+  const tabs = [...withSubAgents.tabs, { tab_id: "w3:t1", label: "new" }];
+  store.applySnapshot("local", {
+    ...withSubAgents,
+    tabs,
+    agents: [agent("w3:p1", { tab_id: "w3:t1" })],
+  });
   expect(shownPanes(store)).toEqual(["w3:p1"]);
 });

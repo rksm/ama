@@ -27,7 +27,8 @@ class FakeHerdr implements HerdrClient {
   async snapshot() {
     this.calls.push("snapshot");
     if (this.snapshotFailure) throw new Error(this.snapshotFailure);
-    return { workspaces: this.workspaces, tabs: [], agents: this.agents };
+    const tabs = [{ tab_id: "w1:t1", label: "1" }];
+    return { workspaces: this.workspaces, tabs, agents: this.agents };
   }
 
   async listAgents() {
