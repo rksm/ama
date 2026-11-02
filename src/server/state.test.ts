@@ -600,3 +600,25 @@ test("a close by the dashboard is marked, and the mark goes with it", () => {
     ["w1:p1", "herdr"],
   ]);
 });
+
+test("a close mark ends with its pane, also when the store stopped showing the pane first", () => {
+  const { store, closed } = storeWithClosed();
+  const [main, sub, solo] = layout.agents as [
+    HerdrAgent,
+    HerdrAgent,
+    HerdrAgent,
+  ];
+  // The dashboard closes a shown sub-agent, and sub-agents hide again
+  // before the next poll.
+  store.setShowSubAgents(true);
+  store.setClosing("local", sub.pane_id, true);
+  store.setShowSubAgents(false);
+  store.applyAgents("local", [main, solo]);
+  // Later, another agent gets the pane ID and closes in Herdr.
+  const next = agent(sub.pane_id, s("s9"));
+  store.applyAgents("local", [main, solo, next]);
+  store.applyAgents("local", [main, solo]);
+  expect(closed.saved().map((e) => [e.herdr.pane_id, e.closedBy])).toEqual([
+    [sub.pane_id, "herdr"],
+  ]);
+});

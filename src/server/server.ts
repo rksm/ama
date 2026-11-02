@@ -67,6 +67,8 @@ export async function startDashboard(options: DashboardOptions) {
   const { targets, port, staleDays, effort, concurrency } = options;
   const file = savedFile(options.stateDir);
   const closedPath = closedFile(options.stateDir);
+  // The list may save from its constructor. The saver calls `read` only
+  // after its first await, when `closed` is set.
   const closedSaver = saver(closedPath, () => closed.saved());
   const closed = new ClosedList(await loadClosed(closedPath), closedSaver.save);
   const store = new Store(staleDays, targets, await loadSaved(file), closed);

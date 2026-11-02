@@ -161,6 +161,8 @@ interface TargetEntry {
   polled: HerdrAgent[];
   /** The workspaces of the last snapshot. */
   workspaces: HerdrWorkspace[];
+  /** The panes that the dashboard's Close action closes. */
+  closing: Set<string>;
 }
 
 export class Store {
@@ -173,8 +175,6 @@ export class Store {
   /** Runs and failures, by summary key or line key. */
   private readonly progress = new Map<string, Progress>();
   private readonly errors = new Map<string, string>();
-  /** The panes that the dashboard's Close action closes, as "<target> <pane>". */
-  private readonly closing = new Set<string>();
 
   constructor(
     readonly staleDays: number,
@@ -200,6 +200,7 @@ export class Store {
         tabs: new Map(),
         polled: [],
         workspaces: [],
+        closing: new Set(),
       });
     }
   }
@@ -325,9 +326,9 @@ export class Store {
    * Herdr to close it, or drops the mark when that failed.
    */
   setClosing(targetId: string, paneId: string, closing: boolean): void {
-    const key = `${targetId} ${paneId}`;
-    if (closing) this.closing.add(key);
-    else this.closing.delete(key);
+    const marks = this.entry(targetId).closing;
+    if (closing) marks.add(paneId);
+    else marks.delete(paneId);
   }
 
   applySnapshot(id: string, snapshot: Snapshot, now = Date.now()): void {
@@ -360,12 +361,11 @@ export class Store {
     for (const view of target.agents.values()) {
       const pane = view.herdr.pane_id;
       if (panes.has(pane)) continue;
-      const byDashboard = this.closing.delete(`${id} ${pane}`);
       const labels = this.labels(id, view.herdr);
       if (labels.tab === null || isSubAgentTab(labels.tab)) continue;
       this.closed.add({
         closedAt: now,
-        closedBy: byDashboard ? "dashboard" : "herdr",
+        closedBy: target.closing.has(pane) ? "dashboard" : "herdr",
         target: id,
         machine: target.info.label,
         herdr: view.herdr,
@@ -375,6 +375,11 @@ export class Store {
         lastActivity: view.lastActivity,
         outdated: view.outdated,
       });
+    }
+    // A mark ends with its pane, also when the store stopped showing the
+    // pane first, as when sub-agents were hidden again.
+    for (const pane of target.closing) {
+      if (!panes.has(pane)) target.closing.delete(pane);
     }
     const sessions = agents.flatMap((a) =>
       a.agent_session ? [a.agent_session.value] : [],

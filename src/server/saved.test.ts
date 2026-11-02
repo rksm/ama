@@ -95,8 +95,13 @@ test("entries of the wrong shape are dropped", async () => {
             ...Object.values(good)[0],
             summary: { work: "w", next: "n", status: "maybe", links: [] },
           },
+          "local pane w1:p4": { ...Object.values(good)[0], ranAt: 1e100 },
+          "local pane w1:p5": { ...Object.values(good)[0], ranAt: 1.5 },
         },
-        lines: { "local workspace w1": { line: 1, ranAt: 1 } },
+        lines: {
+          "local workspace w1": { line: 1, ranAt: 1 },
+          "local workspace w2": { line: "l", ranAt: -1e300 },
+        },
         manualStatuses: {
           "local pane w1:p1": "done",
           "local pane w1:p2": "working",

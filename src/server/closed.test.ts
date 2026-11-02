@@ -1,7 +1,14 @@
 // The closed list, its file, the resume command, the transcript check, and
 // the routes under /api/closed through a real server on a free port.
 
-import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  expect,
+  setSystemTime,
+  test,
+} from "bun:test";
 import { readdirSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -86,14 +93,10 @@ function entry(
 // ---------------------------------------------------------------------------
 // The list
 
-test("an added entry gets a random ID and saves; entries older than 365 days leave", () => {
+test("an added entry gets a random ID and saves", () => {
   let saves = 0;
-  const old = entry({ closedAt: NOW - 366 * DAY });
-  const recent = entry({ closedAt: NOW - 364 * DAY });
-  const list = new ClosedList([old, recent], () => saves++);
-  expect(list.saved()).toEqual([recent]);
-
-  const { id: _, ...fresh } = entry({ closedAt: NOW + 2 * DAY });
+  const list = new ClosedList([], () => saves++);
+  const { id: _, ...fresh } = entry();
   list.add(fresh);
   list.add(fresh);
   const [first, second, ...rest] = list.saved();
@@ -101,6 +104,36 @@ test("an added entry gets a random ID and saves; entries older than 365 days lea
   expect(first).toMatchObject({ ...fresh, id: expect.any(String) });
   expect(first?.id).not.toBe(second?.id);
   expect(saves).toBe(2);
+});
+
+test("entries older than 365 days leave on load, and before each add, query, and find", () => {
+  const old = entry({ closedAt: NOW - 366 * DAY });
+  const recent = entry({ closedAt: NOW - 364 * DAY });
+  let saves = 0;
+  const loaded = new ClosedList([old, recent], () => saves++);
+  expect([loaded.saved(), saves]).toEqual([[recent], 1]);
+  // Nothing else is old, so nothing saves.
+  loaded.find(recent.id);
+  loaded.query(null, "", null);
+  expect(saves).toBe(1);
+
+  const { id: _, ...fresh } = entry();
+  const steps = [
+    (list: ClosedList) => list.find(recent.id),
+    (list: ClosedList) => list.query(null, "", null),
+    (list: ClosedList) => list.add(fresh),
+  ];
+  for (const step of steps) {
+    const list = new ClosedList([recent]);
+    // Two days later, with no close in between.
+    setSystemTime(new Date(NOW + 2 * DAY));
+    try {
+      step(list);
+      expect(list.saved().map((e) => e.id)).not.toContain(recent.id);
+    } finally {
+      setSystemTime();
+    }
+  }
 });
 
 test("forget removes one entry for good", () => {
@@ -225,6 +258,12 @@ test("closed.json loads like the summaries file", async () => {
       ),
       { ...entry(), summary: { work: "w" } },
       null,
+      // Times that a Date cannot hold, or with a fraction, which would break
+      // the JSON and the cursor.
+      { ...entry(), closedAt: 1e100 },
+      { ...entry(), closedAt: 8_640_000_000_000_001 },
+      { ...entry(), closedAt: NOW + 0.5 },
+      { ...entry(), lastActivity: 1.5 },
     ];
     await writeFile(file, JSON.stringify([...kept, ...bad]));
     expect(await loadClosed(file)).toEqual(kept);

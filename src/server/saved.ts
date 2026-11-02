@@ -122,7 +122,7 @@ function keep<T>(
 export function isStoredSummary(value: unknown): value is StoredSummary {
   const v = value as StoredSummary | null;
   return (
-    typeof v?.ranAt === "number" &&
+    isTime(v?.ranAt) &&
     typeof v.summary?.work === "string" &&
     typeof v.summary.next === "string" &&
     STATUSES.includes(v.summary.status) &&
@@ -134,9 +134,20 @@ function isManualStatus(value: unknown): value is ManualStatus {
   return STATUSES.includes(value as ManualStatus);
 }
 
+/**
+ * A time in ms since the epoch: a whole number that a Date can hold. Others
+ * break toISOString() or a cursor of the closed list.
+ */
+export function isTime(value: unknown): value is number {
+  return (
+    Number.isInteger(value) &&
+    !Number.isNaN(new Date(value as number).getTime())
+  );
+}
+
 function isStoredLine(value: unknown): value is StoredLine {
   const v = value as StoredLine | null;
-  return typeof v?.ranAt === "number" && typeof v.line === "string";
+  return isTime(v?.ranAt) && typeof v.line === "string";
 }
 
 function isRecord(value: unknown): value is Record<string, never> {

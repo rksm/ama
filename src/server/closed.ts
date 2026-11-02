@@ -17,7 +17,7 @@ import {
 import { findMachine, iso, sessionJson, webLinks } from "../view/view.ts";
 import { checkAction, errorResponse } from "./checks.ts";
 import { type ConversationReader, serveTranscript } from "./conversation.ts";
-import { isStoredSummary, loadJson } from "./saved.ts";
+import { isStoredSummary, isTime, loadJson } from "./saved.ts";
 import type { Store, StoredSummary } from "./state.ts";
 
 /** An agent that left Herdr, with what the store knew about it then. */
@@ -51,17 +51,14 @@ const CHECK_MS = 5_000;
 
 /**
  * The closed agents. The store adds them; the routes read and forget them.
- * Each change calls `save`. Entries older than 365 days leave the list when
- * it loads and when an entry comes in.
+ * Each change calls `save`.
  */
 export class ClosedList {
-  private entries: ClosedEntry[];
-
   constructor(
-    entries: ClosedEntry[],
+    private entries: ClosedEntry[],
     private readonly save: () => void = () => {},
   ) {
-    this.entries = entries.filter((e) => e.closedAt > Date.now() - KEEP_MS);
+    this.prune();
   }
 
   /** What closed.json holds. */
@@ -70,10 +67,8 @@ export class ClosedList {
   }
 
   add(entry: Omit<ClosedEntry, "id">): void {
-    const kept = this.entries.filter(
-      (e) => e.closedAt > entry.closedAt - KEEP_MS,
-    );
-    this.entries = [...kept, { id: crypto.randomUUID(), ...entry }];
+    this.prune();
+    this.entries.push({ id: crypto.randomUUID(), ...entry });
     this.save();
   }
 
@@ -91,6 +86,7 @@ export class ClosedList {
   }
 
   find(id: string): ClosedEntry | undefined {
+    this.prune();
     return this.entries.find((e) => e.id === id);
   }
 
@@ -113,6 +109,7 @@ export class ClosedList {
     search: string,
     before: Cursor | null,
   ): { entries: ClosedEntry[]; before: Cursor | null } {
+    this.prune();
     const text = search.trim().toLowerCase();
     const matches = this.entries
       .filter(
@@ -131,6 +128,14 @@ export class ClosedList {
           ? { closedAt: last.closedAt, id: last.id }
           : null,
     };
+  }
+
+  /** Drops the entries older than 365 days, so that no read sees them. */
+  private prune(): void {
+    const kept = this.entries.filter((e) => e.closedAt > Date.now() - KEEP_MS);
+    if (kept.length === this.entries.length) return;
+    this.entries = kept;
+    this.save();
   }
 }
 
@@ -175,7 +180,7 @@ function isClosedEntry(value: unknown): value is ClosedEntry {
   const session = v?.herdr?.agent_session;
   return (
     typeof v?.id === "string" &&
-    typeof v.closedAt === "number" &&
+    isTime(v.closedAt) &&
     (v.closedBy === "dashboard" || v.closedBy === "herdr") &&
     typeof v.target === "string" &&
     typeof v.machine === "string" &&
@@ -188,7 +193,7 @@ function isClosedEntry(value: unknown): value is ClosedEntry {
         typeof session.kind === "string" &&
         typeof session.value === "string")) &&
     (v.summary === null || isStoredSummary(v.summary)) &&
-    (v.lastActivity === null || typeof v.lastActivity === "number") &&
+    (v.lastActivity === null || isTime(v.lastActivity)) &&
     typeof v.outdated === "boolean"
   );
 }
