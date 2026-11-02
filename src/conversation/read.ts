@@ -6,9 +6,9 @@
 
 import {
   type Agent,
+  findTranscript,
   runScript,
   type Ssh,
-  shellQuote,
 } from "../ai/transcript.ts";
 import { claudeItems } from "./claude.ts";
 import { codexItems } from "./codex.ts";
@@ -26,35 +26,24 @@ export interface Page {
 }
 
 export interface Follower {
-  /** Settles when following ends, with the reason. */
-  ended: Promise<string>;
+  /**
+   * Settles when following ends. `fresh` is true when the cursor can never
+   * work again, as when the file is gone or the offset does not start a
+   * line, so the caller reads a fresh page. Otherwise, such as after stop()
+   * or a dropped connection, following can resume from the same cursor.
+   */
+  ended: Promise<{ reason: string; fresh: boolean }>;
   stop(): void;
 }
 
-interface Format {
-  /** Shell globs, from the home folder, for a session ID that is already shell-quoted. Pi reports a path instead. */
-  paths?: (id: string) => string[];
-  /** The items of one parsed line. `previous` is the parsed line before it, or undefined. */
-  parse: (line: unknown, previous: unknown) => Item[];
-}
+/** The items of one parsed line. `previous` is the parsed line before it, or undefined. */
+type Parse = (line: unknown, previous: unknown) => Item[];
 
-const FORMATS: Record<string, Format> = {
-  claude: {
-    paths: (id) => [`~/.claude/projects/*/${id}.jsonl`],
-    parse: claudeItems,
-  },
-  codex: {
-    paths: (id) => [
-      `~/.codex/sessions/*/*/*/rollout-*-${id}.jsonl`,
-      `~/.codex/archived_sessions/rollout-*-${id}.jsonl`,
-    ],
-    parse: codexItems,
-  },
-  pi: { parse: piItems },
-  grok: {
-    paths: (id) => [`~/.grok/sessions/*/${id}/updates.jsonl`],
-    parse: grokItems,
-  },
+const PARSERS: Record<string, Parse> = {
+  claude: claudeItems,
+  codex: codexItems,
+  pi: piItems,
+  grok: grokItems,
 };
 
 const MB = 1_048_576;
@@ -174,7 +163,12 @@ tail -c +$((start + 1)) "$f" | head -c $((end - start)) | LC_ALL=C grep -a -b ''
   }
 }
 
-/** The entries of the line at byte `at`, unclipped, or null without a transcript or such a line. */
+/**
+ * The entries of the line at byte `at`, unclipped. Empty for a line that
+ * holds no conversation, or that does not parse. Null without a transcript,
+ * when `at` does not start a line, or when the line is not complete or
+ * above ENTRY_BYTES.
+ */
 export async function lineEntries(
   agent: Agent,
   ssh: Ssh,
@@ -193,14 +187,7 @@ tail -c +${at + 1} "$f" | head -c ${ENTRY_BYTES} | head -n 1`,
   // Without its newline, the line is still being written, or it is larger
   // than ENTRY_BYTES.
   if (text === null || !text.endsWith("\n")) return null;
-  const { entries } = parseLine(
-    file.parse,
-    at,
-    text.slice(0, -1),
-    0,
-    undefined,
-  );
-  return entries.length ? entries : null;
+  return parseLine(file.parse, at, text.slice(0, -1), 0, undefined).entries;
 }
 
 /**
@@ -215,12 +202,17 @@ export function follow(
   onEntries: (entries: Entry[], end: number) => void,
 ): Follower {
   const file = transcript(agent);
-  if (!file) return { ended: Promise.resolve("no transcript"), stop() {} };
+  if (!file) {
+    const ended = Promise.resolve({ reason: "no transcript", fresh: true });
+    return { ended, stop() {} };
+  }
   if (!isOffset(from)) throw new Error(`not a byte offset: ${from}`);
-  // tail waits for the file to grow, so it notices a closed pipe only when
-  // it writes. On another machine, sshd ends it once its SSH channel closes,
-  // as stop() does. Here, --pid ends it when the server goes away without
-  // stopping it.
+  // GNU tail notices a reader that went away only on a pipe, and Bun gives
+  // its children a socket. So --pid ends tail here when the server dies
+  // without calling stop(). On agent-1, closing the SSH channel ends it.
+  // lessismore: tail sends every byte of a long line, such as a 38 MB
+  // screenshot, though the server keeps only its first LINE_BYTES. Revisit
+  // when an open page slows a remote machine's connection.
   const script = `${file.find}
 ${startsLine(from)} || exit 2
 exec tail -c +${from + 1} -F --pid=$PPID "$f"`;
@@ -233,33 +225,35 @@ exec tail -c +${from + 1} -F --pid=$PPID "$f"`;
   let failure: string | null = null;
 
   // Splits the output into lines. A line can arrive in several chunks, and
-  // offsets count bytes, so the split works on bytes.
+  // offsets count bytes, so the split works on bytes. It keeps at most the
+  // first LINE_BYTES of a line, all that a large item needs, and only counts
+  // the rest.
   const read = async () => {
     let offset = from;
     let previous: unknown;
-    let pending: Uint8Array[] = [];
+    let kept: Uint8Array[] = [];
+    let bytes = 0; // of the current line so far
     for await (const chunk of proc.stdout) {
       const entries: Entry[] = [];
       let start = 0;
-      for (let i = chunk.indexOf(10); i !== -1; i = chunk.indexOf(10, start)) {
-        pending.push(chunk.subarray(start, i));
-        const line = Buffer.concat(pending);
-        pending = [];
-        start = i + 1;
-        // A large item needs only the start of its line.
-        const text = line.subarray(0, LINE_BYTES).toString();
-        const parsed = parseLine(
-          file.parse,
-          offset,
-          text,
-          line.length,
-          previous,
+      for (;;) {
+        const newline = chunk.indexOf(10, start);
+        const part = chunk.subarray(
+          start,
+          newline === -1 ? undefined : newline,
         );
+        if (bytes < LINE_BYTES) kept.push(part.subarray(0, LINE_BYTES - bytes));
+        bytes += part.length;
+        if (newline === -1) break;
+        const text = Buffer.concat(kept).toString();
+        const parsed = parseLine(file.parse, offset, text, bytes, previous);
         entries.push(...parsed.entries.map(clip));
         previous = parsed.line;
-        offset += line.length + 1;
+        offset += bytes + 1;
+        kept = [];
+        bytes = 0;
+        start = newline + 1;
       }
-      if (start < chunk.length) pending.push(chunk.subarray(start));
       if (entries.length > 0 && !stopped) onEntries(entries, offset);
     }
   };
@@ -270,14 +264,17 @@ exec tail -c +${from + 1} -F --pid=$PPID "$f"`;
 
   const ended = (async () => {
     const code = await proc.exited;
-    if (stopped) return "stopped";
+    if (stopped) return { reason: "stopped", fresh: false };
     // Lines the process wrote before it ended still come before the end.
     await reading;
-    if (failure) return failure;
-    if (code === 1) return "no transcript";
-    if (code === 2) return `byte ${from} does not start a line`;
+    if (failure) return { reason: failure, fresh: false };
+    if (code === 1) return { reason: "no transcript", fresh: true };
+    if (code === 2) {
+      return { reason: `byte ${from} does not start a line`, fresh: true };
+    }
     const stderr = await new Response(proc.stderr).text();
-    return `following the transcript ended (${code}): ${stderr.trim()}`;
+    const reason = `following the transcript ended (${code}): ${stderr.trim()}`;
+    return { reason, fresh: false };
   })();
   return {
     ended,
@@ -294,7 +291,7 @@ exec tail -c +${from + 1} -F --pid=$PPID "$f"`;
  * arrives cut, so it becomes a large item.
  */
 function parseLine(
-  parse: Format["parse"],
+  parse: Parse,
   at: number,
   text: string,
   bytes: number,
@@ -320,33 +317,25 @@ function parseLine(
 }
 
 /**
+ * Whether the dashboard reads the agent's transcript: it knows the format,
+ * and the session reference passes the check. The file may not exist yet,
+ * as Claude writes it only at the first prompt.
+ */
+export function readsTranscript(agent: Agent): boolean {
+  return transcript(agent) !== null;
+}
+
+/**
  * The agent's transcript: the script lines that set $f to its newest file,
  * or exit with 1, and the parser of its lines. Null for an agent whose
  * transcript the dashboard does not read.
  */
-function transcript(
-  agent: Agent,
-): { find: string; parse: Format["parse"] } | null {
+function transcript(agent: Agent): { find: string; parse: Parse } | null {
   const session = agent.agent_session;
-  const format = session && FORMATS[session.agent];
-  if (!session || !format) return null;
-  // Agents report their own session reference to Herdr, so check it: a path
-  // must be an absolute transcript path, and an ID must not leave its folder.
-  const { kind, value } = session;
-  let paths: string[] | undefined;
-  if (kind === "path") {
-    if (value.startsWith("/") && value.endsWith(".jsonl")) {
-      paths = [shellQuote(value)];
-    }
-  } else if (!value.includes("/")) {
-    paths = format.paths?.(shellQuote(value));
-  }
-  if (!paths) return null;
-  return {
-    find: `f=$(ls -t ${paths.join(" ")} 2>/dev/null | head -n 1)
-[ -n "$f" ] || exit 1`,
-    parse: format.parse,
-  };
+  const parse = session && PARSERS[session.agent];
+  if (!session || !parse) return null;
+  const find = findTranscript(session, "updates.jsonl");
+  return find ? { find, parse } : null;
 }
 
 /**

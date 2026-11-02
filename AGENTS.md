@@ -94,7 +94,7 @@ When an agent has no transcript, the AI module returns no excerpt. The server th
 - The window script cuts each line at 1 MB before it leaves the machine. The largest transcripts are large because of base64 screenshots: a 546 MB Codex rollout held 545 MB in 36 lines.
 - Codex 0.166 writes "paginated" rollouts: the conversation is in `item_completed` events, and every line has an `ordinal`. Older rollouts have no `ordinal`. `codex.ts` tells them apart by it.
 - Claude writes its transcript in bursts: a tool call shows up together with its result. So a running tool never shows on the conversation page.
-- On agent-1, sshd ends a session's processes when its SSH channel closes, so a stopped follower leaves no `tail`. `tail --pid=$PPID` ends a local `tail` when the server dies.
+- GNU `tail -F` notices that its reader went away only when its output is a pipe. `Bun.spawn` gives a child a socket, so a follower's `tail` outlives a server that dies without calling `stop()`. `--pid=$PPID` ends it then. On agent-1, a stopped follower left no `tail` behind. `stop()` still kills the process: cancelling Bun's read of its output did not end `tail`.
 - Chrome does not anchor the scroll position at 0, so the conversation page keeps the distance to the bottom itself when it adds older entries.
 - The CSP meta tag of both pages blocks Bun's hot reload under `just dev`. Reload the page by hand. A built server has no such errors.
 - Bun's dev server can put two linked stylesheets in the wrong order, so `conversation.css` imports `style.css` instead.

@@ -194,10 +194,11 @@ test("no transcript: unknown agent, no session, or no file", async () => {
 test("a hostile session value does not run as shell code", async () => {
   const marker = join(tmpdir(), `herdr-dashboard-test-${process.pid}`);
   // The first would run without quotes, the second with quotes that a
-  // quote inside the value can end.
+  // quote inside the value can end. Both end in .jsonl, so they pass the
+  // check and reach the script.
   for (const value of [
-    `/x; touch ${marker}-1; ls /x`,
-    `/x'; touch ${marker}-2; '`,
+    `/x; touch ${marker}-1; ls /x.jsonl`,
+    `/x'; touch ${marker}-2; '.jsonl`,
   ]) {
     expect(await readTranscript(agent("pi", "path", value), null)).toEqual({
       lastActivity: null,

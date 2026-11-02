@@ -64,6 +64,9 @@ export function piItems(line: unknown, previous: unknown): Item[] {
   const items: Item[] = [];
   // In file order, a tree line's parent is mostly the line before it. When
   // it is not, this line continues another branch.
+  // lessismore: a read starts without the line before it, so a branch change
+  // on the first line of a window or a follower shows no divider, and "Show
+  // all" on such a line drops it. Revisit when Pi sessions show often.
   const prev = previous as PiLine | undefined;
   if (isTree(l) && isTree(prev) && l.parentId !== prev.id) {
     items.push({ kind: "divider", label: "Branch changed", text: "", time });

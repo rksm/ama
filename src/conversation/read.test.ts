@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Agent } from "../ai/transcript.ts";
 import type { Entry } from "./entries.ts";
-import { follow, lineEntries, newestPage, olderPage } from "./read.ts";
+import {
+  follow,
+  lineEntries,
+  newestPage,
+  olderPage,
+  readsTranscript,
+} from "./read.ts";
 
 // The Pi parser turns each line below into one prompt entry. The tests that
 // check entries depend on it.
@@ -111,6 +117,18 @@ test("a line above 1 MB comes as a large entry and loads in full", async () => {
   expect(text(full?.[0])).toHaveLength(2 * MB);
 });
 
+test("a large line that holds no conversation loads as no entries", async () => {
+  // Pi keeps an extension's state in `custom` lines, which make no entries.
+  const state = JSON.stringify({ type: "custom", data: "z".repeat(2 * MB) });
+  const { path, offsets } = await transcript("large-state.jsonl", [
+    piLine(0, "before"),
+    state,
+  ]);
+  const page = await newestPage(pi(path), machine);
+  expect(page?.entries.map((e) => e.kind)).toEqual(["prompt", "large"]);
+  expect(await lineEntries(pi(path), machine, offsets[1] ?? -1)).toEqual([]);
+});
+
 test("a line that makes the parser throw makes no entries", async () => {
   // A parser reads fields of the line, so a `null` line makes it throw.
   const { path, offsets } = await transcript("throws.jsonl", [
@@ -122,7 +140,7 @@ test("a line that makes the parser throw makes no entries", async () => {
   expect(page?.entries.map((e) => e.at)).toEqual(
     offsets.filter((_, i) => i !== 1),
   );
-  expect(await lineEntries(pi(path), machine, offsets[1] ?? -1)).toBeNull();
+  expect(await lineEntries(pi(path), machine, offsets[1] ?? -1)).toEqual([]);
 });
 
 test("offsets that do not start a line get nothing", async () => {
@@ -135,8 +153,6 @@ test("offsets that do not start a line get nothing", async () => {
   expect(await lineEntries(pi(path), machine, end)).toBeNull();
   expect(await olderPage(pi(path), machine, inside)).toBeNull();
   expect(await olderPage(pi(path), machine, end + 1)).toBeNull();
-  const follower = follow(pi(path), machine, inside, () => {});
-  expect(await follower.ended).toBe(`byte ${inside} does not start a line`);
 });
 
 test("an agent without a readable transcript gets null", async () => {
@@ -145,18 +161,45 @@ test("an agent without a readable transcript gets null", async () => {
     agent: "claude",
     agent_session: { agent: "claude", kind: "id", value },
   });
-  const agents: Agent[] = [
+  // A file that is not a transcript, though it reads like one.
+  const notes = join(home, "notes.txt");
+  await writeFile(notes, `${piLine(0, "one")}\n`);
+  // The dashboard does not read these agents' transcripts.
+  const unread: Agent[] = [
     { ...pi(""), agent_session: null },
     { ...pi(""), agent_session: { agent: "vim", kind: "id", value: "x" } },
     pi("relative/session.jsonl"),
-    pi(join(home, "session.txt")),
-    pi(join(home, "missing.jsonl")),
+    pi(notes),
     claude("../escape"),
-    claude("no-such-session"),
   ];
-  for (const agent of agents) {
+  // These agents have no transcript yet.
+  const missing = [pi(join(home, "missing.jsonl")), claude("no-such-session")];
+  for (const agent of unread) expect(readsTranscript(agent)).toBe(false);
+  for (const agent of missing) expect(readsTranscript(agent)).toBe(true);
+  for (const agent of [...unread, ...missing]) {
     expect(await newestPage(agent, machine)).toBeNull();
   }
+});
+
+test("a follower says whether its cursor can work again", async () => {
+  const { path, offsets } = await transcript("cursor.jsonl", [
+    piLine(0, "one"),
+    piLine(1, "two"),
+  ]);
+  const ended = (agent: Agent, ssh: string[], from: number) =>
+    follow(agent, ssh, from, () => {}).ended;
+  const inside = (offsets[1] ?? 0) + 1;
+  expect(await ended(pi(path), machine, inside)).toEqual({
+    reason: `byte ${inside} does not start a line`,
+    fresh: true,
+  });
+  expect(await ended(pi(join(home, "gone.jsonl")), machine, 0)).toEqual({
+    reason: "no transcript",
+    fresh: true,
+  });
+  // As when SSH drops: ssh ends with 255.
+  const dropped = await ended(pi(path), ["sh", "-c", "exit 255"], 0);
+  expect(dropped.fresh).toBe(false);
 });
 
 test("finds a Claude transcript by its session ID", async () => {
@@ -201,9 +244,40 @@ test("follow picks up new lines, also a line written in two parts, until stopped
   ]);
 
   follower.stop();
-  expect(await follower.ended).toBe("stopped");
+  expect(await follower.ended).toEqual({ reason: "stopped", fresh: false });
   // No tail outlives the follower.
   await until(() => Bun.spawnSync(["pgrep", "-f", path]).exitCode === 1);
+});
+
+test("follow keeps the start of a line above 1 MB, written in parts, and the offset after it", async () => {
+  const { path, end } = await transcript("live-large.jsonl", [
+    piLine(0, "first"),
+  ]);
+  const batches: { entries: Entry[]; after: number }[] = [];
+  const follower = follow(pi(path), machine, end, (entries, after) => {
+    batches.push({ entries, after });
+  });
+  const big = piLine(1, "y".repeat(3 * MB));
+  const part = Math.ceil(big.length / 3);
+  for (let i = 0; i < big.length; i += part) {
+    await appendFile(path, big.slice(i, i + part));
+    await Bun.sleep(100);
+  }
+  await appendFile(path, "\n");
+  await until(() => batches.length === 1);
+  const afterAt = end + big.length + 1;
+  expect(batches[0]?.after).toBe(afterAt);
+  expect(batches[0]?.entries).toMatchObject([
+    { kind: "large", at: end, label: "message text", bytes: big.length },
+  ]);
+
+  const after = piLine(2, "after");
+  await appendFile(path, `${after}\n`);
+  await until(() => batches.length === 2);
+  expect(batches[1]?.entries.map((e) => [text(e), e.at])).toEqual([
+    ["after", afterAt],
+  ]);
+  follower.stop();
 });
 
 async function until(done: () => boolean) {

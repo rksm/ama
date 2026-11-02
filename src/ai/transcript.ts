@@ -52,15 +52,8 @@ export async function readTranscript(
   const session = agent.agent_session;
   const format = session && FORMATS[session.agent];
   if (!session || !format) return NO_TRANSCRIPT;
-  // Agents report their own session reference to Herdr, so check it: a path
-  // must be absolute, and an ID must not leave its folder.
-  const { kind, value } = session;
-  if (kind === "path" ? !value.startsWith("/") : value.includes("/")) {
-    return NO_TRANSCRIPT;
-  }
-  const paths =
-    kind === "path" ? [shellQuote(value)] : format.paths?.(shellQuote(value));
-  if (!paths) return NO_TRANSCRIPT;
+  const find = findTranscript(session, "chat_history.jsonl");
+  if (!find) return NO_TRANSCRIPT;
 
   // One script finds the newest matching file and prints its start and its
   // end. It runs the same way here and on a remote machine, where it reaches
@@ -78,8 +71,7 @@ export async function readTranscript(
   const tail = format.lines
     ? `${grep} "$f" | tail -c ${TAIL_BYTES}`
     : `tail -c ${TAIL_BYTES} "$f"`;
-  const script = `f=$(ls -t ${paths.join(" ")} 2>/dev/null | head -n 1)
-[ -n "$f" ] || exit 1
+  const script = `${find}
 ${head}
 echo
 echo '${TAIL_START}'
@@ -102,6 +94,48 @@ ${tail}`;
     excerpt: buildExcerpt(messages),
     firstPrompt: first && !inExcerpt ? clip(first.text, PROMPT_CHARS) : null,
   };
+}
+
+/**
+ * The script lines that set $f to the newest transcript file of `session`,
+ * or exit with 1. Null when the session reference fails the check, or when
+ * an ID names no place the dashboard knows. A Grok session is a folder of
+ * files, and the caller names the one it reads: summaries read
+ * chat_history.jsonl, the conversation page reads updates.jsonl.
+ */
+export function findTranscript(
+  session: AgentSession,
+  grokFile: string,
+): string | null {
+  // Agents report their own session reference to Herdr, so check it: a path
+  // must be an absolute transcript path, and an ID must not leave its folder.
+  const { agent, kind, value } = session;
+  let paths: string[] | null = null;
+  if (kind === "path") {
+    if (value.startsWith("/") && value.endsWith(".jsonl")) {
+      paths = [shellQuote(value)];
+    }
+  } else if (!value.includes("/")) {
+    // Globs from the home folder. Pi reports a path instead of an ID.
+    const id = shellQuote(value);
+    switch (agent) {
+      case "claude":
+        paths = [`~/.claude/projects/*/${id}.jsonl`];
+        break;
+      case "codex":
+        paths = [
+          `~/.codex/sessions/*/*/*/rollout-*-${id}.jsonl`,
+          `~/.codex/archived_sessions/rollout-*-${id}.jsonl`,
+        ];
+        break;
+      case "grok":
+        paths = [`~/.grok/sessions/*/${id}/${grokFile}`];
+        break;
+    }
+  }
+  if (!paths) return null;
+  return `f=$(ls -t ${paths.join(" ")} 2>/dev/null | head -n 1)
+[ -n "$f" ] || exit 1`;
 }
 
 /**
@@ -167,8 +201,6 @@ const TAIL_START = "--- tail ---";
 const TAIL_BYTES = 8_000_000;
 
 type Format = {
-  /** Shell globs, from the home folder, for a session ID that is already quoted. */
-  paths?: (id: string) => string[];
   /** Text that marks message lines, when other lines fill most of the file. */
   lines?: string[];
   parse: (entries: unknown[]) => Message[];
@@ -176,14 +208,9 @@ type Format = {
 
 const FORMATS: Record<string, Format> = {
   claude: {
-    paths: (id) => [`~/.claude/projects/*/${id}.jsonl`],
     parse: (entries) => claudeMessages(entries as ClaudeEntry[]),
   },
   codex: {
-    paths: (id) => [
-      `~/.codex/sessions/*/*/*/rollout-*-${id}.jsonl`,
-      `~/.codex/archived_sessions/rollout-*-${id}.jsonl`,
-    ],
     // Tool output makes up most of a long rollout.
     lines: [
       '"type":"user_message"',
@@ -193,10 +220,8 @@ const FORMATS: Record<string, Format> = {
     ],
     parse: (entries) => codexMessages(entries as CodexEntry[]),
   },
-  // Herdr gives Pi sessions as a path.
   pi: { parse: (entries) => piMessages(entries as PiEntry[]) },
   grok: {
-    paths: (id) => [`~/.grok/sessions/*/${id}/chat_history.jsonl`],
     parse: (entries) => grokMessages(entries as GrokEntry[]),
   },
 };
