@@ -1,0 +1,240 @@
+// Herdr's socket API, reached through `herdr remote-api-bridge`.
+//
+// The bridge copies stdin and stdout to and from a session's socket. For this
+// machine it runs as a child process. For a saved machine it runs over SSH, as
+// Herdr itself does. So every target uses the same code path, and the local
+// bridge resolves the session the way the herdr CLI does. Herdr answers one
+// request per connection, so each request starts its own bridge.
+//
+// Every method this module calls only reads state.
+
+export type AgentStatus = "idle" | "working" | "blocked" | "done" | "unknown";
+
+export interface AgentSession {
+  source: string;
+  agent: string;
+  kind: "id" | "path";
+  value: string;
+}
+
+/** An entry of `agent.list` and of the snapshot's `agents`: the fields the dashboard reads. */
+export interface HerdrAgent {
+  pane_id: string;
+  workspace_id: string;
+  tab_id: string;
+  agent?: string;
+  name?: string;
+  agent_status: AgentStatus;
+  agent_session?: AgentSession;
+  cwd?: string;
+  terminal_title_stripped?: string;
+  state_change_seq: number;
+}
+
+export interface HerdrWorkspace {
+  workspace_id: string;
+  label: string;
+  number: number;
+}
+
+export interface Snapshot {
+  workspaces: HerdrWorkspace[];
+  agents: HerdrAgent[];
+}
+
+/** One Herdr session and the way to reach it. */
+export interface Target {
+  /** "local", or the id of a saved machine. */
+  id: string;
+  label: string;
+  /** The session name. Undefined only for this machine: Herdr then resolves it from its environment variables. */
+  session?: string;
+  /** For a saved machine, the SSH command prefix that runs a command there. Null for this machine. */
+  ssh: string[] | null;
+}
+
+export interface Subscription {
+  /** Settles when the stream ends, with the reason. */
+  ended: Promise<string>;
+  close(): void;
+}
+
+export class HerdrError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(`${code}: ${message}`);
+  }
+}
+
+// SSH gives up connecting after 10 s (see targets.ts); a remote snapshot takes about 1 s.
+const TIMEOUT_MS = 20_000;
+
+export function bridgeCommand(target: Target): string[] {
+  if (target.ssh === null) {
+    const session =
+      target.session === undefined ? [] : ["--session", target.session];
+    return ["herdr", ...session, "remote-api-bridge"];
+  }
+  if (target.session === undefined)
+    throw new Error(`machine ${target.label} has no session`);
+  return [
+    ...target.ssh,
+    `exec herdr --session ${shellQuote(target.session)} remote-api-bridge`,
+  ];
+}
+
+export async function request(
+  target: Target,
+  method: string,
+  params: object = {},
+): Promise<unknown> {
+  const bridge = startBridge(target, { id: method, method, params });
+  bridge.proc.stdin.end();
+  try {
+    const first = await bridge.firstLine;
+    if (first === undefined) throw await bridge.failure();
+    return parseReply(first);
+  } finally {
+    bridge.proc.kill();
+  }
+}
+
+export async function snapshot(target: Target): Promise<Snapshot> {
+  const result = expectType(
+    await request(target, "session.snapshot"),
+    "session_snapshot",
+  );
+  const snap = result.snapshot as Snapshot;
+  if (!Array.isArray(snap?.workspaces) || !Array.isArray(snap.agents)) {
+    throw new Error("session.snapshot: workspaces or agents missing");
+  }
+  return snap;
+}
+
+export async function listAgents(target: Target): Promise<HerdrAgent[]> {
+  const result = expectType(await request(target, "agent.list"), "agent_list");
+  if (!Array.isArray(result.agents))
+    throw new Error("agent.list: agents missing");
+  return result.agents as HerdrAgent[];
+}
+
+/**
+ * Subscribes to event types such as "pane.created". Resolves once Herdr has
+ * started the subscription, then calls `onEvent` for each event.
+ */
+export async function subscribe(
+  target: Target,
+  types: string[],
+  onEvent: () => void,
+): Promise<Subscription> {
+  const subscriptions = types.map((type) => ({ type }));
+  // stdin stays open: closing it would end the subscription.
+  const bridge = startBridge(target, {
+    id: "subscribe",
+    method: "events.subscribe",
+    params: { subscriptions },
+  });
+  try {
+    const first = await bridge.firstLine;
+    if (first === undefined) throw await bridge.failure();
+    expectType(parseReply(first), "subscription_started");
+  } catch (err) {
+    bridge.proc.kill();
+    throw err;
+  }
+
+  const ended = (async () => {
+    try {
+      for await (const line of bridge.lines) {
+        // An error reply ends the stream, for example `events_lost` when this reader fell behind.
+        parseReply(line);
+        onEvent();
+      }
+      return (await bridge.failure()).message;
+    } catch (err) {
+      return errorMessage(err);
+    } finally {
+      bridge.proc.kill();
+    }
+  })();
+  return { ended, close: () => bridge.proc.kill() };
+}
+
+export function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** Starts a bridge and sends one request line. Kills the bridge if the first reply takes too long. */
+function startBridge(target: Target, message: object) {
+  const proc = Bun.spawn(bridgeCommand(target), {
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    proc.kill();
+  }, TIMEOUT_MS);
+  proc.stdin.write(`${JSON.stringify(message)}\n`);
+  proc.stdin.flush();
+
+  const lines = readLines(proc.stdout);
+  const firstLine = lines.next().then((first) => {
+    clearTimeout(timer);
+    return first.done ? undefined : first.value;
+  });
+
+  /** The error for a bridge that ended without a reply. */
+  async function failure(): Promise<Error> {
+    const code = await proc.exited;
+    if (timedOut)
+      return new Error(
+        `no reply from ${target.label} within ${TIMEOUT_MS / 1000} s`,
+      );
+    const stderr = (await new Response(proc.stderr).text()).trim();
+    return new Error(
+      stderr.split("\n").at(-1) ||
+        `the bridge to ${target.label} exited with code ${code}`,
+    );
+  }
+
+  return { proc, lines, firstLine, failure };
+}
+
+function parseReply(line: string): unknown {
+  const reply = JSON.parse(line);
+  if (reply.error) throw new HerdrError(reply.error.code, reply.error.message);
+  return reply.result;
+}
+
+function expectType(result: unknown, type: string): Record<string, unknown> {
+  const record = result as Record<string, unknown> | null;
+  if (record?.type !== type)
+    throw new Error(
+      `expected a ${type} reply, got ${JSON.stringify(record?.type)}`,
+    );
+  return record;
+}
+
+async function* readLines(
+  stream: ReadableStream<Uint8Array>,
+): AsyncGenerator<string> {
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for await (const chunk of stream) {
+    buffer += decoder.decode(chunk, { stream: true });
+    for (let end = buffer.indexOf("\n"); end >= 0; end = buffer.indexOf("\n")) {
+      const line = buffer.slice(0, end);
+      buffer = buffer.slice(end + 1);
+      if (line.trim()) yield line;
+    }
+  }
+  if (buffer.trim()) yield buffer;
+}
+
+export function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`;
+}

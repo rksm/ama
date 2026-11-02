@@ -1,0 +1,95 @@
+import { expect, test } from "bun:test";
+import {
+  bridgeCommand,
+  HerdrError,
+  listAgents,
+  request,
+  subscribe,
+  type Target,
+} from "./client.ts";
+
+/**
+ * A target whose "SSH prefix" is a shell script, so the tests run the real
+ * process handling without SSH or Herdr. The script gets the remote command
+ * as $1 and reads the request line from stdin.
+ */
+function fakeMachine(script: string): Target {
+  return {
+    id: "m",
+    label: "fake",
+    session: "s",
+    ssh: ["sh", "-c", `read -r request; ${script}`, "fake-ssh"],
+  };
+}
+
+test("the bridge runs locally, or through SSH with a quoted session", () => {
+  expect(bridgeCommand({ id: "local", label: "storm", ssh: null })).toEqual([
+    "herdr",
+    "remote-api-bridge",
+  ]);
+  expect(
+    bridgeCommand({ id: "local", label: "storm", session: "test", ssh: null }),
+  ).toEqual(["herdr", "--session", "test", "remote-api-bridge"]);
+  expect(
+    bridgeCommand({ id: "m", label: "m", session: "it's", ssh: ["ssh", "m"] }),
+  ).toEqual(["ssh", "m", `exec herdr --session 'it'\\''s' remote-api-bridge`]);
+});
+
+test("a request returns the reply's result", async () => {
+  const machine = fakeMachine(
+    `echo '{"id":"agent.list","result":{"type":"agent_list","agents":[{"pane_id":"w1:p1"}]}}'`,
+  );
+  expect(await listAgents(machine)).toEqual([{ pane_id: "w1:p1" } as never]);
+});
+
+test("an error reply becomes a HerdrError", async () => {
+  const machine = fakeMachine(
+    `echo '{"id":"x","error":{"code":"not_found","message":"pane not found"}}'`,
+  );
+  const error = await request(machine, "agent.read").catch((e) => e);
+  expect(error).toBeInstanceOf(HerdrError);
+  expect((error as HerdrError).code).toBe("not_found");
+});
+
+test("a bridge that fails reports the last line of its stderr", async () => {
+  const machine = fakeMachine(
+    `echo 'debug noise' >&2; echo 'ssh: connect to host tuxedo port 22: No route to host' >&2; exit 255`,
+  );
+  await expect(request(machine, "ping")).rejects.toThrow(
+    "ssh: connect to host tuxedo port 22: No route to host",
+  );
+});
+
+test("a subscription passes on events until Herdr ends it", async () => {
+  const machine = fakeMachine(`
+    echo '{"id":"subscribe","result":{"type":"subscription_started"}}'
+    echo '{"event":"pane_created","data":{}}'
+    echo '{"event":"pane_closed","data":{}}'
+    echo '{"id":"subscribe","error":{"code":"events_lost","message":"subscriber fell behind"}}'
+    exec sleep 30`);
+  let events = 0;
+  const subscription = await subscribe(machine, ["pane.created"], () => {
+    events++;
+  });
+
+  expect(await subscription.ended).toBe("events_lost: subscriber fell behind");
+  expect(events).toBe(2);
+});
+
+test("a subscription that Herdr rejects fails to start", async () => {
+  const machine = fakeMachine(
+    `echo '{"id":"subscribe","error":{"code":"invalid_params","message":"bad type"}}'; exec sleep 30`,
+  );
+  await expect(subscribe(machine, ["nope"], () => {})).rejects.toThrow(
+    "invalid_params: bad type",
+  );
+});
+
+test("closing a subscription ends its bridge", async () => {
+  const machine = fakeMachine(`
+    echo '{"id":"subscribe","result":{"type":"subscription_started"}}'
+    exec sleep 30`);
+  const subscription = await subscribe(machine, ["pane.created"], () => {});
+  subscription.close();
+  expect(await subscription.ended).toMatch(/exited|signal|code/);
+});

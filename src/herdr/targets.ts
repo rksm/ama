@@ -1,0 +1,96 @@
+// The Herdr sessions the dashboard follows: this machine plus every enabled
+// saved machine from `herdr machine list`.
+
+import { mkdirSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Target } from "./client.ts";
+
+/** Session names go into a command line, so allow only plain names. */
+export function checkSessionName(name: string): string {
+  if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name))
+    throw new Error(`invalid Herdr session name: ${JSON.stringify(name)}`);
+  return name;
+}
+
+export function localTarget(session?: string): Target {
+  return {
+    id: "local",
+    label: hostname(),
+    session: session === undefined ? undefined : checkSessionName(session),
+    ssh: null,
+  };
+}
+
+interface SavedMachine {
+  id: string;
+  label: string;
+  target: string;
+  session: string;
+  enabled: boolean;
+}
+
+export async function savedMachineTargets(): Promise<Target[]> {
+  const proc = Bun.spawn(["herdr", "machine", "list", "--json"], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [out, err, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  if (code !== 0) throw new Error(`herdr machine list failed: ${err.trim()}`);
+  const machines = JSON.parse(out) as SavedMachine[];
+  return machines
+    .filter((m) => m.enabled)
+    .map((m) => ({
+      id: m.id,
+      label: m.label,
+      session: checkSessionName(m.session),
+      ssh: sshPrefix(m.target),
+    }));
+}
+
+/**
+ * The SSH command prefix for a saved machine. The Herdr client and the AI
+ * module both run their remote commands through it.
+ *
+ * BatchMode keeps SSH from ever prompting. Connection sharing lets every
+ * request reuse one login. The keepalive ends a subscription when the
+ * machine goes away, so the dashboard notices and reconnects.
+ */
+export function sshPrefix(sshTarget: string): string[] {
+  // A target that starts with "-" would turn into an SSH option.
+  if (!sshTarget || sshTarget.startsWith("-"))
+    throw new Error(`invalid SSH target: ${JSON.stringify(sshTarget)}`);
+  return [
+    "ssh",
+    "-T",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=10",
+    "-o",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=4",
+    "-o",
+    "ControlMaster=auto",
+    "-o",
+    `ControlPath=${controlDir()}/%C`,
+    "-o",
+    "ControlPersist=600",
+    sshTarget,
+  ];
+}
+
+/** Our own directory for SSH control sockets, so the dashboard never shares a master with Robert's SSH setup. */
+function controlDir(): string {
+  const dir = join(
+    process.env.XDG_RUNTIME_DIR || tmpdir(),
+    "herdr-dashboard-ssh",
+  );
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
+}
