@@ -1,11 +1,13 @@
-import { expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import type { AgentStatus, HerdrAgent } from "../herdr/client.ts";
-import { startAutoSummaries } from "./auto.ts";
+import { AGENT_MS, LINE_MS, startAutoSummaries } from "./auto.ts";
 import type { RefreshRequest } from "./refresh.ts";
 import { Store, summaryKey } from "./state.ts";
 
-const DELAYS = { agentMs: 30, lineMs: 150 };
-const AFTER_AGENT = DELAYS.agentMs + 10;
+beforeEach(() => jest.useFakeTimers());
+afterEach(() => jest.useRealTimers());
+
+const wait = (ms: number) => jest.advanceTimersByTime(ms);
 
 function agent(pane: string, status: AgentStatus, seq: number): HerdrAgent {
   return {
@@ -27,26 +29,22 @@ function setup(autoSummaries = true) {
   const store = new Store(7, [{ id: "local", label: "storm" }]);
   store.setSettings({ autoSummaries });
   const calls: string[] = [];
-  const stop = startAutoSummaries(
-    store,
-    {
-      refresh: (request: RefreshRequest) => {
-        calls.push(`summarize ${request.paneId}`);
-        return { queued: 1, done: Promise.resolve() };
-      },
-      refreshLine: (_target, workspaceId) => {
-        calls.push(`line ${workspaceId}`);
-      },
+  const stop = startAutoSummaries(store, {
+    refresh: (request: RefreshRequest) => {
+      calls.push(`summarize ${request.paneId}`);
+      return { queued: 1, done: Promise.resolve() };
     },
-    DELAYS,
-  );
+    refreshLine: (_target, workspaceId) => {
+      calls.push(`line ${workspaceId}`);
+    },
+  });
   store.applySnapshot("local", {
     workspaces: [{ workspace_id: "w1", label: "first", number: 1 }],
     tabs: [{ tab_id: "w1:t1", label: "1" }],
     agents: [agent("w1:p1", "idle", 1), agent("w1:p2", "idle", 1)],
   });
   let seq = 1;
-  /** Sets the agents' statuses, idle unless named. Each call counts up Herdr's status count. */
+  /** Sets both agents' statuses, idle unless named. Each call counts up Herdr's status count. */
   const set = (statuses: Record<string, AgentStatus>) => {
     seq++;
     store.applyAgents(
@@ -59,36 +57,35 @@ function setup(autoSummaries = true) {
   return { store, calls, set, stop };
 }
 
-test("a turn's start and its end each summarize the agent once, after the delay", async () => {
-  const { calls, set, stop } = setup();
+test("a turn's start and its end each summarize the agent once, after the delay", () => {
+  const { calls, set } = setup();
   set({ "w1:p1": "working" });
+  wait(AGENT_MS - 1);
   expect(calls).toEqual([]);
-  await Bun.sleep(AFTER_AGENT);
+  wait(1);
   expect(calls).toEqual(["summarize w1:p1"]);
 
   // Within a turn, a dialog changes nothing.
   set({ "w1:p1": "blocked" });
-  await Bun.sleep(AFTER_AGENT);
+  wait(AGENT_MS);
   expect(calls).toEqual(["summarize w1:p1"]);
 
   set({ "w1:p1": "done" });
-  await Bun.sleep(AFTER_AGENT);
+  wait(AGENT_MS);
   expect(calls).toEqual(["summarize w1:p1", "summarize w1:p1"]);
-  stop();
 });
 
-test("changes during the delay join one summary", async () => {
-  const { calls, set, stop } = setup();
+test("changes during the delay join one summary", () => {
+  const { calls, set } = setup();
   set({ "w1:p1": "working" });
   set({ "w1:p1": "idle" });
   set({ "w1:p1": "working" });
-  await Bun.sleep(AFTER_AGENT);
+  wait(AGENT_MS);
   expect(calls).toEqual(["summarize w1:p1"]);
-  stop();
 });
 
-test("a summary that is current by then is not run again", async () => {
-  const { store, calls, set, stop } = setup();
+test("a summary that is current by then is not run again", () => {
+  const { store, calls, set } = setup();
   set({ "w1:p1": "working" });
   const view = store.agent("local", "w1:p1");
   if (!view) throw new Error("no agent");
@@ -101,36 +98,50 @@ test("a summary that is current by then is not run again", async () => {
     effort: "low",
     runMs: 1,
   });
-  await Bun.sleep(AFTER_AGENT);
+  wait(AGENT_MS);
   expect(calls).toEqual([]);
-  stop();
 });
 
-test("the workspace line waits for a quiet spell after its agents' summaries", async () => {
-  const { calls, set, stop } = setup();
-  // p1's summary starts at 30 ms, p2's at 70 ms.
+test("the workspace line waits for a quiet spell after its agents' summaries", () => {
+  const { calls, set } = setup();
   set({ "w1:p1": "working" });
-  await Bun.sleep(AFTER_AGENT);
+  wait(AGENT_MS);
   set({ "w1:p1": "working", "w1:p2": "working" });
-  // At 200 ms, p1's quiet spell would be over, but p2's summary started it again.
-  await Bun.sleep(160);
+  wait(AGENT_MS);
+  // p1's quiet spell would be over now, but p2's summary started it again.
+  wait(LINE_MS - AGENT_MS);
   expect(calls).toEqual(["summarize w1:p1", "summarize w1:p2"]);
-  await Bun.sleep(50);
+  wait(AGENT_MS);
   expect(calls).toEqual(["summarize w1:p1", "summarize w1:p2", "line w1"]);
-  stop();
 });
 
-test("while the switch is off, nothing runs, and turning it off cancels what waits", async () => {
+test("while the switch is off nothing runs, and turning it off cancels what waits", () => {
   const off = setup(false);
   off.set({ "w1:p1": "working" });
-  await Bun.sleep(AFTER_AGENT);
+  wait(LINE_MS);
   expect(off.calls).toEqual([]);
   off.stop();
 
   const on = setup();
   on.set({ "w1:p1": "working" });
+  wait(AGENT_MS);
+  on.set({ "w1:p1": "working", "w1:p2": "working" });
   on.store.setSettings({ autoSummaries: false });
-  await Bun.sleep(AFTER_AGENT);
-  expect(on.calls).toEqual([]);
-  on.stop();
+  wait(LINE_MS);
+  // p2's summary and the line both waited.
+  expect(on.calls).toEqual(["summarize w1:p1"]);
+});
+
+test("an agent that leaves, and stop, cancel what waits", () => {
+  const { store, calls, set, stop } = setup();
+  set({ "w1:p1": "working", "w1:p2": "working" });
+  // p1 leaves: Herdr lists only p2.
+  store.applyAgents("local", [agent("w1:p2", "working", 9)]);
+  wait(AGENT_MS);
+  expect(calls).toEqual(["summarize w1:p2"]);
+
+  set({ "w1:p2": "done" });
+  stop();
+  wait(LINE_MS);
+  expect(calls).toEqual(["summarize w1:p2"]);
 });

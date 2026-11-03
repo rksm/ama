@@ -343,6 +343,43 @@ test("the workspace line runs once after its agents, and only for news", async (
   expect(ai.calls.filter((c) => !c.startsWith("transcript"))).toEqual([]);
 });
 
+test("a line alone runs only for news, and not while the summaries are off", async () => {
+  const { store, ai, refresher } = setup([agent("w1:p1")]);
+  const lines = () => ai.calls.filter((c) => c.startsWith("line"));
+  // No summary yet: nothing to write a line from.
+  refresher.refreshLine("local", "w1");
+  await settle(ai);
+  expect(lines()).toEqual([]);
+
+  refresher.refresh({
+    scope: "agent",
+    machine: "local",
+    paneId: "w1:p1",
+    force: false,
+  });
+  await settle(ai);
+  refresher.refreshLine("local", "w1");
+  await settle(ai);
+  expect(lines()).toEqual(["line first (1)"]);
+  // The line is newer than every summary now.
+  refresher.refreshLine("local", "w1");
+  await settle(ai);
+  expect(lines()).toEqual(["line first (1)"]);
+
+  refresher.refresh({
+    scope: "agent",
+    machine: "local",
+    paneId: "w1:p1",
+    force: false,
+  });
+  await settle(ai);
+  const off = { ...DEFAULT_CONFIG.summaries, provider: "none" as const };
+  store.setConfig({ ...DEFAULT_CONFIG, summaries: off }, null);
+  refresher.refreshLine("local", "w1");
+  await settle(ai);
+  expect(lines()).toEqual(["line first (1)"]);
+});
+
 test("the workspace line gets a status set by hand instead of the AI's", async () => {
   const { store, ai, refresher } = setup([agent("w1:p1")]);
   // A single-agent refresh writes no line.

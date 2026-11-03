@@ -14,12 +14,8 @@ import type { AgentStatus } from "../herdr/client.ts";
 import type { Refresher } from "./refresh.ts";
 import type { Store } from "./state.ts";
 
-export interface AutoDelays {
-  agentMs: number;
-  lineMs: number;
-}
-
-export const DELAYS: AutoDelays = { agentMs: 30_000, lineMs: 5 * 60_000 };
+export const AGENT_MS = 30_000;
+export const LINE_MS = 5 * 60_000;
 
 /** Whether a Herdr status means a running turn or waiting for input. Unknown means neither. */
 const PHASE: Record<AgentStatus, "turn" | "waiting" | null> = {
@@ -34,7 +30,6 @@ const PHASE: Record<AgentStatus, "turn" | "waiting" | null> = {
 export function startAutoSummaries(
   store: Store,
   refresher: Pick<Refresher, "refresh" | "refreshLine">,
-  delays: AutoDelays = DELAYS,
 ): () => void {
   /** Each agent's last known phase, by "<target> <pane>". */
   const phases = new Map<string, "turn" | "waiting">();
@@ -72,7 +67,7 @@ export function startAutoSummaries(
       setTimeout(() => {
         lineTimers.delete(line);
         refresher.refreshLine(targetId, workspaceId);
-      }, delays.lineMs),
+      }, LINE_MS),
     );
   }
 
@@ -94,10 +89,7 @@ export function startAutoSummaries(
       if (!store.getSettings().autoSummaries || agentTimers.has(key)) continue;
       agentTimers.set(
         key,
-        setTimeout(
-          () => summarize(change.target, herdr.pane_id),
-          delays.agentMs,
-        ),
+        setTimeout(() => summarize(change.target, herdr.pane_id), AGENT_MS),
       );
     }
   });
