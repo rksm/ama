@@ -482,3 +482,61 @@ pre.output.error {
 .terminal:empty {
   display: none;
 }
+
+/* ---------------------------------------------------------------------------
+   The Subagents list (conversation.ts). It opens under its button, at the right edge of the bar's content, so it fits a phone's width too. conversation.ts sets top. */
+.subagents {
+  position: fixed;
+  inset: auto;
+  right: max(16px, calc((100% - 1100px) / 2 + 16px));
+  margin: 0;
+  width: min(560px, calc(100vw - 32px));
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 6px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
+}
+/* Not on .subagents itself: that would beat the browser's rule that hides a closed popover. */
+.subagents:popover-open {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+/* A nested subagent sits one step further in for each level. */
+.subagent {
+  display: flex;
+  flex-direction: column;
+  padding: 5px 8px 5px calc(8px + var(--level, 0) * 20px);
+  border-radius: 6px;
+  color: var(--text);
+  text-decoration: none;
+}
+.subagent:hover {
+  background: var(--surface-2);
+}
+.subagent[aria-current="page"] {
+  background: var(--selected-bg);
+  box-shadow: inset 3px 0 var(--selected-bar);
+}
+.subagent .label {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.subagent .description {
+  overflow-wrap: anywhere;
+}
+.subagent .facts {
+  font-size: 12px;
+  color: var(--muted);
+}
+.subagents .error {
+  margin: 4px 8px;
+  color: var(--blocked);
+}
+.call .open-subagent {
+  margin-left: 8px;
+}

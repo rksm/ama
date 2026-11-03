@@ -380,7 +380,8 @@ export const CONVERSATION = [
       },
       {
         name: "back",
-        label: "Back to the overview, or to the Recently closed page",
+        label:
+          "Back to the overview, the Recently closed page, or the parent agent",
         keys: ["q"],
       },
     ],

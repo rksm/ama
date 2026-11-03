@@ -5,7 +5,10 @@
 //
 // At /closed/<id>, the page shows a closed agent read-only: it loads the
 // entry for the header and the newest page once, and opens no live stream.
-// Older pages and whole lines load as for a listed agent.
+// Older pages and whole lines load as for a listed agent. At
+// /agents/<machine label>/<pane>/subagents/<id>, it shows one of the agent's
+// subagents read-only in the same way. The agent's list of subagents names
+// it in the header.
 //
 // The page keeps the entries it loaded and derives the blocks from all of
 // them on each change (blocks.ts), so every way an entry arrives takes one
@@ -17,10 +20,12 @@
 // text, except Markdown, which goes through markdown.ts.
 
 import type { Entry, Image } from "../conversation/entries.ts";
+import type { Subagent } from "../conversation/subagents.ts";
 import type {
   LineEntries,
   LiveMessage,
   OlderPage,
+  SubagentList,
 } from "../server/conversation.ts";
 import type { ClosedAgentJson } from "../view/closed.ts";
 import { STATUS, statusOf, when } from "../view/view.ts";
@@ -49,6 +54,7 @@ import { CONVERSATION } from "./keys.ts";
 import * as markdown from "./markdown.ts";
 import { unrecorded, without } from "./sent.ts";
 import { refuseFrame, savedKeys, showSavedTheme } from "./start.ts";
+import { subagentRows } from "./subagents.ts";
 import { terminalBlock } from "./terminal.ts";
 
 refuseFrame();
@@ -61,12 +67,25 @@ const [section, ...names] = location.pathname
 /** The ID at /closed/<id>, or null on a listed agent's page. */
 const closedId = section === "closed" ? (names[0] ?? "") : null;
 const [machine = "", pane = ""] = closedId === null ? names : [];
+/** The ID at /agents/<machine>/<pane>/subagents/<id>, or null on any other page. */
+const subagentId = names[2] === "subagents" ? (names[3] ?? "") : null;
+/** A closed agent's page and a subagent's page have no live stream, prompt panel, or terminal. */
+const readOnly = closedId !== null || subagentId !== null;
 /** The closed agent's API path. A GET of it answers the entry. */
 const closedBase = `/api/closed/${encodeURIComponent(closedId ?? "")}`;
 const api = (action: string) =>
-  closedId === null
-    ? agentUrl(machine, pane, action)
-    : `${closedBase}/${action}`;
+  closedId !== null
+    ? `${closedBase}/${action}`
+    : subagentId !== null
+      ? agentUrl(
+          machine,
+          pane,
+          `subagents/${encodeURIComponent(subagentId)}/${action}`,
+        )
+      : agentUrl(machine, pane, action);
+/** The agent's page, or with more parts a page below it, such as a subagent's. */
+const agentPage = (...parts: string[]) =>
+  `/agents/${[machine, pane, ...parts].map(encodeURIComponent).join("/")}`;
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -100,6 +119,10 @@ let connected = true;
 let readFailed = false;
 /** A closed agent's entry, once it loaded. The header then shows it. */
 let closedEntry: ClosedAgentJson | null = null;
+/** The agent's subagents, as the server last listed them. On a subagent's page, the header shows its own. */
+let subagentList: SubagentList | null = null;
+/** The listed subagents by the ID of the call that started them. That call's block links to the subagent. */
+let subagentByCall = new Map<string, Subagent>();
 
 // ---------------------------------------------------------------------------
 // The live stream
@@ -189,6 +212,10 @@ const errorText = (err: unknown) =>
 // The header
 
 function renderHeader(): void {
+  if (subagentId !== null) {
+    renderSubagentHeader();
+    return;
+  }
   const agent = agentMessage?.agent;
   // A closed agent shows its entry, without the pane: its ID names nothing
   // any more, and Herdr can reuse it. A listed agent shows the live
@@ -260,6 +287,44 @@ function renderHeader(): void {
   end.classList.toggle("working", working);
 }
 
+/**
+ * A subagent's header: its label and description, and the agent that it
+ * belongs to, with a link to that agent's page. The names come from the
+ * agent's list of subagents. Until it loads, the header shows the IDs.
+ */
+function renderSubagentHeader(): void {
+  const list = subagentList;
+  const subagent = list?.subagents.find((s) => s.id === subagentId);
+  const label = subagent?.label || (subagentId ?? "");
+  byId("title").textContent = label;
+  document.title = [label, list?.workspace || list?.machine || machine].join(
+    " · ",
+  );
+
+  const state = [el("span", "badge s-unsummarized", "Subagent")];
+  if (subagent && subagent.done !== null) state.push(doneTag(subagent.done));
+  state.push(tag(list?.machine ?? machine, "Machine"));
+  byId("state").replaceChildren(...state);
+
+  const parent = el(
+    "a",
+    "",
+    [list?.workspace, list?.tab, pane].filter((part) => part).join(" · "),
+  );
+  parent.href = agentPage();
+  const of = el("p", "next");
+  of.append("A subagent of ", parent);
+  // The description comes from the transcript, so it goes in as text.
+  const description = subagent?.description
+    ? [el("p", "work", subagent.description)]
+    : [];
+  byId("summary").replaceChildren(...description, of);
+}
+
+/** Whether a subagent finished, when its records say. */
+const doneTag = (done: boolean) =>
+  tag(done ? "done" : "not done", "Whether the subagent finished");
+
 function tag(text: string, title: string): HTMLElement {
   const node = el("span", "tag", text);
   node.title = title;
@@ -286,8 +351,11 @@ function updateTerminal(): void {
 // ---------------------------------------------------------------------------
 // Rendering the entries
 
-/** The node of each call or entry on the page, by block key, with the entries it shows. */
-let nodes = new Map<string, { shows: Entry[]; node: HTMLElement }>();
+/** The node of each call or entry on the page, by block key, with the entries it shows and the subagent it links to. */
+let nodes = new Map<
+  string,
+  { shows: Entry[]; link: string | undefined; node: HTMLElement }
+>();
 /** The header of each run of calls on the page, by the keys of its items. */
 let runs = new Map<string, HTMLElement>();
 
@@ -299,10 +367,15 @@ function render(): void {
   const nextRuns: typeof runs = new Map();
   const place = (block: CallBlock | EntryBlock, run: HTMLElement | null) => {
     const shows = entriesOf(block);
+    // A call's link comes when the list of subagents loads.
+    const link =
+      block.kind === "call" ? subagentByCall.get(block.id)?.id : undefined;
     const old = nodes.get(block.key);
     const node =
-      old && sameEntries(old.shows, shows) ? old.node : buildNode(block);
-    nextNodes.set(block.key, { shows, node });
+      old && old.link === link && sameEntries(old.shows, shows)
+        ? old.node
+        : buildNode(block);
+    nextNodes.set(block.key, { shows, link, node });
     node.classList.toggle("in-run", run !== null);
     // A run's items are in its group, so a folded run's header takes the
     // selection from them (keepSelection in keys.ts).
@@ -391,11 +464,18 @@ function buildNode(block: CallBlock | EntryBlock): HTMLElement {
 }
 
 function callNode({ id, call, result }: CallBlock): HTMLElement {
-  const line = [el("span", "tool", call?.tool ?? "Result")];
+  const line: HTMLElement[] = [el("span", "tool", call?.tool ?? "Result")];
   // Some calls have no title, such as AskUserQuestion and some MCP tools.
   const title = call ? call.title : "its call is further up";
   if (title) line.push(el("span", "title", title));
   if (result?.error) line.push(el("span", "failed", "failed"));
+  // A link in the summary opens its page and leaves the block as it is.
+  const subagent = subagentByCall.get(id);
+  if (subagent) {
+    const link = el("a", "open-subagent", "Open subagent");
+    link.href = agentPage("subagents", subagent.id);
+    line.push(link);
+  }
   return details("call", [`call ${id}`], line, (body) => {
     // Some inputs are empty, such as those of Codex's image scripts.
     if (call?.input.trim()) body.append(el("pre", "input", call.input));
@@ -705,11 +785,11 @@ function renderTop(): void {
     top.replaceChildren(
       // A new Claude agent writes its transcript only at its first prompt,
       // and the server reads again until then. The terminal block below
-      // shows the pane's recent lines in the meantime. A closed agent has no
-      // pane.
-      closedId === null
-        ? "No transcript to show. Below are the pane's recent lines."
-        : "No transcript to show.",
+      // shows the pane's recent lines in the meantime. A closed agent and a
+      // subagent have no pane.
+      readOnly
+        ? "No transcript to show."
+        : "No transcript to show. Below are the pane's recent lines.",
     );
   } else if (before === null) {
     top.replaceChildren("The start of the conversation.");
@@ -804,8 +884,8 @@ const agentPanel = createAgentPanel({
   },
 });
 byId("dock").append(agentPanel.node);
-// A closed agent takes no prompts.
-agentPanel.open(closedId === null ? { machine, pane } : null);
+// A closed agent and a subagent take no prompts.
+agentPanel.open(readOnly ? null : { machine, pane });
 
 /** Shows the prompt form or the answer view by the agent's status, and no panel while there is no agent. */
 function renderPanel(): void {
@@ -877,6 +957,79 @@ const measure = new ResizeObserver(() => {
 });
 measure.observe(bar);
 measure.observe(dock);
+
+// ---------------------------------------------------------------------------
+// The Subagents control in the bar, on an agent's page and on each of its
+// subagents' pages: a button that opens the list of the agent's subagents.
+// The list loads with the page and again each time it opens. It also gives
+// the call blocks their links (see render) and a subagent's page its header.
+
+const subagentsButton = byId<HTMLButtonElement>("subagents-button");
+const subagentsMenu = byId("subagents");
+
+async function loadSubagents(): Promise<void> {
+  let error: string | null = null;
+  try {
+    subagentList = await getJson<SubagentList>(
+      agentUrl(machine, pane, "subagents"),
+    );
+  } catch (err) {
+    error = errorText(err);
+  }
+  const listed = subagentList?.subagents ?? [];
+  subagentByCall = new Map(
+    listed.flatMap((s) => (s.call === null ? [] : [[s.call, s]])),
+  );
+  renderSubagents(error);
+  render();
+  if (subagentId === null) return;
+  renderHeader();
+  if (error) notice(`Could not load the subagents: ${error}`);
+  else if (!listed.some((s) => s.id === subagentId)) {
+    notice("The agent lists no such subagent.");
+  }
+}
+
+/** The button shows while the agent has subagents. Each row links to a subagent's page. A failed reload keeps the rows and adds its error. */
+function renderSubagents(error: string | null): void {
+  const listed = subagentList?.subagents ?? [];
+  subagentsButton.hidden = listed.length === 0;
+  subagentsButton.textContent = `Subagents (${listed.length})`;
+  const rows = subagentRows(listed).map(({ subagent, level }) => {
+    const row = el("a", "subagent");
+    row.href = agentPage("subagents", subagent.id);
+    row.style.setProperty("--level", String(level));
+    if (subagent.id === subagentId) row.setAttribute("aria-current", "page");
+    const label = el("span", "label", subagent.label);
+    if (subagent.done !== null) label.append(doneTag(subagent.done));
+    row.append(label);
+    if (subagent.description) {
+      row.append(el("span", "description", subagent.description));
+    }
+    const facts = [
+      subagent.startedAt === null ? "" : `Started ${when(subagent.startedAt)}`,
+      subagent.lastWrite === null
+        ? ""
+        : `last write ${when(subagent.lastWrite)}`,
+      size(subagent.bytes),
+    ];
+    row.append(el("span", "facts", facts.filter((f) => f).join(" · ")));
+    return row;
+  });
+  const failed = error
+    ? [el("p", "error", `Could not load the subagents: ${error}`)]
+    : [];
+  subagentsMenu.replaceChildren(...rows, ...failed);
+}
+
+// The browser opens and closes the list, as the button's popovertarget. It
+// opens under the button (see conversation.css).
+subagentsMenu.addEventListener("beforetoggle", (e) => {
+  if ((e as ToggleEvent).newState !== "open") return;
+  const { bottom } = subagentsButton.getBoundingClientRect();
+  subagentsMenu.style.top = `${bottom + 4}px`;
+  void loadSubagents();
+});
 
 // ---------------------------------------------------------------------------
 // Keys. keys.ts holds the binding table CONVERSATION, keyboard.ts runs the
@@ -999,12 +1152,13 @@ const RUN: Run<typeof CONVERSATION> = {
 
   "show-context": () => showContext.click(),
   "show-terminal": () => {
-    // A closed agent's page removes the switch (see openClosed).
-    if (closedId === null) byId("show-terminal").click();
-    else echo("A closed agent has no terminal");
+    // A read-only page removes the switch (see openReadOnly).
+    if (closedId !== null) echo("A closed agent has no terminal");
+    else if (subagentId !== null) echo("A subagent has no terminal");
+    else byId("show-terminal").click();
   },
 
-  // A closed or gone agent has no panel, so RET does nothing there.
+  // A closed or gone agent and a subagent have no panel, so RET does nothing there.
   prompt: () => agentPanel.focus(),
   back: () => location.assign(byId<HTMLAnchorElement>("back").href),
   send: () => agentPanel.send(),
@@ -1022,8 +1176,8 @@ bindKeys(savedKeys("conversation"));
 
 renderTop();
 
-/** A listed agent's live stream. A closed agent's page has none. */
-const live = closedId === null ? new EventSource(api("live")) : null;
+/** A listed agent's live stream. A read-only page has none. */
+const live = readOnly ? null : new EventSource(api("live"));
 if (live) {
   renderHeader();
   live.onmessage = (e) => receive(JSON.parse(e.data) as LiveMessage);
@@ -1045,22 +1199,45 @@ if (live) {
     renderHeader();
   };
 } else {
-  void openClosed();
+  void openReadOnly();
 }
+// A closed agent's subagents do not show yet.
+if (closedId === null) void loadSubagents();
 
 /**
- * Loads a closed agent's entry for the header, then its newest page. The
- * entry says whether there is a transcript to read. Without one, or when a
- * request fails, the page shows no entries.
+ * Opens a closed agent's or a subagent's page: loads its newest page once.
+ * A closed agent's entry comes first, for the header and to say whether
+ * there is a transcript to read. Without one, or when a request fails, the
+ * page shows no entries.
  */
-async function openClosed(): Promise<void> {
-  const back = byId<HTMLAnchorElement>("back");
-  back.href = "/closed";
-  back.textContent = "← Recently closed";
-  // A closed agent has no pane to show. The switch's label sets its own
-  // display, which would beat the hidden attribute.
+async function openReadOnly(): Promise<void> {
+  // Neither has a pane to show. The switch's label sets its own display,
+  // which would beat the hidden attribute.
   byId("show-terminal").closest("label")?.remove();
+  const back = byId<HTMLAnchorElement>("back");
+  if (closedId === null) {
+    back.href = agentPage();
+    back.textContent = "← Parent agent";
+    renderHeader();
+  } else {
+    back.href = "/closed";
+    back.textContent = "← Recently closed";
+  }
   let page: OlderPage | null = null;
+  if (closedId === null || (await loadClosedEntry())) {
+    try {
+      page = await getJson<OlderPage>(api("conversation"));
+    } catch (err) {
+      // A 404 here can also mean that the closed agent was forgotten, or
+      // that the agent went, meanwhile.
+      notice(`Could not read the transcript: ${errorText(err)}`);
+    }
+  }
+  receive({ type: "page", session: null, page });
+}
+
+/** Loads a closed agent's entry and shows it. Returns whether the agent has a transcript to read. */
+async function loadClosedEntry(): Promise<boolean> {
   try {
     closedEntry = await getJson<ClosedAgentJson>(closedBase);
   } catch (err) {
@@ -1069,21 +1246,16 @@ async function openClosed(): Promise<void> {
         ? "This agent is not in the list of recently closed agents. It was forgotten, or it closed more than 365 days ago."
         : `Could not load the closed agent: ${errorText(err)}`,
     );
+    return false;
   }
-  if (closedEntry) {
-    renderHeader();
-    if (closedEntry.transcriptDeleted) {
-      notice("The transcript is deleted.");
-    } else if (!closedEntry.conversation) {
-      notice("The dashboard does not read this agent's transcript.");
-    } else {
-      try {
-        page = await getJson<OlderPage>(api("conversation"));
-      } catch (err) {
-        // A 404 here can also mean that the entry was forgotten meanwhile.
-        notice(`Could not read the transcript: ${errorText(err)}`);
-      }
-    }
+  renderHeader();
+  if (closedEntry.transcriptDeleted) {
+    notice("The transcript is deleted.");
+    return false;
   }
-  receive({ type: "page", session: null, page });
+  if (!closedEntry.conversation) {
+    notice("The dashboard does not read this agent's transcript.");
+    return false;
+  }
+  return true;
 }
