@@ -209,6 +209,7 @@ In the list:
 | =r=                                  | refresh the agent's summary, or on a workspace header the workspace's                                                 |
 | =S= then =y= =i= =d= =s=             | set the status by hand: Needs you, In progress, Done, Silenced. On a workspace header, for all the workspace's agents |
 | =k=                                  | close the agent, after the Close dialog                                                                               |
+| =K=                                  | clean up the agent, then close it, after the Close dialog. On an agent that cleans up: cancel                         |
 | =w=, =W=                             | copy the pane ID, copy the session ID                                                                                 |
 | =o=                                  | open the summary's link. With several links, pick one in the palette                                                  |
 | =v=                                  | open the agent's conversation page                                                                                    |
@@ -225,7 +226,7 @@ Everywhere, also in text fields: =M-x= opens the command palette. =C-g= and =ESC
 
 In the agent panel: =C-RET=, =s-RET=, and =C-c C-c= send the prompt. =C-c= copies while text is selected. =M-n= and =M-p= show the next or previous agent and move the selection with it. At the ends the panel stays as it is.
 
-In the Close dialog, =y= closes and =n= cancels. Cancel has the focus, so =RET= cancels too.
+In the Close dialog, =y= confirms and =n= cancels. Cancel has the focus, so =RET= cancels too.
 
 The command palette lists every command with its keys, and the settings without keys of their own: Group by, Sort by, Machine, Workspace, Theme, Hide stale, Show sub-agents, the force switch, Show the hidden warnings, Unsilence all, Reset the filters, and Copy the view link. One more entry opens the Recently closed page in the same tab. Typed words filter the list. An entry stays when its label contains every word, in any case. =↑=, =↓=, =C-p=, =C-n=, =M-p=, and =M-n= move in the list, =PgUp= and =PgDn= move by one page, =RET= runs the entry, and =C-g= or =ESC= closes the palette.
 
@@ -301,7 +302,7 @@ The palette's "Unsilence all" ends every silence, on every machine, and sets no 
 
 ** AI summaries
 
-AI work runs only on a refresh request: a Refresh button on the page, or ~POST /api/refresh~ from the CLI's ~refresh~ command. Nothing calls Codex on its own.
+AI work runs only on Robert's request: a refresh, from a Refresh button on the page or ~POST /api/refresh~ from the CLI's ~refresh~ command, or the checks of a close-and-cleanup that he confirmed (see [[*Agent actions]]). Nothing calls Codex on its own.
 
 Scopes:
 - All agents :: on all targets.
@@ -347,6 +348,11 @@ Output per workspace: one line. A second, cheap Codex call writes it from the ag
 - Answer a dialog :: for a blocked agent, show the pane's visible text (~agent.read~, ~source: visible~) and buttons for common keys: Enter, Esc, y, n, 1 to 4, up, down. Also allow typed keys. The server calls ~agent.send_keys~.
 - Focus :: a button that calls ~agent.focus~.
 - Close :: an icon button with a power symbol, "Close this agent". Closing ends the agent's process, so the button only opens a confirmation. The page first asks the server what closing takes with it, from a fresh snapshot. The confirmation names the agent by its work line, or its terminal title without a summary, and by its workspace, tab, and pane. It lists what closes: the pane, its tab when the pane is the tab's only pane, and its workspace when that tab is the workspace's last tab. Cancel has the focus, and Escape cancels. On Close, the page sends back the agent's program and session and the tab and workspace that close. The server reads a fresh snapshot again and closes only when all four still match. Then it calls ~pane.close~, and Herdr closes the tab and the workspace by itself. Otherwise it answers 409 and closes nothing. Two limits stay: Herdr answers one request per connection, so a change between that check and the close stays possible, and an agent without a session is known by its program alone. There is no CLI command for it.
+- Close and clean up :: an icon button with a broom, "Clean up this agent, then close it", and the key =K=. They open the Close dialog, titled "Clean up and close this agent?". Its list says that the tab and the workspace also close when the cleanup leaves the pane alone in its tab and the tab alone in its workspace. On confirm, the server checks the close target as Close does, sends the agent the prompt ~/cleanup~, and keeps a pending close. The cleanup skill passes the cleanup on to the agent's workers and closes them. Meanwhile the agent can wait at ~idle~, so ~idle~ alone does not mean done.
+  - Each end of a turn, when Herdr's state turns ~idle~ or ~done~ from another state, starts a check: the server reads the agent's transcript excerpt, or its pane's recent text without a transcript, and asks Codex with the summaries' settings whether the cleanup is ~CLEANUP_DONE~ or ~CLEANUP_IN_PROGRESS~. A turn that ends during a check starts another check after it.
+  - On ~CLEANUP_DONE~, and only when the agent's ~state_change_seq~ did not change during the check, the server closes the pane. The pane must still hold the same agent and session. Its tab and workspace close with it, also when the confirmation did not name them, since the cleanup often closes the workspace's other tabs. On ~CLEANUP_IN_PROGRESS~ or a failed check, it waits for the next end of a turn. The row shows a failed check.
+  - There is no time limit. The row shows "cleaning up", or "checking" during a check, and its broom button turns into Cancel. Cancel, or =K= on the row, ends the wait and leaves the agent open. A server restart drops every pending close.
+  - With ~summaries.provider~ set to ~none~, the server refuses a close-and-cleanup.
 
 Actions work for remote agents too, through the bridge.
 
@@ -447,6 +453,8 @@ The page:
 | POST | ~/api/unsilence~ | ~{}~: ends every silence. Answers ~{unsilenced}~, the number of agents it unsilenced |
 | GET | ~/api/agents/<machine>/<pane>/close~ | the close target ~{agent, session, tab, workspace}~, where ~tab~ and ~workspace~ are the IDs that close with the pane or null, and for the confirmation the ~pane~, ~name~, ~work~, ~title~, ~tabLabel~, and ~workspaceLabel~ |
 | POST | ~/api/agents/<machine>/<pane>/close~ | ~{agent, session, tab, workspace}~ as the GET returned; 409 when any of them changed |
+| POST | ~/api/agents/<machine>/<pane>/cleanup~ | ~{agent, session, tab, workspace}~ as GET close returned: sends ~/cleanup~ and closes the agent once the cleanup is done; 409 when any of them changed or the summaries are off |
+| POST | ~/api/agents/<machine>/<pane>/cancel-cleanup~ | ends the wait of a close-and-cleanup and leaves the agent open |
 | GET | ~/agents/<machine>/<pane>~ | the agent's conversation page |
 | GET | ~/api/agents/<machine>/<pane>/live~ | Server-Sent Events: the newest page of entries, then each new entry, the agent's view, and session changes |
 | GET | ~/api/agents/<machine>/<pane>/conversation?before=<offset>~ | the page of entries that ends before ~offset~: ~{entries, before}~, with ~before~ null at the file's start; without ~before~, the newest page |
@@ -487,7 +495,7 @@ Filters, the same in the page's URL, in ~GET /api/agents~, in ~POST /api/refresh
 - ~subAgentsHidden~: the server does not track hidden sub-agents, so no view lists them.
 - ~machines~: each machine with its status, error, and next retry.
 - ~workspaces~: the workspaces of the shown agents, with their AI lines.
-- ~groups~: the page's groups, each with its label, counts, last activity (~lastActivity~), and agents. With ~group=none~, one group without a label holds all agents. Each agent has its name, its tab label (~tabLabel~), its session reference (~session~: ~agent~, ~kind~, and ~value~, or null), the merged status, the status set by hand (~manualStatus~, or null), Herdr's state, work, next, links, last activity, the stale and outdated marks, the progress, and the last refresh error.
+- ~groups~: the page's groups, each with its label, counts, last activity (~lastActivity~), and agents. With ~group=none~, one group without a label holds all agents. Each agent has its name, its tab label (~tabLabel~), its session reference (~session~: ~agent~, ~kind~, and ~value~, or null), the merged status, the status set by hand (~manualStatus~, or null), a pending close-and-cleanup (~cleanup~: ~{checking, error}~, or null), Herdr's state, work, next, links, last activity, the stale and outdated marks, the progress, and the last refresh error.
 
 ~POST /api/refresh~ without ~wait~ answers 202 at once with the number of queued agents. With ~wait: true~, it answers when the refresh is done: its agents and its workspace lines, also those it joined from an earlier refresh. It waits at most 5 minutes. The answer is ~{queued, done, view}~, with the view for the filters in the query. It is 200 when the refresh is done and 202 with ~done: false~ when the wait ran out. The refresh goes on after the wait ends or the client leaves.
 
