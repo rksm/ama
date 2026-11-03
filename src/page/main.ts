@@ -6,6 +6,7 @@ import type { ClosePlan } from "../server/actions.ts";
 import type {
   AgentView,
   Change,
+  ManualStatus,
   Progress,
   State,
   TargetInfo,
@@ -23,6 +24,7 @@ import {
   type Group,
   MANUAL_STATUSES,
   PRESETS,
+  type Preset,
   parseFilters,
   presetOf,
   type Row,
@@ -46,8 +48,28 @@ import {
   noteHtml,
   setByHand,
 } from "./html.ts";
+import {
+  bindKeys,
+  echo,
+  moveSelection,
+  openLinks,
+  type Run,
+  select,
+  selectedItem,
+  shownItems,
+  startKeys,
+  updateSelection,
+} from "./keyboard.ts";
+import { type KeyConfig, move, OVERVIEW, type Page } from "./keys.ts";
 import { moves } from "./motion.ts";
-import { refuseFrame, SAVED_VIEW, showMaxWidth, showTheme } from "./start.ts";
+import type { PaletteEntry } from "./palette.ts";
+import {
+  refuseFrame,
+  SAVED_VIEW,
+  savedKeys,
+  showMaxWidth,
+  showTheme,
+} from "./start.ts";
 
 refuseFrame();
 
@@ -83,6 +105,8 @@ function apply(change: Change): void {
     showSubAgents = change.showSubAgents;
   } else if (change.type === "config") {
     view.maxWidth = change.config.maxWidth;
+    view.keys = change.config.keys;
+    bindKeys(change.config.keys.overview);
     configError = change.error;
   } else {
     const target = targets.get(change.target);
@@ -142,6 +166,11 @@ interface View extends Filters {
    * next load and the closed page start with it instead of jumping.
    */
   maxWidth: number | null;
+  /**
+   * config.yaml's keys, as the server last sent them. Kept here, so the next
+   * load and the other pages start with them (see savedKeys).
+   */
+  keys: Record<Page, KeyConfig> | null;
 }
 
 const DEFAULTS: View = {
@@ -150,6 +179,7 @@ const DEFAULTS: View = {
   collapsed: [],
   hiddenWarnings: [],
   maxWidth: null,
+  keys: null,
 };
 let view: View = { ...DEFAULTS };
 try {
@@ -187,7 +217,11 @@ function save(): void {
 // ---------------------------------------------------------------------------
 // Rendering
 
-function rowHtml(row: Row): string {
+/** An agent row's data-key. It names the row across renders. */
+const agentKey = (row: Row) =>
+  `agent ${row.target.id}/${row.agent.herdr.pane_id}`;
+
+function rowHtml(row: Row, group: string): string {
   const { herdr, progress, error, outdated } = row.agent;
   const stored = row.agent.summary;
   const summary = stored?.summary;
@@ -229,7 +263,10 @@ function rowHtml(row: Row): string {
     : herdr.agent && herdr.agent !== "claude"
       ? `<span class="tag">${esc(herdr.agent)}</span>`
       : "";
-  return `<tr class="${classes}" data-key="${esc(`agent ${id}`)}">
+  // N and P jump between the agents that wait for Robert: those of the preset "Needs you".
+  const you: readonly Status[] = PRESETS.you;
+  const waiting = you.includes(row.status) ? " data-waiting" : "";
+  return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}>
     <td data-label="Status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" popovertarget="status-menu" data-act="status" ${ids}>${STATUS[row.status].label}</button><span class="tag" title="Herdr state">${esc(herdr.agent_status)}</span>${row.agent.manualStatus ? setByHand("The next summary replaces it") : ""}</td>
     <td data-label="Workspace">${esc(row.workspaceLabel)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}${row.agent.tabLabel ? `<span class="tab" title="Tab">${esc(row.agent.tabLabel)}</span>` : ""}</td>
     <td data-label="Pane" class="pane">${copyButton("copy-pane", id, "Copy pane ID", herdr.pane_id, `<code>${esc(herdr.pane_id)}</code>`)}${sessionLine}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}</td>
@@ -267,7 +304,7 @@ function groupHtml({ key, label, rows }: RowGroup, open: boolean): string {
     rows[0]?.status ?? "unsummarized",
   );
   const toggle = `<button type="button" class="group-toggle" data-act="toggle" data-id="${esc(key)}" aria-expanded="${open}" title="Collapse or expand. Alt-click: all groups.">${esc(label)}</button>`;
-  return `<tr class="group" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}"><td colspan="7"><span class="mark s-${first}" aria-hidden="true"></span>${toggle}<span class="meta">${counts}</span>${view.group === "workspace" ? workspaceHtml(rows[0]) : ""}</td></tr>`;
+  return `<tr class="group" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="7"><span class="mark s-${first}" aria-hidden="true"></span>${toggle}<span class="meta">${counts}</span>${view.group === "workspace" ? workspaceHtml(rows[0]) : ""}</td></tr>`;
 }
 
 /** The workspace's AI line and its Refresh button, in its group header. */
@@ -287,15 +324,17 @@ function workspaceHtml(row: Row | undefined): string {
 
 /** The link to the agent's conversation page. Its data-act and data-id let a render put the focus back on it. */
 function conversationLink(row: Row): string {
-  const { label } = row.target;
   const pane = row.agent.herdr.pane_id;
-  const href = `/agents/${encodeURIComponent(label)}/${encodeURIComponent(pane)}`;
   return iconLink(
     "page",
     "Open the conversation",
-    href,
+    conversationUrl(row),
     `data-act="conversation" data-id="${esc(`${row.target.id}/${pane}`)}"`,
   );
+}
+
+function conversationUrl(row: Row): string {
+  return `/agents/${encodeURIComponent(row.target.label)}/${encodeURIComponent(row.agent.herdr.pane_id)}`;
 }
 
 /** A Refresh button. It is off while its summary waits or runs, and its icon spins while the summary runs. */
@@ -319,12 +358,12 @@ function bodyHtml(groups: RowGroup[]): string {
     return `<tr><td colspan="7" class="empty">No agents match these filters.</td></tr>`;
   return groups
     .map((group) => {
+      const rows = () =>
+        group.rows.map((row) => rowHtml(row, group.key)).join("");
       // The one group of the grouping "none" has no header.
-      if (group.label === null) return group.rows.map(rowHtml).join("");
+      if (group.label === null) return rows();
       const open = !view.collapsed.includes(group.key);
-      return (
-        groupHtml(group, open) + (open ? group.rows.map(rowHtml).join("") : "")
-      );
+      return groupHtml(group, open) + (open ? rows() : "");
     })
     .join("");
 }
@@ -440,6 +479,8 @@ function render(animate = false): void {
     byId("rows").querySelector<HTMLElement>(selector)?.focus();
   }
   placeStatusMenu();
+  updateSelection();
+  shownGroups = table.groups;
   updatePanel();
 
   const counts = countStatuses(table.rows);
@@ -534,25 +575,30 @@ function byId<T extends HTMLElement = HTMLElement>(id: string): T {
 // ---------------------------------------------------------------------------
 // Controls
 
-byId("chips").addEventListener("click", (e) => {
-  const status = (e.target as HTMLElement).closest<HTMLElement>(".chip")
-    ?.dataset.status as Status | undefined;
-  if (!status) return;
-  // Cmd-click on macOS, where ctrl-click opens the context menu.
-  if (e.ctrlKey || e.metaKey)
-    view.statuses = soloChip(view.statuses, status, ALL_STATUSES);
+/** Turns a status chip on or off. `solo` selects only that chip, or every chip again. */
+function toggleChip(status: Status, solo: boolean): void {
+  if (solo) view.statuses = soloChip(view.statuses, status, ALL_STATUSES);
   else if (view.statuses.includes(status))
     view.statuses = view.statuses.filter((s) => s !== status);
   else view.statuses = [...view.statuses, status];
   render();
+}
+
+function showPreset(name: Preset): void {
+  view.statuses = [...PRESETS[name]];
+  render();
+}
+
+byId("chips").addEventListener("click", (e) => {
+  const status = (e.target as HTMLElement).closest<HTMLElement>(".chip")
+    ?.dataset.status as Status | undefined;
+  // Cmd-click on macOS, where ctrl-click opens the context menu.
+  if (status) toggleChip(status, e.ctrlKey || e.metaKey);
 });
 byId("preset").addEventListener("click", (e) => {
   const name = (e.target as HTMLElement).closest<HTMLElement>("button")?.dataset
-    .preset as keyof typeof PRESETS | undefined;
-  const preset: Status[] | undefined = name && PRESETS[name];
-  if (!preset) return;
-  view.statuses = [...preset];
-  render();
+    .preset;
+  if (name && name in PRESETS) showPreset(name as Preset);
 });
 byId<HTMLSelectElement>("group").addEventListener("change", (e) => {
   view.group = (e.target as HTMLSelectElement).value as Group;
@@ -640,7 +686,12 @@ function openPanel(machine: string, pane: string): void {
 function closePanel(): void {
   panel = null;
   agentPanel.open(null);
-  byId<HTMLDialogElement>("panel").close();
+  const dialog = byId<HTMLDialogElement>("panel");
+  // The browser moves the focus off a closed dialog only at its next
+  // rendering, so a quick next key would still go to the panel.
+  const focus = document.activeElement;
+  if (focus instanceof HTMLElement && dialog.contains(focus)) focus.blur();
+  dialog.close();
 }
 
 /** Shows the panel's agent as it is now. Runs on every render. */
@@ -660,7 +711,7 @@ function updatePanel(): void {
   agentPanel.update(agent?.herdr.agent_status ?? null);
 }
 
-byId("rows").addEventListener("click", async (e) => {
+byId("rows").addEventListener("click", (e) => {
   const target = e.target as Element;
   const button = target.closest<HTMLElement>("button[data-act]");
   const { act: action, machine, pane, workspace } = button?.dataset ?? {};
@@ -674,7 +725,7 @@ byId("rows").addEventListener("click", async (e) => {
     return render();
   }
   if (button && (action === "copy-pane" || action === "copy-session")) {
-    return copy(button);
+    return copy(button.dataset.copy ?? "", button);
   }
   if (!machine) return;
   if (action === "refresh-workspace" && workspace) {
@@ -687,21 +738,26 @@ byId("rows").addEventListener("click", async (e) => {
     return refresh({ scope: "agent", machine, pane_id: pane });
   }
   if (action === "status") return aimStatusMenu(machine, pane);
+  return focusAgent(machine, pane);
+});
+
+async function focusAgent(machine: string, pane: string): Promise<void> {
   const error = await act(machine, pane, "focus");
   // A success leaves the notice alone: it may hold a failed send that Robert has not read yet.
   if (error) byId("notice").textContent = `Focus failed: ${error}`;
-});
+}
 
-/** Runs a copy button (see copyButton). */
-async function copy(button: HTMLElement): Promise<void> {
-  const { act, id, copy: value = "" } = button.dataset;
+/** Copies a value. A copy button (see copyButton) then says "Copied" for a second. */
+async function copy(value: string, button?: HTMLElement | null): Promise<void> {
   try {
     await navigator.clipboard.writeText(value);
   } catch (err) {
     byId("notice").textContent = `Could not copy ${value}: ${err}`;
     return;
   }
-  copiedButton = `${act} ${id}`;
+  echo(`Copied ${value}`);
+  if (!button) return;
+  copiedButton = `${button.dataset.act} ${button.dataset.id}`;
   clearTimeout(copiedTimer);
   copiedTimer = setTimeout(() => {
     copiedButton = null;
@@ -717,7 +773,8 @@ byId("refresh-all").addEventListener("click", () => refresh({ scope: "all" }));
 // the statuses the AI gives. The badge is the menu's popovertarget, so the
 // browser opens and closes the menu. The menu lives outside the table, like
 // the panel, so a live update does not close it; each render moves it under
-// its agent's new badge.
+// its agent's new badge. The keys S y, S i, and S d set a status without the
+// menu.
 
 const statusMenu = byId("status-menu");
 statusMenu.innerHTML = MANUAL_STATUSES.map(
@@ -759,15 +816,25 @@ statusMenu.addEventListener("toggle", (e) => {
   else statusMenu.querySelector("button")?.focus();
 });
 
-statusMenu.addEventListener("click", async (e) => {
+statusMenu.addEventListener("click", (e) => {
   const status = (e.target as Element).closest<HTMLElement>("button")?.dataset
-    .status;
+    .status as ManualStatus | undefined;
   if (!status || !statusFor) return;
   const { machine, pane } = statusFor;
   statusMenu.hidePopover();
+  setStatus(machine, pane, status);
+});
+
+/** Sets an agent's status by hand, for the menu and for the S keys. */
+async function setStatus(
+  machine: string,
+  pane: string,
+  status: ManualStatus,
+): Promise<void> {
   const error = await act(machine, pane, "status", { status });
   if (error) byId("notice").textContent = `Setting the status failed: ${error}`;
-});
+  else echo(`Status set to ${STATUS[status].label}`);
+}
 
 // ---------------------------------------------------------------------------
 // Closing an agent ends its process, so a click only asks. The dialog names
@@ -849,14 +916,19 @@ byId("banners").addEventListener("click", (e) => {
   render();
 });
 
-/** Asks the server for summaries. The SSE stream then shows their progress. */
-async function refresh(request: object): Promise<void> {
-  const force = byId<HTMLInputElement>("force").checked;
+/**
+ * Asks the server for summaries. The SSE stream then shows their progress.
+ * `force` forces this request also while the force switch is off.
+ */
+async function refresh(request: object, force = false): Promise<void> {
   try {
     const res = await fetch("/api/refresh", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...request, force }),
+      body: JSON.stringify({
+        ...request,
+        force: force || byId<HTMLInputElement>("force").checked,
+      }),
     });
     const reply = await res.json().catch(() => undefined);
     if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
@@ -866,15 +938,278 @@ async function refresh(request: object): Promise<void> {
 }
 
 byId("panel-close").addEventListener("click", closePanel);
-document.addEventListener("keydown", (e) => {
-  // Escape in the close dialog or the status menu closes only that.
-  if (
-    e.key === "Escape" &&
-    panel &&
-    !closeDialog.open &&
-    !statusMenu.matches(":popover-open")
-  )
+
+// ---------------------------------------------------------------------------
+// Keys. keys.ts holds the binding table OVERVIEW, keyboard.ts runs the keys
+// and the selection, and this part runs the overview's commands. The selected
+// item is a row: an agent or a group header.
+
+/** The groups of the last render. */
+let shownGroups: RowGroup[] = [];
+
+function selectedAgent(): Row | undefined {
+  return shownGroups
+    .flatMap((g) => g.rows)
+    .find((r) => agentKey(r) === selectedItem()?.key);
+}
+
+/** For a selected workspace header, the first agent of its workspace. */
+function selectedWorkspaceHeader(): Row | undefined {
+  const row = selectedItem();
+  if (!row?.header || view.group !== "workspace") return undefined;
+  return shownGroups.find((g) => g.key === row.group)?.rows[0];
+}
+
+/** Runs an action on the selected agent, or says why not. */
+function withAgent(action: (row: Row) => void): void {
+  const row = selectedAgent();
+  if (row) action(row);
+  else echo("No agent selected");
+}
+
+/** Sets the selected agent's status by hand. */
+function setSelectedStatus(status: ManualStatus): void {
+  withAgent((r) => setStatus(r.target.id, r.agent.herdr.pane_id, status));
+}
+
+/**
+ * Folds (true), unfolds (false), or toggles (undefined) the selected row's
+ * group, and selects the group's header.
+ */
+function foldGroup(fold?: boolean): void {
+  const row = selectedItem();
+  const header = shownItems().find((r) => r.header && r.group === row?.group);
+  if (!header) {
+    echo(row ? "This view has no groups" : "No row selected");
+    return;
+  }
+  select(header.key, true);
+  if (fold === view.collapsed.includes(header.group)) return;
+  view.collapsed = toggleGroup(view.collapsed, header.group, [], false);
+  render();
+}
+
+/**
+ * M-n and M-p in the panel: show the next or previous agent of the list in
+ * the panel, and select its row.
+ */
+function stepPanel(how: "next-agent" | "previous-agent"): void {
+  if (!panel) {
+    echo("No agent panel");
+    return;
+  }
+  const from = `agent ${panel.machine}/${panel.pane}`;
+  const to = move(shownItems(), from, how, 1);
+  if (!shownItems().some((r) => r.key === from))
+    echo("The panel's agent is not in the list");
+  else if (to === from)
+    echo(how === "next-agent" ? "No next agent" : "No previous agent");
+  else {
+    select(to, true);
+    withAgent((r) => openPanel(r.target.id, r.agent.herdr.pane_id));
+  }
+}
+
+/** What each of the overview's commands does. `arg` is the prefix argument C-u. */
+const RUN: Run<typeof OVERVIEW> = {
+  "next-row": () => moveSelection("next-row"),
+  "previous-row": () => moveSelection("previous-row"),
+  "next-group": () => moveSelection("next-group"),
+  "previous-group": () => moveSelection("previous-group"),
+  "group-header": () => moveSelection("group-header"),
+  "next-waiting": () => moveSelection("next-waiting"),
+  "previous-waiting": () => moveSelection("previous-waiting"),
+  "first-row": () => moveSelection("first-row"),
+  "last-row": () => moveSelection("last-row"),
+  "page-down": () => moveSelection("page-down"),
+  "page-up": () => moveSelection("page-up"),
+
+  "toggle-fold": () => foldGroup(),
+  "toggle-fold-all": () => {
+    const groups = shownItems()
+      .filter((r) => r.header)
+      .map((r) => r.group);
+    if (!groups.length) return echo("This view has no groups");
+    const others = view.collapsed.filter((g) => !groups.includes(g));
+    const allFolded = groups.every((g) => view.collapsed.includes(g));
+    view.collapsed = allFolded ? others : [...others, ...groups];
+    render();
+  },
+  fold: () => {
+    // On an agent, ← goes to its group header, as in a tree.
+    if (selectedItem()?.header === false) moveSelection("group-header");
+    else foldGroup(true);
+  },
+  unfold: () => {
+    // On an agent, → does nothing.
+    if (selectedItem()?.header !== false) foldGroup(false);
+  },
+
+  open: () => {
+    if (selectedItem()?.header) foldGroup();
+    else withAgent((r) => openPanel(r.target.id, r.agent.herdr.pane_id));
+  },
+  focus: () => withAgent((r) => focusAgent(r.target.id, r.agent.herdr.pane_id)),
+  refresh: (force) => {
+    const agent = selectedAgent();
+    const workspace = selectedWorkspaceHeader();
+    if (agent) {
+      const pane_id = agent.agent.herdr.pane_id;
+      refresh({ scope: "agent", machine: agent.target.id, pane_id }, force);
+    } else if (workspace) {
+      const workspace_id = workspace.agent.herdr.workspace_id;
+      refresh(
+        { scope: "workspace", machine: workspace.target.id, workspace_id },
+        force,
+      );
+    } else if (selectedItem())
+      echo("Only agents and workspace headers refresh");
+    else echo("No row selected");
+  },
+  "status-needs_you": () => setSelectedStatus("needs_you"),
+  "status-in_progress": () => setSelectedStatus("in_progress"),
+  "status-done": () => setSelectedStatus("done"),
+  close: () => withAgent((r) => askClose(r.target.id, r.agent.herdr.pane_id)),
+  "copy-pane": () =>
+    withAgent((r) => copy(r.agent.herdr.pane_id, copyButtonOf("copy-pane"))),
+  "copy-session": () =>
+    withAgent((r) => {
+      const session = r.agent.herdr.agent_session;
+      if (session) copy(session.value, copyButtonOf("copy-session"));
+      else echo("This agent has no session");
+    }),
+  "open-link": () =>
+    withAgent((r) => openLinks(r.agent.summary?.summary.links ?? [])),
+  conversation: () => withAgent((r) => location.assign(conversationUrl(r))),
+  narrow: () => {
+    const row = selectedAgent() ?? selectedWorkspaceHeader();
+    if (!row) return echo("Select an agent or a workspace header first");
+    view.workspace = `${row.target.label}:${row.agent.herdr.workspace_id}`;
+    render();
+  },
+  widen: () => {
+    view.machine = "all";
+    view.workspace = "all";
+    view.search = "";
+    byId<HTMLInputElement>("q").value = "";
+    render();
+  },
+
+  "refresh-all": (force) => refresh({ scope: "all" }, force),
+  "show-all": () => showPreset("all"),
+  "show-open": () => showPreset("open"),
+  "show-done": () => showPreset("done"),
+  "show-you": () => showPreset("you"),
+  "chip-blocked": (solo) => toggleChip("blocked", solo),
+  "chip-working": (solo) => toggleChip("working", solo),
+  "chip-needs_you": (solo) => toggleChip("needs_you", solo),
+  "chip-in_progress": (solo) => toggleChip("in_progress", solo),
+  "chip-done": (solo) => toggleChip("done", solo),
+  "chip-unsummarized": (solo) => toggleChip("unsummarized", solo),
+  search: () => byId("q").focus(),
+
+  send: () => agentPanel.send(),
+  "next-agent": () => stepPanel("next-agent"),
+  "previous-agent": () => stepPanel("previous-agent"),
+};
+
+/** The selected row's copy button, which then says "Copied". */
+const copyButtonOf = (act: "copy-pane" | "copy-session") =>
+  byId("rows").querySelector<HTMLElement>(`tr.selected [data-act="${act}"]`);
+
+/**
+ * The palette's entries after the commands: one per choice of the settings
+ * without keys of their own, and the Recently closed page.
+ */
+function paletteEntries(): PaletteEntry[] {
+  const entries: PaletteEntry[] = [];
+  // The toolbar's selects and switches. A choice works as if Robert made it
+  // there. Names keep their case; the other choices read as plain words, such
+  // as "Group by status" and "Theme: dark".
+  const selects = {
+    group: "Group by ",
+    sort: "Sort by ",
+    machine: "Machine: ",
+    workspace: "Workspace: ",
+    theme: "Theme: ",
+  };
+  for (const [id, setting] of Object.entries(selects)) {
+    const field = byId<HTMLSelectElement>(id);
+    const names = id === "machine" || id === "workspace";
+    for (const option of field.options) {
+      entries.push({
+        label: setting + (names ? option.text : option.text.toLowerCase()),
+        run: () => {
+          field.value = option.value;
+          field.dispatchEvent(new Event("change"));
+        },
+      });
+    }
+  }
+  const switches = {
+    force: "Force refresh",
+    hideStale: "Hide stale agents",
+    showSubAgents: "Show sub-agents",
+  };
+  for (const [id, setting] of Object.entries(switches)) {
+    const box = byId<HTMLInputElement>(id);
+    for (const on of [true, false]) {
+      entries.push({
+        label: `${setting}: ${on ? "on" : "off"}`,
+        run: () => {
+          if (box.checked !== on) box.click();
+        },
+      });
+    }
+  }
+  if (view.hiddenWarnings.length) {
+    entries.push({
+      label: "Show the hidden warnings",
+      run: () => {
+        view.hiddenWarnings = [];
+        render();
+      },
+    });
+  }
+  entries.push(
+    {
+      label: "Reset the filters",
+      run: () => {
+        view = { ...view, ...DEFAULT_FILTERS };
+        byId<HTMLInputElement>("q").value = "";
+        render();
+      },
+    },
+    { label: "Copy the view link", run: () => copy(location.href) },
+    {
+      label: "Open the Recently closed page",
+      run: () => location.assign("/closed"),
+    },
+  );
+  return entries;
+}
+
+startKeys({
+  table: OVERVIEW,
+  run: RUN,
+  items: "#rows tr[data-key]",
+  panel: byId("panel"),
+  closePanel: () => {
+    if (!panel) return false;
     closePanel();
+    return true;
+  },
+  // The Close dialog: y closes, n and C-g cancel.
+  dialogKey: (name) => {
+    const answer =
+      name === "y" ? "close" : name === "n" || name === "C-g" ? "cancel" : "";
+    if (answer) closeDialog.close(answer);
+    return answer !== "";
+  },
+  paletteEntries,
+  helpNote: "In the Close dialog, y closes and n cancels.",
 });
+// The keys of the last load, until the server sends config.yaml's.
+bindKeys(savedKeys("overview"));
 
 render();

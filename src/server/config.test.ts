@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { type Page, TABLES } from "../page/keys.ts";
 import {
   type Config,
   DEFAULT_CONFIG,
@@ -69,6 +70,65 @@ test("a bad summaries value is refused with each problem", () => {
   expect(() => parseConfig("summaries: fast\n")).toThrow(
     "summaries must hold keys",
   );
+});
+
+test("the keys section rebinds a page's commands, and [] unbinds one", () => {
+  const text =
+    'keys:\n  overview:\n    next-row: [j, ↓]\n    help: ["?", F1]\n    refresh: []\n  closed:\n';
+  expect(parseConfig(text).keys).toEqual({
+    overview: { "next-row": ["j", "↓"], help: ["?", "F1"], refresh: [] },
+    conversation: {},
+    closed: {},
+  });
+});
+
+test("a bad keys section is refused with each problem", () => {
+  const text = [
+    "keys:",
+    "  sidebar: {}",
+    "  constructor: {}",
+    "  overview:",
+    "    jump: [j]",
+    "    next-row: n",
+    "    help: [?]",
+    "    focus: [S-f, Ctrl-x]",
+    "    refresh: [n]",
+    "    palette: [x]",
+    "  closed:",
+    "    overview: [g]",
+    "",
+  ].join("\n");
+  let message = "";
+  try {
+    parseConfig(text);
+  } catch (err) {
+    message = String(err);
+  }
+  for (const problem of [
+    'unknown page "keys.sidebar"',
+    // A name that every object has is no page either.
+    'unknown page "keys.constructor"',
+    'unknown command "keys.overview.jump"',
+    "keys.overview.next-row must be a list of keys",
+    // YAML reads an unquoted ? as a map.
+    "keys.overview.help must be a list of keys",
+    'keys.overview.focus: no keydown is named "S-f", "Ctrl-x"',
+    'keys.overview: "n" is bound twice, to next-row and refresh',
+    'keys.overview: "x" (palette) applies in text fields',
+    'keys.closed: "g" is bound twice, to reload and overview',
+  ])
+    expect(message).toContain(problem);
+});
+
+test("the repo's config.yaml passes the checks and names every command of every page", async () => {
+  const text = await Bun.file(
+    new URL("../../config.yaml", import.meta.url),
+  ).text();
+  const { keys } = parseConfig(text);
+  for (const [page, table] of Object.entries(TABLES)) {
+    const names = table.flatMap((s) => s.commands.map((c) => c.name));
+    expect(Object.keys(keys[page as Page]).sort()).toEqual(names.sort());
+  }
 });
 
 test("the watch applies each change, keeps the last good config on errors, and takes a missing file as the defaults", async () => {

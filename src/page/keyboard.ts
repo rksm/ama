@@ -1,0 +1,367 @@
+// The keys on a page: the DOM side of keys.ts. A page calls startKeys once,
+// with its binding table, its commands, and the CSS selector of its items.
+// This module then runs what every page shares: the keydown listener with
+// its contexts, the pending prefix and C-u, the selected item, the echo area,
+// the help (?), the palette (M-x), and cancel (C-g, ESC). It adds the echo
+// area and the help to the page, so no page holds their markup. It also
+// holds openLinks, the "o" of two pages. See BRIEF.org, "Keyboard".
+
+import type { Link } from "../ai/summary.ts";
+import { webLinks } from "../view/view.ts";
+import { esc } from "./html.ts";
+import {
+  type Commands,
+  type Context,
+  type KeyConfig,
+  keepSelection,
+  keyName,
+  lookup,
+  type Move,
+  move,
+  type SharedCommand,
+  type ShownRow,
+  type Table,
+  withKeys,
+} from "./keys.ts";
+import {
+  openPalette,
+  type PaletteEntry,
+  paletteDialog,
+  paletteKey,
+} from "./palette.ts";
+
+/** What each of a page's own commands does. `arg` is the prefix argument C-u. */
+export type Run<T extends Table> = Record<
+  Exclude<Commands<T>, SharedCommand>,
+  (arg: boolean) => void
+>;
+
+export interface KeyPage<T extends Table> {
+  /** The page's binding table, in keys.ts. */
+  table: T;
+  /** The page's own commands. This module runs the shared ones. */
+  run: Run<T>;
+  /**
+   * The CSS selector of the items that the selection moves over, such as
+   * "#rows tr[data-key]". Each item has a data-key that names it across
+   * renders, and may have the data attributes of ShownRow.
+   */
+  items: string;
+  /** The page's panel. While the focus is in it, the "panel" bindings apply. */
+  panel?: HTMLElement;
+  /** The first step of cancel: closes the page's panel. Returns whether a panel was open. */
+  closePanel?: () => boolean;
+  /** The keys of the page's own modal dialog while it is open. Returns whether the dialog took the key. */
+  dialogKey?: (name: string) => boolean;
+  /** Palette entries after the commands, such as the settings without keys of their own. */
+  paletteEntries?: () => PaletteEntry[];
+  /** A note under the help's tables, such as the keys of the page's dialog. */
+  helpNote?: string;
+}
+
+// ---------------------------------------------------------------------------
+// The echo area: the keys of a pending sequence and short replies, at the
+// bottom left as in Emacs
+
+const echoArea = document.createElement("p");
+echoArea.id = "echo";
+echoArea.setAttribute("role", "status");
+document.body.append(echoArea);
+let echoTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Shows a reply in the echo area for a few seconds, or with `stay`, until the next text. */
+export function echo(text: string, stay = false): void {
+  echoArea.textContent = text;
+  clearTimeout(echoTimer);
+  if (!stay) echoTimer = setTimeout(() => (echoArea.textContent = ""), 3000);
+}
+
+/**
+ * The key "o" on the overview and the Recently closed page: opens a
+ * summary's link in a new tab. With several links, the palette picks one.
+ */
+export function openLinks(summaryLinks: Link[]): void {
+  const links = webLinks(summaryLinks);
+  const open = (url: string) => window.open(url, "_blank", "noopener");
+  const [first, ...more] = links;
+  if (!first) echo("The summary has no link");
+  else if (!more.length) open(first.url);
+  else {
+    const entries = links.map((l) => ({
+      label: `${l.label}: ${l.url}`,
+      run: () => open(l.url),
+    }));
+    openPalette(entries, "Open a link");
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The selected item. A page marks its items as KeyPage.items says, and calls
+// updateSelection after each render that changes them.
+
+/** The CSS selector of the page's items, from startKeys. */
+let itemSelector = "";
+/** The selected item's data-key. */
+let selected: string | undefined;
+/** The items as the last updateSelection read them. */
+let shown: ShownRow[] = [];
+
+const itemElements = () => [
+  ...document.querySelectorAll<HTMLElement>(itemSelector),
+];
+
+function readItems(): ShownRow[] {
+  return itemElements().map((el) => ({
+    key: el.dataset.key ?? "",
+    header: "header" in el.dataset,
+    waiting: "waiting" in el.dataset,
+    group: el.dataset.group ?? "",
+  }));
+}
+
+/** The items as the page showed them at its last render. */
+export const shownItems = (): readonly ShownRow[] => shown;
+
+/** The selected item, if the page shows it. */
+export const selectedItem = (): ShownRow | undefined =>
+  shown.find((r) => r.key === selected);
+
+/** Selects an item by its data-key. After a key move, `scroll` brings it into view. */
+export function select(key: string | undefined, scroll = false): void {
+  selected = key;
+  // The marked element too: it may no longer be an item, such as a block
+  // that the conversation page hid.
+  const elements = `${itemSelector}, .selected`;
+  for (const el of document.querySelectorAll<HTMLElement>(elements)) {
+    const on = el.dataset.key === key;
+    el.classList.toggle("selected", on);
+    if (on) el.setAttribute("aria-current", "true");
+    else el.removeAttribute("aria-current");
+    if (on && scroll) el.scrollIntoView({ block: "nearest" });
+  }
+}
+
+/** Reads the items after a render, and keeps the selection (see keepSelection). */
+export function updateSelection(): void {
+  const items = readItems();
+  select(keepSelection(shown, items, selected));
+  shown = items;
+}
+
+/**
+ * Moves the selection after a key. It also takes the focus off a focused
+ * button, so the next RET acts on the selected item.
+ */
+export function moveSelection(how: Move): void {
+  // One screen is the items in view now, less one, which stays in view.
+  const inView = itemElements().filter((el) => {
+    const { top, bottom } = el.getBoundingClientRect();
+    return bottom > 0 && top < innerHeight;
+  }).length;
+  select(move(shown, selected, how, Math.max(1, inView - 1)), true);
+  (document.activeElement as HTMLElement | null)?.blur();
+}
+
+// ---------------------------------------------------------------------------
+// The help. It shows the page's table as it is when the help opens.
+
+const help = document.createElement("dialog");
+help.id = "help";
+help.className = "modal help";
+help.setAttribute("aria-labelledby", "help-title");
+document.body.append(help);
+
+const NOTES = [
+  "In the palette, ↑ and ↓ (also C-p and C-n, M-p and M-n) pick an entry, PgUp and PgDn move by one page, and RET runs it.",
+  "C-n works only in a Chrome app window: browsers keep it for a new window. n and ↓ work everywhere.",
+];
+
+function showHelp(table: Table, note: string | undefined): void {
+  const sections = table.map(({ title, commands }) => {
+    const items = commands.map(
+      ({ label, keys }) =>
+        `<dt>${keys.map((k) => `<kbd>${esc(k)}</kbd>`).join(" ")}</dt><dd>${esc(label)}</dd>`,
+    );
+    return `<section><h3>${esc(title)}</h3><dl>${items.join("")}</dl></section>`;
+  });
+  const notes = [note, ...NOTES].filter(Boolean);
+  help.innerHTML = `
+    <form method="dialog" class="panel-head">
+      <strong id="help-title">Keys</strong>
+      <button type="submit" aria-label="Close">✕</button>
+    </form>
+    <div id="help-sections">${sections.join("")}</div>
+    ${notes.map((n) => `<p class="muted">${esc(n)}</p>`).join("")}`;
+  help.showModal();
+}
+
+// ---------------------------------------------------------------------------
+// The keys
+
+/** Whether keys in the element type text: a text-like input, a textarea, a select, or editable content. */
+function isTextField(el: Element | null): boolean {
+  return (
+    el instanceof HTMLElement &&
+    (el.matches("input:not([type=checkbox]), textarea, select") ||
+      el.isContentEditable)
+  );
+}
+
+/** Whether text is selected, in the focused field or on the page. */
+function hasSelectedText(): boolean {
+  const focus = document.activeElement;
+  if (focus instanceof HTMLInputElement || focus instanceof HTMLTextAreaElement)
+    return focus.selectionStart !== focus.selectionEnd;
+  return !(document.getSelection()?.isCollapsed ?? true);
+}
+
+/** The page's table as startKeys got it. */
+let defaults: Table = [];
+/** The page's table with config.yaml's keys (see bindKeys). */
+let table: Table = [];
+
+/**
+ * Binds the page's commands to config.yaml's keys. A command that `keys`
+ * leaves out keeps the table's keys. The keys, the help, and the palette
+ * read the bound table when they need it, so a change takes effect at once.
+ */
+export function bindKeys(keys: KeyConfig): void {
+  table = withKeys(defaults, keys);
+}
+
+/**
+ * Starts the page's keys with the table's keys, until bindKeys. Call it
+ * once, before the page's first render. The page takes a key only where its
+ * table binds it, so every other key keeps its browser meaning.
+ */
+export function startKeys<T extends Table>(page: KeyPage<T>): void {
+  itemSelector = page.items;
+  defaults = page.table;
+  table = page.table;
+  /** The keys so far of an unfinished sequence, such as ["C-x", "n"]. */
+  let pending: string[] = [];
+
+  const shared: Record<SharedCommand, (arg: boolean) => void> = {
+    help: () => showHelp(table, page.helpNote),
+    palette: () => openPalette(paletteEntries(), "M-x"),
+    cancel: () => {
+      const focus = document.activeElement;
+      if (page.closePanel?.()) return;
+      if (focus instanceof HTMLElement && isTextField(focus)) focus.blur();
+    },
+    // The lookup keeps C-u pending for the command after it, so it never runs.
+    "prefix-argument": () => {},
+  };
+  // The bound table has the same command names as the page's table.
+  const run: Record<string, (arg: boolean) => void> = {
+    ...page.run,
+    ...shared,
+  };
+
+  /** M-x: every command of the table, then the page's own entries. */
+  function paletteEntries(): PaletteEntry[] {
+    const entries: PaletteEntry[] = [];
+    for (const { commands } of table) {
+      for (const { name, label, keys } of commands) {
+        // C-u changes the next key, and the palette has no next key.
+        if (name === "prefix-argument") continue;
+        entries.push({
+          label,
+          keys: keys.join(", "),
+          run: () => run[name]?.(false),
+        });
+      }
+    }
+    return [...entries, ...(page.paletteEntries?.() ?? [])];
+  }
+
+  /** The contexts of the bindings that apply where the focus is (see Context). */
+  function contexts(): Context[] {
+    const focus = document.activeElement;
+    if (page.panel?.contains(focus)) return ["panel", "everywhere"];
+    if (isTextField(focus)) return ["everywhere"];
+    return ["list", "everywhere"];
+  }
+
+  /** The keys of the open modal dialog. Returns whether the dialog took the key. */
+  function modalKey(dialog: Element, name: string): boolean {
+    if (dialog === paletteDialog) return paletteKey(name);
+    if (dialog !== help) return page.dialogKey?.(name) ?? false;
+    // The keys of help and of cancel close the help.
+    const found = lookup(table, [], name, ["list", "everywhere"]);
+    const closes =
+      found.type === "run" &&
+      (found.command === "help" || found.command === "cancel");
+    if (closes) help.close();
+    return closes;
+  }
+
+  document.addEventListener("keydown", (e) => {
+    // A key that a part of the page handled itself stays handled.
+    if (e.defaultPrevented) return;
+    const name = keyName(e, isTextField(document.activeElement));
+    if (!name) return;
+    // An open popover, such as the overview's status menu, keeps all its
+    // keys. The browser closes it on ESC.
+    if (document.querySelector(":popover-open")) return;
+    // A modal dialog takes only its own keys. ESC stays with the browser,
+    // which closes the dialog, except in the palette (see closePalette).
+    const dialog = document.querySelector("dialog:modal");
+    if (dialog) {
+      if (modalKey(dialog, name)) e.preventDefault();
+      return;
+    }
+    const where = contexts();
+    // A button that TAB reached in an item selects that item, so the keys
+    // act where the focus ring is.
+    const item = document.activeElement?.closest<HTMLElement>(itemSelector);
+    if (item) select(item.dataset.key);
+    if (!pending.length) {
+      // C-c copies selected text. Only without a selection does it start C-c C-c.
+      if (name === "C-c" && hasSelectedText()) return;
+      // A focused button, link, or checkbox in the list keeps these keys, so
+      // the keyboard can still press it and move on from it.
+      const control = document.activeElement !== document.body;
+      if (
+        control &&
+        where.includes("list") &&
+        ["RET", "SPC", "TAB", "S-TAB"].includes(name)
+      )
+        return;
+    }
+    const found = lookup(table, pending, name, where);
+    if (found.type === "unbound") return;
+    e.preventDefault();
+    const keys = [...pending, name];
+    pending = found.type === "prefix" ? keys : [];
+    if (found.type === "prefix") {
+      const next = found.next.map((n) => `${n.key} ${n.label}`);
+      echo([`${keys.join(" ")}-`, ...next].join("   "), true);
+    } else if (found.type === "quit") echo("Quit");
+    else if (found.type === "undefined") echo(`${keys.join(" ")} is undefined`);
+    else {
+      echo("");
+      run[found.command]?.(found.arg);
+    }
+  });
+
+  // A click on an item, or on a button in it, selects the item. It runs
+  // before the page's own click handlers, so they act on the new selection.
+  document.addEventListener(
+    "click",
+    (e) => {
+      const item = (e.target as Element).closest<HTMLElement>(itemSelector);
+      if (item) select(item.dataset.key);
+    },
+    true,
+  );
+
+  // The selection's bar turns gray while the keys go elsewhere (see style.css).
+  const markKeyFocus = () =>
+    document.body.classList.toggle(
+      "keys-elsewhere",
+      !contexts().includes("list"),
+    );
+  document.addEventListener("focusin", markKeyFocus);
+  document.addEventListener("focusout", markKeyFocus);
+}

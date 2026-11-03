@@ -1,0 +1,739 @@
+// The pages' keys, in Emacs notation such as "C-x n s", "M-x", and "TAB":
+// the name of a keydown, one binding table per page, the lookup of key
+// sequences, and the moves of the selected item. A page's help and palette
+// read its table, so they cannot drift from the keys. This module has no DOM
+// code, so tests can run it. keyboard.ts runs it on a page. See docs/keys.org.
+
+import { STATUS } from "../view/view.ts";
+
+// ---------------------------------------------------------------------------
+// Key names
+
+/** The parts of a keydown that name its key. */
+export type KeyPress = Pick<
+  KeyboardEvent,
+  "key" | "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey" | "isComposing"
+>;
+
+/** Named keys, as the help shows them. */
+const NAMED: Record<string, string> = {
+  Enter: "RET",
+  Tab: "TAB",
+  " ": "SPC",
+  Escape: "ESC",
+  ArrowDown: "↓",
+  ArrowUp: "↑",
+  ArrowLeft: "←",
+  ArrowRight: "→",
+  Home: "Home",
+  End: "End",
+  PageDown: "PgDn",
+  PageUp: "PgUp",
+};
+
+const MODIFIERS = new Set([
+  "Shift",
+  "Control",
+  "Alt",
+  "AltGraph",
+  "Meta",
+  "OS",
+  "Super",
+  "Hyper",
+  "CapsLock",
+  "Fn",
+]);
+
+/**
+ * The name of a keydown, such as "n", "N", "C-x", "M-<", "S-TAB", or "C-RET".
+ * The Meta key (Cmd on macOS) is Emacs's super, "s-", as in "s-RET". A
+ * printable key is its character, which already holds Shift, so "?" and "<"
+ * work on any layout. A modifier alone and a keydown while an input method
+ * composes text have no name: they stay with the browser.
+ *
+ * On macOS, Option composes characters: Option-x types "≈", and Option-n is
+ * a dead key. Outside a text field, such a letter key gets its name from its
+ * place, so Option-x is "M-x". In a text field, Option types as usual.
+ */
+export function keyName(e: KeyPress, inTextField: boolean): string | undefined {
+  if (e.isComposing || MODIFIERS.has(e.key)) return undefined;
+  const letter = /^Key([A-Z])$/.exec(e.code)?.[1];
+  const composed = !inTextField && e.altKey && !/^[ -~]$/.test(e.key) && letter;
+  const key = composed ? (e.shiftKey ? letter : letter.toLowerCase()) : e.key;
+  const named = NAMED[key];
+  const printable = named === undefined && [...key].length === 1;
+  return `${e.ctrlKey ? "C-" : ""}${e.altKey ? "M-" : ""}${e.shiftKey && !printable ? "S-" : ""}${e.metaKey ? "s-" : ""}${named ?? key}`;
+}
+
+// ---------------------------------------------------------------------------
+// The binding tables
+
+/**
+ * Where a binding applies. "list": the focus is neither in the page's panel,
+ * such as the overview's agent panel, nor in a text field. "panel": the
+ * focus is in the panel. "everywhere": also in text fields and the panel.
+ * Modal dialogs handle their own keys.
+ */
+export type Context = "list" | "panel" | "everywhere";
+
+export interface Section {
+  title: string;
+  context: Context;
+  commands: readonly { name: string; label: string; keys: readonly string[] }[];
+}
+
+/**
+ * A page's bindings by section, in the help's order. A key is a sequence of
+ * key names, such as "C-x n s". Each command has one label, which the help
+ * and the palette show.
+ */
+export type Table = readonly Section[];
+
+/** The names of a table's commands. */
+export type Commands<T extends Table> = T[number]["commands"][number]["name"];
+
+/**
+ * The commands that keyboard.ts runs on every page. A table binds their keys
+ * by holding HELP and EVERYWHERE. A table that holds a "prefix-argument"
+ * command, as the overview's does, has C-u.
+ */
+export type SharedCommand = "help" | "palette" | "cancel" | "prefix-argument";
+
+export const HELP = {
+  name: "help",
+  label: "Show the keys",
+  keys: ["?"],
+} as const;
+
+export const EVERYWHERE = {
+  title: "Everywhere, also in text fields",
+  context: "everywhere",
+  commands: [
+    { name: "palette", label: "Command palette", keys: ["M-x"] },
+    {
+      name: "cancel",
+      label: "Cancel: a pending key, the panel, or the text field",
+      keys: ["C-g", "ESC"],
+    },
+  ],
+} as const satisfies Section;
+
+/** The overview's bindings. */
+export const OVERVIEW = [
+  {
+    title: "Moving",
+    context: "list",
+    commands: [
+      { name: "next-row", label: "Next row", keys: ["n", "C-n", "↓"] },
+      { name: "previous-row", label: "Previous row", keys: ["p", "C-p", "↑"] },
+      { name: "next-group", label: "Next group header", keys: ["M-n", "C-↓"] },
+      {
+        name: "previous-group",
+        label: "Previous group header",
+        keys: ["M-p", "C-↑"],
+      },
+      { name: "group-header", label: "This row's group header", keys: ["u"] },
+      {
+        name: "next-waiting",
+        label: "Next agent that waits for you",
+        keys: ["N"],
+      },
+      {
+        name: "previous-waiting",
+        label: "Previous agent that waits for you",
+        keys: ["P"],
+      },
+      { name: "first-row", label: "First row", keys: ["M-<", "Home"] },
+      { name: "last-row", label: "Last row", keys: ["M->", "End"] },
+      { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
+      { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+    ],
+  },
+  {
+    title: "Folding",
+    context: "list",
+    commands: [
+      {
+        name: "toggle-fold",
+        label: "Fold or unfold the group",
+        keys: ["TAB"],
+      },
+      {
+        name: "toggle-fold-all",
+        label: "Fold all groups, or unfold all when all are folded",
+        keys: ["S-TAB"],
+      },
+      {
+        name: "fold",
+        label: "Fold the group, or go to the agent's group header",
+        keys: ["←"],
+      },
+      { name: "unfold", label: "Unfold the group", keys: ["→"] },
+    ],
+  },
+  {
+    title: "The selected row",
+    context: "list",
+    commands: [
+      {
+        name: "open",
+        label: "Open the agent panel, or fold or unfold the group",
+        keys: ["RET"],
+      },
+      { name: "focus", label: "Focus the agent in Herdr", keys: ["f"] },
+      {
+        name: "refresh",
+        label: "Refresh the agent's or the workspace's summary",
+        keys: ["r"],
+      },
+      {
+        name: "status-needs_you",
+        label: `Set the status to ${STATUS.needs_you.label}`,
+        keys: ["S y"],
+      },
+      {
+        name: "status-in_progress",
+        label: `Set the status to ${STATUS.in_progress.label}`,
+        keys: ["S i"],
+      },
+      {
+        name: "status-done",
+        label: `Set the status to ${STATUS.done.label}`,
+        keys: ["S d"],
+      },
+      { name: "close", label: "Close the agent", keys: ["k"] },
+      { name: "copy-pane", label: "Copy the pane ID", keys: ["w"] },
+      { name: "copy-session", label: "Copy the session ID", keys: ["W"] },
+      { name: "open-link", label: "Open the summary's link", keys: ["o"] },
+      {
+        name: "conversation",
+        label: "Open the agent's conversation page",
+        keys: ["v"],
+      },
+      {
+        name: "narrow",
+        label: "Narrow to the row's workspace",
+        keys: ["C-x n s"],
+      },
+      {
+        name: "widen",
+        label: "Widen: all machines and workspaces, no search",
+        keys: ["C-x n w"],
+      },
+    ],
+  },
+  {
+    title: "The view",
+    context: "list",
+    commands: [
+      { name: "refresh-all", label: "Refresh all", keys: ["g"] },
+      { name: "show-all", label: "Show all", keys: ["1"] },
+      { name: "show-open", label: "Show not done", keys: ["2"] },
+      { name: "show-done", label: "Show done", keys: ["3"] },
+      { name: "show-you", label: "Show needs you", keys: ["4"] },
+      {
+        name: "chip-blocked",
+        label: `Toggle ${STATUS.blocked.label}`,
+        keys: ["t b"],
+      },
+      {
+        name: "chip-working",
+        label: `Toggle ${STATUS.working.label}`,
+        keys: ["t w"],
+      },
+      {
+        name: "chip-needs_you",
+        label: `Toggle ${STATUS.needs_you.label}`,
+        keys: ["t y"],
+      },
+      {
+        name: "chip-in_progress",
+        label: `Toggle ${STATUS.in_progress.label}`,
+        keys: ["t i"],
+      },
+      {
+        name: "chip-done",
+        label: `Toggle ${STATUS.done.label}`,
+        keys: ["t d"],
+      },
+      {
+        name: "chip-unsummarized",
+        label: `Toggle ${STATUS.unsummarized.label}`,
+        keys: ["t u"],
+      },
+      { name: "search", label: "Go to the search field", keys: ["/", "C-s"] },
+    ],
+  },
+  {
+    title: "Help and control",
+    context: "list",
+    commands: [
+      HELP,
+      {
+        name: "prefix-argument",
+        label: "Prefix argument: the next refresh forces, the next chip solos",
+        keys: ["C-u"],
+      },
+    ],
+  },
+  EVERYWHERE,
+  {
+    title: "In the agent panel",
+    context: "panel",
+    commands: [
+      {
+        name: "send",
+        label: "Send the prompt",
+        keys: ["C-RET", "s-RET", "C-c C-c"],
+      },
+      { name: "next-agent", label: "Next agent", keys: ["M-n"] },
+      { name: "previous-agent", label: "Previous agent", keys: ["M-p"] },
+    ],
+  },
+] as const satisfies Table;
+
+/** The conversation page's bindings. See BRIEF.org, "Keyboard". */
+export const CONVERSATION = [
+  {
+    title: "Moving",
+    context: "list",
+    commands: [
+      { name: "next-block", label: "Next block", keys: ["n", "C-n", "↓"] },
+      {
+        name: "previous-block",
+        label: "Previous block",
+        keys: ["p", "C-p", "↑"],
+      },
+      {
+        name: "first-block",
+        label: "First loaded block",
+        keys: ["M-<", "Home"],
+      },
+      {
+        name: "last-block",
+        label: "Last block, and follow new entries",
+        keys: ["M->", "End"],
+      },
+      { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
+      { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+    ],
+  },
+  {
+    title: "Folding",
+    context: "list",
+    commands: [
+      {
+        name: "toggle-fold",
+        label: "Fold or unfold the block",
+        keys: ["TAB"],
+      },
+      {
+        name: "toggle-fold-all",
+        label: "Collapse all, or expand all when all blocks are folded",
+        keys: ["S-TAB"],
+      },
+    ],
+  },
+  {
+    title: "The view",
+    context: "list",
+    commands: [
+      { name: "show-context", label: "Show context on or off", keys: ["t c"] },
+      {
+        name: "show-terminal",
+        label: "Show terminal on or off",
+        keys: ["t t"],
+      },
+    ],
+  },
+  {
+    title: "Going elsewhere",
+    context: "list",
+    commands: [
+      {
+        name: "prompt",
+        label:
+          "Go to the prompt box, or to the keys field while the agent is blocked",
+        keys: ["RET"],
+      },
+      {
+        name: "back",
+        label: "Back to the overview, or to the Recently closed page",
+        keys: ["q"],
+      },
+    ],
+  },
+  { title: "Help", context: "list", commands: [HELP] },
+  EVERYWHERE,
+  {
+    title: "In the panel",
+    context: "panel",
+    commands: [
+      {
+        name: "send",
+        label: "Send the prompt",
+        keys: ["C-RET", "s-RET", "C-c C-c"],
+      },
+    ],
+  },
+] as const satisfies Table;
+
+/**
+ * The Recently closed page's bindings. See BRIEF.org, "Keyboard". The moves
+ * take the overview's names, so they are Moves too.
+ */
+export const CLOSED = [
+  {
+    title: "Moving",
+    context: "list",
+    commands: [
+      { name: "next-row", label: "Next entry", keys: ["n", "C-n", "↓"] },
+      {
+        name: "previous-row",
+        label: "Previous entry",
+        keys: ["p", "C-p", "↑"],
+      },
+      { name: "first-row", label: "First loaded entry", keys: ["M-<", "Home"] },
+      { name: "last-row", label: "Last loaded entry", keys: ["M->", "End"] },
+      { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
+      { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+    ],
+  },
+  {
+    title: "The selected entry",
+    context: "list",
+    commands: [
+      { name: "copy-resume", label: "Copy the resume command", keys: ["w"] },
+      {
+        name: "conversation",
+        label: "Open the conversation, read-only",
+        keys: ["v", "RET"],
+      },
+      { name: "open-link", label: "Open the summary's link", keys: ["o"] },
+      { name: "forget", label: "Forget the entry", keys: ["k y"] },
+    ],
+  },
+  {
+    title: "The page",
+    context: "list",
+    commands: [
+      { name: "reload", label: "Load the list again", keys: ["g"] },
+      { name: "search", label: "Go to the search field", keys: ["/", "C-s"] },
+      { name: "overview", label: "Back to the overview", keys: ["q"] },
+      HELP,
+    ],
+  },
+  EVERYWHERE,
+] as const satisfies Table;
+
+// ---------------------------------------------------------------------------
+// Configured keys. config.yaml's keys section rebinds each page's commands
+// by name. src/server/config.ts checks it with these functions, and the
+// pages apply it with withKeys.
+
+/** Each page's table, by its name in config.yaml. */
+export const TABLES = {
+  overview: OVERVIEW,
+  conversation: CONVERSATION,
+  closed: CLOSED,
+} as const;
+
+export type Page = keyof typeof TABLES;
+
+/** A page's configured keys: the key sequences of each command that config.yaml names. */
+export type KeyConfig = Record<string, readonly string[]>;
+
+/** The table with the configured keys. A command that `keys` leaves out keeps its keys. */
+export function withKeys(table: Table, keys: KeyConfig): Table {
+  return table.map((section) => ({
+    ...section,
+    commands: section.commands.map((c) => ({
+      ...c,
+      keys: keys[c.name] ?? c.keys,
+    })),
+  }));
+}
+
+/** Keys that keyName passes on with the browser's name, besides NAMED. */
+const BROWSER_NAMED = /^(F([1-9]|1[0-9]|2[0-4])|Backspace|Delete|Insert)$/;
+
+/**
+ * Whether keyName can name a key so: the modifiers in its order, C- M- S-
+ * s-, then a character or a named key. A character holds Shift itself, so
+ * S- comes only before a named key.
+ */
+function isKeyName(name: string): boolean {
+  const [, shift, key = ""] =
+    /^(?:C-)?(?:M-)?(S-)?(?:s-)?(.+)$/u.exec(name) ?? [];
+  if (Object.values(NAMED).includes(key) || BROWSER_NAMED.test(key))
+    return true;
+  return !shift && [...key].length === 1;
+}
+
+/** Whether every key of a sequence, such as "C-x n s", is a name that keyName gives. */
+export function isKeySequence(sequence: string): boolean {
+  return sequence.split(" ").every(isKeyName);
+}
+
+/** The commands that keyboard.ts and lookup read as one key. */
+const ONE_KEY = ["prefix-argument", "help", "cancel"];
+
+/** Whether a key types in a text field: it has none of C-, M-, and s-, and it is not ESC. */
+function typesText(key: string): boolean {
+  const modifiers = /^(?:C-)?(?:M-)?(?:S-)?(?:s-)?/.exec(key)?.[0] ?? "";
+  return key !== "ESC" && !/[CMs]-/.test(modifiers);
+}
+
+/**
+ * The problems of a table's keys, each a binding that a key could not reach
+ * or that would take a key from somewhere else:
+ * - a sequence bound twice, or one that starts another, where both apply;
+ * - prefix-argument, help, or cancel bound to more than one key, since the
+ *   lookup and the help read them as one key;
+ * - a cancel key after the first key of a sequence, where it cancels;
+ * - a first key that types text, in an "everywhere" or "panel" section,
+ *   which apply in text fields.
+ */
+export function keyProblems(table: Table): string[] {
+  // The contexts that apply together, as keyboard.ts picks them.
+  const together: Context[][] = [
+    ["list", "everywhere"],
+    ["panel", "everywhere"],
+  ];
+  const found = new Set<string>();
+  for (const contexts of together) {
+    const bindings = table
+      .filter((s) => contexts.includes(s.context))
+      .flatMap((s) =>
+        s.commands.flatMap((c) =>
+          c.keys.map((sequence) => ({ sequence, name: c.name })),
+        ),
+      );
+    for (const [i, a] of bindings.entries()) {
+      for (const b of bindings.slice(i + 1)) {
+        const [short, long] =
+          a.sequence.length <= b.sequence.length ? [a, b] : [b, a];
+        if (a.sequence === b.sequence)
+          found.add(
+            `"${a.sequence}" is bound twice, to ${a.name} and ${b.name}`,
+          );
+        else if (long.sequence.startsWith(`${short.sequence} `))
+          found.add(
+            `"${short.sequence}" (${short.name}) starts "${long.sequence}" (${long.name})`,
+          );
+      }
+    }
+  }
+  const cancels = table
+    .flatMap((s) => s.commands)
+    .filter((c) => c.name === "cancel")
+    .flatMap((c) => c.keys);
+  for (const { context, commands } of table) {
+    for (const { name, keys } of commands) {
+      for (const sequence of keys) {
+        const [first = "", ...rest] = sequence.split(" ");
+        if (ONE_KEY.includes(name) && rest.length)
+          found.add(`${name} takes one key, not "${sequence}"`);
+        const cancel = rest.find((k) => cancels.includes(k));
+        if (cancel)
+          found.add(
+            `"${sequence}" (${name}) holds ${cancel}, which cancels a sequence`,
+          );
+        if (context !== "list" && typesText(first))
+          found.add(
+            `"${sequence}" (${name}) applies in text fields, so it must start with C-, M-, s-, or ESC`,
+          );
+      }
+    }
+  }
+  return [...found];
+}
+
+// ---------------------------------------------------------------------------
+// Key sequences
+
+export type Lookup<C extends string> =
+  /** Run the command. `arg` says whether the prefix argument C-u came first. */
+  | { type: "run"; command: C; arg: boolean }
+  /** Wait for the next key. `next` lists the keys that can follow. */
+  | { type: "prefix"; next: { key: string; label: string }[] }
+  /** C-g or ESC ended the pending keys. */
+  | { type: "quit" }
+  /** The pending keys and this key make no binding. */
+  | { type: "undefined" }
+  /** No binding starts with this key: the browser keeps it. */
+  | { type: "unbound" };
+
+/**
+ * What a key does after the pending keys of a sequence, with the table's
+ * bindings of the given contexts. The prefix argument C-u stays pending and
+ * goes to the command after it.
+ */
+export function lookup<T extends Table>(
+  table: T,
+  pending: readonly string[],
+  key: string,
+  contexts: readonly Context[],
+): Lookup<Commands<T>> {
+  // One row per key sequence.
+  const bindings = table
+    .filter((s) => contexts.includes(s.context))
+    .flatMap(({ commands }) =>
+      commands.flatMap(({ name, label, keys }) =>
+        keys.map((sequence) => ({
+          sequence,
+          command: name as Commands<T>,
+          label,
+        })),
+      ),
+    );
+  const commandOf = (keys: readonly string[]) =>
+    bindings.find((b) => b.sequence === keys.join(" "))?.command;
+  // C-g and ESC end a pending sequence, as C-g quits in Emacs.
+  if (pending.length && commandOf([key]) === "cancel") return { type: "quit" };
+  const arg =
+    pending.length > 0 && commandOf(pending.slice(0, 1)) === "prefix-argument";
+  const keys = [...pending, key].slice(arg ? 1 : 0);
+  const command = commandOf(keys);
+  if (command === "prefix-argument") {
+    return arg ? { type: "undefined" } : { type: "prefix", next: [] };
+  }
+  if (command) return { type: "run", command, arg };
+  const start = `${keys.join(" ")} `;
+  const next = new Map<string, string>();
+  for (const b of bindings) {
+    if (!b.sequence.startsWith(start)) continue;
+    const [following = "", ...rest] = b.sequence.slice(start.length).split(" ");
+    next.set(following, rest.length ? "+prefix" : b.label);
+  }
+  if (next.size) {
+    return {
+      type: "prefix",
+      next: [...next].map(([key, label]) => ({ key, label })),
+    };
+  }
+  return pending.length ? { type: "undefined" } : { type: "unbound" };
+}
+
+// ---------------------------------------------------------------------------
+// The selected item
+
+/**
+ * An item that a page can select, such as a row, as the selection sees it.
+ * keyboard.ts reads it from the item's data attributes.
+ */
+export interface ShownRow {
+  /** The item's data-key. */
+  key: string;
+  /** A group header (data-header), such as on the overview. */
+  header: boolean;
+  /** An agent that waits for Robert (data-waiting): its merged status is Blocked or Needs you. */
+  waiting: boolean;
+  /** The key of the item's group (data-group). */
+  group: string;
+}
+
+export type Move =
+  | "next-row"
+  | "previous-row"
+  | "first-row"
+  | "last-row"
+  | "page-down"
+  | "page-up"
+  | "next-group"
+  | "previous-group"
+  | "group-header"
+  | "next-waiting"
+  | "previous-waiting"
+  | "next-agent"
+  | "previous-agent";
+
+/**
+ * The key of the row that a move selects. Without a selection, every move
+ * selects the first row. Moves stop at the ends of the list: when no row lies
+ * that way, the selection stays. `page` is the number of rows in one screen.
+ */
+export function move(
+  rows: readonly ShownRow[],
+  selected: string | undefined,
+  how: Move,
+  page: number,
+): string | undefined {
+  const at = rows.findIndex((r) => r.key === selected);
+  const current = rows[at];
+  if (!current) return rows[0]?.key;
+  const to = (i: number) =>
+    rows[Math.max(0, Math.min(rows.length - 1, i))]?.key;
+  const ahead = (test: (r: ShownRow) => boolean) =>
+    (rows.slice(at + 1).find(test) ?? current).key;
+  const behind = (test: (r: ShownRow) => boolean) =>
+    (rows.slice(0, at).findLast(test) ?? current).key;
+  const isHeader = (r: ShownRow) => r.header;
+  const isAgent = (r: ShownRow) => !r.header;
+  const isWaiting = (r: ShownRow) => r.waiting;
+  switch (how) {
+    case "next-row":
+      return to(at + 1);
+    case "previous-row":
+      return to(at - 1);
+    case "first-row":
+      return to(0);
+    case "last-row":
+      return to(rows.length - 1);
+    case "page-down":
+      return to(at + page);
+    case "page-up":
+      return to(at - page);
+    case "next-group":
+      return ahead(isHeader);
+    case "previous-group":
+      return behind(isHeader);
+    case "group-header":
+      return (
+        rows.find((r) => r.header && r.group === current.group) ?? current
+      ).key;
+    case "next-waiting":
+      return ahead(isWaiting);
+    case "previous-waiting":
+      return behind(isWaiting);
+    case "next-agent":
+      return ahead(isAgent);
+    case "previous-agent":
+      return behind(isAgent);
+  }
+}
+
+/**
+ * The selection after the shown rows changed. The selected row keeps it
+ * while the row shows, also at a new place. When the row's group was folded,
+ * the group's header takes it. When the row went for another reason, the row
+ * now at its old position takes it.
+ */
+export function keepSelection(
+  before: readonly ShownRow[],
+  after: readonly ShownRow[],
+  selected: string | undefined,
+): string | undefined {
+  if (selected === undefined || after.some((r) => r.key === selected))
+    return selected;
+  const at = before.findIndex((r) => r.key === selected);
+  const old = before[at];
+  // Groups have agents, so a header without agents is a folded group.
+  const header = after.find((r) => r.header && r.group === old?.group);
+  if (header && !after.some((r) => !r.header && r.group === header.group))
+    return header.key;
+  return after[Math.min(Math.max(at, 0), after.length - 1)]?.key;
+}
+
+// ---------------------------------------------------------------------------
+// The palette
+
+/** Whether a palette entry stays for the typed text: it contains every typed word, ignoring case. */
+export function matchesWords(entry: string, typed: string): boolean {
+  const text = entry.toLowerCase();
+  return typed
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((word) => text.includes(word));
+}

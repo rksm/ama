@@ -1,0 +1,305 @@
+// Keyboard check of the Recently closed page in headless Chrome. `just keys`
+// runs it with the other key checks.
+//
+// No agent has to close: the check writes the dashboard's closed.json before
+// the dashboard starts. It holds a Pi agent whose session file is a test
+// fixture, so the entry has a resume command and a conversation; an omp
+// agent without a session, which has neither; and older omp agents, enough
+// for a second page. The dashboard runs against the check's own throwaway
+// Herdr session, which holds no agents. The check stops and deletes only
+// that session.
+
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  expect,
+  setDefaultTimeout,
+  test,
+} from "bun:test";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import type { HerdrAgent } from "../src/herdr/client.ts";
+import type { ClosedEntry } from "../src/server/closed.ts";
+import type { StoredSummary } from "../src/server/state.ts";
+import type { ClosedAgentsJson } from "../src/view/closed.ts";
+import {
+  focused,
+  isOpen,
+  js,
+  keysOf,
+  load,
+  press,
+  selected,
+  startChrome,
+  startTestDashboard,
+  stopChrome,
+  text,
+  type,
+  until,
+  untilClipboard,
+} from "./browser.ts";
+import { testSession } from "./session.ts";
+
+const session = testSession("keys");
+
+setDefaultTimeout(15_000);
+
+// ---------------------------------------------------------------------------
+// The closed agents
+
+const PI_SESSION = join(
+  import.meta.dir,
+  "..",
+  "src",
+  "conversation",
+  "fixtures",
+  "pi",
+  "session.jsonl",
+);
+const NOW = Date.now();
+
+/** A closed omp agent, as closed.json holds it, that closed `minutes` ago. */
+function entry(
+  id: string,
+  minutes: number,
+  herdr: Partial<HerdrAgent> = {},
+  summary: StoredSummary | null = null,
+): ClosedEntry {
+  return {
+    id,
+    closedAt: NOW - minutes * 60_000,
+    closedBy: "herdr",
+    target: "local",
+    machine: "local",
+    herdr: {
+      pane_id: `w1:${id}`,
+      workspace_id: "w1",
+      tab_id: "w1:t1",
+      agent: "omp",
+      agent_status: "idle",
+      cwd: "/tmp",
+      state_change_seq: 1,
+      ...herdr,
+    },
+    workspaceLabel: "keys",
+    tabLabel: id,
+    summary,
+    manualStatus: null,
+    lastActivity: null,
+    outdated: false,
+  };
+}
+
+const LINKS = [
+  { label: "First", url: "https://example.com/1" },
+  { label: "Second", url: "https://example.com/2" },
+];
+/** Newest first. The first page holds the newest 100, so older-98 is on the second. */
+const ENTRIES = [
+  entry(
+    "resumable",
+    1,
+    {
+      agent: "pi",
+      agent_session: {
+        source: "herdr:pi",
+        agent: "pi",
+        kind: "path",
+        value: PI_SESSION,
+      },
+    },
+    {
+      summary: {
+        work: "Read a fixture",
+        status: "done",
+        next: "",
+        links: LINKS,
+      },
+      ranAt: NOW,
+      lastActivity: null,
+      stateChangeSeq: 1,
+      effort: "low",
+      runMs: 1,
+    },
+  ),
+  entry("plain", 2),
+  ...Array.from({ length: 99 }, (_, i) => entry(`older-${i}`, 10 + i)),
+];
+
+const rows = () => keysOf("#rows tr[data-key]");
+
+// ---------------------------------------------------------------------------
+// Setup
+
+let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
+let base = "";
+
+/** GET /api/closed, as the page loads it. */
+const closedJson = async () =>
+  (await (await fetch(new URL("api/closed", base))).json()) as ClosedAgentsJson;
+
+beforeAll(async () => {
+  await session.start();
+  mkdirSync(join(session.dir, "state"));
+  await Bun.write(
+    join(session.dir, "state", "closed.json"),
+    JSON.stringify(ENTRIES),
+  );
+  dashboard = await startTestDashboard(session);
+  base = dashboard.url.href;
+  await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
+}, 60_000);
+
+// Each test starts on a fresh page: no selection, the first page loaded.
+beforeEach(async () => {
+  await load(new URL("closed", base).href);
+  await until(`document.querySelectorAll("#rows tr[data-key]").length > 0`);
+});
+
+afterAll(async () => {
+  await stopChrome();
+  await dashboard?.stop();
+  await session.stop();
+}, 30_000); // `herdr server stop` may wait up to 15 s
+
+// ---------------------------------------------------------------------------
+// The keys
+
+test("n, p, and the arrows move the selection", async () => {
+  expect(await selected()).toEqual([]);
+  const steps: [string, string][] = [
+    ["n", "resumable"],
+    ["n", "plain"],
+    ["p", "resumable"],
+    ["<down>", "plain"],
+    ["<up>", "resumable"],
+  ];
+  for (const [key, entry] of steps) {
+    await press(key);
+    expect(await selected(), `after ${key}`).toEqual([entry]);
+  }
+  expect(await keysOf('#rows tr[aria-current="true"]')).toEqual(["resumable"]);
+});
+
+test("n on the last loaded entry loads older entries, and the next n goes on", async () => {
+  expect(await rows()).toHaveLength(100);
+  await js(`document.querySelector('#rows tr[data-key="older-97"]').click()`);
+  expect(await selected()).toEqual(["older-97"]);
+  await press("n");
+  await until(`document.querySelectorAll("#rows tr[data-key]").length === 101`);
+  expect(await selected()).toEqual(["older-97"]);
+  await press("n");
+  expect(await selected()).toEqual(["older-98"]);
+});
+
+test("/ goes to the search field, and ESC leaves it", async () => {
+  await press("n");
+  await press("/");
+  expect(await focused()).toBe("q");
+  await press("ESC");
+  expect(await focused()).not.toBe("q");
+  expect(await selected()).toEqual(["resumable"]);
+});
+
+test("w copies the resume command, or says that the entry has none", async () => {
+  const resume = (await closedJson()).entries[0]?.resume;
+  expect(resume).toContain("pi --session");
+  await press("n");
+  await press("w");
+  await untilClipboard(resume ?? "");
+  await press("n");
+  await press("w");
+  expect(await text("#echo")).toBe("This agent has no resume command");
+});
+
+test("o says that an entry has no link, or lists its links in the palette", async () => {
+  await press("n n");
+  await press("o");
+  expect(await text("#echo")).toBe("The summary has no link");
+  await press("p");
+  await press("o");
+  expect(await isOpen("palette")).toBe(true);
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll("#palette-list li")].map((li) => li.textContent)`,
+    ),
+  ).toEqual(LINKS.map((l) => `${l.label}: ${l.url}`));
+});
+
+test("keys act at once after C-g or ESC closes the palette, or RET runs an entry", async () => {
+  // While the closed palette's field keeps the focus, keys go there, and a
+  // late blur can take the focus from the palette when it opens again. Both
+  // are races in the browser, so the check runs a few rounds.
+  const keys = await rows();
+  const rounds = ["C-g", "ESC", "RET", "C-g", "ESC", "RET", "C-g", "ESC"];
+  for (const [i, key] of rounds.entries()) {
+    await press("M-x");
+    // An entry that leaves the focus alone, unlike a move.
+    if (key === "RET") await type("load the list");
+    expect(await isOpen("palette")).toBe(true);
+    await press(key);
+    await press("n");
+    expect(await selected(), `${key} in round ${i + 1}`).toEqual([keys[i]]);
+  }
+});
+
+test("RET opens the entry's conversation, read-only, and q there goes back", async () => {
+  await press("n");
+  await press("RET");
+  await until(`location.pathname === "/closed/resumable"`);
+  // The conversation page, once it shows the transcript's entries.
+  await until(`!!document.querySelector("#entries > [data-key]")`);
+  await press("t t");
+  expect(await text("#echo")).toBe("A closed agent has no terminal");
+  // No panel: RET has nowhere to go.
+  await press("RET");
+  expect(await js<boolean>("document.activeElement === document.body")).toBe(
+    true,
+  );
+  await press("q");
+  await until(`location.pathname === "/closed"`);
+});
+
+test("q goes back to the overview", async () => {
+  await press("q");
+  await until(`location.pathname === "/"`);
+});
+
+test("g loads the list again", async () => {
+  // A Forget in another tab. The page does not update live.
+  const res = await fetch(new URL("api/closed/older-0/forget", base), {
+    method: "POST",
+    headers: {
+      Origin: new URL(base).origin,
+      "Content-Type": "application/json",
+    },
+    body: "{}",
+  });
+  expect(res.status).toBe(200);
+  expect(await rows()).toContain("older-0");
+  await press("g");
+  await until(`!document.querySelector('#rows tr[data-key="older-0"]')`);
+});
+
+// Runs last, after the tests that need "plain".
+test("k then y forgets the entry, and k then another key keeps it", async () => {
+  await press("n n");
+  expect(await selected()).toEqual(["plain"]);
+  const keys = await rows();
+  const next = keys[keys.indexOf("plain") + 1];
+  await press("k");
+  expect(await text("#echo")).toContain("y Forget the entry");
+  await press("n");
+  expect(await text("#echo")).toBe("k n is undefined");
+  expect(await selected()).toEqual(["plain"]);
+  await press("k y");
+  await until(`!document.querySelector('#rows tr[data-key="plain"]')`);
+  // The next entry takes the selection, and no Forget button the focus, so
+  // RET would open its conversation.
+  expect(await selected()).toEqual([next]);
+  expect(await js<boolean>("document.activeElement === document.body")).toBe(
+    true,
+  );
+  expect((await closedJson()).entries.map((e) => e.id)).not.toContain("plain");
+});

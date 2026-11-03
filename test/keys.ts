@@ -1,0 +1,481 @@
+// Keyboard check of the overview in headless Chrome. Run it with `just keys`.
+//
+// It starts `herdr --session hd-keys-<pid>-<n> server` with two workspaces
+// of two stand-in agents each, runs the dashboard against it, and opens the
+// overview in headless Chrome (test/browser.ts). Each test loads the page
+// with the default settings, presses keys, and reads the DOM. It closes only
+// its own stand-in, and stops and deletes only its own session.
+//
+// The stand-ins come from runStandIn in test/session.ts. The test sets their
+// status with `herdr pane report-agent`.
+
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  expect,
+  setDefaultTimeout,
+  test,
+} from "bun:test";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
+import type { AgentsJson } from "../src/view/view.ts";
+import {
+  cdp,
+  focused,
+  isOpen,
+  js,
+  keysOf,
+  load,
+  press,
+  prevented,
+  refreshes,
+  selected,
+  startChrome,
+  startTestDashboard,
+  stopChrome,
+  text,
+  type,
+  until,
+  untilClipboard,
+} from "./browser.ts";
+import { testSession, waitFor } from "./session.ts";
+
+// The session's temp dir holds the dashboard's state and Chrome's profile.
+const session = testSession("keys");
+const { herdr } = session;
+
+setDefaultTimeout(15_000);
+
+// ---------------------------------------------------------------------------
+// The overview
+
+/** The data-key of each row in order: "group <key>" or "agent local/<pane>". */
+const rows = () =>
+  js<string[]>(
+    `[...document.querySelectorAll("#rows tr[data-key]")].map((tr) => tr.dataset.key)`,
+  );
+const agentKey = (pane: string) => `agent local/${pane}`;
+/** The pane IDs of the agent rows in order. */
+const agentPanes = async () =>
+  (await rows())
+    .filter((key) => key.startsWith("agent "))
+    .map((key) => key.slice(agentKey("").length));
+// The agent panel's prompt box and result line (see src/page/agent-panel.ts).
+const PROMPT = "#panel textarea";
+const RESULT = "#panel .result";
+const rowOf = (pane: string) => `#rows tr[data-key="${agentKey(pane)}"]`;
+/** The text on a stand-in's screen, through the dashboard's API. */
+const screen = async (pane: string) => {
+  const res = await fetch(new URL(`api/agents/local/${pane}/screen`, base));
+  return ((await res.json()) as { text: string }).text;
+};
+
+/** Selects a row on a fresh page, where no row is selected yet. */
+async function select(key: string) {
+  const index = (await rows()).indexOf(key);
+  if (index < 0) throw new Error(`no row ${key}`);
+  for (let i = 0; i <= index; i++) await press("n");
+  expect(await selected()).toEqual([key]);
+}
+
+// ---------------------------------------------------------------------------
+// Setup
+
+let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
+let base = "";
+/** The stand-ins' pane IDs. The test closes only `closable`. */
+const pane = { blocked: "", idle: "", other: "", closable: "" };
+
+beforeAll(async () => {
+  await session.start();
+
+  // Both labels hold an "n", so a search for "n" hides no row.
+  const workspace = async (label: string) => {
+    const created = await herdr(
+      "workspace",
+      "create",
+      "--cwd",
+      "/tmp",
+      "--label",
+      label,
+    );
+    const root = created.result.root_pane.pane_id;
+    const split = await herdr(
+      "pane",
+      "split",
+      root,
+      "--direction",
+      "right",
+      "--no-focus",
+    );
+    return [root, split.result.pane.pane_id];
+  };
+  [pane.blocked, pane.idle] = await workspace("frontend");
+  [pane.other, pane.closable] = await workspace("backend");
+  for (const id of Object.values(pane)) {
+    await session.runStandIn(id, "omp");
+  }
+
+  dashboard = await startTestDashboard(session);
+  base = dashboard.url.href;
+  const view = async () =>
+    (await (await fetch(new URL("api/agents", base))).json()) as AgentsJson;
+  await waitFor(async () => (await view()).total === 4, "the stand-ins");
+  for (const id of Object.values(pane)) {
+    await session.reportAgent(
+      id,
+      "omp",
+      id === pane.blocked ? "blocked" : "idle",
+    );
+  }
+  await waitFor(
+    async () => (await view()).counts.blocked === 1,
+    "the blocked stand-in",
+  );
+
+  await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
+}, 60_000);
+
+// Each test starts on a fresh page: default settings, no selection, all rows.
+beforeEach(async () => {
+  await load(base);
+  // The close test runs last, so all four stand-ins are there.
+  await until(
+    `document.querySelectorAll('#rows tr[data-key^="agent "]').length === 4`,
+  );
+});
+
+afterAll(async () => {
+  await stopChrome();
+  await dashboard?.stop();
+  await session.stop();
+}, 30_000); // `herdr server stop` may wait up to 15 s
+
+// ---------------------------------------------------------------------------
+// The keys
+
+test("n, p, C-n, and the arrows move the selection", async () => {
+  const keys = await rows();
+  expect(await selected()).toEqual([]);
+  const steps: [string, number][] = [
+    ["n", 0],
+    ["n", 1],
+    ["p", 0],
+    ["C-n", 1],
+    ["<down>", 2],
+    ["<up>", 1],
+  ];
+  for (const [key, index] of steps) {
+    await press(key);
+    expect(await selected(), `after ${key}`).toEqual([keys[index]]);
+  }
+  expect(await keysOf('#rows tr[aria-current="true"]')).toEqual([keys[1]]);
+});
+
+test("M-n, M-p, C-↓, and C-↑ jump between group headers", async () => {
+  const headers = (await rows()).filter((key) => key.startsWith("group "));
+  expect(headers).toHaveLength(2);
+  await press("n");
+  expect(await selected()).toEqual([headers[0]]);
+  await press("M-n");
+  expect(await selected()).toEqual([headers[1]]);
+  await press("M-p");
+  expect(await selected()).toEqual([headers[0]]);
+  await press("C-<down>");
+  expect(await selected()).toEqual([headers[1]]);
+  await press("C-<up>");
+  expect(await selected()).toEqual([headers[0]]);
+});
+
+test("TAB folds the selected group, and S-TAB folds all, then unfolds all", async () => {
+  await press("n");
+  await press("TAB");
+  expect(await agentPanes()).toHaveLength(2);
+  await press("S-TAB");
+  expect(await agentPanes()).toHaveLength(0);
+  await press("S-TAB");
+  expect(await agentPanes()).toHaveLength(4);
+});
+
+test("RET opens the panel, M-n moves it to the next agent, and ESC closes it", async () => {
+  const [first, second] = await agentPanes();
+  if (!first || !second) throw new Error("too few agents");
+  await select(agentKey(first));
+  await press("RET");
+  expect(await isOpen("panel")).toBe(true);
+  expect(await text("#panel-title")).toEndWith(` · ${first}`);
+  await press("M-n");
+  expect(await text("#panel-title")).toEndWith(` · ${second}`);
+  await press("ESC");
+  expect(await isOpen("panel")).toBe(false);
+});
+
+test("/ goes to the search field, n types there, and ESC leaves it", async () => {
+  await press("n");
+  const before = await selected();
+  await press("/");
+  expect(await focused()).toBe("q");
+  await press("n");
+  expect(await js<string>(`document.getElementById("q").value`)).toBe("n");
+  expect(await selected()).toEqual(before);
+  await press("ESC");
+  expect(await focused()).not.toBe("q");
+  expect(await js<string>(`document.getElementById("q").value`)).toBe("n");
+});
+
+test("M-x opens the palette, words filter it, RET runs an entry, PgDn and PgUp page, and C-g closes it", async () => {
+  await press("M-x");
+  expect(await isOpen("palette")).toBe(true);
+  expect(await focused()).toBe("palette-input");
+  await type("group status");
+  const entries = await js<string[]>(
+    `[...document.querySelectorAll("#palette-list li")].filter((li) => li.checkVisibility()).map((li) => li.textContent.toLowerCase())`,
+  );
+  expect(entries.length).toBeGreaterThan(0);
+  for (const entry of entries) {
+    expect(entry).toContain("group");
+    expect(entry).toContain("status");
+  }
+  expect(
+    await js<string | null>(
+      `document.querySelector('#palette-list li[aria-selected="true"]')?.textContent ?? null`,
+    ),
+  ).toContain("Group by status");
+  await press("RET");
+  expect(await isOpen("palette")).toBe(false);
+  expect(await js<string>(`document.getElementById("group").value`)).toBe(
+    "status",
+  );
+
+  await press("M-x");
+  expect(await isOpen("palette")).toBe(true);
+  const active = () =>
+    js<number>(
+      `[...document.querySelectorAll("#palette-list li")].findIndex((li) => li.ariaSelected === "true")`,
+    );
+  const count = await js<number>(
+    `document.querySelectorAll("#palette-list li").length`,
+  );
+  // One page: past the next entry, but short of the last one.
+  await press("PgDn");
+  expect(await active()).toBeGreaterThan(1);
+  expect(await active()).toBeLessThan(count - 1);
+  await press("PgUp");
+  expect(await active()).toBe(0);
+  await press("C-g");
+  expect(await isOpen("palette")).toBe(false);
+});
+
+test("? opens the help, and ESC closes it", async () => {
+  await press("?");
+  expect(await isOpen("help")).toBe(true);
+  await press("ESC");
+  expect(await isOpen("help")).toBe(false);
+});
+
+test("C-x n s narrows to the selected row's workspace, and C-x n w widens", async () => {
+  await select(agentKey(pane.idle));
+  await press("C-x");
+  expect(await text("#echo")).toContain("C-x");
+  await press("n");
+  expect(await text("#echo")).toContain("C-x n");
+  await press("s");
+  expect(await js<string>("location.search")).toContain("workspace=");
+  expect((await agentPanes()).sort()).toEqual([pane.blocked, pane.idle].sort());
+  await press("C-x n w");
+  expect(await js<string>("location.search")).not.toContain("workspace=");
+  expect(await agentPanes()).toHaveLength(4);
+});
+
+test("1 to 4 switch the presets, and t d toggles the Done chip", async () => {
+  const preset = () =>
+    js<string | null>(
+      `document.querySelector('#preset button[aria-pressed="true"]')?.dataset.preset ?? null`,
+    );
+  const presets: [string, string][] = [
+    ["2", "open"],
+    ["3", "done"],
+    ["4", "you"],
+    ["1", "all"],
+  ];
+  for (const [key, name] of presets) {
+    await press(key);
+    expect(await preset(), `after ${key}`).toBe(name);
+  }
+  const done = () =>
+    js<string | null>(
+      `document.querySelector('#chips [data-status="done"]').getAttribute("aria-pressed")`,
+    );
+  await press("t d");
+  expect(await done()).toBe("false");
+  await press("t d");
+  expect(await done()).toBe("true");
+});
+
+test("w copies the pane ID", async () => {
+  await select(agentKey(pane.idle));
+  await press("w");
+  await untilClipboard(pane.idle);
+});
+
+test("w copies the pane ID of the row that holds the focus", async () => {
+  // Each group holds two agents, so the second agent row follows the first.
+  const [first, second] = await agentPanes();
+  if (!first || !second) throw new Error("too few agents");
+  const focusedRow = () =>
+    js<string | null>(
+      `document.activeElement?.closest("tr[data-key]")?.dataset.key ?? null`,
+    );
+  await js(`document.querySelector('${rowOf(first)} button').focus()`);
+  for (let i = 0; i < 10 && (await focusedRow()) === agentKey(first); i++) {
+    await press("TAB");
+  }
+  expect(await focusedRow()).toBe(agentKey(second));
+  await js(`navigator.clipboard.writeText("")`);
+  await press("w");
+  await untilClipboard(second);
+});
+
+test("a focused row button keeps RET and TAB", async () => {
+  const button = `document.querySelector('${rowOf(pane.idle)} [data-act="copy-pane"]')`;
+  await js(`${button}.focus()`);
+  await js(`navigator.clipboard.writeText("")`);
+  // RET presses the button, which copies the pane ID.
+  expect(await prevented("RET")).toBe(false);
+  await untilClipboard(pane.idle);
+  expect(await prevented("TAB")).toBe(false);
+  expect(await js<boolean>(`document.activeElement !== ${button}`)).toBe(true);
+});
+
+test("a click selects its row, and the selection survives a live update", async () => {
+  await js(`document.querySelector('${rowOf(pane.other)}').click()`);
+  expect(await selected()).toEqual([agentKey(pane.other)]);
+  await session.reportAgent(pane.other, "omp", "working");
+  await until(`!!document.querySelector('${rowOf(pane.other)} .s-working')`);
+  expect(await selected()).toEqual([agentKey(pane.other)]);
+  await session.reportAgent(pane.other, "omp", "idle");
+});
+
+test("C-c on selected text stays with the browser, and C-c C-c and C-RET send a prompt", async () => {
+  await js(`getSelection().selectAllChildren(document.querySelector("h1"))`);
+  expect(await prevented("C-c")).toBe(false);
+
+  await select(agentKey(pane.idle));
+  await press("RET");
+  expect(await js<boolean>(`document.activeElement.matches("${PROMPT}")`)).toBe(
+    true,
+  );
+  await type("first");
+  await js(`document.querySelector("${PROMPT}").select()`);
+  expect(await prevented("C-c")).toBe(false);
+  await press("<right>"); // Ends the selection.
+  await press("C-c C-c");
+  await waitFor(async () => (await text(RESULT)) === "Sent.", "Sent.", 3_000);
+  await waitFor(
+    async () => (await screen(pane.idle)).includes("got: first"),
+    "the first prompt",
+  );
+
+  await type("second");
+  await press("C-RET");
+  await waitFor(
+    async () => (await screen(pane.idle)).includes("got: second"),
+    "the second prompt",
+  );
+  expect(await text(RESULT)).toBe("Sent.");
+});
+
+test("M-n on the last agent leaves the panel as it is", async () => {
+  // A search for the pane ID leaves one agent, which is then the last.
+  await cdp("Page.navigate", {
+    url: `${base}?search=${encodeURIComponent(pane.idle)}`,
+  });
+  await until(
+    `document.querySelectorAll('#rows tr[data-key^="agent "]').length === 1`,
+  );
+  await select(agentKey(pane.idle));
+  await press("RET");
+  await type("third");
+  await press("C-RET");
+  await waitFor(async () => (await text(RESULT)) === "Sent.", "Sent.", 3_000);
+  await press("M-n");
+  expect(await text("#echo")).toMatch(/no next agent/i);
+  expect(await isOpen("panel")).toBe(true);
+  expect(await text(RESULT)).toBe("Sent.");
+  expect(await text("#panel-title")).toEndWith(` · ${pane.idle}`);
+});
+
+test("g, C-u g, and r ask for summaries", async () => {
+  refreshes.length = 0;
+  await press("g");
+  await waitFor(() => refreshes.length === 1, "g's refresh", 3_000);
+  expect(refreshes[0]).toEqual({ scope: "all", force: false });
+  await press("C-u g");
+  await waitFor(() => refreshes.length === 2, "C-u g's refresh", 3_000);
+  expect(refreshes[1]).toEqual({ scope: "all", force: true });
+  await select(agentKey(pane.other));
+  await press("r");
+  await waitFor(() => refreshes.length === 3, "r's refresh", 3_000);
+  expect(refreshes[2]).toEqual({
+    scope: "agent",
+    machine: "local",
+    pane_id: pane.other,
+    force: false,
+  });
+});
+
+test("config.yaml's keys rebind the overview without a reload", async () => {
+  // The dashboard reads this file, which no other test writes. The server
+  // checks it each second, so each step presses its key until it works.
+  const file = join(session.dir, "config.yaml");
+  await Bun.write(file, "keys:\n  overview:\n    next-row: [j]\n");
+  const moves = async (key: string) => {
+    const before = await selected();
+    await press(key);
+    return JSON.stringify(await selected()) !== JSON.stringify(before);
+  };
+  try {
+    await waitFor(() => moves("j"), "j to move the selection");
+    expect(await moves("n")).toBe(false);
+  } finally {
+    await rm(file);
+  }
+  // The other tests expect the default keys.
+  await waitFor(() => moves("n"), "n to move the selection again");
+});
+
+// Sets the status of the stand-in that the last test closes, so the other
+// tests see no status set by hand.
+test("S d sets the agent's status to Done, and does nothing on a group header", async () => {
+  await select(agentKey(pane.closable));
+  await press("S d");
+  await until(`!!document.querySelector('${rowOf(pane.closable)} .s-done')`);
+  await until(
+    `document.getElementById("echo").textContent === "Status set to Done"`,
+  );
+  await press("u");
+  await press("S d");
+  expect(await text("#echo")).toBe("No agent selected");
+});
+
+// Runs last: the other tests expect all four stand-ins.
+test("k asks before it closes an agent: n cancels, y closes", async () => {
+  const key = agentKey(pane.closable);
+  await select(key);
+  await press("k");
+  await until(`document.getElementById("close-dialog").open`);
+  await press("n");
+  expect(await isOpen("close-dialog")).toBe(false);
+  // The page closes the agent only when the dialog returns "close".
+  expect(
+    await js<string>(`document.getElementById("close-dialog").returnValue`),
+  ).not.toBe("close");
+  await press("k");
+  await until(`document.getElementById("close-dialog").open`);
+  await press("y");
+  await waitFor(
+    () => js<boolean>(`!document.querySelector('${rowOf(pane.closable)}')`),
+    "the closed agent to leave the page",
+  );
+});

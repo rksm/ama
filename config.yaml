@@ -16,3 +16,98 @@ summaries:
   effort: low
   # Codex's fast mode, service_tier=fast.
   fast: false
+
+# The keyboard shortcuts of each page: each command's list of key sequences,
+# in the notation of BRIEF.org's "Keyboard" section. C- is Ctrl, M- is Alt,
+# s- is Cmd or Super, and a space separates the keys of a sequence, as in
+# C-x n s. [] unbinds a command, and a command left out keeps its default
+# keys. Quote a key that YAML reads as something else, such as "?" or "1".
+# The overview applies a change at once. The other pages take the keys that
+# the overview last saw, at their next load. The palette's own keys and the
+# Close dialog's y and n stay fixed.
+keys:
+  # The overview at /.
+  overview:
+    next-row: [n, C-n, ↓]
+    previous-row: [p, C-p, ↑]
+    next-group: [M-n, C-↓]
+    previous-group: [M-p, C-↑]
+    group-header: [u]
+    next-waiting: [N]
+    previous-waiting: [P]
+    first-row: [M-<, Home]
+    last-row: [M->, End]
+    page-down: [C-v, PgDn]
+    page-up: [M-v, PgUp]
+    toggle-fold: [TAB]
+    toggle-fold-all: [S-TAB]
+    fold: [←]
+    unfold: [→]
+    open: [RET]
+    focus: [f]
+    refresh: [r]
+    status-needs_you: [S y]
+    status-in_progress: [S i]
+    status-done: [S d]
+    close: [k]
+    copy-pane: [w]
+    copy-session: [W]
+    open-link: [o]
+    conversation: [v]
+    narrow: [C-x n s]
+    widen: [C-x n w]
+    refresh-all: [g]
+    show-all: ["1"]
+    show-open: ["2"]
+    show-done: ["3"]
+    show-you: ["4"]
+    chip-blocked: [t b]
+    chip-working: [t w]
+    chip-needs_you: [t y]
+    chip-in_progress: [t i]
+    chip-done: [t d]
+    chip-unsummarized: [t u]
+    search: [/, C-s]
+    help: ["?"]
+    prefix-argument: [C-u]
+    palette: [M-x]
+    cancel: [C-g, ESC]
+    send: [C-RET, s-RET, C-c C-c]
+    next-agent: [M-n]
+    previous-agent: [M-p]
+  # An agent's conversation page, also a closed agent's at /closed/<id>.
+  conversation:
+    next-block: [n, C-n, ↓]
+    previous-block: [p, C-p, ↑]
+    first-block: [M-<, Home]
+    last-block: [M->, End]
+    page-down: [C-v, PgDn]
+    page-up: [M-v, PgUp]
+    toggle-fold: [TAB]
+    toggle-fold-all: [S-TAB]
+    show-context: [t c]
+    show-terminal: [t t]
+    prompt: [RET]
+    back: [q]
+    help: ["?"]
+    palette: [M-x]
+    cancel: [C-g, ESC]
+    send: [C-RET, s-RET, C-c C-c]
+  # The Recently closed page at /closed.
+  closed:
+    next-row: [n, C-n, ↓]
+    previous-row: [p, C-p, ↑]
+    first-row: [M-<, Home]
+    last-row: [M->, End]
+    page-down: [C-v, PgDn]
+    page-up: [M-v, PgUp]
+    copy-resume: [w]
+    conversation: [v, RET]
+    open-link: [o]
+    forget: [k y]
+    reload: [g]
+    search: [/, C-s]
+    overview: [q]
+    help: ["?"]
+    palette: [M-x]
+    cancel: [C-g, ESC]

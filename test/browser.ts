@@ -1,0 +1,271 @@
+// Headless Chrome for the key checks, test/keys*.ts, which `just keys` runs.
+//
+// A check starts its throwaway Herdr session (test/session.ts), the dashboard
+// (startTestDashboard), and Chrome (startChrome). Then it loads a page with
+// load(), presses keys in Emacs notation over the DevTools protocol, and
+// reads the DOM with js(). Every POST /api/refresh stops in the browser,
+// which records its body in `refreshes` and answers as the server does, so
+// no Codex run starts.
+//
+// The keys go straight to the page and skip the browser's own shortcuts, so
+// a check cannot show which keys a real browser keeps (see docs/keys.org).
+// Bun runs the check files one after another, so they share this module's
+// one Chrome in turn: each file starts it and stops it.
+
+import { join } from "node:path";
+import { startDashboard } from "../src/server/server.ts";
+import { type testSession, waitFor } from "./session.ts";
+
+/** The dashboard for a check, on a free port, with its state in the session's temp dir. */
+export function startTestDashboard(session: ReturnType<typeof testSession>) {
+  return startDashboard({
+    targets: [session.target],
+    port: 0,
+    staleDays: 7,
+    concurrency: 1,
+    stateDir: join(session.dir, "state"),
+    // No such file: the defaults.
+    configFile: join(session.dir, "config.yaml"),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Chrome and the DevTools protocol, over Bun's WebSocket
+
+let chrome: Bun.Subprocess | undefined;
+let socket: WebSocket | undefined;
+let lastId = 0;
+const replies = new Map<
+  number,
+  (reply: { result?: unknown; error?: { message: string } }) => void
+>();
+/** The page's DevTools session. Once it is set, every command goes to the page. */
+let page: string | undefined;
+/** The bodies of the POST /api/refresh requests that the page sent. */
+export const refreshes: unknown[] = [];
+
+/**
+ * Starts headless Chrome with its profile in `dir`, and opens one page,
+ * which may use the clipboard on `origin`.
+ */
+export async function startChrome(dir: string, origin: string): Promise<void> {
+  // With port 0, Chrome picks a free port and writes it to this file.
+  // The back-forward cache would keep each page of an earlier test with its
+  // SSE stream open, and the seventh page would wait for a free connection.
+  chrome = Bun.spawn(
+    [
+      "google-chrome",
+      "--headless=new",
+      "--remote-debugging-port=0",
+      `--user-data-dir=${dir}`,
+      "--disable-features=BackForwardCache",
+      "about:blank",
+    ],
+    { stdout: "ignore", stderr: "ignore" },
+  );
+  const portFile = Bun.file(join(dir, "DevToolsActivePort"));
+  await waitFor(
+    async () => (await portFile.text()).includes("/devtools/browser/"),
+    "Chrome",
+  );
+  const [port, path] = (await portFile.text()).split("\n");
+  await connect(`ws://127.0.0.1:${port}${path}`);
+  await cdp("Browser.grantPermissions", {
+    origin,
+    permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"],
+  });
+  const { targetId } = await cdp<{ targetId: string }>("Target.createTarget", {
+    url: "about:blank",
+  });
+  ({ sessionId: page } = await cdp<{ sessionId: string }>(
+    "Target.attachToTarget",
+    { targetId, flatten: true },
+  ));
+  // A headless page has no focus, and the clipboard works only with it.
+  await cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await cdp("Fetch.enable", { patterns: [{ urlPattern: "*/api/refresh" }] });
+}
+
+export async function stopChrome(): Promise<void> {
+  socket?.close();
+  chrome?.kill();
+  await chrome?.exited;
+  socket = undefined;
+  page = undefined;
+  replies.clear();
+  refreshes.length = 0;
+}
+
+async function connect(url: string) {
+  const ws = new WebSocket(url);
+  ws.onmessage = (event) => {
+    const message = JSON.parse(String(event.data));
+    if (message.id) {
+      replies.get(message.id)?.(message);
+      replies.delete(message.id);
+    } else if (message.method === "Fetch.requestPaused") {
+      // A refresh stops here: record its body and answer as the server does.
+      const { requestId, request } = message.params;
+      refreshes.push(JSON.parse(request.postData));
+      cdp("Fetch.fulfillRequest", {
+        requestId,
+        responseCode: 202,
+        responseHeaders: [{ name: "Content-Type", value: "application/json" }],
+        body: btoa("{}"),
+      });
+    }
+  };
+  await new Promise((resolve, reject) => {
+    ws.onopen = resolve;
+    ws.onerror = reject;
+  });
+  socket = ws;
+}
+
+export function cdp<T = unknown>(
+  method: string,
+  params: object = {},
+): Promise<T> {
+  if (!socket) throw new Error("Chrome is not connected");
+  const id = ++lastId;
+  socket.send(JSON.stringify({ id, method, params, sessionId: page }));
+  return new Promise((resolve, reject) => {
+    replies.set(id, ({ result, error }) =>
+      error
+        ? reject(new Error(`${method}: ${error.message}`))
+        : resolve(result as T),
+    );
+  });
+}
+
+/** Evaluates an expression in the page and returns its value. It awaits a promise. */
+export async function js<T>(expression: string): Promise<T> {
+  const { result, exceptionDetails } = await cdp<{
+    result: { value: T };
+    exceptionDetails?: { text: string; exception?: { description?: string } };
+  }>("Runtime.evaluate", {
+    expression,
+    returnByValue: true,
+    awaitPromise: true,
+  });
+  if (exceptionDetails) {
+    throw new Error(
+      exceptionDetails.exception?.description ?? exceptionDetails.text,
+    );
+  }
+  return result.value;
+}
+
+/** Waits until an expression in the page is true. */
+export const until = (expression: string) =>
+  waitFor(() => js<boolean>(expression), expression, 3_000);
+
+/**
+ * Loads a URL as a fresh page: without the origin's localStorage, so the
+ * page starts with its default settings. The detour through about:blank
+ * makes sure the checks read the new page.
+ */
+export async function load(url: string): Promise<void> {
+  await cdp("Page.navigate", { url: "about:blank" });
+  await until(`location.href === "about:blank"`);
+  await cdp("Storage.clearDataForOrigin", {
+    origin: new URL(url).origin,
+    storageTypes: "local_storage",
+  });
+  await cdp("Page.navigate", { url });
+}
+
+// ---------------------------------------------------------------------------
+// Keys
+
+const MODIFIER = { M: 1, C: 2, S: 8 }; // Alt, Ctrl, Shift
+
+/** Keys besides letters and digits, as [key, code, keyCode]. */
+const KEYS: Record<string, [string, string, number]> = {
+  RET: ["Enter", "Enter", 13],
+  TAB: ["Tab", "Tab", 9],
+  ESC: ["Escape", "Escape", 27],
+  "<down>": ["ArrowDown", "ArrowDown", 40],
+  "<up>": ["ArrowUp", "ArrowUp", 38],
+  "<right>": ["ArrowRight", "ArrowRight", 39],
+  PgDn: ["PageDown", "PageDown", 34],
+  PgUp: ["PageUp", "PageUp", 33],
+  " ": [" ", "Space", 32],
+  "/": ["/", "Slash", 191],
+  "?": ["?", "Slash", 191],
+};
+
+function keyOf(name: string): [string, string, number] {
+  const known = KEYS[name];
+  if (known) return known;
+  const upper = name.toUpperCase();
+  if (/^[a-z]$/i.test(name)) return [name, `Key${upper}`, upper.charCodeAt(0)];
+  if (/^\d$/.test(name)) return [name, `Digit${name}`, name.charCodeAt(0)];
+  throw new Error(`no key "${name}"`);
+}
+
+/** Presses one key, such as "n", "N", "?", or "RET", with modifier bits. */
+async function pressKey(name: string, modifiers = 0) {
+  const [key, code, keyCode] = keyOf(name);
+  const bits = /^[A-Z?]$/.test(key) ? modifiers | MODIFIER.S : modifiers;
+  // A key types its character, unless Ctrl or Alt is down. Enter types "\r".
+  const typed = key === "Enter" ? "\r" : key.length === 1 ? key : undefined;
+  const text = bits & (MODIFIER.C | MODIFIER.M) ? undefined : typed;
+  const event = { key, code, windowsVirtualKeyCode: keyCode, modifiers: bits };
+  await cdp("Input.dispatchKeyEvent", {
+    ...event,
+    type: text ? "keyDown" : "rawKeyDown",
+    text,
+  });
+  await cdp("Input.dispatchKeyEvent", { ...event, type: "keyUp" });
+}
+
+/** Presses keys in Emacs notation, such as "n", "C-x n s", "M-x", or "S-TAB". */
+export async function press(keys: string) {
+  for (const chord of keys.split(" ")) {
+    const parts = chord.split("-");
+    const name = parts.pop() ?? "";
+    let bits = 0;
+    for (const m of parts) bits |= MODIFIER[m as keyof typeof MODIFIER];
+    await pressKey(name, bits);
+  }
+}
+
+/** Types text into the focused field, one key per character. */
+export async function type(text: string) {
+  for (const char of text) await pressKey(char);
+}
+
+/**
+ * Presses one key and returns whether the page kept it from the browser. The
+ * window listener runs after the page's own listener on document.
+ */
+export async function prevented(key: string): Promise<boolean> {
+  await js(
+    `addEventListener("keydown", (e) => { window.prevented = e.defaultPrevented; }, { once: true })`,
+  );
+  await press(key);
+  return js<boolean>("window.prevented");
+}
+
+// ---------------------------------------------------------------------------
+// Reading the page
+
+/** The data-key of each element that a selector matches. */
+export const keysOf = (selector: string) =>
+  js<(string | undefined)[]>(
+    `[...document.querySelectorAll(${JSON.stringify(selector)})].map((el) => el.dataset.key)`,
+  );
+/** The data-key of the selected item, as src/page/keyboard.ts marks it. */
+export const selected = () => keysOf(".selected");
+export const isOpen = (id: string) =>
+  js<boolean>(`document.getElementById("${id}")?.open ?? false`);
+export const focused = () => js<string>("document.activeElement?.id ?? ''");
+export const text = (selector: string) =>
+  js<string | null>(
+    `document.querySelector(${JSON.stringify(selector)})?.textContent ?? null`,
+  );
+export const untilClipboard = (text: string) =>
+  until(
+    `navigator.clipboard.readText().then((t) => t === ${JSON.stringify(text)})`,
+  );

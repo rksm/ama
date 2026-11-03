@@ -33,9 +33,21 @@ import {
   keyOf,
   runLabel,
 } from "./blocks.ts";
+import {
+  bindKeys,
+  echo,
+  moveSelection,
+  type Run,
+  select,
+  selectedItem,
+  shownItems,
+  startKeys,
+  updateSelection,
+} from "./keyboard.ts";
+import { CONVERSATION } from "./keys.ts";
 import * as markdown from "./markdown.ts";
 import { unrecorded, without } from "./sent.ts";
-import { refuseFrame, showSavedTheme } from "./start.ts";
+import { refuseFrame, savedKeys, showSavedTheme } from "./start.ts";
 import { terminalBlock } from "./terminal.ts";
 
 refuseFrame();
@@ -113,6 +125,8 @@ function receive(message: LiveMessage): void {
     for (const entry of message.page?.entries ?? []) add(entry);
     settle(message.page?.entries ?? []);
     render();
+    // The page opens at the bottom, so the selection starts at the last block.
+    select(shownItems().at(-1)?.key);
     pinned = true;
     root.scrollTop = root.scrollHeight;
     watchTop();
@@ -289,7 +303,13 @@ function render(): void {
       old && sameEntries(old.shows, shows) ? old.node : buildNode(block);
     nextNodes.set(block.key, { shows, node });
     node.classList.toggle("in-run", run !== null);
-    node.hidden = run !== null && !isExpanded(run);
+    // A run's items are in its group, so a folded run's header takes the
+    // selection from them (keepSelection in keys.ts).
+    if (run) node.dataset.group = run.dataset.group;
+    else delete node.dataset.group;
+    const context = block.kind === "entry" && block.entry.kind === "context";
+    node.hidden =
+      (run !== null && !isExpanded(run)) || (context && !showContext.checked);
     order.add(node);
   };
   for (const block of blocks(sorted)) {
@@ -324,6 +344,7 @@ function render(): void {
   nodes = nextNodes;
   runs = nextRuns;
   renderTop();
+  updateSelection();
 }
 
 const sameEntries = (a: Entry[], b: Entry[]) =>
@@ -340,8 +361,17 @@ function scheduleRender(): void {
   });
 }
 
+/** Counts the run headers, so that each has a key of its own. */
+let runCount = 0;
+
 function runHeader(): HTMLElement {
   const node = el("div", "run");
+  // A run grows at either end, so no item names it for good. The header
+  // heads the run's group (see render).
+  const key = `run ${++runCount}`;
+  node.dataset.key = key;
+  node.dataset.group = key;
+  node.dataset.header = "";
   const toggle = el("button", "run-toggle");
   toggle.type = "button";
   toggle.setAttribute("aria-expanded", "false");
@@ -355,6 +385,7 @@ const isExpanded = (run: HTMLElement) =>
 function buildNode(block: CallBlock | EntryBlock): HTMLElement {
   const node = block.kind === "call" ? callNode(block) : entryNode(block.entry);
   node.classList.add("entry");
+  node.dataset.key = block.key;
   return node;
 }
 
@@ -628,10 +659,9 @@ function setAll(open: boolean): void {
 byId("expand-all").addEventListener("click", () => setAll(true));
 byId("collapse-all").addEventListener("click", () => setAll(false));
 
+// Context blocks show only with the switch on (see render).
 const showContext = byId<HTMLInputElement>("show-context");
-showContext.addEventListener("change", () => {
-  document.body.classList.toggle("show-context", showContext.checked);
-});
+showContext.addEventListener("change", () => render());
 
 /** Loads one transcript line in full and puts its entries in place of the clipped ones. */
 async function loadLine(button: HTMLButtonElement): Promise<void> {
@@ -810,11 +840,15 @@ function renderSent(): void {
 // While the reader is at the bottom, the bottom stays in view.
 
 const root = document.documentElement;
+/** Whether the page follows new entries: while the bottom is in view, but not after a key move (see hold). */
 let pinned = true;
+/** A key move scrolled the page. That scroll is not Robert's, so it leaves `pinned` alone. */
+let keyScrolled = false;
 addEventListener(
   "scroll",
   () => {
-    pinned = root.scrollTop + root.clientHeight >= root.scrollHeight - 40;
+    if (keyScrolled) keyScrolled = false;
+    else pinned = root.scrollTop + root.clientHeight >= root.scrollHeight - 40;
   },
   { passive: true },
 );
@@ -822,6 +856,120 @@ addEventListener(
 new ResizeObserver(() => {
   if (pinned) root.scrollTop = root.scrollHeight;
 }).observe(document.body);
+
+// The bar and the panel stay in view over the entries. Their heights set the
+// page's scroll padding (see conversation.css), so a key move scrolls the
+// selected block clear of them.
+const bar = document.querySelector("header") as HTMLElement;
+const dock = byId("dock");
+const measure = new ResizeObserver(() => {
+  root.style.setProperty("--bar-height", `${bar.offsetHeight}px`);
+  root.style.setProperty("--dock-height", `${dock.offsetHeight}px`);
+});
+measure.observe(bar);
+measure.observe(dock);
+
+// ---------------------------------------------------------------------------
+// Keys. keys.ts holds the binding table CONVERSATION, keyboard.ts runs the
+// keys and the selection, and this part runs the page's commands. The
+// selected item is a block: an entry, a call, or a run's header.
+
+/** The blocks that show, which the selection moves over. */
+const BLOCKS = "#entries > [data-key]:not([hidden])";
+
+/** The selected block's node, if it shows. */
+function selectedBlock(): HTMLElement | null {
+  const key = selectedItem()?.key;
+  if (key === undefined) return null;
+  return container.querySelector(`:scope > [data-key="${CSS.escape(key)}"]`);
+}
+
+/**
+ * Runs a key's move or fold. The view then stays with the selection: the
+ * page stops following new entries until M->, End, or a scroll to the
+ * bottom.
+ */
+function hold(action: () => void): void {
+  const top = root.scrollTop;
+  action();
+  pinned = false;
+  keyScrolled = root.scrollTop !== top;
+}
+
+/**
+ * C-v and M-v: scrolls one screen, less the bar and the panel, and selects
+ * the first block whose top is then in view, or else the block that fills
+ * the view. So a reply taller than the screen keeps the selection while it
+ * fills the view. The selection never moves against the scroll, so at the
+ * end of the page it stays.
+ */
+function scrollScreen(direction: 1 | -1): void {
+  const top = Math.max(0, bar.getBoundingClientRect().bottom);
+  const bottom = root.clientHeight - dock.offsetHeight;
+  root.scrollTop += direction * (bottom - top);
+  const shown = [...document.querySelectorAll<HTMLElement>(BLOCKS)];
+  const at = shown.findIndex((el) => el.dataset.key === selectedItem()?.key);
+  const ahead =
+    at < 0 ? shown : direction > 0 ? shown.slice(at) : shown.slice(0, at + 1);
+  const rect = (el: HTMLElement) => el.getBoundingClientRect();
+  const block =
+    ahead.find((el) => rect(el).top >= top && rect(el).top < bottom) ??
+    ahead.find((el) => rect(el).bottom > top && rect(el).top < bottom);
+  if (block) select(block.dataset.key);
+  // As moveSelection does: the next RET acts on the selection.
+  (document.activeElement as HTMLElement | null)?.blur();
+}
+
+const RUN: Run<typeof CONVERSATION> = {
+  "next-block": () => hold(() => moveSelection("next-row")),
+  "previous-block": () => hold(() => moveSelection("previous-row")),
+  "first-block": () => hold(() => moveSelection("first-row")),
+  "last-block": () => {
+    moveSelection("last-row");
+    pinned = true;
+    root.scrollTop = root.scrollHeight;
+  },
+  "page-down": () => hold(() => scrollScreen(1)),
+  "page-up": () => hold(() => scrollScreen(-1)),
+
+  // TAB clicks what a click would: the block's summary, or its run's toggle.
+  "toggle-fold": () =>
+    hold(() => {
+      const block = selectedBlock();
+      const toggle = block?.querySelector<HTMLElement>(
+        ":scope > summary, :scope > .run-toggle, :scope > details > summary",
+      );
+      if (toggle) toggle.click();
+      else echo(block ? "This block does not fold" : "No block selected");
+    }),
+  // As the buttons do: Collapse all, or Expand all when nothing is open.
+  "toggle-fold-all": () => {
+    const open = "details[open], .run-toggle[aria-expanded=true]";
+    setAll(!container.querySelector(open));
+  },
+
+  "show-context": () => showContext.click(),
+  "show-terminal": () => {
+    // A closed agent's page removes the switch (see openClosed).
+    if (closedId === null) byId("show-terminal").click();
+    else echo("A closed agent has no terminal");
+  },
+
+  // A closed or gone agent has no panel, so RET does nothing there.
+  prompt: () => agentPanel.focus(),
+  back: () => location.assign(byId<HTMLAnchorElement>("back").href),
+  send: () => agentPanel.send(),
+};
+
+startKeys({
+  table: CONVERSATION,
+  run: RUN,
+  items: BLOCKS,
+  panel: byId("dock"),
+});
+// The page does not follow config.yaml live: it takes the keys that the
+// overview saw last.
+bindKeys(savedKeys("conversation"));
 
 renderTop();
 

@@ -47,10 +47,21 @@ main {
   align-items: center;
   gap: 4px;
 }
+/* A key move scrolls the selected block clear of the bar and the panel at the bottom. conversation.ts measures them. */
+html {
+  scroll-padding: var(--bar-height, 0px) 0 var(--dock-height, 0px);
+}
+/* The echo area (see style.css) sits above the panel, so it covers no part of the prompt box. */
+#echo {
+  bottom: calc(var(--dock-height, 0px) + 16px);
+}
 /* On a phone the bar would take a sixth of the screen, so it scrolls away. */
 @media (max-width: 600px) {
   .bar {
     position: static;
+  }
+  html {
+    scroll-padding-top: 0;
   }
 }
 .bar .notice {
@@ -110,8 +121,9 @@ main {
   font-weight: 600;
   color: var(--text);
 }
+/* The background color only, so the selection's tint (a background image) shows. */
 .prompt {
-  background: var(--surface);
+  background-color: var(--surface);
   border: 1px solid var(--border);
   border-left: 3px solid var(--accent);
   border-radius: 8px;
@@ -207,9 +219,6 @@ details[open] > summary .preview {
   overflow-wrap: anywhere;
   color: var(--muted);
   font-size: 13px;
-}
-body:not(.show-context) .context {
-  display: none;
 }
 
 .divider {

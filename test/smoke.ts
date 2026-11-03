@@ -1,6 +1,6 @@
 // Smoke test against a throwaway Herdr session. Run it with `just smoke`.
 //
-// It starts `herdr --session hd-smoke-<pid> server` and runs the dashboard
+// It starts `herdr --session hd-smoke-<pid>-<n> server` and runs the dashboard
 // against it. It checks that a new workspace, a new agent, and an agent's
 // status change reach the SSE stream, and that prompt, keys, and focus reach
 // the agent through the dashboard's HTTP API. The test stops and deletes only
@@ -17,73 +17,30 @@
 // ~/.claude/projects/*/, so the test writes a fake one into
 // ~/.claude/projects/-tmp-<session>/ and deletes that folder at the end.
 //
-// The agent is a stand-in. Herdr prompts only agents it knows, and only while
-// it sees their process in the pane, so the stand-in runs bash under the name
-// "omp" (Herdr reads argv[0]). It echoes each line it gets as "got: <line>".
-// The test sets its status with `herdr pane report-agent`.
+// The agent is a stand-in that echoes each line it gets as "got: <line>" (see
+// runStandIn in test/session.ts). The test sets its status with
+// `herdr pane report-agent`.
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, rmSync, statSync } from "node:fs";
-import { homedir, hostname, tmpdir } from "node:os";
+import { homedir, hostname } from "node:os";
 import { join } from "node:path";
-import { request } from "../src/herdr/client.ts";
-import { localTarget } from "../src/herdr/targets.ts";
 import type { LiveMessage } from "../src/server/conversation.ts";
 import { startDashboard } from "../src/server/server.ts";
 import type { AgentView, Change, WorkspaceView } from "../src/server/state.ts";
 import type { ClosedAgentsJson } from "../src/view/closed.ts";
 import type { AgentsJson } from "../src/view/view.ts";
+import { testSession, waitFor } from "./session.ts";
 
-const SESSION = `hd-smoke-${process.pid}`;
-const FAKE_AGENT = join(tmpdir(), `${SESSION}-agent.sh`);
-// Herdr takes a reported session only for an agent it knows, such as claude.
-const FAKE_CLAUDE = join(tmpdir(), `${SESSION}-claude.sh`);
-const STATE_DIR = join(tmpdir(), `${SESSION}-state`);
+const session = testSession("smoke");
+const { herdr } = session;
+const STATE_DIR = join(session.dir, "state");
 const TRANSCRIPT_DIR = join(
   homedir(),
   ".claude",
   "projects",
-  `-tmp-${SESSION}`,
+  `-tmp-${session.name}`,
 );
-
-// Every command names the test session with --session, which wins over the
-// HERDR_* variables. As a second guard, `just smoke` starts this test without
-// any of them. Deleting them here would not help: Bun.spawn passes on the
-// environment that the process started with.
-const inherited = Object.keys(process.env).filter((k) =>
-  k.startsWith("HERDR_"),
-);
-if (inherited.length) {
-  throw new Error(
-    `run this test with \`just smoke\`; it got ${inherited.join(", ")}`,
-  );
-}
-
-async function herdr(...args: string[]) {
-  const proc = Bun.spawn(["herdr", "--session", SESSION, ...args], {
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [out, err, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  if (code !== 0) throw new Error(`herdr ${args.join(" ")}: ${err.trim()}`);
-  return out.trim() ? JSON.parse(out) : null;
-}
-
-async function waitFor(check: () => boolean | Promise<boolean>, what: string) {
-  for (const deadline = Date.now() + 15_000; Date.now() < deadline; ) {
-    try {
-      if (await check()) return;
-    } catch {
-      // Not ready yet.
-    }
-    await Bun.sleep(100);
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
 
 // The page's view of the test session, built from the SSE stream alone.
 const seen = {
@@ -103,21 +60,13 @@ function apply(change: Change) {
   }
 }
 
-let server: Bun.Subprocess | undefined;
 let dashboard: Awaited<ReturnType<typeof startDashboard>> | undefined;
 const sse = new AbortController();
 let paneId = "";
 let otherWorkspace = "";
 
 beforeAll(async () => {
-  server = Bun.spawn(["herdr", "--session", SESSION, "server"], {
-    stdout: "ignore",
-    stderr: "ignore",
-  });
-  await waitFor(async () => {
-    await request(localTarget(SESSION), "ping");
-    return true;
-  }, "the test session");
+  await session.start();
   const created = await herdr(
     "workspace",
     "create",
@@ -127,13 +76,9 @@ beforeAll(async () => {
     "smoke",
   );
   paneId = created.result.root_pane.pane_id;
-  await Bun.write(
-    FAKE_CLAUDE,
-    `exec -a claude bash -c 'while IFS= read -r line; do echo "got: $line"; done'\n`,
-  );
 
   dashboard = await startDashboard({
-    targets: [localTarget(SESSION)],
+    targets: [session.target],
     port: 0,
     staleDays: 7,
     concurrency: 2,
@@ -181,20 +126,10 @@ async function readEvents<T>(
 }
 
 afterAll(async () => {
-  rmSync(FAKE_AGENT, { force: true });
-  rmSync(FAKE_CLAUDE, { force: true });
-  rmSync(STATE_DIR, { recursive: true, force: true });
   rmSync(TRANSCRIPT_DIR, { recursive: true, force: true });
   sse.abort();
   await dashboard?.stop();
-  await herdr("server", "stop").catch(() => {});
-  server?.kill();
-  await server?.exited;
-  const del = Bun.spawn(["herdr", "session", "delete", SESSION], {
-    stdout: "ignore",
-    stderr: "ignore",
-  });
-  await del.exited;
+  await session.stop();
 }, 30_000); // `herdr server stop` may wait up to 15 s
 
 test("a new workspace reaches the SSE stream", async () => {
@@ -214,36 +149,19 @@ test("a new workspace reaches the SSE stream", async () => {
 }, 20_000);
 
 test("a new agent and its status change reach the SSE stream", async () => {
-  await Bun.write(
-    FAKE_AGENT,
-    `exec -a omp bash -c 'while IFS= read -r line; do echo "got: $line"; done'\n`,
-  );
-  await herdr("pane", "run", paneId, `exec bash ${FAKE_AGENT}`);
+  await session.runStandIn(paneId, "omp");
   await waitFor(
     () => seen.agents.get(paneId)?.herdr.agent === "omp",
     "the new agent",
   );
 
-  const report = (state: string) =>
-    herdr(
-      "pane",
-      "report-agent",
-      paneId,
-      "--source",
-      "custom:smoke",
-      "--agent",
-      "omp",
-      "--state",
-      state,
-    );
-
-  await report("idle");
+  await session.reportAgent(paneId, "omp", "idle");
   await waitFor(
     () => seen.agents.get(paneId)?.herdr.agent_status === "idle",
     "the reported state",
   );
 
-  await report("working");
+  await session.reportAgent(paneId, "omp", "working");
   await waitFor(
     () => seen.agents.get(paneId)?.herdr.agent_status === "working",
     "the status change",
@@ -345,17 +263,7 @@ test("a refresh summarizes the agent and its workspace with Codex", async () => 
   expect(Object.keys(saved.summaries)).toEqual([`local pane ${paneId}`]);
 
   // The agent works: its summary is outdated.
-  await herdr(
-    "pane",
-    "report-agent",
-    paneId,
-    "--source",
-    "custom:smoke",
-    "--agent",
-    "omp",
-    "--state",
-    "idle",
-  );
+  await session.reportAgent(paneId, "omp", "idle");
   await waitFor(
     () => seen.agents.get(paneId)?.outdated === true,
     "the outdated mark",
@@ -471,8 +379,9 @@ test("closing an agent closes its pane, and its tab when it was alone there", as
   const paired = (
     await herdr("pane", "split", shell, "--direction", "right", "--no-focus")
   ).result.pane.pane_id;
+  // Herdr takes a reported session only for an agent it knows, such as claude.
   for (const pane of [lone, paired]) {
-    await herdr("pane", "run", pane, `exec bash ${FAKE_CLAUDE}`);
+    await session.runStandIn(pane, "claude");
   }
   await waitFor(
     () =>
@@ -627,13 +536,13 @@ test("the live stream sends the conversation, and a prompt reaches the agent", a
   const pane = (
     await herdr("workspace", "create", "--cwd", "/tmp", "--label", "chat")
   ).result.root_pane.pane_id;
-  await herdr("pane", "run", pane, `exec bash ${FAKE_CLAUDE}`);
+  await session.runStandIn(pane, "claude");
   await waitFor(
     () => seen.agents.get(pane)?.herdr.agent === "claude",
     "the stand-in",
   );
-  const session = crypto.randomUUID();
-  const file = join(TRANSCRIPT_DIR, `${session}.jsonl`);
+  const sessionId = crypto.randomUUID();
+  const file = join(TRANSCRIPT_DIR, `${sessionId}.jsonl`);
   const line = (type: "user" | "assistant", text: string) =>
     `${JSON.stringify({ type, timestamp: new Date().toISOString(), message: { role: type, content: text } })}\n`;
   mkdirSync(TRANSCRIPT_DIR, { recursive: true });
@@ -650,10 +559,10 @@ test("the live stream sends the conversation, and a prompt reaches the agent", a
     "--agent",
     "claude",
     "--agent-session-id",
-    session,
+    sessionId,
   );
   await waitFor(
-    () => seen.agents.get(pane)?.herdr.agent_session?.value === session,
+    () => seen.agents.get(pane)?.herdr.agent_session?.value === sessionId,
     "the session",
   );
 
@@ -682,9 +591,9 @@ test("the live stream sends the conversation, and a prompt reaches the agent", a
     agent: { herdr: { pane_id: pane } },
   });
   expect(find("page")).toMatchObject({
-    id: `${session} ${statSync(file).size}`,
+    id: `${sessionId} ${statSync(file).size}`,
     message: {
-      session,
+      session: sessionId,
       page: {
         before: null,
         entries: [
@@ -698,7 +607,7 @@ test("the live stream sends the conversation, and a prompt reaches the agent", a
   appendFileSync(file, line("assistant", "Done."));
   await waitFor(() => find("entries") !== undefined, "the new entry");
   expect(find("entries")).toMatchObject({
-    id: `${session} ${statSync(file).size}`,
+    id: `${sessionId} ${statSync(file).size}`,
     message: { entries: [{ kind: "reply", text: "Done." }] },
   });
 
