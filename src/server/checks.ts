@@ -59,6 +59,15 @@ export function checkAction(req: Request): Response | undefined {
   return undefined;
 }
 
+/**
+ * Whether a request comes from a browser on this machine. `tailscale serve`
+ * sets Tailscale-User-Login on each request that it forwards, and checkHost
+ * refuses one from the tailnet without it. Run checkHost first.
+ */
+export function fromThisMachine(req: Request): boolean {
+  return !req.headers.has("tailscale-user-login");
+}
+
 export function errorResponse(status: number, error: string): Response {
   return Response.json({ error }, { status });
 }

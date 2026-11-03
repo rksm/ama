@@ -104,6 +104,18 @@ test("the auto-summaries section sets the switch at start and the three times in
   );
 });
 
+test("focus-hook names a command as a list of words, and [] names none", () => {
+  expect(DEFAULT_CONFIG.focusHook).toEqual([]);
+  expect(
+    parseConfig("focus-hook: [herdr-raise-terminal, -v]\n").focusHook,
+  ).toEqual(["herdr-raise-terminal", "-v"]);
+  expect(parseConfig("focus-hook: []\n").focusHook).toEqual([]);
+  for (const bad of ["herdr-raise-terminal", "[1]", '[""]'])
+    expect(() => parseConfig(`focus-hook: ${bad}\n`)).toThrow(
+      "focus-hook must be a command as a list of words",
+    );
+});
+
 test("the keys section rebinds a page's commands, and [] unbinds one", () => {
   const text =
     'keys:\n  overview:\n    next-row: [j, ↓]\n    help: ["?", F1]\n    refresh: []\n  closed:\n';

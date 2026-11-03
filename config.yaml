@@ -31,6 +31,13 @@ auto-summaries:
   # but at the latest this long after the first summary that it waits for.
   line-max: 1800
 
+# A command that the server runs after f focused an agent in Herdr, when the
+# browser runs on this machine. It gets the agent's Herdr session in
+# HERDR_DASHBOARD_SESSION, and for a saved machine its SSH target in
+# HERDR_DASHBOARD_SSH_TARGET. [] runs none. herdr-raise-terminal comes from
+# /etc/nixos and brings the WezTerm tab with the Herdr client to the front.
+focus-hook: [herdr-raise-terminal]
+
 # The keyboard shortcuts of each page: each command's list of key sequences,
 # in the notation of BRIEF.org's "Keyboard" section. C- is Ctrl, M- is Alt,
 # s- is Cmd or Super, and a space separates the keys of a sequence, as in

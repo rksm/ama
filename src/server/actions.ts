@@ -5,7 +5,9 @@
 //   dialog, and for agents without a transcript
 // - POST prompt {text}: type a prompt and press Enter
 // - POST keys {keys}: send keys, such as ["down", "enter"]
-// - POST focus: show the pane in the Herdr client
+// - POST focus: show the pane in the Herdr client. From a browser on this
+//   machine, config.yaml's focus-hook runs next, such as a script that
+//   brings the terminal with the Herdr client to the front
 // - GET  close: who the agent is now, and what closing it takes with it
 // - POST close {agent, session, tab, workspace}: close the agent's pane, if
 //   closing it still takes just what the confirmation named
@@ -21,8 +23,9 @@ import {
   type LayoutSnapshot,
   type Target,
 } from "../herdr/client.ts";
+import { sshTarget } from "../herdr/targets.ts";
 import { findMachine } from "../view/view.ts";
-import { checkAction, errorResponse } from "./checks.ts";
+import { checkAction, errorResponse, fromThisMachine } from "./checks.ts";
 import type { Cleaner } from "./cleanup.ts";
 import { codexOptions, SUMMARIES_OFF } from "./refresh.ts";
 import type { AgentView, Store } from "./state.ts";
@@ -122,7 +125,12 @@ export async function handleAgentRequest(
     }));
   }
   if (action === "focus")
-    return callHerdr(() => client.focusAgent(target, pane));
+    return callHerdr(async () => {
+      await client.focusAgent(target, pane);
+      // A browser on another machine sits in front of another terminal.
+      if (fromThisMachine(req))
+        await runFocusHook(store.getConfig().focusHook, target);
+    });
   if (action === "cancel-cleanup") {
     cleaner.cancel(target.id, pane);
     return Response.json({ ok: true });
@@ -229,6 +237,37 @@ async function callHerdr(call: () => Promise<unknown>) {
   } catch (err) {
     if (err instanceof Changed) return errorResponse(409, err.message);
     return errorResponse(502, errorMessage(err));
+  }
+}
+
+/**
+ * Runs config.yaml's focus-hook, if it names one, with the agent's Herdr
+ * session in HERDR_DASHBOARD_SESSION and a saved machine's SSH target in
+ * HERDR_DASHBOARD_SSH_TARGET. The session is empty when this machine's
+ * target follows Herdr's own choice, and the SSH target is empty for this
+ * machine. Throws with the hook's error output when it fails.
+ */
+async function runFocusHook(hook: string[], target: Target): Promise<void> {
+  if (!hook.length) return;
+  try {
+    const proc = Bun.spawn(hook, {
+      env: {
+        ...process.env,
+        HERDR_DASHBOARD_SESSION: target.session ?? "",
+        HERDR_DASHBOARD_SSH_TARGET: sshTarget(target) ?? "",
+      },
+      stdout: "ignore",
+      stderr: "pipe",
+      timeout: 10_000,
+    });
+    const [error, code] = await Promise.all([
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    if (proc.signalCode) throw new Error(`stopped by ${proc.signalCode}`);
+    if (code !== 0) throw new Error(error.trim() || `exit ${code}`);
+  } catch (err) {
+    throw new Error(`the focus hook failed: ${errorMessage(err)}`);
   }
 }
 

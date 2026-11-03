@@ -92,6 +92,11 @@ export function sshPrefix(sshTarget: string): string[] {
   ];
 }
 
+/** A saved machine's SSH target, which sshPrefix puts last. Null for this machine. */
+export function sshTarget(target: Target): string | null {
+  return target.ssh?.at(-1) ?? null;
+}
+
 /** Our own directory for SSH control sockets, so the dashboard never shares a master with Robert's SSH setup. */
 function controlDir(): string {
   const dir = join(

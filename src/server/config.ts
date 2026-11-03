@@ -40,6 +40,8 @@ export interface Config {
   };
   /** The keys section: for each page, the commands that it rebinds. The others keep their keys. */
   keys: Record<Page, KeyConfig>;
+  /** The command that runs after a focus from a browser on this machine (see actions.ts). Empty for none. */
+  focusHook: string[];
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -47,6 +49,7 @@ export const DEFAULT_CONFIG: Config = {
   summaries: { provider: "codex", ...DEFAULT_CODEX },
   autoSummaries: { onAtStart: false, delay: 30, lineQuiet: 300, lineMax: 1800 },
   keys: { overview: {}, conversation: {}, closed: {} },
+  focusHook: [],
 };
 
 /** Reads the text of config.yaml. Throws an error that names each problem. */
@@ -78,6 +81,16 @@ export function parseConfig(text: string): Config {
       config.autoSummaries = parseAutoSummaries(value, problems);
     } else if (key === "keys") {
       config.keys = parseKeys(value, problems);
+    } else if (key === "focus-hook") {
+      if (
+        Array.isArray(value) &&
+        value.every((word) => typeof word === "string" && word)
+      )
+        config.focusHook = value;
+      else
+        problems.push(
+          "focus-hook must be a command as a list of words, such as [herdr-raise-terminal], or [] for none",
+        );
     } else {
       problems.push(`unknown key ${JSON.stringify(key)}`);
     }
