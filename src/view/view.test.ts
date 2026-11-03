@@ -39,6 +39,7 @@ function agent(
     lastActivity: NOW - HOUR,
     summary: null,
     manualStatus: null,
+    silenced: false,
     outdated: false,
     progress: null,
     error: null,
@@ -154,6 +155,38 @@ test("a status set by hand wins over Herdr and the AI", () => {
   expect(statusOf(agent("w1:p1", {}, { manualStatus: "in_progress" }))).toBe(
     "in_progress",
   );
+});
+
+test("a silence wins over every status, and only status=silenced shows the agent", () => {
+  expect(
+    statusOf(
+      agent(
+        "w1:p1",
+        { agent_status: "blocked" },
+        { manualStatus: "done", silenced: true },
+      ),
+    ),
+  ).toBe("silenced");
+  const s: State = {
+    staleDays: 7,
+    showSubAgents: false,
+    targets: [
+      target("local", "storm", [
+        agent("w1:p1", {}, { silenced: true }),
+        agent("w1:p2"),
+      ]),
+    ],
+  };
+  const panes = (query: string) =>
+    buildView(
+      s,
+      parseFilters(new URLSearchParams(query)).filters,
+      NOW,
+    ).shown.map((r) => r.agent.herdr.pane_id);
+  expect(panes("")).toEqual(["w1:p2"]);
+  expect(panes("show=all")).toEqual(["w1:p2"]);
+  expect(panes("status=silenced")).toEqual(["w1:p1"]);
+  expect(filtersQuery(DEFAULT_FILTERS)).toBe("show=all");
 });
 
 test("the default view shows every agent, newest first", () => {
@@ -287,7 +320,7 @@ test("bad parameters give one error each and keep their defaults", () => {
   ).toEqual(["give show or status, not both"]);
   expect(parseFilters(new URLSearchParams("status=done,later")).errors).toEqual(
     [
-      'unknown status "later"; use blocked, working, needs_you, in_progress, done, unsummarized',
+      'unknown status "later"; use blocked, working, needs_you, in_progress, done, unsummarized, silenced',
     ],
   );
 });
@@ -343,6 +376,7 @@ test("the JSON names agents and workspaces by machine label", () => {
     in_progress: 0,
     done: 1,
     unsummarized: 1,
+    silenced: 0,
   });
   expect(json.machines[1]).toEqual({
     id: "d8f90e",

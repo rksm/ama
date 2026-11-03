@@ -50,7 +50,8 @@ export const USAGE = `Usage:
 
 Filters, as on the page and in GET /api/agents:
   --show all|open|done|you     the page's presets; "you" is blocked and needs_you
-  --status S,S,...             blocked, working, needs_you, in_progress, done, unsummarized
+  --status S,S,...             blocked, working, needs_you, in_progress, done, unsummarized,
+                               silenced; only this flag shows silenced agents
   --machine NAME               a machine's label or ID
   --workspace MACHINE:ID       such as storm:w1
   --search TEXT
@@ -344,7 +345,8 @@ function statusCell(agent: AgentJson): string {
   // Herdr's state shows when the AI status, or one set by hand, stands in for it.
   const herdr =
     agent.status === agent.herdrStatus ? "" : ` (${agent.herdrStatus})`;
-  const manual = agent.manualStatus ? ", set by hand" : "";
+  const manual =
+    agent.manualStatus && agent.status !== "silenced" ? ", set by hand" : "";
   const progress =
     agent.progress === "running"
       ? ", refreshing"
