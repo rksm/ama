@@ -74,13 +74,18 @@ const call = (id: string, name: string) =>
     },
   }) + user([{ type: "tool_result", tool_use_id: id, content: "a b" }]);
 
-// The blocks: a prompt, context (hidden until Show context), a call, a
+/** A reply taller than the screen. */
+const LONG = Array.from({ length: 120 }, (_, i) => `Line ${i + 1}.`).join(
+  "\n\n",
+);
+
+// The blocks: a prompt, context (hidden until Show context), a call, a long
 // reply, a prompt, a run of two calls, and a reply.
 const TRANSCRIPT = [
   user("First prompt."),
   user("A system reminder.", { isMeta: true }),
   call("t1", "Bash"),
-  reply("First reply."),
+  reply(LONG),
   user("Second prompt."),
   call("t2", "Read"),
   call("t3", "Grep"),
@@ -94,12 +99,31 @@ const TRANSCRIPT = [
 const blocks = () => keysOf("#entries > [data-key]:not([hidden])");
 // The places of some blocks while the context and the run's calls do not show.
 const CALL = 1;
+const REPLY = 2;
 const RUN = 4;
 const LAST = 5;
 const isFocused = (selector: string) =>
   js<boolean>(`document.activeElement.matches(${JSON.stringify(selector)})`);
 const count = (selector: string) =>
   js<number>(`document.querySelectorAll(${JSON.stringify(selector)}).length`);
+/** The height between the bar and the panel. */
+const screenHeight = () =>
+  js<number>(
+    `document.documentElement.clientHeight - document.querySelector("header").offsetHeight - document.getElementById("dock").offsetHeight`,
+  );
+/** Whether some of the selected block shows between the bar and the panel. */
+const selectedInView = () =>
+  js<boolean>(`(() => {
+    const { top, bottom } = document.querySelector("#entries > .selected").getBoundingClientRect();
+    const barBottom = document.querySelector("header").getBoundingClientRect().bottom;
+    const dockTop = document.getElementById("dock").getBoundingClientRect().top;
+    return bottom > barBottom && top < dockTop;
+  })()`);
+/** Waits until the page rendered twice, so that it followed any growth. */
+const nextFrames = () =>
+  js(
+    "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
+  );
 
 /** Moves the selection up from the selected block to an earlier one. */
 async function selectBlock(index: number) {
@@ -252,12 +276,40 @@ test("RET goes to the prompt box, C-c C-c sends, and ESC leaves the box", async 
   expect(await selected()).toEqual([(await blocks())[LAST - 1]]);
 });
 
-test("new entries do not move the selection", async () => {
-  await selectBlock(CALL);
+test("C-v, PgDn, and M-v scroll one screen, and a reply taller than the screen keeps the selection", async () => {
+  const keys = await blocks();
+  // At the end of the page, the selection stays.
+  await press("C-v");
+  expect(await selected()).toEqual([keys[LAST]]);
+
+  await selectBlock(REPLY);
+  // The reply's top just below the bar.
+  await js(`document.querySelector("#entries > .selected").scrollIntoView()`);
+  const before = await js<number>("scrollY");
+  await press("C-v");
+  const moved = (await js<number>("scrollY")) - before;
+  expect(Math.abs(moved - (await screenHeight()))).toBeLessThanOrEqual(1);
+  expect(await selected()).toEqual([keys[REPLY]]);
+  // The next screens go on to the block after the reply, and skip none.
+  for (let i = 0; i < 20 && (await selected())[0] === keys[REPLY]; i++) {
+    await press("PgDn");
+  }
+  expect(await selected()).toEqual([keys[REPLY + 1]]);
+  // One screen up is inside the reply again.
+  await press("M-v");
+  expect(await selected()).toEqual([keys[REPLY]]);
+});
+
+test("after a key move, new entries keep the selected block in view", async () => {
+  // The page starts at the bottom and follows new entries. p moves the
+  // selection without a scroll, and the view then stays.
+  await press("p");
   const before = await selected();
-  appendFileSync(transcript, reply("Third reply."));
+  appendFileSync(transcript, reply(LONG));
   await waitFor(async () => (await blocks()).length === 7, "the new entry");
+  await nextFrames();
   expect(await selected()).toEqual(before);
+  expect(await selectedInView()).toBe(true);
 });
 
 test("q goes back to the overview", async () => {

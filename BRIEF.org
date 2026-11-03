@@ -118,7 +118,7 @@ Robert's settings live in =config.yaml= in the project's root. Git tracks it, wi
 
 A missing key in the summaries section keeps its default. Each Codex call reads the section as it is right then, so a change applies to the next call, also within a running refresh.
 
-The keys section names each command by its name in the page's binding table in =src/page/keys.ts=, and =config.yaml= lists every command with its default keys. A command that the section leaves out keeps its default keys. The shared commands help, palette, and cancel, and the overview's prefix-argument, take keys like the others. The server refuses an unknown page or command, a key that no keydown gets as its name, and, per page, a sequence bound twice or one that starts another where both apply. YAML reads some keys as other values, so the file quotes them, such as ~"?"~ and ~"1"~.
+The keys section names each command by its name in the page's binding table in =src/page/keys.ts=, and =config.yaml= lists every command with its default keys. A command that the section leaves out keeps its default keys. The shared commands help, palette, and cancel, and the overview's prefix-argument, take keys like the others. The server refuses an unknown page or command, a key that no keydown gets as its name, and, per page, a sequence bound twice or one that starts another where both apply. It also refuses more than one key for help, cancel, or prefix-argument, a cancel key after the first key of a sequence, and, in a section that applies in text fields, a first key without =C-=, =M-=, or =s-=, other than =ESC=. YAML reads some keys as other values, so the file quotes them, such as ~"?"~ and ~"1"~. The palette's own keys and the Close dialog's =y= and =n= stay fixed.
 
 ** Live state
 
@@ -226,7 +226,7 @@ The echo area shows a waiting prefix and the keys that can follow it. For three 
 
 *** The conversation page
 
-The selected item is a block, as the page groups the entries: a prompt, a reply, thinking, a tool call, or a run of tool calls. The selection starts on the last block, since the page opens at the bottom. New entries do not move the selection. The one-screen moves go by the blocks in view, as on the overview.
+The selected item is a block, as the page groups the entries: a prompt, a reply, thinking, a tool call, or a run of tool calls. The selection starts on the last block, since the page opens at the bottom. New entries do not move the selection, and only =M->= and =End= make the page follow them again. The one-screen moves scroll by one screen and then select the first block whose top is in view, so a long reply shows in full.
 
 | Keys                         | Command                                                                        |
 |------------------------------+--------------------------------------------------------------------------------|

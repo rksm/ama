@@ -244,10 +244,21 @@ test("keys act at once after C-g or ESC closes the palette, or RET runs an entry
   }
 });
 
-test("RET opens the entry's conversation", async () => {
+test("RET opens the entry's conversation, read-only, and q there goes back", async () => {
   await press("n");
   await press("RET");
   await until(`location.pathname === "/closed/resumable"`);
+  // The conversation page, once it shows the transcript's entries.
+  await until(`!!document.querySelector("#entries > [data-key]")`);
+  await press("t t");
+  expect(await text("#echo")).toBe("A closed agent has no terminal");
+  // No panel: RET has nowhere to go.
+  await press("RET");
+  expect(await js<boolean>("document.activeElement === document.body")).toBe(
+    true,
+  );
+  await press("q");
+  await until(`location.pathname === "/closed"`);
 });
 
 test("q goes back to the overview", async () => {
@@ -275,6 +286,8 @@ test("g loads the list again", async () => {
 test("k then y forgets the entry, and k then another key keeps it", async () => {
   await press("n n");
   expect(await selected()).toEqual(["plain"]);
+  const keys = await rows();
+  const next = keys[keys.indexOf("plain") + 1];
   await press("k");
   expect(await text("#echo")).toContain("y Forget the entry");
   await press("n");
@@ -284,7 +297,7 @@ test("k then y forgets the entry, and k then another key keeps it", async () => 
   await until(`!document.querySelector('#rows tr[data-key="plain"]')`);
   // The next entry takes the selection, and no Forget button the focus, so
   // RET would open its conversation.
-  expect(await selected()).toEqual(["older-1"]);
+  expect(await selected()).toEqual([next]);
   expect(await js<boolean>("document.activeElement === document.body")).toBe(
     true,
   );

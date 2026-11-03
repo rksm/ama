@@ -297,8 +297,7 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
   }
 
   document.addEventListener("keydown", (e) => {
-    // A key that a part of the page handled itself stays handled, such as
-    // C-RET and s-RET in the prompt box of agent-panel.ts.
+    // A key that a part of the page handled itself stays handled.
     if (e.defaultPrevented) return;
     const name = keyName(e, isTextField(document.activeElement));
     if (!name) return;

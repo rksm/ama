@@ -444,14 +444,14 @@ export type Page = keyof typeof TABLES;
 export type KeyConfig = Record<string, readonly string[]>;
 
 /** The table with the configured keys. A command that `keys` leaves out keeps its keys. */
-export function withKeys<T extends Table>(table: T, keys: KeyConfig): T {
+export function withKeys(table: Table, keys: KeyConfig): Table {
   return table.map((section) => ({
     ...section,
     commands: section.commands.map((c) => ({
       ...c,
       keys: keys[c.name] ?? c.keys,
     })),
-  })) as unknown as T;
+  }));
 }
 
 /** Keys that keyName passes on with the browser's name, besides NAMED. */
@@ -475,11 +475,26 @@ export function isKeySequence(sequence: string): boolean {
   return sequence.split(" ").every(isKeyName);
 }
 
+/** The commands that keyboard.ts and lookup read as one key. */
+const ONE_KEY = ["prefix-argument", "help", "cancel"];
+
+/** Whether a key types in a text field: it has none of C-, M-, and s-, and it is not ESC. */
+function typesText(key: string): boolean {
+  const modifiers = /^(?:C-)?(?:M-)?(?:S-)?(?:s-)?/.exec(key)?.[0] ?? "";
+  return key !== "ESC" && !/[CMs]-/.test(modifiers);
+}
+
 /**
- * The bindings of a table that clash where both apply: a sequence bound
- * twice, or one that starts another. A key could never reach one of them.
+ * The problems of a table's keys, each a binding that a key could not reach
+ * or that would take a key from somewhere else:
+ * - a sequence bound twice, or one that starts another, where both apply;
+ * - prefix-argument, help, or cancel bound to more than one key, since the
+ *   lookup and the help read them as one key;
+ * - a cancel key after the first key of a sequence, where it cancels;
+ * - a first key that types text, in an "everywhere" or "panel" section,
+ *   which apply in text fields.
  */
-export function conflicts(table: Table): string[] {
+export function keyProblems(table: Table): string[] {
   // The contexts that apply together, as keyboard.ts picks them.
   const together: Context[][] = [
     ["list", "everywhere"],
@@ -505,6 +520,28 @@ export function conflicts(table: Table): string[] {
         else if (long.sequence.startsWith(`${short.sequence} `))
           found.add(
             `"${short.sequence}" (${short.name}) starts "${long.sequence}" (${long.name})`,
+          );
+      }
+    }
+  }
+  const cancels = table
+    .flatMap((s) => s.commands)
+    .filter((c) => c.name === "cancel")
+    .flatMap((c) => c.keys);
+  for (const { context, commands } of table) {
+    for (const { name, keys } of commands) {
+      for (const sequence of keys) {
+        const [first = "", ...rest] = sequence.split(" ");
+        if (ONE_KEY.includes(name) && rest.length)
+          found.add(`${name} takes one key, not "${sequence}"`);
+        const cancel = rest.find((k) => cancels.includes(k));
+        if (cancel)
+          found.add(
+            `"${sequence}" (${name}) holds ${cancel}, which cancels a sequence`,
+          );
+        if (context !== "list" && typesText(first))
+          found.add(
+            `"${sequence}" (${name}) applies in text fields, so it must start with C-, M-, s-, or ESC`,
           );
       }
     }

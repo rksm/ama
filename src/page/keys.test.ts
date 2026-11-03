@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
   type Context,
-  conflicts,
   isKeySequence,
   type KeyPress,
   keepSelection,
   keyName,
+  keyProblems,
   lookup,
   matchesWords,
   move,
@@ -95,8 +95,8 @@ describe("keyName", () => {
 
 describe("the binding tables", () => {
   for (const [page, table] of Object.entries(TABLES)) {
-    test(`${page}: no sequence is bound twice, or starts another, where both apply`, () => {
-      expect(conflicts(table)).toEqual([]);
+    test(`${page}: every key can reach its command, and takes no key from a text field`, () => {
+      expect(keyProblems(table)).toEqual([]);
     });
 
     test(`${page}: every key is a name that keyName gives`, () => {
@@ -125,7 +125,7 @@ describe("configured keys", () => {
       expect(isKeySequence(bad)).toBe(false);
   });
 
-  test("withKeys rebinds the named commands, and conflicts names each clash", () => {
+  test("withKeys rebinds the named commands, and keyProblems names each clash", () => {
     const keys = (table: Table, name: string) =>
       table.flatMap((s) => s.commands).find((c) => c.name === name)?.keys;
     const table = withKeys(OVERVIEW, { "next-row": ["j"], refresh: [] });
@@ -135,11 +135,35 @@ describe("configured keys", () => {
     expect(lookup(table, [], "j", ["list"])).toMatchObject({
       command: "next-row",
     });
-    expect(conflicts(withKeys(OVERVIEW, { focus: ["n", "C-x"] }))).toEqual([
+    expect(keyProblems(withKeys(OVERVIEW, { focus: ["n", "C-x"] }))).toEqual([
       '"n" is bound twice, to next-row and focus',
       '"C-x" (focus) starts "C-x n s" (narrow)',
       '"C-x" (focus) starts "C-x n w" (widen)',
     ]);
+  });
+
+  test("keyProblems refuses keys that lookup reads otherwise, or that a text field needs", () => {
+    const problems = keyProblems(
+      withKeys(OVERVIEW, {
+        // The lookup and the help read these as one key.
+        "prefix-argument": ["C-c u"],
+        help: ["C-h ?"],
+        // C-g cancels the sequence after C-x.
+        narrow: ["C-x C-g"],
+        // The panel and "everywhere" apply in text fields.
+        send: ["RET"],
+        palette: ["x", "M-x"],
+      }),
+    );
+    expect(problems).toEqual([
+      '"C-x C-g" (narrow) holds C-g, which cancels a sequence',
+      'help takes one key, not "C-h ?"',
+      'prefix-argument takes one key, not "C-c u"',
+      '"x" (palette) applies in text fields, so it must start with C-, M-, s-, or ESC',
+      '"RET" (send) applies in text fields, so it must start with C-, M-, s-, or ESC',
+    ]);
+    // ESC types no text.
+    expect(keyProblems(withKeys(OVERVIEW, { cancel: ["ESC"] }))).toEqual([]);
   });
 });
 

@@ -51,6 +51,10 @@ main {
 html {
   scroll-padding: var(--bar-height, 0px) 0 var(--dock-height, 0px);
 }
+/* The echo area (see style.css) sits above the panel, so it covers no part of the prompt box. */
+#echo {
+  bottom: calc(var(--dock-height, 0px) + 16px);
+}
 /* On a phone the bar would take a sixth of the screen, so it scrolls away. */
 @media (max-width: 600px) {
   .bar {

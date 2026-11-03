@@ -2,10 +2,11 @@
 // and the conversation page both show it, so the two cannot drift.
 //
 // While the agent lives and is not blocked, it shows the prompt form: drafts
-// per agent, Ctrl+Enter or Cmd+Enter sends, and the Send button waits while
-// a prompt is on its way. While the agent is blocked, it shows the answer
-// view: the pane's visible text, key buttons, and a field for typed keys.
-// See BRIEF.org, "Agent actions".
+// per agent, and a Send button that waits while a prompt is on its way. The
+// page's panel keys, such as C-RET, send through send() (see keyboard.ts).
+// While the agent is blocked, it shows the answer view: the pane's visible
+// text, key buttons, and a field for typed keys. See BRIEF.org, "Agent
+// actions".
 
 import type { AgentStatus } from "../herdr/client.ts";
 import { renderAnsi } from "./ansi.ts";
@@ -85,7 +86,7 @@ export function createAgentPanel(options: {
       </form>
     </div>
     <form class="prompt-form" hidden>
-      <textarea rows="5" aria-label="Prompt" placeholder="Prompt for this agent. Ctrl+Enter sends it."></textarea>
+      <textarea rows="5" aria-label="Prompt" placeholder="Prompt for this agent."></textarea>
       <div class="panel-row"><button type="submit" class="send">Send</button></div>
     </form>
     <p class="result" role="status"></p>`;
@@ -165,12 +166,6 @@ export function createAgentPanel(options: {
 
   promptBox.addEventListener("input", () => {
     if (agent) drafts.set(agentKey(), promptBox.value);
-  });
-  promptBox.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-      e.preventDefault();
-      promptForm.requestSubmit();
-    }
   });
   promptForm.addEventListener("submit", async (e) => {
     e.preventDefault();

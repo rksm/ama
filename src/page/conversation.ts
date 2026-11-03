@@ -840,11 +840,15 @@ function renderSent(): void {
 // While the reader is at the bottom, the bottom stays in view.
 
 const root = document.documentElement;
+/** Whether the page follows new entries: while the bottom is in view, but not after a key move (see hold). */
 let pinned = true;
+/** A key move scrolled the page. That scroll is not Robert's, so it leaves `pinned` alone. */
+let keyScrolled = false;
 addEventListener(
   "scroll",
   () => {
-    pinned = root.scrollTop + root.clientHeight >= root.scrollHeight - 40;
+    if (keyScrolled) keyScrolled = false;
+    else pinned = root.scrollTop + root.clientHeight >= root.scrollHeight - 40;
   },
   { passive: true },
 );
@@ -853,10 +857,25 @@ new ResizeObserver(() => {
   if (pinned) root.scrollTop = root.scrollHeight;
 }).observe(document.body);
 
+// The bar and the panel stay in view over the entries. Their heights set the
+// page's scroll padding (see conversation.css), so a key move scrolls the
+// selected block clear of them.
+const bar = document.querySelector("header") as HTMLElement;
+const dock = byId("dock");
+const measure = new ResizeObserver(() => {
+  root.style.setProperty("--bar-height", `${bar.offsetHeight}px`);
+  root.style.setProperty("--dock-height", `${dock.offsetHeight}px`);
+});
+measure.observe(bar);
+measure.observe(dock);
+
 // ---------------------------------------------------------------------------
 // Keys. keys.ts holds the binding table CONVERSATION, keyboard.ts runs the
 // keys and the selection, and this part runs the page's commands. The
 // selected item is a block: an entry, a call, or a run's header.
+
+/** The blocks that show, which the selection moves over. */
+const BLOCKS = "#entries > [data-key]:not([hidden])";
 
 /** The selected block's node, if it shows. */
 function selectedBlock(): HTMLElement | null {
@@ -865,27 +884,64 @@ function selectedBlock(): HTMLElement | null {
   return container.querySelector(`:scope > [data-key="${CSS.escape(key)}"]`);
 }
 
+/**
+ * Runs a key's move or fold. The view then stays with the selection: the
+ * page stops following new entries until M->, End, or a scroll to the
+ * bottom.
+ */
+function hold(action: () => void): void {
+  const top = root.scrollTop;
+  action();
+  pinned = false;
+  keyScrolled = root.scrollTop !== top;
+}
+
+/**
+ * C-v and M-v: scrolls one screen, less the bar and the panel, and selects
+ * the first block whose top is then in view, or else the block that fills
+ * the view. So a reply taller than the screen keeps the selection while it
+ * fills the view. The selection never moves against the scroll, so at the
+ * end of the page it stays.
+ */
+function scrollScreen(direction: 1 | -1): void {
+  const top = Math.max(0, bar.getBoundingClientRect().bottom);
+  const bottom = root.clientHeight - dock.offsetHeight;
+  root.scrollTop += direction * (bottom - top);
+  const shown = [...document.querySelectorAll<HTMLElement>(BLOCKS)];
+  const at = shown.findIndex((el) => el.dataset.key === selectedItem()?.key);
+  const ahead =
+    at < 0 ? shown : direction > 0 ? shown.slice(at) : shown.slice(0, at + 1);
+  const rect = (el: HTMLElement) => el.getBoundingClientRect();
+  const block =
+    ahead.find((el) => rect(el).top >= top && rect(el).top < bottom) ??
+    ahead.find((el) => rect(el).bottom > top && rect(el).top < bottom);
+  if (block) select(block.dataset.key);
+  // As moveSelection does: the next RET acts on the selection.
+  (document.activeElement as HTMLElement | null)?.blur();
+}
+
 const RUN: Run<typeof CONVERSATION> = {
-  "next-block": () => moveSelection("next-row"),
-  "previous-block": () => moveSelection("previous-row"),
-  "first-block": () => moveSelection("first-row"),
+  "next-block": () => hold(() => moveSelection("next-row")),
+  "previous-block": () => hold(() => moveSelection("previous-row")),
+  "first-block": () => hold(() => moveSelection("first-row")),
   "last-block": () => {
     moveSelection("last-row");
     pinned = true;
     root.scrollTop = root.scrollHeight;
   },
-  "page-down": () => moveSelection("page-down"),
-  "page-up": () => moveSelection("page-up"),
+  "page-down": () => hold(() => scrollScreen(1)),
+  "page-up": () => hold(() => scrollScreen(-1)),
 
   // TAB clicks what a click would: the block's summary, or its run's toggle.
-  "toggle-fold": () => {
-    const block = selectedBlock();
-    const toggle = block?.querySelector<HTMLElement>(
-      ":scope > summary, :scope > .run-toggle, :scope > details > summary",
-    );
-    if (toggle) toggle.click();
-    else echo(block ? "This block does not fold" : "No block selected");
-  },
+  "toggle-fold": () =>
+    hold(() => {
+      const block = selectedBlock();
+      const toggle = block?.querySelector<HTMLElement>(
+        ":scope > summary, :scope > .run-toggle, :scope > details > summary",
+      );
+      if (toggle) toggle.click();
+      else echo(block ? "This block does not fold" : "No block selected");
+    }),
   // As the buttons do: Collapse all, or Expand all when nothing is open.
   "toggle-fold-all": () => {
     const open = "details[open], .run-toggle[aria-expanded=true]";
@@ -908,24 +964,12 @@ const RUN: Run<typeof CONVERSATION> = {
 startKeys({
   table: CONVERSATION,
   run: RUN,
-  items: "#entries > [data-key]:not([hidden])",
+  items: BLOCKS,
   panel: byId("dock"),
 });
 // The page does not follow config.yaml live: it takes the keys that the
 // overview saw last.
 bindKeys(savedKeys("conversation"));
-
-// The bar and the panel stay in view over the entries. Their heights set the
-// page's scroll padding (see conversation.css), so a key move scrolls the
-// selected block clear of them.
-const bar = document.querySelector("header") as HTMLElement;
-const dock = byId("dock");
-const measure = new ResizeObserver(() => {
-  root.style.setProperty("--bar-height", `${bar.offsetHeight}px`);
-  root.style.setProperty("--dock-height", `${dock.offsetHeight}px`);
-});
-measure.observe(bar);
-measure.observe(dock);
 
 renderTop();
 

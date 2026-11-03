@@ -21,8 +21,10 @@ summaries:
 # in the notation of BRIEF.org's "Keyboard" section. C- is Ctrl, M- is Alt,
 # s- is Cmd or Super, and a space separates the keys of a sequence, as in
 # C-x n s. [] unbinds a command, and a command left out keeps its default
-# keys. The overview applies a change at once, the other pages at their next
-# load. Quote a key that YAML reads as something else, such as "?" or "1".
+# keys. Quote a key that YAML reads as something else, such as "?" or "1".
+# The overview applies a change at once. The other pages take the keys that
+# the overview last saw, at their next load. The palette's own keys and the
+# Close dialog's y and n stay fixed.
 keys:
   # The overview at /.
   overview:

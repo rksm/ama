@@ -12,9 +12,9 @@ import {
   type Effort,
 } from "../ai/summary.ts";
 import {
-  conflicts,
   isKeySequence,
   type KeyConfig,
+  keyProblems,
   type Page,
   TABLES,
   type Table,
@@ -117,8 +117,7 @@ function parseSummaries(
 /**
  * The keys section: per page, each command's list of key sequences. A
  * command that the section leaves out keeps its keys, and [] unbinds it.
- * The page's table with these keys must not bind a sequence twice, or one
- * that starts another, where both apply.
+ * The page's table with these keys must pass keyProblems.
  */
 function parseKeys(value: unknown, problems: string[]): Config["keys"] {
   const keys = { ...DEFAULT_CONFIG.keys };
@@ -130,7 +129,7 @@ function parseKeys(value: unknown, problems: string[]): Config["keys"] {
     return keys;
   }
   for (const [page, commands] of Object.entries(value)) {
-    if (!(page in TABLES)) {
+    if (!Object.hasOwn(TABLES, page)) {
       problems.push(`unknown page "keys.${page}"`);
       continue;
     }
@@ -164,8 +163,8 @@ function parseKeys(value: unknown, problems: string[]): Config["keys"] {
         else bound[command] = sequences;
       }
     }
-    for (const clash of conflicts(withKeys(table, bound)))
-      problems.push(`keys.${page}: ${clash}`);
+    for (const problem of keyProblems(withKeys(table, bound)))
+      problems.push(`keys.${page}: ${problem}`);
     keys[page as Page] = bound;
   }
   return keys;

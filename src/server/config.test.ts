@@ -86,12 +86,14 @@ test("a bad keys section is refused with each problem", () => {
   const text = [
     "keys:",
     "  sidebar: {}",
+    "  constructor: {}",
     "  overview:",
     "    jump: [j]",
     "    next-row: n",
     "    help: [?]",
     "    focus: [S-f, Ctrl-x]",
     "    refresh: [n]",
+    "    palette: [x]",
     "  closed:",
     "    overview: [g]",
     "",
@@ -104,12 +106,15 @@ test("a bad keys section is refused with each problem", () => {
   }
   for (const problem of [
     'unknown page "keys.sidebar"',
+    // A name that every object has is no page either.
+    'unknown page "keys.constructor"',
     'unknown command "keys.overview.jump"',
     "keys.overview.next-row must be a list of keys",
     // YAML reads an unquoted ? as a map.
     "keys.overview.help must be a list of keys",
     'keys.overview.focus: no keydown is named "S-f", "Ctrl-x"',
     'keys.overview: "n" is bound twice, to next-row and refresh',
+    'keys.overview: "x" (palette) applies in text fields',
     'keys.closed: "g" is bound twice, to reload and overview',
   ])
     expect(message).toContain(problem);
