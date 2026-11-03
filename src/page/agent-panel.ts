@@ -96,8 +96,10 @@ export interface AgentPanel {
   update(status: AgentStatus | null): void;
   /** Puts the focus in the keys field while the agent is blocked, else in the prompt box. */
   focus(): void;
-  /** Sends the prompt, as the Send button does, while the prompt form shows. */
+  /** Sends the prompt, as the Send button does, or the typed keys while the answer view shows. */
   send(): void;
+  /** Starts a new line in the prompt box, if it has the focus. */
+  newline(): void;
   /** Sets the tallest the prompt box grows, in percent of the window's height. */
   setMaxHeight(percent: number): void;
 }
@@ -182,6 +184,8 @@ export function createAgentPanel(options: {
     // Three lines.
     minHeight: `${3 * fontSize * LINE_HEIGHT + 2 * padding}px`,
     placeholder: "Prompt for this agent.",
+    // RET sends, so it does not continue a list.
+    smartLists: false,
     // OverType turns these off. The box keeps a plain textarea's.
     spellcheck: true,
     textareaProps: {
@@ -189,12 +193,19 @@ export function createAgentPanel(options: {
       autocorrect: "on",
       autocapitalize: "sentences",
     },
-    // Also learns of OverType's own edits, such as a continued list.
+    // Also learns of OverType's own edits, such as C-b's bold.
     onChange: (value) => {
       if (agent) drafts.set(agentKey(), value);
     },
   }) as [OverTypeInstance];
   const promptBox = editor.textarea;
+  // The page's keys send on RET. On a touch screen, RET types a new line
+  // instead, as in a phone's messaging apps, and the Send button sends: the
+  // box keeps the key from the page's keys.
+  if (touch)
+    promptBox.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) e.stopPropagation();
+    });
 
   /** OverType takes the box's limit in pixels, so the limit follows the window. */
   function fitHeight(): void {
@@ -316,6 +327,13 @@ export function createAgentPanel(options: {
     },
     send() {
       if (!promptForm.hidden) promptForm.requestSubmit();
+      else if (!answer.hidden) keysForm.requestSubmit();
+    },
+    newline() {
+      // insertText keeps the box's undo history, which setting the value
+      // would lose. It also sends the input event that OverType redraws on.
+      if (document.activeElement === promptBox)
+        document.execCommand("insertText", false, "\n");
     },
     setMaxHeight(percent) {
       maxHeight = percent;

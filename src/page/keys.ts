@@ -308,8 +308,13 @@ export const OVERVIEW = [
     commands: [
       {
         name: "send",
-        label: "Send the prompt",
-        keys: ["C-RET", "s-RET", "C-c C-c"],
+        label: "Send the prompt, or the typed keys while the agent is blocked",
+        keys: ["RET", "C-RET", "s-RET", "C-c C-c"],
+      },
+      {
+        name: "newline",
+        label: "Start a new line in the prompt",
+        keys: ["C-j", "S-RET"],
       },
       { name: "next-agent", label: "Next agent", keys: ["M-n"] },
       { name: "previous-agent", label: "Previous agent", keys: ["M-p"] },
@@ -410,8 +415,13 @@ export const CONVERSATION = [
     commands: [
       {
         name: "send",
-        label: "Send the prompt",
-        keys: ["C-RET", "s-RET", "C-c C-c"],
+        label: "Send the prompt, or the typed keys while the agent is blocked",
+        keys: ["RET", "C-RET", "s-RET", "C-c C-c"],
+      },
+      {
+        name: "newline",
+        label: "Start a new line in the prompt",
+        keys: ["C-j", "S-RET"],
       },
       {
         name: "scroll-down",

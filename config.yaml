@@ -110,7 +110,8 @@ keys:
     prefix-argument: [C-u]
     palette: [M-x]
     cancel: [C-g, ESC]
-    send: [C-RET, s-RET, C-c C-c]
+    send: [RET, C-RET, s-RET, C-c C-c]
+    newline: [C-j, S-RET]
     next-agent: [M-n]
     previous-agent: [M-p]
   # An agent's conversation page, also a closed agent's at /closed/<id> and a subagent's.
@@ -133,7 +134,8 @@ keys:
     help: ["?"]
     palette: [M-x]
     cancel: [C-g, ESC]
-    send: [C-RET, s-RET, C-c C-c]
+    send: [RET, C-RET, s-RET, C-c C-c]
+    newline: [C-j, S-RET]
     scroll-down: [PgDn]
     scroll-up: [PgUp]
   # The Recently closed page at /closed.

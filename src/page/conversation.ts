@@ -1298,6 +1298,7 @@ const RUN: Run<typeof CONVERSATION> = {
     }
   },
   send: () => agentPanel.send(),
+  newline: () => agentPanel.newline(),
 };
 
 startKeys({

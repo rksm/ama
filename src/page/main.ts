@@ -1350,6 +1350,7 @@ const RUN: Run<typeof OVERVIEW> = {
   search: () => byId("q").focus(),
 
   send: () => agentPanel.send(),
+  newline: () => agentPanel.newline(),
   "next-agent": () => stepPanel("next-agent"),
   "previous-agent": () => stepPanel("previous-agent"),
 };

@@ -374,15 +374,13 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
     if (!pending.length) {
       // C-c copies selected text. Only without a selection does it start C-c C-c.
       if (name === "C-c" && hasSelectedText()) return;
-      // A focused button, link, or checkbox in the list keeps these keys, so
-      // the keyboard can still press it and move on from it.
-      const control = document.activeElement !== document.body;
-      if (
-        control &&
-        where.includes("list") &&
-        ["RET", "SPC", "TAB", "S-TAB"].includes(name)
-      )
-        return;
+      // A focused button, link, or checkbox, in the list or the panel, keeps
+      // these keys, so the keyboard can still press it and move on from it.
+      // A text field is no such control: in the panel, RET sends.
+      const control =
+        document.activeElement !== document.body &&
+        !isTextField(document.activeElement);
+      if (control && ["RET", "SPC", "TAB", "S-TAB"].includes(name)) return;
     }
     const found = lookup(table, pending, name, where);
     if (found.type === "unbound") return;

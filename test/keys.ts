@@ -414,7 +414,7 @@ test("Back from the conversation page selects the row again, and scrolls to wher
   }
 });
 
-test("C-c on selected text stays with the browser, and C-c C-c and C-RET send a prompt", async () => {
+test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send a prompt, and C-j and S-RET start a new line", async () => {
   await js(`getSelection().selectAllChildren(document.querySelector("h1"))`);
   expect(await prevented("C-c")).toBe(false);
 
@@ -442,6 +442,39 @@ test("C-c on selected text stays with the browser, and C-c C-c and C-RET send a 
   );
   // A sent prompt adds no line to the panel.
   expect(await text(RESULT)).toBe("");
+
+  const value = () => js<string>(`document.querySelector("${PROMPT}").value`);
+  await type("third");
+  await press("C-j");
+  await type("line");
+  await press("S-RET");
+  expect(await value()).toBe("third\nline\n");
+  await press("RET");
+  // The box empties once the prompt went out.
+  await waitFor(async () => (await value()) === "", "the third prompt", 3_000);
+  expect(await text(RESULT)).toBe("");
+});
+
+test("RET in the keys field sends the keys of a blocked agent, and a focused panel button keeps RET", async () => {
+  await select(agentKey(pane.blocked));
+  await press("RET");
+  expect(
+    await js<boolean>(
+      `document.activeElement.matches("#panel .keys-form input")`,
+    ),
+  ).toBe(true);
+  await type("y");
+  await press("RET");
+  await waitFor(
+    async () => (await text(RESULT)) === "Sent y.",
+    "Sent y.",
+    3_000,
+  );
+
+  await js(`document.getElementById("panel-close").focus()`);
+  // RET presses the button, which closes the panel.
+  expect(await prevented("RET")).toBe(false);
+  expect(await isOpen("panel")).toBe(false);
 });
 
 test("M-n on the last agent leaves the panel as it is", async () => {

@@ -63,7 +63,7 @@ Read from his settings, not tested:
 
 - The dashboard calls =preventDefault()= only for the keys it binds, and only where they apply. All other keys keep their browser meaning: =C-f= find, =C-l= address bar, =C-r= reload, =C-+= zoom, =C-c= copy, =C-a= select all, =M-←= back.
 - Most bindings are plain keys. No browser binds plain letters, and the page can stop Firefox's quick find on =/= (tested).
-- The bindings override these browser keys in the list: =C-p= (print), =C-v= (paste, which does nothing outside a text field), =C-s= (save page), =C-u= (view source), =C-x= (cut, nothing outside a text field), =C-g= (Firefox: find next), =M-v= (Firefox: View menu). In text fields, they keep their browser meaning.
+- The bindings override these browser keys in the list: =C-p= (print), =C-v= (paste, which does nothing outside a text field), =C-s= (save page), =C-u= (view source), =C-x= (cut, nothing outside a text field), =C-g= (Firefox: find next), =M-v= (Firefox: View menu). In text fields, they keep their browser meaning. In the agent panel, =C-j= starts a new line and overrides Chrome's Downloads.
 - =C-n= is the only binding that a normal window holds back. Nothing frees it in Firefox. A Chrome app window frees it. So =C-n= is an extra name, and =n= and =↓= always work.
 - No binding uses a key that GNOME or one of Robert's extensions takes.
 
