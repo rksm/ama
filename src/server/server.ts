@@ -16,7 +16,7 @@ import {
   unknownNames,
   viewJson,
 } from "../view/view.ts";
-import { type ActionClient, findAgent, handleAgentRequest } from "./actions.ts";
+import { type ActionClient, handleAgentRequest } from "./actions.ts";
 import { trackActivity } from "./activity.ts";
 import { startAutoSummaries } from "./auto.ts";
 import {
@@ -25,6 +25,7 @@ import {
   errorResponse,
   type Tailnet,
 } from "./checks.ts";
+import { Cleaner } from "./cleanup.ts";
 import {
   ClosedList,
   closedFile,
@@ -87,6 +88,7 @@ export async function startDashboard(options: DashboardOptions) {
   });
   // Listens before the first snapshot too, so it knows each agent's status.
   const stopAuto = startAutoSummaries(store, refresher);
+  const cleaner = new Cleaner(store, herdr);
   const followers = targets.map((target) =>
     follow(target, store, herdr, {
       pollMs: target.ssh ? 10_000 : 2_000,
@@ -100,6 +102,7 @@ export async function startDashboard(options: DashboardOptions) {
     refresher,
     targets,
     actions: herdr,
+    cleaner,
     conversations: transcripts,
     save,
     closed,
@@ -112,6 +115,7 @@ export async function startDashboard(options: DashboardOptions) {
       for (const follower of followers) follower.stop();
       stopAuto();
       refresher.stop();
+      cleaner.stop();
       stopTracking();
       stopConfig();
       server.stop(true);
@@ -131,6 +135,8 @@ export interface ServeOptions {
   targets: herdr.Target[];
   /** The Herdr calls of the agent actions. */
   actions: ActionClient;
+  /** The pending close-and-cleanups. */
+  cleaner: Cleaner;
   /** The transcript reads of the conversation routes. */
   conversations: ConversationReader;
   /** Saves the store's summaries and statuses set by hand. */
@@ -152,6 +158,7 @@ export function serve(options: ServeOptions): Server<undefined> {
     refresher,
     targets,
     actions,
+    cleaner,
     conversations,
     save,
     closed,
@@ -196,12 +203,27 @@ export function serve(options: ServeOptions): Server<undefined> {
               targets,
               conversations,
             )
-          : handleAgentRequest(req, req.params, store, targets, actions)),
+          : handleAgentRequest(
+              req,
+              req.params,
+              store,
+              targets,
+              actions,
+              cleaner,
+            )),
       // Bun picks this route over the one above for /status.
       "/api/agents/:machine/:pane/status": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         setManualStatus(req, req.params, store, targets, save),
+      "/api/workspaces/:machine/:workspace/status": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        setManualStatus(req, req.params, store, targets, save),
+      "/api/unsilence": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        unsilenceAll(store, save),
       "/api/refresh": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
@@ -337,13 +359,23 @@ async function updateSettings(req: Request, store: Store): Promise<Response> {
   return Response.json(store.getSettings());
 }
 
+/** Ends every silence, and answers how many agents it unsilenced. The SSE stream tells every page. */
+function unsilenceAll(store: Store, save: () => void): Response {
+  const unsilenced = store.unsilenceAll();
+  save();
+  return Response.json({ unsilenced });
+}
+
 /**
- * Sets the agent's status by hand: `{status}`, one of MANUAL_STATUSES. It
- * holds until the agent's next summary. The SSE stream tells every page.
+ * Sets the status of the agent <machine>/<pane>, or of every agent of the
+ * workspace <machine>/<workspace>, by hand: `{status}`, one of
+ * MANUAL_STATUSES. A status that the AI gives holds until the agent's next
+ * summary, Silenced until the agent does something. The SSE stream tells
+ * every page.
  */
 async function setManualStatus(
   req: Request,
-  path: { machine: string; pane: string },
+  path: { machine: string; pane?: string; workspace?: string },
   store: Store,
   targets: herdr.Target[],
   save: () => void,
@@ -352,12 +384,25 @@ async function setManualStatus(
   if (!MANUAL_STATUSES.includes(status)) {
     return errorResponse(400, `status must be ${MANUAL_STATUSES.join(", ")}`);
   }
-  const found = findAgent(path, store, targets);
-  if (!found) return errorResponse(404, "no such agent");
-  store.setManualStatus(
-    summaryKey(found.target.id, found.agent.herdr),
-    status as ManualStatus,
+  const target = findMachine(targets, path.machine);
+  const agents = (
+    store.state().targets.find((t) => t.id === target?.id)?.agents ?? []
+  ).filter((a) =>
+    path.pane === undefined
+      ? a.herdr.workspace_id === path.workspace
+      : a.herdr.pane_id === path.pane,
   );
+  if (!target || agents.length === 0) {
+    return errorResponse(
+      404,
+      path.pane === undefined ? "no agents in this workspace" : "no such agent",
+    );
+  }
+  for (const agent of agents) {
+    const key = summaryKey(target.id, agent.herdr);
+    if (status === "silenced") store.silence(key, agent);
+    else store.setManualStatus(key, status as ManualStatus);
+  }
   save();
   return Response.json({ status });
 }

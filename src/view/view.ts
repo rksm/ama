@@ -10,6 +10,7 @@ import type { Link } from "../ai/summary.ts";
 import type { AgentSession } from "../herdr/client.ts";
 import type {
   AgentView,
+  Cleanup,
   ManualStatus,
   Progress,
   State,
@@ -24,7 +25,8 @@ export type Status =
   | "needs_you"
   | "in_progress"
   | "done"
-  | "unsummarized";
+  | "unsummarized"
+  | "silenced";
 
 export const STATUS: Record<Status, { label: string; order: number }> = {
   blocked: { label: "Blocked", order: 0 },
@@ -33,18 +35,24 @@ export const STATUS: Record<Status, { label: string; order: number }> = {
   in_progress: { label: "In progress", order: 3 },
   done: { label: "Done", order: 4 },
   unsummarized: { label: "Not summarized", order: 5 },
+  silenced: { label: "Silenced", order: 6 },
 };
 export const ALL_STATUSES = Object.keys(STATUS) as Status[];
-/** The statuses Robert can set by hand: those the AI gives. */
-export const MANUAL_STATUSES: readonly ManualStatus[] = [
+/**
+ * The statuses Robert can set by hand: those the AI gives, which hold until
+ * the agent's next summary, and Silenced, which holds until the agent does
+ * something.
+ */
+export const MANUAL_STATUSES: readonly (ManualStatus | "silenced")[] = [
   "needs_you",
   "in_progress",
   "done",
+  "silenced",
 ];
 
-/** The page's "Show" buttons. */
+/** The page's "Show" buttons. None shows silenced agents: only the Silenced chip does. */
 export const PRESETS = {
-  all: ALL_STATUSES,
+  all: ALL_STATUSES.filter((s) => s !== "silenced"),
   open: ["blocked", "working", "needs_you", "in_progress", "unsummarized"],
   done: ["done"],
   you: ["blocked", "needs_you"],
@@ -61,10 +69,12 @@ export function presetOf(statuses: readonly Status[]): Preset | undefined {
 }
 
 /**
- * A status set by hand wins until the agent's next summary. Then Herdr's
- * state wins while it is blocked or working. Otherwise the AI status shows.
+ * A silence wins until the agent does something. A status set by hand wins
+ * until the agent's next summary. Then Herdr's state wins while it is
+ * blocked or working. Otherwise the AI status shows.
  */
 export function statusOf(agent: AgentView): Status {
+  if (agent.silenced) return "silenced";
   if (agent.manualStatus) return agent.manualStatus;
   const herdrStatus = agent.herdr.agent_status;
   if (herdrStatus === "blocked" || herdrStatus === "working")
@@ -98,7 +108,7 @@ export interface Filters {
 }
 
 export const DEFAULT_FILTERS: Filters = {
-  statuses: ALL_STATUSES,
+  statuses: PRESETS.all,
   machine: "all",
   workspace: "all",
   search: "",
@@ -569,6 +579,8 @@ export interface AgentJson {
   status: Status;
   /** The status Robert set by hand, until the agent's next summary. */
   manualStatus: ManualStatus | null;
+  /** A close-and-cleanup that waits for the agent's cleanup. */
+  cleanup: Cleanup | null;
   herdrStatus: string;
   /** The terminal title. Claude sets it to the session's topic. */
   title: string | null;
@@ -690,6 +702,7 @@ function agentJson(row: Row): AgentJson {
     agent: herdr.agent ?? null,
     status: row.status,
     manualStatus: row.agent.manualStatus,
+    cleanup: row.agent.cleanup,
     herdrStatus: herdr.agent_status,
     title: herdr.terminal_title_stripped || null,
     session: sessionJson(herdr.agent_session),

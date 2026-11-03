@@ -469,9 +469,9 @@ test("config.yaml's keys rebind the overview without a reload", async () => {
   await waitFor(() => moves("n"), "n to move the selection again");
 });
 
-// Sets the status of the stand-in that the last test closes, so the other
-// tests see no status set by hand.
-test("S d sets the agent's status to Done, and does nothing on a group header", async () => {
+// Sets statuses by hand, so it runs after the tests that expect none. It
+// ends the silences again: the last test expects all four stand-ins.
+test("S d sets an agent's status, S s on a workspace header silences its agents, t s shows them, and Unsilence all brings them back", async () => {
   await select(agentKey(pane.closable));
   await press("S d");
   await until(`!!document.querySelector('${rowOf(pane.closable)} .s-done')`);
@@ -479,8 +479,36 @@ test("S d sets the agent's status to Done, and does nothing on a group header", 
     `document.getElementById("echo").textContent === "Status set to Done"`,
   );
   await press("u");
-  await press("S d");
-  expect(await text("#echo")).toBe("No agent selected");
+  await press("S s");
+  await until(`!document.querySelector('${rowOf(pane.closable)}')`);
+  await press("t s");
+  await until(
+    `!!document.querySelector('${rowOf(pane.closable)} .s-silenced')`,
+  );
+  // Unsilence all sets no status, so the status set by hand shows again.
+  await press("M-x");
+  await type("unsilence all");
+  await press("RET");
+  await until(`!!document.querySelector('${rowOf(pane.closable)} .s-done')`);
+  expect(
+    await js<boolean>(`!document.querySelector("#rows .s-silenced")`),
+  ).toBe(true);
+});
+
+// Only asks: a confirmed cleanup would prompt the stand-in and call Codex.
+test("K asks before it cleans up and closes an agent, and n cancels", async () => {
+  await select(agentKey(pane.closable));
+  await press("K");
+  await until(`document.getElementById("close-dialog").open`);
+  expect(await text("#close-title")).toBe("Clean up and close this agent?");
+  expect(await text("#close-confirm")).toBe("Clean up and close");
+  await press("n");
+  expect(await isOpen("close-dialog")).toBe(false);
+  expect(
+    await js<boolean>(
+      `!!document.querySelector('${rowOf(pane.closable)} [data-act="cleanup"]')`,
+    ),
+  ).toBe(true);
 });
 
 // Runs last: the other tests expect all four stand-ins.

@@ -121,6 +121,7 @@ const agentJson = (patch: Partial<AgentJson>): AgentJson => ({
   agent: "claude",
   status: "done",
   manualStatus: null,
+  cleanup: null,
   herdrStatus: "idle",
   title: null,
   session: null,
@@ -145,6 +146,7 @@ const counts = (
   in_progress: 0,
   done: 0,
   unsummarized: 0,
+  silenced: 0,
   ...patch,
 });
 

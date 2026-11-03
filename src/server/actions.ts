@@ -9,6 +9,9 @@
 // - GET  close: who the agent is now, and what closing it takes with it
 // - POST close {agent, session, tab, workspace}: close the agent's pane, if
 //   closing it still takes just what the confirmation named
+// - POST cleanup {agent, session, tab, workspace}: the same check, then send
+//   "/cleanup" and close the agent once its cleanup is done (cleanup.ts)
+// - POST cancel-cleanup: end that wait and leave the agent open
 //
 // Every input is checked here, at the edge. The machine and the pane must name
 // an agent the page lists: Herdr would also take an agent name as a target.
@@ -20,6 +23,8 @@ import {
 } from "../herdr/client.ts";
 import { findMachine } from "../view/view.ts";
 import { checkAction, errorResponse } from "./checks.ts";
+import type { Cleaner } from "./cleanup.ts";
+import { codexOptions, SUMMARIES_OFF } from "./refresh.ts";
 import type { AgentView, Store } from "./state.ts";
 
 /** The Herdr calls the actions make. Tests pass a fake. */
@@ -81,13 +86,23 @@ export async function handleAgentRequest(
   store: Store,
   targets: Target[],
   client: ActionClient,
+  cleaner: Cleaner,
 ): Promise<Response> {
   const { action } = path;
   const read =
     req.method === "GET" && (action === "screen" || action === "close");
   if (action === "screen" && !read) return errorResponse(405, "use GET");
   if (!read) {
-    if (!["prompt", "keys", "focus", "close"].includes(action))
+    if (
+      ![
+        "prompt",
+        "keys",
+        "focus",
+        "close",
+        "cleanup",
+        "cancel-cleanup",
+      ].includes(action)
+    )
       return errorResponse(404, "no such action");
     const rejected = checkAction(req);
     if (rejected) return rejected;
@@ -109,6 +124,10 @@ export async function handleAgentRequest(
   }
   if (action === "focus")
     return callHerdr(() => client.focusAgent(target, pane));
+  if (action === "cancel-cleanup") {
+    cleaner.cancel(target.id, pane);
+    return Response.json({ ok: true });
+  }
   if (action === "close" && read) {
     return callHerdr(async () => {
       const work = listed.summary?.summary.work ?? null;
@@ -128,12 +147,15 @@ export async function handleAgentRequest(
   }
 
   const body = await req.json().catch(() => undefined);
-  if (action === "close") {
+  if (action === "close" || action === "cleanup") {
     if (!isCloseTarget(body)) {
       return errorResponse(
         400,
         "send what GET close returned: {agent, session, tab, workspace}",
       );
+    }
+    if (action === "cleanup" && !codexOptions(store)) {
+      return errorResponse(409, SUMMARIES_OFF);
     }
     return callHerdr(async () => {
       // Right before the close, so an agent that took over the pane since
@@ -145,6 +167,18 @@ export async function handleAgentRequest(
         throw new Changed(
           `pane ${pane} on ${target.label} changed since the confirmation; nothing was closed`,
         );
+      }
+      if (action === "cleanup") {
+        if (!cleaner.watch(target, listed)) {
+          throw new Changed(`${pane} on ${target.label} already cleans up`);
+        }
+        try {
+          await client.promptAgent(target, pane, "/cleanup");
+        } catch (err) {
+          cleaner.cancel(target.id, pane);
+          throw err;
+        }
+        return;
       }
       // The closed list notes that the dashboard closed it.
       store.setClosing(target.id, pane, true);

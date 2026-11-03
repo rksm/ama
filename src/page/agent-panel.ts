@@ -16,14 +16,22 @@ export function agentUrl(machine: string, pane: string, action: string) {
 }
 
 /** Sends an action. Returns the error, or undefined when it worked. */
-export async function act(
+export function act(
   machine: string,
   pane: string,
-  action: "prompt" | "keys" | "focus" | "close" | "status",
+  action: "prompt" | "keys" | "focus" | "close" | "cleanup" | "cancel-cleanup",
   body: object = {},
 ): Promise<string | undefined> {
+  return post(agentUrl(machine, pane, action), body);
+}
+
+/** POSTs a JSON body. Returns the error, or undefined when it worked. */
+export async function post(
+  url: string,
+  body: object,
+): Promise<string | undefined> {
   try {
-    const res = await fetch(agentUrl(machine, pane, action), {
+    const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),

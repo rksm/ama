@@ -17,6 +17,7 @@ import type { Entry } from "../conversation/entries.ts";
 import type { HerdrAgent, Target } from "../herdr/client.ts";
 import type { ClosedAgentJson, ClosedAgentsJson } from "../view/closed.ts";
 import type { ActionClient } from "./actions.ts";
+import { Cleaner } from "./cleanup.ts";
 import {
   type ClosedEntry,
   ClosedList,
@@ -419,6 +420,7 @@ function setup(entries: ClosedEntry[], targets = [machine, remote]) {
     refresher,
     targets,
     actions: {} as ActionClient,
+    cleaner: new Cleaner(store, {} as ActionClient),
     conversations: reader,
     save: () => {},
     closed,

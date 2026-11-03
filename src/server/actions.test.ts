@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { CleanupState } from "../ai/summary.ts";
 import {
   type HerdrAgent,
   HerdrError,
@@ -6,7 +7,9 @@ import {
   type Target,
 } from "../herdr/client.ts";
 import { type ActionClient, closePlan, handleAgentRequest } from "./actions.ts";
+import { Cleaner } from "./cleanup.ts";
 import { ClosedList } from "./closed.ts";
+import { DEFAULT_CONFIG } from "./config.ts";
 import { Store, summaryKey } from "./state.ts";
 
 const local: Target = { id: "local", label: "storm", ssh: null };
@@ -93,6 +96,24 @@ function setup() {
       calls.push(["close", target.id, pane]);
     },
   };
+  // What the cleanup checks answer, in order, and what happens during one.
+  const checks = {
+    answers: [] as CleanupState[],
+    during: () => {},
+  };
+  const cleaner = new Cleaner(store, client, {
+    readTranscript: async () => ({
+      lastActivity: null,
+      excerpt: "User:\n/cleanup",
+      firstPrompt: null,
+    }),
+    readRecent: async () => "",
+    async classifyCleanup(input) {
+      calls.push(["check", input.agent.pane_id, input.text]);
+      checks.during();
+      return checks.answers.shift() ?? "CLEANUP_IN_PROGRESS";
+    },
+  });
 
   async function send(url: string, body?: unknown, method = "POST") {
     const [where = ""] = url.split("?");
@@ -108,10 +129,17 @@ function setup() {
     });
     const path = { machine: machineId, pane, action };
     const targets = [local, machine];
-    const res = await handleAgentRequest(req, path, store, targets, client);
+    const res = await handleAgentRequest(
+      req,
+      path,
+      store,
+      targets,
+      client,
+      cleaner,
+    );
     return { status: res.status, json: await res.json() };
   }
-  return { calls, client, send, store, live, closed };
+  return { calls, client, cleaner, checks, send, store, live, closed };
 }
 
 test("a prompt reaches the agent, on this machine and on a saved one", async () => {
@@ -212,7 +240,7 @@ test("unknown or unsafe keys are refused", async () => {
 });
 
 test("a cross-site action is refused before it reaches the agent", async () => {
-  const { calls, client } = setup();
+  const { calls, client, cleaner } = setup();
   const store = new Store(7, [local]);
   const req = new Request(
     "http://127.0.0.1:4780/api/agents/local/w1:p1/prompt",
@@ -227,7 +255,14 @@ test("a cross-site action is refused before it reaches the agent", async () => {
     },
   );
   const path = { machine: "local", pane: "w1:p1", action: "prompt" };
-  const res = await handleAgentRequest(req, path, store, [local], client);
+  const res = await handleAgentRequest(
+    req,
+    path,
+    store,
+    [local],
+    client,
+    cleaner,
+  );
   expect(res.status).toBe(403);
   expect(calls).toEqual([]);
 });
@@ -384,7 +419,7 @@ test("POST close refuses when the agent or what goes with the pane changed", asy
 });
 
 test("POST close needs the whole close target, and the request checks of every action", async () => {
-  const { calls, client, send, store } = setup();
+  const { calls, client, cleaner, send, store } = setup();
   for (const body of [
     {},
     { agent: "claude", session: "s1" },
@@ -412,7 +447,123 @@ test("POST close needs the whole close target, and the request checks of every a
     store,
     [local],
     client,
+    cleaner,
   );
   expect(res.status).toBe(403);
   expect(calls).toEqual([]);
+});
+
+// Close-and-cleanup. w1:p2 is alone in tab w1:t2, next to tab w1:t1 with the
+// agent w1:p1, its worker.
+
+const cleanupPlan = {
+  agent: "claude",
+  session: "s2",
+  tab: "w1:t2",
+  workspace: null,
+};
+
+/** Lets the cleanup checks run: they wait only on the fakes. */
+const settle = () => Bun.sleep(1);
+
+/** Herdr's poll of this machine: w1:p2 in `status` at status count `seq`, next to `others`. */
+function poll(
+  store: Store,
+  status: HerdrAgent["agent_status"],
+  seq: number,
+  others = [agent("w1:p1", "w1:t1", "s1")],
+) {
+  store.applyAgents("local", [
+    ...others,
+    {
+      ...agent("w1:p2", "w1:t2", "s2"),
+      agent_status: status,
+      state_change_seq: seq,
+    },
+  ]);
+}
+
+const closes = (calls: unknown[][]) => calls.filter((c) => c[0] === "close");
+
+test("close-and-cleanup sends /cleanup, checks at each end of a turn, and closes once the cleanup is done", async () => {
+  const { calls, checks, live, send, store } = setup();
+  expect((await send("local/w1:p2/cleanup", cleanupPlan)).status).toBe(200);
+  expect(calls).toEqual([["prompt", "local", "w1:p2", "/cleanup"]]);
+  expect(store.agent("local", "w1:p2")?.cleanup).toEqual({
+    checking: false,
+    error: null,
+  });
+
+  // Idle while the worker cleans up: the check says it is not done.
+  poll(store, "working", 2);
+  expect(calls).toHaveLength(1);
+  poll(store, "idle", 3);
+  await settle();
+  expect(calls.at(-1)).toEqual(["check", "w1:p2", "User:\n/cleanup"]);
+  expect(closes(calls)).toEqual([]);
+
+  // The cleanup closed the worker's tab, so the workspace now closes with
+  // the pane, which the confirmation did not name.
+  const layout = live.local as LayoutSnapshot;
+  live.local = {
+    ...layout,
+    tabs: layout.tabs.filter((tab) => tab.tab_id === "w1:t2"),
+    panes: layout.panes.filter((pane) => pane.tab_id === "w1:t2"),
+    agents: layout.agents.filter((a) => a.pane_id === "w1:p2"),
+  };
+  checks.answers.push("CLEANUP_DONE");
+  poll(store, "working", 4, []);
+  poll(store, "done", 5, []);
+  await settle();
+  expect(calls.at(-1)).toEqual(["close", "local", "w1:p2"]);
+  expect(store.agent("local", "w1:p2")?.cleanup).toBeNull();
+});
+
+test("a status change during the check keeps the agent open until the next end of a turn", async () => {
+  const { calls, checks, send, store } = setup();
+  await send("local/w1:p2/cleanup", cleanupPlan);
+  // A worker's report starts a turn while Codex reads the agent.
+  checks.answers.push("CLEANUP_DONE");
+  checks.during = () => {
+    checks.during = () => {};
+    poll(store, "working", 4);
+  };
+  poll(store, "working", 2);
+  poll(store, "idle", 3);
+  await settle();
+  expect(closes(calls)).toEqual([]);
+  expect(store.agent("local", "w1:p2")?.cleanup).toEqual({
+    checking: false,
+    error: null,
+  });
+
+  checks.answers.push("CLEANUP_DONE");
+  poll(store, "idle", 5);
+  await settle();
+  expect(closes(calls)).toEqual([["close", "local", "w1:p2"]]);
+});
+
+test("Cancel ends the wait, and close-and-cleanup is refused after a change or while the summaries are off", async () => {
+  const { calls, send, store } = setup();
+  expect((await send("local/w1:p2/cleanup", cleanupPlan)).status).toBe(200);
+  expect((await send("local/w1:p2/cleanup", cleanupPlan)).status).toBe(409);
+  expect((await send("local/w1:p2/cancel-cleanup", {})).status).toBe(200);
+  expect(store.agent("local", "w1:p2")?.cleanup).toBeNull();
+  poll(store, "working", 2);
+  poll(store, "idle", 3);
+  await settle();
+  expect(calls.filter((c) => c[0] === "check")).toEqual([]);
+
+  // w1:p1 shares its tab with a shell, so its tab does not close.
+  const changed = { ...confirmed["w1:p1"], tab: "w1:t1" };
+  expect((await send("local/w1:p1/cleanup", changed)).status).toBe(409);
+  store.setConfig(
+    {
+      ...DEFAULT_CONFIG,
+      summaries: { ...DEFAULT_CONFIG.summaries, provider: "none" },
+    },
+    null,
+  );
+  expect((await send("local/w1:p2/cleanup", cleanupPlan)).status).toBe(409);
+  expect(calls.filter((c) => c[0] === "prompt")).toHaveLength(1);
 });

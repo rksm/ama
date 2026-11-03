@@ -327,6 +327,9 @@ tr.group .mark.s-done {
 tr.group .mark.s-unsummarized {
   background: var(--stale);
 }
+tr.group .mark.s-silenced {
+  background: var(--border);
+}
 .group-toggle {
   font: inherit;
   color: inherit;
@@ -465,6 +468,12 @@ td .tab {
 .s-unsummarized {
   color: var(--muted);
   background: var(--surface-2);
+}
+/* Out of sight: no fill, only an outline. */
+.s-silenced {
+  color: var(--muted);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border);
 }
 /* A row's status badge opens the status menu. */
 button.badge {

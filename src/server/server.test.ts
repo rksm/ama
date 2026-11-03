@@ -6,6 +6,7 @@ import type { AgentSummary } from "../ai/summary.ts";
 import type { HerdrAgent, Target } from "../herdr/client.ts";
 import type { AgentsJson } from "../view/view.ts";
 import type { ActionClient } from "./actions.ts";
+import { Cleaner } from "./cleanup.ts";
 import { ClosedList } from "./closed.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
 import type { ConversationReader } from "./conversation.ts";
@@ -105,6 +106,7 @@ function setup(waitMs = 5_000) {
     refresher,
     targets: [local, remote],
     actions: {} as ActionClient,
+    cleaner: new Cleaner(store, {} as ActionClient),
     conversations: {} as ConversationReader,
     save: () => saves.count++,
     closed: new ClosedList([]),
@@ -237,6 +239,10 @@ test("every route with data refuses another Host", async () => {
     ["/api/agents/local/w1:p1/close", "GET"],
     ["/api/agents/local/w1:p1/close", "POST"],
     ["/api/agents/local/w1:p1/status", "POST"],
+    ["/api/workspaces/local/w1/status", "POST"],
+    ["/api/unsilence", "POST"],
+    ["/api/agents/local/w1:p1/cleanup", "POST"],
+    ["/api/agents/local/w1:p1/cancel-cleanup", "POST"],
     ["/api/agents/local/w1:p1/live", "GET"],
     ["/api/agents/local/w1:p1/conversation?before=0", "GET"],
     ["/api/agents/local/w1:p1/entry?at=0", "GET"],
@@ -303,6 +309,31 @@ test("POST status sets a status by hand, also over Herdr's, and saves it", async
     ]);
   }
   expect(saves.count).toBe(1);
+});
+
+test("POST a workspace's status silences all its agents, only status=silenced lists them, and POST unsilence ends every silence", async () => {
+  const { get, post, saves } = setup();
+  const res = await post("/api/workspaces/storm/w2/status", {
+    status: "silenced",
+  });
+  expect(res.status).toBe(200);
+  expect(saves.count).toBe(1);
+  const ids = async (query: string) =>
+    ((await (await get(`/api/agents?${query}`)).json()) as AgentsJson).groups
+      .flatMap((g) => g.agents)
+      .map((a) => `${a.id} ${a.status}`);
+  expect(await ids("")).toEqual(["storm:w1:p1 working"]);
+  expect(await ids("show=all")).toEqual(["storm:w1:p1 working"]);
+  expect(await ids("status=silenced")).toEqual(["storm:w2:p1 silenced"]);
+  expect(
+    (await post("/api/workspaces/storm/w9/status", { status: "silenced" }))
+      .status,
+  ).toBe(404);
+
+  const unsilence = await post("/api/unsilence", {});
+  expect(await unsilence.json()).toEqual({ unsilenced: 1 });
+  expect(saves.count).toBe(2);
+  expect(await ids("")).toEqual(["storm:w1:p1 working", "storm:w2:p1 blocked"]);
 });
 
 test("the tailnet user reaches the API through tailscale serve", async () => {
