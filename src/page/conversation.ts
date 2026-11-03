@@ -885,6 +885,10 @@ const agentPanel = createAgentPanel({
   onPrompt: async (text, error) => {
     const mark = text.trim();
     sent = [...sent, mark];
+    // Robert wants to see what he sent, and what follows: the page follows
+    // the bottom again, and glides there instead of jumping.
+    pinned = true;
+    glide = true;
     renderSent();
     // A failed send shows its error in the panel, and no mark.
     if (await error) {
@@ -939,10 +943,13 @@ function renderSent(): void {
 // While the reader is at the bottom, the bottom stays in view.
 
 const root = document.documentElement;
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 /** Whether the page follows new entries: while the bottom is in view, but not after a key move (see hold). */
 let pinned = true;
 /** A key move scrolled the page. That scroll is not Robert's, so it leaves `pinned` alone. */
 let keyScrolled = false;
+/** The next follow of the bottom scrolls smoothly, as after a sent prompt. */
+let glide = false;
 addEventListener(
   "scroll",
   () => {
@@ -953,7 +960,14 @@ addEventListener(
 );
 // The page grows when entries arrive, render, or open, and when images load.
 new ResizeObserver(() => {
-  if (pinned) root.scrollTop = root.scrollHeight;
+  if (pinned) {
+    const smooth = glide && !reducedMotion.matches;
+    root.scrollTo({
+      top: root.scrollHeight,
+      behavior: smooth ? "smooth" : "instant",
+    });
+  }
+  glide = false;
 }).observe(document.body);
 
 // The bar and the panel stay in view over the entries. Their heights set the
