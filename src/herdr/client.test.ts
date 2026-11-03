@@ -4,6 +4,7 @@ import {
   HerdrError,
   listAgents,
   readPane,
+  readRecentText,
   request,
   subscribe,
   type Target,
@@ -54,6 +55,15 @@ echo '{"id":"agent.read","result":{"type":"pane_read","read":{"text":"'$t'"}}}'`
     "uncounted",
   );
   expect(await readPane(machine, "w1:p1", "visible")).toBe("uncounted");
+});
+
+test("a summary's pane read asks for ANSI and drops the colors", async () => {
+  // The fake answers colored text only to an ANSI read of the recent lines.
+  const machine = fakeMachine(
+    `case "$request" in *'"recent_unwrapped"'*'"ansi"'*|*'"ansi"'*'"recent_unwrapped"'*) t='\\u001b[1m\\u001b[38;5;33mblue\\u001b[0m plain';; *) t=wrong;; esac
+echo '{"id":"agent.read","result":{"type":"pane_read","read":{"text":"'"$t"'"}}}'`,
+  );
+  expect(await readRecentText(machine, "w1:p1")).toBe("blue plain");
 });
 
 test("an error reply becomes a HerdrError", async () => {

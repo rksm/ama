@@ -14,7 +14,7 @@ import {
 import { readTranscript, type Transcript } from "./ai/transcript.ts";
 import {
   type HerdrAgent,
-  request,
+  readRecentText,
   snapshot,
   type Target,
 } from "./herdr/client.ts";
@@ -70,7 +70,7 @@ await eachLimit(agents, CONCURRENCY, async (agent) => {
   try {
     transcript = await readTranscript(agent, target.ssh);
     // Without a transcript, the pane's recent text stands in, as in the server.
-    text = transcript.excerpt ?? (await paneText(agent.pane_id));
+    text = transcript.excerpt ?? (await readRecentText(target, agent.pane_id));
   } catch (error) {
     return print({ pane_id: agent.pane_id, workspace, error: String(error) });
   }
@@ -147,14 +147,6 @@ async function machineTarget(machine: string): Promise<Target> {
   const found = targets.find((t) => t.id === machine || t.label === machine);
   if (!found) throw new Error(`no enabled saved machine ${machine}`);
   return found;
-}
-
-async function paneText(pane: string): Promise<string> {
-  const reply = (await request(target, "agent.read", {
-    target: pane,
-    source: "recent_unwrapped",
-  })) as { read?: { text?: string } };
-  return reply.read?.text ?? "";
 }
 
 async function eachLimit<T>(

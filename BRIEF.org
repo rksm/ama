@@ -38,9 +38,9 @@ The snapshot's ~agents~ and ~agent.list~ list agents in the same order, Herdr's 
 
 Found by tests against Herdr 0.9.5 with stand-ins that log their input:
 - A read with ~format: "ansi"~ is a snapshot. It sends the pane no input, and Herdr serves it while the agent works. For an app on the alternate screen, it gives only the visible screen.
-- A text read of ~recent~ or ~recent_unwrapped~ on an idle agent whose app uses the alternate screen makes Herdr scroll the app's history: it sends the app mouse-wheel events (3 up and 6 down in the test). Claude Code uses the alternate screen in Robert's setup (~"tui": "fullscreen"~ in its settings). The summaries' fallback read (~recent_unwrapped~, for agents without a transcript) does this.
+- A text read of ~recent~ or ~recent_unwrapped~ on an idle agent whose app uses the alternate screen makes Herdr scroll the app's history: it sends the app mouse-wheel events (3 up and 6 down in the test). Claude Code uses the alternate screen in Robert's setup (~"tui": "fullscreen"~ in its settings).
 - With a line count, Herdr refuses a text read while such an agent works (~agent_not_idle~). Without one, it serves a snapshot.
-- So the conversation page reads panes only as ANSI.
+- So the dashboard reads panes only as ANSI: the conversation page, and the summaries' read of an agent without a transcript, which drops the colors. For an app on the alternate screen, that read gets its visible screen.
 
 ** Events
 
@@ -325,7 +325,7 @@ Scopes:
 Input for one agent:
 1. Read the transcript tail. Take the last few real user prompts and the last assistant messages, about 12k characters in total. Leave out injected context, tool output, and synthetic entries.
 2. For an agent on a remote machine, read the transcript there over SSH.
-3. If there is no transcript, use ~agent.read~ with ~source: recent-unwrapped~.
+3. If there is no transcript, use ~agent.read~ with ~source: recent-unwrapped~ and ~format: ansi~, and drop the colors (see [[*Pane reads]]).
 4. Add the workspace label, the pane's working directory, and Herdr's state.
 5. Add the session's first prompt, clipped to about 2k characters like the other prompts, and the agent's terminal title. In a long session the original task drops out of the excerpt, and the work line would describe only the latest sub-task. Leave the first prompt out when the excerpt holds it.
 

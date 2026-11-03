@@ -167,6 +167,23 @@ export async function readPane(
   return read.text;
 }
 
+/**
+ * The pane's recent lines as plain text, for a summary of an agent without a
+ * transcript. A text read of recent lines makes Herdr scroll an idle app on
+ * the alternate screen with mouse-wheel events, and an ANSI read sends the
+ * pane nothing (BRIEF.org, "Pane reads"). So it reads ANSI and drops the
+ * colors. For an app on the alternate screen, that is its visible screen.
+ */
+export async function readRecentText(
+  target: Target,
+  paneId: string,
+): Promise<string> {
+  const text = await readPane(target, paneId, "recent_unwrapped", "ansi");
+  // Herdr's ANSI text holds SGR sequences only.
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: this regex finds escape sequences
+  return text.replace(/\x1b\[[0-9;:]*m/g, "");
+}
+
 /** How many lines a read of `recent` returns. */
 const RECENT_LINES = 300;
 

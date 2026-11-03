@@ -30,7 +30,7 @@ import { readTranscript, type Transcript } from "../ai/transcript.ts";
 import {
   errorMessage,
   type HerdrAgent,
-  readPane,
+  readRecentText,
   type Target,
 } from "../herdr/client.ts";
 import { type AgentView, lineKey, type Store, summaryKey } from "./state.ts";
@@ -58,7 +58,7 @@ export interface RefreshClient {
 
 export const realClient: RefreshClient = {
   readTranscript,
-  readRecent: (target, paneId) => readPane(target, paneId, "recent_unwrapped"),
+  readRecent: readRecentText,
   summarizeAgent,
   summarizeWorkspace,
 };

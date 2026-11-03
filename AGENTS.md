@@ -82,7 +82,7 @@ The server owns everything around these calls:
 - storing the summaries and marking outdated ones
 - all Herdr calls
 
-When an agent has no transcript, the AI module returns no excerpt. The server then reads the pane with `agent.read` (`source: "recent_unwrapped"`) and passes that text to the summary call.
+When an agent has no transcript, the AI module returns no excerpt. The server then reads the pane with `agent.read` (`source: "recent_unwrapped"`, as ANSI with the colors dropped: `readRecentText` in `src/herdr/client.ts`) and passes that text to the summary call.
 
 ## Lessons
 
@@ -104,7 +104,7 @@ When an agent has no transcript, the AI module returns no excerpt. The server th
 - Chrome does not anchor the scroll position at 0, so the conversation page keeps the distance to the bottom itself when it adds older entries.
 - Bun's dev server answers 403 "Host header does not match the dev server" for the pages when the Host is not `127.0.0.1` or `localhost`, such as the tailnet name. Test the tailnet path with a built server.
 - The CSP meta tag of both pages blocks Bun's hot reload under `just dev`. Reload the page by hand. A built server has no such errors.
-- An ANSI pane read sends the pane nothing, but a text read of `recent` or `recent_unwrapped` on an idle alternate-screen app sends it mouse-wheel events, and with a line count Herdr refuses it while the agent works. See BRIEF.org, "Pane reads". Keep the page's reads ANSI.
+- An ANSI pane read sends the pane nothing, but a text read of `recent` or `recent_unwrapped` on an idle alternate-screen app sends it mouse-wheel events, and with a line count Herdr refuses it while the agent works. See BRIEF.org, "Pane reads". Keep every pane read ANSI.
 - Bun's dev server can put two linked stylesheets in the wrong order, so `conversation.css` imports `style.css` instead.
 - `test/browser.ts` sends keys through the DevTools protocol (`Input.dispatchKeyEvent`). These events go straight to the page and skip the browser's own shortcuts, so the check cannot show which keys a real browser keeps, such as `C-n`. `docs/keys.org` says how to test that with real key events.
 - Chrome's back-forward cache keeps a page that the browser left alive, with its SSE stream open. After six page loads on one host, the next load waits for a free connection. `test/browser.ts` turns the cache off with `--disable-features=BackForwardCache`.
