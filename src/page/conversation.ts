@@ -28,6 +28,7 @@ import { agentUrl, createAgentPanel } from "./agent-panel.ts";
 import {
   blocks,
   type CallBlock,
+  copyText,
   type EntryBlock,
   entriesOf,
   keyOf,
@@ -646,7 +647,13 @@ container.addEventListener("click", (e) => {
     return;
   }
   const button = target.closest<HTMLButtonElement>("button[data-at]");
-  if (button) loadLine(button);
+  if (button) {
+    button.disabled = true;
+    // A loaded line renders without its button.
+    void loadLine(Number(button.dataset.at)).then((loaded) => {
+      if (!loaded) button.disabled = false;
+    });
+  }
 });
 
 function setAll(open: boolean): void {
@@ -663,14 +670,15 @@ byId("collapse-all").addEventListener("click", () => setAll(false));
 const showContext = byId<HTMLInputElement>("show-context");
 showContext.addEventListener("change", () => render());
 
-/** Loads one transcript line in full and puts its entries in place of the clipped ones. */
-async function loadLine(button: HTMLButtonElement): Promise<void> {
-  const at = Number(button.dataset.at);
+/**
+ * Loads one transcript line in full and puts its entries in place of the
+ * clipped ones. Returns whether it did.
+ */
+async function loadLine(at: number): Promise<boolean> {
   const started = epoch;
-  button.disabled = true;
   try {
     const line = await getJson<LineEntries>(api(`entry?at=${at}`));
-    if (started !== epoch) return;
+    if (started !== epoch) return false;
     // Matched by `at` alone: a full load can number the line's items
     // differently, as it lacks the Pi branch divider at the start of a line.
     for (const [key, entry] of entries) {
@@ -678,9 +686,10 @@ async function loadLine(button: HTMLButtonElement): Promise<void> {
     }
     for (const entry of line.entries) add(entry);
     render();
+    return true;
   } catch (err) {
-    button.disabled = false;
     notice(`Could not load the whole entry: ${errorText(err)}`);
+    return false;
   }
 }
 
@@ -878,6 +887,44 @@ measure.observe(dock);
 const BLOCKS = "#entries > [data-key]:not([hidden])";
 
 /** The selected block's node, if it shows. */
+/**
+ * The entries of the selected block: a call's or an entry's, or for a run's
+ * header, those of the run. Context counts only while it shows.
+ */
+function selectedEntries(): Entry[] | null {
+  const key = selectedItem()?.key;
+  if (key === undefined) return null;
+  const items = nodes.has(key)
+    ? [key]
+    : [...runs].filter(([, run]) => run.dataset.key === key).map(([i]) => i);
+  return items
+    .flatMap((item) => nodes.get(item)?.shows ?? [])
+    .filter((entry) => entry.kind !== "context" || showContext.checked);
+}
+
+/**
+ * Copies the selected block's text (see copyText). The page holds long texts
+ * clipped, so it first loads their lines in full, as "Show all" does.
+ */
+async function copyBlock(): Promise<void> {
+  let shown = selectedEntries();
+  if (!shown) return echo("No block selected");
+  const cut = shown.filter((e) => e.clipped || e.kind === "large");
+  if (cut.length) {
+    const lines = [...new Set(cut.map((e) => e.at))];
+    if (!(await Promise.all(lines.map(loadLine))).every(Boolean)) return;
+    shown = selectedEntries() ?? [];
+  }
+  const text = copyText(shown);
+  if (!text) return echo("The block has no text");
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (err) {
+    return notice(`Could not copy the block: ${errorText(err)}`);
+  }
+  echo(`Copied ${text.length.toLocaleString("en-US")} characters`);
+}
+
 function selectedBlock(): HTMLElement | null {
   const key = selectedItem()?.key;
   if (key === undefined) return null;
@@ -947,6 +994,8 @@ const RUN: Run<typeof CONVERSATION> = {
     const open = "details[open], .run-toggle[aria-expanded=true]";
     setAll(!container.querySelector(open));
   },
+
+  "copy-block": () => void copyBlock(),
 
   "show-context": () => showContext.click(),
   "show-terminal": () => {

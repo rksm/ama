@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
 import type { Entry } from "../conversation/entries.ts";
-import { type Block, blocks, type RunBlock, runLabel } from "./blocks.ts";
+import {
+  type Block,
+  blocks,
+  copyText,
+  type RunBlock,
+  runLabel,
+} from "./blocks.ts";
 
 // Each entry sits on its own transcript line, after the ones made before it.
 let lastAt = 0;
@@ -107,4 +113,20 @@ test("a run's label counts the calls by tool, most used first, and the failures"
   ];
   const run = blocks(entries)[0] as RunBlock;
   expect(runLabel(run)).toBe("6 tool calls (Bash ×3, Read ×2, Edit), 1 failed");
+});
+
+test("the copied text holds each entry's text, a call's tool and input, and its result", () => {
+  const edit: Entry = {
+    ...place(),
+    kind: "result",
+    id: "b",
+    output: "",
+    error: false,
+    diff: "-old\n+new",
+    images: [],
+  };
+  const entries = [prompt(), call("a"), result("a"), call("b", "Edit"), edit];
+  expect(copyText(entries)).toBe(
+    "Do it\n\nBash: a\n\nok\n\nEdit: b\n\n-old\n+new",
+  );
 });

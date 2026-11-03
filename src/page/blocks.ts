@@ -109,3 +109,29 @@ export function runLabel(run: RunBlock): string {
   const failed = calls.filter((b) => b.result?.error).length;
   return `${calls.length} tool calls${tools.length ? ` (${tools.join(", ")})` : ""}${failed ? `, ${failed} failed` : ""}`;
 }
+
+/**
+ * The text that "w" copies from a block's entries: a prompt's or a reply's
+ * markdown, the text of thinking, context, and a divider, a tool call's tool
+ * and input, and a result's diff and output. Blank lines part them.
+ */
+export function copyText(entries: Entry[]): string {
+  const texts = entries.map((entry) => {
+    switch (entry.kind) {
+      case "prompt":
+      case "reply":
+      case "thinking":
+      case "context":
+        return entry.text;
+      case "divider":
+        return entry.text || entry.label;
+      case "call":
+        return entry.input ? `${entry.tool}: ${entry.input}` : entry.tool;
+      case "result":
+        return [entry.diff, entry.output].filter(Boolean).join("\n\n");
+    }
+    // A large line has no text yet. The copy loads it first.
+    return "";
+  });
+  return texts.filter((text) => text.trim()).join("\n\n");
+}

@@ -31,6 +31,7 @@ import {
   stopChrome,
   text,
   type,
+  untilClipboard,
 } from "./browser.ts";
 import { testSession, waitFor } from "./session.ts";
 
@@ -74,15 +75,17 @@ const call = (id: string, name: string) =>
     },
   }) + user([{ type: "tool_result", tool_use_id: id, content: "a b" }]);
 
+/** A prompt longer than the page gets in one piece (CLIP_CHARS). */
+const FIRST = ["First prompt.", ...Array(400).fill("More words.")].join(" ");
 /** A reply taller than the screen. */
 const LONG = Array.from({ length: 120 }, (_, i) => `Line ${i + 1}.`).join(
   "\n\n",
 );
 
-// The blocks: a prompt, context (hidden until Show context), a call, a long
-// reply, a prompt, a run of two calls, and a reply.
+// The blocks: a clipped prompt, context (hidden until Show context), a call,
+// a long reply, a prompt, a run of two calls, and a reply.
 const TRANSCRIPT = [
-  user("First prompt."),
+  user(FIRST),
   user("A system reminder.", { isMeta: true }),
   call("t1", "Bash"),
   reply(LONG),
@@ -310,6 +313,20 @@ test("after a key move, new entries keep the selected block in view", async () =
   await nextFrames();
   expect(await selected()).toEqual(before);
   expect(await selectedInView()).toBe(true);
+});
+
+test("w copies the selected block's text, and loads a clipped text in full first", async () => {
+  // An earlier check added entries after the reply.
+  await selectBlock(LAST);
+  await press("w");
+  await untilClipboard("Second reply.");
+  await selectBlock(CALL);
+  await press("w");
+  await untilClipboard("Bash: ls\n\na b");
+  await selectBlock(0);
+  expect(await text("#entries > .selected")).toContain("[…]");
+  await press("w");
+  await untilClipboard(FIRST);
 });
 
 test("q goes back to the overview", async () => {

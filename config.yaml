@@ -85,6 +85,7 @@ keys:
     page-up: [M-v, PgUp]
     toggle-fold: [TAB]
     toggle-fold-all: [S-TAB]
+    copy-block: [w]
     show-context: [t c]
     show-terminal: [t t]
     prompt: [RET]

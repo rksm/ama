@@ -335,6 +335,13 @@ export const CONVERSATION = [
     ],
   },
   {
+    title: "Copying",
+    context: "list",
+    commands: [
+      { name: "copy-block", label: "Copy the block's text", keys: ["w"] },
+    ],
+  },
+  {
     title: "The view",
     context: "list",
     commands: [
