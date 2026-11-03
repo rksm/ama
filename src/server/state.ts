@@ -71,6 +71,8 @@ export interface AgentView {
   herdr: HerdrAgent;
   /** The label of the agent's tab, from the last snapshot. */
   tabLabel: string | null;
+  /** The agent's place in Herdr's agent list, which follows Herdr's sidebar. The "herdr" sort uses it. */
+  order: number;
   /**
    * When the agent last did something, in ms since the epoch: its newest
    * real transcript message, or the last status change the server saw.
@@ -264,7 +266,7 @@ export class Store {
       return;
     }
     if (view.lastActivity !== null && view.lastActivity >= time) return;
-    const updated = this.agentView(targetId, view.herdr, time);
+    const updated = this.agentView(targetId, view.herdr, view.order, time);
     target.agents.set(agent.pane_id, updated);
     this.emit({
       type: "agents",
@@ -423,14 +425,15 @@ export class Store {
         });
     const next = new Map<string, AgentView>();
     const upsert: AgentView[] = [];
-    for (const raw of shown) {
+    for (const [order, raw] of shown.entries()) {
       const herdr = pickAgent(raw);
       const tabLabel = target.tabs.get(herdr.tab_id) ?? null;
       const old = target.agents.get(herdr.pane_id);
       if (
         old &&
         Bun.deepEquals(old.herdr, herdr) &&
-        old.tabLabel === tabLabel
+        old.tabLabel === tabLabel &&
+        old.order === order
       ) {
         next.set(herdr.pane_id, old);
         continue;
@@ -442,7 +445,7 @@ export class Store {
       const statusChanged =
         same && old.herdr.state_change_seq !== herdr.state_change_seq;
       const lastActivity = statusChanged ? now : same ? old.lastActivity : null;
-      const view = this.agentView(id, herdr, lastActivity);
+      const view = this.agentView(id, herdr, order, lastActivity);
       next.set(herdr.pane_id, view);
       upsert.push(view);
     }
@@ -457,6 +460,7 @@ export class Store {
   private agentView(
     targetId: string,
     herdr: HerdrAgent,
+    order: number,
     lastActivity: number | null,
   ): AgentView {
     const key = summaryKey(targetId, herdr);
@@ -464,6 +468,7 @@ export class Store {
     return {
       herdr,
       tabLabel: this.entry(targetId).tabs.get(herdr.tab_id) ?? null,
+      order,
       lastActivity,
       summary,
       manualStatus: this.manualStatuses.get(key) ?? null,
@@ -495,7 +500,12 @@ export class Store {
       const upsert: AgentView[] = [];
       for (const view of target.agents.values()) {
         if (summaryKey(id, view.herdr) !== key) continue;
-        const updated = this.agentView(id, view.herdr, view.lastActivity);
+        const updated = this.agentView(
+          id,
+          view.herdr,
+          view.order,
+          view.lastActivity,
+        );
         if (Bun.deepEquals(updated, view)) continue;
         target.agents.set(view.herdr.pane_id, updated);
         upsert.push(updated);

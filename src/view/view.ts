@@ -72,7 +72,13 @@ export function statusOf(agent: AgentView): Status {
   return agent.summary?.summary.status ?? "unsummarized";
 }
 
-export const SORTS = ["date-desc", "date-asc", "status", "workspace"] as const;
+export const SORTS = [
+  "date-desc",
+  "date-asc",
+  "status",
+  "workspace",
+  "herdr",
+] as const;
 export type Sort = (typeof SORTS)[number];
 export const GROUPS = ["workspace", "status", "machine", "none"] as const;
 export type Group = (typeof GROUPS)[number];
@@ -344,6 +350,10 @@ const COMPARE: Record<Sort, (a: Row, b: Row) => number> = {
     a.target.label.localeCompare(b.target.label) ||
     a.workspaceLabel.localeCompare(b.workspaceLabel) ||
     byDateDesc(a, b),
+  herdr: (a, b) =>
+    a.target.label.localeCompare(b.target.label) ||
+    a.agent.order - b.agent.order ||
+    byPane(a, b),
 };
 
 /** Groups by ID, so two workspaces with the same label stay apart; the label is the header. */

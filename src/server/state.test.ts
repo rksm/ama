@@ -89,6 +89,22 @@ test("a tab rename pushes the agents in the tab with its new label", () => {
   ]);
 });
 
+test("a move in Herdr's list pushes the agents with their new places", () => {
+  const { store, changes } = storeWithLog();
+  store.applySnapshot("local", snapshot);
+  expect(store.agent("local", "w2:p1")?.order).toBe(1);
+  changes.length = 0;
+
+  store.applyAgents("local", [...snapshot.agents].reverse());
+
+  const [change] = changes;
+  if (change?.type !== "agents") throw new Error("expected an agents change");
+  expect(change.upsert.map((a) => [a.herdr.pane_id, a.order])).toEqual([
+    ["w2:p1", 0],
+    ["w1:p1", 1],
+  ]);
+});
+
 test("a poll pushes only the agent whose status changed and stamps its activity", () => {
   const { store, changes } = storeWithLog();
   store.applySnapshot("local", snapshot, 1_000);

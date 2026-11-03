@@ -35,6 +35,7 @@ function agent(
       ...patch,
     },
     tabLabel: null,
+    order: 0,
     lastActivity: NOW - HOUR,
     summary: null,
     manualStatus: null,
@@ -84,19 +85,23 @@ const ws = (id: string, label: string) => ({
   error: null,
 });
 
-/** storm: w1:p1 working, w1:p2 done (10 days idle, tab "release notes"), w2:p1 needs you. agent-1: w1:p1 not summarized. */
+/**
+ * storm: w1:p1 working, w1:p2 done (10 days idle, tab "release notes"), w2:p1
+ * needs you. Herdr lists w2:p1 first. agent-1: w1:p1 not summarized.
+ */
 function state(): State {
   return {
     staleDays: 7,
     showSubAgents: false,
     targets: [
       target("local", "storm", [
-        agent("w1:p1", { agent_status: "working" }),
+        agent("w1:p1", { agent_status: "working" }, { order: 1 }),
         agent(
           "w1:p2",
           {},
           {
             tabLabel: "release notes",
+            order: 2,
             summary: summary("done"),
             lastActivity: NOW - 240 * HOUR,
           },
@@ -105,6 +110,7 @@ function state(): State {
           "w2:p1",
           { name: "reviewer" },
           {
+            order: 0,
             summary: summary("needs_you", "Review the PR"),
             lastActivity: NOW - 3 * HOUR,
           },
@@ -179,7 +185,7 @@ test("filters by status, machine, workspace, search, and staleness", () => {
   expect(ids({ machine: "tuxedo" })).toEqual([]);
 });
 
-test("sorts by oldest activity, status, and workspace", () => {
+test("sorts by oldest activity, status, workspace, and Herdr's order", () => {
   expect(ids({ sort: "date-asc" })).toEqual([
     "storm:w1:p2",
     "storm:w2:p1",
@@ -197,6 +203,12 @@ test("sorts by oldest activity, status, and workspace", () => {
     "storm:w1:p1",
     "storm:w1:p2",
     "storm:w2:p1",
+  ]);
+  expect(ids({ sort: "herdr" })).toEqual([
+    "agent-1:w1:p1",
+    "storm:w2:p1",
+    "storm:w1:p1",
+    "storm:w1:p2",
   ]);
 });
 
@@ -264,7 +276,7 @@ test("bad parameters give one error each and keep their defaults", () => {
     'give "machine" only once',
     'show must be one of all, open, done, you, not "mine"',
     'stale must be one of show, hide, not "yes"',
-    'sort must be one of date-desc, date-asc, status, workspace, not "new"',
+    'sort must be one of date-desc, date-asc, status, workspace, herdr, not "new"',
     'group must be one of workspace, status, machine, none, not "x"',
   ]);
   // "status" still applies, since "show" was invalid.
