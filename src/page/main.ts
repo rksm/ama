@@ -839,6 +839,13 @@ async function setStatus(
   else echo(`Status set to ${STATUS[status].label}`);
 }
 
+/** Ends every silence, on every machine. The palette offers it while an agent is silenced. */
+async function unsilenceAll(): Promise<void> {
+  const error = await post("/api/unsilence", {});
+  if (error) byId("notice").textContent = `Unsilencing failed: ${error}`;
+  else echo("Unsilenced all agents");
+}
+
 // ---------------------------------------------------------------------------
 // Closing an agent ends its process, so a click only asks. The dialog names
 // what goes, and the server closes the pane only while it holds that agent.
@@ -1193,6 +1200,10 @@ function paletteEntries(): PaletteEntry[] {
       },
     });
   }
+  const silenced = [...targets.values()].some((t) =>
+    [...t.agents.values()].some((a) => a.silenced),
+  );
+  if (silenced) entries.push({ label: "Unsilence all", run: unsilenceAll });
   entries.push(
     {
       label: "Reset the filters",

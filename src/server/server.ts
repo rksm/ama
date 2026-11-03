@@ -202,6 +202,10 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         setManualStatus(req, req.params, store, targets, save),
+      "/api/unsilence": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        unsilenceAll(store, save),
       "/api/refresh": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
@@ -324,6 +328,13 @@ async function updateSettings(req: Request, store: Store): Promise<Response> {
   }
   store.setShowSubAgents(body.showSubAgents);
   return Response.json({ showSubAgents: body.showSubAgents });
+}
+
+/** Ends every silence, and answers how many agents it unsilenced. The SSE stream tells every page. */
+function unsilenceAll(store: Store, save: () => void): Response {
+  const unsilenced = store.unsilenceAll();
+  save();
+  return Response.json({ unsilenced });
 }
 
 /**

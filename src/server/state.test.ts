@@ -438,6 +438,27 @@ test("a saved silence holds after a restart until the agent did something", () =
   expect(silenced(restart(3))).toBe(false);
 });
 
+test("unsilence all ends every silence, also of gone agents, and keeps statuses set by hand", () => {
+  const { store } = storeWithLog();
+  store.applySnapshot("local", snapshot);
+  const w2 = agent("w2:p1", { workspace_id: "w2" });
+  store.setManualStatus(summaryKey("local", w2), "done");
+  silence(store, 1_000);
+  const view = store.agent("local", "w2:p1");
+  if (!view) throw new Error("no agent w2:p1");
+  store.silence(summaryKey("local", w2), view, 1_000);
+  // w1:p1 goes, and its silence stays saved.
+  store.applyAgents("local", [w2]);
+  expect(Object.keys(store.saved().silences)).toHaveLength(2);
+
+  expect(store.unsilenceAll()).toBe(1);
+  expect(store.saved().silences).toEqual({});
+  expect(store.agent("local", "w2:p1")).toMatchObject({
+    silenced: false,
+    manualStatus: "done",
+  });
+});
+
 test("transcript activity moves last activity forward and marks the summary outdated", () => {
   const { store, changes } = storeWithLog();
   store.applyAgents("local", [agent("w1:p1")], 1_000);

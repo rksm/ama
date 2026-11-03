@@ -338,6 +338,23 @@ export class Store {
     this.rebuild(key);
   }
 
+  /**
+   * Ends every silence, also those of agents that are gone, and sets no
+   * status. Returns how many listed agents it unsilenced.
+   */
+  unsilenceAll(): number {
+    let unsilenced = 0;
+    for (const target of this.targets.values()) {
+      for (const view of target.agents.values()) {
+        if (view.silenced) unsilenced++;
+      }
+    }
+    const keys = [...this.silences.keys()];
+    this.silences.clear();
+    for (const key of keys) this.rebuild(key);
+    return unsilenced;
+  }
+
   setLine(key: string, line: StoredLine): void {
     this.lines.set(key, line);
     this.errors.delete(key);
