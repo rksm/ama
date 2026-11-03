@@ -1,6 +1,6 @@
-// Refreshes: the AI summaries that Robert asks for with a Refresh button,
-// and those that auto.ts starts. They and the checks of a close-and-cleanup
-// (cleanup.ts) are the only paths to Codex.
+// Refreshes: the AI summaries that Robert asks for, with "Refresh all", the
+// page's r key, or the CLI, and those that auto.ts starts. They and the
+// checks of a close-and-cleanup (cleanup.ts) are the only paths to Codex.
 //
 // A refresh takes its agents from the store, so hidden sub-agents never
 // take part. Each agent's job first reads its transcript, which brings its

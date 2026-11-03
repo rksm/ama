@@ -10,8 +10,8 @@
 // summary that the line waits for. config.yaml's auto-summaries section sets
 // the three times, and each wait takes them as they are when it starts.
 //
-// All Codex work goes through the refresher, like a click on an agent's
-// Refresh button. It works from the store's changes, so it never sees hidden
+// All Codex work goes through the refresher, like an agent's refresh with
+// the page's r key. It works from the store's changes, so it never sees hidden
 // sub-agents.
 
 import type { AgentStatus } from "../herdr/client.ts";

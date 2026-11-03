@@ -504,6 +504,17 @@ test("S d sets an agent's status, S s on a workspace header silences its agents,
   ).toBe(true);
 });
 
+test("an agent's Silence button hides it, and Unsilence all brings it back", async () => {
+  await js(
+    `document.querySelector('${rowOf(pane.closable)} [data-act="silence"]').click()`,
+  );
+  await until(`!document.querySelector('${rowOf(pane.closable)}')`);
+  await press("M-x");
+  await type("unsilence all");
+  await press("RET");
+  await until(`!!document.querySelector('${rowOf(pane.closable)}')`);
+});
+
 // Only asks: a confirmed cleanup would prompt the stand-in and call Codex.
 test("K asks before it cleans up and closes an agent, and n cancels", async () => {
   await select(agentKey(pane.closable));

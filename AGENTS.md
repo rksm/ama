@@ -15,7 +15,7 @@ The page replaces a one-off page at `~/Documents/workspace/reports/2026-10-31_he
 - Run `herdr server stop` only for your own test session.
 - Bind the server to `127.0.0.1` only. Robert's other machines reach it through `tailscale serve`, for his Tailscale login only. See the section "Tailscale" in BRIEF.org.
 - Deploy the NixOS change only after Robert confirms it.
-- The server runs Codex only on Robert's request: a refresh (a Refresh button, or `POST /api/refresh`, which the CLI's `refresh` sends), the checks of a close-and-cleanup that he confirmed, or, while the page's "auto" switch is on, the automatic summaries of `src/server/auto.ts`. In the server, `src/server/refresh.ts` and `src/server/cleanup.ts` are the only callers of the AI module's Codex functions, and `auto.ts` goes through `refresh.ts`. Keep it that way.
+- The server runs Codex only on Robert's request: a refresh ("Refresh all" or the `r` key on the page, or `POST /api/refresh`, which the CLI's `refresh` sends), the checks of a close-and-cleanup that he confirmed, or, while the page's "auto" switch is on, the automatic summaries of `src/server/auto.ts`. In the server, `src/server/refresh.ts` and `src/server/cleanup.ts` are the only callers of the AI module's Codex functions, and `auto.ts` goes through `refresh.ts`. Keep it that way.
 - Run test instances of the server on another port, such as 4791. The deployed service listens on 4780.
 - Commit each step to `main` and push it. This project uses no pull requests.
 - When Robert asks for a feature in a branch or a worktree, the work stays there. Merge it into `main` only when Robert says so.

@@ -565,7 +565,8 @@ button.refresh,
   width: auto;
   padding: 0 6px;
 }
-.icon svg {
+.icon svg,
+.progress-mark svg {
   width: 14px;
   height: 14px;
   fill: none;
@@ -591,12 +592,17 @@ button:disabled {
   opacity: 0.5;
   cursor: default;
 }
-/* A Refresh button whose summary runs. Without motion, its color still tells. */
-button.icon[data-progress="running"] {
-  color: var(--progress);
-  opacity: 1;
+/* The mark of a summary that waits or runs. It turns while the summary runs. Without motion, its color still tells. */
+.progress-mark {
+  display: inline-flex;
+  vertical-align: middle;
+  margin-left: 6px;
+  color: var(--muted);
 }
-button.icon[data-progress="running"] svg {
+.progress-mark[data-progress="running"] {
+  color: var(--progress);
+}
+.progress-mark[data-progress="running"] svg {
   animation: spin 1s linear infinite;
 }
 @keyframes spin {
@@ -605,7 +611,7 @@ button.icon[data-progress="running"] svg {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  button.icon[data-progress="running"] svg {
+  .progress-mark[data-progress="running"] svg {
     animation: none;
   }
 }

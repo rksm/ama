@@ -44,6 +44,7 @@ import {
   badge,
   esc,
   fmt,
+  ICONS,
   iconButton,
   noteHtml,
   setByHand,
@@ -272,13 +273,13 @@ function rowHtml(row: Row, group: string): string {
   const you: readonly Status[] = PRESETS.you;
   const waiting = you.includes(row.status) ? " data-waiting" : "";
   return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}>
-    <td data-label="Status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" popovertarget="status-menu" data-act="status" ${ids}>${STATUS[row.status].label}</button><span class="tag" title="Herdr state">${esc(herdr.agent_status)}</span>${row.agent.manualStatus && !row.agent.silenced ? setByHand("The next summary replaces it") : ""}${cleaning}</td>
+    <td data-label="Status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" popovertarget="status-menu" data-act="status" ${ids}>${STATUS[row.status].label}</button><span class="tag" title="Herdr state">${esc(herdr.agent_status)}</span>${row.agent.manualStatus && !row.agent.silenced ? setByHand("The next summary replaces it") : ""}${cleaning}${progressMark(progress)}</td>
     <td data-label="Workspace">${esc(row.workspaceLabel)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}${row.agent.tabLabel ? `<span class="tab" title="Tab">${esc(row.agent.tabLabel)}</span>` : ""}</td>
     <td data-label="Pane" class="pane">${copyButton("copy-pane", id, "Copy pane ID", herdr.pane_id, `<code>${esc(herdr.pane_id)}</code>`)}${sessionLine}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}</td>
     <td data-label="What it works on">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}</td>
     <td data-label="Last activity" class="when">${date}${stale ? `<span class="tag">stale</span>` : ""}</td>
     <td data-label="State and next step" class="note">${note}${failed}</td>
-    <td data-label="Actions" class="actions">${iconButton("focus", "Focus this agent in Herdr", `data-act="focus" ${ids}`)} ${iconButton("prompt", answerOrPrompt, `data-act="open" ${ids}`)} ${refreshButton("Refresh this agent's summary", progress, `data-act="refresh" ${ids}`)} ${iconButton("power", "Close this agent", `data-act="close" ${ids}`)}</td>
+    <td data-label="Actions" class="actions">${iconButton("focus", "Focus this agent in Herdr", `data-act="focus" ${ids}`)} ${iconButton("prompt", answerOrPrompt, `data-act="open" ${ids}`)} ${iconButton("silence", "Silence this agent until it does something", `data-act="silence" ${ids}`)} ${iconButton("power", "Close this agent", `data-act="close" ${ids}`)}</td>
   </tr>`;
 }
 
@@ -319,7 +320,7 @@ function groupHtml(
   return `<tr class="group" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="7"><span class="mark s-${first}" aria-hidden="true"></span>${toggle}<span class="meta">${counts}${last}</span>${view.group === "workspace" ? workspaceHtml(rows[0]) : ""}</td></tr>`;
 }
 
-/** The workspace's AI line and its Refresh and Silence buttons, in its group header. */
+/** The workspace's Silence button, its progress mark, and its AI line, in its group header. */
 function workspaceHtml(row: Row | undefined): string {
   if (!row) return "";
   const id = row.agent.herdr.workspace_id;
@@ -331,27 +332,23 @@ function workspaceHtml(row: Row | undefined): string {
   const failed = workspace?.error
     ? `<div class="error">Refresh failed: ${esc(workspace.error)}</div>`
     : "";
-  return ` ${refreshButton("Refresh this workspace's summaries", workspace?.progress, `data-act="refresh-workspace" ${ids}`)} ${iconButton("silence", "Silence this workspace's agents until they do something", `data-act="silence-workspace" ${ids}`)}${line}${failed}`;
+  return ` ${iconButton("silence", "Silence this workspace's agents until they do something", `data-act="silence-workspace" ${ids}`)}${progressMark(workspace?.progress)}${line}${failed}`;
 }
 
 function conversationUrl(row: Row): string {
   return `/agents/${encodeURIComponent(row.target.label)}/${encodeURIComponent(row.agent.herdr.pane_id)}`;
 }
 
-/** A Refresh button. It is off while its summary waits or runs, and its icon spins while the summary runs. */
-function refreshButton(
-  label: string,
-  progress: Progress | null | undefined,
-  attrs: string,
-): string {
-  if (!progress) return iconButton("refresh", label, attrs);
-  const state =
+/**
+ * The mark of a summary that waits or runs: the Refresh icon, which turns
+ * while the summary runs. It is not a button: agents and workspaces refresh
+ * through the auto summaries and the r key.
+ */
+function progressMark(progress: Progress | null | undefined): string {
+  if (!progress) return "";
+  const label =
     progress === "running" ? "Summarizing…" : "Waiting to summarize";
-  return iconButton(
-    "refresh",
-    state,
-    `${attrs} data-progress="${progress}" disabled`,
-  );
+  return `<span class="progress-mark" role="img" data-progress="${progress}" title="${label}" aria-label="${label}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.refresh}</svg></span>`;
 }
 
 function bodyHtml(groups: RowGroup[]): string {
@@ -721,7 +718,7 @@ byId("rows").addEventListener("click", (e) => {
   const target = e.target as Element;
   const button = target.closest<HTMLElement>("button[data-act]");
   const { act: action, machine, pane, workspace } = button?.dataset ?? {};
-  // A click anywhere on a group header, except on its Refresh button, collapses or expands the group.
+  // A click anywhere on a group header, except on its Silence button, collapses or expands the group.
   const group = target.closest<HTMLElement>("tr.group")?.dataset.group;
   if (group && (!button || action === "toggle")) {
     const shown = [
@@ -734,17 +731,14 @@ byId("rows").addEventListener("click", (e) => {
     return copy(button.dataset.copy ?? "", button);
   }
   if (!machine) return;
-  if (action === "refresh-workspace" && workspace) {
-    return refresh({ scope: "workspace", machine, workspace_id: workspace });
-  }
   if (action === "silence-workspace" && workspace) {
     return setStatus(workspaceStatusUrl(machine, workspace), "silenced");
   }
   if (!pane) return;
   if (action === "open") return openPanel(machine, pane);
   if (action === "close") return askClose(machine, pane, "close");
-  if (action === "refresh") {
-    return refresh({ scope: "agent", machine, pane_id: pane });
+  if (action === "silence") {
+    return setStatus(agentUrl(machine, pane, "status"), "silenced");
   }
   if (action === "status") return aimStatusMenu(machine, pane);
   return focusAgent(machine, pane);
@@ -784,8 +778,9 @@ byId("fold-all").addEventListener("click", foldAll);
 // popovertarget, so the browser opens and closes the menu. The menu lives
 // outside the table, like the panel, so a live update does not close it;
 // each render moves it under its agent's new badge. The keys S y, S i, S d,
-// and S s set a status without the menu, also for a whole workspace. A
-// workspace header's Silence button silences the workspace.
+// and S s set a status without the menu, also for a whole workspace. The
+// Silence buttons of an agent row and a workspace header silence the agent
+// or the workspace.
 
 const statusMenu = byId("status-menu");
 statusMenu.innerHTML = MANUAL_STATUSES.map(
