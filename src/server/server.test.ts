@@ -189,6 +189,32 @@ test("bad filters get a 400 that names them", async () => {
   expect(post.status).toBe(405);
 });
 
+test("the SSE stream sends the state, then the config, then each change", async () => {
+  const { store, get } = setup();
+  const res = await get("/api/events");
+  if (!res.body) throw new Error("no body");
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  const messages = async (count: number) => {
+    while (text.split("\n\n").length - 1 < count) {
+      text += decoder.decode((await reader.read()).value);
+    }
+    return text
+      .split("\n\n")
+      .slice(0, count)
+      .map((m) => JSON.parse(m.slice("data: ".length)));
+  };
+  expect((await messages(2)).map((m) => m.type)).toEqual(["state", "config"]);
+  store.setConfig({ maxWidth: null }, "config.yaml: unknown key");
+  expect((await messages(3))[2]).toEqual({
+    type: "config",
+    config: { maxWidth: null },
+    error: "config.yaml: unknown key",
+  });
+  await reader.cancel();
+});
+
 test("every route with data refuses another Host", async () => {
   const { base } = setup();
   for (const [path, method] of [

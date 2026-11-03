@@ -46,6 +46,7 @@ const stateDir =
   values["state-dir"] ??
   env.HERDR_DASHBOARD_STATE_DIR ??
   join(homedir(), ".local", "state", "herdr-dashboard");
+const configFile = values.config ?? env.HERDR_DASHBOARD_CONFIG ?? "config.yaml";
 const tailnetHost = values["tailnet-host"] ?? env.HERDR_DASHBOARD_TAILNET_HOST;
 const tailnetUser = values["tailnet-user"] ?? env.HERDR_DASHBOARD_TAILNET_USER;
 let tailnet: Tailnet | undefined;
@@ -69,6 +70,7 @@ const dashboard = await startDashboard({
   effort,
   concurrency,
   stateDir,
+  configFile,
   tailnet,
 });
 console.log(
@@ -103,6 +105,7 @@ function serverFlags(args: string[]) {
         concurrency: { type: "string" },
         "stale-days": { type: "string" },
         "state-dir": { type: "string" },
+        config: { type: "string" },
         "tailnet-host": { type: "string" },
         "tailnet-user": { type: "string" },
         help: { type: "boolean", short: "h" },

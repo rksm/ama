@@ -18,10 +18,11 @@ import {
   noteHtml,
   setByHand,
 } from "./html.ts";
-import { refuseFrame, showSavedTheme } from "./start.ts";
+import { refuseFrame, showSavedMaxWidth, showSavedTheme } from "./start.ts";
 
 refuseFrame();
 showSavedTheme();
+showSavedMaxWidth();
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;

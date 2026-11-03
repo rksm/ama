@@ -43,6 +43,14 @@ in
       example = "none";
       description = "The Codex reasoning effort for summaries. Null uses the dashboard's default.";
     };
+    # A string, not a path: Nix would copy a path into the store, and edits to
+    # the file would not reach the service.
+    configFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "/home/sample/projects/ai/herdr-dashboard/config.yaml";
+      description = "The config file, which the dashboard reloads when it changes. Null uses config.yaml in the service's working directory, the home directory.";
+    };
     # `tailscale serve` needs root or the Tailscale operator, so the host's
     # NixOS config runs it, not this module.
     tailnet = lib.mkOption {
@@ -78,6 +86,7 @@ in
           [ (lib.getExe cfg.package) ]
           ++ lib.cli.toCommandLineGNU { } {
             inherit (cfg) session port effort;
+            config = cfg.configFile;
             tailnet-host = cfg.tailnet.host or null;
             tailnet-user = cfg.tailnet.user or null;
           }

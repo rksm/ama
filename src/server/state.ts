@@ -9,6 +9,7 @@
 import type { AgentSummary } from "../ai/summary.ts";
 import type { HerdrAgent, HerdrWorkspace, Snapshot } from "../herdr/client.ts";
 import type { ClosedList } from "./closed.ts";
+import { type Config, DEFAULT_CONFIG } from "./config.ts";
 
 /**
  * A sub-agent runs in a tab whose label starts with a tag in brackets whose
@@ -145,6 +146,8 @@ export type Change =
   | { type: "state"; state: State }
   | { type: "target"; target: TargetInfo }
   | { type: "settings"; showSubAgents: boolean }
+  /** config.yaml's settings, and why the file was last refused. The stream sends it after the state. */
+  | { type: "config"; config: Config; error: string | null }
   | { type: "agents"; target: string; upsert: AgentView[]; remove: string[] };
 
 interface TargetEntry {
@@ -169,6 +172,8 @@ export class Store {
   private readonly targets = new Map<string, TargetEntry>();
   private readonly listeners = new Set<(change: Change) => void>();
   private showSubAgents = false;
+  private config: Config = DEFAULT_CONFIG;
+  private configError: string | null = null;
   private readonly summaries: Map<string, StoredSummary>;
   private readonly lines: Map<string, StoredLine>;
   private readonly manualStatuses: Map<string, ManualStatus>;
@@ -302,6 +307,16 @@ export class Store {
   listen(listener: (change: Change) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  configChange(): Change {
+    return { type: "config", config: this.config, error: this.configError };
+  }
+
+  setConfig(config: Config, error: string | null): void {
+    this.config = config;
+    this.configError = error;
+    this.emit(this.configChange());
   }
 
   setShowSubAgents(show: boolean): void {

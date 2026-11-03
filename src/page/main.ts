@@ -47,7 +47,7 @@ import {
   setByHand,
 } from "./html.ts";
 import { moves } from "./motion.ts";
-import { refuseFrame, SAVED_VIEW, showTheme } from "./start.ts";
+import { refuseFrame, SAVED_VIEW, showMaxWidth, showTheme } from "./start.ts";
 
 refuseFrame();
 
@@ -62,6 +62,8 @@ const targets = new Map<
   { info: TargetInfo; agents: Map<string, AgentView> }
 >();
 let serverDown = false;
+/** Why the server refused config.yaml, if it did. */
+let configError: string | null = null;
 
 function apply(change: Change): void {
   if (change.type === "state") {
@@ -79,6 +81,9 @@ function apply(change: Change): void {
     if (target) target.info = change.target;
   } else if (change.type === "settings") {
     showSubAgents = change.showSubAgents;
+  } else if (change.type === "config") {
+    view.maxWidth = change.config.maxWidth;
+    configError = change.error;
   } else {
     const target = targets.get(change.target);
     if (!target) return;
@@ -132,6 +137,11 @@ interface View extends Filters {
   collapsed: string[];
   /** Machines whose "unreachable" banner Robert hid. */
   hiddenWarnings: string[];
+  /**
+   * config.yaml's max-width, as the server last sent it. Kept here, so the
+   * next load and the closed page start with it instead of jumping.
+   */
+  maxWidth: number | null;
 }
 
 const DEFAULTS: View = {
@@ -139,6 +149,7 @@ const DEFAULTS: View = {
   theme: "auto",
   collapsed: [],
   hiddenWarnings: [],
+  maxWidth: null,
 };
 let view: View = { ...DEFAULTS };
 try {
@@ -350,6 +361,11 @@ function headerHtml(): { sub: string; banners: string } {
       );
     }
   }
+  if (configError) {
+    banners.push(
+      `<div class="banner"><span>${esc(configError)}. The dashboard keeps the settings it had before.</span></div>`,
+    );
+  }
   if (hidden) {
     banners.push(
       `<button type="button" class="show-warnings" title="Show the hidden warnings again">${hidden} hidden ${hidden === 1 ? "warning" : "warnings"}</button>`,
@@ -479,6 +495,7 @@ function render(animate = false): void {
   byId<HTMLInputElement>("showSubAgents").checked = showSubAgents;
   byId("staleDays").textContent = String(staleDays);
   showTheme(view.theme);
+  showMaxWidth(view.maxWidth);
 
   const running = table.rows.filter(
     (r) => r.agent.progress === "running",

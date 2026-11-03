@@ -139,6 +139,8 @@ beforeAll(async () => {
     effort: "low",
     concurrency: 2,
     stateDir: STATE_DIR,
+    // No such file: the defaults.
+    configFile: join(STATE_DIR, "config.yaml"),
   });
   const response = await fetch(new URL("api/events", dashboard.url), {
     signal: sse.signal,

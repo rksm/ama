@@ -122,8 +122,8 @@ body {
     Roboto,
     sans-serif;
 }
+/* The overview and the closed page set max-width from config.yaml. */
 main {
-  max-width: 1600px;
   margin: 0 auto;
   padding: 24px 16px 48px;
 }

@@ -1,0 +1,6 @@
+# Settings of the Herdr dashboard. The server reloads this file within a
+# second of a change. BRIEF.org's "Config file" section lists the keys.
+
+# The widest the overview and the closed page get, in pixels, or none for
+# the full window.
+max-width: 1600

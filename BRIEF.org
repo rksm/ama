@@ -92,8 +92,22 @@ Lessons from the one-off page:
 
 ** Server and configuration
 
-- Flags, each with an environment variable: ~--session~ (default: Herdr's own resolution), ~--port~ (pick a free default), ~--effort~ (default ~low~), ~--concurrency~ (default 6), ~--stale-days~ (default 7), ~--state-dir~ (default =~/.local/state/herdr-dashboard=), ~--tailnet-host~ and ~--tailnet-user~ (default: none, see [[*Tailscale]]).
+- Flags, each with an environment variable: ~--session~ (default: Herdr's own resolution), ~--port~ (pick a free default), ~--effort~ (default ~low~), ~--concurrency~ (default 6), ~--stale-days~ (default 7), ~--state-dir~ (default =~/.local/state/herdr-dashboard=), ~--config~ (default =config.yaml= in the working directory, see [[*Config file]]), ~--tailnet-host~ and ~--tailnet-user~ (default: none, see [[*Tailscale]]).
 - Targets: the local session plus every enabled saved machine. Show an unreachable machine as a banner with its error, and retry with backoff.
+
+** Config file
+
+Robert's settings live in =config.yaml= in the project's root. Git tracks it, with a comment for each key. More settings will come; each gets one key in this file.
+
+- The server reads the file at start, and again within a second after it changes. It polls the file's stat, since editors save by replacing the file.
+- The SSE stream sends the config after the full state, and again on each change. The overview applies it at once, without a reload.
+- The closed page loads once and does not follow live changes. It takes the width that the overview saw last, from ~localStorage~, like the theme. The overview keeps the width there too, so a new load does not jump.
+- A missing file means the defaults. A file that does not parse, an unknown key, or a bad value keeps the settings from before, or the defaults at start. The server logs the error, and the overview shows it as a banner.
+- The NixOS service names the checkout's file, so Robert's edits reach the deployed dashboard without a deploy.
+
+| Key | Values | Default | Meaning |
+|-----+--------+---------+---------|
+| ~max-width~ | a whole number of pixels, or ~none~ | ~1600~ | The widest the overview and the closed page get. ~none~ uses the full window. The conversation page keeps its own width. |
 
 ** Live state
 
@@ -360,12 +374,12 @@ The executable that runs the server is also the CLI for agents. Without a comman
 
 ** NixOS service
 
-- The flake exports a home-manager module with options for ~enable~, ~session~, ~port~, ~effort~, ~tailnet~, and ~package~.
+- The flake exports a home-manager module with options for ~enable~, ~session~, ~port~, ~effort~, ~configFile~, ~tailnet~, and ~package~. ~configFile~ is a string, not a Nix path: a path would copy the file into the store, and edits would not reach the service.
 - The module also puts the package on Robert's ~PATH~, for the CLI.
 - It runs the server as a systemd user service. The service must find ~herdr~, ~codex~ and ~ssh~, and use Robert's SSH config and Codex login.
 - Wire it into =/etc/nixos= for storm only:
   1. Add the flake input. The repo is private, so use an SSH URL.
-  2. Enable the module in storm's home configuration with ~session = "storm"~.
+  2. Enable the module in storm's home configuration with ~session = "storm"~, and set ~configFile~ to =config.yaml= in Robert's checkout.
   3. Show Robert the diff.
   4. Deploy only after he confirms.
 

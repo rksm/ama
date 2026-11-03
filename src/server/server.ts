@@ -32,6 +32,7 @@ import {
   listClosed,
   loadClosed,
 } from "./closed.ts";
+import { watchConfig } from "./config.ts";
 import {
   CONVERSATION_ACTIONS,
   type ConversationReader,
@@ -60,6 +61,8 @@ export interface DashboardOptions {
   effort: Effort;
   concurrency: number;
   stateDir: string;
+  /** config.yaml, which the server reloads when it changes. */
+  configFile: string;
   /** Accept requests that `tailscale serve` forwards from this tailnet user. */
   tailnet?: Tailnet;
 }
@@ -72,6 +75,9 @@ export async function startDashboard(options: DashboardOptions) {
   const closed = new ClosedList(await loadClosed(closedPath), closedSaver.save);
   const store = new Store(staleDays, targets, await loadSaved(file), closed);
   const { save, flushed } = saver(file, () => store.saved());
+  const stopConfig = watchConfig(options.configFile, (config, error) =>
+    store.setConfig(config, error),
+  );
   // Listens before the first snapshot, so it sees every agent arrive.
   const stopTracking = trackActivity(store, targets);
   const refresher = new Refresher(store, targets, {
@@ -105,6 +111,7 @@ export async function startDashboard(options: DashboardOptions) {
       for (const follower of followers) follower.stop();
       refresher.stop();
       stopTracking();
+      stopConfig();
       server.stop(true);
       await Promise.all([flushed(), closedSaver.flushed()]);
     },
@@ -363,6 +370,7 @@ function eventStream(
         }
       };
       send({ type: "state", state: store.state() });
+      send(store.configChange());
       unlisten = store.listen(send);
     },
     cancel() {
