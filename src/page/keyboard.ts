@@ -348,6 +348,12 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
   document.addEventListener("keydown", (e) => {
     // A key that a part of the page handled itself stays handled.
     if (e.defaultPrevented) return;
+    // The browser moves the focus off a closed dialog only at its next
+    // rendering, so a quick key would still go to the dialog's text field or
+    // the panel. And input events can come before the dialog's close event.
+    const focus = document.activeElement;
+    if (focus instanceof HTMLElement && focus.closest("dialog:not([open])"))
+      focus.blur();
     const name = keyName(e, isTextField(document.activeElement));
     if (!name) return;
     // An open popover, such as the overview's status menu, keeps all its

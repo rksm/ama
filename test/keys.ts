@@ -88,18 +88,26 @@ let base = "";
 const pane = { blocked: "", idle: "", other: "", closable: "" };
 
 /**
- * config.yaml's agent-commands for every check: each "agent" writes the
- * folder it runs in to <agent>.out in the session's temp dir. So the Start
- * checks run no real agent, and the rows stay as they are.
+ * config.yaml's agent-commands for every check. claude and codex write the
+ * folder they run in to <agent>.out in the session's temp dir, and pi runs
+ * a stand-in agent (see runStandIn in test/session.ts). So the Start checks
+ * run no real agent.
  */
 const CONFIG_FILE = join(session.dir, "config.yaml");
-const AGENT_COMMANDS = `agent-commands:\n${["claude", "codex", "pi"]
-  .map((agent) => `  ${agent}: pwd > ${join(session.dir, `${agent}.out`)}\n`)
-  .join("")}`;
+const PI_STAND_IN = join(session.dir, "pi.sh");
+const AGENT_COMMANDS = `agent-commands:
+  claude: pwd > ${join(session.dir, "claude.out")}
+  codex: pwd > ${join(session.dir, "codex.out")}
+  pi: exec bash ${PI_STAND_IN}
+`;
 
 beforeAll(async () => {
   await session.start();
   await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
+  await Bun.write(
+    PI_STAND_IN,
+    `exec -a pi bash -c 'while IFS= read -r line; do echo "got: $line"; done'\n`,
+  );
 
   // Both labels hold an "n", so a search for "n" hides no row.
   const workspace = async (label: string) => {
@@ -507,31 +515,47 @@ test("A starts an agent in a new workspace after the row's workspace, in the fol
   ).toBe("cxp");
 });
 
-test("a and a workspace header's + button start an agent in a new tab of the workspace", async () => {
+test("a and a workspace header's + button start an agent in a new tab, and its row gets selected", async () => {
   const frontend = pane.idle.split(":")[0] ?? "";
-  await js(
-    `document.querySelector('#rows tr.group [data-act="new-agent"][data-workspace="${frontend}"]').click()`,
-  );
+  await select(agentKey(pane.idle));
+  await press("a");
   await until(`document.getElementById("start-dialog").open`);
+  expect(await text("#start-title")).toBe("Start an agent in a new tab");
   expect(await text("#start-where")).toContain(`"frontend"`);
   expect(
     await js<boolean>(`document.getElementById("start-folder-field").hidden`),
   ).toBe(true);
   await press("C-g");
 
-  await select(agentKey(pane.idle));
-  await press("a");
-  await until(`document.getElementById("start-dialog").open`);
-  expect(await text("#start-title")).toBe("Start an agent in a new tab");
-  await press("p");
-  await waitFor(
-    async () => (await Bun.file(join(session.dir, "pi.out")).text()) !== "",
-    "pi's command in the new tab",
+  // TAB folds the group. The new agent's row unfolds it again.
+  await press("TAB");
+  await js(
+    `document.querySelector('#rows tr.group [data-act="new-agent"][data-workspace="${frontend}"]').click()`,
   );
+  await until(`document.getElementById("start-dialog").open`);
+  await press("p");
+  const others = Object.values(pane).map(agentKey);
+  await waitFor(
+    async () => {
+      const [key] = await selected();
+      return (
+        !!key?.startsWith(agentKey(`${frontend}:`)) && !others.includes(key)
+      );
+      // Herdr may take several seconds to see the stand-in.
+    },
+    "the new agent's row, selected",
+    25_000,
+  );
+  const [key = ""] = await selected();
+  const started = key.slice(agentKey("").length);
   const { tabs } = (await herdr("tab", "list", "--workspace", frontend))
     .result as { tabs: unknown[] };
   expect(tabs.length).toBe(2);
-});
+
+  // The other checks expect the four stand-ins.
+  await herdr("pane", "close", started);
+  await until(`!document.querySelector('${rowOf(started)}')`);
+}, 40_000);
 
 test("config.yaml's keys rebind the overview without a reload", async () => {
   // The dashboard reads this file. The server checks it each second, so

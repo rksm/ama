@@ -31,17 +31,23 @@ export async function post(
   body: object,
 ): Promise<string | undefined> {
   try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    if (res.ok) return undefined;
-    const reply = await res.json().catch(() => undefined);
-    return reply?.error ?? `HTTP ${res.status}`;
+    await postJson(url, body);
+    return undefined;
   } catch (err) {
-    return String(err);
+    return err instanceof Error ? err.message : String(err);
   }
+}
+
+/** POSTs a JSON body and returns the JSON reply. Throws with the server's error. */
+export async function postJson<T>(url: string, body: object): Promise<T> {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const reply = await res.json().catch(() => undefined);
+  if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
+  return reply;
 }
 
 export interface AgentPanel {

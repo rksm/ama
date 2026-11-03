@@ -38,7 +38,13 @@ import {
   when,
   workspaceFilterStands,
 } from "../view/view.ts";
-import { act, agentUrl, createAgentPanel, post } from "./agent-panel.ts";
+import {
+  act,
+  agentUrl,
+  createAgentPanel,
+  post,
+  postJson,
+} from "./agent-panel.ts";
 import { soloChip, toggleGroup } from "./clicks.ts";
 import {
   badge,
@@ -555,6 +561,7 @@ function render(animate = false): void {
   byId("footer").textContent =
     `Showing ${table.shown.length} of ${table.rows.length} agents.`;
   save();
+  selectStarted(table.rows, table.groups);
 }
 
 // Every change rebuilds the whole table. Nothing in it holds typed text: that
@@ -689,12 +696,7 @@ function openPanel(machine: string, pane: string): void {
 function closePanel(): void {
   panel = null;
   agentPanel.open(null);
-  const dialog = byId<HTMLDialogElement>("panel");
-  // The browser moves the focus off a closed dialog only at its next
-  // rendering, so a quick next key would still go to the panel.
-  const focus = document.activeElement;
-  if (focus instanceof HTMLElement && dialog.contains(focus)) focus.blur();
-  dialog.close();
+  byId<HTMLDialogElement>("panel").close();
 }
 
 /** Shows the panel's agent as it is now. Runs on every render. */
@@ -988,6 +990,8 @@ byId("banners").addEventListener("click", (e) => {
 
 const startDialog = byId<HTMLDialogElement>("start-dialog");
 const folderField = byId<HTMLInputElement>("start-folder");
+/** The data-key of the agent that the last start began, until its row gets selected, for a minute at most. */
+let started: { key: string; until: number } | null = null;
 /** Where the open Start dialog starts its agent: in a workspace's new tab, or in a new workspace after `after`. */
 let starting:
   | { machine: string; workspace: string }
@@ -1010,7 +1014,6 @@ function askStart(
   byId("start-where").textContent = where;
   byId("start-folder-field").hidden = folder === null;
   folderField.value = folder ?? "";
-  startDialog.returnValue = "";
   startDialog.showModal();
 }
 
@@ -1048,15 +1051,12 @@ function askNewWorkspace(): void {
   );
 }
 
-// The dialog's form closes it with the button's value: an agent, or
-// "cancel". Escape leaves the "" set above.
-startDialog.addEventListener("close", async () => {
-  // The browser moves the focus off a closed dialog only at its next
-  // rendering, so a quick next key would still type into the folder field.
-  if (document.activeElement === folderField) folderField.blur();
+// An agent's button submits the form, and so does RET in the folder field,
+// with the first agent. The submit comes at once. The dialog's close event
+// comes later, possibly after a quick key opened the dialog again.
+startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
+  const agent = (e.submitter as HTMLButtonElement | null)?.value;
   const start = starting;
-  starting = null;
-  const agent = startDialog.returnValue;
   if (!start || !agent || agent === "cancel") return;
   const machine = encodeURIComponent(start.machine);
   const [url, body] =
@@ -1070,10 +1070,44 @@ startDialog.addEventListener("close", async () => {
           { agent, folder: folderField.value.trim(), after: start.after },
         ];
   echo(`Starting ${agent}…`);
-  const error = await post(url, body);
-  if (error) byId("notice").textContent = `Starting ${agent} failed: ${error}`;
-  else echo(`Started ${agent}. Its row shows up once Herdr sees it.`);
+  try {
+    const { pane } = await postJson<{ pane: string }>(url, body);
+    started = {
+      key: `agent ${start.machine}/${pane}`,
+      until: Date.now() + 60_000,
+    };
+    echo(`Started ${agent}. Its row gets selected once Herdr sees it.`);
+    // The row may have come before the answer.
+    scheduleRender();
+  } catch (err) {
+    byId("notice").textContent =
+      `Starting ${agent} failed: ${(err as Error).message}`;
+  }
 });
+
+/**
+ * After a render: once Herdr sees the started agent, selects its row,
+ * unfolds its group, and scrolls to it. Filters that hide it leave the
+ * selection alone.
+ */
+function selectStarted(rows: Row[], groups: RowGroup[]): void {
+  if (!started) return;
+  const { key, until } = started;
+  const row = rows.find((r) => agentKey(r) === key);
+  if (!row && Date.now() < until) return;
+  started = null;
+  if (!row) return;
+  const group = groups.find((g) => g.rows.includes(row));
+  if (!group) {
+    echo("The filters hide the new agent");
+    return;
+  }
+  if (view.collapsed.includes(group.key)) {
+    view.collapsed = view.collapsed.filter((g) => g !== group.key);
+    render();
+  }
+  select(key, true);
+}
 
 /**
  * Asks the server for summaries. The SSE stream then shows their progress.
@@ -1404,7 +1438,7 @@ startKeys({
     closePanel();
     return true;
   },
-  // The Start dialog: an agent button's key starts it, but not in the
+  // The Start dialog: an agent button's key presses it, but not in the
   // folder field, where letters type. C-g cancels.
   // The Close dialog: y confirms, n and C-g cancel.
   dialogKey: (name) => {
@@ -1415,9 +1449,9 @@ startKeys({
         : startDialog.querySelector<HTMLButtonElement>(
             `button[data-key="${CSS.escape(name)}"]`,
           );
-      const answer = button?.value ?? (name === "C-g" ? "cancel" : "");
-      if (answer) startDialog.close(answer);
-      return answer !== "";
+      if (button) button.click();
+      else if (name === "C-g") startDialog.close();
+      return !!button || name === "C-g";
     }
     const answer =
       name === "y"
