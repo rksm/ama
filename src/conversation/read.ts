@@ -1,15 +1,12 @@
 // Reads an agent's conversation from its transcript, on this machine or over
 // SSH: the newest page, older pages, one line in full, and new lines as the
-// agent writes them. See BRIEF.org, "Agent conversation page".
+// agent writes them. See BRIEF.org, "Agent conversation page". It also holds
+// what every transcript read shares: the file lookup, the parser of each
+// format, and the script runner. The summaries' excerpt
+// (src/ai/transcript.ts) reads through them too.
 //
 // The server calls these functions; the page never names a file.
 
-import {
-  type Agent,
-  findTranscript,
-  runScript,
-  type Ssh,
-} from "../ai/transcript.ts";
 import { claudeItems } from "./claude.ts";
 import { codexItems } from "./codex.ts";
 import { clip, type Entry, type Item, largeItem } from "./entries.ts";
@@ -35,6 +32,14 @@ export interface Follower {
   ended: Promise<{ reason: string; fresh: boolean }>;
   stop(): void;
 }
+
+/** The field of a Herdr agent entry (`agent.list`) that the readers read. */
+export type Agent = { agent_session?: AgentSession | null };
+
+export type AgentSession = { agent: string; kind: string; value: string };
+
+/** The SSH command prefix for a remote machine, or null for this machine. */
+export type Ssh = readonly string[] | null;
 
 /** The items of one parsed line. `previous` is the parsed line before it, or undefined. */
 type Parse = (line: unknown, previous: unknown) => Item[];
@@ -328,15 +333,110 @@ export function readsTranscript(agent: Agent): boolean {
 /**
  * The agent's transcript: the script lines that set $f to its newest file,
  * or exit with 1 without one and 3 when it cannot be read, and the parser of
- * its lines. Null for an agent whose
- * transcript the dashboard does not read.
+ * its lines. Null for an agent whose transcript the dashboard does not read.
  */
-function transcript(agent: Agent): { find: string; parse: Parse } | null {
+export function transcript(
+  agent: Agent,
+): { find: string; parse: Parse } | null {
   const session = agent.agent_session;
   const parse = session && PARSERS[session.agent];
   if (!session || !parse) return null;
-  const find = findTranscript(session, "updates.jsonl");
+  const find = findTranscript(session);
   return find ? { find, parse } : null;
+}
+
+/**
+ * The script lines that set $f to the newest transcript file of `session`,
+ * or exit with 1, or with 3 when the user cannot read it. Null when the
+ * session reference fails the check, or when an ID names no place the
+ * dashboard knows. A Grok session is a folder of files: the readers read
+ * its updates.jsonl.
+ */
+export function findTranscript(session: AgentSession): string | null {
+  // Agents report their own session reference to Herdr, so check it: a path
+  // must be an absolute transcript path, and an ID must not leave its folder.
+  const { agent, kind, value } = session;
+  let paths: string[] | null = null;
+  if (kind === "path") {
+    if (value.startsWith("/") && value.endsWith(".jsonl")) {
+      paths = [shellQuote(value)];
+    }
+  } else if (!value.includes("/")) {
+    // Globs from the home folder. Pi reports a path instead of an ID.
+    const id = shellQuote(value);
+    switch (agent) {
+      case "claude":
+        paths = [`~/.claude/projects/*/${id}.jsonl`];
+        break;
+      case "codex":
+        paths = [
+          `~/.codex/sessions/*/*/*/rollout-*-${id}.jsonl`,
+          `~/.codex/archived_sessions/rollout-*-${id}.jsonl`,
+        ];
+        break;
+      case "grok":
+        paths = [`~/.grok/sessions/*/${id}/updates.jsonl`];
+        break;
+    }
+  }
+  if (!paths) return null;
+  return `f=$(ls -t ${paths.join(" ")} 2>/dev/null | head -n 1)
+[ -n "$f" ] || exit 1
+[ -r "$f" ] || { echo "cannot read $f" >&2; exit 3; }`;
+}
+
+/**
+ * Runs a transcript script here, or on a remote machine through `ssh`, and
+ * returns its output. The script exits with 1 when it finds no transcript:
+ * then the answer is null.
+ */
+export async function runScript(
+  script: string,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  // A stuck command would otherwise hold a refresh slot or a request for
+  // good. Every wait races this deadline: after a kill, a child of `sh`, or
+  // the shared SSH master of a remote machine, can keep the pipes open.
+  const deadline = AbortSignal.any([
+    AbortSignal.timeout(READ_TIMEOUT_MS),
+    ...(signal ? [signal] : []),
+  ]);
+  const proc = Bun.spawn([...(ssh ?? []), "sh", "-s"], {
+    stdin: new Blob([script]),
+    stdout: "pipe",
+    stderr: "pipe",
+    signal: deadline,
+  });
+  // Made after the spawn: a spawn that throws must not leave it unhandled.
+  const late = new Promise<never>((_, reject) =>
+    deadline.addEventListener("abort", () =>
+      reject(
+        new Error(
+          `reading the transcript took more than ${READ_TIMEOUT_MS / 1000} s, or the server stopped`,
+        ),
+      ),
+    ),
+  );
+  const output = Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+  ]);
+  const [text, stderr] = await Promise.race([output, late]);
+  const code = await Promise.race([proc.exited, late]);
+  if (code === 1) return null;
+  if (code !== 0) {
+    throw new Error(
+      `reading the transcript failed (${code}): ${stderr.trim()}`,
+    );
+  }
+  return text;
+}
+
+const READ_TIMEOUT_MS = 30_000;
+
+export function shellQuote(s: string): string {
+  return `'${s.replaceAll("'", `'\\''`)}'`;
 }
 
 /**

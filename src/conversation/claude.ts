@@ -5,7 +5,6 @@
 // bookkeeping: titles, modes, file history, API requests, hook summaries,
 // turn times.
 
-import { CLAUDE_INJECTED } from "../ai/transcript.ts";
 import { type Image, type Item, image } from "./entries.ts";
 
 type Content = string | Block[];
@@ -121,6 +120,13 @@ function assistantItems(e: Line, time: string | null): Item[] {
   });
 }
 
+// User lines that Claude Code writes itself: command output, shell escapes,
+// reminders, interruptions, messages from other Claude sessions, and the
+// summary after a compaction. A local command such as /copy or /model starts
+// with <command-name> and never reaches the agent.
+const INJECTED =
+  /^(<(task-notification|local-command-[a-z]+|bash-[a-z]+|system-reminder|command-name)>|\[Request interrupted|This session is being continued|Another Claude session sent a message)/;
+
 function userItems(e: Line, time: string | null): Item[] {
   const blocks = blocksOf(e.message?.content);
   const items: Item[] = [];
@@ -150,7 +156,7 @@ function userItems(e: Line, time: string | null): Item[] {
     // Newer versions mark who sent a prompt; older lines have no origin.
     e.isMeta ||
     (e.origin && e.origin.kind !== "human") ||
-    CLAUDE_INJECTED.test(text)
+    INJECTED.test(text)
   ) {
     items.push(context(text, time));
   } else if (text.startsWith("<command-message>")) {

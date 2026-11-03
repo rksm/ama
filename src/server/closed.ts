@@ -4,8 +4,12 @@
 // under /api/closed/<id>. See BRIEF.org, "Recently closed agents".
 
 import { join } from "node:path";
-import { findTranscript, runScript, shellQuote } from "../ai/transcript.ts";
-import { readsTranscript } from "../conversation/read.ts";
+import {
+  findTranscript,
+  readsTranscript,
+  runScript,
+  shellQuote,
+} from "../conversation/read.ts";
 import type { HerdrAgent, Target } from "../herdr/client.ts";
 import {
   type ClosedAgentJson,
@@ -240,9 +244,7 @@ export async function deletedTranscripts(
       const checks = entries.flatMap((e) => {
         const session = e.herdr.agent_session;
         const find =
-          e.target === target.id &&
-          session &&
-          findTranscript(session, "updates.jsonl");
+          e.target === target.id && session && findTranscript(session);
         return find ? [{ id: e.id, find }] : [];
       });
       if (!checks.length) return;

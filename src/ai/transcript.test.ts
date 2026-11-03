@@ -6,7 +6,6 @@ import { join } from "node:path";
 import {
   type Agent,
   buildExcerpt,
-  claudeMessages,
   type Message,
   readTranscript,
 } from "./transcript.ts";
@@ -157,10 +156,13 @@ test("pi: the active branch only", async () => {
   });
 });
 
-test("grok: typed prompts and replies, no times", async () => {
+test("grok: typed prompts and replies, without Grok's reminders", async () => {
+  // The fixture also holds thinking, a tool call and its result, and a
+  // reminder that Grok hides.
   const grok = agent("grok", "id", "44444444-4444-4444-8444-444444444444");
   expect(await readTranscript(grok, machine)).toEqual({
-    lastActivity: null,
+    // The last reply, not the turn's end after it.
+    lastActivity: "2026-10-31T10:02:00.000Z",
     excerpt: [
       "User:\nRename the config flag.",
       "Agent:\nI'll find the flag.",
@@ -207,16 +209,6 @@ test("a hostile session value does not run as shell code", async () => {
     });
   }
   expect(existsSync(`${marker}-1`) || existsSync(`${marker}-2`)).toBe(false);
-});
-
-test("claude: a prompt that only mentions a command tag stays as typed", () => {
-  const text = "Why keep <command-name>/copy</command-name> lines?";
-  const entry = {
-    type: "user",
-    origin: { kind: "human" },
-    message: { content: text },
-  };
-  expect(claudeMessages([entry]).map((m) => m.text)).toEqual([text]);
 });
 
 test("a failing remote command is an error, not a missing transcript", async () => {

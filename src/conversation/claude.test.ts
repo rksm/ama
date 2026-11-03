@@ -215,6 +215,18 @@ test("injected text is context, labeled by its leading tag", () => {
   ]);
 });
 
+test("a prompt that only mentions a command tag stays as typed", () => {
+  const text = "Why keep <command-name>/copy</command-name> lines?";
+  const line = {
+    type: "user",
+    origin: { kind: "human" },
+    message: { content: text },
+  };
+  expect(claudeItems(line, undefined)).toMatchObject([
+    { kind: "prompt", text },
+  ]);
+});
+
 test("an attachment's text is context, labeled by its type", () => {
   expect(items("hook-success")).toEqual([
     {

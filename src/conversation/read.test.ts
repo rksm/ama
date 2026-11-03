@@ -9,9 +9,9 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Agent } from "../ai/transcript.ts";
 import type { Entry } from "./entries.ts";
 import {
+  type Agent,
   follow,
   lineEntries,
   newestPage,
@@ -34,12 +34,7 @@ beforeAll(async () => {
 afterAll(() => rm(home, { recursive: true }));
 
 function pi(path: string): Agent {
-  return {
-    agent: "pi",
-    agent_session: { agent: "pi", kind: "path", value: path },
-    pane_id: "w1:p1",
-    agent_status: "idle",
-  };
+  return { agent_session: { agent: "pi", kind: "path", value: path } };
 }
 
 /** A Pi prompt line. Each line's parent is the line before, so no branch changes. */
@@ -164,8 +159,6 @@ test("offsets that do not start a line get nothing", async () => {
 
 test("an agent without a readable transcript gets null", async () => {
   const claude = (value: string): Agent => ({
-    ...pi(""),
-    agent: "claude",
     agent_session: { agent: "claude", kind: "id", value },
   });
   // A file that is not a transcript, though it reads like one.
@@ -173,8 +166,8 @@ test("an agent without a readable transcript gets null", async () => {
   await writeFile(notes, `${piLine(0, "one")}\n`);
   // The dashboard does not read these agents' transcripts.
   const unread: Agent[] = [
-    { ...pi(""), agent_session: null },
-    { ...pi(""), agent_session: { agent: "vim", kind: "id", value: "x" } },
+    { agent_session: null },
+    { agent_session: { agent: "vim", kind: "id", value: "x" } },
     pi("relative/session.jsonl"),
     pi(notes),
     claude("../escape"),
@@ -228,8 +221,6 @@ test("finds a Claude transcript by its session ID", async () => {
   });
   await writeFile(join(dir, `${id}.jsonl`), `${line}\n`);
   const agent: Agent = {
-    ...pi(""),
-    agent: "claude",
     agent_session: { agent: "claude", kind: "id", value: id },
   };
   const page = await newestPage(agent, machine);

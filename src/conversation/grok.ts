@@ -23,7 +23,11 @@ type Update = {
   rawInput?: Record<string, unknown>;
   rawOutput?: unknown;
   status?: string;
-  _meta?: { "x.ai/tool"?: { name?: string }; backend?: boolean };
+  _meta?: {
+    "x.ai/tool"?: { name?: string };
+    backend?: boolean;
+    hideFromScrollback?: boolean;
+  };
   // turn_completed
   stop_reason?: string;
   agent_result?: string;
@@ -68,9 +72,14 @@ export function grokItems(line: unknown, _previous: unknown): Item[] {
 
   switch (u.sessionUpdate) {
     case "user_message_chunk":
-      return text
-        ? [{ kind: "prompt", text, queued: false, images: [], time }]
-        : [];
+      if (!text) return [];
+      // Grok hides the messages it writes itself, such as a reminder that a
+      // background task finished.
+      if (u._meta?.hideFromScrollback) {
+        const label = text.match(/^<([a-z-]+)[\s>]/)?.[1] ?? "context";
+        return [{ kind: "context", label, text, time }];
+      }
+      return [{ kind: "prompt", text, queued: false, images: [], time }];
     case "agent_message_chunk":
       return text ? [{ kind: "reply", text, final: true, time }] : [];
     case "agent_thought_chunk":

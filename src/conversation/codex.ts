@@ -20,6 +20,20 @@
 
 import { type Image, type Item, image, imageFromUrl } from "./entries.ts";
 
+/**
+ * Text in every line that can make a prompt or a reply: a legacy
+ * user_message or agent_message event, or a UserMessage, AgentMessage, or
+ * Plan item. Tool output fills most of a long rollout, so a read that needs
+ * only the messages keeps the lines that hold one of these.
+ */
+export const MESSAGE_LINES = [
+  '"type":"user_message"',
+  '"type":"agent_message"',
+  '"type":"UserMessage"',
+  '"type":"AgentMessage"',
+  '"type":"Plan"',
+];
+
 type Line = {
   timestamp?: string;
   ordinal?: number;

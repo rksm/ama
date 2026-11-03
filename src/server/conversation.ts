@@ -15,14 +15,15 @@
 // See BRIEF.org, "Agent conversation page".
 
 import type { Server } from "bun";
-import type { Agent, Ssh } from "../ai/transcript.ts";
 import type { Entry } from "../conversation/entries.ts";
 import type {
+  Agent,
   follow,
   lineEntries,
   newestPage,
   olderPage,
   readsTranscript,
+  Ssh,
 } from "../conversation/read.ts";
 import { errorMessage, type Target } from "../herdr/client.ts";
 import { findMachine } from "../view/view.ts";
