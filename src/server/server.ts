@@ -24,6 +24,7 @@ import {
   errorResponse,
   type Tailnet,
 } from "./checks.ts";
+import { Cleaner } from "./cleanup.ts";
 import {
   ClosedList,
   closedFile,
@@ -84,6 +85,7 @@ export async function startDashboard(options: DashboardOptions) {
     concurrency,
     save,
   });
+  const cleaner = new Cleaner(store, herdr);
   const followers = targets.map((target) =>
     follow(target, store, herdr, {
       pollMs: target.ssh ? 10_000 : 2_000,
@@ -97,6 +99,7 @@ export async function startDashboard(options: DashboardOptions) {
     refresher,
     targets,
     actions: herdr,
+    cleaner,
     conversations: transcripts,
     save,
     closed,
@@ -108,6 +111,7 @@ export async function startDashboard(options: DashboardOptions) {
     async stop() {
       for (const follower of followers) follower.stop();
       refresher.stop();
+      cleaner.stop();
       stopTracking();
       stopConfig();
       server.stop(true);
@@ -127,6 +131,8 @@ export interface ServeOptions {
   targets: herdr.Target[];
   /** The Herdr calls of the agent actions. */
   actions: ActionClient;
+  /** The pending close-and-cleanups. */
+  cleaner: Cleaner;
   /** The transcript reads of the conversation routes. */
   conversations: ConversationReader;
   /** Saves the store's summaries and statuses set by hand. */
@@ -148,6 +154,7 @@ export function serve(options: ServeOptions): Server<undefined> {
     refresher,
     targets,
     actions,
+    cleaner,
     conversations,
     save,
     closed,
@@ -192,7 +199,14 @@ export function serve(options: ServeOptions): Server<undefined> {
               targets,
               conversations,
             )
-          : handleAgentRequest(req, req.params, store, targets, actions)),
+          : handleAgentRequest(
+              req,
+              req.params,
+              store,
+              targets,
+              actions,
+              cleaner,
+            )),
       // Bun picks this route over the one above for /status.
       "/api/agents/:machine/:pane/status": (req, server) =>
         checkHost(req, server.port, tailnet) ??

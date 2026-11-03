@@ -44,6 +44,15 @@ export interface StoredLine {
 /** A refresh of one agent or one workspace line: waiting for a slot, or running. */
 export type Progress = "queued" | "running";
 
+/**
+ * A close-and-cleanup that waits for the agent's cleanup: see cleanup.ts.
+ * `checking` while Codex judges the cleanup, `error` after a failed check.
+ */
+export interface Cleanup {
+  checking: boolean;
+  error: string | null;
+}
+
 /** A status that Robert sets by hand. The agent's next summary replaces it. */
 export type ManualStatus = AgentSummary["status"];
 
@@ -94,6 +103,8 @@ export interface AgentView {
   manualStatus: ManualStatus | null;
   /** Robert silenced the agent, and it did nothing since. */
   silenced: boolean;
+  /** A pending close-and-cleanup. */
+  cleanup: Cleanup | null;
   /** The agent did something after its summary ran. */
   outdated: boolean;
   progress: Progress | null;
@@ -209,6 +220,8 @@ export class Store {
   private readonly lines: Map<string, StoredLine>;
   private readonly manualStatuses: Map<string, ManualStatus>;
   private readonly silences: Map<string, Silence>;
+  /** Pending close-and-cleanups, by summary key. cleanup.ts keeps them. */
+  private readonly cleanups = new Map<string, Cleanup>();
   /** Runs and failures, by summary key or line key. */
   private readonly progress = new Map<string, Progress>();
   private readonly errors = new Map<string, string>();
@@ -364,6 +377,12 @@ export class Store {
   setProgress(key: string, progress: Progress | null): void {
     if (progress) this.progress.set(key, progress);
     else this.progress.delete(key);
+    this.rebuild(key);
+  }
+
+  setCleanup(key: string, cleanup: Cleanup | null): void {
+    if (cleanup) this.cleanups.set(key, cleanup);
+    else this.cleanups.delete(key);
     this.rebuild(key);
   }
 
@@ -549,6 +568,7 @@ export class Store {
       summary,
       manualStatus: this.manualStatuses.get(key) ?? null,
       silenced: this.silences.has(key),
+      cleanup: this.cleanups.get(key) ?? null,
       outdated: isOutdated(summary, lastActivity, herdr.state_change_seq),
       progress: this.progress.get(key) ?? null,
       error: this.errors.get(key) ?? null,

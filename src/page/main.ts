@@ -243,14 +243,27 @@ function rowHtml(row: Row, group: string): string {
         outdated,
       )
     : `<span class="muted">not summarized</span>`;
-  const failed = error
-    ? `<div class="error">Refresh failed: ${esc(error)}</div>`
+  const { cleanup } = row.agent;
+  const failed = `${error ? `<div class="error">Refresh failed: ${esc(error)}</div>` : ""}${cleanup?.error ? `<div class="error">Cleanup check failed: ${esc(cleanup.error)}</div>` : ""}`;
+  const cleaning = cleanup
+    ? `<span class="tag" title="The agent closes once its cleanup is done">${cleanup.checking ? "checking cleanup" : "cleaning up"}</span>`
     : "";
   const date =
     row.date === null
       ? `<span class="muted">—</span>`
       : `${when(row.date)}<br><span class="age">${age(row.date, Date.now())}</span>`;
   const ids = `data-id="${esc(`${row.target.id}/${herdr.pane_id}`)}" data-machine="${esc(row.target.id)}" data-pane="${esc(herdr.pane_id)}"`;
+  const cleanupButton = cleanup
+    ? iconButton(
+        "close",
+        "Cancel the cleanup's close and keep this agent",
+        `data-act="cancel-cleanup" ${ids}`,
+      )
+    : iconButton(
+        "broom",
+        "Clean up this agent, then close it",
+        `data-act="cleanup" ${ids}`,
+      );
   const answerOrPrompt =
     herdr.agent_status === "blocked"
       ? "Answer this agent's question"
@@ -267,13 +280,13 @@ function rowHtml(row: Row, group: string): string {
   const you: readonly Status[] = PRESETS.you;
   const waiting = you.includes(row.status) ? " data-waiting" : "";
   return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}>
-    <td data-label="Status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" popovertarget="status-menu" data-act="status" ${ids}>${STATUS[row.status].label}</button><span class="tag" title="Herdr state">${esc(herdr.agent_status)}</span>${row.agent.manualStatus && !row.agent.silenced ? setByHand("The next summary replaces it") : ""}</td>
+    <td data-label="Status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" popovertarget="status-menu" data-act="status" ${ids}>${STATUS[row.status].label}</button><span class="tag" title="Herdr state">${esc(herdr.agent_status)}</span>${row.agent.manualStatus && !row.agent.silenced ? setByHand("The next summary replaces it") : ""}${cleaning}</td>
     <td data-label="Workspace">${esc(row.workspaceLabel)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}${row.agent.tabLabel ? `<span class="tab" title="Tab">${esc(row.agent.tabLabel)}</span>` : ""}</td>
     <td data-label="Pane" class="pane">${copyButton("copy-pane", id, "Copy pane ID", herdr.pane_id, `<code>${esc(herdr.pane_id)}</code>`)}${sessionLine}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}</td>
     <td data-label="What it works on">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}</td>
     <td data-label="Last activity" class="when">${date}${stale ? `<span class="tag">stale</span>` : ""}</td>
     <td data-label="State and next step" class="note">${note}${failed}</td>
-    <td data-label="Actions" class="actions">${iconButton("focus", "Focus this agent in Herdr", `data-act="focus" ${ids}`)} ${iconButton("prompt", answerOrPrompt, `data-act="open" ${ids}`)} ${refreshButton("Refresh this agent's summary", progress, `data-act="refresh" ${ids}`)} ${iconButton("power", "Close this agent", `data-act="close" ${ids}`)}</td>
+    <td data-label="Actions" class="actions">${iconButton("focus", "Focus this agent in Herdr", `data-act="focus" ${ids}`)} ${iconButton("prompt", answerOrPrompt, `data-act="open" ${ids}`)} ${refreshButton("Refresh this agent's summary", progress, `data-act="refresh" ${ids}`)} ${cleanupButton} ${iconButton("power", "Close this agent", `data-act="close" ${ids}`)}</td>
   </tr>`;
 }
 
@@ -732,7 +745,9 @@ byId("rows").addEventListener("click", (e) => {
   }
   if (!pane) return;
   if (action === "open") return openPanel(machine, pane);
-  if (action === "close") return askClose(machine, pane);
+  if (action === "close") return askClose(machine, pane, "close");
+  if (action === "cleanup") return askClose(machine, pane, "cleanup");
+  if (action === "cancel-cleanup") return cancelCleanup(machine, pane);
   if (action === "refresh") {
     return refresh({ scope: "agent", machine, pane_id: pane });
   }
@@ -849,14 +864,26 @@ async function unsilenceAll(): Promise<void> {
 // ---------------------------------------------------------------------------
 // Closing an agent ends its process, so a click only asks. The dialog names
 // what goes, and the server closes the pane only while it holds that agent.
+// A close-and-cleanup confirms in the same dialog: the server sends the agent
+// "/cleanup" and closes it once the cleanup is done (src/server/cleanup.ts).
 
 const closeDialog = byId<HTMLDialogElement>("close-dialog");
+type CloseMode = "close" | "cleanup";
 /** The agent the open close dialog asks about. */
-let closing: { machine: string; pane: string; plan: ClosePlan } | null = null;
+let closing: {
+  machine: string;
+  pane: string;
+  plan: ClosePlan;
+  mode: CloseMode;
+} | null = null;
 /** Counts close requests. A slow answer for an earlier click opens no dialog. */
 let closeAsks = 0;
 
-async function askClose(machine: string, pane: string): Promise<void> {
+async function askClose(
+  machine: string,
+  pane: string,
+  mode: CloseMode,
+): Promise<void> {
   const ask = ++closeAsks;
   let plan: ClosePlan | undefined;
   let error: string | undefined;
@@ -873,7 +900,17 @@ async function askClose(machine: string, pane: string): Promise<void> {
     byId("notice").textContent = `Close failed: ${error}`;
     return;
   }
-  closing = { machine, pane, plan };
+  closing = { machine, pane, plan, mode };
+  const cleanup = mode === "cleanup";
+  byId("close-title").textContent = cleanup
+    ? "Clean up and close this agent?"
+    : "Close this agent?";
+  byId("close-intro").textContent = cleanup
+    ? "It gets /cleanup first. Once its cleanup is done, its process ends. This closes:"
+    : "Its process ends. This closes:";
+  const confirm = byId<HTMLButtonElement>("close-confirm");
+  confirm.value = mode;
+  confirm.textContent = cleanup ? "Clean up and close" : "Close";
   // On storm nearly every agent is "claude", so the dialog names the agent
   // by its work, its workspace, and its tab, as the row shows them.
   const target = targets.get(machine);
@@ -881,12 +918,22 @@ async function askClose(machine: string, pane: string): Promise<void> {
   byId("close-work").textContent = plan.work ?? plan.title ?? "";
   byId("close-where").textContent =
     `The ${who} in workspace "${plan.workspaceLabel ?? "?"}", tab "${plan.tabLabel ?? "?"}", pane ${plan.pane} on ${target?.info.label ?? machine}.`;
+  // The cleanup often closes the workspace's other tabs, so the tab and the
+  // workspace can go with the pane although they would not go now.
   const items = [`its pane ${plan.pane}`];
   if (plan.tab)
     items.push(`tab "${plan.tabLabel}", since the pane is its only pane`);
+  else if (cleanup)
+    items.push(
+      `tab "${plan.tabLabel}", if the cleanup leaves the pane alone in it`,
+    );
   if (plan.workspace)
     items.push(
       `workspace "${plan.workspaceLabel}", since the tab is its last tab`,
+    );
+  else if (cleanup)
+    items.push(
+      `workspace "${plan.workspaceLabel}", if the cleanup leaves the tab alone in it`,
     );
   byId("close-items").innerHTML = items
     .map((item) => `<li>${esc(item)}</li>`)
@@ -895,23 +942,35 @@ async function askClose(machine: string, pane: string): Promise<void> {
   closeDialog.showModal();
 }
 
-// The dialog's form closes it with the button's value: "close" from Close,
-// "cancel" from Cancel. Escape leaves the "" set above.
+// The dialog's form closes it with the button's value: the mode from the
+// confirm button, "cancel" from Cancel. Escape leaves the "" set above.
 closeDialog.addEventListener("close", async () => {
   const asked = closing;
   closing = null;
-  if (!asked || closeDialog.returnValue !== "close") return;
-  const { machine, pane, plan } = asked;
+  if (!asked || closeDialog.returnValue !== asked.mode) return;
+  const { machine, pane, plan, mode } = asked;
   // What the dialog named. The server closes only while this still holds.
   const { agent, session, tab, workspace } = plan;
-  const error = await act(machine, pane, "close", {
+  const error = await act(machine, pane, mode, {
     agent,
     session,
     tab,
     workspace,
   });
-  if (error) byId("notice").textContent = `Closing ${pane} failed: ${error}`;
+  if (error) {
+    byId("notice").textContent =
+      `${mode === "cleanup" ? "Cleaning up" : "Closing"} ${pane} failed: ${error}`;
+  } else if (mode === "cleanup") {
+    echo(`Sent /cleanup to ${pane}. It closes once its cleanup is done.`);
+  }
 });
+
+/** Ends the wait of a close-and-cleanup. The agent stays open. */
+async function cancelCleanup(machine: string, pane: string): Promise<void> {
+  const error = await act(machine, pane, "cancel-cleanup");
+  if (error) byId("notice").textContent = `Cancelling failed: ${error}`;
+  else echo(`${pane} stays open`);
+}
 
 // Hiding a banner only hides the banner. The machine's agents and the machine filter stay.
 byId("banners").addEventListener("click", (e) => {
@@ -1097,7 +1156,14 @@ const RUN: Run<typeof OVERVIEW> = {
   "status-in_progress": () => setSelectedStatus("in_progress"),
   "status-done": () => setSelectedStatus("done"),
   "status-silenced": () => setSelectedStatus("silenced"),
-  close: () => withAgent((r) => askClose(r.target.id, r.agent.herdr.pane_id)),
+  close: () =>
+    withAgent((r) => askClose(r.target.id, r.agent.herdr.pane_id, "close")),
+  "close-and-cleanup": () =>
+    withAgent((r) =>
+      r.agent.cleanup
+        ? cancelCleanup(r.target.id, r.agent.herdr.pane_id)
+        : askClose(r.target.id, r.agent.herdr.pane_id, "cleanup"),
+    ),
   "copy-pane": () =>
     withAgent((r) => copy(r.agent.herdr.pane_id, copyButtonOf("copy-pane"))),
   "copy-session": () =>
@@ -1232,15 +1298,19 @@ startKeys({
     closePanel();
     return true;
   },
-  // The Close dialog: y closes, n and C-g cancel.
+  // The Close dialog: y confirms, n and C-g cancel.
   dialogKey: (name) => {
     const answer =
-      name === "y" ? "close" : name === "n" || name === "C-g" ? "cancel" : "";
+      name === "y"
+        ? (closing?.mode ?? "")
+        : name === "n" || name === "C-g"
+          ? "cancel"
+          : "";
     if (answer) closeDialog.close(answer);
     return answer !== "";
   },
   paletteEntries,
-  helpNote: "In the Close dialog, y closes and n cancels.",
+  helpNote: "In the Close dialog, y confirms and n cancels.",
 });
 // The keys of the last load, until the server sends config.yaml's.
 bindKeys(savedKeys("overview"));

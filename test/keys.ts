@@ -495,6 +495,22 @@ test("S d sets an agent's status, S s on a workspace header silences its agents,
   ).toBe(true);
 });
 
+// Only asks: a confirmed cleanup would prompt the stand-in and call Codex.
+test("K asks before it cleans up and closes an agent, and n cancels", async () => {
+  await select(agentKey(pane.closable));
+  await press("K");
+  await until(`document.getElementById("close-dialog").open`);
+  expect(await text("#close-title")).toBe("Clean up and close this agent?");
+  expect(await text("#close-confirm")).toBe("Clean up and close");
+  await press("n");
+  expect(await isOpen("close-dialog")).toBe(false);
+  expect(
+    await js<boolean>(
+      `!!document.querySelector('${rowOf(pane.closable)} [data-act="cleanup"]')`,
+    ),
+  ).toBe(true);
+});
+
 // Runs last: the other tests expect all four stand-ins.
 test("k asks before it closes an agent: n cancels, y closes", async () => {
   const key = agentKey(pane.closable);

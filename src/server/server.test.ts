@@ -6,6 +6,7 @@ import type { AgentSummary } from "../ai/summary.ts";
 import type { HerdrAgent, Target } from "../herdr/client.ts";
 import type { AgentsJson } from "../view/view.ts";
 import type { ActionClient } from "./actions.ts";
+import { Cleaner } from "./cleanup.ts";
 import { ClosedList } from "./closed.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
 import type { ConversationReader } from "./conversation.ts";
@@ -105,6 +106,7 @@ function setup(waitMs = 5_000) {
     refresher,
     targets: [local, remote],
     actions: {} as ActionClient,
+    cleaner: new Cleaner(store, {} as ActionClient),
     conversations: {} as ConversationReader,
     save: () => saves.count++,
     closed: new ClosedList([]),
@@ -239,6 +241,8 @@ test("every route with data refuses another Host", async () => {
     ["/api/agents/local/w1:p1/status", "POST"],
     ["/api/workspaces/local/w1/status", "POST"],
     ["/api/unsilence", "POST"],
+    ["/api/agents/local/w1:p1/cleanup", "POST"],
+    ["/api/agents/local/w1:p1/cancel-cleanup", "POST"],
     ["/api/agents/local/w1:p1/live", "GET"],
     ["/api/agents/local/w1:p1/conversation?before=0", "GET"],
     ["/api/agents/local/w1:p1/entry?at=0", "GET"],

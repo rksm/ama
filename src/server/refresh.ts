@@ -1,5 +1,6 @@
 // Refreshes: the AI summaries that Robert asks for with a Refresh button.
-// They are the only path to Codex.
+// They and the checks of a close-and-cleanup (cleanup.ts) are the only paths
+// to Codex.
 //
 // A refresh takes its agents from the store, so hidden sub-agents never
 // take part. Each agent's job first reads its transcript, which brings its
@@ -76,6 +77,15 @@ export class UnknownTarget extends Error {}
 /** A refresh while config.yaml turns the summaries off. */
 export class SummariesOff extends Error {}
 
+export const SUMMARIES_OFF =
+  "AI summaries are off: config.yaml sets summaries.provider to none";
+
+/** config.yaml's Codex settings as they are now, or null while it turns the summaries off. */
+export function codexOptions(store: Store): CodexOptions | null {
+  const { provider, ...codex } = store.getConfig().summaries;
+  return provider === "codex" ? codex : null;
+}
+
 export interface RefreshOptions {
   client: RefreshClient;
   concurrency: number;
@@ -106,11 +116,7 @@ export class Refresher {
    * promise that resolves when its agents and workspace lines are done.
    */
   refresh(request: RefreshRequest): { queued: number; done: Promise<void> } {
-    if (!this.codex()) {
-      throw new SummariesOff(
-        "AI summaries are off: config.yaml sets summaries.provider to none",
-      );
-    }
+    if (!this.codex()) throw new SummariesOff(SUMMARIES_OFF);
     const { agents, workspaces } = this.plan(request);
     const force = request.force || request.scope === "agent";
     let queued = 0;
@@ -357,8 +363,7 @@ export class Refresher {
 
   /** How Codex runs now, from config.yaml, or null while the summaries are off. */
   private codex(): CodexOptions | null {
-    const { provider, ...codex } = this.store.getConfig().summaries;
-    return provider === "codex" ? codex : null;
+    return codexOptions(this.store);
   }
 
   private workspaceLabel(targetId: string, workspaceId: string): string {

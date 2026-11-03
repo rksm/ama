@@ -51,6 +51,7 @@ keys:
     status-done: [S d]
     status-silenced: [S s]
     close: [k]
+    close-and-cleanup: [K]
     copy-pane: [w]
     copy-session: [W]
     open-link: [o]

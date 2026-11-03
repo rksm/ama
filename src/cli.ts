@@ -356,7 +356,8 @@ function statusCell(agent: AgentJson): string {
       : agent.progress === "queued"
         ? ", queued"
         : "";
-  return `${label}${herdr}${manual}${progress}`;
+  const cleanup = agent.cleanup ? ", cleaning up before close" : "";
+  return `${label}${herdr}${manual}${progress}${cleanup}`;
 }
 
 function agentCell(agent: AgentJson): string {

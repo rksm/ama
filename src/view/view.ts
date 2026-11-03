@@ -10,6 +10,7 @@ import type { Link } from "../ai/summary.ts";
 import type { AgentSession } from "../herdr/client.ts";
 import type {
   AgentView,
+  Cleanup,
   ManualStatus,
   Progress,
   State,
@@ -578,6 +579,8 @@ export interface AgentJson {
   status: Status;
   /** The status Robert set by hand, until the agent's next summary. */
   manualStatus: ManualStatus | null;
+  /** A close-and-cleanup that waits for the agent's cleanup. */
+  cleanup: Cleanup | null;
   herdrStatus: string;
   /** The terminal title. Claude sets it to the session's topic. */
   title: string | null;
@@ -699,6 +702,7 @@ function agentJson(row: Row): AgentJson {
     agent: herdr.agent ?? null,
     status: row.status,
     manualStatus: row.agent.manualStatus,
+    cleanup: row.agent.cleanup,
     herdrStatus: herdr.agent_status,
     title: herdr.terminal_title_stripped || null,
     session: sessionJson(herdr.agent_session),

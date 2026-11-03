@@ -207,6 +207,11 @@ export const OVERVIEW = [
         keys: ["S s"],
       },
       { name: "close", label: "Close the agent", keys: ["k"] },
+      {
+        name: "close-and-cleanup",
+        label: "Clean up the agent, then close it, or cancel that",
+        keys: ["K"],
+      },
       { name: "copy-pane", label: "Copy the pane ID", keys: ["w"] },
       { name: "copy-session", label: "Copy the session ID", keys: ["W"] },
       { name: "open-link", label: "Open the summary's link", keys: ["o"] },

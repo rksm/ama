@@ -1,7 +1,8 @@
-// Asks Codex for a short summary of one agent or one workspace. Each call
-// is an isolated `codex exec` run: no user config (and so no hooks or MCP
-// servers), no plugins or MCP features, no saved session, a read-only
-// sandbox, no HERDR_* variables, and a temporary working directory.
+// Asks Codex for a short summary of one agent or one workspace, and whether
+// an agent finished its cleanup. Each call is an isolated `codex exec` run:
+// no user config (and so no hooks or MCP servers), no plugins or MCP
+// features, no saved session, a read-only sandbox, no HERDR_* variables, and
+// a temporary working directory.
 
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -213,6 +214,60 @@ export function checkWorkspaceLine(output: unknown): string {
     );
   }
   return line.trim();
+}
+
+export const CLEANUP_STATES = ["CLEANUP_DONE", "CLEANUP_IN_PROGRESS"] as const;
+export type CleanupState = (typeof CLEANUP_STATES)[number];
+
+const CLEANUP_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["state"],
+  properties: { state: { type: "string", enum: CLEANUP_STATES } },
+};
+
+export type CleanupInput = Pick<SummaryInput, "agent" | "text" | "from">;
+
+/** Whether the agent finished the cleanup that Robert's "/cleanup" prompt started. */
+export async function classifyCleanup(
+  input: CleanupInput,
+  codex: CodexOptions,
+  signal?: AbortSignal,
+): Promise<CleanupState> {
+  const output = await runCodex(
+    cleanupPrompt(input),
+    CLEANUP_SCHEMA,
+    codex,
+    signal,
+  );
+  const state = (output as { state?: unknown } | null)?.state;
+  if (!CLEANUP_STATES.includes(state as CleanupState)) {
+    throw new Error(
+      `Codex output does not match the schema: ${JSON.stringify(output)}`,
+    );
+  }
+  return state as CleanupState;
+}
+
+export function cleanupPrompt({ agent, text, from }: CleanupInput) {
+  return `Robert sent a coding agent the prompt "/cleanup". His dashboard closes the agent once the cleanup is done. Answer from the text below only. Do not run commands.
+
+The cleanup skill first asks the agent's workers, other agents that it supervises, to clean up. It waits for their reports and closes them. Then it removes temporary files, worktrees, and other resources, and it ends with a report of what it removed and kept. While it waits for its workers, the agent can sit at its input prompt with no turn running. A worker's report can arrive as a new prompt.
+
+state:
+- CLEANUP_DONE: the agent finished the cleanup that the latest "/cleanup" prompt started. Its last reply is the cleanup report, failures included, and it waits for no worker and asks Robert nothing.
+- CLEANUP_IN_PROGRESS: anything else: the cleanup has not started or not ended, the agent waits for workers, it asks a question, or the text does not show the end of the cleanup. When in doubt, answer CLEANUP_IN_PROGRESS: a close that comes too early stops the workers' cleanup.
+
+Herdr state is what Herdr sees in the terminal now: working (the agent runs a turn), blocked (an approval or question dialog is open), idle or done (the agent waits for input), or unknown.
+
+Agent: ${agent.agent ?? "unknown"}
+Directory: ${agent.cwd ?? "unknown"}
+Herdr state: ${agent.agent_status}
+
+${from === "transcript" ? 'Recent messages, oldest first. "[…]" marks left-out parts.' : "Recent terminal text of the agent's pane:"}
+-----
+${text}
+-----`;
 }
 
 const CODEX_TIMEOUT_MS = 180_000;

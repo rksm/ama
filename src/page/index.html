@@ -104,11 +104,12 @@
         <strong id="close-title">Close this agent?</strong>
         <p id="close-work" class="close-work"></p>
         <p id="close-where" class="muted"></p>
-        <p>Its process ends. This closes:</p>
+        <p id="close-intro">Its process ends. This closes:</p>
         <ul id="close-items"></ul>
         <div class="panel-row">
           <button type="submit" value="cancel" autofocus>Cancel</button>
-          <button type="submit" value="close" class="danger">Close</button>
+          <!-- main.ts sets its value and label: Close, or Clean up and close. -->
+          <button type="submit" id="close-confirm" value="close" class="danger">Close</button>
         </div>
       </form>
     </dialog>
