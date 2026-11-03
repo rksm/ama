@@ -357,13 +357,28 @@ test("a click selects its row, and the selection survives a live update", async 
   await session.reportAgent(pane.other, "omp", "idle");
 });
 
-test("Back from the conversation page selects the row again", async () => {
-  await select(agentKey(pane.other));
-  await press("v");
-  await until(`location.pathname !== "/"`);
-  await js("history.back()");
-  await until(`!!document.querySelector('${rowOf(pane.other)}.selected')`);
-  expect(await selected()).toEqual([agentKey(pane.other)]);
+test("Back from the conversation page selects the row again, and scrolls to where it was", async () => {
+  // A short window, so the page scrolls.
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width: 900,
+    height: 250,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  try {
+    await select(agentKey(pane.other));
+    await js("scrollTo(0, document.documentElement.scrollHeight)");
+    const bottom = await js<number>("scrollY");
+    expect(bottom).toBeGreaterThan(0);
+    await press("v");
+    await until(`location.pathname !== "/"`);
+    await js("history.back()");
+    await until(`!!document.querySelector('${rowOf(pane.other)}.selected')`);
+    expect(await selected()).toEqual([agentKey(pane.other)]);
+    expect(await js<number>("scrollY")).toBe(bottom);
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
 });
 
 test("C-c on selected text stays with the browser, and C-c C-c and C-RET send a prompt", async () => {

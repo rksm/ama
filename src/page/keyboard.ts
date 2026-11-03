@@ -1,7 +1,8 @@
 // The keys on a page: the DOM side of keys.ts. A page calls startKeys once,
 // with its binding table, its commands, and the CSS selector of its items.
 // This module then runs what every page shares: the keydown listener with
-// its contexts, the pending prefix and C-u, the selected item, the echo area,
+// its contexts, the pending prefix and C-u, the selected item and the page's
+// place (the selection and the scroll position after Back), the echo area,
 // the help (?), the palette (M-x), and cancel (C-g, ESC). It adds the echo
 // area and the help to the page, so no page holds their markup. It also
 // holds openLinks, the "o" of two pages. See BRIEF.org, "Keyboard".
@@ -101,23 +102,48 @@ export function openLinks(summaryLinks: Link[]): void {
 
 /** The CSS selector of the page's items, from startKeys. */
 let itemSelector = "";
-/**
- * Where select keeps the selection: per tab and per page, so that the page
- * selects the same item again when Robert comes back to it, by the browser's
- * Back or by a link.
- */
-const SAVED_SELECTION = `herdr-dashboard-selected ${location.pathname}`;
-/** The selected item's data-key. */
-let selected = savedSelection();
 
-function savedSelection(): string | undefined {
+/**
+ * The page's place: the selected item and the window's scroll position. The
+ * page saves it per tab and per page when it goes, and returns to it when
+ * Robert comes back, by the browser's Back or by a link. The browser restores
+ * the scroll position only while the page loads, before its items come.
+ */
+interface Place {
+  selected: string | undefined;
+  scrollY: number;
+}
+const SAVED_PLACE = `herdr-dashboard-place ${location.pathname}`;
+
+/** The place that the page saved when it went last, until its items show. */
+let savedPlace = readPlace();
+/** The selected item's data-key. */
+let selected = savedPlace?.selected;
+
+function readPlace(): Place | undefined {
   try {
-    return sessionStorage.getItem(SAVED_SELECTION) ?? undefined;
+    const place = JSON.parse(sessionStorage.getItem(SAVED_PLACE) ?? "null");
+    // An older page may have saved it in another shape.
+    if (typeof place?.scrollY !== "number") return undefined;
+    return {
+      selected: typeof place.selected === "string" ? place.selected : undefined,
+      scrollY: place.scrollY,
+    };
   } catch {
-    // Storage is unavailable: the page starts without a selection.
+    // Storage is unavailable: the page starts at the top without a selection.
     return undefined;
   }
 }
+
+addEventListener("pagehide", () => {
+  const place: Place = { selected, scrollY };
+  try {
+    sessionStorage.setItem(SAVED_PLACE, JSON.stringify(place));
+  } catch {
+    // Storage is unavailable: the page starts afresh next time.
+  }
+});
+
 /** The items as the last updateSelection read them. */
 let shown: ShownRow[] = [];
 
@@ -144,12 +170,6 @@ export const selectedItem = (): ShownRow | undefined =>
 /** Selects an item by its data-key. After a key move, `scroll` brings it into view. */
 export function select(key: string | undefined, scroll = false): void {
   selected = key;
-  try {
-    if (key === undefined) sessionStorage.removeItem(SAVED_SELECTION);
-    else sessionStorage.setItem(SAVED_SELECTION, key);
-  } catch {
-    // Storage is unavailable: the selection lasts until the page goes.
-  }
   // The marked element too: it may no longer be an item, such as a block
   // that the conversation page hid.
   const elements = `${itemSelector}, .selected`;
@@ -162,11 +182,19 @@ export function select(key: string | undefined, scroll = false): void {
   }
 }
 
-/** Reads the items after a render, and keeps the selection (see keepSelection). */
+/**
+ * Reads the items after a render, and keeps the selection (see
+ * keepSelection). When the items show for the first time, the page scrolls
+ * to its saved place.
+ */
 export function updateSelection(): void {
   const items = readItems();
   select(keepSelection(shown, items, selected));
   shown = items;
+  if (savedPlace && items.length) {
+    scrollTo(0, savedPlace.scrollY);
+    savedPlace = undefined;
+  }
 }
 
 /**
