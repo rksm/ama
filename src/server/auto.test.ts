@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import type { AgentStatus, HerdrAgent } from "../herdr/client.ts";
-import { AGENT_MS, LINE_MS, startAutoSummaries } from "./auto.ts";
+import { AGENT_MS, LINE_MAX_MS, LINE_MS, startAutoSummaries } from "./auto.ts";
 import type { RefreshRequest } from "./refresh.ts";
 import { Store, summaryKey } from "./state.ts";
 
@@ -129,6 +129,23 @@ test("the workspace line waits for a quiet spell after its agents' summaries", (
   expect(calls).toEqual(["summarize w1:p1", "summarize w1:p2"]);
   wait(AGENT_MS);
   expect(calls).toEqual(["summarize w1:p1", "summarize w1:p2", "line w1"]);
+});
+
+test("a busy workspace still gets its line, 30 minutes after the first summary", () => {
+  const { calls, set } = setup();
+  const lines = () => calls.filter((c) => c.startsWith("line")).length;
+  set({ "w1:p1": "working" });
+  wait(AGENT_MS); // The first summary: the line waits from now on.
+  // The agent starts or ends a turn every 4 minutes, so no quiet spell comes.
+  for (let round = 1; round <= 7; round++) {
+    set({ "w1:p1": round % 2 ? "idle" : "working" });
+    wait(4 * 60_000);
+  }
+  set({ "w1:p1": "working" });
+  wait(LINE_MAX_MS - 28 * 60_000 - 1);
+  expect(lines()).toBe(0);
+  wait(1);
+  expect(lines()).toBe(1);
 });
 
 test("while the switch is off nothing runs, and turning it off cancels what waits", () => {

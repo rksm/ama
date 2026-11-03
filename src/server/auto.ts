@@ -5,7 +5,9 @@
 // so that the transcript catches up, and the changes in that time join it.
 // While a summary job of the agent runs, it waits another AGENT_MS.
 // A workspace's line waits until no automatic summary of its agents has
-// started for LINE_MS, since a line costs about as much as a summary.
+// started for LINE_MS, since a line costs about as much as a summary. So
+// that a busy workspace gets its line too, the wait ends LINE_MAX_MS after
+// the first summary that the line waits for.
 //
 // All Codex work goes through the refresher, like a click on an agent's
 // Refresh button. It works from the store's changes, so it never sees hidden
@@ -17,6 +19,7 @@ import type { Store } from "./state.ts";
 
 export const AGENT_MS = 30_000;
 export const LINE_MS = 5 * 60_000;
+export const LINE_MAX_MS = 30 * 60_000;
 
 /** Whether a Herdr status means a running turn or waiting for input. Unknown means neither. */
 const PHASE: Record<AgentStatus, "turn" | "waiting" | null> = {
@@ -34,15 +37,16 @@ export function startAutoSummaries(
 ): () => void {
   /** Each agent's last known phase, by "<target> <pane>". */
   const phases = new Map<string, "turn" | "waiting">();
-  /** The waiting summaries, by "<target> <pane>", and lines, by "<target> <workspace>". */
+  /** The waiting summaries, by "<target> <pane>". */
   const agentTimers = new Map<string, Timer>();
-  const lineTimers = new Map<string, Timer>();
+  /** The waiting lines, by "<target> <workspace>", with the start of their wait. */
+  const lines = new Map<string, { timer: Timer; since: number }>();
 
   function cancel(): void {
-    for (const timer of [...agentTimers.values(), ...lineTimers.values()])
-      clearTimeout(timer);
+    for (const timer of agentTimers.values()) clearTimeout(timer);
+    for (const { timer } of lines.values()) clearTimeout(timer);
     agentTimers.clear();
-    lineTimers.clear();
+    lines.clear();
   }
 
   /** Summarizes the agent AGENT_MS from now, unless a summary already waits. */
@@ -76,16 +80,20 @@ export function startAutoSummaries(
     } catch {
       return; // config.yaml turns the summaries off.
     }
+    // Each summary starts the line's quiet spell again, up to the line's last moment.
     const workspaceId = view.herdr.workspace_id;
-    const line = `${targetId} ${workspaceId}`;
-    clearTimeout(lineTimers.get(line));
-    lineTimers.set(
-      line,
-      setTimeout(() => {
-        lineTimers.delete(line);
+    const key = `${targetId} ${workspaceId}`;
+    const waiting = lines.get(key);
+    clearTimeout(waiting?.timer);
+    const since = waiting?.since ?? Date.now();
+    const timer = setTimeout(
+      () => {
+        lines.delete(key);
         refresher.refreshLine(targetId, workspaceId);
-      }, LINE_MS),
+      },
+      Math.min(LINE_MS, since + LINE_MAX_MS - Date.now()),
     );
+    lines.set(key, { timer, since });
   }
 
   const unlisten = store.listen((change) => {
