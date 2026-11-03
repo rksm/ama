@@ -25,7 +25,8 @@ These come from Herdr 0.9.5 and its source. Robert's fork is at =~/projects/ai/h
 - Socket path :: the default session uses =~/.config/herdr/herdr.sock=. A named session uses =~/.config/herdr/sessions/<name>/herdr.sock=. Herdr resolves the target in this order: ~--session~ flag, ~HERDR_SOCKET_PATH~, ~HERDR_SESSION~, default session. ~herdr session list --json~ lists sessions with ~running~ and ~socket_path~.
 - Robert's session :: on storm, the running session is named ~storm~. The default session is not running.
 - Framing :: newline-delimited JSON, one request per connection. A request is ~{"id", "method", "params"}~. A reply is ~{"id", "result"}~ or ~{"id", "error": {"code", "message"}}~. A second request on the same connection fails.
-- Methods the dashboard needs :: ~session.snapshot~, ~agent.list~, ~agent.read~, ~agent.prompt~, ~agent.send_keys~, ~agent.focus~, ~pane.close~, ~events.subscribe~, ~ping~.
+- Methods the dashboard needs :: ~session.snapshot~, ~agent.list~, ~agent.read~, ~agent.prompt~, ~agent.send_keys~, ~agent.focus~, ~pane.close~, ~events.subscribe~, ~ping~, and for [[*Starting agents]] ~workspace.create~, ~workspace.move~, ~tab.create~, and ~pane.send_input~.
+- Creating :: ~workspace.create {cwd, focus}~ and ~tab.create {workspace_id, focus}~ answer with the new ~root_pane~. For a folder that does not exist, and for =~= or a relative path, Herdr starts the shell in the home folder without an error. Herdr places a new workspace by its setting ~new_workspace_position~: at the end, or after the focused workspace (Robert's fork, the default there). ~workspace.move {workspace_id, insert_index}~ counts the places before the move. ~agent.start~ runs only Herdr's own program for an agent kind, such as ~claude~, with arguments. A shell takes input typed right after its pane was created.
 - Closing :: Herdr has no call that closes an agent. ~pane.close {pane_id}~ closes a pane and ends its process. Herdr then closes the pane's tab when it was the tab's last pane, and the tab's workspace when that was its last tab. An unknown pane gives ~pane_not_found~. ~session.snapshot~ has ~panes~ with their ~tab_id~, and ~tabs~ with their ~workspace_id~. Herdr also knows worktree groups: a root workspace with linked worktree workspaces. A close that would remove the root workspace closes the whole group. While Herdr's ~confirm_close~ is on, its default, Herdr refuses such a close with ~confirmation_required~, and the page shows that error. The snapshot does not show the groups, and the dashboard never confirms on Herdr's behalf.
 
 ** Snapshot
@@ -121,6 +122,7 @@ Robert's settings live in =config.yaml= in the project's root. Git tracks it, wi
 | ~auto-summaries.line-quiet~ | a whole number of seconds | ~300~ | How long no automatic summary of a workspace's agents must start before its line runs. |
 | ~auto-summaries.line-max~ | a whole number of seconds | ~1800~ | The longest a line waits, counted from the first summary that it waits for. |
 | ~focus-hook~ | a command as a list of words, such as ~[herdr-raise-terminal]~, or ~[]~ | ~[]~ | What the server runs after each focus (see [[*Agent actions]]). The command gets the agent's Herdr session in ~HERDR_DASHBOARD_SESSION~, and for a saved machine its SSH target in ~HERDR_DASHBOARD_SSH_TARGET~. The session is empty when the server follows Herdr's own choice of session, and the SSH target is empty for this machine. It runs without a shell, and the server stops it after 10 seconds. |
+| ~agent-commands.<agent>~ | one command line, such as ~cl~ | the agent's name | The line that the server types into a new shell to start ~claude~, ~codex~, or ~pi~ (see [[*Starting agents]]). The shell runs it as if Robert typed it, so it may be an alias. |
 | ~keys.<page>.<command>~ | a list of key sequences, such as ~[n, C-n, ↓]~, or ~[]~ | the keys in [[*Keyboard]] | The keys of one command on one page: ~overview~, ~conversation~, or ~closed~. ~[]~ unbinds the command. |
 
 A missing key in the summaries or auto-summaries section keeps its default. Each Codex call reads the section as it is right then, so a change applies to the next call, also within a running refresh.
@@ -159,9 +161,10 @@ Add these parts:
 - The AI line of each workspace in its group header.
 - The last activity of each group in its header, such as "last activity 5 min ago": the newest last activity of the group's agents that pass the filters. For a workspace group, that is the workspace's last activity. The tooltip shows the time.
 - The agent actions from [[*Agent actions]].
+- A "New workspace" button in the toolbar, and a "+" icon button in each workspace header, before its Silence button. Both open the Start dialog of [[*Starting agents]].
 - A "Show sub-agents" switch, off by default (see [[*Live state]]). Counts, groups, and workspace headers ignore hidden agents. A workspace with only sub-agents disappears while they are hidden.
-- Icon buttons for the actions of a workspace and an agent: Focus, Prompt or Answer, Silence, and Close. Each has a tooltip and an ~aria-label~ that says what it does. They are 22 px with a 14 px icon, so they fit a line of text. They keep a visible focus ring and grow to 44 px on touch screens (~pointer: coarse~). One style sets the size of every icon button. "Refresh all" and the controls in the agent panel keep their text.
-- Collapsible groups, in every grouping except "None". A click on a group header collapses or expands the group. The name in the header is a button, so Enter and Space work too. A collapsed group keeps its header: name, counts, last activity, and the workspace's AI line. An alt-click gives every group the clicked group's new state. A click on the header's Silence button does not toggle. The page keeps the collapsed groups in ~localStorage~, keyed by the grouping and the group ID. Live updates continue for collapsed groups.
+- Icon buttons for the actions of a workspace and an agent: New agent, Focus, Prompt or Answer, Silence, and Close. Each has a tooltip and an ~aria-label~ that says what it does. They are 22 px with a 14 px icon, so they fit a line of text. They keep a visible focus ring and grow to 44 px on touch screens (~pointer: coarse~). One style sets the size of every icon button. "Refresh all" and the controls in the agent panel keep their text.
+- Collapsible groups, in every grouping except "None". A click on a group header collapses or expands the group. The name in the header is a button, so Enter and Space work too. A collapsed group keeps its header: name, counts, last activity, and the workspace's AI line. An alt-click gives every group the clicked group's new state. A click on the header's buttons does not toggle. The page keeps the collapsed groups in ~localStorage~, keyed by the grouping and the group ID. Live updates continue for collapsed groups.
 - A "Collapse all" button next to the Group select. It folds every shown group, as =S-TAB= does, so a phone can do it too. When all groups are folded, it says "Expand all" and unfolds them. It hides when the view has no groups, such as in the grouping "None".
 - A collapsed group reads as one block: its name line, and under it its AI line, indented under the name, smaller, and muted. Groups have more space around them than lines within a group. A bar on the left of each group header has the color of the group's first status in the status order, as in [[*Statuses]]. Expanded groups look the same.
 - When a live update changes the order of rows or groups, the moved rows slide from their old place to the new one in 250 ms, and new rows fade in. Gone rows vanish at once. Nothing animates on the first render, on Robert's own changes (filters, sort, grouping, collapsing), or under reduced motion.
@@ -215,6 +218,8 @@ In the list:
 | =f=                                  | focus the agent in Herdr                                                                                              |
 | =r=                                  | refresh the agent's summary, or on a workspace header the workspace's                                                 |
 | =S= then =y= =i= =d= =s=             | set the status by hand: Needs you, In progress, Done, Silenced. On a workspace header, for all the workspace's agents |
+| =a=                                  | start an agent in a new tab of the row's workspace, after the Start dialog                                            |
+| =A=                                  | start an agent in a new workspace after the row's workspace, after the Start dialog                                   |
 | =k=                                  | close the agent, after the Close dialog                                                                               |
 | =K=                                  | clean up the agent, then close it, after the Close dialog. On an agent that cleans up: cancel                         |
 | =w=, =W=                             | copy the pane ID, copy the session ID                                                                                 |
@@ -234,6 +239,8 @@ Everywhere, also in text fields: =M-x= opens the command palette. =C-g= and =ESC
 In the agent panel: =C-RET=, =s-RET=, and =C-c C-c= send the prompt. =C-c= copies while text is selected. =M-n= and =M-p= show the next or previous agent and move the selection with it. At the ends the panel stays as it is.
 
 In the Close dialog, =y= confirms and =n= cancels. Cancel has the focus, so =RET= cancels too.
+
+In the Start dialog, =c=, =x=, and =p= start claude, codex, and pi, but not in the folder field, where they type. =RET= in the folder field starts claude, the first agent. =C-g= and =ESC= cancel.
 
 The command palette lists every command with its keys, and the settings without keys of their own: Group by, Sort by, Machine, Workspace, Theme, Hide stale, Show sub-agents, Auto summaries, the force switch, Show the hidden warnings, Unsilence all, Reset the filters, and Copy the view link. One more entry opens the Recently closed page in the same tab. Typed words filter the list. An entry stays when its label contains every word, in any case. =↑=, =↓=, =C-p=, =C-n=, =M-p=, and =M-n= move in the list, =PgUp= and =PgDn= move by one page, =RET= runs the entry, and =C-g= or =ESC= closes the palette.
 
@@ -377,6 +384,17 @@ Protect the actions. A page on another site can send requests to ~localhost~, an
 - Check that ~Host~ is ~127.0.0.1:<port>~ or ~localhost:<port>~, or the tailnet name with Robert's login (see [[*Tailscale]]), and that ~Origin~ matches it.
 - Send no CORS headers.
 
+** Starting agents
+
+The overview starts an agent in a new tab of a workspace, or in a new workspace. Herdr's view stays where it is.
+
+- The Start dialog asks which agent to start: claude, codex, or pi, one button each, and Cancel. For a new workspace, a folder field comes first.
+- New tab :: the "+" button in a workspace header, or =a= on an agent row or a workspace header. The server calls ~tab.create~: the tab goes at the end of the workspace's tab bar, and Herdr picks its folder, as for its own new tab.
+- New workspace :: the toolbar's "New workspace" button, or =A=. The workspace goes on the selected row's machine, right after the row's workspace in Herdr's sidebar, and the folder field starts with the selected agent's folder, or for a workspace header with its first agent's. Without a selected agent or workspace header, the workspace goes on this machine, at the end, and the folder field says =~=. The folder is an absolute path, =~=, or a path that starts with =~/=.
+- Herdr starts a shell in the home folder for a folder that does not exist, and it does not know =~=. So the server first resolves the folder on the target machine with a shell script, and answers 400 when the machine has no such folder. Then it calls ~workspace.create~. Herdr places the new workspace by its own setting, so the server moves it to its place with ~workspace.move~.
+- Then the server types the agent's line from =config.yaml='s ~agent-commands~ into the new shell and presses Enter (~pane.send_input~). Herdr's ~agent.start~ cannot run such a line: it runs only Herdr's own program for an agent kind. The shell runs the line as if Robert typed it, so it may be an alias or a shell function. Herdr recognizes the agent once its process runs, and its row shows up.
+- The routes check the request as the agent actions do. There is no CLI command for it.
+
 ** Agent conversation page
 
 Each agent has a page of its own at =/agents/<machine>/<pane>=, such as =/agents/agent-1/wJ:pK=. It shows the agent's whole conversation, follows it live, and later takes prompts. The machine is its label, as in the page's URL filters. In each overview row, the work text under "What it works on" links to it, so a click on the work opens the page. It is a real link, so a middle click opens a new tab.
@@ -478,6 +496,8 @@ The page:
 | POST | ~/api/agents/<machine>/<pane>/focus~ | |
 | POST | ~/api/agents/<machine>/<pane>/status~ | ~{status}~: ~needs_you~, ~in_progress~, or ~done~, set by hand until the agent's next summary, or ~silenced~ until the agent does something |
 | POST | ~/api/workspaces/<machine>/<workspace>/status~ | ~{status}~ as above, for every agent of the workspace |
+| POST | ~/api/workspaces/<machine>~ | ~{agent, folder, after}~: a new workspace in ~folder~ with ~agent~ started in it, right after workspace ~after~, or at the end when ~after~ is null. Answers ~{workspace, pane}~; 400 when the machine has no such folder |
+| POST | ~/api/workspaces/<machine>/<workspace>/agents~ | ~{agent}~: a new tab in the workspace with ~agent~ started in it. Answers ~{workspace, pane}~ |
 | POST | ~/api/unsilence~ | ~{}~: ends every silence. Answers ~{unsilenced}~, the number of agents it unsilenced |
 | GET | ~/api/agents/<machine>/<pane>/close~ | the close target ~{agent, session, tab, workspace}~, where ~tab~ and ~workspace~ are the IDs that close with the pane or null, and for the confirmation the ~pane~, ~name~, ~work~, ~title~, ~tabLabel~, and ~workspaceLabel~ |
 | POST | ~/api/agents/<machine>/<pane>/close~ | ~{agent, session, tab, workspace}~ as the GET returned; 409 when any of them changed |

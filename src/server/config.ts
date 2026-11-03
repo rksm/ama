@@ -42,6 +42,11 @@ export interface Config {
   keys: Record<Page, KeyConfig>;
   /** The command that runs after each focus (see actions.ts). Empty for none. */
   focusHook: string[];
+  /**
+   * The agents that the overview can start, each with the line that the
+   * server types into a new shell to start it (see actions.ts).
+   */
+  agentCommands: { claude: string; codex: string; pi: string };
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -50,6 +55,7 @@ export const DEFAULT_CONFIG: Config = {
   autoSummaries: { onAtStart: false, delay: 30, lineQuiet: 300, lineMax: 1800 },
   keys: { overview: {}, conversation: {}, closed: {} },
   focusHook: [],
+  agentCommands: { claude: "claude", codex: "codex", pi: "pi" },
 };
 
 /** Reads the text of config.yaml. Throws an error that names each problem. */
@@ -91,6 +97,8 @@ export function parseConfig(text: string): Config {
         problems.push(
           "focus-hook must be a command as a list of words, such as [herdr-raise-terminal], or [] for none",
         );
+    } else if (key === "agent-commands") {
+      config.agentCommands = parseAgentCommands(value, problems);
     } else {
       problems.push(`unknown key ${JSON.stringify(key)}`);
     }
@@ -173,6 +181,40 @@ function parseAutoSummaries(
     }
   }
   return auto;
+}
+
+/** The agent-commands section: per agent, one line. A missing agent keeps its default. */
+function parseAgentCommands(
+  value: unknown,
+  problems: string[],
+): Config["agentCommands"] {
+  const commands = { ...DEFAULT_CONFIG.agentCommands };
+  if (value === null) return commands;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    problems.push(
+      "agent-commands must map agents to commands, such as claude: cl",
+    );
+    return commands;
+  }
+  for (const [agent, line] of Object.entries(value)) {
+    if (!Object.hasOwn(commands, agent)) {
+      problems.push(
+        `unknown agent "agent-commands.${agent}": the agents are ${Object.keys(commands).join(", ")}`,
+      );
+    } else if (
+      typeof line === "string" &&
+      line.trim() &&
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: the server types the line, so it must be one line without control keys
+      !/[\x00-\x1f\x7f]/.test(line)
+    ) {
+      commands[agent as keyof typeof commands] = line.trim();
+    } else {
+      problems.push(
+        `agent-commands.${agent} must be one command line, such as cl`,
+      );
+    }
+  }
+  return commands;
 }
 
 /**

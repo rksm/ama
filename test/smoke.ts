@@ -17,6 +17,9 @@
 // ~/.claude/projects/*/, so the test writes a fake one into
 // ~/.claude/projects/-tmp-<session>/ and deletes that folder at the end.
 //
+// Then it starts stand-in agents through the dashboard: one in a new
+// workspace, placed after another one or at the end, and one in a new tab.
+//
 // The agent is a stand-in that echoes each line it gets as "got: <line>" (see
 // runStandIn in test/session.ts). The test sets its status with
 // `herdr pane report-agent`.
@@ -35,6 +38,7 @@ import { testSession, waitFor } from "./session.ts";
 const session = testSession("smoke");
 const { herdr } = session;
 const STATE_DIR = join(session.dir, "state");
+const CONFIG_FILE = join(session.dir, "config.yaml");
 const TRANSCRIPT_DIR = join(
   homedir(),
   ".claude",
@@ -67,6 +71,13 @@ let otherWorkspace = "";
 
 beforeAll(async () => {
   await session.start();
+  // The agent that the dashboard starts: a stand-in pi, like runStandIn's.
+  const standIn = join(session.dir, "pi.sh");
+  await Bun.write(
+    standIn,
+    `exec -a pi bash -c 'while IFS= read -r line; do echo "got: $line"; done'\n`,
+  );
+  await Bun.write(CONFIG_FILE, `agent-commands:\n  pi: exec bash ${standIn}\n`);
   const created = await herdr(
     "workspace",
     "create",
@@ -83,8 +94,7 @@ beforeAll(async () => {
     staleDays: 7,
     concurrency: 2,
     stateDir: STATE_DIR,
-    // No such file: the defaults.
-    configFile: join(STATE_DIR, "config.yaml"),
+    configFile: CONFIG_FILE,
   });
   const response = await fetch(new URL("api/events", dashboard.url), {
     signal: sse.signal,
@@ -625,3 +635,64 @@ test("the live stream sends the conversation, and a prompt reaches the agent", a
   await ended;
   expect(live.at(-1)?.message).toMatchObject({ type: "agent", agent: null });
 }, 40_000);
+
+test("the dashboard starts an agent in a new workspace, after another one or at the end, and in a new tab", async () => {
+  const base = dashboard?.url;
+  if (!base) throw new Error("no dashboard");
+  const post = (path: string, body: object) =>
+    fetch(new URL(`api/workspaces/local${path}`, base), {
+      method: "POST",
+      headers: { Origin: base.origin, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const ordered = () => seen.workspaces.toSorted((a, b) => a.number - b.number);
+  const place = (id: string) =>
+    seen.workspaces.find((w) => w.id === id)?.number;
+  const start = async (after: string | null) => {
+    const res = await post("", { agent: "pi", folder: session.dir, after });
+    expect(res.status).toBe(200);
+    const started = (await res.json()) as { workspace: string; pane: string };
+    await waitFor(
+      () => seen.agents.get(started.pane)?.herdr.agent === "pi",
+      "the started agent",
+    );
+    expect(seen.agents.get(started.pane)?.herdr.cwd).toBe(session.dir);
+    return started;
+  };
+  const first = ordered()[0];
+  const last = ordered().at(-1);
+  if (!first || !last || first === last) throw new Error("too few workspaces");
+
+  // Herdr puts a new workspace after the focused one, or at the end, as its
+  // setting says. So the focus sits elsewhere, and the dashboard moves it.
+  await herdr("workspace", "focus", last.id);
+  const second = await start(first.id);
+  await waitFor(
+    () => place(second.workspace) === 2,
+    "the place after the first",
+  );
+  await herdr("workspace", "focus", first.id);
+  const end = await start(null);
+  await waitFor(
+    () => place(end.workspace) === seen.workspaces.length,
+    "the place at the end",
+  );
+
+  const tab = await post(`/${second.workspace}/agents`, { agent: "pi" });
+  expect(tab.status).toBe(200);
+  const { pane } = (await tab.json()) as { pane: string };
+  await waitFor(
+    () => seen.agents.get(pane)?.herdr.agent === "pi",
+    "the agent in the new tab",
+  );
+  const agent = seen.agents.get(pane)?.herdr;
+  expect(agent?.workspace_id).toBe(second.workspace);
+  expect(agent?.tab_id).not.toBe(seen.agents.get(second.pane)?.herdr.tab_id);
+
+  const missing = await post("", {
+    agent: "pi",
+    folder: join(session.dir, "missing"),
+    after: null,
+  });
+  expect(missing.status).toBe(400);
+}, 60_000);

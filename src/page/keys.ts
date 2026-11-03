@@ -206,6 +206,16 @@ export const OVERVIEW = [
         label: "Silence the agent or the workspace until it does something",
         keys: ["S s"],
       },
+      {
+        name: "new-agent",
+        label: "Start an agent in a new tab of the row's workspace",
+        keys: ["a"],
+      },
+      {
+        name: "new-workspace",
+        label: "Start an agent in a new workspace after the row's workspace",
+        keys: ["A"],
+      },
       { name: "close", label: "Close the agent", keys: ["k"] },
       {
         name: "close-and-cleanup",

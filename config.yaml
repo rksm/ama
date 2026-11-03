@@ -37,6 +37,14 @@ auto-summaries:
 # /etc/nixos and brings the WezTerm tab with the Herdr client to the front.
 focus-hook: [herdr-raise-terminal]
 
+# The agents that the overview can start, in a new tab or a new workspace,
+# and the line that the server types into the new shell to start each one.
+# The shell runs it as if Robert typed it, so it may be an alias.
+agent-commands:
+  claude: cl
+  codex: cx
+  pi: pi
+
 # The keyboard shortcuts of each page: each command's list of key sequences,
 # in the notation of BRIEF.org's "Keyboard" section. C- is Ctrl, M- is Alt,
 # s- is Cmd or Super, and a space separates the keys of a sequence, as in
@@ -70,6 +78,8 @@ keys:
     status-in_progress: [S i]
     status-done: [S d]
     status-silenced: [S s]
+    new-agent: [a]
+    new-workspace: [A]
     close: [k]
     close-and-cleanup: [K]
     copy-pane: [w]

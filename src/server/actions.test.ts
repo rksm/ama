@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CleanupState } from "../ai/summary.ts";
 import {
@@ -9,7 +9,12 @@ import {
   type LayoutSnapshot,
   type Target,
 } from "../herdr/client.ts";
-import { type ActionClient, closePlan, handleAgentRequest } from "./actions.ts";
+import {
+  type ActionClient,
+  closePlan,
+  handleAgentRequest,
+  handleStartRequest,
+} from "./actions.ts";
 import { Cleaner } from "./cleanup.ts";
 import { ClosedList } from "./closed.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
@@ -98,6 +103,24 @@ function setup() {
     async closePane(target, pane) {
       calls.push(["close", target.id, pane]);
     },
+    // Herdr puts a new workspace at the end here, as its setting "end" does.
+    async createWorkspace(target, cwd) {
+      calls.push(["workspace", target.id, cwd]);
+      const workspaces = (live[target.id] as LayoutSnapshot).workspaces;
+      const number = workspaces.length + 1;
+      workspaces.push({ workspace_id: "w9", label: "new", number });
+      return { workspace: "w9", pane: "w9:p1" };
+    },
+    async createTab(target, workspace) {
+      calls.push(["tab", target.id, workspace]);
+      return `${workspace}:p9`;
+    },
+    async moveWorkspace(target, workspace, index) {
+      calls.push(["move", target.id, workspace, index]);
+    },
+    async typeLine(target, pane, line) {
+      calls.push(["type", target.id, pane, line]);
+    },
   };
   // What the cleanup checks answer, in order, and what happens during one.
   const checks = {
@@ -142,7 +165,25 @@ function setup() {
     );
     return { status: res.status, json: await res.json() };
   }
-  return { calls, client, cleaner, checks, send, store, live, closed };
+
+  /** Sends a start request to /api/workspaces/<url>. */
+  async function start(url: string, body: unknown) {
+    const [machineId = "", workspace] = url.split("/");
+    const req = new Request(`http://127.0.0.1:4780/api/workspaces/${url}`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    const path = { machine: machineId, workspace };
+    const res = await handleStartRequest(
+      req,
+      path,
+      store,
+      [local, machine],
+      client,
+    );
+    return { status: res.status, json: await res.json() };
+  }
+  return { calls, client, cleaner, checks, send, start, store, live, closed };
 }
 
 test("a prompt reaches the agent, on this machine and on a saved one", async () => {
@@ -227,6 +268,79 @@ test("only agents that the page lists can be reached", async () => {
     expect((await send(path, {})).status).toBe(404);
   }
   expect(calls).toEqual([]);
+});
+
+test("an agent starts in a new tab of a listed workspace, with config.yaml's command line", async () => {
+  const { calls, start, store } = setup();
+  store.setConfig(
+    {
+      ...DEFAULT_CONFIG,
+      agentCommands: { claude: "cl", codex: "cx", pi: "pi" },
+    },
+    null,
+  );
+  const started = await start("local/w1/agents", { agent: "claude" });
+  expect(started).toEqual({
+    status: 200,
+    json: { workspace: "w1", pane: "w1:p9" },
+  });
+  expect((await start("agent-1/wJ/agents", { agent: "codex" })).status).toBe(
+    200,
+  );
+  expect(calls).toEqual([
+    ["tab", "local", "w1"],
+    ["type", "local", "w1:p9", "cl"],
+    ["tab", "m1", "wJ"],
+    ["type", "m1", "wJ:p9", "cx"],
+  ]);
+
+  calls.length = 0;
+  expect((await start("local/wJ/agents", { agent: "pi" })).status).toBe(404);
+  expect((await start("nope/w1/agents", { agent: "pi" })).status).toBe(404);
+  expect((await start("local/w1/agents", { agent: "grok" })).status).toBe(400);
+  expect((await start("local/w1/agents", {})).status).toBe(400);
+  expect(calls).toEqual([]);
+});
+
+test("a new workspace starts in its folder, right after the selected workspace or at the end", async () => {
+  const { calls, start } = setup();
+  const dir = mkdtempSync(join(tmpdir(), "new-workspace-"));
+  const after = await start("local", { agent: "pi", folder: dir, after: "w1" });
+  expect(after).toEqual({
+    status: 200,
+    json: { workspace: "w9", pane: "w9:p1" },
+  });
+  // w1 is first, so place 1 is right after it.
+  expect(calls).toEqual([
+    ["workspace", "local", dir],
+    ["move", "local", "w9", 1],
+    ["type", "local", "w9:p1", "pi"],
+  ]);
+
+  // ~ is the home folder. Without a workspace before it, or with one that
+  // is gone, the new workspace goes to the end: after w1 and itself.
+  for (const before of [null, "gone"]) {
+    const fresh = setup();
+    await fresh.start("local", { agent: "pi", folder: "~", after: before });
+    expect(fresh.calls.slice(0, 2)).toEqual([
+      ["workspace", "local", homedir()],
+      ["move", "local", "w9", 2],
+    ]);
+  }
+
+  calls.length = 0;
+  for (const folder of [`${dir}/missing`, "relative/path", "~robert", 7]) {
+    const refused = await start("local", { agent: "pi", folder, after: null });
+    expect(refused.status).toBe(400);
+  }
+  const missing = await start("local", {
+    agent: "pi",
+    folder: `${dir}/missing`,
+    after: null,
+  });
+  expect(missing.json).toEqual({ error: `storm has no folder ${dir}/missing` });
+  expect(calls).toEqual([]);
+  rmSync(dir, { recursive: true });
 });
 
 test("a bad prompt is refused", async () => {

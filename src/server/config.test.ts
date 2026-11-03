@@ -116,6 +116,21 @@ test("focus-hook names a command as a list of words, and [] names none", () => {
     );
 });
 
+test("agent-commands sets the line that starts each agent, and a missing agent keeps its default", () => {
+  expect(parseConfig("agent-commands:\n  claude: cl\n").agentCommands).toEqual({
+    claude: "cl",
+    codex: "codex",
+    pi: "pi",
+  });
+  expect(() => parseConfig("agent-commands:\n  grok: grok\n")).toThrow(
+    'unknown agent "agent-commands.grok": the agents are claude, codex, pi',
+  );
+  for (const bad of ['""', "[cl]", '"cl\\nrm -rf ~"'])
+    expect(() => parseConfig(`agent-commands:\n  claude: ${bad}\n`)).toThrow(
+      "agent-commands.claude must be one command line",
+    );
+});
+
 test("the keys section rebinds a page's commands, and [] unbinds one", () => {
   const text =
     'keys:\n  overview:\n    next-row: [j, ↓]\n    help: ["?", F1]\n    refresh: []\n  closed:\n';

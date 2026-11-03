@@ -17,7 +17,7 @@ import {
   setDefaultTimeout,
   test,
 } from "bun:test";
-import { rm } from "node:fs/promises";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
@@ -87,8 +87,19 @@ let base = "";
 /** The stand-ins' pane IDs. The test closes only `closable`. */
 const pane = { blocked: "", idle: "", other: "", closable: "" };
 
+/**
+ * config.yaml's agent-commands for every check: each "agent" writes the
+ * folder it runs in to <agent>.out in the session's temp dir. So the Start
+ * checks run no real agent, and the rows stay as they are.
+ */
+const CONFIG_FILE = join(session.dir, "config.yaml");
+const AGENT_COMMANDS = `agent-commands:\n${["claude", "codex", "pi"]
+  .map((agent) => `  ${agent}: pwd > ${join(session.dir, `${agent}.out`)}\n`)
+  .join("")}`;
+
 beforeAll(async () => {
   await session.start();
+  await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
 
   // Both labels hold an "n", so a search for "n" hides no row.
   const workspace = async (label: string) => {
@@ -458,11 +469,78 @@ test("g, C-u g, and r ask for summaries", async () => {
   });
 });
 
+test("A starts an agent in a new workspace after the row's workspace, in the folder typed in the dialog", async () => {
+  await select(agentKey(pane.other));
+  await press("A");
+  await until(`document.getElementById("start-dialog").open`);
+  expect(await text("#start-title")).toBe("Start an agent in a new workspace");
+  // The folder field has the focus and the selected agent's folder.
+  expect(await js<string>("document.activeElement.id")).toBe("start-folder");
+  expect(
+    await js<string>(`document.getElementById("start-folder").value`),
+  ).toBe("/tmp");
+  await press("C-g");
+  expect(await isOpen("start-dialog")).toBe(false);
+
+  // In the folder field, the agent keys c, x, and p type.
+  const folder = join(session.dir, "cxp");
+  mkdirSync(folder);
+  await press("A");
+  await until(`document.getElementById("start-dialog").open`);
+  await js(`document.getElementById("start-folder").value = "${session.dir}/"`);
+  await type("cxp");
+  // RET starts the first agent, claude.
+  await press("RET");
+  await waitFor(
+    async () =>
+      (await Bun.file(join(session.dir, "claude.out")).text()).trim() ===
+      folder,
+    "claude's command in the new workspace",
+  );
+  // Herdr labels the workspace by its folder. It sits right after backend.
+  const { workspaces } = (await herdr("workspace", "list")).result as {
+    workspaces: { label: string; number: number }[];
+  };
+  const backend = workspaces.find((w) => w.label === "backend");
+  expect(
+    workspaces.find((w) => w.number === (backend?.number ?? 0) + 1)?.label,
+  ).toBe("cxp");
+});
+
+test("a and a workspace header's + button start an agent in a new tab of the workspace", async () => {
+  const frontend = pane.idle.split(":")[0] ?? "";
+  await js(
+    `document.querySelector('#rows tr.group [data-act="new-agent"][data-workspace="${frontend}"]').click()`,
+  );
+  await until(`document.getElementById("start-dialog").open`);
+  expect(await text("#start-where")).toContain(`"frontend"`);
+  expect(
+    await js<boolean>(`document.getElementById("start-folder-field").hidden`),
+  ).toBe(true);
+  await press("C-g");
+
+  await select(agentKey(pane.idle));
+  await press("a");
+  await until(`document.getElementById("start-dialog").open`);
+  expect(await text("#start-title")).toBe("Start an agent in a new tab");
+  await press("p");
+  await waitFor(
+    async () => (await Bun.file(join(session.dir, "pi.out")).text()) !== "",
+    "pi's command in the new tab",
+  );
+  const { tabs } = (await herdr("tab", "list", "--workspace", frontend))
+    .result as { tabs: unknown[] };
+  expect(tabs.length).toBe(2);
+});
+
 test("config.yaml's keys rebind the overview without a reload", async () => {
-  // The dashboard reads this file, which no other test writes. The server
-  // checks it each second, so each step presses its key until it works.
-  const file = join(session.dir, "config.yaml");
-  await Bun.write(file, "keys:\n  overview:\n    next-row: [j]\n");
+  // The dashboard reads this file. The server checks it each second, so
+  // each step presses its key until it works.
+  const file = CONFIG_FILE;
+  await Bun.write(
+    file,
+    `${AGENT_COMMANDS}keys:\n  overview:\n    next-row: [j]\n`,
+  );
   const moves = async (key: string) => {
     const before = await selected();
     await press(key);
@@ -472,7 +550,7 @@ test("config.yaml's keys rebind the overview without a reload", async () => {
     await waitFor(() => moves("j"), "j to move the selection");
     expect(await moves("n")).toBe(false);
   } finally {
-    await rm(file);
+    await Bun.write(file, AGENT_COMMANDS);
   }
   // The other tests expect the default keys.
   await waitFor(() => moves("n"), "n to move the selection again");

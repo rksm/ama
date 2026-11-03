@@ -7,9 +7,10 @@
 // request per connection, so each request starts its own bridge.
 //
 // The live state only reads. The agent actions at the end of this file write
-// to Herdr; only src/server/actions.ts calls them, after it checked the
-// request and its input. Their input travels as JSON on the bridge's stdin,
-// never on a command line.
+// to Herdr, and so do the calls that create workspaces and tabs and type
+// the command that starts an agent; only src/server/actions.ts calls them,
+// after it checked the request and its input. Their input travels as JSON on
+// the bridge's stdin, never on a command line.
 
 export type AgentStatus = "idle" | "working" | "blocked" | "done" | "unknown";
 
@@ -228,6 +229,85 @@ export async function focusAgent(
  */
 export async function closePane(target: Target, paneId: string): Promise<void> {
   expectType(await request(target, "pane.close", { pane_id: paneId }), "ok");
+}
+
+/**
+ * Creates a workspace whose first tab's shell starts in `cwd`, without
+ * focusing it. Herdr falls back to the home folder for a folder that does
+ * not exist, so the caller checks it first.
+ */
+export async function createWorkspace(
+  target: Target,
+  cwd: string,
+): Promise<{ workspace: string; pane: string }> {
+  const result = expectType(
+    await request(target, "workspace.create", { cwd, focus: false }),
+    "workspace_created",
+  );
+  const workspace = result.workspace as { workspace_id?: unknown };
+  const pane = result.root_pane as { pane_id?: unknown };
+  if (
+    typeof workspace?.workspace_id !== "string" ||
+    typeof pane?.pane_id !== "string"
+  )
+    throw new Error("workspace.create: workspace or root_pane missing");
+  return { workspace: workspace.workspace_id, pane: pane.pane_id };
+}
+
+/**
+ * Creates a tab at the end of the workspace's tab bar, without focusing it,
+ * and returns its pane. Herdr picks the shell's folder, as for its own new
+ * tab.
+ */
+export async function createTab(
+  target: Target,
+  workspaceId: string,
+): Promise<string> {
+  const result = expectType(
+    await request(target, "tab.create", {
+      workspace_id: workspaceId,
+      focus: false,
+    }),
+    "tab_created",
+  );
+  const pane = result.root_pane as { pane_id?: unknown };
+  if (typeof pane?.pane_id !== "string")
+    throw new Error("tab.create: root_pane missing");
+  return pane.pane_id;
+}
+
+/**
+ * Moves a workspace in Herdr's sidebar. `index` counts the places before the
+ * move, so it puts the workspace in front of the one at that place now.
+ */
+export async function moveWorkspace(
+  target: Target,
+  workspaceId: string,
+  index: number,
+): Promise<void> {
+  expectType(
+    await request(target, "workspace.move", {
+      workspace_id: workspaceId,
+      insert_index: index,
+    }),
+    "workspace_list",
+  );
+}
+
+/** Types a line into a pane, such as a command into its shell, and presses Enter. */
+export async function typeLine(
+  target: Target,
+  paneId: string,
+  line: string,
+): Promise<void> {
+  expectType(
+    await request(target, "pane.send_input", {
+      pane_id: paneId,
+      text: line,
+      keys: ["enter"],
+    }),
+    "ok",
+  );
 }
 
 /**

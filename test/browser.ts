@@ -24,7 +24,7 @@ export function startTestDashboard(session: ReturnType<typeof testSession>) {
     staleDays: 7,
     concurrency: 1,
     stateDir: join(session.dir, "state"),
-    // No such file: the defaults.
+    // The defaults, unless a check writes this file.
     configFile: join(session.dir, "config.yaml"),
   });
 }

@@ -30,6 +30,9 @@
           <span id="refreshing" class="muted"></span>
         </div>
         <div class="field">
+          <button type="button" id="new-workspace" class="button" title="Start an agent in a new workspace, after the selected row's workspace">New workspace</button>
+        </div>
+        <div class="field">
           <span>Show</span>
           <div class="seg" id="preset">
             <button type="button" data-preset="all">All</button>
@@ -115,6 +118,26 @@
           <button type="submit" value="cancel" autofocus>Cancel</button>
           <!-- main.ts sets its value and label: Close, or Clean up and close. -->
           <button type="submit" id="close-confirm" value="close" class="danger">Close</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- The dialog that starts an agent: in a new tab of a workspace, or in a new workspace, which also asks
+         for its folder. The first agent's button is the form's default, so RET in the folder field starts it.
+         Each agent button's data-key starts it too, outside the folder field. -->
+    <dialog id="start-dialog" class="modal" aria-labelledby="start-title">
+      <form method="dialog">
+        <strong id="start-title">Start an agent</strong>
+        <p id="start-where" class="muted"></p>
+        <label id="start-folder-field">
+          Folder
+          <input type="text" id="start-folder" spellcheck="false" autocomplete="off" />
+        </label>
+        <div class="panel-row">
+          <button type="submit" value="claude" data-key="c">claude <kbd>c</kbd></button>
+          <button type="submit" value="codex" data-key="x">codex <kbd>x</kbd></button>
+          <button type="submit" value="pi" data-key="p">pi <kbd>p</kbd></button>
+          <button type="submit" value="cancel">Cancel</button>
         </div>
       </form>
     </dialog>

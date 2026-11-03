@@ -320,7 +320,7 @@ function groupHtml(
   return `<tr class="group" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="7"><span class="mark s-${first}" aria-hidden="true"></span>${toggle}<span class="meta">${counts}${last}</span>${view.group === "workspace" ? workspaceHtml(rows[0]) : ""}</td></tr>`;
 }
 
-/** The workspace's Silence button, its progress mark, and its AI line, in its group header. */
+/** The workspace's buttons New agent and Silence, its progress mark, and its AI line, in its group header. */
 function workspaceHtml(row: Row | undefined): string {
   if (!row) return "";
   const id = row.agent.herdr.workspace_id;
@@ -332,7 +332,7 @@ function workspaceHtml(row: Row | undefined): string {
   const failed = workspace?.error
     ? `<div class="error">Refresh failed: ${esc(workspace.error)}</div>`
     : "";
-  return ` ${iconButton("silence", "Silence this workspace's agents until they do something", `data-act="silence-workspace" ${ids}`)}${progressMark(workspace?.progress)}${line}${failed}`;
+  return ` ${iconButton("plus", "Start an agent in a new tab of this workspace", `data-act="new-agent" ${ids}`)} ${iconButton("silence", "Silence this workspace's agents until they do something", `data-act="silence-workspace" ${ids}`)}${progressMark(workspace?.progress)}${line}${failed}`;
 }
 
 function conversationUrl(row: Row): string {
@@ -718,7 +718,7 @@ byId("rows").addEventListener("click", (e) => {
   const target = e.target as Element;
   const button = target.closest<HTMLElement>("button[data-act]");
   const { act: action, machine, pane, workspace } = button?.dataset ?? {};
-  // A click anywhere on a group header, except on its Silence button, collapses or expands the group.
+  // A click anywhere on a group header, except on its buttons, collapses or expands the group.
   const group = target.closest<HTMLElement>("tr.group")?.dataset.group;
   if (group && (!button || action === "toggle")) {
     const shown = [
@@ -734,6 +734,8 @@ byId("rows").addEventListener("click", (e) => {
   if (action === "silence-workspace" && workspace) {
     return setStatus(workspaceStatusUrl(machine, workspace), "silenced");
   }
+  if (action === "new-agent" && workspace)
+    return askNewAgent(machine, workspace);
   if (!pane) return;
   if (action === "open") return openPanel(machine, pane);
   if (action === "close") return askClose(machine, pane, "close");
@@ -771,6 +773,7 @@ async function copy(value: string, button?: HTMLElement | null): Promise<void> {
 
 byId("refresh-all").addEventListener("click", () => refresh({ scope: "all" }));
 byId("fold-all").addEventListener("click", foldAll);
+byId("new-workspace").addEventListener("click", () => askNewWorkspace());
 
 // ---------------------------------------------------------------------------
 // Setting a status by hand. A click on a row's status badge opens a menu of
@@ -976,6 +979,102 @@ byId("banners").addEventListener("click", (e) => {
   render();
 });
 
+// ---------------------------------------------------------------------------
+// Starting an agent: in a new tab of a workspace (a workspace header's +
+// button, or a on its rows), or in a new workspace (the toolbar's New
+// workspace button, or A). The dialog asks which agent, and for a new
+// workspace its folder. The server types config.yaml's command line for
+// that agent into the new shell. Herdr's view stays where it is.
+
+const startDialog = byId<HTMLDialogElement>("start-dialog");
+const folderField = byId<HTMLInputElement>("start-folder");
+/** Where the open Start dialog starts its agent: in a workspace's new tab, or in a new workspace after `after`. */
+let starting:
+  | { machine: string; workspace: string }
+  | { machine: string; after: string | null }
+  | null = null;
+
+/**
+ * Opens the Start dialog. With a folder, it asks for the folder of a new
+ * workspace and starts with that field focused. Without one, the first
+ * agent's button has the focus.
+ */
+function askStart(
+  start: NonNullable<typeof starting>,
+  title: string,
+  where: string,
+  folder: string | null,
+): void {
+  starting = start;
+  byId("start-title").textContent = title;
+  byId("start-where").textContent = where;
+  byId("start-folder-field").hidden = folder === null;
+  folderField.value = folder ?? "";
+  startDialog.returnValue = "";
+  startDialog.showModal();
+}
+
+function askNewAgent(machine: string, workspace: string): void {
+  const info = targets.get(machine)?.info;
+  const label = info?.workspaces.find((w) => w.id === workspace)?.label;
+  askStart(
+    { machine, workspace },
+    "Start an agent in a new tab",
+    `In workspace "${label ?? workspace}" on ${info?.label ?? machine}.`,
+    null,
+  );
+}
+
+/**
+ * The new workspace goes on the selected row's machine, after its
+ * workspace, and starts in its agent's folder. Without such a row, it goes
+ * on this machine, at the end, and starts in the home folder.
+ */
+function askNewWorkspace(): void {
+  const row = selectedAgent() ?? selectedWorkspaceHeader();
+  const machine = row?.target ?? targets.get("local")?.info;
+  // This machine is always a target, once the state has arrived.
+  if (!machine) {
+    echo("The dashboard has no state yet");
+    return;
+  }
+  askStart(
+    { machine: machine.id, after: row?.agent.herdr.workspace_id ?? null },
+    "Start an agent in a new workspace",
+    row
+      ? `On ${machine.label}, after workspace "${row.workspaceLabel}".`
+      : `On ${machine.label}, at the end.`,
+    row?.agent.herdr.cwd ?? "~",
+  );
+}
+
+// The dialog's form closes it with the button's value: an agent, or
+// "cancel". Escape leaves the "" set above.
+startDialog.addEventListener("close", async () => {
+  // The browser moves the focus off a closed dialog only at its next
+  // rendering, so a quick next key would still type into the folder field.
+  if (document.activeElement === folderField) folderField.blur();
+  const start = starting;
+  starting = null;
+  const agent = startDialog.returnValue;
+  if (!start || !agent || agent === "cancel") return;
+  const machine = encodeURIComponent(start.machine);
+  const [url, body] =
+    "workspace" in start
+      ? [
+          `/api/workspaces/${machine}/${encodeURIComponent(start.workspace)}/agents`,
+          { agent },
+        ]
+      : [
+          `/api/workspaces/${machine}`,
+          { agent, folder: folderField.value.trim(), after: start.after },
+        ];
+  echo(`Starting ${agent}…`);
+  const error = await post(url, body);
+  if (error) byId("notice").textContent = `Starting ${agent} failed: ${error}`;
+  else echo(`Started ${agent}. Its row shows up once Herdr sees it.`);
+});
+
 /**
  * Asks the server for summaries. The SSE stream then shows their progress.
  * `force` forces this request also while the force switch is off.
@@ -1156,6 +1255,12 @@ const RUN: Run<typeof OVERVIEW> = {
   "status-in_progress": () => setSelectedStatus("in_progress"),
   "status-done": () => setSelectedStatus("done"),
   "status-silenced": () => setSelectedStatus("silenced"),
+  "new-agent": () => {
+    const row = selectedAgent() ?? selectedWorkspaceHeader();
+    if (!row) return echo("Select an agent or a workspace header first");
+    askNewAgent(row.target.id, row.agent.herdr.workspace_id);
+  },
+  "new-workspace": () => askNewWorkspace(),
   close: () =>
     withAgent((r) => askClose(r.target.id, r.agent.herdr.pane_id, "close")),
   "close-and-cleanup": () =>
@@ -1299,8 +1404,21 @@ startKeys({
     closePanel();
     return true;
   },
+  // The Start dialog: an agent button's key starts it, but not in the
+  // folder field, where letters type. C-g cancels.
   // The Close dialog: y confirms, n and C-g cancel.
   dialogKey: (name) => {
+    if (startDialog.open) {
+      const typing = document.activeElement === folderField;
+      const button = typing
+        ? null
+        : startDialog.querySelector<HTMLButtonElement>(
+            `button[data-key="${CSS.escape(name)}"]`,
+          );
+      const answer = button?.value ?? (name === "C-g" ? "cancel" : "");
+      if (answer) startDialog.close(answer);
+      return answer !== "";
+    }
     const answer =
       name === "y"
         ? (closing?.mode ?? "")
@@ -1311,7 +1429,8 @@ startKeys({
     return answer !== "";
   },
   paletteEntries,
-  helpNote: "In the Close dialog, y confirms and n cancels.",
+  helpNote:
+    "In the Close dialog, y confirms and n cancels. In the Start dialog, c, x, and p start claude, codex, and pi, and RET in the folder field starts claude.",
 });
 // The keys of the last load, until the server sends config.yaml's.
 bindKeys(savedKeys("overview"));

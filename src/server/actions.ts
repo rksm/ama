@@ -17,10 +17,15 @@
 //
 // Every input is checked here, at the edge. The machine and the pane must name
 // an agent the page lists: Herdr would also take an agent name as a target.
+//
+// The routes that start an agent, in a new tab or in a new workspace, are at
+// the end of this file (handleStartRequest).
 
+import { runScript } from "../conversation/read.ts";
 import {
   errorMessage,
   type LayoutSnapshot,
+  shellQuote,
   type Target,
 } from "../herdr/client.ts";
 import { sshTarget } from "../herdr/targets.ts";
@@ -42,6 +47,17 @@ export interface ActionClient {
   focusAgent(target: Target, paneId: string): Promise<void>;
   snapshot(target: Target): Promise<LayoutSnapshot>;
   closePane(target: Target, paneId: string): Promise<void>;
+  createWorkspace(
+    target: Target,
+    cwd: string,
+  ): Promise<{ workspace: string; pane: string }>;
+  createTab(target: Target, workspaceId: string): Promise<string>;
+  moveWorkspace(
+    target: Target,
+    workspaceId: string,
+    index: number,
+  ): Promise<void>;
+  typeLine(target: Target, paneId: string, line: string): Promise<void>;
 }
 
 /**
@@ -371,4 +387,119 @@ function isKey(key: string): boolean {
       /^f([1-9]|1[0-2])$/i.test(name) ||
       /^[!-~]$/.test(name))
   );
+}
+
+/**
+ * Starts an agent of config.yaml's agent-commands, without focusing it in
+ * Herdr: the server makes a fresh shell and types the agent's command line
+ * into it, as Robert would. So the line may be an alias of his shell. Herdr
+ * recognizes the agent once its process runs.
+ *
+ * - POST /api/workspaces/<machine>/<workspace>/agents {agent}: in a new tab
+ *   of the workspace
+ * - POST /api/workspaces/<machine> {agent, folder, after}: in a new
+ *   workspace whose shell starts in `folder`. Herdr's sidebar shows it right
+ *   after workspace `after`, or at the end when `after` is null or gone.
+ *
+ * Both answer {workspace, pane}. The caller has checked the request.
+ */
+export async function handleStartRequest(
+  req: Request,
+  path: { machine: string; workspace?: string },
+  store: Store,
+  targets: Target[],
+  client: ActionClient,
+): Promise<Response> {
+  const target = findMachine(targets, path.machine);
+  if (!target) return errorResponse(404, "no such machine");
+  const body = await req.json().catch(() => undefined);
+  const commands = store.getConfig().agentCommands;
+  const agent = body?.agent;
+  if (typeof agent !== "string" || !Object.hasOwn(commands, agent)) {
+    return errorResponse(
+      400,
+      `agent must be ${Object.keys(commands).join(", ")}`,
+    );
+  }
+  const command = commands[agent as keyof typeof commands];
+
+  const workspace = path.workspace;
+  if (workspace !== undefined) {
+    const listed = store
+      .state()
+      .targets.find((t) => t.id === target.id)
+      ?.workspaces.some((w) => w.id === workspace);
+    if (!listed) return errorResponse(404, "no such workspace");
+    return callHerdr(async () => {
+      const pane = await client.createTab(target, workspace);
+      await client.typeLine(target, pane, command);
+      return { workspace, pane };
+    });
+  }
+
+  const { folder, after } = body;
+  if (!isFolder(folder)) {
+    return errorResponse(
+      400,
+      "folder must be an absolute path, or ~ or a path that starts with ~/",
+    );
+  }
+  if (after !== null && typeof after !== "string") {
+    return errorResponse(400, "after must be a workspace ID or null");
+  }
+  let cwd: string | null;
+  try {
+    cwd = await findFolder(target, folder);
+  } catch (err) {
+    return errorResponse(502, errorMessage(err));
+  }
+  if (cwd === null) {
+    return errorResponse(400, `${target.label} has no folder ${folder}`);
+  }
+  return callHerdr(async () => {
+    const created = await client.createWorkspace(target, cwd);
+    // Herdr puts a new workspace where its own setting says, so the server
+    // moves it. A workspace's number is its place in the sidebar, from 1.
+    const { workspaces } = await client.snapshot(target);
+    const previous = workspaces.find((w) => w.workspace_id === after);
+    await client.moveWorkspace(
+      target,
+      created.workspace,
+      previous ? previous.number : workspaces.length,
+    );
+    await client.typeLine(target, created.pane, command);
+    return created;
+  });
+}
+
+/** An absolute path, or one in the home folder: ~ or ~/<path>. */
+function isFolder(folder: unknown): folder is string {
+  return (
+    typeof folder === "string" &&
+    folder.length <= 4096 &&
+    /^(\/|~$|~\/)/.test(folder) &&
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: this regex finds control characters
+    !/[\x00-\x1f\x7f]/.test(folder)
+  );
+}
+
+/**
+ * The folder as an absolute path on the target's machine, or null when the
+ * machine has no such folder. Herdr would start a shell in the home folder
+ * instead, and it does not know ~.
+ */
+async function findFolder(
+  target: Target,
+  folder: string,
+): Promise<string | null> {
+  // The first cd goes home, where ./<path> stands for ~/<path>.
+  const path = folder.replace(/^~/, ".");
+  const script = `cd && cd -- ${shellQuote(path)} 2>/dev/null || exit 1\npwd\n`;
+  const output = await runScript(
+    script,
+    target.ssh,
+    undefined,
+    `checking the folder on ${target.label}`,
+  );
+  return output === null ? null : output.replace(/\n$/, "");
 }

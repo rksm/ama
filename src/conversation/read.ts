@@ -490,12 +490,14 @@ function newest(paths: string[]): string {
 /**
  * Runs a transcript script here, or on a remote machine through `ssh`, and
  * returns its output. The script exits with 1 when it finds no transcript:
- * then the answer is null.
+ * then the answer is null. The server's check of a new workspace's folder
+ * runs its script here too, and names it in `what` for the errors.
  */
 export async function runScript(
   script: string,
   ssh: Ssh,
   signal?: AbortSignal,
+  what = "reading the transcript",
 ): Promise<string | null> {
   // A stuck command would otherwise hold a refresh slot or a request for
   // good. Every wait races this deadline: after a kill, a child of `sh`, or
@@ -515,7 +517,7 @@ export async function runScript(
     deadline.addEventListener("abort", () =>
       reject(
         new Error(
-          `reading the transcript took more than ${READ_TIMEOUT_MS / 1000} s, or the server stopped`,
+          `${what} took more than ${READ_TIMEOUT_MS / 1000} s, or the server stopped`,
         ),
       ),
     ),
@@ -528,9 +530,7 @@ export async function runScript(
   const code = await Promise.race([proc.exited, late]);
   if (code === 1) return null;
   if (code !== 0) {
-    throw new Error(
-      `reading the transcript failed (${code}): ${stderr.trim()}`,
-    );
+    throw new Error(`${what} failed (${code}): ${stderr.trim()}`);
   }
   return text;
 }

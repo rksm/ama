@@ -17,7 +17,11 @@ import {
   unknownNames,
   viewJson,
 } from "../view/view.ts";
-import { type ActionClient, handleAgentRequest } from "./actions.ts";
+import {
+  type ActionClient,
+  handleAgentRequest,
+  handleStartRequest,
+} from "./actions.ts";
 import { trackActivity } from "./activity.ts";
 import { startAutoSummaries } from "./auto.ts";
 import {
@@ -230,6 +234,14 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         setManualStatus(req, req.params, store, targets, save),
+      "/api/workspaces/:machine": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        handleStartRequest(req, req.params, store, targets, actions),
+      "/api/workspaces/:machine/:workspace/agents": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        handleStartRequest(req, req.params, store, targets, actions),
       "/api/unsilence": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
