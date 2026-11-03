@@ -212,13 +212,30 @@ export async function sendKeys(
   );
 }
 
-/** Shows the agent's pane in the Herdr client. */
+/**
+ * Shows the agent's pane in the Herdr client. Herdr marks every agent of the
+ * pane's tab read, also while no terminal with a Herdr client has the focus.
+ */
 export async function focusAgent(
   target: Target,
   paneId: string,
 ): Promise<void> {
   expectType(
     await request(target, "agent.focus", { target: paneId }),
+    "agent_info",
+  );
+}
+
+/**
+ * Marks an idle agent unread: Herdr's state turns "done", as after a turn
+ * that nobody has read. Herdr refuses an agent that is not idle.
+ */
+export async function markUnread(
+  target: Target,
+  paneId: string,
+): Promise<void> {
+  expectType(
+    await request(target, "agent.mark_unread", { target: paneId }),
     "agent_info",
   );
 }

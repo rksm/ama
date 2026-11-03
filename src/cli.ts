@@ -11,6 +11,7 @@ import {
   type AgentJson,
   type AgentsJson,
   age,
+  herdrLabel,
   PARAMS,
   STATUS,
   splitName,
@@ -57,6 +58,7 @@ Filters, as on the page and in GET /api/agents:
   --workspace MACHINE:ID       such as storm:w1
   --search TEXT
   --stale show|hide
+  --unread all|only            "only": the agents that are unread in Herdr
   --sort date-desc|date-asc|status|workspace|herdr|workspace-activity
   --group workspace|status|machine|none
 
@@ -175,6 +177,7 @@ function parseFlags(args: string[]) {
       workspace: text,
       search: text,
       stale: text,
+      unread: text,
       sort: text,
       group: text,
       format: text,
@@ -311,10 +314,11 @@ export function markdown(view: AgentsJson, base: URL, now: number): string {
             `${n} ${STATUS[s as AgentJson["status"]].label.toLowerCase()}`,
         )
         .join(", ");
+      const unread = group.unread ? `, ${group.unread} unread` : "";
       const last = group.lastActivity
         ? `; last activity ${age(Date.parse(group.lastActivity), now)}`
         : "";
-      lines.push(`## ${group.label} (${counts}${last})`, "");
+      lines.push(`## ${group.label} (${counts}${unread}${last})`, "");
       // The page shows the workspace's AI line in its group header.
       if (view.filters.group === "workspace") {
         const id = group.agents[0]?.workspace;
@@ -346,9 +350,12 @@ const cell = (text: string) =>
 
 function statusCell(agent: AgentJson): string {
   const label = STATUS[agent.status].label;
-  // Herdr's state shows when the AI status, or one set by hand, stands in for it.
+  // Herdr's state shows when the AI status, or one set by hand, stands in for
+  // it. Herdr's "done" is no AI Done, but an unread agent.
   const herdr =
-    agent.status === agent.herdrStatus ? "" : ` (${agent.herdrStatus})`;
+    agent.status === "blocked" || agent.status === "working"
+      ? ""
+      : ` (${herdrLabel(agent.herdrStatus)})`;
   const manual =
     agent.manualStatus && agent.status !== "silenced" ? ", set by hand" : "";
   const progress =

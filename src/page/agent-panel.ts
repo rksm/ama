@@ -58,7 +58,15 @@ export function agentUrl(machine: string, pane: string, action: string) {
 export function act(
   machine: string,
   pane: string,
-  action: "prompt" | "keys" | "focus" | "close" | "cleanup" | "cancel-cleanup",
+  action:
+    | "prompt"
+    | "keys"
+    | "focus"
+    | "read"
+    | "unread"
+    | "close"
+    | "cleanup"
+    | "cancel-cleanup",
   body: object = {},
 ): Promise<string | undefined> {
   return post(agentUrl(machine, pane, action), body);

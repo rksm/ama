@@ -217,6 +217,39 @@ test("prompt, keys, and focus reach the agent through the HTTP API", async () =>
   expect(await screen()).not.toContain("rm -rf");
 }, 40_000);
 
+test("read and unread reach Herdr through the HTTP API", async () => {
+  const base = dashboard?.url;
+  if (!base) throw new Error("no dashboard");
+  const post = (action: string) =>
+    fetch(new URL(`api/agents/local/${paneId}/${action}`, base), {
+      method: "POST",
+      headers: { Origin: base.origin, "Content-Type": "application/json" },
+      body: "{}",
+    });
+  const herdrState = () => seen.agents.get(paneId)?.herdr;
+
+  // A turn that ends while another workspace has the focus stays unread.
+  await herdr("workspace", "focus", otherWorkspace);
+  await session.reportAgent(paneId, "omp", "idle");
+  await waitFor(() => herdrState()?.agent_status === "done", "an unread agent");
+  const seq = herdrState()?.state_change_seq;
+
+  expect((await post("read")).status).toBe(200);
+  await waitFor(() => herdrState()?.agent_status === "idle", "a read agent");
+  // A read changes no status count, so it ends no silence.
+  expect(herdrState()?.state_change_seq).toBe(seq);
+
+  expect((await post("unread")).status).toBe(200);
+  await waitFor(
+    () => herdrState()?.agent_status === "done",
+    "an agent marked unread",
+  );
+
+  // The next tests start from a working agent, as the tests before left it.
+  await session.reportAgent(paneId, "omp", "working");
+  await waitFor(() => herdrState()?.agent_status === "working", "working");
+}, 30_000);
+
 test("a tab rename hides and shows a sub-agent", async () => {
   const tab = seen.agents.get(paneId)?.herdr.tab_id;
   if (!tab) throw new Error("no agent tab");

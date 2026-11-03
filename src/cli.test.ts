@@ -12,13 +12,23 @@ const MAIN = join(import.meta.dir, "main.ts");
 
 test("filters pass on as query parameters, and --url and the environment pick the server", () => {
   const command = parseCommand(
-    ["agents", "--show", "you", "--machine", "agent-1", "--format", "json"],
+    [
+      "agents",
+      "--show",
+      "you",
+      "--machine",
+      "agent-1",
+      "--unread",
+      "only",
+      "--format",
+      "json",
+    ],
     { HERDR_DASHBOARD_URL: "http://localhost:4790" },
   );
   expect(command.name).toBe("agents");
   expect(command.format).toBe("json");
   expect(command.url.href).toBe("http://localhost:4790/");
-  expect(command.query.toString()).toBe("show=you&machine=agent-1");
+  expect(command.query.toString()).toBe("show=you&machine=agent-1&unread=only");
   expect(command.refresh).toBeUndefined();
   const defaults = parseCommand(["agents"], {});
   expect([defaults.url.origin, defaults.format]).toEqual([
@@ -123,6 +133,7 @@ const agentJson = (patch: Partial<AgentJson>): AgentJson => ({
   manualStatus: null,
   cleanup: null,
   herdrStatus: "idle",
+  unread: false,
   title: null,
   session: null,
   work: "Ship the | parser",
@@ -164,6 +175,7 @@ const VIEW: AgentsJson = {
     workspace: "all",
     search: "",
     hideStale: false,
+    unreadOnly: false,
     sort: "date-desc",
     group: "workspace",
   },
@@ -203,6 +215,7 @@ const VIEW: AgentsJson = {
       key: "workspace local w1",
       label: "storm · alpha",
       counts: counts({ working: 1, unsummarized: 1 }),
+      unread: 1,
       lastActivity: "2026-11-02T11:00:00.000Z",
       agents: [
         agentJson({
@@ -219,6 +232,8 @@ const VIEW: AgentsJson = {
           agent: "codex",
           name: "reviewer",
           status: "unsummarized",
+          herdrStatus: "done",
+          unread: true,
           work: null,
           next: null,
           title: "Review PR 12",
@@ -252,14 +267,14 @@ test("Markdown shows the machines, then a table per group like the page", () => 
       "tuxedo is unreachable: ssh: connect timed out.",
       "Sub-agents are hidden.",
       "",
-      "## storm · alpha (1 working, 1 not summarized; last activity 1 h ago)",
+      "## storm · alpha (1 working, 1 not summarized, 1 unread; last activity 1 h ago)",
       "",
       "Alpha ships the parser.",
       "",
       "| Status | Workspace · tab | Agent | What it works on | Last activity | State and next step |",
       "|---|---|---|---|---|---|",
       `| Working, refreshing | alpha · parser | \`storm:w1:p1\` | Ship the \\| parser | ${at("2026-11-02T11:00:00.000Z")} (1 h ago) | Nothing. [PR 12](https://github.com/o/r/pull/12) (outdated) |`,
-      `| Not summarized (idle) | alpha | \`storm:w1:p2\` (codex, reviewer) | _Review PR 12_ | ${at("2026-10-20T12:00:00.000Z")} (13 d ago, stale) | not summarized Refresh failed: codex failed |`,
+      `| Not summarized (unread) | alpha | \`storm:w1:p2\` (codex, reviewer) | _Review PR 12_ | ${at("2026-10-20T12:00:00.000Z")} (13 d ago, stale) | not summarized Refresh failed: codex failed |`,
     ].join("\n"),
   );
   expect(
@@ -281,6 +296,7 @@ test("Markdown shows the machines, then a table per group like the page", () => 
             key: "k",
             label: null,
             counts: counts({ done: 1 }),
+            unread: 0,
             lastActivity: null,
             agents: [byHand],
           },

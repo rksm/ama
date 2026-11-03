@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CleanupState } from "../ai/summary.ts";
@@ -96,6 +96,9 @@ function setup() {
     },
     async focusAgent(target, pane) {
       calls.push(["focus", target.id, pane]);
+    },
+    async markUnread(target, pane) {
+      calls.push(["unread", target.id, pane]);
     },
     async snapshot(target) {
       return live[target.id] as LayoutSnapshot;
@@ -226,6 +229,47 @@ test("a focus runs the focus hook, with the agent's session", async () => {
     status: 502,
     json: { error: "the focus hook failed: no terminal shows the session" },
   });
+  rmSync(dir, { recursive: true });
+});
+
+test("read focuses only an unread agent, without the hook; unread marks only an idle one", async () => {
+  const { calls, send, store } = setup();
+  const dir = mkdtempSync(join(tmpdir(), "focus-hook-"));
+  const out = join(dir, "out");
+  store.setConfig(
+    { ...DEFAULT_CONFIG, focusHook: ["sh", "-c", 'touch "$0"', out] },
+    null,
+  );
+  const herdrSays = (agent_status: HerdrAgent["agent_status"]) => {
+    const layout = layouts().local as LayoutSnapshot;
+    layout.agents = layout.agents.map((a) =>
+      a.pane_id === "w1:p1" ? { ...a, agent_status } : a,
+    );
+    store.applySnapshot("local", layout);
+  };
+
+  // A read agent needs no focus, so Herdr's view stays.
+  expect((await send("local/w1:p1/read", {})).status).toBe(200);
+  expect(calls).toEqual([]);
+  expect((await send("local/w1:p1/unread", {})).status).toBe(200);
+  expect(calls).toEqual([["unread", "local", "w1:p1"]]);
+
+  herdrSays("done");
+  expect((await send("local/w1:p1/read", {})).status).toBe(200);
+  expect(calls.at(-1)).toEqual(["focus", "local", "w1:p1"]);
+  expect(existsSync(out)).toBe(false);
+  // An unread agent is unread already.
+  expect((await send("local/w1:p1/unread", {})).status).toBe(200);
+  expect(calls).toHaveLength(2);
+
+  herdrSays("working");
+  expect(await send("local/w1:p1/unread", {})).toEqual({
+    status: 409,
+    json: {
+      error: "only an idle agent can be marked unread; this one is working",
+    },
+  });
+  expect(calls).toHaveLength(2);
   rmSync(dir, { recursive: true });
 });
 

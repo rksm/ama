@@ -643,6 +643,34 @@ test("config.yaml's keys rebind the overview without a reload", async () => {
 
 // Sets statuses by hand, so it runs after the tests that expect none. It
 // ends the silences again: the last test expects all four stand-ins.
+test("S u marks an agent unread, and t r shows only the unread agents", async () => {
+  const unread = `${rowOf(pane.idle)} .tag.unread`;
+  // Earlier tests may leave an agent unread. f focuses it in Herdr, which marks it read.
+  await select(agentKey(pane.idle));
+  await press("f");
+  await until(`!document.querySelector('${unread}')`);
+  await press("S u");
+  await until(`!!document.querySelector('${unread}')`);
+  await until(
+    `document.getElementById("echo").textContent === "Marked ${pane.idle} unread"`,
+  );
+
+  await press("t r");
+  await until(`location.search.includes("unread=only")`);
+  const shown = await agentPanes();
+  expect(shown).toContain(pane.idle);
+  expect(shown).not.toContain(pane.blocked);
+  expect(
+    await js<boolean>(
+      `[...document.querySelectorAll('#rows tr[data-key^="agent "]')].every((tr) => tr.querySelector(".tag.unread"))`,
+    ),
+  ).toBe(true);
+  await press("t r");
+  await until(
+    `document.querySelectorAll('#rows tr[data-key^="agent "]').length === 4`,
+  );
+});
+
 test("S d sets an agent's status, S s on a workspace header silences its agents, t s shows them, and Unsilence all brings them back", async () => {
   await select(agentKey(pane.closable));
   await press("S d");

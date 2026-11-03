@@ -2,7 +2,14 @@
 // Text from Herdr, a transcript, or a summary goes in through esc or fmt.
 
 import type { Link } from "../ai/summary.ts";
-import { STATUS, type Status, webLinks } from "../view/view.ts";
+import type { AgentView } from "../server/state.ts";
+import {
+  herdrLabel,
+  isUnread,
+  STATUS,
+  type Status,
+  webLinks,
+} from "../view/view.ts";
 
 export const esc = (s: unknown) =>
   String(s).replace(
@@ -16,6 +23,16 @@ export const fmt = (s: string) =>
 
 export function badge(status: Status): string {
   return `<span class="badge s-${status}">${STATUS[status].label}</span>`;
+}
+
+/** The tooltip of Herdr's state "unread" on the overview and the conversation page. */
+export const UNREAD_TITLE =
+  "Herdr state: the agent finished a turn that nobody has read since. Its conversation page and Focus mark it read.";
+
+/** The tag of the agent's Herdr state. An unread agent's tag stands out. */
+export function herdrTag(agent: AgentView): string {
+  const unread = isUnread(agent);
+  return `<span class="tag${unread ? " unread" : ""}" title="${unread ? UNREAD_TITLE : "Herdr state"}">${esc(herdrLabel(agent.herdr.agent_status))}</span>`;
 }
 
 /** The mark next to a status that Robert set by hand. */

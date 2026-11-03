@@ -13,6 +13,7 @@ The page replaces a one-off page at `~/Documents/workspace/reports/2026-10-31_he
 - That rule does not forbid agent workflows that Robert asks for, such as reviewers started through Herdr. Such a workflow creates its own tabs, and it prompts and closes only those.
 - The Close action ends an agent's process. Tests and manual checks, browser checks too, close only stand-in agents in a throwaway session.
 - The Start actions create workspaces and tabs and start agents with `config.yaml`'s `agent-commands`. Tests and manual checks start them only in a throwaway session, with stand-in commands in that section, so no real agent starts.
+- An unread agent's conversation page marks it read, and that focuses the agent in Herdr: Herdr's view moves to its tab. Tests and manual checks open conversation pages only on a dashboard that runs against a throwaway session.
 - The prompt box's `C-g` opens the prompt in the server's `$EDITOR`. Tests and manual checks give the dashboard a stand-in editor (`editor` in `startDashboard`'s options), so none opens Robert's Emacs.
 - Run `herdr server stop` only for your own test session.
 - Bind the server to `127.0.0.1` only. Robert's other machines reach it through `tailscale serve`, for his Tailscale login only. See the section "Tailscale" in BRIEF.org.
@@ -98,6 +99,7 @@ When an agent has no transcript, the AI module returns no excerpt. The server th
 - To stop a process you started, find it by its port (`ss -ltnp`) or keep its PID. `pkill -f PATTERN` also matches the shell that runs the command, and kills it.
 - `Bun.serve` closes a request after 10 s without traffic, and Bun's `fetch` gives up after 5 minutes without traffic. A long request, such as a refresh with `wait`, calls `server.timeout(req, 0)` on the server and passes `timeout: false` to `fetch`.
 - `nix build` and `nix flake check` see only the files that git tracks. Stage a new file before you run them.
+- Herdr watches a Claude stand-in itself and ignores `herdr pane report-agent` for it, so its state stays `unknown`. A check that needs a state change, such as a turn that ends unread, uses an `omp` stand-in.
 - Herdr takes a reported session (`herdr pane report-agent-session`) only for an agent it knows. A stand-in run as `exec -a claude …` and reported with `--source herdr:claude --agent claude --agent-session-id ID` gets one; an `omp` stand-in does not. The first report sticks.
 - Transcripts only grow, so a byte offset names a transcript line for good. The conversation page uses it as the entry ID, the cursor for older pages, and the SSE event ID.
 - The window script cuts each line at 1 MB before it leaves the machine. The largest transcripts are large because of base64 screenshots: a 546 MB Codex rollout held 545 MB in 36 lines.

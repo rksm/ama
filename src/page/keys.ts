@@ -207,6 +207,11 @@ export const OVERVIEW = [
         keys: ["S s"],
       },
       {
+        name: "mark-unread",
+        label: "Mark the agent unread in Herdr",
+        keys: ["S u"],
+      },
+      {
         name: "new-agent",
         label: "Start an agent in a new tab of the row's workspace",
         keys: ["a"],
@@ -286,6 +291,7 @@ export const OVERVIEW = [
         label: `Toggle ${STATUS.silenced.label}`,
         keys: ["t s"],
       },
+      { name: "unread-only", label: "Toggle Unread only", keys: ["t r"] },
       { name: "search", label: "Go to the search field", keys: ["/", "C-s"] },
     ],
   },

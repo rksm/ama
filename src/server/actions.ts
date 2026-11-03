@@ -8,6 +8,10 @@
 // - POST focus: show the pane in the Herdr client, then run config.yaml's
 //   focus-hook, such as a script that brings the terminal with the Herdr
 //   client to the front
+// - POST read: mark an unread agent read, for its conversation page. Herdr
+//   has no call for that but focus, so it focuses the agent without the hook:
+//   Herdr's view moves to the agent, and the terminal stays where it is
+// - POST unread: mark an idle agent unread
 // - GET  close: who the agent is now, and what closing it takes with it
 // - POST close {agent, session, tab, workspace}: close the agent's pane, if
 //   closing it still takes just what the confirmation named
@@ -29,7 +33,7 @@ import {
   type Target,
 } from "../herdr/client.ts";
 import { sshTarget } from "../herdr/targets.ts";
-import { findMachine } from "../view/view.ts";
+import { canMarkUnread, findMachine, isUnread } from "../view/view.ts";
 import { checkAction, errorResponse } from "./checks.ts";
 import type { Cleaner } from "./cleanup.ts";
 import { codexOptions, SUMMARIES_OFF } from "./refresh.ts";
@@ -45,6 +49,7 @@ export interface ActionClient {
   promptAgent(target: Target, paneId: string, text: string): Promise<void>;
   sendKeys(target: Target, paneId: string, keys: string[]): Promise<void>;
   focusAgent(target: Target, paneId: string): Promise<void>;
+  markUnread(target: Target, paneId: string): Promise<void>;
   snapshot(target: Target): Promise<LayoutSnapshot>;
   closePane(target: Target, paneId: string): Promise<void>;
   createWorkspace(
@@ -116,6 +121,8 @@ export async function handleAgentRequest(
         "prompt",
         "keys",
         "focus",
+        "read",
+        "unread",
         "close",
         "cleanup",
         "cancel-cleanup",
@@ -145,6 +152,20 @@ export async function handleAgentRequest(
       await client.focusAgent(target, pane);
       await runFocusHook(store.getConfig().focusHook, target);
     });
+  // A read agent stays where it is: the focus would only move Herdr's view.
+  if (action === "read")
+    return callHerdr(async () => {
+      if (isUnread(listed)) await client.focusAgent(target, pane);
+    });
+  if (action === "unread") {
+    if (isUnread(listed)) return Response.json({ ok: true });
+    if (!canMarkUnread(listed))
+      return errorResponse(
+        409,
+        `only an idle agent can be marked unread; this one is ${listed.herdr.agent_status}`,
+      );
+    return callHerdr(() => client.markUnread(target, pane));
+  }
   if (action === "cancel-cleanup") {
     cleaner.cancel(target.id, pane);
     return Response.json({ ok: true });

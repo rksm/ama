@@ -82,6 +82,21 @@ export function statusOf(agent: AgentView): Status {
   return agent.summary?.summary.status ?? "unsummarized";
 }
 
+/**
+ * Herdr's state "done" is an idle agent with a turn that nobody has read
+ * since: Robert reads it in Herdr, or on its conversation page.
+ */
+export const isUnread = (agent: AgentView) =>
+  agent.herdr.agent_status === "done";
+
+/** Herdr marks only an idle agent unread. An unread agent is unread already. */
+export const canMarkUnread = (agent: AgentView) =>
+  agent.herdr.agent_status === "idle";
+
+/** Herdr's state as the page and the CLI name it: "done" is "unread". */
+export const herdrLabel = (herdrStatus: string) =>
+  herdrStatus === "done" ? "unread" : herdrStatus;
+
 export const SORTS = [
   "date-desc",
   "date-asc",
@@ -103,6 +118,8 @@ export interface Filters {
   /** Text to find in the agent's workspace, tab, pane, name, title, directory, work, or next step. */
   search: string;
   hideStale: boolean;
+  /** Only the agents that are unread in Herdr. */
+  unreadOnly: boolean;
   sort: Sort;
   group: Group;
 }
@@ -113,6 +130,7 @@ export const DEFAULT_FILTERS: Filters = {
   workspace: "all",
   search: "",
   hideStale: false,
+  unreadOnly: false,
   sort: "date-desc",
   group: "workspace",
 };
@@ -194,6 +212,7 @@ export const PARAMS = [
   "workspace",
   "search",
   "stale",
+  "unread",
   "sort",
   "group",
 ] as const;
@@ -239,6 +258,8 @@ export function parseFilters(params: URLSearchParams): {
   filters.search = params.get("search") ?? filters.search;
   const stale = choose("stale", ["show", "hide"]);
   if (stale) filters.hideStale = stale === "hide";
+  const unread = choose("unread", ["all", "only"]);
+  if (unread) filters.unreadOnly = unread === "only";
   filters.sort = choose("sort", SORTS) ?? filters.sort;
   filters.group = choose("group", GROUPS) ?? filters.group;
   return { filters, errors };
@@ -300,6 +321,7 @@ export function filtersQuery(filters: Filters): string {
       params.set(name, filters[name]);
   }
   if (filters.hideStale) params.set("stale", "hide");
+  if (filters.unreadOnly) params.set("unread", "only");
   if (filters.sort !== DEFAULT_FILTERS.sort) params.set("sort", filters.sort);
   if (filters.group !== DEFAULT_FILTERS.group)
     params.set("group", filters.group);
@@ -447,6 +469,7 @@ export function buildView(state: State, filters: Filters, now: number): View {
         (row.target.id === workspace?.target.id &&
           row.agent.herdr.workspace_id === workspace.workspace.id)) &&
       !(filters.hideStale && row.stale) &&
+      (!filters.unreadOnly || isUnread(row.agent)) &&
       (!search || searchText(row).includes(search)),
   );
   const shown =
@@ -508,6 +531,9 @@ export function countStatuses(rows: readonly Row[]): Record<Status, number> {
   return counts;
 }
 
+export const countUnread = (rows: readonly Row[]) =>
+  rows.filter((row) => isUnread(row.agent)).length;
+
 // ---------------------------------------------------------------------------
 // The JSON of GET /api/agents
 
@@ -555,6 +581,8 @@ export interface GroupJson {
   key: string;
   label: string | null;
   counts: Record<Status, number>;
+  /** How many of the group's agents are unread in Herdr. */
+  unread: number;
   /** The newest last activity of the group's agents. */
   lastActivity: string | null;
   agents: AgentJson[];
@@ -582,6 +610,8 @@ export interface AgentJson {
   /** A close-and-cleanup that waits for the agent's cleanup. */
   cleanup: Cleanup | null;
   herdrStatus: string;
+  /** Herdr's state is "done": the agent finished a turn that nobody has read since. */
+  unread: boolean;
   /** The terminal title. Claude sets it to the session's topic. */
   title: string | null;
   /** The agent's session reference, such as Claude's session UUID or the path of Pi's session file. */
@@ -683,6 +713,7 @@ export function viewJson(
       key: g.key,
       label: g.label,
       counts: countStatuses(g.rows),
+      unread: countUnread(g.rows),
       lastActivity: iso(g.date),
       agents: g.rows.map(agentJson),
     })),
@@ -704,6 +735,7 @@ function agentJson(row: Row): AgentJson {
     manualStatus: row.agent.manualStatus,
     cleanup: row.agent.cleanup,
     herdrStatus: herdr.agent_status,
+    unread: isUnread(row.agent),
     title: herdr.terminal_title_stripped || null,
     session: sessionJson(herdr.agent_session),
     work: summary?.summary.work ?? null,

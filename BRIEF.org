@@ -25,7 +25,7 @@ These come from Herdr 0.9.5 and its source. Robert's fork is at =~/projects/ai/h
 - Socket path :: the default session uses =~/.config/herdr/herdr.sock=. A named session uses =~/.config/herdr/sessions/<name>/herdr.sock=. Herdr resolves the target in this order: ~--session~ flag, ~HERDR_SOCKET_PATH~, ~HERDR_SESSION~, default session. ~herdr session list --json~ lists sessions with ~running~ and ~socket_path~.
 - Robert's session :: on storm, the running session is named ~storm~. The default session is not running.
 - Framing :: newline-delimited JSON, one request per connection. A request is ~{"id", "method", "params"}~. A reply is ~{"id", "result"}~ or ~{"id", "error": {"code", "message"}}~. A second request on the same connection fails.
-- Methods the dashboard needs :: ~session.snapshot~, ~agent.list~, ~agent.read~, ~agent.prompt~, ~agent.send_keys~, ~agent.focus~, ~pane.close~, ~events.subscribe~, ~ping~, and for [[*Starting agents]] ~workspace.create~, ~workspace.move~, ~tab.create~, and ~pane.send_input~.
+- Methods the dashboard needs :: ~session.snapshot~, ~agent.list~, ~agent.read~, ~agent.prompt~, ~agent.send_keys~, ~agent.focus~, ~agent.mark_unread~, ~pane.close~, ~events.subscribe~, ~ping~, and for [[*Starting agents]] ~workspace.create~, ~workspace.move~, ~tab.create~, and ~pane.send_input~.
 - Creating :: ~workspace.create {cwd, focus}~ and ~tab.create {workspace_id, focus}~ answer with the new ~root_pane~. For a folder that does not exist, and for =~= or a relative path, Herdr starts the shell in the home folder without an error. Herdr places a new workspace by its setting ~new_workspace_position~: at the end, or after the focused workspace (Robert's fork, the default there). ~workspace.move {workspace_id, insert_index}~ counts the places before the move. ~agent.start~ runs only Herdr's own program for an agent kind, such as ~claude~, with arguments. A shell takes input typed right after its pane was created.
 - Closing :: Herdr has no call that closes an agent. ~pane.close {pane_id}~ closes a pane and ends its process. Herdr then closes the pane's tab when it was the tab's last pane, and the tab's workspace when that was its last tab. An unknown pane gives ~pane_not_found~. ~session.snapshot~ has ~panes~ with their ~tab_id~, and ~tabs~ with their ~workspace_id~. Herdr also knows worktree groups: a root workspace with linked worktree workspaces. A close that would remove the root workspace closes the whole group. While Herdr's ~confirm_close~ is on, its default, Herdr refuses such a close with ~confirmation_required~, and the page shows that error. The snapshot does not show the groups, and the dashboard never confirms on Herdr's behalf.
 
@@ -42,6 +42,15 @@ Found by tests against Herdr 0.9.5 with stand-ins that log their input:
 - A text read of ~recent~ or ~recent_unwrapped~ on an idle agent whose app uses the alternate screen makes Herdr scroll the app's history: it sends the app mouse-wheel events (3 up and 6 down in the test). Claude Code uses the alternate screen in Robert's setup (~"tui": "fullscreen"~ in its settings).
 - With a line count, Herdr refuses a text read while such an agent works (~agent_not_idle~). Without one, it serves a snapshot.
 - So the dashboard reads panes only as ANSI: the conversation page, and the summaries' read of an agent without a transcript, which drops the colors. For an app on the alternate screen, that read gets its visible screen.
+
+** Unread
+
+Found in the source and by tests against Herdr 0.9.5 (Robert's fork):
+- Herdr's state ~done~ is an idle agent with a turn that nobody has read since. ~idle~ is the same agent once read.
+- The server marks an agent read when it shows the agent's tab: on ~agent.focus~, and while a client shows the tab and its terminal has the focus. It marks every agent of the tab read. ~agent.focus~ does so also while no terminal has the focus. Reads such as ~agent.read~ mark nothing, and no other call marks an agent read.
+- A read leaves ~state_change_seq~ as it is.
+- ~agent.mark_unread {target}~ turns an idle agent ~done~ and raises its ~state_change_seq~, as a state change does. It refuses an agent that is not idle with ~agent_not_idle~. While the agent's tab stays the active tab, a focus does not mark it read. Robert's fork added the call. storm and agent-1 run that fork.
+- Each TUI client keeps its own Done badges. A client counts a turn as read once it shows the tab while its terminal has the focus. So a client can show an agent as done that the server has read.
 
 ** Events
 
@@ -176,6 +185,7 @@ Add these parts:
 - A sort by workspace activity: workspaces by their last activity, newest first, as their group headers show it, and each workspace's agents in Herdr's own order. Workspaces without a known last activity come last.
 - The agent's tab label, small and muted, in each row. On the desktop, it sits under the workspace label. On a phone card, it follows the workspace label behind a dot. It takes no column of its own, and the text search finds it.
 - The filters in the page's URL, with the parameter names of [[*HTTP API]]. On load, a URL with a query sets all filters, and a missing parameter takes its default. A URL without a query takes the filters from ~localStorage~. Each change writes the filters back with ~history.replaceState~, so a view can be bookmarked. The written query always names the statuses, so it is never empty. The search stays out of ~localStorage~, so a new visit starts without it. The theme, the collapsed groups, and the hidden warnings stay in ~localStorage~ only.
+- Herdr's unread state (see [[*Unread]]). The tag of Herdr's state says "unread" for ~done~, in the accent color and with a dot, so it stands out as an unread mail does. Its tooltip says what reads the agent. A group header counts the unread agents after its status counts, such as "· 2 unread". An "Unread only" switch with the number of unread agents shows only those.
 - A close button on each "unreachable" banner. It hides the banner of that machine, across reloads and later outages, and changes nothing else. While a hidden machine is offline, a muted note such as "1 hidden warning" stays. A click on it shows the hidden banners again and forgets the hidden machines.
 
 One module, =src/view/view.ts=, holds the view: the merged status, the filters, the sort, and the groups. The page renders it as HTML, and ~GET /api/agents~ returns it as JSON, so both list the same agents for the same filters.
@@ -219,6 +229,7 @@ In the list:
 | =f=                                  | focus the agent in Herdr                                                                                              |
 | =r=                                  | refresh the agent's summary, or on a workspace header the workspace's                                                 |
 | =S= then =y= =i= =d= =s=             | set the status by hand: Needs you, In progress, Done, Silenced. On a workspace header, for all the workspace's agents |
+| =S= then =u=                         | mark the agent unread in Herdr                                                                                        |
 | =a=                                  | start an agent in a new tab of the row's workspace, after the Start dialog                                            |
 | =A=                                  | start an agent in a new workspace after the row's workspace, after the Start dialog                                   |
 | =k=                                  | close the agent, after the Close dialog                                                                               |
@@ -231,6 +242,7 @@ In the list:
 | =g=                                  | Refresh all                                                                                                           |
 | =1= =2= =3= =4=                      | the presets All, Not done, Done, Needs you                                                                            |
 | =t= then =b= =w= =y= =i= =d= =u= =s= | turn a status chip on or off: Blocked, Working, Needs you, In progress, Done, Not summarized, Silenced                |
+| =t= then =r=                         | Unread only on or off                                                                                                 |
 | =/=, =C-s=                           | go to the search field                                                                                                |
 | =?=                                  | show the keys                                                                                                         |
 | =C-u=                                | prefix argument: the next =g= or =r= forces, and the next =t= selects only that chip                                  |
@@ -307,13 +319,13 @@ The page shows six statuses:
 | Done | AI | The work is finished. An optional offer for more work does not count as waiting. |
 | Silenced | Robert | Robert put the agent out of sight until it does something. |
 
-Herdr's state wins while it is ~blocked~ or ~working~. For ~idle~, ~done~ and ~unknown~ agents, show the AI status. Before an agent has a summary, show its Herdr state and "not summarized". Always show the raw Herdr state as a small badge.
+Herdr's state wins while it is ~blocked~ or ~working~. For ~idle~, ~done~ and ~unknown~ agents, show the AI status. Before an agent has a summary, show its Herdr state and "not summarized". Always show Herdr's state as a small badge, with ~done~ as "unread" (see [[*Unread]]).
 
 The AI sometimes gets the status wrong, and it cannot see what Robert did outside the transcript. So Robert can set the status by hand: a click on a row's status badge opens a menu with Needs you, In progress, and Done. A status set by hand wins over Herdr's state and the AI status, until the agent's next summary replaces it. A refresh that skips the agent keeps it. The row marks it "set by hand", and the workspace line gets it in place of the AI status.
 
 Robert can silence an agent: its row's Silence button, or the status menu's Silenced entry. A Silence button in a workspace's header silences all its agents. Silenced wins over every other status. The page, the API, and the CLI leave silenced agents out unless the Silenced chip or ~status=silenced~ selects them. No preset selects Silenced, so "All" shows all agents but the silenced ones.
 
-A silence ends by itself when the agent does something after it: its last activity is newer than the silence, or its ~state_change_seq~ changed. So a new transcript message, a prompt, a turn, a dialog, and Robert looking at a finished agent in Herdr, which turns ~done~ into ~idle~, all end it. A Herdr server restart resets the count, so it ends every silence too. A summary keeps a silence. A status set by hand ends it, so the status menu also unsilences. The workspace line still counts a silenced agent with its other status.
+A silence ends by itself when the agent does something after it: its last activity is newer than the silence, or its ~state_change_seq~ changed. So a new transcript message, a prompt, a turn, a dialog, and a mark unread all end it. A read does not, since it leaves ~state_change_seq~ as it is. A Herdr server restart resets the count, so it ends every silence too. A summary keeps a silence. A status set by hand ends it, so the status menu also unsilences. The workspace line still counts a silenced agent with its other status.
 
 The palette's "Unsilence all" ends every silence, on every machine, and sets no status: each agent shows its other status again. The palette lists it while an agent is silenced.
 
@@ -376,6 +388,8 @@ Output per workspace: one line. A second, cheap Codex call writes it from the ag
   - =C-g= opens the prompt in =$EDITOR= on the server's machine: the server writes it to a ~.md~ file in ~$XDG_RUNTIME_DIR~, runs the editor on the file, and answers with the file's text, less its final line breaks, once the editor exits. Robert's =$EDITOR= is ~emacsclient~, which opens the file in his running Emacs and returns on =C-x #=. Meanwhile the box is read-only and dimmed, and the echo area says where the prompt is. The editor opens on storm wherever the browser runs.
 - Answer a dialog :: for a blocked agent, show the pane's visible text (~agent.read~, ~source: visible~) and buttons for common keys: Enter, Esc, y, n, 1 to 4, up, down. Also allow typed keys. The server calls ~agent.send_keys~.
 - Focus :: a button that calls ~agent.focus~. The server then runs =config.yaml='s ~focus-hook~, if it names one. Herdr only switches its own view, so Robert's hook =herdr-raise-terminal= (in =/etc/nixos=) brings the WezTerm tab with the Herdr client to the front. The hook runs for every focus: a browser on this machine may come through ~tailscale serve~ too, so the server cannot tell where the browser sits, and from another machine the focus changes this machine's screen anyway. A failed hook fails the request with the hook's error output, as a failed focus does.
+- Mark read :: the conversation page marks an unread agent read while the page is in front: when it opens, when the agent ends a turn, and when Robert comes back to the page, each time only while the page is visible and its window has the focus. Herdr marks an agent read only when it focuses it (see [[*Unread]]), so the server calls ~agent.focus~ without the ~focus-hook~: Herdr's view moves to the agent's tab, and the terminal stays where it is. For an agent that is read already, it calls nothing, so Herdr's view stays.
+- Mark unread :: the status menu's last entry, "Mark unread", and =S u= on the overview. The server calls ~agent.mark_unread~. Only an idle agent can be marked unread, and for an unread one the server does nothing. Herdr counts the mark as a state change, so the agent's last activity becomes the time of the mark, its summary shows as outdated, and a silence ends. Herdr's own key for it does the same.
 - Close :: an icon button with a power symbol, "Close this agent". Closing ends the agent's process, so the button only opens a confirmation. The page first asks the server what closing takes with it, from a fresh snapshot. The confirmation names the agent by its work line, or its terminal title without a summary, and by its workspace, tab, and pane. It lists what closes: the pane, its tab when the pane is the tab's only pane, and its workspace when that tab is the workspace's last tab. Cancel has the focus, and Escape cancels. On Close, the page sends back the agent's program and session and the tab and workspace that close. The server reads a fresh snapshot again and closes only when all four still match. Then it calls ~pane.close~, and Herdr closes the tab and the workspace by itself. Otherwise it answers 409 and closes nothing. Two limits stay: Herdr answers one request per connection, so a change between that check and the close stays possible, and an agent without a session is known by its program alone. There is no CLI command for it.
 - Close and clean up :: the command ~close-and-cleanup~, on the key =K= and in the palette. It has no button. It opens the Close dialog, titled "Clean up and close this agent?". Its list says that the tab and the workspace also close when the cleanup leaves the pane alone in its tab and the tab alone in its workspace. On confirm, the server checks the close target as Close does, sends the agent the prompt ~/cleanup~, and keeps a pending close. The cleanup skill passes the cleanup on to the agent's workers and closes them. Meanwhile the agent can wait at ~idle~, so ~idle~ alone does not mean done.
   - Each end of a turn, when Herdr's state turns ~idle~ or ~done~ from another state, starts a check: the server reads the agent's transcript excerpt, or its pane's recent text without a transcript, and asks Codex with the summaries' settings whether the cleanup is ~CLEANUP_DONE~ or ~CLEANUP_IN_PROGRESS~. A turn that ends during a check starts another check after it.
@@ -414,7 +428,7 @@ Content:
 - Thinking only when the transcript holds its text. Claude stores most thinking as a signature only, and Codex encrypts its reasoning.
 - Images below 1 MB load with their page. Larger ones, and any transcript line above 1 MB, load on a click.
 - Text above 4,000 characters shows its first and last 2,000, with a button that loads the whole entry.
-- A header with the workspace, tab, pane, machine, the merged status, Herdr's state, and the AI summary. "Working…" under the last entry while Herdr says the agent works.
+- A header with the workspace, tab, pane, machine, the merged status, Herdr's state, and the AI summary. While the page is in front, it marks an unread agent read (see [[*Agent actions]]). "Working…" under the last entry while Herdr says the agent works.
 - A panel at the bottom to prompt the agent and to answer its dialogs, the same panel as the overview's agent panel (one module, =src/page/agent-panel.ts=). It shows the prompt box while the agent is idle, done, or working, since the agent queues a prompt typed during a turn, and the answer view while it is blocked. A sent prompt shows at once, marked "sent", until the transcript records it, and the page scrolls smoothly to it and follows the bottom from there. Claude Code records a long or multi-line paste, such as a sent prompt, wrapped in ~<pasted_content id="…">~ and with its tabs as spaces: the page shows such a prompt unwrapped, and the mark ignores whitespace.
 - For an agent without a transcript to show, the pane's recent lines with their colors. A Claude agent has none until its first prompt.
 - A "Show terminal" switch, off by default, that shows the pane's visible text with its colors. A transcript shows a tool call only once it ends, so the terminal shows what runs now.
@@ -501,6 +515,8 @@ The page:
 | POST | ~/api/agents/<machine>/<pane>/prompt~ | ~{text}~ |
 | POST | ~/api/agents/<machine>/<pane>/keys~ | ~{keys}~ |
 | POST | ~/api/agents/<machine>/<pane>/focus~ | |
+| POST | ~/api/agents/<machine>/<pane>/read~ | marks an unread agent read: ~agent.focus~ without the ~focus-hook~. Does nothing for a read agent |
+| POST | ~/api/agents/<machine>/<pane>/unread~ | marks an idle agent unread, and does nothing for an unread one; 409 for an agent that is neither |
 | POST | ~/api/agents/<machine>/<pane>/status~ | ~{status}~: ~needs_you~, ~in_progress~, or ~done~, set by hand until the agent's next summary, or ~silenced~ until the agent does something |
 | POST | ~/api/workspaces/<machine>/<workspace>/status~ | ~{status}~ as above, for every agent of the workspace |
 | POST | ~/api/workspaces/<machine>~ | ~{agent, folder, after}~: a new workspace in ~folder~ with ~agent~ started in it, right after workspace ~after~, or at the end when ~after~ is null. Answers ~{workspace, pane}~; 400 when the machine has no such folder |
@@ -544,6 +560,7 @@ Filters, the same in the page's URL, in ~GET /api/agents~, in ~POST /api/refresh
 | ~workspace~ | ~all~ or a workspace | ~all~ |
 | ~search~ | text | none |
 | ~stale~ | ~show~ or ~hide~ | ~show~ |
+| ~unread~ | ~all~, or ~only~ for the agents that are unread in Herdr | ~all~ |
 | ~sort~ | ~date-desc~, ~date-asc~, ~status~, ~workspace~, ~herdr~, ~workspace-activity~ | ~date-desc~ |
 | ~group~ | ~workspace~, ~status~, ~machine~, ~none~ | ~workspace~ |
 
@@ -555,7 +572,7 @@ Filters, the same in the page's URL, in ~GET /api/agents~, in ~POST /api/refresh
 - ~subAgentsHidden~: the server does not track hidden sub-agents, so no view lists them.
 - ~machines~: each machine with its status, error, and next retry.
 - ~workspaces~: the workspaces of the shown agents, with their AI lines.
-- ~groups~: the page's groups, each with its label, counts, last activity (~lastActivity~), and agents. With ~group=none~, one group without a label holds all agents. Each agent has its name, its tab label (~tabLabel~), its session reference (~session~: ~agent~, ~kind~, and ~value~, or null), the merged status, the status set by hand (~manualStatus~, or null), a pending close-and-cleanup (~cleanup~: ~{checking, error}~, or null), Herdr's state, work, next, links, last activity, the stale and outdated marks, the progress, and the last refresh error.
+- ~groups~: the page's groups, each with its label, counts, the number of unread agents (~unread~), last activity (~lastActivity~), and agents. With ~group=none~, one group without a label holds all agents. Each agent has its name, its tab label (~tabLabel~), its session reference (~session~: ~agent~, ~kind~, and ~value~, or null), the merged status, the status set by hand (~manualStatus~, or null), a pending close-and-cleanup (~cleanup~: ~{checking, error}~, or null), Herdr's state, whether it is unread (~unread~), work, next, links, last activity, the stale and outdated marks, the progress, and the last refresh error.
 
 ~POST /api/refresh~ without ~wait~ answers 202 at once with the number of queued agents. With ~wait: true~, it answers when the refresh is done: its agents and its workspace lines, also those it joined from an earlier refresh. It waits at most 5 minutes. The answer is ~{queued, done, view}~, with the view for the filters in the query. It is 200 when the refresh is done and 202 with ~done: false~ when the wait ran out. The refresh goes on after the wait ends or the client leaves.
 

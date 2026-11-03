@@ -506,6 +506,17 @@ button.badge:hover {
 .status-menu .badge {
   padding: 3px 10px;
 }
+/* Not a status: an outline in the color of the unread tag. */
+.status-menu .mark-unread {
+  color: var(--accent);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.status-menu .mark-unread:disabled {
+  color: var(--muted);
+  cursor: default;
+  outline: none;
+}
 @media (pointer: coarse) {
   .status-menu .badge {
     min-height: 44px;
@@ -520,6 +531,15 @@ button.badge:hover {
   border-radius: 4px;
   padding: 0 5px;
   margin-left: 4px;
+}
+/* Herdr's "done": a turn that nobody has read since. It stands out, as an unread mail does. */
+.tag.unread {
+  color: var(--accent);
+  border-color: currentColor;
+  font-weight: 600;
+}
+.tag.unread::before {
+  content: "● ";
 }
 .note .links {
   margin-top: 2px;

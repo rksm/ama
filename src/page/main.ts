@@ -16,7 +16,9 @@ import {
   ALL_STATUSES,
   age,
   buildView,
+  canMarkUnread,
   countStatuses,
+  countUnread,
   DEFAULT_FILTERS,
   type Filters,
   filtersQuery,
@@ -50,6 +52,7 @@ import {
   badge,
   esc,
   fmt,
+  herdrTag,
   ICONS,
   iconButton,
   noteHtml,
@@ -286,7 +289,7 @@ function rowHtml(row: Row, group: string): string {
   const you: readonly Status[] = PRESETS.you;
   const waiting = you.includes(row.status) ? " data-waiting" : "";
   return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}>
-    <td data-label="Status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" popovertarget="status-menu" data-act="status" ${ids}>${STATUS[row.status].label}</button><span class="tag" title="Herdr state">${esc(herdr.agent_status)}</span>${row.agent.manualStatus && !row.agent.silenced ? setByHand("The next summary replaces it") : ""}${cleaning}${progressMark(progress)}</td>
+    <td data-label="Status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" popovertarget="status-menu" data-act="status" ${ids}>${STATUS[row.status].label}</button>${herdrTag(row.agent)}${row.agent.manualStatus && !row.agent.silenced ? setByHand("The next summary replaces it") : ""}${cleaning}${progressMark(progress)}</td>
     <td data-label="Workspace">${esc(row.workspaceLabel)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}${row.agent.tabLabel ? `<span class="tab" title="Tab">${esc(row.agent.tabLabel)}</span>` : ""}</td>
     <td data-label="Pane" class="pane">${copyButton("copy-pane", id, "Copy pane ID", herdr.pane_id, `<code>${esc(herdr.pane_id)}</code>`)}${sessionLine}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}</td>
     <td data-label="What it works on">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}</td>
@@ -320,6 +323,8 @@ function groupHtml(
     .filter(([, n]) => n)
     .map(([s, n]) => `${n} ${STATUS[s as Status].label.toLowerCase()}`)
     .join(", ");
+  const unread = countUnread(rows);
+  const unreadNote = unread ? ` · ${unread} unread` : "";
   const last =
     date === null
       ? ""
@@ -330,7 +335,7 @@ function groupHtml(
     rows[0]?.status ?? "unsummarized",
   );
   const toggle = `<button type="button" class="group-toggle" data-act="toggle" data-id="${esc(key)}" aria-expanded="${open}" title="Collapse or expand. Alt-click: all groups.">${esc(label)}</button>`;
-  return `<tr class="group" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="7"><span class="mark s-${first}" aria-hidden="true"></span>${toggle}<span class="meta">${counts}${last}</span>${view.group === "workspace" ? workspaceHtml(rows[0]) : ""}</td></tr>`;
+  return `<tr class="group" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="7"><span class="mark s-${first}" aria-hidden="true"></span>${toggle}<span class="meta">${counts}${unreadNote}${last}</span>${view.group === "workspace" ? workspaceHtml(rows[0]) : ""}</td></tr>`;
 }
 
 /** The workspace's buttons New agent and Silence, its progress mark, and its AI line, in its group header. */
@@ -549,6 +554,8 @@ function render(animate = false): void {
   byId<HTMLSelectElement>("sort").value = view.sort;
   byId<HTMLSelectElement>("theme").value = view.theme;
   byId<HTMLInputElement>("hideStale").checked = view.hideStale;
+  byId<HTMLInputElement>("unreadOnly").checked = view.unreadOnly;
+  byId("unreadCount").textContent = String(countUnread(table.rows));
   byId<HTMLInputElement>("showSubAgents").checked = settings.showSubAgents;
   byId<HTMLInputElement>("autoSummaries").checked = settings.autoSummaries;
   byId("staleDays").textContent = String(staleDays);
@@ -642,6 +649,10 @@ byId<HTMLInputElement>("hideStale").addEventListener("change", (e) => {
   view.hideStale = (e.target as HTMLInputElement).checked;
   render();
 });
+byId<HTMLInputElement>("unreadOnly").addEventListener("change", (e) => {
+  view.unreadOnly = (e.target as HTMLInputElement).checked;
+  render();
+});
 // The server owns these switches, so each checkbox follows what the server says.
 for (const name of ["showSubAgents", "autoSummaries"] as const) {
   byId<HTMLInputElement>(name).addEventListener("change", async (e) => {
@@ -719,7 +730,7 @@ function updatePanel(): void {
   byId("panel-title").textContent =
     `${workspace?.label ?? target?.info.label ?? ""} · ${panel.pane}${name}`;
   byId("panel-sub").innerHTML = agent
-    ? `${badge(statusOf(agent))}<span class="tag">${esc(agent.herdr.agent_status)}</span> ${esc(target?.info.label)}`
+    ? `${badge(statusOf(agent))}${herdrTag(agent)} ${esc(target?.info.label)}`
     : "This agent is gone.";
   agentPanel.update(agent?.herdr.agent_status ?? null);
 }
@@ -793,13 +804,16 @@ byId("new-workspace").addEventListener("click", () => askNewWorkspace());
 // each render moves it under its agent's new badge. The keys S y, S i, S d,
 // and S s set a status without the menu, also for a whole workspace. The
 // Silence buttons of an agent row and a workspace header silence the agent
-// or the workspace.
+// or the workspace. The menu's last entry, and S u, mark the agent unread in
+// Herdr.
 
 const statusMenu = byId("status-menu");
-statusMenu.innerHTML = MANUAL_STATUSES.map(
+const statusEntries = MANUAL_STATUSES.map(
   (s) =>
     `<button type="button" class="badge s-${s}" data-status="${s}">${STATUS[s].label}</button>`,
 ).join("");
+statusMenu.innerHTML = `${statusEntries}<button type="button" class="badge mark-unread" data-unread title="Only an idle agent can be marked unread">Mark unread</button>`;
+const unreadEntry = statusMenu.lastElementChild as HTMLButtonElement;
 /** The agent whose status the open menu sets. */
 let statusFor: { machine: string; pane: string } | null = null;
 
@@ -824,6 +838,8 @@ function placeStatusMenu(): void {
     statusMenu.hidePopover();
     return;
   }
+  const agent = targets.get(statusFor.machine)?.agents.get(statusFor.pane);
+  unreadEntry.disabled = !agent || !canMarkUnread(agent);
   const rect = badge.getBoundingClientRect();
   statusMenu.style.top = `${rect.bottom + scrollY + 4}px`;
   statusMenu.style.left = `${rect.left + scrollX}px`;
@@ -836,13 +852,23 @@ statusMenu.addEventListener("toggle", (e) => {
 });
 
 statusMenu.addEventListener("click", (e) => {
-  const status = (e.target as Element).closest<HTMLElement>("button")?.dataset
-    .status as ManualStatus | "silenced" | undefined;
-  if (!status || !statusFor) return;
+  const button = (e.target as Element).closest<HTMLElement>("button");
+  if (!button || !statusFor) return;
   const { machine, pane } = statusFor;
   statusMenu.hidePopover();
-  setStatus(agentUrl(machine, pane, "status"), status);
+  if (button.dataset.unread !== undefined) return markUnread(machine, pane);
+  setStatus(
+    agentUrl(machine, pane, "status"),
+    button.dataset.status as ManualStatus | "silenced",
+  );
 });
+
+/** Marks an idle agent unread in Herdr, as Herdr's own key does. */
+async function markUnread(machine: string, pane: string): Promise<void> {
+  const error = await act(machine, pane, "unread");
+  if (error) byId("notice").textContent = `Marking unread failed: ${error}`;
+  else echo(`Marked ${pane} unread`);
+}
 
 function workspaceStatusUrl(machine: string, workspace: string): string {
   return `/api/workspaces/${encodeURIComponent(machine)}/${encodeURIComponent(workspace)}/status`;
@@ -1297,6 +1323,8 @@ const RUN: Run<typeof OVERVIEW> = {
   "status-in_progress": () => setSelectedStatus("in_progress"),
   "status-done": () => setSelectedStatus("done"),
   "status-silenced": () => setSelectedStatus("silenced"),
+  "mark-unread": () =>
+    withAgent((r) => markUnread(r.target.id, r.agent.herdr.pane_id)),
   "new-agent": () => {
     const row = selectedAgent() ?? selectedWorkspaceHeader();
     if (!row) return echo("Select an agent or a workspace header first");
@@ -1348,6 +1376,10 @@ const RUN: Run<typeof OVERVIEW> = {
   "chip-done": (solo) => toggleChip("done", solo),
   "chip-unsummarized": (solo) => toggleChip("unsummarized", solo),
   "chip-silenced": (solo) => toggleChip("silenced", solo),
+  "unread-only": () => {
+    view.unreadOnly = !view.unreadOnly;
+    render();
+  },
   search: () => byId("q").focus(),
 
   send: () => agentPanel.send(),

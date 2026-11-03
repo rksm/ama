@@ -8,6 +8,7 @@ import {
   type Filters,
   filtersQuery,
   findMachine,
+  herdrLabel,
   parseFilters,
   shortSession,
   statusOf,
@@ -89,7 +90,8 @@ const ws = (id: string, label: string) => ({
 
 /**
  * storm: w1:p1 working, w1:p2 done (10 days idle, tab "release notes"), w2:p1
- * needs you. Herdr lists w2:p1 first. agent-1: w1:p1 not summarized.
+ * needs you and unread. Herdr lists w2:p1 first. agent-1: w1:p1 not
+ * summarized.
  */
 function state(): State {
   return {
@@ -111,7 +113,7 @@ function state(): State {
         ),
         agent(
           "w2:p1",
-          { name: "reviewer" },
+          { name: "reviewer", agent_status: "done" },
           {
             order: 0,
             summary: summary("needs_you", "Review the PR"),
@@ -334,12 +336,13 @@ test("query parameters round-trip, and only the statuses always show", () => {
     workspace: "storm:w1",
     search: "pr 12",
     hideStale: true,
+    unreadOnly: true,
     sort: "status",
     group: "none",
   };
   const query = filtersQuery(filters);
   expect(query).toBe(
-    "show=you&machine=storm&workspace=storm%3Aw1&search=pr+12&stale=hide&sort=status&group=none",
+    "show=you&machine=storm&workspace=storm%3Aw1&search=pr+12&stale=hide&unread=only&sort=status&group=none",
   );
   expect(parseFilters(new URLSearchParams(query))).toEqual({
     filters: { ...filters, statuses: ["blocked", "needs_you"] },
@@ -358,14 +361,15 @@ test("query parameters round-trip, and only the statuses always show", () => {
 test("bad parameters give one error each and keep their defaults", () => {
   const { filters, errors } = parseFilters(
     new URLSearchParams(
-      "show=mine&status=done&sort=new&group=x&stale=yes&color=red&machine=a&machine=b",
+      "show=mine&status=done&sort=new&group=x&stale=yes&unread=yes&color=red&machine=a&machine=b",
     ),
   );
   expect(errors).toEqual([
-    'unknown parameter "color"; use show, status, machine, workspace, search, stale, sort, group',
+    'unknown parameter "color"; use show, status, machine, workspace, search, stale, unread, sort, group',
     'give "machine" only once',
     'show must be one of all, open, done, you, not "mine"',
     'stale must be one of show, hide, not "yes"',
+    'unread must be one of all, only, not "yes"',
     'sort must be one of date-desc, date-asc, status, workspace, herdr, workspace-activity, not "new"',
     'group must be one of workspace, status, machine, none, not "x"',
   ]);
@@ -380,6 +384,23 @@ test("bad parameters give one error each and keep their defaults", () => {
       'unknown status "later"; use blocked, working, needs_you, in_progress, done, unsummarized, silenced',
     ],
   );
+});
+
+test("Herdr's done is unread, and Unread only shows just those agents", () => {
+  expect(ids({ unreadOnly: true })).toEqual(["storm:w2:p1"]);
+  const json = viewJson(state(), { ...DEFAULT_FILTERS, group: "machine" }, NOW);
+  expect(json.groups.map((g) => [g.label, g.unread])).toEqual([
+    ["storm", 1],
+    ["agent-1", 0],
+  ]);
+  const reviewer = json.groups[0]?.agents.find((a) => a.id === "storm:w2:p1");
+  expect([reviewer?.status, reviewer?.herdrStatus, reviewer?.unread]).toEqual([
+    "needs_you",
+    "done",
+    true,
+  ]);
+  expect(herdrLabel("done")).toBe("unread");
+  expect(herdrLabel("idle")).toBe("idle");
 });
 
 test("names of machines and workspaces must exist", () => {
@@ -473,6 +494,7 @@ test("the JSON names agents and workspaces by machine label", () => {
     manualStatus: null,
     cleanup: null,
     herdrStatus: "idle",
+    unread: false,
     title: null,
     session: null,
     work: "Some work",

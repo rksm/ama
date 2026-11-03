@@ -508,6 +508,56 @@ test("s opens the list of subagents with the focus on its first row, and RET ope
   await until(`location.pathname === ${JSON.stringify(subagentPath())}`);
 });
 
+// Herdr takes reported states from an omp stand-in. It watches a Claude
+// stand-in itself, so this check starts an agent of its own.
+test("the page marks an unread agent read when it opens, and when a turn ends while it is in front", async () => {
+  const created = await herdr(
+    "workspace",
+    "create",
+    "--cwd",
+    "/tmp",
+    "--label",
+    "unread",
+  );
+  const omp = created.result.root_pane.pane_id;
+  const other = await herdr(
+    "workspace",
+    "create",
+    "--cwd",
+    "/tmp",
+    "--label",
+    "elsewhere",
+  );
+  const elsewhere = other.result.workspace.workspace_id;
+  await session.runStandIn(omp, "omp");
+  const herdrStatus = async () => {
+    const res = await fetch(new URL("api/agents", base));
+    const view = (await res.json()) as AgentsJson;
+    return view.groups.flatMap((g) => g.agents).find((a) => a.pane === omp)
+      ?.herdrStatus;
+  };
+  await waitFor(async () => (await herdrStatus()) !== undefined, "omp");
+  const focusedPane = async () =>
+    (await herdr("api", "snapshot")).result.snapshot.focused_pane_id;
+  // A turn that ends while Herdr shows another workspace stays unread.
+  const endTurn = async () => {
+    await herdr("workspace", "focus", elsewhere);
+    await session.reportAgent(omp, "omp", "working");
+    await session.reportAgent(omp, "omp", "idle");
+  };
+
+  await cdp("Page.navigate", { url: new URL("/not-a-page", base).href });
+  await endTurn();
+  await waitFor(async () => (await herdrStatus()) === "done", "unread");
+  await load(new URL(`agents/local/${encodeURIComponent(omp)}`, base).href);
+  await waitFor(async () => (await herdrStatus()) === "idle", "read on open");
+  expect(await focusedPane()).toBe(omp);
+
+  await endTurn();
+  await waitFor(async () => (await focusedPane()) === omp, "the focus");
+  await waitFor(async () => (await herdrStatus()) === "idle", "read again");
+});
+
 test("an agent without a transcript has no Subagents button, and s says why", async () => {
   const plain = (
     await herdr("workspace", "create", "--cwd", "/tmp", "--label", "plain")

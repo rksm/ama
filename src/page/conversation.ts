@@ -28,7 +28,7 @@ import type {
   SubagentList,
 } from "../server/conversation.ts";
 import type { ClosedAgentJson } from "../view/closed.ts";
-import { STATUS, statusOf, when } from "../view/view.ts";
+import { herdrLabel, isUnread, STATUS, statusOf, when } from "../view/view.ts";
 import { act, agentUrl, createAgentPanel } from "./agent-panel.ts";
 import {
   blocks,
@@ -39,6 +39,7 @@ import {
   keyOf,
   runLabel,
 } from "./blocks.ts";
+import { UNREAD_TITLE } from "./html.ts";
 import {
   bindKeys,
   cancel,
@@ -187,6 +188,7 @@ function receive(message: LiveMessage): void {
     renderHeader();
     updateTerminal();
     renderPanel();
+    void markRead();
   } else {
     readFailed = true;
     notice(`Could not read the transcript: ${message.error}`);
@@ -197,6 +199,31 @@ function receive(message: LiveMessage): void {
 function add(entry: Entry): void {
   entries.set(keyOf(entry), entry);
 }
+
+// ---------------------------------------------------------------------------
+// Unread in Herdr
+//
+// While the page is in front, Robert reads the agent here, as he would in a
+// Herdr tab on screen. So when the agent is unread while the page is visible
+// and has the focus, the page marks it read: when it opens, when a turn ends,
+// and when Robert comes back to the page. Herdr marks an agent read only when
+// it focuses it, so the server focuses the agent without the focus hook:
+// Herdr's view moves to the agent, and the terminal stays where it is.
+
+/** The server works on a mark. A second request would only focus again. */
+let marking = false;
+
+async function markRead(): Promise<void> {
+  const agent = gone ? null : agentMessage?.agent;
+  if (readOnly || marking || !agent || !isUnread(agent)) return;
+  if (document.visibilityState !== "visible" || !document.hasFocus()) return;
+  marking = true;
+  const error = await act(machine, pane, "read");
+  marking = false;
+  if (error) notice(`Marking the agent read failed: ${error}`);
+}
+window.addEventListener("focus", () => void markRead());
+document.addEventListener("visibilitychange", () => void markRead());
 
 function notice(text: string): void {
   byId("notice").textContent = text;
@@ -277,7 +304,13 @@ function renderHeader(): void {
   } else if (agent) {
     const status = statusOf(agent);
     state.push(el("span", `badge s-${status}`, STATUS[status].label));
-    state.push(tag(agent.herdr.agent_status, "Herdr state"));
+    const unread = isUnread(agent);
+    const herdr = tag(
+      herdrLabel(agent.herdr.agent_status),
+      unread ? UNREAD_TITLE : "Herdr state",
+    );
+    herdr.classList.toggle("unread", unread);
+    state.push(herdr);
   }
   state.push(tag(shown.machine, "Machine"));
   if (shown.name) state.push(tag(shown.name, "Pane name"));

@@ -183,7 +183,7 @@ test("bad filters get a 400 that names them", async () => {
     'sort must be one of date-desc, date-asc, status, workspace, herdr, workspace-activity, not "newest"',
   );
   expect(await error("machine=tuxedo&statuss=done")).toBe(
-    'unknown parameter "statuss"; use show, status, machine, workspace, search, stale, sort, group; no machine "tuxedo"; the machines are storm, agent-1',
+    'unknown parameter "statuss"; use show, status, machine, workspace, search, stale, unread, sort, group; no machine "tuxedo"; the machines are storm, agent-1',
   );
   expect(await error("workspace=w1")).toContain('no workspace "w1"');
   const post = await fetch(
