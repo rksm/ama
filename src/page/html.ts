@@ -54,8 +54,6 @@ const ICONS = {
   close: `<path d="M6 6l12 12M18 6 6 18"/>`,
   // Ends a process, unlike the X, which only hides something.
   power: `<path d="M12 3v8"/><path d="M6.34 6.34a8 8 0 1 0 11.32 0"/>`,
-  // A page with lines: the agent's conversation.
-  page: `<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h6"/>`,
   // Two sheets: copies something.
   copy: `<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>`,
 };
@@ -69,12 +67,11 @@ export function iconButton(
   return `<button type="button" class="icon" title="${esc(label)}" aria-label="${esc(label)}" ${attrs}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[icon]}</svg></button>`;
 }
 
-/** A link that looks like an icon button. It is a real link, so a middle click opens it in a new tab. */
-export function iconLink(
-  icon: keyof typeof ICONS,
-  label: string,
-  href: string,
-  attrs = "",
-): string {
-  return `<a class="icon" href="${esc(href)}" title="${esc(label)}" aria-label="${esc(label)}" ${attrs}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[icon]}</svg></a>`;
+/**
+ * An agent's work text as the link to its conversation page. The link fills
+ * the cell's width, so a click on the work opens the page. It is a real link,
+ * so a middle click opens a new tab.
+ */
+export function workLink(href: string, content: string, attrs = ""): string {
+  return `<a class="work" href="${esc(href)}" title="Open the conversation" ${attrs}>${content}</a>`;
 }

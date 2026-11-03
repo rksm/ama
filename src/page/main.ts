@@ -44,9 +44,9 @@ import {
   esc,
   fmt,
   iconButton,
-  iconLink,
   noteHtml,
   setByHand,
+  workLink,
 } from "./html.ts";
 import {
   bindKeys,
@@ -270,10 +270,10 @@ function rowHtml(row: Row, group: string): string {
     <td data-label="Status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" popovertarget="status-menu" data-act="status" ${ids}>${STATUS[row.status].label}</button><span class="tag" title="Herdr state">${esc(herdr.agent_status)}</span>${row.agent.manualStatus ? setByHand("The next summary replaces it") : ""}</td>
     <td data-label="Workspace">${esc(row.workspaceLabel)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}${row.agent.tabLabel ? `<span class="tab" title="Tab">${esc(row.agent.tabLabel)}</span>` : ""}</td>
     <td data-label="Pane" class="pane">${copyButton("copy-pane", id, "Copy pane ID", herdr.pane_id, `<code>${esc(herdr.pane_id)}</code>`)}${sessionLine}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}</td>
-    <td data-label="What it works on">${work}</td>
+    <td data-label="What it works on">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}</td>
     <td data-label="Last activity" class="when">${date}${stale ? `<span class="tag">stale</span>` : ""}</td>
     <td data-label="State and next step" class="note">${note}${failed}</td>
-    <td data-label="Actions" class="actions">${conversationLink(row)} ${iconButton("focus", "Focus this agent in Herdr", `data-act="focus" ${ids}`)} ${iconButton("prompt", answerOrPrompt, `data-act="open" ${ids}`)} ${refreshButton("Refresh this agent's summary", progress, `data-act="refresh" ${ids}`)} ${iconButton("power", "Close this agent", `data-act="close" ${ids}`)}</td>
+    <td data-label="Actions" class="actions">${iconButton("focus", "Focus this agent in Herdr", `data-act="focus" ${ids}`)} ${iconButton("prompt", answerOrPrompt, `data-act="open" ${ids}`)} ${refreshButton("Refresh this agent's summary", progress, `data-act="refresh" ${ids}`)} ${iconButton("power", "Close this agent", `data-act="close" ${ids}`)}</td>
   </tr>`;
 }
 
@@ -327,17 +327,6 @@ function workspaceHtml(row: Row | undefined): string {
     ? `<div class="error">Refresh failed: ${esc(workspace.error)}</div>`
     : "";
   return ` ${refreshButton("Refresh this workspace's summaries", workspace?.progress, `data-act="refresh-workspace" ${ids}`)}${line}${failed}`;
-}
-
-/** The link to the agent's conversation page. Its data-act and data-id let a render put the focus back on it. */
-function conversationLink(row: Row): string {
-  const pane = row.agent.herdr.pane_id;
-  return iconLink(
-    "page",
-    "Open the conversation",
-    conversationUrl(row),
-    `data-act="conversation" data-id="${esc(`${row.target.id}/${pane}`)}"`,
-  );
 }
 
 function conversationUrl(row: Row): string {

@@ -15,9 +15,9 @@ import {
   esc,
   fmt,
   iconButton,
-  iconLink,
   noteHtml,
   setByHand,
+  workLink,
 } from "./html.ts";
 import {
   bindKeys,
@@ -144,9 +144,13 @@ function rowHtml(e: ClosedAgentJson, now: number): string {
     e.cwd ? `<span class="detail">${esc(e.cwd)}</span>` : "",
   ].join("");
   // Without a summary, the terminal title is the best hint, as on the overview.
-  const work = e.work
+  const workText = e.work
     ? `${fmt(e.work)}${e.title ? `<span class="detail">${esc(e.title)}</span>` : ""}`
     : `<span class="muted">${esc(e.title ?? "—")}</span>`;
+  const work =
+    e.conversation && !e.transcriptDeleted
+      ? workLink(e.conversation, workText)
+      : workText;
   const last = e.lastActivity
     ? `${when(Date.parse(e.lastActivity))}<br><span class="age">${age(Date.parse(e.lastActivity), now)}</span>`
     : `<span class="muted">—</span>`;
@@ -158,18 +162,13 @@ function rowHtml(e: ClosedAgentJson, now: number): string {
   const id = `data-id="${esc(e.id)}"`;
   const reopen = e.transcriptDeleted
     ? `<span class="muted">transcript deleted</span>`
-    : [
-        e.resume
-          ? iconButton(
-              "copy",
-              `Copy the resume command\n${e.resume}`,
-              `data-act="copy" ${id}`,
-            )
-          : "",
-        e.conversation
-          ? iconLink("page", "Open the conversation", e.conversation)
-          : "",
-      ].join(" ");
+    : e.resume
+      ? iconButton(
+          "copy",
+          `Copy the resume command\n${e.resume}`,
+          `data-act="copy" ${id}`,
+        )
+      : "";
   return `<tr class="agent" data-key="${esc(e.id)}">
     <td data-label="Closed" class="when">${time} ${how}<br><span class="age">${age(closedAt, now)}</span></td>
     <td data-label="Workspace">${esc(e.workspaceLabel ?? "—")}<span class="tag">${esc(e.machine)}</span><span class="detail">tab ${esc(e.tabLabel)}</span></td>

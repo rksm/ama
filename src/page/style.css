@@ -383,6 +383,15 @@ tr.group.selected td {
 body.keys-elsewhere {
   --selected-bar: var(--muted);
 }
+/* An agent's work text links to its conversation. It reads as text. */
+a.work {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+}
+a.work:hover {
+  text-decoration: underline;
+}
 td.when {
   white-space: nowrap;
 }
@@ -533,7 +542,7 @@ button.refresh,
   padding: 2px 8px;
   cursor: pointer;
 }
-/* Icon buttons, and icon links styled as buttons, fit a line of text. On a touch screen they grow to a size a finger can hit. */
+/* Icon buttons fit a line of text. On a touch screen they grow to a size a finger can hit. */
 .icon {
   display: inline-flex;
   align-items: center;
@@ -592,7 +601,7 @@ button.icon[data-progress="running"] svg {
   }
 }
 button:focus-visible,
-a.icon:focus-visible {
+a.work:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
