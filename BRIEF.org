@@ -223,7 +223,7 @@ The echo area shows a waiting prefix and the keys that can follow it. For three 
 
 *** The conversation page
 
-The selected item is a block, as the page groups the entries: a prompt, a reply, thinking, a tool call, or a run of tool calls. New entries do not move the selection.
+The selected item is a block, as the page groups the entries: a prompt, a reply, thinking, a tool call, or a run of tool calls. The selection starts on the last block, since the page opens at the bottom. New entries do not move the selection. The one-screen moves go by the blocks in view, as on the overview.
 
 | Keys                         | Command                                                                        |
 |------------------------------+--------------------------------------------------------------------------------|
@@ -261,7 +261,7 @@ The selected item is an entry.
 | =q=                          | back to the overview                                                         |
 | =?=, =M-x=, =C-g=, =ESC=     | as on the overview                                                           |
 
-A move down that has no entry to go to, such as =n= on the last entry, loads the next 100 entries, as "Load older" does. The selection stays, and the next move goes on. An entry without a resume command or a conversation says so in the echo area. The palette lists the page's commands, one entry per machine for the Machine select, and Load older.
+A move down that has no entry to go to, such as =n= on the last entry, loads the next 100 entries, as "Load older" does. The selection stays, and the next move goes on. An entry without a resume command or a conversation says so in the echo area. The palette lists the page's commands, one entry per machine for the Machine select, and Load older while there are older entries.
 
 ** Statuses
 
@@ -392,7 +392,7 @@ An entry, copied when the agent leaves:
 Storage:
 - =closed.json= in ~--state-dir~ holds the list. The server reads and writes it the same way as =summaries.json= (see [[*Storage]]).
 - Entries older than 365 days leave the list.
-- Forget removes one entry for good, without a confirmation.
+- Forget removes one entry for good, without a confirmation. When the focus was on its button, the focus moves to the next entry's Forget button. Otherwise it stays where it was, so a key such as =RET= after =k y= cannot forget a second entry.
 
 The page:
 - Entries show newest first, grouped by the day they closed: "Today", "Yesterday", then dates such as "Fri 30 Oct".
