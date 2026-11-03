@@ -50,7 +50,7 @@ Tools belong in `flake.nix`. `package.json` holds only libraries and type packag
 - `src/ai/`: `transcript.ts` reads an agent's transcript through `src/conversation/` and returns its last activity, an excerpt of its prompts and replies, and its first prompt. `summary.ts` asks Codex for the summaries and whether a cleanup is done, and checks the answer. See [The AI module](#the-ai-module).
 - `src/summarize.ts`: summarizes agents without the server, for manual runs and effort comparisons. Run it with `just summarize`.
 - `nix/`: `package.nix` builds the executable, `module.nix` is the home-manager module with the systemd user service, and `check.nix` is the check that `nix flake check` runs.
-- `docs/`: notes in Org mode. `effort.org` compares the reasoning efforts `low` and `none`. `keys.org` holds the keyboard decisions and which keys Firefox and Chrome pass to a page.
+- `docs/`: notes in Org mode. `effort.org` compares the reasoning efforts `low` and `none`. `keys.org` holds the keyboard decisions and which keys Firefox and Chrome pass to a page. `questions.org` is the plan for answering the agents' questions in a form.
 
 Tests sit next to the code they test, as `*.test.ts`. Test data sits in a `fixtures/` folder inside the module folder. The smoke test is `test/smoke.ts`. The browser checks of the keys are `test/keys*.ts`, one file per page, and `test/browser.ts` holds what they share: Chrome, the key presses, the reads of the page, and the dashboard. Their names keep them out of `just test`. They start their throwaway Herdr session through `test/session.ts`.
 

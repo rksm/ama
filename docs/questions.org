@@ -1,0 +1,166 @@
+#+TITLE: Interactive questions: a better answer view
+#+DATE: [2026-11-03 Tue]
+
+* The idea in one sentence
+
+The dashboard shows the waiting question from the agent's transcript as a form, and answers with the keys of the agent's dialog.
+
+Today a blocked agent's panel shows the raw screen, key buttons, and a field for typed keys. The form replaces that for the dialogs the dashboard knows. The screen stays one click away, and it remains the view for every other dialog.
+
+* What the agents ask
+
+Research on 2026-11-03, with Claude Code 2.1.316, Codex 0.166, and Pi 1.5.0. Their dialogs fall into these kinds:
+
+| Kind            | Claude Code                                      | Codex                                             | Pi                                                  |
+|-----------------+--------------------------------------------------+---------------------------------------------------+-----------------------------------------------------|
+| Choice question | AskUserQuestion: 1–4 questions, 2–4 options each | ~request_user_input~: 1–3 questions               | ~questionnaire~ tool (installed extension)          |
+| Approval        | Bash, file edits, web fetch, MCP tools, and more | command, patch, network, permissions              | none: Pi asks no approvals, the MCP approval is off |
+| Plan approval   | ExitPlanMode                                     | "Implement this plan?", a TUI screen only         | none: the plan-mode extension is not installed      |
+| Form            | MCP elicitation                                  | MCP elicitation, also used for MCP tool approvals | MCP elicitation through ~pi-mcp-adapter~            |
+| Other           | folder trust, sandbox network, and other dialogs | folder trust, hook review, update prompt          | trust prompt, ~select~ and ~confirm~ of extensions  |
+
+The choice questions have nearly the same shape in all three agents:
+
+| Field         | Claude Code                       | Codex                  | Pi                                 |
+|---------------+-----------------------------------+------------------------+------------------------------------|
+| Question      | ~question~                        | ~question~             | ~prompt~                           |
+| Short label   | ~header~ (12 chars)               | ~header~               | ~label~                            |
+| Options       | ~label~, ~description~, ~preview~ | ~label~, ~description~ | ~value~, ~label~, ~description~    |
+| Several picks | ~multiSelect~                     | no                     | no                                 |
+| Free text     | "Other", always                   | "Other", always        | "Type something.", if ~allowOther~ |
+| Notes         | per question, with previews       | per question           | no                                 |
+
+So one form can serve all three.
+
+* Where the dashboard finds the question
+
+Herdr reports only the state ~blocked~, without the question. The dashboard needs the question from somewhere else.
+
+** Claude Code
+
+- The transcript has the ~tool_use~ of AskUserQuestion and ExitPlanMode with the full input: the questions, or the plan. The ~tool_result~ follows after the answer. A live test on 2026-11-03 proved the timing: in a main session, the AskUserQuestion ~tool_use~ was on disk at 19:27:03, and its result arrived at 19:29:58, after Robert answered.
+- A permission prompt writes nothing of its own. The ~tool_use~ of the tool that waits holds what it wants to do: the command, the file and its edit, the URL.
+- The ~PermissionRequest~ hook gets the full question while the dialog shows, and it can answer: allow or deny, and for AskUserQuestion the answers in ~updatedInput~. The first answer wins, from the hook or from the terminal. Robert's ~moshi-hook~ uses this hook already.
+
+** Codex
+
+- The rollout has the tool call before any dialog opens. For ~request_user_input~, its ~function_call~ holds the full questions. Rollouts of 0.128 and 0.136 show this. The 0.166 rollouts hold no example yet.
+- Approval requests are never written. The waiting tool call shows what Codex wants to do. In Robert's sessions most calls are the code-mode tool ~exec~, whose input is JavaScript that calls ~tools.exec_command({cmd, …})~. So the dashboard must find the command inside the code.
+- Robert runs with ~approval_policy: "never"~ in almost all turns. Approvals are rare, questions are not.
+- Codex's ~PermissionRequest~ hook gets approvals, but before the dialog opens, and it can only allow or deny. No hook can answer a question.
+
+** Pi
+
+- The session file has the ~questionnaire~ tool call with the full questions before the answer. Real sessions show this.
+- Herdr never reports Pi as ~blocked~. Herdr's Pi extension reports ~blocked~ only on a ~herdr:blocked~ event, and nothing emits one. A small Pi extension must emit it while a ~questionnaire~ call runs and while a ~select~, ~confirm~, ~input~, or ~editor~ dialog shows (~ui_prompt_start~ and ~ui_prompt_end~).
+
+** Verdict
+
+A waiting tool call in the transcript, together with Herdr's ~blocked~, identifies the question in all three agents. The dashboard already reads transcripts on every machine, also over SSH. So this source needs no new install on the agent machines, except the Pi extension.
+
+* How the dashboard answers
+
+| Way                            | Claude Code               | Codex                                 | Pi                          |
+|--------------------------------+---------------------------+---------------------------------------+-----------------------------|
+| Keys through ~agent.send_keys~ | yes                       | yes                                   | yes                         |
+| A hook                         | yes, alongside the dialog | approvals only, allow or deny         | only a custom extension     |
+| The agent's own protocol       | no                        | app-server: not for Robert's sessions | RPC mode: not in a terminal |
+
+Keys work everywhere and need nothing on the agent's machine. The dashboard turns a click into the keys of the dialog:
+
+| Dialog                     | Claude Code                        | Codex                                       | Pi                             |
+|----------------------------+------------------------------------+---------------------------------------------+--------------------------------|
+| Pick option N              | the digit N                        | the digit N, which also moves on            | Down N−1 times, then RET       |
+| Several picks              | digits toggle, then Tab            | —                                           | —                              |
+| Free text                  | the "Other" digit, the text, RET   | the "Other" digit, the text, RET (to check) | the last option, the text, RET |
+| Next question              | Tab                                | →                                           | Tab                            |
+| Submit                     | RET on the review tab              | after the last question (to check)          | RET on the Submit tab          |
+| Allow once / always / deny | 1 / 2 / 3, and text for the reason | y / a or p / d, and n for "tell Codex"      | —                              |
+
+Keys have one weakness: they assume the dialog's state. If Robert moved the cursor in the terminal, the keys pick something else. Two rules limit this:
+- Prefer keys that pick by number, which Claude Code and Codex offer. Pi's lists have no digits, but a fresh dialog starts on the first option.
+- After the keys, wait for the transcript's result. If the agent stays ~blocked~, open the screen view and say so.
+
+A Claude hook answers without that weakness. It needs a hook program on each agent machine that reaches the dashboard and waits for the answer. That is more moving parts. It can come later, for Claude only.
+
+* How it looks
+
+The form replaces the screen in the panel: in the overview's agent panel and in the conversation page's dock. A link "Show terminal" switches to today's view, and back.
+
+** Choice question
+
+#+BEGIN_EXAMPLE
+┌ Claude asks · 2 questions ────────────────────────────────────┐
+│  [✓ Auth method]  [ Library ]                    Show terminal │
+│                                                                │
+│  Which auth method should the API use?                         │
+│                                                                │
+│  (1) JWT tokens                                                │
+│      Stateless, works across services.                         │
+│  (2) Session cookies                                           │
+│      Simple, needs a session store.                            │
+│  (3) Other: [_______________________________________]          │
+│                                                                │
+│                                              [Next question →] │
+└────────────────────────────────────────────────────────────────┘
+#+END_EXAMPLE
+
+- One tab per question, labeled with its header. A tab shows a check once it has an answer.
+- Each option shows as a card with its label and description, and a preview as Markdown beside the options.
+- A multi-select question has check boxes instead of radio buttons.
+- "Other" is a text field in the list. Typing in it picks it.
+- The button says "Next question" until the last question, then "Submit".
+- Keys: =1= to =9= pick, =←= and =→= switch questions, =RET= goes on or submits, =ESC= leaves the form without answering.
+
+** Approval
+
+#+BEGIN_EXAMPLE
+┌ Codex wants to run a command ──────────────────────────────────┐
+│  $ rm -rf dist && bun run build                  Show terminal │
+│  in ~/projects/ai/herdr-dashboard                              │
+│  Why: rebuild after the dependency change                      │
+│                                                                │
+│  [Allow once]  [Allow for this session]  [Deny]                │
+│  Tell the agent instead: [________________________] [Send]     │
+└────────────────────────────────────────────────────────────────┘
+#+END_EXAMPLE
+
+- The card names the request at the top: the command and its folder, a file edit as a diff (the conversation page's diff view), a URL, or an MCP tool and its arguments.
+- The buttons are the agent's own options. "Allow always" names its scope, such as "~bun run:*~ commands".
+- Deny with a reason sends the text as the agent's dialog expects it.
+
+** Plan approval
+
+The plan renders as Markdown, as the conversation page shows replies. Below it: "Approve", one button per approval variant, and "Keep planning" with a text field for what to change.
+
+** Everything else
+
+Today's view: the screen, the key buttons, and the keys field. The form falls back to it for an unknown dialog and when the transcript does not hold the question.
+
+** In the overview
+
+A blocked row's "next step" can show the question itself, such as "Asks: Which auth method should the API use?". Robert then sees it before he opens the panel.
+
+* Plan
+
+1. Done: prove Claude's timing (see [[*Claude Code]]).
+2. Choice questions for all three agents: read the waiting call from the transcript, show the form, answer with keys. Add the Pi extension that reports ~blocked~, through Robert's NixOS config.
+3. Approvals and plan approval: Claude's permission prompts and ExitPlanMode, then Codex's command and patch approvals.
+4. The overview row's question.
+5. Maybe: a Claude ~PermissionRequest~ hook that answers without keys.
+
+Forms (MCP elicitation) stay with the screen view. They are rare in Robert's sessions.
+
+* Decisions
+
+Robert decided on 2026-11-03:
+- The first step is the choice questions of all three agents. Approvals and plan approval follow.
+- The dashboard answers with keys.
+- A Pi extension reports ~blocked~. Robert's NixOS config installs it next to Herdr's own extension.
+- A blocked row in the overview shows the question.
+
+* Open questions
+
+- Does Codex 0.166 still write ~request_user_input~ as a ~function_call~ with its questions?
+- Do the dashboard's answer and ~moshi-hook~ get in each other's way? Both can answer a Claude dialog, and the first answer wins.
+- Codex's =n= and =ESC= end the turn. The form must never send them by accident.
