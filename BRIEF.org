@@ -412,7 +412,9 @@ Subagents:
 - The server lists them with one ~sh~ script per format, here or over SSH, without an index: Claude's =<session>/subagents/agent-<id>.meta.json= files, the children that a Codex rollout records as started, the Pi sessions whose first line names the agent's session as ~parentSession~, and Grok's =<session>/subagents/<id>/meta.json= files.
 - Each item has its ID, a label, the description, the start time, the last write, the size, whether it finished (null when its records do not say), its depth, the subagent that started it, and the ID of the call in the parent's conversation that started it, when known. Nested Claude subagents name their parent. Codex grandchildren are left out.
 - A subagent ID has only letters, digits, ~_~, and ~-~. The server finds the file from the agent and the ID, and checks that the file belongs to the agent: Claude's and Grok's by their place, Codex's by ~parent_thread_id~ and Pi's by ~parentSession~ in their first line. The list holds only subagents that pass the same check.
-- A Codex child starts with a copy of its parent's history. Its own part starts at its first ~inter_agent_communication_metadata~ line, and the reader treats that line as the file's start.
+- Some subagents start with a copy of another agent's history. The reader treats the start of the subagent's own part as the file's start, and the list takes the start time from there:
+  - A Codex child copies its parent's history. Its own part starts at its first ~inter_agent_communication_metadata~ line.
+  - A Claude fork starts with its parent's ~Agent~ call, and a fork of a subagent also with that subagent's history. Its own part starts at its first prompt, the line whose text opens with ~<fork-boilerplate>~. Its meta file has ~isFork: true~.
 
 Later: a CLI command ~herdr-dashboard conversation <agent>~.
 
