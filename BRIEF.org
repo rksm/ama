@@ -32,6 +32,8 @@ These come from Herdr 0.9.5 and its source. Robert's fork is at =~/projects/ai/h
 
 ~session.snapshot~ returns ~workspaces~, ~tabs~, ~panes~, ~agents~ and the focused IDs. On storm it is about 65 KB for 19 workspaces and 39 agents. It has labels, ~agent_status~, ~agent_session~, ~cwd~, ~terminal_title~ and, for agents, ~state_change_seq~. It has no message content.
 
+The snapshot's ~agents~ and ~agent.list~ list agents in the same order, Herdr's own: workspaces in sidebar order (by ~number~), then each workspace's tabs in tab-bar order, then each tab's panes in layout order. A tab's ~number~ is not its place in the tab bar.
+
 ** Pane reads
 
 Found by tests against Herdr 0.9.5 with stand-ins that log their input:
@@ -155,6 +157,7 @@ Add these parts:
 - A click on an agent's pane ID copies the ID, as shown. Under the pane ID, the agent's session reference shows, if it has one: the agent program and the short ID, its first 8 characters. For a session file, such as Pi's, the short ID comes from the part of the file name after the last ~_~. The tooltip shows the full value, and a click copies it: the ID, or for a session file the full path, since resuming needs that. Both are buttons, so the keyboard reaches them. After a copy, the button says "Copied" for a second. A failed copy shows a message above the table.
 - Ctrl-click on a status chip (Cmd-click on macOS) selects only that chip. On the only selected chip, it selects all chips. A plain click turns one chip on or off.
 - A Workspace select next to the Machine select. It filters to one workspace.
+- A sort in Herdr's own order (see [[*Snapshot]]), one machine after another by label. It lists the agents as Herdr's sidebar does.
 - The agent's tab label, small and muted, in each row. On the desktop, it sits under the workspace label. On a phone card, it follows the workspace label behind a dot. It takes no column of its own, and the text search finds it.
 - The filters in the page's URL, with the parameter names of [[*HTTP API]]. On load, a URL with a query sets all filters, and a missing parameter takes its default. A URL without a query takes the filters from ~localStorage~. Each change writes the filters back with ~history.replaceState~, so a view can be bookmarked. The written query always names the statuses, so it is never empty. The search stays out of ~localStorage~, so a new visit starts without it. The theme, the collapsed groups, and the hidden warnings stay in ~localStorage~ only.
 - A close button on each "unreachable" banner. It hides the banner of that machine, across reloads and later outages, and changes nothing else. While a hidden machine is offline, a muted note such as "1 hidden warning" stays. A click on it shows the hidden banners again and forgets the hidden machines.
@@ -354,7 +357,7 @@ Filters, the same in the page's URL, in ~GET /api/agents~, in ~POST /api/refresh
 | ~workspace~ | ~all~ or a workspace | ~all~ |
 | ~search~ | text | none |
 | ~stale~ | ~show~ or ~hide~ | ~show~ |
-| ~sort~ | ~date-desc~, ~date-asc~, ~status~, ~workspace~ | ~date-desc~ |
+| ~sort~ | ~date-desc~, ~date-asc~, ~status~, ~workspace~, ~herdr~ | ~date-desc~ |
 | ~group~ | ~workspace~, ~status~, ~machine~, ~none~ | ~workspace~ |
 
 ~show~ and ~status~ exclude each other. An unknown parameter, a repeated one, a bad value, or a machine or workspace that the server does not list gets a 400 that names each problem. While a machine lists no workspaces, as before its first snapshot, any workspace on it passes. The page drops a filter for a machine or workspace that is gone by the same rule.
