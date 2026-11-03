@@ -53,7 +53,12 @@ import {
 import { CONVERSATION } from "./keys.ts";
 import * as markdown from "./markdown.ts";
 import { unrecorded, without } from "./sent.ts";
-import { refuseFrame, savedKeys, showSavedTheme } from "./start.ts";
+import {
+  refuseFrame,
+  savedKeys,
+  savedPromptMaxHeight,
+  showSavedTheme,
+} from "./start.ts";
 import { subagentRows } from "./subagents.ts";
 import { terminalBlock } from "./terminal.ts";
 
@@ -896,16 +901,28 @@ const agentPanel = createAgentPanel({
       renderSent();
     }
   },
+  maxHeight: savedPromptMaxHeight(),
 });
 byId("dock").append(agentPanel.node);
 // A closed agent and a subagent take no prompts.
 agentPanel.open(readOnly ? null : { machine, pane });
+
+/**
+ * Whether the panel takes the focus when it first shows, so Robert can start
+ * typing at once. Not on a touch screen: there the keyboard would come up and
+ * cover half the conversation.
+ */
+let focusPanel = !matchMedia("(pointer: coarse)").matches;
 
 /** Shows the prompt form or the answer view by the agent's status, and no panel while there is no agent. */
 function renderPanel(): void {
   const status = herdrStatus();
   byId("dock").hidden = status === null;
   agentPanel.update(status);
+  if (status !== null && focusPanel) {
+    focusPanel = false;
+    agentPanel.focus();
+  }
 }
 
 /**

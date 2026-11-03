@@ -3,13 +3,47 @@
 //
 // While the agent lives and is not blocked, it shows the prompt form: drafts
 // per agent, and a Send button that waits while a prompt is on its way. The
+// prompt box is OverType's editor, a textarea over a copy of its text with
+// the Markdown styled, so it keeps a textarea's typing, undo, and keys. The
 // page's panel keys, such as C-RET, send through send() (see keyboard.ts).
 // While the agent is blocked, it shows the answer view: the pane's visible
 // text, key buttons, and a field for typed keys. See BRIEF.org, "Agent
 // actions".
 
+import OverType, { type OverTypeInstance } from "overtype";
 import type { AgentStatus } from "../herdr/client.ts";
 import { renderAnsi } from "./ansi.ts";
+import { ICONS } from "./html.ts";
+
+/**
+ * The prompt box's colors are the page's, so they follow its light and dark
+ * theme. OverType puts a theme's colors into CSS variables on its container,
+ * and three of its names are the page's own with the same meaning: --text,
+ * --border, and --code-bg. The theme leaves them out, so the box inherits
+ * the page's. `--text: var(--text)` would refer to itself and be invalid.
+ */
+const PAGE_THEME = {
+  name: "page",
+  colors: {
+    bgSecondary: "transparent",
+    h1: "var(--accent)",
+    h2: "var(--accent)",
+    h3: "var(--accent)",
+    strong: "var(--text)",
+    em: "var(--text)",
+    del: "var(--muted)",
+    link: "var(--accent)",
+    code: "var(--text)",
+    blockquote: "var(--muted)",
+    hr: "var(--muted)",
+    syntaxMarker: "var(--muted)",
+    listMarker: "var(--muted)",
+    cursor: "var(--text)",
+    selection: "color-mix(in srgb, var(--accent) 30%, transparent)",
+    placeholder: "var(--muted)",
+  },
+};
+const LINE_HEIGHT = 1.45;
 
 export function agentUrl(machine: string, pane: string, action: string) {
   return `/api/agents/${encodeURIComponent(machine)}/${encodeURIComponent(pane)}/${action}`;
@@ -64,6 +98,8 @@ export interface AgentPanel {
   focus(): void;
   /** Sends the prompt, as the Send button does, while the prompt form shows. */
   send(): void;
+  /** Sets the tallest the prompt box grows, in percent of the window's height. */
+  setMaxHeight(percent: number): void;
 }
 
 export function createAgentPanel(options: {
@@ -71,6 +107,8 @@ export function createAgentPanel(options: {
   notice: (text: string) => void;
   /** Learns of each prompt as it sets off, with the promise of its error. */
   onPrompt?: (text: string, error: Promise<string | undefined>) => void;
+  /** The tallest the prompt box grows, in percent of the window's height: config.yaml's prompt-max-height. */
+  maxHeight: number;
 }): AgentPanel {
   const node = document.createElement("div");
   node.className = "agent-panel";
@@ -100,8 +138,10 @@ export function createAgentPanel(options: {
       </form>
     </div>
     <form class="prompt-form" hidden>
-      <textarea rows="5" aria-label="Prompt" placeholder="Prompt for this agent."></textarea>
-      <div class="panel-row"><button type="submit" class="send">Send</button></div>
+      <div class="prompt-box">
+        <div class="prompt-editor"></div>
+        <button type="submit" class="icon send" title="Send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.send}</svg></button>
+      </div>
     </form>
     <p class="result" role="status"></p>`;
   const part = <T extends HTMLElement>(selector: string) =>
@@ -111,7 +151,6 @@ export function createAgentPanel(options: {
   const keysForm = part<HTMLFormElement>("form.keys-form");
   const keysInput = part<HTMLInputElement>("form.keys-form input");
   const promptForm = part<HTMLFormElement>("form.prompt-form");
-  const promptBox = part<HTMLTextAreaElement>("textarea");
   const sendButton = part<HTMLButtonElement>("button.send");
   const result = part("p.result");
 
@@ -123,8 +162,46 @@ export function createAgentPanel(options: {
   const sending = new Set<string>();
   /** Counts screen reads. Over SSH their replies can arrive out of order. */
   let screenReads = 0;
+  let maxHeight = options.maxHeight;
 
   const agentKey = () => (agent ? `${agent.machine}/${agent.pane}` : "");
+
+  // A touch screen gets 16 px text, since iOS Safari zooms into a text field
+  // with smaller text, and a larger Send button. The text keeps clear of the
+  // button on the right: style.css sizes it as an icon button, 22 or 44 px.
+  const touch = matchMedia("(pointer: coarse)").matches;
+  const fontSize = touch ? 16 : 13;
+  const padding = touch ? 8 : 6;
+  OverType.setTheme(PAGE_THEME);
+  const [editor] = new OverType(part("div.prompt-editor"), {
+    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+    fontSize: `${fontSize}px`,
+    lineHeight: LINE_HEIGHT,
+    padding: `${padding}px ${touch ? 56 : 34}px ${padding}px ${padding + 2}px`,
+    autoResize: true,
+    // Three lines.
+    minHeight: `${3 * fontSize * LINE_HEIGHT + 2 * padding}px`,
+    placeholder: "Prompt for this agent.",
+    // OverType turns these off. The box keeps a plain textarea's.
+    spellcheck: true,
+    textareaProps: {
+      "aria-label": "Prompt",
+      autocorrect: "on",
+      autocapitalize: "sentences",
+    },
+    // Also learns of OverType's own edits, such as a continued list.
+    onChange: (value) => {
+      if (agent) drafts.set(agentKey(), value);
+    },
+  }) as [OverTypeInstance];
+  const promptBox = editor.textarea;
+
+  /** OverType takes the box's limit in pixels, so the limit follows the window. */
+  function fitHeight(): void {
+    editor.reinit({ maxHeight: `${(innerHeight * maxHeight) / 100}px` });
+  }
+  fitHeight();
+  addEventListener("resize", fitHeight);
 
   async function loadScreen(): Promise<void> {
     if (!agent) return;
@@ -178,9 +255,6 @@ export function createAgentPanel(options: {
     sendKeys(keys);
   });
 
-  promptBox.addEventListener("input", () => {
-    if (agent) drafts.set(agentKey(), promptBox.value);
-  });
   promptForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     const key = agentKey();
@@ -197,7 +271,7 @@ export function createAgentPanel(options: {
     // Keep anything typed while the prompt was on its way.
     if (!error && drafts.get(key) === text) drafts.delete(key);
     if (!error && agentKey() === key && promptBox.value === text) {
-      promptBox.value = "";
+      editor.setValue("");
     }
     showResult(key, pane, error, "Sent.");
   });
@@ -206,7 +280,7 @@ export function createAgentPanel(options: {
     node,
     open(next) {
       agent = next && { ...next, blocked: false };
-      promptBox.value = drafts.get(agentKey()) ?? "";
+      editor.setValue(drafts.get(agentKey()) ?? "");
       keysInput.value = "";
       screen.textContent = "";
       result.textContent = "";
@@ -225,6 +299,10 @@ export function createAgentPanel(options: {
     },
     send() {
       if (!promptForm.hidden) promptForm.requestSubmit();
+    },
+    setMaxHeight(percent) {
+      maxHeight = percent;
+      fitHeight();
     },
   };
 }

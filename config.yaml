@@ -5,6 +5,11 @@
 # the full window.
 max-width: 1600
 
+# The tallest the prompt box of the agent panel grows before it scrolls, in
+# percent of the window's height, from 1 to 100. The conversation page takes
+# the height that the overview last saw, at its next load.
+prompt-max-height: 50
+
 # The AI summaries, which a Refresh asks for. Each Codex call reads these
 # settings as they are right then.
 summaries:

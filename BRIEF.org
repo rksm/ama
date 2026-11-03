@@ -106,13 +106,14 @@ Robert's settings live in =config.yaml= in the project's root. Git tracks it, wi
 
 - The server reads the file at start, and again within a second after it changes. It polls the file's stat, since editors save by replacing the file.
 - The SSE stream sends the config after the full state, and again on each change. The overview applies it at once, without a reload.
-- The closed page and the conversation page do not follow live changes. They take the keys that the overview saw last, from ~localStorage~, like the theme, and the closed page takes the width the same way. The overview keeps the width and the keys there too, so a new load does not jump.
+- The closed page and the conversation page do not follow live changes. They take the keys that the overview saw last, from ~localStorage~, like the theme, the closed page takes the width the same way, and the conversation page the prompt box's height. The overview keeps these there too, so a new load does not jump.
 - A missing file means the defaults. A file that does not parse, an unknown key, or a bad value keeps the settings from before, or the defaults at start. The server logs the error, and the overview shows it as a banner.
 - The NixOS service names the checkout's file, so Robert's edits reach the deployed dashboard without a deploy.
 
 | Key | Values | Default | Meaning |
 |-----+--------+---------+---------|
 | ~max-width~ | a whole number of pixels, or ~none~ | ~1600~ | The widest the overview and the closed page get. ~none~ uses the full window. The conversation page keeps its own width. |
+| ~prompt-max-height~ | a whole number of percent, from 1 to 100 | ~50~ | The tallest the agent panel's prompt box grows before it scrolls, in percent of the window's height (see [[*Agent actions]]). |
 | ~summaries.provider~ | ~codex~ or ~none~ | ~codex~ | Who writes the AI summaries. ~none~ turns them off: the server answers a refresh with 409, and jobs that still wait make no call. Other providers will come. |
 | ~summaries.model~ | a model name | ~gpt-6-luna~ | The model, by the provider's name for it. |
 | ~summaries.effort~ | ~none~, ~low~, ~medium~, or ~high~ | ~low~ | The reasoning effort. ~none~ means no thinking. |
@@ -163,7 +164,7 @@ Add these parts:
 - The agent actions from [[*Agent actions]].
 - A "New workspace" button in the toolbar, and a "+" icon button in each workspace header, before its Silence button. Both open the Start dialog of [[*Starting agents]].
 - A "Show sub-agents" switch, off by default (see [[*Live state]]). Counts, groups, and workspace headers ignore hidden agents. A workspace with only sub-agents disappears while they are hidden.
-- Icon buttons for the actions of a workspace and an agent: New agent, Focus, Prompt or Answer, Silence, and Close. Each has a tooltip and an ~aria-label~ that says what it does. They are 22 px with a 14 px icon, so they fit a line of text. They keep a visible focus ring and grow to 44 px on touch screens (~pointer: coarse~). One style sets the size of every icon button. "Refresh all" and the controls in the agent panel keep their text.
+- Icon buttons for the actions of a workspace and an agent: New agent, Focus, Prompt or Answer, Silence, and Close. Each has a tooltip and an ~aria-label~ that says what it does. They are 22 px with a 14 px icon, so they fit a line of text. They keep a visible focus ring and grow to 44 px on touch screens (~pointer: coarse~). One style sets the size of every icon button. "Refresh all" and the controls in the agent panel keep their text, except the prompt box's Send button, an arrow.
 - Collapsible groups, in every grouping except "None". A click on a group header collapses or expands the group. The name in the header is a button, so Enter and Space work too. A collapsed group keeps its header: name, counts, last activity, and the workspace's AI line. An alt-click gives every group the clicked group's new state. A click on the header's buttons does not toggle. The page keeps the collapsed groups in ~localStorage~, keyed by the grouping and the group ID. Live updates continue for collapsed groups.
 - A "Collapse all" button next to the Group select. It folds every shown group, as =S-TAB= does, so a phone can do it too. When all groups are folded, it says "Expand all" and unfolds them. It hides when the view has no groups, such as in the grouping "None".
 - A collapsed group reads as one block: its name line, and under it its AI line, indented under the name, smaller, and muted. Groups have more space around them than lines within a group. A bar on the left of each group header has the color of the group's first status in the status order, as in [[*Statuses]]. Expanded groups look the same.
@@ -270,7 +271,7 @@ The selected item is a block, as the page groups the entries: a prompt, a reply,
 
 =w= copies a block's text: a prompt's or a reply's markdown, the text of thinking, context, or a divider, and for a tool call its tool, its input, and its result's diff and output. On a run's header, it copies the run's blocks that show. Blank lines part the pieces. The page holds a text longer than 4,000 characters clipped, so =w= first loads it in full, as "Show all" does, and copies the whole text.
 
-In the panel at the bottom, =C-RET=, =s-RET=, and =C-c C-c= send the prompt, and =ESC= and =C-g= leave the prompt box, as on the overview. A closed agent's page at =/closed/<id>= has no panel, so =RET= does nothing there. The palette lists the page's commands.
+In the panel at the bottom, =C-RET=, =s-RET=, and =C-c C-c= send the prompt, and =ESC= and =C-g= leave the prompt box, as on the overview. When the panel first shows, the prompt box takes the focus, or the keys field while the agent is blocked, so Robert can type at once and reaches the page's keys with =ESC=. A touch screen skips that, since its keyboard would cover half the page. A closed agent's page at =/closed/<id>= has no panel, so =RET= does nothing there. The palette lists the page's commands.
 
 *** The Recently closed page
 
@@ -367,7 +368,10 @@ Output per workspace: one line. A second, cheap Codex call writes it from the ag
 
 ** Agent actions
 
-- Prompt :: a text box and a Send button per agent. The server calls ~agent.prompt~ without waiting. The live status then shows the result.
+- Prompt :: a prompt box per agent, with a round Send button in its bottom-right corner. The server calls ~agent.prompt~ without waiting. The live status then shows the result.
+  - The box is [[https://github.com/panphora/overtype][OverType]]'s editor: a textarea over a copy of its text with the Markdown styled. Headings, bold, inline code, code blocks, lists, and quotes show as such, with their marks in place, in one monospace font and size. Enter continues a list, and =C-b=, =C-i=, and =C-k= insert bold, italic, and a link. The box has the page's colors and no toolbar.
+  - It starts at three lines and grows with its text up to =config.yaml='s ~prompt-max-height~, then scrolls. The text keeps clear of the Send button.
+  - On a touch screen (~pointer: coarse~) its text is 16 px, since iOS Safari zooms into a text field with smaller text.
 - Answer a dialog :: for a blocked agent, show the pane's visible text (~agent.read~, ~source: visible~) and buttons for common keys: Enter, Esc, y, n, 1 to 4, up, down. Also allow typed keys. The server calls ~agent.send_keys~.
 - Focus :: a button that calls ~agent.focus~. The server then runs =config.yaml='s ~focus-hook~, if it names one. Herdr only switches its own view, so Robert's hook =herdr-raise-terminal= (in =/etc/nixos=) brings the WezTerm tab with the Herdr client to the front. The hook runs for every focus: a browser on this machine may come through ~tailscale serve~ too, so the server cannot tell where the browser sits, and from another machine the focus changes this machine's screen anyway. A failed hook fails the request with the hook's error output, as a failed focus does.
 - Close :: an icon button with a power symbol, "Close this agent". Closing ends the agent's process, so the button only opens a confirmation. The page first asks the server what closing takes with it, from a fresh snapshot. The confirmation names the agent by its work line, or its terminal title without a summary, and by its workspace, tab, and pane. It lists what closes: the pane, its tab when the pane is the tab's only pane, and its workspace when that tab is the workspace's last tab. Cancel has the focus, and Escape cancels. On Close, the page sends back the agent's program and session and the tab and workspace that close. The server reads a fresh snapshot again and closes only when all four still match. Then it calls ~pane.close~, and Herdr closes the tab and the workspace by itself. Otherwise it answers 409 and closes nothing. Two limits stay: Herdr answers one request per connection, so a change between that check and the close stays possible, and an agent without a session is known by its program alone. There is no CLI command for it.

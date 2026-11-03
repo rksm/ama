@@ -72,6 +72,7 @@ import { type KeyConfig, move, OVERVIEW, type Page } from "./keys.ts";
 import { moves } from "./motion.ts";
 import type { PaletteEntry } from "./palette.ts";
 import {
+  DEFAULT_PROMPT_MAX_HEIGHT,
   refuseFrame,
   SAVED_VIEW,
   savedKeys,
@@ -115,6 +116,8 @@ function apply(change: Change): void {
     settings = { showSubAgents, autoSummaries };
   } else if (change.type === "config") {
     view.maxWidth = change.config.maxWidth;
+    view.promptMaxHeight = change.config.promptMaxHeight;
+    agentPanel.setMaxHeight(view.promptMaxHeight);
     view.keys = change.config.keys;
     bindKeys(change.config.keys.overview);
     configError = change.error;
@@ -176,6 +179,8 @@ interface View extends Filters {
    * next load and the closed page start with it instead of jumping.
    */
   maxWidth: number | null;
+  /** config.yaml's prompt-max-height, as the server last sent it. Kept here for the next load and the conversation page. */
+  promptMaxHeight: number;
   /**
    * config.yaml's keys, as the server last sent them. Kept here, so the next
    * load and the other pages start with them (see savedKeys).
@@ -189,6 +194,7 @@ const DEFAULTS: View = {
   collapsed: [],
   hiddenWarnings: [],
   maxWidth: null,
+  promptMaxHeight: DEFAULT_PROMPT_MAX_HEIGHT,
   keys: null,
 };
 let view: View = { ...DEFAULTS };
@@ -679,6 +685,7 @@ const agentPanel = createAgentPanel({
   notice: (text) => {
     byId("notice").textContent = text;
   },
+  maxHeight: view.promptMaxHeight,
 });
 byId("panel").append(agentPanel.node);
 /** The copy button that just copied, as "<data-act> <data-id>". Renders keep its "Copied" mark. */

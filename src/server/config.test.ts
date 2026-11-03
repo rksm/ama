@@ -23,6 +23,18 @@ test("config.yaml sets max-width in pixels, or none for the full window", () => 
   expect(parseConfig("")).toEqual(DEFAULT_CONFIG);
 });
 
+test("config.yaml sets prompt-max-height in percent of the window", () => {
+  expect(DEFAULT_CONFIG.promptMaxHeight).toBe(50);
+  expect(parseConfig("prompt-max-height: 80\n")).toEqual({
+    ...DEFAULT_CONFIG,
+    promptMaxHeight: 80,
+  });
+  for (const bad of ["0", "101", "33.3", "half"])
+    expect(() => parseConfig(`prompt-max-height: ${bad}`)).toThrow(
+      "prompt-max-height must be",
+    );
+});
+
 test("a bad value, an unknown key, or a broken file is refused with each problem", () => {
   expect(() => parseConfig("max-width: 0")).toThrow("max-width must be");
   expect(() => parseConfig("max-width: wide")).toThrow('not "wide"');

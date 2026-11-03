@@ -1,6 +1,7 @@
 // What every page does first: it refuses to run in a frame, and it shows the
 // theme that the overview saved. The overview and the closed page also share
-// config.yaml's width, and every page config.yaml's keys.
+// config.yaml's width, the overview and the conversation page its prompt
+// height, and every page its keys.
 
 import type { KeyConfig, Page } from "./keys.ts";
 
@@ -46,6 +47,15 @@ export function showSavedMaxWidth(): void {
   showMaxWidth(savedView().maxWidth);
 }
 
+/** The default of config.yaml's prompt-max-height, in percent of the window's height. */
+export const DEFAULT_PROMPT_MAX_HEIGHT = 50;
+
+/** config.yaml's prompt-max-height, as the overview saw it last. The conversation page takes it at load. */
+export function savedPromptMaxHeight(): number {
+  const percent = savedView().promptMaxHeight;
+  return typeof percent === "number" ? percent : DEFAULT_PROMPT_MAX_HEIGHT;
+}
+
 /**
  * config.yaml's keys for a page, as the overview saw them last. A page binds
  * them at load. The saved view may come from an older page, so only lists of
@@ -62,7 +72,12 @@ export function savedKeys(page: Page): KeyConfig {
   );
 }
 
-function savedView(): { theme?: unknown; maxWidth?: unknown; keys?: unknown } {
+function savedView(): {
+  theme?: unknown;
+  maxWidth?: unknown;
+  promptMaxHeight?: unknown;
+  keys?: unknown;
+} {
   try {
     return JSON.parse(localStorage.getItem(SAVED_VIEW) ?? "{}") ?? {};
   } catch {

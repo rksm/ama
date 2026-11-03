@@ -20,6 +20,7 @@ import {
   type Table,
   withKeys,
 } from "../page/keys.ts";
+import { DEFAULT_PROMPT_MAX_HEIGHT } from "../page/start.ts";
 
 /** Who writes the AI summaries. "none" turns them off. More providers will come. */
 export const PROVIDERS = ["codex", "none"] as const;
@@ -27,6 +28,8 @@ export const PROVIDERS = ["codex", "none"] as const;
 export interface Config {
   /** The widest the overview and the closed page get, in pixels. Null uses the full window. */
   maxWidth: number | null;
+  /** The tallest the prompt box of the agent panel grows, in percent of the window's height. */
+  promptMaxHeight: number;
   summaries: { provider: (typeof PROVIDERS)[number] } & CodexOptions;
   /**
    * The automatic summaries: whether their switch is on when the server
@@ -51,6 +54,7 @@ export interface Config {
 
 export const DEFAULT_CONFIG: Config = {
   maxWidth: 1600,
+  promptMaxHeight: DEFAULT_PROMPT_MAX_HEIGHT,
   summaries: { provider: "codex", ...DEFAULT_CODEX },
   autoSummaries: { onAtStart: false, delay: 30, lineQuiet: 300, lineMax: 1800 },
   keys: { overview: {}, conversation: {}, closed: {} },
@@ -80,6 +84,18 @@ export function parseConfig(text: string): Config {
       else
         problems.push(
           `max-width must be a whole number of pixels, such as 1600, or none, not ${JSON.stringify(value)}`,
+        );
+    } else if (key === "prompt-max-height") {
+      if (
+        typeof value === "number" &&
+        Number.isInteger(value) &&
+        value >= 1 &&
+        value <= 100
+      )
+        config.promptMaxHeight = value;
+      else
+        problems.push(
+          `prompt-max-height must be a whole number of percent from 1 to 100, such as 50, not ${JSON.stringify(value)}`,
         );
     } else if (key === "summaries") {
       config.summaries = parseSummaries(value, problems);

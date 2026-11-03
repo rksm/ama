@@ -60,6 +60,8 @@ export const ICONS = {
   plus: `<path d="M12 5v14M5 12h14"/>`,
   // Two sheets: copies something.
   copy: `<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>`,
+  // An arrow up: sends a prompt.
+  send: `<path d="M12 19V5M5 12l7-7 7 7"/>`,
 };
 
 /** A button that shows only an icon. Its label is both the tooltip and the name for screen readers. */

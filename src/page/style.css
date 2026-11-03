@@ -685,7 +685,6 @@ tr.group .error {
   margin: 6px 0;
 }
 /* The prompt form and the answer view of agent-panel.ts, in the overview's panel and on the conversation page. */
-.agent-panel textarea,
 .agent-panel input,
 #start-folder {
   font: inherit;
@@ -695,9 +694,31 @@ tr.group .error {
   border-radius: 6px;
   padding: 5px 8px;
 }
-.agent-panel textarea {
-  width: 100%;
-  resize: vertical;
+/*
+ * The prompt box frames OverType's editor and the Send button in its
+ * bottom-right corner. agent-panel.ts keeps the text clear of the button. Its
+ * background is the panel's, so code blocks stand out in --code-bg.
+ */
+.agent-panel .prompt-box {
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.agent-panel .prompt-box:focus-within {
+  border-color: var(--accent);
+}
+.agent-panel .send {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  /* Above OverType's layers. */
+  z-index: 2;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--surface);
+  background: var(--accent);
+  border-color: var(--accent);
 }
 .agent-panel input {
   flex: 1 1 200px;

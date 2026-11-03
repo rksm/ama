@@ -206,6 +206,12 @@ beforeAll(async () => {
   await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
 }, 60_000);
 
+/** The prompt box takes the focus at load. ESC gives the keys back to the blocks. */
+async function leavePromptBox(): Promise<void> {
+  await waitFor(() => isFocused("#dock textarea"), "the focus in the box");
+  await press("ESC");
+}
+
 // Each test starts on a fresh page: the blocks of the transcript, all folded,
 // and the panel for the prompt.
 beforeEach(async () => {
@@ -215,6 +221,7 @@ beforeEach(async () => {
     () => js<boolean>(`!document.getElementById("dock").hidden`),
     "the panel",
   );
+  await leavePromptBox();
 });
 
 afterAll(async () => {
@@ -302,6 +309,25 @@ test("RET goes to the prompt box, C-c C-c sends, and ESC leaves the box", async 
   // The keys act on the blocks again.
   await press("p");
   expect(await selected()).toEqual([(await blocks())[LAST - 1]]);
+});
+
+test("the prompt box grows with its text up to half the window, and shrinks when it empties", async () => {
+  const fill = (text: string) =>
+    js(`{
+      const box = document.querySelector("#dock textarea");
+      box.value = ${JSON.stringify(text)};
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    }`);
+  const height = () =>
+    js<number>(`document.querySelector("#dock textarea").offsetHeight`);
+  const empty = await height();
+  await fill("line\n".repeat(8));
+  const eight = await height();
+  expect(eight).toBeGreaterThan(empty);
+  await fill("line\n".repeat(200));
+  expect(await height()).toBe(Math.floor(await js<number>("innerHeight / 2")));
+  await fill("");
+  expect(await height()).toBe(empty);
 });
 
 test("f focuses the agent in Herdr", async () => {
@@ -481,6 +507,7 @@ test("an agent without a transcript has no Subagents button, and s says why", as
   expect(
     await js<boolean>(`document.getElementById("subagents-button").hidden`),
   ).toBe(true);
+  await leavePromptBox();
   await press("s");
   expect(await text("#echo")).toBe(
     "Without a transcript, the page lists no subagents",
