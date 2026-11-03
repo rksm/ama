@@ -72,6 +72,36 @@ test("a bad summaries value is refused with each problem", () => {
   );
 });
 
+test("the auto-summaries section sets the three times in seconds", () => {
+  expect(DEFAULT_CONFIG.autoSummaries).toEqual({
+    delay: 30,
+    lineQuiet: 300,
+    lineMax: 1800,
+  });
+  const text =
+    "auto-summaries:\n  delay: 0\n  line-quiet: 60\n  line-max: 600\n";
+  expect(parseConfig(text).autoSummaries).toEqual({
+    delay: 0,
+    lineQuiet: 60,
+    lineMax: 600,
+  });
+  // A missing key keeps its default.
+  expect(parseConfig("auto-summaries:\n  delay: 10\n").autoSummaries).toEqual({
+    ...DEFAULT_CONFIG.autoSummaries,
+    delay: 10,
+  });
+  expect(() =>
+    parseConfig(
+      "auto-summaries:\n  delay: -1\n  line-quiet: 2.5\n  line-max: 5m\n  speed: 2\n",
+    ),
+  ).toThrow(
+    'auto-summaries.delay must be a whole number of seconds, not -1; auto-summaries.line-quiet must be a whole number of seconds, not 2.5; auto-summaries.line-max must be a whole number of seconds, not "5m"; unknown key "auto-summaries.speed"',
+  );
+  expect(() => parseConfig("auto-summaries: 30\n")).toThrow(
+    "auto-summaries must hold keys",
+  );
+});
+
 test("the keys section rebinds a page's commands, and [] unbinds one", () => {
   const text =
     'keys:\n  overview:\n    next-row: [j, ↓]\n    help: ["?", F1]\n    refresh: []\n  closed:\n';

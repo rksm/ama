@@ -28,6 +28,8 @@ export interface Config {
   /** The widest the overview and the closed page get, in pixels. Null uses the full window. */
   maxWidth: number | null;
   summaries: { provider: (typeof PROVIDERS)[number] } & CodexOptions;
+  /** The times of the automatic summaries, in seconds. See src/server/auto.ts. */
+  autoSummaries: { delay: number; lineQuiet: number; lineMax: number };
   /** The keys section: for each page, the commands that it rebinds. The others keep their keys. */
   keys: Record<Page, KeyConfig>;
 }
@@ -35,6 +37,7 @@ export interface Config {
 export const DEFAULT_CONFIG: Config = {
   maxWidth: 1600,
   summaries: { provider: "codex", ...DEFAULT_CODEX },
+  autoSummaries: { delay: 30, lineQuiet: 300, lineMax: 1800 },
   keys: { overview: {}, conversation: {}, closed: {} },
 };
 
@@ -63,6 +66,8 @@ export function parseConfig(text: string): Config {
         );
     } else if (key === "summaries") {
       config.summaries = parseSummaries(value, problems);
+    } else if (key === "auto-summaries") {
+      config.autoSummaries = parseAutoSummaries(value, problems);
     } else if (key === "keys") {
       config.keys = parseKeys(value, problems);
     } else {
@@ -112,6 +117,38 @@ function parseSummaries(
     }
   }
   return summaries;
+}
+
+/** The keys of the auto-summaries section, and their fields in Config. */
+const AUTO_KEYS = {
+  delay: "delay",
+  "line-quiet": "lineQuiet",
+  "line-max": "lineMax",
+} as const;
+
+/** The auto-summaries section: whole numbers of seconds. A missing key keeps its default. */
+function parseAutoSummaries(
+  value: unknown,
+  problems: string[],
+): Config["autoSummaries"] {
+  const times = { ...DEFAULT_CONFIG.autoSummaries };
+  if (value === null) return times;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    problems.push("auto-summaries must hold keys, such as delay: 30");
+    return times;
+  }
+  for (const [key, v] of Object.entries(value)) {
+    if (!Object.hasOwn(AUTO_KEYS, key)) {
+      problems.push(`unknown key "auto-summaries.${key}"`);
+    } else if (typeof v === "number" && Number.isInteger(v) && v >= 0) {
+      times[AUTO_KEYS[key as keyof typeof AUTO_KEYS]] = v;
+    } else {
+      problems.push(
+        `auto-summaries.${key} must be a whole number of seconds, not ${JSON.stringify(v)}`,
+      );
+    }
+  }
+  return times;
 }
 
 /**

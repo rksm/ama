@@ -1,13 +1,14 @@
 // Automatic summaries. While the page's "Auto summaries" switch is on, an
 // agent gets a summary when it starts or ends a turn: when Herdr's status
 // changes from idle or done to working or blocked (a new prompt), or back
-// (the turn ended). The summary waits AGENT_MS after the first such change,
+// (the turn ended). The summary waits a delay after the first such change,
 // so that the transcript catches up, and the changes in that time join it.
-// While a summary job of the agent runs, it waits another AGENT_MS.
-// A workspace's line waits until no automatic summary of its agents has
-// started for LINE_MS, since a line costs about as much as a summary. So
-// that a busy workspace gets its line too, the wait ends LINE_MAX_MS after
-// the first summary that the line waits for.
+// While a summary job of the agent runs, it waits another delay. A
+// workspace's line waits for a quiet spell without an automatic summary of
+// its agents, since a line costs about as much as a summary. So that a busy
+// workspace gets its line too, the wait has a limit, counted from the first
+// summary that the line waits for. config.yaml's auto-summaries section sets
+// the three times, and each wait takes them as they are when it starts.
 //
 // All Codex work goes through the refresher, like a click on an agent's
 // Refresh button. It works from the store's changes, so it never sees hidden
@@ -16,10 +17,6 @@
 import type { AgentStatus } from "../herdr/client.ts";
 import type { Refresher } from "./refresh.ts";
 import type { Store } from "./state.ts";
-
-export const AGENT_MS = 30_000;
-export const LINE_MS = 5 * 60_000;
-export const LINE_MAX_MS = 30 * 60_000;
 
 /**
  * Whether a Herdr status means a running turn or waiting for input. Unknown
@@ -56,13 +53,14 @@ export function startAutoSummaries(
     lines.clear();
   }
 
-  /** Summarizes the agent AGENT_MS from now, unless a summary already waits. */
+  /** Summarizes the agent after the delay, unless a summary already waits. */
   function schedule(targetId: string, paneId: string): void {
     const key = `${targetId} ${paneId}`;
     if (agentTimers.has(key)) return;
+    const { delay } = store.getConfig().autoSummaries;
     agentTimers.set(
       key,
-      setTimeout(() => summarize(targetId, paneId), AGENT_MS),
+      setTimeout(() => summarize(targetId, paneId), delay * 1000),
     );
   }
 
@@ -93,12 +91,13 @@ export function startAutoSummaries(
     const waiting = lines.get(key);
     clearTimeout(waiting?.timer);
     const since = waiting?.since ?? performance.now();
+    const { lineQuiet, lineMax } = store.getConfig().autoSummaries;
     const timer = setTimeout(
       () => {
         lines.delete(key);
         refresher.refreshLine(targetId, workspaceId);
       },
-      Math.min(LINE_MS, since + LINE_MAX_MS - performance.now()),
+      Math.min(lineQuiet * 1000, since + lineMax * 1000 - performance.now()),
     );
     lines.set(key, { timer, since });
   }

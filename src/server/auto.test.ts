@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import type { AgentStatus, HerdrAgent } from "../herdr/client.ts";
-import { AGENT_MS, LINE_MAX_MS, LINE_MS, startAutoSummaries } from "./auto.ts";
+import { startAutoSummaries } from "./auto.ts";
+import { DEFAULT_CONFIG } from "./config.ts";
 import type { RefreshRequest } from "./refresh.ts";
 import { Store, summaryKey } from "./state.ts";
 
@@ -8,6 +9,11 @@ beforeEach(() => jest.useFakeTimers());
 afterEach(() => jest.useRealTimers());
 
 const wait = (ms: number) => jest.advanceTimersByTime(ms);
+
+// config.yaml's default times, in ms.
+const AGENT_MS = DEFAULT_CONFIG.autoSummaries.delay * 1000;
+const LINE_MS = DEFAULT_CONFIG.autoSummaries.lineQuiet * 1000;
+const LINE_MAX_MS = DEFAULT_CONFIG.autoSummaries.lineMax * 1000;
 
 function agent(pane: string, status: AgentStatus, seq: number): HerdrAgent {
   return {
@@ -146,6 +152,22 @@ test("a busy workspace still gets its line, 30 minutes after the first summary",
   expect(lines()).toBe(0);
   wait(1);
   expect(lines()).toBe(1);
+});
+
+test("each wait takes config.yaml's times as they are when it starts", () => {
+  const { store, calls, set } = setup();
+  store.setConfig(
+    {
+      ...DEFAULT_CONFIG,
+      autoSummaries: { delay: 5, lineQuiet: 60, lineMax: 600 },
+    },
+    null,
+  );
+  set({ "w1:p1": "working" });
+  wait(5_000);
+  expect(calls).toEqual(["summarize w1:p1"]);
+  wait(60_000);
+  expect(calls).toEqual(["summarize w1:p1", "line w1"]);
 });
 
 test("while the switch is off nothing runs, and turning it off cancels what waits", () => {
