@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
-  CLOSED,
-  CONVERSATION,
   type Context,
+  conflicts,
+  isKeySequence,
   type KeyPress,
   keepSelection,
   keyName,
@@ -11,7 +11,9 @@ import {
   move,
   OVERVIEW,
   type ShownRow,
+  TABLES,
   type Table,
+  withKeys,
 } from "./keys.ts";
 
 const press = (key: string, mods: Partial<KeyPress> = {}): KeyPress => ({
@@ -92,25 +94,14 @@ describe("keyName", () => {
 });
 
 describe("the binding tables", () => {
-  // Each page's table. A new page's table goes here too.
-  const TABLES: Record<string, Table> = { OVERVIEW, CONVERSATION, CLOSED };
-  // The contexts that apply together, as keyboard.ts picks them.
-  const ACTIVE: Context[][] = [
-    ["list", "everywhere"],
-    ["panel", "everywhere"],
-  ];
-
   for (const [page, table] of Object.entries(TABLES)) {
     test(`${page}: no sequence is bound twice, or starts another, where both apply`, () => {
-      for (const contexts of ACTIVE) {
-        const sequences = table
-          .filter((s) => contexts.includes(s.context))
-          .flatMap((s) => s.commands.flatMap((c) => [...c.keys]));
-        expect(new Set(sequences).size).toBe(sequences.length);
-        for (const a of sequences) {
-          expect(sequences.filter((b) => b.startsWith(`${a} `))).toEqual([]);
-        }
-      }
+      expect(conflicts(table)).toEqual([]);
+    });
+
+    test(`${page}: every key is a name that keyName gives`, () => {
+      const sequences = table.flatMap((s) => s.commands.flatMap((c) => c.keys));
+      expect(sequences.filter((k) => !isKeySequence(k))).toEqual([]);
     });
 
     test(`${page}: every command has its own name, and the shared ones are there`, () => {
@@ -121,6 +112,35 @@ describe("the binding tables", () => {
       );
     });
   }
+});
+
+describe("configured keys", () => {
+  test("a configured key is a name that keyName gives", () => {
+    for (const ok of ["n", "N", "?", "C-x n s", "M-<", "C-M-x", "S-TAB"])
+      expect(isKeySequence(ok)).toBe(true);
+    for (const ok of ["s-RET", "C-↓", "PgDn", "F5", "C-Backspace"])
+      expect(isKeySequence(ok)).toBe(true);
+    // S- with a character, modifiers out of order, unknown names, gaps.
+    for (const bad of ["S-a", "M-C-x", "Enter", "Ctrl-x", "C-", "n  p", ""])
+      expect(isKeySequence(bad)).toBe(false);
+  });
+
+  test("withKeys rebinds the named commands, and conflicts names each clash", () => {
+    const keys = (table: Table, name: string) =>
+      table.flatMap((s) => s.commands).find((c) => c.name === name)?.keys;
+    const table = withKeys(OVERVIEW, { "next-row": ["j"], refresh: [] });
+    expect(keys(table, "next-row")).toEqual(["j"]);
+    expect(keys(table, "refresh")).toEqual([]);
+    expect(keys(table, "previous-row")).toEqual(["p", "C-p", "↑"]);
+    expect(lookup(table, [], "j", ["list"])).toMatchObject({
+      command: "next-row",
+    });
+    expect(conflicts(withKeys(OVERVIEW, { focus: ["n", "C-x"] }))).toEqual([
+      '"n" is bound twice, to next-row and focus',
+      '"C-x" (focus) starts "C-x n s" (narrow)',
+      '"C-x" (focus) starts "C-x n w" (widen)',
+    ]);
+  });
 });
 
 describe("lookup", () => {

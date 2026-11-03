@@ -17,6 +17,7 @@ import {
   setDefaultTimeout,
   test,
 } from "bun:test";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
@@ -422,6 +423,26 @@ test("g, C-u g, and r ask for summaries", async () => {
     pane_id: pane.other,
     force: false,
   });
+});
+
+test("config.yaml's keys rebind the overview without a reload", async () => {
+  // The dashboard reads this file, which no other test writes. The server
+  // checks it each second, so each step presses its key until it works.
+  const file = join(session.dir, "config.yaml");
+  await Bun.write(file, "keys:\n  overview:\n    next-row: [j]\n");
+  const moves = async (key: string) => {
+    const before = await selected();
+    await press(key);
+    return JSON.stringify(await selected()) !== JSON.stringify(before);
+  };
+  try {
+    await waitFor(() => moves("j"), "j to move the selection");
+    expect(await moves("n")).toBe(false);
+  } finally {
+    await rm(file);
+  }
+  // The other tests expect the default keys.
+  await waitFor(() => moves("n"), "n to move the selection again");
 });
 
 // Sets the status of the stand-in that the last test closes, so the other

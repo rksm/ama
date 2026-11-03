@@ -1,7 +1,8 @@
 // Robert's settings in config.yaml. The server reads the file at start and
 // again whenever it changes. The SSE stream takes each change to the
 // overview, and each refresh reads the summaries section anew. BRIEF.org's
-// "Config file" section lists the keys.
+// "Config file" section lists the keys. The keys section rebinds the pages'
+// commands, which src/page/keys.ts holds with the rules of their keys.
 
 import { readFileSync, unwatchFile, watchFile } from "node:fs";
 import {
@@ -10,6 +11,15 @@ import {
   EFFORTS,
   type Effort,
 } from "../ai/summary.ts";
+import {
+  conflicts,
+  isKeySequence,
+  type KeyConfig,
+  type Page,
+  TABLES,
+  type Table,
+  withKeys,
+} from "../page/keys.ts";
 
 /** Who writes the AI summaries. "none" turns them off. More providers will come. */
 export const PROVIDERS = ["codex", "none"] as const;
@@ -18,11 +28,14 @@ export interface Config {
   /** The widest the overview and the closed page get, in pixels. Null uses the full window. */
   maxWidth: number | null;
   summaries: { provider: (typeof PROVIDERS)[number] } & CodexOptions;
+  /** The keys section: for each page, the commands that it rebinds. The others keep their keys. */
+  keys: Record<Page, KeyConfig>;
 }
 
 export const DEFAULT_CONFIG: Config = {
   maxWidth: 1600,
   summaries: { provider: "codex", ...DEFAULT_CODEX },
+  keys: { overview: {}, conversation: {}, closed: {} },
 };
 
 /** Reads the text of config.yaml. Throws an error that names each problem. */
@@ -50,6 +63,8 @@ export function parseConfig(text: string): Config {
         );
     } else if (key === "summaries") {
       config.summaries = parseSummaries(value, problems);
+    } else if (key === "keys") {
+      config.keys = parseKeys(value, problems);
     } else {
       problems.push(`unknown key ${JSON.stringify(key)}`);
     }
@@ -97,6 +112,63 @@ function parseSummaries(
     }
   }
   return summaries;
+}
+
+/**
+ * The keys section: per page, each command's list of key sequences. A
+ * command that the section leaves out keeps its keys, and [] unbinds it.
+ * The page's table with these keys must not bind a sequence twice, or one
+ * that starts another, where both apply.
+ */
+function parseKeys(value: unknown, problems: string[]): Config["keys"] {
+  const keys = { ...DEFAULT_CONFIG.keys };
+  if (value === null) return keys;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    problems.push(
+      `keys must hold a section per page: ${Object.keys(TABLES).join(", ")}`,
+    );
+    return keys;
+  }
+  for (const [page, commands] of Object.entries(value)) {
+    if (!(page in TABLES)) {
+      problems.push(`unknown page "keys.${page}"`);
+      continue;
+    }
+    const table: Table = TABLES[page as Page];
+    if (commands === null) continue;
+    if (typeof commands !== "object" || Array.isArray(commands)) {
+      problems.push(
+        `keys.${page} must map commands to keys, such as next-row: [n, C-n]`,
+      );
+      continue;
+    }
+    const names = table.flatMap((s) => s.commands.map((c) => c.name));
+    const bound: KeyConfig = {};
+    for (const [command, sequences] of Object.entries(commands)) {
+      const where = `keys.${page}.${command}`;
+      if (!names.includes(command)) {
+        problems.push(`unknown command "${where}"`);
+      } else if (
+        !Array.isArray(sequences) ||
+        !sequences.every((s) => typeof s === "string")
+      ) {
+        problems.push(
+          `${where} must be a list of keys, such as [n, C-n], or [] for none. Quote a key that YAML reads otherwise, such as "?" or "1"`,
+        );
+      } else {
+        const unknown = sequences.filter((s) => !isKeySequence(s));
+        if (unknown.length)
+          problems.push(
+            `${where}: no keydown is named ${unknown.map((s) => JSON.stringify(s)).join(", ")}`,
+          );
+        else bound[command] = sequences;
+      }
+    }
+    for (const clash of conflicts(withKeys(table, bound)))
+      problems.push(`keys.${page}: ${clash}`);
+    keys[page as Page] = bound;
+  }
+  return keys;
 }
 
 /**

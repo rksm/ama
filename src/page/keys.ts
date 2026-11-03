@@ -427,6 +427,92 @@ export const CLOSED = [
 ] as const satisfies Table;
 
 // ---------------------------------------------------------------------------
+// Configured keys. config.yaml's keys section rebinds each page's commands
+// by name. src/server/config.ts checks it with these functions, and the
+// pages apply it with withKeys.
+
+/** Each page's table, by its name in config.yaml. */
+export const TABLES = {
+  overview: OVERVIEW,
+  conversation: CONVERSATION,
+  closed: CLOSED,
+} as const;
+
+export type Page = keyof typeof TABLES;
+
+/** A page's configured keys: the key sequences of each command that config.yaml names. */
+export type KeyConfig = Record<string, readonly string[]>;
+
+/** The table with the configured keys. A command that `keys` leaves out keeps its keys. */
+export function withKeys<T extends Table>(table: T, keys: KeyConfig): T {
+  return table.map((section) => ({
+    ...section,
+    commands: section.commands.map((c) => ({
+      ...c,
+      keys: keys[c.name] ?? c.keys,
+    })),
+  })) as unknown as T;
+}
+
+/** Keys that keyName passes on with the browser's name, besides NAMED. */
+const BROWSER_NAMED = /^(F([1-9]|1[0-9]|2[0-4])|Backspace|Delete|Insert)$/;
+
+/**
+ * Whether keyName can name a key so: the modifiers in its order, C- M- S-
+ * s-, then a character or a named key. A character holds Shift itself, so
+ * S- comes only before a named key.
+ */
+function isKeyName(name: string): boolean {
+  const [, shift, key = ""] =
+    /^(?:C-)?(?:M-)?(S-)?(?:s-)?(.+)$/u.exec(name) ?? [];
+  if (Object.values(NAMED).includes(key) || BROWSER_NAMED.test(key))
+    return true;
+  return !shift && [...key].length === 1;
+}
+
+/** Whether every key of a sequence, such as "C-x n s", is a name that keyName gives. */
+export function isKeySequence(sequence: string): boolean {
+  return sequence.split(" ").every(isKeyName);
+}
+
+/**
+ * The bindings of a table that clash where both apply: a sequence bound
+ * twice, or one that starts another. A key could never reach one of them.
+ */
+export function conflicts(table: Table): string[] {
+  // The contexts that apply together, as keyboard.ts picks them.
+  const together: Context[][] = [
+    ["list", "everywhere"],
+    ["panel", "everywhere"],
+  ];
+  const found = new Set<string>();
+  for (const contexts of together) {
+    const bindings = table
+      .filter((s) => contexts.includes(s.context))
+      .flatMap((s) =>
+        s.commands.flatMap((c) =>
+          c.keys.map((sequence) => ({ sequence, name: c.name })),
+        ),
+      );
+    for (const [i, a] of bindings.entries()) {
+      for (const b of bindings.slice(i + 1)) {
+        const [short, long] =
+          a.sequence.length <= b.sequence.length ? [a, b] : [b, a];
+        if (a.sequence === b.sequence)
+          found.add(
+            `"${a.sequence}" is bound twice, to ${a.name} and ${b.name}`,
+          );
+        else if (long.sequence.startsWith(`${short.sequence} `))
+          found.add(
+            `"${short.sequence}" (${short.name}) starts "${long.sequence}" (${long.name})`,
+          );
+      }
+    }
+  }
+  return [...found];
+}
+
+// ---------------------------------------------------------------------------
 // Key sequences
 
 export type Lookup<C extends string> =

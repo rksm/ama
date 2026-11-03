@@ -103,7 +103,7 @@ Robert's settings live in =config.yaml= in the project's root. Git tracks it, wi
 
 - The server reads the file at start, and again within a second after it changes. It polls the file's stat, since editors save by replacing the file.
 - The SSE stream sends the config after the full state, and again on each change. The overview applies it at once, without a reload.
-- The closed page loads once and does not follow live changes. It takes the width that the overview saw last, from ~localStorage~, like the theme. The overview keeps the width there too, so a new load does not jump.
+- The closed page and the conversation page do not follow live changes. They take the keys that the overview saw last, from ~localStorage~, like the theme, and the closed page takes the width the same way. The overview keeps the width and the keys there too, so a new load does not jump.
 - A missing file means the defaults. A file that does not parse, an unknown key, or a bad value keeps the settings from before, or the defaults at start. The server logs the error, and the overview shows it as a banner.
 - The NixOS service names the checkout's file, so Robert's edits reach the deployed dashboard without a deploy.
 
@@ -114,8 +114,11 @@ Robert's settings live in =config.yaml= in the project's root. Git tracks it, wi
 | ~summaries.model~ | a model name | ~gpt-6-luna~ | The model, by the provider's name for it. |
 | ~summaries.effort~ | ~none~, ~low~, ~medium~, or ~high~ | ~low~ | The reasoning effort. ~none~ means no thinking. |
 | ~summaries.fast~ | ~true~ or ~false~ | ~false~ | Codex's fast mode, ~service_tier=fast~. |
+| ~keys.<page>.<command>~ | a list of key sequences, such as ~[n, C-n, ↓]~, or ~[]~ | the keys in [[*Keyboard]] | The keys of one command on one page: ~overview~, ~conversation~, or ~closed~. ~[]~ unbinds the command. |
 
 A missing key in the summaries section keeps its default. Each Codex call reads the section as it is right then, so a change applies to the next call, also within a running refresh.
+
+The keys section names each command by its name in the page's binding table in =src/page/keys.ts=, and =config.yaml= lists every command with its default keys. A command that the section leaves out keeps its default keys. The shared commands help, palette, and cancel, and the overview's prefix-argument, take keys like the others. The server refuses an unknown page or command, a key that no keydown gets as its name, and, per page, a sequence bound twice or one that starts another where both apply. YAML reads some keys as other values, so the file quotes them, such as ~"?"~ and ~"1"~.
 
 ** Live state
 
@@ -169,7 +172,7 @@ Keys drive the overview, an agent's conversation page, and the Recently closed p
 
 These rules hold on every page:
 
-- Each page has one binding table, in Emacs notation: =C-= is Ctrl, =M-= is Alt, =s-= is Cmd or Super. The page's help overlay (=?=) and command palette (=M-x=) read it, and an echo area at the bottom left shows a waiting prefix and short replies.
+- Each page has one binding table, in Emacs notation: =C-= is Ctrl, =M-= is Alt, =s-= is Cmd or Super. The page's help overlay (=?=) and command palette (=M-x=) read it, and an echo area at the bottom left shows a waiting prefix and short replies. The keys section of =config.yaml= rebinds the commands (see [[*Config file]]).
 - A page keeps one selected item, such as a row. A click on the item, or on a button in it, selects it. A focused button in the item selects it before a key acts. The selected item has a tint and a bar in the accent color on its left edge, and ~aria-current="true"~. The bar turns gray while the keys go to a panel or a text field. The page scrolls the selected item into view only after a key move, never after a live update.
 - The page calls ~preventDefault~ only for the keys that it binds where the focus is, and while a prefix waits for its next key. Every other key keeps its browser meaning.
 - In a text field, only =M-x=, =C-g=, =ESC=, and the panel keys apply. =ESC= and =C-g= leave the field and keep its text. A focused button or link keeps =RET=, =SPC=, =TAB=, and =S-TAB=.

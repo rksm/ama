@@ -1,6 +1,8 @@
 // What every page does first: it refuses to run in a frame, and it shows the
 // theme that the overview saved. The overview and the closed page also share
-// config.yaml's width.
+// config.yaml's width, and every page config.yaml's keys.
+
+import type { KeyConfig, Page } from "./keys.ts";
 
 /**
  * Stops the page's script when the page runs inside a frame. Another site
@@ -44,7 +46,23 @@ export function showSavedMaxWidth(): void {
   showMaxWidth(savedView().maxWidth);
 }
 
-function savedView(): { theme?: unknown; maxWidth?: unknown } {
+/**
+ * config.yaml's keys for a page, as the overview saw them last. A page binds
+ * them at load. The saved view may come from an older page, so only lists of
+ * strings count.
+ */
+export function savedKeys(page: Page): KeyConfig {
+  const all = savedView().keys as Partial<Record<Page, unknown>> | undefined;
+  const keys = all?.[page];
+  if (typeof keys !== "object" || keys === null) return {};
+  return Object.fromEntries(
+    Object.entries(keys).filter(
+      ([, v]) => Array.isArray(v) && v.every((k) => typeof k === "string"),
+    ),
+  );
+}
+
+function savedView(): { theme?: unknown; maxWidth?: unknown; keys?: unknown } {
   try {
     return JSON.parse(localStorage.getItem(SAVED_VIEW) ?? "{}") ?? {};
   } catch {

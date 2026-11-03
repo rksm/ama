@@ -34,6 +34,7 @@ import {
   runLabel,
 } from "./blocks.ts";
 import {
+  bindKeys,
   echo,
   moveSelection,
   type Run,
@@ -46,7 +47,7 @@ import {
 import { CONVERSATION } from "./keys.ts";
 import * as markdown from "./markdown.ts";
 import { unrecorded, without } from "./sent.ts";
-import { refuseFrame, showSavedTheme } from "./start.ts";
+import { refuseFrame, savedKeys, showSavedTheme } from "./start.ts";
 import { terminalBlock } from "./terminal.ts";
 
 refuseFrame();
@@ -910,6 +911,9 @@ startKeys({
   items: "#entries > [data-key]:not([hidden])",
   panel: byId("dock"),
 });
+// The page does not follow config.yaml live: it takes the keys that the
+// overview saw last.
+bindKeys(savedKeys("conversation"));
 
 // The bar and the panel stay in view over the entries. Their heights set the
 // page's scroll padding (see conversation.css), so a key move scrolls the

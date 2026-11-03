@@ -49,6 +49,7 @@ import {
   setByHand,
 } from "./html.ts";
 import {
+  bindKeys,
   echo,
   moveSelection,
   openLinks,
@@ -59,10 +60,16 @@ import {
   startKeys,
   updateSelection,
 } from "./keyboard.ts";
-import { move, OVERVIEW } from "./keys.ts";
+import { type KeyConfig, move, OVERVIEW, type Page } from "./keys.ts";
 import { moves } from "./motion.ts";
 import type { PaletteEntry } from "./palette.ts";
-import { refuseFrame, SAVED_VIEW, showMaxWidth, showTheme } from "./start.ts";
+import {
+  refuseFrame,
+  SAVED_VIEW,
+  savedKeys,
+  showMaxWidth,
+  showTheme,
+} from "./start.ts";
 
 refuseFrame();
 
@@ -98,6 +105,8 @@ function apply(change: Change): void {
     showSubAgents = change.showSubAgents;
   } else if (change.type === "config") {
     view.maxWidth = change.config.maxWidth;
+    view.keys = change.config.keys;
+    bindKeys(change.config.keys.overview);
     configError = change.error;
   } else {
     const target = targets.get(change.target);
@@ -157,6 +166,11 @@ interface View extends Filters {
    * next load and the closed page start with it instead of jumping.
    */
   maxWidth: number | null;
+  /**
+   * config.yaml's keys, as the server last sent them. Kept here, so the next
+   * load and the other pages start with them (see savedKeys).
+   */
+  keys: Record<Page, KeyConfig> | null;
 }
 
 const DEFAULTS: View = {
@@ -165,6 +179,7 @@ const DEFAULTS: View = {
   collapsed: [],
   hiddenWarnings: [],
   maxWidth: null,
+  keys: null,
 };
 let view: View = { ...DEFAULTS };
 try {
@@ -1194,5 +1209,7 @@ startKeys({
   paletteEntries,
   helpNote: "In the Close dialog, y closes and n cancels.",
 });
+// The keys of the last load, until the server sends config.yaml's.
+bindKeys(savedKeys("overview"));
 
 render();

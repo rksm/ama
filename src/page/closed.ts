@@ -20,6 +20,7 @@ import {
   setByHand,
 } from "./html.ts";
 import {
+  bindKeys,
   echo,
   moveSelection,
   openLinks,
@@ -30,7 +31,12 @@ import {
 } from "./keyboard.ts";
 import { CLOSED } from "./keys.ts";
 import type { PaletteEntry } from "./palette.ts";
-import { refuseFrame, showSavedMaxWidth, showSavedTheme } from "./start.ts";
+import {
+  refuseFrame,
+  savedKeys,
+  showSavedMaxWidth,
+  showSavedTheme,
+} from "./start.ts";
 
 refuseFrame();
 showSavedTheme();
@@ -411,6 +417,9 @@ startKeys({
   helpNote:
     "A move down from the last loaded entry loads older entries, as Load older does.",
 });
+// The page does not follow config.yaml live: it takes the keys that the
+// overview saw last.
+bindKeys(savedKeys("closed"));
 
 searchBox.value = filters.search;
 load(false);

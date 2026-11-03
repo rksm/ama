@@ -12,6 +12,7 @@ import { esc } from "./html.ts";
 import {
   type Commands,
   type Context,
+  type KeyConfig,
   keepSelection,
   keyName,
   lookup,
@@ -20,6 +21,7 @@ import {
   type SharedCommand,
   type ShownRow,
   type Table,
+  withKeys,
 } from "./keys.ts";
 import {
   openPalette,
@@ -213,19 +215,34 @@ function hasSelectedText(): boolean {
   return !(document.getSelection()?.isCollapsed ?? true);
 }
 
+/** The page's table as startKeys got it. */
+let defaults: Table = [];
+/** The page's table with config.yaml's keys (see bindKeys). */
+let table: Table = [];
+
 /**
- * Starts the page's keys. Call it once, before the page's first render. The
- * page takes a key only where its table binds it, so every other key keeps
- * its browser meaning. The keys, the help, and the palette read page.table
- * when they need it, never a copy, so a new table takes effect at once.
+ * Binds the page's commands to config.yaml's keys. A command that `keys`
+ * leaves out keeps the table's keys. The keys, the help, and the palette
+ * read the bound table when they need it, so a change takes effect at once.
+ */
+export function bindKeys(keys: KeyConfig): void {
+  table = withKeys(defaults, keys);
+}
+
+/**
+ * Starts the page's keys with the table's keys, until bindKeys. Call it
+ * once, before the page's first render. The page takes a key only where its
+ * table binds it, so every other key keeps its browser meaning.
  */
 export function startKeys<T extends Table>(page: KeyPage<T>): void {
   itemSelector = page.items;
+  defaults = page.table;
+  table = page.table;
   /** The keys so far of an unfinished sequence, such as ["C-x", "n"]. */
   let pending: string[] = [];
 
   const shared: Record<SharedCommand, (arg: boolean) => void> = {
-    help: () => showHelp(page.table, page.helpNote),
+    help: () => showHelp(table, page.helpNote),
     palette: () => openPalette(paletteEntries(), "M-x"),
     cancel: () => {
       const focus = document.activeElement;
@@ -235,22 +252,23 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
     // The lookup keeps C-u pending for the command after it, so it never runs.
     "prefix-argument": () => {},
   };
-  const run = { ...page.run, ...shared } as Record<
-    Commands<T>,
-    (arg: boolean) => void
-  >;
+  // The bound table has the same command names as the page's table.
+  const run: Record<string, (arg: boolean) => void> = {
+    ...page.run,
+    ...shared,
+  };
 
   /** M-x: every command of the table, then the page's own entries. */
   function paletteEntries(): PaletteEntry[] {
     const entries: PaletteEntry[] = [];
-    for (const { commands } of page.table) {
+    for (const { commands } of table) {
       for (const { name, label, keys } of commands) {
         // C-u changes the next key, and the palette has no next key.
         if (name === "prefix-argument") continue;
         entries.push({
           label,
           keys: keys.join(", "),
-          run: () => run[name as Commands<T>](false),
+          run: () => run[name]?.(false),
         });
       }
     }
@@ -269,9 +287,13 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
   function modalKey(dialog: Element, name: string): boolean {
     if (dialog === paletteDialog) return paletteKey(name);
     if (dialog !== help) return page.dialogKey?.(name) ?? false;
-    if (name !== "?" && name !== "C-g") return false;
-    help.close();
-    return true;
+    // The keys of help and of cancel close the help.
+    const found = lookup(table, [], name, ["list", "everywhere"]);
+    const closes =
+      found.type === "run" &&
+      (found.command === "help" || found.command === "cancel");
+    if (closes) help.close();
+    return closes;
   }
 
   document.addEventListener("keydown", (e) => {
@@ -308,7 +330,7 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
       )
         return;
     }
-    const found = lookup(page.table, pending, name, where);
+    const found = lookup(table, pending, name, where);
     if (found.type === "unbound") return;
     e.preventDefault();
     const keys = [...pending, name];
@@ -320,7 +342,7 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
     else if (found.type === "undefined") echo(`${keys.join(" ")} is undefined`);
     else {
       echo("");
-      run[found.command](found.arg);
+      run[found.command]?.(found.arg);
     }
   });
 
