@@ -15,7 +15,7 @@ A throwaway script ran each browser on its own Xvfb display and presses each com
 
 - Chrome 155.0.8059.84 :: a normal window, an app window (~google-chrome --app URL~), browser fullscreen (=--start-fullscreen=), and page fullscreen with the Keyboard Lock API (=navigator.keyboard.lock()=, which succeeded).
 - Firefox 158.0.1 :: a normal window, page fullscreen, and the pref ~permissions.default.shortcuts~ set to 2. The Firefox profiles have the extensions that Robert's NixOS policy installs.
-- Keys :: =C-a= to =C-z=, =C-S-a= to =C-S-z=, =M-a= to =M-z=, F-keys, and about 50 others: =TAB=, =S-TAB=, =Esc=, =?=, =/=, =C-SPC=, =C-RET=, =C-TAB=, =C-PgUp=, =M-<=, =M->=, =M-arrows=, =C-arrows=, =C-Home=, =C-End=, =C-M-x=, and more.
+- Keys :: =C-a= to =C-z=, =C-S-a= to =C-S-z=, =M-a= to =M-z=, F-keys, and about 50 others: =TAB=, =S-TAB=, =Esc=, =?=, =/=, =C-SPC=, =C-RET=, =C-TAB=, =C-PgUp=, =M-<=, =M->=, =M-arrows=, =C-↑=, =C-↓=, =C-Home=, =C-End=, =C-M-x=, and more.
 
 To test this again, for example after a browser update, use real key events like these. Key events sent through the DevTools protocol skip the browser's shortcuts, so they cannot show what a browser keeps. Under Xvfb, =xdotool= sends F-keys with Alt held; send them by keycode instead, such as =xdotool key 67= for F1.
 

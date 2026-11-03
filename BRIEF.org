@@ -181,7 +181,7 @@ In the list:
 |----------------------------------+----------------------------------------------------------------------------------------------|
 | =n=, =C-n=, =↓=                  | next row                                                                                     |
 | =p=, =C-p=, =↑=                  | previous row                                                                                 |
-| =M-n=, =M-p=, =C-↓=, =C-↑=       | next or previous group header                                                               |
+| =M-n=, =M-p=, =C-↓=, =C-↑=       | next or previous group header                                                                |
 | =u=                              | the selected row's group header                                                              |
 | =N=, =P=                         | next or previous agent that waits for Robert: Blocked or Needs you                           |
 | =M-<=, =M->=, =Home=, =End=      | first or last row                                                                            |
