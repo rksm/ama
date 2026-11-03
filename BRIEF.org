@@ -212,7 +212,7 @@ In the agent panel: =C-RET=, =s-RET=, and =C-c C-c= send the prompt. =C-c= copie
 
 In the Close dialog, =y= closes and =n= cancels. Cancel has the focus, so =RET= cancels too.
 
-The command palette lists every command with its keys, and the settings without keys of their own: Group by, Sort by, Machine, Workspace, Theme, Hide stale, Show sub-agents, the force switch, Show the hidden warnings, Reset the filters, and Copy the view link. One more entry opens the Recently closed page in the same tab. Typed words filter the list. An entry stays when its label contains every word, in any case. =↑=, =↓=, =C-p=, =C-n=, =M-p=, and =M-n= move in the list, =RET= runs the entry, and =C-g= or =ESC= closes the palette.
+The command palette lists every command with its keys, and the settings without keys of their own: Group by, Sort by, Machine, Workspace, Theme, Hide stale, Show sub-agents, the force switch, Show the hidden warnings, Reset the filters, and Copy the view link. One more entry opens the Recently closed page in the same tab. Typed words filter the list. An entry stays when its label contains every word, in any case. =↑=, =↓=, =C-p=, =C-n=, =M-p=, and =M-n= move in the list, =PgUp= and =PgDn= move by one page, =RET= runs the entry, and =C-g= or =ESC= closes the palette.
 
 An echo area at the bottom left shows a waiting prefix and the keys that can follow it. For three seconds it also shows short replies, such as "Copied w1:p3" or "No agent selected".
 

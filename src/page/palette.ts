@@ -71,11 +71,26 @@ function run(entry: PaletteEntry): void {
 // closed field only at its next rendering. Until then, keys would go there.
 dialog.addEventListener("close", () => input.blur());
 
-/** Handles a key while the palette is open. Returns whether it took the key. */
+/** One page of the list: the entries in view, less one, which stays in view. */
+function page(): number {
+  const { top, bottom } = list.getBoundingClientRect();
+  const inView = [...list.children].filter((li) => {
+    const box = li.getBoundingClientRect();
+    return box.bottom > top && box.top < bottom;
+  }).length;
+  return Math.max(1, inView - 1);
+}
+
+/**
+ * Handles a key while the palette is open. Returns whether it took the key.
+ * C-v stays paste, since the focus is in the field.
+ */
 export function paletteKey(name: string): boolean {
   if (name === "↓" || name === "C-n" || name === "M-n") activate(active + 1);
   else if (name === "↑" || name === "C-p" || name === "M-p")
     activate(active - 1);
+  else if (name === "PgDn") activate(active + page());
+  else if (name === "PgUp") activate(active - page());
   else if (name === "RET") {
     const entry = matching[active];
     if (entry) run(entry);

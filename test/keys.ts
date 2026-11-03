@@ -115,6 +115,8 @@ const KEYS: Record<string, [string, string, number]> = {
   "<down>": ["ArrowDown", "ArrowDown", 40],
   "<up>": ["ArrowUp", "ArrowUp", 38],
   "<right>": ["ArrowRight", "ArrowRight", 39],
+  PgDn: ["PageDown", "PageDown", 34],
+  PgUp: ["PageUp", "PageUp", 33],
   " ": [" ", "Space", 32],
   "/": ["/", "Slash", 191],
   "?": ["?", "Slash", 191],
@@ -420,7 +422,7 @@ test("/ goes to the search field, n types there, and ESC leaves it", async () =>
   expect(await js<string>(`document.getElementById("q").value`)).toBe("n");
 });
 
-test("M-x opens the palette, words filter it, RET runs an entry, and C-g closes it", async () => {
+test("M-x opens the palette, words filter it, RET runs an entry, PgDn and PgUp page, and C-g closes it", async () => {
   await press("M-x");
   expect(await isOpen("palette")).toBe(true);
   expect(await focused()).toBe("palette-input");
@@ -446,6 +448,19 @@ test("M-x opens the palette, words filter it, RET runs an entry, and C-g closes 
 
   await press("M-x");
   expect(await isOpen("palette")).toBe(true);
+  const active = () =>
+    js<number>(
+      `[...document.querySelectorAll("#palette-list li")].findIndex((li) => li.ariaSelected === "true")`,
+    );
+  const count = await js<number>(
+    `document.querySelectorAll("#palette-list li").length`,
+  );
+  // One page: past the next entry, but short of the last one.
+  await press("PgDn");
+  expect(await active()).toBeGreaterThan(1);
+  expect(await active()).toBeLessThan(count - 1);
+  await press("PgUp");
+  expect(await active()).toBe(0);
   await press("C-g");
   expect(await isOpen("palette")).toBe(false);
 });
