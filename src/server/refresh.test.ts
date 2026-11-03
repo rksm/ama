@@ -343,6 +343,30 @@ test("the workspace line runs once after its agents, and only for news", async (
   expect(ai.calls.filter((c) => !c.startsWith("transcript"))).toEqual([]);
 });
 
+test("a status change during the transcript read leaves the summary outdated", async () => {
+  const { store, ai, refresher } = setup([
+    agent("w1:p1", { agent_status: "working" }),
+  ]);
+  const read = ai.readTranscript.bind(ai);
+  ai.readTranscript = async (a) => {
+    // The turn ends while the read is on its way back.
+    store.applyAgents("local", [
+      agent("w1:p1", { agent_status: "done", state_change_seq: 2 }),
+    ]);
+    return read(a);
+  };
+  refresher.refresh({
+    scope: "agent",
+    machine: "local",
+    paneId: "w1:p1",
+    force: false,
+  });
+  await settle(ai);
+  const view = store.agent("local", "w1:p1");
+  expect(view?.summary?.stateChangeSeq).toBe(1);
+  expect(view?.outdated).toBe(true);
+});
+
 test("a line alone runs only for news, and not while the summaries are off", async () => {
   const { store, ai, refresher } = setup([agent("w1:p1")]);
   const lines = () => ai.calls.filter((c) => c.startsWith("line"));

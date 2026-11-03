@@ -242,7 +242,9 @@ export class Refresher {
         ranAt: Date.now(),
         // What the agent had done when the summary ran.
         lastActivity: view.lastActivity,
-        stateChangeSeq: agent.state_change_seq,
+        // The status count from before the read: the text may predate a
+        // change during the read, so such a change leaves the summary outdated.
+        stateChangeSeq: first.herdr.state_change_seq,
         effort: codex.effort,
         runMs: Math.round(performance.now() - start),
       });
