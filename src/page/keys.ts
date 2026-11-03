@@ -384,6 +384,11 @@ export const CONVERSATION = [
           "Back to the overview, the Recently closed page, or the parent agent",
         keys: ["q"],
       },
+      {
+        name: "subagents",
+        label: "Open the list of subagents",
+        keys: ["s"],
+      },
     ],
   },
   { title: "Help", context: "list", commands: [HELP] },

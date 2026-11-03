@@ -254,6 +254,7 @@ The selected item is a block, as the page groups the entries: a prompt, a reply,
 | =t= then =t=                 | Show terminal on or off                                                        |
 | =RET=                        | go to the prompt box, or to the keys field while the agent is blocked          |
 | =q=                          | back to the overview, for a closed agent to the Recently closed page, or for a subagent to its agent's page |
+| =s=                          | open the list of the agent's subagents, with the focus on its first row        |
 | =?=, =M-x=, =C-g=, =ESC=     | as on the overview                                                             |
 
 =w= copies a block's text: a prompt's or a reply's markdown, the text of thinking, context, or a divider, and for a tool call its tool, its input, and its result's diff and output. On a run's header, it copies the run's blocks that show. Blank lines part the pieces. The page holds a text longer than 4,000 characters clipped, so =w= first loads it in full, as "Show all" does, and copies the whole text.

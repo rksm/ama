@@ -6,7 +6,9 @@
 // headless Chrome (test/browser.ts). The dashboard finds a Claude transcript
 // by its session ID in ~/.claude/projects/*/, so the check writes a fake one
 // into ~/.claude/projects/-tmp-<session>/ and deletes that folder at the end,
-// as test/smoke.ts does. It stops and deletes only its own session.
+// as test/smoke.ts does. A subagent's transcript and meta file sit in that
+// folder too, as Claude writes them. It stops and deletes only its own
+// session.
 
 import {
   afterAll,
@@ -21,6 +23,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
+  cdp,
   js,
   keysOf,
   load,
@@ -31,6 +34,7 @@ import {
   stopChrome,
   text,
   type,
+  until,
   untilClipboard,
 } from "./browser.ts";
 import { testSession, waitFor } from "./session.ts";
@@ -45,6 +49,7 @@ const TRANSCRIPT_DIR = join(
 );
 const sessionId = crypto.randomUUID();
 const transcript = join(TRANSCRIPT_DIR, `${sessionId}.jsonl`);
+const SUBAGENTS = join(TRANSCRIPT_DIR, sessionId, "subagents");
 
 setDefaultTimeout(15_000);
 
@@ -94,6 +99,19 @@ const TRANSCRIPT = [
   call("t3", "Grep"),
   reply("Second reply."),
 ].join("");
+
+/** A subagent's transcript and meta file, as Claude writes them. */
+async function writeSubagent(id: string, meta: object) {
+  const sidechain = { isSidechain: true, agentId: id };
+  await Bun.write(
+    join(SUBAGENTS, `agent-${id}.jsonl`),
+    user(`The task of ${id}.`, sidechain) + reply(`${id} is done.`),
+  );
+  await Bun.write(
+    join(SUBAGENTS, `agent-${id}.meta.json`),
+    JSON.stringify(meta),
+  );
+}
 
 // ---------------------------------------------------------------------------
 // The page
@@ -160,8 +178,13 @@ beforeAll(async () => {
   };
   await waitFor(async () => (await agent())?.agent === "claude", "the agent");
 
-  mkdirSync(TRANSCRIPT_DIR, { recursive: true });
+  mkdirSync(SUBAGENTS, { recursive: true });
   await Bun.write(transcript, TRANSCRIPT);
+  // No call in the transcript started it, as for a teammate.
+  await writeSubagent("a1", {
+    agentType: "Explore",
+    description: "Look around",
+  });
   await herdr(
     "pane",
     "report-agent-session",
@@ -332,4 +355,112 @@ test("w copies the selected block's text, and loads a clipped text in full first
 test("q goes back to the overview", async () => {
   await press("q");
   await waitFor(() => js<boolean>(`location.pathname === "/"`), "the overview");
+});
+
+// ---------------------------------------------------------------------------
+// Subagents
+
+const subagentPath = () => `${new URL(page).pathname}/subagents/a1`;
+const listOpen = () =>
+  js<boolean>(`document.getElementById("subagents").matches(":popover-open")`);
+
+test("a subagent's page is read-only, lists the agent's subagents, and q goes back to the agent", async () => {
+  // The page's requests, recorded before its own script runs. Chrome runs
+  // such a script only while the Page domain is on.
+  await cdp("Page.enable");
+  const { identifier } = await cdp<{ identifier: string }>(
+    "Page.addScriptToEvaluateOnNewDocument",
+    {
+      source: `
+        window.requested = [];
+        const path = (url) => new URL(String(url), location.href).pathname;
+        const fetchUrl = window.fetch;
+        window.fetch = (url, init) => {
+          requested.push(\`\${init?.method ?? "GET"} \${path(url)}\`);
+          return fetchUrl(url, init);
+        };
+        window.EventSource = class extends EventSource {
+          constructor(url, options) {
+            requested.push(\`SSE \${path(url)}\`);
+            super(url, options);
+          }
+        };`,
+    },
+  );
+  try {
+    await load(new URL(subagentPath(), base).href);
+    await waitFor(async () => (await blocks()).length === 2, "the blocks");
+    await until(`!document.getElementById("subagents-button").hidden`);
+  } finally {
+    await cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+    await cdp("Page.disable");
+  }
+  expect(await text("#title")).toBe("Explore");
+  expect(await text("#summary .work")).toBe("Look around");
+  expect(
+    await js<string>(`document.querySelector("#summary a").pathname`),
+  ).toBe(new URL(page).pathname);
+  expect(await text("#subagents-button")).toBe("Subagents (1)");
+  expect(
+    await js<string>(
+      `document.querySelector('#subagents [aria-current="page"]').pathname`,
+    ),
+  ).toBe(subagentPath());
+
+  await press("t t");
+  expect(await text("#echo")).toBe("A subagent has no terminal");
+  // No panel, so RET does nothing.
+  await press("RET");
+  expect(await js<boolean>(`document.getElementById("dock").hidden`)).toBe(
+    true,
+  );
+  expect(await isFocused("body")).toBe(true);
+  // Only the list and the subagent's newest page: no live stream, no pane
+  // read, and no action.
+  const api = `/api${new URL(page).pathname}/subagents`;
+  const requested = await js<string[]>("window.requested");
+  expect([...new Set(requested)].sort()).toEqual([
+    `GET ${api}`,
+    `GET ${api}/a1/conversation`,
+  ]);
+
+  await press("q");
+  await until(
+    `location.pathname === ${JSON.stringify(new URL(page).pathname)}`,
+  );
+});
+
+test("s opens the list of subagents with the focus on its first row, and RET opens that subagent", async () => {
+  await press("s");
+  await until(`document.activeElement.matches("#subagents .subagent")`);
+  expect(await listOpen()).toBe(true);
+  expect(await js<string>("document.activeElement.pathname")).toBe(
+    subagentPath(),
+  );
+  await press("ESC");
+  await until(`!document.getElementById("subagents").matches(":popover-open")`);
+  await press("s");
+  await until(`document.activeElement.matches("#subagents .subagent")`);
+  await press("RET");
+  await until(`location.pathname === ${JSON.stringify(subagentPath())}`);
+});
+
+// Last, since it adds a call to the transcript.
+test("a call that starts a subagent loads the list again, and the call links to its subagent", async () => {
+  await until(
+    `document.getElementById("subagents-button").textContent === "Subagents (1)"`,
+  );
+  await writeSubagent("a2", {
+    agentType: "general-purpose",
+    description: "Write the tests",
+    toolUseId: "t9",
+    finished: true,
+  });
+  appendFileSync(transcript, call("t9", "Agent"));
+  await until(
+    `document.getElementById("subagents-button").textContent === "Subagents (2)"`,
+  );
+  await until(
+    `document.querySelector(".open-subagent")?.pathname === ${JSON.stringify(`${new URL(page).pathname}/subagents/a2`)}`,
+  );
 });

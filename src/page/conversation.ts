@@ -132,8 +132,13 @@ function receive(message: LiveMessage): void {
     // A reconnect can send the same session's page again.
     if (session !== undefined && message.session !== session) {
       notice("A new session started. The page shows it from here on.");
-      // The page starts over, and so do the prompts it sent.
+      // The page starts over, and so do the prompts it sent and the list of
+      // subagents.
       sent = [];
+      subagentList = null;
+      subagentByCall = new Map();
+      renderSubagents(null);
+      void loadSubagents();
     }
     session = message.session;
     epoch++;
@@ -159,6 +164,7 @@ function receive(message: LiveMessage): void {
     for (const entry of message.entries) add(entry);
     settle(message.entries);
     scheduleRender();
+    if (startsSubagent(message.entries)) void loadSubagents();
   } else if (message.type === "agent") {
     // An agent that the server does not list never had a view: keep the
     // message anyway, for the machine's label.
@@ -961,21 +967,29 @@ measure.observe(dock);
 // ---------------------------------------------------------------------------
 // The Subagents control in the bar, on an agent's page and on each of its
 // subagents' pages: a button that opens the list of the agent's subagents.
-// The list loads with the page and again each time it opens. It also gives
-// the call blocks their links (see render) and a subagent's page its header.
+// The list loads with the page, each time it opens, when a new session
+// starts, and when live entries start a subagent. It also gives the call
+// blocks their links (see render) and a subagent's page its header.
 
 const subagentsButton = byId<HTMLButtonElement>("subagents-button");
 const subagentsMenu = byId("subagents");
+/** Counts the loads of the list. An answer to an older load comes too late and goes. */
+let subagentLoads = 0;
+/** The s command asks for the focus on the first row of the rows that its load brings. */
+let focusFirstRow = false;
 
 async function loadSubagents(): Promise<void> {
+  const load = ++subagentLoads;
+  let list: SubagentList | null = null;
   let error: string | null = null;
   try {
-    subagentList = await getJson<SubagentList>(
-      agentUrl(machine, pane, "subagents"),
-    );
+    list = await getJson<SubagentList>(agentUrl(machine, pane, "subagents"));
   } catch (err) {
     error = errorText(err);
   }
+  if (load !== subagentLoads) return;
+  // A failed load keeps the last list.
+  if (list) subagentList = list;
   const listed = subagentList?.subagents ?? [];
   subagentByCall = new Map(
     listed.flatMap((s) => (s.call === null ? [] : [[s.call, s]])),
@@ -990,11 +1004,17 @@ async function loadSubagents(): Promise<void> {
   }
 }
 
-/** The button shows while the agent has subagents. Each row links to a subagent's page. A failed reload keeps the rows and adds its error. */
+/**
+ * Shows the button and the list's rows. Each row links to a subagent's page.
+ * The button shows even without subagents, so that opening it loads the list
+ * again. A focused row keeps the focus when the rows render anew.
+ */
 function renderSubagents(error: string | null): void {
   const listed = subagentList?.subagents ?? [];
-  subagentsButton.hidden = listed.length === 0;
-  subagentsButton.textContent = `Subagents (${listed.length})`;
+  subagentsButton.hidden = false;
+  subagentsButton.textContent = subagentList
+    ? `Subagents (${listed.length})`
+    : "Subagents";
   const rows = subagentRows(listed).map(({ subagent, level }) => {
     const row = el("a", "subagent");
     row.href = agentPage("subagents", subagent.id);
@@ -1016,10 +1036,47 @@ function renderSubagents(error: string | null): void {
     row.append(el("span", "facts", facts.filter((f) => f).join(" · ")));
     return row;
   });
-  const failed = error
-    ? [el("p", "error", `Could not load the subagents: ${error}`)]
-    : [];
-  subagentsMenu.replaceChildren(...rows, ...failed);
+  const note = error
+    ? el("p", "error", `Could not load the subagents: ${error}`)
+    : listed.length
+      ? ""
+      : el("p", "muted", subagentList ? "No subagents yet." : "Loading…");
+  const focused = subagentsMenu.contains(document.activeElement)
+    ? document.activeElement?.getAttribute("href")
+    : undefined;
+  subagentsMenu.replaceChildren(...rows, note);
+  const row = focusFirstRow
+    ? rows[0]
+    : rows.find((r) => r.getAttribute("href") === focused);
+  row?.focus();
+  focusFirstRow = false;
+}
+
+/** The tools that start a subagent, by the last part of their names: Claude's and Pi's Agent and Task, Codex's spawn_agent (also as collaboration.spawn_agent), and Grok's spawn_subagent. */
+const SPAWN_TOOLS = new Set(["Agent", "Task", "spawn_agent", "spawn_subagent"]);
+
+/**
+ * Whether live entries hold a call that starts a subagent, or the result of
+ * one. The list then loads again: a subagent's file can show up only after
+ * its call, and Grok's link to the call comes from the result.
+ */
+function startsSubagent(arrived: Entry[]): boolean {
+  const ids = new Set(
+    arrived.flatMap((e) =>
+      e.kind === "call" || e.kind === "result" ? [e.id] : [],
+    ),
+  );
+  if (ids.size === 0) return false;
+  for (const entry of entries.values()) {
+    if (
+      entry.kind === "call" &&
+      ids.has(entry.id) &&
+      SPAWN_TOOLS.has(entry.tool.split(".").at(-1) ?? "")
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // The browser opens and closes the list, as the button's popovertarget. It
@@ -1161,6 +1218,16 @@ const RUN: Run<typeof CONVERSATION> = {
   // A closed or gone agent and a subagent have no panel, so RET does nothing there.
   prompt: () => agentPanel.focus(),
   back: () => location.assign(byId<HTMLAnchorElement>("back").href),
+  // Opening the list loads it again. An open list keeps all keys, so this
+  // runs only while it is closed.
+  subagents: () => {
+    if (closedId !== null) {
+      echo("A closed agent's page lists no subagents");
+      return;
+    }
+    focusFirstRow = true;
+    subagentsMenu.showPopover();
+  },
   send: () => agentPanel.send(),
 };
 
