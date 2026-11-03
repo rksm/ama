@@ -159,7 +159,12 @@ test("each wait takes config.yaml's times as they are when it starts", () => {
   store.setConfig(
     {
       ...DEFAULT_CONFIG,
-      autoSummaries: { delay: 5, lineQuiet: 60, lineMax: 600 },
+      autoSummaries: {
+        ...DEFAULT_CONFIG.autoSummaries,
+        delay: 5,
+        lineQuiet: 60,
+        lineMax: 600,
+      },
     },
     null,
   );

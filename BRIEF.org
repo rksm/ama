@@ -116,6 +116,7 @@ Robert's settings live in =config.yaml= in the project's root. Git tracks it, wi
 | ~summaries.model~ | a model name | ~gpt-6-luna~ | The model, by the provider's name for it. |
 | ~summaries.effort~ | ~none~, ~low~, ~medium~, or ~high~ | ~low~ | The reasoning effort. ~none~ means no thinking. |
 | ~summaries.fast~ | ~true~ or ~false~ | ~false~ | Codex's fast mode, ~service_tier=fast~. |
+| ~auto-summaries.on-at-start~ | ~true~ or ~false~ | ~false~ | Whether the "auto" switch is on when the server starts (see [[*AI summaries]]). The server reads this key only at start. |
 | ~auto-summaries.delay~ | a whole number of seconds | ~30~ | How long after an agent starts or ends a turn its automatic summary runs (see [[*AI summaries]]). |
 | ~auto-summaries.line-quiet~ | a whole number of seconds | ~300~ | How long no automatic summary of a workspace's agents must start before its line runs. |
 | ~auto-summaries.line-max~ | a whole number of seconds | ~1800~ | The longest a line waits, counted from the first summary that it waits for. |
@@ -309,7 +310,7 @@ The palette's "Unsilence all" ends every silence, on every machine, and sets no 
 ** AI summaries
 
 AI work runs on Robert's request: a refresh, from a Refresh button on the page or ~POST /api/refresh~ from the CLI's ~refresh~ command, or the checks of a close-and-cleanup that he confirmed (see [[*Agent actions]]). While the page's "auto" switch is on, the server also starts summaries by itself:
-- The switch is a server setting, like "Show sub-agents" (see [[*Live state]]). The page reads and changes it. It starts off, and a server restart turns it off again.
+- The switch is a server setting, like "Show sub-agents" (see [[*Live state]]). The page reads and changes it. Each server start sets it as ~auto-summaries.on-at-start~ says, off by default.
 - An agent gets a summary when it starts or ends a turn: when Herdr's state changes from ~idle~ or ~done~ to ~working~ or ~blocked~, or back. A change between ~working~ and ~blocked~, or between ~idle~ and ~done~, does not count. Neither does ~unknown~: a change counts from the last state before it.
 - The summary waits a delay after the first such change, 30 s by default (~auto-summaries.delay~), so that the transcript catches up. Further changes in that time join it. It then runs like a click on the agent's Refresh button, but it skips an agent whose summary is current by then. While a summary of the agent runs, it waits another delay: that summary may have read the transcript before the change.
 - A workspace's line waits until no automatic summary of its agents has started for 5 minutes (~auto-summaries.line-quiet~), since a line costs about as much as a summary. So that a busy workspace gets its line too, the wait ends at the latest 30 minutes (~auto-summaries.line-max~) after the first summary that the line waits for. Each wait takes these times from [[*Config file]] as they are when it starts. Then the line runs as the line of a workspace refresh does: only when one of its agents' summaries is newer than the line.

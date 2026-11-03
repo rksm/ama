@@ -28,8 +28,16 @@ export interface Config {
   /** The widest the overview and the closed page get, in pixels. Null uses the full window. */
   maxWidth: number | null;
   summaries: { provider: (typeof PROVIDERS)[number] } & CodexOptions;
-  /** The times of the automatic summaries, in seconds. See src/server/auto.ts. */
-  autoSummaries: { delay: number; lineQuiet: number; lineMax: number };
+  /**
+   * The automatic summaries: whether their switch is on when the server
+   * starts, and their times in seconds. See src/server/auto.ts.
+   */
+  autoSummaries: {
+    onAtStart: boolean;
+    delay: number;
+    lineQuiet: number;
+    lineMax: number;
+  };
   /** The keys section: for each page, the commands that it rebinds. The others keep their keys. */
   keys: Record<Page, KeyConfig>;
 }
@@ -37,7 +45,7 @@ export interface Config {
 export const DEFAULT_CONFIG: Config = {
   maxWidth: 1600,
   summaries: { provider: "codex", ...DEFAULT_CODEX },
-  autoSummaries: { delay: 30, lineQuiet: 300, lineMax: 1800 },
+  autoSummaries: { onAtStart: false, delay: 30, lineQuiet: 300, lineMax: 1800 },
   keys: { overview: {}, conversation: {}, closed: {} },
 };
 
@@ -119,36 +127,39 @@ function parseSummaries(
   return summaries;
 }
 
-/** The keys of the auto-summaries section, and their fields in Config. */
-const AUTO_KEYS = {
+/** The keys of the auto-summaries section's times, and their fields in Config. */
+const AUTO_TIMES = {
   delay: "delay",
   "line-quiet": "lineQuiet",
   "line-max": "lineMax",
 } as const;
 
-/** The auto-summaries section: whole numbers of seconds. A missing key keeps its default. */
+/** The auto-summaries section: on-at-start, and the times in whole seconds. A missing key keeps its default. */
 function parseAutoSummaries(
   value: unknown,
   problems: string[],
 ): Config["autoSummaries"] {
-  const times = { ...DEFAULT_CONFIG.autoSummaries };
-  if (value === null) return times;
+  const auto = { ...DEFAULT_CONFIG.autoSummaries };
+  if (value === null) return auto;
   if (typeof value !== "object" || Array.isArray(value)) {
     problems.push("auto-summaries must hold keys, such as delay: 30");
-    return times;
+    return auto;
   }
   for (const [key, v] of Object.entries(value)) {
-    if (!Object.hasOwn(AUTO_KEYS, key)) {
+    if (key === "on-at-start") {
+      if (typeof v === "boolean") auto.onAtStart = v;
+      else problems.push("auto-summaries.on-at-start must be true or false");
+    } else if (!Object.hasOwn(AUTO_TIMES, key)) {
       problems.push(`unknown key "auto-summaries.${key}"`);
     } else if (typeof v === "number" && Number.isInteger(v) && v >= 0) {
-      times[AUTO_KEYS[key as keyof typeof AUTO_KEYS]] = v;
+      auto[AUTO_TIMES[key as keyof typeof AUTO_TIMES]] = v;
     } else {
       problems.push(
         `auto-summaries.${key} must be a whole number of seconds, not ${JSON.stringify(v)}`,
       );
     }
   }
-  return times;
+  return auto;
 }
 
 /**

@@ -20,6 +20,9 @@ summaries:
 # The automatic summaries, while the overview's "auto" switch is on. Times
 # in whole seconds. Each wait takes them as they are when it starts.
 auto-summaries:
+  # Whether the switch is on when the server starts: true or false. The
+  # server reads this one only at start.
+  on-at-start: false
   # An agent's summary runs this long after the agent starts or ends a turn.
   delay: 30
   # A workspace's AI line runs once no automatic summary of its agents has

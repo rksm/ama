@@ -176,7 +176,11 @@ export interface TargetView extends TargetInfo {
   agents: AgentView[];
 }
 
-/** The settings that the server owns. The page shows them as switches. A server restart turns them off. */
+/**
+ * The settings that the server owns. The page shows them as switches. Each
+ * server start sets them anew: "Show sub-agents" off, and "Auto summaries"
+ * as config.yaml's auto-summaries.on-at-start says.
+ */
 export interface Settings {
   /** The "Show sub-agents" switch. */
   showSubAgents: boolean;

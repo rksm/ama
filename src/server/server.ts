@@ -81,6 +81,10 @@ export async function startDashboard(options: DashboardOptions) {
   const stopConfig = watchConfig(options.configFile, (config, error) =>
     store.setConfig(config, error),
   );
+  // watchConfig has read the file by now. A later change to on-at-start waits for the next start.
+  store.setSettings({
+    autoSummaries: store.getConfig().autoSummaries.onAtStart,
+  });
   // Listens before the first snapshot, so it sees every agent arrive.
   const stopTracking = trackActivity(store, targets);
   const refresher = new Refresher(store, targets, {
