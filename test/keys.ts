@@ -504,11 +504,6 @@ test("K asks before it cleans up and closes an agent, and n cancels", async () =
   expect(await text("#close-confirm")).toBe("Clean up and close");
   await press("n");
   expect(await isOpen("close-dialog")).toBe(false);
-  expect(
-    await js<boolean>(
-      `!!document.querySelector('${rowOf(pane.closable)} [data-act="cleanup"]')`,
-    ),
-  ).toBe(true);
 });
 
 // Runs last: the other tests expect all four stand-ins.

@@ -56,8 +56,6 @@ const ICONS = {
   power: `<path d="M12 3v8"/><path d="M6.34 6.34a8 8 0 1 0 11.32 0"/>`,
   // A bell with a slash: silences agents until they do something.
   silence: `<path d="M8.7 3A6 6 0 0 1 18 8c0 2 .2 3.6.6 5"/><path d="M17 17H3s3-2 3-9c0-.6.1-1.2.3-1.7"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path d="m2 2 20 20"/>`,
-  // A broom: cleans up, then closes.
-  broom: `<path d="M20 4l-7 7"/><path d="M10 10l4 4"/><path d="M10 10c-3 1-5 4-6 10 6-1 9-3 10-6"/><path d="M7 17l2.5-2.5"/>`,
   // Two sheets: copies something.
   copy: `<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>`,
 };

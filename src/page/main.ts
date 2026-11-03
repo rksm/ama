@@ -256,17 +256,6 @@ function rowHtml(row: Row, group: string): string {
       ? `<span class="muted">—</span>`
       : `${when(row.date)}<br><span class="age">${age(row.date, Date.now())}</span>`;
   const ids = `data-id="${esc(`${row.target.id}/${herdr.pane_id}`)}" data-machine="${esc(row.target.id)}" data-pane="${esc(herdr.pane_id)}"`;
-  const cleanupButton = cleanup
-    ? iconButton(
-        "close",
-        "Cancel the cleanup's close and keep this agent",
-        `data-act="cancel-cleanup" ${ids}`,
-      )
-    : iconButton(
-        "broom",
-        "Clean up this agent, then close it",
-        `data-act="cleanup" ${ids}`,
-      );
   const answerOrPrompt =
     herdr.agent_status === "blocked"
       ? "Answer this agent's question"
@@ -289,7 +278,7 @@ function rowHtml(row: Row, group: string): string {
     <td data-label="What it works on">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}</td>
     <td data-label="Last activity" class="when">${date}${stale ? `<span class="tag">stale</span>` : ""}</td>
     <td data-label="State and next step" class="note">${note}${failed}</td>
-    <td data-label="Actions" class="actions">${iconButton("focus", "Focus this agent in Herdr", `data-act="focus" ${ids}`)} ${iconButton("prompt", answerOrPrompt, `data-act="open" ${ids}`)} ${refreshButton("Refresh this agent's summary", progress, `data-act="refresh" ${ids}`)} ${cleanupButton} ${iconButton("power", "Close this agent", `data-act="close" ${ids}`)}</td>
+    <td data-label="Actions" class="actions">${iconButton("focus", "Focus this agent in Herdr", `data-act="focus" ${ids}`)} ${iconButton("prompt", answerOrPrompt, `data-act="open" ${ids}`)} ${refreshButton("Refresh this agent's summary", progress, `data-act="refresh" ${ids}`)} ${iconButton("power", "Close this agent", `data-act="close" ${ids}`)}</td>
   </tr>`;
 }
 
@@ -749,8 +738,6 @@ byId("rows").addEventListener("click", (e) => {
   if (!pane) return;
   if (action === "open") return openPanel(machine, pane);
   if (action === "close") return askClose(machine, pane, "close");
-  if (action === "cleanup") return askClose(machine, pane, "cleanup");
-  if (action === "cancel-cleanup") return cancelCleanup(machine, pane);
   if (action === "refresh") {
     return refresh({ scope: "agent", machine, pane_id: pane });
   }
