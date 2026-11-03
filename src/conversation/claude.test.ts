@@ -363,6 +363,63 @@ test("a teammate's message is its prompt, without the markup when it is one", ()
   ]);
 });
 
+test("a pasted prompt shows without its wrapper, also when queued", () => {
+  // Claude Code wraps a long or multi-line paste, such as a prompt that the
+  // dashboard sends, in <pasted_content id="…">, and turns tabs into spaces.
+  const pasted =
+    '\n\n<pasted_content id="f377">\nFix the build.\n\n- one\n    two\n</pasted_content id="f377">\n';
+  const time = "2026-11-03T13:15:00.000Z";
+  expect(
+    claudeItems(
+      {
+        type: "user",
+        timestamp: time,
+        origin: { kind: "human" },
+        message: { role: "user", content: pasted },
+      },
+      undefined,
+    ),
+  ).toEqual([
+    {
+      kind: "prompt",
+      text: "Fix the build.\n\n- one\n    two",
+      queued: false,
+      images: [],
+      time,
+    },
+  ]);
+  expect(
+    claudeItems(
+      {
+        type: "attachment",
+        timestamp: time,
+        attachment: {
+          type: "queued_command",
+          commandMode: "prompt",
+          origin: { kind: "human" },
+          prompt: pasted,
+        },
+      },
+      undefined,
+    ),
+  ).toMatchObject([
+    { kind: "prompt", text: "Fix the build.\n\n- one\n    two", queued: true },
+  ]);
+  // Typed text next to a paste keeps the tags.
+  const mixed = `Also this:\n${pasted}`;
+  expect(
+    claudeItems(
+      {
+        type: "user",
+        timestamp: time,
+        origin: { kind: "human" },
+        message: { role: "user", content: mixed },
+      },
+      undefined,
+    ),
+  ).toMatchObject([{ kind: "prompt", text: mixed.trim() }]);
+});
+
 test("bookkeeping, empty hook results, signature-only thinking, and synthetic replies make no items", () => {
   for (const line of lines("no-items.jsonl")) {
     expect({ line, items: claudeItems(line, undefined) }).toEqual({

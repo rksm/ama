@@ -71,6 +71,26 @@ test("a long prompt with outer whitespace takes its sent prompt away, from each 
   }
 });
 
+test("a pasted prompt that Claude wraps and whose tabs it turns into spaces takes its sent prompt away", () => {
+  // As measured with a real Claude agent: Herdr pastes a multi-line prompt,
+  // and Claude records it wrapped, with each tab as four spaces.
+  const sent = "Fix the build.\n\n- one\n\ttwo";
+  const line = {
+    type: "user",
+    timestamp: "2026-11-03T13:15:00.000Z",
+    origin: { kind: "human" },
+    message: {
+      role: "user",
+      content:
+        '\n\n<pasted_content id="f377">\nFix the build.\n\n- one\n    two\n</pasted_content id="f377">\n',
+    },
+  };
+  const entries = claudeItems(line, undefined).map((item, n) =>
+    clip({ ...item, at: 0, n }),
+  );
+  expect(unrecorded([sent], entries)).toEqual([]);
+});
+
 test("a queued prompt counts too", () => {
   expect(unrecorded(["fix it"], [prompt("fix it", true)])).toEqual([]);
 });

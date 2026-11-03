@@ -14,14 +14,21 @@ export function without(sent: string[], text: string): string[] {
  * `sent` without the prompts that the `arrived` entries record. `sent` holds
  * whole trimmed texts, oldest first. The reader trims and clips each prompt
  * (clip in entries.ts), so each prompt entry takes away the first sent prompt
- * whose clipped text it holds.
+ * whose clipped text it holds. Whitespace does not count: Claude Code turns
+ * the tabs of a pasted prompt into spaces.
  */
 export function unrecorded(sent: string[], arrived: Entry[]): string[] {
   let left = sent;
   for (const entry of arrived) {
     if (entry.kind !== "prompt") continue;
-    const i = left.findIndex((text) => clipText(text) === entry.text);
+    const recorded = spaced(entry.text);
+    const i = left.findIndex((text) => spaced(clipText(text)) === recorded);
     if (i !== -1) left = left.toSpliced(i, 1);
   }
   return left;
+}
+
+/** The text with each run of whitespace as one space. */
+function spaced(text: string): string {
+  return text.replace(/\s+/g, " ");
 }

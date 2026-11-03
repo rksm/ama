@@ -75,7 +75,13 @@ export function claudeItems(line: unknown, _previous: unknown): Item[] {
     const { text, images } = textAndImages(prompt);
     if (commandMode === "prompt" && origin?.kind === "human") {
       return [
-        { kind: "prompt", text: text.trim(), queued: true, images, time },
+        {
+          kind: "prompt",
+          text: unwrapped(text.trim()),
+          queued: true,
+          images,
+          time,
+        },
       ];
     }
     return [context(text, time)];
@@ -172,20 +178,32 @@ function userItems(e: Line, time: string | null): Item[] {
     const command = `${name ?? ""} ${args ?? ""}`.trim();
     items.push({ kind: "prompt", text: command, queued: false, images, time });
   } else {
-    // A teammate gets most prompts as one <teammate-message> element each.
-    const inner = text.match(
-      /^<teammate-message [^>]*>(.*)<\/teammate-message>$/s,
-    )?.[1];
-    const whole = inner !== undefined && !inner.includes("</teammate-message>");
-    items.push({
-      kind: "prompt",
-      text: whole ? inner.trim() : text,
-      queued: false,
-      images,
-      time,
-    });
+    const prompt = unwrapped(text);
+    items.push({ kind: "prompt", text: prompt, queued: false, images, time });
   }
   return items;
+}
+
+/**
+ * A prompt's own text, when the prompt is exactly one element that wraps
+ * it: a teammate gets most prompts as one <teammate-message>, and Claude
+ * Code wraps a long or multi-line paste, such as a prompt that Herdr or
+ * the dashboard sends, in <pasted_content id="…">. A prompt that holds more
+ * than such an element keeps its tags.
+ */
+function unwrapped(text: string): string {
+  const inner =
+    text.match(/^<teammate-message [^>]*>(.*)<\/teammate-message>$/s)?.[1] ??
+    text.match(
+      /^<pasted_content id="([^"]*)">(.*)<\/pasted_content id="\1">$/s,
+    )?.[2];
+  if (
+    inner === undefined ||
+    /<\/?(teammate-message|pasted_content)[ >]/.test(inner)
+  ) {
+    return text;
+  }
+  return inner.trim();
 }
 
 // Attachments that are bookkeeping or nudges: the tool list, the token
