@@ -360,7 +360,12 @@ describe("keepSelection", () => {
     // The group went with its last agent.
     const lone = ROWS.slice(0, 5);
     expect(keepSelection(lone, ROWS.slice(0, 3), "agent 3")).toBe("agent 2");
-    expect(keepSelection(ROWS, [], "agent 1")).toBeUndefined();
+  });
+
+  test("while no rows show, the selection waits for them", () => {
+    expect(keepSelection(ROWS, [], "agent 1")).toBe("agent 1");
+    // A page that just loaded, with the selection that it saved.
+    expect(keepSelection([], ROWS, "agent 3")).toBe("agent 3");
   });
 });
 

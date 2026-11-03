@@ -357,6 +357,15 @@ test("a click selects its row, and the selection survives a live update", async 
   await session.reportAgent(pane.other, "omp", "idle");
 });
 
+test("Back from the conversation page selects the row again", async () => {
+  await select(agentKey(pane.other));
+  await press("v");
+  await until(`location.pathname !== "/"`);
+  await js("history.back()");
+  await until(`!!document.querySelector('${rowOf(pane.other)}.selected')`);
+  expect(await selected()).toEqual([agentKey(pane.other)]);
+});
+
 test("C-c on selected text stays with the browser, and C-c C-c and C-RET send a prompt", async () => {
   await js(`getSelection().selectAllChildren(document.querySelector("h1"))`);
   expect(await prevented("C-c")).toBe(false);

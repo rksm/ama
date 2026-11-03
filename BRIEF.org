@@ -177,6 +177,7 @@ These rules hold on every page:
 
 - Each page has one binding table, in Emacs notation: =C-= is Ctrl, =M-= is Alt, =s-= is Cmd or Super. The page's help overlay (=?=) and command palette (=M-x=) read it, and an echo area at the bottom left shows a waiting prefix and short replies. The keys section of =config.yaml= rebinds the commands (see [[*Config file]]).
 - A page keeps one selected item, such as a row. A click on the item, or on a button in it, selects it. A focused button in the item selects it before a key acts. The selected item has a tint and a bar in the accent color on its left edge, and ~aria-current="true"~. The bar turns gray while the keys go to a panel or a text field. The page scrolls the selected item into view only after a key move, never after a live update.
+- When Robert comes back to a page in the same browser tab, by Back or by a link such as =q=, the page selects the same item as before. If the page no longer shows that item, the first item takes the selection. The conversation page still starts on its last block.
 - The page calls ~preventDefault~ only for the keys that it binds where the focus is, and while a prefix waits for its next key. Every other key keeps its browser meaning.
 - In a text field, only =M-x=, =C-g=, =ESC=, and the panel keys apply. =ESC= and =C-g= leave the field and keep its text. A focused button or link keeps =RET=, =SPC=, =TAB=, and =S-TAB=.
 - A browser never passes =C-n= to a page in a normal window. A Chrome app window passes it. =n= and =↓= work everywhere.

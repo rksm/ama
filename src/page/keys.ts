@@ -707,14 +707,19 @@ export function move(
  * The selection after the shown rows changed. The selected row keeps it
  * while the row shows, also at a new place. When the row's group was folded,
  * the group's header takes it. When the row went for another reason, the row
- * now at its old position takes it.
+ * now at its old position takes it. While no rows show, the selection
+ * stays for when they come, such as the rows of a page that just loaded.
  */
 export function keepSelection(
   before: readonly ShownRow[],
   after: readonly ShownRow[],
   selected: string | undefined,
 ): string | undefined {
-  if (selected === undefined || after.some((r) => r.key === selected))
+  if (
+    selected === undefined ||
+    !after.length ||
+    after.some((r) => r.key === selected)
+  )
     return selected;
   const at = before.findIndex((r) => r.key === selected);
   const old = before[at];

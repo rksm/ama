@@ -244,8 +244,9 @@ test("keys act at once after C-g or ESC closes the palette, or RET runs an entry
   }
 });
 
-test("RET opens the entry's conversation, read-only, and q there goes back", async () => {
+test("RET opens the entry's conversation, read-only, and q there goes back to it", async () => {
   await press("n");
+  const entry = await selected();
   await press("RET");
   await until(`location.pathname === "/closed/resumable"`);
   // The conversation page, once it shows the transcript's entries.
@@ -259,6 +260,8 @@ test("RET opens the entry's conversation, read-only, and q there goes back", asy
   );
   await press("q");
   await until(`location.pathname === "/closed"`);
+  await until(`!!document.querySelector("#rows tr.selected")`);
+  expect(await selected()).toEqual(entry);
 });
 
 test("q goes back to the overview", async () => {

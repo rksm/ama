@@ -101,8 +101,23 @@ export function openLinks(summaryLinks: Link[]): void {
 
 /** The CSS selector of the page's items, from startKeys. */
 let itemSelector = "";
+/**
+ * Where select keeps the selection: per tab and per page, so that the page
+ * selects the same item again when Robert comes back to it, by the browser's
+ * Back or by a link.
+ */
+const SAVED_SELECTION = `herdr-dashboard-selected ${location.pathname}`;
 /** The selected item's data-key. */
-let selected: string | undefined;
+let selected = savedSelection();
+
+function savedSelection(): string | undefined {
+  try {
+    return sessionStorage.getItem(SAVED_SELECTION) ?? undefined;
+  } catch {
+    // Storage is unavailable: the page starts without a selection.
+    return undefined;
+  }
+}
 /** The items as the last updateSelection read them. */
 let shown: ShownRow[] = [];
 
@@ -129,6 +144,12 @@ export const selectedItem = (): ShownRow | undefined =>
 /** Selects an item by its data-key. After a key move, `scroll` brings it into view. */
 export function select(key: string | undefined, scroll = false): void {
   selected = key;
+  try {
+    if (key === undefined) sessionStorage.removeItem(SAVED_SELECTION);
+    else sessionStorage.setItem(SAVED_SELECTION, key);
+  } catch {
+    // Storage is unavailable: the selection lasts until the page goes.
+  }
   // The marked element too: it may no longer be an item, such as a block
   // that the conversation page hid.
   const elements = `${itemSelector}, .selected`;

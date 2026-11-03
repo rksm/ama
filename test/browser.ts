@@ -161,17 +161,17 @@ export const until = (expression: string) =>
   waitFor(() => js<boolean>(expression), expression, 3_000);
 
 /**
- * Loads a URL as a fresh page: without the origin's localStorage, so the
- * page starts with its default settings. The detour through about:blank
- * makes sure the checks read the new page.
+ * Loads a URL as a fresh page: without the origin's localStorage and the
+ * tab's sessionStorage, so the page starts with its default settings and no
+ * selection. The detour goes through the server's 404 page, which has the
+ * origin's storage but none of the pages' script, and makes sure the checks
+ * read the new page.
  */
 export async function load(url: string): Promise<void> {
-  await cdp("Page.navigate", { url: "about:blank" });
-  await until(`location.href === "about:blank"`);
-  await cdp("Storage.clearDataForOrigin", {
-    origin: new URL(url).origin,
-    storageTypes: "local_storage",
-  });
+  const detour = new URL("/not-a-page", url).href;
+  await cdp("Page.navigate", { url: detour });
+  await until(`location.href === ${JSON.stringify(detour)}`);
+  await js("localStorage.clear(); sessionStorage.clear()");
   await cdp("Page.navigate", { url });
 }
 
