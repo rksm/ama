@@ -1,0 +1,2 @@
+{"timestamp":1793440802,"method":"session/update","params":{"sessionId":"01b00000-0000-7000-8000-000000000002","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Find the settings page."}}}}
+{"timestamp":1793440810,"method":"session/update","params":{"sessionId":"01b00000-0000-7000-8000-000000000002","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"It is in src/settings.ts."}}}}

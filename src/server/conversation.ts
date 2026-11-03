@@ -5,26 +5,32 @@
 // - GET conversation?before=<offset>: the page of entries that ends before
 //   the offset, or the newest page without it.
 // - GET entry?at=<offset>: the entries of one transcript line in full.
+// - GET subagents: the agent's subagents. See SubagentList.
+// - GET subagents/<id>/conversation?before=<offset> and
+//   subagents/<id>/entry?at=<offset>: as above, for one subagent.
 //
 // They only read, so they take no checkAction. The client never names a file:
-// the reader finds it from the agent that the page lists. For an agent that
-// the server does not list, the reads answer 404. EventSource cannot read a
-// 404, so the live stream says that the agent is gone instead. A closed
-// agent's reads (see closed.ts) share serveTranscript.
+// the reader finds it from the agent that the page lists, and a subagent's
+// from the agent and the subagent's ID. For an agent that the server does
+// not list, the reads answer 404. EventSource cannot read a 404, so the live
+// stream says that the agent is gone instead. A closed agent's reads (see
+// closed.ts) share serveTranscript.
 //
 // See BRIEF.org, "Agent conversation page".
 
 import type { Server } from "bun";
 import type { Entry } from "../conversation/entries.ts";
-import type {
-  Agent,
-  follow,
-  lineEntries,
-  newestPage,
-  olderPage,
-  readsTranscript,
-  Ssh,
+import {
+  type Agent,
+  type follow,
+  type lineEntries,
+  type newestPage,
+  type olderPage,
+  type readsTranscript,
+  type Ssh,
+  SUBAGENT_ID,
 } from "../conversation/read.ts";
+import type { listSubagents, Subagent } from "../conversation/subagents.ts";
 import { errorMessage, type Target } from "../herdr/client.ts";
 import { findMachine } from "../view/view.ts";
 import { type AgentPath, findAgent } from "./actions.ts";
@@ -75,16 +81,31 @@ export interface LineEntries {
   entries: Entry[];
 }
 
-/** The transcript reads of src/conversation/read.ts. Tests pass a fake. */
+/** The answer of GET subagents: the agent's names, for the subagent page's header, and its subagents, oldest first. */
+export interface SubagentList {
+  /** The machine's label. */
+  machine: string;
+  workspace: string | null;
+  tab: string | null;
+  subagents: Subagent[];
+}
+
+/** The transcript reads of src/conversation/read.ts and subagents.ts. Tests pass a fake. */
 export interface ConversationReader {
   newestPage: typeof newestPage;
   olderPage: typeof olderPage;
   lineEntries: typeof lineEntries;
   follow: typeof follow;
   readsTranscript: typeof readsTranscript;
+  listSubagents: typeof listSubagents;
 }
 
-export const CONVERSATION_ACTIONS = new Set(["live", "conversation", "entry"]);
+export const CONVERSATION_ACTIONS = new Set([
+  "live",
+  "conversation",
+  "entry",
+  "subagents",
+]);
 
 // Transcripts hold secrets from tool output, so the browser keeps no copy on disk.
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -132,7 +153,51 @@ export async function handleConversationRequest(
   if (path.action === "live") {
     return liveStream(req, server, store, target, agent, reader);
   }
+  if (path.action === "subagents") {
+    try {
+      const list: SubagentList = {
+        machine: target.label,
+        ...store.labels(target.id, agent.herdr),
+        subagents: await reader.listSubagents(
+          agent.herdr,
+          target.ssh,
+          req.signal,
+        ),
+      };
+      return Response.json(list, { headers: NO_STORE });
+    } catch (err) {
+      return errorResponse(502, errorMessage(err));
+    }
+  }
   return serveTranscript(req, path.action, agent.herdr, target.ssh, reader);
+}
+
+/**
+ * GET subagents/<id>/conversation and subagents/<id>/entry: the subagent's
+ * transcript, read as the agent's. A subagent's file that does not belong to
+ * the agent counts as missing.
+ */
+export function handleSubagentRequest(
+  req: Request,
+  path: { machine: string; pane: string; id: string; action: string },
+  store: Store,
+  targets: Target[],
+  reader: ConversationReader,
+): Promise<Response> | Response {
+  if (path.action !== "conversation" && path.action !== "entry") {
+    return errorResponse(404, "no such action");
+  }
+  if (req.method !== "GET") return errorResponse(405, "use GET");
+  if (!SUBAGENT_ID.test(path.id)) {
+    return errorResponse(
+      400,
+      "a subagent ID has only letters, digits, _, and -",
+    );
+  }
+  const found = findAgent(path, store, targets);
+  if (!found) return errorResponse(404, "no such agent");
+  const agent = { ...found.agent.herdr, subagent: path.id };
+  return serveTranscript(req, path.action, agent, found.target.ssh, reader);
 }
 
 /**

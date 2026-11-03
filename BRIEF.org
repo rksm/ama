@@ -253,7 +253,7 @@ The selected item is a block, as the page groups the entries: a prompt, a reply,
 | =t= then =c=                 | Show context on or off                                                         |
 | =t= then =t=                 | Show terminal on or off                                                        |
 | =RET=                        | go to the prompt box, or to the keys field while the agent is blocked          |
-| =q=                          | back to the overview, or for a closed agent to the Recently closed page        |
+| =q=                          | back to the overview, for a closed agent to the Recently closed page, or for a subagent to its agent's page |
 | =?=, =M-x=, =C-g=, =ESC=     | as on the overview                                                             |
 
 =w= copies a block's text: a prompt's or a reply's markdown, the text of thinking, context, or a divider, and for a tool call its tool, its input, and its result's diff and output. On a run's header, it copies the run's blocks that show. Blank lines part the pieces. The page holds a text longer than 4,000 characters clipped, so =w= first loads it in full, as "Show all" does, and copies the whole text.
@@ -406,7 +406,15 @@ Guards, on top of [[*HTTP API]]'s:
 - Images show only as PNG, JPEG, GIF, or WebP data URLs in an ~<img>~.
 - Transcript routes send ~Cache-Control: no-store~.
 
-Later, in this order: keys (with the overview's keys), subagent conversations, and a CLI command ~herdr-dashboard conversation <agent>~.
+Subagents:
+- Claude's subagents, Codex's child threads, and Pi's and Grok's child sessions each write a transcript of their own, in the same line format as the agent's. A subagent is one more transcript of the same agent.
+- The page lists the agent's subagents. Each one opens read-only at =/agents/<machine>/<pane>/subagents/<id>=, as a closed agent's page does: the newest entries, older pages, and whole lines on request, but no live updates, prompt panel, or terminal. A reload shows new entries.
+- The server lists them with one ~sh~ script per format, here or over SSH, without an index: Claude's =<session>/subagents/agent-<id>.meta.json= files, the children that a Codex rollout records as started, the Pi sessions whose first line names the agent's session as ~parentSession~, and Grok's =<session>/subagents/<id>/meta.json= files.
+- Each item has its ID, a label, the description, the start time, the last write, the size, whether it finished (null when its records do not say), its depth, the subagent that started it, and the ID of the call in the parent's conversation that started it, when known. Nested Claude subagents name their parent. Codex grandchildren are left out.
+- A subagent ID has only letters, digits, ~_~, and ~-~. The server finds the file from the agent and the ID, and checks that the file belongs to the agent: Claude's and Grok's by their place, Codex's by ~parent_thread_id~ and Pi's by ~parentSession~ in their first line. The list holds only subagents that pass the same check.
+- A Codex child starts with a copy of its parent's history. Its own part starts at its first ~inter_agent_communication_metadata~ line, and the reader treats that line as the file's start.
+
+Later: a CLI command ~herdr-dashboard conversation <agent>~.
 
 ** Recently closed agents
 
@@ -470,6 +478,10 @@ The page:
 | GET | ~/api/agents/<machine>/<pane>/live~ | Server-Sent Events: the newest page of entries, then each new entry, the agent's view, and session changes |
 | GET | ~/api/agents/<machine>/<pane>/conversation?before=<offset>~ | the page of entries that ends before ~offset~: ~{entries, before}~, with ~before~ null at the file's start; without ~before~, the newest page |
 | GET | ~/api/agents/<machine>/<pane>/entry?at=<offset>~ | the entries of one transcript line in full |
+| GET | ~/api/agents/<machine>/<pane>/subagents~ | the agent's subagents, oldest first: ~{machine, workspace, tab, subagents}~ |
+| GET | ~/agents/<machine>/<pane>/subagents/<id>~ | a subagent's conversation page |
+| GET | ~/api/agents/<machine>/<pane>/subagents/<id>/conversation?before=<offset>~ | as for the agent; 400 for an ID with other characters |
+| GET | ~/api/agents/<machine>/<pane>/subagents/<id>/entry?at=<offset>~ | as for the agent |
 | GET | ~/closed~ | the page of recently closed agents |
 | GET | ~/api/closed?machine=<machine>&search=<text>&before=<cursor>~ | the newest 100 closed agents that match: ~{machines, entries, before}~, with ~before~ the cursor of the next page, or null after the last |
 | GET | ~/api/closed/<id>~ | one closed agent |

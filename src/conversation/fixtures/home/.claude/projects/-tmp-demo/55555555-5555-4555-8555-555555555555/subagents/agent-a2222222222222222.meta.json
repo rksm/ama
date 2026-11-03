@@ -1,0 +1,7 @@
+{
+  "agentType": "general-purpose",
+  "description": "Read the theme code",
+  "toolUseId": "toolu_nested",
+  "parentAgentId": "a1111111111111111",
+  "spawnDepth": 2
+}

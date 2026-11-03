@@ -1,0 +1,7 @@
+{
+  "agentType": "Explore",
+  "description": "Find the settings page",
+  "toolUseId": "toolu_explore",
+  "spawnDepth": 1,
+  "finished": true
+}

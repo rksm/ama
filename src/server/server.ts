@@ -4,6 +4,7 @@
 
 import type { Server } from "bun";
 import * as transcripts from "../conversation/read.ts";
+import { listSubagents } from "../conversation/subagents.ts";
 import * as herdr from "../herdr/client.ts";
 import closedPage from "../page/closed.html";
 import conversationPage from "../page/conversation.html";
@@ -38,6 +39,7 @@ import {
   CONVERSATION_ACTIONS,
   type ConversationReader,
   handleConversationRequest,
+  handleSubagentRequest,
 } from "./conversation.ts";
 import { follow } from "./live.ts";
 import {
@@ -103,7 +105,7 @@ export async function startDashboard(options: DashboardOptions) {
     targets,
     actions: herdr,
     cleaner,
-    conversations: transcripts,
+    conversations: { ...transcripts, listSubagents },
     save,
     closed,
   });
@@ -180,6 +182,7 @@ export function serve(options: ServeOptions): Server<undefined> {
     routes: {
       "/": page,
       "/agents/:machine/:pane": conversationPage,
+      "/agents/:machine/:pane/subagents/:id": conversationPage,
       "/closed": closedPage,
       "/closed/:id": conversationPage,
       "/api/state": (req, server) =>
@@ -211,6 +214,9 @@ export function serve(options: ServeOptions): Server<undefined> {
               actions,
               cleaner,
             )),
+      "/api/agents/:machine/:pane/subagents/:id/:action": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        handleSubagentRequest(req, req.params, store, targets, conversations),
       // Bun picks this route over the one above for /status.
       "/api/agents/:machine/:pane/status": (req, server) =>
         checkHost(req, server.port, tailnet) ??

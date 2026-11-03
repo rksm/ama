@@ -1,6 +1,7 @@
 // Reads an agent's conversation from its transcript, on this machine or over
 // SSH: the newest page, older pages, one line in full, and new lines as the
-// agent writes them. See BRIEF.org, "Agent conversation page". It also holds
+// agent writes them. A subagent's transcript reads the same way, with
+// Agent.subagent set. See BRIEF.org, "Agent conversation page". It also holds
 // what every transcript read shares: the file lookup, the parser of each
 // format, and the script runner. The summaries' excerpt
 // (src/ai/transcript.ts) reads through them too.
@@ -16,7 +17,7 @@ import { piItems } from "./pi.ts";
 export interface Page {
   /** Clipped for the page, oldest first. */
   entries: Entry[];
-  /** Where the next older page ends, or null when this page starts at the file's start. */
+  /** Where the next older page ends, or null when this page starts at the conversation's start. */
   before: number | null;
   /** The byte offset after the last complete line: where following starts. */
   end: number;
@@ -33,8 +34,11 @@ export interface Follower {
   stop(): void;
 }
 
-/** The field of a Herdr agent entry (`agent.list`) that the readers read. */
-export type Agent = { agent_session?: AgentSession | null };
+/**
+ * The field of a Herdr agent entry (`agent.list`) that the readers read, and
+ * the ID of one of the agent's subagents to read in place of the agent.
+ */
+export type Agent = { agent_session?: AgentSession | null; subagent?: string };
 
 export type AgentSession = { agent: string; kind: string; value: string };
 
@@ -90,9 +94,9 @@ export async function olderPage(
 /**
  * Reads windows of the transcript back from `before`, or from the file's
  * end, until the page is full. One script per window finds the file, prints
- * its size and whether the window ends at a line start, then prints each
- * line of the window with its byte offset in the window. `cut` keeps a line
- * of an image from crossing the network in full.
+ * its size, the window's start, whether the window ends at a line start, and
+ * $base, then prints each line of the window with its byte offset in the
+ * window. `cut` keeps a line of an image from crossing the network in full.
  */
 async function readPage(
   agent: Agent,
@@ -110,21 +114,22 @@ async function readPage(
   for (;;) {
     // grep needs -a, or a file with a NUL byte, as a crash can leave, counts
     // as binary. The cut leaves room for grep's offset in front of the line.
+    // An offset below $base gives no lines: such a `before` is not complete.
     const output = await runScript(
       `${file.find}
 size=$(wc -c < "$f")
 end=${end ?? "$size"}
-start=$((end > ${length} ? end - ${length} : 0))
+start=$((end - ${length} > base ? end - ${length} : base))
 ${startsLine("$end")} && complete=1 || complete=0
-echo "$size $start $complete"
-tail -c +$((start + 1)) "$f" | head -c $((end - start)) | LC_ALL=C grep -a -b '' | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
+echo "$size $start $complete $base"
+[ $start -gt $end ] || tail -c +$((start + 1)) "$f" | head -c $((end - start)) | LC_ALL=C grep -a -b '' | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
       ssh,
       signal,
     );
     if (output === null) return null;
     const [head = "", ...rows] = output.split("\n");
     rows.pop(); // the empty rest after the last newline
-    const [size = 0, start = 0, complete = 0] = head
+    const [size = 0, start = 0, complete = 0, base = 0] = head
       .trim()
       .split(/\s+/)
       .map(Number);
@@ -137,10 +142,10 @@ tail -c +$((start + 1)) "$f" | head -c $((end - start)) | LC_ALL=C grep -a -b ''
       const at = start + Number(row.slice(0, colon));
       return { at, text: row.slice(colon + 1) };
     });
-    // The window cuts its first line, unless it starts at the file's start.
-    if (start > 0) lines.shift();
+    // The window cuts its first line, unless it starts at the conversation's start.
+    if (start > base) lines.shift();
     // The window lies inside one long line. A larger one finds its start.
-    if (start > 0 && lines.length === 0) {
+    if (start > base && lines.length === 0) {
       length *= 2;
       continue;
     }
@@ -159,7 +164,7 @@ tail -c +$((start + 1)) "$f" | head -c $((end - start)) | LC_ALL=C grep -a -b ''
     });
     entries = [...windowEntries, ...entries];
 
-    if (start === 0) return { entries, before: null, end: pageEnd };
+    if (start === base) return { entries, before: null, end: pageEnd };
     end = lines[0]?.at ?? linesEnd;
     if (entries.length >= PAGE_ENTRIES || read >= PAGE_BYTES) {
       return { entries, before: end, end: pageEnd };
@@ -331,19 +336,32 @@ export function readsTranscript(agent: Agent): boolean {
 }
 
 /**
- * The agent's transcript: the script lines that set $f to its newest file,
- * or exit with 1 without one and 3 when it cannot be read, and the parser of
- * its lines. Null for an agent whose transcript the dashboard does not read.
+ * The agent's transcript, or with `subagent` set, that subagent's: the
+ * script lines that set $f to its newest file and $base to the byte offset
+ * where its conversation starts, or exit with 1 without one and 3 when it
+ * cannot be read, and the parser of its lines. Null for an agent whose
+ * transcript the dashboard does not read, and for a subagent ID that fails
+ * SUBAGENT_ID.
  */
 export function transcript(
   agent: Agent,
 ): { find: string; parse: Parse } | null {
   const session = agent.agent_session;
   const parse = session && PARSERS[session.agent];
-  if (!session || !parse) return null;
-  const find = findTranscript(session);
-  return find ? { find, parse } : null;
+  const find = session && findTranscript(session);
+  if (!session || !parse || !find) return null;
+  const { subagent } = agent;
+  if (subagent === undefined) return { find: `${find}\nbase=0`, parse };
+  const findChild = findSubagent(session);
+  if (!SUBAGENT_ID.test(subagent) || !findChild) return null;
+  return {
+    find: `${find}\nid=${shellQuote(subagent)}\n${findChild}\n${subagentBase(session.agent)}`,
+    parse,
+  };
 }
+
+/** A subagent ID: no "/" and no ".", so it cannot leave the folder a script puts it in. */
+export const SUBAGENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
 /**
  * The script lines that set $f to the newest transcript file of `session`,
@@ -356,30 +374,107 @@ export function findTranscript(session: AgentSession): string | null {
   // Agents report their own session reference to Herdr, so check it: a path
   // must be an absolute transcript path, and an ID must not leave its folder.
   const { agent, kind, value } = session;
-  let paths: string[] | null = null;
+  let paths: string[] = [];
   if (kind === "path") {
     if (value.startsWith("/") && value.endsWith(".jsonl")) {
       paths = [shellQuote(value)];
     }
   } else if (!value.includes("/")) {
-    // Globs from the home folder. Pi reports a path instead of an ID.
-    const id = shellQuote(value);
-    switch (agent) {
-      case "claude":
-        paths = [`~/.claude/projects/*/${id}.jsonl`];
-        break;
-      case "codex":
-        paths = [
-          `~/.codex/sessions/*/*/*/rollout-*-${id}.jsonl`,
-          `~/.codex/archived_sessions/rollout-*-${id}.jsonl`,
-        ];
-        break;
-      case "grok":
-        paths = [`~/.grok/sessions/*/${id}/updates.jsonl`];
-        break;
-    }
+    // Pi reports a path instead of an ID.
+    paths = idPaths(agent, shellQuote(value));
   }
-  if (!paths) return null;
+  return paths.length ? newest(paths) : null;
+}
+
+/**
+ * The script lines that set $f to the transcript of the agent's subagent
+ * whose ID is in $id, or exit with 1 when the agent has no such subagent,
+ * and with 3 when the user cannot read it. They run after the agent's own
+ * find lines, which set $f to the agent's transcript. Each format checks
+ * that the file belongs to the agent: Claude and Grok by its place, Codex
+ * and Pi by the parent that the file's first line names. Null for a format
+ * without subagents. See BRIEF.org, "Agent conversation page", Subagents.
+ */
+export function findSubagent(session: AgentSession): string | null {
+  // The JSON of a field in the child's first line that names the parent.
+  const names = (key: string) =>
+    shellQuote(`"${key}":${JSON.stringify(session.value)}`);
+  switch (session.agent) {
+    case "claude":
+      return newest([`"\${f%.jsonl}/subagents/agent-$id.jsonl"`]);
+    case "codex":
+      // lessismore: Codex reports a thread ID. With a path, no child passes
+      // the check. Revisit when Codex reports a path.
+      return `${newest(idPaths("codex", '"$id"'))}
+head -c 2048 "$f" | grep -q -F ${names("parent_thread_id")} || exit 1`;
+    case "pi": {
+      // A child sits in the sessions folder of its cwd, under the same root
+      // as its parent, and its file name ends in its ID.
+      const root = session.value.split("/").slice(0, -2).join("/");
+      return `${newest([`${shellQuote(root)}/*/*_"$id".jsonl`])}
+head -n 1 "$f" | grep -q -F ${names("parentSession")} || exit 1`;
+    }
+    case "grok":
+      return `[ -f "\${f%/*}/subagents/$id/meta.json" ] || exit 1
+${newest(idPaths("grok", '"$id"'))}`;
+    default:
+      return null;
+  }
+}
+
+/**
+ * The script lines that set $base to the byte offset where the subagent's
+ * own conversation starts in $f. Some subagents start with a copy of
+ * another agent's history:
+ *
+ * - A Codex child, with its parent's. Its own part starts at its first
+ *   inter_agent_communication_metadata line.
+ * - A Claude fork of a subagent, with that subagent's history. Every fork
+ *   starts with its parent's Agent call. A fork's own part starts at its
+ *   first prompt, which opens with the fork boilerplate. Its meta file
+ *   marks it as a fork, so other subagents' files are not searched.
+ *
+ * The lines sat at most 3.9 MB in, so each search stops at 16 MB.
+ */
+export function subagentBase(agent: string): string {
+  const firstLine = (text: string) =>
+    `base=$(head -c ${16 * MB} "$f" | LC_ALL=C grep -a -b -m 1 -F ${shellQuote(text)} | cut -d : -f 1)`;
+  switch (agent) {
+    case "codex":
+      return `${firstLine('"type":"inter_agent_communication_metadata"')}
+base=\${base:-0}`;
+    case "claude":
+      return `if grep -q -E '"isFork": *true' "\${f%.jsonl}.meta.json" 2>/dev/null; then
+${firstLine('"text":"<fork-boilerplate>')}
+fi
+base=\${base:-0}`;
+    default:
+      return "base=0";
+  }
+}
+
+/**
+ * The globs of the transcript of the session whose ID is the shell word
+ * `id`, from the home folder. None for a format without IDs.
+ */
+function idPaths(agent: string, id: string): string[] {
+  switch (agent) {
+    case "claude":
+      return [`~/.claude/projects/*/${id}.jsonl`];
+    case "codex":
+      return [
+        `~/.codex/sessions/*/*/*/rollout-*-${id}.jsonl`,
+        `~/.codex/archived_sessions/rollout-*-${id}.jsonl`,
+      ];
+    case "grok":
+      return [`~/.grok/sessions/*/${id}/updates.jsonl`];
+    default:
+      return [];
+  }
+}
+
+/** The script lines that set $f to the newest file of `paths`, or exit with 1 without one and 3 when it cannot be read. */
+function newest(paths: string[]): string {
   return `f=$(ls -t ${paths.join(" ")} 2>/dev/null | head -n 1)
 [ -n "$f" ] || exit 1
 [ -r "$f" ] || { echo "cannot read $f" >&2; exit 3; }`;
@@ -440,12 +535,13 @@ export function shellQuote(s: string): string {
 }
 
 /**
- * A shell test that byte `offset` of $f starts a line: it lies within the
- * file, and it is 0 or follows a newline. `$(…)` drops a trailing newline,
- * so it is empty when the byte before is one.
+ * A shell test that byte `offset` of $f starts a line of the conversation:
+ * it lies between $base and the file's end, and it is $base or follows a
+ * newline. `$(…)` drops a trailing newline, so it is empty when the byte
+ * before is one.
  */
 function startsLine(offset: number | string): string {
-  return `{ [ ${offset} -le "$(wc -c < "$f")" ] && { [ ${offset} -eq 0 ] || [ -z "$(tail -c +${offset} "$f" | head -c 1)" ]; }; }`;
+  return `{ [ ${offset} -ge "$base" ] && [ ${offset} -le "$(wc -c < "$f")" ] && { [ ${offset} -eq "$base" ] || [ -z "$(tail -c +${offset} "$f" | head -c 1)" ]; }; }`;
 }
 
 /** Offsets go into shell scripts, so they must be whole numbers. */

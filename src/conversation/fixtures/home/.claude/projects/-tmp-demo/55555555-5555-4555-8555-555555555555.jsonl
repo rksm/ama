@@ -1,0 +1,2 @@
+{"type":"user","timestamp":"2026-10-30T10:00:00.000Z","message":{"role":"user","content":"Add a dark mode."},"uuid":"u1","sessionId":"55555555-5555-4555-8555-555555555555"}
+{"type":"assistant","timestamp":"2026-10-30T10:00:50.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_explore","name":"Agent","input":{"description":"Find the settings page","prompt":"Find the settings page."}}]},"uuid":"a1","sessionId":"55555555-5555-4555-8555-555555555555"}

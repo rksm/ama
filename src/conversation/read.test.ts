@@ -286,6 +286,63 @@ test("follow keeps the start of a line above 1 MB, written in parts, and the off
   follower.stop();
 });
 
+test("a Codex child starts after the copy of its parent's history", async () => {
+  const fixtures = join(import.meta.dir, "fixtures", "home");
+  const child = "77777777-7777-4777-8777-777777777777";
+  const agent: Agent = {
+    agent_session: {
+      agent: "codex",
+      kind: "id",
+      value: "66666666-6666-4666-8666-666666666666",
+    },
+    subagent: child,
+  };
+  const fakeHome = ["env", `HOME=${fixtures}`];
+  const file = await Bun.file(
+    join(
+      fixtures,
+      `.codex/sessions/2026/10/30/rollout-2026-10-30T11-00-05-${child}.jsonl`,
+    ),
+  ).text();
+  // Lines 1 to 3 are the copy, line 4 marks the child's own part.
+  const offsets = [0];
+  for (const line of file.split("\n").slice(0, -1)) {
+    offsets.push((offsets.at(-1) ?? 0) + Buffer.byteLength(line) + 1);
+  }
+  const [, copied = -1, , base = -1, task = -1] = offsets;
+
+  const page = await newestPage(agent, fakeHome);
+  expect(page?.before).toBeNull();
+  expect(page?.entries.map(text)).toEqual([
+    "Find the settings page.",
+    null, // the reply
+  ]);
+  expect(page?.entries[0]?.at).toBe(task);
+  expect(await olderPage(agent, fakeHome, base)).toEqual({
+    entries: [],
+    before: null,
+    end: base,
+  });
+  expect(await olderPage(agent, fakeHome, copied)).toBeNull();
+  expect(await lineEntries(agent, fakeHome, copied)).toBeNull();
+  expect((await lineEntries(agent, fakeHome, task))?.map(text)).toEqual([
+    "Find the settings page.",
+  ]);
+  const { reason } = await follow(agent, fakeHome, copied, () => {}).ended;
+  expect(reason).toBe(`byte ${copied} does not start a line`);
+});
+
+test("a subagent ID that could leave its folder reads nothing", async () => {
+  const parent = (subagent: string): Agent => ({
+    agent_session: { agent: "pi", kind: "path", value: join(home, "x.jsonl") },
+    subagent,
+  });
+  for (const id of ["", "../x", "a.b", "a b", "$(id)", "x".repeat(129)]) {
+    expect([id, readsTranscript(parent(id))]).toEqual([id, false]);
+    expect(await newestPage(parent(id), machine)).toBeNull();
+  }
+});
+
 async function until(done: () => boolean) {
   for (let i = 0; i < 500 && !done(); i++) await Bun.sleep(10);
   expect(done()).toBe(true);
