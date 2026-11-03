@@ -3,9 +3,11 @@
 // This module then runs what every page shares: the keydown listener with
 // its contexts, the pending prefix and C-u, the selected item, the echo area,
 // the help (?), the palette (M-x), and cancel (C-g, ESC). It adds the echo
-// area and the help to the page, so no page holds their markup. See
-// BRIEF.org, "Keyboard".
+// area and the help to the page, so no page holds their markup. It also
+// holds openLinks, the "o" of two pages. See BRIEF.org, "Keyboard".
 
+import type { Link } from "../ai/summary.ts";
+import { webLinks } from "../view/view.ts";
 import { esc } from "./html.ts";
 import {
   type Commands,
@@ -72,6 +74,25 @@ export function echo(text: string, stay = false): void {
   if (!stay) echoTimer = setTimeout(() => (echoArea.textContent = ""), 3000);
 }
 
+/**
+ * The key "o" on the overview and the Recently closed page: opens a
+ * summary's link in a new tab. With several links, the palette picks one.
+ */
+export function openLinks(summaryLinks: Link[]): void {
+  const links = webLinks(summaryLinks);
+  const open = (url: string) => window.open(url, "_blank", "noopener");
+  const [first, ...more] = links;
+  if (!first) echo("The summary has no link");
+  else if (!more.length) open(first.url);
+  else {
+    const entries = links.map((l) => ({
+      label: `${l.label}: ${l.url}`,
+      run: () => open(l.url),
+    }));
+    openPalette(entries, "Open a link");
+  }
+}
+
 // ---------------------------------------------------------------------------
 // The selected item. A page marks its items as KeyPage.items says, and calls
 // updateSelection after each render that changes them.
@@ -106,7 +127,10 @@ export const selectedItem = (): ShownRow | undefined =>
 /** Selects an item by its data-key. After a key move, `scroll` brings it into view. */
 export function select(key: string | undefined, scroll = false): void {
   selected = key;
-  for (const el of itemElements()) {
+  // The marked element too: it may no longer be an item, such as a block
+  // that the conversation page hid.
+  const elements = `${itemSelector}, .selected`;
+  for (const el of document.querySelectorAll<HTMLElement>(elements)) {
     const on = el.dataset.key === key;
     el.classList.toggle("selected", on);
     if (on) el.setAttribute("aria-current", "true");
@@ -259,7 +283,8 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
     // An open popover, such as the overview's status menu, keeps all its
     // keys. The browser closes it on ESC.
     if (document.querySelector(":popover-open")) return;
-    // A modal dialog takes only its own keys. ESC stays with the browser, which closes the dialog.
+    // A modal dialog takes only its own keys. ESC stays with the browser,
+    // which closes the dialog, except in the palette (see closePalette).
     const dialog = document.querySelector("dialog:modal");
     if (dialog) {
       if (modalKey(dialog, name)) e.preventDefault();

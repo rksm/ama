@@ -74,12 +74,21 @@ function activate(index: number): void {
 
 function run(entry: PaletteEntry): void {
   // Closing first gives the focus back, so the entry acts where Robert was.
-  paletteDialog.close();
+  closePalette();
   entry.run();
 }
-// With no element to give the focus back to, the browser moves it off the
-// closed field only at its next rendering. Until then, keys would go there.
-paletteDialog.addEventListener("close", () => input.blur());
+
+/**
+ * Closes the palette, also for ESC, which a dialog otherwise leaves to the
+ * browser. With no element to give the focus back to, the browser moves it
+ * off the closed field only at a later rendering, and keys would go there
+ * until then. Its close event comes as late, even after the palette opens
+ * again. So the field gives up the focus here.
+ */
+function closePalette(): void {
+  paletteDialog.close();
+  input.blur();
+}
 
 /** One page of the list: the entries in view, less one, which stays in view. */
 function page(): number {
@@ -104,7 +113,7 @@ export function paletteKey(name: string): boolean {
   else if (name === "RET") {
     const entry = matching[active];
     if (entry) run(entry);
-  } else if (name === "C-g") paletteDialog.close();
+  } else if (name === "C-g" || name === "ESC") closePalette();
   else return false;
   return true;
 }

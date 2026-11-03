@@ -294,13 +294,135 @@ export const OVERVIEW = [
 
 /** The conversation page's bindings. See BRIEF.org, "Keyboard". */
 export const CONVERSATION = [
+  {
+    title: "Moving",
+    context: "list",
+    commands: [
+      { name: "next-block", label: "Next block", keys: ["n", "C-n", "↓"] },
+      {
+        name: "previous-block",
+        label: "Previous block",
+        keys: ["p", "C-p", "↑"],
+      },
+      {
+        name: "first-block",
+        label: "First loaded block",
+        keys: ["M-<", "Home"],
+      },
+      {
+        name: "last-block",
+        label: "Last block, and follow new entries",
+        keys: ["M->", "End"],
+      },
+      { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
+      { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+    ],
+  },
+  {
+    title: "Folding",
+    context: "list",
+    commands: [
+      {
+        name: "toggle-fold",
+        label: "Fold or unfold the block",
+        keys: ["TAB"],
+      },
+      {
+        name: "toggle-fold-all",
+        label: "Collapse all, or expand all when all blocks are folded",
+        keys: ["S-TAB"],
+      },
+    ],
+  },
+  {
+    title: "The view",
+    context: "list",
+    commands: [
+      { name: "show-context", label: "Show context on or off", keys: ["t c"] },
+      {
+        name: "show-terminal",
+        label: "Show terminal on or off",
+        keys: ["t t"],
+      },
+    ],
+  },
+  {
+    title: "Going elsewhere",
+    context: "list",
+    commands: [
+      {
+        name: "prompt",
+        label:
+          "Go to the prompt box, or to the keys field while the agent is blocked",
+        keys: ["RET"],
+      },
+      {
+        name: "back",
+        label: "Back to the overview, or to the Recently closed page",
+        keys: ["q"],
+      },
+    ],
+  },
   { title: "Help", context: "list", commands: [HELP] },
   EVERYWHERE,
+  {
+    title: "In the panel",
+    context: "panel",
+    commands: [
+      {
+        name: "send",
+        label: "Send the prompt",
+        keys: ["C-RET", "s-RET", "C-c C-c"],
+      },
+    ],
+  },
 ] as const satisfies Table;
 
-/** The Recently closed page's bindings. See BRIEF.org, "Keyboard". */
+/**
+ * The Recently closed page's bindings. See BRIEF.org, "Keyboard". The moves
+ * take the overview's names, so they are Moves too.
+ */
 export const CLOSED = [
-  { title: "Help", context: "list", commands: [HELP] },
+  {
+    title: "Moving",
+    context: "list",
+    commands: [
+      { name: "next-row", label: "Next entry", keys: ["n", "C-n", "↓"] },
+      {
+        name: "previous-row",
+        label: "Previous entry",
+        keys: ["p", "C-p", "↑"],
+      },
+      { name: "first-row", label: "First loaded entry", keys: ["M-<", "Home"] },
+      { name: "last-row", label: "Last loaded entry", keys: ["M->", "End"] },
+      { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
+      { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+    ],
+  },
+  {
+    title: "The selected entry",
+    context: "list",
+    commands: [
+      { name: "copy-resume", label: "Copy the resume command", keys: ["w"] },
+      {
+        name: "conversation",
+        label: "Open the conversation, read-only",
+        keys: ["v", "RET"],
+      },
+      { name: "open-link", label: "Open the summary's link", keys: ["o"] },
+      { name: "forget", label: "Forget the entry", keys: ["k y"] },
+    ],
+  },
+  {
+    title: "The page",
+    context: "list",
+    commands: [
+      { name: "reload", label: "Load the list again", keys: ["g"] },
+      { name: "search", label: "Go to the search field", keys: ["/", "C-s"] },
+      { name: "overview", label: "Back to the overview", keys: ["q"] },
+      HELP,
+    ],
+  },
   EVERYWHERE,
 ] as const satisfies Table;
 

@@ -33,6 +33,17 @@ import {
   keyOf,
   runLabel,
 } from "./blocks.ts";
+import {
+  echo,
+  moveSelection,
+  type Run,
+  select,
+  selectedItem,
+  shownItems,
+  startKeys,
+  updateSelection,
+} from "./keyboard.ts";
+import { CONVERSATION } from "./keys.ts";
 import * as markdown from "./markdown.ts";
 import { unrecorded, without } from "./sent.ts";
 import { refuseFrame, showSavedTheme } from "./start.ts";
@@ -113,6 +124,8 @@ function receive(message: LiveMessage): void {
     for (const entry of message.page?.entries ?? []) add(entry);
     settle(message.page?.entries ?? []);
     render();
+    // The page opens at the bottom, so the selection starts at the last block.
+    select(shownItems().at(-1)?.key);
     pinned = true;
     root.scrollTop = root.scrollHeight;
     watchTop();
@@ -289,7 +302,13 @@ function render(): void {
       old && sameEntries(old.shows, shows) ? old.node : buildNode(block);
     nextNodes.set(block.key, { shows, node });
     node.classList.toggle("in-run", run !== null);
-    node.hidden = run !== null && !isExpanded(run);
+    // A run's items are in its group, so a folded run's header takes the
+    // selection from them (keepSelection in keys.ts).
+    if (run) node.dataset.group = run.dataset.group;
+    else delete node.dataset.group;
+    const context = block.kind === "entry" && block.entry.kind === "context";
+    node.hidden =
+      (run !== null && !isExpanded(run)) || (context && !showContext.checked);
     order.add(node);
   };
   for (const block of blocks(sorted)) {
@@ -324,6 +343,7 @@ function render(): void {
   nodes = nextNodes;
   runs = nextRuns;
   renderTop();
+  updateSelection();
 }
 
 const sameEntries = (a: Entry[], b: Entry[]) =>
@@ -340,8 +360,17 @@ function scheduleRender(): void {
   });
 }
 
+/** Counts the run headers, so that each has a key of its own. */
+let runCount = 0;
+
 function runHeader(): HTMLElement {
   const node = el("div", "run");
+  // A run grows at either end, so no item names it for good. The header
+  // heads the run's group (see render).
+  const key = `run ${++runCount}`;
+  node.dataset.key = key;
+  node.dataset.group = key;
+  node.dataset.header = "";
   const toggle = el("button", "run-toggle");
   toggle.type = "button";
   toggle.setAttribute("aria-expanded", "false");
@@ -355,6 +384,7 @@ const isExpanded = (run: HTMLElement) =>
 function buildNode(block: CallBlock | EntryBlock): HTMLElement {
   const node = block.kind === "call" ? callNode(block) : entryNode(block.entry);
   node.classList.add("entry");
+  node.dataset.key = block.key;
   return node;
 }
 
@@ -628,10 +658,9 @@ function setAll(open: boolean): void {
 byId("expand-all").addEventListener("click", () => setAll(true));
 byId("collapse-all").addEventListener("click", () => setAll(false));
 
+// Context blocks show only with the switch on (see render).
 const showContext = byId<HTMLInputElement>("show-context");
-showContext.addEventListener("change", () => {
-  document.body.classList.toggle("show-context", showContext.checked);
-});
+showContext.addEventListener("change", () => render());
 
 /** Loads one transcript line in full and puts its entries in place of the clipped ones. */
 async function loadLine(button: HTMLButtonElement): Promise<void> {
@@ -822,6 +851,77 @@ addEventListener(
 new ResizeObserver(() => {
   if (pinned) root.scrollTop = root.scrollHeight;
 }).observe(document.body);
+
+// ---------------------------------------------------------------------------
+// Keys. keys.ts holds the binding table CONVERSATION, keyboard.ts runs the
+// keys and the selection, and this part runs the page's commands. The
+// selected item is a block: an entry, a call, or a run's header.
+
+/** The selected block's node, if it shows. */
+function selectedBlock(): HTMLElement | null {
+  const key = selectedItem()?.key;
+  if (key === undefined) return null;
+  return container.querySelector(`:scope > [data-key="${CSS.escape(key)}"]`);
+}
+
+const RUN: Run<typeof CONVERSATION> = {
+  "next-block": () => moveSelection("next-row"),
+  "previous-block": () => moveSelection("previous-row"),
+  "first-block": () => moveSelection("first-row"),
+  "last-block": () => {
+    moveSelection("last-row");
+    pinned = true;
+    root.scrollTop = root.scrollHeight;
+  },
+  "page-down": () => moveSelection("page-down"),
+  "page-up": () => moveSelection("page-up"),
+
+  // TAB clicks what a click would: the block's summary, or its run's toggle.
+  "toggle-fold": () => {
+    const block = selectedBlock();
+    const toggle = block?.querySelector<HTMLElement>(
+      ":scope > summary, :scope > .run-toggle, :scope > details > summary",
+    );
+    if (toggle) toggle.click();
+    else echo(block ? "This block does not fold" : "No block selected");
+  },
+  // As the buttons do: Collapse all, or Expand all when nothing is open.
+  "toggle-fold-all": () => {
+    const open = "details[open], .run-toggle[aria-expanded=true]";
+    setAll(!container.querySelector(open));
+  },
+
+  "show-context": () => showContext.click(),
+  "show-terminal": () => {
+    // A closed agent's page removes the switch (see openClosed).
+    if (closedId === null) byId("show-terminal").click();
+    else echo("A closed agent has no terminal");
+  },
+
+  // A closed or gone agent has no panel, so RET does nothing there.
+  prompt: () => agentPanel.focus(),
+  back: () => location.assign(byId<HTMLAnchorElement>("back").href),
+  send: () => agentPanel.send(),
+};
+
+startKeys({
+  table: CONVERSATION,
+  run: RUN,
+  items: "#entries > [data-key]:not([hidden])",
+  panel: byId("dock"),
+});
+
+// The bar and the panel stay in view over the entries. Their heights set the
+// page's scroll padding (see conversation.css), so a key move scrolls the
+// selected block clear of them.
+const bar = document.querySelector("header") as HTMLElement;
+const dock = byId("dock");
+const measure = new ResizeObserver(() => {
+  root.style.setProperty("--bar-height", `${bar.offsetHeight}px`);
+  root.style.setProperty("--dock-height", `${dock.offsetHeight}px`);
+});
+measure.observe(bar);
+measure.observe(dock);
 
 renderTop();
 

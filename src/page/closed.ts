@@ -1,7 +1,8 @@
 // The page of recently closed agents at /closed. It shows the answers of
 // GET /api/closed (src/view/closed.ts), grouped by day, and does not update
 // live. The search box and the machine select live in the page's URL, as on
-// the overview, and each change fetches the first page again.
+// the overview, and each change fetches the first page again. Keys drive it
+// as BRIEF.org's "Keyboard" says; the selected item is an entry.
 
 import {
   type ClosedAgentJson,
@@ -18,6 +19,17 @@ import {
   noteHtml,
   setByHand,
 } from "./html.ts";
+import {
+  echo,
+  moveSelection,
+  openLinks,
+  type Run,
+  selectedItem,
+  startKeys,
+  updateSelection,
+} from "./keyboard.ts";
+import { CLOSED } from "./keys.ts";
+import type { PaletteEntry } from "./palette.ts";
 import { refuseFrame, showSavedMaxWidth, showSavedTheme } from "./start.ts";
 
 refuseFrame();
@@ -152,7 +164,7 @@ function rowHtml(e: ClosedAgentJson, now: number): string {
           ? iconLink("page", "Open the conversation", e.conversation)
           : "",
       ].join(" ");
-  return `<tr class="agent" data-id="${esc(e.id)}">
+  return `<tr class="agent" data-key="${esc(e.id)}">
     <td data-label="Closed" class="when">${time} ${how}<br><span class="age">${age(closedAt, now)}</span></td>
     <td data-label="Workspace">${esc(e.workspaceLabel ?? "—")}<span class="tag">${esc(e.machine)}</span><span class="detail">tab ${esc(e.tabLabel)}</span></td>
     <td data-label="Agent">${agent}</td>
@@ -195,6 +207,7 @@ function render(): void {
   byId("count").textContent = countText();
   olderButton.hidden = before === null;
   olderButton.disabled = loading;
+  updateSelection();
 }
 
 // ---------------------------------------------------------------------------
@@ -212,7 +225,12 @@ machineSelect.addEventListener("change", () => {
   filters.machine = machineSelect.value;
   filtersChanged();
 });
-olderButton.addEventListener("click", () => load(true));
+olderButton.addEventListener("click", loadOlder);
+
+/** Loads the next 100 entries, unless there are none or a load runs. */
+function loadOlder(): void {
+  if (before !== null && !loading) load(true);
+}
 
 byId("rows").addEventListener("click", (event) => {
   const button = (event.target as Element).closest<HTMLButtonElement>(
@@ -232,12 +250,18 @@ async function copyResume(button: HTMLElement, command: string): Promise<void> {
     byId("notice").textContent = `Could not copy the resume command: ${err}`;
     return;
   }
+  echo(`Copied ${command}`);
   button.dataset.copied = "";
   setTimeout(() => delete button.dataset.copied, 1000);
 }
 
 /** Removes the entry for good, without a confirmation. */
 async function forget(button: HTMLButtonElement, id: string): Promise<void> {
+  // The steps below give back the focus that the disabled button took, so
+  // they run only when the button had it. After k y, which does not focus
+  // the button, the selection moves on instead, and the next RET must open
+  // the next entry's conversation, not press its Forget button.
+  const hadFocus = document.activeElement === button;
   button.disabled = true;
   let error: string | undefined;
   try {
@@ -258,7 +282,11 @@ async function forget(button: HTMLButtonElement, id: string): Promise<void> {
   if (error) {
     button.disabled = false;
     // The disabled button gave the focus to the body, so it gets it back.
-    if (button.isConnected && document.activeElement === document.body) {
+    if (
+      hadFocus &&
+      button.isConnected &&
+      document.activeElement === document.body
+    ) {
       button.focus();
     }
     byId("notice").textContent = `Could not forget the agent: ${error}`;
@@ -270,7 +298,7 @@ async function forget(button: HTMLButtonElement, id: string): Promise<void> {
   if (entries.length) {
     // Only the entry's row goes, and its day's header when the day has no
     // rows left, so the other rows keep their focus.
-    const row = byId("rows").querySelector(`tr[data-id="${CSS.escape(id)}"]`);
+    const row = byId("rows").querySelector(`tr[data-key="${CSS.escape(id)}"]`);
     const header = row?.previousElementSibling;
     const next = row?.nextElementSibling;
     if (header?.matches("tr.day") && (!next || next.matches("tr.day"))) {
@@ -278,6 +306,7 @@ async function forget(button: HTMLButtonElement, id: string): Promise<void> {
     }
     row?.remove();
     byId("count").textContent = countText();
+    updateSelection();
   } else {
     render();
   }
@@ -285,7 +314,7 @@ async function forget(button: HTMLButtonElement, id: string): Promise<void> {
   // moved it elsewhere in the meantime, it goes to the next entry's Forget
   // button, else to the previous entry's, else to the search box. A button
   // that waits for its own Forget is disabled and takes no focus.
-  if (document.activeElement !== document.body) return;
+  if (!hadFocus || document.activeElement !== document.body) return;
   const neighbor = entries[index] ?? entries[index - 1];
   const neighborButton =
     neighbor &&
@@ -294,6 +323,94 @@ async function forget(button: HTMLButtonElement, id: string): Promise<void> {
     );
   (neighborButton || searchBox).focus();
 }
+
+// ---------------------------------------------------------------------------
+// Keys. keyboard.ts runs the shared ones and the selection.
+
+/** A button in the entry's row: its copy or its Forget button. */
+const buttonOf = (id: string, act: "copy" | "forget") =>
+  byId("rows").querySelector<HTMLButtonElement>(
+    `button[data-act="${act}"][data-id="${CSS.escape(id)}"]`,
+  );
+
+/** Runs an action on the selected entry, or says why not. */
+function withEntry(action: (entry: ClosedAgentJson) => void): void {
+  const key = selectedItem()?.key;
+  const entry = entries.find((e) => e.id === key);
+  if (entry) action(entry);
+  else echo("No entry selected");
+}
+
+/** Says why the entry has no resume command or conversation. */
+const sayMissing = (e: ClosedAgentJson, what: string) =>
+  echo(
+    e.transcriptDeleted
+      ? "The transcript was deleted"
+      : `This agent has no ${what}`,
+  );
+
+/**
+ * A move down. When no entry lies that way, as for n on the last entry, it
+ * loads older entries instead. The selection stays, and the next move goes on.
+ */
+function moveDown(how: "next-row" | "last-row" | "page-down"): void {
+  const from = selectedItem()?.key;
+  moveSelection(how);
+  if (selectedItem()?.key === from) loadOlder();
+}
+
+const RUN: Run<typeof CLOSED> = {
+  "next-row": () => moveDown("next-row"),
+  "previous-row": () => moveSelection("previous-row"),
+  "first-row": () => moveSelection("first-row"),
+  "last-row": () => moveDown("last-row"),
+  "page-down": () => moveDown("page-down"),
+  "page-up": () => moveSelection("page-up"),
+
+  "copy-resume": () =>
+    withEntry((e) => {
+      const button = buttonOf(e.id, "copy");
+      if (button && e.resume) copyResume(button, e.resume);
+      else sayMissing(e, "resume command");
+    }),
+  conversation: () =>
+    withEntry((e) => {
+      if (e.conversation) location.assign(e.conversation);
+      else sayMissing(e, "conversation page");
+    }),
+  "open-link": () => withEntry((e) => openLinks(e.links)),
+  forget: () =>
+    withEntry((e) => {
+      const button = buttonOf(e.id, "forget");
+      if (button) forget(button, e.id);
+    }),
+
+  reload: () => load(false),
+  search: () => searchBox.focus(),
+  overview: () => location.assign("/"),
+};
+
+/** The palette's entries after the commands. A choice works as if Robert made it on the page. */
+function paletteEntries(): PaletteEntry[] {
+  const choices: PaletteEntry[] = [...machineSelect.options].map((option) => ({
+    label: `Machine: ${option.text}`,
+    run: () => {
+      machineSelect.value = option.value;
+      machineSelect.dispatchEvent(new Event("change"));
+    },
+  }));
+  if (before !== null) choices.push({ label: "Load older", run: loadOlder });
+  return choices;
+}
+
+startKeys({
+  table: CLOSED,
+  run: RUN,
+  items: "#rows tr[data-key]",
+  paletteEntries,
+  helpNote:
+    "A move down from the last loaded entry loads older entries, as Load older does.",
+});
 
 searchBox.value = filters.search;
 load(false);

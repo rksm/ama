@@ -1,0 +1,266 @@
+// Keyboard check of an agent's conversation page in headless Chrome. Run it
+// with `just keys`.
+//
+// It starts `herdr --session hd-keys-<pid>-<n> server` with one stand-in
+// Claude agent, runs the dashboard against it, and opens the agent's page in
+// headless Chrome (test/browser.ts). The dashboard finds a Claude transcript
+// by its session ID in ~/.claude/projects/*/, so the check writes a fake one
+// into ~/.claude/projects/-tmp-<session>/ and deletes that folder at the end,
+// as test/smoke.ts does. It stops and deletes only its own session.
+
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  expect,
+  setDefaultTimeout,
+  test,
+} from "bun:test";
+import { appendFileSync, mkdirSync, rmSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { AgentsJson } from "../src/view/view.ts";
+import {
+  js,
+  keysOf,
+  load,
+  press,
+  selected,
+  startChrome,
+  startTestDashboard,
+  stopChrome,
+  text,
+  type,
+} from "./browser.ts";
+import { testSession, waitFor } from "./session.ts";
+
+const session = testSession("keys");
+const { herdr } = session;
+const TRANSCRIPT_DIR = join(
+  homedir(),
+  ".claude",
+  "projects",
+  `-tmp-${session.name}`,
+);
+const sessionId = crypto.randomUUID();
+const transcript = join(TRANSCRIPT_DIR, `${sessionId}.jsonl`);
+
+setDefaultTimeout(15_000);
+
+// ---------------------------------------------------------------------------
+// The transcript, as Claude writes it
+
+const line = (record: object) =>
+  `${JSON.stringify({ timestamp: new Date().toISOString(), ...record })}\n`;
+const user = (content: unknown, extra = {}) =>
+  line({ type: "user", message: { role: "user", content }, ...extra });
+const reply = (text: string) =>
+  line({
+    type: "assistant",
+    message: {
+      role: "assistant",
+      content: [{ type: "text", text }],
+      stop_reason: "end_turn",
+    },
+  });
+/** A tool call and its result. */
+const call = (id: string, name: string) =>
+  line({
+    type: "assistant",
+    message: {
+      role: "assistant",
+      content: [{ type: "tool_use", id, name, input: { command: "ls" } }],
+      stop_reason: "tool_use",
+    },
+  }) + user([{ type: "tool_result", tool_use_id: id, content: "a b" }]);
+
+// The blocks: a prompt, context (hidden until Show context), a call, a
+// reply, a prompt, a run of two calls, and a reply.
+const TRANSCRIPT = [
+  user("First prompt."),
+  user("A system reminder.", { isMeta: true }),
+  call("t1", "Bash"),
+  reply("First reply."),
+  user("Second prompt."),
+  call("t2", "Read"),
+  call("t3", "Grep"),
+  reply("Second reply."),
+].join("");
+
+// ---------------------------------------------------------------------------
+// The page
+
+/** The data-keys of the blocks that show, in order. */
+const blocks = () => keysOf("#entries > [data-key]:not([hidden])");
+// The places of some blocks while the context and the run's calls do not show.
+const CALL = 1;
+const RUN = 4;
+const LAST = 5;
+const isFocused = (selector: string) =>
+  js<boolean>(`document.activeElement.matches(${JSON.stringify(selector)})`);
+const count = (selector: string) =>
+  js<number>(`document.querySelectorAll(${JSON.stringify(selector)}).length`);
+
+/** Moves the selection up from the selected block to an earlier one. */
+async function selectBlock(index: number) {
+  const keys = await blocks();
+  const [key] = await selected();
+  for (let i = keys.indexOf(key); i > index; i--) await press("p");
+  expect(await selected()).toEqual([keys[index]]);
+}
+
+// ---------------------------------------------------------------------------
+// Setup
+
+let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
+let base = "";
+let page = "";
+
+beforeAll(async () => {
+  await session.start();
+  const pane = (
+    await herdr("workspace", "create", "--cwd", "/tmp", "--label", "chat")
+  ).result.root_pane.pane_id;
+  // Herdr takes a reported session only for an agent it knows, such as claude.
+  await session.runStandIn(pane, "claude");
+  dashboard = await startTestDashboard(session);
+  base = dashboard.url.href;
+  page = new URL(`agents/local/${encodeURIComponent(pane)}`, base).href;
+  const agent = async () => {
+    const res = await fetch(new URL("api/agents", base));
+    const view = (await res.json()) as AgentsJson;
+    return view.groups.flatMap((g) => g.agents).find((a) => a.pane === pane);
+  };
+  await waitFor(async () => (await agent())?.agent === "claude", "the agent");
+
+  mkdirSync(TRANSCRIPT_DIR, { recursive: true });
+  await Bun.write(transcript, TRANSCRIPT);
+  await herdr(
+    "pane",
+    "report-agent-session",
+    pane,
+    "--source",
+    "herdr:claude",
+    "--agent",
+    "claude",
+    "--agent-session-id",
+    sessionId,
+  );
+  await waitFor(
+    async () => (await agent())?.session?.value === sessionId,
+    "the session",
+  );
+
+  await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
+}, 60_000);
+
+// Each test starts on a fresh page: the blocks of the transcript, all folded,
+// and the panel for the prompt.
+beforeEach(async () => {
+  await load(page);
+  await waitFor(async () => (await blocks()).length >= 6, "the blocks");
+  await waitFor(
+    () => js<boolean>(`!document.getElementById("dock").hidden`),
+    "the panel",
+  );
+});
+
+afterAll(async () => {
+  rmSync(TRANSCRIPT_DIR, { recursive: true, force: true });
+  await stopChrome();
+  await dashboard?.stop();
+  await session.stop();
+}, 30_000); // `herdr server stop` may wait up to 15 s
+
+// ---------------------------------------------------------------------------
+// The keys
+
+test("the selection starts at the last block, and n, p, C-p, and the arrows move it", async () => {
+  const keys = await blocks();
+  expect(keys).toHaveLength(6);
+  expect(await selected()).toEqual([keys[LAST]]);
+  const steps: [string, number][] = [
+    ["p", 4],
+    ["p", 3],
+    ["n", 4],
+    ["C-p", 3],
+    ["<up>", 2],
+    ["<down>", 3],
+  ];
+  for (const [key, index] of steps) {
+    await press(key);
+    expect(await selected(), `after ${key}`).toEqual([keys[index]]);
+  }
+});
+
+test("TAB folds and unfolds the selected call and the selected run", async () => {
+  await selectBlock(RUN);
+  await press("TAB");
+  // The run's two calls show.
+  expect(await blocks()).toHaveLength(8);
+  await press("TAB");
+  expect(await blocks()).toHaveLength(6);
+
+  await selectBlock(CALL);
+  const open = () =>
+    js<boolean>(`document.querySelector("#entries > .selected").open`);
+  await press("TAB");
+  expect(await open()).toBe(true);
+  await press("TAB");
+  expect(await open()).toBe(false);
+});
+
+test("S-TAB expands all when all blocks are folded, and else collapses all", async () => {
+  const run = (await blocks())[RUN];
+  await press("S-TAB");
+  expect(await count("#entries details:not([open])")).toBe(0);
+  expect(await count('.run-toggle[aria-expanded="false"]')).toBe(0);
+  // p goes from the last block to the run's last call. When the run folds,
+  // its header takes the selection.
+  await press("p");
+  await press("S-TAB");
+  expect(await count("#entries details[open]")).toBe(0);
+  expect(await selected()).toEqual([run]);
+});
+
+test("t c shows the context, and the selection stays", async () => {
+  const before = await selected();
+  await press("t");
+  expect(await text("#echo")).toContain("t-");
+  await press("c");
+  expect(
+    await js<boolean>(`document.getElementById("show-context").checked`),
+  ).toBe(true);
+  expect(await blocks()).toHaveLength(7);
+  expect(await selected()).toEqual(before);
+  await press("t c");
+  expect(await blocks()).toHaveLength(6);
+});
+
+test("RET goes to the prompt box, C-c C-c sends, and ESC leaves the box", async () => {
+  await press("RET");
+  expect(await isFocused("#dock textarea")).toBe(true);
+  await type("hello");
+  await press("C-c C-c");
+  // The result line says "Sent." or the error.
+  await waitFor(async () => !!(await text("#dock .result")), "the result");
+  expect(await text("#dock .result")).toBe("Sent.");
+  await press("ESC");
+  expect(await isFocused("#dock textarea")).toBe(false);
+  // The keys act on the blocks again.
+  await press("p");
+  expect(await selected()).toEqual([(await blocks())[LAST - 1]]);
+});
+
+test("new entries do not move the selection", async () => {
+  await selectBlock(CALL);
+  const before = await selected();
+  appendFileSync(transcript, reply("Third reply."));
+  await waitFor(async () => (await blocks()).length === 7, "the new entry");
+  expect(await selected()).toEqual(before);
+});
+
+test("q goes back to the overview", async () => {
+  await press("q");
+  await waitFor(() => js<boolean>(`location.pathname === "/"`), "the overview");
+});

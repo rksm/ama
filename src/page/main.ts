@@ -34,7 +34,6 @@ import {
   type Status,
   shortSession,
   statusOf,
-  webLinks,
   when,
   workspaceFilterStands,
 } from "../view/view.ts";
@@ -52,6 +51,7 @@ import {
 import {
   echo,
   moveSelection,
+  openLinks,
   type Run,
   select,
   selectedItem,
@@ -61,7 +61,7 @@ import {
 } from "./keyboard.ts";
 import { move, OVERVIEW } from "./keys.ts";
 import { moves } from "./motion.ts";
-import { openPalette, type PaletteEntry } from "./palette.ts";
+import type { PaletteEntry } from "./palette.ts";
 import { refuseFrame, SAVED_VIEW, showMaxWidth, showTheme } from "./start.ts";
 
 refuseFrame();
@@ -974,22 +974,6 @@ function foldGroup(fold?: boolean): void {
   render();
 }
 
-/** Opens the summary's link in a new tab. With several links, the palette picks one. */
-function openLinks(row: Row): void {
-  const links = webLinks(row.agent.summary?.summary.links ?? []);
-  const open = (url: string) => window.open(url, "_blank", "noopener");
-  const [first, ...more] = links;
-  if (!first) echo("The summary has no link");
-  else if (!more.length) open(first.url);
-  else {
-    const entries = links.map((l) => ({
-      label: `${l.label}: ${l.url}`,
-      run: () => open(l.url),
-    }));
-    openPalette(entries, "Open a link");
-  }
-}
-
 /**
  * M-n and M-p in the panel: show the next or previous agent of the list in
  * the panel, and select its row.
@@ -1079,7 +1063,8 @@ const RUN: Run<typeof OVERVIEW> = {
       if (session) copy(session.value, copyButtonOf("copy-session"));
       else echo("This agent has no session");
     }),
-  "open-link": () => withAgent(openLinks),
+  "open-link": () =>
+    withAgent((r) => openLinks(r.agent.summary?.summary.links ?? [])),
   conversation: () => withAgent((r) => location.assign(conversationUrl(r))),
   narrow: () => {
     const row = selectedAgent() ?? selectedWorkspaceHeader();
