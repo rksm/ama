@@ -3,6 +3,7 @@
 // changes from idle or done to working or blocked (a new prompt), or back
 // (the turn ended). The summary waits AGENT_MS after the first such change,
 // so that the transcript catches up, and the changes in that time join it.
+// While a summary job of the agent runs, it waits another AGENT_MS.
 // A workspace's line waits until no automatic summary of its agents has
 // started for LINE_MS, since a line costs about as much as a summary.
 //
@@ -44,11 +45,27 @@ export function startAutoSummaries(
     lineTimers.clear();
   }
 
+  /** Summarizes the agent AGENT_MS from now, unless a summary already waits. */
+  function schedule(targetId: string, paneId: string): void {
+    const key = `${targetId} ${paneId}`;
+    if (agentTimers.has(key)) return;
+    agentTimers.set(
+      key,
+      setTimeout(() => summarize(targetId, paneId), AGENT_MS),
+    );
+  }
+
   function summarize(targetId: string, paneId: string): void {
     agentTimers.delete(`${targetId} ${paneId}`);
     const view = store.agent(targetId, paneId);
     // A Refresh click may have summarized the agent in the meantime.
     if (!view || (view.summary && !view.outdated)) return;
+    // A job that runs may have read the transcript before the change. This
+    // request would join it and be lost, so it waits for the job to end.
+    if (view.progress === "running") {
+      schedule(targetId, paneId);
+      return;
+    }
     try {
       refresher.refresh({
         scope: "agent",
@@ -86,11 +103,8 @@ export function startAutoSummaries(
       const before = phases.get(key);
       if (phase) phases.set(key, phase);
       if (!phase || !before || phase === before) continue;
-      if (!store.getSettings().autoSummaries || agentTimers.has(key)) continue;
-      agentTimers.set(
-        key,
-        setTimeout(() => summarize(change.target, herdr.pane_id), AGENT_MS),
-      );
+      if (store.getSettings().autoSummaries)
+        schedule(change.target, herdr.pane_id);
     }
   });
   return () => {

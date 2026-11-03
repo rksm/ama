@@ -102,6 +102,22 @@ test("a summary that is current by then is not run again", () => {
   expect(calls).toEqual([]);
 });
 
+test("a summary waits while the agent's job runs, since that job may predate the change", () => {
+  const { store, calls, set } = setup();
+  set({ "w1:p1": "working" });
+  const view = store.agent("local", "w1:p1");
+  if (!view) throw new Error("no agent");
+  const key = summaryKey("local", view.herdr);
+  // A job of an earlier request runs when the delay ends.
+  store.setProgress(key, "running");
+  wait(AGENT_MS);
+  expect(calls).toEqual([]);
+  // It ends with a summary from before the change, which is outdated.
+  store.setProgress(key, null);
+  wait(AGENT_MS);
+  expect(calls).toEqual(["summarize w1:p1"]);
+});
+
 test("the workspace line waits for a quiet spell after its agents' summaries", () => {
   const { calls, set } = setup();
   set({ "w1:p1": "working" });
