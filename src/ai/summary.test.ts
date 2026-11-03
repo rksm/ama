@@ -7,6 +7,7 @@ import {
   agentPrompt,
   checkAgentSummary,
   checkWorkspaceLine,
+  DEFAULT_CODEX,
   summarizeAgent,
   summarizeWorkspace,
 } from "./summary.ts";
@@ -138,13 +139,13 @@ test("summarizeAgent runs an isolated codex and checks its answer", async () => 
       text: input,
       from: "transcript",
     },
-    "none",
+    { ...DEFAULT_CODEX, effort: "none" },
   );
   expect(result).toEqual(summary);
 
   const calls = await Bun.file(log).text();
   expect(calls).toContain(
-    "args: exec --ignore-user-config --ephemeral --skip-git-repo-check -s read-only -m gpt-6-luna -c model_reasoning_effort=none --output-schema schema.json -o out.json\n",
+    "args: exec --ignore-user-config --ephemeral --skip-git-repo-check -s read-only -m gpt-6-luna -c model_reasoning_effort=none -c features.plugins=false -c features.skill_mcp_dependency_install=false -c features.tool_call_mcp_elicitation=false -c features.enable_mcp_apps=false --output-schema schema.json -o out.json\n",
   );
   expect(calls).not.toContain("HERDR_");
   expect(calls).toContain('"enum":["needs_you","in_progress","done"]');
@@ -157,13 +158,16 @@ test("summarizeAgent runs an isolated codex and checks its answer", async () => 
   expect(existsSync(cwd)).toBe(false);
 });
 
-test("summarizeWorkspace sends the agent summaries", async () => {
+test("summarizeWorkspace sends the agent summaries, with the model and fast mode it gets", async () => {
   process.env.FAKE_CODEX_OUTPUT = '{"line":"Dark mode waits for a merge."}';
-  expect(await summarizeWorkspace("demo", [summary], "low")).toBe(
+  const codex = { model: "gpt-x", effort: "low", fast: true } as const;
+  expect(await summarizeWorkspace("demo", [summary], codex)).toBe(
     "Dark mode waits for a merge.",
   );
   const calls = await Bun.file(log).text();
-  expect(calls).toContain("model_reasoning_effort=low");
+  expect(calls).toContain(
+    "-m gpt-x -c model_reasoning_effort=low -c service_tier=fast -c features.plugins=false",
+  );
   expect(calls).toContain('workspace "demo"');
   expect(calls).toContain("- [needs_you] Add a dark mode. Next: Merge the PR.");
 });
@@ -171,9 +175,9 @@ test("summarizeWorkspace sends the agent summaries", async () => {
 test("a failed codex run throws with its error output", async () => {
   process.env.FAKE_CODEX_OUTPUT = "";
   process.env.FAKE_CODEX_EXIT = "3";
-  await expect(summarizeWorkspace("demo", [summary], "low")).rejects.toThrow(
-    "codex failed (exit 3): fake codex error",
-  );
+  await expect(
+    summarizeWorkspace("demo", [summary], DEFAULT_CODEX),
+  ).rejects.toThrow("codex failed (exit 3): fake codex error");
 });
 
 test("the prompt carries the first prompt and the terminal title", () => {

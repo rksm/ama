@@ -410,7 +410,6 @@ function setup(entries: ClosedEntry[], targets = [machine, remote]) {
   store.setStatus(targets[0]?.id ?? "", "online");
   const refresher = new Refresher(store, targets, {
     client: {} as RefreshClient,
-    effort: "low",
     concurrency: 1,
     save: () => {},
   });

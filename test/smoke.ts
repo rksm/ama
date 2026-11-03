@@ -136,7 +136,6 @@ beforeAll(async () => {
     targets: [localTarget(SESSION)],
     port: 0,
     staleDays: 7,
-    effort: "low",
     concurrency: 2,
     stateDir: STATE_DIR,
     // No such file: the defaults.

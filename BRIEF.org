@@ -75,8 +75,10 @@ Lessons from the one-off page:
 
 * Facts about Codex
 
-- Use model ~gpt-6-luna~.
+- Use model ~gpt-6-luna~ by default. =config.yaml= can name another.
 - Reasoning effort ~none~ works, ~minimal~ is rejected, and ~low~ works. Trivial calls took 2.3 to 3.5 s with ~none~ and 3.2 to 3.7 s with ~low~.
+- Codex 0.166 takes ~-c service_tier=fast~ for fast mode. Its run header does not show the service tier.
+- Codex 0.166 has the features ~plugins~, ~skill_mcp_dependency_install~, ~tool_call_mcp_elicitation~, and ~enable_mcp_apps~. The first three are on by default. ~-c features.<name>=false~ turns one off, as ~codex features list~ shows. Codex ignores a feature name it does not know, so a typo goes unnoticed.
 - With Robert's config, every run loads his Codex hooks (including Herdr's agent-state hook) and his MCP servers. That costs about 15k tokens per run. ~--ignore-user-config~ avoids this and still works.
 - ~--output-schema~ with ~-o <file>~ gave valid JSON in every test.
 
@@ -92,7 +94,7 @@ Lessons from the one-off page:
 
 ** Server and configuration
 
-- Flags, each with an environment variable: ~--session~ (default: Herdr's own resolution), ~--port~ (pick a free default), ~--effort~ (default ~low~), ~--concurrency~ (default 6), ~--stale-days~ (default 7), ~--state-dir~ (default =~/.local/state/herdr-dashboard=), ~--config~ (default =config.yaml= in the working directory, see [[*Config file]]), ~--tailnet-host~ and ~--tailnet-user~ (default: none, see [[*Tailscale]]).
+- Flags, each with an environment variable: ~--session~ (default: Herdr's own resolution), ~--port~ (pick a free default), ~--concurrency~ (default 6), ~--stale-days~ (default 7), ~--state-dir~ (default =~/.local/state/herdr-dashboard=), ~--config~ (default =config.yaml= in the working directory, see [[*Config file]]), ~--tailnet-host~ and ~--tailnet-user~ (default: none, see [[*Tailscale]]).
 - Targets: the local session plus every enabled saved machine. Show an unreachable machine as a banner with its error, and retry with backoff.
 
 ** Config file
@@ -108,6 +110,12 @@ Robert's settings live in =config.yaml= in the project's root. Git tracks it, wi
 | Key | Values | Default | Meaning |
 |-----+--------+---------+---------|
 | ~max-width~ | a whole number of pixels, or ~none~ | ~1600~ | The widest the overview and the closed page get. ~none~ uses the full window. The conversation page keeps its own width. |
+| ~summaries.provider~ | ~codex~ or ~none~ | ~codex~ | Who writes the AI summaries. ~none~ turns them off: the server answers a refresh with 409, and jobs that still wait make no call. Other providers will come. |
+| ~summaries.model~ | a model name | ~gpt-6-luna~ | The model, by the provider's name for it. |
+| ~summaries.effort~ | ~none~, ~low~, ~medium~, or ~high~ | ~low~ | The reasoning effort. ~none~ means no thinking. |
+| ~summaries.fast~ | ~true~ or ~false~ | ~false~ | Codex's fast mode, ~service_tier=fast~. |
+
+A missing key in the summaries section keeps its default. Each Codex call reads the section as it is right then, so a change applies to the next call, also within a running refresh.
 
 ** Live state
 
@@ -190,7 +198,7 @@ Input for one agent:
 5. Add the session's first prompt, clipped to about 2k characters like the other prompts, and the agent's terminal title. In a long session the original task drops out of the excerpt, and the work line would describe only the latest sub-task. Leave the first prompt out when the excerpt holds it.
 
 The Codex call:
-- ~codex exec --ignore-user-config --ephemeral --skip-git-repo-check -s read-only -m gpt-6-luna -c model_reasoning_effort=<effort> --output-schema <schema> -o <out>~, with the prompt on stdin.
+- ~codex exec --ignore-user-config --ephemeral --skip-git-repo-check -s read-only -m <model> -c model_reasoning_effort=<effort> [-c service_tier=fast] -c features.plugins=false -c features.skill_mcp_dependency_install=false -c features.tool_call_mcp_elicitation=false -c features.enable_mcp_apps=false --output-schema <schema> -o <out>~, with the prompt on stdin. The model, the effort, and fast mode come from [[*Config file]]. The four features stay off on every call, since a summary needs none of them.
 - Run it in a temporary directory.
 - Remove every ~HERDR_*~ variable from its environment, so the run never reports to Herdr.
 - Verify once that no hooks and no MCP servers load.
@@ -374,7 +382,7 @@ The executable that runs the server is also the CLI for agents. Without a comman
 
 ** NixOS service
 
-- The flake exports a home-manager module with options for ~enable~, ~session~, ~port~, ~effort~, ~configFile~, ~tailnet~, and ~package~. ~configFile~ is a string, not a Nix path: a path would copy the file into the store, and edits would not reach the service.
+- The flake exports a home-manager module with options for ~enable~, ~session~, ~port~, ~configFile~, ~tailnet~, and ~package~. ~configFile~ is a string, not a Nix path: a path would copy the file into the store, and edits would not reach the service.
 - The module also puts the package on Robert's ~PATH~, for the CLI.
 - It runs the server as a systemd user service. The service must find ~herdr~, ~codex~ and ~ssh~, and use Robert's SSH config and Codex login.
 - Wire it into =/etc/nixos= for storm only:

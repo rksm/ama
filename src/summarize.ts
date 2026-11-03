@@ -1,10 +1,11 @@
 // Summarizes agents with Codex, without the server, for manual runs and for
-// comparing reasoning efforts. It only reads from Herdr.
+// comparing reasoning efforts. It only reads from Herdr. It runs Codex's
+// default model without fast mode, whatever config.yaml says.
 
 import { parseArgs } from "node:util";
 import {
   type AgentSummary,
-  DEFAULT_EFFORT,
+  DEFAULT_CODEX,
   EFFORTS,
   type Effort,
   summarizeAgent,
@@ -26,7 +27,7 @@ Summarizes the given agents, or every agent and then each workspace.
 Options:
   --session NAME        the local Herdr session (default: Herdr's own choice)
   --machine ID          a saved remote machine, by ID or label
-  --effort E1[,E2…]     reasoning efforts: ${EFFORTS.join(", ")} (default: ${DEFAULT_EFFORT})
+  --effort E1[,E2…]     reasoning efforts: ${EFFORTS.join(", ")} (default: ${DEFAULT_CODEX.effort})
   --json                print one JSON object per line`;
 
 // Summaries that run at once, like the server's default --concurrency.
@@ -36,7 +37,7 @@ const { values: flags, positionals: panes } = parseArgs({
   options: {
     session: { type: "string" },
     machine: { type: "string" },
-    effort: { type: "string", default: DEFAULT_EFFORT },
+    effort: { type: "string", default: DEFAULT_CODEX.effort },
     json: { type: "boolean", default: false },
     help: { type: "boolean", short: "h", default: false },
   },
@@ -89,7 +90,7 @@ await eachLimit(agents, CONCURRENCY, async (agent) => {
       const { firstPrompt } = transcript;
       const summary = await summarizeAgent(
         { agent, workspace, text, from, firstPrompt },
-        effort,
+        { ...DEFAULT_CODEX, effort },
       );
       summaries.push({ agent, effort, summary });
       print({ ...base, seconds: seconds(start), summary });
@@ -108,7 +109,10 @@ if (panes.length === 0) {
       if (ofWorkspace.length === 0) continue;
       const start = performance.now();
       try {
-        const line = await summarizeWorkspace(label, ofWorkspace, effort);
+        const line = await summarizeWorkspace(label, ofWorkspace, {
+          ...DEFAULT_CODEX,
+          effort,
+        });
         print({ workspace: label, effort, seconds: seconds(start), line });
       } catch (error) {
         print({

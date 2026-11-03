@@ -3,7 +3,6 @@
 // set by hand, the refreshes, and the closed agents.
 
 import type { Server } from "bun";
-import type { Effort } from "../ai/summary.ts";
 import * as transcripts from "../conversation/read.ts";
 import * as herdr from "../herdr/client.ts";
 import closedPage from "../page/closed.html";
@@ -43,6 +42,7 @@ import {
   Refresher,
   type RefreshRequest,
   realClient,
+  SummariesOff,
   UnknownTarget,
 } from "./refresh.ts";
 import { loadSaved, savedFile, saver } from "./saved.ts";
@@ -58,7 +58,6 @@ export interface DashboardOptions {
   targets: herdr.Target[];
   port: number;
   staleDays: number;
-  effort: Effort;
   concurrency: number;
   stateDir: string;
   /** config.yaml, which the server reloads when it changes. */
@@ -68,7 +67,7 @@ export interface DashboardOptions {
 }
 
 export async function startDashboard(options: DashboardOptions) {
-  const { targets, port, staleDays, effort, concurrency } = options;
+  const { targets, port, staleDays, concurrency } = options;
   const file = savedFile(options.stateDir);
   const closedPath = closedFile(options.stateDir);
   const closedSaver = saver(closedPath, () => closed.saved());
@@ -82,7 +81,6 @@ export async function startDashboard(options: DashboardOptions) {
   const stopTracking = trackActivity(store, targets);
   const refresher = new Refresher(store, targets, {
     client: realClient,
-    effort,
     concurrency,
     save,
   });
@@ -277,6 +275,7 @@ async function startRefresh(
     started = refresher.refresh(request);
   } catch (err) {
     if (err instanceof UnknownTarget) return errorResponse(404, err.message);
+    if (err instanceof SummariesOff) return errorResponse(409, err.message);
     throw err;
   }
   if (!body.wait) {

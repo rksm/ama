@@ -7,6 +7,7 @@ import type { HerdrAgent, Target } from "../herdr/client.ts";
 import type { AgentsJson } from "../view/view.ts";
 import type { ActionClient } from "./actions.ts";
 import { ClosedList } from "./closed.ts";
+import { DEFAULT_CONFIG } from "./config.ts";
 import type { ConversationReader } from "./conversation.ts";
 import { type RefreshClient, Refresher } from "./refresh.ts";
 import { serve } from "./server.ts";
@@ -93,7 +94,6 @@ function setup(waitMs = 5_000) {
   };
   const refresher = new Refresher(store, [local, remote], {
     client,
-    effort: "low",
     concurrency: 4,
     save: () => {},
   });
@@ -206,13 +206,24 @@ test("the SSE stream sends the state, then the config, then each change", async 
       .map((m) => JSON.parse(m.slice("data: ".length)));
   };
   expect((await messages(2)).map((m) => m.type)).toEqual(["state", "config"]);
-  store.setConfig({ maxWidth: null }, "config.yaml: unknown key");
+  const config = { ...DEFAULT_CONFIG, maxWidth: null };
+  store.setConfig(config, "config.yaml: unknown key");
   expect((await messages(3))[2]).toEqual({
     type: "config",
-    config: { maxWidth: null },
+    config,
     error: "config.yaml: unknown key",
   });
   await reader.cancel();
+});
+
+test("a refresh while config.yaml turns the summaries off gets a 409", async () => {
+  const { store, gate, post } = setup();
+  const off = { ...DEFAULT_CONFIG.summaries, provider: "none" as const };
+  store.setConfig({ ...DEFAULT_CONFIG, summaries: off }, null);
+  const res = await post("/api/refresh", { scope: "all" });
+  expect(res.status).toBe(409);
+  expect((await res.json()).error).toContain("summaries.provider to none");
+  expect(gate.calls).toBe(0);
 });
 
 test("every route with data refuses another Host", async () => {

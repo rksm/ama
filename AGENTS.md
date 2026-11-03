@@ -70,10 +70,11 @@ Tests sit next to the code they test, as `*.test.ts`. Test data sits in a `fixtu
 - `src/ai/` imports nothing from `src/herdr/`, `src/server/`, or `src/page/`. It declares the input fields it reads under Herdr's own field names, such as `agent_session`, `pane_id`, `cwd`, and `agent_status`. The Herdr client's agent type then fits without conversion.
 - The way to reach a machine is an `ssh` field. It is null for this machine. For a remote machine, it is the SSH command prefix that the Herdr client also uses, such as `["ssh", "-T", "-o", "BatchMode=yes", …, "agent-1"]`. `sshPrefix` in `src/herdr/targets.ts` builds it, and the server passes `Target.ssh` on.
 - The AI module checks the Codex output against the schema and drops each link whose URL is not in the input.
-- The interface: `readTranscript(agent, ssh)` returns `{ lastActivity, excerpt, firstPrompt }`. `summarizeAgent({ agent, workspace, text, from, firstPrompt }, effort)` returns `{ work, status, next, links }`, and `summarizeWorkspace(label, summaries, effort)` returns one line. `DEFAULT_EFFORT` is `low`, after `docs/effort.org`.
+- The interface: `readTranscript(agent, ssh)` returns `{ lastActivity, excerpt, firstPrompt }`. `summarizeAgent({ agent, workspace, text, from, firstPrompt }, codex)` returns `{ work, status, next, links }`, and `summarizeWorkspace(label, summaries, codex)` returns one line. `codex` is `{ model, effort, fast }`, from the summaries section of `config.yaml`. `DEFAULT_CODEX` uses the effort `low`, after `docs/effort.org`.
 
 The server owns everything around these calls:
 
+- whether to call the AI module at all: `summaries.provider` in `config.yaml` can be `none`
 - when to call the AI module, with up to `--concurrency` summaries at once
 - skipping agents without new activity, unless "force" is on
 - leaving out hidden sub-agents: they never enter the store in `src/server/state.ts`, so refreshes and transcript reads that start from the store skip them

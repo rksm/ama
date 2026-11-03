@@ -1,15 +1,29 @@
 // Robert's settings in config.yaml. The server reads the file at start and
-// again whenever it changes, and the SSE stream takes each change to the
-// overview. BRIEF.org's "Config file" section lists the keys.
+// again whenever it changes. The SSE stream takes each change to the
+// overview, and each refresh reads the summaries section anew. BRIEF.org's
+// "Config file" section lists the keys.
 
 import { readFileSync, unwatchFile, watchFile } from "node:fs";
+import {
+  type CodexOptions,
+  DEFAULT_CODEX,
+  EFFORTS,
+  type Effort,
+} from "../ai/summary.ts";
+
+/** Who writes the AI summaries. "none" turns them off. More providers will come. */
+export const PROVIDERS = ["codex", "none"] as const;
 
 export interface Config {
   /** The widest the overview and the closed page get, in pixels. Null uses the full window. */
   maxWidth: number | null;
+  summaries: { provider: (typeof PROVIDERS)[number] } & CodexOptions;
 }
 
-export const DEFAULT_CONFIG: Config = { maxWidth: 1600 };
+export const DEFAULT_CONFIG: Config = {
+  maxWidth: 1600,
+  summaries: { provider: "codex", ...DEFAULT_CODEX },
+};
 
 /** Reads the text of config.yaml. Throws an error that names each problem. */
 export function parseConfig(text: string): Config {
@@ -34,12 +48,55 @@ export function parseConfig(text: string): Config {
         problems.push(
           `max-width must be a whole number of pixels, such as 1600, or none, not ${JSON.stringify(value)}`,
         );
+    } else if (key === "summaries") {
+      config.summaries = parseSummaries(value, problems);
     } else {
       problems.push(`unknown key ${JSON.stringify(key)}`);
     }
   }
   if (problems.length) throw new Error(problems.join("; "));
   return config;
+}
+
+/** The summaries section. A missing key keeps its default. */
+function parseSummaries(
+  value: unknown,
+  problems: string[],
+): Config["summaries"] {
+  const summaries = { ...DEFAULT_CONFIG.summaries };
+  // "summaries:" with nothing under it sets nothing.
+  if (value === null) return summaries;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    problems.push("summaries must hold keys, such as effort: low");
+    return summaries;
+  }
+  for (const [key, v] of Object.entries(value)) {
+    if (key === "provider") {
+      if (PROVIDERS.includes(v)) summaries.provider = v;
+      else
+        problems.push(
+          `summaries.provider must be ${PROVIDERS.join(" or ")}, not ${JSON.stringify(v)}`,
+        );
+    } else if (key === "model") {
+      if (typeof v === "string" && v.trim()) summaries.model = v.trim();
+      else
+        problems.push(
+          `summaries.model must be a model name, such as ${DEFAULT_CODEX.model}`,
+        );
+    } else if (key === "effort") {
+      if (EFFORTS.includes(v)) summaries.effort = v as Effort;
+      else
+        problems.push(
+          `summaries.effort must be ${EFFORTS.join(", ")}, not ${JSON.stringify(v)}`,
+        );
+    } else if (key === "fast") {
+      if (typeof v === "boolean") summaries.fast = v;
+      else problems.push("summaries.fast must be true or false");
+    } else {
+      problems.push(`unknown key "summaries.${key}"`);
+    }
+  }
+  return summaries;
 }
 
 /**

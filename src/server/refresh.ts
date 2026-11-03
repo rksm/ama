@@ -14,10 +14,14 @@
 // Each refresh reports when its agents and lines are done, also those it
 // joined that an earlier refresh had queued. The jobs do not depend on
 // anyone waiting for them.
+//
+// Each Codex call takes config.yaml's summaries section as it is right then.
+// With the provider "none", a refresh is refused, and jobs that still wait
+// make no call.
 
 import {
   type AgentSummary,
-  type Effort,
+  type CodexOptions,
   summarizeAgent,
   summarizeWorkspace,
 } from "../ai/summary.ts";
@@ -69,9 +73,11 @@ interface AgentJob {
 /** A refresh that names a machine, workspace, or agent the page does not list. */
 export class UnknownTarget extends Error {}
 
+/** A refresh while config.yaml turns the summaries off. */
+export class SummariesOff extends Error {}
+
 export interface RefreshOptions {
   client: RefreshClient;
-  effort: Effort;
   concurrency: number;
   /** Saves the store's summaries. */
   save: () => void;
@@ -100,6 +106,11 @@ export class Refresher {
    * promise that resolves when its agents and workspace lines are done.
    */
   refresh(request: RefreshRequest): { queued: number; done: Promise<void> } {
+    if (!this.codex()) {
+      throw new SummariesOff(
+        "AI summaries are off: config.yaml sets summaries.provider to none",
+      );
+    }
     const { agents, workspaces } = this.plan(request);
     const force = request.force || request.scope === "agent";
     let queued = 0;
@@ -173,7 +184,7 @@ export class Refresher {
     job: AgentJob,
   ): Promise<void> {
     const { store } = this;
-    const { client, effort } = this.options;
+    const { client } = this.options;
     const signal = this.abort.signal;
     // The agent may be gone, hidden, or another session since the refresh
     // began or since the last read.
@@ -202,7 +213,8 @@ export class Refresher {
       const text =
         transcript.excerpt ?? (await client.readRecent(target, paneId));
       const view = current();
-      if (!view) return;
+      const codex = this.codex();
+      if (!view || !codex) return;
       const agent = view.herdr;
       const summary = await client.summarizeAgent(
         {
@@ -212,7 +224,7 @@ export class Refresher {
           from: transcript.excerpt ? "transcript" : "pane",
           firstPrompt: transcript.firstPrompt,
         },
-        effort,
+        codex,
         signal,
       );
       store.setSummary(key, {
@@ -221,7 +233,7 @@ export class Refresher {
         // What the agent had done when the summary ran.
         lastActivity: view.lastActivity,
         stateChangeSeq: agent.state_change_seq,
-        effort,
+        effort: codex.effort,
         runMs: Math.round(performance.now() - start),
       });
       this.options.save();
@@ -292,11 +304,12 @@ export class Refresher {
     force: boolean,
   ) {
     const { store } = this;
-    const { client, effort } = this.options;
+    const { client } = this.options;
     const signal = this.abort.signal;
     const free = await this.slot();
     try {
-      if (signal.aborted) return;
+      const codex = this.codex();
+      if (signal.aborted || !codex) return;
       // Collected with the slot in hand, and the line is stamped with this
       // time, so a summary that lands during the call counts as newer.
       const collectedAt = Date.now();
@@ -325,13 +338,13 @@ export class Refresher {
       const text = await client.summarizeWorkspace(
         this.workspaceLabel(target.id, workspaceId),
         summaries.map((s): AgentSummary => s.summary),
-        effort,
+        codex,
         signal,
       );
       store.setLine(key, {
         line: text,
         ranAt: collectedAt,
-        effort,
+        effort: codex.effort,
         runMs: Math.round(performance.now() - start),
       });
       this.options.save();
@@ -340,6 +353,12 @@ export class Refresher {
     } finally {
       free();
     }
+  }
+
+  /** How Codex runs now, from config.yaml, or null while the summaries are off. */
+  private codex(): CodexOptions | null {
+    const { provider, ...codex } = this.store.getConfig().summaries;
+    return provider === "codex" ? codex : null;
   }
 
   private workspaceLabel(targetId: string, workspaceId: string): string {

@@ -4,7 +4,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { DEFAULT_EFFORT, EFFORTS, type Effort } from "./ai/summary.ts";
 import { COMMANDS, runCli, USAGE } from "./cli.ts";
 import { errorMessage } from "./herdr/client.ts";
 import { localTarget, savedMachineTargets } from "./herdr/targets.ts";
@@ -28,12 +27,6 @@ const port = positiveInteger(
   "--port",
   values.port ?? env.HERDR_DASHBOARD_PORT ?? "4780",
 );
-const effort = (values.effort ??
-  env.HERDR_DASHBOARD_EFFORT ??
-  DEFAULT_EFFORT) as Effort;
-if (!EFFORTS.includes(effort)) {
-  throw new Error(`--effort must be one of ${EFFORTS.join(", ")}`);
-}
 const concurrency = positiveInteger(
   "--concurrency",
   values.concurrency ?? env.HERDR_DASHBOARD_CONCURRENCY ?? "6",
@@ -67,7 +60,6 @@ const dashboard = await startDashboard({
   targets,
   port,
   staleDays,
-  effort,
   concurrency,
   stateDir,
   configFile,
@@ -101,7 +93,6 @@ function serverFlags(args: string[]) {
       options: {
         session: { type: "string" },
         port: { type: "string" },
-        effort: { type: "string" },
         concurrency: { type: "string" },
         "stale-days": { type: "string" },
         "state-dir": { type: "string" },

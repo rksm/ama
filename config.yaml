@@ -4,3 +4,15 @@
 # The widest the overview and the closed page get, in pixels, or none for
 # the full window.
 max-width: 1600
+
+# The AI summaries, which a Refresh asks for. Each Codex call reads these
+# settings as they are right then.
+summaries:
+  # Who writes them: codex, or none to turn the summaries off.
+  provider: codex
+  # The model, by the provider's name for it.
+  model: gpt-6-luna
+  # The reasoning effort: none (no thinking), low, medium, or high.
+  effort: low
+  # Codex's fast mode, service_tier=fast.
+  fast: false

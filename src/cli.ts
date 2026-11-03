@@ -23,8 +23,8 @@ export const DEFAULT_URL = "http://127.0.0.1:4780";
 export const COMMANDS = ["agents", "refresh", "closed"] as const;
 
 export const USAGE = `Usage:
-  herdr-dashboard [--session NAME] [--port N] [--effort none|low|medium|high]
-                  [--concurrency N] [--stale-days N] [--state-dir DIR]
+  herdr-dashboard [--session NAME] [--port N] [--concurrency N]
+                  [--stale-days N] [--state-dir DIR]
                   [--config FILE] [--tailnet-host HOST --tailnet-user LOGIN]
       Runs the dashboard server on 127.0.0.1. It reads its settings from FILE,
       by default config.yaml in the working directory, and reloads them when

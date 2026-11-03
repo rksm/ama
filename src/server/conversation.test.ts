@@ -117,7 +117,6 @@ function setup() {
   const { reader, pages, followers } = fakeReader();
   const refresher = new Refresher(store, [local, remote], {
     client: {} as RefreshClient,
-    effort: "low",
     concurrency: 1,
     save: () => {},
   });

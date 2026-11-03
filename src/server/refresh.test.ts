@@ -1,8 +1,18 @@
 import { expect, test } from "bun:test";
-import type { AgentSummary, SummaryInput } from "../ai/summary.ts";
+import type {
+  AgentSummary,
+  CodexOptions,
+  SummaryInput,
+} from "../ai/summary.ts";
 import type { Transcript } from "../ai/transcript.ts";
 import type { HerdrAgent, Target } from "../herdr/client.ts";
-import { type RefreshClient, Refresher, UnknownTarget } from "./refresh.ts";
+import { DEFAULT_CONFIG } from "./config.ts";
+import {
+  type RefreshClient,
+  Refresher,
+  SummariesOff,
+  UnknownTarget,
+} from "./refresh.ts";
 import { lineKey, Store, summaryKey } from "./state.ts";
 
 const local: Target = { id: "local", label: "storm", ssh: null };
@@ -39,6 +49,8 @@ const summary = (work: string): AgentSummary => ({
 class FakeAi implements RefreshClient {
   calls: string[] = [];
   inputs: SummaryInput[] = [];
+  /** How each Codex call, of an agent or a line, was to run. */
+  codex: CodexOptions[] = [];
   /** The statuses each workspace line got. */
   lineStatuses: string[][] = [];
   signals: AbortSignal[] = [];
@@ -66,11 +78,12 @@ class FakeAi implements RefreshClient {
 
   summarizeAgent = async (
     input: SummaryInput,
-    _effort: string,
+    codex: CodexOptions,
     signal?: AbortSignal,
   ): Promise<AgentSummary> => {
     this.calls.push(`summarize ${input.agent.pane_id}`);
     this.inputs.push(input);
+    this.codex.push(codex);
     if (signal) this.signals.push(signal);
     await this.slot(signal);
     if (this.failWith) throw new Error(this.failWith);
@@ -80,10 +93,11 @@ class FakeAi implements RefreshClient {
   summarizeWorkspace = async (
     workspace: string,
     summaries: AgentSummary[],
-    _effort: string,
+    codex: CodexOptions,
     signal?: AbortSignal,
   ): Promise<string> => {
     this.calls.push(`line ${workspace} (${summaries.length})`);
+    this.codex.push(codex);
     this.lineStatuses.push(summaries.map((s) => s.status));
     await this.slot(signal);
     return `line of ${workspace}`;
@@ -126,7 +140,6 @@ function setup(agents: HerdrAgent[], concurrency = 6) {
   let saves = 0;
   const refresher = new Refresher(store, [local], {
     client: ai,
-    effort: "low",
     concurrency,
     save: () => saves++,
   });
@@ -165,6 +178,52 @@ test("a refresh stores each summary with the fields BRIEF.org asks for", async (
     store.saved().summaries[summaryKey("local", agent("w1:p1"))],
   ).toBeDefined();
   expect(saves()).toBeGreaterThan(0);
+});
+
+test("each Codex call runs as config.yaml's summaries section says right then", async () => {
+  const { store, ai, refresher } = setup([agent("w1:p1")]);
+  store.setConfig(
+    {
+      ...DEFAULT_CONFIG,
+      summaries: {
+        provider: "codex",
+        model: "gpt-x",
+        effort: "none",
+        fast: true,
+      },
+    },
+    null,
+  );
+  refresher.refresh({
+    scope: "workspace",
+    machine: "local",
+    workspaceId: "w1",
+    force: false,
+  });
+  await settle(ai);
+  const codex = { model: "gpt-x", effort: "none", fast: true } as const;
+  // The agent's summary, then the workspace line.
+  expect(ai.codex).toEqual([codex, codex]);
+  expect(store.agent("local", "w1:p1")?.summary?.effort).toBe("none");
+});
+
+test("with the provider none, a refresh is refused, and waiting jobs make no Codex call", async () => {
+  const { store, ai, refresher } = setup([agent("w1:p1"), agent("w1:p2")], 1);
+  refresher.refresh({ scope: "all", force: false });
+  for (let i = 0; i < 100 && !ai.calls.includes("summarize w1:p1"); i++) {
+    await Bun.sleep(1);
+  }
+  const off = { ...DEFAULT_CONFIG.summaries, provider: "none" as const };
+  store.setConfig({ ...DEFAULT_CONFIG, summaries: off }, null);
+  // The call that runs finishes. The second agent and the line make none.
+  await settle(ai);
+  expect(ai.calls.filter((c) => !c.startsWith("transcript"))).toEqual([
+    "summarize w1:p1",
+  ]);
+  expect(store.agent("local", "w1:p2")?.progress).toBeNull();
+  expect(() => refresher.refresh({ scope: "all", force: true })).toThrow(
+    SummariesOff,
+  );
 });
 
 test("refresh all skips agents without new activity, unless forced", async () => {

@@ -309,6 +309,11 @@ export class Store {
     return () => this.listeners.delete(listener);
   }
 
+  /** config.yaml's settings now. A refresh reads its summaries section before each Codex call. */
+  getConfig(): Config {
+    return this.config;
+  }
+
   configChange(): Change {
     return { type: "config", config: this.config, error: this.configError };
   }

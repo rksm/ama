@@ -1,19 +1,41 @@
 // Asks Codex for a short summary of one agent or one workspace. Each call
 // is an isolated `codex exec` run: no user config (and so no hooks or MCP
-// servers), no saved session, a read-only sandbox, no HERDR_* variables, and
-// a temporary working directory.
+// servers), no plugins or MCP features, no saved session, a read-only
+// sandbox, no HERDR_* variables, and a temporary working directory.
 
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Agent } from "./transcript.ts";
 
-export const MODEL = "gpt-6-luna";
-// Codex rejects "minimal".
+// "none" means no thinking. Codex rejects "minimal".
 export const EFFORTS = ["none", "low", "medium", "high"] as const;
 export type Effort = (typeof EFFORTS)[number];
-// See docs/effort.org.
-export const DEFAULT_EFFORT: Effort = "low";
+
+/** How Codex runs. config.yaml's summaries section sets it. */
+export interface CodexOptions {
+  model: string;
+  effort: Effort;
+  /** Codex's fast mode: service_tier=fast. */
+  fast: boolean;
+}
+
+// The effort after docs/effort.org.
+export const DEFAULT_CODEX: CodexOptions = {
+  model: "gpt-6-luna",
+  effort: "low",
+  fast: false,
+};
+
+// Features that a summary never needs. Off, they cannot load plugins,
+// install MCP dependencies, ask for MCP input, or start MCP apps. Codex
+// 0.166 has all four; it ignores a feature name it does not know.
+const FEATURES_OFF = [
+  "plugins",
+  "skill_mcp_dependency_install",
+  "tool_call_mcp_elicitation",
+  "enable_mcp_apps",
+].flatMap((name) => ["-c", `features.${name}=false`]);
 
 export const STATUSES = ["needs_you", "in_progress", "done"] as const;
 export type Status = (typeof STATUSES)[number];
@@ -65,12 +87,12 @@ const WORKSPACE_SCHEMA = {
 /** Codex runs until it answers, `signal` aborts it, or it times out. */
 export async function summarizeAgent(
   input: SummaryInput,
-  effort: Effort,
+  codex: CodexOptions,
   signal?: AbortSignal,
 ): Promise<AgentSummary> {
   const prompt = agentPrompt(input);
   return checkAgentSummary(
-    await runCodex(prompt, AGENT_SCHEMA, effort, signal),
+    await runCodex(prompt, AGENT_SCHEMA, codex, signal),
     prompt,
   );
 }
@@ -79,12 +101,12 @@ export async function summarizeAgent(
 export async function summarizeWorkspace(
   workspace: string,
   summaries: AgentSummary[],
-  effort: Effort,
+  codex: CodexOptions,
   signal?: AbortSignal,
 ): Promise<string> {
   const prompt = workspacePrompt(workspace, summaries);
   return checkWorkspaceLine(
-    await runCodex(prompt, WORKSPACE_SCHEMA, effort, signal),
+    await runCodex(prompt, WORKSPACE_SCHEMA, codex, signal),
   );
 }
 
@@ -198,7 +220,7 @@ const CODEX_TIMEOUT_MS = 180_000;
 async function runCodex(
   prompt: string,
   schema: object,
-  effort: Effort,
+  codex: CodexOptions,
   signal?: AbortSignal,
 ): Promise<unknown> {
   const dir = await mkdtemp(join(tmpdir(), "herdr-dashboard-codex-"));
@@ -221,9 +243,11 @@ async function runCodex(
         "-s",
         "read-only",
         "-m",
-        MODEL,
+        codex.model,
         "-c",
-        `model_reasoning_effort=${effort}`,
+        `model_reasoning_effort=${codex.effort}`,
+        ...(codex.fast ? ["-c", "service_tier=fast"] : []),
+        ...FEATURES_OFF,
         "--output-schema",
         "schema.json",
         "-o",
