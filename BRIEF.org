@@ -227,7 +227,7 @@ In the agent panel: =C-RET=, =s-RET=, and =C-c C-c= send the prompt. =C-c= copie
 
 In the Close dialog, =y= closes and =n= cancels. Cancel has the focus, so =RET= cancels too.
 
-The command palette lists every command with its keys, and the settings without keys of their own: Group by, Sort by, Machine, Workspace, Theme, Hide stale, Show sub-agents, the force switch, Show the hidden warnings, Reset the filters, and Copy the view link. One more entry opens the Recently closed page in the same tab. Typed words filter the list. An entry stays when its label contains every word, in any case. =↑=, =↓=, =C-p=, =C-n=, =M-p=, and =M-n= move in the list, =PgUp= and =PgDn= move by one page, =RET= runs the entry, and =C-g= or =ESC= closes the palette.
+The command palette lists every command with its keys, and the settings without keys of their own: Group by, Sort by, Machine, Workspace, Theme, Hide stale, Show sub-agents, the force switch, Show the hidden warnings, Unsilence all, Reset the filters, and Copy the view link. One more entry opens the Recently closed page in the same tab. Typed words filter the list. An entry stays when its label contains every word, in any case. =↑=, =↓=, =C-p=, =C-n=, =M-p=, and =M-n= move in the list, =PgUp= and =PgDn= move by one page, =RET= runs the entry, and =C-g= or =ESC= closes the palette.
 
 The echo area shows a waiting prefix and the keys that can follow it. For three seconds it also shows short replies, such as "Copied w1:p3" or "No agent selected".
 
@@ -296,6 +296,8 @@ The AI sometimes gets the status wrong, and it cannot see what Robert did outsid
 Robert can silence an agent: the status menu's Silenced entry. A Silence button in a workspace's header silences all its agents. Silenced wins over every other status. The page, the API, and the CLI leave silenced agents out unless the Silenced chip or ~status=silenced~ selects them. No preset selects Silenced, so "All" shows all agents but the silenced ones.
 
 A silence ends by itself when the agent does something after it: its last activity is newer than the silence, or its ~state_change_seq~ changed. So a new transcript message, a prompt, a turn, a dialog, and Robert looking at a finished agent in Herdr, which turns ~done~ into ~idle~, all end it. A Herdr server restart resets the count, so it ends every silence too. A summary keeps a silence. A status set by hand ends it, so the status menu also unsilences. The workspace line still counts a silenced agent with its other status.
+
+The palette's "Unsilence all" ends every silence, on every machine, and sets no status: each agent shows its other status again. The palette lists it while an agent is silenced.
 
 ** AI summaries
 
@@ -442,6 +444,7 @@ The page:
 | POST | ~/api/agents/<machine>/<pane>/focus~ | |
 | POST | ~/api/agents/<machine>/<pane>/status~ | ~{status}~: ~needs_you~, ~in_progress~, or ~done~, set by hand until the agent's next summary, or ~silenced~ until the agent does something |
 | POST | ~/api/workspaces/<machine>/<workspace>/status~ | ~{status}~ as above, for every agent of the workspace |
+| POST | ~/api/unsilence~ | ~{}~: ends every silence. Answers ~{unsilenced}~, the number of agents it unsilenced |
 | GET | ~/api/agents/<machine>/<pane>/close~ | the close target ~{agent, session, tab, workspace}~, where ~tab~ and ~workspace~ are the IDs that close with the pane or null, and for the confirmation the ~pane~, ~name~, ~work~, ~title~, ~tabLabel~, and ~workspaceLabel~ |
 | POST | ~/api/agents/<machine>/<pane>/close~ | ~{agent, session, tab, workspace}~ as the GET returned; 409 when any of them changed |
 | GET | ~/agents/<machine>/<pane>~ | the agent's conversation page |
