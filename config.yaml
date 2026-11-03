@@ -103,6 +103,7 @@ keys:
     show-context: [t c]
     show-terminal: [t t]
     prompt: [RET]
+    focus: [f]
     back: [q]
     help: ["?"]
     palette: [M-x]

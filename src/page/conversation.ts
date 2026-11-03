@@ -24,7 +24,7 @@ import type {
 } from "../server/conversation.ts";
 import type { ClosedAgentJson } from "../view/closed.ts";
 import { STATUS, statusOf, when } from "../view/view.ts";
-import { agentUrl, createAgentPanel } from "./agent-panel.ts";
+import { act, agentUrl, createAgentPanel } from "./agent-panel.ts";
 import {
   blocks,
   type CallBlock,
@@ -1006,6 +1006,12 @@ const RUN: Run<typeof CONVERSATION> = {
 
   // A closed or gone agent has no panel, so RET does nothing there.
   prompt: () => agentPanel.focus(),
+  // As the overview's f does. A success leaves the notice alone.
+  focus: async () => {
+    if (closedId !== null) return echo("A closed agent has no pane");
+    const error = await act(machine, pane, "focus");
+    if (error) notice(`Focus failed: ${error}`);
+  },
   back: () => location.assign(byId<HTMLAnchorElement>("back").href),
   send: () => agentPanel.send(),
 };

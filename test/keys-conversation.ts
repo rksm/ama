@@ -142,10 +142,12 @@ async function selectBlock(index: number) {
 let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
 let base = "";
 let page = "";
+/** The stand-in agent's pane. */
+let pane = "";
 
 beforeAll(async () => {
   await session.start();
-  const pane = (
+  pane = (
     await herdr("workspace", "create", "--cwd", "/tmp", "--label", "chat")
   ).result.root_pane.pane_id;
   // Herdr takes a reported session only for an agent it knows, such as claude.
@@ -277,6 +279,23 @@ test("RET goes to the prompt box, C-c C-c sends, and ESC leaves the box", async 
   // The keys act on the blocks again.
   await press("p");
   expect(await selected()).toEqual([(await blocks())[LAST - 1]]);
+});
+
+test("f focuses the agent in Herdr", async () => {
+  const other = await herdr(
+    "workspace",
+    "create",
+    "--cwd",
+    "/tmp",
+    "--label",
+    "other",
+  );
+  await herdr("workspace", "focus", other.result.workspace.workspace_id);
+  const focusedPane = async () =>
+    (await herdr("api", "snapshot")).result.snapshot.focused_pane_id;
+  expect(await focusedPane()).not.toBe(pane);
+  await press("f");
+  await waitFor(async () => (await focusedPane()) === pane, "the focus");
 });
 
 test("C-v, PgDn, and M-v scroll one screen, and a reply taller than the screen keeps the selection", async () => {

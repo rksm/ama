@@ -253,6 +253,7 @@ The selected item is a block, as the page groups the entries: a prompt, a reply,
 | =t= then =c=                 | Show context on or off                                                         |
 | =t= then =t=                 | Show terminal on or off                                                        |
 | =RET=                        | go to the prompt box, or to the keys field while the agent is blocked          |
+| =f=                          | focus the agent in Herdr. A closed agent has no pane                           |
 | =q=                          | back to the overview, or for a closed agent to the Recently closed page        |
 | =?=, =M-x=, =C-g=, =ESC=     | as on the overview                                                             |
 

@@ -378,6 +378,7 @@ export const CONVERSATION = [
           "Go to the prompt box, or to the keys field while the agent is blocked",
         keys: ["RET"],
       },
+      { name: "focus", label: "Focus the agent in Herdr", keys: ["f"] },
       {
         name: "back",
         label: "Back to the overview, or to the Recently closed page",
