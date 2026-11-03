@@ -133,12 +133,11 @@ function receive(message: LiveMessage): void {
     if (session !== undefined && message.session !== session) {
       notice("A new session started. The page shows it from here on.");
       // The page starts over, and so do the prompts it sent and the list of
-      // subagents.
+      // subagents. Closing the list first gives the focus back.
       sent = [];
+      subagentsMenu.togglePopover(false);
       subagentList = null;
       subagentByCall = new Map();
-      renderSubagents(null);
-      void loadSubagents();
     }
     session = message.session;
     epoch++;
@@ -160,6 +159,11 @@ function receive(message: LiveMessage): void {
     root.scrollTop = root.scrollHeight;
     watchTop();
     updateTerminal();
+    // On a live agent's page, a page can hold calls that started subagents.
+    if (!readOnly) {
+      renderSubagents(null);
+      if (listsSubagents()) void loadSubagents();
+    }
   } else if (message.type === "entries") {
     for (const entry of message.entries) add(entry);
     settle(message.entries);
@@ -967,9 +971,10 @@ measure.observe(dock);
 // ---------------------------------------------------------------------------
 // The Subagents control in the bar, on an agent's page and on each of its
 // subagents' pages: a button that opens the list of the agent's subagents.
-// The list loads with the page, each time it opens, when a new session
-// starts, and when live entries start a subagent. It also gives the call
-// blocks their links (see render) and a subagent's page its header.
+// The list loads with each page of the live stream, each time it opens, and
+// when live entries start a subagent. On a subagent's page, it loads once
+// with the page. It also gives the call blocks their links (see render) and
+// a subagent's page its header.
 
 const subagentsButton = byId<HTMLButtonElement>("subagents-button");
 const subagentsMenu = byId("subagents");
@@ -1005,13 +1010,20 @@ async function loadSubagents(): Promise<void> {
 }
 
 /**
+ * Whether the page has a list of subagents. A live agent without a
+ * transcript to show has none that the dashboard can list. A subagent's page
+ * shows the agent's list, whatever its own transcript.
+ */
+const listsSubagents = () => subagentId !== null || transcript === true;
+
+/**
  * Shows the button and the list's rows. Each row links to a subagent's page.
  * The button shows even without subagents, so that opening it loads the list
  * again. A focused row keeps the focus when the rows render anew.
  */
 function renderSubagents(error: string | null): void {
   const listed = subagentList?.subagents ?? [];
-  subagentsButton.hidden = false;
+  subagentsButton.hidden = !listsSubagents();
   subagentsButton.textContent = subagentList
     ? `Subagents (${listed.length})`
     : "Subagents";
@@ -1223,10 +1235,12 @@ const RUN: Run<typeof CONVERSATION> = {
   subagents: () => {
     if (closedId !== null) {
       echo("A closed agent's page lists no subagents");
-      return;
+    } else if (!listsSubagents()) {
+      echo("Without a transcript, the page lists no subagents");
+    } else {
+      focusFirstRow = true;
+      subagentsMenu.showPopover();
     }
-    focusFirstRow = true;
-    subagentsMenu.showPopover();
   },
   send: () => agentPanel.send(),
 };
@@ -1268,8 +1282,10 @@ if (live) {
 } else {
   void openReadOnly();
 }
-// A closed agent's subagents do not show yet.
-if (closedId === null) void loadSubagents();
+// A subagent's page needs the agent's list for its header. A live agent's
+// page loads it with each page (see receive), and a closed agent's
+// subagents do not show yet.
+if (subagentId !== null) void loadSubagents();
 
 /**
  * Opens a closed agent's or a subagent's page: loads its newest page once.

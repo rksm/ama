@@ -445,6 +445,30 @@ test("s opens the list of subagents with the focus on its first row, and RET ope
   await until(`location.pathname === ${JSON.stringify(subagentPath())}`);
 });
 
+test("an agent without a transcript has no Subagents button, and s says why", async () => {
+  const plain = (
+    await herdr("workspace", "create", "--cwd", "/tmp", "--label", "plain")
+  ).result.root_pane.pane_id;
+  await session.runStandIn(plain, "omp");
+  await waitFor(async () => {
+    const res = await fetch(new URL("api/agents", base));
+    const view = (await res.json()) as AgentsJson;
+    return view.groups.some((g) => g.agents.some((a) => a.pane === plain));
+  }, "the omp agent");
+  await load(new URL(`agents/local/${encodeURIComponent(plain)}`, base).href);
+  await until(
+    `document.getElementById("top").textContent.startsWith("No transcript")`,
+  );
+  expect(
+    await js<boolean>(`document.getElementById("subagents-button").hidden`),
+  ).toBe(true);
+  await press("s");
+  expect(await text("#echo")).toBe(
+    "Without a transcript, the page lists no subagents",
+  );
+  expect(await listOpen()).toBe(false);
+});
+
 // Last, since it adds a call to the transcript.
 test("a call that starts a subagent loads the list again, and the call links to its subagent", async () => {
   await until(
