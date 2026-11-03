@@ -338,8 +338,8 @@ Output per workspace: one line. A second, cheap Codex call writes it from the ag
 
 - Store the summaries in one JSON file in ~--state-dir~.
 - Key each summary by machine plus agent session (~agent_session.value~). For an agent without a session reference, use machine plus pane ID.
-- Store with each summary: the time it ran, the agent's last activity at that time, its ~state_change_seq~, the effort, and the run time.
-- A summary is outdated when the agent's last activity is newer than the stored one.
+- Store with each summary: the time it ran, the agent's last activity at that time, its ~state_change_seq~ from before the transcript read, the effort, and the run time.
+- A summary is outdated when the agent's last activity is newer than the stored one, or when its ~state_change_seq~ differs from the stored one. So a status change during the transcript read leaves the summary outdated.
 - Store the statuses set by hand in the same file, with the same key.
 
 ** Agent actions
