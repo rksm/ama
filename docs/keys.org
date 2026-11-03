@@ -98,3 +98,5 @@ Robert took the recommendation on each question on 2026-11-02:
 =v= came later: the conversation page added a link to each row, and =v= follows it.
 
 On 2026-11-03 Robert chose =S= then =y=, =i=, or =d= to set the selected agent's status by hand: Needs you, In progress, or Done, the letters of the =t= chips. Plain =s= stays free. The Recently closed page got a palette entry only, without a key. The same day, Robert added =C-↓= and =C-↑= for the next and previous group header, next to =M-n= and =M-p=.
+
+Also on 2026-11-03, Robert settled the keys of the conversation page and the Recently closed page, as BRIEF.org's "Keyboard" section lists them. The conversation page selects blocks, as the overview selects rows, so =TAB= folds the selected block. On the Recently closed page, =k= asks before it forgets an entry, since Forget cannot be undone, and a move down past the last entry loads the next 100 entries.
