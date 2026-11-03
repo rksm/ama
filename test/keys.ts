@@ -64,6 +64,11 @@ const agentPanes = async () =>
 // The agent panel's prompt box and result line (see src/page/agent-panel.ts).
 const PROMPT = "#panel textarea";
 const RESULT = "#panel .result";
+/** Whether the Send button shows its check: the last prompt went out. */
+const sentMark = () =>
+  js<boolean>(
+    `document.querySelector("#panel .send").classList.contains("sent")`,
+  );
 const rowOf = (pane: string) => `#rows tr[data-key="${agentKey(pane)}"]`;
 /** The text on a stand-in's screen, through the dashboard's API. */
 const screen = async (pane: string) => {
@@ -423,7 +428,7 @@ test("C-c on selected text stays with the browser, and C-c C-c and C-RET send a 
   expect(await prevented("C-c")).toBe(false);
   await press("<right>"); // Ends the selection.
   await press("C-c C-c");
-  await waitFor(async () => (await text(RESULT)) === "Sent.", "Sent.", 3_000);
+  await waitFor(sentMark, "the check on Send", 3_000);
   await waitFor(
     async () => (await screen(pane.idle)).includes("got: first"),
     "the first prompt",
@@ -435,7 +440,8 @@ test("C-c on selected text stays with the browser, and C-c C-c and C-RET send a 
     async () => (await screen(pane.idle)).includes("got: second"),
     "the second prompt",
   );
-  expect(await text(RESULT)).toBe("Sent.");
+  // A sent prompt adds no line to the panel.
+  expect(await text(RESULT)).toBe("");
 });
 
 test("M-n on the last agent leaves the panel as it is", async () => {
@@ -450,11 +456,11 @@ test("M-n on the last agent leaves the panel as it is", async () => {
   await press("RET");
   await type("third");
   await press("C-RET");
-  await waitFor(async () => (await text(RESULT)) === "Sent.", "Sent.", 3_000);
+  await waitFor(sentMark, "the check on Send", 3_000);
   await press("M-n");
   expect(await text("#echo")).toMatch(/no next agent/i);
   expect(await isOpen("panel")).toBe(true);
-  expect(await text(RESULT)).toBe("Sent.");
+  expect(await sentMark()).toBe(true);
   expect(await text("#panel-title")).toEndWith(` · ${pane.idle}`);
 });
 

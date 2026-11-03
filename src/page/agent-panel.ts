@@ -255,6 +255,21 @@ export function createAgentPanel(options: {
     sendKeys(keys);
   });
 
+  let sentTimer: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * Shows a sent prompt as a check on the Send button for two seconds, so
+   * the panel keeps its layout. An error shows in the result line below.
+   */
+  function markSent(sent: boolean): void {
+    const label = sent ? "Sent" : "Send";
+    sendButton.classList.toggle("sent", sent);
+    sendButton.title = label;
+    sendButton.setAttribute("aria-label", label);
+    part("button.send svg").innerHTML = sent ? ICONS.check : ICONS.send;
+    clearTimeout(sentTimer);
+    if (sent) sentTimer = setTimeout(() => markSent(false), 2000);
+  }
+
   promptForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     const key = agentKey();
@@ -270,10 +285,11 @@ export function createAgentPanel(options: {
     sendButton.disabled = sending.has(agentKey());
     // Keep anything typed while the prompt was on its way.
     if (!error && drafts.get(key) === text) drafts.delete(key);
-    if (!error && agentKey() === key && promptBox.value === text) {
-      editor.setValue("");
+    if (!error && agentKey() === key) {
+      if (promptBox.value === text) editor.setValue("");
+      markSent(true);
     }
-    showResult(key, pane, error, "Sent.");
+    showResult(key, pane, error, "");
   });
 
   return {
@@ -284,6 +300,7 @@ export function createAgentPanel(options: {
       keysInput.value = "";
       screen.textContent = "";
       result.textContent = "";
+      markSent(false);
       sendButton.disabled = sending.has(agentKey());
     },
     update(status) {

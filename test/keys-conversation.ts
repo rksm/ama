@@ -301,9 +301,13 @@ test("RET goes to the prompt box, C-c C-c sends, and ESC leaves the box", async 
   expect(await isFocused("#dock textarea")).toBe(true);
   await type("hello");
   await press("C-c C-c");
-  // The result line says "Sent." or the error.
-  await waitFor(async () => !!(await text("#dock .result")), "the result");
-  expect(await text("#dock .result")).toBe("Sent.");
+  // The Send button shows a check, and the result line stays empty.
+  await waitFor(
+    () =>
+      js<boolean>(`document.querySelector("#dock .send").ariaLabel === "Sent"`),
+    "the check on Send",
+  );
+  expect(await text("#dock .result")).toBe("");
   await press("ESC");
   expect(await isFocused("#dock textarea")).toBe(false);
   // The keys act on the blocks again.

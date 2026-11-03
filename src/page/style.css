@@ -720,6 +720,11 @@ tr.group .error {
   background: var(--accent);
   border-color: var(--accent);
 }
+/* A prompt went out: the button shows a check for a moment (agent-panel.ts). */
+.agent-panel .send.sent {
+  background: var(--done);
+  border-color: var(--done);
+}
 .agent-panel input {
   flex: 1 1 200px;
 }
