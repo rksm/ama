@@ -1196,6 +1196,23 @@ function hold(action: () => void): void {
   keyScrolled = root.scrollTop !== top;
 }
 
+/** The part of the window between the bar and the panel, as distances from the window's top. */
+function readingArea(): { top: number; bottom: number } {
+  return {
+    top: Math.max(0, bar.getBoundingClientRect().bottom),
+    bottom: root.clientHeight - dock.offsetHeight,
+  };
+}
+
+/**
+ * PgDn and PgUp in the panel: scrolls one screen, as the wheel does. The
+ * focus and the selection stay, so Robert can read back while he types.
+ */
+function scrollFromPanel(direction: 1 | -1): void {
+  const { top, bottom } = readingArea();
+  root.scrollTop += direction * (bottom - top);
+}
+
 /**
  * C-v and M-v: scrolls one screen, less the bar and the panel, and selects
  * the first block whose top is then in view, or else the block that fills
@@ -1204,8 +1221,7 @@ function hold(action: () => void): void {
  * end of the page it stays.
  */
 function scrollScreen(direction: 1 | -1): void {
-  const top = Math.max(0, bar.getBoundingClientRect().bottom);
-  const bottom = root.clientHeight - dock.offsetHeight;
+  const { top, bottom } = readingArea();
   root.scrollTop += direction * (bottom - top);
   const shown = [...document.querySelectorAll<HTMLElement>(BLOCKS)];
   const at = shown.findIndex((el) => el.dataset.key === selectedItem()?.key);
@@ -1231,6 +1247,8 @@ const RUN: Run<typeof CONVERSATION> = {
   },
   "page-down": () => hold(() => scrollScreen(1)),
   "page-up": () => hold(() => scrollScreen(-1)),
+  "scroll-down": () => scrollFromPanel(1),
+  "scroll-up": () => scrollFromPanel(-1),
 
   // TAB clicks what a click would: the block's summary, or its run's toggle.
   "toggle-fold": () =>

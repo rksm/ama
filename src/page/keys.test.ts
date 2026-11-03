@@ -151,7 +151,7 @@ describe("configured keys", () => {
         // C-g cancels the sequence after C-x.
         narrow: ["C-x C-g"],
         // The panel and "everywhere" apply in text fields.
-        send: ["RET"],
+        send: ["SPC"],
         palette: ["x", "M-x"],
       }),
     );
@@ -159,11 +159,13 @@ describe("configured keys", () => {
       '"C-x C-g" (narrow) holds C-g, which cancels a sequence',
       'help takes one key, not "C-h ?"',
       'prefix-argument takes one key, not "C-c u"',
-      '"x" (palette) applies in text fields, so it must start with C-, M-, s-, or ESC',
-      '"RET" (send) applies in text fields, so it must start with C-, M-, s-, or ESC',
+      '"x" (palette) applies in text fields, so it must not start with a key that types a character',
+      '"SPC" (send) applies in text fields, so it must not start with a key that types a character',
     ]);
-    // ESC types no text.
-    expect(keyProblems(withKeys(OVERVIEW, { cancel: ["ESC"] }))).toEqual([]);
+    // A named key types no character.
+    expect(
+      keyProblems(withKeys(OVERVIEW, { cancel: ["ESC"], send: ["RET"] })),
+    ).toEqual([]);
   });
 
   test("a list binding may take the keys of an everywhere one, but not start its sequence", () => {

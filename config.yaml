@@ -134,6 +134,8 @@ keys:
     palette: [M-x]
     cancel: [C-g, ESC]
     send: [C-RET, s-RET, C-c C-c]
+    scroll-down: [PgDn]
+    scroll-up: [PgUp]
   # The Recently closed page at /closed.
   closed:
     next-row: [n, C-n, ↓]

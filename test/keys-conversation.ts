@@ -311,6 +311,20 @@ test("RET goes to the prompt box, C-c C-c sends, and ESC leaves the box", async 
   expect(await selected()).toEqual([(await blocks())[LAST - 1]]);
 });
 
+test("PgUp and PgDn in the prompt box scroll the conversation, and the focus and the selection stay", async () => {
+  const keys = await blocks();
+  await press("RET");
+  const bottom = await js<number>("scrollY");
+  await press("PgUp");
+  const moved = bottom - (await js<number>("scrollY"));
+  expect(Math.abs(moved - (await screenHeight()))).toBeLessThanOrEqual(1);
+  expect(await isFocused("#dock textarea")).toBe(true);
+  expect(await selected()).toEqual([keys[LAST]]);
+  await press("PgDn");
+  expect(await js<number>("scrollY")).toBe(bottom);
+  expect(await isFocused("#dock textarea")).toBe(true);
+});
+
 test("the prompt box grows with its text up to half the window, and shrinks when it empties", async () => {
   const fill = (text: string) =>
     js(`{

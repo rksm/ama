@@ -413,6 +413,16 @@ export const CONVERSATION = [
         label: "Send the prompt",
         keys: ["C-RET", "s-RET", "C-c C-c"],
       },
+      {
+        name: "scroll-down",
+        label: "Scroll the conversation one screen down",
+        keys: ["PgDn"],
+      },
+      {
+        name: "scroll-up",
+        label: "Scroll the conversation one screen up",
+        keys: ["PgUp"],
+      },
     ],
   },
 ] as const satisfies Table;
@@ -517,10 +527,17 @@ export function isKeySequence(sequence: string): boolean {
 /** The commands that keyboard.ts and lookup read as one key. */
 const ONE_KEY = ["prefix-argument", "help", "cancel"];
 
-/** Whether a key types in a text field: it has none of C-, M-, and s-, and it is not ESC. */
+/**
+ * Whether a key types a character in a text field: SPC or a printable
+ * character, without C-, M-, and s-. A named key such as RET or PgDn types
+ * none, so a section that applies in text fields may bind it.
+ */
 function typesText(key: string): boolean {
-  const modifiers = /^(?:C-)?(?:M-)?(?:S-)?(?:s-)?/.exec(key)?.[0] ?? "";
-  return key !== "ESC" && !/[CMs]-/.test(modifiers);
+  const bare = key.replace(/^S-/, "");
+  return (
+    bare === "SPC" ||
+    ([...bare].length === 1 && !Object.values(NAMED).includes(bare))
+  );
 }
 
 /**
@@ -532,8 +549,8 @@ function typesText(key: string): boolean {
  * - prefix-argument, help, or cancel bound to more than one key, since the
  *   lookup and the help read them as one key;
  * - a cancel key after the first key of a sequence, where it cancels;
- * - a first key that types text, in an "everywhere" or "panel" section,
- *   which apply in text fields.
+ * - a first key that types a character, such as x or SPC, in an
+ *   "everywhere" or "panel" section, which apply in text fields.
  */
 export function keyProblems(table: Table): string[] {
   // The contexts that apply together, as keyboard.ts picks them.
@@ -587,7 +604,7 @@ export function keyProblems(table: Table): string[] {
           );
         if (context !== "list" && typesText(first))
           found.add(
-            `"${sequence}" (${name}) applies in text fields, so it must start with C-, M-, s-, or ESC`,
+            `"${sequence}" (${name}) applies in text fields, so it must not start with a key that types a character`,
           );
       }
     }
