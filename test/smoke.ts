@@ -1,6 +1,6 @@
 // Smoke test against a throwaway Herdr session. Run it with `just smoke`.
 //
-// It starts `herdr --session hd-smoke-<pid> server` and runs the dashboard
+// It starts `herdr --session hd-smoke-<pid>-<n> server` and runs the dashboard
 // against it. It checks that a new workspace, a new agent, and an agent's
 // status change reach the SSE stream, and that prompt, keys, and focus reach
 // the agent through the dashboard's HTTP API. The test stops and deletes only

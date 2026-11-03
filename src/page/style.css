@@ -39,7 +39,7 @@
   --ansi-13: #8a6ee0;
   --ansi-14: #1a98a3;
   --ansi-15: #a09e96;
-  /* The selected row (see keys.ts). Both follow the theme's accent. */
+  /* The selected item (see keyboard.ts). Both follow the theme's accent. */
   --selected-bg: color-mix(in srgb, var(--accent) 12%, transparent);
   --selected-bar: var(--accent);
 }
@@ -353,16 +353,28 @@ tr.stale td,
 tr.offline td {
   color: var(--muted);
 }
-/* The selected row (see keys.ts): a light tint, and a bar in the accent
-   color on its left edge. A group header has its status mark there, so it
-   gets an outline instead. */
+/* The selected item on any page (see keyboard.ts): a light tint, and a bar
+   in the accent color on its left edge. */
+.selected {
+  background-image: linear-gradient(var(--selected-bg), var(--selected-bg));
+  box-shadow: inset 3px 0 var(--selected-bar);
+}
+/* A table row paints its cells over itself, so the cells carry the tint, and
+   the first cell the bar. */
+tr.selected {
+  background-image: none;
+  box-shadow: none;
+}
 tr.selected td {
   background-image: linear-gradient(var(--selected-bg), var(--selected-bg));
 }
-tr.agent.selected td:first-child {
+tr.selected td:first-child {
   box-shadow: inset 3px 0 var(--selected-bar);
 }
+/* The overview's group header has its status mark on its left edge, so it
+   gets an outline instead of the bar. */
 tr.group.selected td {
+  box-shadow: none;
   outline: 2px solid var(--selected-bar);
   outline-offset: -2px;
 }

@@ -1,8 +1,8 @@
-// The page's keys, in Emacs notation such as "C-x n s", "M-x", and "TAB":
-// the name of a keydown, the one binding table, the lookup of key sequences,
-// and the moves of the selected row. The help and the palette read the same
-// table, so they cannot drift from the keys. This module has no DOM code, so
-// tests can run it. See docs/keys.org.
+// The pages' keys, in Emacs notation such as "C-x n s", "M-x", and "TAB":
+// the name of a keydown, one binding table per page, the lookup of key
+// sequences, and the moves of the selected item. A page's help and palette
+// read its table, so they cannot drift from the keys. This module has no DOM
+// code, so tests can run it. keyboard.ts runs it on a page. See docs/keys.org.
 
 import { STATUS } from "../view/view.ts";
 
@@ -66,28 +66,60 @@ export function keyName(e: KeyPress, inTextField: boolean): string | undefined {
 }
 
 // ---------------------------------------------------------------------------
-// The binding table
+// The binding tables
 
 /**
- * Where a binding applies. "list": the focus is neither in the agent panel
- * nor in a text field. "panel": the focus is in the agent panel.
- * "everywhere": also in text fields and the panel. Modal dialogs handle
- * their own keys.
+ * Where a binding applies. "list": the focus is neither in the page's panel,
+ * such as the overview's agent panel, nor in a text field. "panel": the
+ * focus is in the panel. "everywhere": also in text fields and the panel.
+ * Modal dialogs handle their own keys.
  */
 export type Context = "list" | "panel" | "everywhere";
 
-interface Section {
+export interface Section {
   title: string;
   context: Context;
   commands: readonly { name: string; label: string; keys: readonly string[] }[];
 }
 
 /**
- * The bindings by section, in the help's order. A key is a sequence of key
- * names, such as "C-x n s". Each command has one label, which the help and the
- * palette show.
+ * A page's bindings by section, in the help's order. A key is a sequence of
+ * key names, such as "C-x n s". Each command has one label, which the help
+ * and the palette show.
  */
-export const SECTIONS = [
+export type Table = readonly Section[];
+
+/** The names of a table's commands. */
+export type Commands<T extends Table> = T[number]["commands"][number]["name"];
+
+/**
+ * The commands that keyboard.ts runs on every page. A table binds their keys
+ * by holding HELP and EVERYWHERE. A table that holds a "prefix-argument"
+ * command, as the overview's does, has C-u.
+ */
+export type SharedCommand = "help" | "palette" | "cancel" | "prefix-argument";
+
+export const HELP = {
+  name: "help",
+  label: "Show the keys",
+  keys: ["?"],
+} as const;
+
+export const EVERYWHERE = {
+  title: "Everywhere, also in text fields",
+  context: "everywhere",
+  commands: [
+    { name: "palette", label: "Command palette", keys: ["M-x"] },
+    {
+      name: "cancel",
+      label: "Cancel: a pending key, the panel, or the text field",
+      keys: ["C-g", "ESC"],
+    },
+  ],
+} as const satisfies Section;
+
+/** The overview's bindings. */
+export const OVERVIEW = [
   {
     title: "Moving",
     context: "list",
@@ -236,7 +268,7 @@ export const SECTIONS = [
     title: "Help and control",
     context: "list",
     commands: [
-      { name: "help", label: "Show the keys", keys: ["?"] },
+      HELP,
       {
         name: "prefix-argument",
         label: "Prefix argument: the next refresh forces, the next chip solos",
@@ -244,18 +276,7 @@ export const SECTIONS = [
       },
     ],
   },
-  {
-    title: "Everywhere, also in text fields",
-    context: "everywhere",
-    commands: [
-      { name: "palette", label: "Command palette", keys: ["M-x"] },
-      {
-        name: "cancel",
-        label: "Cancel: a pending key, the panel, or the text field",
-        keys: ["C-g", "ESC"],
-      },
-    ],
-  },
+  EVERYWHERE,
   {
     title: "In the agent panel",
     context: "panel",
@@ -269,29 +290,14 @@ export const SECTIONS = [
       { name: "previous-agent", label: "Previous agent", keys: ["M-p"] },
     ],
   },
-] as const satisfies readonly Section[];
-
-export type Command = (typeof SECTIONS)[number]["commands"][number]["name"];
-
-/** One row per key sequence. */
-const BINDINGS = (SECTIONS as readonly Section[]).flatMap(
-  ({ context, commands }) =>
-    commands.flatMap(({ name, label, keys }) =>
-      keys.map((sequence) => ({
-        sequence,
-        command: name as Command,
-        label,
-        context,
-      })),
-    ),
-);
+] as const satisfies Table;
 
 // ---------------------------------------------------------------------------
 // Key sequences
 
-export type Lookup =
+export type Lookup<C extends string> =
   /** Run the command. `arg` says whether the prefix argument C-u came first. */
-  | { type: "run"; command: Command; arg: boolean }
+  | { type: "run"; command: C; arg: boolean }
   /** Wait for the next key. `next` lists the keys that can follow. */
   | { type: "prefix"; next: { key: string; label: string }[] }
   /** C-g or ESC ended the pending keys. */
@@ -302,16 +308,28 @@ export type Lookup =
   | { type: "unbound" };
 
 /**
- * What a key does after the pending keys of a sequence, with the bindings of
- * the given contexts. The prefix argument C-u stays pending and goes to the
- * command after it.
+ * What a key does after the pending keys of a sequence, with the table's
+ * bindings of the given contexts. The prefix argument C-u stays pending and
+ * goes to the command after it.
  */
-export function lookup(
+export function lookup<T extends Table>(
+  table: T,
   pending: readonly string[],
   key: string,
   contexts: readonly Context[],
-): Lookup {
-  const bindings = BINDINGS.filter((b) => contexts.includes(b.context));
+): Lookup<Commands<T>> {
+  // One row per key sequence.
+  const bindings = table
+    .filter((s) => contexts.includes(s.context))
+    .flatMap(({ commands }) =>
+      commands.flatMap(({ name, label, keys }) =>
+        keys.map((sequence) => ({
+          sequence,
+          command: name as Commands<T>,
+          label,
+        })),
+      ),
+    );
   const commandOf = (keys: readonly string[]) =>
     bindings.find((b) => b.sequence === keys.join(" "))?.command;
   // C-g and ESC end a pending sequence, as C-g quits in Emacs.
@@ -341,17 +359,20 @@ export function lookup(
 }
 
 // ---------------------------------------------------------------------------
-// The selected row
+// The selected item
 
-/** A row of the table, as the selection sees it. */
+/**
+ * An item that a page can select, such as a row, as the selection sees it.
+ * keyboard.ts reads it from the item's data attributes.
+ */
 export interface ShownRow {
-  /** The row's data-key. */
+  /** The item's data-key. */
   key: string;
-  /** A group header, not an agent. */
+  /** A group header (data-header), such as on the overview. */
   header: boolean;
-  /** An agent that waits for Robert: its merged status is Blocked or Needs you. */
+  /** An agent that waits for Robert (data-waiting): its merged status is Blocked or Needs you. */
   waiting: boolean;
-  /** The key of the row's group. */
+  /** The key of the item's group (data-group). */
   group: string;
 }
 

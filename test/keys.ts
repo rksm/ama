@@ -1,12 +1,10 @@
-// Keyboard check of the page in headless Chrome. Run it with `just keys`.
+// Keyboard check of the overview in headless Chrome. Run it with `just keys`.
 //
-// It starts `herdr --session hd-keys-<pid> server` with two workspaces of two
-// stand-in agents each, runs the dashboard against it, and opens the page in
-// headless Chrome. Each test loads the page with the default settings, presses
-// keys over the DevTools protocol, and reads the DOM through the hooks that
-// docs/keys.org names. The test answers each POST /api/refresh itself, so no
-// Codex run starts. It closes only its own stand-in, and stops and deletes
-// only its own session.
+// It starts `herdr --session hd-keys-<pid>-<n> server` with two workspaces
+// of two stand-in agents each, runs the dashboard against it, and opens the
+// overview in headless Chrome (test/browser.ts). Each test loads the page
+// with the default settings, presses keys, and reads the DOM. It closes only
+// its own stand-in, and stops and deletes only its own session.
 //
 // The stand-ins come from runStandIn in test/session.ts. The test sets their
 // status with `herdr pane report-agent`.
@@ -20,8 +18,26 @@ import {
   test,
 } from "bun:test";
 import { join } from "node:path";
-import { startDashboard } from "../src/server/server.ts";
 import type { AgentsJson } from "../src/view/view.ts";
+import {
+  cdp,
+  focused,
+  isOpen,
+  js,
+  keysOf,
+  load,
+  press,
+  prevented,
+  refreshes,
+  selected,
+  startChrome,
+  startTestDashboard,
+  stopChrome,
+  text,
+  type,
+  until,
+  untilClipboard,
+} from "./browser.ts";
 import { testSession, waitFor } from "./session.ts";
 
 // The session's temp dir holds the dashboard's state and Chrome's profile.
@@ -31,190 +47,28 @@ const { herdr } = session;
 setDefaultTimeout(15_000);
 
 // ---------------------------------------------------------------------------
-// The DevTools protocol, over Bun's WebSocket
-
-let socket: WebSocket | undefined;
-let lastId = 0;
-const replies = new Map<
-  number,
-  (reply: { result?: unknown; error?: { message: string } }) => void
->();
-/** The page's DevTools session. Once it is set, every command goes to the page. */
-let page: string | undefined;
-/** The bodies of the POST /api/refresh requests that the page sent. */
-const refreshes: unknown[] = [];
-
-async function connect(url: string) {
-  const ws = new WebSocket(url);
-  ws.onmessage = (event) => {
-    const message = JSON.parse(String(event.data));
-    if (message.id) {
-      replies.get(message.id)?.(message);
-      replies.delete(message.id);
-    } else if (message.method === "Fetch.requestPaused") {
-      // A refresh stops here: record its body and answer as the server does.
-      const { requestId, request } = message.params;
-      refreshes.push(JSON.parse(request.postData));
-      cdp("Fetch.fulfillRequest", {
-        requestId,
-        responseCode: 202,
-        responseHeaders: [{ name: "Content-Type", value: "application/json" }],
-        body: btoa("{}"),
-      });
-    }
-  };
-  await new Promise((resolve, reject) => {
-    ws.onopen = resolve;
-    ws.onerror = reject;
-  });
-  socket = ws;
-}
-
-function cdp<T = unknown>(method: string, params: object = {}): Promise<T> {
-  if (!socket) throw new Error("Chrome is not connected");
-  const id = ++lastId;
-  socket.send(JSON.stringify({ id, method, params, sessionId: page }));
-  return new Promise((resolve, reject) => {
-    replies.set(id, ({ result, error }) =>
-      error
-        ? reject(new Error(`${method}: ${error.message}`))
-        : resolve(result as T),
-    );
-  });
-}
-
-/** Evaluates an expression in the page and returns its value. It awaits a promise. */
-async function js<T>(expression: string): Promise<T> {
-  const { result, exceptionDetails } = await cdp<{
-    result: { value: T };
-    exceptionDetails?: { text: string; exception?: { description?: string } };
-  }>("Runtime.evaluate", {
-    expression,
-    returnByValue: true,
-    awaitPromise: true,
-  });
-  if (exceptionDetails) {
-    throw new Error(
-      exceptionDetails.exception?.description ?? exceptionDetails.text,
-    );
-  }
-  return result.value;
-}
-
-/** Waits until an expression in the page is true. */
-const until = (expression: string) =>
-  waitFor(() => js<boolean>(expression), expression, 3_000);
-
-const MODIFIER = { M: 1, C: 2, S: 8 }; // Alt, Ctrl, Shift
-
-/** Keys besides letters and digits, as [key, code, keyCode]. */
-const KEYS: Record<string, [string, string, number]> = {
-  RET: ["Enter", "Enter", 13],
-  TAB: ["Tab", "Tab", 9],
-  ESC: ["Escape", "Escape", 27],
-  "<down>": ["ArrowDown", "ArrowDown", 40],
-  "<up>": ["ArrowUp", "ArrowUp", 38],
-  "<right>": ["ArrowRight", "ArrowRight", 39],
-  PgDn: ["PageDown", "PageDown", 34],
-  PgUp: ["PageUp", "PageUp", 33],
-  " ": [" ", "Space", 32],
-  "/": ["/", "Slash", 191],
-  "?": ["?", "Slash", 191],
-};
-
-function keyOf(name: string): [string, string, number] {
-  const known = KEYS[name];
-  if (known) return known;
-  const upper = name.toUpperCase();
-  if (/^[a-z]$/i.test(name)) return [name, `Key${upper}`, upper.charCodeAt(0)];
-  if (/^\d$/.test(name)) return [name, `Digit${name}`, name.charCodeAt(0)];
-  throw new Error(`no key "${name}"`);
-}
-
-/** Presses one key, such as "n", "N", "?", or "RET", with modifier bits. */
-async function pressKey(name: string, modifiers = 0) {
-  const [key, code, keyCode] = keyOf(name);
-  const bits = /^[A-Z?]$/.test(key) ? modifiers | MODIFIER.S : modifiers;
-  // A key types its character, unless Ctrl or Alt is down. Enter types "\r".
-  const typed = key === "Enter" ? "\r" : key.length === 1 ? key : undefined;
-  const text = bits & (MODIFIER.C | MODIFIER.M) ? undefined : typed;
-  const event = { key, code, windowsVirtualKeyCode: keyCode, modifiers: bits };
-  await cdp("Input.dispatchKeyEvent", {
-    ...event,
-    type: text ? "keyDown" : "rawKeyDown",
-    text,
-  });
-  await cdp("Input.dispatchKeyEvent", { ...event, type: "keyUp" });
-}
-
-/** Presses keys in Emacs notation, such as "n", "C-x n s", "M-x", or "S-TAB". */
-async function press(keys: string) {
-  for (const chord of keys.split(" ")) {
-    const parts = chord.split("-");
-    const name = parts.pop() ?? "";
-    let bits = 0;
-    for (const m of parts) bits |= MODIFIER[m as keyof typeof MODIFIER];
-    await pressKey(name, bits);
-  }
-}
-
-/** Types text into the focused field, one key per character. */
-async function type(text: string) {
-  for (const char of text) await pressKey(char);
-}
-
-// ---------------------------------------------------------------------------
-// The page, through the hooks in docs/keys.org
+// The overview
 
 /** The data-key of each row in order: "group <key>" or "agent local/<pane>". */
 const rows = () =>
   js<string[]>(
     `[...document.querySelectorAll("#rows tr[data-key]")].map((tr) => tr.dataset.key)`,
   );
-/** The data-key of each row that a selector matches. */
-const keysOf = (selector: string) =>
-  js<(string | undefined)[]>(
-    `[...document.querySelectorAll(${JSON.stringify(selector)})].map((tr) => tr.dataset.key)`,
-  );
-const selected = () => keysOf("#rows tr.selected");
 const agentKey = (pane: string) => `agent local/${pane}`;
 /** The pane IDs of the agent rows in order. */
 const agentPanes = async () =>
   (await rows())
     .filter((key) => key.startsWith("agent "))
     .map((key) => key.slice(agentKey("").length));
-const isOpen = (id: string) =>
-  js<boolean>(`document.getElementById("${id}")?.open ?? false`);
-const focused = () => js<string>("document.activeElement?.id ?? ''");
-const text = (selector: string) =>
-  js<string | null>(
-    `document.querySelector(${JSON.stringify(selector)})?.textContent ?? null`,
-  );
 // The agent panel's prompt box and result line (see src/page/agent-panel.ts).
 const PROMPT = "#panel textarea";
 const RESULT = "#panel .result";
 const rowOf = (pane: string) => `#rows tr[data-key="${agentKey(pane)}"]`;
-const untilClipboard = (text: string) =>
-  until(
-    `navigator.clipboard.readText().then((t) => t === ${JSON.stringify(text)})`,
-  );
 /** The text on a stand-in's screen, through the dashboard's API. */
 const screen = async (pane: string) => {
   const res = await fetch(new URL(`api/agents/local/${pane}/screen`, base));
   return ((await res.json()) as { text: string }).text;
 };
-
-/**
- * Presses one key and returns whether the page kept it from the browser. The
- * window listener runs after the page's own listener on document.
- */
-async function prevented(key: string): Promise<boolean> {
-  await js(
-    `addEventListener("keydown", (e) => { window.prevented = e.defaultPrevented; }, { once: true })`,
-  );
-  await press(key);
-  return js<boolean>("window.prevented");
-}
 
 /** Selects a row on a fresh page, where no row is selected yet. */
 async function select(key: string) {
@@ -227,8 +81,7 @@ async function select(key: string) {
 // ---------------------------------------------------------------------------
 // Setup
 
-let dashboard: Awaited<ReturnType<typeof startDashboard>> | undefined;
-let chrome: Bun.Subprocess | undefined;
+let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
 let base = "";
 /** The stand-ins' pane IDs. The test closes only `closable`. */
 const pane = { blocked: "", idle: "", other: "", closable: "" };
@@ -263,15 +116,7 @@ beforeAll(async () => {
     await session.runStandIn(id, "omp");
   }
 
-  dashboard = await startDashboard({
-    targets: [session.target],
-    port: 0,
-    staleDays: 7,
-    concurrency: 1,
-    stateDir: join(session.dir, "state"),
-    // No such file: the defaults.
-    configFile: join(session.dir, "config.yaml"),
-  });
+  dashboard = await startTestDashboard(session);
   base = dashboard.url.href;
   const view = async () =>
     (await (await fetch(new URL("api/agents", base))).json()) as AgentsJson;
@@ -288,54 +133,12 @@ beforeAll(async () => {
     "the blocked stand-in",
   );
 
-  // With port 0, Chrome picks a free port and writes it to this file.
-  // The back-forward cache would keep each page of an earlier test with its
-  // SSE stream open, and the seventh page would wait for a free connection.
-  const profile = join(session.dir, "chrome");
-  chrome = Bun.spawn(
-    [
-      "google-chrome",
-      "--headless=new",
-      "--remote-debugging-port=0",
-      `--user-data-dir=${profile}`,
-      "--disable-features=BackForwardCache",
-      "about:blank",
-    ],
-    { stdout: "ignore", stderr: "ignore" },
-  );
-  const portFile = Bun.file(join(profile, "DevToolsActivePort"));
-  await waitFor(
-    async () => (await portFile.text()).includes("/devtools/browser/"),
-    "Chrome",
-  );
-  const [port, path] = (await portFile.text()).split("\n");
-  await connect(`ws://127.0.0.1:${port}${path}`);
-  await cdp("Browser.grantPermissions", {
-    origin: dashboard.url.origin,
-    permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"],
-  });
-  const { targetId } = await cdp<{ targetId: string }>("Target.createTarget", {
-    url: "about:blank",
-  });
-  ({ sessionId: page } = await cdp<{ sessionId: string }>(
-    "Target.attachToTarget",
-    { targetId, flatten: true },
-  ));
-  // A headless page has no focus, and the clipboard works only with it.
-  await cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
-  await cdp("Fetch.enable", { patterns: [{ urlPattern: "*/api/refresh" }] });
+  await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
 }, 60_000);
 
 // Each test starts on a fresh page: default settings, no selection, all rows.
-// The detour through about:blank makes sure the checks read the new page.
 beforeEach(async () => {
-  await cdp("Page.navigate", { url: "about:blank" });
-  await until(`location.href === "about:blank"`);
-  await cdp("Storage.clearDataForOrigin", {
-    origin: new URL(base).origin,
-    storageTypes: "local_storage",
-  });
-  await cdp("Page.navigate", { url: base });
+  await load(base);
   // The close test runs last, so all four stand-ins are there.
   await until(
     `document.querySelectorAll('#rows tr[data-key^="agent "]').length === 4`,
@@ -343,9 +146,7 @@ beforeEach(async () => {
 });
 
 afterAll(async () => {
-  socket?.close();
-  chrome?.kill();
-  await chrome?.exited;
+  await stopChrome();
   await dashboard?.stop();
   await session.stop();
 }, 30_000); // `herdr server stop` may wait up to 15 s

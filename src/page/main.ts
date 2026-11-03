@@ -50,18 +50,18 @@ import {
   setByHand,
 } from "./html.ts";
 import {
-  type Command,
-  type Context,
-  keepSelection,
-  keyName,
-  lookup,
-  type Move,
-  move,
-  SECTIONS,
-  type ShownRow,
-} from "./keys.ts";
+  echo,
+  moveSelection,
+  type Run,
+  select,
+  selectedItem,
+  shownItems,
+  startKeys,
+  updateSelection,
+} from "./keyboard.ts";
+import { move, OVERVIEW } from "./keys.ts";
 import { moves } from "./motion.ts";
-import { openPalette, type PaletteEntry, paletteKey } from "./palette.ts";
+import { openPalette, type PaletteEntry } from "./palette.ts";
 import { refuseFrame, SAVED_VIEW, showMaxWidth, showTheme } from "./start.ts";
 
 refuseFrame();
@@ -289,7 +289,7 @@ function groupHtml({ key, label, rows }: RowGroup, open: boolean): string {
     rows[0]?.status ?? "unsummarized",
   );
   const toggle = `<button type="button" class="group-toggle" data-act="toggle" data-id="${esc(key)}" aria-expanded="${open}" title="Collapse or expand. Alt-click: all groups.">${esc(label)}</button>`;
-  return `<tr class="group" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}"><td colspan="7"><span class="mark s-${first}" aria-hidden="true"></span>${toggle}<span class="meta">${counts}</span>${view.group === "workspace" ? workspaceHtml(rows[0]) : ""}</td></tr>`;
+  return `<tr class="group" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="7"><span class="mark s-${first}" aria-hidden="true"></span>${toggle}<span class="meta">${counts}</span>${view.group === "workspace" ? workspaceHtml(rows[0]) : ""}</td></tr>`;
 }
 
 /** The workspace's AI line and its Refresh button, in its group header. */
@@ -464,9 +464,7 @@ function render(animate = false): void {
     byId("rows").querySelector<HTMLElement>(selector)?.focus();
   }
   placeStatusMenu();
-  const rows = shownRows();
-  select(keepSelection(shown, rows, selected));
-  shown = rows;
+  updateSelection();
   shownGroups = table.groups;
   updatePanel();
 
@@ -700,9 +698,6 @@ function updatePanel(): void {
 
 byId("rows").addEventListener("click", (e) => {
   const target = e.target as Element;
-  // A click on a row, or on a button in it, selects the row, so the keys go on from there.
-  const tr = target.closest<HTMLElement>("tr[data-key]");
-  if (tr) select(tr.dataset.key);
   const button = target.closest<HTMLElement>("button[data-act]");
   const { act: action, machine, pane, workspace } = button?.dataset ?? {};
   // A click anywhere on a group header, except on its Refresh button, collapses or expands the group.
@@ -930,54 +925,22 @@ async function refresh(request: object, force = false): Promise<void> {
 byId("panel-close").addEventListener("click", closePanel);
 
 // ---------------------------------------------------------------------------
-// Keys. keys.ts holds the binding table and the rules, and this part runs
-// the commands. The page keeps one selected row. It takes a key only where
-// the table binds it, so every other key keeps its browser meaning.
+// Keys. keys.ts holds the binding table OVERVIEW, keyboard.ts runs the keys
+// and the selection, and this part runs the overview's commands. The selected
+// item is a row: an agent or a group header.
 
-/** The selected row's data-key. */
-let selected: string | undefined;
-/** The rows and the groups of the last render. */
-let shown: ShownRow[] = [];
+/** The groups of the last render. */
 let shownGroups: RowGroup[] = [];
-/** The keys so far of an unfinished sequence, such as ["C-x", "n"]. */
-let pending: string[] = [];
-let echoTimer: ReturnType<typeof setTimeout> | undefined;
-
-/** The rows that the table shows, as rowHtml and groupHtml mark them. */
-function shownRows(): ShownRow[] {
-  return [...byId("rows").querySelectorAll<HTMLElement>("tr[data-key]")].map(
-    (tr) => ({
-      key: tr.dataset.key ?? "",
-      header: tr.classList.contains("group"),
-      waiting: "waiting" in tr.dataset,
-      group: tr.dataset.group ?? "",
-    }),
-  );
-}
-
-/** Selects a row. After a key move, `scroll` brings it into view. */
-function select(key: string | undefined, scroll = false): void {
-  selected = key;
-  for (const tr of byId("rows").querySelectorAll<HTMLElement>("tr[data-key]")) {
-    const on = tr.dataset.key === key;
-    tr.classList.toggle("selected", on);
-    if (on) tr.setAttribute("aria-current", "true");
-    else tr.removeAttribute("aria-current");
-    if (on && scroll) tr.scrollIntoView({ block: "nearest" });
-  }
-}
-
-const selectedRow = () => shown.find((r) => r.key === selected);
 
 function selectedAgent(): Row | undefined {
   return shownGroups
     .flatMap((g) => g.rows)
-    .find((r) => agentKey(r) === selected);
+    .find((r) => agentKey(r) === selectedItem()?.key);
 }
 
 /** For a selected workspace header, the first agent of its workspace. */
 function selectedWorkspaceHeader(): Row | undefined {
-  const row = selectedRow();
+  const row = selectedItem();
   if (!row?.header || view.group !== "workspace") return undefined;
   return shownGroups.find((g) => g.key === row.group)?.rows[0];
 }
@@ -995,28 +958,12 @@ function setSelectedStatus(status: ManualStatus): void {
 }
 
 /**
- * Moves the selection. It also takes the focus off a focused button, so the
- * next RET acts on the selected row.
- */
-function moveSelection(how: Move): void {
-  // One screen is the rows in view now, less one, which stays in view.
-  const inView = [...byId("rows").querySelectorAll("tr[data-key]")].filter(
-    (tr) => {
-      const { top, bottom } = tr.getBoundingClientRect();
-      return bottom > 0 && top < innerHeight;
-    },
-  ).length;
-  select(move(shown, selected, how, Math.max(1, inView - 1)), true);
-  (document.activeElement as HTMLElement | null)?.blur();
-}
-
-/**
  * Folds (true), unfolds (false), or toggles (undefined) the selected row's
  * group, and selects the group's header.
  */
 function foldGroup(fold?: boolean): void {
-  const row = selectedRow();
-  const header = shown.find((r) => r.header && r.group === row?.group);
+  const row = selectedItem();
+  const header = shownItems().find((r) => r.header && r.group === row?.group);
   if (!header) {
     echo(row ? "This view has no groups" : "No row selected");
     return;
@@ -1053,8 +1000,8 @@ function stepPanel(how: "next-agent" | "previous-agent"): void {
     return;
   }
   const from = `agent ${panel.machine}/${panel.pane}`;
-  const to = move(shown, from, how, 1);
-  if (!shown.some((r) => r.key === from))
+  const to = move(shownItems(), from, how, 1);
+  if (!shownItems().some((r) => r.key === from))
     echo("The panel's agent is not in the list");
   else if (to === from)
     echo(how === "next-agent" ? "No next agent" : "No previous agent");
@@ -1064,8 +1011,8 @@ function stepPanel(how: "next-agent" | "previous-agent"): void {
   }
 }
 
-/** What each command of the binding table does. `arg` is the prefix argument C-u. */
-const RUN: Record<Command, (arg: boolean) => void> = {
+/** What each of the overview's commands does. `arg` is the prefix argument C-u. */
+const RUN: Run<typeof OVERVIEW> = {
   "next-row": () => moveSelection("next-row"),
   "previous-row": () => moveSelection("previous-row"),
   "next-group": () => moveSelection("next-group"),
@@ -1080,7 +1027,9 @@ const RUN: Record<Command, (arg: boolean) => void> = {
 
   "toggle-fold": () => foldGroup(),
   "toggle-fold-all": () => {
-    const groups = shown.filter((r) => r.header).map((r) => r.group);
+    const groups = shownItems()
+      .filter((r) => r.header)
+      .map((r) => r.group);
     if (!groups.length) return echo("This view has no groups");
     const others = view.collapsed.filter((g) => !groups.includes(g));
     const allFolded = groups.every((g) => view.collapsed.includes(g));
@@ -1089,16 +1038,16 @@ const RUN: Record<Command, (arg: boolean) => void> = {
   },
   fold: () => {
     // On an agent, ← goes to its group header, as in a tree.
-    if (selectedRow()?.header === false) moveSelection("group-header");
+    if (selectedItem()?.header === false) moveSelection("group-header");
     else foldGroup(true);
   },
   unfold: () => {
     // On an agent, → does nothing.
-    if (selectedRow()?.header !== false) foldGroup(false);
+    if (selectedItem()?.header !== false) foldGroup(false);
   },
 
   open: () => {
-    if (selectedRow()?.header) foldGroup();
+    if (selectedItem()?.header) foldGroup();
     else withAgent((r) => openPanel(r.target.id, r.agent.herdr.pane_id));
   },
   focus: () => withAgent((r) => focusAgent(r.target.id, r.agent.herdr.pane_id)),
@@ -1114,7 +1063,8 @@ const RUN: Record<Command, (arg: boolean) => void> = {
         { scope: "workspace", machine: workspace.target.id, workspace_id },
         force,
       );
-    } else if (selected) echo("Only agents and workspace headers refresh");
+    } else if (selectedItem())
+      echo("Only agents and workspace headers refresh");
     else echo("No row selected");
   },
   "status-needs_you": () => setSelectedStatus("needs_you"),
@@ -1158,16 +1108,6 @@ const RUN: Record<Command, (arg: boolean) => void> = {
   "chip-unsummarized": (solo) => toggleChip("unsummarized", solo),
   search: () => byId("q").focus(),
 
-  help: () => helpDialog.showModal(),
-  // The lookup keeps C-u pending for the command after it, so it never runs.
-  "prefix-argument": () => {},
-  palette: () => openPalette(paletteEntries(), "M-x"),
-  cancel: () => {
-    const focus = document.activeElement;
-    if (panel) closePanel();
-    else if (focus instanceof HTMLElement && isTextField(focus)) focus.blur();
-  },
-
   send: () => agentPanel.send(),
   "next-agent": () => stepPanel("next-agent"),
   "previous-agent": () => stepPanel("previous-agent"),
@@ -1178,22 +1118,11 @@ const copyButtonOf = (act: "copy-pane" | "copy-session") =>
   byId("rows").querySelector<HTMLElement>(`tr.selected [data-act="${act}"]`);
 
 /**
- * M-x: every command, then one entry per choice of the settings without keys
- * of their own, and the Recently closed page.
+ * The palette's entries after the commands: one per choice of the settings
+ * without keys of their own, and the Recently closed page.
  */
 function paletteEntries(): PaletteEntry[] {
   const entries: PaletteEntry[] = [];
-  for (const { commands } of SECTIONS) {
-    for (const { name, label, keys } of commands) {
-      // C-u changes the next key, and the palette has no next key.
-      if (name === "prefix-argument") continue;
-      entries.push({
-        label,
-        keys: keys.join(", "),
-        run: () => RUN[name](false),
-      });
-    }
-  }
   // The toolbar's selects and switches. A choice works as if Robert made it
   // there. Names keep their case; the other choices read as plain words, such
   // as "Group by status" and "Theme: dark".
@@ -1205,14 +1134,14 @@ function paletteEntries(): PaletteEntry[] {
     theme: "Theme: ",
   };
   for (const [id, setting] of Object.entries(selects)) {
-    const select = byId<HTMLSelectElement>(id);
+    const field = byId<HTMLSelectElement>(id);
     const names = id === "machine" || id === "workspace";
-    for (const option of select.options) {
+    for (const option of field.options) {
       entries.push({
         label: setting + (names ? option.text : option.text.toLowerCase()),
         run: () => {
-          select.value = option.value;
-          select.dispatchEvent(new Event("change"));
+          field.value = option.value;
+          field.dispatchEvent(new Event("change"));
         },
       });
     }
@@ -1260,121 +1189,25 @@ function paletteEntries(): PaletteEntry[] {
   return entries;
 }
 
-/** Whether keys in the element type text: a text-like input, a textarea, a select, or editable content. */
-function isTextField(el: Element | null): boolean {
-  return (
-    el instanceof HTMLElement &&
-    (el.matches("input:not([type=checkbox]), textarea, select") ||
-      el.isContentEditable)
-  );
-}
-
-/** The contexts of the bindings that apply where the focus is (see Context). */
-function keyContexts(): Context[] {
-  const focus = document.activeElement;
-  if (byId("panel").contains(focus)) return ["panel", "everywhere"];
-  if (isTextField(focus)) return ["everywhere"];
-  return ["list", "everywhere"];
-}
-
-/** Whether text is selected, in the focused field or on the page. */
-function hasSelectedText(): boolean {
-  const focus = document.activeElement;
-  if (focus instanceof HTMLInputElement || focus instanceof HTMLTextAreaElement)
-    return focus.selectionStart !== focus.selectionEnd;
-  return !(document.getSelection()?.isCollapsed ?? true);
-}
-
-/** Shows a reply in the echo area for a few seconds, or with `stay`, until the next text. */
-function echo(text: string, stay = false): void {
-  const area = byId("echo");
-  area.textContent = text;
-  clearTimeout(echoTimer);
-  if (!stay) echoTimer = setTimeout(() => (area.textContent = ""), 3000);
-}
-
-const helpDialog = byId<HTMLDialogElement>("help");
-const paletteDialog = byId<HTMLDialogElement>("palette");
-
-/** The keys of the open modal dialog. Returns whether the dialog took the key. */
-function modalKey(name: string): boolean {
-  if (closeDialog.open) {
+startKeys({
+  table: OVERVIEW,
+  run: RUN,
+  items: "#rows tr[data-key]",
+  panel: byId("panel"),
+  closePanel: () => {
+    if (!panel) return false;
+    closePanel();
+    return true;
+  },
+  // The Close dialog: y closes, n and C-g cancel.
+  dialogKey: (name) => {
     const answer =
       name === "y" ? "close" : name === "n" || name === "C-g" ? "cancel" : "";
     if (answer) closeDialog.close(answer);
     return answer !== "";
-  }
-  if (paletteDialog.open) return paletteKey(name);
-  // The help is open.
-  if (name !== "?" && name !== "C-g") return false;
-  helpDialog.close();
-  return true;
-}
-
-document.addEventListener("keydown", (e) => {
-  // A key that a part of the page handled itself stays handled, such as
-  // C-RET and s-RET in the prompt box of agent-panel.ts.
-  if (e.defaultPrevented) return;
-  const name = keyName(e, isTextField(document.activeElement));
-  if (!name) return;
-  // The open status menu keeps all its keys. The browser closes it on ESC.
-  if (statusMenu.matches(":popover-open")) return;
-  // A modal dialog takes only its own keys. ESC stays with the browser, which closes the dialog.
-  if (closeDialog.open || paletteDialog.open || helpDialog.open) {
-    if (modalKey(name)) e.preventDefault();
-    return;
-  }
-  const contexts = keyContexts();
-  // A button that TAB reached in a row selects that row, so the keys act
-  // where the focus ring is.
-  const row =
-    document.activeElement?.closest<HTMLElement>("#rows tr[data-key]");
-  if (row) select(row.dataset.key);
-  if (!pending.length) {
-    // C-c copies selected text. Only without a selection does it start C-c C-c.
-    if (name === "C-c" && hasSelectedText()) return;
-    // A focused button, link, or checkbox in the list keeps these keys, so
-    // the keyboard can still press it and move on from it.
-    const control = document.activeElement !== document.body;
-    if (
-      control &&
-      contexts.includes("list") &&
-      ["RET", "SPC", "TAB", "S-TAB"].includes(name)
-    )
-      return;
-  }
-  const found = lookup(pending, name, contexts);
-  if (found.type === "unbound") return;
-  e.preventDefault();
-  const keys = [...pending, name];
-  pending = found.type === "prefix" ? keys : [];
-  if (found.type === "prefix") {
-    const next = found.next.map((n) => `${n.key} ${n.label}`);
-    echo([`${keys.join(" ")}-`, ...next].join("   "), true);
-  } else if (found.type === "quit") echo("Quit");
-  else if (found.type === "undefined") echo(`${keys.join(" ")} is undefined`);
-  else {
-    echo("");
-    RUN[found.command](found.arg);
-  }
+  },
+  paletteEntries,
+  helpNote: "In the Close dialog, y closes and n cancels.",
 });
-
-// The help shows the binding table, so it lists every key the page takes.
-byId("help-sections").innerHTML = SECTIONS.map(({ title, commands }) => {
-  const items = commands.map(
-    ({ label, keys }) =>
-      `<dt>${keys.map((k) => `<kbd>${esc(k)}</kbd>`).join(" ")}</dt><dd>${esc(label)}</dd>`,
-  );
-  return `<section><h3>${esc(title)}</h3><dl>${items.join("")}</dl></section>`;
-}).join("");
-
-// The selection's bar turns gray while the keys go elsewhere (see style.css).
-const markKeyFocus = () =>
-  document.body.classList.toggle(
-    "keys-elsewhere",
-    !keyContexts().includes("list"),
-  );
-document.addEventListener("focusin", markKeyFocus);
-document.addEventListener("focusout", markKeyFocus);
 
 render();

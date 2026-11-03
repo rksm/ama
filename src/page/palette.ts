@@ -1,7 +1,8 @@
 // The command palette: a modal dialog with a field and a list of entries.
 // Typed words narrow the list (see matchesWords), and keys pick the entry to
-// run. M-x fills it with the commands and the settings, and "o" with the
-// links of an agent's summary.
+// run. M-x fills it with the page's commands and settings (keyboard.ts), and
+// the overview's "o" with the links of an agent's summary. This module adds
+// the dialog to the page, so no page holds its markup.
 
 import { matchesWords } from "./keys.ts";
 
@@ -12,9 +13,18 @@ export interface PaletteEntry {
   run: () => void;
 }
 
-const dialog = document.getElementById("palette") as HTMLDialogElement;
-const input = document.getElementById("palette-input") as HTMLInputElement;
-const list = document.getElementById("palette-list") as HTMLUListElement;
+export const paletteDialog = document.createElement("dialog");
+paletteDialog.id = "palette";
+paletteDialog.className = "modal palette";
+paletteDialog.setAttribute("aria-label", "Command palette");
+// ARIA in HTML allows a listbox on ul, and the entries are li.
+paletteDialog.innerHTML = `
+  <input id="palette-input" role="combobox" aria-controls="palette-list" aria-expanded="true"
+    aria-autocomplete="list" autocomplete="off" autofocus />
+  <ul id="palette-list" role="listbox"></ul>`;
+document.body.append(paletteDialog);
+const input = paletteDialog.querySelector("input") as HTMLInputElement;
+const list = paletteDialog.querySelector("ul") as HTMLUListElement;
 
 let entries: PaletteEntry[] = [];
 /** The entries that match the typed words, in the list's order. */
@@ -27,7 +37,7 @@ export function openPalette(all: PaletteEntry[], placeholder: string): void {
   input.value = "";
   input.placeholder = placeholder;
   showMatching();
-  dialog.showModal();
+  paletteDialog.showModal();
 }
 
 function showMatching(): void {
@@ -64,12 +74,12 @@ function activate(index: number): void {
 
 function run(entry: PaletteEntry): void {
   // Closing first gives the focus back, so the entry acts where Robert was.
-  dialog.close();
+  paletteDialog.close();
   entry.run();
 }
 // With no element to give the focus back to, the browser moves it off the
 // closed field only at its next rendering. Until then, keys would go there.
-dialog.addEventListener("close", () => input.blur());
+paletteDialog.addEventListener("close", () => input.blur());
 
 /** One page of the list: the entries in view, less one, which stays in view. */
 function page(): number {
@@ -94,7 +104,7 @@ export function paletteKey(name: string): boolean {
   else if (name === "RET") {
     const entry = matching[active];
     if (entry) run(entry);
-  } else if (name === "C-g") dialog.close();
+  } else if (name === "C-g") paletteDialog.close();
   else return false;
   return true;
 }

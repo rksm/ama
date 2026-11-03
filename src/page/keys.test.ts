@@ -7,8 +7,9 @@ import {
   lookup,
   matchesWords,
   move,
-  SECTIONS,
+  OVERVIEW,
   type ShownRow,
+  type Table,
 } from "./keys.ts";
 
 const press = (key: string, mods: Partial<KeyPress> = {}): KeyPress => ({
@@ -88,29 +89,36 @@ describe("keyName", () => {
   });
 });
 
-describe("the binding table", () => {
-  // The contexts that apply together, as the page picks them.
+describe("the binding tables", () => {
+  // Each page's table. A new page's table goes here too.
+  const TABLES: Record<string, Table> = { OVERVIEW };
+  // The contexts that apply together, as keyboard.ts picks them.
   const ACTIVE: Context[][] = [
     ["list", "everywhere"],
     ["panel", "everywhere"],
   ];
 
-  test("no sequence is bound twice, or starts another, where both apply", () => {
-    for (const contexts of ACTIVE) {
-      const sequences = SECTIONS.filter((s) =>
-        contexts.includes(s.context),
-      ).flatMap((s) => s.commands.flatMap((c) => [...c.keys]));
-      expect(new Set(sequences).size).toBe(sequences.length);
-      for (const a of sequences) {
-        expect(sequences.filter((b) => b.startsWith(`${a} `))).toEqual([]);
+  for (const [page, table] of Object.entries(TABLES)) {
+    test(`${page}: no sequence is bound twice, or starts another, where both apply`, () => {
+      for (const contexts of ACTIVE) {
+        const sequences = table
+          .filter((s) => contexts.includes(s.context))
+          .flatMap((s) => s.commands.flatMap((c) => [...c.keys]));
+        expect(new Set(sequences).size).toBe(sequences.length);
+        for (const a of sequences) {
+          expect(sequences.filter((b) => b.startsWith(`${a} `))).toEqual([]);
+        }
       }
-    }
-  });
+    });
 
-  test("every command has its own name", () => {
-    const names = SECTIONS.flatMap((s) => s.commands.map((c) => c.name));
-    expect(new Set(names).size).toBe(names.length);
-  });
+    test(`${page}: every command has its own name, and the shared ones are there`, () => {
+      const names = table.flatMap((s) => s.commands.map((c) => c.name));
+      expect(new Set(names).size).toBe(names.length);
+      expect(names).toEqual(
+        expect.arrayContaining(["help", "palette", "cancel"]),
+      );
+    });
+  }
 });
 
 describe("lookup", () => {
@@ -119,12 +127,12 @@ describe("lookup", () => {
   const TEXT: Context[] = ["everywhere"];
 
   test("a bound key runs its command", () => {
-    expect(lookup([], "n", LIST)).toEqual({
+    expect(lookup(OVERVIEW, [], "n", LIST)).toEqual({
       type: "run",
       command: "next-row",
       arg: false,
     });
-    expect(lookup([], "M-x", TEXT)).toEqual({
+    expect(lookup(OVERVIEW, [], "M-x", TEXT)).toEqual({
       type: "run",
       command: "palette",
       arg: false,
@@ -132,74 +140,97 @@ describe("lookup", () => {
   });
 
   test("a key means what its context says", () => {
-    expect(lookup([], "M-n", LIST)).toMatchObject({ command: "next-group" });
-    expect(lookup([], "M-n", PANEL)).toMatchObject({ command: "next-agent" });
-    expect(lookup([], "C-↓", LIST)).toMatchObject({ command: "next-group" });
-    expect(lookup([], "C-↑", LIST)).toMatchObject({
+    expect(lookup(OVERVIEW, [], "M-n", LIST)).toMatchObject({
+      command: "next-group",
+    });
+    expect(lookup(OVERVIEW, [], "M-n", PANEL)).toMatchObject({
+      command: "next-agent",
+    });
+    expect(lookup(OVERVIEW, [], "C-↓", LIST)).toMatchObject({
+      command: "next-group",
+    });
+    expect(lookup(OVERVIEW, [], "C-↑", LIST)).toMatchObject({
       command: "previous-group",
     });
     // Text fields and the panel keep Ctrl+arrow's own moves.
-    expect(lookup([], "C-↓", TEXT)).toEqual({ type: "unbound" });
-    expect(lookup([], "C-↑", PANEL)).toEqual({ type: "unbound" });
-    expect(lookup([], "n", TEXT)).toEqual({ type: "unbound" });
-    expect(lookup([], "TAB", PANEL)).toEqual({ type: "unbound" });
+    expect(lookup(OVERVIEW, [], "C-↓", TEXT)).toEqual({ type: "unbound" });
+    expect(lookup(OVERVIEW, [], "C-↑", PANEL)).toEqual({ type: "unbound" });
+    expect(lookup(OVERVIEW, [], "n", TEXT)).toEqual({ type: "unbound" });
+    expect(lookup(OVERVIEW, [], "TAB", PANEL)).toEqual({ type: "unbound" });
   });
 
   test("a key that starts no binding stays with the browser", () => {
-    expect(lookup([], "C-f", LIST)).toEqual({ type: "unbound" });
-    expect(lookup([], "s-c", PANEL)).toEqual({ type: "unbound" });
+    expect(lookup(OVERVIEW, [], "C-f", LIST)).toEqual({ type: "unbound" });
+    expect(lookup(OVERVIEW, [], "s-c", PANEL)).toEqual({ type: "unbound" });
     // C-c copies in the list. Only the panel has C-c C-c.
-    expect(lookup([], "C-c", LIST)).toEqual({ type: "unbound" });
+    expect(lookup(OVERVIEW, [], "C-c", LIST)).toEqual({ type: "unbound" });
     // S starts setting a status by hand. Plain s stays free.
-    expect(lookup([], "s", LIST)).toEqual({ type: "unbound" });
+    expect(lookup(OVERVIEW, [], "s", LIST)).toEqual({ type: "unbound" });
   });
 
   test("a prefix waits, and lists the keys that can follow", () => {
-    expect(lookup([], "C-x", LIST)).toEqual({
+    expect(lookup(OVERVIEW, [], "C-x", LIST)).toEqual({
       type: "prefix",
       next: [{ key: "n", label: "+prefix" }],
     });
-    expect(lookup(["C-x"], "n", LIST)).toEqual({
+    expect(lookup(OVERVIEW, ["C-x"], "n", LIST)).toEqual({
       type: "prefix",
       next: [
         { key: "s", label: "Narrow to the row's workspace" },
         { key: "w", label: "Widen: all machines and workspaces, no search" },
       ],
     });
-    expect(lookup(["C-x", "n"], "s", LIST)).toMatchObject({
+    expect(lookup(OVERVIEW, ["C-x", "n"], "s", LIST)).toMatchObject({
       command: "narrow",
     });
-    expect(lookup([], "C-c", PANEL)).toMatchObject({ type: "prefix" });
-    expect(lookup(["C-c"], "C-c", PANEL)).toMatchObject({ command: "send" });
-    expect(lookup([], "s-RET", PANEL)).toMatchObject({ command: "send" });
+    expect(lookup(OVERVIEW, [], "C-c", PANEL)).toMatchObject({
+      type: "prefix",
+    });
+    expect(lookup(OVERVIEW, ["C-c"], "C-c", PANEL)).toMatchObject({
+      command: "send",
+    });
+    expect(lookup(OVERVIEW, [], "s-RET", PANEL)).toMatchObject({
+      command: "send",
+    });
   });
 
   test("a pending prefix and a key that binds nothing are undefined", () => {
-    expect(lookup(["C-x"], "z", LIST)).toEqual({ type: "undefined" });
-    expect(lookup(["t"], "q", LIST)).toEqual({ type: "undefined" });
+    expect(lookup(OVERVIEW, ["C-x"], "z", LIST)).toEqual({ type: "undefined" });
+    expect(lookup(OVERVIEW, ["t"], "q", LIST)).toEqual({ type: "undefined" });
   });
 
   test("C-g and ESC quit a pending sequence", () => {
-    expect(lookup(["C-x", "n"], "C-g", LIST)).toEqual({ type: "quit" });
-    expect(lookup(["C-u"], "ESC", LIST)).toEqual({ type: "quit" });
-    expect(lookup([], "ESC", LIST)).toMatchObject({ command: "cancel" });
+    expect(lookup(OVERVIEW, ["C-x", "n"], "C-g", LIST)).toEqual({
+      type: "quit",
+    });
+    expect(lookup(OVERVIEW, ["C-u"], "ESC", LIST)).toEqual({ type: "quit" });
+    expect(lookup(OVERVIEW, [], "ESC", LIST)).toMatchObject({
+      command: "cancel",
+    });
   });
 
   test("C-u waits and goes to the command after it", () => {
-    expect(lookup([], "C-u", LIST)).toEqual({ type: "prefix", next: [] });
-    expect(lookup(["C-u"], "g", LIST)).toEqual({
+    expect(lookup(OVERVIEW, [], "C-u", LIST)).toEqual({
+      type: "prefix",
+      next: [],
+    });
+    expect(lookup(OVERVIEW, ["C-u"], "g", LIST)).toEqual({
       type: "run",
       command: "refresh-all",
       arg: true,
     });
-    expect(lookup(["C-u"], "t", LIST)).toMatchObject({ type: "prefix" });
-    expect(lookup(["C-u", "t"], "b", LIST)).toEqual({
+    expect(lookup(OVERVIEW, ["C-u"], "t", LIST)).toMatchObject({
+      type: "prefix",
+    });
+    expect(lookup(OVERVIEW, ["C-u", "t"], "b", LIST)).toEqual({
       type: "run",
       command: "chip-blocked",
       arg: true,
     });
-    expect(lookup(["C-u"], "C-u", LIST)).toEqual({ type: "undefined" });
-    expect(lookup(["C-u"], "z", LIST)).toEqual({ type: "undefined" });
+    expect(lookup(OVERVIEW, ["C-u"], "C-u", LIST)).toEqual({
+      type: "undefined",
+    });
+    expect(lookup(OVERVIEW, ["C-u"], "z", LIST)).toEqual({ type: "undefined" });
   });
 });
 

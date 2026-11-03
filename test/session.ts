@@ -1,5 +1,5 @@
 // A throwaway Herdr session for the tests that run against a real Herdr:
-// test/smoke.ts and test/keys.ts.
+// test/smoke.ts and the key checks, test/keys*.ts.
 //
 // Every command names the session with --session, which wins over the
 // HERDR_* variables. As a second guard, the just recipes start these tests
@@ -29,9 +29,13 @@ export async function waitFor(
   throw new Error(`timed out waiting for ${what}`);
 }
 
+/** Counts the sessions of this process, so each one has its own name. */
+let sessions = 0;
+
 /**
- * The session `hd-<recipe>-<pid>` for the test that `just <recipe>` runs, and
- * a temp dir for the test's files. start() starts the session's server.
+ * The session `hd-<recipe>-<pid>-<n>` for a test that `just <recipe>` runs,
+ * and a temp dir for the test's files. One run of `just keys` runs several
+ * test files in one process, and n tells their sessions apart. start() starts the session's server.
  * stop() stops it, deletes the session, and removes the temp dir. It may take
  * up to 15 s, since `herdr server stop` may wait that long.
  */
@@ -44,7 +48,7 @@ export function testSession(recipe: string) {
       `run this test with \`just ${recipe}\`; it got ${inherited.join(", ")}`,
     );
   }
-  const name = `hd-${recipe}-${process.pid}`;
+  const name = `hd-${recipe}-${process.pid}-${++sessions}`;
   const target = localTarget(name);
   const dir = mkdtempSync(join(tmpdir(), `${name}-`));
   let server: Bun.Subprocess | undefined;
