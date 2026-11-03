@@ -40,7 +40,7 @@ export interface Config {
   };
   /** The keys section: for each page, the commands that it rebinds. The others keep their keys. */
   keys: Record<Page, KeyConfig>;
-  /** The command that runs after a focus from a browser on this machine (see actions.ts). Empty for none. */
+  /** The command that runs after each focus (see actions.ts). Empty for none. */
   focusHook: string[];
 }
 

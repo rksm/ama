@@ -5,9 +5,9 @@
 //   dialog, and for agents without a transcript
 // - POST prompt {text}: type a prompt and press Enter
 // - POST keys {keys}: send keys, such as ["down", "enter"]
-// - POST focus: show the pane in the Herdr client. From a browser on this
-//   machine, config.yaml's focus-hook runs next, such as a script that
-//   brings the terminal with the Herdr client to the front
+// - POST focus: show the pane in the Herdr client, then run config.yaml's
+//   focus-hook, such as a script that brings the terminal with the Herdr
+//   client to the front
 // - GET  close: who the agent is now, and what closing it takes with it
 // - POST close {agent, session, tab, workspace}: close the agent's pane, if
 //   closing it still takes just what the confirmation named
@@ -25,7 +25,7 @@ import {
 } from "../herdr/client.ts";
 import { sshTarget } from "../herdr/targets.ts";
 import { findMachine } from "../view/view.ts";
-import { checkAction, errorResponse, fromThisMachine } from "./checks.ts";
+import { checkAction, errorResponse } from "./checks.ts";
 import type { Cleaner } from "./cleanup.ts";
 import { codexOptions, SUMMARIES_OFF } from "./refresh.ts";
 import type { AgentView, Store } from "./state.ts";
@@ -127,9 +127,7 @@ export async function handleAgentRequest(
   if (action === "focus")
     return callHerdr(async () => {
       await client.focusAgent(target, pane);
-      // A browser on another machine sits in front of another terminal.
-      if (fromThisMachine(req))
-        await runFocusHook(store.getConfig().focusHook, target);
+      await runFocusHook(store.getConfig().focusHook, target);
     });
   if (action === "cancel-cleanup") {
     cleaner.cancel(target.id, pane);

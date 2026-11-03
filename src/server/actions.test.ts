@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CleanupState } from "../ai/summary.ts";
@@ -118,12 +118,7 @@ function setup() {
     },
   });
 
-  async function send(
-    url: string,
-    body?: unknown,
-    method = "POST",
-    headers: Record<string, string> = {},
-  ) {
+  async function send(url: string, body?: unknown, method = "POST") {
     const [where = ""] = url.split("?");
     const [machineId = "", pane = "", action = ""] = where.split("/");
     const req = new Request(`http://127.0.0.1:4780/api/agents/${url}`, {
@@ -132,7 +127,6 @@ function setup() {
         host: "127.0.0.1:4780",
         origin: "http://127.0.0.1:4780",
         "content-type": "application/json",
-        ...headers,
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
@@ -167,7 +161,7 @@ test("a prompt reaches the agent, on this machine and on a saved one", async () 
   ]);
 });
 
-test("a focus from a browser on this machine runs the focus hook, with the agent's session", async () => {
+test("a focus runs the focus hook, with the agent's session", async () => {
   const { send, store } = setup();
   const dir = mkdtempSync(join(tmpdir(), "focus-hook-"));
   const out = join(dir, "out");
@@ -184,14 +178,6 @@ test("a focus from a browser on this machine runs the focus hook, with the agent
   // This machine's target follows Herdr's own choice of session here.
   expect((await send("local/w1:p1/focus", {})).status).toBe(200);
   expect(readFileSync(out, "utf8")).toBe("|");
-
-  // Through `tailscale serve`, the browser sits at another machine.
-  rmSync(out);
-  const tailnet = { "tailscale-user-login": "robert@example.com" };
-  expect((await send("local/w1:p1/focus", {}, "POST", tailnet)).status).toBe(
-    200,
-  );
-  expect(existsSync(out)).toBe(false);
 
   hook("echo 'no terminal shows the session' >&2; exit 1");
   const failed = await send("local/w1:p1/focus", {});
