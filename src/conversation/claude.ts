@@ -127,28 +127,31 @@ const INJECTED =
 function userItems(e: Line, time: string | null): Item[] {
   const blocks = blocksOf(e.message?.content);
   const items: Item[] = [];
-  for (const b of blocks) {
-    if (b.type !== "tool_result") continue;
-    const { text, images } = textAndImages(b.content);
-    items.push({
-      kind: "result",
-      id: b.tool_use_id,
-      output: text,
-      error: b.is_error === true,
-      // Claude writes one tool result per line, so the line's patch is its.
-      diff: unifiedDiff(e.toolUseResult?.structuredPatch),
-      images,
-      time,
-    });
-  }
   const prompt = textAndImages(blocks);
   let text = prompt.text.trim();
   const images = prompt.images;
-  // A fork's first prompt starts with the rules for forks, then its directive.
+  // A fork's first prompt starts with the rules for forks, then its
+  // directive. The same line holds the result of the parent's call that
+  // started the fork, which is no part of the fork's work.
   const rules = text.match(/^<fork-boilerplate>.*?<\/fork-boilerplate>\s*/s);
   if (rules) {
     items.push(context(rules[0], time));
     text = text.slice(rules[0].length);
+  } else {
+    for (const b of blocks) {
+      if (b.type !== "tool_result") continue;
+      const result = textAndImages(b.content);
+      items.push({
+        kind: "result",
+        id: b.tool_use_id,
+        output: result.text,
+        error: b.is_error === true,
+        // Claude writes one tool result per line, so the line's patch is its.
+        diff: unifiedDiff(e.toolUseResult?.structuredPatch),
+        images: result.images,
+        time,
+      });
+    }
   }
   if (!text && images.length === 0) return items;
   if (e.isCompactSummary) {
@@ -169,7 +172,18 @@ function userItems(e: Line, time: string | null): Item[] {
     const command = `${name ?? ""} ${args ?? ""}`.trim();
     items.push({ kind: "prompt", text: command, queued: false, images, time });
   } else {
-    items.push({ kind: "prompt", text, queued: false, images, time });
+    // A teammate gets most prompts as one <teammate-message> element each.
+    const inner = text.match(
+      /^<teammate-message [^>]*>(.*)<\/teammate-message>$/s,
+    )?.[1];
+    const whole = inner !== undefined && !inner.includes("</teammate-message>");
+    items.push({
+      kind: "prompt",
+      text: whole ? inner.trim() : text,
+      queued: false,
+      images,
+      time,
+    });
   }
   return items;
 }

@@ -298,25 +298,67 @@ test("a subagent's lines, all marked isSidechain, parse like the session's", () 
   ]);
 });
 
+const FORK_RULES =
+  "<fork-boilerplate>\nYou are a worker fork. Execute ONE directive, then stop.\n</fork-boilerplate>";
+
 test("a fork's rules are context, and its directive is the prompt", () => {
-  // Its first line refers to the parent's history, and makes no item.
+  // Its first line refers to the parent's history, and makes no item. The
+  // parent's call that started the fork shows, but not its result: that
+  // sits on the line of the rules, which starts the fork's own part.
   expect(
     lines("fork.jsonl").flatMap((l) => claudeItems(l, undefined)),
   ).toMatchObject([
     { kind: "call", id: "toolu_demo_fork", tool: "Agent" },
-    {
-      kind: "result",
-      id: "toolu_demo_fork",
-      output: "Fork started — processing in background",
-    },
-    {
-      kind: "context",
-      label: "fork-boilerplate",
-      text: "<fork-boilerplate>\nYou are a worker fork. Execute ONE directive, then stop.\n</fork-boilerplate>",
-    },
+    { kind: "context", label: "fork-boilerplate", text: FORK_RULES },
     {
       kind: "prompt",
       text: "Your directive: Review the retry in src/upload.ts.",
+    },
+  ]);
+});
+
+test("a tool result stays when its output holds a fork's rules", () => {
+  // Such as a command that prints a fork's transcript.
+  const output = `${FORK_RULES}\n\nYour directive: Review the retry.`;
+  const line = {
+    type: "user",
+    message: {
+      content: [
+        { type: "tool_result", tool_use_id: "toolu_demo_cat", content: output },
+      ],
+    },
+  };
+  expect(claudeItems(line, undefined)).toEqual([
+    {
+      kind: "result",
+      id: "toolu_demo_cat",
+      output,
+      error: false,
+      diff: null,
+      images: [],
+      time: null,
+    },
+  ]);
+});
+
+test("a teammate's message is its prompt, without the markup when it is one", () => {
+  const teammate = lines("teammate.jsonl");
+  expect(claudeItems(teammate[0], undefined)).toEqual([
+    {
+      kind: "prompt",
+      text: "Find every caller of send().",
+      queued: false,
+      images: [],
+      time: "2026-11-01T09:20:00.000Z",
+    },
+  ]);
+  // Two messages in one line keep their markup, which names each sender.
+  expect(claudeItems(teammate[1], undefined)).toMatchObject([
+    {
+      kind: "prompt",
+      text: expect.stringMatching(
+        /^<teammate-message teammate_id="team-lead".*teammate_id="reviewer"/s,
+      ),
     },
   ]);
 });
