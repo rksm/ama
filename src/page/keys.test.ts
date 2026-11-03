@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
+  CLOSED,
+  CONVERSATION,
   type Context,
   type KeyPress,
   keepSelection,
@@ -91,7 +93,7 @@ describe("keyName", () => {
 
 describe("the binding tables", () => {
   // Each page's table. A new page's table goes here too.
-  const TABLES: Record<string, Table> = { OVERVIEW };
+  const TABLES: Record<string, Table> = { OVERVIEW, CONVERSATION, CLOSED };
   // The contexts that apply together, as keyboard.ts picks them.
   const ACTIVE: Context[][] = [
     ["list", "everywhere"],

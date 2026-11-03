@@ -292,6 +292,18 @@ export const OVERVIEW = [
   },
 ] as const satisfies Table;
 
+/** The conversation page's bindings. See BRIEF.org, "Keyboard". */
+export const CONVERSATION = [
+  { title: "Help", context: "list", commands: [HELP] },
+  EVERYWHERE,
+] as const satisfies Table;
+
+/** The Recently closed page's bindings. See BRIEF.org, "Keyboard". */
+export const CLOSED = [
+  { title: "Help", context: "list", commands: [HELP] },
+  EVERYWHERE,
+] as const satisfies Table;
+
 // ---------------------------------------------------------------------------
 // Key sequences
 
