@@ -215,6 +215,18 @@ test("injected text is context, labeled by its leading tag", () => {
   ]);
 });
 
+test("a prompt that only mentions a command tag stays as typed", () => {
+  const text = "Why keep <command-name>/copy</command-name> lines?";
+  const line = {
+    type: "user",
+    origin: { kind: "human" },
+    message: { content: text },
+  };
+  expect(claudeItems(line, undefined)).toMatchObject([
+    { kind: "prompt", text },
+  ]);
+});
+
 test("an attachment's text is context, labeled by its type", () => {
   expect(items("hook-success")).toEqual([
     {
@@ -266,7 +278,149 @@ test("dividers for a compaction, an interruption, and an API error", () => {
   ]);
 });
 
-test("bookkeeping, empty hook results, signature-only thinking, synthetic replies, and sidechains make no items", () => {
+test("a subagent's lines, all marked isSidechain, parse like the session's", () => {
+  expect(
+    lines("subagent.jsonl").flatMap((l) => claudeItems(l, undefined)),
+  ).toEqual([
+    {
+      kind: "prompt",
+      text: "Find every caller of send().",
+      queued: false,
+      images: [],
+      time: "2026-11-01T09:00:41.000Z",
+    },
+    {
+      kind: "reply",
+      text: "send() has two callers.",
+      final: true,
+      time: "2026-11-01T09:00:42.000Z",
+    },
+  ]);
+});
+
+const FORK_RULES =
+  "<fork-boilerplate>\nYou are a worker fork. Execute ONE directive, then stop.\n</fork-boilerplate>";
+
+test("a fork's rules are context, and its directive is the prompt", () => {
+  // Its first line refers to the parent's history, and makes no item. The
+  // parent's call that started the fork shows, but not its result: that
+  // sits on the line of the rules, which starts the fork's own part.
+  expect(
+    lines("fork.jsonl").flatMap((l) => claudeItems(l, undefined)),
+  ).toMatchObject([
+    { kind: "call", id: "toolu_demo_fork", tool: "Agent" },
+    { kind: "context", label: "fork-boilerplate", text: FORK_RULES },
+    {
+      kind: "prompt",
+      text: "Your directive: Review the retry in src/upload.ts.",
+    },
+  ]);
+});
+
+test("a tool result stays when its output holds a fork's rules", () => {
+  // Such as a command that prints a fork's transcript.
+  const output = `${FORK_RULES}\n\nYour directive: Review the retry.`;
+  const line = {
+    type: "user",
+    message: {
+      content: [
+        { type: "tool_result", tool_use_id: "toolu_demo_cat", content: output },
+      ],
+    },
+  };
+  expect(claudeItems(line, undefined)).toEqual([
+    {
+      kind: "result",
+      id: "toolu_demo_cat",
+      output,
+      error: false,
+      diff: null,
+      images: [],
+      time: null,
+    },
+  ]);
+});
+
+test("a teammate's message is its prompt, without the markup when it is one", () => {
+  const teammate = lines("teammate.jsonl");
+  expect(claudeItems(teammate[0], undefined)).toEqual([
+    {
+      kind: "prompt",
+      text: "Find every caller of send().",
+      queued: false,
+      images: [],
+      time: "2026-11-01T09:20:00.000Z",
+    },
+  ]);
+  // Two messages in one line keep their markup, which names each sender.
+  expect(claudeItems(teammate[1], undefined)).toMatchObject([
+    {
+      kind: "prompt",
+      text: expect.stringMatching(
+        /^<teammate-message teammate_id="team-lead".*teammate_id="reviewer"/s,
+      ),
+    },
+  ]);
+});
+
+test("a pasted prompt shows without its wrapper, also when queued", () => {
+  // Claude Code wraps a long or multi-line paste, such as a prompt that the
+  // dashboard sends, in <pasted_content id="…">, and turns tabs into spaces.
+  const pasted =
+    '\n\n<pasted_content id="f377">\nFix the build.\n\n- one\n    two\n</pasted_content id="f377">\n';
+  const time = "2026-11-03T13:15:00.000Z";
+  expect(
+    claudeItems(
+      {
+        type: "user",
+        timestamp: time,
+        origin: { kind: "human" },
+        message: { role: "user", content: pasted },
+      },
+      undefined,
+    ),
+  ).toEqual([
+    {
+      kind: "prompt",
+      text: "Fix the build.\n\n- one\n    two",
+      queued: false,
+      images: [],
+      time,
+    },
+  ]);
+  expect(
+    claudeItems(
+      {
+        type: "attachment",
+        timestamp: time,
+        attachment: {
+          type: "queued_command",
+          commandMode: "prompt",
+          origin: { kind: "human" },
+          prompt: pasted,
+        },
+      },
+      undefined,
+    ),
+  ).toMatchObject([
+    { kind: "prompt", text: "Fix the build.\n\n- one\n    two", queued: true },
+  ]);
+  // Typed text next to a paste keeps the tags.
+  const mixed = `Also this:\n${pasted}`;
+  expect(
+    claudeItems(
+      {
+        type: "user",
+        timestamp: time,
+        origin: { kind: "human" },
+        message: { role: "user", content: mixed },
+      },
+      undefined,
+    ),
+  ).toMatchObject([{ kind: "prompt", text: mixed.trim() }]);
+});
+
+test("bookkeeping, empty hook results, signature-only thinking, and synthetic replies make no items", () => {
   for (const line of lines("no-items.jsonl")) {
     expect({ line, items: claudeItems(line, undefined) }).toEqual({
       line,

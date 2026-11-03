@@ -38,9 +38,9 @@ The snapshot's ~agents~ and ~agent.list~ list agents in the same order, Herdr's 
 
 Found by tests against Herdr 0.9.5 with stand-ins that log their input:
 - A read with ~format: "ansi"~ is a snapshot. It sends the pane no input, and Herdr serves it while the agent works. For an app on the alternate screen, it gives only the visible screen.
-- A text read of ~recent~ or ~recent_unwrapped~ on an idle agent whose app uses the alternate screen makes Herdr scroll the app's history: it sends the app mouse-wheel events (3 up and 6 down in the test). Claude Code uses the alternate screen in Robert's setup (~"tui": "fullscreen"~ in its settings). The summaries' fallback read (~recent_unwrapped~, for agents without a transcript) does this.
+- A text read of ~recent~ or ~recent_unwrapped~ on an idle agent whose app uses the alternate screen makes Herdr scroll the app's history: it sends the app mouse-wheel events (3 up and 6 down in the test). Claude Code uses the alternate screen in Robert's setup (~"tui": "fullscreen"~ in its settings).
 - With a line count, Herdr refuses a text read while such an agent works (~agent_not_idle~). Without one, it serves a snapshot.
-- So the conversation page reads panes only as ANSI.
+- So the dashboard reads panes only as ANSI: the conversation page, and the summaries' read of an agent without a transcript, which drops the colors. For an app on the alternate screen, that read gets its visible screen.
 
 ** Events
 
@@ -253,8 +253,9 @@ The selected item is a block, as the page groups the entries: a prompt, a reply,
 | =t= then =c=                 | Show context on or off                                                         |
 | =t= then =t=                 | Show terminal on or off                                                        |
 | =RET=                        | go to the prompt box, or to the keys field while the agent is blocked          |
-| =f=                          | focus the agent in Herdr. A closed agent has no pane                           |
-| =q=                          | back to the overview, or for a closed agent to the Recently closed page        |
+| =f=                          | focus the agent in Herdr, on a subagent's page its agent. A closed agent has no pane |
+| =q=                          | back to the overview, for a closed agent to the Recently closed page, or for a subagent to its agent's page |
+| =s=                          | open the list of the agent's subagents, with the focus on its first row        |
 | =?=, =M-x=, =C-g=, =ESC=     | as on the overview                                                             |
 
 =w= copies a block's text: a prompt's or a reply's markdown, the text of thinking, context, or a divider, and for a tool call its tool, its input, and its result's diff and output. On a run's header, it copies the run's blocks that show. Blank lines part the pieces. The page holds a text longer than 4,000 characters clipped, so =w= first loads it in full, as "Show all" does, and copies the whole text.
@@ -326,7 +327,7 @@ Scopes:
 Input for one agent:
 1. Read the transcript tail. Take the last few real user prompts and the last assistant messages, about 12k characters in total. Leave out injected context, tool output, and synthetic entries.
 2. For an agent on a remote machine, read the transcript there over SSH.
-3. If there is no transcript, use ~agent.read~ with ~source: recent-unwrapped~.
+3. If there is no transcript, use ~agent.read~ with ~source: recent-unwrapped~ and ~format: ansi~, and drop the colors (see [[*Pane reads]]).
 4. Add the workspace label, the pane's working directory, and Herdr's state.
 5. Add the session's first prompt, clipped to about 2k characters like the other prompts, and the agent's terminal title. In a long session the original task drops out of the excerpt, and the work line would describe only the latest sub-task. Leave the first prompt out when the excerpt holds it.
 
@@ -386,19 +387,19 @@ Content:
 - Images below 1 MB load with their page. Larger ones, and any transcript line above 1 MB, load on a click.
 - Text above 4,000 characters shows its first and last 2,000, with a button that loads the whole entry.
 - A header with the workspace, tab, pane, machine, the merged status, Herdr's state, and the AI summary. "Working…" under the last entry while Herdr says the agent works.
-- A panel at the bottom to prompt the agent and to answer its dialogs, the same panel as the overview's agent panel (one module, =src/page/agent-panel.ts=). It shows the prompt box while the agent is idle, done, or working, since the agent queues a prompt typed during a turn, and the answer view while it is blocked. A sent prompt shows at once, marked "sent", until the transcript records it.
+- A panel at the bottom to prompt the agent and to answer its dialogs, the same panel as the overview's agent panel (one module, =src/page/agent-panel.ts=). It shows the prompt box while the agent is idle, done, or working, since the agent queues a prompt typed during a turn, and the answer view while it is blocked. A sent prompt shows at once, marked "sent", until the transcript records it, and the page scrolls smoothly to it and follows the bottom from there. Claude Code records a long or multi-line paste, such as a sent prompt, wrapped in ~<pasted_content id="…">~ and with its tabs as spaces: the page shows such a prompt unwrapped, and the mark ignores whitespace.
 - For an agent without a transcript to show, the pane's recent lines with their colors. A Claude agent has none until its first prompt.
 - A "Show terminal" switch, off by default, that shows the pane's visible text with its colors. A transcript shows a tool call only once it ends, so the terminal shows what runs now.
 - The terminal blocks reload after each status change, and while the agent works, every 2 s on this machine and every 10 s on a remote one.
 - When the agent closes, the page keeps what it loaded and says so. When its session changes, such as after Claude's ~/clear~, the page starts over with the new session and says so.
 
 Reading:
-- One entry model for all formats (=src/conversation/entries.ts=), one parser per format.
+- One entry model for all formats (=src/conversation/entries.ts=), one parser per format. The excerpt for [[*AI summaries]] uses the same parsers, and keeps their prompts and replies.
 - Transcripts only grow, so the byte offset of a line names its entries: it is their ID, the cursor for older pages, and the ID of each live event.
 - The server reads byte windows from the end of the file with one ~sh~ script, on this machine or over SSH, as transcript reads for summaries do. The script cuts each line at 1 MB before it leaves the machine. A cut line becomes a "large" entry that loads on a click.
 - The newest page reads 1 MB windows back from the end until it holds 100 entries or the server has read 8 MB. Older pages load when Robert scrolls to the top.
 - The server follows the end of the file with ~tail -c +<offset> -F~, here or over SSH, while a page is open. The page's own SSE stream sends the new entries, with the byte offset after them as the event ID, so a reconnect resumes where it stopped.
-- Claude's transcript paths are those of [[*Agent sessions and transcripts]]. For Grok, the page reads =updates.jsonl= in the session folder, which has times. A Pi session path must be absolute and end in =.jsonl=.
+- Claude's transcript paths are those of [[*Agent sessions and transcripts]]. For Grok, the page and the summaries read =updates.jsonl= in the session folder, which has times. A Pi session path must be absolute and end in =.jsonl=.
 
 Guards, on top of [[*HTTP API]]'s:
 - The client never names a file or a path. The server finds the file from the agent it lists, and checks that each offset is a whole number.
@@ -407,7 +408,19 @@ Guards, on top of [[*HTTP API]]'s:
 - Images show only as PNG, JPEG, GIF, or WebP data URLs in an ~<img>~.
 - Transcript routes send ~Cache-Control: no-store~.
 
-Later, in this order: keys (with the overview's keys), subagent conversations, and a CLI command ~herdr-dashboard conversation <agent>~.
+Subagents:
+- Claude's subagents, Codex's child threads, and Pi's and Grok's child sessions each write a transcript of their own, in the same line format as the agent's. A subagent is one more transcript of the same agent.
+- The page lists the agent's subagents. Each one opens read-only at =/agents/<machine>/<pane>/subagents/<id>=, as a closed agent's page does: the newest entries, older pages, and whole lines on request, but no live updates, prompt panel, or terminal. A reload shows new entries.
+- The server lists them with one ~sh~ script per format, here or over SSH, without an index: Claude's =<session>/subagents/agent-<id>.meta.json= files, the children that a Codex rollout records as started, the Pi sessions of the pi-subagents extension, and Grok's =<session>/subagents/<id>/meta.json= files.
+- A Pi child's first line names the agent's session as ~parentSession~. Pi's ~/fork~ and ~/clone~ write that field too, and their sessions stay out: the list keeps a Pi session only when its name has the form ~<type>#<start of its agent ID>~ and an ~Agent~ call's result or a ~subagents:record~ of the agent names that agent ID. A child of an ~Agent~ call that waits for it has neither before it ends, so it shows only then.
+- Each item has its ID, a label, the description, the start time, the last write, the size, whether it finished (null when its records do not say), its depth, the subagent that started it, and the ID of the call in the parent's conversation that started it, when known. Nested Claude subagents name their parent. Codex grandchildren are left out.
+- A Codex child is done when a newer rollout records that it completed a task and records nothing about it after that. A message after its last completed task may give it another task, so then its state is unknown. Older rollouts record no completed tasks.
+- A subagent ID has only letters, digits, ~_~, and ~-~. The server finds the file from the agent and the ID, and checks that the file belongs to the agent: Claude's and Grok's by their place, Codex's by ~parent_thread_id~ and Pi's by ~parentSession~ in their first line. The list holds only subagents that pass the same check. The reader also opens a Pi fork or clone of the agent's session, though the list leaves them out.
+- Some subagents start with a copy of another agent's history. The reader treats the start of the subagent's own part as the file's start, and the list takes the start time from there:
+  - A Codex child copies its parent's history. Its own part starts at its first ~inter_agent_communication_metadata~ line.
+  - A Claude fork starts with its parent's ~Agent~ call, and a fork of a subagent also with that subagent's history. Its own part starts at its first prompt, the line whose text opens with ~<fork-boilerplate>~. Its meta file has ~isFork: true~.
+
+Later: a CLI command ~herdr-dashboard conversation <agent>~.
 
 ** Recently closed agents
 
@@ -471,6 +484,10 @@ The page:
 | GET | ~/api/agents/<machine>/<pane>/live~ | Server-Sent Events: the newest page of entries, then each new entry, the agent's view, and session changes |
 | GET | ~/api/agents/<machine>/<pane>/conversation?before=<offset>~ | the page of entries that ends before ~offset~: ~{entries, before}~, with ~before~ null at the file's start; without ~before~, the newest page |
 | GET | ~/api/agents/<machine>/<pane>/entry?at=<offset>~ | the entries of one transcript line in full |
+| GET | ~/api/agents/<machine>/<pane>/subagents~ | the agent's subagents, oldest first: ~{machine, workspace, tab, subagents}~ |
+| GET | ~/agents/<machine>/<pane>/subagents/<id>~ | a subagent's conversation page |
+| GET | ~/api/agents/<machine>/<pane>/subagents/<id>/conversation?before=<offset>~ | as for the agent; 400 for an ID with other characters |
+| GET | ~/api/agents/<machine>/<pane>/subagents/<id>/entry?at=<offset>~ | as for the agent |
 | GET | ~/closed~ | the page of recently closed agents |
 | GET | ~/api/closed?machine=<machine>&search=<text>&before=<cursor>~ | the newest 100 closed agents that match: ~{machines, entries, before}~, with ~before~ the cursor of the next page, or null after the last |
 | GET | ~/api/closed/<id>~ | one closed agent |

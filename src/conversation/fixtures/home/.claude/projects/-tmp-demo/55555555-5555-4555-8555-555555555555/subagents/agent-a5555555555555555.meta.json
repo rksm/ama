@@ -1,0 +1,8 @@
+{
+  "agentType": "fork",
+  "isFork": true,
+  "description": "Check the colors",
+  "toolUseId": "toolu_fork",
+  "parentAgentId": "a1111111111111111",
+  "spawnDepth": 1
+}

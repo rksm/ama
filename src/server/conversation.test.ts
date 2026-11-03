@@ -3,7 +3,8 @@
 
 import { afterEach, expect, test } from "bun:test";
 import type { Entry } from "../conversation/entries.ts";
-import type { Follower, Page } from "../conversation/read.ts";
+import type { Agent, Follower, Page } from "../conversation/read.ts";
+import type { Subagent } from "../conversation/subagents.ts";
 import type { HerdrAgent, Snapshot, Target } from "../herdr/client.ts";
 import type { ActionClient } from "./actions.ts";
 import { Cleaner } from "./cleanup.ts";
@@ -12,6 +13,7 @@ import type {
   ConversationReader,
   LiveMessage,
   OlderPage,
+  SubagentList,
 } from "./conversation.ts";
 import { type RefreshClient, Refresher } from "./refresh.ts";
 import { serve } from "./server.ts";
@@ -55,26 +57,49 @@ interface FakeFollower {
   stopped: boolean;
 }
 
+const subagent: Subagent = {
+  id: "a1",
+  label: "Explore",
+  description: "Find the routes",
+  startedAt: 1_000,
+  lastWrite: 2_000,
+  bytes: 300,
+  done: true,
+  depth: 1,
+  parent: null,
+  call: "toolu_1",
+};
+
+/** The fake's name of a transcript: the session, and the subagent after a space. */
+function transcriptName(agent: Agent): string {
+  const session = agent.agent_session?.value ?? "";
+  return agent.subagent === undefined
+    ? session
+    : `${session} ${agent.subagent}`;
+}
+
 /**
  * Transcripts by session: s1 and s2 have one, and s3 has none yet. The
- * dashboard reads the transcript of each agent with a session.
+ * dashboard reads the transcript of each agent with a session. s1 has the
+ * subagent a1.
  */
 function fakeReader() {
   const pages: Record<string, Page> = {
     s1: { entries: [reply(0, "first")], before: null, end: 100 },
     s2: { entries: [reply(0, "fresh")], before: null, end: 40 },
+    "s1 a1": { entries: [reply(0, "sub")], before: null, end: 20 },
   };
   const followers: FakeFollower[] = [];
   const reader: ConversationReader = {
     async newestPage(agent) {
-      return pages[agent.agent_session?.value ?? ""] ?? null;
+      return pages[transcriptName(agent)] ?? null;
     },
     async olderPage(agent, _ssh, before) {
-      if (!pages[agent.agent_session?.value ?? ""]) return null;
+      if (!pages[transcriptName(agent)]) return null;
       return { entries: [reply(before - 10, "older")], before: 0, end: before };
     },
     async lineEntries(agent, _ssh, at) {
-      if (!pages[agent.agent_session?.value ?? ""] || at !== 0) return null;
+      if (!pages[transcriptName(agent)] || at !== 0) return null;
       return [reply(0, "x".repeat(5_000))];
     },
     follow(agent, _ssh, from, onEntries) {
@@ -96,6 +121,9 @@ function fakeReader() {
       };
     },
     readsTranscript: (agent) => agent.agent_session !== undefined,
+    async listSubagents(agent) {
+      return agent.agent_session?.value === "s1" ? [subagent] : [];
+    },
   };
   return { reader, pages, followers };
 }
@@ -471,4 +499,56 @@ test("the follower stops when the client leaves or the server stops", async () =
   server.stop(true);
   await Bun.sleep(20);
   expect(followers[1]?.stopped).toBe(true);
+});
+
+test("GET subagents lists the agent's subagents with the agent's names", async () => {
+  const { get } = setup();
+  const res = await get("storm/w1:p1/subagents");
+  expect(res.headers.get("cache-control")).toBe("no-store");
+  expect((await res.json()) as SubagentList).toEqual({
+    machine: "storm",
+    workspace: "alpha",
+    tab: "main",
+    subagents: [subagent],
+  });
+  const none = await get("local/w1:p2/subagents");
+  expect(((await none.json()) as SubagentList).subagents).toEqual([]);
+  expect((await get("storm/w9:p9/subagents")).status).toBe(404);
+});
+
+test("a subagent's conversation reads as the agent's, by its ID", async () => {
+  const { get } = setup();
+  const newest = await get("storm/w1:p1/subagents/a1/conversation");
+  expect(newest.headers.get("cache-control")).toBe("no-store");
+  expect((await newest.json()) as OlderPage).toEqual({
+    entries: [reply(0, "sub")],
+    before: null,
+  });
+  const older = await get("storm/w1:p1/subagents/a1/conversation?before=30");
+  expect(await older.json()).toEqual({
+    entries: [reply(20, "older")],
+    before: 0,
+  });
+  const line = await get("storm/w1:p1/subagents/a1/entry?at=0");
+  expect(line.headers.get("cache-control")).toBe("no-store");
+  expect(await line.json()).toEqual({ entries: [reply(0, "x".repeat(5_000))] });
+
+  // No such subagent of this agent, as when its file names another parent.
+  expect((await get("storm/w1:p1/subagents/a2/conversation")).status).toBe(404);
+  expect((await get("storm/w9:p9/subagents/a1/conversation")).status).toBe(404);
+  expect((await get("storm/w1:p1/subagents/a1/live")).status).toBe(404);
+  expect((await get("storm/w1:p1/subagents/a1/entry?at=x")).status).toBe(400);
+  const post = await get("storm/w1:p1/subagents/a1/conversation", {
+    method: "POST",
+  });
+  expect(post.status).toBe(405);
+});
+
+test("a subagent ID that could leave its folder gets a 400", async () => {
+  const { get } = setup();
+  // fetch resolves a plain "..", so it never reaches the server.
+  for (const id of ["a.b", "%2E%2E%2Fa", "a%2Fb", "a%20b", "x".repeat(129)]) {
+    const res = await get(`storm/w1:p1/subagents/${id}/conversation`);
+    expect([id, res.status]).toEqual([id, 400]);
+  }
 });

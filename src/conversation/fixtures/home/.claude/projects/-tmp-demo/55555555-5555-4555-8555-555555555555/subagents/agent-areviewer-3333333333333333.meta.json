@@ -1,0 +1,8 @@
+{
+  "agentType": "reviewer",
+  "name": "reviewer",
+  "description": "Review the dark mode",
+  "spawnDepth": 0,
+  "teamName": "session-55555555",
+  "taskKind": "in_process_teammate"
+}

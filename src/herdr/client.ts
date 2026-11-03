@@ -144,19 +144,17 @@ export async function listAgents(target: Target): Promise<HerdrAgent[]> {
 
 /**
  * The agent's pane text: what it shows now (`visible`), its recent lines
- * (`recent`), or its recent lines without soft wraps (`recent_unwrapped`).
- * With `ansi`, the text keeps its colors as SGR escape sequences.
+ * (`recent`), or its recent lines without soft wraps (`recent_unwrapped`),
+ * with its colors as SGR escape sequences. A read is always ANSI, the read
+ * that sends the pane nothing: see BRIEF.org, "Pane reads".
  */
 export async function readPane(
   target: Target,
   paneId: string,
   source: "visible" | "recent" | "recent_unwrapped",
-  format: "text" | "ansi" = "text",
 ): Promise<string> {
-  // Herdr refuses a text read with a line count while an agent on the
-  // alternate screen works, so only the screen route's `recent` asks for one.
   const lines = source === "recent" ? { lines: RECENT_LINES } : {};
-  const params = { target: paneId, source, format, ...lines };
+  const params = { target: paneId, source, format: "ansi", ...lines };
   const result = expectType(
     await request(target, "agent.read", params),
     "pane_read",
@@ -165,6 +163,23 @@ export async function readPane(
   if (typeof read?.text !== "string")
     throw new Error("agent.read: text missing");
   return read.text;
+}
+
+/**
+ * The pane's recent lines as plain text, for a summary of an agent without a
+ * transcript. A text read of recent lines makes Herdr scroll an idle app on
+ * the alternate screen with mouse-wheel events, and an ANSI read sends the
+ * pane nothing (BRIEF.org, "Pane reads"). So it reads ANSI and drops the
+ * colors. For an app on the alternate screen, that is its visible screen.
+ */
+export async function readRecentText(
+  target: Target,
+  paneId: string,
+): Promise<string> {
+  const text = await readPane(target, paneId, "recent_unwrapped");
+  // Herdr's ANSI text holds SGR sequences only.
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: this regex finds escape sequences
+  return text.replace(/\x1b\[[0-9;:]*m/g, "");
 }
 
 /** How many lines a read of `recent` returns. */

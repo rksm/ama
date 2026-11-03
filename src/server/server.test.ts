@@ -246,6 +246,9 @@ test("every route with data refuses another Host", async () => {
     ["/api/agents/local/w1:p1/live", "GET"],
     ["/api/agents/local/w1:p1/conversation?before=0", "GET"],
     ["/api/agents/local/w1:p1/entry?at=0", "GET"],
+    ["/api/agents/local/w1:p1/subagents", "GET"],
+    ["/api/agents/local/w1:p1/subagents/a1/conversation", "GET"],
+    ["/api/agents/local/w1:p1/subagents/a1/entry?at=0", "GET"],
     ["/api/refresh", "POST"],
     ["/api/closed", "GET"],
     ["/api/closed/c1", "GET"],
@@ -468,9 +471,11 @@ test("a refresh without wait answers at once, as the page expects", async () => 
   expect(await res.json()).toEqual({ queued: 2 });
 });
 
-test("a closed agent's page is the conversation page", async () => {
+test("a closed agent's page and a subagent's page are the conversation page", async () => {
   const { get } = setup();
-  const res = await get("/closed/c1");
-  expect(res.status).toBe(200);
-  expect(await res.text()).toContain("<title>Agent conversation</title>");
+  for (const path of ["/closed/c1", "/agents/storm/w1:p1/subagents/a1"]) {
+    const res = await get(path);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("<title>Agent conversation</title>");
+  }
 });

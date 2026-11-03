@@ -96,6 +96,24 @@ export function piItems(line: unknown, previous: unknown): Item[] {
   return items;
 }
 
+/**
+ * The lines of the active branch, oldest first. The last tree line is the
+ * leaf that Pi restores, and its ancestors form the active branch; other
+ * branches were abandoned. The walk ends at a parent that is not in `lines`,
+ * as in a read that starts after the session's start.
+ */
+export function activeBranch(lines: unknown[]): unknown[] {
+  const tree = (lines as PiLine[]).filter(isTree);
+  const byId = new Map(tree.map((l) => [l.id, l]));
+  const branch = new Set<PiLine>(); // leaf first; a cycle ends the walk
+  let line = tree.at(-1);
+  while (line && !branch.has(line)) {
+    branch.add(line);
+    line = byId.get(line.parentId ?? undefined);
+  }
+  return [...branch].reverse();
+}
+
 /** A tree line has an `id` and a `parentId`. The session header has only an `id`. */
 function isTree(line: PiLine | undefined): line is PiLine {
   return typeof line?.id === "string" && line.parentId !== undefined;

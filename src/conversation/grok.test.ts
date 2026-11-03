@@ -41,6 +41,23 @@ test("prompts, replies, and thinking", () => {
   ]);
 });
 
+test("a message that Grok hides is context, such as a reminder", () => {
+  const text =
+    "<system-reminder>\nA background task finished.\n</system-reminder>";
+  const line = {
+    params: {
+      update: {
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text },
+        _meta: { promptIndex: 1, hideFromScrollback: true },
+      },
+    },
+  };
+  expect(grokItems(line, undefined)).toEqual([
+    { kind: "context", label: "system-reminder", text, time: null },
+  ]);
+});
+
 test("a call names its tool and what it works on", () => {
   expect([...itemsAt(5), ...itemsAt(12)]).toEqual([
     {

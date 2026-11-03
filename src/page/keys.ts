@@ -381,8 +381,14 @@ export const CONVERSATION = [
       { name: "focus", label: "Focus the agent in Herdr", keys: ["f"] },
       {
         name: "back",
-        label: "Back to the overview, or to the Recently closed page",
+        label:
+          "Back to the overview, the Recently closed page, or the parent agent",
         keys: ["q"],
+      },
+      {
+        name: "subagents",
+        label: "Open the list of subagents",
+        keys: ["s"],
       },
     ],
   },

@@ -3,9 +3,9 @@
 // attachments, and local_command system lines. Other attachments, such as
 // hook output and skill listings, are context. The other lines are
 // bookkeeping: titles, modes, file history, API requests, hook summaries,
-// turn times.
+// turn times. A subagent's transcript, subagents/agent-<id>.jsonl next to the
+// session's, holds the same lines, each marked isSidechain.
 
-import { CLAUDE_INJECTED } from "../ai/transcript.ts";
 import { type Image, type Item, image } from "./entries.ts";
 
 type Content = string | Block[];
@@ -44,7 +44,6 @@ type Line = {
   subtype?: string;
   timestamp?: string;
   isMeta?: boolean;
-  isSidechain?: boolean;
   isCompactSummary?: boolean;
   isApiErrorMessage?: boolean;
   origin?: { kind?: string } | null;
@@ -67,9 +66,6 @@ type Line = {
 export function claudeItems(line: unknown, _previous: unknown): Item[] {
   const e = line as Line;
   const time = e.timestamp ?? null;
-  // Old versions wrote subagent work into the main transcript. Newer ones
-  // give each subagent its own file.
-  if (e.isSidechain) return [];
   if (e.type === "assistant") return assistantItems(e, time);
   if (e.type === "user") return userItems(e, time);
   // Prompts typed while the agent works, and task notifications that arrive
@@ -79,7 +75,13 @@ export function claudeItems(line: unknown, _previous: unknown): Item[] {
     const { text, images } = textAndImages(prompt);
     if (commandMode === "prompt" && origin?.kind === "human") {
       return [
-        { kind: "prompt", text: text.trim(), queued: true, images, time },
+        {
+          kind: "prompt",
+          text: unwrapped(text.trim()),
+          queued: true,
+          images,
+          time,
+        },
       ];
     }
     return [context(text, time)];
@@ -121,26 +123,42 @@ function assistantItems(e: Line, time: string | null): Item[] {
   });
 }
 
+// User lines that Claude Code writes itself: command output, shell escapes,
+// reminders, interruptions, messages from other Claude sessions, and the
+// summary after a compaction. A local command such as /copy or /model starts
+// with <command-name> and never reaches the agent.
+const INJECTED =
+  /^(<(task-notification|local-command-[a-z]+|bash-[a-z]+|system-reminder|command-name)>|\[Request interrupted|This session is being continued|Another Claude session sent a message)/;
+
 function userItems(e: Line, time: string | null): Item[] {
   const blocks = blocksOf(e.message?.content);
   const items: Item[] = [];
-  for (const b of blocks) {
-    if (b.type !== "tool_result") continue;
-    const { text, images } = textAndImages(b.content);
-    items.push({
-      kind: "result",
-      id: b.tool_use_id,
-      output: text,
-      error: b.is_error === true,
-      // Claude writes one tool result per line, so the line's patch is its.
-      diff: unifiedDiff(e.toolUseResult?.structuredPatch),
-      images,
-      time,
-    });
-  }
   const prompt = textAndImages(blocks);
-  const text = prompt.text.trim();
+  let text = prompt.text.trim();
   const images = prompt.images;
+  // A fork's first prompt starts with the rules for forks, then its
+  // directive. The same line holds the result of the parent's call that
+  // started the fork, which is no part of the fork's work.
+  const rules = text.match(/^<fork-boilerplate>.*?<\/fork-boilerplate>\s*/s);
+  if (rules) {
+    items.push(context(rules[0], time));
+    text = text.slice(rules[0].length);
+  } else {
+    for (const b of blocks) {
+      if (b.type !== "tool_result") continue;
+      const result = textAndImages(b.content);
+      items.push({
+        kind: "result",
+        id: b.tool_use_id,
+        output: result.text,
+        error: b.is_error === true,
+        // Claude writes one tool result per line, so the line's patch is its.
+        diff: unifiedDiff(e.toolUseResult?.structuredPatch),
+        images: result.images,
+        time,
+      });
+    }
+  }
   if (!text && images.length === 0) return items;
   if (e.isCompactSummary) {
     items.push({ kind: "divider", label: "Compacted", text, time });
@@ -150,7 +168,7 @@ function userItems(e: Line, time: string | null): Item[] {
     // Newer versions mark who sent a prompt; older lines have no origin.
     e.isMeta ||
     (e.origin && e.origin.kind !== "human") ||
-    CLAUDE_INJECTED.test(text)
+    INJECTED.test(text)
   ) {
     items.push(context(text, time));
   } else if (text.startsWith("<command-message>")) {
@@ -160,9 +178,32 @@ function userItems(e: Line, time: string | null): Item[] {
     const command = `${name ?? ""} ${args ?? ""}`.trim();
     items.push({ kind: "prompt", text: command, queued: false, images, time });
   } else {
-    items.push({ kind: "prompt", text, queued: false, images, time });
+    const prompt = unwrapped(text);
+    items.push({ kind: "prompt", text: prompt, queued: false, images, time });
   }
   return items;
+}
+
+/**
+ * A prompt's own text, when the prompt is exactly one element that wraps
+ * it: a teammate gets most prompts as one <teammate-message>, and Claude
+ * Code wraps a long or multi-line paste, such as a prompt that Herdr or
+ * the dashboard sends, in <pasted_content id="…">. A prompt that holds more
+ * than such an element keeps its tags.
+ */
+function unwrapped(text: string): string {
+  const inner =
+    text.match(/^<teammate-message [^>]*>(.*)<\/teammate-message>$/s)?.[1] ??
+    text.match(
+      /^<pasted_content id="([^"]*)">(.*)<\/pasted_content id="\1">$/s,
+    )?.[2];
+  if (
+    inner === undefined ||
+    /<\/?(teammate-message|pasted_content)[ >]/.test(inner)
+  ) {
+    return text;
+  }
+  return inner.trim();
 }
 
 // Attachments that are bookkeeping or nudges: the tool list, the token

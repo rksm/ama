@@ -397,6 +397,7 @@ const reader: ConversationReader = {
     throw new Error("closed agents are not followed");
   },
   readsTranscript: () => true,
+  listSubagents: async () => [],
 };
 
 let stop = () => {};

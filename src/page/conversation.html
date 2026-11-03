@@ -17,6 +17,7 @@
       <h1 id="title">Agent conversation</h1>
       <span id="state"></span>
       <span class="controls">
+        <button type="button" class="button" id="subagents-button" popovertarget="subagents" hidden>Subagents</button>
         <label class="check"><input type="checkbox" id="show-context" autocomplete="off" /> Show context</label>
         <label class="check"><input type="checkbox" id="show-terminal" autocomplete="off" /> Show terminal</label>
         <button type="button" class="button" id="expand-all">Expand all</button>
@@ -34,5 +35,7 @@
     </main>
     <!-- The prompt form or the answer view of agent-panel.ts. It shows while the agent lives. -->
     <div id="dock" class="dock" hidden></div>
+    <!-- The list of the agent's subagents. The button in the bar opens it. -->
+    <div id="subagents" class="subagents" popover></div>
   </body>
 </html>

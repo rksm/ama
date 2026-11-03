@@ -33,7 +33,6 @@ export interface ActionClient {
     target: Target,
     paneId: string,
     source: "visible" | "recent" | "recent_unwrapped",
-    format?: "text" | "ansi",
   ): Promise<string>;
   promptAgent(target: Target, paneId: string, text: string): Promise<void>;
   sendKeys(target: Target, paneId: string, keys: string[]): Promise<void>;
@@ -119,7 +118,7 @@ export async function handleAgentRequest(
       return errorResponse(400, 'source must be "visible" or "recent"');
     }
     return callHerdr(async () => ({
-      text: await client.readPane(target, pane, source, "ansi"),
+      text: await client.readPane(target, pane, source),
     }));
   }
   if (action === "focus")

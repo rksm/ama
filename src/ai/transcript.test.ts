@@ -6,7 +6,6 @@ import { join } from "node:path";
 import {
   type Agent,
   buildExcerpt,
-  claudeMessages,
   type Message,
   readTranscript,
 } from "./transcript.ts";
@@ -27,9 +26,9 @@ function agent(name: string, kind: string, value: string): Agent {
 
 test("claude: real prompts and replies, latest real time", async () => {
   // The fixture also holds what must not show up: tool calls and output,
-  // skill text, a task notification, a sidechain, a message from another
-  // Claude session, an interruption, a local /copy command, a synthetic
-  // reply, and a cut last line.
+  // skill text, a task notification, a message from another Claude session,
+  // an interruption, a local /copy command, a synthetic reply, and a cut
+  // last line.
   const claude = agent("claude", "id", "11111111-1111-4111-8111-111111111111");
   expect(await readTranscript(claude, machine)).toEqual({
     // Not the synthetic entry at 12:00, not the last line at 10:04:50.
@@ -112,6 +111,43 @@ test("codex: keeps the prompt of a rollout full of tool output", async () => {
   }
 });
 
+test("grok: keeps the prompt of a session full of tool output", async () => {
+  // More than the 8 MB tail lies between the prompt and the reply.
+  const home = await mkdtemp(join(tmpdir(), "herdr-dashboard-test-"));
+  try {
+    const id = "77777777-7777-4777-8777-777777777777";
+    const dir = join(home, ".grok", "sessions", "%2Ftmp%2Fdemo", id);
+    await mkdir(dir, { recursive: true });
+    const update = (update: object) =>
+      JSON.stringify({
+        timestamp: 1793440800,
+        method: "session/update",
+        params: { sessionId: id, update },
+      });
+    const message = (sessionUpdate: string, text: string) =>
+      update({ sessionUpdate, content: { type: "text", text } });
+    const output = update({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call-1",
+      status: "completed",
+      content: [
+        { type: "content", content: { type: "text", text: "x".repeat(1e6) } },
+      ],
+    });
+    const lines = [
+      message("user_message_chunk", "Port the parser."),
+      ...Array(10).fill(output),
+      message("agent_message_chunk", "Ported."),
+    ];
+    await Bun.write(join(dir, "updates.jsonl"), lines.join("\n"));
+    const grok = agent("grok", "id", id);
+    const t = await readTranscript(grok, ["env", `HOME=${home}`]);
+    expect(t.excerpt).toBe("User:\nPort the parser.\n\nAgent:\nPorted.");
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test("a long session keeps its first prompt beside the excerpt", async () => {
   // The excerpt keeps only the last three prompts, so the first one, which
   // states the original task, would drop out.
@@ -157,10 +193,13 @@ test("pi: the active branch only", async () => {
   });
 });
 
-test("grok: typed prompts and replies, no times", async () => {
+test("grok: typed prompts and replies, without Grok's reminders", async () => {
+  // The fixture also holds thinking, a tool call and its result, and a
+  // reminder that Grok hides.
   const grok = agent("grok", "id", "44444444-4444-4444-8444-444444444444");
   expect(await readTranscript(grok, machine)).toEqual({
-    lastActivity: null,
+    // The last reply, not the turn's end after it.
+    lastActivity: "2026-10-31T10:02:00.000Z",
     excerpt: [
       "User:\nRename the config flag.",
       "Agent:\nI'll find the flag.",
@@ -207,16 +246,6 @@ test("a hostile session value does not run as shell code", async () => {
     });
   }
   expect(existsSync(`${marker}-1`) || existsSync(`${marker}-2`)).toBe(false);
-});
-
-test("claude: a prompt that only mentions a command tag stays as typed", () => {
-  const text = "Why keep <command-name>/copy</command-name> lines?";
-  const entry = {
-    type: "user",
-    origin: { kind: "human" },
-    message: { content: text },
-  };
-  expect(claudeMessages([entry]).map((m) => m.text)).toEqual([text]);
 });
 
 test("a failing remote command is an error, not a missing transcript", async () => {

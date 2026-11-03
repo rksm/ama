@@ -1,0 +1,6 @@
+{"timestamp":"2026-10-30T11:00:05.000Z","type":"session_meta","payload":{"id":"77777777-7777-4777-8777-777777777777","forked_from_id":"66666666-6666-4666-8666-666666666666","parent_thread_id":"66666666-6666-4666-8666-666666666666","timestamp":"2026-10-30T11:00:05.000Z","source":{"subagent":{"thread_spawn":{"parent_thread_id":"66666666-6666-4666-8666-666666666666","depth":1,"agent_path":"/root/settings","agent_nickname":"Ada","agent_role":null}}},"agent_nickname":"Ada","base_instructions":{"text":"You are a coding agent."}}}
+{"timestamp":"2026-10-30T11:00:05.000Z","type":"event_msg","payload":{"type":"user_message","message":"Add a dark mode."}}
+{"timestamp":"2026-10-30T11:00:05.000Z","type":"event_msg","payload":{"type":"agent_message","message":"I'll start a subagent.","phase":"final_answer"}}
+{"timestamp":"2026-10-30T11:00:05.000Z","type":"inter_agent_communication_metadata","payload":{"trigger_turn":true}}
+{"timestamp":"2026-10-30T11:00:06.000Z","type":"event_msg","payload":{"type":"user_message","message":"Find the settings page."}}
+{"timestamp":"2026-10-30T11:00:20.000Z","type":"event_msg","payload":{"type":"agent_message","message":"It is in src/settings.ts.","phase":"final_answer"}}
