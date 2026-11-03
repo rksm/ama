@@ -150,6 +150,21 @@ export const SECTIONS = [
         label: "Refresh the agent's or the workspace's summary",
         keys: ["r"],
       },
+      {
+        name: "status-needs_you",
+        label: `Set the status to ${STATUS.needs_you.label}`,
+        keys: ["S y"],
+      },
+      {
+        name: "status-in_progress",
+        label: `Set the status to ${STATUS.in_progress.label}`,
+        keys: ["S i"],
+      },
+      {
+        name: "status-done",
+        label: `Set the status to ${STATUS.done.label}`,
+        keys: ["S d"],
+      },
       { name: "close", label: "Close the agent", keys: ["k"] },
       { name: "copy-pane", label: "Copy the pane ID", keys: ["w"] },
       { name: "copy-session", label: "Copy the session ID", keys: ["W"] },

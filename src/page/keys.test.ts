@@ -142,6 +142,8 @@ describe("lookup", () => {
     expect(lookup([], "s-c", PANEL)).toEqual({ type: "unbound" });
     // C-c copies in the list. Only the panel has C-c C-c.
     expect(lookup([], "C-c", LIST)).toEqual({ type: "unbound" });
+    // S starts setting a status by hand. Plain s stays free.
+    expect(lookup([], "s", LIST)).toEqual({ type: "unbound" });
   });
 
   test("a prefix waits, and lists the keys that can follow", () => {

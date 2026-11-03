@@ -604,6 +604,20 @@ test("g, C-u g, and r ask for summaries", async () => {
   });
 });
 
+// Sets the status of the stand-in that the last test closes, so the other
+// tests see no status set by hand.
+test("S d sets the agent's status to Done, and does nothing on a group header", async () => {
+  await select(agentKey(pane.closable));
+  await press("S d");
+  await until(`!!document.querySelector('${rowOf(pane.closable)} .s-done')`);
+  await until(
+    `document.getElementById("echo").textContent === "Status set to Done"`,
+  );
+  await press("u");
+  await press("S d");
+  expect(await text("#echo")).toBe("No agent selected");
+});
+
 // Runs last: the other tests expect all four stand-ins.
 test("k asks before it closes an agent: n cancels, y closes", async () => {
   const key = agentKey(pane.closable);

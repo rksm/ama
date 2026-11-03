@@ -96,3 +96,5 @@ Robert took the recommendation on each question on 2026-11-02:
 13. The Chrome app window launcher is not part of this feature.
 
 =v= came later: the conversation page added a link to each row, and =v= follows it.
+
+On 2026-11-03 Robert chose =S= then =y=, =i=, or =d= to set the selected agent's status by hand: Needs you, In progress, or Done, the letters of the =t= chips. Plain =s= stays free. The Recently closed page got a palette entry only, without a key.

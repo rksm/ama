@@ -6,6 +6,7 @@ import type { ClosePlan } from "../server/actions.ts";
 import type {
   AgentView,
   Change,
+  ManualStatus,
   Progress,
   State,
   TargetInfo,
@@ -762,7 +763,8 @@ byId("refresh-all").addEventListener("click", () => refresh({ scope: "all" }));
 // the statuses the AI gives. The badge is the menu's popovertarget, so the
 // browser opens and closes the menu. The menu lives outside the table, like
 // the panel, so a live update does not close it; each render moves it under
-// its agent's new badge.
+// its agent's new badge. The keys S y, S i, and S d set a status without the
+// menu.
 
 const statusMenu = byId("status-menu");
 statusMenu.innerHTML = MANUAL_STATUSES.map(
@@ -804,15 +806,25 @@ statusMenu.addEventListener("toggle", (e) => {
   else statusMenu.querySelector("button")?.focus();
 });
 
-statusMenu.addEventListener("click", async (e) => {
+statusMenu.addEventListener("click", (e) => {
   const status = (e.target as Element).closest<HTMLElement>("button")?.dataset
-    .status;
+    .status as ManualStatus | undefined;
   if (!status || !statusFor) return;
   const { machine, pane } = statusFor;
   statusMenu.hidePopover();
+  setStatus(machine, pane, status);
+});
+
+/** Sets an agent's status by hand, for the menu and for the S keys. */
+async function setStatus(
+  machine: string,
+  pane: string,
+  status: ManualStatus,
+): Promise<void> {
   const error = await act(machine, pane, "status", { status });
   if (error) byId("notice").textContent = `Setting the status failed: ${error}`;
-});
+  else echo(`Status set to ${STATUS[status].label}`);
+}
 
 // ---------------------------------------------------------------------------
 // Closing an agent ends its process, so a click only asks. The dialog names
@@ -977,6 +989,11 @@ function withAgent(action: (row: Row) => void): void {
   else echo("No agent selected");
 }
 
+/** Sets the selected agent's status by hand. */
+function setSelectedStatus(status: ManualStatus): void {
+  withAgent((r) => setStatus(r.target.id, r.agent.herdr.pane_id, status));
+}
+
 /**
  * Moves the selection. It also takes the focus off a focused button, so the
  * next RET acts on the selected row.
@@ -1100,6 +1117,9 @@ const RUN: Record<Command, (arg: boolean) => void> = {
     } else if (selected) echo("Only agents and workspace headers refresh");
     else echo("No row selected");
   },
+  "status-needs_you": () => setSelectedStatus("needs_you"),
+  "status-in_progress": () => setSelectedStatus("in_progress"),
+  "status-done": () => setSelectedStatus("done"),
   close: () => withAgent((r) => askClose(r.target.id, r.agent.herdr.pane_id)),
   "copy-pane": () =>
     withAgent((r) => copy(r.agent.herdr.pane_id, copyButtonOf("copy-pane"))),
@@ -1157,7 +1177,10 @@ const RUN: Record<Command, (arg: boolean) => void> = {
 const copyButtonOf = (act: "copy-pane" | "copy-session") =>
   byId("rows").querySelector<HTMLElement>(`tr.selected [data-act="${act}"]`);
 
-/** M-x: every command, then one entry per choice of the settings without keys of their own. */
+/**
+ * M-x: every command, then one entry per choice of the settings without keys
+ * of their own, and the Recently closed page.
+ */
 function paletteEntries(): PaletteEntry[] {
   const entries: PaletteEntry[] = [];
   for (const { commands } of SECTIONS) {
@@ -1229,6 +1252,10 @@ function paletteEntries(): PaletteEntry[] {
       },
     },
     { label: "Copy the view link", run: () => copy(location.href) },
+    {
+      label: "Open the Recently closed page",
+      run: () => location.assign("/closed"),
+    },
   );
   return entries;
 }
