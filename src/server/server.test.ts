@@ -261,6 +261,22 @@ test("every route with data refuses another Host", async () => {
   }
 });
 
+test("POST /api/settings changes either switch and answers with both", async () => {
+  const { post } = setup();
+  const res = await post("/api/settings", { autoSummaries: true });
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({
+    showSubAgents: false,
+    autoSummaries: true,
+  });
+  for (const body of [{}, { autoSummaries: "yes" }, { showSubAgents: 1 }]) {
+    expect([body, (await post("/api/settings", body)).status]).toEqual([
+      body,
+      400,
+    ]);
+  }
+});
+
 test("POST status sets a status by hand, also over Herdr's, and saves it", async () => {
   const { get, post, saves } = setup();
   const res = await post("/api/agents/storm/w1:p1/status", { status: "done" });

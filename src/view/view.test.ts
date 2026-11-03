@@ -93,6 +93,7 @@ function state(): State {
   return {
     staleDays: 7,
     showSubAgents: false,
+    autoSummaries: false,
     targets: [
       target("local", "storm", [
         agent("w1:p1", { agent_status: "working" }, { order: 1 }),

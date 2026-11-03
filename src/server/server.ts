@@ -18,6 +18,7 @@ import {
 } from "../view/view.ts";
 import { type ActionClient, findAgent, handleAgentRequest } from "./actions.ts";
 import { trackActivity } from "./activity.ts";
+import { startAutoSummaries } from "./auto.ts";
 import {
   checkAction,
   checkHost,
@@ -84,6 +85,8 @@ export async function startDashboard(options: DashboardOptions) {
     concurrency,
     save,
   });
+  // Listens before the first snapshot too, so it knows each agent's status.
+  const stopAuto = startAutoSummaries(store, refresher);
   const followers = targets.map((target) =>
     follow(target, store, herdr, {
       pollMs: target.ssh ? 10_000 : 2_000,
@@ -107,6 +110,7 @@ export async function startDashboard(options: DashboardOptions) {
     /** Stops everything and waits for the files that are being saved. */
     async stop() {
       for (const follower of followers) follower.stop();
+      stopAuto();
       refresher.stop();
       stopTracking();
       stopConfig();
@@ -312,14 +316,25 @@ async function within(
   }
 }
 
-/** Changes the settings that the server owns. The SSE stream tells every page. */
+/**
+ * Changes the settings that the server owns: `{showSubAgents, autoSummaries}`,
+ * either or both. The SSE stream tells every page.
+ */
 async function updateSettings(req: Request, store: Store): Promise<Response> {
   const body = await req.json().catch(() => undefined);
-  if (typeof body?.showSubAgents !== "boolean") {
-    return errorResponse(400, "showSubAgents must be true or false");
+  const given = (["showSubAgents", "autoSummaries"] as const).filter(
+    (name) => body?.[name] !== undefined,
+  );
+  if (!given.length || given.some((name) => typeof body[name] !== "boolean")) {
+    return errorResponse(
+      400,
+      "give showSubAgents or autoSummaries, each true or false",
+    );
   }
-  store.setShowSubAgents(body.showSubAgents);
-  return Response.json({ showSubAgents: body.showSubAgents });
+  store.setSettings(
+    Object.fromEntries(given.map((name) => [name, body[name]])),
+  );
+  return Response.json(store.getSettings());
 }
 
 /**

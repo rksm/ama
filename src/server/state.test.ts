@@ -253,8 +253,12 @@ test("the switch shows and hides sub-agents at once, with no old activity", () =
   ]);
   changes.length = 0;
 
-  store.setShowSubAgents(true);
-  expect(changes[0]).toEqual({ type: "settings", showSubAgents: true });
+  store.setSettings({ showSubAgents: true });
+  expect(changes[0]).toEqual({
+    type: "settings",
+    showSubAgents: true,
+    autoSummaries: false,
+  });
   const shown = changes[1];
   if (shown?.type !== "agents") throw new Error("expected an agents change");
   expect(shown.upsert.map((a) => [a.herdr.pane_id, a.lastActivity])).toEqual([
@@ -264,7 +268,7 @@ test("the switch shows and hides sub-agents at once, with no old activity", () =
   expect(shownPanes(store)).toEqual(["w1:p1", "w1:p2", "w2:p1"]);
   changes.length = 0;
 
-  store.setShowSubAgents(false);
+  store.setSettings({ showSubAgents: false });
   const hidden = changes[1];
   if (hidden?.type !== "agents") throw new Error("expected an agents change");
   expect(hidden.remove).toEqual(["w1:p2", "w2:p1"]);
@@ -555,7 +559,7 @@ test("sub-agents never count as closed, shown or hidden", () => {
   store.applyAgents("local", [main, solo]);
   // A shown one leaves.
   store.applyAgents("local", [main, sub, solo]);
-  store.setShowSubAgents(true);
+  store.setSettings({ showSubAgents: true });
   expect(store.agent("local", sub.pane_id)).toBeDefined();
   store.applyAgents("local", [main, solo]);
   expect(panes()).toEqual([]);
@@ -563,8 +567,8 @@ test("sub-agents never count as closed, shown or hidden", () => {
 
 test("hiding sub-agents, a rename into a sub-agent tab, and a new session in the pane are no closes", () => {
   const { store, panes } = storeWithClosed();
-  store.setShowSubAgents(true);
-  store.setShowSubAgents(false);
+  store.setSettings({ showSubAgents: true });
+  store.setSettings({ showSubAgents: false });
   const tabs = layout.tabs.map((t) =>
     t.tab_id === "w2:t1" ? { ...t, label: "[sub] solo" } : t,
   );
@@ -580,7 +584,7 @@ test("hiding sub-agents, a rename into a sub-agent tab, and a new session in the
 
 test("an agent in a tab that no snapshot named is not recorded", () => {
   const { store, panes } = storeWithClosed();
-  store.setShowSubAgents(true);
+  store.setSettings({ showSubAgents: true });
   store.applyAgents("local", [
     ...layout.agents,
     agent("w3:p1", { tab_id: "w3:t1" }),
@@ -644,9 +648,9 @@ test("a close mark ends with its pane, also when the store stopped showing the p
   ];
   // The dashboard closes a shown sub-agent, and sub-agents hide again
   // before the next poll.
-  store.setShowSubAgents(true);
+  store.setSettings({ showSubAgents: true });
   store.setClosing("local", sub.pane_id, true);
-  store.setShowSubAgents(false);
+  store.setSettings({ showSubAgents: false });
   store.applyAgents("local", [main, solo]);
   // Later, another agent gets the pane ID and closes in Herdr.
   const next = agent(sub.pane_id, s("s9"));

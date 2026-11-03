@@ -1,5 +1,5 @@
-// Refreshes: the AI summaries that Robert asks for with a Refresh button.
-// They are the only path to Codex.
+// Refreshes: the AI summaries that Robert asks for with a Refresh button,
+// and those that auto.ts starts. They are the only path to Codex.
 //
 // A refresh takes its agents from the store, so hidden sub-agents never
 // take part. Each agent's job first reads its transcript, which brings its
@@ -140,6 +140,16 @@ export class Refresher {
     }
     // The jobs never reject: they record their errors in the store.
     return { queued, done: Promise.all(jobs).then(() => {}) };
+  }
+
+  /**
+   * Refreshes a workspace's line alone, for auto.ts. Like the line of a
+   * workspace refresh, it runs once none of the workspace's agents waits, and
+   * only when one of their summaries is newer than the line.
+   */
+  refreshLine(targetId: string, workspaceId: string): void {
+    const target = this.targets.find((t) => t.id === targetId);
+    if (target && this.codex()) this.queueLine(target, workspaceId, false);
   }
 
   /** Aborts the running Codex calls and ends the refreshes. */

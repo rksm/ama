@@ -8,6 +8,7 @@ import type {
   Change,
   ManualStatus,
   Progress,
+  Settings,
   State,
   TargetInfo,
 } from "../server/state.ts";
@@ -77,8 +78,8 @@ refuseFrame();
 // Live state
 
 let staleDays = 7;
-/** The server's "Show sub-agents" switch. While it is off, the server sends no sub-agents. */
-let showSubAgents = false;
+/** The server's switches. While "Show sub-agents" is off, the server sends no sub-agents. */
+let settings: Settings = { showSubAgents: false, autoSummaries: false };
 const targets = new Map<
   string,
   { info: TargetInfo; agents: Map<string, AgentView> }
@@ -90,7 +91,8 @@ let configError: string | null = null;
 function apply(change: Change): void {
   if (change.type === "state") {
     staleDays = change.state.staleDays;
-    showSubAgents = change.state.showSubAgents;
+    const { showSubAgents, autoSummaries } = change.state;
+    settings = { showSubAgents, autoSummaries };
     targets.clear();
     for (const { agents, ...info } of change.state.targets) {
       targets.set(info.id, {
@@ -102,7 +104,8 @@ function apply(change: Change): void {
     const target = targets.get(change.target.id);
     if (target) target.info = change.target;
   } else if (change.type === "settings") {
-    showSubAgents = change.showSubAgents;
+    const { showSubAgents, autoSummaries } = change;
+    settings = { showSubAgents, autoSummaries };
   } else if (change.type === "config") {
     view.maxWidth = change.config.maxWidth;
     view.keys = change.config.keys;
@@ -127,7 +130,7 @@ function apply(change: Change): void {
 function currentState(): State {
   return {
     staleDays,
-    showSubAgents,
+    ...settings,
     targets: [...targets.values()].map(({ info, agents }) => ({
       ...info,
       agents: [...agents.values()],
@@ -529,7 +532,8 @@ function render(animate = false): void {
   byId<HTMLSelectElement>("sort").value = view.sort;
   byId<HTMLSelectElement>("theme").value = view.theme;
   byId<HTMLInputElement>("hideStale").checked = view.hideStale;
-  byId<HTMLInputElement>("showSubAgents").checked = showSubAgents;
+  byId<HTMLInputElement>("showSubAgents").checked = settings.showSubAgents;
+  byId<HTMLInputElement>("autoSummaries").checked = settings.autoSummaries;
   byId("staleDays").textContent = String(staleDays);
   showTheme(view.theme);
   showMaxWidth(view.maxWidth);
@@ -620,24 +624,23 @@ byId<HTMLInputElement>("hideStale").addEventListener("change", (e) => {
   view.hideStale = (e.target as HTMLInputElement).checked;
   render();
 });
-// The server owns this switch, so the checkbox follows what the server says.
-byId<HTMLInputElement>("showSubAgents").addEventListener(
-  "change",
-  async (e) => {
-    const show = (e.target as HTMLInputElement).checked;
-    (e.target as HTMLInputElement).checked = showSubAgents;
+// The server owns these switches, so each checkbox follows what the server says.
+for (const name of ["showSubAgents", "autoSummaries"] as const) {
+  byId<HTMLInputElement>(name).addEventListener("change", async (e) => {
+    const on = (e.target as HTMLInputElement).checked;
+    (e.target as HTMLInputElement).checked = settings[name];
     try {
       const res = await fetch("/api/settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ showSubAgents: show }),
+        body: JSON.stringify({ [name]: on }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
     } catch (err) {
       byId("notice").textContent = `Could not change the setting: ${err}`;
     }
-  },
-);
+  });
+}
 byId<HTMLInputElement>("q").addEventListener("input", (e) => {
   view.search = (e.target as HTMLInputElement).value;
   render();
@@ -1146,6 +1149,7 @@ function paletteEntries(): PaletteEntry[] {
     force: "Force refresh",
     hideStale: "Hide stale agents",
     showSubAgents: "Show sub-agents",
+    autoSummaries: "Auto summaries",
   };
   for (const [id, setting] of Object.entries(switches)) {
     const box = byId<HTMLInputElement>(id);

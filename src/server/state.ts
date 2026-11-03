@@ -136,10 +136,16 @@ export interface TargetView extends TargetInfo {
   agents: AgentView[];
 }
 
-export interface State {
-  staleDays: number;
-  /** The "Show sub-agents" switch. A server restart turns it off. */
+/** The settings that the server owns. The page shows them as switches. A server restart turns them off. */
+export interface Settings {
+  /** The "Show sub-agents" switch. */
   showSubAgents: boolean;
+  /** The "Auto summaries" switch. See auto.ts. */
+  autoSummaries: boolean;
+}
+
+export interface State extends Settings {
+  staleDays: number;
   targets: TargetView[];
 }
 
@@ -147,7 +153,7 @@ export interface State {
 export type Change =
   | { type: "state"; state: State }
   | { type: "target"; target: TargetInfo }
-  | { type: "settings"; showSubAgents: boolean }
+  | ({ type: "settings" } & Settings)
   /** config.yaml's settings, and why the file was last refused. The stream sends it after the state. */
   | { type: "config"; config: Config; error: string | null }
   | { type: "agents"; target: string; upsert: AgentView[]; remove: string[] };
@@ -173,7 +179,7 @@ interface TargetEntry {
 export class Store {
   private readonly targets = new Map<string, TargetEntry>();
   private readonly listeners = new Set<(change: Change) => void>();
-  private showSubAgents = false;
+  private settings: Settings = { showSubAgents: false, autoSummaries: false };
   private config: Config = DEFAULT_CONFIG;
   private configError: string | null = null;
   private readonly summaries: Map<string, StoredSummary>;
@@ -218,11 +224,7 @@ export class Store {
       ...t.info,
       agents: [...t.agents.values()],
     }));
-    return {
-      staleDays: this.staleDays,
-      showSubAgents: this.showSubAgents,
-      targets,
-    };
+    return { staleDays: this.staleDays, ...this.settings, targets };
   }
 
   agent(targetId: string, paneId: string): AgentView | undefined {
@@ -326,10 +328,17 @@ export class Store {
     this.emit(this.configChange());
   }
 
-  setShowSubAgents(show: boolean): void {
-    if (show === this.showSubAgents) return;
-    this.showSubAgents = show;
-    this.emit({ type: "settings", showSubAgents: show });
+  getSettings(): Settings {
+    return this.settings;
+  }
+
+  /** Changes the settings that `patch` names. */
+  setSettings(patch: Partial<Settings>): void {
+    const old = this.settings;
+    this.settings = { ...old, ...patch };
+    if (Bun.deepEquals(this.settings, old)) return;
+    this.emit({ type: "settings", ...this.settings });
+    if (this.settings.showSubAgents === old.showSubAgents) return;
     for (const [id, target] of this.targets) {
       this.replaceAgents(id, target.polled, Date.now());
     }
@@ -417,7 +426,7 @@ export class Store {
     target.polled = agents;
     // A tab that no snapshot has named yet might be a sub-agent's. The event
     // for the new tab brings a snapshot a moment later.
-    const shown = this.showSubAgents
+    const shown = this.settings.showSubAgents
       ? agents
       : agents.filter((a) => {
           const label = target.tabs.get(a.tab_id);
