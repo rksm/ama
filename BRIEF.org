@@ -3,7 +3,7 @@
 
 * Goal
 
-Build a local web dashboard of all Herdr workspaces and coding agents. It shows live Herdr state. On request, it also shows short AI summaries: what each agent works on, whether its work is done, and what it waits for.
+Build a local web dashboard of all Herdr workspaces and coding agents. It shows live Herdr state. On request, or by itself while its "auto" switch is on, it also shows short AI summaries: what each agent works on, whether its work is done, and what it waits for.
 
 The dashboard replaces a one-off page that an agent wrote by hand: [[file:~/Documents/workspace/reports/2026-10-31_herdr-agents.html]]. Open it first. Keep its look, its filters, and its status model. The new project makes the same view live and repeatable.
 
@@ -300,7 +300,8 @@ AI work runs on a refresh request: a Refresh button on the page, or ~POST /api/r
 - An agent gets a summary when it starts or ends a turn: when Herdr's state changes from ~idle~ or ~done~ to ~working~ or ~blocked~, or back. A change between ~working~ and ~blocked~, or between ~idle~ and ~done~, does not count. Neither does ~unknown~: a change counts from the last state before it.
 - The summary waits 30 s after the first such change, so that the transcript catches up. Further changes in that time join it. It then runs like a click on the agent's Refresh button, but it skips an agent whose summary is current by then. While a summary of the agent runs, it waits another 30 s: that summary may have read the transcript before the change.
 - A workspace's line waits until no automatic summary of its agents has started for 5 minutes, since a line costs about as much as a summary. So that a busy workspace gets its line too, the wait ends at the latest 30 minutes after the first summary that the line waits for. Then the line runs as the line of a workspace refresh does: only when one of its agents' summaries is newer than the line.
-- Turning the switch off cancels the summaries and lines that wait. Those that run finish.
+- Turning the switch off cancels the summaries and lines that still wait for their delay. Those already handed to the refresher finish, also when they still wait for a free slot.
+- A turn that starts and ends between two polls of ~agent.list~ (2 s on this machine, 10 s on a remote one) shows no change, so it gets no summary.
 - With the activity of early November 2026, about 110 to 165 summaries on a busy weekday, this costs about 2 to 14 Codex credits a day, well under 1% of the weekly Codex allowance of the Pro plan.
 
 Scopes:
@@ -559,6 +560,5 @@ Commit after each step and push to the private repo.
 
 - Network access beyond ~localhost~ and ~tailscale serve~, and login.
 - Creating or closing workspaces, tabs, or panes.
-- Automatic AI runs.
 - A history of past summaries.
 - Hosts other than storm.

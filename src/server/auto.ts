@@ -21,7 +21,13 @@ export const AGENT_MS = 30_000;
 export const LINE_MS = 5 * 60_000;
 export const LINE_MAX_MS = 30 * 60_000;
 
-/** Whether a Herdr status means a running turn or waiting for input. Unknown means neither. */
+/**
+ * Whether a Herdr status means a running turn or waiting for input. Unknown
+ * means neither.
+ * lessismore: a turn that starts and ends between two polls of agent.list
+ * shows no change and gets no summary. Herdr's idle to done can reveal such
+ * a turn. Revisit when short turns on remote machines stay unsummarized.
+ */
 const PHASE: Record<AgentStatus, "turn" | "waiting" | null> = {
   working: "turn",
   blocked: "turn",
