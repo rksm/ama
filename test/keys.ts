@@ -198,6 +198,15 @@ test("TAB folds the selected group, and S-TAB folds all, then unfolds all", asyn
   expect(await agentPanes()).toHaveLength(4);
 });
 
+test("the toolbar's Collapse all folds all groups, then says Expand all and unfolds them", async () => {
+  expect(await text("#fold-all")).toBe("Collapse all");
+  await js(`document.getElementById("fold-all").click()`);
+  expect(await agentPanes()).toHaveLength(0);
+  expect(await text("#fold-all")).toBe("Expand all");
+  await js(`document.getElementById("fold-all").click()`);
+  expect(await agentPanes()).toHaveLength(4);
+});
+
 test("RET opens the panel, M-n moves it to the next agent, and ESC closes it", async () => {
   const [first, second] = await agentPanes();
   if (!first || !second) throw new Error("too few agents");

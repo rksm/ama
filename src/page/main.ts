@@ -483,6 +483,11 @@ function render(animate = false): void {
   updateSelection();
   shownGroups = table.groups;
   updatePanel();
+  // The toolbar's button does what S-TAB does, for a phone without keys.
+  const fold = foldState();
+  const foldButton = byId("fold-all");
+  foldButton.hidden = !fold.groups.length;
+  foldButton.textContent = fold.allFolded ? "Expand all" : "Collapse all";
 
   const counts = countStatuses(table.rows);
   byId("chips").innerHTML = ALL_STATUSES.map(
@@ -771,6 +776,7 @@ async function copy(value: string, button?: HTMLElement | null): Promise<void> {
 }
 
 byId("refresh-all").addEventListener("click", () => refresh({ scope: "all" }));
+byId("fold-all").addEventListener("click", foldAll);
 
 // ---------------------------------------------------------------------------
 // Setting a status by hand. A click on a row's status badge opens a menu of
@@ -1065,6 +1071,24 @@ function foldGroup(fold?: boolean): void {
   render();
 }
 
+/** The keys of the shown groups with a header, and whether all of them are folded. */
+function foldState(): { groups: string[]; allFolded: boolean } {
+  const groups = shownGroups.filter((g) => g.label !== null).map((g) => g.key);
+  return { groups, allFolded: groups.every((g) => view.collapsed.includes(g)) };
+}
+
+/** Folds every shown group, or unfolds them all when all are folded. */
+function foldAll(): void {
+  const { groups, allFolded } = foldState();
+  if (!groups.length) {
+    echo("This view has no groups");
+    return;
+  }
+  const others = view.collapsed.filter((g) => !groups.includes(g));
+  view.collapsed = allFolded ? others : [...others, ...groups];
+  render();
+}
+
 /**
  * M-n and M-p in the panel: show the next or previous agent of the list in
  * the panel, and select its row.
@@ -1101,16 +1125,7 @@ const RUN: Run<typeof OVERVIEW> = {
   "page-up": () => moveSelection("page-up"),
 
   "toggle-fold": () => foldGroup(),
-  "toggle-fold-all": () => {
-    const groups = shownItems()
-      .filter((r) => r.header)
-      .map((r) => r.group);
-    if (!groups.length) return echo("This view has no groups");
-    const others = view.collapsed.filter((g) => !groups.includes(g));
-    const allFolded = groups.every((g) => view.collapsed.includes(g));
-    view.collapsed = allFolded ? others : [...others, ...groups];
-    render();
-  },
+  "toggle-fold-all": () => foldAll(),
   fold: () => {
     // On an agent, ← goes to its group header, as in a tree.
     if (selectedItem()?.header === false) moveSelection("group-header");
