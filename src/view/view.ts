@@ -317,6 +317,8 @@ export interface RowGroup {
   /** Null for the one group of the grouping "none". */
   label: string | null;
   rows: Row[];
+  /** The newest last activity of its rows, or null when none is known. */
+  date: number | null;
 }
 
 export interface View {
@@ -413,21 +415,30 @@ export function buildView(state: State, filters: Filters, now: number): View {
     .sort(COMPARE[filters.sort]);
 
   if (filters.group === "none") {
-    return {
-      rows,
-      shown,
-      groups: shown.length ? [{ key: "none", label: null, rows: shown }] : [],
+    const group = {
+      key: "none",
+      label: null,
+      rows: shown,
+      date: newest(shown),
     };
+    return { rows, shown, groups: shown.length ? [group] : [] };
   }
   const groups = new Map<string, RowGroup>();
   for (const row of shown) {
     const { id, label } = GROUP[filters.group](row);
     const key = `${filters.group} ${id}`;
-    const group = groups.get(key) ?? { key, label, rows: [] };
+    const group = groups.get(key) ?? { key, label, rows: [], date: null };
     group.rows.push(row);
     groups.set(key, group);
   }
+  for (const group of groups.values()) group.date = newest(group.rows);
   return { rows, shown, groups: [...groups.values()] };
+}
+
+/** The newest last activity of the rows, or null when none is known. */
+function newest(rows: readonly Row[]): number | null {
+  const dates = rows.flatMap((row) => (row.date === null ? [] : [row.date]));
+  return dates.length ? Math.max(...dates) : null;
 }
 
 function searchText({ agent, workspaceLabel }: Row): string {
@@ -504,6 +515,8 @@ export interface GroupJson {
   key: string;
   label: string | null;
   counts: Record<Status, number>;
+  /** The newest last activity of the group's agents. */
+  lastActivity: string | null;
   agents: AgentJson[];
 }
 
@@ -628,6 +641,7 @@ export function viewJson(
       key: g.key,
       label: g.label,
       counts: countStatuses(g.rows),
+      lastActivity: iso(g.date),
       agents: g.rows.map(agentJson),
     })),
   };

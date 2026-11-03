@@ -235,6 +235,30 @@ test("groups follow the order of their first row", () => {
   expect(groups("none")).toEqual(["none = null (4)"]);
 });
 
+test("a group's last activity is the newest of its shown agents", () => {
+  const dates = (filters: Partial<Filters>) =>
+    buildView(state(), { ...DEFAULT_FILTERS, ...filters }, NOW).groups.map(
+      (g) => [g.label, g.date === null ? null : (NOW - g.date) / HOUR],
+    );
+  expect(dates({})).toEqual([
+    ["storm · alpha", 1],
+    ["agent-1 · alpha", 2],
+    ["storm · beta", 3],
+  ]);
+  // With w1:p1 hidden, alpha's newest shown agent is w1:p2.
+  expect(dates({ statuses: ["done"] })).toEqual([["storm · alpha", 240]]);
+  const unknown = state();
+  for (const t of unknown.targets)
+    for (const a of t.agents) a.lastActivity = null;
+  expect(
+    buildView(
+      unknown,
+      { ...DEFAULT_FILTERS, group: "machine" },
+      NOW,
+    ).groups.map((g) => g.date),
+  ).toEqual([null, null]);
+});
+
 test("query parameters round-trip, and only the statuses always show", () => {
   // A link to "/" would show the browser's saved filters instead.
   expect(filtersQuery(DEFAULT_FILTERS)).toBe("show=all");
@@ -355,9 +379,19 @@ test("the JSON names agents and workspaces by machine label", () => {
     ["storm:w1", "Alpha ships."],
     ["agent-1:w1", null],
   ]);
-  expect(json.groups.map((g) => [g.label, g.agents.map((a) => a.id)])).toEqual([
-    ["storm · alpha", ["storm:w1:p1", "storm:w1:p2"]],
-    ["agent-1 · alpha", ["agent-1:w1:p1"]],
+  expect(
+    json.groups.map((g) => [
+      g.label,
+      g.lastActivity,
+      g.agents.map((a) => a.id),
+    ]),
+  ).toEqual([
+    [
+      "storm · alpha",
+      "2026-11-02T11:00:00.000Z",
+      ["storm:w1:p1", "storm:w1:p2"],
+    ],
+    ["agent-1 · alpha", "2026-11-02T10:00:00.000Z", ["agent-1:w1:p1"]],
   ]);
   expect(json.groups[0]?.agents[1]).toEqual({
     id: "storm:w1:p2",

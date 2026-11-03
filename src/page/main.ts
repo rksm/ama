@@ -293,18 +293,25 @@ function copyButton(
 }
 
 /** A group's header. The whole header collapses or expands the group; its button makes that reachable by keyboard. */
-function groupHtml({ key, label, rows }: RowGroup, open: boolean): string {
+function groupHtml(
+  { key, label, rows, date }: RowGroup,
+  open: boolean,
+): string {
   const counts = Object.entries(countStatuses(rows))
     .filter(([, n]) => n)
     .map(([s, n]) => `${n} ${STATUS[s as Status].label.toLowerCase()}`)
     .join(", ");
+  const last =
+    date === null
+      ? ""
+      : ` · <span title="${esc(when(date))}">last activity ${age(date, Date.now())}</span>`;
   // The group's first status in the status order colors the bar on its left.
   const first = rows.reduce(
     (a, r) => (STATUS[r.status].order < STATUS[a].order ? r.status : a),
     rows[0]?.status ?? "unsummarized",
   );
   const toggle = `<button type="button" class="group-toggle" data-act="toggle" data-id="${esc(key)}" aria-expanded="${open}" title="Collapse or expand. Alt-click: all groups.">${esc(label)}</button>`;
-  return `<tr class="group" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="7"><span class="mark s-${first}" aria-hidden="true"></span>${toggle}<span class="meta">${counts}</span>${view.group === "workspace" ? workspaceHtml(rows[0]) : ""}</td></tr>`;
+  return `<tr class="group" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="7"><span class="mark s-${first}" aria-hidden="true"></span>${toggle}<span class="meta">${counts}${last}</span>${view.group === "workspace" ? workspaceHtml(rows[0]) : ""}</td></tr>`;
 }
 
 /** The workspace's AI line and its Refresh button, in its group header. */

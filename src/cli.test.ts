@@ -201,6 +201,7 @@ const VIEW: AgentsJson = {
       key: "workspace local w1",
       label: "storm · alpha",
       counts: counts({ working: 1, unsummarized: 1 }),
+      lastActivity: "2026-11-02T11:00:00.000Z",
       agents: [
         agentJson({
           status: "working",
@@ -249,7 +250,7 @@ test("Markdown shows the machines, then a table per group like the page", () => 
       "tuxedo is unreachable: ssh: connect timed out.",
       "Sub-agents are hidden.",
       "",
-      "## storm · alpha (1 working, 1 not summarized)",
+      "## storm · alpha (1 working, 1 not summarized; last activity 1 h ago)",
       "",
       "Alpha ships the parser.",
       "",
@@ -278,6 +279,7 @@ test("Markdown shows the machines, then a table per group like the page", () => 
             key: "k",
             label: null,
             counts: counts({ done: 1 }),
+            lastActivity: null,
             agents: [byHand],
           },
         ],

@@ -309,7 +309,10 @@ export function markdown(view: AgentsJson, base: URL, now: number): string {
             `${n} ${STATUS[s as AgentJson["status"]].label.toLowerCase()}`,
         )
         .join(", ");
-      lines.push(`## ${group.label} (${counts})`, "");
+      const last = group.lastActivity
+        ? `; last activity ${age(Date.parse(group.lastActivity), now)}`
+        : "";
+      lines.push(`## ${group.label} (${counts}${last})`, "");
       // The page shows the workspace's AI line in its group header.
       if (view.filters.group === "workspace") {
         const id = group.agents[0]?.workspace;
