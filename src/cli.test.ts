@@ -145,6 +145,7 @@ const counts = (
   in_progress: 0,
   done: 0,
   unsummarized: 0,
+  silenced: 0,
   ...patch,
 });
 

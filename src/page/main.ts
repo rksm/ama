@@ -37,7 +37,7 @@ import {
   when,
   workspaceFilterStands,
 } from "../view/view.ts";
-import { act, agentUrl, createAgentPanel } from "./agent-panel.ts";
+import { act, agentUrl, createAgentPanel, post } from "./agent-panel.ts";
 import { soloChip, toggleGroup } from "./clicks.ts";
 import {
   badge,
@@ -267,7 +267,7 @@ function rowHtml(row: Row, group: string): string {
   const you: readonly Status[] = PRESETS.you;
   const waiting = you.includes(row.status) ? " data-waiting" : "";
   return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}>
-    <td data-label="Status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" popovertarget="status-menu" data-act="status" ${ids}>${STATUS[row.status].label}</button><span class="tag" title="Herdr state">${esc(herdr.agent_status)}</span>${row.agent.manualStatus ? setByHand("The next summary replaces it") : ""}</td>
+    <td data-label="Status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" popovertarget="status-menu" data-act="status" ${ids}>${STATUS[row.status].label}</button><span class="tag" title="Herdr state">${esc(herdr.agent_status)}</span>${row.agent.manualStatus && !row.agent.silenced ? setByHand("The next summary replaces it") : ""}</td>
     <td data-label="Workspace">${esc(row.workspaceLabel)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}${row.agent.tabLabel ? `<span class="tab" title="Tab">${esc(row.agent.tabLabel)}</span>` : ""}</td>
     <td data-label="Pane" class="pane">${copyButton("copy-pane", id, "Copy pane ID", herdr.pane_id, `<code>${esc(herdr.pane_id)}</code>`)}${sessionLine}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}</td>
     <td data-label="What it works on">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}</td>
@@ -314,7 +314,7 @@ function groupHtml(
   return `<tr class="group" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="7"><span class="mark s-${first}" aria-hidden="true"></span>${toggle}<span class="meta">${counts}${last}</span>${view.group === "workspace" ? workspaceHtml(rows[0]) : ""}</td></tr>`;
 }
 
-/** The workspace's AI line and its Refresh button, in its group header. */
+/** The workspace's AI line and its Refresh and Silence buttons, in its group header. */
 function workspaceHtml(row: Row | undefined): string {
   if (!row) return "";
   const id = row.agent.herdr.workspace_id;
@@ -326,7 +326,7 @@ function workspaceHtml(row: Row | undefined): string {
   const failed = workspace?.error
     ? `<div class="error">Refresh failed: ${esc(workspace.error)}</div>`
     : "";
-  return ` ${refreshButton("Refresh this workspace's summaries", workspace?.progress, `data-act="refresh-workspace" ${ids}`)}${line}${failed}`;
+  return ` ${refreshButton("Refresh this workspace's summaries", workspace?.progress, `data-act="refresh-workspace" ${ids}`)} ${iconButton("silence", "Silence this workspace's agents until they do something", `data-act="silence-workspace" ${ids}`)}${line}${failed}`;
 }
 
 function conversationUrl(row: Row): string {
@@ -571,9 +571,9 @@ function byId<T extends HTMLElement = HTMLElement>(id: string): T {
 // ---------------------------------------------------------------------------
 // Controls
 
-/** Turns a status chip on or off. `solo` selects only that chip, or every chip again. */
+/** Turns a status chip on or off. `solo` selects only that chip, or the chips of "All" again. */
 function toggleChip(status: Status, solo: boolean): void {
-  if (solo) view.statuses = soloChip(view.statuses, status, ALL_STATUSES);
+  if (solo) view.statuses = soloChip(view.statuses, status, PRESETS.all);
   else if (view.statuses.includes(status))
     view.statuses = view.statuses.filter((s) => s !== status);
   else view.statuses = [...view.statuses, status];
@@ -727,6 +727,9 @@ byId("rows").addEventListener("click", (e) => {
   if (action === "refresh-workspace" && workspace) {
     return refresh({ scope: "workspace", machine, workspace_id: workspace });
   }
+  if (action === "silence-workspace" && workspace) {
+    return setStatus(workspaceStatusUrl(machine, workspace), "silenced");
+  }
   if (!pane) return;
   if (action === "open") return openPanel(machine, pane);
   if (action === "close") return askClose(machine, pane);
@@ -766,11 +769,12 @@ byId("refresh-all").addEventListener("click", () => refresh({ scope: "all" }));
 
 // ---------------------------------------------------------------------------
 // Setting a status by hand. A click on a row's status badge opens a menu of
-// the statuses the AI gives. The badge is the menu's popovertarget, so the
-// browser opens and closes the menu. The menu lives outside the table, like
-// the panel, so a live update does not close it; each render moves it under
-// its agent's new badge. The keys S y, S i, and S d set a status without the
-// menu.
+// the statuses the AI gives, and Silenced. The badge is the menu's
+// popovertarget, so the browser opens and closes the menu. The menu lives
+// outside the table, like the panel, so a live update does not close it;
+// each render moves it under its agent's new badge. The keys S y, S i, S d,
+// and S s set a status without the menu, also for a whole workspace. A
+// workspace header's Silence button silences the workspace.
 
 const statusMenu = byId("status-menu");
 statusMenu.innerHTML = MANUAL_STATUSES.map(
@@ -814,20 +818,23 @@ statusMenu.addEventListener("toggle", (e) => {
 
 statusMenu.addEventListener("click", (e) => {
   const status = (e.target as Element).closest<HTMLElement>("button")?.dataset
-    .status as ManualStatus | undefined;
+    .status as ManualStatus | "silenced" | undefined;
   if (!status || !statusFor) return;
   const { machine, pane } = statusFor;
   statusMenu.hidePopover();
-  setStatus(machine, pane, status);
+  setStatus(agentUrl(machine, pane, "status"), status);
 });
 
-/** Sets an agent's status by hand, for the menu and for the S keys. */
+function workspaceStatusUrl(machine: string, workspace: string): string {
+  return `/api/workspaces/${encodeURIComponent(machine)}/${encodeURIComponent(workspace)}/status`;
+}
+
+/** Sets the status by hand at `url`: an agent's, or a workspace's for all its agents. */
 async function setStatus(
-  machine: string,
-  pane: string,
-  status: ManualStatus,
+  url: string,
+  status: ManualStatus | "silenced",
 ): Promise<void> {
-  const error = await act(machine, pane, "status", { status });
+  const error = await post(url, { status });
   if (error) byId("notice").textContent = `Setting the status failed: ${error}`;
   else echo(`Status set to ${STATUS[status].label}`);
 }
@@ -963,9 +970,26 @@ function withAgent(action: (row: Row) => void): void {
   else echo("No agent selected");
 }
 
-/** Sets the selected agent's status by hand. */
-function setSelectedStatus(status: ManualStatus): void {
-  withAgent((r) => setStatus(r.target.id, r.agent.herdr.pane_id, status));
+/** Sets the status by hand of the selected agent, or of every agent of the selected workspace header. */
+function setSelectedStatus(status: ManualStatus | "silenced"): void {
+  const agent = selectedAgent();
+  const workspace = selectedWorkspaceHeader();
+  if (agent) {
+    setStatus(
+      agentUrl(agent.target.id, agent.agent.herdr.pane_id, "status"),
+      status,
+    );
+  } else if (workspace) {
+    setStatus(
+      workspaceStatusUrl(
+        workspace.target.id,
+        workspace.agent.herdr.workspace_id,
+      ),
+      status,
+    );
+  } else if (selectedItem())
+    echo("Only agents and workspace headers take a status");
+  else echo("No row selected");
 }
 
 /**
@@ -1065,6 +1089,7 @@ const RUN: Run<typeof OVERVIEW> = {
   "status-needs_you": () => setSelectedStatus("needs_you"),
   "status-in_progress": () => setSelectedStatus("in_progress"),
   "status-done": () => setSelectedStatus("done"),
+  "status-silenced": () => setSelectedStatus("silenced"),
   close: () => withAgent((r) => askClose(r.target.id, r.agent.herdr.pane_id)),
   "copy-pane": () =>
     withAgent((r) => copy(r.agent.herdr.pane_id, copyButtonOf("copy-pane"))),
@@ -1102,6 +1127,7 @@ const RUN: Run<typeof OVERVIEW> = {
   "chip-in_progress": (solo) => toggleChip("in_progress", solo),
   "chip-done": (solo) => toggleChip("done", solo),
   "chip-unsummarized": (solo) => toggleChip("unsummarized", solo),
+  "chip-silenced": (solo) => toggleChip("silenced", solo),
   search: () => byId("q").focus(),
 
   send: () => agentPanel.send(),

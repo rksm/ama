@@ -8,6 +8,7 @@ import { STATUSES } from "../ai/summary.ts";
 import type {
   ManualStatus,
   Saved,
+  Silence,
   StoredLine,
   StoredSummary,
 } from "./state.ts";
@@ -17,7 +18,12 @@ export function savedFile(stateDir: string): string {
 }
 
 export function loadSaved(file: string): Promise<Saved> {
-  const empty: Saved = { summaries: {}, lines: {}, manualStatuses: {} };
+  const empty: Saved = {
+    summaries: {},
+    lines: {},
+    manualStatuses: {},
+    silences: {},
+  };
   return loadJson(file, empty, (data) => {
     const saved = data as Partial<Saved> | null;
     if (!isRecord(saved?.summaries) || !isRecord(saved.lines)) {
@@ -30,6 +36,8 @@ export function loadSaved(file: string): Promise<Saved> {
       manualStatuses: isRecord(saved.manualStatuses)
         ? keep(saved.manualStatuses, isManualStatus)
         : {},
+      // Files from before silences have none.
+      silences: isRecord(saved.silences) ? keep(saved.silences, isSilence) : {},
     };
   });
 }
@@ -143,6 +151,11 @@ export function isTime(value: unknown): value is number {
     Number.isInteger(value) &&
     !Number.isNaN(new Date(value as number).getTime())
   );
+}
+
+function isSilence(value: unknown): value is Silence {
+  const v = value as Silence | null;
+  return isTime(v?.at) && Number.isInteger(v.stateChangeSeq);
 }
 
 function isStoredLine(value: unknown): value is StoredLine {

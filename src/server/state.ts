@@ -47,12 +47,24 @@ export type Progress = "queued" | "running";
 /** A status that Robert sets by hand. The agent's next summary replaces it. */
 export type ManualStatus = AgentSummary["status"];
 
+/**
+ * Robert silenced the agent at `at`, when Herdr's status count was
+ * `stateChangeSeq`. It holds until the agent does something: see
+ * silenceHolds.
+ */
+export interface Silence {
+  at: number;
+  stateChangeSeq: number;
+}
+
 /** The saved part of the store: the summaries file. */
 export interface Saved {
   summaries: Record<string, StoredSummary>;
   lines: Record<string, StoredLine>;
   /** By summary key. */
   manualStatuses: Record<string, ManualStatus>;
+  /** By summary key. */
+  silences: Record<string, Silence>;
 }
 
 export interface WorkspaceView {
@@ -80,6 +92,8 @@ export interface AgentView {
   lastActivity: number | null;
   summary: StoredSummary | null;
   manualStatus: ManualStatus | null;
+  /** Robert silenced the agent, and it did nothing since. */
+  silenced: boolean;
   /** The agent did something after its summary ran. */
   outdated: boolean;
   progress: Progress | null;
@@ -119,6 +133,21 @@ export function isOutdated(
     lastActivity !== null &&
     (summary.lastActivity === null || lastActivity > summary.lastActivity);
   return newer || summary.stateChangeSeq !== stateChangeSeq;
+}
+
+/**
+ * BRIEF.org: a silence holds until the agent does something after it: a
+ * newer last activity or, as for isOutdated, a different status count.
+ */
+function silenceHolds(
+  silence: Silence,
+  lastActivity: number | null,
+  stateChangeSeq: number,
+): boolean {
+  return (
+    stateChangeSeq === silence.stateChangeSeq &&
+    (lastActivity === null || lastActivity <= silence.at)
+  );
 }
 
 export interface TargetInfo {
@@ -179,6 +208,7 @@ export class Store {
   private readonly summaries: Map<string, StoredSummary>;
   private readonly lines: Map<string, StoredLine>;
   private readonly manualStatuses: Map<string, ManualStatus>;
+  private readonly silences: Map<string, Silence>;
   /** Runs and failures, by summary key or line key. */
   private readonly progress = new Map<string, Progress>();
   private readonly errors = new Map<string, string>();
@@ -186,13 +216,19 @@ export class Store {
   constructor(
     readonly staleDays: number,
     targets: { id: string; label: string }[],
-    saved: Saved = { summaries: {}, lines: {}, manualStatuses: {} },
+    saved: Saved = {
+      summaries: {},
+      lines: {},
+      manualStatuses: {},
+      silences: {},
+    },
     /** Where the store records closed agents. The server always passes one. */
     private readonly closed?: ClosedList,
   ) {
     this.summaries = new Map(Object.entries(saved.summaries));
     this.lines = new Map(Object.entries(saved.lines));
     this.manualStatuses = new Map(Object.entries(saved.manualStatuses));
+    this.silences = new Map(Object.entries(saved.silences));
     for (const { id, label } of targets) {
       const info: TargetInfo = {
         id,
@@ -249,6 +285,7 @@ export class Store {
       summaries: Object.fromEntries(this.summaries),
       lines: Object.fromEntries(this.lines),
       manualStatuses: Object.fromEntries(this.manualStatuses),
+      silences: Object.fromEntries(this.silences),
     };
   }
 
@@ -283,8 +320,21 @@ export class Store {
     this.rebuild(key);
   }
 
+  /** Sets a status by hand. It also ends a silence. */
   setManualStatus(key: string, status: ManualStatus): void {
     this.manualStatuses.set(key, status);
+    this.silences.delete(key);
+    this.rebuild(key);
+  }
+
+  /** Silences the agent until it does something. A summary keeps the silence. */
+  silence(key: string, agent: AgentView, now = Date.now()): void {
+    this.silences.set(key, {
+      // A transcript time from a machine whose clock runs ahead can be later
+      // than now. The silence covers all activity the store knows of.
+      at: Math.max(now, agent.lastActivity ?? now),
+      stateChangeSeq: agent.herdr.state_change_seq,
+    });
     this.rebuild(key);
   }
 
@@ -465,6 +515,15 @@ export class Store {
   ): AgentView {
     const key = summaryKey(targetId, herdr);
     const summary = this.summaries.get(key) ?? null;
+    // Every change of the last activity or the status count builds a new
+    // view, so a silence ends here. Once over, it stays over.
+    const silence = this.silences.get(key);
+    if (
+      silence &&
+      !silenceHolds(silence, lastActivity, herdr.state_change_seq)
+    ) {
+      this.silences.delete(key);
+    }
     return {
       herdr,
       tabLabel: this.entry(targetId).tabs.get(herdr.tab_id) ?? null,
@@ -472,6 +531,7 @@ export class Store {
       lastActivity,
       summary,
       manualStatus: this.manualStatuses.get(key) ?? null,
+      silenced: this.silences.has(key),
       outdated: isOutdated(summary, lastActivity, herdr.state_change_seq),
       progress: this.progress.get(key) ?? null,
       error: this.errors.get(key) ?? null,

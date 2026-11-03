@@ -469,9 +469,9 @@ test("config.yaml's keys rebind the overview without a reload", async () => {
   await waitFor(() => moves("n"), "n to move the selection again");
 });
 
-// Sets the status of the stand-in that the last test closes, so the other
-// tests see no status set by hand.
-test("S d sets the agent's status to Done, and does nothing on a group header", async () => {
+// Sets statuses by hand, so it runs after the tests that expect none. It
+// ends the silences again: the last test expects all four stand-ins.
+test("S d sets an agent's status, S s on a workspace header silences its agents, t s shows them, and a status unsilences", async () => {
   await select(agentKey(pane.closable));
   await press("S d");
   await until(`!!document.querySelector('${rowOf(pane.closable)} .s-done')`);
@@ -479,8 +479,20 @@ test("S d sets the agent's status to Done, and does nothing on a group header", 
     `document.getElementById("echo").textContent === "Status set to Done"`,
   );
   await press("u");
+  await press("S s");
+  await until(`!document.querySelector('${rowOf(pane.closable)}')`);
+  await press("t s");
+  await until(
+    `!!document.querySelector('${rowOf(pane.closable)} .s-silenced')`,
+  );
+  // Done on the workspace header ends every silence in it, so the list of
+  // silenced agents empties.
+  await load(`${base}?status=silenced`);
+  await until(`!!document.querySelector('${rowOf(pane.closable)}')`);
+  await select(agentKey(pane.closable));
+  await press("u");
   await press("S d");
-  expect(await text("#echo")).toBe("No agent selected");
+  await until(`!document.querySelector('#rows tr[data-key^="agent "]')`);
 });
 
 // Runs last: the other tests expect all four stand-ins.

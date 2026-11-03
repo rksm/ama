@@ -337,6 +337,7 @@ test("a saved summary follows its agent session, also into another pane", () => 
     summaries: { [key]: stored(5) },
     lines: {},
     manualStatuses: {},
+    silences: {},
   });
   store.applySnapshot("local", {
     workspaces: [],
@@ -362,6 +363,79 @@ test("a status set by hand shows until the next summary, and is saved", () => {
   store.setSummary(key, stored(null));
   expect(store.agent("local", "w1:p1")?.manualStatus).toBeNull();
   expect(store.saved().manualStatuses).toEqual({});
+});
+
+/** Silences w1:p1 at `now`. */
+function silence(store: Store, now: number): void {
+  const view = store.agent("local", "w1:p1");
+  if (!view) throw new Error("no agent w1:p1");
+  store.silence(summaryKey("local", view.herdr), view, now);
+}
+const silenced = (store: Store) => store.agent("local", "w1:p1")?.silenced;
+
+test("a silence holds through a summary and ends with newer activity", () => {
+  const { store, changes } = storeWithLog();
+  store.applyAgents("local", [agent("w1:p1")], 1_000);
+  store.addActivity("local", agent("w1:p1"), 2_000);
+  const key = summaryKey("local", agent("w1:p1"));
+  changes.length = 0;
+
+  silence(store, 3_000);
+  expect(silenced(store)).toBe(true);
+  expect(store.saved().silences).toEqual({
+    [key]: { at: 3_000, stateChangeSeq: 1 },
+  });
+  expect(changes).toHaveLength(1);
+  store.setSummary(key, stored(null));
+  expect(silenced(store)).toBe(true);
+  // A message from before the silence, read late, keeps it.
+  store.addActivity("local", agent("w1:p1"), 2_500);
+  expect(silenced(store)).toBe(true);
+
+  store.addActivity("local", agent("w1:p1"), 4_000);
+  expect(silenced(store)).toBe(false);
+  expect(store.saved().silences).toEqual({});
+});
+
+test("a new status count ends a silence, and so does a status set by hand", () => {
+  const { store } = storeWithLog();
+  store.applyAgents("local", [agent("w1:p1", { agent_status: "done" })], 1_000);
+  silence(store, 2_000);
+  // Robert looks at the finished agent in Herdr, which turns it idle. The
+  // poll's clock runs behind the silence, so only the count ends it.
+  store.applyAgents("local", [agent("w1:p1", { state_change_seq: 2 })], 1_500);
+  expect(silenced(store)).toBe(false);
+
+  silence(store, 3_000);
+  expect(silenced(store)).toBe(true);
+  store.setManualStatus(summaryKey("local", agent("w1:p1")), "done");
+  expect(silenced(store)).toBe(false);
+  expect(store.saved().silences).toEqual({});
+});
+
+test("a saved silence holds after a restart until the agent did something", () => {
+  const key = summaryKey("local", agent("w1:p1"));
+  const restart = (seq: number) => {
+    const store = new Store(7, [{ id: "local", label: "storm" }], {
+      summaries: {},
+      lines: {},
+      manualStatuses: {},
+      silences: { [key]: { at: 2_000, stateChangeSeq: 1 } },
+    });
+    store.applySnapshot("local", {
+      workspaces: [],
+      tabs: TABS,
+      agents: [agent("w1:p1", { state_change_seq: seq })],
+    });
+    return store;
+  };
+  const store = restart(1);
+  expect(silenced(store)).toBe(true);
+  // The activity tracker reads a message from after the silence.
+  store.addActivity("local", agent("w1:p1"), 2_500);
+  expect(silenced(store)).toBe(false);
+  // Herdr counted a status change while the server was down.
+  expect(silenced(restart(3))).toBe(false);
 });
 
 test("transcript activity moves last activity forward and marks the summary outdated", () => {

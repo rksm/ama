@@ -201,6 +201,11 @@ export const OVERVIEW = [
         label: `Set the status to ${STATUS.done.label}`,
         keys: ["S d"],
       },
+      {
+        name: "status-silenced",
+        label: "Silence the agent or the workspace until it does something",
+        keys: ["S s"],
+      },
       { name: "close", label: "Close the agent", keys: ["k"] },
       { name: "copy-pane", label: "Copy the pane ID", keys: ["w"] },
       { name: "copy-session", label: "Copy the session ID", keys: ["W"] },
@@ -260,6 +265,11 @@ export const OVERVIEW = [
         name: "chip-unsummarized",
         label: `Toggle ${STATUS.unsummarized.label}`,
         keys: ["t u"],
+      },
+      {
+        name: "chip-silenced",
+        label: `Toggle ${STATUS.silenced.label}`,
+        keys: ["t s"],
       },
       { name: "search", label: "Go to the search field", keys: ["/", "C-s"] },
     ],

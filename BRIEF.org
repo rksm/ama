@@ -159,7 +159,7 @@ Add these parts:
 - A collapsed group reads as one block: its name line, and under it its AI line, indented under the name, smaller, and muted. Groups have more space around them than lines within a group. A bar on the left of each group header has the color of the group's first status in the status order, as in [[*Statuses]]. Expanded groups look the same.
 - When a live update changes the order of rows or groups, the moved rows slide from their old place to the new one in 250 ms, and new rows fade in. Gone rows vanish at once. Nothing animates on the first render, on Robert's own changes (filters, sort, grouping, collapsing), or under reduced motion.
 - A click on an agent's pane ID copies the ID, as shown. Under the pane ID, the agent's session reference shows, if it has one: the agent program and the short ID, its first 8 characters. For a session file, such as Pi's, the short ID comes from the part of the file name after the last ~_~. The tooltip shows the full value, and a click copies it: the ID, or for a session file the full path, since resuming needs that. Both are buttons, so the keyboard reaches them. After a copy, the button says "Copied" for a second. A failed copy shows a message above the table.
-- Ctrl-click on a status chip (Cmd-click on macOS) selects only that chip. On the only selected chip, it selects all chips. A plain click turns one chip on or off.
+- Ctrl-click on a status chip (Cmd-click on macOS) selects only that chip. On the only selected chip, it selects the chips of "All" again. A plain click turns one chip on or off.
 - A Workspace select next to the Machine select. It filters to one workspace.
 - A sort in Herdr's own order (see [[*Snapshot]]), one machine after another by label. It lists the agents as Herdr's sidebar does.
 - A sort by workspace activity: workspaces by their last activity, newest first, as their group headers show it, and each workspace's agents in Herdr's own order. Workspaces without a known last activity come last.
@@ -192,34 +192,34 @@ The overview's selected item is an agent row or a group header. The selection fo
 
 In the list:
 
-| Keys                             | Command                                                                                      |
-|----------------------------------+----------------------------------------------------------------------------------------------|
-| =n=, =C-n=, =↓=                  | next row                                                                                     |
-| =p=, =C-p=, =↑=                  | previous row                                                                                 |
-| =M-n=, =M-p=, =C-↓=, =C-↑=       | next or previous group header                                                                |
-| =u=                              | the selected row's group header                                                              |
-| =N=, =P=                         | next or previous agent that waits for Robert: Blocked or Needs you                           |
-| =M-<=, =M->=, =Home=, =End=      | first or last row                                                                            |
-| =C-v=, =M-v=, =PgDn=, =PgUp=     | one screen down or up                                                                        |
-| =TAB=                            | fold or unfold the selected group. On an agent row, fold its group and select the header     |
-| =S-TAB=                          | fold all groups, or unfold all when all are folded                                           |
-| =←=, =→=                         | fold or unfold. On an agent row, =←= selects its group header                                |
-| =RET=                            | agent: open the agent panel, Prompt or Answer. Group header: fold or unfold                  |
-| =f=                              | focus the agent in Herdr                                                                     |
-| =r=                              | refresh the agent's summary, or on a workspace header the workspace's                        |
-| =S= then =y= =i= =d=             | set the status by hand: Needs you, In progress, Done                                         |
-| =k=                              | close the agent, after the Close dialog                                                      |
-| =w=, =W=                         | copy the pane ID, copy the session ID                                                        |
-| =o=                              | open the summary's link. With several links, pick one in the palette                         |
-| =v=                              | open the agent's conversation page                                                           |
-| =C-x n s=                        | narrow: set the Workspace filter to the selected row's workspace                             |
-| =C-x n w=                        | widen: Machine and Workspace back to All, and no search                                      |
-| =g=                              | Refresh all                                                                                  |
-| =1= =2= =3= =4=                  | the presets All, Not done, Done, Needs you                                                   |
-| =t= then =b= =w= =y= =i= =d= =u= | turn a status chip on or off: Blocked, Working, Needs you, In progress, Done, Not summarized |
-| =/=, =C-s=                       | go to the search field                                                                       |
-| =?=                              | show the keys                                                                                |
-| =C-u=                            | prefix argument: the next =g= or =r= forces, and the next =t= selects only that chip         |
+| Keys                                 | Command                                                                                                               |
+|--------------------------------------+-----------------------------------------------------------------------------------------------------------------------|
+| =n=, =C-n=, =↓=                      | next row                                                                                                              |
+| =p=, =C-p=, =↑=                      | previous row                                                                                                          |
+| =M-n=, =M-p=, =C-↓=, =C-↑=           | next or previous group header                                                                                         |
+| =u=                                  | the selected row's group header                                                                                       |
+| =N=, =P=                             | next or previous agent that waits for Robert: Blocked or Needs you                                                    |
+| =M-<=, =M->=, =Home=, =End=          | first or last row                                                                                                     |
+| =C-v=, =M-v=, =PgDn=, =PgUp=         | one screen down or up                                                                                                 |
+| =TAB=                                | fold or unfold the selected group. On an agent row, fold its group and select the header                              |
+| =S-TAB=                              | fold all groups, or unfold all when all are folded                                                                    |
+| =←=, =→=                             | fold or unfold. On an agent row, =←= selects its group header                                                         |
+| =RET=                                | agent: open the agent panel, Prompt or Answer. Group header: fold or unfold                                           |
+| =f=                                  | focus the agent in Herdr                                                                                              |
+| =r=                                  | refresh the agent's summary, or on a workspace header the workspace's                                                 |
+| =S= then =y= =i= =d= =s=             | set the status by hand: Needs you, In progress, Done, Silenced. On a workspace header, for all the workspace's agents |
+| =k=                                  | close the agent, after the Close dialog                                                                               |
+| =w=, =W=                             | copy the pane ID, copy the session ID                                                                                 |
+| =o=                                  | open the summary's link. With several links, pick one in the palette                                                  |
+| =v=                                  | open the agent's conversation page                                                                                    |
+| =C-x n s=                            | narrow: set the Workspace filter to the selected row's workspace                                                      |
+| =C-x n w=                            | widen: Machine and Workspace back to All, and no search                                                               |
+| =g=                                  | Refresh all                                                                                                           |
+| =1= =2= =3= =4=                      | the presets All, Not done, Done, Needs you                                                                            |
+| =t= then =b= =w= =y= =i= =d= =u= =s= | turn a status chip on or off: Blocked, Working, Needs you, In progress, Done, Not summarized, Silenced                |
+| =/=, =C-s=                           | go to the search field                                                                                                |
+| =?=                                  | show the keys                                                                                                         |
+| =C-u=                                | prefix argument: the next =g= or =r= forces, and the next =t= selects only that chip                                  |
 
 Everywhere, also in text fields: =M-x= opens the command palette. =C-g= and =ESC= cancel, in this order: a waiting prefix, the panel, a text field.
 
@@ -278,7 +278,7 @@ A move down that has no entry to go to, such as =n= on the last entry, loads the
 
 ** Statuses
 
-The page shows five statuses:
+The page shows six statuses:
 
 | Status | Source | Meaning |
 |--------+--------+---------|
@@ -287,10 +287,15 @@ The page shows five statuses:
 | Needs you | AI | The agent waits for Robert: a question, an approval, a merge, a deploy, or something Robert must do by hand. |
 | In progress | AI | Work continues without Robert, for example an open PR in CI or running workers, or the agent stopped in the middle of a task. |
 | Done | AI | The work is finished. An optional offer for more work does not count as waiting. |
+| Silenced | Robert | Robert put the agent out of sight until it does something. |
 
 Herdr's state wins while it is ~blocked~ or ~working~. For ~idle~, ~done~ and ~unknown~ agents, show the AI status. Before an agent has a summary, show its Herdr state and "not summarized". Always show the raw Herdr state as a small badge.
 
 The AI sometimes gets the status wrong, and it cannot see what Robert did outside the transcript. So Robert can set the status by hand: a click on a row's status badge opens a menu with Needs you, In progress, and Done. A status set by hand wins over Herdr's state and the AI status, until the agent's next summary replaces it. A refresh that skips the agent keeps it. The row marks it "set by hand", and the workspace line gets it in place of the AI status.
+
+Robert can silence an agent: the status menu's Silenced entry. A Silence button in a workspace's header silences all its agents. Silenced wins over every other status. The page, the API, and the CLI leave silenced agents out unless the Silenced chip or ~status=silenced~ selects them. No preset selects Silenced, so "All" shows all agents but the silenced ones.
+
+A silence ends by itself when the agent does something after it: its last activity is newer than the silence, or its ~state_change_seq~ changed. So a new transcript message, a prompt, a turn, a dialog, and Robert looking at a finished agent in Herdr, which turns ~done~ into ~idle~, all end it. A Herdr server restart resets the count, so it ends every silence too. A summary keeps a silence. A status set by hand ends it, so the status menu also unsilences. The workspace line still counts a silenced agent with its other status.
 
 ** AI summaries
 
@@ -332,7 +337,7 @@ Output per workspace: one line. A second, cheap Codex call writes it from the ag
 - Key each summary by machine plus agent session (~agent_session.value~). For an agent without a session reference, use machine plus pane ID.
 - Store with each summary: the time it ran, the agent's last activity at that time, its ~state_change_seq~, the effort, and the run time.
 - A summary is outdated when the agent's last activity is newer than the stored one.
-- Store the statuses set by hand in the same file, with the same key.
+- Store the statuses set by hand and the silences in the same file, with the same key. A silence holds its time and the agent's ~state_change_seq~ at that time, so it also ends right after a server restart, for an agent without transcript times.
 
 ** Agent actions
 
@@ -435,7 +440,8 @@ The page:
 | POST | ~/api/agents/<machine>/<pane>/prompt~ | ~{text}~ |
 | POST | ~/api/agents/<machine>/<pane>/keys~ | ~{keys}~ |
 | POST | ~/api/agents/<machine>/<pane>/focus~ | |
-| POST | ~/api/agents/<machine>/<pane>/status~ | ~{status}~: ~needs_you~, ~in_progress~, or ~done~, set by hand until the agent's next summary |
+| POST | ~/api/agents/<machine>/<pane>/status~ | ~{status}~: ~needs_you~, ~in_progress~, or ~done~, set by hand until the agent's next summary, or ~silenced~ until the agent does something |
+| POST | ~/api/workspaces/<machine>/<workspace>/status~ | ~{status}~ as above, for every agent of the workspace |
 | GET | ~/api/agents/<machine>/<pane>/close~ | the close target ~{agent, session, tab, workspace}~, where ~tab~ and ~workspace~ are the IDs that close with the pane or null, and for the confirmation the ~pane~, ~name~, ~work~, ~title~, ~tabLabel~, and ~workspaceLabel~ |
 | POST | ~/api/agents/<machine>/<pane>/close~ | ~{agent, session, tab, workspace}~ as the GET returned; 409 when any of them changed |
 | GET | ~/agents/<machine>/<pane>~ | the agent's conversation page |
@@ -461,8 +467,8 @@ Filters, the same in the page's URL, in ~GET /api/agents~, in ~POST /api/refresh
 
 | Parameter | Values | Default |
 |-----------+--------+---------|
-| ~show~ | ~all~, ~open~, ~done~, ~you~: the page's presets | ~all~ |
-| ~status~ | statuses, comma-separated: ~blocked~, ~working~, ~needs_you~, ~in_progress~, ~done~, ~unsummarized~ | all |
+| ~show~ | ~all~, ~open~, ~done~, ~you~: the page's presets. ~all~ is every status but ~silenced~ | ~all~ |
+| ~status~ | statuses, comma-separated: ~blocked~, ~working~, ~needs_you~, ~in_progress~, ~done~, ~unsummarized~, ~silenced~ | all but ~silenced~ |
 | ~machine~ | ~all~ or a machine | ~all~ |
 | ~workspace~ | ~all~ or a workspace | ~all~ |
 | ~search~ | text | none |
