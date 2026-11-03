@@ -77,6 +77,17 @@ export function echo(text: string, stay = false): void {
   if (!stay) echoTimer = setTimeout(() => (echoArea.textContent = ""), 3000);
 }
 
+/** The page's cancel command, once startKeys has run. */
+let runCancel: (arg: boolean) => void = () => {};
+
+/**
+ * Runs cancel, as C-g and ESC do. A page command that takes one of their
+ * keys, such as the panel's edit on C-g, runs it where it does not apply.
+ */
+export function cancel(): void {
+  runCancel(false);
+}
+
 /**
  * The key "o" on the overview and the Recently closed page: opens a
  * summary's link in a new tab. With several links, the palette picks one.
@@ -301,6 +312,7 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
     // The lookup keeps C-u pending for the command after it, so it never runs.
     "prefix-argument": () => {},
   };
+  runCancel = shared.cancel;
   // The bound table has the same command names as the page's table.
   const run: Record<string, (arg: boolean) => void> = {
     ...page.run,

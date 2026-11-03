@@ -111,6 +111,8 @@ function setup(waitMs = 5_000) {
     save: () => saves.count++,
     closed: new ClosedList([]),
     waitMs,
+    // A stand-in for $EDITOR.
+    editor: "sed -i s/draft/edited/",
   });
   stop = () => {
     refresher.stop();
@@ -250,6 +252,7 @@ test("every route with data refuses another Host", async () => {
     ["/api/agents/local/w1:p1/subagents/a1/conversation", "GET"],
     ["/api/agents/local/w1:p1/subagents/a1/entry?at=0", "GET"],
     ["/api/refresh", "POST"],
+    ["/api/edit", "POST"],
     ["/api/closed", "GET"],
     ["/api/closed/c1", "GET"],
     ["/api/closed/c1/forget", "POST"],
@@ -268,6 +271,14 @@ test("every route with data refuses another Host", async () => {
     });
     expect([path, res.status]).toEqual([path, 403]);
   }
+});
+
+test("POST /api/edit answers with the text that the editor saved", async () => {
+  const { post } = setup();
+  const res = await post("/api/edit", { text: "Fix the draft." });
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ text: "Fix the edited." });
+  expect((await post("/api/edit", { prompt: "draft" })).status).toBe(400);
 });
 
 test("POST /api/settings changes either switch and answers with both", async () => {

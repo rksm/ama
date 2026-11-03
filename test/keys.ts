@@ -455,7 +455,7 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   expect(await text(RESULT)).toBe("");
 });
 
-test("RET in the keys field sends the keys of a blocked agent, and a focused panel button keeps RET", async () => {
+test("RET in the keys field sends the keys of a blocked agent, C-g there closes the panel, and a focused panel button keeps RET", async () => {
   await select(agentKey(pane.blocked));
   await press("RET");
   expect(
@@ -470,11 +470,33 @@ test("RET in the keys field sends the keys of a blocked agent, and a focused pan
     "Sent y.",
     3_000,
   );
+  // The answer view has no prompt to edit, so C-g cancels, as elsewhere.
+  await press("C-g");
+  expect(await isOpen("panel")).toBe(false);
 
+  await press("RET");
   await js(`document.getElementById("panel-close").focus()`);
   // RET presses the button, which closes the panel.
   expect(await prevented("RET")).toBe(false);
   expect(await isOpen("panel")).toBe(false);
+});
+
+test("C-g opens the prompt in the editor, and the box takes the edited text", async () => {
+  const box = `document.querySelector("${PROMPT}")`;
+  await select(agentKey(pane.idle));
+  await press("RET");
+  await type("Fix the draft");
+  // The test dashboard's editor is a stand-in: sed -i s/draft/edited/.
+  await press("C-g");
+  await waitFor(
+    async () => (await js<string>(`${box}.value`)) === "Fix the edited",
+    "the edited text",
+    3_000,
+  );
+  expect(await js<boolean>(`${box}.readOnly`)).toBe(false);
+  expect(await js<boolean>(`document.activeElement === ${box}`)).toBe(true);
+  expect(await isOpen("panel")).toBe(true);
+  expect(await text(RESULT)).toBe("");
 });
 
 test("M-n on the last agent leaves the panel as it is", async () => {

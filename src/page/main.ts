@@ -58,6 +58,7 @@ import {
 } from "./html.ts";
 import {
   bindKeys,
+  cancel,
   echo,
   moveSelection,
   openLinks,
@@ -1351,6 +1352,10 @@ const RUN: Run<typeof OVERVIEW> = {
 
   send: () => agentPanel.send(),
   newline: () => agentPanel.newline(),
+  // C-g leaves the keys field of the answer view, as cancel does elsewhere.
+  edit: () => {
+    if (!agentPanel.edit()) cancel();
+  },
   "next-agent": () => stepPanel("next-agent"),
   "previous-agent": () => stepPanel("previous-agent"),
 };

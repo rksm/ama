@@ -64,6 +64,7 @@ const dashboard = await startDashboard({
   stateDir,
   configFile,
   tailnet,
+  editor: env.EDITOR,
 });
 console.log(
   `herdr-dashboard: ${dashboard.url} (${targets.map((t) => t.label).join(", ")})`,

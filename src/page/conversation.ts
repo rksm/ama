@@ -41,6 +41,7 @@ import {
 } from "./blocks.ts";
 import {
   bindKeys,
+  cancel,
   echo,
   moveSelection,
   type Run,
@@ -1299,6 +1300,10 @@ const RUN: Run<typeof CONVERSATION> = {
   },
   send: () => agentPanel.send(),
   newline: () => agentPanel.newline(),
+  // C-g leaves the keys field of the answer view, as cancel does elsewhere.
+  edit: () => {
+    if (!agentPanel.edit()) cancel();
+  },
 };
 
 startKeys({

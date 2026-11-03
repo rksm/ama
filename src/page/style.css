@@ -708,6 +708,10 @@ tr.group .error {
 .agent-panel .prompt-box:focus-within {
   border-color: var(--accent);
 }
+/* The prompt is open in $EDITOR (agent-panel.ts). */
+.agent-panel .prompt-box:has(textarea:read-only) {
+  opacity: 0.6;
+}
 .agent-panel .send {
   position: absolute;
   right: 6px;

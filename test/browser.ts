@@ -26,6 +26,8 @@ export function startTestDashboard(session: ReturnType<typeof testSession>) {
     stateDir: join(session.dir, "state"),
     // The defaults, unless a check writes this file.
     configFile: join(session.dir, "config.yaml"),
+    // A stand-in, so that no check opens Robert's editor.
+    editor: "sed -i s/draft/edited/",
   });
 }
 

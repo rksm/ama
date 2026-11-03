@@ -45,6 +45,7 @@ import {
   handleConversationRequest,
   handleSubagentRequest,
 } from "./conversation.ts";
+import { handleEditRequest } from "./edit.ts";
 import { follow } from "./live.ts";
 import {
   Refresher,
@@ -72,6 +73,8 @@ export interface DashboardOptions {
   configFile: string;
   /** Accept requests that `tailscale serve` forwards from this tailnet user. */
   tailnet?: Tailnet;
+  /** The command that opens a prompt for C-g, as $EDITOR (see edit.ts). Without it, C-g fails. */
+  editor?: string;
 }
 
 export async function startDashboard(options: DashboardOptions) {
@@ -116,6 +119,7 @@ export async function startDashboard(options: DashboardOptions) {
     conversations: { ...transcripts, listSubagents },
     save,
     closed,
+    editor: options.editor,
   });
 
   return {
@@ -153,6 +157,7 @@ export interface ServeOptions {
   save: () => void;
   closed: ClosedList;
   waitMs?: number;
+  editor?: string;
 }
 
 /**
@@ -172,6 +177,7 @@ export function serve(options: ServeOptions): Server<undefined> {
     conversations,
     save,
     closed,
+    editor,
   } = options;
   const waitMs = options.waitMs ?? WAIT_MS;
   const closedEntry = (
@@ -250,6 +256,10 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         startRefresh(req, server, store, refresher, targets, waitMs),
+      "/api/edit": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        handleEditRequest(req, server, editor),
       "/api/closed": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         listClosed(req, closed, store, targets),

@@ -5,7 +5,8 @@
 // per agent, and a Send button that waits while a prompt is on its way. The
 // prompt box is OverType's editor, a textarea over a copy of its text with
 // the Markdown styled, so it keeps a textarea's typing, undo, and keys. The
-// page's panel keys, such as C-RET, send through send() (see keyboard.ts).
+// page's panel keys, such as RET, send through send() (see keyboard.ts), and
+// C-g opens the prompt in $EDITOR on the server's machine through edit().
 // While the agent is blocked, it shows the answer view: the pane's visible
 // text, key buttons, and a field for typed keys. See BRIEF.org, "Agent
 // actions".
@@ -14,6 +15,7 @@ import OverType, { type OverTypeInstance } from "overtype";
 import type { AgentStatus } from "../herdr/client.ts";
 import { renderAnsi } from "./ansi.ts";
 import { ICONS } from "./html.ts";
+import { echo } from "./keyboard.ts";
 
 /**
  * The prompt box's colors are the page's, so they follow its light and dark
@@ -44,6 +46,9 @@ const PAGE_THEME = {
   },
 };
 const LINE_HEIGHT = 1.45;
+/** The echo area's text while the prompt is open in $EDITOR. A send repeats it. */
+const EDITING =
+  "The prompt is open in your editor. Close it there to bring it back.";
 
 export function agentUrl(machine: string, pane: string, action: string) {
   return `/api/agents/${encodeURIComponent(machine)}/${encodeURIComponent(pane)}/${action}`;
@@ -100,6 +105,12 @@ export interface AgentPanel {
   send(): void;
   /** Starts a new line in the prompt box, if it has the focus. */
   newline(): void;
+  /**
+   * Opens the prompt in $EDITOR on the server's machine, while the prompt
+   * form shows. The box stays read-only until the editor exits, and then
+   * takes the edited text. Returns whether the prompt form shows.
+   */
+  edit(): boolean;
   /** Sets the tallest the prompt box grows, in percent of the window's height. */
   setMaxHeight(percent: number): void;
 }
@@ -165,6 +176,8 @@ export function createAgentPanel(options: {
   /** Counts screen reads. Over SSH their replies can arrive out of order. */
   let screenReads = 0;
   let maxHeight = options.maxHeight;
+  /** The agent whose prompt is open in the editor. Its box is read-only meanwhile. */
+  let editing: string | null = null;
 
   const agentKey = () => (agent ? `${agent.machine}/${agent.pane}` : "");
 
@@ -266,6 +279,29 @@ export function createAgentPanel(options: {
     sendKeys(keys);
   });
 
+  async function editPrompt(pane: string): Promise<void> {
+    const key = agentKey();
+    editing = key;
+    promptBox.readOnly = true;
+    echo(EDITING, true);
+    let reply: { text?: string; error?: string };
+    try {
+      reply = await postJson("/api/edit", { text: promptBox.value });
+    } catch (err) {
+      reply = { error: err instanceof Error ? err.message : String(err) };
+    }
+    editing = null;
+    echo("");
+    if (reply.text !== undefined) {
+      drafts.set(key, reply.text);
+      if (agentKey() === key) editor.setValue(reply.text);
+    }
+    // Another agent's box is not read-only (see open).
+    promptBox.readOnly = false;
+    if (agentKey() === key) promptBox.focus();
+    showResult(key, pane, reply.error, "");
+  }
+
   let sentTimer: ReturnType<typeof setTimeout> | undefined;
   /**
    * Shows a sent prompt as a check on the Send button for two seconds, so
@@ -284,7 +320,9 @@ export function createAgentPanel(options: {
   promptForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     const key = agentKey();
-    if (!agent || sending.has(key) || !promptBox.value.trim()) return;
+    if (editing === key) return echo(EDITING, true);
+    if (!agent || sending.has(key)) return;
+    if (!promptBox.value.trim()) return;
     const { machine, pane } = agent;
     const text = promptBox.value;
     sending.add(key);
@@ -308,6 +346,7 @@ export function createAgentPanel(options: {
     open(next) {
       agent = next && { ...next, blocked: false };
       editor.setValue(drafts.get(agentKey()) ?? "");
+      promptBox.readOnly = editing === agentKey();
       keysInput.value = "";
       screen.textContent = "";
       result.textContent = "";
@@ -334,6 +373,11 @@ export function createAgentPanel(options: {
       // would lose. It also sends the input event that OverType redraws on.
       if (document.activeElement === promptBox)
         document.execCommand("insertText", false, "\n");
+    },
+    edit() {
+      if (promptForm.hidden) return false;
+      if (agent && !editing) void editPrompt(agent.pane);
+      return true;
     },
     setMaxHeight(percent) {
       maxHeight = percent;

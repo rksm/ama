@@ -316,6 +316,11 @@ export const OVERVIEW = [
         label: "Start a new line in the prompt",
         keys: ["C-j", "S-RET"],
       },
+      {
+        name: "edit",
+        label: "Edit the prompt in $EDITOR, on the server's machine",
+        keys: ["C-g"],
+      },
       { name: "next-agent", label: "Next agent", keys: ["M-n"] },
       { name: "previous-agent", label: "Previous agent", keys: ["M-p"] },
     ],
@@ -422,6 +427,11 @@ export const CONVERSATION = [
         name: "newline",
         label: "Start a new line in the prompt",
         keys: ["C-j", "S-RET"],
+      },
+      {
+        name: "edit",
+        label: "Edit the prompt in $EDITOR, on the server's machine",
+        keys: ["C-g"],
       },
       {
         name: "scroll-down",
