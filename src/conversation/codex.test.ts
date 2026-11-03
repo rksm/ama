@@ -19,6 +19,8 @@ function lines(file: string): Record<string, unknown>[] {
 
 const paginated = lines("paginated.jsonl");
 const legacy = lines("legacy.jsonl");
+/** The start of a subagent's rollout, after the copy of its parent's history. */
+const child = lines("child.jsonl");
 
 /** The items of the labeled line, with the line before it as `previous`. */
 function items(rollout: Record<string, unknown>[], label: string) {
@@ -31,7 +33,7 @@ const PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 test("bookkeeping, injected context, and the response items that repeat items make nothing", () => {
-  for (const rollout of [paginated, legacy]) {
+  for (const rollout of [paginated, legacy, child]) {
     rollout.forEach((line, i) => {
       if (line.fixture) return;
       expect(codexItems(line, rollout[i - 1])).toEqual([]);
@@ -232,19 +234,54 @@ test("paginated: a web search with its results, and a sleep", () => {
   ]);
 });
 
-test("paginated: subagent activity and messages between agents are context", () => {
-  expect(items(paginated, "subagent")).toMatchObject([
-    { kind: "context", label: "Subagent started", text: "/root/reviewer" },
+test("paginated: a subagent's start is its spawn_agent call, with the call's ID", () => {
+  const time = "2026-11-01T10:00:31.000Z";
+  expect(items(paginated, "subagent")).toEqual([
+    {
+      kind: "call",
+      id: "call_g1",
+      tool: "spawn_agent",
+      title: "/root/reviewer",
+      input: "/root/reviewer",
+      time,
+    },
+    {
+      kind: "result",
+      id: "call_g1",
+      output: "thread 0aa00000-0000-7000-8000-00000000000c",
+      error: false,
+      diff: null,
+      images: [],
+      time,
+    },
+  ]);
+});
+
+test("paginated: other subagent activity and a subagent's report are context", () => {
+  expect(items(paginated, "subagent-completed")).toMatchObject([
+    { kind: "context", label: "Subagent completed", text: "/root/reviewer" },
   ]);
   expect(items(paginated, "agent-message")).toMatchObject([
     {
       kind: "context",
       label: "Message from /root/reviewer",
-      text: "The badge fix looks right.",
+      text: "Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/reviewer\nPayload:\nThe badge fix looks right.",
     },
   ]);
   expect(items(paginated, "collab")).toMatchObject([
     { kind: "context", label: "Subagent wait" },
+  ]);
+});
+
+test("a subagent's task from its parent is a prompt, its encrypted part marked", () => {
+  expect(items(child, "task")).toEqual([
+    {
+      kind: "prompt",
+      text: "Message Type: NEW_TASK\nTask name: /root/reviewer\nSender: /root\nPayload:\n\n(encrypted)",
+      queued: false,
+      images: [],
+      time: "2026-11-01T10:00:31.500Z",
+    },
   ]);
 });
 

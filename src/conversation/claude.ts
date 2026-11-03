@@ -3,7 +3,8 @@
 // attachments, and local_command system lines. Other attachments, such as
 // hook output and skill listings, are context. The other lines are
 // bookkeeping: titles, modes, file history, API requests, hook summaries,
-// turn times.
+// turn times. A subagent's transcript, subagents/agent-<id>.jsonl next to the
+// session's, holds the same lines, each marked isSidechain.
 
 import { type Image, type Item, image } from "./entries.ts";
 
@@ -43,7 +44,6 @@ type Line = {
   subtype?: string;
   timestamp?: string;
   isMeta?: boolean;
-  isSidechain?: boolean;
   isCompactSummary?: boolean;
   isApiErrorMessage?: boolean;
   origin?: { kind?: string } | null;
@@ -66,9 +66,6 @@ type Line = {
 export function claudeItems(line: unknown, _previous: unknown): Item[] {
   const e = line as Line;
   const time = e.timestamp ?? null;
-  // Old versions wrote subagent work into the main transcript. Newer ones
-  // give each subagent its own file.
-  if (e.isSidechain) return [];
   if (e.type === "assistant") return assistantItems(e, time);
   if (e.type === "user") return userItems(e, time);
   // Prompts typed while the agent works, and task notifications that arrive
@@ -145,8 +142,14 @@ function userItems(e: Line, time: string | null): Item[] {
     });
   }
   const prompt = textAndImages(blocks);
-  const text = prompt.text.trim();
+  let text = prompt.text.trim();
   const images = prompt.images;
+  // A fork's first prompt starts with the rules for forks, then its directive.
+  const rules = text.match(/^<fork-boilerplate>.*?<\/fork-boilerplate>\s*/s);
+  if (rules) {
+    items.push(context(rules[0], time));
+    text = text.slice(rules[0].length);
+  }
   if (!text && images.length === 0) return items;
   if (e.isCompactSummary) {
     items.push({ kind: "divider", label: "Compacted", text, time });

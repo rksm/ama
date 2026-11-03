@@ -55,7 +55,9 @@ type Payload = {
   item?: TurnItem;
   // Response items:
   role?: string;
+  /** An agent_message's sender and receiver, agent paths such as "/root/reviewer". */
   author?: string;
+  recipient?: string;
   content?: Block[];
   name?: string;
   namespace?: string;
@@ -101,6 +103,7 @@ type TurnItem = {
   results?: { title?: string; url?: string }[];
   durationMs?: number;
   agent_path?: string;
+  agent_thread_id?: string;
   /** Plan */
   text?: string;
 };
@@ -139,10 +142,21 @@ export function codexItems(line: unknown, previous: unknown): Item[] {
   }
   if (type !== "response_item") return [];
   // A message from another agent, such as a subagent's report. No other line
-  // holds it.
+  // holds it. Codex encrypts what an agent sends to its subagents: only a
+  // header such as "Message Type: NEW_TASK" is text.
   if (p.type === "agent_message") {
+    const text = textOf(
+      p.content?.map((b) =>
+        b.type === "encrypted_content" ? { text: "(encrypted)" } : b,
+      ),
+    );
+    // A message to a subagent from an agent above it, such as its task,
+    // starts a turn of the subagent.
+    if (p.author && p.recipient?.startsWith(`${p.author}/`)) {
+      return [{ kind: "prompt", text, queued: false, images: [], time }];
+    }
     const label = `Message from ${p.author ?? "an agent"}`;
-    return [{ kind: "context", label, text: textOf(p.content), time }];
+    return [{ kind: "context", label, text, time }];
   }
   if (ordinal === undefined) return legacyToolItems(p, time); // see the top
   // The images that a script returns show only in its output.
@@ -325,6 +339,31 @@ function turnItems(
       }
       break;
     case "SubAgentActivity":
+      // A spawn_agent call is a response item, which the parser skips. The
+      // subagent's start has the call's ID, so it stands in for the call:
+      // the agent path as its input, the subagent's thread as its result.
+      if (item.kind === "started") {
+        const path = item.agent_path ?? "";
+        return [
+          {
+            kind: "call",
+            id,
+            tool: "spawn_agent",
+            title: path,
+            input: path,
+            time,
+          },
+          {
+            kind: "result",
+            id,
+            output: `thread ${item.agent_thread_id ?? ""}`,
+            error: false,
+            diff: null,
+            images: [],
+            time,
+          },
+        ];
+      }
       return [
         {
           kind: "context",

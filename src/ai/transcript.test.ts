@@ -26,9 +26,9 @@ function agent(name: string, kind: string, value: string): Agent {
 
 test("claude: real prompts and replies, latest real time", async () => {
   // The fixture also holds what must not show up: tool calls and output,
-  // skill text, a task notification, a sidechain, a message from another
-  // Claude session, an interruption, a local /copy command, a synthetic
-  // reply, and a cut last line.
+  // skill text, a task notification, a message from another Claude session,
+  // an interruption, a local /copy command, a synthetic reply, and a cut
+  // last line.
   const claude = agent("claude", "id", "11111111-1111-4111-8111-111111111111");
   expect(await readTranscript(claude, machine)).toEqual({
     // Not the synthetic entry at 12:00, not the last line at 10:04:50.

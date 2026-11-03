@@ -278,7 +278,50 @@ test("dividers for a compaction, an interruption, and an API error", () => {
   ]);
 });
 
-test("bookkeeping, empty hook results, signature-only thinking, synthetic replies, and sidechains make no items", () => {
+test("a subagent's lines, all marked isSidechain, parse like the session's", () => {
+  expect(
+    lines("subagent.jsonl").flatMap((l) => claudeItems(l, undefined)),
+  ).toEqual([
+    {
+      kind: "prompt",
+      text: "Find every caller of send().",
+      queued: false,
+      images: [],
+      time: "2026-11-01T09:00:41.000Z",
+    },
+    {
+      kind: "reply",
+      text: "send() has two callers.",
+      final: true,
+      time: "2026-11-01T09:00:42.000Z",
+    },
+  ]);
+});
+
+test("a fork's rules are context, and its directive is the prompt", () => {
+  // Its first line refers to the parent's history, and makes no item.
+  expect(
+    lines("fork.jsonl").flatMap((l) => claudeItems(l, undefined)),
+  ).toMatchObject([
+    { kind: "call", id: "toolu_demo_fork", tool: "Agent" },
+    {
+      kind: "result",
+      id: "toolu_demo_fork",
+      output: "Fork started — processing in background",
+    },
+    {
+      kind: "context",
+      label: "fork-boilerplate",
+      text: "<fork-boilerplate>\nYou are a worker fork. Execute ONE directive, then stop.\n</fork-boilerplate>",
+    },
+    {
+      kind: "prompt",
+      text: "Your directive: Review the retry in src/upload.ts.",
+    },
+  ]);
+});
+
+test("bookkeeping, empty hook results, signature-only thinking, and synthetic replies make no items", () => {
   for (const line of lines("no-items.jsonl")) {
     expect({ line, items: claudeItems(line, undefined) }).toEqual({
       line,
