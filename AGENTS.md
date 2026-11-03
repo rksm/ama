@@ -18,6 +18,7 @@ The page replaces a one-off page at `~/Documents/workspace/reports/2026-10-31_he
 - The server runs Codex only on a refresh request: a Refresh button, or `POST /api/refresh`, which the CLI's `refresh` sends. In the server, `src/server/refresh.ts` is the only caller of the summary functions. Keep it that way.
 - Run test instances of the server on another port, such as 4791. The deployed service listens on 4780.
 - Commit each step to `main` and push it. This project uses no pull requests.
+- When Robert asks for a feature in a branch or a worktree, the work stays there. Merge it into `main` only when Robert says so.
 - Keep the design simple, the code small, and the language plain, as Robert's global `CLAUDE.md` asks.
 
 ## Commands
