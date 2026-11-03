@@ -26,7 +26,8 @@ export const LINE_MAX_MS = 30 * 60_000;
  * means neither.
  * lessismore: a turn that starts and ends between two polls of agent.list
  * shows no change and gets no summary. Herdr's idle to done can reveal such
- * a turn. Revisit when short turns on remote machines stay unsummarized.
+ * a turn. Revisit when Robert sees a finished agent on agent-1 without a
+ * summary of its last turn.
  */
 const PHASE: Record<AgentStatus, "turn" | "waiting" | null> = {
   working: "turn",
@@ -91,13 +92,13 @@ export function startAutoSummaries(
     const key = `${targetId} ${workspaceId}`;
     const waiting = lines.get(key);
     clearTimeout(waiting?.timer);
-    const since = waiting?.since ?? Date.now();
+    const since = waiting?.since ?? performance.now();
     const timer = setTimeout(
       () => {
         lines.delete(key);
         refresher.refreshLine(targetId, workspaceId);
       },
-      Math.min(LINE_MS, since + LINE_MAX_MS - Date.now()),
+      Math.min(LINE_MS, since + LINE_MAX_MS - performance.now()),
     );
     lines.set(key, { timer, since });
   }
