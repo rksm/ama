@@ -78,6 +78,7 @@ export const SORTS = [
   "status",
   "workspace",
   "herdr",
+  "workspace-activity",
 ] as const;
 export type Sort = (typeof SORTS)[number];
 export const GROUPS = ["workspace", "status", "machine", "none"] as const;
@@ -342,7 +343,21 @@ const byPane = (a: Row, b: Row) =>
 const byDateDesc = (a: Row, b: Row) =>
   (b.date ?? -Infinity) - (a.date ?? -Infinity) || byPane(a, b);
 
-const COMPARE: Record<Sort, (a: Row, b: Row) => number> = {
+/** In Herdr's own order, one machine after another by label. */
+const byHerdr = (a: Row, b: Row) =>
+  a.target.label.localeCompare(b.target.label) ||
+  a.agent.order - b.agent.order ||
+  byPane(a, b);
+
+/**
+ * The sorts that compare two rows by themselves. The sort
+ * "workspace-activity" also looks at the other rows of a workspace; see
+ * byWorkspaceActivity.
+ */
+const COMPARE: Record<
+  Exclude<Sort, "workspace-activity">,
+  (a: Row, b: Row) => number
+> = {
   "date-desc": byDateDesc,
   "date-asc": (a, b) =>
     (a.date ?? Infinity) - (b.date ?? Infinity) || byPane(a, b),
@@ -352,11 +367,24 @@ const COMPARE: Record<Sort, (a: Row, b: Row) => number> = {
     a.target.label.localeCompare(b.target.label) ||
     a.workspaceLabel.localeCompare(b.workspaceLabel) ||
     byDateDesc(a, b),
-  herdr: (a, b) =>
-    a.target.label.localeCompare(b.target.label) ||
-    a.agent.order - b.agent.order ||
-    byPane(a, b),
+  herdr: byHerdr,
 };
+
+/**
+ * Workspaces by their last activity, newest first, and each workspace's
+ * agents in Herdr's order. A workspace's last activity is that of its newest
+ * shown agent, as in its group header. Workspaces without a known last
+ * activity come last, in Herdr's order.
+ */
+function byWorkspaceActivity(rows: Row[]): Row[] {
+  const workspaces = Map.groupBy(
+    rows.sort(byHerdr),
+    (row) => GROUP.workspace(row).id,
+  );
+  return [...workspaces.values()]
+    .sort((a, b) => (newest(b) ?? -Infinity) - (newest(a) ?? -Infinity))
+    .flat();
+}
 
 /** Groups by ID, so two workspaces with the same label stay apart; the label is the header. */
 const GROUP: Record<
@@ -400,19 +428,21 @@ export function buildView(state: State, filters: Filters, now: number): View {
       ? undefined
       : (findWorkspace(state.targets, filters.workspace) ?? null);
   const search = filters.search.trim().toLowerCase();
-  const shown = rows
-    .filter(
-      (row) =>
-        filters.statuses.includes(row.status) &&
-        // A name that matches nothing (null) shows no agents.
-        (machine === undefined || row.target.id === machine?.id) &&
-        (workspace === undefined ||
-          (row.target.id === workspace?.target.id &&
-            row.agent.herdr.workspace_id === workspace.workspace.id)) &&
-        !(filters.hideStale && row.stale) &&
-        (!search || searchText(row).includes(search)),
-    )
-    .sort(COMPARE[filters.sort]);
+  const filtered = rows.filter(
+    (row) =>
+      filters.statuses.includes(row.status) &&
+      // A name that matches nothing (null) shows no agents.
+      (machine === undefined || row.target.id === machine?.id) &&
+      (workspace === undefined ||
+        (row.target.id === workspace?.target.id &&
+          row.agent.herdr.workspace_id === workspace.workspace.id)) &&
+      !(filters.hideStale && row.stale) &&
+      (!search || searchText(row).includes(search)),
+  );
+  const shown =
+    filters.sort === "workspace-activity"
+      ? byWorkspaceActivity(filtered)
+      : filtered.sort(COMPARE[filters.sort]);
 
   if (filters.group === "none") {
     const group = {

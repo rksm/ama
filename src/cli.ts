@@ -55,7 +55,7 @@ Filters, as on the page and in GET /api/agents:
   --workspace MACHINE:ID       such as storm:w1
   --search TEXT
   --stale show|hide
-  --sort date-desc|date-asc|status|workspace|herdr
+  --sort date-desc|date-asc|status|workspace|herdr|workspace-activity
   --group workspace|status|machine|none
 
 --url defaults to $HERDR_DASHBOARD_URL, else ${DEFAULT_URL}.

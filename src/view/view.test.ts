@@ -212,6 +212,36 @@ test("sorts by oldest activity, status, workspace, and Herdr's order", () => {
   ]);
 });
 
+test("the sort by workspace activity keeps Herdr's order in a workspace", () => {
+  // Only shown agents count: with storm's working w1:p1 hidden, its alpha
+  // workspace has only w1:p2, idle for 10 days, so it comes last.
+  expect(
+    ids({
+      sort: "workspace-activity",
+      statuses: ["needs_you", "done", "unsummarized"],
+    }),
+  ).toEqual(["agent-1:w1:p1", "storm:w2:p1", "storm:w1:p2"]);
+  const s = state();
+  // storm's w1:p2 is now its workspace's newest agent, but Herdr lists it after w1:p1.
+  const p2 = s.targets[0]?.agents.find((a) => a.herdr.pane_id === "w1:p2");
+  if (p2) p2.lastActivity = NOW - HOUR / 2;
+  const sorted = (filters: Partial<Filters>) =>
+    buildView(s, { ...DEFAULT_FILTERS, ...filters }, NOW).shown.map(
+      (r) => `${r.target.label}:${r.agent.herdr.pane_id}`,
+    );
+  expect(sorted({ sort: "workspace-activity" })).toEqual([
+    "storm:w1:p1",
+    "storm:w1:p2",
+    "agent-1:w1:p1",
+    "storm:w2:p1",
+  ]);
+  // Workspaces without a known last activity come last, in Herdr's order.
+  for (const t of s.targets) for (const a of t.agents) a.lastActivity = null;
+  expect(sorted({ sort: "workspace-activity" })).toEqual(
+    sorted({ sort: "herdr" }),
+  );
+});
+
 test("groups follow the order of their first row", () => {
   const groups = (group: Filters["group"]) =>
     buildView(state(), { ...DEFAULT_FILTERS, group }, NOW).groups.map(
@@ -300,7 +330,7 @@ test("bad parameters give one error each and keep their defaults", () => {
     'give "machine" only once',
     'show must be one of all, open, done, you, not "mine"',
     'stale must be one of show, hide, not "yes"',
-    'sort must be one of date-desc, date-asc, status, workspace, herdr, not "new"',
+    'sort must be one of date-desc, date-asc, status, workspace, herdr, workspace-activity, not "new"',
     'group must be one of workspace, status, machine, none, not "x"',
   ]);
   // "status" still applies, since "show" was invalid.
