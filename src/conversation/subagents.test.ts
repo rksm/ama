@@ -160,6 +160,91 @@ test("grok: the children with a meta file and a session", async () => {
   ]);
 });
 
+test("codex: a child is done only while no message follows its last completed task", async () => {
+  const home = await mkdtemp(join(tmpdir(), "herdr-dashboard-codex-"));
+  const day = join(home, ".codex", "sessions", "2026", "10", "31");
+  await mkdir(day, { recursive: true });
+  const rollout = (id: string, lines: object[]) =>
+    writeFile(
+      join(day, `rollout-2026-10-31T09-00-00-${id}.jsonl`),
+      lines.map((l) => `${JSON.stringify(l)}\n`).join(""),
+    );
+  const child = (id: string, parent: string) =>
+    rollout(id, [
+      {
+        timestamp: "2026-10-31T09:00:01.000Z",
+        type: "session_meta",
+        payload: { id, parent_thread_id: parent },
+      },
+    ]);
+  const newer = (kind: string, id: string) => ({
+    type: "event_msg",
+    payload: {
+      type: "item_completed",
+      item: {
+        type: "SubAgentActivity",
+        id: `call_${kind}`,
+        kind,
+        agent_thread_id: id,
+      },
+    },
+  });
+  const older = (kind: string, id: string) => ({
+    type: "event_msg",
+    payload: {
+      type: "sub_agent_activity",
+      event_id: `call_${kind}`,
+      agent_thread_id: id,
+      kind,
+    },
+  });
+
+  const parent = "c0000000-0000-4000-8000-000000000000";
+  const [again, asked, working] = [
+    "c1000000-0000-4000-8000-000000000000",
+    "c2000000-0000-4000-8000-000000000000",
+    "c3000000-0000-4000-8000-000000000000",
+  ];
+  await rollout(parent, [
+    { type: "session_meta", payload: { id: parent } },
+    newer("started", again),
+    newer("started", asked),
+    newer("started", working),
+    newer("interacted", working),
+    newer("completed", again),
+    newer("completed", asked),
+    // More work for a child that completed its task.
+    newer("interacted", again),
+    newer("interacted", asked),
+    newer("completed", again),
+  ]);
+  for (const id of [again, asked, working]) await child(id, parent);
+  // An older rollout never records a completed task.
+  const oldParent = "c4000000-0000-4000-8000-000000000000";
+  const oldChild = "c5000000-0000-4000-8000-000000000000";
+  await rollout(oldParent, [
+    { type: "session_meta", payload: { id: oldParent } },
+    older("started", oldChild),
+    older("interacted", oldChild),
+  ]);
+  await child(oldChild, oldParent);
+
+  const done = async (id: string) => {
+    const list = await listSubagents(agent("codex", "id", id), [
+      "env",
+      `HOME=${home}`,
+    ]);
+    return Object.fromEntries(list.map((s) => [s.id, s.done]));
+  };
+  expect(await done(parent)).toEqual({
+    [again]: true,
+    [asked]: null, // the message may have started a task
+    [working]: false,
+  });
+  expect(await done(oldParent)).toEqual({ [oldChild]: null });
+  await rm(home, { recursive: true });
+});
+
 let pi: string;
 beforeAll(async () => {
   pi = await mkdtemp(join(tmpdir(), "herdr-dashboard-pi-"));
@@ -236,6 +321,17 @@ test("pi: the sessions whose first line names the agent's session", async () => 
   await session("--tmp-demo--", "three", [
     header("three", join(pi, "--tmp-demo--", "other.jsonl"), 3),
     info("general-purpose#c3c3c3c3"),
+  ]);
+  // Pi's /fork names its source as parentSession too, but it is no
+  // subagent: no Agent call or record of the agent names it.
+  await session("--tmp-demo--", "fork", [
+    header("fork", parent, 4),
+    info("dark mode, second try"),
+    prompt("Add a dark mode."),
+  ]);
+  await session("--tmp-demo--", "clone", [
+    header("clone", parent, 5),
+    info("general-purpose#c5c5c5c5"),
   ]);
 
   const piAgent = agent("pi", "path", parent);

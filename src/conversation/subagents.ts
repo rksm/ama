@@ -18,6 +18,7 @@ import {
   type AgentSession,
   findSubagent,
   findTranscript,
+  piSessionsRoot,
   runScript,
   type Ssh,
   SUBAGENT_ID,
@@ -68,8 +69,8 @@ interface Format {
    * print records first.
    */
   script(session: AgentSession, each: (lines: string) => string): string;
-  /** The fields of a found subagent that only the format knows. */
-  subagent(found: Found, records: unknown[]): FormatFields;
+  /** The fields of a found subagent that only the format knows, or null to leave it out. */
+  subagent(found: Found, records: unknown[]): FormatFields | null;
 }
 
 /** The agent's subagents, oldest first. None when the dashboard reads no transcript of the agent. */
@@ -125,14 +126,12 @@ true`,
       current?.lines.set(tag, text);
     }
   }
-  const subagents = found.map(
-    (f): Subagent => ({
-      id: f.id,
-      bytes: f.bytes,
-      lastWrite: f.lastWrite,
-      ...format.subagent(f, records),
-    }),
-  );
+  const subagents = found.flatMap((f): Subagent[] => {
+    const fields = format.subagent(f, records);
+    return fields
+      ? [{ id: f.id, bytes: f.bytes, lastWrite: f.lastWrite, ...fields }]
+      : [];
+  });
   const start = (s: Subagent) => s.startedAt ?? s.lastWrite ?? 0;
   return subagents.sort((a, b) => start(a) - start(b));
 }
@@ -178,11 +177,13 @@ done`;
 
   codex: {
     // The agent's transcript records each child it started, with its thread
-    // ID, and in newer rollouts each child that completed. The IDs pass the
-    // grep only with hex digits and hyphens. A child's first line has its
-    // start time and nickname.
+    // ID. Newer rollouts also record each task a child completed and each
+    // message it got. Older ones repeat their parent's records, so of them
+    // the list keeps only the starts. The IDs pass the grep only with hex
+    // digits and hyphens. A child's first line has its start time and
+    // nickname.
     script(_, each) {
-      return `records=$(LC_ALL=C grep -a -F -e '"type":"SubAgentActivity"' -e '"type":"sub_agent_activity"' "$p" | grep -a -E '"kind":"(started|completed)"')
+      return `records=$(LC_ALL=C grep -a -F -e '"type":"SubAgentActivity"' -e '"type":"sub_agent_activity"' "$p" | grep -a -F -e '"type":"SubAgentActivity"' -e '"kind":"started"')
 printf '%s\\n' "$records" | sed 's/^/record /'
 for id in $(printf '%s\\n' "$records" | grep -F '"kind":"started"' | grep -o '"agent_thread_id":"[0-9a-f-]*"' | cut -d '"' -f 4 | sort -u); do
 ${each(`head -c 2048 "$f" | head -n 1 | grep -a -o -E '"(timestamp|agent_nickname)":"[^"]*"' | sed -n 's/^"timestamp":"\\(.*\\)"$/start \\1/p; s/^"agent_nickname":"\\(.*\\)"$/label \\1/p'`)}
@@ -202,15 +203,21 @@ done`;
         .map((r) => r.payload?.item ?? r.payload)
         .filter((r) => r?.agent_thread_id === f.id);
       const started = own.find((r) => r?.kind === "started");
-      const completed = own.some((r) => r?.kind === "completed");
-      // Only newer rollouts record that a child completed.
-      const newer = started?.type === "SubAgentActivity";
       const path = text(started?.agent_path);
+      // Only newer rollouts record that a child completed a task. Before
+      // its first task completed, it works on that task. After, a message
+      // may give it another one, so only a completion as its last record
+      // says that it is done.
+      let done: boolean | null = null;
+      if (started?.type === "SubAgentActivity") {
+        if (!own.some((r) => r?.kind === "completed")) done = false;
+        else if (own.at(-1)?.kind === "completed") done = true;
+      }
       return {
         label: f.lines.get("label") || path || "subagent",
         description: path,
         startedAt: time(f.lines.get("start")),
-        done: newer ? completed : completed || null,
+        done,
         depth: 1,
         parent: null,
         // The ID of the spawn_agent call.
@@ -221,13 +228,11 @@ done`;
 
   pi: {
     // A child's first line names the agent's transcript as parentSession.
-    // Children sit in the sessions folder of their cwd, under the same root
-    // as the agent's. The agent's transcript holds the result of each Agent
-    // call and, once a child ended, its record.
+    // The agent's transcript holds the result of each Agent call and, once
+    // a child ended, its record.
     script(session, each) {
-      const root = session.value.split("/").slice(0, -2).join("/");
       return `LC_ALL=C grep -a -F -e '"toolName":"Agent"' -e '"customType":"subagents:record"' "$p" | sed 's/^/record /'
-head -v -n 1 -- ${shellQuote(root)}/*/*.jsonl 2>/dev/null | grep -a -B 1 -F ${shellQuote(JSON.stringify(session.value))} | sed -n 's/^==> \\(.*\\) <==$/\\1/p' | while IFS= read -r c; do
+head -v -n 1 -- ${shellQuote(piSessionsRoot(session.value))}/*/*.jsonl 2>/dev/null | grep -a -B 1 -F ${shellQuote(JSON.stringify(session.value))} | sed -n 's/^==> \\(.*\\) <==$/\\1/p' | while IFS= read -r c; do
 id=\${c##*_}
 id=\${id%.jsonl}
 ${each(`echo "header $(head -n 1 "$f")"
@@ -250,8 +255,13 @@ done`;
           };
         };
       };
-      // The child's name is "<type>#<the start of its agent ID>". The
-      // agent's records name the whole agent ID.
+      // The pi-subagents extension names a child "<type>#<the start of its
+      // agent ID>", and the agent's records name the whole agent ID. Pi's
+      // /fork and /clone also write parentSession, but such a session has
+      // no such records, so it stays out.
+      // lessismore: a child of an Agent call that waits for it has neither
+      // record before it ends, so it shows only then. Revisit when the
+      // list should show running children of such calls.
       const header = json(f.lines.get("header")) as Line;
       const info = json(f.lines.get("info")) as Line;
       const [type, prefix] = (text(info.name) ?? "").split("#");
@@ -264,12 +274,13 @@ done`;
       const record = lines.find(
         (r) => r.customType === "subagents:record" && names(r.data?.id),
       );
+      if (!type || (!result && !record)) return null;
       return {
-        label: type || text(result?.details?.subagentType) || "subagent",
+        label: type,
         description:
           text(result?.details?.description) ?? text(record?.data?.description),
         startedAt: time(header.timestamp),
-        done: prefix ? record !== undefined : null,
+        done: record !== undefined,
         depth: 1,
         parent: null,
         call: text(result?.toolCallId),
@@ -286,7 +297,7 @@ done`;
 id=\${m%/meta.json}
 id=\${id##*/}
 ${each(`echo "meta $(tr -d '\\n' < "$m")"
-echo "call $(LC_ALL=C grep -a -F "$id" "$p" | grep -a -m 1 -o '"toolCallId":"[^"]*"' | head -n 1 | cut -d '"' -f 4)"`)}
+echo "call $(LC_ALL=C grep -a -F -e "$id" "$p" | grep -a -m 1 -o '"toolCallId":"[^"]*"' | head -n 1 | cut -d '"' -f 4)"`)}
 done`;
     },
     subagent(f) {

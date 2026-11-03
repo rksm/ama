@@ -44,13 +44,15 @@ test("a request returns the reply's result", async () => {
   expect(await listAgents(machine)).toEqual([{ pane_id: "w1:p1" } as never]);
 });
 
-test("only a read of recent lines asks for a line count", async () => {
-  // The fake answers whether the request line held a line count.
+test("every pane read is ANSI, and only a read of recent lines asks for a line count", async () => {
+  // The fake answers whether the request line held a line count, and
+  // "text" for a read that is not ANSI.
   const machine = fakeMachine(
-    `case "$request" in *'"lines"'*) t=counted;; *) t=uncounted;; esac
+    `case "$request" in *'"ansi"'*) ;; *) echo '{"id":"agent.read","result":{"type":"pane_read","read":{"text":"text"}}}'; exit;; esac
+case "$request" in *'"lines"'*) t=counted;; *) t=uncounted;; esac
 echo '{"id":"agent.read","result":{"type":"pane_read","read":{"text":"'$t'"}}}'`,
   );
-  expect(await readPane(machine, "w1:p1", "recent", "ansi")).toBe("counted");
+  expect(await readPane(machine, "w1:p1", "recent")).toBe("counted");
   expect(await readPane(machine, "w1:p1", "recent_unwrapped")).toBe(
     "uncounted",
   );

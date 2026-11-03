@@ -7,6 +7,16 @@
 
 import type { Item } from "./entries.ts";
 
+/**
+ * Text in every line that can make a prompt or a reply. Tool calls and
+ * their output fill most of a long updates.jsonl, so a read that needs only
+ * the messages keeps the lines that hold one of these.
+ */
+export const MESSAGE_LINES = [
+  '"sessionUpdate":"user_message_chunk"',
+  '"sessionUpdate":"agent_message_chunk"',
+];
+
 type GrokLine = {
   /** Unix seconds. */
   timestamp?: number;

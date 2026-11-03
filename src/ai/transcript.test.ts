@@ -111,6 +111,43 @@ test("codex: keeps the prompt of a rollout full of tool output", async () => {
   }
 });
 
+test("grok: keeps the prompt of a session full of tool output", async () => {
+  // More than the 8 MB tail lies between the prompt and the reply.
+  const home = await mkdtemp(join(tmpdir(), "herdr-dashboard-test-"));
+  try {
+    const id = "77777777-7777-4777-8777-777777777777";
+    const dir = join(home, ".grok", "sessions", "%2Ftmp%2Fdemo", id);
+    await mkdir(dir, { recursive: true });
+    const update = (update: object) =>
+      JSON.stringify({
+        timestamp: 1793440800,
+        method: "session/update",
+        params: { sessionId: id, update },
+      });
+    const message = (sessionUpdate: string, text: string) =>
+      update({ sessionUpdate, content: { type: "text", text } });
+    const output = update({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call-1",
+      status: "completed",
+      content: [
+        { type: "content", content: { type: "text", text: "x".repeat(1e6) } },
+      ],
+    });
+    const lines = [
+      message("user_message_chunk", "Port the parser."),
+      ...Array(10).fill(output),
+      message("agent_message_chunk", "Ported."),
+    ];
+    await Bun.write(join(dir, "updates.jsonl"), lines.join("\n"));
+    const grok = agent("grok", "id", id);
+    const t = await readTranscript(grok, ["env", `HOME=${home}`]);
+    expect(t.excerpt).toBe("User:\nPort the parser.\n\nAgent:\nPorted.");
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test("a long session keeps its first prompt beside the excerpt", async () => {
   // The excerpt keeps only the last three prompts, so the first one, which
   // states the original task, would drop out.

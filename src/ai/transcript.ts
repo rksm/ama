@@ -3,8 +3,9 @@
 // session's first prompt. The parsers of src/conversation/ read the lines,
 // as for the conversation page; the excerpt keeps their prompts and replies.
 
-import { MESSAGE_LINES } from "../conversation/codex.ts";
+import { MESSAGE_LINES as CODEX_LINES } from "../conversation/codex.ts";
 import type { Item } from "../conversation/entries.ts";
+import { MESSAGE_LINES as GROK_LINES } from "../conversation/grok.ts";
 import { activeBranch } from "../conversation/pi.ts";
 import {
   type AgentSession,
@@ -67,10 +68,10 @@ export async function readTranscript(
   // do not parse and are skipped, and a Pi branch ends where its older
   // entries were cut off. grep needs -a, or a file with a NUL byte, as a
   // crash can leave, counts as binary.
-  const grep =
-    format === "codex"
-      ? `LC_ALL=C grep -a -F ${MESSAGE_LINES.map((l) => `-e ${shellQuote(l)}`).join(" ")}`
-      : null;
+  const messageLines = MESSAGE_LINES[format ?? ""];
+  const grep = messageLines
+    ? `LC_ALL=C grep -a -F ${messageLines.map((l) => `-e ${shellQuote(l)}`).join(" ")}`
+    : null;
   const head = grep
     ? `${grep} -m ${HEAD_LINES} "$f" | head -c ${HEAD_BYTES}`
     : `head -c ${HEAD_BYTES} "$f"`;
@@ -131,6 +132,15 @@ function message(item: Item): Message[] {
   return [{ role, text, time: item.time }];
 }
 
+/**
+ * The lines that can hold a prompt or a reply, of the formats whose
+ * transcripts are mostly tool output. The read keeps only these.
+ */
+const MESSAGE_LINES: Record<string, string[]> = {
+  codex: CODEX_LINES,
+  grok: GROK_LINES,
+};
+
 // The first prompt sits within the first 8 kB of every transcript on storm.
 const HEAD_BYTES = 256_000;
 const HEAD_LINES = 20;
@@ -139,8 +149,8 @@ const HEAD_LINES = 20;
 const TAIL_START = "--- tail ---";
 
 // lessismore: reads only the last 8 MB, so a long Claude or Pi session can
-// lose prompts older than that. Codex keeps its message lines first, which
-// fit. Revisit when excerpts miss the task an agent works on.
+// lose prompts older than that. Codex and Grok keep their message lines
+// first, which fit. Revisit when excerpts miss the task an agent works on.
 const TAIL_BYTES = 8_000_000;
 
 // Transcript lines can be out of order, so take the latest time, not the

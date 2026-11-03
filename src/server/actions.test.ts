@@ -76,8 +76,8 @@ function setup() {
 
   const calls: unknown[][] = [];
   const client: ActionClient = {
-    async readPane(target, pane, source, format) {
-      calls.push(["screen", target.id, pane, source, format]);
+    async readPane(target, pane, source) {
+      calls.push(["screen", target.id, pane, source]);
       return "Allow this command? (y/n)";
     },
     async promptAgent(target, pane, text) {
@@ -178,7 +178,7 @@ test("keys, focus, and the screen reach the agent", async () => {
   const screen = await send("local/w1:p1/screen", undefined, "GET");
   expect(screen.json).toEqual({ text: "Allow this command? (y/n)" });
   expect(calls.map((c) => c[0])).toEqual(["keys", "focus", "screen"]);
-  expect(calls.at(-1)).toEqual(["screen", "local", "w1:p1", "visible", "ansi"]);
+  expect(calls.at(-1)).toEqual(["screen", "local", "w1:p1", "visible"]);
   await send("local/w1:p1/screen?source=recent", undefined, "GET");
   expect(calls.at(-1)?.[3]).toBe("recent");
   const bad = await send("local/w1:p1/screen?source=all", undefined, "GET");

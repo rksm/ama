@@ -407,19 +407,26 @@ export function findSubagent(session: AgentSession): string | null {
       // the check. Revisit when Codex reports a path.
       return `${newest(idPaths("codex", '"$id"'))}
 head -c 2048 "$f" | grep -q -F ${names("parent_thread_id")} || exit 1`;
-    case "pi": {
-      // A child sits in the sessions folder of its cwd, under the same root
-      // as its parent, and its file name ends in its ID.
-      const root = session.value.split("/").slice(0, -2).join("/");
-      return `${newest([`${shellQuote(root)}/*/*_"$id".jsonl`])}
+    case "pi":
+      // A child's file name ends in its ID.
+      return `${newest([`${shellQuote(piSessionsRoot(session.value))}/*/*_"$id".jsonl`])}
 head -n 1 "$f" | grep -q -F ${names("parentSession")} || exit 1`;
-    }
     case "grok":
       return `[ -f "\${f%/*}/subagents/$id/meta.json" ] || exit 1
 ${newest(idPaths("grok", '"$id"'))}`;
     default:
       return null;
   }
+}
+
+/**
+ * The folder of all Pi session folders, from the path of one session. Pi
+ * keeps each session in the folder of its cwd, one level below this one,
+ * so a child sits under the same root as its parent, though maybe in
+ * another cwd's folder.
+ */
+export function piSessionsRoot(path: string): string {
+  return path.split("/").slice(0, -2).join("/");
 }
 
 /**
