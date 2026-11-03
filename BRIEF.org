@@ -173,7 +173,7 @@ Keys drive the whole page, in the style of an Emacs list buffer such as dired, i
 - The page calls ~preventDefault~ only for the keys that it binds where the focus is, and while a prefix waits for its next key. Every other key keeps its browser meaning.
 - In a text field, only =M-x=, =C-g=, =ESC=, and the panel keys apply. =ESC= and =C-g= leave the field and keep its text. A focused button or link keeps =RET=, =SPC=, =TAB=, and =S-TAB=.
 - A browser never passes =C-n= to a page in a normal window. A Chrome app window passes it. =n= and =↓= work everywhere.
-- On macOS, Option composes characters. Outside text fields, an =M-= letter key takes its letter from the physical key. In a text field, Option types as usual, so =ñ= or =π= never act as a key there. =M-<= and =M->= do not work on macOS. =Home= and =End= do the same.
+- On macOS, Option composes characters. Outside text fields, an =M-= letter key takes its letter from the physical key. In a text field, Option types as usual, so =ñ= or =π= never act as a key there. =M-<= and =M->= do not work on macOS. =Home= and =End= do the same. macOS takes =C-↑= and =C-↓= for Mission Control, so =M-n= and =M-p= move between group headers there.
 
 In the list:
 
@@ -181,7 +181,7 @@ In the list:
 |----------------------------------+----------------------------------------------------------------------------------------------|
 | =n=, =C-n=, =↓=                  | next row                                                                                     |
 | =p=, =C-p=, =↑=                  | previous row                                                                                 |
-| =M-n=, =M-p=                     | next or previous group header                                                                |
+| =M-n=, =M-p=, =C-↓=, =C-↑=       | next or previous group header                                                               |
 | =u=                              | the selected row's group header                                                              |
 | =N=, =P=                         | next or previous agent that waits for Robert: Blocked or Needs you                           |
 | =M-<=, =M->=, =Home=, =End=      | first or last row                                                                            |

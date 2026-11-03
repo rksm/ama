@@ -369,7 +369,7 @@ test("n, p, C-n, and the arrows move the selection", async () => {
   expect(await keysOf('#rows tr[aria-current="true"]')).toEqual([keys[1]]);
 });
 
-test("M-n and M-p jump between group headers", async () => {
+test("M-n, M-p, C-↓, and C-↑ jump between group headers", async () => {
   const headers = (await rows()).filter((key) => key.startsWith("group "));
   expect(headers).toHaveLength(2);
   await press("n");
@@ -377,6 +377,10 @@ test("M-n and M-p jump between group headers", async () => {
   await press("M-n");
   expect(await selected()).toEqual([headers[1]]);
   await press("M-p");
+  expect(await selected()).toEqual([headers[0]]);
+  await press("C-<down>");
+  expect(await selected()).toEqual([headers[1]]);
+  await press("C-<up>");
   expect(await selected()).toEqual([headers[0]]);
 });
 

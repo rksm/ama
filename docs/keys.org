@@ -15,7 +15,7 @@ A throwaway script ran each browser on its own Xvfb display and presses each com
 
 - Chrome 155.0.8059.84 :: a normal window, an app window (~google-chrome --app URL~), browser fullscreen (=--start-fullscreen=), and page fullscreen with the Keyboard Lock API (=navigator.keyboard.lock()=, which succeeded).
 - Firefox 158.0.1 :: a normal window, page fullscreen, and the pref ~permissions.default.shortcuts~ set to 2. The Firefox profiles have the extensions that Robert's NixOS policy installs.
-- Keys :: =C-a= to =C-z=, =C-S-a= to =C-S-z=, =M-a= to =M-z=, F-keys, and about 50 others: =TAB=, =S-TAB=, =Esc=, =?=, =/=, =C-SPC=, =C-RET=, =C-TAB=, =C-PgUp=, =M-<=, =M->=, =M-arrows=, =C-M-x=, and more.
+- Keys :: =C-a= to =C-z=, =C-S-a= to =C-S-z=, =M-a= to =M-z=, F-keys, and about 50 others: =TAB=, =S-TAB=, =Esc=, =?=, =/=, =C-SPC=, =C-RET=, =C-TAB=, =C-PgUp=, =M-<=, =M->=, =M-arrows=, =C-arrows=, =C-Home=, =C-End=, =C-M-x=, and more.
 
 To test this again, for example after a browser update, use real key events like these. Key events sent through the DevTools protocol skip the browser's shortcuts, so they cannot show what a browser keeps. Under Xvfb, =xdotool= sends F-keys with Alt held; send them by keycode instead, such as =xdotool key 67= for F1.
 
@@ -48,7 +48,7 @@ From documentation, not tested:
 
 Read from his settings, not tested:
 
-- GNOME takes Super with anything, =M-SPC=, =M-TAB=, =M-`=, =M-Esc=, =M-F2=, =M-F4= to =M-F8=, =M-F10=, =C-M-TAB= and =C-M-Esc=. Plain Ctrl and Alt letters reach the browser.
+- GNOME takes Super with anything, =M-SPC=, =M-TAB=, =M-`=, =M-Esc=, =M-F2=, =M-F4= to =M-F8=, =M-F10=, =C-M-TAB= and =C-M-Esc=. Plain Ctrl and Alt letters, and Ctrl with an arrow key, reach the browser.
 - Firefox extensions: =M-S-d= and =M-S-a= (Dark Reader), =C-.= (1Password, Containers), =C-S-l= (1Password, Toggle dark mode), =C-y= (Open Tabs Next to Current), =C-S-1= to =C-S-0= (Containers).
 - Chrome extensions: =M-a=, =M-l=, =M-r=, =M-s=, =M-S-c=, =M-S-r=, =M-S-x=, =C-S-x= (1Password), =C-S-e=, =C-S-k=, =C-S-l= (org-capture), =C-S-.=.
 - In my Firefox test profile, the page got =C-.=, =M-S-d=, =C-S-l= and =C-S-1= before the extensions. I did not check that the extensions' shortcuts were active there. Chrome runs extension shortcuts before the page. The proposal avoids all of these keys.
@@ -97,4 +97,4 @@ Robert took the recommendation on each question on 2026-11-02:
 
 =v= came later: the conversation page added a link to each row, and =v= follows it.
 
-On 2026-11-03 Robert chose =S= then =y=, =i=, or =d= to set the selected agent's status by hand: Needs you, In progress, or Done, the letters of the =t= chips. Plain =s= stays free. The Recently closed page got a palette entry only, without a key.
+On 2026-11-03 Robert chose =S= then =y=, =i=, or =d= to set the selected agent's status by hand: Needs you, In progress, or Done, the letters of the =t= chips. Plain =s= stays free. The Recently closed page got a palette entry only, without a key. The same day, Robert added =C-↓= and =C-↑= for the next and previous group header, next to =M-n= and =M-p=.

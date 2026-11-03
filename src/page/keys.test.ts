@@ -48,6 +48,7 @@ describe("keyName", () => {
     expect(name(" ")).toBe("SPC");
     expect(name("Escape")).toBe("ESC");
     expect(name("ArrowDown")).toBe("↓");
+    expect(name("ArrowDown", { ctrlKey: true })).toBe("C-↓");
     expect(name("PageUp")).toBe("PgUp");
     expect(name("F5")).toBe("F5");
   });
@@ -133,6 +134,13 @@ describe("lookup", () => {
   test("a key means what its context says", () => {
     expect(lookup([], "M-n", LIST)).toMatchObject({ command: "next-group" });
     expect(lookup([], "M-n", PANEL)).toMatchObject({ command: "next-agent" });
+    expect(lookup([], "C-↓", LIST)).toMatchObject({ command: "next-group" });
+    expect(lookup([], "C-↑", LIST)).toMatchObject({
+      command: "previous-group",
+    });
+    // Text fields and the panel keep Ctrl+arrow's own moves.
+    expect(lookup([], "C-↓", TEXT)).toEqual({ type: "unbound" });
+    expect(lookup([], "C-↑", PANEL)).toEqual({ type: "unbound" });
     expect(lookup([], "n", TEXT)).toEqual({ type: "unbound" });
     expect(lookup([], "TAB", PANEL)).toEqual({ type: "unbound" });
   });

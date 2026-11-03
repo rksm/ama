@@ -94,8 +94,12 @@ export const SECTIONS = [
     commands: [
       { name: "next-row", label: "Next row", keys: ["n", "C-n", "↓"] },
       { name: "previous-row", label: "Previous row", keys: ["p", "C-p", "↑"] },
-      { name: "next-group", label: "Next group header", keys: ["M-n"] },
-      { name: "previous-group", label: "Previous group header", keys: ["M-p"] },
+      { name: "next-group", label: "Next group header", keys: ["M-n", "C-↓"] },
+      {
+        name: "previous-group",
+        label: "Previous group header",
+        keys: ["M-p", "C-↑"],
+      },
       { name: "group-header", label: "This row's group header", keys: ["u"] },
       {
         name: "next-waiting",
