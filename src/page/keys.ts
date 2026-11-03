@@ -494,7 +494,9 @@ function typesText(key: string): boolean {
 /**
  * The problems of a table's keys, each a binding that a key could not reach
  * or that would take a key from somewhere else:
- * - a sequence bound twice, or one that starts another, where both apply;
+ * - a sequence bound twice in one context, or one that starts another
+ *   where both apply. A list or panel binding may take the keys of an
+ *   "everywhere" one: it wins there (see lookup);
  * - prefix-argument, help, or cancel bound to more than one key, since the
  *   lookup and the help read them as one key;
  * - a cancel key after the first key of a sequence, where it cancels;
@@ -513,18 +515,23 @@ export function keyProblems(table: Table): string[] {
       .filter((s) => contexts.includes(s.context))
       .flatMap((s) =>
         s.commands.flatMap((c) =>
-          c.keys.map((sequence) => ({ sequence, name: c.name })),
+          c.keys.map((sequence) => ({
+            sequence,
+            name: c.name,
+            context: s.context,
+          })),
         ),
       );
     for (const [i, a] of bindings.entries()) {
       for (const b of bindings.slice(i + 1)) {
         const [short, long] =
           a.sequence.length <= b.sequence.length ? [a, b] : [b, a];
-        if (a.sequence === b.sequence)
-          found.add(
-            `"${a.sequence}" is bound twice, to ${a.name} and ${b.name}`,
-          );
-        else if (long.sequence.startsWith(`${short.sequence} `))
+        if (a.sequence === b.sequence) {
+          if (a.context === b.context)
+            found.add(
+              `"${a.sequence}" is bound twice, to ${a.name} and ${b.name}`,
+            );
+        } else if (long.sequence.startsWith(`${short.sequence} `))
           found.add(
             `"${short.sequence}" (${short.name}) starts "${long.sequence}" (${long.name})`,
           );
@@ -582,9 +589,15 @@ export function lookup<T extends Table>(
   key: string,
   contexts: readonly Context[],
 ): Lookup<Commands<T>> {
-  // One row per key sequence.
+  // One row per key sequence. The page's own context comes before
+  // "everywhere", so its binding wins where both bind the same keys, such as
+  // ESC for back and for cancel.
   const bindings = table
     .filter((s) => contexts.includes(s.context))
+    .sort(
+      (a, b) =>
+        Number(a.context === "everywhere") - Number(b.context === "everywhere"),
+    )
     .flatMap(({ commands }) =>
       commands.flatMap(({ name, label, keys }) =>
         keys.map((sequence) => ({
@@ -596,8 +609,12 @@ export function lookup<T extends Table>(
     );
   const commandOf = (keys: readonly string[]) =>
     bindings.find((b) => b.sequence === keys.join(" "))?.command;
-  // C-g and ESC end a pending sequence, as C-g quits in Emacs.
-  if (pending.length && commandOf([key]) === "cancel") return { type: "quit" };
+  // C-g and ESC end a pending sequence, as C-g quits in Emacs, also where
+  // the page's own binding takes the key.
+  const cancels = bindings.some(
+    (b) => b.command === "cancel" && b.sequence === key,
+  );
+  if (pending.length && cancels) return { type: "quit" };
   const arg =
     pending.length > 0 && commandOf(pending.slice(0, 1)) === "prefix-argument";
   const keys = [...pending, key].slice(arg ? 1 : 0);

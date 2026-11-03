@@ -165,6 +165,16 @@ describe("configured keys", () => {
     // ESC types no text.
     expect(keyProblems(withKeys(OVERVIEW, { cancel: ["ESC"] }))).toEqual([]);
   });
+
+  test("a list binding may take the keys of an everywhere one, but not start its sequence", () => {
+    const conversation = TABLES.conversation;
+    expect(keyProblems(withKeys(conversation, { back: ["q", "ESC"] }))).toEqual(
+      [],
+    );
+    expect(keyProblems(withKeys(conversation, { back: ["M-x z"] }))).toEqual([
+      '"M-x" (palette) starts "M-x z" (back)',
+    ]);
+  });
 });
 
 describe("lookup", () => {
@@ -253,6 +263,16 @@ describe("lookup", () => {
     expect(lookup(OVERVIEW, [], "ESC", LIST)).toMatchObject({
       command: "cancel",
     });
+  });
+
+  test("the list's or the panel's binding wins over the same keys everywhere", () => {
+    const table = withKeys(TABLES.conversation, { back: ["q", "ESC"] });
+    expect(lookup(table, [], "ESC", LIST)).toMatchObject({ command: "back" });
+    expect(lookup(table, [], "ESC", PANEL)).toMatchObject({
+      command: "cancel",
+    });
+    // A cancel key still ends a pending sequence.
+    expect(lookup(table, ["t"], "ESC", LIST)).toEqual({ type: "quit" });
   });
 
   test("C-u waits and goes to the command after it", () => {
