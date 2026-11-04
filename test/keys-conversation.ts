@@ -510,7 +510,7 @@ test("s opens the list of subagents with the focus on its first row, and RET ope
 
 // Herdr takes reported states from an omp stand-in. It watches a Claude
 // stand-in itself, so this check starts an agent of its own.
-test("the page marks an unread agent read when it opens, and when a turn ends while it is in front", async () => {
+test("the page marks an unread agent read when it opens, on a key, and when a turn ends while it has the focus", async () => {
   const created = await herdr(
     "workspace",
     "create",
@@ -546,13 +546,44 @@ test("the page marks an unread agent read when it opens, and when a turn ends wh
     await session.reportAgent(omp, "omp", "idle");
   };
 
-  await cdp("Page.navigate", { url: new URL("/not-a-page", base).href });
-  await endTurn();
-  await waitFor(async () => (await herdrStatus()) === "done", "unread");
-  await load(new URL(`agents/local/${encodeURIComponent(omp)}`, base).href);
-  await waitFor(async () => (await herdrStatus()) === "idle", "read on open");
-  expect(await focusedPane()).toBe(omp);
+  const ompPage = new URL(`agents/local/${encodeURIComponent(omp)}`, base).href;
 
+  // Without the window's focus, as when Firefox focuses a new page late, the
+  // page still marks the agent read when it opens, and a turn that ends waits
+  // for a key on the page. A headless page keeps the focus, so the check
+  // takes it away in a script that runs before the page's own. Chrome runs
+  // such a script only while the Page domain is on.
+  await cdp("Page.enable");
+  const { identifier } = await cdp<{ identifier: string }>(
+    "Page.addScriptToEvaluateOnNewDocument",
+    { source: "Document.prototype.hasFocus = () => false;" },
+  );
+  try {
+    await cdp("Page.navigate", { url: new URL("/not-a-page", base).href });
+    await endTurn();
+    await waitFor(async () => (await herdrStatus()) === "done", "unread");
+    await load(ompPage);
+    await waitFor(async () => (await herdrStatus()) === "idle", "read on open");
+    expect(await js<boolean>("document.hasFocus()")).toBe(false);
+    expect(await focusedPane()).toBe(omp);
+
+    await endTurn();
+    await waitFor(async () => (await herdrStatus()) === "done", "unread");
+    await Bun.sleep(1000);
+    expect(await herdrStatus()).toBe("done");
+    expect(await focusedPane()).not.toBe(omp);
+    await press("n");
+    await waitFor(
+      async () => (await herdrStatus()) === "idle",
+      "read on a key",
+    );
+  } finally {
+    await cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+    await cdp("Page.disable");
+  }
+
+  // With the focus, a turn that ends is read at once.
+  await load(ompPage);
   await endTurn();
   await waitFor(async () => (await focusedPane()) === omp, "the focus");
   await waitFor(async () => (await herdrStatus()) === "idle", "read again");

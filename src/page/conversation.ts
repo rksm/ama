@@ -188,7 +188,8 @@ function receive(message: LiveMessage): void {
     renderHeader();
     updateTerminal();
     renderPanel();
-    void markRead();
+    void markRead(pageOpened);
+    pageOpened = true;
   } else {
     readFailed = true;
     notice(`Could not read the transcript: ${message.error}`);
@@ -203,27 +204,38 @@ function add(entry: Entry): void {
 // ---------------------------------------------------------------------------
 // Unread in Herdr
 //
-// While the page is in front, Robert reads the agent here, as he would in a
-// Herdr tab on screen. So when the agent is unread while the page is visible
-// and has the focus, the page marks it read: when it opens, when a turn ends,
-// and when Robert comes back to the page. Herdr marks an agent read only when
-// it focuses it, so the server focuses the agent without the focus hook:
-// Herdr's view moves to the agent, and the terminal stays where it is.
+// Robert reads the agent here, as he would in a Herdr tab on screen. So the
+// page marks an unread agent read when it opens, when Robert comes back to
+// its tab or clicks or types on it, and when a turn ends while the page is
+// in front. Each time the page must be visible. A turn that ends needs the
+// window's focus too: Robert may work in the terminal next to the page, and
+// the mark would move Herdr's view under him. Opening the page does not wait
+// for the focus: Firefox may focus a new page a moment after its first agent
+// message, without a focus event, and the agent then stayed unread.
+//
+// Herdr marks an agent read only when it focuses it, so the server focuses
+// the agent without the focus hook: Herdr's view moves to the agent, and the
+// terminal stays where it is.
 
 /** The server works on a mark. A second request would only focus again. */
 let marking = false;
+/** The first agent message came: the page has opened. */
+let pageOpened = false;
 
-async function markRead(): Promise<void> {
+async function markRead(needsFocus: boolean): Promise<void> {
   const agent = gone ? null : agentMessage?.agent;
   if (readOnly || marking || !agent || !isUnread(agent)) return;
-  if (document.visibilityState !== "visible" || !document.hasFocus()) return;
+  if (document.visibilityState !== "visible") return;
+  if (needsFocus && !document.hasFocus()) return;
   marking = true;
   const error = await act(machine, pane, "read");
   marking = false;
   if (error) notice(`Marking the agent read failed: ${error}`);
 }
-window.addEventListener("focus", () => void markRead());
-document.addEventListener("visibilitychange", () => void markRead());
+// In the capture phase, so that no handler on the page can stop them.
+for (const event of ["focus", "pointerdown", "keydown"])
+  window.addEventListener(event, () => void markRead(false), true);
+document.addEventListener("visibilitychange", () => void markRead(false));
 
 function notice(text: string): void {
   byId("notice").textContent = text;
