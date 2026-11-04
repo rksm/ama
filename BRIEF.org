@@ -428,6 +428,7 @@ Each agent has a page of its own at =/agents/<machine>/<pane>=, such as =/agents
 Content:
 - Prompts and replies, rendered as Markdown with code highlighting (markdown-it and highlight.js with about 12 languages, on this page only). Prompts typed while the agent worked show as queued.
 - Tool calls with their results, thinking, and diffs of file edits. Tool calls and thinking start collapsed. A run of tool calls between two replies folds into one block, such as "14 tool calls (Bash ×9, Read ×4, Edit)".
+- A shell command that Robert ran in Claude Code after =!= shows as a call of the tool =!=, with its output as the result.
 - Dividers for compactions, interruptions, new sessions, and changes of a Pi branch. Pi sessions show in file order.
 - Injected context, such as system reminders, hook output, and skill listings, hides behind a "Show context" switch.
 - Thinking only when the transcript holds its text. Claude stores most thinking as a signature only, and Codex encrypts its reasoning.

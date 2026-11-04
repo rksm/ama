@@ -42,6 +42,8 @@ type Hunk = {
 type Line = {
   type?: string;
   subtype?: string;
+  uuid?: string;
+  parentUuid?: string | null;
   timestamp?: string;
   isMeta?: boolean;
   isCompactSummary?: boolean;
@@ -123,12 +125,12 @@ function assistantItems(e: Line, time: string | null): Item[] {
   });
 }
 
-// User lines that Claude Code writes itself: command output, shell escapes,
-// reminders, interruptions, messages from other Claude sessions, and the
-// summary after a compaction. A local command such as /copy or /model starts
-// with <command-name> and never reaches the agent.
+// User lines that Claude Code writes itself: command output, reminders,
+// interruptions, messages from other Claude sessions, and the summary after
+// a compaction. A local command such as /copy or /model starts with
+// <command-name> and never reaches the agent.
 const INJECTED =
-  /^(<(task-notification|local-command-[a-z]+|bash-[a-z]+|system-reminder|command-name)>|\[Request interrupted|This session is being continued|Another Claude session sent a message)/;
+  /^(<(task-notification|local-command-[a-z]+|system-reminder|command-name)>|\[Request interrupted|This session is being continued|Another Claude session sent a message)/;
 
 function userItems(e: Line, time: string | null): Item[] {
   const blocks = blocksOf(e.message?.content);
@@ -136,6 +138,40 @@ function userItems(e: Line, time: string | null): Item[] {
   const prompt = textAndImages(blocks);
   let text = prompt.text.trim();
   const images = prompt.images;
+  // A shell command typed after "!" is a call of the tool "!". Claude Code
+  // writes its output as the next line, whose parent is the command's line.
+  // It records no exit code, and stderr often holds plain status text, so
+  // the output never counts as failed.
+  const command = text.match(/^<bash-input>(.*)<\/bash-input>$/s)?.[1];
+  if (command !== undefined) {
+    const input = command.trim();
+    return [
+      {
+        kind: "call",
+        id: e.uuid ?? "",
+        tool: "!",
+        title: input.split("\n")[0] ?? "",
+        input,
+        time,
+      },
+    ];
+  }
+  const output = text.match(
+    /^<bash-stdout>(.*)<\/bash-stdout><bash-stderr>(.*)<\/bash-stderr>$/s,
+  );
+  if (output) {
+    return [
+      {
+        kind: "result",
+        id: e.parentUuid ?? "",
+        output: [output[1], output[2]].filter((s) => s?.trim()).join("\n"),
+        error: false,
+        diff: null,
+        images: [],
+        time,
+      },
+    ];
+  }
   // A fork's first prompt starts with the rules for forks, then its
   // directive. The same line holds the result of the parent's call that
   // started the fork, which is no part of the fork's work.

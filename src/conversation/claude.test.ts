@@ -215,6 +215,31 @@ test("injected text is context, labeled by its leading tag", () => {
   ]);
 });
 
+test("a shell command after ! is a call of !, and its output the result", () => {
+  expect(items("shell-command")).toEqual([
+    {
+      kind: "call",
+      id: "shell-command",
+      tool: "!",
+      title: "git status --short",
+      input: "git status --short",
+      time: "2026-11-01T09:09:00.000Z",
+    },
+  ]);
+  expect(items("shell-output")).toEqual([
+    {
+      kind: "result",
+      id: "shell-command",
+      output:
+        " M src/upload.ts\nwarning: in the working copy of 'src/upload.ts', LF will be replaced by CRLF\n",
+      error: false,
+      diff: null,
+      images: [],
+      time: "2026-11-01T09:09:01.000Z",
+    },
+  ]);
+});
+
 test("a prompt that only mentions a command tag stays as typed", () => {
   const text = "Why keep <command-name>/copy</command-name> lines?";
   const line = {
