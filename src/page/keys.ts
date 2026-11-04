@@ -423,6 +423,17 @@ export const CONVERSATION = [
       },
     ],
   },
+  {
+    title: "The agent",
+    context: "list",
+    commands: [
+      {
+        name: "model",
+        label: "Switch the agent's model and effort",
+        keys: ["m"],
+      },
+    ],
+  },
   { title: "Help", context: "list", commands: [HELP] },
   EVERYWHERE,
   {

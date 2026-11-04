@@ -135,6 +135,7 @@ keys:
     focus: [f]
     back: [q]
     subagents: [s]
+    model: [m]
     help: ["?"]
     palette: [M-x]
     cancel: [C-g, ESC]

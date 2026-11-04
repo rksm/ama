@@ -27,6 +27,7 @@ import type {
   OlderPage,
   SubagentList,
 } from "../server/conversation.ts";
+import type { ModelChoice, ModelsAnswer } from "../server/models.ts";
 import type { ClosedAgentJson } from "../view/closed.ts";
 import {
   contextLabel,
@@ -37,7 +38,7 @@ import {
   statusOf,
   when,
 } from "../view/view.ts";
-import { act, agentUrl, createAgentPanel } from "./agent-panel.ts";
+import { act, agentUrl, createAgentPanel, postJson } from "./agent-panel.ts";
 import {
   blocks,
   type CallBlock,
@@ -62,6 +63,7 @@ import {
 } from "./keyboard.ts";
 import { CONVERSATION } from "./keys.ts";
 import * as markdown from "./markdown.ts";
+import { openPalette } from "./palette.ts";
 import { unrecorded, without } from "./sent.ts";
 import {
   refuseFrame,
@@ -344,6 +346,7 @@ function renderHeader(): void {
     state.push(tag(stopped ? "stopped" : "reconnecting", "Live stream"));
   }
   byId("state").replaceChildren(...state);
+  byId("model-button").hidden = readOnly || gone || !agent;
 
   byId("summary").innerHTML = shown.work
     ? `<p class="work">${markdown.inline(shown.work)}</p>${shown.next ? `<p class="next">${markdown.inline(shown.next)}</p>` : ""}`
@@ -1293,6 +1296,74 @@ function scrollScreen(direction: 1 | -1): void {
   (document.activeElement as HTMLElement | null)?.blur();
 }
 
+// ---------------------------------------------------------------------------
+// The model switch: m and the Model button. The server asks the agent's
+// program for its models (src/server/models.ts). The palette picks a model,
+// then one of its efforts, and the server types the program's own slash
+// commands. Each list starts on what the transcript names now.
+
+async function pickModel(): Promise<void> {
+  if (closedId !== null) return echo("A closed agent has no model to switch");
+  if (subagentId !== null) return echo("Switch the model on the agent's page");
+  if (herdrStatus() === null) return echo("The agent is gone");
+  echo("Asking the agent's program for its models…");
+  let answer: ModelsAnswer;
+  try {
+    answer = await getJson<ModelsAnswer>(api("models"));
+  } catch (err) {
+    return notice(`Listing the models failed: ${errorText(err)}`);
+  } finally {
+    echo("");
+  }
+  const { program, current, models } = answer;
+  if (!models.length) return echo(`${program} lists no models`);
+  const now = models.findIndex((m) => m.model === current.model);
+  const entries = models.map((m, i) => {
+    const name = m.id === m.model ? m.id : `${m.id} (${m.model})`;
+    return {
+      label: i === now ? `${name} · current` : name,
+      run: () => pickEffort(m, current.effort),
+    };
+  });
+  openPalette(entries, `Switch ${program} to a model`, Math.max(0, now));
+}
+
+/** Picks an effort of the model, starting on the agent's effort now, or else on the model's default. */
+function pickEffort(model: ModelChoice, effort: string | null): void {
+  const { efforts, defaultEffort } = model;
+  if (!efforts.length) return void switchModel(model, null);
+  const start = [effort, defaultEffort]
+    .map((e) => efforts.indexOf(e ?? ""))
+    .find((i) => i >= 0);
+  const entries = efforts.map((e) => ({
+    label:
+      e === effort
+        ? `${e} · current`
+        : e === defaultEffort
+          ? `${e} · default`
+          : e,
+    run: () => void switchModel(model, e),
+  }));
+  openPalette(entries, `Effort for ${model.id}`, start ?? 0);
+}
+
+async function switchModel(
+  model: ModelChoice,
+  effort: string | null,
+): Promise<void> {
+  try {
+    const { commands } = await postJson<{ commands: string[] }>(api("model"), {
+      model: model.id,
+      effort,
+    });
+    echo(`Sent ${commands.join(" and ")}`);
+  } catch (err) {
+    notice(`Switching the model failed: ${errorText(err)}`);
+  }
+}
+
+byId("model-button").addEventListener("click", () => void pickModel());
+
 const RUN: Run<typeof CONVERSATION> = {
   "next-block": () => hold(() => moveSelection("next-row")),
   "previous-block": () => hold(() => moveSelection("previous-row")),
@@ -1354,6 +1425,7 @@ const RUN: Run<typeof CONVERSATION> = {
       subagentsMenu.showPopover();
     }
   },
+  model: () => void pickModel(),
   send: () => agentPanel.send(),
   newline: () => agentPanel.newline(),
   // C-g leaves the keys field of the answer view, as cancel does elsewhere.

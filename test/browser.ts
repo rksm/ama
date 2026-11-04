@@ -34,6 +34,21 @@ export function startTestDashboard(session: ReturnType<typeof testSession>) {
       { name: "/autocompact", description: "Set when to compact" },
       { name: "$handoff", description: "Hand the work off" },
     ],
+    // A stand-in, so that no check runs an agent's program to list its models.
+    listModels: async () => [
+      {
+        id: "opus",
+        model: "claude-opus-5-5",
+        efforts: ["low", "high"],
+        defaultEffort: "high",
+      },
+      {
+        id: "haiku",
+        model: "claude-haiku-5-5",
+        efforts: [],
+        defaultEffort: null,
+      },
+    ],
   });
 }
 

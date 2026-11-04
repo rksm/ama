@@ -1,7 +1,8 @@
 // The command palette: a modal dialog with a field and a list of entries.
 // Typed words narrow the list (see matchesWords), and keys pick the entry to
-// run. M-x fills it with the page's commands and settings (keyboard.ts), and
-// the overview's "o" with the links of an agent's summary. This module adds
+// run. M-x fills it with the page's commands and settings (keyboard.ts), the
+// overview's "o" with the links of an agent's summary, and the conversation
+// page's "m" with the agent's models and efforts. This module adds
 // the dialog to the page, so no page holds its markup.
 
 import { matchesWords } from "./keys.ts";
@@ -32,12 +33,18 @@ let matching: PaletteEntry[] = [];
 /** The index of the active entry in `matching`. RET runs it. */
 let active = 0;
 
-export function openPalette(all: PaletteEntry[], placeholder: string): void {
+/** Opens the palette on `all`, with the entry at `start` active. */
+export function openPalette(
+  all: PaletteEntry[],
+  placeholder: string,
+  start = 0,
+): void {
   entries = all;
   input.value = "";
   input.placeholder = placeholder;
   showMatching();
   paletteDialog.showModal();
+  activate(start);
 }
 
 function showMatching(): void {

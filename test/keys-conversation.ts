@@ -637,6 +637,73 @@ test("the page marks an unread agent read when it opens, on a key, and when a tu
   await waitFor(async () => (await herdrStatus()) === "idle", "read again");
 });
 
+test("m picks a model and then its effort in the palette, and the agent gets its commands", async () => {
+  const switcher = (
+    await herdr("workspace", "create", "--cwd", "/tmp", "--label", "switcher")
+  ).result.root_pane.pane_id;
+  await session.runStandIn(switcher, "claude");
+  const herdrStatus = async () => {
+    const res = await fetch(new URL("api/agents", base));
+    const view = (await res.json()) as AgentsJson;
+    return view.groups.flatMap((g) => g.agents).find((a) => a.pane === switcher)
+      ?.herdrStatus;
+  };
+  await waitFor(async () => (await herdrStatus()) !== undefined, "claude");
+  // A model switch waits for an idle agent. Herdr reads a Claude stand-in's
+  // screen: a dialog's footer, and then a rule line, leave it idle.
+  await herdr(
+    "pane",
+    "send-text",
+    switcher,
+    "Enter to confirm · Esc to cancel\n",
+  );
+  await herdr("pane", "send-text", switcher, "────────\n");
+  await waitFor(async () => (await herdrStatus()) === "idle", "an idle agent");
+
+  await load(
+    new URL(`agents/local/${encodeURIComponent(switcher)}`, base).href,
+  );
+  await leavePromptBox();
+  const entries = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#palette-list li")].map((li) => li.textContent)`,
+    );
+  const active = () =>
+    js<string | null>(
+      `document.querySelector('#palette-list li[aria-selected="true"]')?.textContent ?? null`,
+    );
+  // The stand-in's transcript names no model, so the list starts at its top.
+  await press("m");
+  await until(`document.getElementById("palette").open`);
+  expect(await entries()).toEqual([
+    "opus (claude-opus-5-5)",
+    "haiku (claude-haiku-5-5)",
+  ]);
+  expect(await active()).toBe("opus (claude-opus-5-5)");
+  // The efforts start on the model's default.
+  await press("RET");
+  await until(
+    `document.querySelector("#palette-list li")?.textContent === "low"`,
+  );
+  expect(await entries()).toEqual(["low", "high · default"]);
+  expect(await active()).toBe("high · default");
+  await press("RET");
+  await until(
+    `document.getElementById("echo").textContent === "Sent /model opus and /effort high"`,
+  );
+  // The stand-in echoes each line it gets.
+  await waitFor(async () => {
+    const res = await fetch(
+      new URL(
+        `api/agents/local/${encodeURIComponent(switcher)}/screen?source=recent`,
+        base,
+      ),
+    );
+    const { text } = (await res.json()) as { text: string };
+    return /got: \/model opus[\s\S]*got: \/effort high/.test(text);
+  }, "the commands");
+});
+
 test("an agent without a transcript has no Subagents button, and s says why", async () => {
   const plain = (
     await herdr("workspace", "create", "--cwd", "/tmp", "--label", "plain")

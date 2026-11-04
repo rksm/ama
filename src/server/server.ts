@@ -54,6 +54,12 @@ import {
 import { handleEditRequest } from "./edit.ts";
 import { follow } from "./live.ts";
 import {
+  answerModels,
+  listModels,
+  type ModelLister,
+  switchModel,
+} from "./models.ts";
+import {
   Refresher,
   type RefreshRequest,
   realClient,
@@ -83,6 +89,8 @@ export interface DashboardOptions {
   editor?: string;
   /** Lists a program's commands for the prompt box. Tests pass a stand-in, so no agent program runs. */
   listCommands?: CommandLister;
+  /** Lists a program's models for the model switch. Tests pass a stand-in, so no agent program runs. */
+  listModels?: ModelLister;
 }
 
 export async function startDashboard(options: DashboardOptions) {
@@ -129,6 +137,7 @@ export async function startDashboard(options: DashboardOptions) {
     closed,
     editor: options.editor,
     listCommands: options.listCommands,
+    listModels: options.listModels,
   });
 
   return {
@@ -168,6 +177,7 @@ export interface ServeOptions {
   waitMs?: number;
   editor?: string;
   listCommands?: CommandLister;
+  listModels?: ModelLister;
 }
 
 /**
@@ -191,6 +201,7 @@ export function serve(options: ServeOptions): Server<undefined> {
   } = options;
   const waitMs = options.waitMs ?? WAIT_MS;
   const commands = options.listCommands ?? listCommands;
+  const models = options.listModels ?? listModels;
   const closedEntry = (
     req: Request & { params: { id: string; action?: string } },
     server: Server<undefined>,
@@ -242,7 +253,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/agents/:machine/:pane/subagents/:id/:action": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         handleSubagentRequest(req, req.params, store, targets, conversations),
-      // Bun picks these routes over the one above for /answer, /commands, and /status.
+      // Bun picks these routes over the one above for /answer, /commands, /models, /model, and /status.
       "/api/agents/:machine/:pane/answer": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
@@ -250,6 +261,13 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/agents/:machine/:pane/commands": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         answerCommands(req, server, req.params, store, targets, commands),
+      "/api/agents/:machine/:pane/models": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        answerModels(req, server, req.params, store, targets, models),
+      "/api/agents/:machine/:pane/model": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        switchModel(req, server, req.params, store, targets, actions, models),
       "/api/agents/:machine/:pane/status": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
