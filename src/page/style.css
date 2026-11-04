@@ -789,6 +789,137 @@ tr.group .error {
 .agent-panel .result:empty {
   display: none;
 }
+/*
+ * The question form (question-form.ts). All questions share one grid cell,
+ * and only the current one is visible, so the form keeps its height when
+ * Robert moves between questions. A pick changes colors only.
+ */
+.question-form .question-head {
+  justify-content: space-between;
+  margin-top: 0;
+}
+.question-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 6px 0;
+}
+.agent-panel .question-tab[aria-selected="true"] {
+  border-color: var(--accent);
+  background: var(--selected-bg);
+}
+/* A circle until the question has an answer, then a check, in the same width. */
+.question-tab::before {
+  content: "○";
+  display: inline-block;
+  width: 1em;
+  margin-right: 2px;
+  color: var(--muted);
+}
+.question-tab.answered::before {
+  content: "✓";
+  color: var(--done);
+}
+/* Its own height limit, as the answer screen has, so the conversation page's panel leaves room for the conversation. */
+.question-pages {
+  display: grid;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.question-page {
+  grid-area: 1 / 1;
+  min-width: 0;
+  visibility: hidden;
+}
+.question-page.current {
+  visibility: visible;
+}
+.question-text {
+  margin: 6px 0 8px;
+  font-weight: 600;
+}
+.option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 4px 0;
+  padding: 6px 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.option:has(.pick:checked) {
+  border-color: var(--accent);
+  background: var(--selected-bg);
+}
+.option .pick {
+  flex: none;
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+}
+.option-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.option-description {
+  color: var(--muted);
+  font-size: 13px;
+}
+.option-preview {
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  max-height: 12em;
+  overflow: auto;
+  font-size: 12px;
+  background: var(--code-bg);
+  border-radius: 4px;
+}
+.option-key {
+  flex: none;
+  padding: 0 5px;
+  font:
+    11px / 18px ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.agent-panel .option .other-text {
+  flex: none;
+  width: 100%;
+  box-sizing: border-box;
+  margin: -3px 0;
+}
+.question-form .question-foot {
+  justify-content: flex-end;
+  margin-bottom: 0;
+}
+.agent-panel button.next {
+  color: var(--surface);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+/* A finger needs larger targets, and digits need a keyboard. iOS Safari zooms into a text field with text under 16 px. */
+@media (pointer: coarse) {
+  .option {
+    padding: 10px;
+  }
+  .option-key {
+    display: none;
+  }
+  .agent-panel .question-form button {
+    min-height: 44px;
+  }
+  .agent-panel .option .other-text {
+    font-size: 16px;
+  }
+}
 
 .modal {
   width: min(480px, calc(100vw - 32px));

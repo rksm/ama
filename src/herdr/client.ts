@@ -311,6 +311,22 @@ export async function moveWorkspace(
   );
 }
 
+/**
+ * Types text into a pane, without Enter. Herdr sends it as a bracketed paste
+ * when the app turned that on, as the agents' dialogs do, so the app takes it
+ * as text and not as keys.
+ */
+export async function pasteText(
+  target: Target,
+  paneId: string,
+  text: string,
+): Promise<void> {
+  expectType(
+    await request(target, "pane.send_input", { pane_id: paneId, text }),
+    "ok",
+  );
+}
+
 /** Types a line into a pane, such as a command into its shell, and presses Enter. */
 export async function typeLine(
   target: Target,

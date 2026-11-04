@@ -1,0 +1,150 @@
+import { expect, test } from "bun:test";
+import type { PendingQuestion, Question } from "../conversation/question.ts";
+import { type Answer, answerSteps, readAnswers } from "./answer.ts";
+
+/** A question with options A, B, and C, and "Other". */
+function question(patch: Partial<Question> = {}): Question {
+  return {
+    id: "q",
+    header: "Pick",
+    question: "Which one?",
+    options: ["A", "B", "C"].map((label) => ({
+      label,
+      description: "",
+      preview: "",
+    })),
+    multiSelect: false,
+    other: true,
+    ...patch,
+  };
+}
+
+const asked = (
+  agent: PendingQuestion["agent"],
+  ...questions: Question[]
+): PendingQuestion => ({ agent, callId: "call-1", questions });
+
+const pick = (...picks: number[]): Answer => ({ picks, text: "" });
+const write = (text: string): Answer => ({ picks: [], text });
+
+test("an answer needs one pick or a text per single-select question", () => {
+  const one = asked("codex", question());
+  expect(readAnswers(one, [pick(2)])).toEqual([pick(2)]);
+  expect(readAnswers(one, [write("D, please")])).toEqual([write("D, please")]);
+  for (const bad of [
+    undefined,
+    [],
+    [pick(0), pick(1)], // one answer too many
+    [pick()],
+    [pick(0, 1)],
+    [{ picks: [0], text: "and D" }],
+    [pick(3)],
+    [pick(-1)],
+    [pick(1.5)],
+    [{ picks: ["0"], text: "" }],
+    [{ picks: [0] }],
+    [write(" D")],
+    [write("D\r")], // a key at the end of the paste
+    [write("\u001b[201~D")], // ends the paste
+    [write("x".repeat(2_001))],
+  ]) {
+    expect(typeof readAnswers(one, bad)).toBe("string");
+  }
+  const closed = asked("pi", question({ other: false }));
+  expect(readAnswers(closed, [write("D")])).toBe(
+    "answer 1: this question takes no text",
+  );
+});
+
+test("a multi-select answer takes several picks and a text", () => {
+  const several = asked("claude", question({ multiSelect: true }));
+  const answer = { picks: [2, 0], text: "and D" };
+  expect(readAnswers(several, [answer])).toEqual([answer]);
+  expect(typeof readAnswers(several, [pick(1, 1)])).toBe("string");
+  expect(typeof readAnswers(several, [pick()])).toBe("string");
+});
+
+test("Pi moves down to the option and picks it, and submits several answers on its Submit tab", () => {
+  expect(answerSteps(asked("pi", question()), [pick(0)])).toEqual([
+    { keys: ["enter"] },
+  ]);
+  expect(
+    answerSteps(asked("pi", question(), question()), [pick(2), write("D")]),
+  ).toEqual([
+    { keys: ["down", "down", "enter"] },
+    // "Type something." comes after the three options.
+    { keys: ["down", "down", "down", "enter"] },
+    { text: "D" },
+    { keys: ["enter"] },
+    { keys: ["enter"] },
+  ]);
+});
+
+test("Claude picks by number, and submits several questions on its review tab", () => {
+  // One single-select question: the number answers and submits.
+  expect(answerSteps(asked("claude", question()), [pick(1)])).toEqual([
+    { keys: ["2"] },
+  ]);
+  const several = asked("claude", question(), question());
+  expect(answerSteps(several, [pick(2), write("D")])).toEqual([
+    { keys: ["3"] },
+    // "Other" is the number after the options.
+    { keys: ["4"] },
+    { text: "D" },
+    { keys: ["enter"] },
+    { keys: ["enter"] },
+  ]);
+});
+
+test("Claude toggles a multi-select question's options, and goes on with Tab", () => {
+  const several = question({ multiSelect: true });
+  expect(
+    answerSteps(asked("claude", several, several), [
+      pick(0, 2),
+      { picks: [1], text: "D" },
+    ]),
+  ).toEqual([
+    // Each number is its own write: Claude reads "13" as one key.
+    { keys: ["1"] },
+    { keys: ["3"] },
+    { keys: ["tab"] },
+    { keys: ["2"] },
+    // The paste goes to "Other", and Tab from there to the Next row.
+    { text: "D" },
+    { keys: ["tab"] },
+    { keys: ["enter"] },
+    { keys: ["enter"] },
+  ]);
+  // A multi-select question alone also ends on the review tab.
+  expect(answerSteps(asked("claude", several), [pick(1)])).toEqual([
+    { keys: ["2"] },
+    { keys: ["tab"] },
+    { keys: ["enter"] },
+  ]);
+});
+
+test("in Claude's preview layout, a number moves the cursor and Enter picks", () => {
+  const previews = question({
+    options: [
+      { label: "A", description: "", preview: "a()" },
+      { label: "B", description: "", preview: "" },
+    ],
+    other: false,
+  });
+  expect(answerSteps(asked("claude", previews), [pick(0)])).toEqual([
+    { keys: ["1"] },
+    { keys: ["enter"] },
+  ]);
+});
+
+test("Codex picks by number, and takes a text as a note on its last row", () => {
+  expect(
+    answerSteps(asked("codex", question(), question()), [write("D"), pick(1)]),
+  ).toEqual([
+    { keys: ["k"] },
+    { text: "D" },
+    { keys: ["enter"] },
+    // The last number submits.
+    { keys: ["2"] },
+  ]);
+});

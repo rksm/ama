@@ -333,7 +333,10 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
     cancel: () => {
       const focus = document.activeElement;
       if (page.closePanel?.()) return;
-      if (focus instanceof HTMLElement && isTextField(focus)) focus.blur();
+      // Also a check box or a button in a panel that stays, such as the
+      // question form on the conversation page.
+      const leaves = isTextField(focus) || page.panel?.contains(focus);
+      if (focus instanceof HTMLElement && leaves) focus.blur();
     },
     // The lookup keeps C-u pending for the command after it, so it never runs.
     "prefix-argument": () => {},

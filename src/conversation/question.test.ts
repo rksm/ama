@@ -39,7 +39,8 @@ test("Claude waits on its AskUserQuestion call until the result", () => {
           },
         ],
         multiSelect: false,
-        other: true,
+        // Claude shows a question with a preview without "Other".
+        other: false,
       },
       {
         id: "Which endpoints need a login?",

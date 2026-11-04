@@ -99,13 +99,23 @@ function setup(waitMs = 5_000) {
     save: () => {},
   });
   const saves = { count: 0 };
+  /** What the answer route sent to Herdr. */
+  const sent: unknown[][] = [];
+  const actions: Partial<ActionClient> = {
+    async sendKeys(target, pane, keys) {
+      sent.push(["keys", target.id, pane, keys]);
+    },
+    async pasteText(target, pane, text) {
+      sent.push(["paste", target.id, pane, text]);
+    },
+  };
   const server = serve({
     port: 0,
     tailnet,
     store,
     refresher,
     targets: [local, remote],
-    actions: {} as ActionClient,
+    actions: actions as ActionClient,
     cleaner: new Cleaner(store, {} as ActionClient),
     conversations: {} as ConversationReader,
     save: () => saves.count++,
@@ -127,7 +137,7 @@ function setup(waitMs = 5_000) {
       body: JSON.stringify(body),
       signal,
     });
-  return { store, gate, base, get, post, saves };
+  return { store, gate, base, get, post, saves, sent };
 }
 
 const agentIds = (view: AgentsJson) =>
@@ -241,6 +251,7 @@ test("every route with data refuses another Host", async () => {
     ["/api/agents/local/w1:p1/close", "GET"],
     ["/api/agents/local/w1:p1/close", "POST"],
     ["/api/agents/local/w1:p1/status", "POST"],
+    ["/api/agents/local/w1:p1/answer", "POST"],
     ["/api/workspaces/local/w1/status", "POST"],
     ["/api/unsilence", "POST"],
     ["/api/agents/local/w1:p1/cleanup", "POST"],
@@ -271,6 +282,68 @@ test("every route with data refuses another Host", async () => {
     });
     expect([path, res.status]).toEqual([path, 403]);
   }
+});
+
+/** Blocks agent w2:p1 on a question with options Echo and Reverse. */
+function ask(store: Store): void {
+  const blocked = store.agent("local", "w2:p1")?.herdr;
+  if (!blocked) throw new Error("no agent w2:p1");
+  store.setQuestion("local", blocked, {
+    agent: "claude",
+    callId: "toolu_ask",
+    questions: [
+      {
+        id: "Echo or reverse?",
+        header: "Mode",
+        question: "Echo or reverse?",
+        options: [
+          { label: "Echo", description: "", preview: "" },
+          { label: "Reverse", description: "", preview: "" },
+        ],
+        multiSelect: false,
+        other: true,
+      },
+    ],
+  });
+}
+
+test("POST answer sends the keys of the agent's dialog, one step at a time", async () => {
+  const { post, sent, store } = setup();
+  ask(store);
+  const answer = (answers: object[]) =>
+    post("/api/agents/local/w2:p1/answer", { callId: "toolu_ask", answers });
+  expect((await answer([{ picks: [1], text: "" }])).status).toBe(200);
+  expect(sent).toEqual([["keys", "local", "w2:p1", ["2"]]]);
+  sent.length = 0;
+  expect((await answer([{ picks: [], text: "Both" }])).status).toBe(200);
+  expect(sent).toEqual([
+    ["keys", "local", "w2:p1", ["3"]],
+    ["paste", "local", "w2:p1", "Both"],
+    ["keys", "local", "w2:p1", ["enter"]],
+  ]);
+});
+
+test("POST answer refuses a bad body with 400, and a question that the agent no longer waits on with 409", async () => {
+  const { post, sent, store } = setup();
+  ask(store);
+  const url = "/api/agents/local/w2:p1/answer";
+  for (const body of [
+    {},
+    { callId: 1, answers: [] },
+    { callId: "toolu_ask" },
+    { callId: "toolu_ask", answers: [{ picks: [2], text: "" }] },
+    { callId: "toolu_ask", answers: [{ picks: [0], text: "Both" }] },
+  ]) {
+    expect([body, (await post(url, body)).status]).toEqual([body, 400]);
+  }
+  const answers = [{ picks: [0], text: "" }];
+  expect((await post(url, { callId: "toolu_old", answers })).status).toBe(409);
+  // w1:p1 works, so it waits on no question.
+  const working = "/api/agents/local/w1:p1/answer";
+  expect((await post(working, { callId: "toolu_ask", answers })).status).toBe(
+    409,
+  );
+  expect(sent).toEqual([]);
 });
 
 test("POST /api/edit answers with the text that the editor saved", async () => {

@@ -48,13 +48,14 @@ const TOOLS: Record<
       const options = optionsOf(q.options);
       if (!isText(q.question) || !isText(q.header) || !options) return null;
       if (!isFlag(q.multiSelect)) return null;
+      const multiSelect = q.multiSelect === true;
       return {
         id: q.question,
         header: q.header,
         question: q.question,
         options,
-        multiSelect: q.multiSelect === true,
-        other: true,
+        multiSelect,
+        other: !claudePreviews({ multiSelect, options }),
       };
     },
   },
@@ -95,6 +96,18 @@ const TOOLS: Record<
     },
   },
 };
+
+/**
+ * Whether Claude Code shows a question in its preview layout: the options
+ * beside the preview of the one under the cursor, and no "Other" row. A
+ * single-select question with any preview gets it. A preview of only
+ * spaces counts as none.
+ */
+export function claudePreviews(
+  q: Pick<Question, "multiSelect" | "options">,
+): boolean {
+  return !q.multiSelect && q.options.some((o) => o.preview.trim() !== "");
+}
 
 /**
  * The question that the agent waits on: the newest call of its question

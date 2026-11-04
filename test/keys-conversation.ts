@@ -614,6 +614,118 @@ test("an agent without a transcript has no Subagents button, and s says why", as
   expect(await listOpen()).toBe(false);
 });
 
+test("a blocked agent's question shows as a form, and its answer reaches the agent's dialog as keys", async () => {
+  const asker = (
+    await herdr("workspace", "create", "--cwd", "/tmp", "--label", "asks")
+  ).result.root_pane.pane_id;
+  await session.runStandIn(asker, "claude");
+  const view = async () => {
+    const res = await fetch(new URL("api/agents", base));
+    const agents = ((await res.json()) as AgentsJson).groups.flatMap(
+      (g) => g.agents,
+    );
+    return agents.find((a) => a.pane === asker);
+  };
+  await waitFor(async () => (await view())?.agent === "claude", "the agent");
+  const id = crypto.randomUUID();
+  const option = (label: string) => ({ label, description: `${label}.` });
+  const ask = line({
+    type: "assistant",
+    message: {
+      role: "assistant",
+      stop_reason: "tool_use",
+      content: [
+        {
+          type: "tool_use",
+          id: "toolu_keys_ask",
+          name: "AskUserQuestion",
+          input: {
+            questions: [
+              {
+                question: "Which mode?",
+                header: "Mode",
+                options: [option("Echo"), option("Reverse")],
+                multiSelect: false,
+              },
+              {
+                question: "Which greetings?",
+                header: "Greetings",
+                options: [option("Hi"), option("Ho")],
+                multiSelect: true,
+              },
+            ],
+          },
+        },
+      ],
+    },
+  });
+  await Bun.write(join(TRANSCRIPT_DIR, `${id}.jsonl`), user("Ask me.") + ask);
+  await herdr(
+    "pane",
+    "report-agent-session",
+    asker,
+    "--source",
+    "herdr:claude",
+    "--agent",
+    "claude",
+    "--agent-session-id",
+    id,
+  );
+  await waitFor(
+    async () => (await view())?.session?.value === id,
+    "the session",
+  );
+  // Herdr reads a Claude stand-in's screen: a dialog's footer means blocked.
+  await herdr("pane", "send-text", asker, "Enter to confirm · Esc to cancel\n");
+  await waitFor(
+    async () => (await view())?.question?.callId === "toolu_keys_ask",
+    "the question",
+  );
+
+  await load(new URL(`agents/local/${encodeURIComponent(asker)}`, base).href);
+  await until(`!document.querySelector("#dock .question-form").hidden`);
+  expect(await text("#dock .question-head strong")).toBe(
+    "Claude asks · 2 questions",
+  );
+  // The focus is on the first option, so the form's keys apply.
+  await waitFor(() => isFocused("#dock input.pick"), "the focus in the form");
+  await press("2");
+  expect(await isFocused('#dock .current input.pick[value="1"]:checked')).toBe(
+    true,
+  );
+  await press("RET");
+  expect(await text("#dock button.next")).toBe("Submit");
+  // ESC leaves the form, also from a check box, and RET goes back to it.
+  await waitFor(() => isFocused("#dock .current input.pick"), "a check box");
+  await press("ESC");
+  expect(await isFocused("#dock input.pick")).toBe(false);
+  await press("RET");
+  expect(await isFocused("#dock .current input.pick")).toBe(true);
+  // The number after the options goes to the "Other" field.
+  await press("3");
+  expect(await isFocused("#dock .current input.other-text")).toBe(true);
+  await type("hello");
+  await press("RET");
+  // For Claude's dialog: "2" picks, the paste goes to "Other", Tab moves on
+  // to the Next row, and Enter twice goes on and submits. The stand-in's
+  // terminal echoes the line it read.
+  await waitFor(async () => {
+    const url = new URL(`api/agents/local/${asker}/screen?source=recent`, base);
+    const screen = (await (await fetch(url)).json()) as { text: string };
+    return screen.text.includes("got: 2hello");
+  }, "the answer in the terminal");
+  await until(
+    `document.querySelector("#dock .result").textContent === "Sent the answer."`,
+  );
+
+  // A rule line ends the dialog, and the prompt box comes back.
+  await herdr("pane", "send-text", asker, "────────\n");
+  await until(`!document.querySelector("#dock .prompt-form").hidden`);
+  expect(
+    await js<boolean>(`document.querySelector("#dock .question-form").hidden`),
+  ).toBe(true);
+});
+
 // Last, since it adds a call to the transcript.
 test("a call that starts a subagent loads the list again, and the call links to its subagent", async () => {
   await until(

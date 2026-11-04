@@ -763,7 +763,7 @@ function updatePanel(): void {
   byId("panel-sub").innerHTML = agent
     ? `${badge(statusOf(agent))}${herdrTag(agent)} ${esc(target?.info.label)}`
     : "This agent is gone.";
-  agentPanel.update(agent?.herdr.agent_status ?? null);
+  agentPanel.update(agent?.herdr.agent_status ?? null, agent?.question ?? null);
 }
 
 byId("rows").addEventListener("click", (e) => {

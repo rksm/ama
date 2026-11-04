@@ -7,15 +7,19 @@
 // the Markdown styled, so it keeps a textarea's typing, undo, and keys. The
 // page's panel keys, such as RET, send through send() (see keyboard.ts), and
 // C-g opens the prompt in $EDITOR on the server's machine through edit().
-// While the agent is blocked, it shows the answer view: the pane's visible
-// text, key buttons, and a field for typed keys. See BRIEF.org, "Agent
-// actions".
+// While the agent is blocked on a choice question from its transcript, it
+// shows the question form (question-form.ts). For any other dialog, and on
+// "Show terminal", it shows the answer view: the pane's visible text, key
+// buttons, and a field for typed keys. See BRIEF.org, "Agent actions".
 
 import OverType, { type OverTypeInstance } from "overtype";
+import type { PendingQuestion } from "../conversation/question.ts";
 import type { AgentStatus } from "../herdr/client.ts";
+import type { Answer } from "../server/answer.ts";
 import { renderAnsi } from "./ansi.ts";
 import { ICONS } from "./html.ts";
 import { echo } from "./keyboard.ts";
+import { createQuestionForm } from "./question-form.ts";
 
 /**
  * The prompt box's colors are the page's, so they follow its light and dark
@@ -49,6 +53,12 @@ const LINE_HEIGHT = 1.45;
 /** The echo area's text while the prompt is open in $EDITOR. A send repeats it. */
 const EDITING =
   "The prompt is open in your editor. Close it there to bring it back.";
+/**
+ * How long after an answer the panel waits for the agent to stop waiting,
+ * before it shows the terminal. The dashboard polls Herdr for status changes
+ * every 2 s on this machine, but every 10 s on a saved machine.
+ */
+const ANSWER_WAIT_MS = 12_000;
 
 export function agentUrl(machine: string, pane: string, action: string) {
   return `/api/agents/${encodeURIComponent(machine)}/${encodeURIComponent(pane)}/${action}`;
@@ -61,6 +71,7 @@ export function act(
   action:
     | "prompt"
     | "keys"
+    | "answer"
     | "focus"
     | "read"
     | "unread"
@@ -103,13 +114,17 @@ export interface AgentPanel {
   /** Switches to an agent, or to none. Loads the agent's draft and clears the rest. */
   open(agent: { machine: string; pane: string } | null): void;
   /**
-   * Shows the agent's Herdr status: the answer view while it is blocked, the
-   * prompt form while it lives otherwise, and neither when it is gone (null).
+   * Shows the agent's Herdr status and the question it waits on: the
+   * question form or the answer view while it is blocked, the prompt form
+   * while it lives otherwise, and neither when it is gone (null).
    */
-  update(status: AgentStatus | null): void;
-  /** Puts the focus in the keys field while the agent is blocked, else in the prompt box. */
+  update(status: AgentStatus | null, question: PendingQuestion | null): void;
+  /** Puts the focus in the question form or the keys field while the agent is blocked, else in the prompt box. */
   focus(): void;
-  /** Sends the prompt, as the Send button does, or the typed keys while the answer view shows. */
+  /**
+   * Sends the prompt, as the Send button does. While the agent is blocked,
+   * goes on to the next question or submits, or sends the typed keys.
+   */
   send(): void;
   /** Starts a new line in the prompt box, if it has the focus. */
   newline(): void;
@@ -139,6 +154,7 @@ export function createAgentPanel(options: {
       <div class="panel-row">
         <span class="muted">The agent waits for an answer.</span>
         <button type="button" class="reload">Reload screen</button>
+        <button type="button" class="show-question">Show question</button>
       </div>
       <pre class="answer-screen"></pre>
       <div class="panel-row key-buttons">
@@ -174,9 +190,28 @@ export function createAgentPanel(options: {
   const promptForm = part<HTMLFormElement>("form.prompt-form");
   const sendButton = part<HTMLButtonElement>("button.send");
   const result = part("p.result");
+  const showQuestion = part<HTMLButtonElement>("button.show-question");
+  const questionForm = createQuestionForm({
+    submit: (answers) => void sendAnswer(answers),
+    showTerminal: () => {
+      terminal = true;
+      showViews();
+      keysInput.focus();
+      void loadScreen();
+    },
+    say: (text) => {
+      result.textContent = text;
+    },
+  });
+  answer.before(questionForm.node);
 
   /** The agent the panel shows. `blocked` remembers its last state, to load the screen when it becomes blocked. */
   let agent: { machine: string; pane: string; blocked: boolean } | null = null;
+  /** The question that the blocked agent waits on. */
+  let asked: PendingQuestion | null = null;
+  /** Robert chose the terminal over the question form, or the answer did not take. */
+  let terminal = false;
+  let answerTimer: ReturnType<typeof setTimeout> | undefined;
   /** Unsent prompts, per agent. */
   const drafts = new Map<string, string>();
   /** Agents with a prompt on its way. A prompt runs code, so their Send button waits until it arrives. */
@@ -274,6 +309,45 @@ export function createAgentPanel(options: {
   }
 
   part("button.reload").addEventListener("click", loadScreen);
+  showQuestion.addEventListener("click", () => {
+    terminal = false;
+    showViews();
+    questionForm.focus();
+  });
+
+  /** Shows the question form, or the answer view, while the agent is blocked. */
+  function showViews(): void {
+    const form = asked !== null && !terminal;
+    questionForm.node.hidden = !form;
+    answer.hidden = !agent?.blocked || form;
+    showQuestion.hidden = asked === null;
+  }
+
+  /**
+   * Sends the answers. When the agent still waits on the same question a
+   * while later, its dialog did not take the keys, so the panel shows the
+   * terminal and says why.
+   */
+  async function sendAnswer(answers: Answer[]): Promise<void> {
+    if (!agent || !asked) return;
+    const key = agentKey();
+    const { machine, pane } = agent;
+    const { callId } = asked;
+    questionForm.setSent(true);
+    result.textContent = "Sending the answer…";
+    const error = await act(machine, pane, "answer", { callId, answers });
+    if (error && agentKey() === key) questionForm.setSent(false);
+    showResult(key, pane, error, "Sent the answer.");
+    if (error) return;
+    clearTimeout(answerTimer);
+    answerTimer = setTimeout(() => {
+      if (agentKey() !== key || asked?.callId !== callId) return;
+      terminal = true;
+      showViews();
+      void loadScreen();
+      result.textContent = `The agent still waits on this question ${ANSWER_WAIT_MS / 1000} s after the answer, so its dialog may not have taken the keys. Answer it here in the terminal.`;
+    }, ANSWER_WAIT_MS);
+  }
   part("div.key-buttons").addEventListener("click", (e) => {
     const key = (e.target as HTMLElement).closest<HTMLElement>("button")
       ?.dataset.key;
@@ -353,6 +427,10 @@ export function createAgentPanel(options: {
     node,
     open(next) {
       agent = next && { ...next, blocked: false };
+      asked = null;
+      terminal = false;
+      clearTimeout(answerTimer);
+      questionForm.clear();
       editor.setValue(drafts.get(agentKey()) ?? "");
       promptBox.readOnly = editing === agentKey();
       keysInput.value = "";
@@ -361,19 +439,29 @@ export function createAgentPanel(options: {
       markSent(false);
       sendButton.disabled = sending.has(agentKey());
     },
-    update(status) {
+    update(status, question) {
       if (!agent) return;
       const blocked = status === "blocked";
-      answer.hidden = !blocked;
-      promptForm.hidden = status === null || blocked;
-      if (blocked && !agent.blocked) loadScreen();
+      const next = blocked ? question : null;
+      // A new question gets a fresh form. The same one keeps its picks.
+      if (next && next.callId !== questionForm.callId()) {
+        questionForm.show(next);
+        terminal = false;
+      }
+      asked = next;
+      if (blocked && !agent.blocked) void loadScreen();
       agent.blocked = blocked;
+      showViews();
+      promptForm.hidden = status === null || blocked;
     },
     focus() {
-      (agent?.blocked ? keysInput : promptBox).focus();
+      if (!agent?.blocked) promptBox.focus();
+      else if (!questionForm.node.hidden) questionForm.focus();
+      else keysInput.focus();
     },
     send() {
       if (!promptForm.hidden) promptForm.requestSubmit();
+      else if (!questionForm.node.hidden) questionForm.node.requestSubmit();
       else if (!answer.hidden) keysForm.requestSubmit();
     },
     newline() {

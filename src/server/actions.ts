@@ -5,6 +5,8 @@
 //   dialog, and for agents without a transcript
 // - POST prompt {text}: type a prompt and press Enter
 // - POST keys {keys}: send keys, such as ["down", "enter"]
+// - POST answer {callId, answers}: answer the agent's choice question with
+//   the keys of its dialog (answer.ts, a route of its own)
 // - POST focus: show the pane in the Herdr client, then run config.yaml's
 //   focus-hook, such as a script that brings the terminal with the Herdr
 //   client to the front
@@ -48,6 +50,7 @@ export interface ActionClient {
   ): Promise<string>;
   promptAgent(target: Target, paneId: string, text: string): Promise<void>;
   sendKeys(target: Target, paneId: string, keys: string[]): Promise<void>;
+  pasteText(target: Target, paneId: string, text: string): Promise<void>;
   focusAgent(target: Target, paneId: string): Promise<void>;
   markUnread(target: Target, paneId: string): Promise<void>;
   snapshot(target: Target): Promise<LayoutSnapshot>;

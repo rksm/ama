@@ -964,7 +964,7 @@ let focusPanel = !matchMedia("(pointer: coarse)").matches;
 function renderPanel(): void {
   const status = herdrStatus();
   byId("dock").hidden = status === null;
-  agentPanel.update(status);
+  agentPanel.update(status, agentMessage?.agent?.question ?? null);
   if (status !== null && focusPanel) {
     focusPanel = false;
     agentPanel.focus();

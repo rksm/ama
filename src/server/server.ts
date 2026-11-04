@@ -23,6 +23,7 @@ import {
   handleStartRequest,
 } from "./actions.ts";
 import { trackActivity } from "./activity.ts";
+import { answerQuestion } from "./answer.ts";
 import { startAutoSummaries } from "./auto.ts";
 import {
   checkAction,
@@ -231,7 +232,11 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/agents/:machine/:pane/subagents/:id/:action": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         handleSubagentRequest(req, req.params, store, targets, conversations),
-      // Bun picks this route over the one above for /status.
+      // Bun picks these routes over the one above for /answer and /status.
+      "/api/agents/:machine/:pane/answer": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        answerQuestion(req, server, req.params, store, targets, actions),
       "/api/agents/:machine/:pane/status": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??

@@ -69,18 +69,33 @@ A waiting tool call in the transcript, together with Herdr's ~blocked~, identifi
 
 Keys work everywhere and need nothing on the agent's machine. The dashboard turns a click into the keys of the dialog:
 
-| Dialog                     | Claude Code                        | Codex                                       | Pi                             |
-|----------------------------+------------------------------------+---------------------------------------------+--------------------------------|
-| Pick option N              | the digit N                        | the digit N, which also moves on            | Down N−1 times, then RET       |
-| Several picks              | digits toggle, then Tab            | —                                           | —                              |
-| Free text                  | the "Other" digit, the text, RET   | the "Other" digit, the text, RET (to check) | the last option, the text, RET |
-| Next question              | Tab                                | →                                           | Tab                            |
-| Submit                     | RET on the review tab              | after the last question (to check)          | RET on the Submit tab          |
-| Allow once / always / deny | 1 / 2 / 3, and text for the reason | y / a or p / d, and n for "tell Codex"      | —                              |
+| Dialog                     | Claude Code                                                  | Codex                                                        | Pi                                                    |
+|----------------------------+--------------------------------------------------------------+--------------------------------------------------------------+-------------------------------------------------------|
+| Pick option N              | the digit N, which also moves on                             | the digit N, which also moves on                             | Down N−1 times, then RET, which also moves on         |
+| Pick option N, preview     | the digit N moves the cursor, RET picks                      | —                                                            | —                                                     |
+| Several picks              | each digit toggles its option, Tab moves on                  | —                                                            | —                                                     |
+| Free text                  | the digit after the options, the text, RET                   | =k= from option 1 to "None of the above", the text, RET      | Down to "Type something.", RET, the text, RET         |
+| Free text, several picks   | the text, Tab to the Next row, RET                           | —                                                            | —                                                     |
+| Submit                     | RET on the review tab, for several questions or multi-select | the last answer submits                                      | RET on the Submit tab, for several questions          |
+| Allow once / always / deny | 1 / 2 / 3, and text for the reason                           | y / a or p / d, and n for "tell Codex"                       | —                                                     |
+
+The choice-question rows are verified in the source on 2026-11-04 (step 2): Claude Code 2.1.318's bundled code, Codex at tag ~rust-v0.166.0~ (=codex-rs/tui/src/bottom_pane/request_user_input/mod.rs=), and Pi's =~/.pi/agent/extensions/questionnaire.ts= with pi-tui 1.5.0. The approval row is not checked yet. =src/server/answer.ts= holds the sequences:
+- Claude Code :: A single-select question with a preview shows the previews beside the options and has no "Other" row, so the dashboard offers no free text there. One single-select question has no review tab: its answer submits. The review tab opens on "Submit answers". In a multi-select question, a digit toggles and leaves the cursor where it is. A paste on any row goes to the "Other" field and ticks it. Tab from an option row goes to the next question; from the "Other" field it goes to the Next row. The answer holds the text itself.
+- Codex :: Each question starts on option 1, and =k= wraps from there to "None of the above", the row after the options. Its digit picks it without a note, so the text needs the row. A paste there goes to the row's note, and RET takes the note and moves on. The answer is ~["None of the above", "user_note: <text>"]~. On the last question, with all others answered, the answer submits.
+- Pi :: The questionnaire has no digits, and each question starts on its first option. Several questions end on a Submit tab. The answer reads "user wrote: <text>".
+
+The dashboard never sends the keys that drop the question or do harm:
+- Esc, in all three.
+- In Claude Code, the digit after "Other", which picks "Chat about this", and =2= on the review tab, which picks Cancel.
+- In Codex, C-c, and Backspace on the options, which clears the pick. Also no RET after a digit: the dialog has moved on, and after the last question the RET reaches the prompt.
+
+How the keys arrive:
+- The server sends each step as its own write, 200 ms apart. Claude Code reads a run of printable characters in one write as one key, so "13" picks nothing, and it moves its focus between rows and tabs in React effects after a key. Codex (crossterm) and Pi (pi-tui's ~StdinBuffer~) split a write into its keys, so Pi's Down moves and RET go out together.
+- Text goes through ~pane.send_input~, which Herdr wraps in a bracketed paste when the app turned that on, as all three did. A paste is text, never keys. Typed fast as plain characters, the text would be a "paste burst" for Codex, which turns a RET within 120 ms into a new line. The server takes one line without control characters, so the text cannot end the paste.
 
 Keys have one weakness: they assume the dialog's state. If Robert moved the cursor in the terminal, the keys pick something else. Two rules limit this:
 - Prefer keys that pick by number, which Claude Code and Codex offer. Pi's lists have no digits, but a fresh dialog starts on the first option.
-- After the keys, wait for the transcript's result. If the agent stays ~blocked~, open the screen view and say so.
+- After the keys, wait for the agent to stop waiting. If it still waits on the same call 12 s later, show the screen view and say so. The dashboard polls Herdr for status changes every 10 s on a saved machine, so it cannot tell sooner.
 
 A Claude hook answers without that weakness. It needs a hook program on each agent machine that reaches the dashboard and waits for the answer. That is more moving parts. It can come later, for Claude only.
 
@@ -107,11 +122,11 @@ The form replaces the screen in the panel: in the overview's agent panel and in 
 #+END_EXAMPLE
 
 - One tab per question, labeled with its header. A tab shows a check once it has an answer.
-- Each option shows as a card with its label and description, and a preview as Markdown beside the options.
+- Each option shows as a card with its label and description, and a preview as preformatted text in its card.
 - A multi-select question has check boxes instead of radio buttons.
 - "Other" is a text field in the list. Typing in it picks it.
 - The button says "Next question" until the last question, then "Submit".
-- Keys: =1= to =9= pick, =←= and =→= switch questions, =RET= goes on or submits, =ESC= leaves the form without answering.
+- Keys: =1= to =9= pick, =RET= goes on or submits, =ESC= leaves the form without answering. The arrows keep their meaning in the radio buttons, so they do not switch questions.
 
 ** Approval
 
@@ -145,7 +160,7 @@ A blocked row's "next step" can show the question itself, such as "Asks: Which a
 * Plan
 
 1. Done: prove Claude's timing (see [[*Claude Code]]).
-2. Choice questions for all three agents: read the waiting call from the transcript (done: ~question~ on the agent's view), show the form, answer with keys. Add the Pi extension that reports ~blocked~, through Robert's NixOS config.
+2. Choice questions for all three agents: read the waiting call from the transcript (done: ~question~ on the agent's view), show the form, answer with keys (done: =src/page/question-form.ts=, ~POST answer~). Add the Pi extension that reports ~blocked~, through Robert's NixOS config.
 3. Approvals and plan approval: Claude's permission prompts and ExitPlanMode, then Codex's command and patch approvals.
 4. Done: the overview row's question.
 5. Maybe: a Claude ~PermissionRequest~ hook that answers without keys.
