@@ -43,6 +43,8 @@ test("claude: real prompts and replies, latest real time", async () => {
       "Agent:\nShould I merge it?",
     ].join("\n\n"),
     firstPrompt: null, // the excerpt holds it
+    // The later line's call, though its time is earlier.
+    context: { tokens: 42_015, window: 1_000_000 },
   });
 });
 
@@ -56,6 +58,8 @@ test("codex: item_completed events, without injected context", async () => {
       "Agent:\nThe test waited on a timer. I fixed it, and all tests pass.",
     ].join("\n\n"),
     firstPrompt: null,
+    // The newest token count. Codex's line filter keeps it.
+    context: { tokens: 64_600, window: 258_400 },
   });
 });
 
@@ -66,6 +70,7 @@ test("codex: an archived session in the older event format", async () => {
     excerpt:
       "User:\nUpdate the README.\n\nAgent:\nDone. The README lists the new flags.",
     firstPrompt: null,
+    context: null,
   });
 });
 
@@ -190,6 +195,8 @@ test("pi: the active branch only", async () => {
       "Agent:\nStep one is written.",
     ].join("\n\n"),
     firstPrompt: null,
+    // No catalog of Pi's lists the fixture's model.
+    context: { tokens: 50_000, window: null },
   });
 });
 
@@ -206,11 +213,17 @@ test("grok: typed prompts and replies, without Grok's reminders", async () => {
       "Agent:\nThe flag is renamed.",
     ].join("\n\n"),
     firstPrompt: null,
+    context: null,
   });
 });
 
 test("no transcript: unknown agent, no session, or no file", async () => {
-  const none = { lastActivity: null, excerpt: null, firstPrompt: null };
+  const none = {
+    lastActivity: null,
+    excerpt: null,
+    firstPrompt: null,
+    context: null,
+  };
   expect(await readTranscript(agent("opencode", "id", "x"), machine)).toEqual(
     none,
   );
@@ -243,6 +256,7 @@ test("a hostile session value does not run as shell code", async () => {
       lastActivity: null,
       excerpt: null,
       firstPrompt: null,
+      context: null,
     });
   }
   expect(existsSync(`${marker}-1`) || existsSync(`${marker}-2`)).toBe(false);

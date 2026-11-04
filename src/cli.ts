@@ -11,6 +11,7 @@ import {
   type AgentJson,
   type AgentsJson,
   age,
+  contextLabel,
   herdrLabel,
   PARAMS,
   STATUS,
@@ -372,6 +373,7 @@ function agentCell(agent: AgentJson): string {
   const extra = [
     agent.agent && agent.agent !== "claude" ? agent.agent : "",
     agent.name ?? "",
+    agent.context ? contextLabel(agent.context) : "",
   ].filter(Boolean);
   return `\`${agent.id}\`${extra.length ? ` (${extra.join(", ")})` : ""}`;
 }

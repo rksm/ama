@@ -374,7 +374,8 @@ function parseLine(
   } catch {
     return { entries: [], line: undefined }; // such as a line a crash left
   }
-  return { entries: items.map((item, n) => ({ ...item, at, n })), line };
+  const shown = items.filter((item) => item.kind !== "usage");
+  return { entries: shown.map((item, n) => ({ ...item, at, n })), line };
 }
 
 /**
@@ -478,6 +479,46 @@ ${newest(idPaths("grok", '"$id"'))}`;
  */
 export function piSessionsRoot(path: string): string {
   return path.split("/").slice(0, -2).join("/");
+}
+
+/**
+ * The context window of a Pi model, `<provider>/<id>`, from Pi's model
+ * catalog on the agent's machine, or null when the catalog does not list
+ * it. The catalog sits in Pi's agent folder, above its sessions folder.
+ */
+export async function piContextWindow(
+  sessionPath: string,
+  model: string,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<number | null> {
+  const folder = piSessionsRoot(sessionPath).split("/").slice(0, -1).join("/");
+  const file = shellQuote(`${folder}/models-store.json`);
+  // lessismore: reads the whole catalog, 600 kB, at each read. Revisit when
+  // reads of Pi agents on remote machines get slow.
+  const text = await runScript(
+    `cat ${file} 2>/dev/null || exit 1`,
+    ssh,
+    signal,
+  );
+  if (text === null) return null;
+  type Catalog = Record<
+    string,
+    { models?: { id?: unknown; contextWindow?: unknown }[] }
+  >;
+  try {
+    for (const [provider, { models }] of Object.entries(
+      JSON.parse(text) as Catalog,
+    )) {
+      const found = models?.find((m) => `${provider}/${m.id}` === model);
+      const window = found?.contextWindow;
+      if (found)
+        return typeof window === "number" && window > 0 ? window : null;
+    }
+  } catch {
+    // A catalog that does not fit this shape gives no window.
+  }
+  return null;
 }
 
 /**

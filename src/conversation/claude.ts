@@ -39,6 +39,19 @@ type Hunk = {
   lines: string[];
 };
 
+type Usage = {
+  input_tokens?: number;
+  cache_creation_input_tokens?: number;
+  cache_read_input_tokens?: number;
+  output_tokens?: number;
+};
+
+// Every Claude model that Robert runs (Opus 5.5, Fable 5.1, Sonnet 5.5, and
+// Haiku 5.5) has a context window of 1M tokens, and no line names it.
+// lessismore: one window for all Claude models. Revisit when an agent runs a
+// model with another window, such as Haiku 4.5 with 200k.
+const CONTEXT_WINDOW = 1_000_000;
+
 type Line = {
   type?: string;
   subtype?: string;
@@ -51,7 +64,12 @@ type Line = {
   origin?: { kind?: string } | null;
   /** A system line's text. */
   content?: string;
-  message?: { model?: string; stop_reason?: string | null; content?: Content };
+  message?: {
+    model?: string;
+    stop_reason?: string | null;
+    content?: Content;
+    usage?: Usage;
+  };
   /** An object, or a string for some errors, which has no patch either. */
   toolUseResult?: { structuredPatch?: Hunk[] } | null;
   attachment?: {
@@ -112,7 +130,7 @@ function assistantItems(e: Line, time: string | null): Item[] {
   // line carries the stop reason of the whole message. Text in a message that
   // goes on to call a tool is a progress note.
   const final = e.message?.stop_reason !== "tool_use";
-  return blocks.flatMap((b): Item[] => {
+  const items = blocks.flatMap((b): Item[] => {
     if (b.type === "text" && b.text.trim()) {
       return [{ kind: "reply", text: b.text.trim(), final, time }];
     }
@@ -123,6 +141,24 @@ function assistantItems(e: Line, time: string | null): Item[] {
     if (b.type === "tool_use") return [callItem(b.id, b.name, b.input, time)];
     return [];
   });
+  // The model read the input and wrote the output, and the next call reads
+  // both.
+  const u = e.message?.usage;
+  const tokens =
+    (u?.input_tokens ?? 0) +
+    (u?.cache_creation_input_tokens ?? 0) +
+    (u?.cache_read_input_tokens ?? 0) +
+    (u?.output_tokens ?? 0);
+  if (tokens > 0) {
+    items.push({
+      kind: "usage",
+      tokens,
+      window: CONTEXT_WINDOW,
+      model: null,
+      time,
+    });
+  }
+  return items;
 }
 
 // User lines that Claude Code writes itself: command output, reminders,

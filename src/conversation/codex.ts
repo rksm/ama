@@ -25,7 +25,8 @@ import { type Image, type Item, image, imageFromUrl } from "./entries.ts";
  * Text in every line that can make a prompt or a reply: a legacy
  * user_message or agent_message event, or a UserMessage, AgentMessage, or
  * Plan item. Tool output fills most of a long rollout, so a read that needs
- * only the messages keeps the lines that hold one of these.
+ * only the messages keeps the lines that hold one of these, and the
+ * token_count events, which say how full the context is.
  */
 export const MESSAGE_LINES = [
   '"type":"user_message"',
@@ -33,6 +34,7 @@ export const MESSAGE_LINES = [
   '"type":"UserMessage"',
   '"type":"AgentMessage"',
   '"type":"Plan"',
+  '"type":"token_count"',
 ];
 
 type Line = {
@@ -53,6 +55,11 @@ type Payload = {
   /** An agent_reasoning event's text. */
   text?: string;
   num_turns?: number;
+  /** A token_count event's counts. Null before the first model call. */
+  info?: {
+    last_token_usage?: { total_tokens?: number };
+    model_context_window?: number | null;
+  } | null;
   item?: TurnItem;
   // Response items:
   role?: string;
@@ -212,6 +219,14 @@ function eventItems(
     case "turn_aborted":
       return [{ kind: "divider", label: "Interrupted", text: "", time }];
     // The turns before it stay in the file, though Codex dropped them.
+    // Codex writes one after each model call.
+    case "token_count": {
+      const tokens = p.info?.last_token_usage?.total_tokens ?? 0;
+      const window = p.info?.model_context_window ?? null;
+      return tokens > 0
+        ? [{ kind: "usage", tokens, window, model: null, time }]
+        : [];
+    }
     case "thread_rolled_back": {
       const n = p.num_turns ?? 1;
       const turns = n === 1 ? "1 turn" : `${n} turns`;

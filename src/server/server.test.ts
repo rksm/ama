@@ -77,6 +77,7 @@ function setup(waitMs = 5_000) {
       lastActivity: null,
       excerpt: "User:\nWork.",
       firstPrompt: null,
+      context: null,
     }),
     readRecent: async () => "",
     summarizeAgent: async (input): Promise<AgentSummary> => {

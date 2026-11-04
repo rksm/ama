@@ -28,7 +28,15 @@ import type {
   SubagentList,
 } from "../server/conversation.ts";
 import type { ClosedAgentJson } from "../view/closed.ts";
-import { herdrLabel, isUnread, STATUS, statusOf, when } from "../view/view.ts";
+import {
+  contextLabel,
+  contextTitle,
+  herdrLabel,
+  isUnread,
+  STATUS,
+  statusOf,
+  when,
+} from "../view/view.ts";
 import { act, agentUrl, createAgentPanel } from "./agent-panel.ts";
 import {
   blocks,
@@ -323,6 +331,9 @@ function renderHeader(): void {
     );
     herdr.classList.toggle("unread", unread);
     state.push(herdr);
+    if (agent.context) {
+      state.push(tag(contextLabel(agent.context), contextTitle(agent.context)));
+    }
   }
   state.push(tag(shown.machine, "Machine"));
   if (shown.name) state.push(tag(shown.name, "Pane name"));

@@ -144,6 +144,7 @@ function setup() {
       lastActivity: null,
       excerpt: "User:\n/cleanup",
       firstPrompt: null,
+      context: null,
     }),
     readRecent: async () => "",
     async classifyCleanup(input) {

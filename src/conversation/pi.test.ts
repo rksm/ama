@@ -13,8 +13,12 @@ const lines: unknown[] = readFileSync(
   .split("\n")
   .map((line) => JSON.parse(line));
 
-/** The items of line n, counted from 1, after the line before it. */
-const itemsAt = (n: number) => piItems(lines[n - 1], lines[n - 2]);
+/**
+ * The items of line n, counted from 1, after the line before it. All but
+ * the usage, which has a test of its own.
+ */
+const itemsAt = (n: number) =>
+  piItems(lines[n - 1], lines[n - 2]).filter((i) => i.kind !== "usage");
 const time = (n: number) =>
   `2026-10-30T09:${String(n).padStart(2, "0")}:00.000Z`;
 
@@ -241,4 +245,14 @@ test("a branch summary is the one divider of its branch change", () => {
       time: time(24),
     },
   ]);
+});
+
+test("an assistant message's usage names its model, whose window only Pi's catalog knows", () => {
+  expect(piItems(lines[7], lines[6]).at(-1)).toEqual({
+    kind: "usage",
+    tokens: 160,
+    window: null,
+    model: "anthropic/claude-sonnet-4-5",
+    time: time(8),
+  });
 });

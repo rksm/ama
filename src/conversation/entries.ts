@@ -37,9 +37,19 @@ export type Item = { time: string | null } & (
   | { kind: "context"; label: string; text: string }
   /** A transcript line too large to send with its page. The entry route loads it. */
   | { kind: "large"; label: string; bytes: number }
+  /**
+   * How full the model's context was after a model call. `model` names the
+   * model as Pi does, `<provider>/<id>`, since only Pi's catalog knows the
+   * window then. The page shows no such entry.
+   */
+  | ({ kind: "usage"; model: string | null } & ContextUse)
 );
 
-export type Entry = Item & {
+/** The tokens in a model's context, and the size of its context window when known. */
+export type ContextUse = { tokens: number; window: number | null };
+
+/** An item that the page shows. */
+export type Entry = Exclude<Item, { kind: "usage" }> & {
   /** The byte offset of the entry's transcript line. */
   at: number;
   /** The entry's place in its line: a Claude line can hold several blocks. */
@@ -82,7 +92,10 @@ export function imageFromUrl(url: string): Image | null {
  * names the `type` fields at the start of the line, such as "response_item
  * custom_tool_call_output", and its time comes from there too.
  */
-export function largeItem(start: string, bytes: number): Item {
+export function largeItem(
+  start: string,
+  bytes: number,
+): Extract<Item, { kind: "large" }> {
   const types = [...start.slice(0, 600).matchAll(/"type":"([^"]{1,60})"/g)]
     .map((m) => m[1])
     .slice(0, 3);

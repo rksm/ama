@@ -17,6 +17,7 @@ import {
   lineEntries,
   newestPage,
   olderPage,
+  piContextWindow,
   readQuestion,
   readsTranscript,
 } from "./read.ts";
@@ -369,3 +370,27 @@ async function until(done: () => boolean) {
   for (let i = 0; i < 500 && !done(); i++) await Bun.sleep(10);
   expect(done()).toBe(true);
 }
+
+test("a Pi model's window comes from the catalog in Pi's agent folder", async () => {
+  const agentDir = join(home, "pi-agent");
+  await mkdir(join(agentDir, "sessions", "--tmp--"), { recursive: true });
+  const session = join(agentDir, "sessions", "--tmp--", "s.jsonl");
+  const window = (model: string) => piContextWindow(session, model, machine);
+  expect(await window("openrouter/x/model")).toBeNull(); // no catalog yet
+  const catalog = {
+    google: { models: [{ id: "gemini", contextWindow: 1_048_576 }] },
+    openrouter: {
+      models: [
+        { id: "x/model", contextWindow: 262_144 },
+        { id: "x/odd", contextWindow: "big" },
+      ],
+    },
+  };
+  await writeFile(join(agentDir, "models-store.json"), JSON.stringify(catalog));
+  expect(await window("openrouter/x/model")).toBe(262_144);
+  expect(await window("google/gemini")).toBe(1_048_576);
+  // Another provider's model, an unknown one, and a window that is no number.
+  expect(await window("google/x/model")).toBeNull();
+  expect(await window("openrouter/x/new")).toBeNull();
+  expect(await window("openrouter/x/odd")).toBeNull();
+});

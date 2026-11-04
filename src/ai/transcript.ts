@@ -1,14 +1,15 @@
 // Reads an agent's transcript, on this machine or over SSH, and returns the
-// time of its last real message, an excerpt for the summary prompt, and the
-// session's first prompt. The parsers of src/conversation/ read the lines,
+// time of its last real message, an excerpt for the summary prompt, the
+// session's first prompt, and how full the model's context is. The parsers of src/conversation/ read the lines,
 // as for the conversation page; the excerpt keeps their prompts and replies.
 
 import { MESSAGE_LINES as CODEX_LINES } from "../conversation/codex.ts";
-import type { Item } from "../conversation/entries.ts";
+import type { ContextUse, Item } from "../conversation/entries.ts";
 import { MESSAGE_LINES as GROK_LINES } from "../conversation/grok.ts";
 import {
   type AgentSession,
   parseLines,
+  piContextWindow,
   runScript,
   type Ssh,
   shellQuote,
@@ -36,6 +37,8 @@ export type Transcript = {
    * when the excerpt holds it already, or when there is no transcript.
    */
   firstPrompt: string | null;
+  /** How full the model's context was after its newest call, or null when unknown. */
+  context: ContextUse | null;
 };
 
 /** A prompt a person typed, or text the agent wrote back. */
@@ -49,6 +52,7 @@ const NO_TRANSCRIPT: Transcript = {
   lastActivity: null,
   excerpt: null,
   firstPrompt: null,
+  context: null,
 };
 
 /** `signal` stops the read early, as the server's stop does. */
@@ -89,13 +93,13 @@ ${tail}`;
 
   // The prompts and replies in a part of the output. Parsed without the line
   // before, they lose only images and dividers, which the excerpt leaves out.
-  const messages = (part: string): Message[] =>
-    parseLines(part, format).flatMap(message);
+  const messages = (items: Item[]): Message[] => items.flatMap(message);
   const split = text.indexOf(`\n${TAIL_START}\n`);
-  const recent = messages(text.slice(split + 1));
-  const first = messages(text.slice(0, Math.max(split, 0))).find(
-    (m) => m.role === "user",
-  );
+  const tailItems = parseLines(text.slice(split + 1), format);
+  const recent = messages(tailItems);
+  const first = messages(
+    parseLines(text.slice(0, Math.max(split, 0)), format),
+  ).find((m) => m.role === "user");
   // The excerpt keeps the last few prompts. The first one needs no second copy when it is one of them.
   const kept = recent.filter((m) => m.role === "user").slice(-PROMPT_COUNT);
   const inExcerpt = kept.some(
@@ -105,7 +109,29 @@ ${tail}`;
     lastActivity: latestTime(recent),
     excerpt: buildExcerpt(recent),
     firstPrompt: first && !inExcerpt ? clip(first.text, PROMPT_CHARS) : null,
+    context: await contextUse(tailItems, agent, ssh, signal),
   };
+}
+
+/**
+ * How full the context was after the newest model call. Only Pi's model
+ * catalog knows the window of a Pi model.
+ */
+async function contextUse(
+  items: Item[],
+  agent: Agent,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<ContextUse | null> {
+  const usage = items.findLast((i) => i.kind === "usage");
+  if (!usage) return null;
+  const { tokens, window, model } = usage;
+  const session = agent.agent_session;
+  if (window === null && model !== null && session?.kind === "path") {
+    const found = await piContextWindow(session.value, model, ssh, signal);
+    return { tokens, window: found };
+  }
+  return { tokens, window };
 }
 
 /** A prompt or a reply, a progress note too, as a message. Other items are none. */

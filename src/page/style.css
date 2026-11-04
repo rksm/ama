@@ -429,7 +429,8 @@ button[data-copied]::after {
   font-size: 11px;
   color: var(--done);
 }
-td.pane .session {
+td.pane .session,
+td.pane .context {
   display: block;
   color: var(--muted);
   font-size: 12px;

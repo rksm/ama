@@ -4,6 +4,8 @@ import type { HerdrAgent } from "../herdr/client.ts";
 import type { AgentView, State, TargetView } from "../server/state.ts";
 import {
   buildView,
+  contextLabel,
+  contextTitle,
   DEFAULT_FILTERS,
   type Filters,
   filtersQuery,
@@ -42,6 +44,7 @@ function agent(
     manualStatus: null,
     silenced: false,
     question: null,
+    context: null,
     cleanup: null,
     outdated: false,
     progress: null,
@@ -496,6 +499,7 @@ test("the JSON names agents and workspaces by machine label", () => {
     cleanup: null,
     herdrStatus: "idle",
     question: null,
+    context: null,
     unread: false,
     title: null,
     session: null,
@@ -509,6 +513,17 @@ test("the JSON names agents and workspaces by machine label", () => {
     progress: null,
     error: null,
   });
+});
+
+test("the context shows as a percentage of its window, else as tokens", () => {
+  const context = { tokens: 420_512, window: 1_000_000 };
+  expect(contextLabel(context)).toBe("context 42%");
+  expect(contextTitle(context)).toBe(
+    "420,512 of 1,000,000 tokens in the model's context window, after its newest call",
+  );
+  expect(contextLabel({ tokens: 196_833, window: null })).toBe(
+    "context 197k tokens",
+  );
 });
 
 test("the JSON carries the session reference without its source", () => {

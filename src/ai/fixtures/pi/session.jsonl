@@ -7,4 +7,4 @@
 {"type":"message","id":"c1","parentId":"a3","timestamp":"2026-10-29T08:02:00.000Z","message":{"role":"user","content":[{"type":"text","text":"<skill name=\"writer\" location=\"/tmp/skills/writer/SKILL.md\">\nWrite in short sentences.\n</skill>\n\nWrite step one."}]}}
 {"type":"message","id":"c2","parentId":"c1","timestamp":"2026-10-29T08:02:10.000Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"t1","name":"write","arguments":{}}]}}
 {"type":"message","id":"c3","parentId":"c2","timestamp":"2026-10-29T08:02:11.000Z","message":{"role":"toolResult","content":[{"type":"text","text":"written"}]}}
-{"type":"message","id":"c4","parentId":"c3","timestamp":"2026-10-29T08:02:30.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Step one is written."}]}}
+{"type":"message","id":"c4","parentId":"c3","timestamp":"2026-10-29T08:02:30.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Step one is written."}],"provider":"demo","model":"demo-model","usage":{"input":49000,"output":1000,"cacheRead":0,"cacheWrite":0,"totalTokens":50000},"stopReason":"stop"}}

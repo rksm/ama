@@ -418,3 +418,27 @@ test("legacy: an MCP tool by its server, and arguments that do not parse as text
     },
   ]);
 });
+
+test("a token count: the last call's tokens in the model's window, and none before the first call", () => {
+  const count = (info: unknown) => ({
+    timestamp: "2026-11-01T10:00:16.000Z",
+    ordinal: 16,
+    type: "event_msg",
+    payload: { type: "token_count", info },
+  });
+  const info = {
+    total_token_usage: { total_tokens: 90_000 },
+    last_token_usage: { input_tokens: 42_687, total_tokens: 43_493 },
+    model_context_window: 258_400,
+  };
+  expect(codexItems(count(info), undefined)).toEqual([
+    {
+      kind: "usage",
+      tokens: 43_493,
+      window: 258_400,
+      model: null,
+      time: "2026-11-01T10:00:16.000Z",
+    },
+  ]);
+  expect(codexItems(count(null), undefined)).toEqual([]);
+});

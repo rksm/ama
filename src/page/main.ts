@@ -18,6 +18,8 @@ import {
   age,
   buildView,
   canMarkUnread,
+  contextLabel,
+  contextTitle,
   countStatuses,
   countUnread,
   DEFAULT_FILTERS,
@@ -299,13 +301,17 @@ function rowHtml(row: Row, group: string): string {
     : herdr.agent && herdr.agent !== "claude"
       ? `<span class="tag">${esc(herdr.agent)}</span>`
       : "";
+  const { context } = row.agent;
+  const contextLine = context
+    ? `<span class="context" title="${esc(contextTitle(context))}">${esc(contextLabel(context))}</span>`
+    : "";
   // N and P jump between the agents that wait for Robert: those of the preset "Needs you".
   const you: readonly Status[] = PRESETS.you;
   const waiting = you.includes(row.status) ? " data-waiting" : "";
   return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}>
     <td data-label="Status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" popovertarget="status-menu" data-act="status" ${ids}>${STATUS[row.status].label}</button>${herdrTag(row.agent)}${row.agent.manualStatus && !row.agent.silenced ? setByHand("The next summary replaces it") : ""}${cleaning}${progressMark(progress)}</td>
     <td data-label="Workspace">${esc(row.workspaceLabel)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}${row.agent.tabLabel ? `<span class="tab" title="Tab">${esc(row.agent.tabLabel)}</span>` : ""}</td>
-    <td data-label="Pane" class="pane">${copyButton("copy-pane", id, "Copy pane ID", herdr.pane_id, `<code>${esc(herdr.pane_id)}</code>`)}${sessionLine}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}</td>
+    <td data-label="Pane" class="pane">${copyButton("copy-pane", id, "Copy pane ID", herdr.pane_id, `<code>${esc(herdr.pane_id)}</code>`)}${sessionLine}${contextLine}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}</td>
     <td data-label="What it works on">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}</td>
     <td data-label="Last activity" class="when">${date}${stale ? `<span class="tag">stale</span>` : ""}</td>
     <td data-label="State and next step" class="note">${asked}${note}${failed}</td>

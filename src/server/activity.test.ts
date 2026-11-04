@@ -48,6 +48,7 @@ function setup() {
       lastActivity: "2026-11-02T10:00:00.000Z",
       excerpt: null,
       firstPrompt: null,
+      context: { tokens: 420_000, window: 1_000_000 },
     };
   };
   const ask = async (a: HerdrAgent) => {
@@ -68,6 +69,10 @@ test("the transcript is read when an agent appears and after a status change onl
   expect(store.agent("local", "w1:p1")?.lastActivity).toBe(
     Date.parse("2026-11-02T10:00:00.000Z"),
   );
+  expect(store.agent("local", "w1:p1")?.context).toEqual({
+    tokens: 420_000,
+    window: 1_000_000,
+  });
 
   // A poll with a new title but the same status count reads nothing.
   store.applyAgents("local", [
@@ -114,7 +119,12 @@ test("queued reads of agents that left are dropped, and stop drops the rest", as
     await new Promise<void>((resolve) => {
       release = resolve;
     });
-    return { lastActivity: null, excerpt: null, firstPrompt: null };
+    return {
+      lastActivity: null,
+      excerpt: null,
+      firstPrompt: null,
+      context: null,
+    };
   };
   const stop = trackActivity(store, [local], read);
   const agents = Array.from({ length: 6 }, (_, i) => agent(`w1:p${i}`));

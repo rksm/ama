@@ -67,6 +67,7 @@ class FakeAi implements RefreshClient {
         lastActivity: "2026-11-02T10:00:00.000Z",
         excerpt: `User:\nWork on ${a.pane_id}.`,
         firstPrompt: null,
+        context: null,
       }
     );
   }
@@ -433,6 +434,7 @@ test("an agent without a transcript is summarized from its pane", async () => {
     lastActivity: null,
     excerpt: null,
     firstPrompt: null,
+    context: null,
   });
   refresher.refresh({
     scope: "agent",
@@ -453,6 +455,7 @@ test("the summary gets the first prompt and the agent's terminal title", async (
     lastActivity: null,
     excerpt: "User:\nBook the photo test.",
     firstPrompt: "Move the GmbH seat to Berlin.",
+    context: null,
   });
   refresher.refresh({
     scope: "agent",
@@ -568,6 +571,7 @@ test("an agent that keeps working in one turn gets a new summary", async () => {
     lastActivity: "2026-11-02T10:20:00.000Z",
     excerpt: "User:\nGo on.",
     firstPrompt: null,
+    context: null,
   });
   ai.calls = [];
   refresher.refresh({ scope: "all", force: false });
@@ -608,7 +612,12 @@ test("a new session in the pane during the read stores nothing for the old one",
         agent_session: { source: "s", agent: "claude", kind: "id", value: "B" },
       }),
     ]);
-    return { lastActivity: null, excerpt: null, firstPrompt: null };
+    return {
+      lastActivity: null,
+      excerpt: null,
+      firstPrompt: null,
+      context: null,
+    };
   };
   refresher.refresh({
     scope: "agent",

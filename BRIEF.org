@@ -86,6 +86,15 @@ Lessons from the one-off page:
 - Lines in a transcript can be out of order. Take the latest timestamp, not the last line.
 - Pi sessions are trees. Follow the active branch through ~id~ and ~parentId~.
 
+How full the context is, after the newest model call:
+
+| Agent | Tokens | Window |
+|-------+--------+--------|
+| claude | each assistant line's ~message.usage~: ~input_tokens~, ~cache_creation_input_tokens~, ~cache_read_input_tokens~, and ~output_tokens~ | not in the transcript. Every Claude model that Robert runs has 1M |
+| codex | each ~token_count~ event's ~info.last_token_usage.total_tokens~ | ~info.model_context_window~ in the same event |
+| pi | each assistant message's ~usage.totalTokens~. Pi itself skips interrupted and failed calls | not in the session. Pi's model catalog, =models-store.json= in Pi's agent folder above =sessions/=, lists ~contextWindow~ per provider and model ID |
+| grok | not read | not read |
+
 * Facts about Codex
 
 - Use model ~gpt-6-luna~ by default. =config.yaml= can name another.
@@ -148,6 +157,7 @@ The keys section names each command by its name in the page's binding table in =
 3. Poll ~agent.list~ for status: every 2 s locally and every 10 s on remote machines. Compare ~state_change_seq~ and push only the changes.
 4. Track last activity per agent: the latest real message time from its transcript, or the time the server saw a status change. Update it when the agent's status changes, not on every poll.
    - Herdr says only that an agent is blocked, not what it waits on. So when an agent turns ~blocked~, the server also reads the last 1 MB of its transcript for the choice question that the agent waits on. That is the newest call of Claude Code's ~AskUserQuestion~, Codex's ~request_user_input~, or Pi's ~questionnaire~ (on Pi's active branch) that has no result yet. A prompt, a reply, or a divider after the call means that the agent dropped the question.
+   - The same read takes how full the agent's context is from the newest model call: the tokens, and the size of the window when known (see [[*Agent sessions and transcripts]]). The agent's view carries it as ~context~, ~{tokens, window}~, or null. The read runs only at a status change, so while an agent works, the value is the one from before its turn.
    - The agent's view carries the question as ~question~ until the agent's status changes. Its type is ~PendingQuestion~ in =src/conversation/question.ts=: the agent kind, the call ID, and the questions, each with its ID, header, text, options (label, description, preview), whether several options may be picked, and whether a free-text answer is offered. A call whose input does not fit this type gives no question. See =docs/questions.org=.
 5. Push changes to the page with Server-Sent Events. The page never polls.
 6. Hide sub-agents unless the page's "Show sub-agents" switch is on. A sub-agent is an agent whose tab label starts with a tag in brackets whose first word is ~sub~: ~[sub]~, or ~[sub~, a space, and more text up to ~]~. Examples are ~[sub cl] dashboard core~ and ~[sub cx] review~. Delegation workers use these labels. ~[subway]~ and ~[sub-cl]~ are not sub-agent tags.
@@ -182,6 +192,7 @@ Add these parts:
 - A "Collapse all" button next to the Group select. It folds every shown group, as =S-TAB= does, so a phone can do it too. When all groups are folded, it says "Expand all" and unfolds them. It hides when the view has no groups, such as in the grouping "None".
 - A collapsed group reads as one block: its name line, and under it its AI line, indented under the name, smaller, and muted. Groups have more space around them than lines within a group. A bar on the left of each group header has the color of the group's first status in the status order, as in [[*Statuses]]. Expanded groups look the same.
 - When a live update changes the order of rows or groups, the moved rows slide from their old place to the new one in 250 ms, and new rows fade in. Gone rows vanish at once. Nothing animates on the first render, on Robert's own changes (filters, sort, grouping, collapsing), or under reduced motion.
+- Under the session reference, how full the agent's context is, such as "context 42%", or "context 197k tokens" when the window is unknown. The tooltip shows the counts. See [[*Live state]].
 - A click on an agent's pane ID copies the ID, as shown. Under the pane ID, the agent's session reference shows, if it has one: the agent program and the short ID, its first 8 characters. For a session file, such as Pi's, the short ID comes from the part of the file name after the last ~_~. The tooltip shows the full value, and a click copies it: the ID, or for a session file the full path, since resuming needs that. Both are buttons, so the keyboard reaches them. After a copy, the button says "Copied" for a second. A failed copy shows a message above the table.
 - Ctrl-click on a status chip (Cmd-click on macOS) selects only that chip. On the only selected chip, it selects the chips of "All" again. A plain click turns one chip on or off.
 - A Workspace select next to the Machine select. It filters to one workspace.
@@ -450,7 +461,7 @@ Content:
 - Thinking only when the transcript holds its text. Claude stores most thinking as a signature only, and Codex encrypts its reasoning.
 - Images below 1 MB load with their page. Larger ones, and any transcript line above 1 MB, load on a click.
 - Text above 4,000 characters shows its first and last 2,000, with a button that loads the whole entry.
-- A header with the workspace, tab, pane, machine, the merged status, Herdr's state, and the AI summary. While the page is in front, it marks an unread agent read (see [[*Agent actions]]). "Working…" under the last entry while Herdr says the agent works.
+- A header with the workspace, tab, pane, machine, the merged status, Herdr's state, how full the context is as on the overview, and the AI summary. While the page is in front, it marks an unread agent read (see [[*Agent actions]]). "Working…" under the last entry while Herdr says the agent works.
 - A panel at the bottom to prompt the agent and to answer its dialogs, the same panel as the overview's agent panel (one module, =src/page/agent-panel.ts=). It shows the prompt box while the agent is idle, done, or working, since the agent queues a prompt typed during a turn, and the answer view while it is blocked. A sent prompt shows at once, marked "sent", until the transcript records it, and the page scrolls smoothly to it and follows the bottom from there. Claude Code records a long or multi-line paste, such as a sent prompt, wrapped in ~<pasted_content id="…">~ and with its tabs as spaces: the page shows such a prompt unwrapped, and the mark ignores whitespace.
 - The agent's view in the live stream carries the question that a blocked agent waits on (see [[*Live state]]). The page does not show it yet. The answer form that =docs/questions.org= plans will show it.
 - For an agent without a transcript to show, the pane's recent lines with their colors. A Claude agent has none until its first prompt.
@@ -596,7 +607,7 @@ Filters, the same in the page's URL, in ~GET /api/agents~, in ~POST /api/refresh
 - ~subAgentsHidden~: the server does not track hidden sub-agents, so no view lists them.
 - ~machines~: each machine with its status, error, and next retry.
 - ~workspaces~: the workspaces of the shown agents, with their AI lines.
-- ~groups~: the page's groups, each with its label, counts, the number of unread agents (~unread~), last activity (~lastActivity~), and agents. With ~group=none~, one group without a label holds all agents. Each agent has its name, its tab label (~tabLabel~), its session reference (~session~: ~agent~, ~kind~, and ~value~, or null), the merged status, the status set by hand (~manualStatus~, or null), a pending close-and-cleanup (~cleanup~: ~{checking, error}~, or null), Herdr's state, the question that a blocked agent waits on (~question~, a ~PendingQuestion~ as in [[*Live state]], or null), whether it is unread (~unread~), work, next, links, last activity, the stale and outdated marks, the progress, and the last refresh error.
+- ~groups~: the page's groups, each with its label, counts, the number of unread agents (~unread~), last activity (~lastActivity~), and agents. With ~group=none~, one group without a label holds all agents. Each agent has its name, its tab label (~tabLabel~), its session reference (~session~: ~agent~, ~kind~, and ~value~, or null), the merged status, the status set by hand (~manualStatus~, or null), a pending close-and-cleanup (~cleanup~: ~{checking, error}~, or null), Herdr's state, the question that a blocked agent waits on (~question~, a ~PendingQuestion~ as in [[*Live state]], or null), how full its context is (~context~: ~{tokens, window}~, with ~window~ null when unknown, or null), whether it is unread (~unread~), work, next, links, last activity, the stale and outdated marks, the progress, and the last refresh error.
 
 ~POST /api/refresh~ without ~wait~ answers 202 at once with the number of queued agents. With ~wait: true~, it answers when the refresh is done: its agents and its workspace lines, also those it joined from an earlier refresh. It waits at most 5 minutes. The answer is ~{queued, done, view}~, with the view for the filters in the query. It is 200 when the refresh is done and 202 with ~done: false~ when the wait ran out. The refresh goes on after the wait ends or the client leaves.
 
@@ -604,7 +615,7 @@ Filters, the same in the page's URL, in ~GET /api/agents~, in ~POST /api/refresh
 
 The executable that runs the server is also the CLI for agents. Without a command, it runs the server, so the systemd unit stays as it is.
 
-- ~herdr-dashboard agents [filters] [--format md|json]~ prints the view. ~md~, the default, prints a Markdown table per group, like the page. A blocked agent's question starts its next-step cell, with every question and its options.
+- ~herdr-dashboard agents [filters] [--format md|json]~ prints the view. ~md~, the default, prints a Markdown table per group, like the page. A blocked agent's question starts its next-step cell, with every question and its options. The agent cell says how full the context is, as the page does.
 - ~herdr-dashboard refresh [--workspace W | --agent A] [--force] [--wait] [filters] [--format md|json]~ starts a refresh of all agents, of one workspace, or of one agent, then prints the view. Only ~--workspace~ and ~--agent~ narrow the refresh; the other filters narrow the output.
 - ~herdr-dashboard closed [--machine M] [--search TEXT] [--format md|json]~ prints the newest 100 closed agents that match, as ~GET /api/closed~ returns them. ~md~ prints a Markdown table per day.
 - ~--url~, or ~HERDR_DASHBOARD_URL~, names the server. The default is ~http://127.0.0.1:4780~.

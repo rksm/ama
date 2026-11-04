@@ -63,7 +63,9 @@ test("a long prompt with outer whitespace takes its sent prompt away, from each 
     ),
   };
   for (const [parser, items] of Object.entries(lines)) {
-    const entries = items.map((item) => clip({ ...item, at: 0, n: 0 }));
+    const entries = items
+      .filter((item) => item.kind !== "usage")
+      .map((item) => clip({ ...item, at: 0, n: 0 }));
     expect(entries.map((e) => [parser, e.kind, e.clipped])).toEqual([
       [parser, "prompt", 6_000],
     ]);
@@ -85,9 +87,9 @@ test("a pasted prompt that Claude wraps and whose tabs it turns into spaces take
         '\n\n<pasted_content id="f377">\nFix the build.\n\n- one\n    two\n</pasted_content id="f377">\n',
     },
   };
-  const entries = claudeItems(line, undefined).map((item, n) =>
-    clip({ ...item, at: 0, n }),
-  );
+  const entries = claudeItems(line, undefined)
+    .filter((item) => item.kind !== "usage")
+    .map((item, n) => clip({ ...item, at: 0, n }));
   expect(unrecorded([sent], entries)).toEqual([]);
 });
 

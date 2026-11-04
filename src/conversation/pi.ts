@@ -25,6 +25,9 @@ type Message = {
   // assistant
   stopReason?: string;
   errorMessage?: string;
+  provider?: string;
+  model?: string;
+  usage?: { totalTokens?: number };
   // toolResult
   toolCallId?: string;
   isError?: boolean;
@@ -162,6 +165,15 @@ function messageItems(m: Message, id: string, time: string | null): Item[] {
           kind: "divider",
           label: "Error",
           text: m.errorMessage ?? "",
+          time,
+        });
+      } else if (m.usage?.totalTokens && m.provider && m.model) {
+        // Pi's own count leaves out interrupted and failed calls too.
+        items.push({
+          kind: "usage",
+          tokens: m.usage.totalTokens,
+          window: null,
+          model: `${m.provider}/${m.model}`,
           time,
         });
       }

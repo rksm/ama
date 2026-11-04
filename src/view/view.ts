@@ -7,6 +7,7 @@
 // server APIs.
 
 import type { Link } from "../ai/summary.ts";
+import type { ContextUse } from "../conversation/entries.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { AgentSession } from "../herdr/client.ts";
 import type {
@@ -613,6 +614,8 @@ export interface AgentJson {
   herdrStatus: string;
   /** The choice question that the blocked agent waits on, from its transcript. */
   question: PendingQuestion | null;
+  /** How full the model's context was after its newest call, from its transcript. */
+  context: ContextUse | null;
   /** Herdr's state is "done": the agent finished a turn that nobody has read since. */
   unread: boolean;
   /** The terminal title. Claude sets it to the session's topic. */
@@ -630,6 +633,21 @@ export interface AgentJson {
   progress: Progress | null;
   /** Why the last refresh of the agent failed. */
   error: string | null;
+}
+
+/** How full an agent's context is, such as "context 42%", or "context 197k tokens" without a known window. */
+export function contextLabel({ tokens, window }: ContextUse): string {
+  return window
+    ? `context ${Math.round((100 * tokens) / window)}%`
+    : `context ${Math.round(tokens / 1000)}k tokens`;
+}
+
+/** The tooltip of contextLabel, with the exact counts. */
+export function contextTitle({ tokens, window }: ContextUse): string {
+  const n = (count: number) => count.toLocaleString("en-US");
+  return window
+    ? `${n(tokens)} of ${n(window)} tokens in the model's context window, after its newest call`
+    : `${n(tokens)} tokens in the model's context, after its newest call. The window's size is unknown.`;
 }
 
 export interface SessionJson {
@@ -739,6 +757,7 @@ function agentJson(row: Row): AgentJson {
     cleanup: row.agent.cleanup,
     herdrStatus: herdr.agent_status,
     question: row.agent.question,
+    context: row.agent.context,
     unread: isUnread(row.agent),
     title: herdr.terminal_title_stripped || null,
     session: sessionJson(herdr.agent_session),

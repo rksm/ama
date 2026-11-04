@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { claudeItems } from "./claude.ts";
-import { image } from "./entries.ts";
+import { type Item, image } from "./entries.ts";
 
 const fixtures = join(import.meta.dir, "fixtures", "claude");
 
@@ -16,12 +16,18 @@ function lines(file: string): Record<string, unknown>[] {
 
 const conversation = lines("conversation.jsonl");
 
-/** The items of the fixture line with this uuid. */
-function items(uuid: string) {
-  const line = conversation.find((l) => l.uuid === uuid);
-  if (!line) throw new Error(`no fixture line ${uuid}`);
-  return claudeItems(line, undefined);
+/** The fixture line with this uuid. */
+function line(uuid: string): Record<string, unknown> {
+  const found = conversation.find((l) => l.uuid === uuid);
+  if (!found) throw new Error(`no fixture line ${uuid}`);
+  return found;
 }
+
+/** The items that the page shows: all but the usage, which has a test of its own. */
+const shown = (items: Item[]) => items.filter((i) => i.kind !== "usage");
+
+/** The items of the fixture line with this uuid that the page shows. */
+const items = (uuid: string) => shown(claudeItems(line(uuid), undefined));
 
 const PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -305,7 +311,7 @@ test("dividers for a compaction, an interruption, and an API error", () => {
 
 test("a subagent's lines, all marked isSidechain, parse like the session's", () => {
   expect(
-    lines("subagent.jsonl").flatMap((l) => claudeItems(l, undefined)),
+    shown(lines("subagent.jsonl").flatMap((l) => claudeItems(l, undefined))),
   ).toEqual([
     {
       kind: "prompt",
@@ -331,7 +337,7 @@ test("a fork's rules are context, and its directive is the prompt", () => {
   // parent's call that started the fork shows, but not its result: that
   // sits on the line of the rules, which starts the fork's own part.
   expect(
-    lines("fork.jsonl").flatMap((l) => claudeItems(l, undefined)),
+    shown(lines("fork.jsonl").flatMap((l) => claudeItems(l, undefined))),
   ).toMatchObject([
     { kind: "call", id: "toolu_demo_fork", tool: "Agent" },
     { kind: "context", label: "fork-boilerplate", text: FORK_RULES },
@@ -447,9 +453,20 @@ test("a pasted prompt shows without its wrapper, also when queued", () => {
 
 test("bookkeeping, empty hook results, signature-only thinking, and synthetic replies make no items", () => {
   for (const line of lines("no-items.jsonl")) {
-    expect({ line, items: claudeItems(line, undefined) }).toEqual({
+    expect({ line, items: shown(claudeItems(line, undefined)) }).toEqual({
       line,
       items: [],
     });
   }
+});
+
+test("an assistant line's usage: the tokens it read and wrote, in a window of 1M", () => {
+  // Input 3, cache reads 2,000, output 120.
+  expect(claudeItems(line("thinking"), undefined).at(-1)).toEqual({
+    kind: "usage",
+    tokens: 2_123,
+    window: 1_000_000,
+    model: null,
+    time: "2026-11-01T09:00:05.000Z",
+  });
 });

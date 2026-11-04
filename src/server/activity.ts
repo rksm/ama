@@ -1,7 +1,8 @@
 // Keeps each agent's last activity up to date with its transcript: the time
 // of its newest real message. The tracker reads the transcript when the
 // store first shows an agent and after each status change, not on every
-// poll. The store itself records the time of each status change.
+// poll. The store itself records the time of each status change. The same
+// read says how full the agent's context is.
 //
 // Herdr says only that an agent is blocked, not what it waits on. So for a
 // blocked agent, the tracker also reads the choice question at the end of
@@ -41,10 +42,11 @@ export function trackActivity(
   let reading = 0;
 
   async function update({ target, agent }: Job): Promise<void> {
-    const { lastActivity } = await read(agent, target.ssh);
+    const { lastActivity, context } = await read(agent, target.ssh);
     if (lastActivity) {
       store.addActivity(target.id, agent, Date.parse(lastActivity));
     }
+    store.setContext(target.id, agent, context);
     if (agent.agent_status === "blocked") {
       store.setQuestion(target.id, agent, await ask(agent, target.ssh));
     }
