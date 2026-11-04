@@ -10,8 +10,11 @@
 // tallest question.
 //
 // Its own keys, like the palette's: 1 to 9 pick an option, and the number
-// after the last option goes to the "Other" field. RET goes on through the
-// panel's send, as everywhere in the panel (keyboard.ts).
+// after the last option goes to the "Other" field. Up and Down move between
+// the options, with the "Other" field as the last row, and Left and Right
+// between the questions. RET goes on through the panel's send, as
+// everywhere in the panel (keyboard.ts). Every move between questions takes
+// the focus along, so the keys stay in the form.
 
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { Answer } from "../server/answer.ts";
@@ -102,13 +105,50 @@ export function createQuestionForm(options: {
     input?.focus();
   }
 
+  /** Shows question `index` and puts the focus in it. */
+  function goTo(index: number): void {
+    go(index);
+    focus();
+  }
+
+  /**
+   * The current question's rows, as the elements that take the focus: each
+   * option's pick, and the "Other" field.
+   */
+  function rows(): HTMLInputElement[] {
+    const options = pages()[current]?.querySelectorAll(".option") ?? [];
+    return [...options].flatMap(
+      (option) =>
+        option.querySelector<HTMLInputElement>("input.other-text") ??
+        option.querySelector<HTMLInputElement>("input.pick") ??
+        [],
+    );
+  }
+
+  /**
+   * Up and Down: the focus moves one row, and stops at the ends. In a
+   * single-select question it picks the row too, as radio buttons do, so
+   * RET never takes another option than the one with the focus.
+   */
+  function moveRow(step: number): void {
+    const all = rows();
+    const at = all.indexOf(document.activeElement as HTMLInputElement);
+    const row = all[Math.min(Math.max(at + step, 0), all.length - 1)];
+    if (!row) return;
+    row.focus();
+    const pick = row
+      .closest(".option")
+      ?.querySelector<HTMLInputElement>("input.pick");
+    if (pick?.type === "radio") {
+      pick.checked = true;
+      markAnswered();
+    }
+  }
+
   node.addEventListener("click", (e) => {
     const target = e.target as Element;
     const tab = target.closest<HTMLElement>(".question-tab");
-    if (tab) {
-      go(Number(tab.dataset.index));
-      focus();
-    }
+    if (tab) goTo(Number(tab.dataset.index));
     if (target.closest(".show-terminal")) options.showTerminal();
   });
 
@@ -134,19 +174,30 @@ export function createQuestionForm(options: {
     markAnswered();
   });
 
-  // 1 to 9 pick the option with that number. In the "Other" field they type.
+  // The form's own keys. In the "Other" field, digits and Left and Right
+  // keep their meaning for the text. The form takes the arrows from radio
+  // buttons too, which would move on their own.
   node.addEventListener("keydown", (e) => {
-    if (e.ctrlKey || e.altKey || e.metaKey || !/^[1-9]$/.test(e.key)) return;
-    if ((e.target as Element).matches("input.other-text")) return;
-    const picks =
-      pages()[current]?.querySelectorAll<HTMLInputElement>("input.pick");
-    const pick = picks?.[Number(e.key) - 1];
-    if (!pick) return;
+    if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+    const inText = (e.target as Element).matches("input.other-text");
+    if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      moveRow(e.key === "ArrowDown" ? 1 : -1);
+    } else if (!inText && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+      const next = current + (e.key === "ArrowRight" ? 1 : -1);
+      if (question && next >= 0 && next < question.questions.length) {
+        goTo(next);
+      }
+    } else if (!inText && /^[1-9]$/.test(e.key)) {
+      const picks =
+        pages()[current]?.querySelectorAll<HTMLInputElement>("input.pick");
+      const pick = picks?.[Number(e.key) - 1];
+      if (!pick) return;
+      // A check box toggles, as a click does.
+      pick.checked = pick.type === "radio" || !pick.checked;
+      pick.focus();
+      pick.dispatchEvent(new Event("change", { bubbles: true }));
+    } else return;
     e.preventDefault();
-    // A check box toggles, as a click does.
-    pick.checked = pick.type === "radio" || !pick.checked;
-    pick.focus();
-    pick.dispatchEvent(new Event("change", { bubbles: true }));
   });
 
   // RET, the panel's send, and the button: on to the next question, and on
@@ -156,15 +207,11 @@ export function createQuestionForm(options: {
     if (!question || nextButton().disabled) return;
     if (!answerAt(current)) return options.say("Pick an answer, or type one.");
     const count = question.questions.length;
-    if (current < count - 1) {
-      go(current + 1);
-      return focus();
-    }
+    if (current < count - 1) return goTo(current + 1);
     const answers = question.questions.map((_, i) => answerAt(i));
     const missing = answers.indexOf(null);
     if (missing >= 0) {
-      go(missing);
-      focus();
+      goTo(missing);
       return options.say("Answer every question first.");
     }
     options.submit(answers as Answer[]);

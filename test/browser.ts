@@ -190,6 +190,7 @@ const KEYS: Record<string, [string, string, number]> = {
   "<down>": ["ArrowDown", "ArrowDown", 40],
   "<up>": ["ArrowUp", "ArrowUp", 38],
   "<right>": ["ArrowRight", "ArrowRight", 39],
+  "<left>": ["ArrowLeft", "ArrowLeft", 37],
   PgDn: ["PageDown", "PageDown", 34],
   PgUp: ["PageUp", "PageUp", 33],
   " ": [" ", "Space", 32],

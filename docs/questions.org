@@ -126,7 +126,7 @@ The form replaces the screen in the panel: in the overview's agent panel and in 
 - A multi-select question has check boxes instead of radio buttons.
 - "Other" is a text field in the list. Typing in it picks it.
 - The button says "Next question" until the last question, then "Submit".
-- Keys: =1= to =9= pick, =RET= goes on or submits, =ESC= leaves the form without answering. The arrows keep their meaning in the radio buttons, so they do not switch questions.
+- Keys: =1= to =9= pick, =↑= and =↓= move between the options, =←= and =→= switch questions, =RET= goes on or submits, =ESC= leaves the form without answering. BRIEF.org's "Keyboard" section has the details.
 
 ** Approval
 

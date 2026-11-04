@@ -256,7 +256,14 @@ Everywhere, also in text fields: =M-x= opens the command palette. =C-g= and =ESC
 
 In the agent panel: =RET=, =C-RET=, =s-RET=, and =C-c C-c= send the prompt, or in the keys field the typed keys. In the question form, they go on to the next question, and on the last one submit. =C-j= and =S-RET= start a new line in the prompt. =C-g= opens the prompt in =$EDITOR= (see [[*Agent actions]]); in the answer view, it cancels as elsewhere. On a touch screen, =RET= starts a new line too, as in a phone's messaging apps, and the Send button sends. A focused button in the panel keeps =RET=, as in the list. =C-c= copies while text is selected. =M-n= and =M-p= show the next or previous agent and move the selection with it. At the ends the panel stays as it is.
 
-The question form has keys of its own, as the palette has: =1= to =9= pick the option with that number, or in a multi-select question toggle it. The number after the options goes to the "Other" field, where digits type. =ESC= leaves the form, as cancel does. When the panel opens on a question, the focus goes to the form's first option.
+The question form has keys of its own, as the palette has:
+- =1= to =9= pick the option with that number, or in a multi-select question toggle it. The number after the options goes to the "Other" field.
+- =↑= and =↓= move between the options of the current question, with the "Other" field as the last row. In a single-select question they also pick, as radio buttons do, so =RET= takes the option with the focus.
+- =←= and =→= switch to the previous or next question, also before it has an answer.
+- In the "Other" field, digits, =←=, and =→= stay with the text.
+- =ESC= leaves the form, as cancel does, and =RET= on the conversation page goes back to it.
+
+The focus goes along whenever the form moves to another question: by =RET=, the button, a tab, or the arrows. It lands on the question's picked option, or else its first one. When the panel opens on a question, and when the form shows a new question while it has the focus, the focus goes to the current question in the same way.
 
 In the Close dialog, =y= confirms and =n= cancels. Cancel has the focus, so =RET= cancels too.
 

@@ -443,7 +443,10 @@ export function createAgentPanel(options: {
       if (!agent) return;
       const blocked = status === "blocked";
       const next = blocked ? question : null;
-      // A new question gets a fresh form. The same one keeps its picks.
+      // A new question gets a fresh form. The same one keeps its picks. An
+      // agent can ask again before the dashboard sees it stop waiting, so
+      // the focus stays in the form when its content changes.
+      const focused = questionForm.node.contains(document.activeElement);
       if (next && next.callId !== questionForm.callId()) {
         questionForm.show(next);
         terminal = false;
@@ -453,6 +456,8 @@ export function createAgentPanel(options: {
       agent.blocked = blocked;
       showViews();
       promptForm.hidden = status === null || blocked;
+      const lost = !questionForm.node.contains(document.activeElement);
+      if (focused && lost && !questionForm.node.hidden) questionForm.focus();
     },
     focus() {
       if (!agent?.blocked) promptBox.focus();

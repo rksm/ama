@@ -689,22 +689,62 @@ test("a blocked agent's question shows as a form, and its answer reaches the age
   );
   // The focus is on the first option, so the form's keys apply.
   await waitFor(() => isFocused("#dock input.pick"), "the focus in the form");
+  const block = await selected();
+  const tab = () => text('#dock .question-tab[aria-selected="true"]');
+  /** The focused row of the current question: an option's index, or "other". */
+  const focusedRow = () =>
+    js<string>(`(() => {
+      const el = document.activeElement;
+      if (!el.closest("#dock .current .option")) return "outside";
+      return el.matches(".other-text") ? "other" : el.value;
+    })()`);
+  // ↓ and ↑ move between the options, with "Other" as the last row, and
+  // pick in a single-select question, as radio buttons do.
+  await press("<down>");
+  expect(await isFocused('#dock .current input.pick[value="1"]:checked')).toBe(
+    true,
+  );
+  await press("<down>");
+  await press("<down>");
+  expect(await focusedRow()).toBe("other");
+  await press("<up>");
   await press("2");
   expect(await isFocused('#dock .current input.pick[value="1"]:checked')).toBe(
     true,
   );
+  // RET goes on, and the focus goes along to the next question.
   await press("RET");
+  expect(await tab()).toBe("Greetings");
   expect(await text("#dock button.next")).toBe("Submit");
+  expect(await focusedRow()).toBe("0");
+  // In a multi-select question, ↓ and ↑ move without picking.
+  await press("<down>");
+  expect(await focusedRow()).toBe("1");
+  await press("<up>");
+  expect(await focusedRow()).toBe("0");
+  expect(await count("#dock .current input.pick:checked")).toBe(0);
+  // ← and → switch questions, and the focus goes along.
+  await press("<left>");
+  expect(await tab()).toBe("Mode");
+  expect(await focusedRow()).toBe("1");
+  await press("<right>");
+  expect(await tab()).toBe("Greetings");
+  expect(await focusedRow()).toBe("0");
+  // The form's keys leave the page's block selection alone.
+  expect(await selected()).toEqual(block);
   // ESC leaves the form, also from a check box, and RET goes back to it.
-  await waitFor(() => isFocused("#dock .current input.pick"), "a check box");
   await press("ESC");
   expect(await isFocused("#dock input.pick")).toBe(false);
   await press("RET");
-  expect(await isFocused("#dock .current input.pick")).toBe(true);
-  // The number after the options goes to the "Other" field.
+  expect(await focusedRow()).toBe("0");
+  // The number after the options goes to the "Other" field, where ← and →
+  // stay with the text.
   await press("3");
   expect(await isFocused("#dock .current input.other-text")).toBe(true);
   await type("hello");
+  await press("<left>");
+  expect(await tab()).toBe("Greetings");
+  expect(await focusedRow()).toBe("other");
   await press("RET");
   // For Claude's dialog: "2" picks, the paste goes to "Other", Tab moves on
   // to the Next row, and Enter twice goes on and submits. The stand-in's
