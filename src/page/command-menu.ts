@@ -5,10 +5,10 @@
 // C-n move, TAB and RET complete, and ESC and C-g close it. RET on a word
 // that already names the selected command sends the prompt as usual.
 //
-// The server asks the agent's program for its commands (commands.ts), which
+// The server asks the agent's program for its commands (programs.ts), which
 // can take a few seconds, so the list loads once the box has the focus.
 
-import type { AgentCommand } from "../server/commands.ts";
+import type { AgentCommand } from "../server/programs.ts";
 
 /** The command word around the cursor: "/…" at the start of the prompt, or "$…" after a space. */
 export function commandWord(

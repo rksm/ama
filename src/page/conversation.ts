@@ -27,7 +27,8 @@ import type {
   OlderPage,
   SubagentList,
 } from "../server/conversation.ts";
-import type { ModelChoice, ModelsAnswer } from "../server/models.ts";
+import type { ModelsAnswer } from "../server/models.ts";
+import type { ModelChoice } from "../server/programs.ts";
 import type { ClosedAgentJson } from "../view/closed.ts";
 import {
   contextLabel,

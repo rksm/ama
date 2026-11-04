@@ -17,7 +17,7 @@ import OverType, { type OverTypeInstance } from "overtype";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { AgentStatus } from "../herdr/client.ts";
 import type { Answer } from "../server/answer.ts";
-import type { AgentCommand } from "../server/commands.ts";
+import type { AgentCommand } from "../server/programs.ts";
 import { renderAnsi } from "./ansi.ts";
 import { createCommandMenu } from "./command-menu.ts";
 import { ICONS } from "./html.ts";

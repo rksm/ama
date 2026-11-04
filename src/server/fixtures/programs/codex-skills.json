@@ -1,0 +1,26 @@
+{
+  "data": [
+    {
+      "cwd": "/home/sample/projects/ai/herdr-dashboard",
+      "skills": [
+        {
+          "name": "handoff",
+          "description": "Compact the current conversation into a handoff document for another agent to pick up.",
+          "path": "/home/sample/projects/ai/skillshare/skills/handoff/SKILL.md",
+          "scope": "user",
+          "enabled": true,
+          "pluginId": null
+        },
+        {
+          "name": "lessismore:lessismore",
+          "description": "Choose the smallest correct implementation for coding tasks. Use when writing, fixing, refactoring, reviewing, or designing code, or when the user asks for a simpler solution. Do not use for non-coding work.",
+          "path": "/home/sample/.codex/plugins/cache/lessismore/lessismore/0.1.2/skills/lessismore/SKILL.md",
+          "scope": "user",
+          "enabled": false,
+          "pluginId": "lessismore@lessismore"
+        }
+      ],
+      "errors": []
+    }
+  ]
+}

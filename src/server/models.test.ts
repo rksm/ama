@@ -1,89 +1,9 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { HerdrAgent, Target } from "../herdr/client.ts";
 import type { ActionClient } from "./actions.ts";
-import {
-  answerModels,
-  claudeChoices,
-  codexChoices,
-  type ModelChoice,
-  type ModelLister,
-  piChoices,
-  switchCommands,
-  switchModel,
-} from "./models.ts";
+import { answerModels, switchCommands, switchModel } from "./models.ts";
+import type { ModelChoice, ProgramAsker } from "./programs.ts";
 import { Store } from "./state.ts";
-
-// The fixtures are the programs' real answers, cut down to a few models and
-// the fields the parsers read.
-const fixture = (name: string) =>
-  JSON.parse(
-    readFileSync(join(import.meta.dir, "fixtures", "models", name), "utf8"),
-  );
-
-test("Claude's models leave out its default, and name the model they resolve to", () => {
-  const models = claudeChoices(fixture("claude.json"));
-  expect(models.map((m) => [m.id, m.model])).toEqual([
-    ["opus", "claude-opus-5-5"],
-    ["claude-fable-5-1[1m]", "claude-fable-5-1"],
-    ["sonnet", "claude-sonnet-5-5"],
-    ["haiku", "claude-haiku-5-5"],
-  ]);
-  expect(models[0]?.efforts).toEqual(["low", "medium", "high", "xhigh", "max"]);
-  expect(models[0]?.defaultEffort).toBeNull();
-});
-
-test("Codex's models carry their efforts and default effort", () => {
-  const models = codexChoices([
-    ...fixture("codex.json").data,
-    { model: "codex-auto-review", hidden: true },
-  ]);
-  expect(models.map((m) => m.id)).toEqual([
-    "gpt-6.1-sol",
-    "gpt-6-astra",
-    "gpt-6-sol",
-  ]);
-  expect(models[0]).toEqual({
-    id: "gpt-6.1-sol",
-    model: "gpt-6.1-sol",
-    efforts: ["low", "medium", "high", "xhigh", "max", "ultra"],
-    defaultEffort: "low",
-  });
-});
-
-test("Pi's models are the enabled ones, in their order, with the thinking levels Pi offers", () => {
-  const models = piChoices(fixture("pi.json"), [
-    "openrouter/~unbiased/pareto-latest",
-    "openrouter/meta/muse-wonder",
-    "anthropic/claude-fable-5",
-    "openrouter/qwen/qwen3.8-flash",
-    "openrouter/gone",
-  ]);
-  expect(models.map((m) => [m.id, m.efforts])).toEqual([
-    // No reasoning: Pi offers only "off", so there is nothing to pick.
-    ["openrouter/~unbiased/pareto-latest", []],
-    [
-      "openrouter/meta/muse-wonder",
-      ["minimal", "low", "medium", "high", "xhigh", "max"],
-    ],
-    // Maps "off" to null, and maps xhigh and max.
-    [
-      "anthropic/claude-fable-5",
-      ["minimal", "low", "medium", "high", "xhigh", "max"],
-    ],
-    // Without a map, xhigh and max are out.
-    [
-      "openrouter/qwen/qwen3.8-flash",
-      ["off", "minimal", "low", "medium", "high"],
-    ],
-  ]);
-});
-
-test("Without enabled models, Pi's list holds every model it offers", () => {
-  expect(piChoices(fixture("pi.json"), null)).toHaveLength(5);
-  expect(piChoices(fixture("pi.json"), [])).toHaveLength(5);
-});
 
 test("Each program gets its own slash commands", () => {
   expect(switchCommands("claude", "opus", "high")).toEqual([
@@ -117,6 +37,7 @@ function setup(agents: Partial<HerdrAgent>[]) {
       agent: "claude",
       agent_status: "idle",
       state_change_seq: 1,
+      cwd: "/home/sample/project",
       ...patch,
     })),
   });
@@ -130,9 +51,9 @@ function setup(agents: Partial<HerdrAgent>[]) {
     { id: "plain", model: "plain", efforts: [], defaultEffort: null },
   ];
   const listed: string[] = [];
-  const list: ModelLister = async (program, target) => {
-    listed.push(`${target.id} ${program}`);
-    return models;
+  const ask: ProgramAsker = async (program, target, cwd) => {
+    listed.push(`${target.id} ${program} ${cwd}`);
+    return { models, commands: [] };
   };
   const prompts: string[] = [];
   const client = {
@@ -148,7 +69,7 @@ function setup(agents: Partial<HerdrAgent>[]) {
       { machine: "storm", pane },
       store,
       [local],
-      list,
+      ask,
     );
   const post = (pane: string, body: object) =>
     switchModel(
@@ -161,7 +82,7 @@ function setup(agents: Partial<HerdrAgent>[]) {
       store,
       [local],
       client,
-      list,
+      ask,
     );
   return { get, post, listed, prompts };
 }
@@ -177,7 +98,7 @@ test("GET models answers the program's models and the transcript's setting", asy
     "opus",
     "plain",
   ]);
-  expect(listed).toEqual(["local claude"]);
+  expect(listed).toEqual(["local claude /home/sample/project"]);
 });
 
 test("Only Claude, Codex, and Pi have a model switch", async () => {
