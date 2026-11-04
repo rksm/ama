@@ -571,25 +571,28 @@ test("g, C-u g, and r ask for summaries", async () => {
   });
 });
 
-test("A starts an agent in a new workspace after the row's workspace, in the folder typed in the dialog", async () => {
+test("A starts an agent in a new workspace after the row's workspace, with the names and the folder typed in the dialog", async () => {
   await select(agentKey(pane.other));
   await press("A");
   await until(`document.getElementById("start-dialog").open`);
   expect(await text("#start-title")).toBe("Start an agent in a new workspace");
-  // The folder field has the focus and the selected agent's folder.
-  expect(await js<string>("document.activeElement.id")).toBe("start-folder");
+  // The workspace's name has the focus. The folder is the selected agent's.
+  expect(await js<string>("document.activeElement.id")).toBe("start-workspace");
   expect(
     await js<string>(`document.getElementById("start-folder").value`),
   ).toBe("/tmp");
   await press("C-g");
   expect(await isOpen("start-dialog")).toBe(false);
 
-  // In the folder field, the agent keys c, x, and p type.
-  const folder = join(session.dir, "cxp");
+  // In the text fields, the agent keys c, x, and p type. TAB goes on to the
+  // tab's name.
+  const folder = join(session.dir, "new");
   mkdirSync(folder);
   await press("A");
   await until(`document.getElementById("start-dialog").open`);
-  await js(`document.getElementById("start-folder").value = "${session.dir}/"`);
+  await js(`document.getElementById("start-folder").value = "${folder}"`);
+  await type("api");
+  await press("TAB");
   await type("cxp");
   // RET starts the first agent, claude.
   await press("RET");
@@ -599,14 +602,19 @@ test("A starts an agent in a new workspace after the row's workspace, in the fol
       folder,
     "claude's command in the new workspace",
   );
-  // Herdr labels the workspace by its folder. It sits right after backend.
+  // The workspace sits right after backend, with the typed names.
   const { workspaces } = (await herdr("workspace", "list")).result as {
-    workspaces: { label: string; number: number }[];
+    workspaces: { workspace_id: string; label: string; number: number }[];
   };
   const backend = workspaces.find((w) => w.label === "backend");
-  expect(
-    workspaces.find((w) => w.number === (backend?.number ?? 0) + 1)?.label,
-  ).toBe("cxp");
+  const created = workspaces.find(
+    (w) => w.number === (backend?.number ?? 0) + 1,
+  );
+  expect(created?.label).toBe("api");
+  const { tabs } = (
+    await herdr("tab", "list", "--workspace", created?.workspace_id ?? "")
+  ).result as { tabs: { label: string }[] };
+  expect(tabs.map((t) => t.label)).toEqual(["cxp"]);
 });
 
 test("a and a workspace header's + button start an agent in a new tab, and its row gets selected", async () => {
@@ -617,8 +625,14 @@ test("a and a workspace header's + button start an agent in a new tab, and its r
   expect(await text("#start-title")).toBe("Start an agent in a new tab");
   expect(await text("#start-where")).toContain(`"frontend"`);
   expect(
+    await js<boolean>(
+      `document.getElementById("start-workspace-field").hidden`,
+    ),
+  ).toBe(true);
+  expect(
     await js<boolean>(`document.getElementById("start-folder-field").hidden`),
   ).toBe(true);
+  expect(await js<string>("document.activeElement.id")).toBe("start-tab");
   await press("C-g");
 
   // TAB folds the group. The new agent's row unfolds it again.
@@ -627,6 +641,10 @@ test("a and a workspace header's + button start an agent in a new tab, and its r
     `document.querySelector('#rows tr.group [data-act="new-agent"][data-workspace="${frontend}"]').click()`,
   );
   await until(`document.getElementById("start-dialog").open`);
+  // The tab's name has the focus. TAB goes on to the agents' buttons, where
+  // p starts pi.
+  await type("review");
+  await press("TAB");
   await press("p");
   const others = Object.values(pane).map(agentKey);
   await waitFor(
@@ -643,8 +661,9 @@ test("a and a workspace header's + button start an agent in a new tab, and its r
   const [key = ""] = await selected();
   const started = key.slice(agentKey("").length);
   const { tabs } = (await herdr("tab", "list", "--workspace", frontend))
-    .result as { tabs: unknown[] };
+    .result as { tabs: { label: string }[] };
   expect(tabs.length).toBe(2);
+  expect(tabs.map((t) => t.label)).toContain("review");
 
   // The other checks expect the four stand-ins.
   await herdr("pane", "close", started);

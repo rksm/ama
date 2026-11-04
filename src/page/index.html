@@ -124,12 +124,20 @@
     </dialog>
 
     <!-- The dialog that starts an agent: in a new tab of a workspace, or in a new workspace, which also asks
-         for its folder. The first agent's button is the form's default, so RET in the folder field starts it.
-         Each agent button's data-key starts it too, outside the folder field. -->
+         for its name and folder. Empty names leave Herdr's. The first agent's button is the form's default, so
+         RET in a text field starts it. Each agent button's data-key starts it too, outside the text fields. -->
     <dialog id="start-dialog" class="modal" aria-labelledby="start-title">
       <form method="dialog">
         <strong id="start-title">Start an agent</strong>
         <p id="start-where" class="muted"></p>
+        <label id="start-workspace-field">
+          Workspace name
+          <input type="text" id="start-workspace" maxlength="100" placeholder="optional" spellcheck="false" autocomplete="off" />
+        </label>
+        <label>
+          Tab name
+          <input type="text" id="start-tab" maxlength="100" placeholder="optional" spellcheck="false" autocomplete="off" />
+        </label>
         <label id="start-folder-field">
           Folder
           <input type="text" id="start-folder" spellcheck="false" autocomplete="off" />

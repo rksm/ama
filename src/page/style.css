@@ -727,9 +727,12 @@ tr.group .error {
   gap: 6px;
   margin: 6px 0;
 }
+.agent-panel input {
+  flex: 1 1 200px;
+}
 /* The prompt form and the answer view of agent-panel.ts, in the overview's panel and on the conversation page. */
 .agent-panel input,
-#start-folder {
+#start-dialog input {
   font: inherit;
   color: var(--text);
   background: var(--surface-2);
@@ -771,9 +774,6 @@ tr.group .error {
 .agent-panel .send.sent {
   background: var(--done);
   border-color: var(--done);
-}
-.agent-panel input {
-  flex: 1 1 200px;
 }
 /* The screen's colors are the ANSI default colors, so inverse text with the default colors lines up with it. */
 .agent-panel .answer-screen {
@@ -932,7 +932,7 @@ tr.group .error {
 .modal::backdrop {
   background: rgb(0 0 0 / 0.4);
 }
-#start-folder {
+#start-dialog input {
   display: block;
   width: 100%;
   margin: 4px 0 8px;

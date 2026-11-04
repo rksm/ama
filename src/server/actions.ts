@@ -58,8 +58,14 @@ export interface ActionClient {
   createWorkspace(
     target: Target,
     cwd: string,
-  ): Promise<{ workspace: string; pane: string }>;
-  createTab(target: Target, workspaceId: string): Promise<string>;
+    label: string | null,
+  ): Promise<{ workspace: string; tab: string; pane: string }>;
+  createTab(
+    target: Target,
+    workspaceId: string,
+    label: string | null,
+  ): Promise<string>;
+  renameTab(target: Target, tabId: string, label: string): Promise<void>;
   moveWorkspace(
     target: Target,
     workspaceId: string,
@@ -104,6 +110,7 @@ export interface AgentPath {
 
 const MAX_PROMPT_LENGTH = 20_000;
 const MAX_KEYS = 20;
+const MAX_LABEL_LENGTH = 100;
 
 /** Handles one request. The caller has checked its Host header. */
 export async function handleAgentRequest(
@@ -419,13 +426,16 @@ function isKey(key: string): boolean {
  * into it, as Robert would. So the line may be an alias of his shell. Herdr
  * recognizes the agent once its process runs.
  *
- * - POST /api/workspaces/<machine>/<workspace>/agents {agent}: in a new tab
- *   of the workspace
- * - POST /api/workspaces/<machine> {agent, folder, after}: in a new
- *   workspace whose shell starts in `folder`. Herdr's sidebar shows it right
- *   after workspace `after`, or at the end when `after` is null or gone.
+ * - POST /api/workspaces/<machine>/<workspace>/agents {agent, tabLabel}: in
+ *   a new tab of the workspace
+ * - POST /api/workspaces/<machine> {agent, folder, after, workspaceLabel,
+ *   tabLabel}: in a new workspace whose shell starts in `folder`. Herdr's
+ *   sidebar shows it right after workspace `after`, or at the end when
+ *   `after` is null or gone.
  *
- * Both answer {workspace, pane}. The caller has checked the request.
+ * The labels name the new tab and workspace. An empty or missing one leaves
+ * Herdr's own name. Both answer {workspace, pane}. The caller has checked
+ * the request.
  */
 export async function handleStartRequest(
   req: Request,
@@ -446,6 +456,14 @@ export async function handleStartRequest(
     );
   }
   const command = commands[agent as keyof typeof commands];
+  const { tabLabel, workspaceLabel } = body;
+  if (!isLabel(tabLabel) || !isLabel(workspaceLabel)) {
+    return errorResponse(
+      400,
+      `tabLabel and workspaceLabel must be at most ${MAX_LABEL_LENGTH} characters, without control characters`,
+    );
+  }
+  const tab = tabLabel?.trim() || null;
 
   const workspace = path.workspace;
   if (workspace !== undefined) {
@@ -455,7 +473,7 @@ export async function handleStartRequest(
       ?.workspaces.some((w) => w.id === workspace);
     if (!listed) return errorResponse(404, "no such workspace");
     return callHerdr(async () => {
-      const pane = await client.createTab(target, workspace);
+      const pane = await client.createTab(target, workspace, tab);
       await client.typeLine(target, pane, command);
       return { workspace, pane };
     });
@@ -481,7 +499,11 @@ export async function handleStartRequest(
     return errorResponse(400, `${target.label} has no folder ${folder}`);
   }
   return callHerdr(async () => {
-    const created = await client.createWorkspace(target, cwd);
+    const created = await client.createWorkspace(
+      target,
+      cwd,
+      workspaceLabel?.trim() || null,
+    );
     // Herdr puts a new workspace where its own setting says, so the server
     // moves it. A workspace's number is its place in the sidebar, from 1.
     const { workspaces } = await client.snapshot(target);
@@ -491,9 +513,22 @@ export async function handleStartRequest(
       created.workspace,
       previous ? previous.number : workspaces.length,
     );
+    // Herdr's workspace.create names only the workspace.
+    if (tab) await client.renameTab(target, created.tab, tab);
     await client.typeLine(target, created.pane, command);
-    return created;
+    return { workspace: created.workspace, pane: created.pane };
   });
+}
+
+/** A name from the Start dialog's field, or none. */
+function isLabel(label: unknown): label is string | undefined {
+  return (
+    label === undefined ||
+    (typeof label === "string" &&
+      label.length <= MAX_LABEL_LENGTH &&
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: this regex finds control characters
+      !/[\x00-\x1f\x7f]/.test(label))
+  );
 }
 
 /** An absolute path, or one in the home folder: ~ or ~/<path>. */

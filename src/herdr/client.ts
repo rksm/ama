@@ -251,38 +251,48 @@ export async function closePane(target: Target, paneId: string): Promise<void> {
 /**
  * Creates a workspace whose first tab's shell starts in `cwd`, without
  * focusing it. Herdr falls back to the home folder for a folder that does
- * not exist, so the caller checks it first.
+ * not exist, so the caller checks it first. Without a label, Herdr names the
+ * workspace after its folder.
  */
 export async function createWorkspace(
   target: Target,
   cwd: string,
-): Promise<{ workspace: string; pane: string }> {
+  label: string | null,
+): Promise<{ workspace: string; tab: string; pane: string }> {
   const result = expectType(
-    await request(target, "workspace.create", { cwd, focus: false }),
+    await request(target, "workspace.create", { cwd, label, focus: false }),
     "workspace_created",
   );
   const workspace = result.workspace as { workspace_id?: unknown };
+  const tab = result.tab as { tab_id?: unknown };
   const pane = result.root_pane as { pane_id?: unknown };
   if (
     typeof workspace?.workspace_id !== "string" ||
+    typeof tab?.tab_id !== "string" ||
     typeof pane?.pane_id !== "string"
   )
-    throw new Error("workspace.create: workspace or root_pane missing");
-  return { workspace: workspace.workspace_id, pane: pane.pane_id };
+    throw new Error("workspace.create: workspace, tab, or root_pane missing");
+  return {
+    workspace: workspace.workspace_id,
+    tab: tab.tab_id,
+    pane: pane.pane_id,
+  };
 }
 
 /**
  * Creates a tab at the end of the workspace's tab bar, without focusing it,
  * and returns its pane. Herdr picks the shell's folder, as for its own new
- * tab.
+ * tab, and without a label the tab's name.
  */
 export async function createTab(
   target: Target,
   workspaceId: string,
+  label: string | null,
 ): Promise<string> {
   const result = expectType(
     await request(target, "tab.create", {
       workspace_id: workspaceId,
+      label,
       focus: false,
     }),
     "tab_created",
@@ -291,6 +301,18 @@ export async function createTab(
   if (typeof pane?.pane_id !== "string")
     throw new Error("tab.create: root_pane missing");
   return pane.pane_id;
+}
+
+/** Names a tab, such as the first tab of a new workspace. */
+export async function renameTab(
+  target: Target,
+  tabId: string,
+  label: string,
+): Promise<void> {
+  expectType(
+    await request(target, "tab.rename", { tab_id: tabId, label }),
+    "tab_info",
+  );
 }
 
 /**

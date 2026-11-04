@@ -1049,11 +1049,14 @@ byId("banners").addEventListener("click", (e) => {
 // ---------------------------------------------------------------------------
 // Starting an agent: in a new tab of a workspace (a workspace header's +
 // button, or a on its rows), or in a new workspace (the toolbar's New
-// workspace button, or A). The dialog asks which agent, and for a new
-// workspace its folder. The server types config.yaml's command line for
-// that agent into the new shell. Herdr's view stays where it is.
+// workspace button, or A). The dialog asks for the tab's name and which
+// agent, and for a new workspace its name and folder. The server types
+// config.yaml's command line for that agent into the new shell. Herdr's view
+// stays where it is.
 
 const startDialog = byId<HTMLDialogElement>("start-dialog");
+const workspaceField = byId<HTMLInputElement>("start-workspace");
+const tabField = byId<HTMLInputElement>("start-tab");
 const folderField = byId<HTMLInputElement>("start-folder");
 /** The data-key of the agent that the last start began, until its row gets selected, for a minute at most. */
 let started: { key: string; until: number } | null = null;
@@ -1064,9 +1067,9 @@ let starting:
   | null = null;
 
 /**
- * Opens the Start dialog. With a folder, it asks for the folder of a new
- * workspace and starts with that field focused. Without one, the first
- * agent's button has the focus.
+ * Opens the Start dialog with empty names. With a folder, it asks for the
+ * name and folder of a new workspace too. The first field has the focus:
+ * the workspace's name, or for a new tab the tab's.
  */
 function askStart(
   start: NonNullable<typeof starting>,
@@ -1077,7 +1080,10 @@ function askStart(
   starting = start;
   byId("start-title").textContent = title;
   byId("start-where").textContent = where;
+  byId("start-workspace-field").hidden = folder === null;
   byId("start-folder-field").hidden = folder === null;
+  workspaceField.value = "";
+  tabField.value = "";
   folderField.value = folder ?? "";
   startDialog.showModal();
 }
@@ -1116,8 +1122,8 @@ function askNewWorkspace(): void {
   );
 }
 
-// An agent's button submits the form, and so does RET in the folder field,
-// with the first agent. The submit comes at once. The dialog's close event
+// An agent's button submits the form, and so does RET in a text field, with
+// the first agent. The submit comes at once. The dialog's close event
 // comes later, possibly after a quick key opened the dialog again.
 startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
   const agent = (e.submitter as HTMLButtonElement | null)?.value;
@@ -1128,11 +1134,17 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
     "workspace" in start
       ? [
           `/api/workspaces/${machine}/${encodeURIComponent(start.workspace)}/agents`,
-          { agent },
+          { agent, tabLabel: tabField.value },
         ]
       : [
           `/api/workspaces/${machine}`,
-          { agent, folder: folderField.value.trim(), after: start.after },
+          {
+            agent,
+            folder: folderField.value.trim(),
+            after: start.after,
+            workspaceLabel: workspaceField.value,
+            tabLabel: tabField.value,
+          },
         ];
   echo(`Starting ${agent}…`);
   try {
@@ -1515,12 +1527,12 @@ startKeys({
     closePanel();
     return true;
   },
-  // The Start dialog: an agent button's key presses it, but not in the
-  // folder field, where letters type. C-g cancels.
+  // The Start dialog: an agent button's key presses it, but not in a text
+  // field, where letters type. C-g cancels.
   // The Close dialog: y confirms, n and C-g cancel.
   dialogKey: (name) => {
     if (startDialog.open) {
-      const typing = document.activeElement === folderField;
+      const typing = document.activeElement instanceof HTMLInputElement;
       const button = typing
         ? null
         : startDialog.querySelector<HTMLButtonElement>(
@@ -1541,7 +1553,7 @@ startKeys({
   },
   paletteEntries,
   helpNote:
-    "In the Close dialog, y confirms and n cancels. In the Start dialog, c, x, and p start claude, codex, and pi, and RET in the folder field starts claude.",
+    "In the Close dialog, y confirms and n cancels. In the Start dialog, c, x, and p start claude, codex, and pi outside the text fields, and RET in a text field starts claude.",
 });
 // The keys of the last load, until the server sends config.yaml's.
 bindKeys(savedKeys("overview"));

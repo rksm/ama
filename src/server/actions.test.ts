@@ -110,16 +110,19 @@ function setup() {
       calls.push(["close", target.id, pane]);
     },
     // Herdr puts a new workspace at the end here, as its setting "end" does.
-    async createWorkspace(target, cwd) {
-      calls.push(["workspace", target.id, cwd]);
+    async createWorkspace(target, cwd, label) {
+      calls.push(["workspace", target.id, cwd, label]);
       const workspaces = (live[target.id] as LayoutSnapshot).workspaces;
       const number = workspaces.length + 1;
       workspaces.push({ workspace_id: "w9", label: "new", number });
-      return { workspace: "w9", pane: "w9:p1" };
+      return { workspace: "w9", tab: "w9:t1", pane: "w9:p1" };
     },
-    async createTab(target, workspace) {
-      calls.push(["tab", target.id, workspace]);
+    async createTab(target, workspace, label) {
+      calls.push(["tab", target.id, workspace, label]);
       return `${workspace}:p9`;
+    },
+    async renameTab(target, tab, label) {
+      calls.push(["rename tab", target.id, tab, label]);
     },
     async moveWorkspace(target, workspace, index) {
       calls.push(["move", target.id, workspace, index]);
@@ -326,18 +329,25 @@ test("an agent starts in a new tab of a listed workspace, with config.yaml's com
     },
     null,
   );
-  const started = await start("local/w1/agents", { agent: "claude" });
+  const started = await start("local/w1/agents", {
+    agent: "claude",
+    tabLabel: " review ",
+  });
   expect(started).toEqual({
     status: 200,
     json: { workspace: "w1", pane: "w1:p9" },
   });
-  expect((await start("agent-1/wJ/agents", { agent: "codex" })).status).toBe(
-    200,
-  );
+  // An empty name, or none, leaves Herdr's.
+  for (const tabLabel of [" ", undefined]) {
+    const res = await start("agent-1/wJ/agents", { agent: "codex", tabLabel });
+    expect(res.status).toBe(200);
+  }
   expect(calls).toEqual([
-    ["tab", "local", "w1"],
+    ["tab", "local", "w1", "review"],
     ["type", "local", "w1:p9", "cl"],
-    ["tab", "m1", "wJ"],
+    ["tab", "m1", "wJ", null],
+    ["type", "m1", "wJ:p9", "cx"],
+    ["tab", "m1", "wJ", null],
     ["type", "m1", "wJ:p9", "cx"],
   ]);
 
@@ -346,21 +356,33 @@ test("an agent starts in a new tab of a listed workspace, with config.yaml's com
   expect((await start("nope/w1/agents", { agent: "pi" })).status).toBe(404);
   expect((await start("local/w1/agents", { agent: "grok" })).status).toBe(400);
   expect((await start("local/w1/agents", {})).status).toBe(400);
+  for (const tabLabel of ["a\nb", 7, null, "x".repeat(101)]) {
+    const res = await start("local/w1/agents", { agent: "pi", tabLabel });
+    expect(res.status).toBe(400);
+  }
   expect(calls).toEqual([]);
 });
 
 test("a new workspace starts in its folder, right after the selected workspace or at the end", async () => {
   const { calls, start } = setup();
   const dir = mkdtempSync(join(tmpdir(), "new-workspace-"));
-  const after = await start("local", { agent: "pi", folder: dir, after: "w1" });
+  const after = await start("local", {
+    agent: "pi",
+    folder: dir,
+    after: "w1",
+    workspaceLabel: "docs",
+    tabLabel: "plan",
+  });
   expect(after).toEqual({
     status: 200,
     json: { workspace: "w9", pane: "w9:p1" },
   });
-  // w1 is first, so place 1 is right after it.
+  // w1 is first, so place 1 is right after it. Herdr names the workspace
+  // when it creates it, and its first tab only by a rename.
   expect(calls).toEqual([
-    ["workspace", "local", dir],
+    ["workspace", "local", dir, "docs"],
     ["move", "local", "w9", 1],
+    ["rename tab", "local", "w9:t1", "plan"],
     ["type", "local", "w9:p1", "pi"],
   ]);
 
@@ -369,9 +391,10 @@ test("a new workspace starts in its folder, right after the selected workspace o
   for (const before of [null, "gone"]) {
     const fresh = setup();
     await fresh.start("local", { agent: "pi", folder: "~", after: before });
-    expect(fresh.calls.slice(0, 2)).toEqual([
-      ["workspace", "local", homedir()],
+    expect(fresh.calls).toEqual([
+      ["workspace", "local", homedir(), null],
       ["move", "local", "w9", 2],
+      ["type", "local", "w9:p1", "pi"],
     ]);
   }
 
@@ -386,6 +409,13 @@ test("a new workspace starts in its folder, right after the selected workspace o
     after: null,
   });
   expect(missing.json).toEqual({ error: `storm has no folder ${dir}/missing` });
+  const badName = await start("local", {
+    agent: "pi",
+    folder: dir,
+    after: null,
+    workspaceLabel: "a\tb",
+  });
+  expect(badName.status).toBe(400);
   expect(calls).toEqual([]);
   rmSync(dir, { recursive: true });
 });
