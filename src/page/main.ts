@@ -337,8 +337,11 @@ function groupHtml(
     .filter(([, n]) => n)
     .map(([s, n]) => `${n} ${STATUS[s as Status].label.toLowerCase()}`)
     .join(", ");
+  // The unread tag of the rows, with their number, so a folded group shows it too.
   const unread = countUnread(rows);
-  const unreadNote = unread ? ` · ${unread} unread` : "";
+  const unreadTag = unread
+    ? `<span class="tag unread" title="${unread === 1 ? "An agent" : `${unread} agents`} of this group finished a turn that nobody has read since">${unread} unread</span>`
+    : "";
   const last =
     date === null
       ? ""
@@ -349,7 +352,7 @@ function groupHtml(
     rows[0]?.status ?? "unsummarized",
   );
   const toggle = `<button type="button" class="group-toggle" data-act="toggle" data-id="${esc(key)}" aria-expanded="${open}" title="Collapse or expand. Alt-click: all groups.">${esc(label)}</button>`;
-  return `<tr class="group" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="7"><span class="mark s-${first}" aria-hidden="true"></span>${toggle}<span class="meta">${counts}${unreadNote}${last}</span>${view.group === "workspace" ? workspaceHtml(rows[0]) : ""}</td></tr>`;
+  return `<tr class="group" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="7"><span class="mark s-${first}" aria-hidden="true"></span>${toggle}${unreadTag}<span class="meta">${counts}${last}</span>${view.group === "workspace" ? workspaceHtml(rows[0]) : ""}</td></tr>`;
 }
 
 /** The workspace's buttons New agent and Silence, its progress mark, and its AI line, in its group header. */

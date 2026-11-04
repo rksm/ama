@@ -684,6 +684,13 @@ test("S u marks an agent unread, and t r shows only the unread agents", async ()
   await until(`!document.querySelector('${unread}')`);
   await press("S u");
   await until(`!!document.querySelector('${unread}')`);
+  // The row's group header shows the tag too, with the number of unread agents.
+  const group = await js<string>(
+    `document.querySelector('${rowOf(pane.idle)}').dataset.group`,
+  );
+  await until(
+    `!!document.querySelector('tr.group[data-group="${group}"] .tag.unread')`,
+  );
   await until(
     `document.getElementById("echo").textContent === "Marked ${pane.idle} unread"`,
   );

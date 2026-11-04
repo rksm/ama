@@ -541,6 +541,10 @@ button.badge:hover {
 .tag.unread::before {
   content: "● ";
 }
+/* After a group's name, as far from it as the counts. */
+tr.group .tag.unread {
+  margin-left: 8px;
+}
 .note .links {
   margin-top: 2px;
 }
