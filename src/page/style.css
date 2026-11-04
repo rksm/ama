@@ -755,6 +755,41 @@ tr.group .error {
 .agent-panel .prompt-box:focus-within {
   border-color: var(--accent);
 }
+/*
+ * The agent's commands that the word at the cursor matches (command-menu.ts),
+ * right above the prompt box. It sits in the flow, since the panel and the
+ * conversation page's dock scroll and would cut off a list that floats.
+ */
+.agent-panel .command-menu {
+  max-height: min(40vh, 300px);
+  overflow: auto;
+  margin-bottom: 4px;
+  padding: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+.agent-panel .command-menu [role="option"] {
+  display: flex;
+  gap: 12px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.agent-panel .command-menu [aria-selected="true"] {
+  background: var(--selected-bg);
+}
+.agent-panel .command-menu .name {
+  flex: none;
+}
+.agent-panel .command-menu .description {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
 /* The prompt is open in $EDITOR (agent-panel.ts). */
 .agent-panel .prompt-box:has(textarea:read-only) {
   opacity: 0.6;

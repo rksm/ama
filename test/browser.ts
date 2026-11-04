@@ -28,6 +28,12 @@ export function startTestDashboard(session: ReturnType<typeof testSession>) {
     configFile: join(session.dir, "config.yaml"),
     // A stand-in, so that no check opens Robert's editor.
     editor: "sed -i s/draft/edited/",
+    // A stand-in, so that no check runs an agent's program to list its commands.
+    listCommands: async () => [
+      { name: "/compact", description: "Compact the conversation" },
+      { name: "/autocompact", description: "Set when to compact" },
+      { name: "$handoff", description: "Hand the work off" },
+    ],
   });
 }
 

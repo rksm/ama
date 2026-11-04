@@ -315,6 +315,54 @@ test("RET goes to the prompt box, C-c C-c sends, and ESC leaves the box", async 
   expect(await selected()).toEqual([(await blocks())[LAST - 1]]);
 });
 
+test("a slash at the start of the prompt lists the agent's commands, and the list keeps its keys", async () => {
+  const menu = "#dock .command-menu";
+  const shown = () => js<boolean>(`!document.querySelector("${menu}").hidden`);
+  const names = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("${menu} .name")].map((n) => n.textContent)`,
+    );
+  const prompt = () =>
+    js<string>(`document.querySelector("#dock textarea").value`);
+  const clear = () =>
+    js(`{
+      const box = document.querySelector("#dock textarea");
+      box.value = "";
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    }`);
+  await press("RET");
+  await type("/co");
+  await waitFor(shown, "the list");
+  // Those that start with the word come first.
+  expect(await names()).toEqual(["/compact", "/autocompact"]);
+  await press("C-n");
+  await press("TAB");
+  expect(await prompt()).toBe("/autocompact ");
+  expect(await shown()).toBe(false);
+  // ESC closes the list, and the box keeps the focus.
+  await clear();
+  await type("/");
+  await waitFor(shown, "the list again");
+  await press("ESC");
+  expect(await shown()).toBe(false);
+  expect(await isFocused("#dock textarea")).toBe(true);
+  // RET completes a part of a word.
+  await type("c");
+  await waitFor(shown, "the list for /c");
+  await press("RET");
+  expect(await prompt()).toBe("/compact ");
+  // RET on a word that names the selected command sends the prompt.
+  await clear();
+  await type("/compact");
+  await waitFor(shown, "the list for /compact");
+  await press("RET");
+  await waitFor(
+    () =>
+      js<boolean>(`document.querySelector("#dock .send").ariaLabel === "Sent"`),
+    "the check on Send",
+  );
+});
+
 test("PgUp and PgDn in the prompt box scroll the conversation, and the focus and the selection stay", async () => {
   const keys = await blocks();
   await press("RET");

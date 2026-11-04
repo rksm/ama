@@ -39,6 +39,11 @@ import {
   listClosed,
   loadClosed,
 } from "./closed.ts";
+import {
+  answerCommands,
+  type CommandLister,
+  listCommands,
+} from "./commands.ts";
 import { watchConfig } from "./config.ts";
 import {
   CONVERSATION_ACTIONS,
@@ -76,6 +81,8 @@ export interface DashboardOptions {
   tailnet?: Tailnet;
   /** The command that opens a prompt for C-g, as $EDITOR (see edit.ts). Without it, C-g fails. */
   editor?: string;
+  /** Lists a program's commands for the prompt box. Tests pass a stand-in, so no agent program runs. */
+  listCommands?: CommandLister;
 }
 
 export async function startDashboard(options: DashboardOptions) {
@@ -121,6 +128,7 @@ export async function startDashboard(options: DashboardOptions) {
     save,
     closed,
     editor: options.editor,
+    listCommands: options.listCommands,
   });
 
   return {
@@ -159,6 +167,7 @@ export interface ServeOptions {
   closed: ClosedList;
   waitMs?: number;
   editor?: string;
+  listCommands?: CommandLister;
 }
 
 /**
@@ -181,6 +190,7 @@ export function serve(options: ServeOptions): Server<undefined> {
     editor,
   } = options;
   const waitMs = options.waitMs ?? WAIT_MS;
+  const commands = options.listCommands ?? listCommands;
   const closedEntry = (
     req: Request & { params: { id: string; action?: string } },
     server: Server<undefined>,
@@ -232,11 +242,14 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/agents/:machine/:pane/subagents/:id/:action": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         handleSubagentRequest(req, req.params, store, targets, conversations),
-      // Bun picks these routes over the one above for /answer and /status.
+      // Bun picks these routes over the one above for /answer, /commands, and /status.
       "/api/agents/:machine/:pane/answer": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         answerQuestion(req, server, req.params, store, targets, actions),
+      "/api/agents/:machine/:pane/commands": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        answerCommands(req, server, req.params, store, targets, commands),
       "/api/agents/:machine/:pane/status": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??

@@ -7,6 +7,7 @@
 // the Markdown styled, so it keeps a textarea's typing, undo, and keys. The
 // page's panel keys, such as RET, send through send() (see keyboard.ts), and
 // C-g opens the prompt in $EDITOR on the server's machine through edit().
+// A "/" or "$" in the box completes the agent's commands (command-menu.ts).
 // While the agent is blocked on a choice question from its transcript, it
 // shows the question form (question-form.ts). For any other dialog, and on
 // "Show terminal", it shows the answer view: the pane's visible text, key
@@ -16,7 +17,9 @@ import OverType, { type OverTypeInstance } from "overtype";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { AgentStatus } from "../herdr/client.ts";
 import type { Answer } from "../server/answer.ts";
+import type { AgentCommand } from "../server/commands.ts";
 import { renderAnsi } from "./ansi.ts";
+import { createCommandMenu } from "./command-menu.ts";
 import { ICONS } from "./html.ts";
 import { echo } from "./keyboard.ts";
 import { createQuestionForm } from "./question-form.ts";
@@ -257,6 +260,16 @@ export function createAgentPanel(options: {
     },
   }) as [OverTypeInstance];
   const promptBox = editor.textarea;
+  const commandMenu = createCommandMenu(promptBox, () => {
+    if (!agent) return null;
+    const url = agentUrl(agent.machine, agent.pane, "commands");
+    return fetch(url).then(async (res) => {
+      const reply = await res.json();
+      if (!res.ok) throw new Error(reply.error ?? `HTTP ${res.status}`);
+      return reply as AgentCommand[];
+    });
+  });
+  part("div.prompt-box").before(commandMenu.node);
   // The page's keys send on RET. On a touch screen, RET types a new line
   // instead, as in a phone's messaging apps, and the Send button sends: the
   // box keeps the key from the page's keys.
@@ -435,6 +448,7 @@ export function createAgentPanel(options: {
       clearTimeout(answerTimer);
       questionForm.clear();
       editor.setValue(drafts.get(agentKey()) ?? "");
+      commandMenu.reset();
       promptBox.readOnly = editing === agentKey();
       keysInput.value = "";
       screen.textContent = "";
