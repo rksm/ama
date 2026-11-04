@@ -641,6 +641,17 @@ test("a blocked agent's question shows as a form, and its answer reaches the age
           name: "AskUserQuestion",
           input: {
             questions: [
+              // Claude shows a question with previews in its preview
+              // layout, without "Other".
+              {
+                question: "Which style?",
+                header: "Style",
+                options: [
+                  { ...option("Tabs"), preview: "\tindent()" },
+                  { ...option("Spaces"), preview: "  indent()" },
+                ],
+                multiSelect: false,
+              },
               {
                 question: "Which mode?",
                 header: "Mode",
@@ -685,7 +696,7 @@ test("a blocked agent's question shows as a form, and its answer reaches the age
   await load(new URL(`agents/local/${encodeURIComponent(asker)}`, base).href);
   await until(`!document.querySelector("#dock .question-form").hidden`);
   expect(await text("#dock .question-head strong")).toBe(
-    "Claude asks · 2 questions",
+    "Claude asks · 3 questions",
   );
   // The focus is on the first option, so the form's keys apply.
   await waitFor(() => isFocused("#dock input.pick"), "the focus in the form");
@@ -698,8 +709,23 @@ test("a blocked agent's question shows as a form, and its answer reaches the age
       if (!el.closest("#dock .current .option")) return "outside";
       return el.matches(".other-text") ? "other" : el.value;
     })()`);
-  // ↓ and ↑ move between the options, with "Other" as the last row, and
-  // pick in a single-select question, as radio buttons do.
+  // ↓ picks in a single-select question, as radio buttons do, and RET goes
+  // on with the focus, also from a question with previews.
+  expect(await tab()).toBe("Style");
+  await press("<down>");
+  expect(await focusedRow()).toBe("1");
+  await press("RET");
+  expect(await tab()).toBe("Mode");
+  expect(await focusedRow()).toBe("0");
+  // A flicker of Herdr's status hides the form for a moment. When the same
+  // question comes back, the focus goes back to it.
+  await herdr("pane", "send-text", asker, "────────\n");
+  await until(`document.querySelector("#dock .question-form").hidden`);
+  await herdr("pane", "send-text", asker, "Enter to confirm · Esc to cancel\n");
+  await until(`!document.querySelector("#dock .question-form").hidden`);
+  expect(await tab()).toBe("Mode");
+  expect(await focusedRow()).toBe("0");
+  // ↓ and ↑ move between the options, with "Other" as the last row.
   await press("<down>");
   expect(await isFocused('#dock .current input.pick[value="1"]:checked')).toBe(
     true,
@@ -727,6 +753,10 @@ test("a blocked agent's question shows as a form, and its answer reaches the age
   await press("<left>");
   expect(await tab()).toBe("Mode");
   expect(await focusedRow()).toBe("1");
+  await press("<left>");
+  expect(await tab()).toBe("Style");
+  expect(await focusedRow()).toBe("1");
+  await press("<right>");
   await press("<right>");
   expect(await tab()).toBe("Greetings");
   expect(await focusedRow()).toBe("0");
@@ -746,13 +776,14 @@ test("a blocked agent's question shows as a form, and its answer reaches the age
   expect(await tab()).toBe("Greetings");
   expect(await focusedRow()).toBe("other");
   await press("RET");
-  // For Claude's dialog: "2" picks, the paste goes to "Other", Tab moves on
-  // to the Next row, and Enter twice goes on and submits. The stand-in's
-  // terminal echoes the line it read.
+  // For Claude's dialog: "2" and Enter pick in the preview layout, "2"
+  // picks, the paste goes to "Other", Tab moves on to the Next row, and
+  // Enter twice goes on and submits. The stand-in's terminal echoes each
+  // line it read.
   await waitFor(async () => {
     const url = new URL(`api/agents/local/${asker}/screen?source=recent`, base);
     const screen = (await (await fetch(url)).json()) as { text: string };
-    return screen.text.includes("got: 2hello");
+    return /got: 2\s*\n[\s\S]*got: 2hello/.test(screen.text);
   }, "the answer in the terminal");
   await until(
     `document.querySelector("#dock .result").textContent === "Sent the answer."`,

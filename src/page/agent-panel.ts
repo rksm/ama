@@ -211,6 +211,8 @@ export function createAgentPanel(options: {
   let asked: PendingQuestion | null = null;
   /** Robert chose the terminal over the question form, or the answer did not take. */
   let terminal = false;
+  /** The call ID of the question whose form hid while it had the focus. */
+  let refocus: string | null = null;
   let answerTimer: ReturnType<typeof setTimeout> | undefined;
   /** Unsent prompts, per agent. */
   const drafts = new Map<string, string>();
@@ -429,6 +431,7 @@ export function createAgentPanel(options: {
       agent = next && { ...next, blocked: false };
       asked = null;
       terminal = false;
+      refocus = null;
       clearTimeout(answerTimer);
       questionForm.clear();
       editor.setValue(drafts.get(agentKey()) ?? "");
@@ -443,9 +446,7 @@ export function createAgentPanel(options: {
       if (!agent) return;
       const blocked = status === "blocked";
       const next = blocked ? question : null;
-      // A new question gets a fresh form. The same one keeps its picks. An
-      // agent can ask again before the dashboard sees it stop waiting, so
-      // the focus stays in the form when its content changes.
+      // A new question gets a fresh form. The same one keeps its picks.
       const focused = questionForm.node.contains(document.activeElement);
       if (next && next.callId !== questionForm.callId()) {
         questionForm.show(next);
@@ -456,8 +457,22 @@ export function createAgentPanel(options: {
       agent.blocked = blocked;
       showViews();
       promptForm.hidden = status === null || blocked;
-      const lost = !questionForm.node.contains(document.activeElement);
-      if (focused && lost && !questionForm.node.hidden) questionForm.focus();
+      // Two changes take the focus out of the form while Robert works in
+      // it. A new question replaces its content: the agent can ask again
+      // before the dashboard sees it stop waiting. And a flicker of Herdr's
+      // status hides the form until the same question comes back, since the
+      // store drops the question at each status change and reads it again.
+      // The form takes the focus back, unless Robert moved it elsewhere.
+      const form = questionForm.node;
+      if (form.hidden) {
+        if (focused) refocus = questionForm.callId();
+      } else {
+        const away = !form.contains(document.activeElement);
+        const onPage = document.activeElement === document.body;
+        const back = refocus === questionForm.callId() && onPage;
+        if (away && (focused || back)) questionForm.focus();
+        refocus = null;
+      }
     },
     focus() {
       if (!agent?.blocked) promptBox.focus();

@@ -264,7 +264,7 @@ The question form has keys of its own, as the palette has:
 - In the "Other" field, digits, =←=, and =→= stay with the text.
 - =ESC= leaves the form, as cancel does, and =RET= on the conversation page goes back to it.
 
-The focus goes along whenever the form moves to another question: by =RET=, the button, a tab, or the arrows. It lands on the question's picked option, or else its first one. When the panel opens on a question, and when the form shows a new question while it has the focus, the focus goes to the current question in the same way.
+The focus goes along whenever the form moves to another question: by =RET=, the button, a tab, or the arrows. It lands on the question's picked option, or else its first one. When the panel opens on a question, and when the form shows a new question while it has the focus, the focus goes to the current question in the same way. A change of Herdr's status hides the form until the store has read the question again. When the same question comes back, and the focus is still on the page, the form takes it back.
 
 In the Close dialog, =y= confirms and =n= cancels. Cancel has the focus, so =RET= cancels too.
 
