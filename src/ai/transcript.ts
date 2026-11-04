@@ -6,9 +6,9 @@
 import { MESSAGE_LINES as CODEX_LINES } from "../conversation/codex.ts";
 import type { Item } from "../conversation/entries.ts";
 import { MESSAGE_LINES as GROK_LINES } from "../conversation/grok.ts";
-import { activeBranch } from "../conversation/pi.ts";
 import {
   type AgentSession,
+  parseLines,
   runScript,
   type Ssh,
   shellQuote,
@@ -59,7 +59,8 @@ export async function readTranscript(
 ): Promise<Transcript> {
   const file = transcript(agent);
   if (!file) return NO_TRANSCRIPT;
-  const format = agent.agent_session?.agent;
+  // Set, since the agent has a transcript.
+  const format = agent.agent_session?.agent ?? "";
 
   // One script finds the newest matching file and prints its start and its
   // end. It runs the same way here and on a remote machine, where it reaches
@@ -68,7 +69,7 @@ export async function readTranscript(
   // do not parse and are skipped, and a Pi branch ends where its older
   // entries were cut off. grep needs -a, or a file with a NUL byte, as a
   // crash can leave, counts as binary.
-  const messageLines = MESSAGE_LINES[format ?? ""];
+  const messageLines = MESSAGE_LINES[format];
   const grep = messageLines
     ? `LC_ALL=C grep -a -F ${messageLines.map((l) => `-e ${shellQuote(l)}`).join(" ")}`
     : null;
@@ -86,26 +87,10 @@ ${tail}`;
   const text = await runScript(script, ssh, signal);
   if (text === null) return NO_TRANSCRIPT;
 
-  // The prompts and replies in a part of the output.
-  const messages = (part: string): Message[] => {
-    let lines: unknown[] = part.split("\n").flatMap((line) => {
-      try {
-        return [JSON.parse(line)];
-      } catch {
-        return []; // such as a cut line, or one the agent is still writing
-      }
-    });
-    if (format === "pi") lines = activeBranch(lines);
-    return lines.flatMap((line) => {
-      try {
-        // The line before only adds images and dividers, which the excerpt
-        // leaves out.
-        return file.parse(line, undefined).flatMap(message);
-      } catch {
-        return []; // the parsers trust the field types, and this one was wrong
-      }
-    });
-  };
+  // The prompts and replies in a part of the output. Parsed without the line
+  // before, they lose only images and dividers, which the excerpt leaves out.
+  const messages = (part: string): Message[] =>
+    parseLines(part, format).flatMap(message);
   const split = text.indexOf(`\n${TAIL_START}\n`);
   const recent = messages(text.slice(split + 1));
   const first = messages(text.slice(0, Math.max(split, 0))).find(

@@ -384,6 +384,15 @@ function activityCell(agent: AgentJson, now: number): string {
 
 function nextCell(agent: AgentJson): string {
   const parts = [agent.next ?? "not summarized"];
+  // A blocked agent's question, each part with its options.
+  if (agent.question) {
+    const questions = agent.question.questions.map(({ question, options }) =>
+      options.length
+        ? `${question} (${options.map((o) => o.label).join(" / ")})`
+        : question,
+    );
+    parts.unshift(`Asks: ${questions.join(" ")}`);
+  }
   for (const link of agent.links) parts.push(`[${link.label}](${link.url})`);
   if (agent.outdated) parts.push("(outdated)");
   if (agent.error) parts.push(`Refresh failed: ${agent.error}`);

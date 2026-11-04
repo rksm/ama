@@ -13,7 +13,8 @@
 // `herdr-dashboard closed`.
 //
 // Last, it follows a stand-in Claude agent on its conversation page's live
-// stream. The dashboard finds a Claude transcript by its session ID in
+// stream, and finds the question that the agent waits on while blocked. The
+// dashboard finds a Claude transcript by its session ID in
 // ~/.claude/projects/*/, so the test writes a fake one into
 // ~/.claude/projects/-tmp-<session>/ and deletes that folder at the end.
 //
@@ -653,6 +654,58 @@ test("the live stream sends the conversation, and a prompt reaches the agent", a
     id: `${sessionId} ${statSync(file).size}`,
     message: { entries: [{ kind: "reply", text: "Done." }] },
   });
+
+  // A blocked agent's question reaches the stream and the API, and leaves
+  // when the agent stops waiting.
+  const ask = {
+    type: "assistant",
+    timestamp: new Date().toISOString(),
+    message: {
+      role: "assistant",
+      stop_reason: "tool_use",
+      content: [
+        {
+          type: "tool_use",
+          id: "toolu_smoke_ask",
+          name: "AskUserQuestion",
+          input: {
+            questions: [
+              {
+                question: "Echo or reverse?",
+                header: "Mode",
+                multiSelect: false,
+                options: [
+                  { label: "Echo", description: "Repeat each line." },
+                  { label: "Reverse", description: "Reverse each line." },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    },
+  };
+  appendFileSync(file, `${JSON.stringify(ask)}\n`);
+  // Herdr ignores reported states of a Claude stand-in. It reads Claude's
+  // screen instead: a dialog's footer means blocked, and a later rule line
+  // ends the dialog. The stand-in's terminal echoes each line it gets.
+  await herdr("pane", "send-text", pane, "Enter to confirm · Esc to cancel\n");
+  await waitFor(
+    () => seen.agents.get(pane)?.question?.callId === "toolu_smoke_ask",
+    "the question",
+  );
+  const view = (await (
+    await fetch(new URL("api/agents?status=blocked", base))
+  ).json()) as AgentsJson;
+  const blocked = view.groups.flatMap((g) => g.agents);
+  expect(blocked.map((a) => a.question?.questions[0]?.question)).toEqual([
+    "Echo or reverse?",
+  ]);
+  await herdr("pane", "send-text", pane, "────────\n");
+  await waitFor(
+    () => seen.agents.get(pane)?.question === null,
+    "the question to leave",
+  );
 
   expect((await post("prompt", { text: "hello claude" })).status).toBe(200);
   // The recent lines may hold ANSI escape sequences for colors.

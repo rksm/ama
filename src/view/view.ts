@@ -7,6 +7,7 @@
 // server APIs.
 
 import type { Link } from "../ai/summary.ts";
+import type { PendingQuestion } from "../conversation/question.ts";
 import type { AgentSession } from "../herdr/client.ts";
 import type {
   AgentView,
@@ -610,6 +611,8 @@ export interface AgentJson {
   /** A close-and-cleanup that waits for the agent's cleanup. */
   cleanup: Cleanup | null;
   herdrStatus: string;
+  /** The choice question that the blocked agent waits on, from its transcript. */
+  question: PendingQuestion | null;
   /** Herdr's state is "done": the agent finished a turn that nobody has read since. */
   unread: boolean;
   /** The terminal title. Claude sets it to the session's topic. */
@@ -735,6 +738,7 @@ function agentJson(row: Row): AgentJson {
     manualStatus: row.agent.manualStatus,
     cleanup: row.agent.cleanup,
     herdrStatus: herdr.agent_status,
+    question: row.agent.question,
     unread: isUnread(row.agent),
     title: herdr.terminal_title_stripped || null,
     session: sessionJson(herdr.agent_session),

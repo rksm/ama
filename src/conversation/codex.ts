@@ -4,11 +4,12 @@
 // "paginated" rollouts: item_completed events hold the conversation, one
 // complete item each, such as a prompt, a reply, or a command with its
 // output. The response items next to them repeat it for the model, with code
-// mode's JavaScript, so the parser skips them. Only two kinds hold what no
-// item does: the images that a script returns, and messages from other
-// agents. Older "legacy" rollouts have no such items. Their user_message and
-// agent_message events hold the messages, and their response items are the
-// only record of tool calls.
+// mode's JavaScript, so the parser skips them. Only three kinds hold what no
+// item does: the images that a script returns, messages from other agents,
+// and questions to the user (request_user_input) with their answers. Older
+// "legacy" rollouts have no such items. Their user_message and agent_message
+// events hold the messages, and their response items are the only record of
+// tool calls.
 //
 // A parser sees one line, so the line must tell the shapes apart: each line
 // of a paginated rollout carries an `ordinal`, and no legacy line does. That
@@ -159,6 +160,21 @@ export function codexItems(line: unknown, previous: unknown): Item[] {
     return [{ kind: "context", label, text, time }];
   }
   if (ordinal === undefined) return legacyToolItems(p, time); // see the top
+  // A question to the user runs outside code mode, and no item records it:
+  // only its function call and the function's output, the answers as JSON.
+  // lessismore: an error output, as for a question without options, names no
+  // tool and makes no result, so the question stays open until a reply.
+  // Revisit when a blocked Codex agent shows a question that it gave up.
+  if (p.type === "function_call" && p.name === "request_user_input") {
+    return legacyToolItems(p, time);
+  }
+  if (
+    p.type === "function_call_output" &&
+    typeof p.output === "string" &&
+    p.output.startsWith('{"answers":{')
+  ) {
+    return [outputResult(p, time)];
+  }
   // The images that a script returns show only in its output.
   if (p.type !== "custom_tool_call_output" && p.type !== "function_call_output")
     return [];

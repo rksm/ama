@@ -1,10 +1,11 @@
 // Reads an agent's conversation from its transcript, on this machine or over
 // SSH: the newest page, older pages, one line in full, and new lines as the
 // agent writes them. A subagent's transcript reads the same way, with
-// Agent.subagent set. See BRIEF.org, "Agent conversation page". It also holds
-// what every transcript read shares: the file lookup, the parser of each
-// format, and the script runner. The summaries' excerpt
-// (src/ai/transcript.ts) reads through them too.
+// Agent.subagent set. See BRIEF.org, "Agent conversation page". It also reads
+// the question that a blocked agent waits on (question.ts), and holds what
+// every transcript read shares: the file lookup, the parser of each format,
+// and the script runner. The summaries' excerpt (src/ai/transcript.ts) reads
+// through them too.
 //
 // The server calls these functions; the page never names a file.
 
@@ -12,7 +13,8 @@ import { claudeItems } from "./claude.ts";
 import { codexItems } from "./codex.ts";
 import { clip, type Entry, type Item, largeItem } from "./entries.ts";
 import { grokItems } from "./grok.ts";
-import { piItems } from "./pi.ts";
+import { activeBranch, piItems } from "./pi.ts";
+import { type PendingQuestion, pendingQuestion } from "./question.ts";
 
 export interface Page {
   /** Clipped for the page, oldest first. */
@@ -198,6 +200,55 @@ tail -c +${at + 1} "$f" | head -c ${ENTRY_BYTES} | head -n 1`,
   // than ENTRY_BYTES.
   if (text === null || !text.endsWith("\n")) return null;
   return parseLine(file.parse, at, text.slice(0, -1), 0, undefined).entries;
+}
+
+/**
+ * The choice question that the agent waits on, from the end of its
+ * transcript, or null. While the agent waits, only bookkeeping lines follow
+ * the question's call, so the last LINE_BYTES hold it.
+ */
+export async function readQuestion(
+  agent: Agent,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<PendingQuestion | null> {
+  const file = transcript(agent);
+  const format = agent.agent_session?.agent;
+  if (!file || !format) return null;
+  const text = await runScript(
+    `${file.find}\ntail -c ${LINE_BYTES} "$f"`,
+    ssh,
+    signal,
+  );
+  return text === null
+    ? null
+    : pendingQuestion(format, parseLines(text, format));
+}
+
+/**
+ * The items of the lines in `text`, a part of a transcript in `format`, each
+ * parsed without the line before it. A line that does not parse, such as a
+ * cut one, gives none. Pi's lines follow the active branch, and so give no
+ * branch dividers.
+ */
+export function parseLines(text: string, format: string): Item[] {
+  const parse = PARSERS[format];
+  if (!parse) return [];
+  let lines: unknown[] = text.split("\n").flatMap((line) => {
+    try {
+      return [JSON.parse(line)];
+    } catch {
+      return []; // such as a cut line, or one the agent is still writing
+    }
+  });
+  if (format === "pi") lines = activeBranch(lines);
+  return lines.flatMap((line) => {
+    try {
+      return parse(line, undefined);
+    } catch {
+      return []; // the parsers trust the field types, and this one was wrong
+    }
+  });
 }
 
 /**

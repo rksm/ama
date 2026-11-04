@@ -133,6 +133,7 @@ const agentJson = (patch: Partial<AgentJson>): AgentJson => ({
   manualStatus: null,
   cleanup: null,
   herdrStatus: "idle",
+  question: null,
   unread: false,
   title: null,
   session: null,
@@ -306,6 +307,50 @@ test("Markdown shows the machines, then a table per group like the page", () => 
       0,
     ),
   ).toContain("| Done (working), set by hand |");
+
+  const option = (label: string) => ({ label, description: "", preview: "" });
+  const question = (text: string, labels: string[]) => ({
+    id: text,
+    header: "",
+    question: text,
+    options: labels.map(option),
+    multiSelect: false,
+    other: true,
+  });
+  const asking = agentJson({
+    status: "blocked",
+    herdrStatus: "blocked",
+    next: "Waits for the auth choice.",
+    question: {
+      agent: "claude",
+      callId: "toolu_1",
+      questions: [
+        question("Which auth method?", ["JWT tokens", "Session cookies"]),
+        question("Anything else?", []),
+      ],
+    },
+  });
+  expect(
+    markdown(
+      {
+        ...VIEW,
+        groups: [
+          {
+            key: "k",
+            label: null,
+            counts: counts({ blocked: 1 }),
+            unread: 0,
+            lastActivity: null,
+            agents: [asking],
+          },
+        ],
+      },
+      new URL("http://h:1"),
+      0,
+    ),
+  ).toContain(
+    "| Asks: Which auth method? (JWT tokens / Session cookies) Anything else? Waits for the auth choice. |",
+  );
 });
 
 // ---------------------------------------------------------------------------

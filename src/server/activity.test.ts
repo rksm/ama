@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Transcript } from "../ai/transcript.ts";
+import type { PendingQuestion } from "../conversation/question.ts";
 import type { HerdrAgent, Target } from "../herdr/client.ts";
 import { trackActivity } from "./activity.ts";
 import { Store } from "./state.ts";
@@ -22,9 +23,25 @@ function agent(pane: string, patch: Partial<HerdrAgent> = {}): HerdrAgent {
   };
 }
 
+const question: PendingQuestion = {
+  agent: "claude",
+  callId: "toolu_1",
+  questions: [
+    {
+      id: "Ship it?",
+      header: "Ship",
+      question: "Ship it?",
+      options: [{ label: "Yes", description: "", preview: "" }],
+      multiSelect: false,
+      other: true,
+    },
+  ],
+};
+
 function setup() {
   const store = new Store(7, [local]);
   const reads: string[] = [];
+  const asks: string[] = [];
   const read = async (a: HerdrAgent): Promise<Transcript> => {
     reads.push(a.pane_id);
     return {
@@ -33,10 +50,14 @@ function setup() {
       firstPrompt: null,
     };
   };
-  const stop = trackActivity(store, [local], read);
+  const ask = async (a: HerdrAgent) => {
+    asks.push(a.pane_id);
+    return question;
+  };
+  const stop = trackActivity(store, [local], read, ask);
   const snapshot = (agents: HerdrAgent[]) =>
     store.applySnapshot("local", { workspaces: [], tabs, agents });
-  return { store, reads, stop, snapshot };
+  return { store, reads, asks, stop, snapshot };
 }
 
 test("the transcript is read when an agent appears and after a status change only", async () => {
@@ -58,6 +79,21 @@ test("the transcript is read when an agent appears and after a status change onl
   store.applyAgents("local", [agent("w1:p1", { state_change_seq: 2 })]);
   await Bun.sleep(5);
   expect(reads).toEqual(["w1:p1", "w1:p1"]);
+  stop();
+});
+
+test("the question is read only for a blocked agent", async () => {
+  const { store, asks, stop, snapshot } = setup();
+  snapshot([agent("w1:p1")]);
+  await Bun.sleep(5);
+  expect(asks).toEqual([]);
+
+  store.applyAgents("local", [
+    agent("w1:p1", { agent_status: "blocked", state_change_seq: 2 }),
+  ]);
+  await Bun.sleep(5);
+  expect(asks).toEqual(["w1:p1"]);
+  expect(store.agent("local", "w1:p1")?.question).toEqual(question);
   stop();
 });
 

@@ -3,14 +3,23 @@
 // store first shows an agent and after each status change, not on every
 // poll. The store itself records the time of each status change.
 //
+// Herdr says only that an agent is blocked, not what it waits on. So for a
+// blocked agent, the tracker also reads the choice question at the end of
+// its transcript. The store drops the question once the agent's status
+// changes.
+//
 // It works from the store's changes, so it never sees hidden sub-agents.
 
 import { readTranscript, type Transcript } from "../ai/transcript.ts";
+import type { PendingQuestion } from "../conversation/question.ts";
+import { readQuestion } from "../conversation/read.ts";
 import { errorMessage, type HerdrAgent, type Target } from "../herdr/client.ts";
 import { type Store, summaryKey } from "./state.ts";
 
 // A local read takes about 25 ms; a remote one costs an SSH round trip.
 const READS_AT_ONCE = 4;
+
+type Job = { target: Target; agent: HerdrAgent };
 
 /** Starts tracking. Returns the function that stops it. */
 export function trackActivity(
@@ -20,12 +29,26 @@ export function trackActivity(
     agent: HerdrAgent,
     ssh: Target["ssh"],
   ) => Promise<Transcript> = readTranscript,
+  ask: (
+    agent: HerdrAgent,
+    ssh: Target["ssh"],
+  ) => Promise<PendingQuestion | null> = readQuestion,
 ): () => void {
   const byId = new Map(targets.map((t) => [t.id, t]));
   /** The agent session and status count each pane had at its last read. */
   const seen = new Map<string, string>();
-  const queue: { target: Target; agent: HerdrAgent }[] = [];
+  const queue: Job[] = [];
   let reading = 0;
+
+  async function update({ target, agent }: Job): Promise<void> {
+    const { lastActivity } = await read(agent, target.ssh);
+    if (lastActivity) {
+      store.addActivity(target.id, agent, Date.parse(lastActivity));
+    }
+    if (agent.agent_status === "blocked") {
+      store.setQuestion(target.id, agent, await ask(agent, target.ssh));
+    }
+  }
 
   function pump(): void {
     while (reading < READS_AT_ONCE) {
@@ -36,16 +59,7 @@ export function trackActivity(
       const key = summaryKey(job.target.id, job.agent);
       if (!now || summaryKey(job.target.id, now.herdr) !== key) continue;
       reading++;
-      read(job.agent, job.target.ssh)
-        .then(({ lastActivity }) => {
-          if (lastActivity) {
-            store.addActivity(
-              job.target.id,
-              job.agent,
-              Date.parse(lastActivity),
-            );
-          }
-        })
+      update(job)
         .catch((err) =>
           console.error(
             `reading the transcript of ${job.agent.pane_id} on ${job.target.label} failed: ${errorMessage(err)}`,

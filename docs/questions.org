@@ -44,7 +44,8 @@ Herdr reports only the state ~blocked~, without the question. The dashboard need
 
 ** Codex
 
-- The rollout has the tool call before any dialog opens. For ~request_user_input~, its ~function_call~ holds the full questions. Rollouts of 0.128 and 0.136 show this. The 0.166 rollouts hold no example yet.
+- The rollout has the tool call before any dialog opens. For ~request_user_input~, its ~function_call~ holds the full questions. Rollouts of 0.128 and 0.136 show this. The 0.166 rollouts hold no example yet, but the 0.166 source shows the same: the tool runs outside code mode, and Codex writes its call before it runs it.
+- In Robert's rollouts from October and November, the model used only ~request_user_input_async~. That tool asks in a reply and does not wait, so the agent never turns blocked for it.
 - Approval requests are never written. The waiting tool call shows what Codex wants to do. In Robert's sessions most calls are the code-mode tool ~exec~, whose input is JavaScript that calls ~tools.exec_command({cmd, …})~. So the dashboard must find the command inside the code.
 - Robert runs with ~approval_policy: "never"~ in almost all turns. Approvals are rare, questions are not.
 - Codex's ~PermissionRequest~ hook gets approvals, but before the dialog opens, and it can only allow or deny. No hook can answer a question.
@@ -144,9 +145,9 @@ A blocked row's "next step" can show the question itself, such as "Asks: Which a
 * Plan
 
 1. Done: prove Claude's timing (see [[*Claude Code]]).
-2. Choice questions for all three agents: read the waiting call from the transcript, show the form, answer with keys. Add the Pi extension that reports ~blocked~, through Robert's NixOS config.
+2. Choice questions for all three agents: read the waiting call from the transcript (done: ~question~ on the agent's view), show the form, answer with keys. Add the Pi extension that reports ~blocked~, through Robert's NixOS config.
 3. Approvals and plan approval: Claude's permission prompts and ExitPlanMode, then Codex's command and patch approvals.
-4. The overview row's question.
+4. Done: the overview row's question.
 5. Maybe: a Claude ~PermissionRequest~ hook that answers without keys.
 
 Forms (MCP elicitation) stay with the screen view. They are rare in Robert's sessions.
@@ -161,6 +162,5 @@ Robert decided on 2026-11-03:
 
 * Open questions
 
-- Does Codex 0.166 still write ~request_user_input~ as a ~function_call~ with its questions?
 - Do the dashboard's answer and ~moshi-hook~ get in each other's way? Both can answer a Claude dialog, and the first answer wins.
 - Codex's =n= and =ESC= end the turn. The form must never send them by accident.

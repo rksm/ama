@@ -7,6 +7,7 @@
 // server and the page.
 
 import type { AgentSummary } from "../ai/summary.ts";
+import type { PendingQuestion } from "../conversation/question.ts";
 import type { HerdrAgent, HerdrWorkspace, Snapshot } from "../herdr/client.ts";
 import type { ClosedList } from "./closed.ts";
 import { type Config, DEFAULT_CONFIG } from "./config.ts";
@@ -66,6 +67,15 @@ export interface Silence {
   stateChangeSeq: number;
 }
 
+/**
+ * The question that an agent waits on, read while Herdr's state was blocked
+ * at the status count `stateChangeSeq`. It holds while both stay.
+ */
+interface Asked {
+  stateChangeSeq: number;
+  question: PendingQuestion;
+}
+
 /** The saved part of the store: the summaries file. */
 export interface Saved {
   summaries: Record<string, StoredSummary>;
@@ -103,6 +113,8 @@ export interface AgentView {
   manualStatus: ManualStatus | null;
   /** Robert silenced the agent, and it did nothing since. */
   silenced: boolean;
+  /** The choice question that the blocked agent waits on, from its transcript. */
+  question: PendingQuestion | null;
   /** A pending close-and-cleanup. */
   cleanup: Cleanup | null;
   /** The agent did something after its summary ran. */
@@ -230,6 +242,8 @@ export class Store {
   private readonly lines: Map<string, StoredLine>;
   private readonly manualStatuses: Map<string, ManualStatus>;
   private readonly silences: Map<string, Silence>;
+  /** By summary key. The activity tracker reads them. */
+  private readonly questions = new Map<string, Asked>();
   /** Pending close-and-cleanups, by summary key. cleanup.ts keeps them. */
   private readonly cleanups = new Map<string, Cleanup>();
   /** Runs and failures, by summary key or line key. */
@@ -330,6 +344,34 @@ export class Store {
       upsert: [updated],
       remove: [],
     });
+  }
+
+  /**
+   * Sets the question that a blocked agent waits on, or null for none. A
+   * read that ends after the agent's status changed sets nothing.
+   */
+  setQuestion(
+    targetId: string,
+    agent: HerdrAgent,
+    question: PendingQuestion | null,
+  ): void {
+    const key = summaryKey(targetId, agent);
+    const view = this.entry(targetId).agents.get(agent.pane_id);
+    if (
+      !view ||
+      summaryKey(targetId, view.herdr) !== key ||
+      view.herdr.state_change_seq !== agent.state_change_seq ||
+      view.herdr.agent_status !== "blocked"
+    ) {
+      return;
+    }
+    if (question) {
+      this.questions.set(key, {
+        stateChangeSeq: agent.state_change_seq,
+        question,
+      });
+    } else this.questions.delete(key);
+    this.rebuild(key);
   }
 
   setSummary(key: string, summary: StoredSummary): void {
@@ -573,6 +615,15 @@ export class Store {
     ) {
       this.silences.delete(key);
     }
+    // A question ends when the agent stops waiting.
+    const asked = this.questions.get(key);
+    if (
+      asked &&
+      (herdr.agent_status !== "blocked" ||
+        herdr.state_change_seq !== asked.stateChangeSeq)
+    ) {
+      this.questions.delete(key);
+    }
     return {
       herdr,
       tabLabel: this.entry(targetId).tabs.get(herdr.tab_id) ?? null,
@@ -581,6 +632,7 @@ export class Store {
       summary,
       manualStatus: this.manualStatuses.get(key) ?? null,
       silenced: this.silences.has(key),
+      question: this.questions.get(key)?.question ?? null,
       cleanup: this.cleanups.get(key) ?? null,
       outdated: isOutdated(summary, lastActivity, herdr.state_change_seq),
       progress: this.progress.get(key) ?? null,

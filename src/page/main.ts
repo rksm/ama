@@ -2,6 +2,7 @@
 // Server-Sent Events, and renders the view of src/view/view.ts with the
 // filters of the one-off page. The filters also live in the page's URL.
 
+import type { PendingQuestion } from "../conversation/question.ts";
 import type { ClosePlan } from "../server/actions.ts";
 import type {
   AgentView,
@@ -241,6 +242,17 @@ function save(): void {
 const agentKey = (row: Row) =>
   `agent ${row.target.id}/${row.agent.herdr.pane_id}`;
 
+/**
+ * The question that a blocked agent waits on, in one line, such as "Asks:
+ * Which auth method should the API use? (1 more question)".
+ */
+function asks({ questions }: PendingQuestion): string {
+  const more = questions.length - 1;
+  const rest =
+    more === 0 ? "" : ` (${more} more question${more === 1 ? "" : "s"})`;
+  return `Asks: ${questions[0]?.question ?? ""}${rest}`;
+}
+
 function rowHtml(row: Row, group: string): string {
   const { herdr, progress, error, outdated } = row.agent;
   const stored = row.agent.summary;
@@ -263,7 +275,8 @@ function rowHtml(row: Row, group: string): string {
         outdated,
       )
     : `<span class="muted">not summarized</span>`;
-  const { cleanup } = row.agent;
+  const { question, cleanup } = row.agent;
+  const asked = question ? `<div>${fmt(asks(question))}</div>` : "";
   const failed = `${error ? `<div class="error">Refresh failed: ${esc(error)}</div>` : ""}${cleanup?.error ? `<div class="error">Cleanup check failed: ${esc(cleanup.error)}</div>` : ""}`;
   const cleaning = cleanup
     ? `<span class="tag" title="The agent closes once its cleanup is done">${cleanup.checking ? "checking cleanup" : "cleaning up"}</span>`
@@ -294,7 +307,7 @@ function rowHtml(row: Row, group: string): string {
     <td data-label="Pane" class="pane">${copyButton("copy-pane", id, "Copy pane ID", herdr.pane_id, `<code>${esc(herdr.pane_id)}</code>`)}${sessionLine}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}</td>
     <td data-label="What it works on">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}</td>
     <td data-label="Last activity" class="when">${date}${stale ? `<span class="tag">stale</span>` : ""}</td>
-    <td data-label="State and next step" class="note">${note}${failed}</td>
+    <td data-label="State and next step" class="note">${asked}${note}${failed}</td>
     <td data-label="Actions" class="actions">${iconButton("focus", "Focus this agent in Herdr", `data-act="focus" ${ids}`)} ${iconButton("prompt", answerOrPrompt, `data-act="open" ${ids}`)} ${iconButton("silence", "Silence this agent until it does something", `data-act="silence" ${ids}`)} ${iconButton("power", "Close this agent", `data-act="close" ${ids}`)}</td>
   </tr>`;
 }
