@@ -6,6 +6,7 @@ import {
   readPane,
   readRecentText,
   request,
+  revealAgent,
   subscribe,
   type Target,
 } from "./client.ts";
@@ -75,6 +76,22 @@ test("an error reply becomes a HerdrError", async () => {
   const error = await request(machine, "agent.read").catch((e) => e);
   expect(error).toBeInstanceOf(HerdrError);
   expect((error as HerdrError).code).toBe("not_found");
+});
+
+test("a reveal falls back to a focus only on a Herdr without agent.reveal", async () => {
+  const agent = `{"id":"x","result":{"type":"agent_info"}}`;
+  const unknown = `{"id":"x","error":{"code":"invalid_request","message":"unknown variant"}}`;
+  const missing = `{"id":"x","error":{"code":"agent_not_found","message":"no agent"}}`;
+  // A fake Herdr that answers agent.reveal with `reveal`, and agent.focus with `focus`.
+  const herdr = (reveal: string, focus: string) =>
+    fakeMachine(
+      `case "$request" in *'"agent.reveal"'*) echo '${reveal}';; *) echo '${focus}';; esac`,
+    );
+  await revealAgent(herdr(agent, missing), "w1:p1");
+  await revealAgent(herdr(unknown, agent), "w1:p1");
+  await expect(revealAgent(herdr(missing, agent), "w1:p1")).rejects.toThrow(
+    "agent_not_found",
+  );
 });
 
 test("a bridge that fails reports the last line of its stderr", async () => {

@@ -52,6 +52,7 @@ export interface ActionClient {
   sendKeys(target: Target, paneId: string, keys: string[]): Promise<void>;
   pasteText(target: Target, paneId: string, text: string): Promise<void>;
   focusAgent(target: Target, paneId: string): Promise<void>;
+  revealAgent(target: Target, paneId: string): Promise<void>;
   markUnread(target: Target, paneId: string): Promise<void>;
   snapshot(target: Target): Promise<LayoutSnapshot>;
   closePane(target: Target, paneId: string): Promise<void>;
@@ -157,9 +158,10 @@ export async function handleAgentRequest(
       text: await client.readPane(target, pane, source),
     }));
   }
+  // Only Focus switches a Herdr client that shows another machine.
   if (action === "focus")
     return callHerdr(async () => {
-      await client.focusAgent(target, pane);
+      await client.revealAgent(target, pane);
       await runFocusHook(store.getConfig().focusHook, target);
     });
   // A read agent stays where it is: the focus would only move Herdr's view.

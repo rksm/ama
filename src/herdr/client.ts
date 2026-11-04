@@ -227,6 +227,28 @@ export async function focusAgent(
 }
 
 /**
+ * Focuses the agent as focusAgent does, and asks every Herdr client of the
+ * agent's server to show it: a client that shows another machine switches
+ * to this one. An older Herdr rejects the unknown `agent.reveal` as an
+ * invalid request; it then gets `agent.focus`.
+ */
+export async function revealAgent(
+  target: Target,
+  paneId: string,
+): Promise<void> {
+  try {
+    expectType(
+      await request(target, "agent.reveal", { target: paneId }),
+      "agent_info",
+    );
+  } catch (error) {
+    if (!(error instanceof HerdrError && error.code === "invalid_request"))
+      throw error;
+    await focusAgent(target, paneId);
+  }
+}
+
+/**
  * Marks an idle agent unread: Herdr's state turns "done", as after a turn
  * that nobody has read. Herdr refuses an agent that is not idle.
  */

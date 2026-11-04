@@ -100,6 +100,9 @@ function setup() {
     async focusAgent(target, pane) {
       calls.push(["focus", target.id, pane]);
     },
+    async revealAgent(target, pane) {
+      calls.push(["reveal", target.id, pane]);
+    },
     async markUnread(target, pane) {
       calls.push(["unread", target.id, pane]);
     },
@@ -298,7 +301,9 @@ test("keys, focus, and the screen reach the agent", async () => {
   expect((await send("local/w1:p1/focus", {})).status).toBe(200);
   const screen = await send("local/w1:p1/screen", undefined, "GET");
   expect(screen.json).toEqual({ text: "Allow this command? (y/n)" });
-  expect(calls.map((c) => c[0])).toEqual(["keys", "focus", "screen"]);
+  // Focus asks Herdr to reveal the agent; only a read uses a plain focus.
+  expect(calls.map((c) => c[0])).toEqual(["keys", "reveal", "screen"]);
+  expect(calls[1]).toEqual(["reveal", "local", "w1:p1"]);
   expect(calls.at(-1)).toEqual(["screen", "local", "w1:p1", "visible"]);
   await send("local/w1:p1/screen?source=recent", undefined, "GET");
   expect(calls.at(-1)?.[3]).toBe("recent");
