@@ -374,11 +374,19 @@ describe("keepSelection", () => {
     expect(keepSelection(ROWS, without("agent 3", "agent 4"), "agent 4")).toBe(
       "group b",
     );
+    expect(keepSelection(ROWS, without("agent 1", "agent 2"), "agent 1")).toBe(
+      "group a",
+    );
   });
 
-  test("otherwise the row now at the old position takes it", () => {
+  test("otherwise the next agent of the group takes it, or its last agent", () => {
     expect(keepSelection(ROWS, without("agent 1"), "agent 1")).toBe("agent 2");
     expect(keepSelection(ROWS, without("agent 4"), "agent 4")).toBe("agent 3");
+    // Not the header of the next group.
+    expect(keepSelection(ROWS, without("agent 2"), "agent 2")).toBe("agent 1");
+  });
+
+  test("without the group, the row now at the old position takes it", () => {
     // The group went with its last agent.
     const lone = ROWS.slice(0, 5);
     expect(keepSelection(lone, ROWS.slice(0, 3), "agent 3")).toBe("agent 2");

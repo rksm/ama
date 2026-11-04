@@ -214,7 +214,7 @@ These rules hold on every page:
 
 *** The overview
 
-The overview's selected item is an agent row or a group header. The selection follows its agent through live updates. When its row disappears because Robert folded its group, the group header takes the selection. When the row disappears for another reason, the row now at its old place takes it. A selected group header has an outline instead of the bar.
+The overview's selected item is an agent row or a group header. The selection follows its agent through live updates. When its row disappears because Robert folded its group, the group header takes the selection. When the row disappears for another reason, the next agent of its group takes the selection, or else the group's last agent. Only when the group has no agents left does the row now at its old place take it. A selected group header has an outline instead of the bar.
 
 In the list:
 
