@@ -147,6 +147,11 @@ export const OVERVIEW = [
       { name: "last-row", label: "Last row", keys: ["M->", "End"] },
       { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
       { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+      {
+        name: "recenter",
+        label: "Scroll the row to the center, top, or bottom, in turn",
+        keys: ["C-l"],
+      },
     ],
   },
   {

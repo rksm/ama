@@ -67,6 +67,7 @@ import {
   moveSelection,
   openLinks,
   type Run,
+  recenter,
   select,
   selectedItem,
   shownItems,
@@ -1298,6 +1299,7 @@ const RUN: Run<typeof OVERVIEW> = {
   "last-row": () => moveSelection("last-row"),
   "page-down": () => moveSelection("page-down"),
   "page-up": () => moveSelection("page-up"),
+  recenter,
 
   "toggle-fold": () => foldGroup(),
   "toggle-fold-all": () => foldAll(),

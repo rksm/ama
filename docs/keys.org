@@ -61,9 +61,9 @@ Read from his settings, not tested:
 
 * Conflicts with the browser
 
-- The dashboard calls =preventDefault()= only for the keys it binds, and only where they apply. All other keys keep their browser meaning: =C-f= find, =C-l= address bar, =C-r= reload, =C-+= zoom, =C-c= copy, =C-a= select all, =M-←= back.
+- The dashboard calls =preventDefault()= only for the keys it binds, and only where they apply. All other keys keep their browser meaning: =C-f= find, =C-r= reload, =C-+= zoom, =C-c= copy, =C-a= select all, =M-←= back.
 - Most bindings are plain keys. No browser binds plain letters, and the page can stop Firefox's quick find on =/= (tested).
-- The bindings override these browser keys in the list: =C-p= (print), =C-v= (paste, which does nothing outside a text field), =C-s= (save page), =C-u= (view source), =C-x= (cut, nothing outside a text field), =C-g= (Firefox: find next), =M-v= (Firefox: View menu). In text fields, they keep their browser meaning. In the agent panel, =C-j= starts a new line and overrides Chrome's Downloads.
+- The bindings override these browser keys in the list: =C-p= (print), =C-v= (paste, which does nothing outside a text field), =C-s= (save page), =C-u= (view source), =C-x= (cut, nothing outside a text field), =C-l= (address bar, overview only), =C-g= (Firefox: find next), =M-v= (Firefox: View menu). In text fields, they keep their browser meaning. In the agent panel, =C-j= starts a new line and overrides Chrome's Downloads.
 - =C-n= is the only binding that a normal window holds back. Nothing frees it in Firefox. A Chrome app window frees it. So =C-n= is an extra name, and =n= and =↓= always work.
 - No binding uses a key that GNOME or one of Robert's extensions takes.
 
@@ -100,3 +100,5 @@ Robert took the recommendation on each question on 2026-11-02:
 On 2026-11-03 Robert chose =S= then =y=, =i=, or =d= to set the selected agent's status by hand: Needs you, In progress, or Done, the letters of the =t= chips. Plain =s= stays free. The Recently closed page got a palette entry only, without a key. The same day, Robert added =C-↓= and =C-↑= for the next and previous group header, next to =M-n= and =M-p=.
 
 Also on 2026-11-03, Robert settled the keys of the conversation page and the Recently closed page, as BRIEF.org's "Keyboard" section lists them. The conversation page selects blocks, as the overview selects rows, so =TAB= folds the selected block. On the Recently closed page, =k= asks before it forgets an entry, since Forget cannot be undone, and a move down past the last entry loads the next 100 entries.
+
+On 2026-11-04 Robert added =C-l= on the overview. As in Emacs, it scrolls the selected row to the center of the window, then to the top, then to the bottom. A move or a scroll in between starts the cycle again at the center. In the list, =C-l= no longer goes to the address bar. In a text field it still does.

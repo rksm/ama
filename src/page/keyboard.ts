@@ -222,6 +222,32 @@ export function moveSelection(how: Move): void {
   (document.activeElement as HTMLElement | null)?.blur();
 }
 
+/** Where C-l puts the selected item, one after the other. */
+const RECENTER = ["center", "start", "end"] as const;
+/** The last C-l: the selected item, the scroll position it left, and its place in RECENTER. */
+let recentered:
+  | { key: string | undefined; scrollY: number; step: number }
+  | undefined;
+
+/**
+ * Scrolls the selected item to the center of the window, at the next C-l to
+ * the top, then to the bottom, and around again, as C-l does in Emacs. The
+ * cycle goes on only while the selection and the scroll position are as the
+ * last C-l left them, so a move or a scroll in between starts it again at the
+ * center.
+ */
+export function recenter(): void {
+  const item = itemElements().find((el) => el.dataset.key === selected);
+  if (!item) return;
+  const last = recentered;
+  const step =
+    last && last.key === selected && last.scrollY === scrollY
+      ? (last.step + 1) % RECENTER.length
+      : 0;
+  item.scrollIntoView({ block: RECENTER[step] });
+  recentered = { key: selected, scrollY, step };
+}
+
 // ---------------------------------------------------------------------------
 // The help. It shows the page's table as it is when the help opens.
 

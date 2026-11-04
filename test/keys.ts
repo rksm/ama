@@ -212,6 +212,39 @@ test("M-n, M-p, C-↓, and C-↑ jump between group headers", async () => {
   expect(await selected()).toEqual([headers[0]]);
 });
 
+test("C-l scrolls the selected row to the center, the top, and the bottom, and after a move to the center again", async () => {
+  // A short window, and room below the table, so the row can reach each place.
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width: 900,
+    height: 250,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  try {
+    await js(`document.body.style.paddingBottom = "1000px"`);
+    await select((await rows())[2] ?? "");
+    /** Where the selected row is in the window, or else its top edge. */
+    const place = () =>
+      js<string>(`(() => {
+        const { top, bottom } = document.querySelector("#rows tr.selected").getBoundingClientRect();
+        const near = (a, b) => Math.abs(a - b) < 1;
+        if (near((top + bottom) / 2, innerHeight / 2)) return "center";
+        if (near(top, 0)) return "top";
+        if (near(bottom, innerHeight)) return "bottom";
+        return \`top at \${top}\`;
+      })()`);
+    for (const want of ["center", "top", "bottom", "center", "top"]) {
+      await press("C-l");
+      expect(await place()).toBe(want);
+    }
+    await press("n");
+    await press("C-l");
+    expect(await place()).toBe("center");
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
+});
+
 test("TAB folds the selected group, and S-TAB folds all, then unfolds all", async () => {
   await press("n");
   await press("TAB");

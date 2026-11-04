@@ -226,6 +226,7 @@ In the list:
 | =N=, =P=                             | next or previous agent that waits for Robert: Blocked or Needs you                                                    |
 | =M-<=, =M->=, =Home=, =End=          | first or last row                                                                                                     |
 | =C-v=, =M-v=, =PgDn=, =PgUp=         | one screen down or up                                                                                                 |
+| =C-l=                                | scroll the selected row to the center, then the top, then the bottom. A move or scroll in between restarts the cycle  |
 | =TAB=                                | fold or unfold the selected group. On an agent row, fold its group and select the header                              |
 | =S-TAB=                              | fold all groups, or unfold all when all are folded                                                                    |
 | =←=, =→=                             | fold or unfold. On an agent row, =←= selects its group header                                                         |
