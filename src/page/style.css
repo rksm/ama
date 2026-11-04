@@ -14,6 +14,9 @@
   --working-bg: #e0eefa;
   --waiting: #a35d00;
   --waiting-bg: #fbeed9;
+  /* Herdr's yellow for a working agent, for the badge in group headers. The
+     Working status keeps --working. */
+  --herdr-working: #7d6b00;
   --progress: #6a4fc4;
   --progress-bg: #ece7fa;
   --done: #2e7d4f;
@@ -59,6 +62,7 @@
     --working-bg: #1b3348;
     --waiting: #f2b866;
     --waiting-bg: #47331a;
+    --herdr-working: #e8d44d;
     --progress: #b9a6ff;
     --progress-bg: #312a4d;
     --done: #7fd6a0;
@@ -93,6 +97,7 @@
   --working-bg: #1b3348;
   --waiting: #f2b866;
   --waiting-bg: #47331a;
+  --herdr-working: #e8d44d;
   --progress: #b9a6ff;
   --progress-bg: #312a4d;
   --done: #7fd6a0;
@@ -532,17 +537,31 @@ button.badge:hover {
   padding: 0 5px;
   margin-left: 4px;
 }
-/* Herdr's "done": a turn that nobody has read since. It stands out, as an unread mail does. */
-.tag.unread {
-  color: var(--accent);
+/* Herdr's states that want a look, in Herdr's colors: unread (Herdr's
+   "done") in rows and group headers, blocked and working in group headers.
+   They stand out, as an unread mail does. */
+.tag.unread,
+.tag.blocked,
+.tag.working {
   border-color: currentColor;
   font-weight: 600;
 }
-.tag.unread::before {
+.tag.unread::before,
+.tag.blocked::before,
+.tag.working::before {
   content: "● ";
 }
+.tag.unread {
+  color: var(--accent);
+}
+.tag.blocked {
+  color: var(--blocked);
+}
+.tag.working {
+  color: var(--herdr-working);
+}
 /* After a group's name, as far from it as the counts. */
-tr.group .tag.unread {
+tr.group .group-toggle + .tag {
   margin-left: 8px;
 }
 .note .links {

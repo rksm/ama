@@ -333,26 +333,40 @@ function groupHtml(
   { key, label, rows, date }: RowGroup,
   open: boolean,
 ): string {
+  // Herdr's states that want a look, as badges in Herdr's colors right after
+  // the group's name, so a folded group shows them too. Each counts the
+  // group's agents in that state. The gray counts leave out Blocked and
+  // Working, which the badges show.
+  const inHerdr = (state: string) =>
+    rows.filter((r) => r.agent.herdr.agent_status === state).length;
+  const herdrStates = [
+    ["blocked", inHerdr("blocked"), "waits at a dialog in Herdr"],
+    ["working", inHerdr("working"), "runs a turn"],
+    ["unread", countUnread(rows), "finished a turn that nobody has read since"],
+  ] as const;
+  const badges = herdrStates
+    .map(([state, count, what]) =>
+      count
+        ? `<span class="tag ${state}" title="${count === 1 ? "An agent" : `${count} agents`} of this group ${what}">${count} ${state}</span>`
+        : "",
+    )
+    .join("");
   const counts = Object.entries(countStatuses(rows))
-    .filter(([, n]) => n)
+    .filter(([s, n]) => n && s !== "blocked" && s !== "working")
     .map(([s, n]) => `${n} ${STATUS[s as Status].label.toLowerCase()}`)
     .join(", ");
-  // The unread tag of the rows, with their number, so a folded group shows it too.
-  const unread = countUnread(rows);
-  const unreadTag = unread
-    ? `<span class="tag unread" title="${unread === 1 ? "An agent" : `${unread} agents`} of this group finished a turn that nobody has read since">${unread} unread</span>`
-    : "";
   const last =
     date === null
       ? ""
-      : ` · <span title="${esc(when(date))}">last activity ${age(date, Date.now())}</span>`;
+      : `<span title="${esc(when(date))}">last activity ${age(date, Date.now())}</span>`;
+  const meta = [counts, last].filter(Boolean).join(" · ");
   // The group's first status in the status order colors the bar on its left.
   const first = rows.reduce(
     (a, r) => (STATUS[r.status].order < STATUS[a].order ? r.status : a),
     rows[0]?.status ?? "unsummarized",
   );
   const toggle = `<button type="button" class="group-toggle" data-act="toggle" data-id="${esc(key)}" aria-expanded="${open}" title="Collapse or expand. Alt-click: all groups.">${esc(label)}</button>`;
-  return `<tr class="group" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="7"><span class="mark s-${first}" aria-hidden="true"></span>${toggle}${unreadTag}<span class="meta">${counts}${last}</span>${view.group === "workspace" ? workspaceHtml(rows[0]) : ""}</td></tr>`;
+  return `<tr class="group" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="7"><span class="mark s-${first}" aria-hidden="true"></span>${toggle}${badges}<span class="meta">${meta}</span>${view.group === "workspace" ? workspaceHtml(rows[0]) : ""}</td></tr>`;
 }
 
 /** The workspace's buttons New agent and Silence, its progress mark, and its AI line, in its group header. */

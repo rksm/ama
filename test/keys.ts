@@ -676,6 +676,28 @@ test("config.yaml's keys rebind the overview without a reload", async () => {
 
 // Sets statuses by hand, so it runs after the tests that expect none. It
 // ends the silences again: the last test expects all four stand-ins.
+test("a group header shows Herdr's blocked and working in badges, and its counts leave them out", async () => {
+  const header = async (pane: string) => {
+    const group = await js<string>(
+      `document.querySelector('${rowOf(pane)}').dataset.group`,
+    );
+    return `tr.group[data-group="${group}"]`;
+  };
+  const frontend = await header(pane.blocked);
+  expect(await text(`${frontend} .tag.blocked`)).toBe("1 blocked");
+  expect(await text(`${frontend} .meta`)).not.toContain("blocked");
+
+  const backend = await header(pane.other);
+  await session.reportAgent(pane.other, "omp", "working");
+  try {
+    await until(`!!document.querySelector('${backend} .tag.working')`);
+    expect(await text(`${backend} .tag.working`)).toBe("1 working");
+  } finally {
+    await session.reportAgent(pane.other, "omp", "idle");
+  }
+  await until(`!document.querySelector('${backend} .tag.working')`);
+});
+
 test("S u marks an agent unread, and t r shows only the unread agents", async () => {
   const unread = `${rowOf(pane.idle)} .tag.unread`;
   // Earlier tests may leave an agent unread. f focuses it in Herdr, which marks it read.
