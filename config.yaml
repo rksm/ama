@@ -36,6 +36,9 @@ reply:
   # none, low, medium, or high. pi: off, minimal, low, medium, high, xhigh,
   # or max.
   effort: medium
+  # Optional: Codex's fast mode, service_tier=fast, true or false. Only codex
+  # takes it. Off when missing.
+  # fast: true
   # The instructions, as the system prompt. codex has none, so there they
   # start the prompt. The message after them holds what the dashboard knows
   # about the agent: its program, folder, terminal title, Herdr state,

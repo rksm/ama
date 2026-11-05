@@ -45,6 +45,8 @@ export interface ReplyOptions {
   model: string;
   /** One of the harness's REPLY_EFFORTS. */
   effort: string;
+  /** Codex's fast mode, service_tier=fast. Only codex takes it. */
+  fast: boolean;
   /** The instructions. The message with what the dashboard knows about the agent follows them. */
   prompt: string;
 }
@@ -54,6 +56,7 @@ export const DEFAULT_REPLY: ReplyOptions = {
   harness: "claude",
   model: "haiku",
   effort: "medium",
+  fast: false,
   prompt: `You write the next prompt that Robert sends to one of his coding agents. Robert runs many coding agents in Herdr, a terminal multiplexer, and watches them on a dashboard. The message holds what the dashboard knows about one agent: its summary, which can be outdated, and its recent messages, which are current.
 
 Write the reply that moves the work forward: answer the agent's question, approve or turn down what it proposes, or give it the next step.
@@ -79,7 +82,7 @@ export async function writeReply(
   signal?: AbortSignal,
 ): Promise<string> {
   const message = replyPrompt(input);
-  const { model, effort, prompt } = options;
+  const { model, effort, fast, prompt } = options;
   switch (options.harness) {
     case "claude": {
       const { stdout, stderr } = await run(
@@ -110,7 +113,7 @@ export async function writeReply(
       const output = await runCodex(
         `${prompt}\n\n${message}`,
         CODEX_SCHEMA,
-        { model, effort: effort as Effort, fast: false },
+        { model, effort: effort as Effort, fast },
         signal,
       );
       const reply = (output as { reply?: unknown } | null)?.reply;

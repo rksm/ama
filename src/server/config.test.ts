@@ -84,15 +84,19 @@ test("a bad summaries value is refused with each problem", () => {
   );
 });
 
-test("the reply section sets the harness, the model, the effort, and the prompt", () => {
+test("the reply section sets the harness, the model, the effort, fast mode, and the prompt", () => {
   const text =
     "reply:\n  harness: pi\n  model: anthropic/claude-haiku-4-5\n  effort: off\n  prompt: |\n    Answer in German.\n    Keep it short.\n";
   expect(parseConfig(text).reply).toEqual({
     harness: "pi",
     model: "anthropic/claude-haiku-4-5",
     effort: "off",
+    fast: false,
     prompt: "Answer in German.\nKeep it short.",
   });
+  expect(
+    parseConfig("reply:\n  harness: codex\n  fast: true\n").reply.fast,
+  ).toBe(true);
   // A missing key keeps its default.
   expect(parseConfig("reply:\n  effort: high\n").reply).toEqual({
     ...DEFAULT_CONFIG.reply,
@@ -104,10 +108,13 @@ test("the reply section sets the harness, the model, the effort, and the prompt"
 test("a bad reply value is refused with each problem, and the effort must fit the harness", () => {
   expect(() =>
     parseConfig(
-      "reply:\n  harness: grok\n  model: ''\n  prompt: 3\n  fast: true\n",
+      "reply:\n  harness: grok\n  model: ''\n  prompt: 3\n  fast: yes\n  speed: 1\n",
     ),
   ).toThrow(
-    'reply.harness must be claude, codex, pi, not "grok"; reply.model must be text; reply.prompt must be text; unknown key "reply.fast"',
+    'reply.harness must be claude, codex, pi, not "grok"; reply.model must be text; reply.prompt must be text; reply.fast must be true or false; unknown key "reply.speed"',
+  );
+  expect(() => parseConfig("reply:\n  fast: true\n")).toThrow(
+    "reply.fast works only for codex, not claude",
   );
   // Claude's default effort, medium, is one that Codex takes too, but "none" is not Claude's.
   expect(parseConfig("reply:\n  harness: codex\n").reply.effort).toBe("medium");

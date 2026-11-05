@@ -179,7 +179,8 @@ function parseSummaries(
 
 /**
  * The reply section. A missing key keeps its default. The effort must be
- * one that the harness takes, so a new harness needs a fitting effort too.
+ * one that the harness takes, so a new harness needs a fitting effort too,
+ * and fast mode only codex takes.
  */
 function parseReply(value: unknown, problems: string[]): ReplyOptions {
   const reply = { ...DEFAULT_REPLY };
@@ -198,6 +199,9 @@ function parseReply(value: unknown, problems: string[]): ReplyOptions {
     } else if (key === "model" || key === "effort" || key === "prompt") {
       if (typeof v === "string" && v.trim()) reply[key] = v.trim();
       else problems.push(`reply.${key} must be text`);
+    } else if (key === "fast") {
+      if (typeof v === "boolean") reply.fast = v;
+      else problems.push("reply.fast must be true or false");
     } else {
       problems.push(`unknown key "reply.${key}"`);
     }
@@ -207,6 +211,8 @@ function parseReply(value: unknown, problems: string[]): ReplyOptions {
     problems.push(
       `reply.effort must be ${efforts.join(", ")} for ${reply.harness}, not ${JSON.stringify(reply.effort)}`,
     );
+  if (reply.fast && reply.harness !== "codex")
+    problems.push(`reply.fast works only for codex, not ${reply.harness}`);
   return reply;
 }
 

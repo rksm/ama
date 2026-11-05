@@ -171,6 +171,7 @@ Robert's settings live in =config.yaml= in the project's root. Git tracks it, wi
 | ~reply.harness~ | ~claude~, ~codex~, or ~pi~ | ~claude~ | The program that writes the recommended reply of the conversation page's prompt box (see [[*Agent actions]]). |
 | ~reply.model~ | a model name | ~haiku~ | The model, by the harness's name for it. |
 | ~reply.effort~ | an effort that the harness takes: for ~claude~ ~low~, ~medium~, ~high~, ~xhigh~, or ~max~, for ~codex~ ~none~, ~low~, ~medium~, or ~high~, for ~pi~ ~off~, ~minimal~, ~low~, ~medium~, ~high~, ~xhigh~, or ~max~ | ~medium~ | The reasoning effort. |
+| ~reply.fast~ | ~true~ or ~false~, only for ~codex~ | ~false~ | Codex's fast mode, ~service_tier=fast~, as for the summaries. |
 | ~reply.prompt~ | text | the instructions in =src/ai/reply.ts= | The instructions: the system prompt, or for ~codex~, which takes none, the start of the prompt. The message with what the dashboard knows about the agent follows them. |
 | ~auto-summaries.on-at-start~ | ~true~ or ~false~ | ~false~ | Whether the "auto" switch is on when the server starts (see [[*AI summaries]]). The server reads this key only at start. |
 | ~auto-summaries.delay~ | a whole number of seconds | ~30~ | How long after an agent starts or ends a turn its automatic summary runs (see [[*AI summaries]]). |
