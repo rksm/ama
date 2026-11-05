@@ -1074,12 +1074,14 @@ export function findTranscript(session: AgentSession): string | null {
  * system line ends the attach. Bookkeeping lines do not count. See
  * BRIEF.org, "Agent sessions and transcripts".
  * lessismore: one attach only, not an attach from inside an attached
- * session. A return shows only at the own session's next line. A stream
- * that reconnects after an attach or a return resumes its old offset in the
- * other file, which the line check refuses unless the offset happens to
- * start a line there. A summary stays until it is outdated, which an attach
- * alone does not make it. Revisit when Robert attaches to a session from
- * inside another, or a page or a summary shows the wrong session.
+ * session. Without the job's state file, the lookup stays on the own
+ * session, as before. A return shows only at the own session's next line.
+ * A stream that reconnects after an attach or a return resumes its old
+ * offset in the other file, which the line check refuses unless the offset
+ * happens to start a line there. A summary stays until it is outdated,
+ * which an attach alone does not make it. Revisit when Robert attaches to
+ * a session from inside another, a Claude update moves the job state, or a
+ * page or a summary shows the wrong session.
  */
 const CLAUDE_ATTACH = `attach_line=$(tail -c ${64 * 1024} "$f" | LC_ALL=C grep -a -E '"type":"(user|assistant|system)"' | tail -n 1)
 case $attach_line in
