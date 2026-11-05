@@ -3,6 +3,7 @@
 // the live stream brings an entry that records each one.
 
 import type { Entry } from "../conversation/entries.ts";
+import { splitPlaceholders } from "../view/images.ts";
 import type { Prompt } from "./agent-panel.ts";
 
 /**
@@ -24,23 +25,34 @@ export function unrecorded(sent: Prompt[], arrived: Entry[]): Prompt[] {
 /**
  * Whether an entry records a sent prompt. A prompt entry records it, and so
  * does the "command" context of a built-in command that the agent's program
- * runs itself, such as Claude Code's /fork. The agents put their marks of a
- * prompt's images in front of its text: Claude Code and Codex "[Image #1]",
- * and Pi the image's path. So a sent prompt with images only ends a prompt
- * entry's text, and one of images alone matches the next prompt entry.
+ * runs itself, such as Claude Code's /fork. The agents mark a prompt's
+ * images in its text in their own way: Claude Code and Codex with their own
+ * numbers, such as "[Image #4]", and Pi with the image's path. So a prompt
+ * compares without its image marks.
  */
 function records(entry: Entry, prompt: Prompt): boolean {
-  const text = spaced(prompt.text);
   if (entry.kind === "context") {
-    return entry.label === "command" && spaced(entry.text) === text;
+    return (
+      entry.label === "command" && spaced(entry.text) === spaced(prompt.text)
+    );
   }
   if (entry.kind !== "prompt") return false;
-  return prompt.images.length
-    ? spaced(entry.text).endsWith(text)
-    : spaced(entry.text) === text;
+  return withoutMarks(entry.text) === withoutMarks(prompt.text);
 }
 
 /** The text with each run of whitespace as one space. */
 function spaced(text: string): string {
   return text.replace(/\s+/g, " ");
+}
+
+/** The text without image marks: placeholders, and words that are absolute paths of images. */
+function withoutMarks(text: string): string {
+  const words = splitPlaceholders(text)
+    .filter((part) => typeof part === "string")
+    .join(" ")
+    .split(/\s+/);
+  return words
+    .filter((word) => !/^\/\S*\.(png|jpe?g|gif|webp)$/i.test(word))
+    .join(" ")
+    .trim();
 }

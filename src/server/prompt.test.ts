@@ -18,7 +18,7 @@ import {
   type Target,
 } from "../herdr/client.ts";
 import type { ActionClient } from "./actions.ts";
-import { readPrompt, saveImages, sendPrompt } from "./prompt.ts";
+import { promptParts, readPrompt, saveImages, sendPrompt } from "./prompt.ts";
 import { Store } from "./state.ts";
 
 const local: Target = { id: "local", label: "storm", ssh: null };
@@ -117,7 +117,49 @@ test("a prompt without images reaches the agent as one agent.prompt, on this mac
   ]);
 });
 
-test("each image goes first as its own pasted path, then the text after a space", async () => {
+test("each image goes in its placeholder's place as its own pasted path, and Enter follows a last image", async () => {
+  const { calls, send } = setup();
+  const images = [dataUrl(PNG), dataUrl(GIF, "image/gif")];
+  const text = "Before [Image #2] middle [Image #1] end";
+  expect((await send("local/w1:p1", { text, images })).status).toBe(200);
+  const second = calls[1]?.[3] as string;
+  const first = calls[3]?.[3] as string;
+  expect(calls).toEqual([
+    ["paste", "local", "w1:p1", "Before "],
+    ["paste", "local", "w1:p1", second],
+    ["paste", "local", "w1:p1", " middle "],
+    ["paste", "local", "w1:p1", first],
+    ["prompt", "local", "w1:p1", " end"],
+  ]);
+  expect(readFileSync(first)).toEqual(PNG);
+  expect(readFileSync(second)).toEqual(GIF);
+
+  calls.length = 0;
+  await send("local/w1:p1", { text: "Look:[Image #1]", images: [images[0]] });
+  expect(calls.map((call) => call[0])).toEqual(["paste", "paste", "keys"]);
+  expect(calls[0]?.[3]).toBe("Look: ");
+});
+
+test("a prompt's pastes: text cut at the placeholders of its images, with a space next to each image", () => {
+  expect(promptParts("a[Image #1]b [Image #2]", 2)).toEqual([
+    { text: "a " },
+    { image: 0 },
+    { text: " b " },
+    { image: 1 },
+  ]);
+  // A placeholder of no image is text, and text of only spaces goes.
+  expect(promptParts("[Image #1] [Image #3] x", 1)).toEqual([
+    { image: 0 },
+    { text: " [Image #3] x" },
+  ]);
+  expect(promptParts("[Image #1] [Image #1]", 1)).toEqual([
+    { image: 0 },
+    { image: 0 },
+  ]);
+  expect(promptParts("just text", 0)).toEqual([{ text: "just text" }]);
+});
+
+test("an image that no placeholder marks goes first as its own pasted path, then the text after a space", async () => {
   const { calls, folder, send } = setup();
   const images = [dataUrl(PNG), dataUrl(GIF, "image/gif")];
   const sent = await send("local/w1:p1", { text: "What broke?", images });

@@ -9,8 +9,11 @@
 // keyboard.ts), and C-g opens the prompt in $EDITOR on the server's machine
 // through edit().
 // A "/" or "$" in the box completes the agent's commands (command-menu.ts).
-// Images pasted or dropped into the box show as thumbnails above it, stay
-// with the draft in IndexedDB, and go with the prompt.
+// An image pasted or dropped into the box goes into the text as a
+// placeholder, such as "[Image #1]", at the cursor, as in Claude Code and
+// Codex, and shows as a thumbnail above the box. The image itself waits in
+// IndexedDB with the draft, and goes with the prompt in its placeholder's
+// place (src/view/images.ts).
 // While the agent is blocked on a choice question from its transcript, it
 // shows the question form (question-form.ts). For any other dialog, and on
 // "Show terminal", it shows the answer view: the pane's visible text, key
@@ -22,6 +25,12 @@ import type { PendingQuestion } from "../conversation/question.ts";
 import type { AgentStatus } from "../herdr/client.ts";
 import type { Answer } from "../server/answer.ts";
 import type { AgentCommand } from "../server/programs.ts";
+import {
+  placeholder,
+  placeholderNumbers,
+  placeImages,
+  withoutPlaceholder,
+} from "../view/images.ts";
 import { renderAnsi } from "./ansi.ts";
 import { createCommandMenu } from "./command-menu.ts";
 import { ICONS, iconButton } from "./html.ts";
@@ -96,23 +105,39 @@ function saveDraft(key: string, text: string): void {
 }
 
 /**
- * The draft's images, as data URLs, live in IndexedDB under the same key as
- * its text: an image can take megabytes, more than localStorage holds.
- * IndexedDB sends other tabs no storage event, so each change tells them
- * through IMAGES_CHANNEL.
+ * The draft's images live in IndexedDB under the same key as its text: an
+ * image can take megabytes, more than localStorage holds. IndexedDB sends
+ * other tabs no storage event, so each change tells them through
+ * IMAGES_CHANNEL.
  */
 let imageDb: Promise<IDBDatabase> | undefined;
 const IMAGES_CHANNEL = "herdr-dashboard-images";
 
 /**
+ * A draft's image: its number in its placeholder, and its data URL. A
+ * removed placeholder leaves its image here, so undo can bring it back. A
+ * sent prompt takes away the images that the draft no longer names.
+ */
+interface DraftImage {
+  n: number;
+  url: string;
+}
+
+const isDraftImage = (value: unknown): value is DraftImage =>
+  typeof (value as DraftImage)?.n === "number" &&
+  typeof (value as DraftImage)?.url === "string";
+
+/**
  * Changes an agent's draft images in one transaction, so that changes from
  * two tabs keep each other's. Resolves with the new list once it is stored.
- * A change that returns the same list only reads it.
+ * A change that returns the same list only reads it. Images stored before
+ * the placeholders, as bare data URLs, are left out, since no text names
+ * them.
  */
 async function changeImages(
   key: string,
-  change: (list: string[]) => string[],
-): Promise<string[]> {
+  change: (list: DraftImage[]) => DraftImage[],
+): Promise<DraftImage[]> {
   imageDb ??= new Promise((resolve, reject) => {
     const open = indexedDB.open("herdr-dashboard", 1);
     open.onupgradeneeded = () => open.result.createObjectStore("images");
@@ -121,12 +146,13 @@ async function changeImages(
   });
   const transaction = (await imageDb).transaction("images", "readwrite");
   const store = transaction.objectStore("images");
-  let next: string[] = [];
+  let next: DraftImage[] = [];
   const get = store.get(key);
   get.onsuccess = () => {
-    const list: string[] = get.result ?? [];
+    const stored: unknown[] = Array.isArray(get.result) ? get.result : [];
+    const list = stored.filter(isDraftImage);
     next = change(list);
-    if (next === list) return;
+    if (next === list && list.length === stored.length) return;
     if (next.length) store.put(next, key);
     else store.delete(key);
   };
@@ -315,7 +341,11 @@ export function createAgentPanel(options: {
   /** The box shows a draft that open() loaded. Its next focus selects it, so typing replaces it. */
   let selectDraft = false;
   /** The draft images of the agent that the panel shows, as stored. */
-  let images: string[] = [];
+  let images: DraftImage[] = [];
+  /** The images that the thumbnails show, in the order of their placeholders. */
+  let shown: DraftImage[] = [];
+  /** Images that a paste or a drop is still reading or storing. A send waits for them. */
+  let reading: Promise<unknown> = Promise.resolve();
   /** Agents with a prompt on its way. A prompt runs code, so their Send button waits until it arrives. */
   const sending = new Set<string>();
   /** Counts screen reads. Over SSH their replies can arrive out of order. */
@@ -354,6 +384,8 @@ export function createAgentPanel(options: {
     // Also learns of OverType's own edits, such as a continued list.
     onChange: (value) => {
       if (agent) saveDraft(agentKey(), value);
+      // The editor calls this once while it starts, before promptBox is set.
+      showImages(value);
     },
   }) as [OverTypeInstance];
   // OverType binds C-b, C-i, C-k, C-[, C-], C-S-7, and C-S-8 to Markdown
@@ -397,16 +429,39 @@ export function createAgentPanel(options: {
       if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) e.stopPropagation();
     });
 
-  // An image pasted or dropped into the box joins the prompt's images, not
-  // its text. Text pastes and drops as before. OverType's own fileUpload
-  // option would put placeholders into the text.
+  // An image pasted or dropped into the box goes in as a placeholder at the
+  // cursor, and waits in the draft's images under the placeholder's number.
+  // Text pastes and drops as before. OverType's own fileUpload option would
+  // put Markdown links in.
   function takeImages(e: Event, data: DataTransfer | null): void {
     const files = [...(data?.files ?? [])].filter((file) =>
       IMAGE_TYPES.has(file.type),
     );
     if (!files.length) return;
     e.preventDefault();
-    void addImages(files);
+    const key = agentKey();
+    // A number that no stored image and no placeholder has yet.
+    const first =
+      Math.max(
+        0,
+        ...images.map((image) => image.n),
+        ...placeholderNumbers(promptBox.value),
+      ) + 1;
+    const numbers = files.map((_, i) => first + i);
+    insertPlaceholders(numbers);
+    // Neither step rejects, so a send can always wait for them.
+    const read = Promise.all(files.map(dataUrl)).then(
+      (urls) =>
+        updateImages(key, (list) => [
+          ...list,
+          ...numbers.map((n, i) => ({ n, url: urls[i] ?? "" })),
+        ]),
+      (err) => {
+        if (agentKey() === key)
+          result.textContent = `Could not read the image: ${err}`;
+      },
+    );
+    reading = Promise.all([reading, read]);
   }
   promptBox.addEventListener("paste", (e) => takeImages(e, e.clipboardData));
   promptBox.addEventListener("drop", (e) => takeImages(e, e.dataTransfer));
@@ -417,11 +472,22 @@ export function createAgentPanel(options: {
     if (e.dataTransfer?.types.includes("Files")) e.preventDefault();
   });
 
-  /** Adds images to the prompt of the agent that the panel shows. */
-  async function addImages(files: File[]): Promise<void> {
-    const key = agentKey();
-    const urls = await Promise.all(files.map(dataUrl));
-    await updateImages(key, (list) => [...list, ...urls]);
+  /**
+   * Types the placeholders at the cursor, apart from the words around them,
+   * and a space after them to go on typing, as Claude Code and Codex do.
+   */
+  function insertPlaceholders(numbers: number[]): void {
+    // A drop can come while the box has no focus, and its first focus
+    // would select a loaded draft, which the placeholders would replace.
+    selectDraft = false;
+    promptBox.focus();
+    const { value, selectionStart: start, selectionEnd: end } = promptBox;
+    const before = start > 0 && /\S/.test(value[start - 1] ?? "") ? " " : "";
+    const after = /\s/.test(value[end] ?? "") ? "" : " ";
+    const text = numbers.map(placeholder).join(" ");
+    // insertText keeps the box's undo history and sends the input event
+    // that OverType redraws on.
+    document.execCommand("insertText", false, `${before}${text}${after}`);
   }
 
   /**
@@ -431,46 +497,69 @@ export function createAgentPanel(options: {
    */
   async function updateImages(
     key: string,
-    change?: (list: string[]) => string[],
+    change?: (list: DraftImage[]) => DraftImage[],
   ): Promise<void> {
     try {
       const list = await changeImages(key, change ?? ((list) => list));
       if (change) imagesChannel.postMessage(key);
-      if (agentKey() === key) showImages(list);
+      if (agentKey() === key) {
+        images = list;
+        showImages(promptBox.value);
+      }
     } catch (err) {
       if (agentKey() === key)
         result.textContent = `Could not read or store the images: ${err}`;
     }
   }
 
-  /** Shows the images of the agent's prompt as thumbnails. Only their buttons remove them: no key does. */
-  function showImages(list: string[]): void {
-    images = list;
+  /**
+   * Shows the stored images that the box's text names in its placeholders
+   * as thumbnails, in their order. It redraws only when they change, so
+   * typing does not decode the images again.
+   */
+  function showImages(text: string): void {
+    const byNumber = new Map(images.map((image) => [image.n, image]));
+    const next = [...new Set(placeholderNumbers(text))].flatMap(
+      (n) => byNumber.get(n) ?? [],
+    );
+    if (next.length === shown.length && next.every((x, i) => x === shown[i]))
+      return;
+    shown = next;
     imageRow.replaceChildren(
-      ...list.map((url, i) => {
+      ...next.map(({ n, url }) => {
         const item = document.createElement("span");
         item.className = "prompt-image";
         item.innerHTML = iconButton(
           "close",
-          "Remove image",
-          `data-index="${i}"`,
+          `Remove image #${n}`,
+          `data-n="${n}"`,
         );
         const img = document.createElement("img");
         img.src = url;
-        img.alt = `Image ${i + 1}`;
-        item.prepend(img);
+        img.alt = placeholder(n);
+        img.title = placeholder(n);
+        const label = document.createElement("span");
+        label.className = "number";
+        label.textContent = `#${n}`;
+        item.prepend(img, label);
         return item;
       }),
     );
   }
+  // A thumbnail's button takes its placeholders out of the text, as the
+  // keys that delete them do.
   imageRow.addEventListener("click", (e) => {
     const button = (e.target as Element).closest<HTMLElement>("button");
     if (!button) return;
-    const index = Number(button.dataset.index);
-    void updateImages(agentKey(), (list) => list.toSpliced(index, 1));
+    editor.setValue(
+      withoutPlaceholder(promptBox.value, Number(button.dataset.n)),
+    );
     // The removed button may have had the focus, and typing goes on in the
     // box. On a touch screen, the box would bring up the keyboard.
-    if (!touch) promptBox.focus();
+    if (!touch) {
+      selectDraft = false;
+      promptBox.focus();
+    }
   });
 
   /** OverType takes the box's limit in pixels, so the limit follows the window. */
@@ -614,27 +703,40 @@ export function createAgentPanel(options: {
     const key = agentKey();
     if (editing === key) return echo(EDITING, true);
     if (!agent || sending.has(key)) return;
-    const prompt = { text: promptBox.value, images };
-    if (!prompt.text.trim() && !prompt.images.length) return;
     const { machine, pane } = agent;
     sending.add(key);
     sendButton.disabled = true;
+    // A pasted image may still be on its way into the draft's images.
+    await reading;
+    const typed = promptBox.value;
+    const prompt = placeImages(
+      typed,
+      new Map(images.map(({ n, url }) => [n, url])),
+    );
+    // Meanwhile the panel may have moved to another agent.
+    if (agentKey() !== key || (!prompt.text.trim() && !prompt.images.length)) {
+      sending.delete(key);
+      sendButton.disabled = sending.has(agentKey());
+      return;
+    }
     const sent = act(machine, pane, "prompt", prompt);
     options.onPrompt?.(prompt, sent);
     const error = await sent;
     sending.delete(key);
     sendButton.disabled = sending.has(agentKey());
-    // Keep anything typed or added while the prompt was on its way.
-    if (!error && loadDraft(key) === prompt.text) saveDraft(key, "");
-    const sentImages = (list: string[]) =>
-      list.length === prompt.images.length &&
-      list.every((url, i) => url === prompt.images[i]);
-    if (!error && prompt.images.length)
-      void updateImages(key, (list) => (sentImages(list) ? [] : list));
+    // Keep anything typed or added while the prompt was on its way, and the
+    // images that it names.
+    if (!error && loadDraft(key) === typed) saveDraft(key, "");
     if (!error && agentKey() === key) {
-      if (promptBox.value === prompt.text) editor.setValue("");
+      if (promptBox.value === typed) editor.setValue("");
       markSent(true);
     }
+    if (!error)
+      void updateImages(key, (list) => {
+        const named = new Set(placeholderNumbers(loadDraft(key)));
+        const kept = list.filter((image) => named.has(image.n));
+        return kept.length === list.length ? list : kept;
+      });
     showResult(key, pane, error, "");
   });
 
@@ -650,7 +752,8 @@ export function createAgentPanel(options: {
       const draft = agent ? loadDraft(agentKey()) : "";
       editor.setValue(draft);
       selectDraft = draft !== "";
-      showImages([]);
+      images = [];
+      showImages(promptBox.value);
       if (agent) void updateImages(agentKey());
       commandMenu.reset();
       promptBox.readOnly = editing === agentKey();

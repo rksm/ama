@@ -43,6 +43,7 @@ Tools belong in `flake.nix`. `package.json` holds only libraries and type packag
 - `src/main.ts`: the entry point. Without a command, it reads the server flags and their environment variables and starts the server. The commands `agents`, `refresh`, and `closed` run the CLI in `src/cli.ts`.
 - `src/view/view.ts`: the view. See [The view, the API, and the CLI](#the-view-the-api-and-the-cli).
 - `src/view/closed.ts`: what the server, the page, and the CLI share about the closed agents: the query parameters of `GET /api/closed` and their checks, its JSON, and the day groups.
+- `src/view/images.ts`: the placeholders such as `[Image #1]` that mark a prompt's images in its text, which the prompt box, the server's prompt route, and the "sent" marks share.
 - `src/cli.ts`: the CLI. It calls the running server over HTTP and prints its view as Markdown or JSON.
 - `src/herdr/`: the Herdr client. `client.ts` sends requests and holds subscriptions through `herdr remote-api-bridge`, locally or over SSH. `targets.ts` lists the targets: this machine and the enabled saved machines.
 - `config.yaml`: Robert's settings. `src/server/config.ts` reads and checks it, and reloads it when it changes. BRIEF.org's "Config file" section lists the keys. A new setting goes there and into `config.ts`. The keys section lists every command of every page with its keys, and a unit test checks that it names them all, so a new command needs a line there. A changed default changes config.yaml too, unless Robert rebound that command.
