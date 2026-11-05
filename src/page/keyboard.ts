@@ -266,7 +266,7 @@ document.body.append(help);
 const NOTES = [
   "In the palette, ↑ and ↓ (also C-p and C-n, M-p and M-n) pick an entry, PgUp and PgDn move by one page, and RET runs it.",
   "C-n works only in a Chrome app window: browsers keep it for a new window. n and ↓ work everywhere.",
-  "C-w kills only in a Chrome app window: other windows close the tab on it. Where C-w kills, the browser asks first.",
+  "In the agent panel, C-w kills only in a Chrome app window. Other windows close the tab on C-w, and the browser may ask first.",
 ];
 
 function showHelp(table: Table, note: string | undefined): void {
@@ -437,10 +437,12 @@ const editing: Record<Commands<[typeof EDITING]>, () => void> = {
   }),
   "kill-word": onCursor((at) => kill(at, wordEnd(at.value, at.end))),
   // The selected text is the region, as the page has no mark. C-w and M-w
-  // also put it on the clipboard, as C-x and C-c do.
+  // also put it on the clipboard, as C-x and C-c do. A selection comes
+  // between C-w and an earlier kill, so C-w starts a new kill, as in Emacs.
   "kill-region": onCursor((at) => {
     if (at.start === at.end) return;
     document.execCommand("copy");
+    killed.start = -1;
     kill(at, at.end);
   }),
   // A copy starts a new kill, and the selection goes, as the region does
@@ -635,7 +637,8 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
   };
   document.addEventListener("keydown", trackControl);
   document.addEventListener("keyup", trackControl);
-  // A key such as C-PgDn leaves the tab before Control comes up.
+  // The browser's question takes the focus before Control comes up, and
+  // so does a key that leaves the tab, such as C-PgDn.
   addEventListener("blur", () => {
     control = false;
   });
