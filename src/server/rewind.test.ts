@@ -506,18 +506,23 @@ test("pages that share a line count its prompt once", async () => {
 });
 
 test("a line that the search cannot read counts as a twin", async () => {
-  const codex = agent("codex", "codex-start-empty", [], {
-    prompts: [[100, "Reply with OK 3"]],
-    unreadable: [50],
-  });
+  const codex = agent(
+    "codex",
+    "codex-start-empty",
+    [
+      ["keys esc", "codex-esc1"],
+      ["keys esc", "codex-rewind-left4"],
+      ["keys esc", "codex-start-empty"],
+    ],
+    { prompts: [[100, "Reply with OK 3"]], unreadable: [50] },
+  );
+  // No other prompt is near it, so nothing tells its row from the cut line's.
   const { status, body } = await answer(
     codex.rewind({ at: 100, files: false }),
   );
   expect(status).toBe(409);
-  expect(body.error).toStartWith(
-    "another prompt of the conversation may read the same",
-  );
-  expect(codex.writes).toEqual([]);
+  expect(body.error).toStartWith("no prompt near this one tells its row");
+  expect(codex.writes).not.toContain("keys enter");
 });
 
 test("Codex refuses a steer, and the server empties the box it filled", async () => {
@@ -593,28 +598,102 @@ test("a working agent stops before the rewind", async () => {
   expect(body).toEqual({ text: OK7, box: "Reply with B", files: false });
 });
 
-test("a prompt with a twin of the same text gets no key", async () => {
-  // A count that is off by one would land on the older "Reply with B".
-  const codex = agent("codex", "codex-turn-queued", [], {
-    status: "working",
-    prompts: [
-      [100, "Reply with B"],
-      [300, "Reply with B"],
-      [400, OK8],
+test("a prompt with a twin of the same text is told by the prompt before it", async () => {
+  // A count that is off by one would land on the newer "Reply with B".
+  const codex = agent(
+    "codex",
+    "codex-start-empty",
+    [
+      ["keys esc", "codex-esc1"],
+      ["keys esc", "codex-rewind-open"],
+      ["keys left", "codex-rewind-left1"],
+      ["keys left", "codex-rewind-left2"],
+      ["keys left", "codex-rewind-left2"],
+      // The walk: one row older, "Reply with OK 3" is the only one, then back.
+      ["keys left", "codex-rewind-left4"],
+      ["keys right", "codex-rewind-left2"],
+      ["keys enter", "codex-rewound"],
+      ["keys ctrl+c", "codex-start-empty"],
     ],
-  });
-  expect(await answer(codex.rewind({ at: 300, files: false }))).toEqual({
-    status: 409,
-    body: {
-      error:
-        "another prompt of the conversation may read the same as this one, so rewind it in the terminal; no rewind happened",
+    {
+      prompts: [
+        [50, "Reply with OK 3"],
+        [100, "Reply with B"],
+        [150, "Reply with B"],
+        [200, OK8],
+        [300, OK7],
+      ],
+      // The picked prompt starts the newest page, so the walk reads the older one.
+      pageAt: 100,
     },
+  );
+  expect(await answer(codex.rewind({ at: 100, files: false }))).toEqual({
+    status: 200,
+    body: { text: "Reply with B", box: null, files: false },
   });
-  // Not even the stop.
-  expect(codex.writes).toEqual([]);
 });
 
-test("a cut row that another prompt starts with too leaves the menu", async () => {
+test("twins with no other prompt near them leave the menu", async () => {
+  const codex = agent(
+    "codex",
+    "codex-start-empty",
+    [
+      ["keys esc", "codex-esc1"],
+      ["keys esc", "codex-rewind-left2"],
+      ["keys left", "codex-rewind-left2"],
+      // No older prompt; the newer one is the twin itself, then back.
+      ["keys right", "codex-rewind-left2"],
+      ["keys left", "codex-rewind-left2"],
+      ["keys esc", "codex-start-empty"],
+    ],
+    {
+      prompts: [
+        [100, "Reply with B"],
+        [200, "Reply with B"],
+      ],
+    },
+  );
+  const { status, body } = await answer(
+    codex.rewind({ at: 100, files: false }),
+  );
+  expect(status).toBe(409);
+  expect(body.error).toBe(
+    "no prompt near this one tells its row from that of another prompt that reads the same, so rewind it in the terminal; no rewind happened",
+  );
+});
+
+test("a walk that meets a row it does not expect leaves the menu", async () => {
+  const codex = agent(
+    "codex",
+    "codex-start-empty",
+    [
+      ["keys esc", "codex-esc1"],
+      ["keys esc", "codex-rewind-left2"],
+      // The menu opened on the older twin, as after a count that is off: the
+      // row before it is "Reply with OK 3", where the conversation holds the
+      // older "Reply with B".
+      ["keys left", "codex-rewind-left4"],
+      ["keys esc", "codex-start-empty"],
+    ],
+    {
+      prompts: [
+        [50, "Reply with OK 3"],
+        [100, "Reply with B"],
+        [150, "Reply with B"],
+      ],
+    },
+  );
+  const { status, body } = await answer(
+    codex.rewind({ at: 150, files: false }),
+  );
+  expect(status).toBe(409);
+  expect(body.error).toStartWith(
+    'codex selects "Reply with OK 3", not the prompt that the conversation holds 1 row before this one',
+  );
+  expect(codex.writes).not.toContain("keys enter");
+});
+
+test("a cut row that another prompt starts with too is told by a newer prompt", async () => {
   const claude = agent(
     "claude",
     "claude-start-empty",
@@ -622,7 +701,15 @@ test("a cut row that another prompt starts with too leaves the menu", async () =
       ["prompt /rewind", "claude-rewind-paste-up0"],
       ["keys up", "claude-rewind-paste-up1"],
       ["keys up", "claude-rewind-paste-up2"],
-      ["keys esc", "claude-start-empty"],
+      // Older: the row shows "Reply with OK 8…" again, which tells nothing.
+      ["keys up", "claude-rewind-paste-up2"],
+      ["keys down", "claude-rewind-paste-up2"],
+      // Newer: "Reply with OK 7. …" is the only one, so the place holds.
+      ["keys down", "claude-rewind-paste-up1"],
+      ["keys up", "claude-rewind-paste-up2"],
+      ["keys enter", "claude-rewind-options-nocode"],
+      ["keys 1", "claude-rewound-paste"],
+      ["keys ctrl+c", "claude-box-cleared"],
     ],
     {
       prompts: [
@@ -633,13 +720,10 @@ test("a cut row that another prompt starts with too leaves the menu", async () =
     },
   );
   // The row "Reply with OK 8…" shows both prompts' start.
-  const { status, body } = await answer(
-    claude.rewind({ at: 200, files: false }),
-  );
-  expect(status).toBe(409);
-  expect(body.error).toBe(
-    "another prompt may read the same as this one in the menu, so rewind it in the terminal; no rewind happened",
-  );
+  expect(await answer(claude.rewind({ at: 200, files: false }))).toEqual({
+    status: 200,
+    body: { text: OK8, box: null, files: false },
+  });
 });
 
 test("a failed rewind answers the text that it took out of the box", async () => {

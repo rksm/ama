@@ -53,24 +53,39 @@ const MENUS: Record<
     open: ({ command: string } | { keys: string[] })[];
     /** The key that moves the selection to the next older prompt. */
     older: string;
+    /** The key that moves the selection to the next newer prompt. */
+    newer: string;
     /** Whether the menu starts on a "(current)" row below the newest prompt. */
     current: boolean;
   }
 > = {
-  claude: { open: [{ command: "/rewind" }], older: "up", current: true },
+  claude: {
+    open: [{ command: "/rewind" }],
+    older: "up",
+    newer: "down",
+    current: true,
+  },
   // Two writes: the first Esc arms "edit previous message", the second opens it.
   codex: {
     open: [{ keys: ["esc"] }, { keys: ["esc"] }],
     older: "left",
+    newer: "right",
     current: false,
   },
   // C-u shows only the prompts. /tree then selects the newest one of the active branch.
   pi: {
     open: [{ command: "/tree" }, { keys: ["ctrl+u"] }],
     older: "up",
+    newer: "down",
     current: false,
   },
 };
+
+/**
+ * How many rows the server walks away from a prompt with a twin, in each
+ * direction, to find a row that tells its place.
+ */
+const WALK_LIMIT = 20;
 
 /** When the server last sent C-c to an agent, by "<machine ID> <pane>". */
 const lastCtrlC = new Map<string, number>();
@@ -164,17 +179,8 @@ export async function rewindAgent(
         );
       }
       let conversation = await readConversation(reader, agent, ssh, at);
-      // A count that is off, as after a rewind that the transcript does not
-      // record yet, could land on another prompt of the same text, and its
-      // row would pass the check. The menu rows of such twins can only be
-      // told apart by their place, so the server refuses them.
-      const twin = (row: Row) =>
-        hasTwin(reader, agent, ssh, at, conversation.kept, row);
-      if (await twin({ text: prompt.text, part: "all" })) {
-        throw new Changed(
-          "another prompt of the conversation may read the same as this one, so rewind it in the terminal; no rewind happened",
-        );
-      }
+      const twin = (row: Row, except: number) =>
+        hasTwin(reader, agent, ssh, except, conversation.kept, row);
       if ((await herdrStatus(run)) === "working") {
         await stop(run);
         stopped = true;
@@ -194,8 +200,9 @@ export async function rewindAgent(
       });
       const restored = await pick(
         run,
+        conversation,
+        at,
         prompt.text,
-        conversation.later,
         twin,
         files,
       );
@@ -323,21 +330,26 @@ async function emptyBox(
 }
 
 /**
- * Drives the program's rewind menu to the prompt and picks it. `later` is
- * the number of prompts after it, and `twin` tells whether another prompt
- * could show as a row. Returns whether Claude restored the files. Until the
- * key that picks, it leaves the menu on a screen that it does not expect,
- * and no rewind happens.
+ * Drives the program's rewind menu to the prompt at `at` and picks it.
+ * `twin` tells whether a prompt other than the one at `except` could show
+ * as a row. Returns whether Claude restored the files. Until the key that
+ * picks, it leaves the menu on a screen that it does not expect, and no
+ * rewind happens.
  */
 async function pick(
   run: Run,
+  conversation: Conversation,
+  at: number,
   prompt: string,
-  later: number,
-  twin: (row: Row) => Promise<boolean>,
+  twin: (row: Row, except: number) => Promise<boolean>,
   files: boolean,
 ): Promise<boolean> {
   const { client, target, pane, program, timing } = run;
   const menu = MENUS[program];
+  // lessismore: a prompt line above 1 MB, as with a large image, reads as a
+  // "large" entry and does not count, so the menu's row is then not the
+  // prompt and the server stops. Revisit when that happens to Robert.
+  const later = conversation.prompts().filter((p) => p.at > at).length;
   for (const write of menu.open) {
     if ("command" in write) {
       await client.promptAgent(target, pane, write.command);
@@ -358,12 +370,22 @@ async function pick(
   if (!row || !showsPrompt(row, prompt)) {
     return leave(run, `${program} ${shows(selected)}, not this prompt`);
   }
-  // A cut row can also show another prompt that starts or ends the same.
-  if (await twin(row)) {
-    return leave(
-      run,
-      "another prompt may read the same as this one in the menu, so rewind it in the terminal",
-    );
+  // A count that is off, as after a rewind that the transcript does not
+  // record yet, could land on a twin: another prompt that the row shows
+  // too, such as one of the same text, or one that starts the same as a
+  // cut row. Only the rows around it tell which one it is.
+  if (await twin(row, at)) {
+    if (!(await confirmPlace(run, conversation, at, twin))) {
+      return leave(
+        run,
+        "no prompt near this one tells its row from that of another prompt that reads the same, so rewind it in the terminal",
+      );
+    }
+    const back = await readAgent(run);
+    const again = back.kind === "menu" ? back.selected : null;
+    if (!again || !showsPrompt(again, prompt)) {
+      return leave(run, `${program} ${shows(back)}, not this prompt`);
+    }
   }
   await client.sendKeys(target, pane, ["enter"]);
   await Bun.sleep(timing.step);
@@ -444,6 +466,74 @@ async function leave(run: Run, reason: string): Promise<never> {
 }
 
 /**
+ * Whether the selected row is the prompt at `at`, and not a twin that a
+ * count off by some rows lands on. It walks the menu away from the row,
+ * one row at a time, and checks that each row shows the prompt that the
+ * conversation holds there, until a row that no other prompt could show.
+ * A count off by any number of rows fails there, so the place holds. Then
+ * it walks back. It tries the older prompts first, and the newer ones when
+ * the older ones run out. On a row that does not fit, it leaves the menu.
+ */
+async function confirmPlace(
+  run: Run,
+  conversation: Conversation,
+  at: number,
+  twin: (row: Row, except: number) => Promise<boolean>,
+): Promise<boolean> {
+  const { client, target, pane, program, timing } = run;
+  const menu = MENUS[program];
+  const sides = [
+    { away: menu.older, back: menu.newer, step: -1, name: "before" },
+    { away: menu.newer, back: menu.older, step: 1, name: "after" },
+  ];
+  for (const { away, back, step, name } of sides) {
+    let moved = 0;
+    let told = false;
+    while (!told && moved < WALK_LIMIT) {
+      const next = await neighbor(conversation, at, step * (moved + 1));
+      if (!next) break;
+      await client.sendKeys(target, pane, [away]);
+      await Bun.sleep(timing.step);
+      moved++;
+      const screen = await readAgent(run);
+      const row = screen.kind === "menu" ? screen.selected : null;
+      if (!row || !showsPrompt(row, next.text)) {
+        return leave(
+          run,
+          `${program} ${shows(screen)}, not the prompt that the conversation holds ${moved} ${moved === 1 ? "row" : "rows"} ${name} this one`,
+        );
+      }
+      told = !(await twin(row, next.at));
+    }
+    for (let i = 0; i < moved; i++) {
+      await client.sendKeys(target, pane, [back]);
+      await Bun.sleep(timing.step);
+    }
+    if (told) return true;
+  }
+  return false;
+}
+
+/**
+ * The prompt `k` rows from the prompt at `at`: older ones for a negative
+ * `k`, newer ones for a positive `k`. It reads older pages as it needs
+ * them. Null past either end.
+ */
+async function neighbor(
+  conversation: Conversation,
+  at: number,
+  k: number,
+): Promise<Prompt | null> {
+  for (;;) {
+    const prompts = conversation.prompts();
+    const here = prompts.findIndex((p) => p.at === at);
+    if (here < 0) return null;
+    if (here + k >= 0) return prompts[here + k] ?? null;
+    if (!(await conversation.older())) return null;
+  }
+}
+
+/**
  * Whether a menu row shows the prompt: all of it, or for a row that the
  * program cut, its start or its end. Whitespace does not count, since rows
  * wrap the text and Pi joins its lines with spaces. A pasted prompt shows
@@ -466,48 +556,67 @@ function squeeze(text: string): string {
   return text.replace(/\s+/g, "");
 }
 
+type Prompt = Extract<Entry, { kind: "prompt" }>;
+
+/** The conversation as far back as the server read it. */
+interface Conversation {
+  /** Whether no rewind dropped the entry at `offset`. */
+  kept(offset: number): boolean;
+  /** The prompts that no rewind dropped, oldest first: the rows of the program's menu. */
+  prompts(): Prompt[];
+  /** Reads one more page back. False at the transcript's start. */
+  older(): Promise<boolean>;
+}
+
 /**
  * Reads the conversation back from its end to the page with the prompt at
- * `at`. Returns the number of prompts after it that the conversation still
- * holds, the rows between it and the menu's start, and which entries no
- * rewind dropped. Throws when a rewind dropped the prompt at `at`.
+ * `at`. Throws when a rewind dropped that prompt.
  */
 async function readConversation(
   reader: ConversationReader,
   agent: Agent,
   ssh: Ssh,
   at: number,
-): Promise<{ later: number; kept: (offset: number) => boolean }> {
-  let entries: Entry[] = [];
-  let page = await reader.newestPage(agent, ssh);
-  while (page) {
-    entries = [...page.entries, ...entries];
-    const before = page.before;
-    if (before === null || before <= at) break;
-    page = await reader.olderPage(agent, ssh, before);
-    // An older page sends the newer page's first line again, parsed with
-    // the line before it, so it may hold a rewind entry that the newer copy
-    // lacks. Its copy replaces the newer one, as on the page.
-    if (page?.entries.some((e) => e.at === before)) {
-      entries = entries.filter((e) => e.at !== before);
-    }
-  }
+): Promise<Conversation> {
+  const newest = await reader.newestPage(agent, ssh);
+  let entries: Entry[] = newest?.entries ?? [];
+  let before = newest?.before ?? null;
   // The rule of the page and the summaries for what a rewind drops.
-  const dropped = rewindRanges(entries);
-  const kept = (offset: number) =>
-    !dropped.some((r) => r.after < offset && offset < r.at);
-  if (!kept(at)) throw new Changed("a rewind dropped this prompt already");
-  // lessismore: a prompt line above 1 MB, as with a large image, reads as a
-  // "large" entry and does not count, so the menu's row is then not the
-  // prompt and the server stops. Revisit when that happens to Robert.
-  const later = entries.filter(
-    (e) => e.kind === "prompt" && e.at > at && kept(e.at),
-  ).length;
-  return { later, kept };
+  let dropped = rewindRanges(entries);
+  const conversation: Conversation = {
+    kept: (offset) => !dropped.some((r) => r.after < offset && offset < r.at),
+    prompts: () =>
+      entries.filter(
+        (e): e is Prompt => e.kind === "prompt" && conversation.kept(e.at),
+      ),
+    async older() {
+      const shared = before;
+      if (shared === null) return false;
+      const page = await reader.olderPage(agent, ssh, shared);
+      if (!page) return false;
+      // An older page sends the newer page's first line again, parsed with
+      // the line before it, so it may hold a rewind entry that the newer
+      // copy lacks. Its copy replaces the newer one, as on the page.
+      if (page.entries.some((e) => e.at === shared)) {
+        entries = entries.filter((e) => e.at !== shared);
+      }
+      entries = [...page.entries, ...entries];
+      before = page.before;
+      dropped = rewindRanges(entries);
+      return true;
+    },
+  };
+  while (before !== null && before > at) {
+    if (!(await conversation.older())) break;
+  }
+  if (!conversation.kept(at)) {
+    throw new Changed("a rewind dropped this prompt already");
+  }
+  return conversation;
 }
 
 /**
- * Whether another prompt than the one at `at`, which no rewind dropped,
+ * Whether a prompt other than the one at `except`, which no rewind dropped,
  * could show as `row`. One grep on the agent's machine for the row's
  * longest word finds the candidates in the whole transcript. A rewind
  * that dropped a candidate counts only when the pages that the server read
@@ -517,7 +626,7 @@ async function hasTwin(
   reader: ConversationReader,
   agent: Agent,
   ssh: Ssh,
-  at: number,
+  except: number,
   kept: (offset: number) => boolean,
   row: Row,
 ): Promise<boolean> {
@@ -529,7 +638,7 @@ async function hasTwin(
   // A line that does not parse, such as one above 1 MB, may be a twin.
   return found.some(
     (p) =>
-      p.at !== at &&
+      p.at !== except &&
       kept(p.at) &&
       (p.text === null || showsPrompt(row, p.text)),
   );
