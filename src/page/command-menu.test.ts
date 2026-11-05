@@ -1,11 +1,26 @@
 import { expect, test } from "bun:test";
 import { commandWord, matching } from "./command-menu.ts";
 
-test("A slash starts a command word only at the start of the prompt", () => {
+test("A slash starts a command word at the start of the prompt or after a space", () => {
   expect(commandWord("/comp", 5)).toEqual({ start: 0, end: 5, word: "/comp" });
   expect(commandWord("/", 1)).toEqual({ start: 0, end: 1, word: "/" });
-  expect(commandWord(" /comp", 6)).toBeNull();
-  expect(commandWord("see /comp", 9)).toBeNull();
+  expect(commandWord("see /comp", 9)).toEqual({
+    start: 4,
+    end: 9,
+    word: "/comp",
+  });
+  expect(commandWord("line\n/co", 8)).toEqual({
+    start: 5,
+    end: 8,
+    word: "/co",
+  });
+  // Not inside a word, such as a path's second slash.
+  expect(commandWord("and/or", 6)).toBeNull();
+  expect(commandWord("/tmp/x", 6)).toEqual({
+    start: 0,
+    end: 6,
+    word: "/tmp/x",
+  });
   // A space ends the word.
   expect(commandWord("/compact ", 9)).toBeNull();
 });

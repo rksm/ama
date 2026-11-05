@@ -1,6 +1,6 @@
 // The completion of commands in the prompt box (BRIEF.org, "Agent actions").
-// A "/" at the start of the prompt, or a "$" after a space for Codex's
-// skills, shows the agent's matching commands in a list above the box. The
+// A "/", or a "$" for Codex's skills, at the start of the prompt or after a
+// space shows the agent's matching commands in a list above the box. The
 // list keeps its keys while it shows, as the palette does: ↑, ↓, C-p, and
 // C-n move, TAB and RET complete, and ESC and C-g close it. RET on a word
 // that already names the selected command sends the prompt as usual.
@@ -10,14 +10,13 @@
 
 import type { AgentCommand } from "../server/programs.ts";
 
-/** The command word around the cursor: "/…" at the start of the prompt, or "$…" after a space. */
+/** The command word around the cursor: "/…" or "$…", at the start of the prompt or after a space. */
 export function commandWord(
   text: string,
   cursor: number,
 ): { start: number; end: number; word: string } | null {
   const before = text.slice(0, cursor);
-  const word =
-    /^\/\S*$/.exec(before)?.[0] ?? /(?:^|\s)(\$\S*)$/.exec(before)?.[1];
+  const word = /(?:^|\s)([/$]\S*)$/.exec(before)?.[1];
   if (word === undefined) return null;
   const rest = /^\S*/.exec(text.slice(cursor))?.[0] ?? "";
   return { start: cursor - word.length, end: cursor + rest.length, word };

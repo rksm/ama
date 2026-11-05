@@ -315,7 +315,7 @@ test("RET goes to the prompt box, C-c C-c sends, and ESC leaves the box", async 
   expect(await selected()).toEqual([(await blocks())[LAST - 1]]);
 });
 
-test("a slash at the start of the prompt lists the agent's commands, and the list keeps its keys", async () => {
+test("a slash at the start of the prompt or after a space lists the agent's commands, and the list keeps its keys", async () => {
   const menu = "#dock .command-menu";
   const shown = () => js<boolean>(`!document.querySelector("${menu}").hidden`);
   const names = () =>
@@ -339,6 +339,11 @@ test("a slash at the start of the prompt lists the agent's commands, and the lis
   await press("TAB");
   expect(await prompt()).toBe("/autocompact ");
   expect(await shown()).toBe(false);
+  // A slash after a space in the text completes too.
+  await type("then /com");
+  await waitFor(shown, "the list in the text");
+  await press("TAB");
+  expect(await prompt()).toBe("/autocompact then /compact ");
   // ESC closes the list, and the box keeps the focus.
   await clear();
   await type("/");
