@@ -38,7 +38,8 @@ export interface Follower {
    * line, so the caller reads a fresh page. Otherwise, such as after stop()
    * or a dropped connection, following can resume from the same cursor.
    * `restart` asks the caller to follow a changed Codex chain immediately,
-   * carrying `chain` forward to check whether the old page can stay.
+   * carrying `chain` forward to check whether the old page can stay, or to
+   * read a fresh page of the session that a Claude terminal changed to.
    */
   ended: Promise<{
     reason: string;
@@ -854,12 +855,16 @@ export function follow(
       }
       const last = file.parts.at(-1);
       // Base files no longer grow. Send their remaining bytes, then let tail
-      // follow the newest file. Check for rotations on the same machine.
+      // follow the newest file. Check for rotations on the same machine. A
+      // Claude terminal can attach to a background session and return, which
+      // moves the lookup to another file (CLAUDE_ATTACH).
+      const watched = last !== undefined || file.format === "claude";
       const liveFile = last ? shellQuote(last.path) : '"$f"';
       const liveFrom = last ? String(last.size + 1) : "$((size + 1))";
-      const tail = `tail -c +${liveFrom} -F --pid=${last ? "$$" : "$PPID"} ${liveFile}`;
-      const watch = last
-        ? `${tail} &
+      const tail = `tail -c +${liveFrom} -F --pid=${watched ? "$$" : "$PPID"} ${liveFile}`;
+      const watch = watched
+        ? `followed=${liveFile}
+${tail} &
 tail_pid=$!
 sleep_pid=''
 trap 'kill "$tail_pid" \${sleep_pid:+"$sleep_pid"} 2>/dev/null; wait 2>/dev/null' EXIT
@@ -867,7 +872,7 @@ trap 'exit 0' HUP INT TERM
 while kill -0 "$tail_pid" 2>/dev/null; do
   kill -0 "$PPID" 2>/dev/null || exit 0
   ${transcript(agent)?.find}
-  [ "$f" = ${liveFile} ] || exit 4
+  [ "$f" = "$followed" ] || exit 4
   sleep 3 & sleep_pid=$!
   wait "$sleep_pid"
   sleep_pid=''
@@ -928,12 +933,19 @@ ${watch}`;
       const code = await running.exited;
       if (controller.signal.aborted) return { reason: "stopped", fresh: false };
       if (code === 4)
-        return {
-          reason: "Codex rollout changed",
-          fresh: false,
-          restart: true,
-          chain: file.chain,
-        };
+        return last
+          ? {
+              reason: "Codex rollout changed",
+              fresh: false,
+              restart: true,
+              chain: file.chain,
+            }
+          : // The other session's file has offsets of its own.
+            {
+              reason: "Claude terminal changed sessions",
+              fresh: true,
+              restart: true,
+            };
       if (code === 1) return { reason: "no transcript", fresh: true };
       if (code === 2)
         return { reason: `byte ${from} does not start a line`, fresh: true };
@@ -1045,8 +1057,38 @@ export function findTranscript(session: AgentSession): string | null {
     // Pi reports a path instead of an ID.
     paths = idPaths(agent, shellQuote(value));
   }
-  return paths.length ? newest(paths, agent === "codex") : null;
+  if (!paths.length) return null;
+  const find = newest(paths, agent === "codex");
+  return agent === "claude" ? `${find}\n${CLAUDE_ATTACH}` : find;
 }
+
+/**
+ * The script lines that move $f to the background session that a Claude
+ * terminal shows. Claude's /resume can attach a terminal to a background
+ * session, such as one that /fork started, and Herdr keeps reporting the
+ * terminal's own session. That session then ends with the attach's output,
+ * `Opening "<name>", running in the background (<id>)`, where <id> starts
+ * the background session's ID. When the terminal returns to its own
+ * session, that session gets new user, assistant, or system lines, and the
+ * attach is no longer the last of them. Bookkeeping lines do not count.
+ * See BRIEF.org, "Agent sessions and transcripts".
+ * lessismore: one attach only, not an attach from inside an attached
+ * session. A page whose stream reconnects after an attach or a return
+ * resumes its old offset in the other file, which the line check refuses
+ * unless the offset happens to start a line there. Revisit when Robert
+ * attaches to a session from inside another, or a page shows another
+ * session's lines.
+ */
+const CLAUDE_ATTACH = `attach_line=$(tail -c ${64 * 1024} "$f" | LC_ALL=C grep -a -E '"type":"(user|assistant|system)"' | tail -n 1)
+case $attach_line in
+  *'"subtype":"local_command"'*)
+    attach_id=$(printf '%s\\n' "$attach_line" | LC_ALL=C sed -n -E 's#.*<local-command-stdout>Opening .*, running in the background \\(([0-9a-f]{8})\\)</local-command-stdout>.*#\\1#p')
+    if [ -n "$attach_id" ]; then
+      attach_file=$(ls -t ~/.claude/projects/*/"$attach_id"-*.jsonl 2>/dev/null | head -n 1)
+      [ -z "$attach_file" ] || [ ! -r "$attach_file" ] || f=$attach_file
+    fi
+    ;;
+esac`;
 
 /**
  * The script lines that set $f to the transcript of the agent's subagent
