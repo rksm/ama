@@ -54,3 +54,27 @@ test("Matches have the word's sigil and hold the rest; those that start with it 
   expect(names("$")).toEqual(["$compact-notes"]);
   expect(names("/")).toEqual(["/autocompact", "/compact", "/skill:handoff"]);
 });
+
+test("Matches are fuzzy: the letters in order, those closest together first", () => {
+  const commands = [
+    { name: "/delegate-to-codex", description: "" },
+    { name: "/pr-review-and-fix", description: "" },
+    { name: "/delegate-to-claude", description: "" },
+    { name: "/hyper:pr-fix-yolo", description: "" },
+    { name: "/prf", description: "" },
+    { name: "/use-prf", description: "" },
+  ];
+  const names = (word: string) => matching(commands, word).map((c) => c.name);
+  expect(names("/delcl")).toEqual(["/delegate-to-claude"]);
+  expect(names("/dtc")).toEqual(["/delegate-to-codex", "/delegate-to-claude"]);
+  // Starts with it, holds it, then the letters closest together: "pr-f" in
+  // "hyper:pr-fix-yolo", though "hyper" has a "p" and an "r" first.
+  expect(names("/prf")).toEqual([
+    "/prf",
+    "/use-prf",
+    "/hyper:pr-fix-yolo",
+    "/pr-review-and-fix",
+  ]);
+  expect(names("/rfy")).toEqual(["/hyper:pr-fix-yolo"]);
+  expect(names("/xyz")).toEqual([]);
+});

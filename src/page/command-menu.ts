@@ -23,22 +23,50 @@ export function commandWord(
 }
 
 /**
- * The commands that a word matches: those with its sigil whose name holds
- * the rest of the word, in any case. Those whose name starts with it come
- * first.
+ * The commands that a word matches, fuzzily: those with its sigil whose name
+ * holds the rest of the word's letters in order, in any case, such as
+ * "/delcl" for "/delegate-to-claude". The best come first (see rank).
  */
 export function matching(
   commands: AgentCommand[],
   word: string,
 ): AgentCommand[] {
-  const typed = word.toLowerCase();
-  const found = commands.filter(
-    (c) =>
-      c.name[0] === word[0] &&
-      c.name.slice(1).toLowerCase().includes(typed.slice(1)),
-  );
-  const starts = (c: AgentCommand) => c.name.toLowerCase().startsWith(typed);
-  return [...found.filter(starts), ...found.filter((c) => !starts(c))];
+  const typed = word.slice(1).toLowerCase();
+  const ranked = commands.flatMap((command) => {
+    if (command.name[0] !== word[0]) return [];
+    const at = rank(command.name.slice(1).toLowerCase(), typed);
+    return at === null ? [] : [{ command, at }];
+  });
+  // The sort is stable, so equal ranks keep the program's order.
+  return ranked.sort((a, b) => a.at - b.at).map((r) => r.command);
+}
+
+/**
+ * How well a name matches the typed letters, lower is better, or null when
+ * it does not hold them in order: 0 when it starts with them, 1 when it
+ * holds them together, and else 2 plus how far apart they lie.
+ */
+function rank(name: string, typed: string): number | null {
+  if (name.startsWith(typed)) return 0;
+  if (name.includes(typed)) return 1;
+  // The closest run of the letters, from each place the first one appears.
+  let closest = Number.POSITIVE_INFINITY;
+  const [head = "", ...tail] = typed;
+  for (
+    let start = name.indexOf(head);
+    start >= 0;
+    start = name.indexOf(head, start + 1)
+  ) {
+    let at = start;
+    for (const letter of tail) {
+      at = name.indexOf(letter, at + 1);
+      if (at < 0) break;
+    }
+    // A later start leaves less of the name, so it fails too.
+    if (at < 0) break;
+    closest = Math.min(closest, at - start);
+  }
+  return closest === Number.POSITIVE_INFINITY ? null : 2 + closest;
 }
 
 export interface CommandMenu {
