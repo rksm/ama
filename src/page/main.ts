@@ -1034,6 +1034,10 @@ async function askClose(
 // The dialog's form closes it with the button's value: the mode from the
 // confirm button, "cancel" from Cancel. Escape leaves the "" set above.
 closeDialog.addEventListener("close", async () => {
+  // The browser fires a close event in a task of its own. When the dialog
+  // opened again before it came, the event belongs to the earlier showing,
+  // and must not take the new showing's agent.
+  if (closeDialog.open) return;
   const asked = closing;
   closing = null;
   if (!asked || closeDialog.returnValue !== asked.mode) return;

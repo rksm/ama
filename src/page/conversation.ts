@@ -1606,6 +1606,10 @@ async function promptImages(
 
 // The form closes the dialog with the button's value. Escape and C-g leave "".
 rewindDialog.addEventListener("close", async () => {
+  // The browser fires a close event in a task of its own. When the dialog
+  // opened again before it came, the event belongs to the earlier showing,
+  // and must not take the new showing's prompt.
+  if (rewindDialog.open) return;
   const asked = rewinding;
   rewinding = null;
   if (!asked || rewindDialog.returnValue !== "rewind") return;
