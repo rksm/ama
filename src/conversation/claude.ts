@@ -255,25 +255,30 @@ function userItems(e: Line, time: string | null): Item[] {
 }
 
 /**
- * A prompt's own text, when the prompt is exactly one element that wraps
- * it: a teammate gets most prompts as one <teammate-message>, and Claude
- * Code wraps a long or multi-line paste, such as a prompt that Herdr or
- * the dashboard sends, in <pasted_content id="…">. A prompt that holds more
- * than such an element keeps its tags.
+ * A prompt's own text. A teammate gets most prompts as one
+ * <teammate-message>, and two in one prompt keep their tags, which name
+ * each sender. Claude Code wraps each long or multi-line paste, such as
+ * text that Herdr or the dashboard sends, in <pasted_content id="…"> with a
+ * line break inside each end and a blank line on each side. A prompt with
+ * images in its text holds several such pastes (see src/server/prompt.ts).
+ * Without the wrappers, the pastes join the text around them as typed.
  */
 function unwrapped(text: string): string {
-  const inner =
-    text.match(/^<teammate-message [^>]*>(.*)<\/teammate-message>$/s)?.[1] ??
-    text.match(
-      /^<pasted_content id="([^"]*)">(.*)<\/pasted_content id="\1">$/s,
-    )?.[2];
+  const teammate = text.match(
+    /^<teammate-message [^>]*>(.*)<\/teammate-message>$/s,
+  )?.[1];
   if (
-    inner === undefined ||
-    /<\/?(teammate-message|pasted_content)[ >]/.test(inner)
+    teammate !== undefined &&
+    !/<\/?(teammate-message|pasted_content)[ >]/.test(teammate)
   ) {
-    return text;
+    return teammate.trim();
   }
-  return inner.trim();
+  return text
+    .replace(
+      /(?:\n\n)?<pasted_content id="([^"]*)">\n?(.*?)\n?<\/pasted_content id="\1">(?:\n\n)?/gs,
+      "$2",
+    )
+    .trim();
 }
 
 // Attachments that are bookkeeping or nudges: the tool list, the token

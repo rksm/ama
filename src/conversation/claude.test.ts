@@ -402,6 +402,29 @@ test("a teammate's message is its prompt, without the markup when it is one", ()
   ]);
 });
 
+test("a prompt of several pastes around its images shows as typed", () => {
+  // As Claude Code recorded a prompt that the dashboard sent with images in
+  // the middle of long text.
+  const content =
+    '<pasted_content id="a0f2">\nSome context.\nLine 1.\nHere is the first picture: \n</pasted_content id="a0f2">\n\n[Image #4] and the second one: [Image #5]\n\n<pasted_content id="a0f2">\n Closing line 1.\nWhich words?\n</pasted_content id="a0f2">';
+  expect(
+    claudeItems(
+      {
+        type: "user",
+        timestamp: "2026-11-05T10:22:00.000Z",
+        origin: { kind: "human" },
+        message: { role: "user", content },
+      },
+      undefined,
+    ),
+  ).toMatchObject([
+    {
+      kind: "prompt",
+      text: "Some context.\nLine 1.\nHere is the first picture: [Image #4] and the second one: [Image #5] Closing line 1.\nWhich words?",
+    },
+  ]);
+});
+
 test("a pasted prompt shows without its wrapper, also when queued", () => {
   // Claude Code wraps a long or multi-line paste, such as a prompt that the
   // dashboard sends, in <pasted_content id="…">, and turns tabs into spaces.
@@ -444,7 +467,7 @@ test("a pasted prompt shows without its wrapper, also when queued", () => {
   ).toMatchObject([
     { kind: "prompt", text: "Fix the build.\n\n- one\n    two", queued: true },
   ]);
-  // Typed text next to a paste keeps the tags.
+  // Typed text next to a paste joins it, as typed.
   const mixed = `Also this:\n${pasted}`;
   expect(
     claudeItems(
@@ -456,7 +479,9 @@ test("a pasted prompt shows without its wrapper, also when queued", () => {
       },
       undefined,
     ),
-  ).toMatchObject([{ kind: "prompt", text: mixed.trim() }]);
+  ).toMatchObject([
+    { kind: "prompt", text: "Also this:\nFix the build.\n\n- one\n    two" },
+  ]);
 });
 
 test("bookkeeping, empty hook results, signature-only thinking, and synthetic replies make no items", () => {
