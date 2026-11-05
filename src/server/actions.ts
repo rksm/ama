@@ -267,7 +267,8 @@ export function findAgent(
   return target && agent ? { target, agent } : undefined;
 }
 
-async function callHerdr(call: () => Promise<unknown>) {
+/** Answers with the call's result, 409 for a Changed error, and 502 for any other. */
+export async function callHerdr(call: () => Promise<unknown>) {
   try {
     return Response.json((await call()) ?? { ok: true });
   } catch (err) {
@@ -308,7 +309,7 @@ async function runFocusHook(hook: string[], target: Target): Promise<void> {
 }
 
 /** The pane changed since the page asked: it gets a 409. */
-class Changed extends Error {}
+export class Changed extends Error {}
 
 const CLOSE_TARGET = ["agent", "session", "tab", "workspace"] as const;
 

@@ -3,8 +3,9 @@
 // It starts `herdr --session hd-smoke-<pid>-<n> server` and runs the dashboard
 // against it. It checks that a new workspace, a new agent, and an agent's
 // status change reach the SSE stream, and that a prompt, a prompt with an
-// image, keys, and focus reach the agent through the dashboard's HTTP API.
-// The test stops and deletes only its own session.
+// image, keys, and focus reach the agent through the dashboard's HTTP API,
+// and that a stop sends a working stand-in Esc and waits until Herdr says
+// that it ended its turn. The test stops and deletes only its own session.
 //
 // It also runs the CLI against the dashboard: GET /api/agents, and a refresh
 // that waits for its summary. At the end, it closes two stand-in agents of
@@ -287,6 +288,49 @@ test("read and unread reach Herdr through the HTTP API", async () => {
   // The next tests start from a working agent, as the tests before left it.
   await session.reportAgent(paneId, "omp", "working");
   await waitFor(() => herdrState()?.agent_status === "working", "working");
+}, 30_000);
+
+test("a stop sends Esc and waits for Herdr until the agent ends its turn", async () => {
+  const base = dashboard?.url;
+  if (!base) throw new Error("no dashboard");
+  const pane = (
+    await herdr("workspace", "create", "--cwd", "/tmp", "--label", "stop")
+  ).result.root_pane.pane_id;
+  // A stand-in pi that draws an empty prompt box between two rules, as Pi
+  // does, and ends its turn on Esc, as Pi's hook would report.
+  const script = join(session.dir, "stop.sh");
+  await Bun.write(
+    script,
+    `exec -a pi bash -c '
+rule=$(printf "─%.0s" $(seq 40))
+printf "%s\\n\\n%s\\n" "$rule" "$rule"
+while IFS= read -rsn1 key; do
+  [ "$key" = $(printf "\\033") ] || continue
+  echo "got: esc"
+  herdr --session ${session.name} pane report-agent ${pane} --source custom:smoke --agent pi --state idle
+done'\n`,
+  );
+  await herdr("pane", "run", pane, `exec bash ${script}`);
+  await waitFor(() => seen.agents.get(pane)?.herdr.agent === "pi", "the pi");
+  await session.reportAgent(pane, "pi", "working");
+  await waitFor(
+    () => seen.agents.get(pane)?.herdr.agent_status === "working",
+    "a working pi",
+  );
+  const stop = () =>
+    fetch(new URL(`api/agents/local/${pane}/stop`, base), {
+      method: "POST",
+      headers: { Origin: base.origin, "Content-Type": "application/json" },
+      body: "{}",
+    });
+
+  const stopped = await stop();
+  expect(await stopped.json()).toEqual({ box: null });
+  const screen = await fetch(new URL(`api/agents/local/${pane}/screen`, base));
+  const { text } = (await screen.json()) as { text: string };
+  expect(text.match(/got: esc/g)).toHaveLength(1);
+  // Now it does not work, so a second stop sends nothing.
+  expect((await stop()).status).toBe(409);
 }, 30_000);
 
 test("a tab rename hides and shows a sub-agent", async () => {

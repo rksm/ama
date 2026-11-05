@@ -60,6 +60,7 @@ import {
   UnknownTarget,
 } from "./refresh.ts";
 import { type ReplyWriter, recommendReply } from "./reply.ts";
+import { rewindAgent, stopAgent } from "./rewind.ts";
 import { loadSaved, savedFile, saver } from "./saved.ts";
 import {
   type Change,
@@ -248,7 +249,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/agents/:machine/:pane/subagents/:id/:action": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         handleSubagentRequest(req, req.params, store, targets, conversations),
-      // Bun picks these routes over the one above for /prompt, /answer, /reply, /commands, /models, /model, and /status.
+      // Bun picks these routes over the one above for /prompt, /answer, /reply, /stop, /rewind, /commands, /models, /model, and /status.
       "/api/agents/:machine/:pane/prompt": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
@@ -261,6 +262,22 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         recommendReply(req, server, req.params, store, targets, write),
+      "/api/agents/:machine/:pane/stop": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        stopAgent(req, server, req.params, store, targets, actions),
+      "/api/agents/:machine/:pane/rewind": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        rewindAgent(
+          req,
+          server,
+          req.params,
+          store,
+          targets,
+          actions,
+          conversations,
+        ),
       "/api/agents/:machine/:pane/commands": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         answerCommands(req, server, req.params, store, targets, ask),

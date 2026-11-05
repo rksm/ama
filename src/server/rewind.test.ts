@@ -1,0 +1,457 @@
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Entry } from "../conversation/entries.ts";
+import type {
+  AgentStatus,
+  HerdrAgent,
+  LayoutSnapshot,
+  Target,
+} from "../herdr/client.ts";
+import type { ActionClient } from "./actions.ts";
+import type { ConversationReader } from "./conversation.ts";
+import type { Program } from "./programs.ts";
+import { rewindAgent, showsPrompt, stopAgent, type Timing } from "./rewind.ts";
+import { Store } from "./state.ts";
+
+const local: Target = { id: "local", label: "storm", ssh: null };
+const PANE = "w1:p1";
+const TIMING: Timing = { step: 0, poll: 0, stop: 20, screen: 0, ctrlC: 0 };
+const server = { timeout() {} };
+
+/** A screen from the live tests, as in screen.test.ts. */
+function fixture(name: string): string {
+  return readFileSync(
+    join(import.meta.dir, "fixtures/screens", `${name}.ansi`),
+    "utf8",
+  );
+}
+
+/**
+ * An agent of `program` whose screen starts as fixture `start`. Each write
+ * to it must be the next of `steps`, and turns its screen into that step's
+ * fixture, or keeps it with null. Herdr's state starts as `status` and
+ * turns idle on Esc, unless `keepsWorking`. `prompts` are the
+ * conversation's prompts, by offset.
+ */
+function agent(
+  program: Program,
+  start: string,
+  steps: [string, string | null][],
+  options: {
+    status?: AgentStatus;
+    keepsWorking?: boolean;
+    prompts?: [number, string][];
+  } = {},
+) {
+  let screen = fixture(start);
+  let status = options.status ?? "idle";
+  const writes: string[] = [];
+  /** When each write came. */
+  const times: number[] = [];
+  const write = (what: string) => {
+    writes.push(what);
+    times.push(Date.now());
+    const step = steps[writes.length - 1];
+    if (step?.[0] !== what) throw new Error(`unexpected write: ${what}`);
+    if (step[1]) screen = fixture(step[1]);
+    if (what === "keys esc" && !options.keepsWorking) status = "idle";
+  };
+  const herdr: HerdrAgent = {
+    pane_id: PANE,
+    workspace_id: "w1",
+    tab_id: "w1:t1",
+    agent: program,
+    agent_status: status,
+    agent_session: { source: "herdr", agent: program, kind: "id", value: "s" },
+    state_change_seq: 1,
+  };
+  const layout = (): LayoutSnapshot => ({
+    workspaces: [{ workspace_id: "w1", label: "w", number: 1 }],
+    tabs: [{ tab_id: "w1:t1", workspace_id: "w1", label: "1" }],
+    panes: [{ pane_id: PANE, tab_id: "w1:t1" }],
+    agents: [{ ...herdr, agent_status: status }],
+  });
+  const store = new Store(7, [local]);
+  store.applySnapshot("local", layout());
+
+  const client = {
+    async readPane() {
+      return screen;
+    },
+    async promptAgent(_target: Target, _pane: string, text: string) {
+      write(`prompt ${text}`);
+    },
+    async sendKeys(_target: Target, _pane: string, keys: string[]) {
+      write(`keys ${keys.join(" ")}`);
+    },
+    async snapshot() {
+      return layout();
+    },
+  } as unknown as ActionClient;
+
+  const entries: Entry[] = (options.prompts ?? []).map(([at, text]) => ({
+    kind: "prompt",
+    text,
+    queued: false,
+    images: [],
+    time: null,
+    at,
+    n: 0,
+  }));
+  const reader = {
+    async lineEntries(_agent: unknown, _ssh: unknown, at: number) {
+      return entries.filter((e) => e.at === at);
+    },
+    async newestPage() {
+      return { entries, before: null, end: 1_000 };
+    },
+  } as unknown as ConversationReader;
+
+  const path = { machine: "local", pane: PANE };
+  const post = (body: unknown) =>
+    new Request("http://127.0.0.1/", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  return {
+    writes,
+    times,
+    entries,
+    stop: () =>
+      stopAgent(post({}), server, path, store, [local], client, TIMING),
+    rewind: (body: unknown, timing = TIMING) =>
+      rewindAgent(
+        post(body),
+        server,
+        path,
+        store,
+        [local],
+        client,
+        reader,
+        timing,
+      ),
+  };
+}
+
+async function answer(response: Promise<Response>) {
+  const res = await response;
+  return { status: res.status, body: await res.json() };
+}
+
+const OK8 =
+  "Reply with OK 8\nThis prompt has a second line.\nAnd a third.\nAnd a fourth.";
+const OK7 =
+  "Reply with OK 7. This sentence only makes the prompt longer than one row of the pane, so that we can see how the menu cuts it off at the edge.";
+
+test("a stop sends one Esc and empties the box that the stop filled", async () => {
+  const claude = agent(
+    "claude",
+    "claude-turn-queued",
+    [
+      ["keys esc", "claude-stopped-early"],
+      ["keys ctrl+c", "claude-box-cleared"],
+    ],
+    { status: "working" },
+  );
+  expect(await answer(claude.stop())).toEqual({
+    status: 200,
+    body: { box: "Write a 1500-word story about a fox. No tools." },
+  });
+  expect(claude.writes).toEqual(["keys esc", "keys ctrl+c"]);
+});
+
+test("a stop never sends C-c to an empty box", async () => {
+  const codex = agent(
+    "codex",
+    "codex-turn-queued",
+    [["keys esc", "codex-stopped-box"]],
+    {
+      status: "working",
+    },
+  );
+  expect(await answer(codex.stop())).toEqual({
+    status: 200,
+    body: { box: null },
+  });
+  expect(codex.writes).toEqual(["keys esc"]);
+});
+
+test("a stop refuses an agent that does not work, and one that keeps working", async () => {
+  const idle = agent("pi", "pi-start-empty", []);
+  expect((await answer(idle.stop())).status).toBe(409);
+  expect(idle.writes).toEqual([]);
+
+  const busy = agent("pi", "pi-turn-queued", [["keys esc", null]], {
+    status: "working",
+    keepsWorking: true,
+  });
+  expect(await answer(busy.stop())).toEqual({
+    status: 409,
+    body: { error: "the agent still works 10 s after Esc" },
+  });
+  // The box stays as it is.
+  expect(busy.writes).toEqual(["keys esc"]);
+});
+
+test("a stop stops when C-c leaves text in the box", async () => {
+  const pi = agent(
+    "pi",
+    "pi-turn-queued",
+    [
+      ["keys esc", "pi-stopped-box"],
+      ["keys ctrl+c", null],
+    ],
+    { status: "working" },
+  );
+  const { status, body } = await answer(pi.stop());
+  expect(status).toBe(409);
+  expect(body.error).toContain("did not empty");
+});
+
+test("one stop or rewind per agent at a time", async () => {
+  const codex = agent(
+    "codex",
+    "codex-turn-queued",
+    [["keys esc", "codex-stopped-box"]],
+    {
+      status: "working",
+    },
+  );
+  const [first, second] = await Promise.all([
+    answer(codex.stop()),
+    answer(codex.stop()),
+  ]);
+  expect(first.status).toBe(200);
+  expect(second).toEqual({
+    status: 409,
+    body: { error: "a stop or rewind of this agent runs already" },
+  });
+});
+
+test("Claude rewinds with /rewind, ↑ per row from (current), and the option's number", async () => {
+  const claude = agent(
+    "claude",
+    "claude-start-empty",
+    [
+      ["prompt /rewind", "claude-rewind-paste-up0"],
+      ["keys up", "claude-rewind-paste-up1"],
+      ["keys up", "claude-rewind-paste-up2"],
+      ["keys enter", "claude-rewind-options-nocode"],
+      ["keys 1", "claude-rewound-paste"],
+      ["keys ctrl+c", "claude-box-cleared"],
+    ],
+    {
+      prompts: [
+        [100, "Reply with OK 6"],
+        [200, OK8],
+        [300, OK7],
+      ],
+    },
+  );
+  // No file changed since that prompt, so Claude offers no code option.
+  expect(await answer(claude.rewind({ at: 200, files: true }))).toEqual({
+    status: 200,
+    body: { text: OK8, box: null, files: false },
+  });
+});
+
+test("Claude restores the files when asked and offered", async () => {
+  const edit =
+    'Use the Edit tool to append a line "three" to notes.txt, then reply with OK 11';
+  const claude = agent(
+    "claude",
+    "claude-box-typed",
+    [
+      ["keys ctrl+c", "claude-box-cleared"],
+      ["prompt /rewind", "claude-rewind-open"],
+      ["keys up", "claude-rewind-edit-selected"],
+      ["keys enter", "claude-rewind-options-edit"],
+      ["keys 1", "claude-rewound-code"],
+      ["keys ctrl+c", "claude-box-cleared"],
+    ],
+    { prompts: [[100, edit]] },
+  );
+  const timing = { ...TIMING, ctrlC: 100 };
+  expect(await answer(claude.rewind({ at: 100, files: true }, timing))).toEqual(
+    {
+      status: 200,
+      body: { text: edit, box: "hello", files: true },
+    },
+  );
+  // The second C-c waits until timing.ctrlC has passed since the first.
+  const [first, second] = claude.writes.flatMap((w, i) =>
+    w === "keys ctrl+c" ? [claude.times[i] ?? 0] : [],
+  );
+  expect((second ?? 0) - (first ?? 0)).toBeGreaterThanOrEqual(100);
+});
+
+test("a menu row that is not the prompt leaves the menu and changes nothing", async () => {
+  // The transcript misses OK 7, so one ↑ selects OK 7 and not OK 8.
+  const claude = agent(
+    "claude",
+    "claude-start-empty",
+    [
+      ["prompt /rewind", "claude-rewind-paste-up0"],
+      ["keys up", "claude-rewind-paste-up1"],
+      ["keys esc", "claude-start-empty"],
+    ],
+    { prompts: [[200, OK8]] },
+  );
+  const { status, body } = await answer(
+    claude.rewind({ at: 200, files: false }),
+  );
+  expect(status).toBe(409);
+  expect(body.error).toEndWith("not this prompt; nothing changed");
+  expect(claude.writes.at(-1)).toBe("keys esc");
+});
+
+test("Codex rewinds with Esc, Esc, ← per later prompt, and Enter", async () => {
+  const codex = agent(
+    "codex",
+    "codex-start-empty",
+    [
+      ["keys esc", "codex-esc1"],
+      ["keys esc", "codex-rewind-open"],
+      ["keys left", "codex-rewind-left1"],
+      ["keys left", "codex-rewind-left2"],
+      ["keys left", null],
+      ["keys left", "codex-rewind-left4"],
+      ["keys enter", "codex-rewound"],
+      ["keys ctrl+c", "codex-start-empty"],
+    ],
+    {
+      prompts: [
+        [100, "Reply with OK 3"],
+        [200, "Run the shell command sleep 40, then reply with DONE"],
+        [300, "Reply with B"],
+        [400, OK8],
+        [500, OK7],
+      ],
+    },
+  );
+  expect(await answer(codex.rewind({ at: 100, files: false }))).toEqual({
+    status: 200,
+    body: { text: "Reply with OK 3", box: null, files: false },
+  });
+});
+
+test("Codex refuses a steer, and the server empties the box it filled", async () => {
+  const codex = agent(
+    "codex",
+    "codex-start-empty",
+    [
+      ["keys esc", "codex-esc1"],
+      ["keys esc", "codex-rewind-open"],
+      ["keys left", "codex-rewind-left1"],
+      ["keys left", "codex-rewind-left2"],
+      ["keys enter", "codex-rewind-steer-refused"],
+      ["keys ctrl+c", "codex-box-cleared"],
+    ],
+    {
+      prompts: [
+        [300, "Reply with B"],
+        [400, OK8],
+        [500, OK7],
+      ],
+    },
+  );
+  const { status, body } = await answer(
+    codex.rewind({ at: 300, files: false }),
+  );
+  expect(status).toBe(409);
+  expect(body.error).toContain("the selected prompt is a steer");
+});
+
+test("Pi rewinds with /tree, C-u, ↑ per later prompt, Enter, and No summary", async () => {
+  const pi = agent(
+    "pi",
+    "pi-start-empty",
+    [
+      ["prompt /tree", "pi-tree-open"],
+      ["keys ctrl+u", "pi-tree-users"],
+      ["keys up", "pi-tree-users-up1"],
+      ["keys enter", "pi-tree-summary-ask"],
+      ["keys enter", "pi-rewound"],
+      ["keys ctrl+c", "pi-start-empty"],
+    ],
+    {
+      prompts: [
+        [200, OK8],
+        [300, OK7],
+      ],
+    },
+  );
+  expect(await answer(pi.rewind({ at: 200, files: false }))).toEqual({
+    status: 200,
+    body: { text: OK8, box: null, files: false },
+  });
+});
+
+test("a working agent stops before the rewind", async () => {
+  const pi = agent(
+    "pi",
+    "pi-turn-queued",
+    [
+      ["keys esc", "pi-stopped-box"],
+      ["keys ctrl+c", "pi-start-empty"],
+      ["prompt /tree", "pi-tree-open"],
+      ["keys ctrl+u", "pi-tree-users"],
+      ["keys enter", "pi-tree-summary-ask"],
+      ["keys enter", "pi-rewound"],
+      ["keys ctrl+c", "pi-start-empty"],
+    ],
+    { status: "working", prompts: [[300, OK7]] },
+  );
+  // pi-rewound shows OK 8 in the box; the route empties whatever it shows.
+  const { status, body } = await answer(pi.rewind({ at: 300, files: false }));
+  expect(status).toBe(200);
+  expect(body).toEqual({ text: OK7, box: "Reply with B", files: false });
+});
+
+test("a rewind checks its input and the prompt at `at`", async () => {
+  const codex = agent("codex", "codex-start-empty", [], {
+    prompts: [[100, "Reply with OK 3"]],
+  });
+  expect((await answer(codex.rewind({ at: -1, files: false }))).status).toBe(
+    400,
+  );
+  expect((await answer(codex.rewind({ at: 100 }))).status).toBe(400);
+  // Only Claude restores files.
+  expect((await answer(codex.rewind({ at: 100, files: true }))).status).toBe(
+    400,
+  );
+  expect((await answer(codex.rewind({ at: 150, files: false }))).status).toBe(
+    409,
+  );
+  // A rewind item at 400 dropped everything after 50.
+  codex.entries.push({
+    kind: "rewind",
+    after: 50,
+    at: 400,
+  } as unknown as Entry);
+  const { status, body } = await answer(
+    codex.rewind({ at: 100, files: false }),
+  );
+  expect(status).toBe(409);
+  expect(body.error).toBe("a rewind dropped this prompt already");
+  expect(codex.writes).toEqual([]);
+});
+
+test("a row matches its prompt whole, or in part when the program cut it", () => {
+  expect(
+    showsPrompt(
+      { text: "Reply with OK 8 This prompt", cut: false },
+      "Reply with OK 8\nThis prompt",
+    ),
+  ).toBe(true);
+  expect(showsPrompt({ text: "Fix it", cut: false }, "Fix it now")).toBe(false);
+  expect(showsPrompt({ text: "Fix it", cut: true }, "Fix it now")).toBe(true);
+  expect(
+    showsPrompt(
+      { text: "filler 49", cut: true },
+      "Start\nfiller 48\nfiller 49",
+    ),
+  ).toBe(true);
+  expect(showsPrompt({ text: "", cut: true }, "Fix it")).toBe(false);
+});

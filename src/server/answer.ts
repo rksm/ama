@@ -47,7 +47,7 @@ export type Step = { keys: string[] } | { text: string };
  * own write, after a pause. Herdr waits 300 ms between a prompt and its
  * Enter for the same kind of reason.
  */
-const STEP_PAUSE_MS = 200;
+export const STEP_PAUSE_MS = 200;
 /** The longest free-text answer. The page's field is one line. */
 const MAX_TEXT_LENGTH = 2_000;
 
