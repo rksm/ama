@@ -185,17 +185,22 @@ export const until = (expression: string) =>
   waitFor(() => js<boolean>(expression), expression, 3_000);
 
 /**
- * Loads a URL as a fresh page: without the origin's localStorage and the
- * tab's sessionStorage, so the page starts with its default settings and no
- * selection. The detour goes through the server's 404 page, which has the
- * origin's storage but none of the pages' script, and makes sure the checks
- * read the new page.
+ * Loads a URL as a fresh page: without the origin's localStorage and
+ * IndexedDB and the tab's sessionStorage, so the page starts with its
+ * default settings, no selection, and no drafts. The detour goes through the
+ * server's 404 page, which has the origin's storage but none of the pages'
+ * script, and makes sure the checks read the new page.
  */
 export async function load(url: string): Promise<void> {
   const detour = new URL("/not-a-page", url).href;
   await cdp("Page.navigate", { url: detour });
   await until(`location.href === ${JSON.stringify(detour)}`);
-  await js("localStorage.clear(); sessionStorage.clear()");
+  await js(`localStorage.clear();
+    sessionStorage.clear();
+    new Promise((done) => {
+      const remove = indexedDB.deleteDatabase("herdr-dashboard");
+      remove.onsuccess = remove.onerror = done;
+    })`);
   await cdp("Page.navigate", { url });
 }
 

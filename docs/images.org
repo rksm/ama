@@ -52,7 +52,7 @@ Robert decided on 2026-11-05:
 * Page
 
 1. In =src/page/agent-panel.ts=, listen for ~paste~ and ~drop~ on the prompt box. When the clipboard or the drop holds image files of the four types, take them and stop the default. Otherwise the text pastes as before. Read each file as a data URL with ~FileReader~. OverType's own ~fileUpload~ option puts placeholders into the text, so the panel does not use it.
-2. Show the images as a row of thumbnails above the box, each with a remove button. Keep the images per agent in memory only. The drafts live in ~localStorage~, but images can be larger than it holds, so a reload drops them. The overview's agent panel shares the module, so it gets the feature too.
+2. Show the images as a row of thumbnails above the box, each with a remove button. Keep the images per agent in memory only. The drafts live in ~localStorage~, but images can be larger than it holds, so a reload drops them. (Changed later on 2026-11-05: a page load lost them, also on the way from the overview to a conversation page. The images now live in IndexedDB with the draft. See BRIEF.org.) The overview's agent panel shares the module, so it gets the feature too.
 3. Send posts ~{text, images}~. Send also works with images and no text. A send that worked clears the images.
 4. In =src/page/conversation.ts=, ~sent~ holds ~{text, images}~, and the "sent" mark shows the thumbnails.
 5. In =src/page/sent.ts=, a sent prompt with images matches a recorded prompt whose text ends with the sent text, with whitespace ignored. Claude Code and Codex put ~[Image #N]~ in front of the text, and Pi puts the paths there. A prompt without images still matches only the whole text.

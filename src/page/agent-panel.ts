@@ -9,8 +9,8 @@
 // keyboard.ts), and C-g opens the prompt in $EDITOR on the server's machine
 // through edit().
 // A "/" or "$" in the box completes the agent's commands (command-menu.ts).
-// Images pasted or dropped into the box show as thumbnails above it and go
-// with the prompt.
+// Images pasted or dropped into the box show as thumbnails above it, stay
+// with the draft in IndexedDB, and go with the prompt.
 // While the agent is blocked on a choice question from its transcript, it
 // shows the question form (question-form.ts). For any other dialog, and on
 // "Show terminal", it shows the answer view: the pane's visible text, key
@@ -72,9 +72,9 @@ const ANSWER_WAIT_MS = 12_000;
  * drafts there, so a draft outlives the page, and the overview and a
  * conversation page show the same one. Typing into the agent's own input in
  * Herdr is no way to keep it: see docs/prompt-sync.org.
- * lessismore: a draft stays until it is sent or emptied, also after its agent
- * closed, so a new agent with the same pane ID finds it. Revisit when stale
- * drafts show up in use.
+ * lessismore: a draft and its images stay until they are sent or removed,
+ * also after the agent closed, so a new agent with the same pane ID finds
+ * them. Revisit when stale drafts show up in use.
  */
 const draftItem = (key: string) => `herdr-dashboard-draft:${key}`;
 
@@ -93,6 +93,48 @@ function saveDraft(key: string, text: string): void {
   } catch {
     // Storage is unavailable: the draft lives only in the box.
   }
+}
+
+/**
+ * The draft's images, as data URLs, live in IndexedDB under the same key as
+ * its text: an image can take megabytes, more than localStorage holds.
+ * IndexedDB sends other tabs no storage event, so each change tells them
+ * through IMAGES_CHANNEL.
+ */
+let imageDb: Promise<IDBDatabase> | undefined;
+const IMAGES_CHANNEL = "herdr-dashboard-images";
+
+/**
+ * Changes an agent's draft images in one transaction, so that changes from
+ * two tabs keep each other's. Resolves with the new list once it is stored.
+ * A change that returns the same list only reads it.
+ */
+async function changeImages(
+  key: string,
+  change: (list: string[]) => string[],
+): Promise<string[]> {
+  imageDb ??= new Promise((resolve, reject) => {
+    const open = indexedDB.open("herdr-dashboard", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("images");
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
+  });
+  const transaction = (await imageDb).transaction("images", "readwrite");
+  const store = transaction.objectStore("images");
+  let next: string[] = [];
+  const get = store.get(key);
+  get.onsuccess = () => {
+    const list: string[] = get.result ?? [];
+    next = change(list);
+    if (next === list) return;
+    if (next.length) store.put(next, key);
+    else store.delete(key);
+  };
+  await new Promise((resolve, reject) => {
+    transaction.oncomplete = resolve;
+    transaction.onabort = () => reject(transaction.error);
+  });
+  return next;
 }
 
 export function agentUrl(machine: string, pane: string, action: string) {
@@ -272,14 +314,8 @@ export function createAgentPanel(options: {
   let answerTimer: ReturnType<typeof setTimeout> | undefined;
   /** The box shows a draft that open() loaded. Its next focus selects it, so typing replaces it. */
   let selectDraft = false;
-  /**
-   * The images of the unsent prompts, per agent, as data URLs. They stay in
-   * the page's memory, apart from the drafts in localStorage: a data URL can
-   * take megabytes, more than localStorage holds. So a reload drops them. A
-   * change makes a new list, so a send can tell whether they changed
-   * meanwhile.
-   */
-  const images = new Map<string, string[]>();
+  /** The draft images of the agent that the panel shows, as stored. */
+  let images: string[] = [];
   /** Agents with a prompt on its way. A prompt runs code, so their Send button waits until it arrives. */
   const sending = new Set<string>();
   /** Counts screen reads. Over SSH their replies can arrive out of order. */
@@ -333,10 +369,15 @@ export function createAgentPanel(options: {
   });
   // A page in another tab changed a draft. The box follows its agent's, so a
   // prompt sent in the other tab leaves no copy here to send again. The
-  // event never reaches the tab that wrote the draft.
+  // event never reaches the tab that wrote the draft. The images follow
+  // likewise.
   window.addEventListener("storage", (e) => {
     if (agent && e.key === draftItem(agentKey()))
       editor.setValue(e.newValue ?? "");
+  });
+  const imagesChannel = new BroadcastChannel(IMAGES_CHANNEL);
+  imagesChannel.addEventListener("message", (e) => {
+    if (agent && e.data === agentKey()) void updateImages(agentKey());
   });
   const commandMenu = createCommandMenu(promptBox, () => {
     if (!agent) return null;
@@ -380,13 +421,31 @@ export function createAgentPanel(options: {
   async function addImages(files: File[]): Promise<void> {
     const key = agentKey();
     const urls = await Promise.all(files.map(dataUrl));
-    images.set(key, [...(images.get(key) ?? []), ...urls]);
-    if (agentKey() === key) renderImages();
+    await updateImages(key, (list) => [...list, ...urls]);
+  }
+
+  /**
+   * Changes the stored images of an agent's prompt and tells the other tabs.
+   * Without a change, it only loads them. Shows them while the panel shows
+   * the agent.
+   */
+  async function updateImages(
+    key: string,
+    change?: (list: string[]) => string[],
+  ): Promise<void> {
+    try {
+      const list = await changeImages(key, change ?? ((list) => list));
+      if (change) imagesChannel.postMessage(key);
+      if (agentKey() === key) showImages(list);
+    } catch (err) {
+      if (agentKey() === key)
+        result.textContent = `Could not read or store the images: ${err}`;
+    }
   }
 
   /** Shows the images of the agent's prompt as thumbnails. Only their buttons remove them: no key does. */
-  function renderImages(): void {
-    const list = images.get(agentKey()) ?? [];
+  function showImages(list: string[]): void {
+    images = list;
     imageRow.replaceChildren(
       ...list.map((url, i) => {
         const item = document.createElement("span");
@@ -407,10 +466,8 @@ export function createAgentPanel(options: {
   imageRow.addEventListener("click", (e) => {
     const button = (e.target as Element).closest<HTMLElement>("button");
     if (!button) return;
-    const key = agentKey();
-    const list = images.get(key) ?? [];
-    images.set(key, list.toSpliced(Number(button.dataset.index), 1));
-    renderImages();
+    const index = Number(button.dataset.index);
+    void updateImages(agentKey(), (list) => list.toSpliced(index, 1));
     // The removed button may have had the focus, and typing goes on in the
     // box. On a touch screen, the box would bring up the keyboard.
     if (!touch) promptBox.focus();
@@ -557,7 +614,7 @@ export function createAgentPanel(options: {
     const key = agentKey();
     if (editing === key) return echo(EDITING, true);
     if (!agent || sending.has(key)) return;
-    const prompt = { text: promptBox.value, images: images.get(key) ?? [] };
+    const prompt = { text: promptBox.value, images };
     if (!prompt.text.trim() && !prompt.images.length) return;
     const { machine, pane } = agent;
     sending.add(key);
@@ -569,10 +626,13 @@ export function createAgentPanel(options: {
     sendButton.disabled = sending.has(agentKey());
     // Keep anything typed or added while the prompt was on its way.
     if (!error && loadDraft(key) === prompt.text) saveDraft(key, "");
-    if (!error && images.get(key) === prompt.images) images.delete(key);
+    const sentImages = (list: string[]) =>
+      list.length === prompt.images.length &&
+      list.every((url, i) => url === prompt.images[i]);
+    if (!error && prompt.images.length)
+      void updateImages(key, (list) => (sentImages(list) ? [] : list));
     if (!error && agentKey() === key) {
       if (promptBox.value === prompt.text) editor.setValue("");
-      renderImages();
       markSent(true);
     }
     showResult(key, pane, error, "");
@@ -590,7 +650,8 @@ export function createAgentPanel(options: {
       const draft = agent ? loadDraft(agentKey()) : "";
       editor.setValue(draft);
       selectDraft = draft !== "";
-      renderImages();
+      showImages([]);
+      if (agent) void updateImages(agentKey());
       commandMenu.reset();
       promptBox.readOnly = editing === agentKey();
       keysInput.value = "";

@@ -321,17 +321,19 @@ test("RET goes to the prompt box, C-c C-c sends, and ESC leaves the box", async 
   expect(await selected()).toEqual([(await blocks())[LAST - 1]]);
 });
 
+/** Reloads the page with its drafts: load() clears them. */
+async function reload(): Promise<void> {
+  await js("window.before = true");
+  await cdp("Page.reload", {});
+  await waitFor(
+    async () =>
+      !(await js("window.before")) && (await isFocused("#dock textarea")),
+    "the focus in the reloaded box",
+  );
+}
+
 test("the prompt box keeps its text over a reload and selects it, and a sent prompt leaves none", async () => {
   const box = "#dock textarea";
-  // load() clears localStorage, so this reloads instead.
-  const reload = async () => {
-    await js("window.before = true");
-    await cdp("Page.reload", {});
-    await waitFor(
-      async () => !(await js("window.before")) && (await isFocused(box)),
-      "the focus in the reloaded box",
-    );
-  };
   await press("RET");
   await type("keep me");
   await reload();
@@ -437,7 +439,7 @@ test("the prompt box grows with its text up to half the window, and shrinks when
   expect(await height()).toBe(empty);
 });
 
-test("an image pasted or dropped into the prompt box shows above it until its button removes it, and Send posts it", async () => {
+test("an image pasted or dropped into the prompt box shows above it until its button removes it, stays over a reload, and Send posts it", async () => {
   const thumbnails = "#dock .prompt-image img";
   await press("RET");
   // dispatchEvent returns whether the page let the default happen: text
@@ -470,8 +472,13 @@ test("an image pasted or dropped into the prompt box shows above it until its bu
     await cdp("Input.dispatchDragEvent", { type, x, y, data });
   await waitFor(async () => (await count(thumbnails)) === 2, "two thumbnails");
   await js(`document.querySelector("#dock .prompt-image button").click()`);
-  expect(await count(thumbnails)).toBe(1);
   expect(await isFocused("#dock textarea")).toBe(true);
+  await waitFor(async () => (await count(thumbnails)) === 1, "one thumbnail");
+  await reload();
+  await waitFor(
+    async () => (await count(thumbnails)) === 1,
+    "the thumbnail after the reload",
+  );
   // The check reads the body that the page posts, whatever the server does
   // with the images.
   await js(`{
@@ -492,7 +499,7 @@ test("an image pasted or dropped into the prompt box shows above it until its bu
     text: "look",
     images: [`data:image/png;base64,${PNG}`],
   });
-  expect(await count(thumbnails)).toBe(0);
+  await waitFor(async () => (await count(thumbnails)) === 0, "no thumbnail");
   // The "sent" mark shows the image.
   expect(await count("#sent img")).toBe(1);
 });

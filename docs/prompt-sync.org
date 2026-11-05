@@ -38,7 +38,7 @@ Tested on 2026-11-05 on storm in a throwaway Herdr session (Herdr 0.9.5) with Cl
 
 * What the dashboard does instead
 
-The panel keeps each agent's draft in ~localStorage~, under =herdr-dashboard-draft:<machine label>/<pane>=. It saves on every change, so the draft is current at any moment. Both pages name the machine by its label, so the overview's panel and the conversation page share a draft. The browser sends a ~storage~ event to the other tabs of the dashboard, so an open page follows a draft that another tab changes. After a send in one tab, the box in the other tab empties too, and that tab cannot send the prompt again. A page that opens an agent with a draft selects it when the box takes the focus, so typing replaces it.
+The panel keeps each agent's draft in ~localStorage~, under =herdr-dashboard-draft:<machine label>/<pane>=. It saves on every change, so the draft is current at any moment. Both pages name the machine by its label, so the overview's panel and the conversation page share a draft. The browser sends a ~storage~ event to the other tabs of the dashboard, so an open page follows a draft that another tab changes. After a send in one tab, the box in the other tab empties too, and that tab cannot send the prompt again. A page that opens an agent with a draft selects it when the box takes the focus, so typing replaces it. The draft's images can be larger than ~localStorage~ holds, so they live in IndexedDB under the same key, and a ~BroadcastChannel~ tells the other tabs of each change.
 
 Limits:
 - Drafts stay in the browser that saved them, so another browser or machine does not see them.
