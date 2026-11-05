@@ -948,7 +948,7 @@ let sent: string[] = [];
 
 const agentPanel = createAgentPanel({
   notice,
-  onPrompt: async (text, error) => {
+  onPrompt: async ({ text }, error) => {
     const mark = text.trim();
     sent = [...sent, mark];
     // Robert wants to see what he sent, and what follows: the page follows

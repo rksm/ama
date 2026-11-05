@@ -67,7 +67,7 @@ export interface Image {
 }
 
 /** Image types the page shows. SVG can carry script, so it is not one of them. */
-const IMAGE_TYPES = new Set([
+export const IMAGE_TYPES = new Set([
   "image/png",
   "image/jpeg",
   "image/gif",

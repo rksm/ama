@@ -9,19 +9,22 @@
 // keyboard.ts), and C-g opens the prompt in $EDITOR on the server's machine
 // through edit().
 // A "/" or "$" in the box completes the agent's commands (command-menu.ts).
+// Images pasted or dropped into the box show as thumbnails above it and go
+// with the prompt.
 // While the agent is blocked on a choice question from its transcript, it
 // shows the question form (question-form.ts). For any other dialog, and on
 // "Show terminal", it shows the answer view: the pane's visible text, key
 // buttons, and a field for typed keys. See BRIEF.org, "Agent actions".
 
 import OverType, { type OverTypeInstance } from "overtype";
+import { IMAGE_TYPES } from "../conversation/entries.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { AgentStatus } from "../herdr/client.ts";
 import type { Answer } from "../server/answer.ts";
 import type { AgentCommand } from "../server/programs.ts";
 import { renderAnsi } from "./ansi.ts";
 import { createCommandMenu } from "./command-menu.ts";
-import { ICONS } from "./html.ts";
+import { ICONS, iconButton } from "./html.ts";
 import { echo } from "./keyboard.ts";
 import { createQuestionForm } from "./question-form.ts";
 
@@ -140,6 +143,22 @@ export async function postJson<T>(url: string, body: object): Promise<T> {
   return reply;
 }
 
+/** A file's content as a data URL. */
+function dataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+/** The body of POST prompt. Each image is a data URL. */
+export interface Prompt {
+  text: string;
+  images: string[];
+}
+
 export interface AgentPanel {
   /** The panel's element. The page puts it where it wants it. */
   node: HTMLElement;
@@ -177,7 +196,7 @@ export function createAgentPanel(options: {
   /** Shows a failed send whose agent the panel no longer shows. */
   notice: (text: string) => void;
   /** Learns of each prompt as it sets off, with the promise of its error. */
-  onPrompt?: (text: string, error: Promise<string | undefined>) => void;
+  onPrompt?: (prompt: Prompt, error: Promise<string | undefined>) => void;
   /** The tallest the prompt box grows, in percent of the window's height: config.yaml's prompt-max-height. */
   maxHeight: number;
 }): AgentPanel {
@@ -210,6 +229,7 @@ export function createAgentPanel(options: {
       </form>
     </div>
     <form class="prompt-form" hidden>
+      <div class="prompt-images"></div>
       <div class="prompt-box">
         <div class="prompt-editor"></div>
         <button type="submit" class="icon send" title="Send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.send}</svg></button>
@@ -224,6 +244,7 @@ export function createAgentPanel(options: {
   const keysInput = part<HTMLInputElement>("form.keys-form input");
   const promptForm = part<HTMLFormElement>("form.prompt-form");
   const sendButton = part<HTMLButtonElement>("button.send");
+  const imageRow = part("div.prompt-images");
   const result = part("p.result");
   const showQuestion = part<HTMLButtonElement>("button.show-question");
   const questionForm = createQuestionForm({
@@ -251,6 +272,14 @@ export function createAgentPanel(options: {
   let answerTimer: ReturnType<typeof setTimeout> | undefined;
   /** The box shows a draft that open() loaded. Its next focus selects it, so typing replaces it. */
   let selectDraft = false;
+  /**
+   * The images of the unsent prompts, per agent, as data URLs. They stay in
+   * the page's memory, apart from the drafts in localStorage: a data URL can
+   * take megabytes, more than localStorage holds. So a reload drops them. A
+   * change makes a new list, so a send can tell whether they changed
+   * meanwhile.
+   */
+  const images = new Map<string, string[]>();
   /** Agents with a prompt on its way. A prompt runs code, so their Send button waits until it arrives. */
   const sending = new Set<string>();
   /** Counts screen reads. Over SSH their replies can arrive out of order. */
@@ -326,6 +355,66 @@ export function createAgentPanel(options: {
     promptBox.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) e.stopPropagation();
     });
+
+  // An image pasted or dropped into the box joins the prompt's images, not
+  // its text. Text pastes and drops as before. OverType's own fileUpload
+  // option would put placeholders into the text.
+  function takeImages(e: Event, data: DataTransfer | null): void {
+    const files = [...(data?.files ?? [])].filter((file) =>
+      IMAGE_TYPES.has(file.type),
+    );
+    if (!files.length) return;
+    e.preventDefault();
+    void addImages(files);
+  }
+  promptBox.addEventListener("paste", (e) => takeImages(e, e.clipboardData));
+  promptBox.addEventListener("drop", (e) => takeImages(e, e.dataTransfer));
+  // By the HTML spec, a text field takes only dragged text by itself, though
+  // Chrome takes files too. A browser may hide the type of a dragged file
+  // until the drop, so the box takes any file.
+  promptBox.addEventListener("dragover", (e) => {
+    if (e.dataTransfer?.types.includes("Files")) e.preventDefault();
+  });
+
+  /** Adds images to the prompt of the agent that the panel shows. */
+  async function addImages(files: File[]): Promise<void> {
+    const key = agentKey();
+    const urls = await Promise.all(files.map(dataUrl));
+    images.set(key, [...(images.get(key) ?? []), ...urls]);
+    if (agentKey() === key) renderImages();
+  }
+
+  /** Shows the images of the agent's prompt as thumbnails. Only their buttons remove them: no key does. */
+  function renderImages(): void {
+    const list = images.get(agentKey()) ?? [];
+    imageRow.replaceChildren(
+      ...list.map((url, i) => {
+        const item = document.createElement("span");
+        item.className = "prompt-image";
+        item.innerHTML = iconButton(
+          "close",
+          "Remove image",
+          `data-index="${i}"`,
+        );
+        const img = document.createElement("img");
+        img.src = url;
+        img.alt = `Image ${i + 1}`;
+        item.prepend(img);
+        return item;
+      }),
+    );
+  }
+  imageRow.addEventListener("click", (e) => {
+    const button = (e.target as Element).closest<HTMLElement>("button");
+    if (!button) return;
+    const key = agentKey();
+    const list = images.get(key) ?? [];
+    images.set(key, list.toSpliced(Number(button.dataset.index), 1));
+    renderImages();
+    // The removed button may have had the focus, and typing goes on in the
+    // box. On a touch screen, the box would bring up the keyboard.
+    if (!touch) promptBox.focus();
+  });
 
   /** OverType takes the box's limit in pixels, so the limit follows the window. */
   function fitHeight(): void {
@@ -468,20 +557,22 @@ export function createAgentPanel(options: {
     const key = agentKey();
     if (editing === key) return echo(EDITING, true);
     if (!agent || sending.has(key)) return;
-    if (!promptBox.value.trim()) return;
+    const prompt = { text: promptBox.value, images: images.get(key) ?? [] };
+    if (!prompt.text.trim() && !prompt.images.length) return;
     const { machine, pane } = agent;
-    const text = promptBox.value;
     sending.add(key);
     sendButton.disabled = true;
-    const sent = act(machine, pane, "prompt", { text });
-    options.onPrompt?.(text, sent);
+    const sent = act(machine, pane, "prompt", prompt);
+    options.onPrompt?.(prompt, sent);
     const error = await sent;
     sending.delete(key);
     sendButton.disabled = sending.has(agentKey());
-    // Keep anything typed while the prompt was on its way.
-    if (!error && loadDraft(key) === text) saveDraft(key, "");
+    // Keep anything typed or added while the prompt was on its way.
+    if (!error && loadDraft(key) === prompt.text) saveDraft(key, "");
+    if (!error && images.get(key) === prompt.images) images.delete(key);
     if (!error && agentKey() === key) {
-      if (promptBox.value === text) editor.setValue("");
+      if (promptBox.value === prompt.text) editor.setValue("");
+      renderImages();
       markSent(true);
     }
     showResult(key, pane, error, "");
@@ -499,6 +590,7 @@ export function createAgentPanel(options: {
       const draft = agent ? loadDraft(agentKey()) : "";
       editor.setValue(draft);
       selectDraft = draft !== "";
+      renderImages();
       commandMenu.reset();
       promptBox.readOnly = editing === agentKey();
       keysInput.value = "";
