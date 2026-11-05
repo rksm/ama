@@ -393,6 +393,9 @@ const reader: ConversationReader = {
     if (agent.agent_session?.value !== "kept" || at !== 0) return null;
     return [reply(0, "whole line")];
   },
+  async promptsWith() {
+    return [];
+  },
   follow() {
     throw new Error("closed agents are not followed");
   },

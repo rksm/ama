@@ -103,6 +103,9 @@ function fakeReader() {
       if (previous !== undefined) return [reply(0, `after ${previous}`)];
       return [reply(0, "x".repeat(5_000))];
     },
+    async promptsWith() {
+      return [];
+    },
     follow(agent, _ssh, from, onEntries) {
       const ended = Promise.withResolvers<Awaited<Follower["ended"]>>();
       const follower: FakeFollower = {

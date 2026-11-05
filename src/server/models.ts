@@ -108,35 +108,36 @@ export async function switchModel(
     );
   }
   server.timeout(req, 0);
-  return sendingTo(target, agent.herdr.pane_id, async () => {
-    try {
-      // The list holds only IDs and efforts that are one word each.
-      const { models } = await ask(program, target, agent.herdr.cwd);
-      const choice = models.find((m) => m.id === body.model);
-      if (!choice) {
-        return errorResponse(400, `${program} offers no model ${body.model}`);
-      }
-      const fits = choice.efforts.length
-        ? choice.efforts.includes(effort)
-        : effort === null;
-      if (!fits) {
-        return errorResponse(
-          400,
-          choice.efforts.length === 0
-            ? `${choice.id} takes no effort`
-            : `the effort of ${choice.id} must be one of ${choice.efforts.join(", ")}`,
-        );
-      }
-      const commands = switchCommands(program, choice.id, effort);
+  try {
+    // The list holds only IDs and efforts that are one word each.
+    const { models } = await ask(program, target, agent.herdr.cwd);
+    const choice = models.find((m) => m.id === body.model);
+    if (!choice) {
+      return errorResponse(400, `${program} offers no model ${body.model}`);
+    }
+    const fits = choice.efforts.length
+      ? choice.efforts.includes(effort)
+      : effort === null;
+    if (!fits) {
+      return errorResponse(
+        400,
+        choice.efforts.length === 0
+          ? `${choice.id} takes no effort`
+          : `the effort of ${choice.id} must be one of ${choice.efforts.join(", ")}`,
+      );
+    }
+    const commands = switchCommands(program, choice.id, effort);
+    // Only the typing takes the lock: a first ask can take 20 s.
+    return await sendingTo(target, agent.herdr.pane_id, async () => {
       for (const [i, command] of commands.entries()) {
         if (i > 0) await Bun.sleep(COMMAND_PAUSE_MS);
         await client.promptAgent(target, agent.herdr.pane_id, command);
       }
       return Response.json({ commands });
-    } catch (err) {
-      return errorResponse(502, errorMessage(err));
-    }
-  });
+    });
+  } catch (err) {
+    return errorResponse(502, errorMessage(err));
+  }
 }
 
 /** The listed agent at `path` and its program, or the error answer. */

@@ -543,6 +543,49 @@ bytes ${offset} ${ENTRY_BYTES} | head -n 1`,
 }
 
 /**
+ * The prompts of the lines that hold `word`, as the transcript stores it,
+ * with their byte offsets and texts. One grep on the agent's machine finds
+ * the lines, so a check for prompts of the same text reads no pages. `word`
+ * must hold no whitespace, since the transcript escapes line breaks and
+ * tabs. Null without a transcript.
+ */
+export async function promptsWith(
+  agent: Agent,
+  ssh: Ssh,
+  word: string,
+  signal?: AbortSignal,
+): Promise<{ at: number; text: string }[] | null> {
+  const file = transcript(agent);
+  if (!file) return null;
+  // As JSON stores it: with a backslash before a quote or a backslash.
+  const stored = JSON.stringify(word).slice(1, -1);
+  // lessismore: a line above LINE_BYTES, such as a prompt with a large
+  // image, arrives cut and does not parse, so its prompt is missing.
+  // Revisit when a rewind picks such a prompt's twin.
+  const output = await runScript(
+    `${file.find}
+LC_ALL=C grep -a -b -F -e ${shellQuote(stored)} -- "$f" | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
+    ssh,
+    signal,
+  );
+  if (output === null) return null;
+  return output.split("\n").flatMap((row) => {
+    const colon = row.indexOf(":");
+    const at = Number(row.slice(0, colon));
+    if (colon < 0 || !isOffset(at)) return [];
+    return parseLine(
+      file.parse,
+      at,
+      row.slice(colon + 1),
+      0,
+      undefined,
+    ).entries.flatMap((e) =>
+      e.kind === "prompt" ? [{ at, text: e.text }] : [],
+    );
+  });
+}
+
+/**
  * The choice question that the agent waits on, from the end of its
  * transcript, or null. While the agent waits, only bookkeeping lines follow
  * the question's call, so the last LINE_BYTES hold it.

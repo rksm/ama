@@ -24,13 +24,14 @@ export type Screen =
   | { kind: "unknown" };
 
 /**
- * A menu row. `cut` is true when the program shows only a part of the
- * prompt: Claude ends such a row with "…", Pi cuts it at the pane's edge,
- * and Codex shows the end of a prompt taller than the pane.
+ * A menu row, and which part of the prompt it shows. Claude and Pi cut a
+ * long row at its end, so it shows the prompt's start: Claude ends such a
+ * row with "…", and Pi cuts it at the pane's edge. Codex shows the end of
+ * a prompt taller than the pane.
  */
 export interface Row {
   text: string;
-  cut: boolean;
+  part: "all" | "start" | "end";
 }
 
 export interface Choice {
@@ -106,10 +107,11 @@ function readClaude(lines: Line[]): Screen | null {
     }
     const row = menu.find((t) => t.startsWith("❯ "))?.slice(2);
     if (row === undefined) return { kind: "menu", selected: null };
-    const cut = row.endsWith("…");
     return {
       kind: "menu",
-      selected: { text: cut ? row.slice(0, -1) : row, cut },
+      selected: row.endsWith("…")
+        ? { text: row.slice(0, -1), part: "start" }
+        : { text: row, part: "all" },
     };
   }
   const rules = ruleLines(lines, /^─{20,}$/);
@@ -125,8 +127,10 @@ function readClaude(lines: Line[]): Screen | null {
  * above its footer: a blank line, the status line, and the key hints, the
  * screen's last two lines. The box's further lines start with two spaces,
  * or are blank between paragraphs. Codex also marks each prompt in its
- * history with "›", so a "›" line above other lines is no box: the bottom
- * then shows another view, such as an approval.
+ * history with "›", so a "›" line above other lines is no box. Another
+ * view, such as an approval, takes the place of the box and its status
+ * line, whose items Codex joins with " · ". An approval's rows start with
+ * "›" too, so the box needs the status line.
  *
  * Esc Esc opens "Browsing transcript", which marks the selected prompt's
  * text in reverse video and shows it whole, unless it is taller than the
@@ -143,14 +147,16 @@ function readCodex(lines: Line[]): Screen | null {
     });
     if (!marked.length) return { kind: "menu", selected: null };
     const text = marked.map((m) => m.text).join("\n");
-    return { kind: "menu", selected: { text, cut: marked[0]?.i === 0 } };
+    const part = marked[0]?.i === 0 ? "end" : "all";
+    return { kind: "menu", selected: { text, part } };
   }
   const start = lines.findLastIndex((l) => l.text.startsWith("›"));
   const box = lines.slice(start, -2);
   if (
     start < 0 ||
     !box.length ||
-    box.slice(1).some((l) => l.text.trim() && !l.text.startsWith("  "))
+    box.slice(1).some((l) => l.text.trim() && !l.text.startsWith("  ")) ||
+    !lines.at(-2)?.text.includes(" · ")
   ) {
     return null;
   }
@@ -190,7 +196,7 @@ function readPi(lines: Line[]): Screen | null {
     const text = line.text.replace(/^›[\s│├└⊟⊞─•]*(user:\s)?/, "").trimEnd();
     const width = Math.max(...lines.map((l) => l.text.trimEnd().length));
     const cut = line.text.trimEnd().length >= width - 1;
-    return { kind: "menu", selected: { text, cut } };
+    return { kind: "menu", selected: { text, part: cut ? "start" : "all" } };
   }
   const [start, end] = ruleLines(lines, /^──.*─$/).slice(-2);
   if (start === undefined || end === undefined) return null;

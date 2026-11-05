@@ -24,7 +24,8 @@ test("Each program gets its own slash commands", () => {
 
 const local: Target = { id: "local", label: "storm", ssh: null };
 
-function setup(agents: Partial<HerdrAgent>[]) {
+/** Agents in workspace w1 of this machine. Each ask waits for `hold`. */
+function setup(agents: Partial<HerdrAgent>[], hold?: Promise<void>) {
   const store = new Store(7, [local]);
   store.applySnapshot("local", {
     workspaces: [{ workspace_id: "w1", label: "alpha", number: 1 }],
@@ -53,6 +54,7 @@ function setup(agents: Partial<HerdrAgent>[]) {
   const listed: string[] = [];
   const ask: ProgramAsker = async (program, target, cwd) => {
     listed.push(`${target.id} ${program} ${cwd}`);
+    await hold;
     return { models, commands: [] };
   };
   const prompts: string[] = [];
@@ -130,4 +132,21 @@ test("A switch refuses what the list does not hold, and a busy agent", async () 
   await refused("w1:p1", {}, 400);
   await refused("w1:p2", { model: "opus", effort: "high" }, 409);
   expect(prompts).toEqual([]);
+});
+
+test("a model switch takes the agent's lock only to type, not while it asks", async () => {
+  let release = () => {};
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const { post, listed } = setup([{}], hold);
+  const plain = { model: "plain", effort: null };
+  const first = post("w1:p1", plain);
+  const second = post("w1:p1", plain);
+  await Bun.sleep(5);
+  // Both ask, so neither holds the lock while the program answers.
+  expect(listed).toHaveLength(2);
+  release();
+  // The first types, and the second finds the lock taken.
+  expect([(await first).status, (await second).status]).toEqual([200, 409]);
 });

@@ -38,7 +38,8 @@ function fixture(name: string): string {
 /**
  * An agent of `program` whose screen starts as fixture `start`. Each write
  * to it must be the next of `steps`, and turns its screen into that step's
- * fixture, or keeps it with null. Herdr's state starts as `status` and
+ * fixture, or keeps it with null, or with "!" makes each later read fail.
+ * Herdr's state starts as `status` and
  * turns `afterEsc` on Esc, idle by default. Keys wait for `hold`.
  * `prompts` are the conversation's prompts, by offset.
  */
@@ -63,7 +64,8 @@ function agent(
     times.push(Date.now());
     const step = steps[writes.length - 1];
     if (step?.[0] !== what) throw new Error(`unexpected write: ${what}`);
-    if (step[1]) screen = fixture(step[1]);
+    if (step[1] === "!") screen = "!";
+    else if (step[1]) screen = fixture(step[1]);
     if (what === "keys esc") status = options.afterEsc ?? "idle";
   };
   const herdr: HerdrAgent = {
@@ -86,6 +88,7 @@ function agent(
 
   const client = {
     async readPane() {
+      if (screen === "!") throw new Error("the connection to agent-1 dropped");
       return screen;
     },
     async promptAgent(_target: Target, _pane: string, text: string) {
@@ -115,6 +118,14 @@ function agent(
     },
     async newestPage() {
       return { entries, before: null, end: 1_000 };
+    },
+    // As the grep: every prompt that holds the word.
+    async promptsWith(_agent: unknown, _ssh: unknown, word: string) {
+      return entries.flatMap((e) =>
+        e.kind === "prompt" && e.text.includes(word)
+          ? [{ at: e.at, text: e.text }]
+          : [],
+      );
     },
   } as unknown as ConversationReader;
 
@@ -371,7 +382,7 @@ test("a menu row that is not the prompt leaves the menu and changes nothing", as
     claude.rewind({ at: 200, files: false }),
   );
   expect(status).toBe(409);
-  expect(body.error).toEndWith("not this prompt; nothing changed");
+  expect(body.error).toEndWith("not this prompt; no rewind happened");
   expect(claude.writes.at(-1)).toBe("keys esc");
 });
 
@@ -478,33 +489,52 @@ test("a working agent stops before the rewind", async () => {
   expect(body).toEqual({ text: OK7, box: "Reply with B", files: false });
 });
 
-test("a row that another prompt shows too leaves the menu", async () => {
+test("a prompt with a twin of the same text gets no key", async () => {
   // A count that is off by one would land on the older "Reply with B".
-  const codex = agent(
-    "codex",
-    "codex-start-empty",
+  const codex = agent("codex", "codex-turn-queued", [], {
+    status: "working",
+    prompts: [
+      [100, "Reply with B"],
+      [300, "Reply with B"],
+      [400, OK8],
+    ],
+  });
+  expect(await answer(codex.rewind({ at: 300, files: false }))).toEqual({
+    status: 409,
+    body: {
+      error:
+        "another prompt of the conversation reads the same as this one, so rewind it in the terminal; no rewind happened",
+    },
+  });
+  // Not even the stop.
+  expect(codex.writes).toEqual([]);
+});
+
+test("a cut row that another prompt starts with too leaves the menu", async () => {
+  const claude = agent(
+    "claude",
+    "claude-start-empty",
     [
-      ["keys esc", "codex-esc1"],
-      ["keys esc", "codex-rewind-open"],
-      ["keys left", "codex-rewind-left1"],
-      ["keys left", "codex-rewind-left2"],
-      ["keys esc", "codex-start-empty"],
+      ["prompt /rewind", "claude-rewind-paste-up0"],
+      ["keys up", "claude-rewind-paste-up1"],
+      ["keys up", "claude-rewind-paste-up2"],
+      ["keys esc", "claude-start-empty"],
     ],
     {
       prompts: [
-        [100, "Reply with B"],
-        [300, "Reply with B"],
-        [400, OK8],
-        [500, OK7],
+        [100, "Reply with OK 8 and nothing else"],
+        [200, OK8],
+        [300, OK7],
       ],
     },
   );
+  // The row "Reply with OK 8…" shows both prompts' start.
   const { status, body } = await answer(
-    codex.rewind({ at: 300, files: false }),
+    claude.rewind({ at: 200, files: false }),
   );
   expect(status).toBe(409);
   expect(body.error).toBe(
-    "another prompt reads the same as this one in the menu, so rewind in the terminal; nothing changed",
+    "another prompt reads the same as this one in the menu, so rewind it in the terminal; no rewind happened",
   );
 });
 
@@ -524,6 +554,74 @@ test("a failed rewind answers the text that it took out of the box", async () =>
   const { status, body } = await answer(pi.rewind({ at: 200, files: false }));
   expect(status).toBe(409);
   expect(body.box).toBe("Reply with B");
+});
+
+test("a failed read after C-c still answers the text that C-c took", async () => {
+  const pi = agent(
+    "pi",
+    "pi-turn-queued",
+    [
+      ["keys esc", "pi-stopped-box"],
+      ["keys ctrl+c", "!"],
+    ],
+    { status: "working" },
+  );
+  expect(await answer(pi.stop())).toEqual({
+    status: 502,
+    body: { error: "the connection to agent-1 dropped", box: "Reply with B" },
+  });
+  const again = agent("pi", "pi-stopped-box", [["keys ctrl+c", "!"]], {
+    prompts: [[200, OK8]],
+  });
+  const { status, body } = await answer(
+    again.rewind({ at: 200, files: false }),
+  );
+  expect(status).toBe(502);
+  expect(body.box).toBe("Reply with B");
+});
+
+test("a rewind that fails after a stop says that the agent stopped its turn", async () => {
+  // The transcript misses OK 7, so the menu selects OK 7 and not OK 8.
+  const pi = agent(
+    "pi",
+    "pi-turn-queued",
+    [
+      ["keys esc", "pi-stopped-box"],
+      ["keys ctrl+c", "pi-start-empty"],
+      ["prompt /tree", "pi-tree-open"],
+      ["keys ctrl+u", "pi-tree-users"],
+      ["keys esc", "pi-start-empty"],
+    ],
+    { status: "working", prompts: [[200, OK8]] },
+  );
+  const { status, body } = await answer(pi.rewind({ at: 200, files: false }));
+  expect(status).toBe(409);
+  expect(body.error).toEndWith(
+    "not this prompt; no rewind happened; the agent stopped its turn",
+  );
+  expect(body.box).toBe("Reply with B");
+});
+
+test("a rewind whose box does not empty at the end still answers the prompt", async () => {
+  const codex = agent(
+    "codex",
+    "codex-start-empty",
+    [
+      ["keys esc", "codex-esc1"],
+      ["keys esc", "codex-rewind-left4"],
+      ["keys enter", "codex-rewound"],
+      ["keys ctrl+c", null],
+    ],
+    { prompts: [[100, "Reply with OK 3"]] },
+  );
+  expect(await answer(codex.rewind({ at: 100, files: false }))).toEqual({
+    status: 409,
+    body: {
+      error:
+        "the rewind happened, but the prompt box of codex did not empty after C-c",
+      text: "Reply with OK 3",
+    },
+  });
 });
 
 test("after the key that picks, a slow screen gets no Esc", async () => {
@@ -591,20 +689,28 @@ test("a rewind checks its input and the prompt at `at`", async () => {
   expect(codex.writes).toEqual([]);
 });
 
-test("a row matches its prompt whole, or in part when the program cut it", () => {
+test("a row matches its prompt whole, or its start or end when the program cut it", () => {
+  const all = (text: string) => ({ text, part: "all" as const });
+  const start = (text: string) => ({ text, part: "start" as const });
+  const end = (text: string) => ({ text, part: "end" as const });
   expect(
     showsPrompt(
-      { text: "Reply with OK 8 This prompt", cut: false },
+      all("Reply with OK 8 This prompt"),
       "Reply with OK 8\nThis prompt",
     ),
   ).toBe(true);
-  expect(showsPrompt({ text: "Fix it", cut: false }, "Fix it now")).toBe(false);
-  expect(showsPrompt({ text: "Fix it", cut: true }, "Fix it now")).toBe(true);
+  expect(showsPrompt(all("Fix it"), "Fix it now")).toBe(false);
+  expect(showsPrompt(start("Fix it"), "Fix it now")).toBe(true);
+  // Claude and Pi show a cut prompt's start, so a prompt that holds the
+  // row's text further on is no match.
   expect(
-    showsPrompt(
-      { text: "filler 49", cut: true },
-      "Start\nfiller 48\nfiller 49",
-    ),
-  ).toBe(true);
-  expect(showsPrompt({ text: "", cut: true }, "Fix it")).toBe(false);
+    showsPrompt(start("Fix the tests:"), "Please Fix the tests: again"),
+  ).toBe(false);
+  expect(showsPrompt(end("filler 49"), "Start\nfiller 48\nfiller 49")).toBe(
+    true,
+  );
+  expect(showsPrompt(end("filler 48"), "Start\nfiller 48\nfiller 49")).toBe(
+    false,
+  );
+  expect(showsPrompt(start(""), "Fix it")).toBe(false);
 });

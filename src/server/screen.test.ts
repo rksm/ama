@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Program } from "./programs.ts";
-import { codexRefusal, readScreen, type Screen } from "./screen.ts";
+import { codexRefusal, type Row, readScreen, type Screen } from "./screen.ts";
 
 /** A screen from the live tests: Claude Code 2.1.318, Codex 0.166.0, Pi 1.5.0. */
 function fixture(name: string): string {
@@ -17,9 +17,9 @@ function read(name: string): Screen {
 }
 
 const box = (text: string): Screen => ({ kind: "box", text });
-const row = (text: string, cut = false): Screen => ({
+const row = (text: string, part: Row["part"] = "all"): Screen => ({
   kind: "menu",
-  selected: { text, cut },
+  selected: { text, part },
 });
 
 test("an empty box, and a box with a dimmed hint or suggestion, read as empty", () => {
@@ -88,6 +88,13 @@ test("a prompt in Codex's history above another view is no box", () => {
   expect(readScreen("codex", noBox)).toEqual({ kind: "unknown" });
 });
 
+test("Codex's box needs the status line under it", () => {
+  // An approval's rows start with "›" too, and it has no status line.
+  const lines = fixture("codex-box-typed").split("\n");
+  lines[lines.length - 2] = "  Press enter to confirm or esc to cancel";
+  expect(readScreen("codex", lines.join("\n"))).toEqual({ kind: "unknown" });
+});
+
 test("a stop or a rewind leaves a prompt in the box", () => {
   expect(read("claude-stopped-early")).toEqual(
     box("Write a 1500-word story about a fox. No tools."),
@@ -110,11 +117,13 @@ test("Claude's menu marks the selected row, and ends a cut row with …", () => 
   expect(read("claude-rewind-paste-up1")).toEqual(
     row(
       "Reply with OK 7. This sentence only makes the prompt longer than one row of the pane, so that we can see how",
-      true,
+      "start",
     ),
   );
   // A prompt of several lines shows its first line.
-  expect(read("claude-rewind-paste-up2")).toEqual(row("Reply with OK 8", true));
+  expect(read("claude-rewind-paste-up2")).toEqual(
+    row("Reply with OK 8", "start"),
+  );
 });
 
 test("Claude lists a skill command as a row with its text", () => {
@@ -179,7 +188,7 @@ test("Codex marks the selected prompt in reverse video and shows it whole", () =
   expect(read("codex-rewind-left2")).toEqual(row("Reply with B"));
   // A prompt taller than the pane shows its end at the top.
   const long = read("codex-browse-long");
-  expect(long.kind === "menu" && long.selected?.cut).toBe(true);
+  expect(long.kind === "menu" && long.selected?.part).toBe("end");
   expect(long.kind === "menu" && long.selected?.text.split("\n").at(-1)).toBe(
     "filler line 49",
   );
@@ -199,7 +208,7 @@ test("Pi's /tree marks the selected row, joins its lines, and cuts it at the edg
   expect(read("pi-tree-users")).toEqual(
     row(
       "Reply with OK 7. This sentence only makes the prompt longer than one row of the pane, so that we can see how",
-      true,
+      "start",
     ),
   );
   expect(read("pi-tree-users-up1")).toEqual(

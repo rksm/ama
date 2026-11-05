@@ -27,6 +27,7 @@ import {
   type lineEntries,
   type newestPage,
   type olderPage,
+  type promptsWith,
   type readsTranscript,
   type Ssh,
   SUBAGENT_ID,
@@ -96,6 +97,7 @@ export interface ConversationReader {
   newestPage: typeof newestPage;
   olderPage: typeof olderPage;
   lineEntries: typeof lineEntries;
+  promptsWith: typeof promptsWith;
   follow: typeof follow;
   readsTranscript: typeof readsTranscript;
   listSubagents: typeof listSubagents;

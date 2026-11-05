@@ -19,6 +19,7 @@ import {
   newestPage,
   olderPage,
   piContextWindow,
+  promptsWith,
   readQuestion,
   summaryItems as readSummaryItems,
   readsTranscript,
@@ -1049,3 +1050,67 @@ test("Codex resets without history_base keep old offsets and an idle follower do
     await follower.ended;
   }
 }, 15_000);
+
+test("promptsWith finds the prompts that hold a word, as each format stores it", async () => {
+  // Claude and Codex transcripts sit in the home folder, found by their ID.
+  const fixture = (name: string) =>
+    readFileSync(join(import.meta.dir, "fixtures", name));
+  await mkdir(join(home, ".claude/projects/twins"), { recursive: true });
+  await writeFile(
+    join(home, ".claude/projects/twins/c-twins.jsonl"),
+    fixture("claude/conversation.jsonl"),
+  );
+  const claude: Agent = {
+    agent_session: { agent: "claude", kind: "id", value: "c-twins" },
+  };
+  expect(await promptsWith(claude, machine, "retry")).toEqual([
+    { at: 1308, text: "Add a retry to the upload client." },
+    { at: 15526, text: "Also log each retry." },
+  ]);
+  // Claude stores a skill command as its name and its arguments.
+  expect(await promptsWith(claude, machine, "src/upload.ts")).toEqual([
+    { at: 19205, text: "/review src/upload.ts" },
+  ]);
+  expect(await promptsWith(claude, machine, "nowhere")).toEqual([]);
+
+  // Codex writes each prompt twice, and only its UserMessage item counts.
+  await mkdir(join(home, ".codex/sessions/2026/11/05"), { recursive: true });
+  await writeFile(
+    join(
+      home,
+      ".codex/sessions/2026/11/05/rollout-2026-11-05T10-00-00-x-twins.jsonl",
+    ),
+    fixture("codex/paginated.jsonl"),
+  );
+  const codex: Agent = {
+    agent_session: { agent: "codex", kind: "id", value: "x-twins" },
+  };
+  expect(await promptsWith(codex, machine, "badge")).toEqual([
+    { at: 3056, text: "[Image #1] The cart badge covers the logo." },
+  ]);
+
+  // A reply that holds the word is no prompt. JSON escapes the quotes.
+  const reply = JSON.stringify({
+    type: "message",
+    id: "e9",
+    parentId: "e1",
+    timestamp: "2026-11-02T10:00:00.000Z",
+    message: {
+      role: "assistant",
+      content: [{ type: "text", text: "I will continue." }],
+    },
+  });
+  const { path, offsets } = await transcript("twins.jsonl", [
+    piLine(0, 'say "continue"'),
+    piLine(1, "fix it"),
+    reply,
+    piLine(3, 'say "continue"'),
+  ]);
+  expect(await promptsWith(pi(path), machine, '"continue"')).toEqual([
+    { at: offsets[0] ?? -1, text: 'say "continue"' },
+    { at: offsets[3] ?? -1, text: 'say "continue"' },
+  ]);
+  expect(
+    await promptsWith(pi(join(home, "none.jsonl")), machine, "x"),
+  ).toBeNull();
+});

@@ -7,8 +7,8 @@
 // - POST /api/agents/<machine>/<pane>/rewind {at, files}: takes the agent
 //   back to just before the prompt at byte offset `at`. Answers {text, box,
 //   files}: the prompt's text, the text that the box held before, and
-//   whether Claude restored the files. An error answer after the server
-//   emptied the box holds that text as `box` too.
+//   whether Claude restored the files. An error answer holds `box` once
+//   the server read text in the box, and `text` once the rewind happened.
 //
 // Before each key that it cannot take back, the server reads the screen
 // (screen.ts) and checks that the program shows what it expects. It never
@@ -20,13 +20,7 @@ import type { Entry } from "../conversation/entries.ts";
 import type { Agent, Ssh } from "../conversation/read.ts";
 import type { AgentStatus, HerdrAgent, Target } from "../herdr/client.ts";
 import { errorMessage } from "../herdr/client.ts";
-import {
-  type ActionClient,
-  Changed,
-  callHerdr,
-  findAgent,
-  sendingTo,
-} from "./actions.ts";
+import { type ActionClient, Changed, findAgent, sendingTo } from "./actions.ts";
 import { STEP_PAUSE_MS } from "./answer.ts";
 import { errorResponse } from "./checks.ts";
 import type { ConversationReader } from "./conversation.ts";
@@ -81,9 +75,6 @@ const MENUS: Record<
 /** When the server last sent C-c to an agent, by "<machine ID> <pane>". */
 const lastCtrlC = new Map<string, number>();
 
-/** A prompt of the conversation: its byte offset and its text. */
-type Prompt = { at: number; text: string };
-
 /** One stop or rewind of one agent. */
 interface Run {
   client: ActionClient;
@@ -107,18 +98,25 @@ export async function stopAgent(
   const run = startRun(path, store, targets, client, timing);
   if (run instanceof Response) return run;
   server.timeout(req, 0);
-  return sendingTo(run.target, run.pane, () =>
-    callHerdr(async () => {
+  return sendingTo(run.target, run.pane, async () => {
+    let box: string | null = null;
+    try {
       const status = await herdrStatus(run);
       if (status !== "working") {
         throw new Changed(`the agent is ${status ?? "gone"}, not working`);
       }
       // A program that asks for an approval right after the stop shows no
       // prompt box, and C-c would answer its dialog.
-      const box = waits(await stop(run)) ? await emptyBox(run) : null;
-      return { box };
-    }),
-  );
+      if (waits(await stop(run))) {
+        await emptyBox(run, (text) => {
+          box = text;
+        });
+      }
+      return Response.json({ box });
+    } catch (err) {
+      return failed(err, { box });
+    }
+  });
 }
 
 /** Handles POST rewind {at, files}. The caller has checked the request's Host and Origin. */
@@ -150,9 +148,12 @@ export async function rewindAgent(
   const ssh = run.target.ssh;
   server.timeout(req, 0);
   return sendingTo(run.target, run.pane, async () => {
-    // The text that the server took out of the program's box. Every answer
-    // from then on carries it, so the page can put it into its own box.
+    // The text that the server took out of the program's box, and the
+    // prompt's text once the rewind happened. Every answer from then on
+    // carries them, so the page can put them into its own box.
     let box: string | null = null;
+    let text: string | undefined;
+    let stopped = false;
     try {
       const prompt = (await reader.lineEntries(agent, ssh, at))?.find(
         (e) => e.kind === "prompt",
@@ -162,8 +163,23 @@ export async function rewindAgent(
           `the line at ${at} holds no prompt of the agent's current session`,
         );
       }
-      if ((await herdrStatus(run)) === "working") await stop(run);
-      const prompts = await keptPrompts(reader, agent, ssh, at);
+      let conversation = await readConversation(reader, agent, ssh, at);
+      // A count that is off, as after a rewind that the transcript does not
+      // record yet, could land on another prompt of the same text, and its
+      // row would pass the check. The menu rows of such twins can only be
+      // told apart by their place, so the server refuses them.
+      const twin = (row: Row) =>
+        hasTwin(reader, agent, ssh, at, conversation.kept, row);
+      if (await twin({ text: prompt.text, part: "all" })) {
+        throw new Changed(
+          "another prompt of the conversation reads the same as this one, so rewind it in the terminal; no rewind happened",
+        );
+      }
+      if ((await herdrStatus(run)) === "working") {
+        await stop(run);
+        stopped = true;
+        conversation = await readConversation(reader, agent, ssh, at);
+      }
       // A blocked agent shows a dialog, where C-c or a key would answer it.
       // And Claude starts the prompts that came during the turn right after
       // a stop: it would take the menu's command as one more.
@@ -173,20 +189,46 @@ export async function rewindAgent(
           `the agent is ${status ?? "gone"}; rewind it while it waits for a prompt`,
         );
       }
-      box = await emptyBox(run);
-      const restored = await pick(run, prompt.text, at, prompts, files);
+      await emptyBox(run, (shown) => {
+        box = shown;
+      });
+      const restored = await pick(
+        run,
+        prompt.text,
+        conversation.later,
+        twin,
+        files,
+      );
+      text = prompt.text.trim();
       await emptyBox(run).catch((err) => {
         throw new Changed(`the rewind happened, but ${errorMessage(err)}`);
       });
-      return Response.json({ text: prompt.text.trim(), box, files: restored });
+      return Response.json({ text, box, files: restored });
     } catch (err) {
-      const status = err instanceof Changed ? 409 : 502;
-      return Response.json(
-        { error: errorMessage(err), ...(box === null ? {} : { box }) },
-        { status },
-      );
+      return failed(err, { box, text, stopped });
     }
   });
+}
+
+/**
+ * The error answer: 409 for a Changed error, 502 for any other. It carries
+ * the text that the server took out of the program's box, and the
+ * prompt's text after a rewind, so that the page loses neither. It says
+ * when the route stopped the agent's turn.
+ */
+function failed(
+  err: unknown,
+  keep: { box: string | null; text?: string; stopped?: boolean },
+): Response {
+  const stopped = keep.stopped ? "; the agent stopped its turn" : "";
+  return Response.json(
+    {
+      error: `${errorMessage(err)}${stopped}`,
+      box: keep.box ?? undefined,
+      text: keep.text,
+    },
+    { status: err instanceof Changed ? 409 : 502 },
+  );
 }
 
 /** The run for the agent at `path`, or the error answer. */
@@ -253,14 +295,19 @@ function waits(status: AgentStatus | null): boolean {
 
 /**
  * Empties the program's prompt box with one C-c when the screen shows text
- * in it. Returns that text, or null when the box was empty.
+ * in it. It passes that text to `keep` before the C-c, so the text outlives
+ * a failed read after it.
  */
-async function emptyBox(run: Run): Promise<string | null> {
+async function emptyBox(
+  run: Run,
+  keep: (text: string) => void = () => {},
+): Promise<void> {
   const screen = await readAgent(run);
   if (screen.kind !== "box") {
     throw new Changed(`${run.program} ${shows(screen)}, not its prompt box`);
   }
-  if (!screen.text) return null;
+  if (!screen.text) return;
+  keep(screen.text);
   const key = `${run.target.id} ${run.pane}`;
   const wait = (lastCtrlC.get(key) ?? 0) + run.timing.ctrlC - Date.now();
   if (wait > 0) await Bun.sleep(wait);
@@ -273,21 +320,20 @@ async function emptyBox(run: Run): Promise<string | null> {
       `the prompt box of ${run.program} did not empty after C-c`,
     );
   }
-  return screen.text;
 }
 
 /**
- * Drives the program's rewind menu to the prompt at `at` and picks it.
- * `prompts` are the prompts that the conversation still holds around it and
- * after it. Returns whether Claude restored the files. Until the key that
- * picks, it leaves the menu on a screen that it does not expect, and
- * nothing changes.
+ * Drives the program's rewind menu to the prompt and picks it. `later` is
+ * the number of prompts after it, and `twin` tells whether another prompt
+ * could show as a row. Returns whether Claude restored the files. Until the
+ * key that picks, it leaves the menu on a screen that it does not expect,
+ * and no rewind happens.
  */
 async function pick(
   run: Run,
   prompt: string,
-  at: number,
-  prompts: Prompt[],
+  later: number,
+  twin: (row: Row) => Promise<boolean>,
   files: boolean,
 ): Promise<boolean> {
   const { client, target, pane, program, timing } = run;
@@ -303,7 +349,6 @@ async function pick(
   if (opened.kind !== "menu") {
     return leave(run, `${program} ${shows(opened)}, not its rewind menu`);
   }
-  const later = prompts.filter((p) => p.at > at).length;
   for (let i = 0; i < later + (menu.current ? 1 : 0); i++) {
     await client.sendKeys(target, pane, [menu.older]);
     await Bun.sleep(timing.step);
@@ -313,11 +358,11 @@ async function pick(
   if (!row || !showsPrompt(row, prompt)) {
     return leave(run, `${program} ${shows(selected)}, not this prompt`);
   }
-  // A count that is off can land on another prompt with the same text.
-  if (prompts.some((p) => p.at !== at && showsPrompt(row, p.text))) {
+  // A cut row can also show another prompt that starts or ends the same.
+  if (await twin(row)) {
     return leave(
       run,
-      "another prompt reads the same as this one in the menu, so rewind in the terminal",
+      "another prompt reads the same as this one in the menu, so rewind it in the terminal",
     );
   }
   await client.sendKeys(target, pane, ["enter"]);
@@ -376,7 +421,7 @@ async function pick(
     );
     if (refusal) {
       await emptyBox(run);
-      throw new Changed(`Codex refused: ${refusal}; nothing changed`);
+      throw new Changed(`Codex refused: ${refusal}; no rewind happened`);
     }
   }
   return restored;
@@ -395,20 +440,26 @@ async function leave(run: Run, reason: string): Promise<never> {
     await run.client.sendKeys(run.target, run.pane, ["esc"]);
     await Bun.sleep(run.timing.step);
   }
-  throw new Changed(`${reason}; nothing changed`);
+  throw new Changed(`${reason}; no rewind happened`);
 }
 
 /**
  * Whether a menu row shows the prompt: all of it, or for a row that the
- * program cut, a part of it. Whitespace does not count, since rows wrap the
- * text and Pi joins its lines with spaces. A pasted prompt shows its text
- * in every menu, not a placeholder.
+ * program cut, its start or its end. Whitespace does not count, since rows
+ * wrap the text and Pi joins its lines with spaces. A pasted prompt shows
+ * its text in every menu, not a placeholder.
  */
 export function showsPrompt(row: Row, prompt: string): boolean {
   const shown = squeeze(row.text);
-  return row.cut
-    ? shown !== "" && squeeze(prompt).includes(shown)
-    : shown === squeeze(prompt);
+  const whole = squeeze(prompt);
+  switch (row.part) {
+    case "all":
+      return shown === whole;
+    case "start":
+      return shown !== "" && whole.startsWith(shown);
+    case "end":
+      return shown !== "" && whole.endsWith(shown);
+  }
 }
 
 function squeeze(text: string): string {
@@ -416,25 +467,22 @@ function squeeze(text: string): string {
 }
 
 /**
- * The prompts that the conversation still holds from one page before the
- * prompt at `at` to its end, oldest first. Throws when a rewind dropped the
- * prompt at `at`. The prompts after it are the rows between it and the
- * menu's start. The prompts before it let the server tell a row of the same
- * text apart.
+ * Reads the conversation back from its end to the page with the prompt at
+ * `at`. Returns the number of prompts after it that the conversation still
+ * holds, the rows between it and the menu's start, and which entries no
+ * rewind dropped. Throws when a rewind dropped the prompt at `at`.
  */
-async function keptPrompts(
+async function readConversation(
   reader: ConversationReader,
   agent: Agent,
   ssh: Ssh,
   at: number,
-): Promise<Prompt[]> {
+): Promise<{ later: number; kept: (offset: number) => boolean }> {
   const entries: Entry[] = [];
   let page = await reader.newestPage(agent, ssh);
-  let reachedAt = false;
   while (page) {
     entries.unshift(...page.entries);
-    if (page.before === null || reachedAt) break;
-    reachedAt = page.before <= at;
+    if (page.before === null || page.before <= at) break;
     page = await reader.olderPage(agent, ssh, page.before);
   }
   const dropped = rewinds(entries);
@@ -444,8 +492,34 @@ async function keptPrompts(
   // lessismore: a prompt line above 1 MB, as with a large image, reads as a
   // "large" entry and does not count, so the menu's row is then not the
   // prompt and the server stops. Revisit when that happens to Robert.
-  return entries.flatMap((e) =>
-    e.kind === "prompt" && kept(e.at) ? [{ at: e.at, text: e.text }] : [],
+  const later = entries.filter(
+    (e) => e.kind === "prompt" && e.at > at && kept(e.at),
+  ).length;
+  return { later, kept };
+}
+
+/**
+ * Whether another prompt than the one at `at`, which no rewind dropped,
+ * could show as `row`. One grep on the agent's machine for the row's
+ * longest word finds the candidates in the whole transcript. A rewind
+ * that dropped a candidate counts only when the pages that the server read
+ * hold it, so a twin that an older rewind dropped still counts.
+ */
+async function hasTwin(
+  reader: ConversationReader,
+  agent: Agent,
+  ssh: Ssh,
+  at: number,
+  kept: (offset: number) => boolean,
+  row: Row,
+): Promise<boolean> {
+  const word = row.text
+    .split(/\s+/)
+    .reduce((longest, w) => (w.length > longest.length ? w : longest), "");
+  if (!word) return false;
+  const found = (await reader.promptsWith(agent, ssh, word)) ?? [];
+  return found.some(
+    (p) => p.at !== at && kept(p.at) && showsPrompt(row, p.text),
   );
 }
 
