@@ -153,6 +153,7 @@ keys:
     send: [RET, C-RET, s-RET, C-c C-c]
     newline: [C-j, S-RET]
     edit: [C-g]
+    generate-recommended-reply: [C-c C-r]
     scroll-down: [PgDn]
     scroll-up: [PgUp]
     beginning-of-line: [C-a]

@@ -28,6 +28,8 @@ export function startTestDashboard(session: ReturnType<typeof testSession>) {
     configFile: join(session.dir, "config.yaml"),
     // A stand-in, so that no check opens Robert's editor.
     editor: "sed -i s/draft/edited/",
+    // A stand-in, so that no check runs Claude. It names what it got.
+    writeReply: async ({ from, draft }) => `reply(${from}: ${draft})`,
     // A stand-in, so that no check runs an agent's program.
     askProgram: async () => ({
       models: [

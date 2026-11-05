@@ -496,6 +496,11 @@ export const CONVERSATION = [
         keys: ["C-g"],
       },
       {
+        name: "generate-recommended-reply",
+        label: "Insert a reply that Claude recommends, at the cursor",
+        keys: ["C-c C-r"],
+      },
+      {
         name: "scroll-down",
         label: "Scroll the conversation one screen down",
         keys: ["PgDn"],
