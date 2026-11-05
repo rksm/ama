@@ -1,0 +1,191 @@
+#+TITLE: Stop and rewind an agent: plan
+#+DATE: [2026-11-05 Thu]
+
+* The idea
+
+The dashboard does what Robert would do in the agent's terminal. It presses the program's own keys to stop a turn and to rewind. Before each key that it cannot take back, it reads the screen and checks that the program shows what the dashboard expects. The transcript stays the only source of the conversation, so a rewind made in the terminal shows on the page in the same way.
+
+Stop and Rewind cover interrupting, editing, and reverting:
+
+- Stop :: ends the running turn.
+- Rewind :: takes the agent back to just before one of its prompts. The agent forgets that prompt and everything after it, and the prompt's text goes into the dashboard's prompt box. Robert sends it unchanged to retry, changes it to edit, or replaces it to continue from the earlier point.
+
+* Decisions
+
+Robert decided on 2026-11-05:
+
+- Build Stop, the rewind folds, and Rewind for Claude, Codex, and Pi at once.
+- Rewind keeps the files by default. For Claude, the dialog offers to restore them too.
+- The entries that a rewind drops fold into one block.
+- =C-c C-k= stops and =e= rewinds. Both are commands in config.yaml's keys section, so Robert can rebind them.
+- Live tests with the real programs in a throwaway Herdr session are fine, with a few short prompts that reach the model.
+- Text that a stop leaves in the program's own prompt box moves into the dashboard's prompt box.
+
+* What the programs offer
+
+Found on 2026-11-05 in the source of Codex 0.166.0 (tag ~rust-v0.166.0~) and in the JavaScript of the Claude Code 2.1.318 and Pi 1.5.0 executables. Their docs and Robert's transcripts confirm parts. Nothing ran. [[*Live tests]] lists what only a run can settle.
+
+Herdr has no call that stops an agent. ~agent.prompt~ pastes its text after whatever the program's prompt box holds, then presses Enter. So text left in that box joins the next prompt.
+
+=docs/prompt-sync.org= tested the programs' prompt boxes on 2026-11-05. Its findings bind this plan:
+
+- Only the screen shows what a program's prompt box holds. A paste of several lines shows as a placeholder, such as Claude's =[Pasted text #1 +3 lines]=, and every prompt that the dashboard sends is a paste. A dimmed suggestion looks like typed text, unless the read keeps the colors.
+- =C-c= empties the box in all three programs while it holds text. On an empty box, Codex quits at once, and Claude quits on a second =C-c=. =C-u= deletes only the current line. =C-l= does nothing in Claude, though its binding table names it ~chat:clearInput~.
+
+** Stop
+
+| Program | Key that stops a turn | The same key after the turn ended                                           | Never send                                                                                       |
+|---------+-----------------------+-----------------------------------------------------------------------------+--------------------------------------------------------------------------------------------------|
+| Claude  | =Esc=                 | Nothing. A second =Esc= within 800 ms on an empty box opens the rewind menu | =C-c= twice: the second quits. =C-c= may also stop background tasks                              |
+| Codex   | =Esc=                 | Arms "edit previous message". A second =Esc= opens it                       | =C-c= on an empty, idle box: quits at once. During a turn it opens a menu while the daemon is on |
+| Pi      | =Esc=                 | Nothing on an empty box. A second =Esc= within 500 ms opens =/tree=         | =C-c= twice within 500 ms: quits, also during a turn                                             |
+
+What a stop leaves behind:
+
+- Claude :: writes the user line "[Request interrupted by user]". A declined permission writes the same line. Prompts sent during the turn go to the model right after the stop. A stop before Claude wrote any output cuts the prompt from the conversation and puts its text back into Claude's prompt box.
+- Codex :: writes a ~turn_aborted~ event with ~reason: "interrupted"~. ~agent.prompt~ presses Enter, which in Codex steers the running turn. A stop puts the steers that the model has not taken yet back into Codex's prompt box. It does not send them.
+- Pi :: writes the assistant message with ~stopReason: "aborted"~. A stop puts queued messages back into Pi's prompt box. The session file never held them.
+
+** Rewind
+
+| Program | How it opens                            | Moving                                                                     | Picking                                                                                                       | Files                                    |
+|---------+-----------------------------------------+----------------------------------------------------------------------------+---------------------------------------------------------------------------------------------------------------+------------------------------------------|
+| Claude  | =/rewind=, or =Esc Esc= on an empty box | Prompts oldest first, from "(current)" at the bottom, with =↑=             | =RET=, then an option by its number: restore code and conversation, conversation, code, summarize, never mind | Restores what Claude's file tools edited |
+| Codex   | =Esc Esc= on an empty, idle box         | From the newest prompt, with =←=                                           | =RET= reverts at once, with no confirmation                                                                   | None                                     |
+| Pi      | =/tree=                                 | From the current entry, with =↑=. =C-u= shows only prompts. Typing filters | =RET=, then "Summarize branch?" with "No summary" selected                                                    | None                                     |
+
+All three put the picked prompt's text into their own prompt box. Pi does so only when its box is empty. None takes a prompt's ID, so the dashboard must move through a list.
+
+- Claude :: The list leaves out tool results, context, summaries, and interruptions. Prompts queued during a turn show as "No code restore". The code options show only when tracked files changed. The file restore skips files that only Bash changed, files of background subagents, and links. Claude keeps file backups in =~/.claude/file-history/<session>/= for its newest 100 checkpoints, about 30 days.
+- Codex :: Refuses a turn that still runs, and a steer. It can step back to the first prompt.
+- Pi :: =/tree= works during a turn: a pick stops the turn first. A small Pi extension could move to an entry by its ID (~ctx.navigateTree~), but the dashboard would have to install it on every machine.
+
+** What the transcript records
+
+- Claude :: Nothing at the rewind. The next prompt goes into the same file, with the same session ID, and its ~parentUuid~ names the entry before the picked prompt. A ~last-prompt~ line with ~explicit: true~ usually follows. If Claude exits before that next prompt, the rewind is lost. Two queued notifications can also share a parent, so a shared parent alone does not prove a rewind.
+- Codex :: Keeps the thread ID but starts a new rollout file, =rollout-<now>-<thread>_<new id>.jsonl=. Its ~session_meta~ has ~history_base~ with the old file's ID and ~end_byte_offset~. The conversation is the old file's first ~end_byte_offset~ bytes, then the new file. The old file stops growing. Bases can chain. Codex 0.144 and older wrote ~thread_rolled_back {num_turns}~ into the same file instead.
+- Pi :: Nothing at the move, unless Robert asks for a summary (~branch_summary~). The next entry's ~parentId~ names the earlier entry, in the same file.
+
+The page today shows a Claude rewind as if nothing happened: the old branch and the new one follow each other. After a Codex rewind, the page keeps showing the old file. =read.ts= looks for =rollout-*-<thread>.jsonl=, and the new file's name has the ~_<new id>~ part. Robert has 10 such files.
+
+* User interface
+
+** Stop
+
+The panel at the bottom gets a round Stop button left of Send while Herdr says the agent works. The panel is the one in =agent-panel.ts=, so the overview's agent panel gets the button too.
+
+#+BEGIN_EXAMPLE
+  ▸ 14 tool calls (Bash ×9, Read ×4, Edit)
+  Working…
+ ┌──────────────────────────────────────────────────────────────┐
+ │ Type a prompt. It reaches the agent during its turn.         │
+ │                                                    (■) (↑)   │
+ └──────────────────────────────────────────────────────────────┘
+#+END_EXAMPLE
+
+- A click sends one =Esc=. The button then shows a spinner until Herdr's state changes, so a second click cannot send a second =Esc=.
+- If the agent still works 10 s later, the result line says so and offers the terminal.
+- Keys: =C-c C-k= on the conversation page, in the list and in the panel, as Emacs's ~kill-compilation~. On the overview, the same key on the selected agent, and "Stop" in the status menu.
+- The result line says what the program did with prompts sent during the turn: Claude sends them now, while Codex and Pi put them back into their own prompt box.
+
+** Rewind
+
+Each prompt's header gets a Rewind button at its right end. It shows on hover and on the selected block, and always on a touch screen. The key =e= rewinds to the selected prompt. The palette lists the command for the selected prompt.
+
+#+BEGIN_EXAMPLE
+  Prompt · 14:02                                        [↶ Rewind]
+  Add a Stop button to the conversation page.
+#+END_EXAMPLE
+
+The button opens a confirmation, as Close does. Cancel has the focus.
+
+#+BEGIN_EXAMPLE
+ ┌ Rewind to this prompt? ───────────────────────────────────────┐
+ │ "Add a Stop button to the conversation page."  · 14:02        │
+ │                                                               │
+ │ The agent forgets this prompt and everything after it:        │
+ │ 3 prompts, 4 replies, 41 tool calls. The prompt goes back     │
+ │ into the prompt box, so you can change it and send it again.  │
+ │                                                               │
+ │ Files   (•) Keep the files as they are                        │
+ │         ( ) Also restore the files Claude edited since then   │
+ │                                                               │
+ │ The agent works. Rewind stops it first.                       │
+ │                                          [Cancel]  [Rewind]   │
+ └───────────────────────────────────────────────────────────────┘
+#+END_EXAMPLE
+
+- The Files choice shows for Claude only. For Codex and Pi, the dialog says that the files stay as they are.
+- The line about stopping shows only while the agent works.
+- After the rewind, the prompt box holds the prompt's text and has the focus. The echo area says "Rewound. The prompt is in the box."
+
+The entries that the agent forgot fold into one block, dimmed and closed. It opens like a run of tool calls:
+
+#+BEGIN_EXAMPLE
+  Reply · 13:58
+  Done. The tests pass.
+  ▸ Rewound · 3 prompts, 4 replies, 41 tool calls · not in the agent's context
+  Prompt · 14:20
+  Add a Stop button to the panel instead.
+#+END_EXAMPLE
+
+A rewind made in the terminal folds the same way, since the fold comes from the transcript. Claude and Pi write nothing until the next prompt. Until then, the page dims the forgotten entries by itself, with the note "The agent records the rewind with your next prompt."
+
+* Server
+
+** Emptying the program's prompt box
+
+The server empties the program's prompt box only when an ANSI read of the visible screen shows text in it, not a dimmed suggestion or placeholder hint. Then it sends one =C-c=, reads the screen again, and checks that the box is empty. It sends no second =C-c= within 1 s. If the box does not empty, the server stops and says so.
+
+** Routes
+
+Both routes take the checks of the other agent actions (~checkHost~, ~checkAction~, an agent that the page lists). Each runs at most one stop or rewind per agent at a time, and answers 409 to a second one. Long runs call ~server.timeout(req, 0)~.
+
+- ~POST stop {}~ :: Answers 409 unless Herdr says ~working~. Sends one =Esc= with ~agent.send_keys~, never =C-c=. Then it asks Herdr, not the store, until the agent no longer works, for 10 s at most. If the program's prompt box then holds text, the server empties it. Answers ~{ box: string | null }~: the box's text as the screen showed it, or null when the box was empty.
+- ~POST rewind {at, files}~ :: ~at~ is the byte offset of a prompt entry, as on the page. ~files~ is a boolean, and only Claude takes ~true~. The server reads that line and checks that it is a prompt of the agent's current session that no rewind dropped. A working agent gets the stop above first. The server empties the program's box as above. Then it drives the program's menu (table below), 200 ms between keys, as =answer.ts= does. Before each =RET=, it reads the screen and checks that the selected row is that prompt. On any mismatch it leaves the menu with =Esc= and answers 409 with "nothing changed". At the end, the program's box holds the prompt again, and the server empties it. Answers ~{ text: string, box: string | null, files: boolean }~: the prompt's whole text from the transcript, the text that the box held before the rewind, and whether Claude restored files.
+
+| Program | Open                        | Move until the selected row is the prompt | Pick                                                                                                    |
+|---------+-----------------------------+-------------------------------------------+---------------------------------------------------------------------------------------------------------|
+| Claude  | =/rewind=                   | =↑=                                       | =RET=, then the number of "Restore conversation" or "Restore code and conversation", found by its label |
+| Codex   | =Esc=, =Esc=, as two writes | =←=                                       | =RET=                                                                                                   |
+| Pi      | =/tree=, then =C-u=         | =↑=                                       | =RET=, then =RET= on "No summary"                                                                       |
+
+A module of its own reads each program's screen: the state of its prompt box, the selected row of its menu, and the options after a pick. Screens captured in the live tests serve as its test fixtures.
+
+** The page after a stop or a rewind
+
+- After a stop, the page puts into its prompt box the prompts that it sent during the turn and that the transcript has not recorded. If there are none, and ~box~ is a placeholder or matches the start of the newest prompt, it puts that prompt. Otherwise it puts ~box~. The text goes after the draft, with a blank line between.
+- After a rewind, the prompt box gets ~text~, then ~box~ after a blank line when it is not null.
+- Until the transcript records the rewind, the page folds the entries from the picked prompt on, with the note "The agent records the rewind with your next prompt."
+
+** Reading rewinds
+
+One entry kind marks a rewind, for every format:
+
+#+BEGIN_EXAMPLE
+/** The conversation goes on after the line at byte offset `after`. The agent dropped every entry between that line and this item. */
+{ kind: "rewind"; after: number }
+#+END_EXAMPLE
+
+The page folds every entry with ~after < at < rewind.at~ into one block. An entry inside several such ranges folds once. Entries that load later, with older pages, fold too. The summaries' excerpt leaves these entries out.
+
+- Claude :: A human prompt whose ~parentUuid~ names a line other than the one before it in the conversation starts a new branch. Its rewind item names that parent line's offset. Prompts queued during a turn, task notifications, and compactions are not rewinds. A stop before any output cuts the prompt in the same way, so it folds too.
+- Codex :: The lookup takes the thread's newest rollout, with or without the ~_<new id>~ part. A thread reads as one byte stream: its rollout files in the order of their ~history_base~ chain, each after the one before. So byte offsets stay unique IDs, older pages read on into the older file, and the follower moves to the newest file. The first line of each later file carries the rewind item, with ~after~ just before the base file's ~end_byte_offset~.
+- Pi :: A line whose ~parentId~ names a line other than the one before it carries the rewind item. It takes the place of today's "Branch changed" divider. A ~branch_summary~ keeps its summary text.
+
+* Phases
+
+Robert chose to build everything at once (see [[*Decisions]]). Three workers build it in parallel: the reading of rewinds with the fold, the server's stop and rewind with the screen readers, and the page's Stop and Rewind controls.
+
+* Live tests
+
+Stand-ins cannot show the programs' menus. Each phase needs a run of the real program in a throwaway Herdr session, with a few short prompts that reach the model. The run captures the screens and answers these questions:
+
+- Does Herdr's =esc= reach each program as a plain Escape? How close together may keys come?
+- Can two =Esc= during a Claude turn open the rewind menu?
+- Does Claude's menu list slash commands, and prompts from before a ~/compact~? Do its rows match what the parser counts as prompts?
+- Which key clears Codex's prompt box safely? Does Codex run full screen or inline in a Herdr pane?
+- Does Herdr's reported session stay the same after a Codex rewind?
+- Which row does Pi select after a search narrows =/tree=?
+
+Claude runs with ~CLAUDE_CONFIG_DIR~ set to a copy of its config, as for the model switch.
