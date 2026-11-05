@@ -216,6 +216,7 @@ const KEYS: Record<string, [string, string, number]> = {
   PgDn: ["PageDown", "PageDown", 34],
   PgUp: ["PageUp", "PageUp", 33],
   " ": [" ", "Space", 32],
+  "-": ["-", "Minus", 189],
   "/": ["/", "Slash", 191],
   "?": ["?", "Slash", 191],
 };

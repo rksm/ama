@@ -432,7 +432,7 @@ Output per workspace: one line. A second, cheap Codex call writes it from the ag
 ** Agent actions
 
 - Prompt :: a prompt box per agent, with a round Send button in its bottom-right corner. The server calls ~agent.prompt~ without waiting. The live status then shows the result.
-  - The box is [[https://github.com/panphora/overtype][OverType]]'s editor: a textarea over a copy of its text with the Markdown styled. Headings, bold, inline code, code blocks, lists, and quotes show as such, with their marks in place, in one monospace font and size. =C-b=, =C-i=, and =C-k= insert bold, italic, and a link. =RET= sends, so it does not continue a list. The box has the page's colors and no toolbar.
+  - The box is [[https://github.com/panphora/overtype][OverType]]'s editor: a textarea over a copy of its text with the Markdown styled. Headings, bold, inline code, code blocks, lists, and quotes show as such, with their marks in place, in one monospace font and size. OverType's own keys, such as =C-b= for bold, are off, so a text field's keys work. =RET= sends, so it does not continue a list. The keys that start a new line continue it: in a Markdown list they start the next item, and on an empty item they end the list. The box has the page's colors and no toolbar.
   - It starts at three lines and grows with its text up to =config.yaml='s ~prompt-max-height~, then scrolls. The text keeps clear of the Send button.
   - On a touch screen (~pointer: coarse~) its text is 16 px, since iOS Safari zooms into a text field with smaller text.
   - A sent prompt turns the Send button into a check, in the done color, for two seconds, so the panel keeps its layout. An error shows in a line below the box.

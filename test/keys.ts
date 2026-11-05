@@ -447,7 +447,7 @@ test("Back from the conversation page selects the row again, and scrolls to wher
   }
 });
 
-test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send a prompt, and C-j and S-RET start a new line", async () => {
+test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send a prompt, C-j and S-RET start a new line and continue a list, and C-b makes no bold", async () => {
   await js(`getSelection().selectAllChildren(document.querySelector("h1"))`);
   expect(await prevented("C-c")).toBe(false);
 
@@ -482,6 +482,12 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   await type("line");
   await press("S-RET");
   expect(await value()).toBe("third\nline\n");
+  // C-j continues a list, and OverType's C-b makes no bold.
+  await type("- item");
+  await press("C-j");
+  expect(await value()).toBe("third\nline\n- item\n- ");
+  await press("C-b");
+  expect(await value()).toBe("third\nline\n- item\n- ");
   await press("RET");
   // The box empties once the prompt went out.
   await waitFor(async () => (await value()) === "", "the third prompt", 3_000);

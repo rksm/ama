@@ -245,7 +245,7 @@ export function createAgentPanel(options: {
     // Three lines.
     minHeight: `${3 * fontSize * LINE_HEIGHT + 2 * padding}px`,
     placeholder: "Prompt for this agent.",
-    // RET sends, so it does not continue a list.
+    // RET sends, so it does not continue a list. newline() does.
     smartLists: false,
     // OverType turns these off. The box keeps a plain textarea's.
     spellcheck: true,
@@ -254,11 +254,15 @@ export function createAgentPanel(options: {
       autocorrect: "on",
       autocapitalize: "sentences",
     },
-    // Also learns of OverType's own edits, such as C-b's bold.
+    // Also learns of OverType's own edits, such as a continued list.
     onChange: (value) => {
       if (agent) drafts.set(agentKey(), value);
     },
   }) as [OverTypeInstance];
+  // OverType binds C-b, C-i, C-k, C-[, C-], C-S-7, and C-S-8 to Markdown
+  // edits and has no option to drop them. Without them, a text field's own
+  // keys work, such as the GTK Emacs theme's C-b and C-k.
+  editor.shortcuts.handleKeydown = () => false;
   const promptBox = editor.textarea;
   const commandMenu = createCommandMenu(promptBox, () => {
     if (!agent) return null;
@@ -499,10 +503,16 @@ export function createAgentPanel(options: {
       else if (!answer.hidden) keysForm.requestSubmit();
     },
     newline() {
+      if (document.activeElement !== promptBox) return;
+      // In a Markdown list, OverType starts the next item, or ends the list
+      // on an empty one. Its type does not declare the method.
+      const lists = editor as unknown as {
+        handleSmartListContinuation(): boolean;
+      };
+      if (lists.handleSmartListContinuation()) return;
       // insertText keeps the box's undo history, which setting the value
       // would lose. It also sends the input event that OverType redraws on.
-      if (document.activeElement === promptBox)
-        document.execCommand("insertText", false, "\n");
+      document.execCommand("insertText", false, "\n");
     },
     edit() {
       if (promptForm.hidden) return false;
