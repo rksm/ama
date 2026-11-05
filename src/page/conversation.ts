@@ -140,15 +140,19 @@ const entries = new Map<string, Entry>();
  * rewind to one of them changes nothing: the server finds no such row in
  * the program's menu. Revisit when that confuses in use.
  */
-let local: ReturnType<typeof localRewind> | null = null;
+let local: {
+  rewind: ReturnType<typeof localRewind>;
+  /** The picked prompt's offset. The rewind can start before it (see localRewind). */
+  picked: number;
+} | null = null;
 
 /** Drops the page's own rewind once the transcript's entries alone drop the picked prompt. */
 function settleLocal(): void {
-  if (local && dropped([...entries.values()], local.after + 1)) local = null;
+  if (local && dropped([...entries.values()], local.picked)) local = null;
 }
 /** The loaded entries, with the page's own rewind. */
 const loaded = () =>
-  local ? [...entries.values(), local] : [...entries.values()];
+  local ? [...entries.values(), local.rewind] : [...entries.values()];
 /** The session that the last page named. Undefined before the first page. */
 let session: string | null | undefined;
 /** Counts pages. An answer that arrives after a new page belongs to the old one. */
@@ -564,7 +568,7 @@ function render(): void {
 function isLocal(items: (CallBlock | EntryBlock)[]): boolean {
   const first = items[0] && entriesOf(items[0])[0];
   if (!local || !first) return false;
-  const range = rewindRanges(loaded()).find((r) => r.at === local?.at);
+  const range = rewindRanges(loaded()).find((r) => r.at === local?.rewind.at);
   return !!range && range.after < first.at && first.at < range.at;
 }
 
@@ -1627,7 +1631,10 @@ rewindDialog.addEventListener("close", async () => {
   if (rewound) {
     // The fold shows until the transcript records the rewind, which it may
     // have done before the answer came.
-    local = localRewind([...entries.values()], asked.at);
+    local = {
+      rewind: localRewind([...entries.values()], asked.at),
+      picked: asked.at,
+    };
     settleLocal();
     render();
   }

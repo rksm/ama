@@ -731,8 +731,15 @@ test("e asks before it rewinds to the selected prompt: ESC and C-g cancel, a fai
   // The stand-in shows no rewind menu, so the server's rewind fails, and
   // the page shows its error. Nothing folds, and the box stays empty.
   await js(`document.querySelector("#${DIALOG} button[value=rewind]").click()`);
-  await until(
-    `document.getElementById("notice").textContent.startsWith("Rewind failed: ")`,
+  // The route reads the stand-in's screen and its transcript, which can
+  // take longer than until's 3 s.
+  await waitFor(
+    () =>
+      js<boolean>(
+        `document.getElementById("notice").textContent.startsWith("Rewind failed: ")`,
+      ),
+    "the rewind's error",
+    10_000,
   );
   // The server's message depends on what earlier checks left on the
   // stand-in's screen, such as "the agent is unknown; rewind it while it
@@ -835,6 +842,60 @@ test("o lists the links of the prompts and replies in the palette, newest first 
   ).toEqual([ONE, `PR #7: ${PR}`]);
   await press("C-g");
   expect(await isOpen("palette")).toBe(false);
+});
+
+test("a rewind to a prompt after a cut one keeps the page's own fold until the transcript records it", async () => {
+  const saved = await Bun.file(transcript).text();
+  // As in the live check: a stop before any output cut "Cut prompt.", and
+  // Claude records that on the next prompt's line.
+  const isFolded = (words: string) =>
+    js<boolean>(
+      `[...document.querySelectorAll("#entries .prompt")].find((p) => p.textContent.includes(${JSON.stringify(words)}))?.classList.contains("rewound") ?? false`,
+    );
+  try {
+    appendFileSync(
+      transcript,
+      user("Kept prompt.", { uuid: "cut-kept", parentUuid: null }) +
+        user("Cut prompt.", { uuid: "cut-cut", parentUuid: "cut-kept" }) +
+        user("Picked prompt.", { uuid: "cut-picked", parentUuid: "cut-kept" }) +
+        line({
+          type: "assistant",
+          uuid: "cut-reply",
+          parentUuid: "cut-picked",
+          message: { content: "Picked reply." },
+        }),
+    );
+    await until(
+      `[...document.querySelectorAll("#entries .prompt")].some((p) => p.textContent.includes("Picked prompt."))`,
+    );
+    expect(await isFolded("Cut prompt.")).toBe(true);
+    expect(await isFolded("Picked prompt.")).toBe(false);
+    // The page's own answer stands in for a rewind that worked.
+    await js(`window.fetch = () =>
+      Promise.resolve(Response.json({ text: "Picked prompt.", box: null, files: false }))`);
+    await js(
+      `[...document.querySelectorAll("#entries .prompt")].find((p) => p.textContent.includes("Picked prompt.")).querySelector(".rewind").click()`,
+    );
+    await until(`document.getElementById("rewind-dialog").open`);
+    await js(
+      `document.querySelector("#rewind-dialog button[value=rewind]").click()`,
+    );
+    await until(
+      `document.querySelector("#dock textarea").value === "Picked prompt."`,
+    );
+    // The fold holds the cut prompt, the picked one, and its reply, and it
+    // stays: the transcript has not recorded this rewind yet.
+    await nextFrames();
+    expect(await isFolded("Picked prompt.")).toBe(true);
+    expect(await isFolded("Cut prompt.")).toBe(true);
+    expect(
+      await js<boolean>(
+        `[...document.querySelectorAll(".run.rewound")].some((r) => r.textContent.endsWith("The agent records the rewind with your next prompt."))`,
+      ),
+    ).toBe(true);
+  } finally {
+    await Bun.write(transcript, saved);
+  }
 });
 
 test("q goes back to the overview", async () => {

@@ -275,4 +275,20 @@ test("a local rewind keeps what a rewind on the picked prompt's own line dropped
     "rewind(prompt prompt reply)",
   ]);
   expect(dropped([...loaded, local], cut.at)).toBe(true);
+  // The page keeps its fold until the transcript alone drops the picked
+  // prompt (settleLocal in conversation.ts). The rewind on its line drops
+  // only the cut prompt, as does the start of the local range.
+  expect(dropped(loaded, picked.at)).toBe(false);
+  expect(dropped(loaded, local.after + 1)).toBe(true);
+  // Claude records the page's rewind with the next prompt, whose line names
+  // the line before the picked prompt.
+  const next = prompt();
+  const rewound: Entry = {
+    at: next.at,
+    n: 0,
+    time: null,
+    kind: "rewind",
+    after: kept.at,
+  };
+  expect(dropped([...loaded, rewound, next], picked.at)).toBe(true);
 });
