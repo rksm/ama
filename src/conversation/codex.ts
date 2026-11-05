@@ -19,7 +19,13 @@
 // ContextCompaction item or a context_compacted event. Only the compacted
 // line makes a divider, as it holds the message.
 
-import { type Image, type Item, image, imageFromUrl } from "./entries.ts";
+import {
+  type Entry,
+  type Image,
+  type Item,
+  image,
+  imageFromUrl,
+} from "./entries.ts";
 
 /**
  * Text in every line that can make a prompt or a reply: a legacy
@@ -134,7 +140,7 @@ type Time = string | null;
 
 /**
  * The items of one parsed transcript line. `previous` is the line before it
- * in the file, or undefined.
+ * in the file, the large entry of a line that the reader cut, or undefined.
  */
 export function codexItems(line: unknown, previous: unknown): Item[] {
   const { timestamp, ordinal, type, payload: p } = (line ?? {}) as Line;
@@ -245,16 +251,29 @@ function turnItems(
   switch (item.type) {
     case "UserMessage": {
       // The item names a pasted image by its path only. The line before it
-      // is the prompt as the model got it, with the image data.
-      // lessismore: a prompt loses its images when the line before is cut
-      // or not read, such as one above 1 MB or a prompt loaded in full.
-      // Revisit when pasted screenshots go missing on the page.
-      const pasted = item.content?.some((b) => b.type === "local_image");
+      // is the prompt as the model got it, with the image data. That line
+      // is often above 1 MB, and then the reader cut it, so the prompt
+      // names it, and the page loads the two lines on a click.
+      // lessismore: a prompt on a follower's first line, so without the
+      // line before it, shows no images. Revisit when that shows up in use.
+      const pasted =
+        item.content?.filter((b) => b.type === "local_image").length ?? 0;
       const before = previous?.payload;
       const images =
         pasted && before?.role === "user" ? imagesOf(before.content) : [];
       const text = textOf(item.content);
-      return [{ kind: "prompt", text, queued: false, images, time }];
+      const prompt: Item = {
+        kind: "prompt",
+        text,
+        queued: false,
+        images,
+        time,
+      };
+      const cut = previous as Entry | undefined;
+      if (pasted && cut?.kind === "large") {
+        prompt.imageLine = { at: cut.at, bytes: cut.bytes, count: pasted };
+      }
+      return [prompt];
     }
     case "AgentMessage":
       return reply(textOf(item.content), item.phase, time);

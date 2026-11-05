@@ -11,7 +11,13 @@
 
 /** What a parser makes of one transcript line, in the order of the line. */
 export type Item = { time: string | null } & (
-  | { kind: "prompt"; text: string; queued: boolean; images: Image[] }
+  | {
+      kind: "prompt";
+      text: string;
+      queued: boolean;
+      images: Image[];
+      imageLine?: ImageLine;
+    }
   /** Markdown. `final` is false for a progress note, such as Codex's commentary. */
   | { kind: "reply"; text: string; final: boolean }
   /** Only thinking with text. Signature-only or encrypted thinking makes no item. */
@@ -49,6 +55,14 @@ export type Item = { time: string | null } & (
    */
   | ({ kind: "usage"; model: string | null } & ContextUse)
 );
+
+/**
+ * The line that holds a prompt's images, when it was too large to come with
+ * the page: its byte offset, its size, and how many images it holds. Codex
+ * keeps a prompt's images in the line before the prompt's own. The page
+ * loads the two lines together on a click.
+ */
+export type ImageLine = { at: number; bytes: number; count: number };
 
 /** The tokens in a model's context, and the size of its context window when known. */
 export type ContextUse = { tokens: number; window: number | null };

@@ -98,8 +98,9 @@ function fakeReader() {
       if (!pages[transcriptName(agent)]) return null;
       return { entries: [reply(before - 10, "older")], before: 0, end: before };
     },
-    async lineEntries(agent, _ssh, at) {
+    async lineEntries(agent, _ssh, at, _signal, previous) {
       if (!pages[transcriptName(agent)] || at !== 0) return null;
+      if (previous !== undefined) return [reply(0, `after ${previous}`)];
       return [reply(0, "x".repeat(5_000))];
     },
     follow(agent, _ssh, from, onEntries) {
@@ -205,6 +206,9 @@ test("an older page and a line in full, with the machine's label or ID", async (
   const line = await get("local/w1:p1/entry?at=0");
   expect(line.headers.get("cache-control")).toBe("no-store");
   expect(await line.json()).toEqual({ entries: [reply(0, "x".repeat(5_000))] });
+  // A Codex prompt loads with the line before it, which holds its images.
+  const withPrevious = await get("storm/w1:p1/entry?at=0&previous=3");
+  expect(await withPrevious.json()).toEqual({ entries: [reply(0, "after 3")] });
 });
 
 test("without an offset, the conversation is the newest page", async () => {
@@ -233,6 +237,7 @@ test("an offset must be a whole number", async () => {
   }
   expect((await get("storm/w1:p1/entry?at=abc")).status).toBe(400);
   expect((await get("storm/w1:p1/entry?before=0")).status).toBe(400);
+  expect((await get("storm/w1:p1/entry?at=0&previous=-1")).status).toBe(400);
 });
 
 test("without a transcript that the dashboard reads, the reads answer 404 and the stream sends no page", async () => {

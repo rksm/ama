@@ -53,6 +53,31 @@ test("paginated: a prompt, with the pasted image from the line before", () => {
   ]);
 });
 
+test("paginated: a prompt whose image line the reader cut names that line", () => {
+  const prompt = paginated.find((l) => l.fixture === "prompt");
+  const large = {
+    kind: "large",
+    label: "response_item message input_text",
+    bytes: 3_600_000,
+    time: null,
+    at: 1234,
+    n: 0,
+  };
+  expect(codexItems(prompt, large)).toEqual([
+    {
+      kind: "prompt",
+      text: "[Image #1] The cart badge covers the logo.",
+      queued: false,
+      images: [],
+      time: "2026-11-01T10:00:08.000Z",
+      imageLine: { at: 1234, bytes: 3_600_000, count: 1 },
+    },
+  ]);
+  // Without the line before it, the prompt cannot tell where its images are.
+  expect(codexItems(prompt, undefined)).toMatchObject([{ images: [] }]);
+  expect(codexItems(prompt, undefined)[0]).not.toHaveProperty("imageLine");
+});
+
 test("paginated: commentary is a progress note, a final answer is final", () => {
   expect(items(paginated, "commentary")).toMatchObject([
     {

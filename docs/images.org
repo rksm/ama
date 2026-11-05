@@ -73,7 +73,6 @@ These parts need no change. The parsers already show a prompt's images for Claud
 - The files stay for a day. Pi reads a file only when the model calls ~read~, so a Pi session resumed after a day cannot read it again. Herdr's own client has the same limit.
 - If the agent exits between the check and the paste, the paths go to the shell's command line, without an Enter.
 - Grok is not checked.
-- The conversation page shows most Codex prompts with images without the image. See [[*Results of the manual check]].
 - On a phone, nobody has tested pasting an image into a text field. A file picker button would serve a phone better. It is not part of this plan.
 
 * Order
@@ -86,17 +85,17 @@ These parts need no change. The parsers already show a prompt's images for Claud
 
 On 2026-11-05, with a test dashboard on port 4791 against the throwaway session ~hd-images-manual~ on storm and on agent-1. The test image was a 5 MB 4K PNG with the words "PELICAN 42". Each agent got the prompt "What words does the image show? Reply with exactly those words." through ~POST prompt~.
 
-| Agent       | Machine | The prompt in the transcript             | Answer     | Image on the conversation page     |
-|-------------+---------+------------------------------------------+------------+------------------------------------|
-| Claude Code | storm   | ~[Image #1] What words …~, a 265 kB JPEG | PELICAN 42 | yes                                |
-| Claude Code | agent-1 | ~[Image #1] What words …~, a 265 kB JPEG | PELICAN 42 | yes                                |
-| Codex       | storm   | ~[Image #1]  What words …~               | PELICAN 42 | no: a cut line of 3.6 MB before it |
-| Codex       | agent-1 | ~[Image #1]  What words …~               | PELICAN 42 | no: a cut line of 3.6 MB before it |
-| Pi          | storm   | the path, then ~What words …~            | PELICAN 42 | in the ~read~ result               |
-| Pi          | agent-1 | the path, then ~What words …~            | PELICAN 42 | in the ~read~ result               |
+| Agent       | Machine | The prompt in the transcript             | Answer     | Image on the conversation page        |
+|-------------+---------+------------------------------------------+------------+---------------------------------------|
+| Claude Code | storm   | ~[Image #1] What words …~, a 265 kB JPEG | PELICAN 42 | yes                                   |
+| Claude Code | agent-1 | ~[Image #1] What words …~, a 265 kB JPEG | PELICAN 42 | yes                                   |
+| Codex       | storm   | ~[Image #1]  What words …~               | PELICAN 42 | on a click: the line before is 3.6 MB |
+| Codex       | agent-1 | ~[Image #1]  What words …~               | PELICAN 42 | on a click: the line before is 3.6 MB |
+| Pi          | storm   | the path, then ~What words …~            | PELICAN 42 | in the ~read~ result                  |
+| Pi          | agent-1 | the path, then ~What words …~            | PELICAN 42 | in the ~read~ result                  |
 
 - Pause :: Claude Code showed ~[Image #N]~ about 0.4 s after the paste of the 4K PNG. For a 14 MB 5400×3000 PNG it took about 0.4 s on storm and at most about 1.2 s on agent-1. A prompt with that image through ~POST prompt~ on agent-1 went through with the 1 s pause, so ~IMAGE_PAUSE_MS~ stays at 1 s.
 - Time :: a request with the 4K PNG took about 1.6 s on storm and 4.1 s on agent-1, most of that for the upload over SSH. The 14 MB PNG took 6.7 s on agent-1.
 - Files :: on agent-1 the files went to =/tmp/herdr-dashboard-images-1000/=, mode 600 in a folder with mode 700.
 - Page :: through the conversation page in headless Chrome, a pasted image showed as a thumbnail above the box. RET sent it, the "sent" mark showed the image, and the mark went once the transcript recorded the prompt. That worked for Claude Code on storm and Codex on agent-1.
-- Codex on the page :: Codex keeps the image as a PNG data URL of up to 2048 px in the ~response_item~ line before the prompt. That line was 3.6 MB here, and larger than 1 MB for 15 of Robert's 30 Codex prompts with images. The window script cuts such a line, so the page shows a "Large transcript line" block whose Load button shows nothing, and the prompt shows without its image. =codex.ts= marks this limit with ~lessismore~. It holds for images pasted in Codex's own terminal too, so it is not part of this feature. Claude Code's prompt lines with images stayed below 1 MB: 515 kB at most in Robert's transcripts.
+- Codex on the page :: Codex keeps the image as a PNG data URL of up to 2048 px in the ~response_item~ line before the prompt. That line was 3.6 MB here, and larger than 1 MB for 15 of Robert's 30 Codex prompts with images. The window script cuts such a line, so at first the page showed a "Large transcript line" block whose Load button showed nothing, and the prompt without its image. Since then the prompt names the cut line and shows a button such as "Load the image (3.6 MB)", which loads the prompt's line parsed with the cut one. The cut line's own block no longer shows. This also covers images pasted in Codex's own terminal. Claude Code's prompt lines with images stayed below 1 MB: 515 kB at most in Robert's transcripts.

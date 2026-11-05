@@ -447,7 +447,16 @@ let nodes = new Map<
 let runs = new Map<string, HTMLElement>();
 
 function render(): void {
-  const sorted = [...entries.values()].sort((a, b) => a.at - b.at || a.n - b.n);
+  // A prompt shows the button for its image line, so that line's own
+  // large block would be a second one.
+  const imageLines = new Set(
+    [...entries.values()].flatMap((e) =>
+      e.kind === "prompt" && e.imageLine ? [e.imageLine.at] : [],
+    ),
+  );
+  const sorted = [...entries.values()]
+    .filter((e) => !(e.kind === "large" && imageLines.has(e.at)))
+    .sort((a, b) => a.at - b.at || a.n - b.n);
   // The new order of the nodes. A Set keeps the order in which they are added.
   const order = new Set<HTMLElement>();
   const nextNodes: typeof nodes = new Map();
@@ -595,6 +604,7 @@ function entryNode(entry: EntryBlock["entry"]): HTMLElement {
         head("Prompt", entry.time, ...queued),
         html("markdown", markdown.prompt(entry.text)),
         ...images(entry.images),
+        ...imageLineButton(entry),
         ...showAll([entry]),
       );
       return node;
@@ -719,11 +729,23 @@ function showAll(list: (Entry | null)[]): HTMLElement[] {
 }
 
 /** A button that loads the whole transcript line at `at`. */
-function lineButton(at: number, label: string): HTMLElement {
+function lineButton(at: number, label: string, previous?: number): HTMLElement {
   const button = el("button", "button", label);
   button.type = "button";
   button.dataset.at = String(at);
+  if (previous !== undefined) button.dataset.previous = String(previous);
   return button;
+}
+
+/**
+ * The button that loads a prompt's images from the line before it, when
+ * that line was too large to come with the page (see ImageLine).
+ */
+function imageLineButton(entry: Entry): HTMLElement[] {
+  if (entry.kind !== "prompt" || !entry.imageLine) return [];
+  const { at, bytes, count } = entry.imageLine;
+  const what = count === 1 ? "the image" : `the ${count} images`;
+  return [lineButton(entry.at, `Load ${what} (${size(bytes)})`, at)];
 }
 
 function size(bytes: number): string {
@@ -817,7 +839,9 @@ container.addEventListener("click", (e) => {
   if (button) {
     button.disabled = true;
     // A loaded line renders without its button.
-    void loadLine(Number(button.dataset.at)).then((loaded) => {
+    const { at, previous } = button.dataset;
+    const before = previous === undefined ? undefined : Number(previous);
+    void loadLine(Number(at), before).then((loaded) => {
       if (!loaded) button.disabled = false;
     });
   }
@@ -839,17 +863,20 @@ showContext.addEventListener("change", () => render());
 
 /**
  * Loads one transcript line in full and puts its entries in place of the
- * clipped ones. Returns whether it did.
+ * clipped ones. With `previous`, the line before it, which holds a Codex
+ * prompt's images, parses with it, and that line's entry goes. Returns
+ * whether it did.
  */
-async function loadLine(at: number): Promise<boolean> {
+async function loadLine(at: number, previous?: number): Promise<boolean> {
   const started = epoch;
+  const query = previous === undefined ? "" : `&previous=${previous}`;
   try {
-    const line = await getJson<LineEntries>(api(`entry?at=${at}`));
+    const line = await getJson<LineEntries>(api(`entry?at=${at}${query}`));
     if (started !== epoch) return false;
     // Matched by `at` alone: a full load can number the line's items
     // differently, as it lacks the Pi branch divider at the start of a line.
     for (const [key, entry] of entries) {
-      if (entry.at === at) entries.delete(key);
+      if (entry.at === at || entry.at === previous) entries.delete(key);
     }
     for (const entry of line.entries) add(entry);
     render();
@@ -1260,7 +1287,8 @@ async function copyBlock(): Promise<void> {
   const cut = shown.filter((e) => e.clipped || e.kind === "large");
   if (cut.length) {
     const lines = [...new Set(cut.map((e) => e.at))];
-    if (!(await Promise.all(lines.map(loadLine))).every(Boolean)) return;
+    if (!(await Promise.all(lines.map((at) => loadLine(at)))).every(Boolean))
+      return;
     shown = selectedEntries() ?? [];
   }
   const text = copyText(shown);

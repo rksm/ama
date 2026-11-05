@@ -17,7 +17,11 @@ import { activeBranch, piItems } from "./pi.ts";
 import { type PendingQuestion, pendingQuestion } from "./question.ts";
 
 export interface Page {
-  /** Clipped for the page, oldest first. */
+  /**
+   * Clipped for the page, oldest first. An older page ends with the entries
+   * of the line at its `before` again: that line was the newer page's first,
+   * which parsed without the line before it.
+   */
   entries: Entry[];
   /** Where the next older page ends, or null when this page starts at the conversation's start. */
   before: number | null;
@@ -47,7 +51,10 @@ export type AgentSession = { agent: string; kind: string; value: string };
 /** The SSH command prefix for a remote machine, or null for this machine. */
 export type Ssh = readonly string[] | null;
 
-/** The items of one parsed line. `previous` is the parsed line before it, or undefined. */
+/**
+ * The items of one parsed line. `previous` is the parsed line before it, the
+ * large entry of a line that the reader cut, or undefined.
+ */
 type Parse = (line: unknown, previous: unknown) => Item[];
 
 const PARSERS: Record<string, Parse> = {
@@ -113,6 +120,23 @@ async function readPage(
   let pageEnd: number | null = null;
   let length = WINDOW_BYTES;
   let read = 0;
+  /** The newer window's first line, which parsed without the line before it. */
+  let first: { at: number; text: string; bytes: number } | undefined;
+  // An older page starts the window before the newer page's first line. A
+  // line above LINE_BYTES parses the same either way, so it stays out.
+  if (before !== null && isOffset(before)) {
+    const line = await runScript(
+      `${file.find}
+${startsLine(before)} || exit 1
+tail -c +${before + 1} "$f" | head -c ${LINE_BYTES + 1} | head -n 1`,
+      ssh,
+      signal,
+    );
+    if (line?.endsWith("\n")) {
+      const text = line.slice(0, -1);
+      first = { at: before, text, bytes: Buffer.byteLength(text) };
+    }
+  }
   for (;;) {
     // grep needs -a, or a file with a NUL byte, as a crash can leave, counts
     // as binary. The cut leaves room for grep's offset in front of the line.
@@ -156,15 +180,30 @@ echo "$size $start $complete $base"
     const linesEnd = complete ? end : (lines.pop()?.at ?? end);
     pageEnd ??= linesEnd;
 
+    const sized = lines.map((line, i) => ({
+      ...line,
+      bytes: (lines[i + 1]?.at ?? linesEnd) - line.at - 1,
+    }));
     const windowEntries: Entry[] = [];
     let previous: unknown;
-    lines.forEach((line, i) => {
-      const bytes = (lines[i + 1]?.at ?? linesEnd) - line.at - 1;
-      const parsed = parseLine(file.parse, line.at, line.text, bytes, previous);
+    for (const { at, text, bytes } of sized) {
+      const parsed = parseLine(file.parse, at, text, bytes, previous);
       windowEntries.push(...parsed.entries.map(clip));
       previous = parsed.line;
-    });
+    }
+    // This window ends with the line before the newer window's first line,
+    // so that line parses again with it: a Codex prompt takes its images
+    // from the line before it, and a Pi line its branch change.
+    if (first) {
+      const { at, text, bytes } = first;
+      const again = parseLine(file.parse, at, text, bytes, previous);
+      entries = [
+        ...again.entries.map(clip),
+        ...entries.filter((e) => e.at !== at),
+      ];
+    }
     entries = [...windowEntries, ...entries];
+    first = sized[0];
 
     if (start === base) return { entries, before: null, end: pageEnd };
     end = lines[0]?.at ?? linesEnd;
@@ -176,30 +215,47 @@ echo "$size $start $complete $base"
 }
 
 /**
- * The entries of the line at byte `at`, unclipped. Empty for a line that
- * holds no conversation, or that does not parse. Null without a transcript,
- * when `at` does not start a line, or when the line is not complete or
- * above ENTRY_BYTES.
+ * The entries of the line at byte `at`, unclipped. With `previous`, the
+ * offset of the line right before it, the line parses with that one, as in
+ * a page: a Codex prompt takes its images from it (see ImageLine). Empty
+ * for a line that holds no conversation, or that does not parse. Null
+ * without a transcript, when an offset does not start a line, when
+ * `previous` is not the line right before, or when a line is not complete
+ * or above ENTRY_BYTES.
  */
 export async function lineEntries(
   agent: Agent,
   ssh: Ssh,
   at: number,
   signal?: AbortSignal,
+  previous?: number,
 ): Promise<Entry[] | null> {
   const file = transcript(agent);
-  if (!file || !isOffset(at)) return null;
+  const offsets = previous === undefined ? [at] : [previous, at];
+  if (!file || !offsets.every(isOffset)) return null;
   const text = await runScript(
     `${file.find}
-${startsLine(at)} || exit 1
-tail -c +${at + 1} "$f" | head -c ${ENTRY_BYTES} | head -n 1`,
+${offsets
+  .map(
+    (offset) => `${startsLine(offset)} || exit 1
+tail -c +${offset + 1} "$f" | head -c ${ENTRY_BYTES} | head -n 1`,
+  )
+  .join("\n")}`,
     ssh,
     signal,
   );
-  // Without its newline, the line is still being written, or it is larger
-  // than ENTRY_BYTES.
+  // Without its newline, a line is still being written, or it is larger
+  // than ENTRY_BYTES. Then it runs into the next one, and the count is off.
   if (text === null || !text.endsWith("\n")) return null;
-  return parseLine(file.parse, at, text.slice(0, -1), 0, undefined).entries;
+  const lines = text.slice(0, -1).split("\n");
+  if (lines.length !== offsets.length) return null;
+  let parsed: unknown;
+  if (previous !== undefined) {
+    const before = lines[0] ?? "";
+    if (previous + Buffer.byteLength(before) + 1 !== at) return null;
+    parsed = parseLine(file.parse, previous, before, 0, undefined).line;
+  }
+  return parseLine(file.parse, at, lines.at(-1) ?? "", 0, parsed).entries;
 }
 
 /**
@@ -349,7 +405,7 @@ exec tail -c +${from + 1} -F --pid=$PPID "$f"`;
 /**
  * The entries of the line at byte `at` of `bytes` bytes, and the parsed line,
  * which the next line's parse gets as `previous`. A line above LINE_BYTES
- * arrives cut, so it becomes a large item.
+ * arrives cut, so it becomes a large item, and the next line gets that.
  */
 function parseLine(
   parse: Parse,
@@ -359,10 +415,8 @@ function parseLine(
   previous: unknown,
 ): { entries: Entry[]; line: unknown } {
   if (bytes > LINE_BYTES) {
-    return {
-      entries: [{ ...largeItem(text, bytes), at, n: 0 }],
-      line: undefined,
-    };
+    const large = { ...largeItem(text, bytes), at, n: 0 };
+    return { entries: [large], line: large };
   }
   let line: unknown;
   let items: Item[];

@@ -4,7 +4,8 @@
 //   entry, the agent's view, and session changes. See LiveMessage.
 // - GET conversation?before=<offset>: the page of entries that ends before
 //   the offset, or the newest page without it.
-// - GET entry?at=<offset>: the entries of one transcript line in full.
+// - GET entry?at=<offset>&previous=<offset>: the entries of one transcript
+//   line in full, parsed with the line before it when `previous` names that.
 // - GET subagents: the agent's subagents. See SubagentList.
 // - GET subagents/<id>/conversation?before=<offset> and
 //   subagents/<id>/entry?at=<offset>: as above, for one subagent.
@@ -232,7 +233,18 @@ export async function serveTranscript(
     }
     const at = byteOffset(params.get("at"));
     if (at === null) return badOffset("at");
-    const entries = await reader.lineEntries(agent, ssh, at, req.signal);
+    // A Codex prompt loads with the line before it, which holds its images.
+    const previous = params.has("previous")
+      ? byteOffset(params.get("previous"))
+      : undefined;
+    if (previous === null) return badOffset("previous");
+    const entries = await reader.lineEntries(
+      agent,
+      ssh,
+      at,
+      req.signal,
+      previous,
+    );
     if (!entries) return errorResponse(404, "no transcript or no such line");
     const line: LineEntries = { entries };
     return Response.json(line, { headers: NO_STORE });

@@ -109,13 +109,17 @@ test("the question read finds the waiting question at the end of a long transcri
 test("older pages reach the file's start", async () => {
   const { path, offsets } = await longSession();
   let page = await newestPage(pi(path), machine);
-  const all = [...(page?.entries ?? [])];
+  // As the page does: an older page ends with the newer page's first line
+  // again, parsed with the line before it, and replaces its entries.
+  const all = new Map((page?.entries ?? []).map((e) => [e.at, e]));
   while (page?.before != null) {
-    page = await olderPage(pi(path), machine, page.before);
-    all.unshift(...(page?.entries ?? []));
+    const { before } = page;
+    page = await olderPage(pi(path), machine, before);
+    expect(page?.entries.at(-1)?.at).toBe(before);
+    for (const e of page?.entries ?? []) all.set(e.at, e);
   }
   expect(page?.before).toBeNull();
-  expect(all.map((e) => e.at)).toEqual(offsets);
+  expect([...all.keys()].sort((a, b) => a - b)).toEqual(offsets);
 });
 
 test("a line above 1 MB comes as a large entry and loads in full", async () => {
@@ -353,6 +357,90 @@ test("a Codex child starts after the copy of its parent's history", async () => 
   ]);
   const { reason } = await follow(agent, fakeHome, copied, () => {}).ended;
   expect(reason).toBe(`byte ${copied} does not start a line`);
+});
+
+test("a Codex prompt names its cut image line, and loads with it", async () => {
+  const id = "01a1aaf7-0276-76c2-ae34-519c9f350b99";
+  const agent: Agent = {
+    agent_session: { agent: "codex", kind: "id", value: id },
+  };
+  const timestamp = "2026-11-05T10:00:00.000Z";
+  const text = "[Image #1] What is this?";
+  // The image line is larger than LINE_BYTES and than the first window, so
+  // the prompt is the first line of the newest window.
+  const data = "A".repeat(1.5 * MB);
+  const imageLine = JSON.stringify({
+    timestamp,
+    ordinal: 1,
+    type: "response_item",
+    payload: {
+      type: "message",
+      role: "user",
+      content: [
+        {
+          type: "input_text",
+          text: '<image name=[Image #1] path="/tmp/a.png">',
+        },
+        { type: "input_image", image_url: `data:image/png;base64,${data}` },
+        { type: "input_text", text: "</image>" },
+        { type: "input_text", text },
+      ],
+    },
+  });
+  const promptLine = JSON.stringify({
+    timestamp,
+    ordinal: 2,
+    type: "event_msg",
+    payload: {
+      type: "item_completed",
+      item: {
+        type: "UserMessage",
+        id: "um_1",
+        content: [
+          { type: "local_image", path: "/tmp/a.png" },
+          { type: "text", text },
+        ],
+      },
+    },
+  });
+  const folder = join(home, ".codex/sessions/2026/11/05");
+  await mkdir(folder, { recursive: true });
+  await writeFile(
+    join(folder, `rollout-2026-11-05T10-00-00-${id}.jsonl`),
+    `${imageLine}\n${promptLine}\n`,
+  );
+  const prompt = Buffer.byteLength(imageLine) + 1;
+
+  const page = await newestPage(agent, machine);
+  expect(page?.entries).toMatchObject([
+    { kind: "large", at: 0, bytes: prompt - 1 },
+    {
+      kind: "prompt",
+      at: prompt,
+      text,
+      images: [],
+      imageLine: { at: 0, bytes: prompt - 1, count: 1 },
+    },
+  ]);
+  // An older page that ends at the prompt brings the prompt again, as when
+  // the prompt starts a page.
+  expect((await olderPage(agent, machine, prompt))?.entries).toMatchObject([
+    { kind: "large", at: 0 },
+    { kind: "prompt", at: prompt, imageLine: { at: 0, count: 1 } },
+  ]);
+  const loaded = await lineEntries(agent, machine, prompt, undefined, 0);
+  expect(loaded).toMatchObject([
+    { kind: "prompt", at: prompt, text, images: [{ mime: "image/png" }] },
+  ]);
+  expect(loaded?.[0]).not.toHaveProperty("imageLine");
+  // Without the line before, or with another line, the images stay away.
+  expect(await lineEntries(agent, machine, prompt)).toMatchObject([
+    { images: [] },
+  ]);
+  expect(await lineEntries(agent, machine, prompt, undefined, 1)).toBeNull();
+  expect(
+    await lineEntries(agent, machine, prompt, undefined, prompt),
+  ).toBeNull();
 });
 
 test("a subagent ID that could leave its folder reads nothing", async () => {
