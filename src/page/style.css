@@ -843,7 +843,7 @@ tr.group .error {
   background: var(--accent);
   border-color: var(--accent);
 }
-/* Above Send on the conversation page: inserts a reply that Claude recommends (agent-panel.ts). */
+/* Above Send on the conversation page: inserts a recommended reply (agent-panel.ts). */
 .agent-panel .recommend {
   position: absolute;
   right: 6px;

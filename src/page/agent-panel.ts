@@ -8,7 +8,7 @@
 // and keys. The page's panel keys, such as RET, send through send() (see
 // keyboard.ts), and C-g opens the prompt in $EDITOR on the server's machine
 // through edit(). On the conversation page, C-c C-r and a button above Send
-// insert a reply that Claude recommends at the cursor, as a paste does
+// insert a recommended reply at the cursor, as a paste does
 // (recommendReply()).
 // A "/" or "$" in the box completes the agent's commands (command-menu.ts).
 // Images pasted or dropped into the box show as thumbnails above it, stay
@@ -59,7 +59,7 @@ const PAGE_THEME = {
   },
 };
 const LINE_HEIGHT = 1.45;
-const RECOMMEND = "Insert a reply that Claude recommends";
+const RECOMMEND = "Insert a recommended reply";
 /** The echo area's text while the prompt is open in $EDITOR. A send repeats it. */
 const EDITING =
   "The prompt is open in your editor. Close it there to bring it back.";
@@ -234,7 +234,7 @@ export interface AgentPanel {
    */
   edit(): boolean;
   /**
-   * Asks Claude for a reply to the agent, from its summary, the end of its
+   * Asks a model for a reply to the agent, from its summary, the end of its
    * conversation, and the prompt box's text, and inserts it at the cursor.
    */
   recommendReply(): void;
@@ -620,7 +620,7 @@ export function createAgentPanel(options: {
     const { machine, pane } = agent;
     recommending = true;
     if (recommendButton) recommendButton.disabled = true;
-    result.textContent = "Claude writes a reply…";
+    result.textContent = "Writing a reply…";
     let reply: { text?: string; error?: string };
     try {
       reply = await postJson(agentUrl(machine, pane, "reply"), {
@@ -633,7 +633,7 @@ export function createAgentPanel(options: {
     if (recommendButton) recommendButton.disabled = false;
     if (agentKey() !== key) return;
     if (reply.text === undefined) {
-      result.textContent = `Claude wrote no reply: ${reply.error}`;
+      result.textContent = `No reply: ${reply.error}`;
     } else if (promptForm.hidden || editing === key) {
       result.textContent = `The prompt box closed before the reply came: ${reply.text}`;
     } else {

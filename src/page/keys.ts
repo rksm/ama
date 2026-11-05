@@ -497,7 +497,7 @@ export const CONVERSATION = [
       },
       {
         name: "generate-recommended-reply",
-        label: "Insert a reply that Claude recommends, at the cursor",
+        label: "Insert a recommended reply at the cursor",
         keys: ["C-c C-r"],
       },
       {

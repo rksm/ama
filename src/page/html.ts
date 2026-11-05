@@ -81,7 +81,7 @@ export const ICONS = {
   send: `<path d="M12 19V5M5 12l7-7 7 7"/>`,
   // A check mark: the prompt went out.
   check: `<path d="M5 12l5 5L20 7"/>`,
-  // A spark: Claude writes something.
+  // A spark: a model writes something.
   spark: `<path d="M12 3c.6 4.6 3.9 8.1 9 9-5.1.9-8.4 4.4-9 9-.6-4.6-3.9-8.1-9-9 5.1-.9 8.4-4.4 9-9z"/>`,
 };
 

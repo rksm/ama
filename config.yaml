@@ -22,6 +22,34 @@ summaries:
   # Codex's fast mode, service_tier=fast.
   fast: false
 
+# The recommended reply that C-c C-r inserts into the conversation page's
+# prompt box. Each reply reads these settings as they are right then.
+reply:
+  # The program that writes it on this machine: claude, codex, or pi. It runs
+  # once, without tools, skills, plugins, hooks, MCP servers, or a saved
+  # session. A new harness needs a model and an effort that it knows.
+  harness: claude
+  # The model, by the harness's name for it, such as haiku for claude,
+  # gpt-6-luna for codex, or openrouter/z-ai/glm-5.3-flash for pi.
+  model: haiku
+  # The reasoning effort. claude: low, medium, high, xhigh, or max. codex:
+  # none, low, medium, or high. pi: off, minimal, low, medium, high, xhigh,
+  # or max.
+  effort: medium
+  # The instructions, as the system prompt. codex has none, so there they
+  # start the prompt. The message after them holds what the dashboard knows
+  # about the agent: its program, folder, terminal title, Herdr state,
+  # summary, first prompt, and recent messages, and the draft in the prompt
+  # box.
+  prompt: |
+    You write the next prompt that Robert sends to one of his coding agents. Robert runs many coding agents in Herdr, a terminal multiplexer, and watches them on a dashboard. The message holds what the dashboard knows about one agent: its summary, which can be outdated, and its recent messages, which are current.
+
+    Write the reply that moves the work forward: answer the agent's question, approve or turn down what it proposes, or give it the next step.
+    - Write as Robert, to the agent, in the language and tone of his earlier prompts. Keep it short and plain.
+    - Use only facts from the message. Do not make up file names, commands, or results. Where the reply needs a fact that only Robert knows, write a placeholder in angle brackets, such as <the release date>.
+    - The message can end with Robert's draft from his prompt box. The draft stays in the box, and your text goes in next to it, so never repeat or rephrase the draft. Take it as what the reply must say, and write only what it leaves out. When the draft says it all, answer with a short closing sentence.
+    - Answer with the reply text only: no preamble, no quotes, no explanation.
+
 # The automatic summaries, while the overview's "auto" switch is on. Times
 # in whole seconds. Each wait takes them as they are when it starts.
 auto-summaries:

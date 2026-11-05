@@ -1,10 +1,18 @@
 // Robert's settings in config.yaml. The server reads the file at start and
 // again whenever it changes. The SSE stream takes each change to the
-// overview, and each refresh reads the summaries section anew. BRIEF.org's
+// overview, and each refresh reads the summaries section anew, as each
+// recommended reply reads the reply section. BRIEF.org's
 // "Config file" section lists the keys. The keys section rebinds the pages'
 // commands, which src/page/keys.ts holds with the rules of their keys.
 
 import { readFileSync, unwatchFile, watchFile } from "node:fs";
+import {
+  DEFAULT_REPLY,
+  HARNESSES,
+  type Harness,
+  REPLY_EFFORTS,
+  type ReplyOptions,
+} from "../ai/reply.ts";
 import {
   type CodexOptions,
   DEFAULT_CODEX,
@@ -31,6 +39,8 @@ export interface Config {
   /** The tallest the prompt box of the agent panel grows, in percent of the window's height. */
   promptMaxHeight: number;
   summaries: { provider: (typeof PROVIDERS)[number] } & CodexOptions;
+  /** The recommended reply of the conversation page's prompt box (see src/ai/reply.ts). */
+  reply: ReplyOptions;
   /**
    * The automatic summaries: whether their switch is on when the server
    * starts, and their times in seconds. See src/server/auto.ts.
@@ -56,6 +66,7 @@ export const DEFAULT_CONFIG: Config = {
   maxWidth: 1600,
   promptMaxHeight: DEFAULT_PROMPT_MAX_HEIGHT,
   summaries: { provider: "codex", ...DEFAULT_CODEX },
+  reply: DEFAULT_REPLY,
   autoSummaries: { onAtStart: false, delay: 30, lineQuiet: 300, lineMax: 1800 },
   keys: { overview: {}, conversation: {}, closed: {} },
   focusHook: [],
@@ -99,6 +110,8 @@ export function parseConfig(text: string): Config {
         );
     } else if (key === "summaries") {
       config.summaries = parseSummaries(value, problems);
+    } else if (key === "reply") {
+      config.reply = parseReply(value, problems);
     } else if (key === "auto-summaries") {
       config.autoSummaries = parseAutoSummaries(value, problems);
     } else if (key === "keys") {
@@ -162,6 +175,39 @@ function parseSummaries(
     }
   }
   return summaries;
+}
+
+/**
+ * The reply section. A missing key keeps its default. The effort must be
+ * one that the harness takes, so a new harness needs a fitting effort too.
+ */
+function parseReply(value: unknown, problems: string[]): ReplyOptions {
+  const reply = { ...DEFAULT_REPLY };
+  if (value === null) return reply;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    problems.push("reply must hold keys, such as harness: claude");
+    return reply;
+  }
+  for (const [key, v] of Object.entries(value)) {
+    if (key === "harness") {
+      if (HARNESSES.includes(v)) reply.harness = v as Harness;
+      else
+        problems.push(
+          `reply.harness must be ${HARNESSES.join(", ")}, not ${JSON.stringify(v)}`,
+        );
+    } else if (key === "model" || key === "effort" || key === "prompt") {
+      if (typeof v === "string" && v.trim()) reply[key] = v.trim();
+      else problems.push(`reply.${key} must be text`);
+    } else {
+      problems.push(`unknown key "reply.${key}"`);
+    }
+  }
+  const efforts = REPLY_EFFORTS[reply.harness];
+  if (!efforts.includes(reply.effort))
+    problems.push(
+      `reply.effort must be ${efforts.join(", ")} for ${reply.harness}, not ${JSON.stringify(reply.effort)}`,
+    );
+  return reply;
 }
 
 /** The keys of the auto-summaries section's times, and their fields in Config. */

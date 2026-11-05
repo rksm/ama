@@ -283,7 +283,8 @@ export function envWithoutHerdr(): Record<string, string | undefined> {
 
 const CODEX_TIMEOUT_MS = 180_000;
 
-async function runCodex(
+/** Runs an isolated `codex exec` and returns its answer, which `schema` shapes. */
+export async function runCodex(
   prompt: string,
   schema: object,
   codex: CodexOptions,
