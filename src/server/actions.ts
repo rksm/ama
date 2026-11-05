@@ -3,7 +3,8 @@
 // - GET  screen?source=visible|recent: the text the pane shows now, or its
 //   recent lines, with colors as ANSI escape sequences. For answering a
 //   dialog, and for agents without a transcript
-// - POST prompt {text}: type a prompt and press Enter
+// - POST prompt {text, images}: type a prompt, with pasted images, and press
+//   Enter (prompt.ts, a route of its own)
 // - POST keys {keys}: send keys, such as ["down", "enter"]
 // - POST answer {callId, answers}: answer the agent's choice question with
 //   the keys of its dialog (answer.ts, a route of its own)
@@ -109,7 +110,6 @@ export interface AgentPath {
   action: string;
 }
 
-const MAX_PROMPT_LENGTH = 20_000;
 const MAX_KEYS = 20;
 const MAX_LABEL_LENGTH = 100;
 
@@ -129,7 +129,6 @@ export async function handleAgentRequest(
   if (!read) {
     if (
       ![
-        "prompt",
         "keys",
         "focus",
         "read",
@@ -244,16 +243,6 @@ export async function handleAgentRequest(
       }
     });
   }
-  if (action === "prompt") {
-    const text = body?.text;
-    if (!isPromptText(text)) {
-      return errorResponse(
-        400,
-        `text must be 1 to ${MAX_PROMPT_LENGTH} characters, without control characters other than newline and tab`,
-      );
-    }
-    return callHerdr(() => client.promptAgent(target, pane, text));
-  }
   const keys = body?.keys;
   if (!isKeyList(keys)) {
     return errorResponse(
@@ -367,20 +356,6 @@ export function closePlan(
     tabLabel: tab?.label ?? null,
     workspaceLabel: workspace?.label ?? null,
   };
-}
-
-/**
- * Herdr pastes the text into the agent. An escape character in it could end
- * the paste and send keys, so only newline and tab may appear as controls.
- */
-function isPromptText(text: unknown): text is string {
-  return (
-    typeof text === "string" &&
-    text.trim().length > 0 &&
-    text.length <= MAX_PROMPT_LENGTH &&
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: this regex finds control characters
-    !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(text)
-  );
 }
 
 function isKeyList(keys: unknown): keys is string[] {

@@ -83,6 +83,9 @@ const call = (id: string, name: string, output = "a b") =>
 
 /** A prompt longer than CLIP_CHARS, which the page still gets whole. */
 const FIRST = ["First prompt.", ...Array(400).fill("More words.")].join(" ");
+/** A PNG of one pixel, in base64. */
+const PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 /** A tool output longer than the page gets in one piece (CLIP_CHARS). */
 const OUTPUT = Array(400).fill("More output.").join(" ");
 /** A reply taller than the screen. */
@@ -432,6 +435,66 @@ test("the prompt box grows with its text up to half the window, and shrinks when
   expect(await height()).toBe(Math.floor(await js<number>("innerHeight / 2")));
   await fill("");
   expect(await height()).toBe(empty);
+});
+
+test("an image pasted or dropped into the prompt box shows above it until its button removes it, and Send posts it", async () => {
+  const thumbnails = "#dock .prompt-image img";
+  await press("RET");
+  // dispatchEvent returns whether the page let the default happen: text
+  // pastes as before, and an image file goes to the thumbnails.
+  const pastes = await js<boolean[]>(`(() => {
+    const box = document.querySelector("#dock textarea");
+    const bytes = Uint8Array.from(atob("${PNG}"), (c) => c.charCodeAt(0));
+    const png = new File([bytes], "a.png", { type: "image/png" });
+    const paste = (add) => {
+      const clipboardData = new DataTransfer();
+      add(clipboardData);
+      const e = new ClipboardEvent("paste", { clipboardData, cancelable: true });
+      return box.dispatchEvent(e);
+    };
+    return [
+      paste((data) => data.setData("text/plain", "hi")),
+      paste((data) => data.items.add(png)),
+    ];
+  })()`);
+  expect(pastes).toEqual([true, false]);
+  // A drop as the browser sends it, with a dragover first.
+  const file = join(session.dir, "dropped.png");
+  await Bun.write(file, Buffer.from(PNG, "base64"));
+  const { x, y } = await js<{ x: number; y: number }>(`(() => {
+    const { x, y, width, height } = document.querySelector("#dock textarea").getBoundingClientRect();
+    return { x: x + width / 2, y: y + height / 2 };
+  })()`);
+  const data = { items: [], files: [file], dragOperationsMask: 1 };
+  for (const type of ["dragEnter", "dragOver", "drop"])
+    await cdp("Input.dispatchDragEvent", { type, x, y, data });
+  await waitFor(async () => (await count(thumbnails)) === 2, "two thumbnails");
+  await js(`document.querySelector("#dock .prompt-image button").click()`);
+  expect(await count(thumbnails)).toBe(1);
+  expect(await isFocused("#dock textarea")).toBe(true);
+  // The check reads the body that the page posts, whatever the server does
+  // with the images.
+  await js(`{
+    const send = window.fetch;
+    window.fetch = (url, init) => {
+      if (String(url).endsWith("/prompt")) window.posted = JSON.parse(init.body);
+      return send(url, init);
+    };
+  }`);
+  await type("look");
+  await press("RET");
+  await waitFor(
+    () =>
+      js<boolean>(`document.querySelector("#dock .send").ariaLabel === "Sent"`),
+    "the check on Send",
+  );
+  expect(await js<unknown>("window.posted")).toEqual({
+    text: "look",
+    images: [`data:image/png;base64,${PNG}`],
+  });
+  expect(await count(thumbnails)).toBe(0);
+  // The "sent" mark shows the image.
+  expect(await count("#sent img")).toBe(1);
 });
 
 test("f focuses the agent in Herdr", async () => {

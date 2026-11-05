@@ -19,7 +19,11 @@
 // Transcripts hold text that an attacker can shape. Everything goes in as
 // text, except Markdown, which goes through markdown.ts.
 
-import type { Entry, Image } from "../conversation/entries.ts";
+import {
+  type Entry,
+  type Image,
+  imageFromUrl,
+} from "../conversation/entries.ts";
 import type { Subagent } from "../conversation/subagents.ts";
 import type {
   LineEntries,
@@ -39,7 +43,13 @@ import {
   statusOf,
   when,
 } from "../view/view.ts";
-import { act, agentUrl, createAgentPanel, postJson } from "./agent-panel.ts";
+import {
+  act,
+  agentUrl,
+  createAgentPanel,
+  type Prompt,
+  postJson,
+} from "./agent-panel.ts";
 import {
   blocks,
   type CallBlock,
@@ -65,7 +75,7 @@ import {
 import { CONVERSATION, keyName } from "./keys.ts";
 import * as markdown from "./markdown.ts";
 import { openPalette } from "./palette.ts";
-import { unrecorded, without } from "./sent.ts";
+import { unrecorded } from "./sent.ts";
 import {
   refuseFrame,
   savedKeys,
@@ -153,6 +163,7 @@ function receive(message: LiveMessage): void {
       // The page starts over, and so do the prompts it sent and the list of
       // subagents. Closing the list first gives the focus back.
       sent = [];
+      renderSent();
       subagentsMenu.togglePopover(false);
       subagentList = null;
       subagentByCall = new Map();
@@ -937,19 +948,19 @@ function watchTop(): void {
 // ---------------------------------------------------------------------------
 // The prompt and answer panel at the bottom (agent-panel.ts). A prompt sent
 // from it shows at once below the entries, marked "sent", until the live
-// stream brings a prompt with the same text (sent.ts).
+// stream brings a prompt that records it (sent.ts).
 
 /**
- * The prompts this page sent that the transcript has not recorded yet,
- * trimmed, oldest first. For an agent without a transcript, they stay until
- * the page reloads.
+ * The prompts this page sent that the transcript has not recorded yet, with
+ * trimmed texts, oldest first. For an agent without a transcript, they stay
+ * until the page reloads.
  */
-let sent: string[] = [];
+let sent: Prompt[] = [];
 
 const agentPanel = createAgentPanel({
   notice,
-  onPrompt: async (text, error) => {
-    const mark = text.trim();
+  onPrompt: async (prompt, error) => {
+    const mark = { ...prompt, text: prompt.text.trim() };
     sent = [...sent, mark];
     // Robert wants to see what he sent, and what follows: the page follows
     // the bottom again, and glides there instead of jumping.
@@ -958,7 +969,7 @@ const agentPanel = createAgentPanel({
     renderSent();
     // A failed send shows its error in the panel, and no mark.
     if (await error) {
-      sent = without(sent, mark);
+      sent = sent.filter((p) => p !== mark);
       renderSent();
     }
   },
@@ -988,15 +999,21 @@ function renderPanel(): void {
 
 /**
  * Takes away the sent prompts that entries from the live stream record.
+ * It renders the marks only when one goes, so their images do not load
+ * again with each entry.
  * lessismore: marks match by text alone, which has two limits. A page
  * sent again after a reconnect holds older prompts too, and one with the
- * same text takes a mark away early. Built-in Claude commands such as
- * /model become context, not prompts, so their mark stays until the page
- * reloads. The marks only show; what reaches the agent is never affected.
- * Revisit when one of these shows up in use.
+ * same text takes a mark away early. So does a prompt that ends with the
+ * text of a mark with images, and any prompt for a mark of images alone.
+ * Built-in Claude commands such as /model become context, not prompts, so
+ * their mark stays until the page reloads. The marks only show; what
+ * reaches the agent is never affected. Revisit when one of these shows up
+ * in use.
  */
 function settle(arrived: Entry[]): void {
-  sent = unrecorded(sent, arrived);
+  const left = unrecorded(sent, arrived);
+  if (left.length === sent.length) return;
+  sent = left;
   renderSent();
 }
 
@@ -1004,11 +1021,12 @@ function renderSent(): void {
   const title =
     "Sent from this page. It shows here until the transcript records it.";
   byId("sent").replaceChildren(
-    ...sent.map((text) => {
+    ...sent.map((prompt) => {
       const node = el("article", "prompt sent");
       node.append(
         head("Prompt", null, tag("sent", title)),
-        html("markdown", markdown.prompt(text)),
+        html("markdown", markdown.prompt(prompt.text)),
+        ...images(prompt.images.flatMap((url) => imageFromUrl(url) ?? [])),
       );
       return node;
     }),

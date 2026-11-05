@@ -50,6 +50,7 @@ import { handleEditRequest } from "./edit.ts";
 import { follow } from "./live.ts";
 import { answerModels, switchModel } from "./models.ts";
 import { answerCommands, askProgram, type ProgramAsker } from "./programs.ts";
+import { sendPrompt } from "./prompt.ts";
 import {
   Refresher,
   type RefreshRequest,
@@ -199,8 +200,9 @@ export function serve(options: ServeOptions): Server<undefined> {
     port: options.port,
     // `bun build --production` sets NODE_ENV. A built server then serves the bundled page.
     development: process.env.NODE_ENV !== "production",
-    // The largest body is a prompt of at most 20,000 characters.
-    maxRequestBodySize: 1024 * 1024,
+    // The largest body is a prompt with up to 32 MB of images, which take
+    // about 43 MB as base64 (prompt.ts).
+    maxRequestBodySize: 48 * 1024 * 1024,
     routes: {
       "/": page,
       "/agents/:machine/:pane": conversationPage,
@@ -239,7 +241,11 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/agents/:machine/:pane/subagents/:id/:action": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         handleSubagentRequest(req, req.params, store, targets, conversations),
-      // Bun picks these routes over the one above for /answer, /commands, /models, /model, and /status.
+      // Bun picks these routes over the one above for /prompt, /answer, /commands, /models, /model, and /status.
+      "/api/agents/:machine/:pane/prompt": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        sendPrompt(req, server, req.params, store, targets, actions),
       "/api/agents/:machine/:pane/answer": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??

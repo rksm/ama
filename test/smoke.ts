@@ -2,9 +2,9 @@
 //
 // It starts `herdr --session hd-smoke-<pid>-<n> server` and runs the dashboard
 // against it. It checks that a new workspace, a new agent, and an agent's
-// status change reach the SSE stream, and that prompt, keys, and focus reach
-// the agent through the dashboard's HTTP API. The test stops and deletes only
-// its own session.
+// status change reach the SSE stream, and that a prompt, a prompt with an
+// image, keys, and focus reach the agent through the dashboard's HTTP API.
+// The test stops and deletes only its own session.
 //
 // It also runs the CLI against the dashboard: GET /api/agents, and a refresh
 // that waits for its summary. At the end, it closes two stand-in agents of
@@ -26,7 +26,13 @@
 // `herdr pane report-agent`.
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, rmSync, statSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import type { LiveMessage } from "../src/server/conversation.ts";
@@ -217,6 +223,38 @@ test("prompt, keys, and focus reach the agent through the HTTP API", async () =>
   expect(evil.status).toBe(403);
   expect(await screen()).not.toContain("rm -rf");
 }, 40_000);
+
+test("a prompt with an image pastes the path of the saved image, then the text", async () => {
+  const base = dashboard?.url;
+  if (!base) throw new Error("no dashboard");
+  // A 1×1 PNG.
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const res = await fetch(new URL(`api/agents/local/${paneId}/prompt`, base), {
+    method: "POST",
+    headers: { Origin: base.origin, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      text: "what is this?",
+      images: [`data:image/png;base64,${png.toString("base64")}`],
+    }),
+  });
+  expect(res.status).toBe(200);
+
+  // The stand-in echoes the line that the paste and the prompt make.
+  let file = "";
+  await waitFor(async () => {
+    const screen = await fetch(
+      new URL(`api/agents/local/${paneId}/screen`, base),
+    );
+    const { text } = (await screen.json()) as { text: string };
+    file = /got: (\/\S+\.png) what is this\?/.exec(text)?.[1] ?? "";
+    return file !== "";
+  }, "the image's path and the text");
+  expect(readFileSync(file)).toEqual(png);
+  rmSync(file);
+}, 30_000);
 
 test("read and unread reach Herdr through the HTTP API", async () => {
   const base = dashboard?.url;

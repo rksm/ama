@@ -582,8 +582,9 @@ function newest(paths: string[]): string {
 /**
  * Runs a transcript script here, or on a remote machine through `ssh`, and
  * returns its output. The script exits with 1 when it finds no transcript:
- * then the answer is null. The server's check of a new workspace's folder
- * runs its script here too, and names it in `what` for the errors.
+ * then the answer is null. The server's check of a new workspace's folder,
+ * and its save of a prompt's images, run their scripts here too, and name
+ * them in `what` for the errors.
  */
 export async function runScript(
   script: string,

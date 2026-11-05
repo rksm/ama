@@ -790,6 +790,43 @@ tr.group .error {
   text-overflow: ellipsis;
   color: var(--muted);
 }
+/*
+ * The images of the prompt (agent-panel.ts): thumbnails above the box, each
+ * with its remove button in the top-right corner.
+ */
+.agent-panel .prompt-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.agent-panel .prompt-images:empty {
+  display: none;
+}
+.agent-panel .prompt-image {
+  position: relative;
+}
+.agent-panel .prompt-image img {
+  display: block;
+  height: 64px;
+  max-width: 160px;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.agent-panel .prompt-image .icon {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  padding: 0;
+}
+/* Room for the 44 px button. */
+@media (pointer: coarse) {
+  .agent-panel .prompt-image img {
+    height: 96px;
+    max-width: 200px;
+  }
+}
 /* The prompt is open in $EDITOR (agent-panel.ts). */
 .agent-panel .prompt-box:has(textarea:read-only) {
   opacity: 0.6;
