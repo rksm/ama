@@ -497,8 +497,8 @@ test("an image pasted or dropped into the prompt box goes in as a placeholder, s
   await waitFor(async () => (await count(thumbnails)) === 1, "one thumbnail");
   expect(await box()).toBe("[Image #2] ");
 
-  // A send right after a reload takes the draft's image from storage, also
-  // before the thumbnails show. The check reads the body that the page posts.
+  // The draft's image goes with a send after a reload. The check reads the
+  // body that the page posts.
   await reload();
   await js(`{
     const send = window.fetch;

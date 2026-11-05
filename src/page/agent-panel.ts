@@ -730,9 +730,10 @@ export function createAgentPanel(options: {
     // The prompt is the text as it is now, with the images that its
     // placeholders name as stored. A paste on its way stores its image
     // first, and the panel's own list may still be loading.
-    // lessismore: a paste in another tab shows its placeholder here before
-    // that tab stores the image, so a send right then posts it as text.
-    // Revisit when two tabs paste into one draft at once.
+    // lessismore: two pastes can still leave a placeholder that a send posts
+    // as text: one in another tab, whose placeholder shows here before that
+    // tab stores the image, and one that fails while this send waits for
+    // it. Revisit when a send races such a paste in use.
     let prompt: Prompt;
     try {
       await reading;
