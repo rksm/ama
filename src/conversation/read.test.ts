@@ -273,9 +273,10 @@ test("finds a Claude transcript by its session ID", async () => {
 });
 
 /**
- * A Claude terminal's own session and the background session that it can
- * attach to, with a prompt each. `attach()` writes what Claude Code 2.1.318
- * writes into the own session on a /resume to the background session.
+ * A Claude terminal's own session and the job, a background session, that
+ * it can attach to, with a prompt each. `attach()` writes what Claude Code
+ * 2.1.318 writes into the own session on a /resume to the job. `clear()`
+ * starts a new session in the job, as /clear there does.
  */
 async function claudeAttach(own: string, background: string) {
   const dir = join(home, ".claude", "projects", "-tmp-attach");
@@ -288,6 +289,23 @@ async function claudeAttach(own: string, background: string) {
     join(dir, `${background}.jsonl`),
     prompt("Look into the formatter."),
   );
+  // The daemon's state file of the job, as Claude writes it.
+  const job = join(home, ".claude", "jobs", background.slice(0, 8));
+  await mkdir(job, { recursive: true });
+  const jobSession = (session: string) =>
+    writeFile(
+      join(job, "state.json"),
+      JSON.stringify(
+        { sessionId: background, resumeSessionId: session },
+        null,
+        2,
+      ),
+    );
+  await jobSession(background);
+  const clear = async (session: string, content: string) => {
+    await writeFile(join(dir, `${session}.jsonl`), prompt(content));
+    await jobSession(session);
+  };
   const agent: Agent = {
     agent_session: { agent: "claude", kind: "id", value: own },
   };
@@ -316,16 +334,19 @@ async function claudeAttach(own: string, background: string) {
     (await newestPage(agent, machine))?.entries.flatMap((e) =>
       e.kind === "prompt" ? [e.text] : [],
     );
-  return { agent, ownPath, prompt, attach, prompts };
+  return { agent, ownPath, prompt, attach, clear, prompts };
 }
 
 test("a Claude terminal attached to a background session reads that session until it returns", async () => {
-  const { ownPath, prompt, attach, prompts } = await claudeAttach(
+  const { ownPath, prompt, attach, clear, prompts } = await claudeAttach(
     "55555555-5555-4555-8555-555555555555",
     "a7a7a7a7-5555-4555-8555-555555555555",
   );
   await attach();
   expect(await prompts()).toEqual(["Look into the formatter."]);
+  // A /clear in the job moves it to another session file.
+  await clear("c7c7c7c7-5555-4555-8555-555555555555", "Start over.");
+  expect(await prompts()).toEqual(["Start over."]);
   // Back in its own session, the terminal writes there again.
   await appendFile(ownPath, prompt("Thanks."));
   expect(await prompts()).toEqual(["Fix the build.", "Thanks."]);

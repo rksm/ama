@@ -1064,28 +1064,33 @@ export function findTranscript(session: AgentSession): string | null {
 
 /**
  * The script lines that move $f to the background session that a Claude
- * terminal shows. Claude's /resume can attach a terminal to a background
- * session, such as one that /fork started, and Herdr keeps reporting the
- * terminal's own session. That session then ends with the attach's output,
- * `Opening "<name>", running in the background (<id>)`, where <id> starts
- * the background session's ID. When the terminal returns to its own
- * session, that session gets new user, assistant, or system lines, and the
- * attach is no longer the last of them. Bookkeeping lines do not count.
- * See BRIEF.org, "Agent sessions and transcripts".
+ * terminal shows. Claude's /resume can attach a terminal to a job, a
+ * background session such as one that /fork started, and Herdr keeps
+ * reporting the terminal's own session. That session then ends with the
+ * attach's output, `Opening "<name>", running in the background (<job>)`.
+ * The job's state file names the session that the job writes now, which a
+ * /clear in the job changes. Claude writes nothing when the terminal
+ * returns to its own session, but that session's next user, assistant, or
+ * system line ends the attach. Bookkeeping lines do not count. See
+ * BRIEF.org, "Agent sessions and transcripts".
  * lessismore: one attach only, not an attach from inside an attached
- * session. A page whose stream reconnects after an attach or a return
- * resumes its old offset in the other file, which the line check refuses
- * unless the offset happens to start a line there. Revisit when Robert
- * attaches to a session from inside another, or a page shows another
- * session's lines.
+ * session. A return shows only at the own session's next line. A stream
+ * that reconnects after an attach or a return resumes its old offset in the
+ * other file, which the line check refuses unless the offset happens to
+ * start a line there. A summary stays until it is outdated, which an attach
+ * alone does not make it. Revisit when Robert attaches to a session from
+ * inside another, or a page or a summary shows the wrong session.
  */
 const CLAUDE_ATTACH = `attach_line=$(tail -c ${64 * 1024} "$f" | LC_ALL=C grep -a -E '"type":"(user|assistant|system)"' | tail -n 1)
 case $attach_line in
   *'"subtype":"local_command"'*)
-    attach_id=$(printf '%s\\n' "$attach_line" | LC_ALL=C sed -n -E 's#.*<local-command-stdout>Opening .*, running in the background \\(([0-9a-f]{8})\\)</local-command-stdout>.*#\\1#p')
-    if [ -n "$attach_id" ]; then
-      attach_file=$(ls -t ~/.claude/projects/*/"$attach_id"-*.jsonl 2>/dev/null | head -n 1)
-      [ -z "$attach_file" ] || [ ! -r "$attach_file" ] || f=$attach_file
+    attach_job=$(printf '%s\\n' "$attach_line" | LC_ALL=C sed -n -E 's#.*<local-command-stdout>Opening .*, running in the background \\(([0-9a-f]{8})\\)</local-command-stdout>.*#\\1#p')
+    if [ -n "$attach_job" ]; then
+      attach_session=$(LC_ALL=C grep -o -E '"resumeSessionId": *"[0-9a-f-]{36}"' ~/.claude/jobs/"$attach_job"/state.json 2>/dev/null | LC_ALL=C grep -o -E '[0-9a-f-]{36}' | head -n 1)
+      if [ -n "$attach_session" ]; then
+        attach_file=$(ls -t ~/.claude/projects/*/"$attach_session".jsonl 2>/dev/null | head -n 1)
+        [ -z "$attach_file" ] || [ ! -r "$attach_file" ] || f=$attach_file
+      fi
     fi
     ;;
 esac`;
