@@ -50,6 +50,7 @@ import { handleEditRequest } from "./edit.ts";
 import { follow } from "./live.ts";
 import { answerModels, switchModel } from "./models.ts";
 import { answerCommands, askProgram, type ProgramAsker } from "./programs.ts";
+import { sendPrompt } from "./prompt.ts";
 import {
   Refresher,
   type RefreshRequest,
@@ -239,7 +240,11 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/agents/:machine/:pane/subagents/:id/:action": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         handleSubagentRequest(req, req.params, store, targets, conversations),
-      // Bun picks these routes over the one above for /answer, /commands, /models, /model, and /status.
+      // Bun picks these routes over the one above for /prompt, /answer, /commands, /models, /model, and /status.
+      "/api/agents/:machine/:pane/prompt": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        sendPrompt(req, req.params, store, targets, actions),
       "/api/agents/:machine/:pane/answer": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
