@@ -2,10 +2,15 @@ import { expect, test } from "bun:test";
 import { claudeItems } from "../conversation/claude.ts";
 import { codexItems } from "../conversation/codex.ts";
 import { clip, type Entry } from "../conversation/entries.ts";
+import type { SentFile } from "../view/attachments.ts";
 import { addText, createTurn, stopText, unrecorded } from "./sent.ts";
 
 /** A prompt that the page sent, with images as data URLs. */
-const sent = (text: string, images: string[] = []) => ({ text, images });
+const sent = (text: string, images: string[] = [], files: SentFile[] = []) => ({
+  text,
+  images,
+  files,
+});
 const PNG = "data:image/png;base64,iVBORw0KGgo=";
 const prompt = (text: string, queued = false): Entry => ({
   at: 0,
@@ -187,7 +192,7 @@ test("after a stop, the prompts sent during the turn replace the box as the scre
       [sent("one\ntwo", [PNG]), sent("", [PNG]), sent("three")],
       sent("fix it"),
     ),
-  ).toEqual({ text: "one\ntwo\n\nthree", images: [PNG, PNG] });
+  ).toEqual({ text: "one\ntwo\n\nthree", images: [PNG, PNG], files: [] });
 });
 
 test("after a stop without such prompts, a placeholder or the newest prompt's start gives that prompt", () => {
@@ -261,6 +266,17 @@ test("a failed send leaves the turn's prompts", () => {
   turn.failed(a);
   expect(turn.prompts()).toEqual([b]);
   expect(turn.prompts()[0]).toBe(b);
+});
+
+test("a prompt with files takes away its sent prompt, with the files' paths in their places", () => {
+  const pdf = { name: "report.pdf", url: "data:application/pdf;base64,JVBE" };
+  const mine = sent("Read [File #1] and [Image #1]", [PNG], [pdf]);
+  const recorded =
+    "Read /tmp/herdr-dashboard-files-1000/0a1b2c3d4e5f6a7b/report.pdf and [Image #6]";
+  expect(unrecorded([mine], [prompt(recorded)])).toEqual([]);
+  // A path elsewhere is a word of the prompt.
+  const other = "Read /home/sample/report.pdf and [Image #6]";
+  expect(unrecorded([mine], [prompt(other)])).toEqual([mine]);
 });
 
 test("a prompt without images matches only its whole text, image paths too", () => {
