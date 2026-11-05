@@ -1,12 +1,13 @@
 // The prompt and answer part of an agent's panel. The overview's agent panel
 // and the conversation page both show it, so the two cannot drift.
 //
-// While the agent lives and is not blocked, it shows the prompt form: drafts
-// per agent, and a Send button that waits while a prompt is on its way. The
-// prompt box is OverType's editor, a textarea over a copy of its text with
-// the Markdown styled, so it keeps a textarea's typing, undo, and keys. The
-// page's panel keys, such as RET, send through send() (see keyboard.ts), and
-// C-g opens the prompt in $EDITOR on the server's machine through edit().
+// While the agent lives and is not blocked, it shows the prompt form: a draft
+// per agent in localStorage, and a Send button that waits while a prompt is
+// on its way. The prompt box is OverType's editor, a textarea over a copy of
+// its text with the Markdown styled, so it keeps a textarea's typing, undo,
+// and keys. The page's panel keys, such as RET, send through send() (see
+// keyboard.ts), and C-g opens the prompt in $EDITOR on the server's machine
+// through edit().
 // A "/" or "$" in the box completes the agent's commands (command-menu.ts).
 // While the agent is blocked on a choice question from its transcript, it
 // shows the question form (question-form.ts). For any other dialog, and on
@@ -63,6 +64,34 @@ const EDITING =
  */
 const ANSWER_WAIT_MS = 12_000;
 
+/**
+ * The localStorage key of an agent's unsent prompt. Both pages keep their
+ * drafts there, so a draft outlives the page, and the overview and a
+ * conversation page show the same one. Typing into the agent's own input in
+ * Herdr is no way to keep it: see docs/prompt-sync.org.
+ * lessismore: a draft stays until it is sent or emptied, also after its agent
+ * closed, so a new agent with the same pane ID finds it. Revisit when stale
+ * drafts show up in use.
+ */
+const draftItem = (key: string) => `herdr-dashboard-draft:${key}`;
+
+function loadDraft(key: string): string {
+  try {
+    return localStorage.getItem(draftItem(key)) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function saveDraft(key: string, text: string): void {
+  try {
+    if (text) localStorage.setItem(draftItem(key), text);
+    else localStorage.removeItem(draftItem(key));
+  } catch {
+    // Storage is unavailable: the draft lives only in the box.
+  }
+}
+
 export function agentUrl(machine: string, pane: string, action: string) {
   return `/api/agents/${encodeURIComponent(machine)}/${encodeURIComponent(pane)}/${action}`;
 }
@@ -114,7 +143,10 @@ export async function postJson<T>(url: string, body: object): Promise<T> {
 export interface AgentPanel {
   /** The panel's element. The page puts it where it wants it. */
   node: HTMLElement;
-  /** Switches to an agent, or to none. Loads the agent's draft and clears the rest. */
+  /**
+   * Switches to an agent, or to none. Loads the agent's draft and clears the
+   * rest. Both pages name the machine by its label, so they share drafts.
+   */
   open(agent: { machine: string; pane: string } | null): void;
   /**
    * Shows the agent's Herdr status and the question it waits on: the
@@ -217,8 +249,8 @@ export function createAgentPanel(options: {
   /** The call ID of the question whose form hid while it had the focus. */
   let refocus: string | null = null;
   let answerTimer: ReturnType<typeof setTimeout> | undefined;
-  /** Unsent prompts, per agent. */
-  const drafts = new Map<string, string>();
+  /** The box shows a draft that open() loaded. Its next focus selects it, so typing replaces it. */
+  let selectDraft = false;
   /** Agents with a prompt on its way. A prompt runs code, so their Send button waits until it arrives. */
   const sending = new Set<string>();
   /** Counts screen reads. Over SSH their replies can arrive out of order. */
@@ -256,7 +288,7 @@ export function createAgentPanel(options: {
     },
     // Also learns of OverType's own edits, such as a continued list.
     onChange: (value) => {
-      if (agent) drafts.set(agentKey(), value);
+      if (agent) saveDraft(agentKey(), value);
     },
   }) as [OverTypeInstance];
   // OverType binds C-b, C-i, C-k, C-[, C-], C-S-7, and C-S-8 to Markdown
@@ -264,6 +296,19 @@ export function createAgentPanel(options: {
   // keys work, such as the GTK Emacs theme's C-b and C-k.
   editor.shortcuts.handleKeydown = () => false;
   const promptBox = editor.textarea;
+  // A click places the caret after this, so only a focus by key or by the
+  // page selects the draft.
+  promptBox.addEventListener("focus", () => {
+    if (selectDraft) promptBox.select();
+    selectDraft = false;
+  });
+  // A page in another tab changed a draft. The box follows its agent's, so a
+  // prompt sent in the other tab leaves no copy here to send again. The
+  // event never reaches the tab that wrote the draft.
+  window.addEventListener("storage", (e) => {
+    if (agent && e.key === draftItem(agentKey()))
+      editor.setValue(e.newValue ?? "");
+  });
   const commandMenu = createCommandMenu(promptBox, () => {
     if (!agent) return null;
     const url = agentUrl(agent.machine, agent.pane, "commands");
@@ -394,7 +439,7 @@ export function createAgentPanel(options: {
     editing = null;
     echo("");
     if (reply.text !== undefined) {
-      drafts.set(key, reply.text);
+      saveDraft(key, reply.text);
       if (agentKey() === key) editor.setValue(reply.text);
     }
     // Another agent's box is not read-only (see open).
@@ -434,7 +479,7 @@ export function createAgentPanel(options: {
     sending.delete(key);
     sendButton.disabled = sending.has(agentKey());
     // Keep anything typed while the prompt was on its way.
-    if (!error && drafts.get(key) === text) drafts.delete(key);
+    if (!error && loadDraft(key) === text) saveDraft(key, "");
     if (!error && agentKey() === key) {
       if (promptBox.value === text) editor.setValue("");
       markSent(true);
@@ -451,7 +496,9 @@ export function createAgentPanel(options: {
       refocus = null;
       clearTimeout(answerTimer);
       questionForm.clear();
-      editor.setValue(drafts.get(agentKey()) ?? "");
+      const draft = agent ? loadDraft(agentKey()) : "";
+      editor.setValue(draft);
+      selectDraft = draft !== "";
       commandMenu.reset();
       promptBox.readOnly = editing === agentKey();
       keysInput.value = "";

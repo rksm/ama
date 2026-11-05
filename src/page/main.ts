@@ -743,7 +743,9 @@ let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 
 function openPanel(machine: string, pane: string): void {
   panel = { machine, pane };
-  agentPanel.open(panel);
+  // The conversation page names the machine by its label, as in its URL.
+  const label = targets.get(machine)?.info.label ?? machine;
+  agentPanel.open({ machine: label, pane });
   byId<HTMLDialogElement>("panel").show();
   updatePanel();
   agentPanel.focus();

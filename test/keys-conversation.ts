@@ -317,6 +317,36 @@ test("RET goes to the prompt box, C-c C-c sends, and ESC leaves the box", async 
   expect(await selected()).toEqual([(await blocks())[LAST - 1]]);
 });
 
+test("the prompt box keeps its text over a reload and selects it, and a sent prompt leaves none", async () => {
+  const box = "#dock textarea";
+  // load() clears localStorage, so this reloads instead.
+  const reload = async () => {
+    await js("window.before = true");
+    await cdp("Page.reload", {});
+    await waitFor(
+      async () => !(await js("window.before")) && (await isFocused(box)),
+      "the focus in the reloaded box",
+    );
+  };
+  await press("RET");
+  await type("keep me");
+  await reload();
+  expect(
+    await js<string>(
+      `(() => { const t = document.querySelector("${box}"); return t.value.slice(t.selectionStart, t.selectionEnd); })()`,
+    ),
+  ).toBe("keep me");
+  // C-c would copy the selected text, so RET sends.
+  await press("RET");
+  await waitFor(
+    () =>
+      js<boolean>(`document.querySelector("#dock .send").ariaLabel === "Sent"`),
+    "the check on Send",
+  );
+  await reload();
+  expect(await js<string>(`document.querySelector("${box}").value`)).toBe("");
+});
+
 test("a slash at the start of the prompt or after a space lists the agent's commands, and the list keeps its keys", async () => {
   const menu = "#dock .command-menu";
   const shown = () => js<boolean>(`!document.querySelector("${menu}").hidden`);
