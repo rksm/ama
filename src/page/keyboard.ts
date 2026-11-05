@@ -302,16 +302,28 @@ function hasSelectedText(): boolean {
   return !(document.getSelection()?.isCollapsed ?? true);
 }
 
-/** The focused text field with a cursor, and its text and selection. */
-function cursorField() {
-  const field = document.activeElement;
-  const text =
-    field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement;
-  // Some inputs, such as checkboxes, have no cursor.
-  if (!text || field.selectionStart === null || field.selectionEnd === null)
-    return null;
-  const { value, selectionStart: start, selectionEnd: end } = field;
-  return { field, value, start, end };
+/** The focused text field, with its text and selection. */
+interface Cursor {
+  field: HTMLInputElement | HTMLTextAreaElement;
+  value: string;
+  start: number;
+  end: number;
+}
+
+/**
+ * A command of EDITING. It acts on the focused text field, if the field has
+ * a cursor: some inputs, such as checkboxes, have none.
+ */
+function onCursor(change: (at: Cursor) => void): () => void {
+  return () => {
+    const field = document.activeElement;
+    const text =
+      field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement;
+    if (!text || field.selectionStart === null || field.selectionEnd === null)
+      return;
+    const { value, selectionStart: start, selectionEnd: end } = field;
+    change({ field, value, start, end });
+  };
 }
 
 /** The end of the line that holds the index, before its line break. */
@@ -320,35 +332,79 @@ function lineEnd(value: string, index: number): number {
   return end === -1 ? value.length : end;
 }
 
+const isWord = (char: string | undefined) => /[\p{L}\p{N}]/u.test(char ?? "");
+
+/** The end of the next word from the index on, where Emacs's M-f stops. */
+function wordEnd(value: string, index: number): number {
+  let i = index;
+  while (i < value.length && !isWord(value[i])) i++;
+  while (i < value.length && isWord(value[i])) i++;
+  return i;
+}
+
+/** The start of the word before the index, where Emacs's M-b stops. */
+function wordStart(value: string, index: number): number {
+  let i = index;
+  while (i > 0 && !isWord(value[i - 1])) i--;
+  while (i > 0 && isWord(value[i - 1])) i--;
+  return i;
+}
+
+/**
+ * What C-y inserts: the text of the last kill. Kills in a row add up, as in
+ * Emacs, so C-k C-k takes a whole line. A kill adds to the last one when it
+ * starts where that one did and the text is as that one left it.
+ */
+let killed = { text: "", value: "", start: -1 };
+
+/** Deletes the text from the cursor to the end and keeps it for C-y. */
+function kill(at: Cursor, end: number): void {
+  if (end === at.start) return;
+  const text = at.value.slice(at.start, end);
+  const adds = at.value === killed.value && at.start === killed.start;
+  at.field.setSelectionRange(at.start, end);
+  document.execCommand("delete");
+  killed = {
+    text: adds ? killed.text + text : text,
+    value: at.field.value,
+    start: at.start,
+  };
+}
+
 /**
  * The commands of EDITING, as in Emacs. Lines are the text's lines, not the
  * wrapped ones on screen. The edits go through execCommand, which keeps the
  * field's undo history and sends the input event that OverType redraws on.
  */
 const editing: Record<Commands<[typeof EDITING]>, () => void> = {
-  "beginning-of-line": () => {
-    const at = cursorField();
-    if (!at) return;
+  "beginning-of-line": onCursor((at) => {
     const start = at.value.slice(0, at.start).lastIndexOf("\n") + 1;
     at.field.setSelectionRange(start, start);
-  },
-  "end-of-line": () => {
-    const at = cursorField();
-    if (!at) return;
+  }),
+  "end-of-line": onCursor((at) => {
     const end = lineEnd(at.value, at.end);
     at.field.setSelectionRange(end, end);
-  },
-  // At the end of a line, it deletes the line break.
-  "kill-line": () => {
-    const at = cursorField();
-    if (!at) return;
-    let end = lineEnd(at.value, at.end);
-    if (end === at.start && end < at.value.length) end++;
-    if (end === at.start) return;
-    at.field.setSelectionRange(at.start, end);
-    document.execCommand("delete");
-  },
-  "select-all": () => cursorField()?.field.select(),
+  }),
+  "forward-word": onCursor((at) => {
+    const end = wordEnd(at.value, at.end);
+    at.field.setSelectionRange(end, end);
+  }),
+  "backward-word": onCursor((at) => {
+    const start = wordStart(at.value, at.start);
+    at.field.setSelectionRange(start, start);
+  }),
+  // With selected text, it deletes that, as the Delete key does.
+  "delete-char": onCursor(() => document.execCommand("forwardDelete")),
+  // At the end of a line, it kills the line break.
+  "kill-line": onCursor((at) => {
+    const end = lineEnd(at.value, at.end);
+    kill(at, end === at.start && end < at.value.length ? end + 1 : end);
+  }),
+  "kill-word": onCursor((at) => kill(at, wordEnd(at.value, at.end))),
+  yank: onCursor(() => {
+    if (killed.text) document.execCommand("insertText", false, killed.text);
+  }),
+  "select-all": onCursor((at) => at.field.select()),
 };
 
 /** The page's table as startKeys got it. */

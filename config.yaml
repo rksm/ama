@@ -120,7 +120,12 @@ keys:
     previous-agent: [M-p]
     beginning-of-line: [C-a]
     end-of-line: [C-e]
+    forward-word: [M-f]
+    backward-word: [M-b]
+    delete-char: [C-d]
     kill-line: [C-k]
+    kill-word: [M-d]
+    yank: [C-y]
     select-all: [C-x h]
   # An agent's conversation page, also a closed agent's at /closed/<id> and a subagent's.
   conversation:
@@ -150,7 +155,12 @@ keys:
     scroll-up: [PgUp]
     beginning-of-line: [C-a]
     end-of-line: [C-e]
+    forward-word: [M-f]
+    backward-word: [M-b]
+    delete-char: [C-d]
     kill-line: [C-k]
+    kill-word: [M-d]
+    yank: [C-y]
     select-all: [C-x h]
   # The Recently closed page at /closed.
   closed:

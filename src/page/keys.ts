@@ -141,11 +141,12 @@ export const EDITING = {
       label: "Move to the end of the line",
       keys: ["C-e"],
     },
-    {
-      name: "kill-line",
-      label: "Delete to the end of the line",
-      keys: ["C-k"],
-    },
+    { name: "forward-word", label: "Move forward one word", keys: ["M-f"] },
+    { name: "backward-word", label: "Move back one word", keys: ["M-b"] },
+    { name: "delete-char", label: "Delete the next character", keys: ["C-d"] },
+    { name: "kill-line", label: "Kill to the end of the line", keys: ["C-k"] },
+    { name: "kill-word", label: "Kill to the end of the word", keys: ["M-d"] },
+    { name: "yank", label: "Insert the last killed text", keys: ["C-y"] },
     { name: "select-all", label: "Select all text", keys: ["C-x h"] },
   ],
 } as const satisfies Section;

@@ -447,7 +447,7 @@ test("Back from the conversation page selects the row again, and scrolls to wher
   }
 });
 
-test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send a prompt, C-j and S-RET start a new line and continue a list, C-b makes no bold, and the Emacs keys edit", async () => {
+test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send a prompt, C-j and S-RET start a new line and continue a list, C-b makes no bold, and the Emacs keys edit and kill", async () => {
   await js(`getSelection().selectAllChildren(document.querySelector("h1"))`);
   expect(await prevented("C-c")).toBe(false);
 
@@ -512,9 +512,34 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   await waitFor(async () => (await value()) === "", "the third prompt", 3_000);
   expect(await text(RESULT)).toBe("");
 
+  // M-b and M-f move by words.
+  await type("one two");
+  await press("C-j");
+  await type("three");
+  await press("M-b");
+  expect(await selection()).toEqual([8, 8]);
+  await press("M-b");
+  expect(await selection()).toEqual([4, 4]);
+  await press("M-f");
+  expect(await selection()).toEqual([7, 7]);
+  // Kills in a row add up, and C-y inserts them.
+  await press("C-a");
+  await press("C-k");
+  await press("C-k");
+  expect(await value()).toBe("three");
+  await press("M-f");
+  await press("C-y");
+  expect(await value()).toBe("threeone two\n");
+  // M-d kills a word, and a kill after other edits starts afresh.
+  await js(`document.querySelector("${PROMPT}").setSelectionRange(0, 0)`);
+  await press("M-d");
+  expect(await value()).toBe(" two\n");
+  await press("C-y");
+  expect(await value()).toBe("threeone two\n");
+  await press("C-d");
+  expect(await value()).toBe("threeonetwo\n");
   // With selected text, C-x cuts, as in any text field.
-  await type("cut");
-  await js(`document.querySelector("${PROMPT}").select()`);
+  await press("C-x h");
   expect(await prevented("C-x")).toBe(false);
   expect(await value()).toBe("");
 });
