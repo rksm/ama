@@ -211,6 +211,14 @@ test("injected text is context, labeled by its leading tag", () => {
   expect(context("queued-notification")).toEqual(["task-notification"]);
   // An older line without an origin, known by its text.
   expect(context("peer-message")).toEqual(["context"]);
+  expect(items("local-command-name")).toEqual([
+    {
+      kind: "context",
+      label: "command",
+      text: "/model opus",
+      time: "2026-11-01T09:05:00.000Z",
+    },
+  ]);
   expect(items("local-command")).toEqual([
     {
       kind: "context",

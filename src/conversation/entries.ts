@@ -33,7 +33,12 @@ export type Item = { time: string | null } & (
     }
   /** A mark in the conversation: a compaction (`text` holds the summary), an interruption, a new session, a changed Pi branch. */
   | { kind: "divider"; label: string; text: string }
-  /** Context the agent's program injected: system reminders, hook output, skill text. The page hides it unless asked. */
+  /**
+   * Context the agent's program injected: system reminders, hook output,
+   * skill text. A built-in command that the program runs itself, such as
+   * Claude Code's /fork, is context labeled "command", and its text is the
+   * command as typed. The page hides context unless asked.
+   */
   | { kind: "context"; label: string; text: string }
   /** A transcript line too large to send with its page. The entry route loads it. */
   | { kind: "large"; label: string; bytes: number }

@@ -948,7 +948,7 @@ function watchTop(): void {
 // ---------------------------------------------------------------------------
 // The prompt and answer panel at the bottom (agent-panel.ts). A prompt sent
 // from it shows at once below the entries, marked "sent", until the live
-// stream brings a prompt that records it (sent.ts).
+// stream brings an entry that records it (sent.ts).
 
 /**
  * The prompts this page sent that the transcript has not recorded yet, with
@@ -1001,14 +1001,13 @@ function renderPanel(): void {
  * Takes away the sent prompts that entries from the live stream record.
  * It renders the marks only when one goes, so their images do not load
  * again with each entry.
- * lessismore: marks match by text alone, which has two limits. A page
- * sent again after a reconnect holds older prompts too, and one with the
- * same text takes a mark away early. So does a prompt that ends with the
- * text of a mark with images, and any prompt for a mark of images alone.
- * Built-in Claude commands such as /model become context, not prompts, so
- * their mark stays until the page reloads. The marks only show; what
- * reaches the agent is never affected. Revisit when one of these shows up
- * in use.
+ * lessismore: marks match by text alone. A page sent again after a
+ * reconnect holds older prompts too, and one with the same text takes a
+ * mark away early. So does a prompt that ends with the text of a mark with
+ * images, and any prompt for a mark of images alone. A built-in command
+ * that leaves no transcript line keeps its mark until the page reloads.
+ * The marks only show; what reaches the agent is never affected. Revisit
+ * when one of these shows up in use.
  */
 function settle(arrived: Entry[]): void {
   const left = unrecorded(sent, arrived);

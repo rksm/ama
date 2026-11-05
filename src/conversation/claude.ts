@@ -245,10 +245,8 @@ function userItems(e: Line, time: string | null): Item[] {
     items.push(context(text, time));
   } else if (text.startsWith("<command-message>")) {
     // A skill command, shown as "/name args".
-    const name = text.match(/<command-name>(.*?)<\/command-name>/s)?.[1];
-    const args = text.match(/<command-args>(.*?)<\/command-args>/s)?.[1];
-    const command = `${name ?? ""} ${args ?? ""}`.trim();
-    items.push({ kind: "prompt", text: command, queued: false, images, time });
+    const prompt = typedCommand(text);
+    items.push({ kind: "prompt", text: prompt, queued: false, images, time });
   } else {
     const prompt = unwrapped(text);
     items.push({ kind: "prompt", text: prompt, queued: false, images, time });
@@ -315,11 +313,30 @@ function attachmentItems(e: Line, time: string | null): Item[] {
   return [{ kind: "context", label: type.replaceAll("_", " "), text, time }];
 }
 
-/** Injected text, labeled by its leading tag, such as "system-reminder". */
+/**
+ * Injected text, labeled by its leading tag, such as "system-reminder". A
+ * built-in command that Claude Code runs itself, such as /fork or /model,
+ * is the command as typed, labeled "command" (see entries.ts).
+ */
 function context(text: string, time: string | null): Item {
   const trimmed = text.trim();
+  if (trimmed.startsWith("<command-name>")) {
+    return {
+      kind: "context",
+      label: "command",
+      text: typedCommand(trimmed),
+      time,
+    };
+  }
   const label = trimmed.match(/^<([a-z-]+)[\s>]/)?.[1] ?? "context";
   return { kind: "context", label, text: trimmed, time };
+}
+
+/** A command as typed, "/name args", from the tags Claude Code records it in. */
+function typedCommand(text: string): string {
+  const name = text.match(/<command-name>(.*?)<\/command-name>/s)?.[1];
+  const args = text.match(/<command-args>(.*?)<\/command-args>/s)?.[1];
+  return `${name ?? ""} ${args ?? ""}`.trim();
 }
 
 // The short title and the readable input of common tools, as the fields of

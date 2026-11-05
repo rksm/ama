@@ -96,6 +96,34 @@ test("a pasted prompt that Claude wraps and whose tabs it turns into spaces take
   expect(unrecorded([sent(text)], entries)).toEqual([]);
 });
 
+test("a built-in command that Claude Code runs itself takes its sent prompt away", () => {
+  // As /fork with a directive of two lines, in both forms Claude Code writes
+  // a command in: a system line, and in older versions a user line.
+  const typed = "/fork Look into the build.\nIt fails on NixOS.";
+  const content =
+    "<command-name>/fork</command-name>\n            <command-message>fork</command-message>\n            <command-args>Look into the build.\nIt fails on NixOS.</command-args>";
+  const lines = [
+    { type: "system", subtype: "local_command", content },
+    { type: "user", message: { role: "user", content } },
+  ];
+  for (const line of lines) {
+    const entries = claudeItems(line, undefined)
+      .filter((item) => item.kind !== "usage")
+      .map((item, n) => clip({ ...item, at: 0, n }));
+    expect(unrecorded([sent(typed)], entries)).toEqual([]);
+  }
+  // Other context with the same text leaves it.
+  const reminder: Entry = {
+    at: 0,
+    n: 0,
+    time: null,
+    kind: "context",
+    label: "system-reminder",
+    text: typed,
+  };
+  expect(unrecorded([sent(typed)], [reminder])).toEqual([sent(typed)]);
+});
+
 test("a queued prompt counts too", () => {
   expect(unrecorded([sent("fix it")], [prompt("fix it", true)])).toEqual([]);
 });
