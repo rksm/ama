@@ -62,7 +62,7 @@ import {
   startKeys,
   updateSelection,
 } from "./keyboard.ts";
-import { CONVERSATION } from "./keys.ts";
+import { CONVERSATION, keyName } from "./keys.ts";
 import * as markdown from "./markdown.ts";
 import { openPalette } from "./palette.ts";
 import { unrecorded, without } from "./sent.ts";
@@ -1188,6 +1188,24 @@ subagentsMenu.addEventListener("beforetoggle", (e) => {
   const { bottom } = subagentsButton.getBoundingClientRect();
   subagentsMenu.style.top = `${bottom + 4}px`;
   void loadSubagents();
+});
+
+// The open list keeps all keys (see keyboard.ts), so it moves the focus over
+// its rows itself, with the keys of the page's selection: ↓ and C-n to the
+// next row, ↑ and C-p to the previous one. Otherwise the browser scrolls.
+const ROW_STEPS: Record<string, number> = {
+  "↓": 1,
+  "C-n": 1,
+  "↑": -1,
+  "C-p": -1,
+};
+document.addEventListener("keydown", (e) => {
+  const step = ROW_STEPS[keyName(e, false) ?? ""];
+  if (!step || !subagentsMenu.matches(":popover-open")) return;
+  e.preventDefault();
+  const rows = [...subagentsMenu.querySelectorAll<HTMLElement>(".subagent")];
+  const at = rows.indexOf(document.activeElement as HTMLElement);
+  rows[Math.min(Math.max(at + step, 0), rows.length - 1)]?.focus();
 });
 
 // ---------------------------------------------------------------------------

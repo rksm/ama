@@ -28,6 +28,7 @@ import {
   keysOf,
   load,
   press,
+  prevented,
   selected,
   startChrome,
   startTestDashboard,
@@ -972,4 +973,29 @@ test("a call that starts a subagent loads the list again, and the call links to 
   await until(
     `document.querySelector(".open-subagent")?.pathname === ${JSON.stringify(`${new URL(page).pathname}/subagents/a2`)}`,
   );
+});
+
+test("↓, ↑, C-n, and C-p move the focus over the list of subagents, and the page stays", async () => {
+  await load(page);
+  await leavePromptBox();
+  await press("s");
+  await until(`document.activeElement.matches("#subagents .subagent")`);
+  const scrollY = await js<number>("scrollY");
+  const focusedSubagent = () =>
+    js<string>(`document.activeElement.pathname.split("/").at(-1)`);
+  expect(await focusedSubagent()).toBe("a1");
+  expect(await prevented("<down>")).toBe(true);
+  expect(await focusedSubagent()).toBe("a2");
+  // The last row keeps the focus.
+  await press("<down>");
+  expect(await focusedSubagent()).toBe("a2");
+  await press("<up>");
+  expect(await focusedSubagent()).toBe("a1");
+  await press("C-n");
+  expect(await focusedSubagent()).toBe("a2");
+  await press("C-p");
+  expect(await focusedSubagent()).toBe("a1");
+  expect(await js<number>("scrollY")).toBe(scrollY);
+  expect(await listOpen()).toBe(true);
+  await press("ESC");
 });

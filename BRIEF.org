@@ -336,6 +336,8 @@ The selected item is a block, as the page groups the entries: a prompt, a reply,
 
 In the panel at the bottom, =RET=, =C-RET=, =s-RET=, and =C-c C-c= send the prompt, =C-j= and =S-RET= start a new line, the Emacs keys edit text, =C-g= opens the prompt in =$EDITOR=, and =ESC= leaves the prompt box, all as on the overview. In the keys field of a blocked agent, =C-g= leaves the field too. The question form has the keys it has on the overview. =PgDn= and =PgUp= scroll the conversation one screen, as the wheel does: the focus and the selection stay. When the panel first shows, the prompt box takes the focus, or the question form or the keys field while the agent is blocked, so Robert can type at once and reaches the page's keys with =ESC=. A touch screen skips that, since its keyboard would cover half the page. A closed agent's page at =/closed/<id>= has no panel, so =RET= does nothing there. The palette lists the page's commands.
 
+In the open list of subagents, =↓= and =C-n= move the focus to the next row, =↑= and =C-p= to the previous one, =RET= opens the focused subagent, and =ESC= closes the list.
+
 *** The Recently closed page
 
 The selected item is an entry.
