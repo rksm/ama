@@ -670,7 +670,7 @@ test("w copies the selected block's text, and loads a clipped text in full first
   await untilClipboard(FIRST);
 });
 
-test("e asks before it rewinds to the selected prompt: ESC and C-g cancel, and a failed rewind shows the server's error", async () => {
+test("e asks before it rewinds to the selected prompt: ESC and C-g cancel, a failed rewind shows the server's error, and a rewind fills the prompt box and folds", async () => {
   const PROMPT_BLOCK = 3;
   const DIALOG = "rewind-dialog";
   const buttonShows = (index: number) =>
@@ -721,11 +721,58 @@ test("e asks before it rewinds to the selected prompt: ESC and C-g cancel, and a
   // The button opens the dialog too.
   await js(`document.querySelectorAll("#entries .rewind")[1].click()`);
   await until(`document.getElementById("${DIALOG}").open`);
-  // No server route answers yet, so the rewind fails with the server's
-  // error. This check changes when the server's rewind is on main.
+  // The stand-in shows no rewind menu, so the server's rewind fails, and
+  // the page shows its error. Nothing folds, and the box stays empty.
   await js(`document.querySelector("#${DIALOG} button[value=rewind]").click()`);
   await until(
     `document.getElementById("notice").textContent.startsWith("Rewind failed: ")`,
+  );
+  // The server's message depends on what earlier checks left on the
+  // stand-in's screen, such as "the agent is unknown; rewind it while it
+  // waits for a prompt".
+  expect(await text("#notice")).toMatch(/^Rewind failed: \w/);
+  expect(await count(".run.rewound")).toBe(0);
+  expect(
+    await js<string>(`document.querySelector("#dock textarea").value`),
+  ).toBe("");
+
+  // The page's own answer stands in for a rewind that worked: the prompt and
+  // the text of the program's box go into the prompt box, and the page folds
+  // the entries from the prompt on until the transcript records the rewind.
+  await js(`(() => {
+    const real = window.fetch;
+    window.fetch = (url, init) =>
+      String(url).endsWith("/rewind")
+        ? Promise.resolve(Response.json({ text: "Second prompt.", box: "typed in Herdr", files: false }))
+        : real(url, init);
+  })()`);
+  await press("e");
+  await until(`document.getElementById("${DIALOG}").open`);
+  await js(`document.querySelector("#${DIALOG} button[value=rewind]").click()`);
+  await until(
+    `document.querySelector("#dock textarea").value === "Second prompt.\\n\\ntyped in Herdr"`,
+  );
+  expect(await text("#echo")).toBe("Rewound. The prompt is in the box.");
+  expect(await isFocused("#dock textarea")).toBe(true);
+  await until(
+    `document.querySelector(".run.rewound")?.textContent.endsWith("The agent records the rewind with your next prompt.") ?? false`,
+  );
+
+  // An error answer after the rewind happened holds the prompt's text and
+  // the box's text, and both go into the prompt box too.
+  await js(`window.fetch = (url, init) =>
+    Promise.resolve(Response.json(
+      { error: "the rewind happened, but the box did not empty", text: "First prompt.", box: "more" },
+      { status: 409 },
+    ))`);
+  await js(`document.querySelectorAll("#entries .rewind")[0].click()`);
+  await until(`document.getElementById("${DIALOG}").open`);
+  await js(`document.querySelector("#${DIALOG} button[value=rewind]").click()`);
+  await until(
+    `document.querySelector("#dock textarea").value.endsWith("\\n\\nFirst prompt.\\n\\nmore")`,
+  );
+  expect(await text("#notice")).toBe(
+    "Rewind failed: the rewind happened, but the box did not empty",
   );
 });
 

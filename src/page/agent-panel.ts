@@ -189,8 +189,35 @@ export async function postJson<T>(url: string, body: object): Promise<T> {
     body: JSON.stringify(body),
   });
   const reply = await res.json().catch(() => undefined);
-  if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
+  if (!res.ok)
+    throw new AnswerError(reply?.error ?? `HTTP ${res.status}`, reply);
   return reply;
+}
+
+/**
+ * A failed request's error, with the server's whole answer. A failed stop
+ * or rewind's answer can hold the text that the server took out of the
+ * program's prompt box, and the prompt's text after a rewind.
+ */
+export class AnswerError extends Error {
+  constructor(
+    message: string,
+    readonly reply: Record<string, unknown> | undefined,
+  ) {
+    super(message);
+  }
+}
+
+/** The text as a sentence: with a period at its end, unless it has one. */
+const sentence = (text: string) => text.replace(/\.?$/, ".");
+
+/** A string field of an answer, which the page checks as it would any input. */
+function stringField(
+  reply: Record<string, unknown> | undefined,
+  name: string,
+): string | null {
+  const value = reply?.[name];
+  return typeof value === "string" ? value : null;
 }
 
 /** A file's content as a data URL. */
@@ -247,9 +274,13 @@ export interface AgentPanel {
    * meanwhile, as Send and Stop wait for each other. On success, the
    * prompt's text goes after the draft in the prompt box, then the text
    * that the program's box held, by the stop's rule, and the box takes the
-   * focus. Returns the error, or undefined.
+   * focus. An error answer can hold both, and they go into the box too.
+   * Resolves with the error, if any, and whether the rewind happened.
    */
-  rewind(at: number, files: boolean): Promise<string | undefined>;
+  rewind(
+    at: number,
+    files: boolean,
+  ): Promise<{ error?: string; rewound: boolean }>;
   /**
    * Opens the prompt in $EDITOR on the server's machine, while the prompt
    * form shows. The box stays read-only until the editor exits, and then
@@ -735,28 +766,33 @@ export function createAgentPanel(options: {
     stopping.set(key, timer);
     showStop();
     result.textContent = "Stopping…";
-    let box: string | null;
+    let reply: Record<string, unknown> | undefined;
+    let error: string | undefined;
     try {
-      ({ box } = await postJson<{ box: string | null }>(
-        agentUrl(machine, pane, "stop"),
-        {},
-      ));
+      reply = await postJson(agentUrl(machine, pane, "stop"), {});
     } catch (err) {
       if (stopping.get(key) === timer) endStop(key);
-      // Such as the agent that still works 10 s after the Esc.
-      const error = err instanceof Error ? err.message : String(err);
-      if (agentKey() !== key)
-        return options.notice(`Stopping ${pane} failed: ${error}`);
+      error = err instanceof Error ? err.message : String(err);
+      if (err instanceof AnswerError) reply = err.reply;
+    }
+    // Also an error answer holds the text that the server took out of the
+    // program's box.
+    const moved = boxText(stringField(reply, "box"), copy);
+    if (moved) putPrompt(key, moved);
+    const kept = moved ? " The text of its prompt box is in this box now." : "";
+    if (error === undefined) {
+      if (!late && agentKey() === key)
+        result.textContent = stopMessage(program, copy.prompts, moved !== null);
+    } else if (agentKey() !== key) {
+      options.notice(`Stopping ${pane} failed: ${sentence(error)}${kept}`);
+    } else {
+      // Such as the agent that still works 10 s after the Esc. For Claude,
+      // the server's message says that it may run the turn's prompts.
       result.replaceChildren(
-        `Stop failed: ${error}${queued} `,
+        `Stop failed: ${sentence(error)}${kept} `,
         terminalButton(),
       );
-      return;
     }
-    const moved = boxText(box, copy);
-    if (moved) putPrompt(key, moved);
-    if (!late && agentKey() === key)
-      result.textContent = stopMessage(program, copy.prompts, moved !== null);
   }
 
   function rewindWait(): string | null {
@@ -771,29 +807,34 @@ export function createAgentPanel(options: {
   async function rewind(
     at: number,
     files: boolean,
-  ): Promise<string | undefined> {
-    if (!agent) return "The agent is gone";
+  ): Promise<{ error?: string; rewound: boolean }> {
+    if (!agent) return { error: "The agent is gone", rewound: false };
     const wait = rewindWait();
-    if (wait) return wait;
+    if (wait) return { error: wait, rewound: false };
     const key = agentKey();
     const { machine, pane } = agent;
     // A rewind of a working agent stops it first, which ends the turn.
     const copy = copyTurn();
     rewinding.add(key);
     showStop();
-    let reply: { text: string; box: string | null; files: boolean };
+    let reply: Record<string, unknown> | undefined;
+    let error: string | undefined;
     try {
       reply = await postJson(agentUrl(machine, pane, "rewind"), { at, files });
     } catch (err) {
-      return err instanceof Error ? err.message : String(err);
+      error = err instanceof Error ? err.message : String(err);
+      if (err instanceof AnswerError) reply = err.reply;
     } finally {
       rewinding.delete(key);
       showStop();
     }
-    putText(key, reply.text);
-    const left = boxText(reply.box, copy);
+    // An error answer holds the prompt's text once the rewind happened, and
+    // the box's text once the server took it out of the program's box.
+    const text = stringField(reply, "text");
+    if (text !== null) putText(key, text);
+    const left = boxText(stringField(reply, "box"), copy);
     if (left) putPrompt(key, left);
-    if (agentKey() === key) {
+    if ((text !== null || left) && agentKey() === key) {
       selectDraft = false;
       promptBox.focus();
       promptBox.setSelectionRange(
@@ -801,7 +842,7 @@ export function createAgentPanel(options: {
         promptBox.value.length,
       );
     }
-    return undefined;
+    return { error, rewound: text !== null };
   }
 
   const copyTurn = (): TurnCopy => ({

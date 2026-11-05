@@ -1581,12 +1581,11 @@ rewindDialog.addEventListener("close", async () => {
   );
   const files = asked.claude && !!restore?.checked;
   echo("Rewinding…", true);
-  const error = await agentPanel.rewind(asked.at, files);
-  if (error) {
-    echo("");
-    notice(`Rewind failed: ${error}`);
-  } else {
-    echo("Rewound. The prompt is in the box.");
+  const { error, rewound } = await agentPanel.rewind(asked.at, files);
+  echo(rewound ? "Rewound. The prompt is in the box." : "");
+  // Also after a rewind, such as when the server could not empty the box.
+  if (error) notice(`Rewind failed: ${error}`);
+  if (rewound) {
     // The fold shows until the transcript records the rewind, which it may
     // have done before the answer came.
     local = localRewind([...entries.values()], asked.at);

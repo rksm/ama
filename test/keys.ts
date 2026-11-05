@@ -439,41 +439,67 @@ test("while an agent works, its status menu offers Stop, and C-c C-k stops it in
   ).toBe(true);
   await js(`document.getElementById("status-menu").hidePopover()`);
 
-  await session.reportAgent(pane.other, "omp", "working");
+  // The server stops only Claude, Codex, and Pi. A stand-in pi draws an
+  // empty prompt box between two rules, as Pi does, and ends its turn on
+  // Esc, as Pi's hook would report (see test/smoke.ts). It gets a workspace
+  // of its own, which closes at the end, since the other checks count four
+  // agents.
+  const pi = (
+    await herdr("workspace", "create", "--cwd", "/tmp", "--label", "stop")
+  ).result.root_pane.pane_id;
+  const script = join(session.dir, "stop.sh");
+  await Bun.write(
+    script,
+    `exec -a pi bash -c '
+rule=$(printf "─%.0s" $(seq 40))
+printf "%s\\n\\n%s\\n" "$rule" "$rule"
+while IFS= read -rsn1 key; do
+  [ "$key" = $(printf "\\033") ] || continue
+  echo "got: esc"
+  herdr --session ${session.name} pane report-agent ${pi} --source custom:keys --agent pi --state idle
+done'\n`,
+  );
   try {
-    await until(`!!document.querySelector('${rowOf(pane.other)} .s-working')`);
-    await openMenu(pane.other);
+    await herdr("pane", "run", pi, `exec bash ${script}`);
+    await until(`!!document.querySelector('${rowOf(pi)}')`);
+    await session.reportAgent(pi, "pi", "working");
+    await until(`!!document.querySelector('${rowOf(pi)} .s-working')`);
+    await openMenu(pi);
     expect(
       await js<boolean>(`document.querySelector('${STOP_ENTRY}').hidden`),
     ).toBe(false);
     await js(`document.getElementById("status-menu").hidePopover()`);
 
     // The click on its badge selected the row.
-    expect(await selected()).toEqual([agentKey(pane.other)]);
+    expect(await selected()).toEqual([agentKey(pi)]);
     await press("C-c C-k");
-    // The panel opens on the agent, with its Stop button, and sends the stop.
+    // The panel opens on the agent, with its Stop button, and the server
+    // sends Esc and waits for the turn to end.
     await until(`document.getElementById("panel").open`);
-    expect(await text("#panel-title")).toContain(pane.other);
-    expect(
-      await js<boolean>(`document.querySelector("#panel .stop").hidden`),
-    ).toBe(false);
-    // No server route answers yet, so the stop fails. This check changes
-    // when the server's stop is on main.
+    expect(await text("#panel-title")).toContain(pi);
     await until(
-      `document.querySelector("${RESULT}").textContent.startsWith("Stop failed")`,
+      `document.querySelector("${RESULT}").textContent === "Stopped."`,
     );
+    expect((await screen(pi)).match(/got: esc/g)).toHaveLength(1);
+    // An idle agent has no Stop button.
+    await until(`document.querySelector("#panel .stop").hidden`);
+
     // A click on Stop leaves the focus in the prompt box, not on the page,
     // where letters are commands.
+    await session.reportAgent(pi, "pi", "working");
+    await until(`!document.querySelector("#panel .stop").hidden`);
     await js(`document.querySelector("#panel .stop").focus()`);
     await js(`document.querySelector("#panel .stop").click()`);
     expect(
       await js<boolean>(`document.activeElement.matches("${PROMPT}")`),
     ).toBe(true);
+    await until(
+      `document.querySelector("${RESULT}").textContent === "Stopped."`,
+    );
   } finally {
-    await session.reportAgent(pane.other, "omp", "idle");
+    await herdr("pane", "close", pi);
   }
-  // An idle agent has no Stop button.
-  await until(`document.querySelector("#panel .stop").hidden`);
+  await until(`!document.querySelector('${rowOf(pi)}')`);
 });
 
 test("Back from the conversation page selects the row again, and scrolls to where it was", async () => {
