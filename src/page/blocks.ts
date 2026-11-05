@@ -120,6 +120,22 @@ function groupBlocks(entries: Entry[]): (CallBlock | EntryBlock | RunBlock)[] {
   return out;
 }
 
+/**
+ * The rewind that the page adds itself after it rewound the agent to the
+ * prompt at byte offset `at`, until the transcript records the rewind. It
+ * folds the loaded entries from that prompt on, and none that come later.
+ * A rewind that the transcript records later supersedes it (rewindRanges).
+ */
+export function localRewind(entries: Entry[], at: number): Of<"rewind"> {
+  const end = Math.max(at, ...entries.map((e) => e.at));
+  return { kind: "rewind", after: at - 1, at: end + 1, n: 0, time: null };
+}
+
+/** Whether a rewind dropped the entry at byte offset `at`: it folds. */
+export function dropped(entries: Entry[], at: number): boolean {
+  return rewindRanges(entries).some((r) => r.after < at && at < r.at);
+}
+
 /** A rewind fold's one line, with the counts that the Rewind dialog shows too. */
 export function rewindLabel(block: RewindBlock): string {
   return `Rewound · ${countLabel(entriesOf(block))} · not in the agent's context`;

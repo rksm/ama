@@ -5,7 +5,9 @@ import {
   blocks,
   copyText,
   countLabel,
+  dropped,
   entriesOf,
+  localRewind,
   type RunBlock,
   rewindLabel,
   runLabel,
@@ -203,4 +205,43 @@ test("a stretch counts its prompts, final replies, and tool calls", () => {
   expect(countLabel([prompt(), prompt(), call("a"), call("b")])).toBe(
     "2 prompts, 0 replies, 2 tool calls",
   );
+});
+
+test("a local rewind folds the loaded entries from the prompt on, until a recorded one supersedes it", () => {
+  const first = prompt();
+  const kept = reply();
+  const picked = prompt();
+  const dropped1 = call("a");
+  const dropped2 = reply();
+  const loaded = [first, kept, picked, dropped1, dropped2];
+  const local = localRewind(loaded, picked.at);
+  expect(shape(blocks([...loaded, local]))).toEqual([
+    "prompt",
+    "reply",
+    "rewind(prompt a… reply)",
+  ]);
+  expect(dropped([...loaded, local], picked.at)).toBe(true);
+  expect(dropped([...loaded, local], kept.at)).toBe(false);
+  // The next prompt comes after the fold. Claude records the rewind on it.
+  const next = prompt();
+  const recorded: Entry = {
+    at: next.at,
+    n: 0,
+    time: null,
+    kind: "rewind",
+    after: kept.at,
+  };
+  expect(shape(blocks([...loaded, local, next]))).toEqual([
+    "prompt",
+    "reply",
+    "rewind(prompt a… reply)",
+    "prompt",
+  ]);
+  const all = [...loaded, local, recorded, next].sort((a, b) => a.at - b.at);
+  expect(shape(blocks(all))).toEqual([
+    "prompt",
+    "reply",
+    "rewind(prompt a… reply)",
+    "prompt",
+  ]);
 });

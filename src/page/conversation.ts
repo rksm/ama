@@ -23,6 +23,7 @@ import {
   type Entry,
   type Image,
   imageFromUrl,
+  rewindRanges,
 } from "../conversation/entries.ts";
 import type { Subagent } from "../conversation/subagents.ts";
 import type {
@@ -55,9 +56,11 @@ import {
   type CallBlock,
   copyText,
   countLabel,
+  dropped,
   type EntryBlock,
   entriesOf,
   keyOf,
+  localRewind,
   rewindLabel,
   runLabel,
 } from "./blocks.ts";
@@ -126,6 +129,15 @@ const container = byId("entries");
 
 /** The entries of the current session that the page loaded, by keyOf. */
 const entries = new Map<string, Entry>();
+/**
+ * The rewind that the page made, until the transcript records one
+ * (localRewind in blocks.ts). Claude and Pi record a rewind only with the
+ * next prompt.
+ */
+let local: Entry | null = null;
+/** The loaded entries, with the page's own rewind. */
+const loaded = () =>
+  local ? [...entries.values(), local] : [...entries.values()];
 /** The session that the last page named. Undefined before the first page. */
 let session: string | null | undefined;
 /** Counts pages. An answer that arrives after a new page belongs to the old one. */
@@ -162,6 +174,7 @@ function receive(message: LiveMessage): void {
     // A reconnect can send the same session's page again.
     if (session !== undefined && message.session !== session) {
       notice("A new session started. The page shows it from here on.");
+      local = null;
       // The page starts over, and so do the prompts it sent and the list of
       // subagents. Closing the list first gives the focus back.
       sent = [];
@@ -456,7 +469,7 @@ function render(): void {
       e.kind === "prompt" && e.imageLine ? [e.imageLine.at] : [],
     ),
   );
-  const sorted = [...entries.values()]
+  const sorted = loaded()
     .filter((e) => !(e.kind === "large" && imageLines.has(e.at)))
     .sort((a, b) => a.at - b.at || a.n - b.n);
   // The new order of the nodes. A Set keeps the order in which they are added.
@@ -505,7 +518,11 @@ function render(): void {
         ) ?? runHeader();
     header.classList.toggle("rewound", block.kind === "rewind");
     const label =
-      block.kind === "rewind" ? rewindLabel(block) : runLabel(block);
+      block.kind !== "rewind"
+        ? runLabel(block)
+        : isLocal(block.items)
+          ? `${rewindLabel(block)}. The agent records the rewind with your next prompt.`
+          : rewindLabel(block);
     const toggle = header.firstElementChild as HTMLElement;
     if (toggle.textContent !== label) toggle.textContent = label;
     order.add(header);
@@ -528,6 +545,14 @@ function render(): void {
   runs = nextRuns;
   renderTop();
   updateSelection();
+}
+
+/** Whether a rewind fold is the page's own: its first entry lies in the local rewind's range. */
+function isLocal(items: (CallBlock | EntryBlock)[]): boolean {
+  const first = items[0] && entriesOf(items[0])[0];
+  if (!local || !first) return false;
+  const range = rewindRanges(loaded()).find((r) => r.at === local?.at);
+  return !!range && range.after < first.at && first.at < range.at;
 }
 
 const sameEntries = (a: Entry[], b: Entry[]) =>
@@ -1494,14 +1519,16 @@ function askRewind(at: number) {
         ? "Only a live agent rewinds"
         : "Only Claude, Codex, and Pi agents rewind",
     );
-  const loaded = [...entries.values()];
-  const prompt = loaded.find((e) => e.kind === "prompt" && e.at === at);
+  const all = loaded();
+  const prompt = all.find((e) => e.kind === "prompt" && e.at === at);
   if (prompt?.kind !== "prompt") return echo("Select a prompt to rewind to");
+  if (dropped(all, at)) return echo("A rewind dropped this prompt already");
   // Such as a prompt on its way: Send, Stop, and a rewind wait for each other.
   const wait = agentPanel.rewindWait();
   if (wait) return echo(wait);
   // The newest page loads first, so every entry after the prompt is here.
-  const drops = loaded.filter((e) => e.at >= at);
+  // The agent forgets only what an earlier rewind did not drop.
+  const drops = all.filter((e) => e.at >= at && !dropped(all, e.at));
   const ms = prompt.time === null ? Number.NaN : Date.parse(prompt.time);
   const time = Number.isNaN(ms) ? "" : ` · ${when(ms)}`;
   byId("rewind-prompt").textContent = `"${firstLine(prompt.text)}"${time}`;
@@ -1532,7 +1559,12 @@ rewindDialog.addEventListener("close", async () => {
   if (error) {
     echo("");
     notice(`Rewind failed: ${error}`);
-  } else echo("Rewound. The prompt is in the box.");
+  } else {
+    echo("Rewound. The prompt is in the box.");
+    // The fold shows until the transcript records the rewind.
+    local = localRewind([...entries.values()], asked.at);
+    render();
+  }
 });
 
 const RUN: Run<typeof CONVERSATION> = {

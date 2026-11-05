@@ -542,7 +542,8 @@ pre.output.error {
 /*
  * A prompt's Rewind button, at the right end of its header. It shows on
  * hover and on the selected prompt, always on a touch screen, and only
- * where a rewind works: conversation.ts sets data-rewind on the body.
+ * where a rewind works: conversation.ts sets data-rewind on the body. A
+ * prompt that a rewind dropped has none.
  */
 .prompt .rewind {
   float: right;
@@ -557,6 +558,9 @@ pre.output.error {
   .prompt .rewind {
     visibility: visible;
   }
+}
+.prompt.rewound .rewind {
+  display: none;
 }
 body:not([data-rewind]) .prompt .rewind {
   display: none;

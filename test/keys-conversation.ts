@@ -284,6 +284,17 @@ test("a rewind fold starts closed, selects, toggles with TAB, and copies with w"
         'document.querySelector(".run.rewound button").getAttribute("aria-expanded")',
       ),
     ).toBe("true");
+    // A prompt that the rewind dropped has no Rewind button, and e refuses.
+    await press("n");
+    expect(
+      await js<string>(
+        'getComputedStyle(document.querySelector(".selected .rewind")).display',
+      ),
+    ).toBe("none");
+    await press("e");
+    expect(await text("#echo")).toBe("A rewind dropped this prompt already");
+    expect(await isOpen("rewind-dialog")).toBe(false);
+    await press("p");
     await press("TAB");
     expect(
       await js<string>(
