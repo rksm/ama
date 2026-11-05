@@ -346,6 +346,12 @@ export function createAgentPanel(options: {
   let shown: DraftImage[] = [];
   /** Images that a paste or a drop is still reading or storing. A send waits for them. */
   let reading: Promise<unknown> = Promise.resolve();
+  /**
+   * The highest number that a paste gave out since open(). The image of a
+   * paste still on its way is in no list yet, and its placeholder may be
+   * gone, as after an undo.
+   */
+  let given = 0;
   /** Agents with a prompt on its way. A prompt runs code, so their Send button waits until it arrives. */
   const sending = new Set<string>();
   /** Counts screen reads. Over SSH their replies can arrive out of order. */
@@ -443,24 +449,35 @@ export function createAgentPanel(options: {
     // A number that no stored image and no placeholder has yet.
     const first =
       Math.max(
-        0,
+        given,
         ...images.map((image) => image.n),
         ...placeholderNumbers(promptBox.value),
       ) + 1;
     const numbers = files.map((_, i) => first + i);
+    given = first + files.length - 1;
     insertPlaceholders(numbers);
-    // Neither step rejects, so a send can always wait for them.
-    const read = Promise.all(files.map(dataUrl)).then(
-      (urls) =>
-        updateImages(key, (list) => [
-          ...list,
-          ...numbers.map((n, i) => ({ n, url: urls[i] ?? "" })),
-        ]),
-      (err) => {
-        if (agentKey() === key)
-          result.textContent = `Could not read the image: ${err}`;
-      },
-    );
+    // A failed read or store takes the paste's placeholders out again, so
+    // that no later send posts them as text. Neither step rejects, so a
+    // send can always wait for them.
+    const read = Promise.all(files.map(dataUrl))
+      .then(
+        (urls) =>
+          updateImages(key, (list) => [
+            ...list,
+            ...numbers.map((n, i) => ({ n, url: urls[i] ?? "" })),
+          ]),
+        (err) => {
+          if (agentKey() === key)
+            result.textContent = `Could not read the image: ${err}`;
+          return false;
+        },
+      )
+      .then((stored) => {
+        if (stored) return;
+        const drop = (text: string) => numbers.reduce(withoutPlaceholder, text);
+        if (agentKey() === key) editor.setValue(drop(promptBox.value));
+        else saveDraft(key, drop(loadDraft(key)));
+      });
     reading = Promise.all([reading, read]);
   }
   promptBox.addEventListener("paste", (e) => takeImages(e, e.clipboardData));
@@ -493,12 +510,12 @@ export function createAgentPanel(options: {
   /**
    * Changes the stored images of an agent's prompt and tells the other tabs.
    * Without a change, it only loads them. Shows them while the panel shows
-   * the agent.
+   * the agent. Resolves with whether it worked.
    */
   async function updateImages(
     key: string,
     change?: (list: DraftImage[]) => DraftImage[],
-  ): Promise<void> {
+  ): Promise<boolean> {
     try {
       const list = await changeImages(key, change ?? ((list) => list));
       if (change) imagesChannel.postMessage(key);
@@ -506,9 +523,11 @@ export function createAgentPanel(options: {
         images = list;
         showImages(promptBox.value);
       }
+      return true;
     } catch (err) {
       if (agentKey() === key)
         result.textContent = `Could not read or store the images: ${err}`;
+      return false;
     }
   }
 
@@ -546,20 +565,20 @@ export function createAgentPanel(options: {
       }),
     );
   }
-  // A thumbnail's button takes its placeholders out of the text, as the
-  // keys that delete them do.
+  // A thumbnail's button takes its placeholders out of the text. It edits
+  // as the keys do, so undo brings them back, and typing goes on in the
+  // box. On a touch screen, the box's focus would bring up the keyboard.
   imageRow.addEventListener("click", (e) => {
     const button = (e.target as Element).closest<HTMLElement>("button");
     if (!button) return;
-    editor.setValue(
-      withoutPlaceholder(promptBox.value, Number(button.dataset.n)),
-    );
-    // The removed button may have had the focus, and typing goes on in the
-    // box. On a touch screen, the box would bring up the keyboard.
-    if (!touch) {
-      selectDraft = false;
-      promptBox.focus();
-    }
+    const text = withoutPlaceholder(promptBox.value, Number(button.dataset.n));
+    if (touch) return editor.setValue(text);
+    selectDraft = false;
+    promptBox.focus();
+    promptBox.select();
+    // As in insertPlaceholders. An empty text inserts nothing, so it deletes.
+    if (text) document.execCommand("insertText", false, text);
+    else document.execCommand("delete");
   });
 
   /** OverType takes the box's limit in pixels, so the limit follows the window. */
@@ -704,20 +723,27 @@ export function createAgentPanel(options: {
     if (editing === key) return echo(EDITING, true);
     if (!agent || sending.has(key)) return;
     const { machine, pane } = agent;
+    const typed = promptBox.value;
+    if (!typed.trim()) return;
     sending.add(key);
     sendButton.disabled = true;
-    // A pasted image may still be on its way into the draft's images.
-    await reading;
-    const typed = promptBox.value;
-    const prompt = placeImages(
-      typed,
-      new Map(images.map(({ n, url }) => [n, url])),
-    );
-    // Meanwhile the panel may have moved to another agent.
-    if (agentKey() !== key || (!prompt.text.trim() && !prompt.images.length)) {
+    // The prompt is the text as it is now, with the images that its
+    // placeholders name as stored. A paste on its way stores its image
+    // first, and the panel's own list may still be loading.
+    // lessismore: a paste in another tab shows its placeholder here before
+    // that tab stores the image, so a send right then posts it as text.
+    // Revisit when two tabs paste into one draft at once.
+    let prompt: Prompt;
+    try {
+      await reading;
+      const stored = placeholderNumbers(typed).length
+        ? await changeImages(key, (list) => list)
+        : [];
+      prompt = placeImages(typed, new Map(stored.map((i) => [i.n, i.url])));
+    } catch (err) {
       sending.delete(key);
       sendButton.disabled = sending.has(agentKey());
-      return;
+      return showResult(key, pane, `Could not read the images: ${err}`, "");
     }
     const sent = act(machine, pane, "prompt", prompt);
     options.onPrompt?.(prompt, sent);
@@ -753,6 +779,7 @@ export function createAgentPanel(options: {
       editor.setValue(draft);
       selectDraft = draft !== "";
       images = [];
+      given = 0;
       showImages(promptBox.value);
       if (agent) void updateImages(agentKey());
       commandMenu.reset();

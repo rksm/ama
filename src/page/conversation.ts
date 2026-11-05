@@ -1028,11 +1028,12 @@ function renderPanel(): void {
  * Takes away the sent prompts that entries from the live stream record.
  * It renders the marks only when one goes, so their images do not load
  * again with each entry.
- * lessismore: marks match by text alone. A page sent again after a
- * reconnect holds older prompts too, and one with the same text takes a
- * mark away early. So does a prompt that ends with the text of a mark with
- * images, and any prompt for a mark of images alone. A built-in command
- * that leaves no transcript line keeps its mark until the page reloads.
+ * lessismore: marks match by text alone, and a mark with images by its
+ * text without image marks (sent.ts). A page sent again after a reconnect
+ * holds older prompts too, and one with the same text takes a mark away
+ * early. So does a prompt that differs from a mark with images only in its
+ * image marks, or in the paths of images. A built-in command that leaves
+ * no transcript line keeps its mark until the page reloads.
  * The marks only show; what reaches the agent is never affected. Revisit
  * when one of these shows up in use.
  */

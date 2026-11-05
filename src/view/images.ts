@@ -16,11 +16,12 @@ export function placeholder(n: number): string {
 /**
  * The text cut at its placeholders: the text before the first, the number
  * of the first, the text after it, and so on. It starts and ends with text,
- * which may be empty.
+ * which may be empty. A number has no leading zero and at most six digits,
+ * so each placeholder reads back as written.
  */
 export function splitPlaceholders(text: string): (string | number)[] {
   return text
-    .split(/\[Image #(\d+)\]/)
+    .split(/\[Image #([1-9]\d{0,5})\]/)
     .map((part, i) => (i % 2 ? Number(part) : part));
 }
 

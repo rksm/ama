@@ -18,6 +18,9 @@ test("a text splits at its placeholders, and starts and ends with text", () => {
   expect(splitPlaceholders("no images, [Image] or [Image #x]")).toEqual([
     "no images, [Image] or [Image #x]",
   ]);
+  // Only a number that reads back as written: no leading zero, six digits.
+  const odd = "[Image #007] [Image #0] [Image #1234567]";
+  expect(splitPlaceholders(odd)).toEqual([odd]);
   expect(placeholderNumbers("[Image #3] then [Image #1] [Image #3]")).toEqual([
     3, 1, 3,
   ]);

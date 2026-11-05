@@ -28,7 +28,7 @@ export function unrecorded(sent: Prompt[], arrived: Entry[]): Prompt[] {
  * runs itself, such as Claude Code's /fork. The agents mark a prompt's
  * images in its text in their own way: Claude Code and Codex with their own
  * numbers, such as "[Image #4]", and Pi with the image's path. So a prompt
- * compares without its image marks.
+ * with images compares without its image marks.
  */
 function records(entry: Entry, prompt: Prompt): boolean {
   if (entry.kind === "context") {
@@ -37,7 +37,9 @@ function records(entry: Entry, prompt: Prompt): boolean {
     );
   }
   if (entry.kind !== "prompt") return false;
-  return withoutMarks(entry.text) === withoutMarks(prompt.text);
+  return prompt.images.length
+    ? withoutMarks(entry.text) === withoutMarks(prompt.text)
+    : spaced(entry.text) === spaced(prompt.text);
 }
 
 /** The text with each run of whitespace as one space. */

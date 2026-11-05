@@ -163,10 +163,20 @@ test("a prompt with images takes away its sent prompt, whatever marks the agent 
   ).toEqual([mine]);
 });
 
-test("a sent prompt of images alone is recorded by the next prompt", () => {
-  const first = sent("", [PNG]);
+test("a sent prompt of images alone is recorded by the next prompt of images alone", () => {
+  const first = sent("[Image #1]", [PNG]);
   const second = sent("then this");
+  expect(unrecorded([first, second], [prompt("hello")])).toEqual([
+    first,
+    second,
+  ]);
   expect(
-    unrecorded([first, second], [reply("ok"), prompt("[Image #1]")]),
+    unrecorded([first, second], [reply("ok"), prompt("[Image #3]")]),
   ).toEqual([second]);
+});
+
+test("a prompt without images matches only its whole text, image paths too", () => {
+  const a = sent("Inspect /tmp/a.png");
+  expect(unrecorded([a], [prompt("Inspect /tmp/b.png")])).toEqual([a]);
+  expect(unrecorded([a], [prompt("Inspect  /tmp/a.png")])).toEqual([]);
 });

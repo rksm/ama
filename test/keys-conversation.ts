@@ -480,27 +480,26 @@ test("an image pasted or dropped into the prompt box goes in as a placeholder, s
     ),
   ).toEqual(["#1", "#2"]);
 
-  // The first thumbnail's button takes its placeholder out of the text.
+  // The first thumbnail's button takes its placeholder out of the text, and
+  // undo brings it back.
   await js(`document.querySelector("#dock .prompt-image button").click()`);
   expect(await isFocused("#dock textarea")).toBe(true);
   await waitFor(async () => (await count(thumbnails)) === 1, "one thumbnail");
   expect(await box()).toBe("[Image #2] ");
-  // Deleting the placeholder drops the image too, and undo brings it back.
+  await js(`document.execCommand("undo")`);
+  await waitFor(async () => (await count(thumbnails)) === 2, "the image back");
+  // Deleting the placeholder with keys drops the image too.
   await js(`{
     const box = document.querySelector("#dock textarea");
-    box.setSelectionRange(0, "[Image #2]".length);
+    box.setSelectionRange(0, "[Image #1] ".length);
     document.execCommand("delete");
   }`);
-  await waitFor(async () => (await count(thumbnails)) === 0, "no thumbnail");
-  await js(`document.execCommand("undo")`);
-  await waitFor(async () => (await count(thumbnails)) === 1, "the image back");
+  await waitFor(async () => (await count(thumbnails)) === 1, "one thumbnail");
+  expect(await box()).toBe("[Image #2] ");
 
+  // A send right after a reload takes the draft's image from storage, also
+  // before the thumbnails show. The check reads the body that the page posts.
   await reload();
-  await waitFor(
-    async () => (await count(thumbnails)) === 1,
-    "the thumbnail after the reload",
-  );
-  // The check reads the body that the page posts.
   await js(`{
     const send = window.fetch;
     window.fetch = (url, init) => {
@@ -508,12 +507,6 @@ test("an image pasted or dropped into the prompt box goes in as a placeholder, s
       return send(url, init);
     };
   }`);
-  // The reload selects the draft, so typing would replace it.
-  await js(`{
-    const box = document.querySelector("#dock textarea");
-    box.setSelectionRange(box.value.length, box.value.length);
-  }`);
-  await type("look");
   await press("RET");
   await waitFor(
     () =>
@@ -522,7 +515,7 @@ test("an image pasted or dropped into the prompt box goes in as a placeholder, s
   );
   // The page numbers the placeholders it sends from 1.
   expect(await js<unknown>("window.posted")).toEqual({
-    text: "[Image #1] look",
+    text: "[Image #1] ",
     images: [`data:image/png;base64,${PNG}`],
   });
   await waitFor(async () => (await count(thumbnails)) === 0, "no thumbnail");
