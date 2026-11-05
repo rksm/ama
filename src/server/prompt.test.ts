@@ -1,13 +1,46 @@
-import { expect, test } from "bun:test";
-import { type HerdrAgent, HerdrError, type Target } from "../herdr/client.ts";
+import { afterAll, expect, test } from "bun:test";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type HerdrAgent,
+  HerdrError,
+  shellQuote,
+  type Target,
+} from "../herdr/client.ts";
 import type { ActionClient } from "./actions.ts";
-import { sendPrompt } from "./prompt.ts";
+import { readPrompt, saveImages, sendPrompt } from "./prompt.ts";
 import { Store } from "./state.ts";
 
 const local: Target = { id: "local", label: "storm", ssh: null };
+// The tests send it no images: those would go over SSH.
 const remote: Target = { id: "m1", label: "agent-1", ssh: ["ssh", "agent-1"] };
 
-function agent(pane_id: string): HerdrAgent {
+const dir = mkdtempSync(join(tmpdir(), "prompt-images-"));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+/** A 1×1 PNG. */
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  "base64",
+);
+const GIF = Buffer.from("GIF89a\x01\x00\x01\x00", "latin1");
+const dataUrl = (bytes: Buffer, type = "image/png") =>
+  `data:${type};base64,${bytes.toString("base64")}`;
+/** Bytes of the size that start as a PNG. */
+const pngOfSize = (size: number) =>
+  Buffer.concat([PNG.subarray(0, 8), Buffer.alloc(size - 8)]);
+
+function agent(pane_id: string, patch: Partial<HerdrAgent> = {}): HerdrAgent {
   return {
     pane_id,
     workspace_id: pane_id.split(":")[0] ?? "",
@@ -15,26 +48,34 @@ function agent(pane_id: string): HerdrAgent {
     agent: "claude",
     agent_status: "idle",
     state_change_seq: 1,
+    ...patch,
   };
 }
 
-/** Agent w1:p1 here, and wJ:pK on agent-1. */
+/** Agents w1:p1, which is idle, and w1:p2, which is blocked, here, and wJ:pK on agent-1. */
 function setup() {
   const store = new Store(7, [local, remote]);
   store.applySnapshot("local", {
     workspaces: [{ workspace_id: "w1", label: "herdr", number: 1 }],
     tabs: [{ tab_id: "w1:t1", label: "1" }],
-    agents: [agent("w1:p1")],
+    agents: [agent("w1:p1"), agent("w1:p2", { agent_status: "blocked" })],
   });
   store.applySnapshot("m1", {
     workspaces: [{ workspace_id: "wJ", label: "remote", number: 1 }],
     tabs: [{ tab_id: "wJ:t1", label: "1" }],
     agents: [agent("wJ:pK")],
   });
+  const folder = mkdtempSync(join(dir, "images-"));
   const calls: unknown[][] = [];
   const client = {
     async promptAgent(target, pane, text) {
       calls.push(["prompt", target.id, pane, text]);
+    },
+    async sendKeys(target, pane, keys) {
+      calls.push(["keys", target.id, pane, keys]);
+    },
+    async pasteText(target, pane, text) {
+      calls.push(["paste", target.id, pane, text]);
     },
   } as ActionClient;
 
@@ -47,30 +88,70 @@ function setup() {
     );
     const res = await sendPrompt(
       req,
+      { timeout() {} },
       { machine, pane },
       store,
       [local, remote],
       client,
+      { folder: shellQuote(folder), pauseMs: 0 },
     );
     return { status: res.status, json: await res.json() };
   }
-  return { calls, client, send };
+  return { calls, client, folder, send };
 }
 
-test("a prompt reaches the agent, on this machine and on a saved one", async () => {
+test("a prompt without images reaches the agent as one agent.prompt, on this machine and on a saved one", async () => {
   const { calls, send } = setup();
   const text = "Fix the test.\nThen push.";
   expect((await send("local/w1:p1", { text })).status).toBe(200);
   // A machine is its ID or its label.
   expect((await send("agent-1/wJ:pK", { text: "go on" })).status).toBe(200);
+  // Herdr's agent.prompt refuses a blocked agent itself.
+  expect((await send("local/w1:p2", { text: "hi", images: [] })).status).toBe(
+    200,
+  );
   expect(calls).toEqual([
     ["prompt", "local", "w1:p1", text],
     ["prompt", "m1", "wJ:pK", "go on"],
+    ["prompt", "local", "w1:p2", "hi"],
   ]);
 });
 
-test("a bad prompt is refused", async () => {
-  const { calls, send } = setup();
+test("each image goes first as its own pasted path, then the text after a space", async () => {
+  const { calls, folder, send } = setup();
+  const images = [dataUrl(PNG), dataUrl(GIF, "image/gif")];
+  const sent = await send("local/w1:p1", { text: "What broke?", images });
+  expect(sent).toEqual({ status: 200, json: { ok: true } });
+  const [first, second] = calls.map((call) => call[3] as string);
+  expect(calls).toEqual([
+    ["paste", "local", "w1:p1", first],
+    ["paste", "local", "w1:p1", second],
+    ["prompt", "local", "w1:p1", " What broke?"],
+  ]);
+  expect(first?.slice(0, folder.length + 1)).toBe(`${folder}/`);
+  expect(first?.slice(folder.length + 1)).toMatch(/^[0-9a-f]{16}\.png$/);
+  expect(second).toMatch(/\.gif$/);
+  expect(readFileSync(first as string)).toEqual(PNG);
+  expect(readFileSync(second as string)).toEqual(GIF);
+
+  // Without text, Enter sends the images.
+  calls.length = 0;
+  await send("local/w1:p1", { text: " \n", images: [dataUrl(PNG)] });
+  expect(calls.map((call) => call[0])).toEqual(["paste", "keys"]);
+  expect(calls[1]).toEqual(["keys", "local", "w1:p1", ["enter"]]);
+});
+
+test("a blocked agent gets no images: the paths would go into its dialog", async () => {
+  const { calls, folder, send } = setup();
+  const res = await send("local/w1:p2", { text: "hi", images: [dataUrl(PNG)] });
+  expect(res.status).toBe(409);
+  expect(calls).toEqual([]);
+  expect(readdirSync(folder)).toEqual([]);
+});
+
+test("a bad prompt is refused before anything reaches the agent", async () => {
+  const { calls, folder, send } = setup();
+  const png = dataUrl(PNG);
   for (const body of [
     { text: "" },
     { text: "   " },
@@ -79,16 +160,105 @@ test("a bad prompt is refused", async () => {
     "text",
     null,
     { text: "x".repeat(20_001) },
+    { text: "x".repeat(20_001), images: [png] },
     { text: "ok\u001b[201~rm -rf ~\r" }, // ends the paste and sends keys
-    { text: "bell\u0007" },
+    { text: "bell\u0007", images: [png] },
     { text: "c1\u009b" },
+    { text: "", images: [] },
+    { text: "hi", images: png },
+    { text: "hi", images: null },
+    { text: "hi", images: Array(11).fill(png) },
+    { text: "hi", images: [png, 42] },
   ]) {
-    expect((await send("local/w1:p1", body)).status).toBe(400);
+    expect([body, (await send("local/w1:p1", body)).status]).toEqual([
+      body,
+      400,
+    ]);
   }
   expect(calls).toEqual([]);
+  expect(readdirSync(folder)).toEqual([]);
 });
 
-test("a Herdr error comes back with its message", async () => {
+test("an image must be a data URL in base64 of a PNG, JPEG, GIF, or WebP, whatever type the URL names", () => {
+  const extension = (url: string) => {
+    const prompt = readPrompt({ text: "", images: [url] });
+    return typeof prompt === "string" ? prompt : prompt.images[0]?.extension;
+  };
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]);
+  const webp = Buffer.from("RIFF\x10\x00\x00\x00WEBPVP8 ", "latin1");
+  expect(extension(dataUrl(PNG, "image/jpeg"))).toBe("png");
+  expect(extension(dataUrl(jpeg, "application/octet-stream"))).toBe("jpg");
+  expect(extension(dataUrl(Buffer.from("GIF87a....", "latin1")))).toBe("gif");
+  expect(extension(dataUrl(webp, ""))).toBe("webp");
+
+  const notImage = "image 1 must be a PNG, JPEG, GIF, or WebP image";
+  expect(extension(dataUrl(Buffer.from("<svg></svg>")))).toBe(notImage);
+  expect(extension(dataUrl(Buffer.from("RIFF\x10\x00\x00\x00WAVE")))).toBe(
+    notImage,
+  );
+  expect(extension(dataUrl(Buffer.from("BM\x00\x00")))).toBe(notImage);
+  const notDataUrl = "image 1 must be a data URL in base64";
+  expect(extension(`data:image/png,${PNG.toString("latin1")}`)).toBe(
+    notDataUrl,
+  );
+  expect(extension("https://example.com/a.png")).toBe(notDataUrl);
+});
+
+test("an image may have 16 MB, and the images 32 MB in all", () => {
+  const MB = 1024 * 1024;
+  const prompt = (...sizes: number[]) =>
+    readPrompt({
+      text: "",
+      images: sizes.map((size) => dataUrl(pngOfSize(size))),
+    });
+  expect(typeof prompt(16 * MB)).toBe("object");
+  expect(prompt(16 * MB + 1)).toBe("image 1 must be at most 16 MB");
+  expect(typeof prompt(16 * MB, 16 * MB)).toBe("object");
+  expect(prompt(16 * MB, 16 * MB, 8)).toBe(
+    "the images must be at most 32 MB in all",
+  );
+});
+
+test("the images are saved for Robert's user alone, and files older than a day go", async () => {
+  const folder = join(dir, "saved");
+  // A folder that others could read gets closed.
+  mkdirSync(folder, { mode: 0o755 });
+  const old = join(folder, "old.png");
+  const recent = join(folder, "recent.png");
+  for (const file of [old, recent]) writeFileSync(file, PNG);
+  const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+  utimesSync(old, twoDaysAgo, twoDaysAgo);
+  // A large image takes several lines of base64.
+  const large = pngOfSize(100_000);
+  large.fill(0xab, 8);
+
+  const paths = await saveImages(
+    local,
+    [
+      { extension: "png", bytes: large },
+      { extension: "gif", bytes: GIF },
+    ],
+    shellQuote(folder),
+  );
+  expect(paths).toHaveLength(2);
+  expect(readFileSync(paths[0] as string)).toEqual(large);
+  expect(readFileSync(paths[1] as string)).toEqual(GIF);
+  expect(statSync(folder).mode & 0o777).toBe(0o700);
+  for (const path of paths) expect(statSync(path).mode & 0o777).toBe(0o600);
+  expect(readdirSync(folder).sort()).toEqual(
+    [...paths.map((p) => p.slice(folder.length + 1)), "recent.png"].sort(),
+  );
+});
+
+test("a failed save or a Herdr error comes back with its message", async () => {
+  // The image folder lies under a file, so mkdir fails.
+  const file = join(dir, "a-file");
+  writeFileSync(file, "");
+  const image = { extension: "png", bytes: PNG };
+  await expect(
+    saveImages(local, [image], shellQuote(join(file, "images"))),
+  ).rejects.toThrow("saving the images on storm failed (2): mkdir:");
+
   const { client, send } = setup();
   client.promptAgent = async () => {
     throw new HerdrError("agent_blocked", "agent w1:p1 is blocked");

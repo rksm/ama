@@ -3,8 +3,8 @@
 // - GET  screen?source=visible|recent: the text the pane shows now, or its
 //   recent lines, with colors as ANSI escape sequences. For answering a
 //   dialog, and for agents without a transcript
-// - POST prompt {text}: type a prompt and press Enter (prompt.ts, a route of
-//   its own)
+// - POST prompt {text, images}: type a prompt, with pasted images, and press
+//   Enter (prompt.ts, a route of its own)
 // - POST keys {keys}: send keys, such as ["down", "enter"]
 // - POST answer {callId, answers}: answer the agent's choice question with
 //   the keys of its dialog (answer.ts, a route of its own)
