@@ -166,17 +166,21 @@ test("a sent prompt of images alone is recorded by the next prompt", () => {
 
 test("after a stop, an empty program box moves nothing, also with prompts the transcript has not recorded", () => {
   // Claude sends a turn's prompts on a stop, so they reach the transcript.
-  expect(stopText(null, ["also lint"], "fix it")).toBeNull();
+  expect(stopText(null, [sent("also lint")], sent("fix it"))).toBeNull();
 });
 
-test("after a stop, the prompts sent during the turn replace the box as the screen showed it", () => {
+test("after a stop, the prompts sent during the turn replace the box as the screen showed it, with their images", () => {
   expect(
-    stopText("[Pasted text #1 +3 lines]", ["one\ntwo", "three"], "fix it"),
-  ).toBe("one\ntwo\n\nthree");
+    stopText(
+      "[Pasted text #1 +3 lines]",
+      [sent("one\ntwo", [PNG]), sent("", [PNG]), sent("three")],
+      sent("fix it"),
+    ),
+  ).toEqual({ text: "one\ntwo\n\nthree", images: [PNG, PNG] });
 });
 
 test("after a stop without such prompts, a placeholder or the newest prompt's start gives that prompt", () => {
-  const newest = "Fix the tests\nand then\nthe lint errors.";
+  const newest = sent("Fix the tests\nand then\nthe lint errors.", [PNG]);
   for (const box of [
     "[Pasted text #1 +2 lines]",
     "[paste #1 +15 lines]",
@@ -187,10 +191,13 @@ test("after a stop without such prompts, a placeholder or the newest prompt's st
 });
 
 test("after a stop, any other box text moves as shown", () => {
-  expect(stopText("typed in Herdr", [], "fix it")).toBe("typed in Herdr");
-  expect(stopText("[Pasted text #1 +3 lines]", [], null)).toBe(
-    "[Pasted text #1 +3 lines]",
+  expect(stopText("typed in Herdr", [], sent("fix it"))).toEqual(
+    sent("typed in Herdr"),
   );
+  const placeholder = "[Pasted text #1 +3 lines]";
+  expect(stopText(placeholder, [], null)).toEqual(sent(placeholder));
+  // A prompt of images alone is no paste of text.
+  expect(stopText(placeholder, [], sent("", [PNG]))).toEqual(sent(placeholder));
 });
 
 test("moved text goes after the draft, with a blank line between", () => {

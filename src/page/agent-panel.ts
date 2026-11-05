@@ -270,24 +270,29 @@ interface TurnCopy {
   /** The prompts that the panel sent during the turn (createTurn). */
   prompts: Prompt[];
   /** The last prompt that reached the agent: the newest prompt where no transcript says. */
-  last: string | null;
+  last: Prompt | null;
 }
 
 export function createAgentPanel(options: {
   /** Shows a failed send whose agent the panel no longer shows. */
   notice: (text: string) => void;
-  /** Learns of each prompt as it sets off, with the promise of its error. */
+  /**
+   * Learns of each prompt as it sets off, with its text trimmed, and the
+   * promise of its error. The prompt is the object that a stop's or a
+   * rewind's copy of the turn holds (fromTranscript).
+   */
   onPrompt?: (prompt: Prompt, error: Promise<string | undefined>) => void;
   /**
-   * What the transcript says about the turn's prompts after a stop or a
-   * rewind (stopText): those it has not recorded, and the newest prompt.
-   * The conversation page reads them from its transcript. Without it, the
-   * panel takes the turn's prompts as they are, and the last prompt it sent.
+   * What the transcript says after a stop or a rewind (stopText): which of
+   * the turn's prompts it has not recorded, and the newest prompt, given the
+   * last prompt that the panel sent. The conversation page reads them from
+   * its transcript. Without it, the panel takes the turn's prompts as they
+   * are, and its last sent prompt as the newest.
    */
-  fromTranscript?: (turn: Prompt[]) => {
-    unrecorded: Prompt[];
-    newest: string | null;
-  };
+  fromTranscript?: (
+    turn: Prompt[],
+    last: Prompt | null,
+  ) => { unrecorded: Prompt[]; newest: Prompt | null };
   /** The tallest the prompt box grows, in percent of the window's height: config.yaml's prompt-max-height. */
   maxHeight: number;
   /** Shows the button for recommendReply() above Send. */
@@ -392,7 +397,7 @@ export function createAgentPanel(options: {
   /** The prompts the panel sent to its agent during its turn (see createTurn). */
   const turn = createTurn();
   /** The last prompt that reached the agent, the newest prompt where no transcript says. */
-  let lastSent: string | null = null;
+  let lastSent: Prompt | null = null;
   /** Text that a stop or a rewind moved while the prompt was open in the editor. It goes after the editor's text. */
   let movedWhileEditing = "";
   /** Counts screen reads. Over SSH their replies can arrive out of order. */
@@ -748,10 +753,10 @@ export function createAgentPanel(options: {
       );
       return;
     }
-    const text = boxText(box, copy);
-    if (text !== null) putText(key, text);
+    const moved = boxText(box, copy);
+    if (moved) putPrompt(key, moved);
     if (!late && agentKey() === key)
-      result.textContent = stopMessage(program, copy.prompts, text !== null);
+      result.textContent = stopMessage(program, copy.prompts, moved !== null);
   }
 
   function rewindWait(): string | null {
@@ -785,8 +790,9 @@ export function createAgentPanel(options: {
       rewinding.delete(key);
       showStop();
     }
+    putText(key, reply.text);
     const left = boxText(reply.box, copy);
-    putText(key, left === null ? reply.text : addText(reply.text, left));
+    if (left) putPrompt(key, left);
     if (agentKey() === key) {
       selectDraft = false;
       promptBox.focus();
@@ -803,14 +809,20 @@ export function createAgentPanel(options: {
     last: lastSent,
   });
 
-  /** The full text of the program's box after a stop or a rewind (stopText), or null when it was empty. */
-  function boxText(box: string | null, copy: TurnCopy): string | null {
-    const found = options.fromTranscript?.(copy.prompts) ?? {
+  /** The full content of the program's box after a stop or a rewind (stopText), or null when it was empty. */
+  function boxText(box: string | null, copy: TurnCopy): Prompt | null {
+    const found = options.fromTranscript?.(copy.prompts, copy.last) ?? {
       unrecorded: copy.prompts,
-      newest: null,
+      newest: copy.last,
     };
-    const texts = found.unrecorded.map((p) => p.text).filter((t) => t.trim());
-    return stopText(box, texts, found.newest ?? copy.last);
+    return stopText(box, found.unrecorded, found.newest);
+  }
+
+  /** Puts a prompt's text after an agent's draft, and its images after the draft's images. */
+  function putPrompt(key: string, prompt: Prompt): void {
+    if (prompt.text.trim()) putText(key, prompt.text);
+    if (prompt.images.length)
+      void updateImages(key, (list) => [...list, ...prompt.images]);
   }
 
   function terminalButton(): HTMLButtonElement {
@@ -959,12 +971,12 @@ export function createAgentPanel(options: {
     sending.add(key);
     showStop();
     const sent = act(machine, pane, "prompt", prompt);
-    options.onPrompt?.(prompt, sent);
+    options.onPrompt?.(mark, sent);
     const error = await sent;
     sending.delete(key);
     showStop();
     if (error) turn.failed(mark);
-    else if (agentKey() === key) lastSent = mark.text;
+    else if (agentKey() === key) lastSent = mark;
     // Keep anything typed or added while the prompt was on its way.
     if (!error && loadDraft(key) === prompt.text) saveDraft(key, "");
     const sentImages = (list: string[]) =>

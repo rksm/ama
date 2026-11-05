@@ -133,8 +133,17 @@ const entries = new Map<string, Entry>();
  * The rewind that the page made, until the transcript records one
  * (localRewind in blocks.ts). Claude and Pi record a rewind only with the
  * next prompt.
+ * lessismore: it lives in the page's memory, so a reload before the next
+ * prompt shows the dropped entries unfolded, with their Rewind buttons. A
+ * rewind to one of them changes nothing: the server finds no such row in
+ * the program's menu. Revisit when that confuses in use.
  */
-let local: Entry | null = null;
+let local: ReturnType<typeof localRewind> | null = null;
+
+/** Drops the page's own rewind once the transcript's entries alone drop the picked prompt. */
+function settleLocal(): void {
+  if (local && dropped([...entries.values()], local.after + 1)) local = null;
+}
 /** The loaded entries, with the page's own rewind. */
 const loaded = () =>
   local ? [...entries.values(), local] : [...entries.values()];
@@ -196,6 +205,7 @@ function receive(message: LiveMessage): void {
     olderError = null;
     for (const entry of message.page?.entries ?? []) add(entry);
     settle(message.page?.entries ?? []);
+    settleLocal();
     render();
     // The page opens at the bottom, so the selection starts at the last block.
     select(shownItems().at(-1)?.key);
@@ -211,6 +221,7 @@ function receive(message: LiveMessage): void {
   } else if (message.type === "entries") {
     for (const entry of message.entries) add(entry);
     settle(message.entries);
+    settleLocal();
     scheduleRender();
     if (startsSubagent(message.entries)) void loadSubagents();
   } else if (message.type === "agent") {
@@ -1035,8 +1046,8 @@ let sent: Prompt[] = [];
 
 const agentPanel = createAgentPanel({
   notice,
-  onPrompt: async (prompt, error) => {
-    const mark = { ...prompt, text: prompt.text.trim() };
+  onPrompt: async (mark, error) => {
+    sentFrom.set(mark, lastAt());
     sent = [...sent, mark];
     // Robert wants to see what he sent, and what follows: the page follows
     // the bottom again, and glides there instead of jumping.
@@ -1051,22 +1062,37 @@ const agentPanel = createAgentPanel({
   },
   // After a stop or a rewind, the program's box may hold the turn's prompts
   // that the transcript has not recorded, or the newest prompt (stopText in
-  // sent.ts).
-  fromTranscript: (turn) => {
-    const loaded = [...entries.values()];
-    return { unrecorded: unrecorded(turn, loaded), newest: newestPrompt() };
+  // sent.ts). Only entries after a send can record its prompt: an older
+  // prompt with the same text does not.
+  fromTranscript: (turn, last) => {
+    const after = (prompt: Prompt | undefined) => {
+      const from = prompt ? (sentFrom.get(prompt) ?? -1) : -1;
+      return [...entries.values()].filter((e) => e.at > from);
+    };
+    const pending = last && unrecorded([last], after(last)).length > 0;
+    return {
+      unrecorded: unrecorded(turn, after(turn[0])),
+      newest: pending ? last : (newestPrompt() ?? last),
+    };
   },
   maxHeight: savedPromptMaxHeight(),
   recommendButton: true,
 });
 byId("dock").append(agentPanel.node);
 
-function newestPrompt(): string | null {
-  let newest: Entry | null = null;
-  for (const entry of entries.values())
-    if (entry.kind === "prompt" && (!newest || entry.at > newest.at))
-      newest = entry;
-  return newest?.kind === "prompt" ? newest.text : null;
+/** Where the transcript stood when the page sent each prompt: the offset of the last loaded entry. */
+const sentFrom = new WeakMap<Prompt, number>();
+
+const lastAt = () => Math.max(-1, ...[...entries.values()].map((e) => e.at));
+
+/** The newest prompt of the transcript that no rewind dropped, as its text. */
+function newestPrompt(): Prompt | null {
+  const all = loaded();
+  const prompts = all
+    .filter((e) => e.kind === "prompt")
+    .sort((a, b) => b.at - a.at);
+  const newest = prompts.find((e) => !dropped(all, e.at));
+  return newest?.kind === "prompt" ? { text: newest.text, images: [] } : null;
 }
 // A closed agent and a subagent take no prompts.
 agentPanel.open(readOnly ? null : { machine, pane });
@@ -1561,8 +1587,10 @@ rewindDialog.addEventListener("close", async () => {
     notice(`Rewind failed: ${error}`);
   } else {
     echo("Rewound. The prompt is in the box.");
-    // The fold shows until the transcript records the rewind.
+    // The fold shows until the transcript records the rewind, which it may
+    // have done before the answer came.
     local = localRewind([...entries.values()], asked.at);
+    settleLocal();
     render();
   }
 });

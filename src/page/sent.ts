@@ -84,27 +84,36 @@ const PLACEHOLDER =
   /\[(Pasted text #\d+|paste #\d+|Pasted Content \d+)[^\]\n]*\]/;
 
 /**
- * The text that a stop moves from the program's prompt box into the page's,
- * by docs/rewind.org, "The page after a stop or a rewind". `box` is the
- * program's box as its screen showed it, or null when it was empty: then
- * the program kept nothing, as Claude sends the prompts of a turn on a stop.
- * Else the box's full text comes from the texts of the prompts that the page
- * sent during the turn and the transcript has not recorded. Without them, the box may
- * hold the newest prompt, which a Claude stop before any output puts back:
- * when it shows a placeholder or the prompt's start, the text is that
- * prompt. Otherwise it is the box as shown.
+ * The prompt that a stop moves from the program's prompt box into the
+ * page's, with its text and images, by docs/rewind.org, "The page after a
+ * stop or a rewind". `box` is the program's box as its screen showed it, or
+ * null when it was empty: then the program kept nothing, as Claude sends the
+ * prompts of a turn on a stop. Else the box's full content comes from the
+ * prompts that the page sent during the turn and the transcript has not
+ * recorded. Without them, the box may hold the newest prompt, which a Claude
+ * stop before any output puts back: when it shows a placeholder or the
+ * prompt's start, the content is that prompt. Otherwise it is the box's text
+ * as shown.
  */
 export function stopText(
   box: string | null,
-  unrecorded: string[],
-  newest: string | null,
-): string | null {
+  unrecorded: Prompt[],
+  newest: Prompt | null,
+): Prompt | null {
   if (box === null) return null;
-  if (unrecorded.length) return unrecorded.join("\n\n");
+  if (unrecorded.length)
+    return {
+      text: unrecorded
+        .map((p) => p.text)
+        .filter((t) => t.trim())
+        .join("\n\n"),
+      images: unrecorded.flatMap((p) => p.images),
+    };
   const shown = spaced(box).trim();
-  const start = newest !== null && spaced(newest).trim().startsWith(shown);
-  if (newest !== null && (PLACEHOLDER.test(box) || start)) return newest;
-  return box;
+  const start = !!newest?.text && spaced(newest.text).trim().startsWith(shown);
+  // A prompt of images alone shows as no placeholder of a paste.
+  if (newest?.text && (PLACEHOLDER.test(box) || start)) return newest;
+  return { text: box, images: [] };
 }
 
 /** The draft with the text after it, with a blank line between. */
