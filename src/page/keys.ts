@@ -474,6 +474,11 @@ export const CONVERSATION = [
         label: "Open the list of subagents",
         keys: ["s"],
       },
+      {
+        name: "open-link",
+        label: "Open a link of the summary or the conversation",
+        keys: ["o"],
+      },
     ],
   },
   {

@@ -347,10 +347,13 @@ The selected item is a block, as the page groups the entries: a prompt, a reply,
 | =f=                          | focus the agent in Herdr, on a subagent's page its agent. A closed agent has no pane |
 | =q=                          | back to the overview, for a closed agent to the Recently closed page, or for a subagent to its agent's page |
 | =s=                          | open the list of the agent's subagents, with the focus on its first row        |
+| =o=                          | open a link: the summary's first, then those of the loaded prompts and replies, newest first. With several links, pick one in the palette |
 | =m=                          | switch the agent's model and effort in the palette                             |
 | =C-c C-k=                    | stop the agent's turn                                                          |
 | =e=                          | rewind the agent to the selected prompt, after the Rewind dialog               |
 | =?=, =M-x=, =C-g=, =ESC=     | as on the overview                                                             |
+
+=o= takes the links of the prompts and replies as the page links them. A Markdown link shows its text, such as "PR #12", and a bare address shows alone. The page misses a link in an older page that has not loaded yet. A subagent has no summary.
 
 =w= copies a block's text: a prompt's or a reply's markdown, the text of thinking, context, or a divider, and for a tool call its tool, its input, and its result's diff and output. On a run's header, it copies the run's blocks that show. Blank lines part the pieces. The page clips a text longer than 4,000 characters, other than a prompt or a reply, so =w= first loads it in full, as "Show all" does, and copies the whole text.
 

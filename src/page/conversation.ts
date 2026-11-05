@@ -19,6 +19,7 @@
 // Transcripts hold text that an attacker can shape. Everything goes in as
 // text, except Markdown, which goes through markdown.ts.
 
+import type { Link } from "../ai/summary.ts";
 import {
   type Entry,
   type Image,
@@ -70,6 +71,7 @@ import {
   cancel,
   echo,
   moveSelection,
+  openLinks,
   type Run,
   select,
   selectedItem,
@@ -1631,6 +1633,25 @@ rewindDialog.addEventListener("close", async () => {
   }
 });
 
+/**
+ * The links that o offers: the summary's, then those of the loaded prompts
+ * and replies, newest first, each address once. A subagent has no summary.
+ */
+function conversationLinks(): Link[] {
+  const summary =
+    closedEntry?.links ?? agentMessage?.agent?.summary?.summary.links ?? [];
+  const said = [...entries.values()]
+    .filter((e) => e.kind === "prompt" || e.kind === "reply")
+    .sort((a, b) => a.at - b.at || a.n - b.n)
+    .flatMap((e) => markdown.links(e.text))
+    .reverse();
+  const byUrl = new Map<string, Link>();
+  for (const link of [...summary, ...said]) {
+    if (!byUrl.has(link.url)) byUrl.set(link.url, link);
+  }
+  return [...byUrl.values()];
+}
+
 const RUN: Run<typeof CONVERSATION> = {
   "next-block": () => hold(() => moveSelection("next-row")),
   "previous-block": () => hold(() => moveSelection("previous-row")),
@@ -1692,6 +1713,8 @@ const RUN: Run<typeof CONVERSATION> = {
       subagentsMenu.showPopover();
     }
   },
+  "open-link": () =>
+    openLinks(conversationLinks(), "The loaded conversation has no link"),
   model: () => void pickModel(),
   stop: () => {
     if (readOnly) echo("Only a live agent's page stops its agent");

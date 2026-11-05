@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { prompt, reply } from "./markdown.ts";
+import { links, prompt, reply } from "./markdown.ts";
 
 test("raw HTML stays text", () => {
   const html = reply('<script>alert(1)</script> <img src="https://x.test/a">');
@@ -50,4 +50,17 @@ test("code blocks get colors, and their text stays escaped", () => {
 test("a prompt keeps its line breaks", () => {
   expect(prompt("one\ntwo")).toContain("<br>");
   expect(reply("one\ntwo")).not.toContain("<br>");
+});
+
+test("links lists a text's links in order, each with its text or its bare address", () => {
+  expect(
+    links(
+      "See [PR #12](https://github.com/a/b/pull/12), [**the** `docs`](https://example.com/docs),\nand https://example.com/x?y=1. A [file](/tmp/a.txt) is a link too, and README.md is none.",
+    ),
+  ).toEqual([
+    { label: "PR #12", url: "https://github.com/a/b/pull/12" },
+    { label: "the docs", url: "https://example.com/docs" },
+    { label: "https://example.com/x?y=1", url: "https://example.com/x?y=1" },
+    { label: "file", url: "/tmp/a.txt" },
+  ]);
 });

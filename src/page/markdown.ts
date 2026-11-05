@@ -21,6 +21,7 @@ import typescript from "highlight.js/lib/languages/typescript";
 import xml from "highlight.js/lib/languages/xml";
 import yaml from "highlight.js/lib/languages/yaml";
 import MarkdownIt from "markdown-it";
+import type { Link } from "../ai/summary.ts";
 
 for (const [name, language] of Object.entries({
   bash,
@@ -101,6 +102,29 @@ export function reply(text: string): string {
 /** HTML for a prompt. */
 export function prompt(text: string): string {
   return prompts.render(text);
+}
+
+/**
+ * The links of a prompt or a reply, in order: each with its text, such as
+ * "PR #12" for [PR #12](…), or the address itself for a bare one. It keeps
+ * every scheme, as the parser does, so a caller picks the web links.
+ */
+export function links(text: string): Link[] {
+  const found: Link[] = [];
+  for (const block of replies.parse(text, {})) {
+    let open: Link | null = null;
+    for (const token of block.children ?? []) {
+      if (token.type === "link_open") {
+        open = { label: "", url: String(token.attrGet("href") ?? "") };
+      } else if (token.type === "link_close" && open) {
+        found.push({ label: open.label.trim() || open.url, url: open.url });
+        open = null;
+      } else if (open) {
+        open.label += token.content;
+      }
+    }
+  }
+  return found;
 }
 
 /** HTML for one line of text, such as a summary line with `code`. */

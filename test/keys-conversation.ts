@@ -82,17 +82,24 @@ const call = (id: string, name: string, output = "a b") =>
     },
   }) + user([{ type: "tool_result", tool_use_id: id, content: output }]);
 
+/** The links of the first prompt and the long reply. */
+const ONE = "https://example.com/one";
+const PR = "https://github.com/a/b/pull/7";
 /** A prompt longer than CLIP_CHARS, which the page still gets whole. */
-const FIRST = ["First prompt.", ...Array(400).fill("More words.")].join(" ");
+const FIRST = [
+  `First prompt. It is about ${ONE}.`,
+  ...Array(400).fill("More words."),
+].join(" ");
 /** A PNG of one pixel, in base64. */
 const PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 /** A tool output longer than the page gets in one piece (CLIP_CHARS). */
 const OUTPUT = Array(400).fill("More output.").join(" ");
 /** A reply taller than the screen. */
-const LONG = Array.from({ length: 120 }, (_, i) => `Line ${i + 1}.`).join(
-  "\n\n",
-);
+const LONG = [
+  `See [PR #7](${PR}) and ${ONE}.`,
+  ...Array.from({ length: 120 }, (_, i) => `Line ${i + 1}.`),
+].join("\n\n");
 
 // The blocks: a long prompt, context (hidden until Show context), a call with
 // a clipped output, a long reply, a prompt, a run of two calls, and a reply.
@@ -816,6 +823,20 @@ test("a rewind to a prompt with an image gives back the image, and the text with
   }
 });
 
+test("o lists the links of the prompts and replies in the palette, newest first and each once", async () => {
+  await press("o");
+  expect(await isOpen("palette")).toBe(true);
+  // The long reply's last link comes first. The first prompt's link is the
+  // same one, so it shows once.
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll("#palette-list li")].map((li) => li.textContent)`,
+    ),
+  ).toEqual([ONE, `PR #7: ${PR}`]);
+  await press("C-g");
+  expect(await isOpen("palette")).toBe(false);
+});
+
 test("q goes back to the overview", async () => {
   await press("q");
   await waitFor(() => js<boolean>(`location.pathname === "/"`), "the overview");
@@ -873,6 +894,8 @@ test("a subagent's page is read-only, lists the agent's subagents, and q goes ba
 
   await press("t t");
   expect(await text("#echo")).toBe("A subagent has no terminal");
+  await press("o");
+  expect(await text("#echo")).toBe("The loaded conversation has no link");
   // No panel, so RET does nothing.
   await press("RET");
   expect(await js<boolean>(`document.getElementById("dock").hidden`)).toBe(

@@ -175,6 +175,7 @@ keys:
     focus: [f]
     back: [q]
     subagents: [s]
+    open-link: [o]
     model: [m]
     stop: [C-c C-k]
     rewind: [e]

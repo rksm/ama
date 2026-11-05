@@ -5,7 +5,7 @@
 // place (the selection and the scroll position after Back), the echo area,
 // the help (?), the palette (M-x), and cancel (C-g, ESC). It adds the echo
 // area and the help to the page, so no page holds their markup. It also
-// holds openLinks, the "o" of two pages. See BRIEF.org, "Keyboard".
+// holds openLinks, the "o" of every page. See BRIEF.org, "Keyboard".
 
 import type { Link } from "../ai/summary.ts";
 import { webLinks } from "../view/view.ts";
@@ -90,18 +90,23 @@ export function cancel(): void {
 }
 
 /**
- * The key "o" on the overview and the Recently closed page: opens a
- * summary's link in a new tab. With several links, the palette picks one.
+ * The key "o" on every page: opens a web link in a new tab, such as a
+ * summary's. With several links, the palette picks one. `none` is the echo
+ * when there is no link.
  */
-export function openLinks(summaryLinks: Link[]): void {
-  const links = webLinks(summaryLinks);
+export function openLinks(
+  found: Link[],
+  none = "The summary has no link",
+): void {
+  const links = webLinks(found);
   const open = (url: string) => window.open(url, "_blank", "noopener");
   const [first, ...more] = links;
-  if (!first) echo("The summary has no link");
+  if (!first) echo(none);
   else if (!more.length) open(first.url);
   else {
     const entries = links.map((l) => ({
-      label: `${l.label}: ${l.url}`,
+      // A bare address is its own label.
+      label: l.label === l.url ? l.url : `${l.label}: ${l.url}`,
       run: () => open(l.url),
     }));
     openPalette(entries, "Open a link");
