@@ -266,6 +266,7 @@ document.body.append(help);
 const NOTES = [
   "In the palette, ↑ and ↓ (also C-p and C-n, M-p and M-n) pick an entry, PgUp and PgDn move by one page, and RET runs it.",
   "C-n works only in a Chrome app window: browsers keep it for a new window. n and ↓ work everywhere.",
+  "C-w kills only in a Chrome app window: other windows close the tab on it. Where C-w kills, the browser asks first.",
 ];
 
 function showHelp(table: Table, note: string | undefined): void {
@@ -435,6 +436,23 @@ const editing: Record<Commands<[typeof EDITING]>, () => void> = {
     kill(at, end === at.start && end < at.value.length ? end + 1 : end);
   }),
   "kill-word": onCursor((at) => kill(at, wordEnd(at.value, at.end))),
+  // The selected text is the region, as the page has no mark. C-w and M-w
+  // also put it on the clipboard, as C-x and C-c do.
+  "kill-region": onCursor((at) => {
+    if (at.start === at.end) return;
+    document.execCommand("copy");
+    kill(at, at.end);
+  }),
+  // A copy starts a new kill, and the selection goes, as the region does
+  // in Emacs.
+  "kill-ring-save": onCursor((at) => {
+    if (at.start === at.end) return;
+    document.execCommand("copy");
+    killed = { text: at.value.slice(at.start, at.end), value: "", start: -1 };
+    const point =
+      at.field.selectionDirection === "backward" ? at.start : at.end;
+    at.field.setSelectionRange(point, point);
+  }),
   yank: onCursor(() => {
     if (killed.text) document.execCommand("insertText", false, killed.text);
   }),
@@ -605,4 +623,24 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
     );
   document.addEventListener("focusin", markKeyFocus);
   document.addEventListener("focusout", markKeyFocus);
+
+  // A normal browser window closes the tab on C-w before the page sees the
+  // key; only a Chrome app window passes it on (docs/keys.org). The page
+  // still sees Control go down. So while Control is down where C-w kills,
+  // the browser asks before the page goes away. Other Control keys that
+  // leave the page, such as C-r, then ask too.
+  let control = false;
+  const trackControl = (e: KeyboardEvent) => {
+    if (e.key === "Control") control = e.type === "keydown";
+  };
+  document.addEventListener("keydown", trackControl);
+  document.addEventListener("keyup", trackControl);
+  // A key such as C-PgDn leaves the tab before Control comes up.
+  addEventListener("blur", () => {
+    control = false;
+  });
+  addEventListener("beforeunload", (e) => {
+    const killsHere = lookup(table, [], "C-w", contexts()).type === "run";
+    if (control && killsHere) e.preventDefault();
+  });
 }

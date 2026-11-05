@@ -648,6 +648,58 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   await press("C-x h");
   expect(await prevented("C-x")).toBe(false);
   expect(await value()).toBe("");
+  // C-w kills the selected text and M-w copies it. Both copy it to the
+  // clipboard too, and C-y inserts it. Without selected text, they do
+  // nothing.
+  await js(`document.addEventListener("copy", () => {
+    const f = document.activeElement;
+    window.copied = f.value.slice(f.selectionStart, f.selectionEnd);
+  })`);
+  const copied = () => js<string>("window.copied");
+  await type("one two");
+  await js(`document.querySelector("${PROMPT}").setSelectionRange(0, 4)`);
+  expect(await prevented("C-w")).toBe(true);
+  expect(await value()).toBe("two");
+  expect(await copied()).toBe("one ");
+  await press("C-e");
+  await press("C-y");
+  expect(await value()).toBe("twoone ");
+  await js(
+    `document.querySelector("${PROMPT}").setSelectionRange(0, 3, "backward")`,
+  );
+  expect(await prevented("M-w")).toBe(true);
+  expect(await copied()).toBe("two");
+  expect(await selection()).toEqual([0, 0]);
+  await press("C-y");
+  expect(await value()).toBe("twotwoone ");
+  await press("C-w");
+  expect(await value()).toBe("twotwoone ");
+  // A normal window closes the tab on C-w before the page sees the key. So
+  // while Control is down in the panel, the browser asks before the page
+  // goes away. Outside the panel it does not ask.
+  const asks = () =>
+    js<boolean>(
+      `!dispatchEvent(new Event("beforeunload", { cancelable: true }))`,
+    );
+  const control = (down: boolean) =>
+    cdp("Input.dispatchKeyEvent", {
+      type: down ? "rawKeyDown" : "keyUp",
+      key: "Control",
+      code: "ControlLeft",
+      windowsVirtualKeyCode: 17,
+      modifiers: down ? 2 : 0,
+    });
+  expect(await asks()).toBe(false);
+  await control(true);
+  expect(await asks()).toBe(true);
+  await control(false);
+  expect(await asks()).toBe(false);
+  await press("C-x h");
+  await press("C-d");
+  await press("ESC");
+  await control(true);
+  expect(await asks()).toBe(false);
+  await control(false);
 });
 
 test("RET in the keys field sends the keys of a blocked agent, C-g there closes the panel, and a focused panel button keeps RET", async () => {

@@ -163,7 +163,17 @@ export const EDITING = {
     { name: "delete-char", label: "Delete the next character", keys: ["C-d"] },
     { name: "kill-line", label: "Kill to the end of the line", keys: ["C-k"] },
     { name: "kill-word", label: "Kill to the end of the word", keys: ["M-d"] },
-    { name: "yank", label: "Insert the last killed text", keys: ["C-y"] },
+    { name: "kill-region", label: "Kill the selected text", keys: ["C-w"] },
+    {
+      name: "kill-ring-save",
+      label: "Copy the selected text",
+      keys: ["M-w"],
+    },
+    {
+      name: "yank",
+      label: "Insert the last killed or copied text",
+      keys: ["C-y"],
+    },
     { name: "select-all", label: "Select all text", keys: ["C-x h"] },
   ],
 } as const satisfies Section;

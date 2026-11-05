@@ -159,6 +159,8 @@ keys:
     delete-char: [C-d]
     kill-line: [C-k]
     kill-word: [M-d]
+    kill-region: [C-w]
+    kill-ring-save: [M-w]
     yank: [C-y]
     select-all: [C-x h]
   # An agent's conversation page, also a closed agent's at /closed/<id> and a subagent's.
@@ -200,6 +202,8 @@ keys:
     delete-char: [C-d]
     kill-line: [C-k]
     kill-word: [M-d]
+    kill-region: [C-w]
+    kill-ring-save: [M-w]
     yank: [C-y]
     select-all: [C-x h]
   # The Recently closed page at /closed.
