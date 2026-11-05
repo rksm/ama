@@ -128,7 +128,12 @@ function groupBlocks(entries: Entry[]): (CallBlock | EntryBlock | RunBlock)[] {
  */
 export function localRewind(entries: Entry[], at: number): Of<"rewind"> {
   const end = Math.max(at, ...entries.map((e) => e.at));
-  return { kind: "rewind", after: at - 1, at: end + 1, n: 0, time: null };
+  // A rewind recorded on the prompt's own line, such as Claude's after a
+  // stop that cut the prompt before it, still drops what it dropped. The
+  // local range starts where that one does, or rewindRanges would skip it.
+  const own = entries.find((e) => e.kind === "rewind" && e.at === at);
+  const after = own?.kind === "rewind" ? own.after : at - 1;
+  return { kind: "rewind", after, at: end + 1, n: 0, time: null };
 }
 
 /** Whether a rewind dropped the entry at byte offset `at`: it folds. */

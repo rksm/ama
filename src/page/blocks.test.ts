@@ -245,3 +245,34 @@ test("a local rewind folds the loaded entries from the prompt on, until a record
     "prompt",
   ]);
 });
+
+test("a local rewind keeps what a rewind on the picked prompt's own line dropped", () => {
+  const kept = prompt();
+  const cut = prompt();
+  const picked = prompt();
+  // A stop before any output cut the prompt before the picked one: Claude
+  // records that on the picked prompt's line.
+  const recorded: Entry = {
+    at: picked.at,
+    n: 0,
+    time: null,
+    kind: "rewind",
+    after: kept.at,
+  };
+  const answer = reply();
+  const loaded = [kept, cut, recorded, picked, answer].sort(
+    (a, b) => a.at - b.at || a.n - b.n,
+  );
+  expect(shape(blocks(loaded))).toEqual([
+    "prompt",
+    "rewind(prompt)",
+    "prompt",
+    "reply",
+  ]);
+  const local = localRewind(loaded, picked.at);
+  expect(shape(blocks([...loaded, local]))).toEqual([
+    "prompt",
+    "rewind(prompt prompt reply)",
+  ]);
+  expect(dropped([...loaded, local], cut.at)).toBe(true);
+});
