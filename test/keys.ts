@@ -623,10 +623,12 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   await type("ab");
   await press("C-j");
   await type("abcdef");
+  const at = (start: number, end = start, direction = "forward") =>
+    js(
+      `document.querySelector("${PROMPT}").setSelectionRange(${start}, ${end}, "${direction}")`,
+    );
   const lineMoves = async () => {
     const seen: number[] = [];
-    const at = (n: number) =>
-      js(`document.querySelector("${PROMPT}").setSelectionRange(${n}, ${n})`);
     await at(2);
     for (const key of ["C-n", "C-n", "C-p", "C-p", "C-p"]) {
       await press(key);
@@ -651,10 +653,6 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   // C-w kills the selected text and M-w copies it. Both copy it to the
   // clipboard too, and C-y inserts it. A kill before the selection does not
   // add up with C-w. Without selected text, they do nothing.
-  const at = (start: number, end: number, direction = "forward") =>
-    js(
-      `document.querySelector("${PROMPT}").setSelectionRange(${start}, ${end}, "${direction}")`,
-    );
   await type("one two three");
   await at(0, 0);
   await press("M-d");
@@ -693,7 +691,7 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   expect(await asks()).toBe(true);
   await control(false);
   expect(await asks()).toBe(false);
-  // The browser's question takes the focus, and Control comes up there.
+  // Chrome's question takes the focus, and Control comes up there.
   await control(true);
   await js(`dispatchEvent(new Event("blur"))`);
   expect(await asks()).toBe(false);

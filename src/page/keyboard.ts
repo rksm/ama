@@ -637,8 +637,8 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
   };
   document.addEventListener("keydown", trackControl);
   document.addEventListener("keyup", trackControl);
-  // The browser's question takes the focus before Control comes up, and
-  // so does a key that leaves the tab, such as C-PgDn.
+  // Chrome's question takes the focus before Control comes up, and so
+  // does a key that leaves the tab, such as C-PgDn.
   addEventListener("blur", () => {
     control = false;
   });
