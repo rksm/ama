@@ -3,6 +3,7 @@
 // set by hand, the refreshes, and the closed agents.
 
 import type { Server } from "bun";
+import { writeReply } from "../ai/reply.ts";
 import * as transcripts from "../conversation/read.ts";
 import { listSubagents } from "../conversation/subagents.ts";
 import * as herdr from "../herdr/client.ts";
@@ -58,6 +59,7 @@ import {
   SummariesOff,
   UnknownTarget,
 } from "./refresh.ts";
+import { type ReplyWriter, recommendReply } from "./reply.ts";
 import { loadSaved, savedFile, saver } from "./saved.ts";
 import {
   type Change,
@@ -81,6 +83,8 @@ export interface DashboardOptions {
   editor?: string;
   /** Asks an agent's program for its models and commands. Tests pass a stand-in, so no agent program runs. */
   askProgram?: ProgramAsker;
+  /** Writes a recommended reply with Claude. Tests pass a stand-in, so no Claude runs. */
+  writeReply?: ReplyWriter;
 }
 
 export async function startDashboard(options: DashboardOptions) {
@@ -127,6 +131,7 @@ export async function startDashboard(options: DashboardOptions) {
     closed,
     editor: options.editor,
     askProgram: options.askProgram,
+    writeReply: options.writeReply,
   });
 
   return {
@@ -166,6 +171,7 @@ export interface ServeOptions {
   waitMs?: number;
   editor?: string;
   askProgram?: ProgramAsker;
+  writeReply?: ReplyWriter;
 }
 
 /**
@@ -189,6 +195,7 @@ export function serve(options: ServeOptions): Server<undefined> {
   } = options;
   const waitMs = options.waitMs ?? WAIT_MS;
   const ask = options.askProgram ?? askProgram;
+  const write = options.writeReply ?? writeReply;
   const closedEntry = (
     req: Request & { params: { id: string; action?: string } },
     server: Server<undefined>,
@@ -241,7 +248,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/agents/:machine/:pane/subagents/:id/:action": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         handleSubagentRequest(req, req.params, store, targets, conversations),
-      // Bun picks these routes over the one above for /prompt, /answer, /commands, /models, /model, and /status.
+      // Bun picks these routes over the one above for /prompt, /answer, /reply, /commands, /models, /model, and /status.
       "/api/agents/:machine/:pane/prompt": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
@@ -250,6 +257,10 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         answerQuestion(req, server, req.params, store, targets, actions),
+      "/api/agents/:machine/:pane/reply": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        recommendReply(req, server, req.params, store, targets, write),
       "/api/agents/:machine/:pane/commands": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         answerCommands(req, server, req.params, store, targets, ask),

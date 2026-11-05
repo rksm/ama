@@ -460,6 +460,30 @@ test("a slash at the start of the prompt or after a space lists the agent's comm
   );
 });
 
+test("C-c C-r and the button above Send insert a recommended reply at the cursor", async () => {
+  const box = "#dock textarea";
+  const prompt = () => js<string>(`document.querySelector("${box}").value`);
+  await press("RET");
+  await type("ab");
+  await js(`document.querySelector("${box}").setSelectionRange(1, 1)`);
+  await press("C-c C-r");
+  // The stand-in in test/browser.ts names what it got: the transcript and the draft.
+  const reply = "reply(transcript: ab)";
+  await waitFor(
+    async () => (await prompt()) === `a${reply}b`,
+    "the reply at the cursor",
+  );
+  // The cursor follows the reply, as after a paste.
+  expect(
+    await js<number>(`document.querySelector("${box}").selectionStart`),
+  ).toBe(1 + reply.length);
+  await js(`document.querySelector("#dock .recommend").click()`);
+  await waitFor(
+    async () => (await prompt()) === `a${reply}reply(transcript: a${reply}b)b`,
+    "the button's reply",
+  );
+});
+
 test("PgUp and PgDn in the prompt box scroll the conversation, and the focus and the selection stay", async () => {
   const keys = await blocks();
   await press("RET");

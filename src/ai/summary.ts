@@ -270,9 +270,21 @@ ${text}
 -----`;
 }
 
+/**
+ * The server's environment without HERDR_* variables, for a model run.
+ * Without them, Herdr's agent hooks cannot report the run as an agent of the
+ * pane the server runs in.
+ */
+export function envWithoutHerdr(): Record<string, string | undefined> {
+  return Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !name.startsWith("HERDR_")),
+  );
+}
+
 const CODEX_TIMEOUT_MS = 180_000;
 
-async function runCodex(
+/** Runs an isolated `codex exec` and returns its answer, which `schema` shapes. */
+export async function runCodex(
   prompt: string,
   schema: object,
   codex: CodexOptions,
@@ -281,13 +293,7 @@ async function runCodex(
   const dir = await mkdtemp(join(tmpdir(), "herdr-dashboard-codex-"));
   try {
     await Bun.write(join(dir, "schema.json"), JSON.stringify(schema));
-    // Without HERDR_* variables, Herdr's agent hooks cannot report this run
-    // as an agent of the pane the server runs in.
-    const env = Object.fromEntries(
-      Object.entries(process.env).filter(
-        ([name]) => !name.startsWith("HERDR_"),
-      ),
-    );
+    const env = envWithoutHerdr();
     const proc = Bun.spawn(
       [
         "codex",

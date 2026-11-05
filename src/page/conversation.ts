@@ -1013,6 +1013,7 @@ const agentPanel = createAgentPanel({
     }
   },
   maxHeight: savedPromptMaxHeight(),
+  recommendButton: true,
 });
 byId("dock").append(agentPanel.node);
 // A closed agent and a subagent take no prompts.
@@ -1507,6 +1508,7 @@ const RUN: Run<typeof CONVERSATION> = {
   edit: () => {
     if (!agentPanel.edit()) cancel();
   },
+  "generate-recommended-reply": () => agentPanel.recommendReply(),
 };
 
 startKeys({

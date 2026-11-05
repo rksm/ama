@@ -843,6 +843,20 @@ tr.group .error {
   background: var(--accent);
   border-color: var(--accent);
 }
+/* Above Send on the conversation page: inserts a recommended reply (agent-panel.ts). */
+.agent-panel .recommend {
+  position: absolute;
+  right: 6px;
+  bottom: 32px;
+  z-index: 2;
+  padding: 0;
+  border-radius: 50%;
+}
+@media (pointer: coarse) {
+  .agent-panel .recommend {
+    bottom: 54px;
+  }
+}
 /* A prompt went out: the button shows a check for a moment (agent-panel.ts). */
 .agent-panel .send.sent {
   background: var(--done);

@@ -84,6 +84,39 @@ test("a bad summaries value is refused with each problem", () => {
   );
 });
 
+test("the reply section sets the harness, the model, the effort, and the prompt", () => {
+  const text =
+    "reply:\n  harness: pi\n  model: anthropic/claude-haiku-4-5\n  effort: off\n  prompt: |\n    Answer in German.\n    Keep it short.\n";
+  expect(parseConfig(text).reply).toEqual({
+    harness: "pi",
+    model: "anthropic/claude-haiku-4-5",
+    effort: "off",
+    prompt: "Answer in German.\nKeep it short.",
+  });
+  // A missing key keeps its default.
+  expect(parseConfig("reply:\n  effort: high\n").reply).toEqual({
+    ...DEFAULT_CONFIG.reply,
+    effort: "high",
+  });
+  expect(parseConfig("reply:\n").reply).toEqual(DEFAULT_CONFIG.reply);
+});
+
+test("a bad reply value is refused with each problem, and the effort must fit the harness", () => {
+  expect(() =>
+    parseConfig(
+      "reply:\n  harness: grok\n  model: ''\n  prompt: 3\n  fast: true\n",
+    ),
+  ).toThrow(
+    'reply.harness must be claude, codex, pi, not "grok"; reply.model must be text; reply.prompt must be text; unknown key "reply.fast"',
+  );
+  // Claude's default effort, medium, is one that Codex takes too, but "none" is not Claude's.
+  expect(parseConfig("reply:\n  harness: codex\n").reply.effort).toBe("medium");
+  expect(() => parseConfig("reply:\n  effort: none\n")).toThrow(
+    'reply.effort must be low, medium, high, xhigh, max for claude, not "none"',
+  );
+  expect(() => parseConfig("reply: claude\n")).toThrow("reply must hold keys");
+});
+
 test("the auto-summaries section sets the switch at start and the three times in seconds", () => {
   expect(DEFAULT_CONFIG.autoSummaries).toEqual({
     onAtStart: false,

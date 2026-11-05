@@ -7,7 +7,9 @@
 // its text with the Markdown styled, so it keeps a textarea's typing, undo,
 // and keys. The page's panel keys, such as RET, send through send() (see
 // keyboard.ts), and C-g opens the prompt in $EDITOR on the server's machine
-// through edit().
+// through edit(). On the conversation page, C-c C-r and a button above Send
+// insert a recommended reply at the cursor, as a paste does
+// (recommendReply()).
 // A "/" or "$" in the box completes the agent's commands (command-menu.ts).
 // Images pasted or dropped into the box show as thumbnails above it, stay
 // with the draft in IndexedDB, and go with the prompt.
@@ -57,6 +59,7 @@ const PAGE_THEME = {
   },
 };
 const LINE_HEIGHT = 1.45;
+const RECOMMEND = "Insert a recommended reply";
 /** The echo area's text while the prompt is open in $EDITOR. A send repeats it. */
 const EDITING =
   "The prompt is open in your editor. Close it there to bring it back.";
@@ -230,6 +233,11 @@ export interface AgentPanel {
    * takes the edited text. Returns whether the prompt form shows.
    */
   edit(): boolean;
+  /**
+   * Asks a model for a reply to the agent, from its summary, the end of its
+   * conversation, and the prompt box's text, and inserts it at the cursor.
+   */
+  recommendReply(): void;
   /** Sets the tallest the prompt box grows, in percent of the window's height. */
   setMaxHeight(percent: number): void;
 }
@@ -241,6 +249,8 @@ export function createAgentPanel(options: {
   onPrompt?: (prompt: Prompt, error: Promise<string | undefined>) => void;
   /** The tallest the prompt box grows, in percent of the window's height: config.yaml's prompt-max-height. */
   maxHeight: number;
+  /** Shows the button for recommendReply() above Send. */
+  recommendButton?: boolean;
 }): AgentPanel {
   const node = document.createElement("div");
   node.className = "agent-panel";
@@ -274,6 +284,7 @@ export function createAgentPanel(options: {
       <div class="prompt-images"></div>
       <div class="prompt-box">
         <div class="prompt-editor"></div>
+        ${options.recommendButton ? `<button type="button" class="icon recommend" title="${RECOMMEND}" aria-label="${RECOMMEND}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.spark}</svg></button>` : ""}
         <button type="submit" class="icon send" title="Send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.send}</svg></button>
       </div>
     </form>
@@ -286,6 +297,8 @@ export function createAgentPanel(options: {
   const keysInput = part<HTMLInputElement>("form.keys-form input");
   const promptForm = part<HTMLFormElement>("form.prompt-form");
   const sendButton = part<HTMLButtonElement>("button.send");
+  const recommendButton =
+    node.querySelector<HTMLButtonElement>("button.recommend");
   const imageRow = part("div.prompt-images");
   const result = part("p.result");
   const showQuestion = part<HTMLButtonElement>("button.show-question");
@@ -323,6 +336,8 @@ export function createAgentPanel(options: {
   let maxHeight = options.maxHeight;
   /** The agent whose prompt is open in the editor. Its box is read-only meanwhile. */
   let editing: string | null = null;
+  /** A recommended reply is on its way. */
+  let recommending = false;
 
   const agentKey = () => (agent ? `${agent.machine}/${agent.pane}` : "");
 
@@ -339,8 +354,12 @@ export function createAgentPanel(options: {
     lineHeight: LINE_HEIGHT,
     padding: `${padding}px ${touch ? 56 : 34}px ${padding}px ${padding + 2}px`,
     autoResize: true,
-    // Three lines.
-    minHeight: `${3 * fontSize * LINE_HEIGHT + 2 * padding}px`,
+    // Three lines, or the two buttons on top of each other, 6 px from the
+    // box's edges and 4 px apart (style.css).
+    minHeight: `${Math.max(
+      3 * fontSize * LINE_HEIGHT + 2 * padding,
+      recommendButton ? 2 * (touch ? 44 : 22) + 4 + 2 * 6 : 0,
+    )}px`,
     placeholder: "Prompt for this agent.",
     // RET sends, so it does not continue a list. newline() does.
     smartLists: false,
@@ -594,6 +613,42 @@ export function createAgentPanel(options: {
     showResult(key, pane, reply.error, "");
   }
 
+  async function recommendReply(): Promise<void> {
+    const key = agentKey();
+    if (editing === key) return echo(EDITING, true);
+    if (!agent || recommending) return;
+    const { machine, pane } = agent;
+    recommending = true;
+    if (recommendButton) recommendButton.disabled = true;
+    result.textContent = "Writing a reply…";
+    let reply: { text?: string; error?: string };
+    try {
+      reply = await postJson(agentUrl(machine, pane, "reply"), {
+        draft: promptBox.value,
+      });
+    } catch (err) {
+      reply = { error: err instanceof Error ? err.message : String(err) };
+    }
+    recommending = false;
+    if (recommendButton) recommendButton.disabled = false;
+    if (agentKey() !== key) return;
+    if (reply.text === undefined) {
+      result.textContent = `No reply: ${reply.error}`;
+    } else if (promptForm.hidden || editing === key) {
+      result.textContent = `The prompt box closed before the reply came: ${reply.text}`;
+    } else {
+      result.textContent = "";
+      // The box keeps its cursor over the focus, and a draft that open()
+      // loaded stays unselected, so the reply replaces nothing. insertText
+      // keeps the undo history and sends the input event that OverType
+      // redraws and saves the draft on.
+      selectDraft = false;
+      promptBox.focus();
+      document.execCommand("insertText", false, reply.text);
+    }
+  }
+  recommendButton?.addEventListener("click", () => void recommendReply());
+
   let sentTimer: ReturnType<typeof setTimeout> | undefined;
   /**
    * Shows a sent prompt as a check on the Send button for two seconds, so
@@ -718,6 +773,10 @@ export function createAgentPanel(options: {
       if (promptForm.hidden) return false;
       if (agent && !editing) void editPrompt(agent.pane);
       return true;
+    },
+    recommendReply() {
+      if (promptForm.hidden) echo("The agent takes no prompt now");
+      else void recommendReply();
     },
     setMaxHeight(percent) {
       maxHeight = percent;
