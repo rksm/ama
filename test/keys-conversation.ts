@@ -697,7 +697,7 @@ test("w copies the selected block's text, and loads a clipped text in full first
   await untilClipboard(FIRST);
 });
 
-test("e asks before it rewinds to the selected prompt: ESC and C-g cancel, a failed rewind shows the server's error, and a rewind fills the prompt box and folds", async () => {
+test("e asks before it rewinds to the selected prompt: ESC, C-g, and n cancel, y confirms, a failed rewind shows the server's error, and a rewind fills the prompt box and folds", async () => {
   const PROMPT_BLOCK = 3;
   const DIALOG = "rewind-dialog";
   const buttonShows = (index: number) =>
@@ -745,6 +745,14 @@ test("e asks before it rewinds to the selected prompt: ESC and C-g cancel, a fai
   await press("C-g");
   await until(`!document.getElementById("${DIALOG}").open`);
 
+  await press("e");
+  await until(`document.getElementById("${DIALOG}").open`);
+  await press("n");
+  await until(`!document.getElementById("${DIALOG}").open`);
+  expect(
+    await js<string>(`document.querySelector("#dock textarea").value`),
+  ).toBe("");
+
   // The button opens the dialog too.
   await js(`document.querySelectorAll("#entries .rewind")[1].click()`);
   await until(`document.getElementById("${DIALOG}").open`);
@@ -780,9 +788,10 @@ test("e asks before it rewinds to the selected prompt: ESC and C-g cancel, a fai
         ? Promise.resolve(Response.json({ text: "Second prompt.", box: "typed in Herdr", files: false }))
         : real(url, init);
   })()`);
+  // y confirms, as in the overview's Close dialog.
   await press("e");
   await until(`document.getElementById("${DIALOG}").open`);
-  await js(`document.querySelector("#${DIALOG} button[value=rewind]").click()`);
+  await press("y");
   await until(
     `document.querySelector("#dock textarea").value === "Second prompt.\\n\\ntyped in Herdr"`,
   );

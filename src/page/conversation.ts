@@ -1748,12 +1748,16 @@ startKeys({
   run: RUN,
   items: BLOCKS,
   panel: byId("dock"),
-  // The Rewind dialog: C-g cancels, as ESC does.
+  // The Rewind dialog, as the overview's Close dialog: y confirms, n and
+  // C-g cancel, as ESC does.
   dialogKey: (name) => {
-    if (name !== "C-g" || !rewindDialog.open) return false;
-    rewindDialog.close("cancel");
-    return true;
+    if (!rewindDialog.open) return false;
+    const answer =
+      name === "y" ? "rewind" : name === "n" || name === "C-g" ? "cancel" : "";
+    if (answer) rewindDialog.close(answer);
+    return answer !== "";
   },
+  helpNote: "In the Rewind dialog, y confirms and n cancels.",
 });
 // The page does not follow config.yaml live: it takes the keys that the
 // overview saw last.
