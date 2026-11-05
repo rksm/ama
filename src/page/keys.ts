@@ -328,6 +328,11 @@ export const OVERVIEW = [
         keys: ["C-j", "S-RET"],
       },
       {
+        name: "kill-line",
+        label: "Delete to the end of the line",
+        keys: ["C-k"],
+      },
+      {
         name: "edit",
         label: "Edit the prompt in $EDITOR, on the server's machine",
         keys: ["C-g"],
@@ -449,6 +454,11 @@ export const CONVERSATION = [
         name: "newline",
         label: "Start a new line in the prompt",
         keys: ["C-j", "S-RET"],
+      },
+      {
+        name: "kill-line",
+        label: "Delete to the end of the line",
+        keys: ["C-k"],
       },
       {
         name: "edit",

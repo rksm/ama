@@ -132,6 +132,11 @@ export interface AgentPanel {
   /** Starts a new line in the prompt box, if it has the focus. */
   newline(): void;
   /**
+   * Deletes from the cursor to the end of its line in the focused text
+   * field, or at the end of a line its line break, as Emacs's C-k.
+   */
+  killLine(): void;
+  /**
    * Opens the prompt in $EDITOR on the server's machine, while the prompt
    * form shows. The box stays read-only until the editor exits, and then
    * takes the edited text. Returns whether the prompt form shows.
@@ -513,6 +518,22 @@ export function createAgentPanel(options: {
       // insertText keeps the box's undo history, which setting the value
       // would lose. It also sends the input event that OverType redraws on.
       document.execCommand("insertText", false, "\n");
+    },
+    killLine() {
+      const field = document.activeElement;
+      const text =
+        field instanceof HTMLTextAreaElement ||
+        field instanceof HTMLInputElement;
+      // Some inputs, such as checkboxes, have no cursor.
+      if (!text || field.selectionStart === null) return;
+      const { value, selectionStart: start, selectionEnd } = field;
+      const lineEnd = value.indexOf("\n", selectionEnd ?? start);
+      let end = lineEnd === -1 ? value.length : lineEnd;
+      if (end === start && end < value.length) end++;
+      if (end === start) return;
+      // As in newline(), the delete keeps the undo history and redraws.
+      field.setSelectionRange(start, end);
+      document.execCommand("delete");
     },
     edit() {
       if (promptForm.hidden) return false;

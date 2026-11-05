@@ -1434,6 +1434,7 @@ const RUN: Run<typeof OVERVIEW> = {
 
   send: () => agentPanel.send(),
   newline: () => agentPanel.newline(),
+  "kill-line": () => agentPanel.killLine(),
   // C-g leaves the keys field of the answer view, as cancel does elsewhere.
   edit: () => {
     if (!agentPanel.edit()) cancel();
