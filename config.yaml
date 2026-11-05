@@ -115,10 +115,13 @@ keys:
     cancel: [C-g, ESC]
     send: [RET, C-RET, s-RET, C-c C-c]
     newline: [C-j, S-RET]
-    kill-line: [C-k]
     edit: [C-g]
     next-agent: [M-n]
     previous-agent: [M-p]
+    beginning-of-line: [C-a]
+    end-of-line: [C-e]
+    kill-line: [C-k]
+    select-all: [C-x h]
   # An agent's conversation page, also a closed agent's at /closed/<id> and a subagent's.
   conversation:
     next-block: [n, C-n, ↓]
@@ -142,10 +145,13 @@ keys:
     cancel: [C-g, ESC]
     send: [RET, C-RET, s-RET, C-c C-c]
     newline: [C-j, S-RET]
-    kill-line: [C-k]
     edit: [C-g]
     scroll-down: [PgDn]
     scroll-up: [PgUp]
+    beginning-of-line: [C-a]
+    end-of-line: [C-e]
+    kill-line: [C-k]
+    select-all: [C-x h]
   # The Recently closed page at /closed.
   closed:
     next-row: [n, C-n, ↓]

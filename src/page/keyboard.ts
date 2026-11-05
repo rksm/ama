@@ -13,6 +13,7 @@ import { esc } from "./html.ts";
 import {
   type Commands,
   type Context,
+  type EDITING,
   type KeyConfig,
   keepSelection,
   keyName,
@@ -301,6 +302,55 @@ function hasSelectedText(): boolean {
   return !(document.getSelection()?.isCollapsed ?? true);
 }
 
+/** The focused text field with a cursor, and its text and selection. */
+function cursorField() {
+  const field = document.activeElement;
+  const text =
+    field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement;
+  // Some inputs, such as checkboxes, have no cursor.
+  if (!text || field.selectionStart === null || field.selectionEnd === null)
+    return null;
+  const { value, selectionStart: start, selectionEnd: end } = field;
+  return { field, value, start, end };
+}
+
+/** The end of the line that holds the index, before its line break. */
+function lineEnd(value: string, index: number): number {
+  const end = value.indexOf("\n", index);
+  return end === -1 ? value.length : end;
+}
+
+/**
+ * The commands of EDITING, as in Emacs. Lines are the text's lines, not the
+ * wrapped ones on screen. The edits go through execCommand, which keeps the
+ * field's undo history and sends the input event that OverType redraws on.
+ */
+const editing: Record<Commands<[typeof EDITING]>, () => void> = {
+  "beginning-of-line": () => {
+    const at = cursorField();
+    if (!at) return;
+    const start = at.value.slice(0, at.start).lastIndexOf("\n") + 1;
+    at.field.setSelectionRange(start, start);
+  },
+  "end-of-line": () => {
+    const at = cursorField();
+    if (!at) return;
+    const end = lineEnd(at.value, at.end);
+    at.field.setSelectionRange(end, end);
+  },
+  // At the end of a line, it deletes the line break.
+  "kill-line": () => {
+    const at = cursorField();
+    if (!at) return;
+    let end = lineEnd(at.value, at.end);
+    if (end === at.start && end < at.value.length) end++;
+    if (end === at.start) return;
+    at.field.setSelectionRange(at.start, end);
+    document.execCommand("delete");
+  },
+  "select-all": () => cursorField()?.field.select(),
+};
+
 /** The page's table as startKeys got it. */
 let defaults: Table = [];
 /** The page's table with config.yaml's keys (see bindKeys). */
@@ -340,6 +390,7 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
     },
     // The lookup keeps C-u pending for the command after it, so it never runs.
     "prefix-argument": () => {},
+    ...editing,
   };
   runCancel = shared.cancel;
   // The bound table has the same command names as the page's table.
@@ -413,8 +464,11 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
     const item = document.activeElement?.closest<HTMLElement>(itemSelector);
     if (item) select(item.dataset.key);
     if (!pending.length) {
-      // C-c copies selected text. Only without a selection does it start C-c C-c.
+      // C-c copies selected text, and C-x cuts it in a text field. Only
+      // without a selection do they start C-c C-c and C-x h.
       if (name === "C-c" && hasSelectedText()) return;
+      const field = isTextField(document.activeElement);
+      if (name === "C-x" && field && hasSelectedText()) return;
       // A focused button, link, or checkbox, in the list or the panel, keeps
       // these keys, so the keyboard can still press it and move on from it.
       // A text field is no such control: in the panel, RET sends.

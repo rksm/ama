@@ -447,7 +447,7 @@ test("Back from the conversation page selects the row again, and scrolls to wher
   }
 });
 
-test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send a prompt, C-j and S-RET start a new line and continue a list, C-b makes no bold, and C-k kills a line", async () => {
+test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send a prompt, C-j and S-RET start a new line and continue a list, C-b makes no bold, and the Emacs keys edit", async () => {
   await js(`getSelection().selectAllChildren(document.querySelector("h1"))`);
   expect(await prevented("C-c")).toBe(false);
 
@@ -494,10 +494,29 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   expect(await value()).toBe("third\n\n- item\n- ");
   await press("C-k");
   expect(await value()).toBe("third\n- item\n- ");
+  // C-e and C-a move to the end and the start of the line, and C-x h
+  // selects all.
+  const selection = () =>
+    js<number[]>(
+      `[document.querySelector("${PROMPT}")].flatMap((f) => [f.selectionStart, f.selectionEnd])`,
+    );
+  await press("C-e");
+  expect(await selection()).toEqual([12, 12]);
+  await press("C-a");
+  expect(await selection()).toEqual([6, 6]);
+  await press("C-x h");
+  expect(await selection()).toEqual([0, 15]);
+  await press("<right>");
   await press("RET");
   // The box empties once the prompt went out.
   await waitFor(async () => (await value()) === "", "the third prompt", 3_000);
   expect(await text(RESULT)).toBe("");
+
+  // With selected text, C-x cuts, as in any text field.
+  await type("cut");
+  await js(`document.querySelector("${PROMPT}").select()`);
+  expect(await prevented("C-x")).toBe(false);
+  expect(await value()).toBe("");
 });
 
 test("RET in the keys field sends the keys of a blocked agent, C-g there closes the panel, and a focused panel button keeps RET", async () => {

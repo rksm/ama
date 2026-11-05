@@ -97,7 +97,12 @@ export type Commands<T extends Table> = T[number]["commands"][number]["name"];
  * by holding HELP and EVERYWHERE. A table that holds a "prefix-argument"
  * command, as the overview's does, has C-u.
  */
-export type SharedCommand = "help" | "palette" | "cancel" | "prefix-argument";
+export type SharedCommand =
+  | "help"
+  | "palette"
+  | "cancel"
+  | "prefix-argument"
+  | Commands<[typeof EDITING]>;
 
 export const HELP = {
   name: "help",
@@ -115,6 +120,33 @@ export const EVERYWHERE = {
       label: "Cancel: a pending key, the panel, or the text field",
       keys: ["C-g", "ESC"],
     },
+  ],
+} as const satisfies Section;
+
+/**
+ * Emacs keys in the agent panel's text fields, on the pages with a panel.
+ * Chrome ignores the GTK Emacs key theme (see docs/keys.org).
+ */
+export const EDITING = {
+  title: "Editing text in the panel",
+  context: "panel",
+  commands: [
+    {
+      name: "beginning-of-line",
+      label: "Move to the start of the line",
+      keys: ["C-a"],
+    },
+    {
+      name: "end-of-line",
+      label: "Move to the end of the line",
+      keys: ["C-e"],
+    },
+    {
+      name: "kill-line",
+      label: "Delete to the end of the line",
+      keys: ["C-k"],
+    },
+    { name: "select-all", label: "Select all text", keys: ["C-x h"] },
   ],
 } as const satisfies Section;
 
@@ -328,11 +360,6 @@ export const OVERVIEW = [
         keys: ["C-j", "S-RET"],
       },
       {
-        name: "kill-line",
-        label: "Delete to the end of the line",
-        keys: ["C-k"],
-      },
-      {
         name: "edit",
         label: "Edit the prompt in $EDITOR, on the server's machine",
         keys: ["C-g"],
@@ -341,6 +368,7 @@ export const OVERVIEW = [
       { name: "previous-agent", label: "Previous agent", keys: ["M-p"] },
     ],
   },
+  EDITING,
 ] as const satisfies Table;
 
 /** The conversation page's bindings. See BRIEF.org, "Keyboard". */
@@ -456,11 +484,6 @@ export const CONVERSATION = [
         keys: ["C-j", "S-RET"],
       },
       {
-        name: "kill-line",
-        label: "Delete to the end of the line",
-        keys: ["C-k"],
-      },
-      {
         name: "edit",
         label: "Edit the prompt in $EDITOR, on the server's machine",
         keys: ["C-g"],
@@ -477,6 +500,7 @@ export const CONVERSATION = [
       },
     ],
   },
+  EDITING,
 ] as const satisfies Table;
 
 /**
