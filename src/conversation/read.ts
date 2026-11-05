@@ -200,6 +200,7 @@ type BranchNode = {
   parent: string | null;
   candidate: boolean;
   significant: boolean;
+  startsConversation?: boolean;
 };
 
 /** Claude user lines without tool results, and Pi tree lines, can start branches. */
@@ -227,6 +228,12 @@ function branchNode(
   return {
     id: l.uuid,
     parent: l.parentUuid,
+    startsConversation:
+      (l.turnPosition as { promptIndex?: unknown } | undefined)?.promptIndex ===
+        1 &&
+      !l.isCompactSummary &&
+      !l.logicalParentUuid &&
+      items.some((i) => i.kind === "prompt" && !i.queued),
     candidate:
       l.type === "user" &&
       !l.isCompactSummary &&
@@ -295,7 +302,10 @@ async function branchReader(
   let checkedPrevious = false;
   const offsets = new Map<string, number>();
   let previousLine: unknown;
+  let firstPrompt: number | undefined;
+  let includesStart = false;
   return async (at: number, text: string, bytes: number) => {
+    includesStart ||= at === file.base;
     const parsed = parseLine(file.parse, at, text, bytes, previousLine);
     previousLine = parsed.line;
     const node = branchNode(file.format, parsed.line, parsed.entries);
@@ -338,6 +348,39 @@ async function branchReader(
           }
         }
         if (parent !== undefined && parent < previous.at) after = parent;
+      }
+      // Claude can restart at prompt 1 while keeping the old parent chain.
+      // Find the original prompt even when it lies before this read window.
+      if (node.startsConversation && after === undefined) {
+        if (firstPrompt === undefined) {
+          firstPrompt = at;
+          const found = includesStart
+            ? null
+            : await runScript(
+                `${sourceScript(file)}\nbytes "$base" ${at - file.base} | LC_ALL=C grep -a -b -E '"promptIndex"[[:space:]]*:[[:space:]]*1[[:space:]]*[,}]' | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
+                ssh,
+                signal,
+              );
+          for (const row of (found ?? "").split("\n")) {
+            const colon = row.indexOf(":");
+            const offset = file.base + Number(row.slice(0, colon));
+            const prior = parseLine(
+              file.parse,
+              offset,
+              row.slice(colon + 1),
+              0,
+              undefined,
+            );
+            if (
+              branchNode(file.format, prior.line, prior.items)
+                ?.startsConversation
+            ) {
+              firstPrompt = offset;
+              break;
+            }
+          }
+        }
+        if (firstPrompt < at) after = firstPrompt - 1;
       }
       offsets.set(node.id, at);
       if (node.significant) previous = { node, at };

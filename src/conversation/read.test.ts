@@ -571,12 +571,91 @@ test("Claude rewinds to a local command, across a window and bookkeeping", async
   }
 });
 
+test("Claude prompt 1 restarts the conversation even with an unbroken parent chain", async () => {
+  const prompt = (
+    uuid: string,
+    parentUuid: string | null,
+    promptIndex: number,
+  ) =>
+    json({
+      type: "user",
+      uuid,
+      parentUuid,
+      turnPosition: { promptIndex, turnIndex: promptIndex },
+      message: { content: uuid },
+    });
+  const { path, offsets, end } = await transcript("claude-first-prompt.jsonl", [
+    json({ type: "file-history-snapshot" }),
+    prompt("first", null, 1),
+    json({
+      type: "assistant",
+      uuid: "reply1",
+      parentUuid: "first",
+      message: { content: "Old reply" },
+    }),
+    // The original prompt lies outside both the page and summary windows.
+    json({ type: "bookkeeping", padding: "x".repeat(9_000_000) }),
+    prompt("second", "reply1", 2),
+    json({
+      type: "assistant",
+      uuid: "reply2",
+      parentUuid: "second",
+      message: { content: "Old reply" },
+    }),
+    json({
+      type: "system",
+      subtype: "turn_duration",
+      uuid: "duration",
+      parentUuid: "reply2",
+    }),
+    json({ type: "file-history-snapshot" }),
+  ]);
+  const agent: Agent = {
+    agent_session: { agent: "claude", kind: "path", value: path },
+  };
+  expect(
+    (await newestPage(agent, machine))?.entries.filter(
+      (e) => e.kind === "rewind",
+    ),
+  ).toEqual([]);
+  const arrived: Entry[] = [];
+  const follower = follow(agent, machine, end, (items) =>
+    arrived.push(...items),
+  );
+  const expected = {
+    kind: "rewind",
+    at: end,
+    after: (offsets[1] ?? 0) - 1,
+    n: 0,
+  };
+  try {
+    await appendFile(path, `${prompt("replacement", "duration", 1)}\n`);
+    await until(() => arrived.length > 0);
+    expect(arrived[0]).toMatchObject(expected);
+    expect((await newestPage(agent, machine))?.entries).toContainEqual(
+      expect.objectContaining(expected),
+    );
+    expect((await lineEntries(agent, machine, end))?.[0]).toMatchObject(
+      expected,
+    );
+    const summary = await summaryItems(agent, machine);
+    expect(summary?.first).toMatchObject({ kind: "prompt", text: "first" });
+    expect(
+      summary?.recent.filter((i) => i.kind === "prompt" || i.kind === "reply"),
+    ).toMatchObject([{ kind: "prompt", text: "replacement" }]);
+  } finally {
+    follower.stop();
+    await follower.ended;
+  }
+});
+
 test("Claude queued prompts, notifications, compactions, and sidechains are not rewinds", async () => {
   const lines = [
     {
       type: "user",
       uuid: "prompt",
       parentUuid: null,
+      turnPosition: { promptIndex: 1, turnIndex: 1 },
       message: { content: "Task" },
     },
     {
@@ -600,6 +679,7 @@ test("Claude queued prompts, notifications, compactions, and sidechains are not 
       type: "user",
       uuid: "notice1",
       parentUuid: "reply",
+      turnPosition: { promptIndex: 1, turnIndex: 1 },
       message: { content: "<task-notification>Done</task-notification>" },
     },
     {
@@ -612,6 +692,7 @@ test("Claude queued prompts, notifications, compactions, and sidechains are not 
       type: "user",
       uuid: "side",
       parentUuid: "prompt",
+      turnPosition: { promptIndex: 1, turnIndex: 1 },
       isSidechain: true,
       message: { content: "Child task" },
     },
@@ -628,6 +709,7 @@ test("Claude queued prompts, notifications, compactions, and sidechains are not 
       uuid: "summary",
       parentUuid: null,
       isCompactSummary: true,
+      turnPosition: { promptIndex: 1, turnIndex: 1 },
       message: { content: "Summary" },
     },
     { type: "file-history-snapshot" },
@@ -635,6 +717,7 @@ test("Claude queued prompts, notifications, compactions, and sidechains are not 
       type: "user",
       uuid: "next",
       parentUuid: "summary",
+      turnPosition: { promptIndex: 2, turnIndex: 2 },
       message: { content: "Continue" },
     },
   ];
