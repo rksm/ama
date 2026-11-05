@@ -20,7 +20,7 @@ summaries:
   # The reasoning effort: none (no thinking), low, medium, or high.
   effort: low
   # Codex's fast mode, service_tier=fast.
-  fast: false
+  fast: true
 
 # The recommended reply that C-c C-r inserts into the conversation page's
 # prompt box. Each reply reads these settings as they are right then.
@@ -55,9 +55,9 @@ reply:
 auto-summaries:
   # Whether the switch is on when the server starts: true or false. The
   # server reads this one only at start.
-  on-at-start: false
+  on-at-start: true
   # An agent's summary runs this long after the agent starts or ends a turn.
-  delay: 30
+  delay: 5
   # A workspace's AI line runs once no automatic summary of its agents has
   # started for this long,
   line-quiet: 300
@@ -96,23 +96,23 @@ keys:
     group-header: [u]
     next-waiting: [N]
     previous-waiting: [P]
-    first-row: [M-<, Home]
-    last-row: [M->, End]
-    page-down: [C-v, PgDn]
-    page-up: [M-v, PgUp]
+    first-row: [M-<]
+    last-row: [M->]
+    page-down: [C-v]
+    page-up: [M-v]
     recenter: [C-l]
     toggle-fold: [TAB]
     toggle-fold-all: [S-TAB]
     fold: [←]
     unfold: [→]
-    open: [RET]
+    open: [C-RET]
     focus: [f]
     refresh: [r]
     status-needs_you: [S y]
     status-in_progress: [S i]
     status-done: [S d]
-    status-silenced: [S s]
-    mark-unread: [S u]
+    status-silenced: [S s, h]
+    mark-unread: [S u, C-M-u]
     new-agent: [a]
     new-workspace: [A]
     close: [k]
@@ -121,7 +121,7 @@ keys:
     copy-pane: [w]
     copy-session: [W]
     open-link: [o]
-    conversation: [v]
+    conversation: [RET]
     narrow: [C-x n s]
     widen: [C-x n w]
     refresh-all: [g]
@@ -162,10 +162,10 @@ keys:
   conversation:
     next-block: [n, C-n, ↓]
     previous-block: [p, C-p, ↑]
-    first-block: [M-<, Home]
-    last-block: [M->, End]
-    page-down: [C-v, PgDn]
-    page-up: [M-v, PgUp]
+    first-block: [M-<]
+    last-block: [M->]
+    page-down: [C-v]
+    page-up: [M-v]
     toggle-fold: [TAB]
     toggle-fold-all: [S-TAB]
     copy-block: [w]
@@ -173,7 +173,7 @@ keys:
     show-terminal: [t t]
     prompt: [RET]
     focus: [f]
-    back: [q]
+    back: [q, ESC, C-M-g]
     subagents: [s]
     open-link: [o]
     model: [m]
