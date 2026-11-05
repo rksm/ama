@@ -300,7 +300,44 @@ async function branchReader(
 ) {
   let previous: Awaited<ReturnType<typeof previousBranch>>;
   let checkedPrevious = false;
-  const offsets = new Map<string, number>();
+  const nodes = new Map<string, { at: number; node: BranchNode | null }>();
+  const findParent = async (id: string, before: number) => {
+    const known = nodes.get(id);
+    if (known) return known;
+    if (!/^[A-Za-z0-9_-]+$/.test(id)) return undefined;
+    const field = file.format === "claude" ? "uuid" : "id";
+    const pattern = `"${field}"[[:space:]]*:[[:space:]]*"${id}"`;
+    const found = await runScript(
+      `${sourceScript(file)}\nbytes 0 ${before} | LC_ALL=C grep -a -b -E ${shellQuote(pattern)} | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
+      ssh,
+      signal,
+    );
+    // lessismore: a parent above 1 MB cannot be verified after the
+    // line cap. Revisit when rewinds name such parents in real sessions.
+    for (const row of (found ?? "").split("\n")) {
+      const colon = row.indexOf(":");
+      const at = Number(row.slice(0, colon));
+      const parsed = parseLine(
+        file.parse,
+        at,
+        row.slice(colon + 1),
+        0,
+        undefined,
+      );
+      // A tool's input can contain a field with the same name.
+      if (
+        (parsed.line as Record<string, unknown> | undefined)?.[field] === id
+      ) {
+        const parent = {
+          at,
+          node: branchNode(file.format, parsed.line, parsed.entries),
+        };
+        nodes.set(id, parent);
+        return parent;
+      }
+    }
+    return undefined;
+  };
   let previousLine: unknown;
   let firstPrompt: number | undefined;
   let includesStart = false;
@@ -314,39 +351,13 @@ async function branchReader(
       if (node.candidate && !previous && !checkedPrevious) {
         previous = await previousBranch(file, from, ssh, signal);
         checkedPrevious = true;
-        if (previous) offsets.set(previous.node.id, previous.at);
+        if (previous) nodes.set(previous.node.id, previous);
       }
       if (node.candidate && previous && node.parent !== previous.node.id) {
-        let parent =
-          node.parent === null ? file.base - 1 : offsets.get(node.parent);
-        if (
-          parent === undefined &&
-          node.parent &&
-          /^[A-Za-z0-9_-]+$/.test(node.parent)
-        ) {
-          const field = file.format === "claude" ? "uuid" : "id";
-          const pattern = `"${field}"[[:space:]]*:[[:space:]]*"${node.parent}"`;
-          const found = await runScript(
-            `${sourceScript(file)}\nbytes 0 ${at} | LC_ALL=C grep -a -b -E ${shellQuote(pattern)} | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
-            ssh,
-            signal,
-          );
-          // lessismore: a parent above 1 MB cannot be verified after the
-          // line cap. Revisit when rewinds name such parents in real sessions.
-          for (const row of (found ?? "").split("\n")) {
-            const colon = row.indexOf(":");
-            try {
-              // A tool's input can contain a field with the same name.
-              const line = JSON.parse(row.slice(colon + 1));
-              if (line[field] === node.parent) {
-                parent = Number(row.slice(0, colon));
-                break;
-              }
-            } catch {
-              /* A cut or malformed line is not a parent. */
-            }
-          }
-        }
+        const parent =
+          node.parent === null
+            ? file.base - 1
+            : (await findParent(node.parent, at))?.at;
         if (parent !== undefined && parent < previous.at) after = parent;
       }
       // Claude can restart at prompt 1 while keeping the old parent chain.
@@ -372,7 +383,7 @@ async function branchReader(
               undefined,
             );
             if (
-              branchNode(file.format, prior.line, prior.items)
+              branchNode(file.format, prior.line, prior.entries)
                 ?.startsConversation
             ) {
               firstPrompt = offset;
@@ -380,9 +391,27 @@ async function branchReader(
             }
           }
         }
-        if (firstPrompt < at) after = firstPrompt - 1;
+        if (firstPrompt < at) {
+          // A local command may already have rewound the parent chain.
+          let parent = node.parent;
+          let before = at;
+          let alreadyRewound = parent === null;
+          while (parent !== null) {
+            const found = await findParent(parent, before);
+            if (!found || found.at >= before) break;
+            if (found.at < firstPrompt) {
+              alreadyRewound = true;
+              break;
+            }
+            if (!found.node || found.node.significant) break;
+            before = found.at;
+            parent = found.node.parent;
+            alreadyRewound = parent === null;
+          }
+          if (!alreadyRewound) after = firstPrompt - 1;
+        }
       }
-      offsets.set(node.id, at);
+      nodes.set(node.id, { at, node });
       if (node.significant) previous = { node, at };
     }
     if (after === undefined) return parsed;

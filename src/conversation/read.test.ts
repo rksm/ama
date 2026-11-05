@@ -649,6 +649,88 @@ test("Claude prompt 1 restarts the conversation even with an unbroken parent cha
   }
 });
 
+test("a local command after a Claude rewind stays on the active parent chain", async () => {
+  const { path, offsets, end } = await transcript(
+    "claude-command-after-rewind.jsonl",
+    [
+      json({
+        type: "system",
+        subtype: "local_command",
+        uuid: "base",
+        parentUuid: null,
+      }),
+      json({
+        type: "user",
+        uuid: "first",
+        parentUuid: "base",
+        turnPosition: { promptIndex: 1 },
+        message: { content: "Old task" },
+      }),
+      json({
+        type: "assistant",
+        uuid: "reply",
+        parentUuid: "first",
+        message: { content: "Old reply" },
+      }),
+      json({
+        type: "user",
+        uuid: "caveat",
+        parentUuid: "base",
+        isMeta: true,
+        message: {
+          content: "<local-command-caveat>Local command</local-command-caveat>",
+        },
+      }),
+      json({
+        type: "user",
+        uuid: "command",
+        parentUuid: "caveat",
+        message: { content: "<command-name>/model</command-name>" },
+      }),
+      json({
+        type: "user",
+        uuid: "output",
+        parentUuid: "command",
+        message: {
+          content: "<local-command-stdout>Model changed</local-command-stdout>",
+        },
+      }),
+    ],
+  );
+  const agent: Agent = {
+    agent_session: { agent: "claude", kind: "path", value: path },
+  };
+  const arrived: Entry[] = [];
+  const follower = follow(agent, machine, end, (entries) =>
+    arrived.push(...entries),
+  );
+  try {
+    await appendFile(
+      path,
+      `${json({ type: "user", uuid: "new", parentUuid: "output", turnPosition: { promptIndex: 1 }, message: { content: "New task" } })}\n`,
+    );
+    await until(() => arrived.length > 0);
+    // The follower and single-line read must find the chain outside their batch.
+    expect(arrived.map((e) => e.kind)).toEqual(["prompt"]);
+    expect(
+      (await lineEntries(agent, machine, end))?.map((e) => e.kind),
+    ).toEqual(["prompt"]);
+    const page = await newestPage(agent, machine);
+    expect(page?.entries.filter((e) => e.kind === "rewind")).toMatchObject([
+      { at: offsets[3], after: offsets[0] },
+    ]);
+    const ranges = rewindRanges(page?.entries ?? []);
+    expect(
+      page?.entries
+        .filter((e) => ranges.some((r) => r.after < e.at && e.at < r.at))
+        .map((e) => e.kind),
+    ).toEqual(["prompt", "reply"]);
+  } finally {
+    follower.stop();
+    await follower.ended;
+  }
+});
+
 test("Claude queued prompts, notifications, compactions, and sidechains are not rewinds", async () => {
   const lines = [
     {
