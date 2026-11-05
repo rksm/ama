@@ -141,7 +141,7 @@ The server empties the program's prompt box only when an ANSI read of the visibl
 
 Both routes take the checks of the other agent actions (~checkHost~, ~checkAction~, an agent that the page lists). Each runs at most one stop or rewind per agent at a time, and answers 409 to a second one. Long runs call ~server.timeout(req, 0)~.
 
-- ~POST stop {}~ :: Answers 409 unless Herdr says ~working~. Sends one =Esc= with ~agent.send_keys~, never =C-c=. Then it asks Herdr, not the store, until the agent no longer works, for 10 s at most. If the program's prompt box then holds text, the server empties it. Answers ~{ box: string | null }~: the box's text as the screen showed it, or null when the box was empty.
+- ~POST stop {}~ :: Answers 409 unless Herdr says ~working~. Sends one =Esc= with ~agent.send_keys~, never =C-c=. Then it asks Herdr, not the store, until the agent no longer works, for 10 s at most. If the agent still works then, it answers 409 with "the agent still works 10 s after Esc" and leaves the prompt box alone. Otherwise, if the program's prompt box holds text, the server empties it. Answers ~{ box: string | null }~: the box's text as the screen showed it, or null when the box was empty.
 - ~POST rewind {at, files}~ :: ~at~ is the byte offset of a prompt entry, as on the page. ~files~ is a boolean, and only Claude takes ~true~. The server reads that line and checks that it is a prompt of the agent's current session that no rewind dropped. A working agent gets the stop above first. The server empties the program's box as above. Then it drives the program's menu (table below), 200 ms between keys, as =answer.ts= does. Before each =RET=, it reads the screen and checks that the selected row is that prompt. On any mismatch it leaves the menu with =Esc= and answers 409 with "nothing changed". At the end, the program's box holds the prompt again, and the server empties it. Answers ~{ text: string, box: string | null, files: boolean }~: the prompt's whole text from the transcript, the text that the box held before the rewind, and whether Claude restored files.
 
 | Program | Open                        | Move until the selected row is the prompt | Pick                                                                                                    |
@@ -193,3 +193,74 @@ Stand-ins cannot show the programs' menus. Each phase needs a run of the real pr
 - Which row does Pi select after a search narrows =/tree=?
 
 Claude runs with ~CLAUDE_CONFIG_DIR~ set to a copy of its config, as for the model switch.
+
+* Results of the live tests
+
+Tested on 2026-11-05 on storm in the throwaway Herdr session ~hd-rewind-live~ (Herdr 0.9.5). Claude Code 2.1.318 ran on Haiku 5.5, Codex 0.166.0 on gpt-6-luna with effort ~low~, and Pi 1.5.0 on xiaomi/mimo-v2.6-pro-ultraspeed. Each program ran in its own pane of 119 by 40 cells, in a scratch git folder. Claude ran with ~CLAUDE_CONFIG_DIR~, Codex with ~CODEX_HOME~, and Pi with ~PI_CODING_AGENT_DIR~ set to a copy of its own folder. Each copy held only the auth file, short settings, and Herdr's hook. All prompts asked for a short reply or a story. =src/server/fixtures/screens/= keeps the ANSI screens that the tests read.
+
+** Answers to the questions
+
+- Herdr's =esc= :: reaches all three programs as a plain Escape. One =Esc= stopped a turn in each. Two =esc= in one ~agent.send_keys~ write opened Claude's rewind menu and Codex's transcript view, and three =up= in one write moved Claude's selection three rows. The server still sends one key per write, 200 ms apart, as =answer.ts= does.
+- =Esc= twice during a Claude turn :: 200 ms apart, the two stopped the turn and opened no menu.
+- Claude's menu :: lists =/compact=, which the parser counts as a prompt, but not =/context=, which the parser does not count. It lists the prompts from before a =/compact=. Its rows are the parser's prompts, less those that a rewind dropped and those that a stop before any output cut. A prompt sent during a turn and answered after the stop is a row.
+- Codex's prompt box :: =C-c= empties it while it holds text and shows no hint about quitting. Codex runs full screen in a Herdr pane, as Claude and Pi do: a read of recent lines gives only the visible screen.
+- Codex's session after a rewind :: Herdr's session stays the thread ID. Codex writes on in a new rollout file with the ~_<new id>~ part.
+- Pi's search in =/tree= :: typed keys reach the search field, a paste does not. When the search hides the selected row, Pi selects the nearest row above it that still matches.
+
+** Prompt boxes
+
+| Program | Where the box is                                                                                   | Empty                                                                                                                                 | A paste                                                                                             |
+|---------+----------------------------------------------------------------------------------------------------+---------------------------------------------------------------------------------------------------------------------------------------+-----------------------------------------------------------------------------------------------------|
+| Claude  | between the last two lines of =─=, after =❯=, with two spaces in front of further lines            | =❯= alone, or a dimmed suggestion, such as =Try "fix lint errors"=, =add "three" to notes.txt=, or "Press up to edit queued messages" | 4 lines show as =[Pasted text #1 +3 lines]=                                                         |
+| Codex   | from the last line that starts with =›= to a blank line, with two spaces in front of further lines | the dimmed placeholder "Ask Codex to do anything"                                                                                     | 4 and 15 short lines show inline, more than about 1,000 characters as =[Pasted Content 2468 chars]= |
+| Pi      | between its last two lines of =─=, the upper one "── Working ──" during a turn, without an indent  | the cursor alone, a space in reverse video. Pi shows no hint                                                                          | 4 lines show inline, 15 lines as =[paste #1 +15 lines]=                                             |
+
+- All three draw a hint or a suggestion with SGR 2 (dim), and typed or pasted text without it. That tells them apart.
+- A line that the box wraps reads as two lines.
+- =C-c= empties a box with text in all three. Then Claude shows "Press Ctrl-C again to exit" for about 0.5 to 0.8 s, and a second =C-c= in that time quits. Codex and Pi show nothing.
+
+** Stop
+
+- One =Esc= stopped each program. Herdr's state left ~working~ within 2 s: Claude turned ~idle~, Codex and Pi ~done~.
+- Claude :: sent a prompt that came during the turn to the model right after the stop, so it started the next turn at once. A stop before any output put the prompt back into Claude's box: one line as text, four lines as =[Pasted text #3 +3 lines]=. While a prompt waits, the box shows the dimmed hint "Press up to edit queued messages".
+- Codex :: in two tries, Codex recorded the steer at once, as a user message of the running turn, and showed it in the conversation. The stop put nothing back into its box. The plan expected Codex to put back the steers that the model has not taken yet. The tests saw no such steer.
+- Pi :: put the steer back into its box. The session file never held it.
+
+** Rewind menus
+
+Claude:
+- =/rewind= opens a list below a line of =▔=, titled "Rewind", with "Restore the code and/or conversation to the point before…". The rows run oldest first, and "(current)" at the bottom starts selected. The selected row starts with =❯=. Under each row, Claude shows "No code changes" or the changed files, such as "notes.txt +1". =↑= on the top row stays there.
+- A row shows the prompt's first line. Claude ends a row with "…" when it cut that line at the pane's edge or when the prompt has more lines. A pasted prompt's row shows its text, not the placeholder.
+- =RET= asks "Confirm you want to restore to the point before you sent this message:", quotes the message's first four lines after =│=, and numbers its options. With changed files: 1. Restore code and conversation, 2. Restore conversation, 3. Restore code, 4. Summarize from here, 5. Summarize up to here, and more below. Without: 1. Restore conversation, 2. Summarize from here, 3. Summarize up to here, 4. Never mind. So the server finds the number by its label.
+- A number picks at once. Then the box holds the prompt: as text, or for a pasted prompt of four lines as =[Pasted text #5 +3 lines]=. The session ID stays. "Restore code and conversation" took back the line that Claude's Edit tool had added to =notes.txt=.
+- =Esc= on the options goes back to the list, and =Esc= on the list closes it.
+
+Codex:
+- =Esc= on an empty, idle box shows "esc again to edit previous message". A second =Esc= opens "Browsing transcript · ↑↓/jk scroll · ←→/hl prompts · ^t details · ↵ rewind · esc back" and selects the newest prompt. Codex marks the selected prompt's text in reverse video (SGR 7) and shows all of it, wrapped. Of a prompt taller than the pane, it shows the end at the top.
+- =←= selects the prompt before, and stays on the first. =→= stays on the newest.
+- =RET= rewinds without a question. Codex says "Conversation reverted to this point. File changes are unchanged." and puts the prompt into its box.
+- A steer is a row too. =RET= on it fails with "■ Failed to edit the selected prompt: the selected prompt is a steer and cannot be edited independently", and Codex puts the steer's text into its box anyway.
+- =Esc= goes back to the box.
+
+Pi:
+- =/tree= shows "Session Tree" with all entries and selects the current one with =›=. =C-u= shows only the prompts and selects the newest prompt of the active branch. A row reads "user: " and the prompt's lines joined by spaces, cut at the pane's edge without a mark. =•= marks the rows of the active branch, and a line such as "(5/6) [user]" counts the rows.
+- The active branch comes first, and the rows of other branches follow below it. So =↑= from the selected row passes only prompts of the active branch.
+- =RET= asks "Summarize branch?" with "→ No summary" selected. =RET= then shows "Navigated to selected point" and puts the prompt into the box, four lines inline.
+- =Esc= on the question goes back to the tree without the =C-u= filter. =Esc= on the tree clears a search first, then closes the tree.
+
+** How the server finds the prompt's row
+
+The server counts the prompts after the picked one that the conversation still holds. It moves that many rows from the newest prompt, one more in Claude, whose list starts on "(current)". Then it compares the selected row with the prompt's text from the transcript, without any whitespace. A whole row must equal the prompt. A row that the program cut must be a part of it. Claude marks a cut with "…". Pi cuts a row at the pane's edge, and Codex shows only the end of a prompt taller than the pane.
+
+- No menu shows a placeholder: Claude shows a pasted prompt's first line, Codex all of it, and Pi its lines joined. So the transcript's text is enough.
+- Rows wrap the text, and Pi joins lines with spaces, so whitespace does not count.
+- A count alone would pick a wrong row when the menu holds a row that the server did not count. The text alone cannot tell apart two prompts with the same text, such as two "Reply with B".
+- Before Claude's option number, the server also checks that the prompt starts with the lines that Claude quotes.
+- In the live run, two counts were off, since this branch does not read rewinds yet. Both ended on another prompt, and the server left the menu with "nothing changed".
+
+** Limits
+
+- Claude and Pi record a rewind only with the next prompt. Until then, the transcript still holds the dropped prompts. So a second rewind before a new prompt counts them, ends on another row, and changes nothing.
+- When Claude starts the next turn right after a stop, with prompts that came during the turn, a rewind answers 409.
+- A transcript line above 1 MB, as with a large image, reads as a ~large~ entry. A prompt in such a line does not count, so the menu's row is then not the prompt, and the rewind changes nothing.
+- Each reader matches the layout of the tested version of its program.

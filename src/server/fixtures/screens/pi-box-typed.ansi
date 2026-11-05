@@ -1,0 +1,40 @@
+
+ [0m[38;2;228;138;122m[48;2;79;142;179m▀[0m[38;2;228;138;122m▀█[0m  [0m[38;2;126;136;142mv1.5.0[0m                                                                                                           
+ [0m[38;2;79;142;179m█▀[0m [0m[38;2;234;182;93m█[0m [0m[38;2;126;136;142mescape[0m[38;2;157;165;169m interrupt · [0m[38;2;126;136;142mctrl+c/ctrl+d[0m[38;2;157;165;169m clear/exit · [0m[38;2;126;136;142m/[0m[38;2;157;165;169m commands · [0m[38;2;126;136;142m![0m[38;2;157;165;169m bash · [0m[38;2;126;136;142mctrl+o[0m[38;2;157;165;169m more[0m                                  
+ [0m[38;2;126;136;142mPress ctrl+o to show full startup help and loaded resources.[0m                                                          
+                                                                                                                       
+ [0m[38;2;126;136;142mPi can explain its own features and look up its docs. Ask it how to use or extend Pi.[0m                                 
+
+ [0m[38;2;126;136;142mModel scope: xiaomi/mimo-v2.6-pro-ultraspeed, meta/muse-wonder, ~z-ai/glm-flash-latest, ~z-ai/glm-latest,             [0m
+ [0m[38;2;126;136;142mqwen/qwen3.8-flash, qwen/qwen3.8-max-0902, deepseek/deepseek-v4-flash-vision-exp, ~deepseek/deepseek-v4-flash-latest[0m[38;2;157;165;169m  [0m
+ [0m[38;2;157;165;169m(Ctrl+P to cycle)[0m                                                                                                     
+
+[0m[38;2;205;154;34m[Skills][0m                                                                                                               
+[0m[38;2;126;136;142m  agent-browser, agent-files, agent-history-claude, agent-history-codex, agent-history-grok, agent-history-pi,         [0m
+[0m[38;2;126;136;142mast-outline, babysit, benchmark-rust-with-divan, better-ai-texts, cf-cli, cleanup, code-explain-diff-html,             [0m
+[0m[38;2;126;136;142mcode-explain-html, code-explainer, code-review-with-claude, codebase-design, delegate-to-claude, delegate-to-codex,    [0m
+[0m[38;2;126;136;142mdelegate-to-pi, firefox-cli, glossary, grill-me, grilling, handoff, herdr, herdr-overview,                             [0m
+[0m[38;2;126;136;142mimprove-codebase-architecture, linear-cli, org-mode, package-as-nix-flake, pair-programming, planning,                 [0m
+[0m[38;2;126;136;142mpr-comments-tracking, pr-description, pr-implementation, pr-review-and-fix, pr-review-authoring, publish-as-html,      [0m
+[0m[38;2;126;136;142mqonto, ramp-cli, review-and-fix, review-email, rust-best-practices, slackcli, sync-claude-sessions,                    [0m
+[0m[38;2;126;136;142msync-codex-sessions, sync-grok-sessions, sync-pi-sessions, teach, technical-writing, use-nix, wait-what, what-did-i-do,[0m
+[0m[38;2;126;136;142mwhat-is-up, workflow-building, writing-for-agents, yeet[0m                                                                
+
+[0m[38;2;205;154;34m[Extensions][0m                                                                                                           
+[0m[38;2;126;136;142m  herdr-agent-state.ts, herdr-blocked.ts[0m                                                                               
+
+
+
+
+
+
+
+
+
+
+
+[0m[38;2;97;133;204m───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+hello[0m[7m [0m                                                                                                                 
+[0m[38;2;97;133;204m───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[0m[38;2;126;136;142m/tmp/hd-rewind-live/scratch (main)[0m
+[0m[38;2;126;136;142m0.0%/1.0M (auto)                                                               xiaomi/mimo-v2.6-pro-ultraspeed • medium[0m

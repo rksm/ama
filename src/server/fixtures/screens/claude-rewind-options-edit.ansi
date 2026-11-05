@@ -1,0 +1,40 @@
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55mfiller line 48[0m[48;2;55;55;55m                                                                                                       [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55mfiller line 49[0m[48;2;55;55;55m                                                                                                       [0m
+
+[0m[38;2;255;255;255m●[0m OK 9
+
+[0m[38;2;153;153;153m✻[0m [0m[38;2;153;153;153mBaked for 1s · done 10:16[0m
+
+[0m[38;2;153;153;153m[48;2;55;55;55m❯ [0m[38;2;255;255;255m[48;2;55;55;55mUse the Edit tool to append a line "three" to notes.txt, then reply with OK 11[0m[48;2;55;55;55m                                       [0m
+
+  [0m[38;2;153;153;153mRead [0m[1m[38;2;153;153;153m1[0m[38;2;153;153;153m file, ran [0m[1m[38;2;153;153;153m1[0m[38;2;153;153;153m shell command [0m
+
+[0m[38;2;78;186;101m●[0m [0m[1mUpdate[0m(notes.txt)
+[0m[38;2;153;153;153m  ⎿  [0mAdded [0m[1m1 [0mline
+     [0m[2m[38;2;248;248;242m 1 [0m[38;2;248;248;242m one[0m
+     [0m[38;2;80;200;80m[48;2;2;40;0m 2 +[0m[38;2;248;248;242m[48;2;2;40;0mthree                                                                                                  [0m
+
+[0m[38;2;255;255;255m●[0m I appended "three" to notes.txt, so it now reads "one" then "three".
+     
+  OK 11
+
+[0m[38;2;153;153;153m✻ Churned for 6s · done 10:22[0m
+[0m[38;2;177;185;249m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔[0m
+   [0m[1m[38;2;177;185;249mRewind[0m
+  
+   Confirm you want to restore to the point before you sent this message:
+
+   [0m[2m│[0m [0m[38;2;255;255;255mUse the Edit tool to append a line "three" to notes.txt, then reply with OK 11[0m
+   [0m[2m│[0m [0m[38;2;153;153;153m(13s ago)[0m
+   
+   [0m[38;2;153;153;153mThis message and everything after it will be removed.[0m
+   [0m[38;2;153;153;153mThe code will be restored [0m[38;2;179;89;107m-1[0m[38;2;153;153;153m in notes.txt.[0m
+
+   [0m[38;2;177;185;249m❯ [0m[38;2;153;153;153m1. [0m[38;2;177;185;249mRestore code and conversation[0m
+     [0m[38;2;153;153;153m2. [0mRestore conversation
+     [0m[38;2;153;153;153m3. [0mRestore code
+     [0m[38;2;153;153;153m4. [0mSummarize from here
+   [0m[38;2;153;153;153m↓ 5. [0mSummarize up to here
+
+   [0m[38;2;153;153;153m⚠ Restored files go back whole, losing later changes by anyone. Bash changes to other files are not undone.[0m
+   

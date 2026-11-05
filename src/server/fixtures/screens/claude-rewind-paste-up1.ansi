@@ -1,0 +1,40 @@
+ 
+[0m[38;2;153;153;153m[48;2;55;55;55m❯[0m[48;2;55;55;55m [0m[38;2;255;255;255m[48;2;55;55;55m/compact[0m[48;2;55;55;55m                                                                                                             [0m
+[0m[38;2;153;153;153m  ⎿  [0m[2mCompacted (ctrl+o to see full summary)[0m
+     
+[0m[38;2;153;153;153m[48;2;55;55;55m❯ [0m[38;2;255;255;255m[48;2;55;55;55mReply with OK 6[0m[48;2;55;55;55m                                                                                                      [0m
+
+[0m[38;2;255;255;255m●[0m OK 6
+
+[0m[38;2;153;153;153m✻[0m [0m[38;2;153;153;153mSautéed for 1s · done 10:07[0m
+
+[0m[38;2;153;153;153m[48;2;55;55;55m❯ [0m[38;2;255;255;255m[48;2;55;55;55mReply with OK 8[0m[48;2;55;55;55m                                                                                                      [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55mThis prompt has a second line.[0m[48;2;55;55;55m                                                                                       [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55mAnd a third.[0m[48;2;55;55;55m                                                                                                         [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55mAnd a fourth.[0m[48;2;55;55;55m                                                                                                        [0m
+
+[0m[38;2;255;255;255m● [0mOK 8
+
+[0m[38;2;153;153;153m✻ Cooked for 1s · done 10:07[0m
+
+[0m[38;2;153;153;153m[48;2;55;55;55m❯ [0m[38;2;255;255;255m[48;2;55;55;55mReply with OK 7. This sentence only makes the prompt longer than one row of the pane, so that we can see how the [0m[48;2;55;55;55m    [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55mmenu cuts it off at the edge.[0m[48;2;55;55;55m                                                                                        [0m
+
+[0m[38;2;255;255;255m●[0m OK 7
+
+[0m[38;2;153;153;153m✻ Churned for 0s · done 10:07[0m
+[0m[38;2;177;185;249m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔[0m
+   [0m[1m[38;2;177;185;249mRewind[0m
+
+   Restore the code and/or conversation to the point before…
+
+     [0m[38;2;153;153;153m↑ 5 more[0m
+     Reply with OK 8…
+     [0m[38;2;153;153;153mNo code changes[0m
+
+   [0m[38;2;177;185;249m❯ Reply with OK 7. This sentence only makes the prompt longer than one row of the pane, so that we can see how…[0m
+     [0m[38;2;153;153;153mNo code changes[0m
+
+     [0m[38;2;153;153;153m↓ 1 more[0m
+
+   [0m[3m[38;2;153;153;153mEnter to continue · Esc to cancel[0m
