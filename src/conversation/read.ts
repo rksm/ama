@@ -11,13 +11,7 @@
 
 import { claudeItems } from "./claude.ts";
 import { MESSAGE_LINES as CODEX_LINES, codexItems } from "./codex.ts";
-import {
-  clip,
-  type Entry,
-  type Item,
-  largeItem,
-  rewindRanges,
-} from "./entries.ts";
+import { clip, type Entry, type Item, largeItem } from "./entries.ts";
 import { MESSAGE_LINES as GROK_LINES, grokItems } from "./grok.ts";
 import { activeBranch, piItems } from "./pi.ts";
 import { type PendingQuestion, pendingQuestion } from "./question.ts";
@@ -61,7 +55,7 @@ export type Ssh = readonly string[] | null;
  * The items of one parsed line. `previous` is the parsed line before it, the
  * large entry of a line that the reader cut, or undefined.
  */
-type Parse = (line: unknown, previous: unknown, after?: number) => Item[];
+type Parse = (line: unknown, previous: unknown) => Item[];
 
 const PARSERS: Record<string, Parse> = {
   claude: claudeItems,
@@ -84,6 +78,8 @@ const ENTRY_BYTES = 64 * MB;
 
 type Part = { path: string; start: number; size: number; after?: number };
 type Source = {
+  /** Single files need no lookup round trip before the read itself. */
+  find?: string;
   parts: Part[];
   base: number;
   size: number;
@@ -100,69 +96,91 @@ async function source(
   const file = transcript(agent);
   if (!file) return null;
   const format = agent.agent_session?.agent ?? "";
+  if (format !== "codex")
+    return { ...file, format, parts: [], base: 0, size: 0 };
   const parts: Part[] = [];
-  let find = file.find;
   let base = 0;
-  let boundary: number | undefined;
-  const seen = new Set<string>();
-  for (;;) {
-    const output = await runScript(
-      `${find}\nprintf '%s\\n' "$f" "$base"\nwc -c < "$f"\nhead -c ${LINE_BYTES} "$f" | head -n 1`,
-      ssh,
-      signal,
-    );
-    if (output === null) {
-      if (parts.length) throw new Error("Codex history base is missing");
-      return null;
-    }
-    const [path = "", baseText = "", sizeText = "", meta = ""] =
-      output.split("\n");
-    const size = Number(sizeText);
-    if (!isOffset(size) || seen.has(path))
-      throw new Error("Invalid transcript chain");
-    seen.add(path);
-    if (boundary !== undefined && boundary > size)
-      throw new Error("Codex history boundary is outside its base file");
-    base = Number(baseText);
-    const part: Part = { path, size, start: 0 };
-    parts.unshift(part);
-    if (format !== "codex") break;
-    let history: { thread_id?: unknown; end_byte_offset?: unknown } | undefined;
-    try {
-      history = JSON.parse(meta).payload?.history_base;
-    } catch {
-      throw new Error("Codex rollout header is not complete");
-    }
-    if (!history) break;
-    const id = history.thread_id;
-    boundary = history.end_byte_offset as number;
-    if (
-      typeof id !== "string" ||
-      !/^[A-Za-z0-9-]+$/.test(id) ||
-      !isOffset(boundary)
-    ) {
-      throw new Error("Invalid Codex history base");
-    }
-    part.after = boundary - 1;
-    // A base names a file ID, not the newest rollout of that thread.
-    find = `${newest([
-      `~/.codex/sessions/*/*/*/rollout-*-${shellQuote(id)}.jsonl`,
-      `~/.codex/sessions/*/*/*/rollout-*_${shellQuote(id)}.jsonl`,
-      `~/.codex/archived_sessions/rollout-*-${shellQuote(id)}.jsonl`,
-      `~/.codex/archived_sessions/rollout-*_${shellQuote(id)}.jsonl`,
-    ])}\n${agent.subagent ? subagentBase(format) : "base=0"}`;
-  }
+  const output = await runScript(
+    `${file.find}
+seen=''
+boundary=''
+while :; do
+  case "$seen" in *"|$f|"*) echo 'Cyclic Codex history base' >&2; exit 3;; esac
+  seen="$seen|$f|"
+  size=$(wc -c < "$f")
+  if [ -n "$boundary" ] && [ "$boundary" -gt "$size" ]; then
+    echo 'Codex history boundary is outside its base file' >&2; exit 3
+  fi
+  header=$(head -c ${LINE_BYTES} "$f" | head -n 1)
+  case "$header" in *'}') ;; *) echo 'Codex rollout header is not complete' >&2; exit 3;; esac
+  history=$(printf '%s' "$header" | sed -nE 's/.*"history_base"[[:space:]]*:[[:space:]]*(\\{[^}]*\\}).*/\\1/p')
+  name=\${f##*/}
+  if [ -n "$history" ]; then
+    id=$(printf '%s' "$history" | sed -nE 's/.*"thread_id"[[:space:]]*:[[:space:]]*"([A-Za-z0-9-]+)".*/\\1/p')
+    boundary=$(printf '%s' "$history" | sed -nE 's/.*"end_byte_offset"[[:space:]]*:[[:space:]]*([0-9]+)[[:space:]]*[,}].*/\\1/p')
+    if [ -z "$id" ] || [ -z "$boundary" ]; then echo 'Invalid Codex history base' >&2; exit 3; fi
+    printf '%s\\t%s\\t%s\\t%s\\n' "$f" "$base" "$size" "$boundary"
+    f=$(${newest([
+      '~/.codex/sessions/*/*/*/rollout-*-"$id".jsonl',
+      '~/.codex/sessions/*/*/*/rollout-*_"$id".jsonl',
+      '~/.codex/archived_sessions/rollout-*-"$id".jsonl',
+      '~/.codex/archived_sessions/rollout-*_"$id".jsonl',
+    ])}
+      printf '%s' "$f") || { echo 'Codex history base is missing' >&2; exit 3; }
+  else
+    if printf '%s' "$header" | grep -qE '"history_base"[[:space:]]*:[[:space:]]*[^[:space:]n]'; then
+      echo 'Invalid Codex history base' >&2; exit 3
+    fi
+    case "$name" in
+      *_*.jsonl)
+        printf '%s\\t%s\\t%s\\treset\\n' "$f" "$base" "$size"
+        thread=$(printf '%s' "$name" | sed -nE 's/^rollout-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}-([A-Za-z0-9-]+)_[A-Za-z0-9-]+\\.jsonl$/\\1/p')
+        [ -n "$thread" ] || { echo 'Invalid Codex rollout name' >&2; exit 3; }
+        f=$(for candidate in ${idPaths("codex", '"$thread"').join(" ")}; do
+          [ ! -f "$candidate" ] || [ ! "\${candidate##*/}" \\< "$name" ] || printf '%s\\t%s\\n' "\${candidate##*/}" "$candidate"
+        done | sort -r | head -n 1 | cut -f 2-)
+        [ -n "$f" ] && [ -r "$f" ] || { echo 'Codex history base is missing' >&2; exit 3; }
+        boundary=''
+        ;;
+      *) printf '%s\\t%s\\t%s\\troot\\n' "$f" "$base" "$size"; break;;
+    esac
+  fi
+  ${agent.subagent ? subagentBase(format) : "base=0"}
+done`,
+    ssh,
+    signal,
+  );
+  if (output === null) return null;
   let size = 0;
-  for (const [i, part] of parts.entries()) {
-    part.start = size;
-    if (part.after !== undefined) part.after += parts[i - 1]?.start ?? 0;
+  for (const row of output.trimEnd().split("\n").reverse()) {
+    const [path = "", baseText = "", sizeText = "", boundary = ""] =
+      row.split("\t");
+    const part: Part = { path, size: Number(sizeText), start: size };
+    if (
+      !isOffset(part.size) ||
+      (boundary !== "root" &&
+        boundary !== "reset" &&
+        !isOffset(Number(boundary)))
+    )
+      throw new Error("Invalid transcript chain");
+    if (parts.length === 0) base = Number(baseText);
+    if (boundary !== "root")
+      part.after =
+        boundary === "reset"
+          ? -1
+          : (parts.at(-1)?.start ?? 0) + Number(boundary) - 1;
     size += part.size;
+    parts.push(part);
   }
   return { parts, base, size, parse: file.parse, format };
 }
 
 /** Shell functions for a byte range of the virtual transcript, without copying its files. */
 function sourceScript(source: Source): string {
+  if (source.find)
+    return `${source.find}
+size=$(wc -c < "$f")
+bytes() { tail -c +$(($1 + 1)) "$f" | head -c "$2"; }`;
   return `size=${source.size}
 base=${source.base}
 part() {
@@ -184,7 +202,7 @@ type BranchNode = {
   significant: boolean;
 };
 
-/** A branch can start only at a human Claude prompt, or at a Pi tree line. */
+/** Claude user lines without tool results, and Pi tree lines, can start branches. */
 function branchNode(
   format: string,
   line: unknown,
@@ -206,16 +224,21 @@ function branchNode(
     (typeof l.parentUuid !== "string" && l.parentUuid !== null)
   )
     return null;
-  const prompt = items.some((i) => i.kind === "prompt" && !i.queued);
   return {
     id: l.uuid,
     parent: l.parentUuid,
-    candidate: l.type === "user" && prompt && !l.logicalParentUuid,
+    candidate:
+      l.type === "user" &&
+      !l.isCompactSummary &&
+      !l.logicalParentUuid &&
+      !items.some((i) => i.kind === "result"),
     // Notifications and hook attachments may share a parent. They do not
     // advance the conversation against which a human prompt is compared.
     significant:
-      items.some((i) =>
-        ["prompt", "reply", "call", "result", "thinking"].includes(i.kind),
+      items.some(
+        (i) =>
+          (i.kind === "prompt" && !i.queued) ||
+          ["reply", "call", "result", "thinking"].includes(i.kind),
       ) ||
       l.subtype === "local_command" ||
       l.subtype === "compact_boundary" ||
@@ -268,12 +291,9 @@ async function branchReader(
   ssh: Ssh,
   signal?: AbortSignal,
 ) {
-  const branching = file.format === "claude" || file.format === "pi";
-  let previous = branching
-    ? await previousBranch(file, from, ssh, signal)
-    : undefined;
+  let previous: Awaited<ReturnType<typeof previousBranch>>;
+  let checkedPrevious = false;
   const offsets = new Map<string, number>();
-  if (previous) offsets.set(previous.node.id, previous.at);
   let previousLine: unknown;
   return async (at: number, text: string, bytes: number) => {
     const parsed = parseLine(file.parse, at, text, bytes, previousLine);
@@ -281,6 +301,11 @@ async function branchReader(
     const node = branchNode(file.format, parsed.line, parsed.entries);
     let after = file.parts.find((part) => part.start === at)?.after;
     if (node) {
+      if (node.candidate && !previous && !checkedPrevious) {
+        previous = await previousBranch(file, from, ssh, signal);
+        checkedPrevious = true;
+        if (previous) offsets.set(previous.node.id, previous.at);
+      }
       if (node.candidate && previous && node.parent !== previous.node.id) {
         let parent =
           node.parent === null ? file.base - 1 : offsets.get(node.parent);
@@ -296,6 +321,8 @@ async function branchReader(
             ssh,
             signal,
           );
+          // lessismore: a parent above 1 MB cannot be verified after the
+          // line cap. Revisit when rewinds name such parents in real sessions.
           for (const row of (found ?? "").split("\n")) {
             const colon = row.indexOf(":");
             try {
@@ -316,13 +343,9 @@ async function branchReader(
       if (node.significant) previous = { node, at };
     }
     if (after === undefined) return parsed;
-    const items: Item[] =
-      file.format === "codex"
-        ? [
-            { kind: "rewind", after, time: parsed.items[0]?.time ?? null },
-            ...parsed.items,
-          ]
-        : file.parse(parsed.line, undefined, after);
+    const time =
+      (parsed.line as { timestamp?: string } | undefined)?.timestamp ?? null;
+    const items: Item[] = [{ kind: "rewind", after, time }, ...parsed.items];
     return {
       line: parsed.line,
       items,
@@ -371,13 +394,26 @@ async function readPage(
 ): Promise<Page | null> {
   const file = await source(agent, ssh, signal);
   if (!file) return null;
-  let entries: Entry[] = [];
+  let collected: { at: number; text: string; bytes: number }[] = [];
+  let count = 0;
+  const finish = async (before: number | null, end: number): Promise<Page> => {
+    const reader = await branchReader(
+      file,
+      collected[0]?.at ?? end,
+      ssh,
+      signal,
+    );
+    const entries: Entry[] = [];
+    for (const line of collected)
+      entries.push(
+        ...(await reader(line.at, line.text, line.bytes)).entries.map(clip),
+      );
+    return { entries, before, end };
+  };
   let end = before; // where the next window ends; null for the file's end
   let pageEnd: number | null = null;
   let length = WINDOW_BYTES;
   let read = 0;
-  /** The newer window's first line, which parsed without the line before it. */
-  let first: { at: number; text: string; bytes: number } | undefined;
   // An older page starts the window before the newer page's first line. A
   // line above LINE_BYTES parses the same either way, so it stays out.
   if (before !== null && isOffset(before)) {
@@ -390,7 +426,7 @@ bytes ${before} ${LINE_BYTES + 1} | head -n 1`,
     );
     if (line?.endsWith("\n")) {
       const text = line.slice(0, -1);
-      first = { at: before, text, bytes: Buffer.byteLength(text) };
+      collected.push({ at: before, text, bytes: Buffer.byteLength(text) });
     }
   }
   for (;;) {
@@ -414,6 +450,8 @@ echo "$size $start $complete $base"
       .trim()
       .split(/\s+/)
       .map(Number);
+    file.base = base;
+    file.size = size;
     // An older page ends at a line start.
     if (before !== null && !complete) return null;
     end ??= size;
@@ -435,34 +473,18 @@ echo "$size $start $complete $base"
     const linesEnd = complete ? end : (lines.pop()?.at ?? end);
     pageEnd ??= linesEnd;
 
-    const sized = lines.map((line, i) => ({
-      ...line,
-      bytes: (lines[i + 1]?.at ?? linesEnd) - line.at - 1,
-    }));
-    const windowEntries: Entry[] = [];
-    const reader = await branchReader(file, lines[0]?.at ?? linesEnd, ssh, signal);
-    for (const { at, text, bytes } of sized) {
-      const parsed = await reader(at, text, bytes);
-      windowEntries.push(...parsed.entries.map(clip));
-    }
-    // This window ends with the line before the newer window's first line,
-    // so that line parses again with it: a Codex prompt takes its images
-    // from the line before it, and a Pi line its branch change.
-    if (first) {
-      const { at, text, bytes } = first;
-      const again = await reader(at, text, bytes);
-      entries = [
-        ...again.entries.map(clip),
-        ...entries.filter((e) => e.at !== at),
-      ];
-    }
-    entries = [...windowEntries, ...entries];
-    first = sized[0];
+    const windowLines = lines.map((line, i) => {
+      const bytes = (lines[i + 1]?.at ?? linesEnd) - line.at - 1;
+      count += parseLine(file.parse, line.at, line.text, bytes, undefined)
+        .entries.length;
+      return { ...line, bytes };
+    });
+    collected = [...windowLines, ...collected];
 
-    if (start === base) return { entries, before: null, end: pageEnd };
+    if (start === base) return finish(null, pageEnd);
     end = lines[0]?.at ?? linesEnd;
-    if (entries.length >= PAGE_ENTRIES || read >= PAGE_BYTES) {
-      return { entries, before: end, end: pageEnd };
+    if (count >= PAGE_ENTRIES || read >= PAGE_BYTES) {
+      return finish(end, pageEnd);
     }
     length = Math.min(length * 2, PAGE_BYTES - read);
   }
@@ -487,8 +509,9 @@ export async function lineEntries(
   const file = await source(agent, ssh, signal);
   const offsets = previous === undefined ? [at] : [previous, at];
   if (!file || !offsets.every(isOffset)) return null;
-  const text = await runScript(
+  const output = await runScript(
     `${sourceScript(file)}
+echo "$size $base"
 ${offsets
   .map(
     (offset) => `${startsLine(offset)} || exit 1
@@ -498,9 +521,16 @@ bytes ${offset} ${ENTRY_BYTES} | head -n 1`,
     ssh,
     signal,
   );
+  if (output === null) return null;
+  const header = output.indexOf("\n");
+  [file.size, file.base] = output.slice(0, header).split(" ").map(Number) as [
+    number,
+    number,
+  ];
+  const text = output.slice(header + 1);
   // Without its newline, a line is still being written, or it is larger
   // than ENTRY_BYTES. Then it runs into the next one, and the count is off.
-  if (text === null || !text.endsWith("\n")) return null;
+  if (!text.endsWith("\n")) return null;
   const lines = text.slice(0, -1).split("\n");
   if (lines.length !== offsets.length) return null;
   const reader = await branchReader(file, previous ?? at, ssh, signal);
@@ -538,8 +568,7 @@ export async function readQuestion(
 /**
  * The items of the lines in `text`, a part of a transcript in `format`, each
  * parsed without the line before it. A line that does not parse, such as a
- * cut one, gives none. Pi's lines follow the active branch, and so give no
- * branch dividers.
+ * cut one, gives none. Pi's lines follow the active branch.
  */
 export function parseLines(text: string, format: string): Item[] {
   const parse = PARSERS[format];
@@ -561,12 +590,15 @@ export function parseLines(text: string, format: string): Item[] {
   });
 }
 
-/** The first prompt and recent items still in context, for summaries. */
+/** The head's first prompt and a bounded tail, with offsets for the shared history walk. */
 export async function summaryItems(
   agent: Agent,
   ssh: Ssh,
   signal?: AbortSignal,
-): Promise<{ first: Item | undefined; recent: Item[] } | null> {
+): Promise<{
+  first: Item | undefined;
+  recent: (Item & { at: number })[];
+} | null> {
   const file = await source(agent, ssh, signal);
   if (!file) return null;
   const patterns =
@@ -578,41 +610,60 @@ export async function summaryItems(
   const filter = patterns
     ? ` | LC_ALL=C grep -a -F ${patterns.map((p) => `-e ${shellQuote(p)}`).join(" ")}`
     : "";
-  // Keep offsets before filtering. They also name the rewind ranges.
-  // lessismore: Claude and Pi reads scan all lines to find dropped branches.
-  // Revisit when the size of their transcripts makes summary reads slow.
+  const numbered = "LC_ALL=C grep -a -b ''";
+  const head = `bytes 0 "$size" | ${numbered}${filter} | head -c 256000`;
+  const tail = patterns
+    ? `bytes 0 "$size" | ${numbered}${filter} | tail -c 8000000`
+    : `bytes "$start" "$((size - start))" | ${numbered} | tail -c 8000000`;
   const text = await runScript(
-    `${sourceScript(file)}\nbytes 0 ${file.size} | LC_ALL=C grep -a -b ''${filter} | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
+    `${sourceScript(file)}
+start=$((size > 8000000 ? size - 8000000 : 0))
+echo "$size $base $start"
+${head}
+echo
+echo '--- tail ---'
+${tail} | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
     ssh,
     signal,
   );
   if (text === null) return null;
-  const reader = await branchReader(file, 0, ssh, signal);
-  const items: (Item & { at: number; position: number })[] = [];
-  let position = 0;
-  for (const row of text.split("\n")) {
+  const header = text.indexOf("\n");
+  const [size = 0, base = 0, start = 0] = text
+    .slice(0, header)
+    .split(" ")
+    .map(Number);
+  file.size = size;
+  file.base = base;
+  const split = text.indexOf("\n--- tail ---\n");
+  // lessismore: the head's first prompt may have been dropped by a rewind.
+  // Revisit when summaries need the active first prompt as well as the active tail.
+  const first = text
+    .slice(header + 1, split)
+    .split("\n")
+    .flatMap(
+      (row) =>
+        parseLine(file.parse, 0, row.slice(row.indexOf(":") + 1), 0, undefined)
+          .items,
+    )
+    .find((item) => item.kind === "prompt");
+  // No entry before the tail participates in its excerpt. The first line
+  // therefore needs no predecessor read; later lines share the page's reader.
+  const reader = await branchReader(file, base, ssh, signal);
+  const items: (Item & { at: number })[] = [];
+  for (const row of text.slice(split + "\n--- tail ---\n".length).split("\n")) {
     const colon = row.indexOf(":");
-    if (colon < 0) continue;
-    const at = Number(row.slice(0, colon));
+    if (colon < 0 || !/^\d+$/.test(row.slice(0, colon))) continue;
+    const at = Number(row.slice(0, colon)) + (patterns ? 0 : start);
     const parsed = await reader(at, row.slice(colon + 1), 0);
-    position += Buffer.byteLength(row) + 1;
     items.push(
       ...parsed.items
         .filter((i) => ["prompt", "reply", "usage", "rewind"].includes(i.kind))
-        .map((i) => ({ ...i, at, position })),
+        .map((i) => ({ ...i, at })),
     );
   }
-  const ranges = rewindRanges(items);
-  const active = items.filter(
-    (i) => !ranges.some((r) => r.after < i.at && i.at < r.at),
-  );
   return {
-    first: active.find((i) => i.kind === "prompt"),
-    recent: active.filter((i) =>
-      patterns
-        ? i.position > position - 8_000_000
-        : i.at >= file.size - 8_000_000,
-    ),
+    first,
+    recent: items,
   };
 }
 
@@ -627,178 +678,94 @@ export function follow(
   from: number,
   onEntries: (entries: Entry[], end: number) => void,
 ): Follower {
-  if (agent.agent_session?.agent === "codex")
-    return followChain(agent, ssh, from, onEntries);
-  const file = transcript(agent);
-  if (!file) {
-    const ended = Promise.resolve({ reason: "no transcript", fresh: true });
-    return { ended, stop() {} };
-  }
   if (!isOffset(from)) throw new Error(`not a byte offset: ${from}`);
-  // GNU tail notices a reader that went away only on a pipe, and Bun gives
-  // its children a socket. So --pid ends tail here when the server dies
-  // without calling stop(). On agent-1, closing the SSH channel ends it.
-  // lessismore: tail sends every byte of a long line, such as a 38 MB
-  // screenshot, though the server keeps only its first LINE_BYTES. Revisit
-  // when an open page slows a remote machine's connection.
-  const script = `${file.find}
-size=$(wc -c < "$f")
-bytes() { tail -c +$(($1 + 1)) "$f" | head -c "$2"; }
-${startsLine(from)} || exit 2
-exec tail -c +${from + 1} -F --pid=$PPID "$f"`;
-  const proc = Bun.spawn([...(ssh ?? []), "sh", "-s"], {
-    stdin: new Blob([script]),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  let stopped = false;
-  let failure: string | null = null;
-  const metadata = new AbortController();
-
-  // Splits the output into lines. A line can arrive in several chunks, and
-  // offsets count bytes, so the split works on bytes. It keeps at most the
-  // first LINE_BYTES of a line, all that a large item needs, and only counts
-  // the rest.
-  const read = async () => {
-    let offset = from;
-    const resolved = await source(agent, ssh, metadata.signal);
-    if (!resolved) return;
-    const reader = await branchReader(resolved, from, ssh, metadata.signal);
-    let kept: Uint8Array[] = [];
-    let bytes = 0; // of the current line so far
-    for await (const chunk of proc.stdout) {
-      const entries: Entry[] = [];
-      let start = 0;
-      for (;;) {
-        const newline = chunk.indexOf(10, start);
-        const part = chunk.subarray(
-          start,
-          newline === -1 ? undefined : newline,
-        );
-        if (bytes < LINE_BYTES) kept.push(part.subarray(0, LINE_BYTES - bytes));
-        bytes += part.length;
-        if (newline === -1) break;
-        const text = Buffer.concat(kept).toString();
-        const parsed = await reader(offset, text, bytes);
-        entries.push(...parsed.entries.map(clip));
-        offset += bytes + 1;
-        kept = [];
-        bytes = 0;
-        start = newline + 1;
-      }
-      if (entries.length > 0 && !stopped) onEntries(entries, offset);
-    }
-  };
-  const reading = read().catch((err) => {
-    failure = `following the transcript failed: ${err instanceof Error ? err.message : String(err)}`;
-    proc.kill();
-  });
-
+  const controller = new AbortController();
+  let proc: Bun.Subprocess<Blob, "pipe", "pipe"> | undefined;
   const ended = (async () => {
-    const code = await proc.exited;
-    if (stopped) return { reason: "stopped", fresh: false };
-    // Lines the process wrote before it ended still come before the end.
-    await reading;
-    if (failure) return { reason: failure, fresh: false };
-    if (code === 1) return { reason: "no transcript", fresh: true };
-    if (code === 2) {
-      return { reason: `byte ${from} does not start a line`, fresh: true };
+    try {
+      const file = await source(agent, ssh, controller.signal);
+      if (!file) return { reason: "no transcript", fresh: true };
+      if (controller.signal.aborted) return { reason: "stopped", fresh: false };
+      const last = file.parts.at(-1);
+      // Base files no longer grow. Send their remaining bytes, then let tail
+      // follow the newest file. A Herdr status change restarts this follower.
+      const liveFile = last ? shellQuote(last.path) : '"$f"';
+      const liveFrom = last ? String(last.size + 1) : "$((size + 1))";
+      const script = `${sourceScript(file)}
+${startsLine(from)} || exit 2
+echo "$size $base"
+bytes ${from} "$((size - ${from}))"
+exec tail -c +${liveFrom} -F --pid=$PPID ${liveFile}`;
+      proc = Bun.spawn([...(ssh ?? []), "sh", "-s"], {
+        stdin: new Blob([script]),
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const running = proc;
+      const stderr = new Response(running.stderr).text();
+      let offset = from;
+      let reader: Awaited<ReturnType<typeof branchReader>> | undefined;
+      let kept: Uint8Array[] = [];
+      let bytes = 0;
+      // lessismore: tail sends all bytes of a large line, though the server
+      // keeps only 1 MB. Revisit when screenshots slow a remote connection.
+      for await (const chunk of running.stdout) {
+        const entries: Entry[] = [];
+        let start = 0;
+        for (;;) {
+          const newline = chunk.indexOf(10, start);
+          const part = chunk.subarray(
+            start,
+            newline === -1 ? undefined : newline,
+          );
+          if (bytes < LINE_BYTES)
+            kept.push(part.subarray(0, LINE_BYTES - bytes));
+          bytes += part.length;
+          if (newline === -1) break;
+          const text = Buffer.concat(kept).toString();
+          if (!reader) {
+            [file.size, file.base] = text.split(" ").map(Number) as [
+              number,
+              number,
+            ];
+            reader = await branchReader(file, from, ssh, controller.signal);
+          } else {
+            entries.push(
+              ...(await reader(offset, text, bytes)).entries.map(clip),
+            );
+            offset += bytes + 1;
+          }
+          kept = [];
+          bytes = 0;
+          start = newline + 1;
+        }
+        if (entries.length && !controller.signal.aborted)
+          onEntries(entries, offset);
+      }
+      const code = await running.exited;
+      if (controller.signal.aborted) return { reason: "stopped", fresh: false };
+      if (code === 1) return { reason: "no transcript", fresh: true };
+      if (code === 2)
+        return { reason: `byte ${from} does not start a line`, fresh: true };
+      return {
+        reason: `following the transcript ended (${code}): ${(await stderr).trim()}`,
+        fresh: false,
+      };
+    } catch (error) {
+      proc?.kill();
+      return {
+        reason: controller.signal.aborted ? "stopped" : String(error),
+        fresh: false,
+      };
     }
-    const stderr = await new Response(proc.stderr).text();
-    const reason = `following the transcript ended (${code}): ${stderr.trim()}`;
-    return { reason, fresh: false };
   })();
   return {
     ended,
     stop() {
-      stopped = true;
-      metadata.abort();
-      proc.kill();
+      controller.abort();
+      proc?.kill();
     },
   };
-}
-
-/** Codex rotates files on rewind. Poll the chain as well as its newest bytes. */
-function followChain(
-  agent: Agent,
-  ssh: Ssh,
-  from: number,
-  onEntries: (entries: Entry[], end: number) => void,
-): Follower {
-  if (!isOffset(from)) throw new Error(`not a byte offset: ${from}`);
-  const controller = new AbortController();
-  const ended = (async () => {
-    let offset = from;
-    try {
-      while (!controller.signal.aborted) {
-        const file = await source(agent, ssh, controller.signal);
-        if (!file) return { reason: "no transcript", fresh: true };
-        let length = WINDOW_BYTES;
-        while (offset <= file.size && !controller.signal.aborted) {
-          const end = Math.min(file.size, offset + length);
-          const output = await runScript(
-            `${sourceScript(file)}
-${startsLine(offset)} || exit 1
-${startsLine(end)} && complete=1 || complete=0
-echo "$complete"
-bytes ${offset} ${end - offset} | LC_ALL=C grep -a -b '' | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
-            ssh,
-            controller.signal,
-          );
-          if (output === null)
-            return {
-              reason: `byte ${offset} does not start a line`,
-              fresh: true,
-            };
-          const [complete, ...rows] = output.split("\n");
-          rows.pop();
-          const lines = rows.map((row) => {
-            const colon = row.indexOf(":");
-            return {
-              at: offset + Number(row.slice(0, colon)),
-              text: row.slice(colon + 1),
-            };
-          });
-          const through = complete === "1" ? end : (lines.pop()?.at ?? offset);
-          if (through === offset && end < file.size) {
-            length *= 2;
-            continue;
-          }
-          const reader = await branchReader(
-            file,
-            offset,
-            ssh,
-            controller.signal,
-          );
-          const entries: Entry[] = [];
-          for (const [i, line] of lines.entries()) {
-            entries.push(
-              ...(
-                await reader(
-                  line.at,
-                  line.text,
-                  (lines[i + 1]?.at ?? through) - line.at - 1,
-                )
-              ).entries.map(clip),
-            );
-          }
-          offset = through;
-          if (entries.length && !controller.signal.aborted)
-            onEntries(entries, offset);
-          if (end === file.size) break;
-          length = WINDOW_BYTES;
-        }
-        if (offset > file.size)
-          return { reason: "transcript shrank", fresh: true };
-        await Bun.sleep(1000);
-      }
-    } catch (error) {
-      if (!controller.signal.aborted)
-        return { reason: String(error), fresh: false };
-    }
-    return { reason: "stopped", fresh: false };
-  })();
-  return { ended, stop: () => controller.abort() };
 }
 
 /**

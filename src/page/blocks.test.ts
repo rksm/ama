@@ -88,6 +88,26 @@ test("rewinds fold once, including older entries loaded later and same-line prom
   ]);
 });
 
+test("a return to an abandoned branch skips the earlier rewind", () => {
+  const a = prompt();
+  const b = reply();
+  const away: Entry = { ...place(), kind: "rewind", after: -1 };
+  const c = prompt();
+  const back: Entry = { ...place(), kind: "rewind", after: b.at };
+  const d = { ...prompt(), at: back.at, n: 1 };
+  expect(shape(blocks([a, b, away, c, back, d]))).toEqual([
+    "prompt",
+    "reply",
+    "rewind(prompt)",
+    "prompt",
+  ]);
+  // Loading the restored branch later changes the fold in the same way.
+  expect(shape(blocks([away, c, back, d]))).toEqual([
+    "rewind(prompt)",
+    "prompt",
+  ]);
+});
+
 test("two or more calls between replies fold into one run, with what sits between them", () => {
   const entries = [
     prompt(),

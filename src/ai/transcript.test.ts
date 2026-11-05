@@ -48,7 +48,7 @@ test("claude: real prompts and replies, latest real time", async () => {
   });
 });
 
-test("a rewind removes dropped prompts, replies, and usage from the summary", async () => {
+test("a rewind filters the recent excerpt, while the head keeps its original first prompt", async () => {
   const dir = await mkdtemp(join(tmpdir(), "herdr-dashboard-rewind-"));
   const path = join(dir, "session.jsonl");
   try {
@@ -89,7 +89,7 @@ test("a rewind removes dropped prompts, replies, and usage from the summary", as
     expect(await readTranscript(agent("claude", "path", path), null)).toEqual({
       lastActivity: "2026-11-05T10:00:00.000Z",
       excerpt: "User:\nThe replacement task.",
-      firstPrompt: null,
+      firstPrompt: "Discard this task.",
       context: null,
     });
   } finally {

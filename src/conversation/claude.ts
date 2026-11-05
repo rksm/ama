@@ -82,19 +82,13 @@ type Line = {
   rendered?: { content: string }[];
 };
 
-/** The reader resolves a rewind's parent offset and passes it as `after`. */
-export function claudeItems(
-  line: unknown,
-  _previous: unknown,
-  after?: number,
-): Item[] {
+/** The items of one parsed transcript line. */
+export function claudeItems(line: unknown, _previous: unknown): Item[] {
   const e = line as Line;
   const time = e.timestamp ?? null;
   if (e.type === "assistant") return assistantItems(e, time);
   if (e.type === "user") {
-    const items = userItems(e, time);
-    if (after !== undefined) items.unshift({ kind: "rewind", after, time });
-    return items;
+    return userItems(e, time);
   }
   // Prompts typed while the agent works, and task notifications that arrive
   // meanwhile, reach the agent as queued commands. No user line repeats them.

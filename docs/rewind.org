@@ -163,15 +163,19 @@ A module of its own reads each program's screen: the state of its prompt box, th
 One entry kind marks a rewind, for every format:
 
 #+BEGIN_EXAMPLE
-/** The conversation goes on after the line at byte offset `after`. The agent dropped every entry between that line and this item. */
+/** While walking backward through the active history, jump to the line at byte offset `after`. */
 { kind: "rewind"; after: number }
 #+END_EXAMPLE
 
-The page folds every entry with ~after < at < rewind.at~ into one block. An entry inside several such ranges folds once. Entries that load later, with older pages, fold too. The summaries' excerpt leaves these entries out.
+Walk backward from the newest entry. At a rewind item, drop entries with ~after < at < rewind.at~ and jump to ~after~. A rewind item that the walk skips has no effect. This handles nested rewinds and a return to an abandoned Pi branch: after A, B, a move to the root and C, then a move back to B and D, the active entries are A, B, D.
 
-- Claude :: A human prompt whose ~parentUuid~ names a line other than the one before it in the conversation starts a new branch. Its rewind item names that parent line's offset. Prompts queued during a turn, task notifications, and compactions are not rewinds. A stop before any output cuts the prompt in the same way, so it folds too.
-- Codex :: The lookup takes the thread's newest rollout, with or without the ~_<new id>~ part. A thread reads as one byte stream: its rollout files in the order of their ~history_base~ chain, each after the one before. So byte offsets stay unique IDs, older pages read on into the older file, and the follower moves to the newest file. The first line of each later file carries the rewind item, with ~after~ just before the base file's ~end_byte_offset~.
+The shared walk lives in =src/conversation/entries.ts=. The page folds each dropped range into one block. It repeats the walk when older entries load. The summaries use the same walk on their recent excerpt. They read the last 8 MB and keep the head's first prompt separately, even if a rewind dropped that prompt.
+
+- Claude :: A main-chain ~user~ line without a tool result can start a branch when its ~parentUuid~ lies before the last significant conversation line. This includes local-command caveats and task notifications. Queued human attachments do not advance that significant line, so a notification with the same parent does not fold a queued prompt. Compaction summaries, lines with ~logicalParentUuid~, sidechain lines, and lines without a ~uuid~ do not start rewinds. The rewind item names the parent line's offset. A stop before any output cuts the prompt in the same way, so it folds too.
+- Codex :: The lookup takes the thread's newest rollout by its filename timestamp, with or without the ~_<new id>~ part. A thread reads as one byte stream: the whole rollout files in ~history_base~ chain order. Each later file's first line carries a rewind whose ~after~ lies just before the base file's ~end_byte_offset~. A suffixed rollout without ~history_base~ rewinds to the start: the previous rollout of that thread remains its base, and ~after~ is -1. Offsets stay unique, and older pages can reach the dropped files. Resolve the chain in one script. Follow the newest file with ~tail -F~. Only a Herdr status change checks for a newer rollout and resumes the follower at its last cursor. Until the next prompt changes the status, a reset's new file has no conversation entries.
 - Pi :: A line whose ~parentId~ names a line other than the one before it carries the rewind item. It takes the place of today's "Branch changed" divider. A ~branch_summary~ keeps its summary text.
+
+A Claude parent line above 1 MB still cannot be verified after the reader cuts it. Such a parent can prevent rewind detection. The code marks this limit with ~lessismore:~.
 
 * Phases
 

@@ -292,6 +292,7 @@ function liveStream(
       let labels = store.labels(target.id, first.herdr);
       // Ends what reading the current session started: the page read and the follower.
       let reading: AbortController | undefined;
+      let cursor = resumeOffset(req.headers.get("last-event-id"), session);
 
       const write = (text: string) => {
         if (closed) return;
@@ -345,9 +346,11 @@ function liveStream(
               return;
             }
             from = page.end;
+            cursor = from;
           }
           const onEntries = (entries: Entry[], end: number) => {
             if (current.signal.aborted) return;
+            cursor = end;
             send({ type: "entries", entries }, eventId(name, end));
           };
           const follower = reader.follow(herdr, target.ssh, from, onEntries);
@@ -379,11 +382,21 @@ function liveStream(
         }
         const updated = change.upsert.find((a) => a.herdr.pane_id === pane);
         if (!updated) return;
+        const statusChanged =
+          updated.herdr.agent_status !== agent.herdr.agent_status;
         agent = updated;
         sendAgent(updated);
         if (sessionOf(updated) !== session) {
           session = sessionOf(updated);
+          cursor = null;
           void read(null);
+        } else if (
+          statusChanged &&
+          updated.herdr.agent_session?.agent === "codex"
+        ) {
+          // A new prompt after a rewind changes Herdr's status. Resolve the
+          // rollout then; an idle page needs only its existing tail process.
+          void read(cursor);
         }
       });
 
@@ -401,7 +414,7 @@ function liveStream(
 
       write(RETRY);
       sendAgent(agent);
-      void read(resumeOffset(req.headers.get("last-event-id"), session));
+      void read(cursor);
     },
     cancel() {
       close();

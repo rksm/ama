@@ -52,16 +52,11 @@ type PiLine = {
   content?: Content;
 };
 
-/** The reader resolves a rewind's parent offset and passes it as `after`. */
-export function piItems(
-  line: unknown,
-  _previous: unknown,
-  after?: number,
-): Item[] {
+/** The items of one parsed transcript line. */
+export function piItems(line: unknown, _previous: unknown): Item[] {
   const l = line as PiLine;
   const time = l.timestamp ?? null;
   const items: Item[] = [];
-  if (after !== undefined) items.push({ kind: "rewind", after, time });
   switch (l.type) {
     case "branch_summary":
       items.push({

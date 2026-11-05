@@ -210,7 +210,7 @@ test("an error and an interruption end with a divider", () => {
   ]);
 });
 
-test("a rewind names the parent offset that the reader resolved", () => {
+test("a prompt on another branch keeps its text", () => {
   // Line 22 continues from line 14, not from line 21.
   const prompt: Item = {
     kind: "prompt",
@@ -219,16 +219,11 @@ test("a rewind names the parent offset that the reader resolved", () => {
     images: [],
     time: time(22),
   };
-  expect(piItems(lines[21], undefined, 123)).toEqual([
-    { kind: "rewind", after: 123, time: time(22) },
-    prompt,
-  ]);
   expect(piItems(lines[21], undefined)).toEqual([prompt]);
 });
 
 test("a branch summary keeps its text after the rewind", () => {
-  expect(piItems(lines[22], undefined, 123)).toEqual([
-    { kind: "rewind", after: 123, time: time(23) },
+  expect(piItems(lines[22], undefined)).toEqual([
     {
       kind: "divider",
       label: "Branch summary",

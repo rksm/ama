@@ -3,7 +3,11 @@
 // session's first prompt, and how full the model's context is. The parsers of src/conversation/ read the lines,
 // as for the conversation page; the excerpt keeps their prompts and replies.
 
-import type { ContextUse, Item } from "../conversation/entries.ts";
+import {
+  type ContextUse,
+  type Item,
+  rewindRanges,
+} from "../conversation/entries.ts";
 import {
   type AgentSession,
   piContextWindow,
@@ -58,7 +62,10 @@ export async function readTranscript(
 ): Promise<Transcript> {
   const items = await summaryItems(agent, ssh, signal);
   if (!items) return NO_TRANSCRIPT;
-  const tailItems = items.recent;
+  const ranges = rewindRanges(items.recent);
+  const tailItems = items.recent.filter(
+    (i) => !ranges.some((r) => r.after < i.at && i.at < r.at),
+  );
   const recent = tailItems.flatMap(message);
   const first = items.first && message(items.first)[0];
   // The excerpt keeps the last few prompts. The first one needs no second copy when it is one of them.

@@ -87,7 +87,7 @@ export interface Image {
   data: string | null;
 }
 
-/** Merge overlapping rewind ranges, so an entry folds only once. */
+/** Walk backward through the active history. A rewind skipped by a later jump has no effect. */
 export function rewindRanges(
   entries: readonly { kind: string; at: number; after?: number }[],
 ): { after: number; at: number }[] {
@@ -97,14 +97,15 @@ export function rewindRanges(
         ? [{ after: e.after, at: e.at }]
         : [],
     )
-    .sort((a, b) => a.after - b.after);
+    .sort((a, b) => b.at - a.at);
   const out: { after: number; at: number }[] = [];
+  let through = Infinity;
   for (const range of ranges) {
-    const last = out.at(-1);
-    if (last && range.after < last.at) last.at = Math.max(last.at, range.at);
-    else out.push({ ...range });
+    if (range.at > through) continue;
+    out.push(range);
+    through = range.after;
   }
-  return out;
+  return out.reverse();
 }
 
 /** Image types the page shows. SVG can carry script, so it is not one of them. */

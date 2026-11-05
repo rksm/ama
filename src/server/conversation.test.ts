@@ -435,6 +435,40 @@ test("a new session stops the follower and starts over with its newest page", as
   ]);
 });
 
+test("Codex checks its rollout only when Herdr changes its status, resuming at the live cursor", async () => {
+  const { get, followers, store } = setup();
+  const codex: HerdrAgent = {
+    ...agent("w1:p1", "s1"),
+    agent: "codex",
+    agent_session: {
+      agent: "codex",
+      kind: "id",
+      value: "s1",
+      source: "herdr:codex",
+    },
+  };
+  store.applySnapshot("local", snapshot([codex]));
+  const next = events(await get("storm/w1:p1/live"));
+  await next();
+  await next();
+  followers[0]?.send([reply(100, "more")], 150);
+  await next();
+  store.applySnapshot(
+    "local",
+    snapshot([{ ...codex, terminal_title_stripped: "Renamed" }]),
+  );
+  await next();
+  expect(followers).toHaveLength(1);
+  store.applySnapshot("local", snapshot([{ ...codex, agent_status: "idle" }]));
+  await next();
+  expect(followers.map((f) => [f.from, f.stopped])).toEqual([
+    [100, true],
+    [150, false],
+  ]);
+  followers[1]?.send([reply(150, "new rollout")], 200);
+  expect((await next())?.id).toBe("s1 200");
+});
+
 test("when the agent leaves, the stream sends null and ends", async () => {
   const { get, followers, store } = setup();
   const next = events(await get("storm/w1:p1/live"));
