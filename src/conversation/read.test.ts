@@ -362,7 +362,7 @@ test("a Codex child starts after the copy of its parent's history", async () => 
     null, // the reply
   ]);
   expect(page?.entries[0]?.at).toBe(task);
-  expect(await olderPage(agent, fakeHome, base)).toEqual({
+  expect(await olderPage(agent, fakeHome, base)).toMatchObject({
     entries: [],
     before: null,
     end: base,
@@ -1141,7 +1141,7 @@ test("a Pi model's window comes from the catalog in Pi's agent folder", async ()
   expect(await window("openrouter/x/odd")).toBeNull();
 });
 
-test("Codex resets without history_base keep old offsets and an idle follower does not poll", async () => {
+test("Codex detects a terminal rewind without another SSH call and keeps old offsets", async () => {
   const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const dir = join(home, ".codex/sessions/2026/11/05");
   await mkdir(dir, { recursive: true });
@@ -1177,13 +1177,16 @@ test("Codex resets without history_base keep old offsets and an idle follower do
       join(dir, `rollout-2026-11-05T10-01-00-${id}_bbbbbbbb.jsonl`),
       [meta, prompt("New")],
     );
-    await Bun.sleep(1200);
+    const rotated = await follower.ended;
+    expect(rotated).toMatchObject({ restart: true, fresh: false });
     expect(arrived).toEqual([]);
     expect(await Bun.file(calls).text()).toBe("call\ncall\n");
-    follower.stop();
-    await follower.ended;
-    follower = follow(agent, ssh, original.end, (items) =>
-      arrived.push(...items),
+    follower = follow(
+      agent,
+      ssh,
+      original.end,
+      (items) => arrived.push(...items),
+      rotated.chain,
     );
     await until(() => arrived.some((e) => e.kind === "prompt"));
     expect(arrived[0]).toMatchObject({
@@ -1210,6 +1213,82 @@ test("Codex resets without history_base keep old offsets and an idle follower do
         .filter((i) => i.kind === "prompt")
         .map((i) => i.text),
     ).toEqual(["Again"]);
+  } finally {
+    follower.stop();
+    await follower.ended;
+  }
+}, 15_000);
+
+test("two Codex rewinds without a turn replace the chain even at the same cursor", async () => {
+  const id = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const dir = join(home, ".codex/sessions/2026/11/05");
+  const meta = (history_base?: unknown) =>
+    json({
+      type: "session_meta",
+      payload: { id, history_base },
+      padding: "x".repeat(100),
+    });
+  const original = await transcript(
+    join(dir, `rollout-2026-11-05T11-00-00-${id}.jsonl`),
+    [
+      meta(),
+      json({
+        type: "event_msg",
+        payload: { type: "user_message", message: "One" },
+      }),
+      json({
+        type: "event_msg",
+        payload: { type: "user_message", message: "Two" },
+      }),
+    ],
+  );
+  const agent: Agent = {
+    agent_session: { agent: "codex", kind: "id", value: id },
+  };
+  const page = await newestPage(agent, machine);
+  const arrived: Entry[] = [];
+  let cursor = original.end;
+  const receive = (entries: Entry[], end: number) => {
+    arrived.push(...entries);
+    cursor = end;
+  };
+  let follower = follow(agent, machine, 0, receive, page?.chain);
+  try {
+    await until(() => arrived.length === 2);
+    arrived.length = 0;
+    // A marker alone must reach the page, without a prompt or a status change.
+    await transcript(
+      join(dir, `rollout-2026-11-05T11-01-00-${id}_eeeeeeee.jsonl`),
+      [meta({ thread_id: id, end_byte_offset: original.offsets[2] })],
+    );
+    const firstRotation = await follower.ended;
+    expect(firstRotation).toMatchObject({ restart: true, fresh: false });
+    follower = follow(agent, machine, cursor, receive, firstRotation.chain);
+    await until(() => arrived.length > 0);
+    expect(arrived).toMatchObject([
+      {
+        kind: "rewind",
+        at: original.end,
+        after: (original.offsets[2] ?? 0) - 1,
+      },
+    ]);
+    const firstCursor = cursor;
+    await transcript(
+      join(dir, `rollout-2026-11-05T11-02-00-${id}_ffffffff.jsonl`),
+      [meta({ thread_id: id, end_byte_offset: original.offsets[1] })],
+    );
+    const secondRotation = await follower.ended;
+    expect(secondRotation).toMatchObject({ restart: true, fresh: false });
+    follower = follow(agent, machine, cursor, receive, secondRotation.chain);
+    expect(await follower.ended).toMatchObject({ restart: true, fresh: true });
+    expect(arrived).toHaveLength(1); // No bytes from the replacement can join the old page.
+    const replacement = await newestPage(agent, machine);
+    expect(replacement?.end).toBe(firstCursor);
+    expect(
+      replacement?.entries.filter((e) => e.kind === "rewind"),
+    ).toMatchObject([
+      { at: original.end, after: (original.offsets[1] ?? 0) - 1 },
+    ]);
   } finally {
     follower.stop();
     await follower.ended;

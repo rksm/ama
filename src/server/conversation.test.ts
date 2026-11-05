@@ -55,6 +55,7 @@ interface FakeFollower {
   /** Ends the follower by itself, as a dropped SSH connection or a replaced file would. */
   end: (result: Awaited<Follower["ended"]>) => void;
   stopped: boolean;
+  chain?: readonly string[];
 }
 
 const subagent: Subagent = {
@@ -106,12 +107,13 @@ function fakeReader() {
     async promptsWith() {
       return [];
     },
-    follow(agent, _ssh, from, onEntries) {
+    follow(agent, _ssh, from, onEntries, chain) {
       const ended = Promise.withResolvers<Awaited<Follower["ended"]>>();
       const follower: FakeFollower = {
         session: agent.agent_session?.value,
         from,
         send: onEntries,
+        chain,
         end: ended.resolve,
         stopped: false,
       };
@@ -438,8 +440,8 @@ test("a new session stops the follower and starts over with its newest page", as
   ]);
 });
 
-test("Codex checks its rollout only when Herdr changes its status, resuming at the live cursor", async () => {
-  const { get, followers, store } = setup();
+test("rollout changes resume the stream, and a replaced chain sends a fresh page", async () => {
+  const { get, followers, store, pages } = setup();
   const codex: HerdrAgent = {
     ...agent("w1:p1", "s1"),
     agent: "codex",
@@ -450,40 +452,57 @@ test("Codex checks its rollout only when Herdr changes its status, resuming at t
       source: "herdr:codex",
     },
   };
+  const initial = pages.s1;
+  if (!initial) throw new Error("missing initial page");
+  initial.chain = ["root"];
   store.applySnapshot("local", snapshot([codex]));
   const next = events(await get("storm/w1:p1/live"));
   await next();
   await next();
-  followers[0]?.send([reply(100, "more")], 150);
-  await next();
-  store.applySnapshot(
-    "local",
-    snapshot([{ ...codex, terminal_title_stripped: "Renamed" }]),
-  );
-  await next();
-  expect(followers).toHaveLength(1);
+  expect(followers[0]?.chain).toEqual(["root"]);
   store.applySnapshot(
     "local",
     snapshot([{ ...codex, agent_status: "idle", state_change_seq: 2 }]),
   );
   await next();
-  expect(followers.map((f) => [f.from, f.stopped])).toEqual([
-    [100, true],
-    [150, false],
-  ]);
-  followers[1]?.send([reply(150, "new rollout")], 200);
-  expect((await next())?.id).toBe("s1 200");
-  // Two changes can reach the store together, with the same final status.
-  store.applySnapshot(
-    "local",
-    snapshot([{ ...codex, agent_status: "idle", state_change_seq: 4 }]),
-  );
+  expect(followers).toHaveLength(1); // Status changes need no new transcript read.
+  followers[0]?.send([reply(100, "more")], 150);
   await next();
-  expect(followers.map((f) => [f.from, f.stopped])).toEqual([
-    [100, true],
-    [150, true],
-    [200, false],
-  ]);
+  followers[0]?.end({
+    reason: "Codex rollout changed",
+    fresh: false,
+    restart: true,
+    chain: ["root"],
+  });
+  await Bun.sleep(0);
+  expect(followers[1]?.from).toBe(150);
+  expect(followers[1]?.chain).toEqual(["root"]);
+  followers[1]?.send(
+    [{ kind: "rewind", at: 150, n: 0, after: 100, time: null }],
+    200,
+  );
+  expect((await next())?.id).toBe("s1 200");
+  pages.s1 = {
+    entries: [{ kind: "rewind", at: 150, n: 0, after: 50, time: null }],
+    before: null,
+    end: 200,
+    chain: ["root", "replacement"],
+  };
+  followers[1]?.end({
+    reason: "Codex history was replaced",
+    fresh: true,
+    restart: true,
+  });
+  expect(await next()).toMatchObject({
+    id: "s1 200",
+    message: {
+      type: "page",
+      session: "s1",
+      page: { entries: pages.s1.entries, before: null },
+    },
+  });
+  expect(followers[2]?.chain).toEqual(["root", "replacement"]);
+  expect(followers[2]?.from).toBe(200);
 });
 
 test("when the agent leaves, the stream sends null and ends", async () => {

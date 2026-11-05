@@ -320,7 +320,7 @@ function liveStream(
       };
 
       /** Sends the current session's newest page, unless `from` resumes it, and follows on. */
-      const read = async (from: number | null) => {
+      const read = async (from: number | null, chain?: readonly string[]) => {
         reading?.abort();
         const current = new AbortController();
         reading = current;
@@ -349,16 +349,27 @@ function liveStream(
             }
             from = page.end;
             cursor = from;
+            chain = page.chain;
           }
           const onEntries = (entries: Entry[], end: number) => {
             if (current.signal.aborted) return;
             cursor = end;
             send({ type: "entries", entries }, eventId(name, end));
           };
-          const follower = reader.follow(herdr, target.ssh, from, onEntries);
+          const follower = reader.follow(
+            herdr,
+            target.ssh,
+            from,
+            onEntries,
+            chain,
+          );
           current.signal.addEventListener("abort", () => follower.stop());
-          follower.ended.then(({ reason, fresh }) => {
+          follower.ended.then(({ reason, fresh, restart, chain }) => {
             if (current.signal.aborted) return;
+            if (restart) {
+              void read(fresh ? null : cursor, chain);
+              return;
+            }
             // An empty ID line without data clears the browser's last event
             // ID and dispatches no event. After other ends, such as SSH
             // dropped, the browser resumes with Last-Event-ID.
@@ -384,21 +395,12 @@ function liveStream(
         }
         const updated = change.upsert.find((a) => a.herdr.pane_id === pane);
         if (!updated) return;
-        const statusChanged =
-          updated.herdr.state_change_seq !== agent.herdr.state_change_seq;
         agent = updated;
         sendAgent(updated);
         if (sessionOf(updated) !== session) {
           session = sessionOf(updated);
           cursor = null;
           void read(null);
-        } else if (
-          statusChanged &&
-          updated.herdr.agent_session?.agent === "codex"
-        ) {
-          // A new prompt after a rewind changes Herdr's status. Resolve the
-          // rollout then; an idle page needs only its existing tail process.
-          void read(cursor);
         }
       });
 

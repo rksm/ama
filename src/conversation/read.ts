@@ -27,6 +27,8 @@ export interface Page {
   before: number | null;
   /** The byte offset after the last complete line: where following starts. */
   end: number;
+  /** Codex file identities in stream order, kept by the server when following this page. */
+  chain?: string[];
 }
 
 export interface Follower {
@@ -35,8 +37,15 @@ export interface Follower {
    * work again, as when the file is gone or the offset does not start a
    * line, so the caller reads a fresh page. Otherwise, such as after stop()
    * or a dropped connection, following can resume from the same cursor.
+   * `restart` asks the caller to follow a changed Codex chain immediately,
+   * carrying `chain` forward to check whether the old page can stay.
    */
-  ended: Promise<{ reason: string; fresh: boolean }>;
+  ended: Promise<{
+    reason: string;
+    fresh: boolean;
+    restart?: boolean;
+    chain?: string[];
+  }>;
   stop(): void;
 }
 
@@ -85,6 +94,7 @@ type Source = {
   size: number;
   parse: Parse;
   format: string;
+  chain?: string[];
 };
 
 /** Resolve a Codex history chain before reading it. Old files keep all their bytes. */
@@ -172,7 +182,16 @@ done`,
     size += part.size;
     parts.push(part);
   }
-  return { parts, base, size, parse: file.parse, format };
+  return {
+    parts,
+    base,
+    size,
+    parse: file.parse,
+    format,
+    chain: parts.map((part) =>
+      JSON.stringify([part.path, part.start, part.after]),
+    ),
+  };
 }
 
 /** Shell functions for a byte range of the virtual transcript, without copying its files. */
@@ -480,7 +499,7 @@ async function readPage(
       entries.push(
         ...(await reader(line.at, line.text, line.bytes)).entries.map(clip),
       );
-    return { entries, before, end };
+    return { entries, before, end, ...(file.chain && { chain: file.chain }) };
   };
   let end = before; // where the next window ends; null for the file's end
   let pageEnd: number | null = null;
@@ -816,6 +835,7 @@ export function follow(
   ssh: Ssh,
   from: number,
   onEntries: (entries: Entry[], end: number) => void,
+  chain?: readonly string[],
 ): Follower {
   if (!isOffset(from)) throw new Error(`not a byte offset: ${from}`);
   const controller = new AbortController();
@@ -825,16 +845,40 @@ export function follow(
       const file = await source(agent, ssh, controller.signal);
       if (!file) return { reason: "no transcript", fresh: true };
       if (controller.signal.aborted) return { reason: "stopped", fresh: false };
+      if (chain && !chain.every((part, i) => file.chain?.[i] === part)) {
+        return {
+          reason: "Codex history was replaced",
+          fresh: true,
+          restart: true,
+        };
+      }
       const last = file.parts.at(-1);
       // Base files no longer grow. Send their remaining bytes, then let tail
-      // follow the newest file. A Herdr status change restarts this follower.
+      // follow the newest file. Check for rotations on the same machine.
       const liveFile = last ? shellQuote(last.path) : '"$f"';
       const liveFrom = last ? String(last.size + 1) : "$((size + 1))";
+      const tail = `tail -c +${liveFrom} -F --pid=${last ? "$$" : "$PPID"} ${liveFile}`;
+      const watch = last
+        ? `${tail} &
+tail_pid=$!
+sleep_pid=''
+trap 'kill "$tail_pid" \${sleep_pid:+"$sleep_pid"} 2>/dev/null; wait 2>/dev/null' EXIT
+trap 'exit 0' HUP INT TERM
+while kill -0 "$tail_pid" 2>/dev/null; do
+  kill -0 "$PPID" 2>/dev/null || exit 0
+  ${transcript(agent)?.find}
+  [ "$f" = ${liveFile} ] || exit 4
+  sleep 3 & sleep_pid=$!
+  wait "$sleep_pid"
+  sleep_pid=''
+done
+wait "$tail_pid"`
+        : `exec ${tail}`;
       const script = `${sourceScript(file)}
 ${startsLine(from)} || exit 2
 echo "$size $base"
 bytes ${from} "$((size - ${from}))"
-exec tail -c +${liveFrom} -F --pid=$PPID ${liveFile}`;
+${watch}`;
       proc = Bun.spawn([...(ssh ?? []), "sh", "-s"], {
         stdin: new Blob([script]),
         stdout: "pipe",
@@ -883,6 +927,13 @@ exec tail -c +${liveFrom} -F --pid=$PPID ${liveFile}`;
       }
       const code = await running.exited;
       if (controller.signal.aborted) return { reason: "stopped", fresh: false };
+      if (code === 4)
+        return {
+          reason: "Codex rollout changed",
+          fresh: false,
+          restart: true,
+          chain: file.chain,
+        };
       if (code === 1) return { reason: "no transcript", fresh: true };
       if (code === 2)
         return { reason: `byte ${from} does not start a line`, fresh: true };
