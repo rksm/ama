@@ -34,6 +34,19 @@ export async function waitFor(
   throw new Error(`timed out waiting for ${what}${await explain()}`);
 }
 
+/**
+ * The script of a stand-in agent: bash under the agent's name, since Herdr
+ * reads argv[0], which echoes each line it gets as "got: <line>".
+ *
+ * It prints a line first. Herdr looks for a pane's agent only for 8 s after
+ * the pane's screen last changed, or when its foreground process group
+ * changes, and `exec` keeps the shell's group. So a silent stand-in that
+ * started late, as after a slow shell start, stayed unlisted for good.
+ */
+export function standInScript(agent: string): string {
+  return `exec -a ${agent} bash -c 'echo "${agent} stand-in"; while IFS= read -r line; do echo "got: $line"; done'\n`;
+}
+
 /** Counts the sessions of this process, so each one has its own name. */
 let sessions = 0;
 
@@ -150,17 +163,12 @@ export function testSession(recipe: string) {
     },
 
     /**
-     * Runs a stand-in agent in a pane. Herdr prompts only agents it knows,
-     * and only while it sees their process in the pane, so the stand-in runs
-     * bash under the agent's name (Herdr reads argv[0]). It echoes each line
-     * it gets as "got: <line>".
+     * Runs a stand-in agent in a pane (standInScript). Herdr prompts only
+     * agents it knows, and only while it sees their process in the pane.
      */
     async runStandIn(pane: string, agent: string) {
       const script = join(dir, `${agent}.sh`);
-      await Bun.write(
-        script,
-        `exec -a ${agent} bash -c 'while IFS= read -r line; do echo "got: $line"; done'\n`,
-      );
+      await Bun.write(script, standInScript(agent));
       await herdr("pane", "run", pane, `exec bash ${script}`);
       standIns.set(pane, agent);
     },

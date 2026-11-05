@@ -41,7 +41,7 @@ import { startDashboard } from "../src/server/server.ts";
 import type { AgentView, Change, WorkspaceView } from "../src/server/state.ts";
 import type { ClosedAgentsJson } from "../src/view/closed.ts";
 import type { AgentsJson } from "../src/view/view.ts";
-import { testSession, waitFor } from "./session.ts";
+import { standInScript, testSession, waitFor } from "./session.ts";
 
 const session = testSession("smoke");
 const { herdr } = session;
@@ -81,10 +81,7 @@ beforeAll(async () => {
   await session.start();
   // The agent that the dashboard starts: a stand-in pi, like runStandIn's.
   const standIn = join(session.dir, "pi.sh");
-  await Bun.write(
-    standIn,
-    `exec -a pi bash -c 'while IFS= read -r line; do echo "got: $line"; done'\n`,
-  );
+  await Bun.write(standIn, standInScript("pi"));
   await Bun.write(CONFIG_FILE, `agent-commands:\n  pi: exec bash ${standIn}\n`);
   const created = await herdr(
     "workspace",

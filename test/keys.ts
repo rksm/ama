@@ -39,7 +39,7 @@ import {
   until,
   untilClipboard,
 } from "./browser.ts";
-import { testSession, waitFor } from "./session.ts";
+import { standInScript, testSession, waitFor } from "./session.ts";
 
 // The session's temp dir holds the dashboard's state and Chrome's profile.
 const session = testSession("keys");
@@ -109,10 +109,7 @@ const AGENT_COMMANDS = `agent-commands:
 beforeAll(async () => {
   await session.start();
   await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
-  await Bun.write(
-    PI_STAND_IN,
-    `exec -a pi bash -c 'while IFS= read -r line; do echo "got: $line"; done'\n`,
-  );
+  await Bun.write(PI_STAND_IN, standInScript("pi"));
 
   // Both labels hold an "n", so a search for "n" hides no row.
   const workspace = async (label: string) => {
