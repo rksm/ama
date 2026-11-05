@@ -421,30 +421,33 @@ test("a Codex prompt names its cut image line, and loads with it", async () => {
   });
   const folder = join(home, ".codex/sessions/2026/11/05");
   await mkdir(folder, { recursive: true });
+  const header = json({ type: "session_meta", payload: { id } });
+  const imageAt = Buffer.byteLength(header) + 1;
+  const imageBytes = Buffer.byteLength(imageLine);
   await writeFile(
     join(folder, `rollout-2026-11-05T10-00-00-${id}.jsonl`),
-    `${imageLine}\n${promptLine}\n`,
+    `${header}\n${imageLine}\n${promptLine}\n`,
   );
-  const prompt = Buffer.byteLength(imageLine) + 1;
+  const prompt = imageAt + imageBytes + 1;
 
   const page = await newestPage(agent, machine);
   expect(page?.entries).toMatchObject([
-    { kind: "large", at: 0, bytes: prompt - 1 },
+    { kind: "large", at: imageAt, bytes: imageBytes },
     {
       kind: "prompt",
       at: prompt,
       text,
       images: [],
-      imageLine: { at: 0, bytes: prompt - 1, count: 1 },
+      imageLine: { at: imageAt, bytes: imageBytes, count: 1 },
     },
   ]);
   // An older page that ends at the prompt brings the prompt again, as when
   // the prompt starts a page.
   expect((await olderPage(agent, machine, prompt))?.entries).toMatchObject([
-    { kind: "large", at: 0 },
-    { kind: "prompt", at: prompt, imageLine: { at: 0, count: 1 } },
+    { kind: "large", at: imageAt },
+    { kind: "prompt", at: prompt, imageLine: { at: imageAt, count: 1 } },
   ]);
-  const loaded = await lineEntries(agent, machine, prompt, undefined, 0);
+  const loaded = await lineEntries(agent, machine, prompt, undefined, imageAt);
   expect(loaded).toMatchObject([
     { kind: "prompt", at: prompt, text, images: [{ mime: "image/png" }] },
   ]);
@@ -457,6 +460,32 @@ test("a Codex prompt names its cut image line, and loads with it", async () => {
   expect(
     await lineEntries(agent, machine, prompt, undefined, prompt),
   ).toBeNull();
+
+  // A rewind keeps image offsets unique across the rollout chain too.
+  const nextHeader = json({
+    type: "session_meta",
+    payload: { id, history_base: { thread_id: id, end_byte_offset: imageAt } },
+  });
+  await writeFile(
+    join(folder, `rollout-2026-11-05T10-01-00-${id}_image-branch.jsonl`),
+    `${nextHeader}\n${imageLine}\n${promptLine}\n`,
+  );
+  const nextImage = (page?.end ?? 0) + Buffer.byteLength(nextHeader) + 1;
+  const nextPrompt = nextImage + imageBytes + 1;
+  expect((await newestPage(agent, machine))?.entries.at(-1)).toMatchObject({
+    kind: "prompt",
+    at: nextPrompt,
+    imageLine: { at: nextImage, count: 1 },
+  });
+  expect(
+    await lineEntries(agent, machine, nextPrompt, undefined, nextImage),
+  ).toMatchObject([
+    {
+      kind: "prompt",
+      at: nextPrompt,
+      images: [{ mime: "image/png", data: `data:image/png;base64,${data}` }],
+    },
+  ]);
 });
 
 test("a subagent ID that could leave its folder reads nothing", async () => {
@@ -906,7 +935,9 @@ test("Codex reads and follows a three-file chain with stable offsets", async () 
         .map((e) => e.text),
     ).toEqual(["Keep", "Drop one"]);
     expect(
-      (await olderPage(agent, machine, first.end + second.end))?.entries.at(-1),
+      (await olderPage(agent, machine, first.end + second.end))?.entries
+        .filter((e) => e.kind === "prompt")
+        .at(-1),
     ).toMatchObject({ kind: "prompt", text: "Drop two" });
     expect(
       (await summaryItems(agent, machine))?.recent
