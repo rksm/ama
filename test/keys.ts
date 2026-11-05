@@ -423,6 +423,59 @@ test("a click selects its row, and the selection survives a live update", async 
   await session.reportAgent(pane.other, "omp", "idle");
 });
 
+test("while an agent works, its status menu offers Stop, and C-c C-k stops it in the panel", async () => {
+  const STOP_ENTRY = "#status-menu [data-stop]";
+  const openMenu = async (id: string) => {
+    await js(
+      `document.querySelector('${rowOf(id)} [data-act="status"]').click()`,
+    );
+    await until(
+      `document.getElementById("status-menu").matches(":popover-open")`,
+    );
+  };
+  await openMenu(pane.idle);
+  expect(
+    await js<boolean>(`document.querySelector('${STOP_ENTRY}').hidden`),
+  ).toBe(true);
+  await js(`document.getElementById("status-menu").hidePopover()`);
+
+  await session.reportAgent(pane.other, "omp", "working");
+  try {
+    await until(`!!document.querySelector('${rowOf(pane.other)} .s-working')`);
+    await openMenu(pane.other);
+    expect(
+      await js<boolean>(`document.querySelector('${STOP_ENTRY}').hidden`),
+    ).toBe(false);
+    await js(`document.getElementById("status-menu").hidePopover()`);
+
+    // The click on its badge selected the row.
+    expect(await selected()).toEqual([agentKey(pane.other)]);
+    await press("C-c C-k");
+    // The panel opens on the agent, with its Stop button, and sends the stop.
+    await until(`document.getElementById("panel").open`);
+    expect(await text("#panel-title")).toContain(pane.other);
+    expect(
+      await js<boolean>(`document.querySelector("#panel .stop").hidden`),
+    ).toBe(false);
+    // No server route answers yet, so the stop fails. This check changes
+    // when the server's stop is on main.
+    await until(
+      `document.querySelector("${RESULT}").textContent.startsWith("Stop failed")`,
+    );
+    // A click on Stop leaves the focus in the prompt box, not on the page,
+    // where letters are commands.
+    await js(`document.querySelector("#panel .stop").focus()`);
+    await js(`document.querySelector("#panel .stop").click()`);
+    expect(
+      await js<boolean>(`document.activeElement.matches("${PROMPT}")`),
+    ).toBe(true);
+  } finally {
+    await session.reportAgent(pane.other, "omp", "idle");
+  }
+  // An idle agent has no Stop button.
+  await until(`document.querySelector("#panel .stop").hidden`);
+});
+
 test("Back from the conversation page selects the row again, and scrolls to where it was", async () => {
   // A short window, so the page scrolls.
   await cdp("Emulation.setDeviceMetricsOverride", {

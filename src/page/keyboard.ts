@@ -484,13 +484,16 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
     ...shared,
   };
 
-  /** M-x: every command of the table, then the page's own entries. */
+  /** M-x: every command of the table once, then the page's own entries. */
   function paletteEntries(): PaletteEntry[] {
     const entries: PaletteEntry[] = [];
+    const listed = new Set<string>();
     for (const { commands } of table) {
       for (const { name, label, keys } of commands) {
-        // C-u changes the next key, and the palette has no next key.
-        if (name === "prefix-argument") continue;
+        // C-u changes the next key, and the palette has no next key. A
+        // command of the list and the panel, such as stop, shows once.
+        if (name === "prefix-argument" || listed.has(name)) continue;
+        listed.add(name);
         entries.push({
           label,
           keys: keys.join(", "),

@@ -13,6 +13,9 @@
 // A "/" or "$" in the box completes the agent's commands (command-menu.ts).
 // Images pasted or dropped into the box show as thumbnails above it, stay
 // with the draft in IndexedDB, and go with the prompt.
+// While Herdr says the agent works, a Stop button next to Send stops its
+// turn, and the text that the server takes out of the program's own prompt
+// box comes into this one (sent.ts). See docs/rewind.org.
 // While the agent is blocked on a choice question from its transcript, it
 // shows the question form (question-form.ts). For any other dialog, and on
 // "Show terminal", it shows the answer view: the pane's visible text, key
@@ -29,6 +32,7 @@ import { createCommandMenu } from "./command-menu.ts";
 import { ICONS, iconButton } from "./html.ts";
 import { echo } from "./keyboard.ts";
 import { createQuestionForm } from "./question-form.ts";
+import { addText, createTurn, stopText } from "./sent.ts";
 
 /**
  * The prompt box's colors are the page's, so they follow its light and dark
@@ -64,11 +68,12 @@ const RECOMMEND = "Insert a recommended reply";
 const EDITING =
   "The prompt is open in your editor. Close it there to bring it back.";
 /**
- * How long after an answer the panel waits for the agent to stop waiting,
- * before it shows the terminal. The dashboard polls Herdr for status changes
- * every 2 s on this machine, but every 10 s on a saved machine.
+ * How long after an answer or a stop the panel waits for Herdr's state to
+ * change, before it offers the terminal. The server waits 10 s for a stop to
+ * take. The dashboard polls Herdr for status changes every 2 s on this
+ * machine, but every 10 s on a saved machine.
  */
-const ANSWER_WAIT_MS = 12_000;
+const WAIT_MS = 12_000;
 
 /**
  * The localStorage key of an agent's unsent prompt. Both pages keep their
@@ -215,9 +220,14 @@ export interface AgentPanel {
   /**
    * Shows the agent's Herdr status and the question it waits on: the
    * question form or the answer view while it is blocked, the prompt form
-   * while it lives otherwise, and neither when it is gone (null).
+   * while it lives otherwise, and neither when it is gone (null). The
+   * program, such as "claude", says what a stop does with queued prompts.
    */
-  update(status: AgentStatus | null, question: PendingQuestion | null): void;
+  update(
+    status: AgentStatus | null,
+    question: PendingQuestion | null,
+    program: string | undefined,
+  ): void;
   /** Puts the focus in the question form or the keys field while the agent is blocked, else in the prompt box. */
   focus(): void;
   /**
@@ -227,6 +237,19 @@ export interface AgentPanel {
   send(): void;
   /** Starts a new line in the prompt box, if it has the focus. */
   newline(): void;
+  /** Stops the agent's turn, as the Stop button does, or says why not. */
+  stop(): void;
+  /** Why a rewind must wait now, such as for a prompt on its way, or null. */
+  rewindWait(): string | null;
+  /**
+   * Rewinds the agent to the prompt at byte offset `at` (POST rewind), and
+   * for Claude restores the files when `files` is set. Send and Stop wait
+   * meanwhile, as Send and Stop wait for each other. On success, the
+   * prompt's text goes after the draft in the prompt box, then the text
+   * that the program's box held, by the stop's rule, and the box takes the
+   * focus. Returns the error, or undefined.
+   */
+  rewind(at: number, files: boolean): Promise<string | undefined>;
   /**
    * Opens the prompt in $EDITOR on the server's machine, while the prompt
    * form shows. The box stays read-only until the editor exits, and then
@@ -242,11 +265,29 @@ export interface AgentPanel {
   setMaxHeight(percent: number): void;
 }
 
+/** What a stop or a rewind copies at its start, since it ends the turn. */
+interface TurnCopy {
+  /** The prompts that the panel sent during the turn (createTurn). */
+  prompts: Prompt[];
+  /** The last prompt that reached the agent: the newest prompt where no transcript says. */
+  last: string | null;
+}
+
 export function createAgentPanel(options: {
   /** Shows a failed send whose agent the panel no longer shows. */
   notice: (text: string) => void;
   /** Learns of each prompt as it sets off, with the promise of its error. */
   onPrompt?: (prompt: Prompt, error: Promise<string | undefined>) => void;
+  /**
+   * What the transcript says about the turn's prompts after a stop or a
+   * rewind (stopText): those it has not recorded, and the newest prompt.
+   * The conversation page reads them from its transcript. Without it, the
+   * panel takes the turn's prompts as they are, and the last prompt it sent.
+   */
+  fromTranscript?: (turn: Prompt[]) => {
+    unrecorded: Prompt[];
+    newest: string | null;
+  };
   /** The tallest the prompt box grows, in percent of the window's height: config.yaml's prompt-max-height. */
   maxHeight: number;
   /** Shows the button for recommendReply() above Send. */
@@ -258,7 +299,7 @@ export function createAgentPanel(options: {
   node.innerHTML = `
     <div class="answer" hidden>
       <div class="panel-row">
-        <span class="muted">The agent waits for an answer.</span>
+        <span class="muted answer-note"></span>
         <button type="button" class="reload">Reload screen</button>
         <button type="button" class="show-question">Show question</button>
       </div>
@@ -285,7 +326,10 @@ export function createAgentPanel(options: {
       <div class="prompt-box">
         <div class="prompt-editor"></div>
         ${options.recommendButton ? `<button type="button" class="icon recommend" title="${RECOMMEND}" aria-label="${RECOMMEND}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.spark}</svg></button>` : ""}
-        <button type="submit" class="icon send" title="Send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.send}</svg></button>
+        <div class="prompt-buttons">
+          <button type="button" class="icon stop" title="Stop the agent's turn" aria-label="Stop the agent's turn" hidden><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.stop}</svg></button>
+          <button type="submit" class="icon send" title="Send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.send}</svg></button>
+        </div>
       </div>
     </form>
     <p class="result" role="status"></p>`;
@@ -300,15 +344,15 @@ export function createAgentPanel(options: {
   const recommendButton =
     node.querySelector<HTMLButtonElement>("button.recommend");
   const imageRow = part("div.prompt-images");
+  const stopButton = part<HTMLButtonElement>("button.stop");
   const result = part("p.result");
   const showQuestion = part<HTMLButtonElement>("button.show-question");
+  const answerNote = part("span.answer-note");
   const questionForm = createQuestionForm({
     submit: (answers) => void sendAnswer(answers),
     showTerminal: () => {
       terminal = true;
-      showViews();
-      keysInput.focus();
-      void loadScreen();
+      openTerminal();
     },
     say: (text) => {
       result.textContent = text;
@@ -316,12 +360,19 @@ export function createAgentPanel(options: {
   });
   answer.before(questionForm.node);
 
-  /** The agent the panel shows. `blocked` remembers its last state, to load the screen when it becomes blocked. */
-  let agent: { machine: string; pane: string; blocked: boolean } | null = null;
+  /** The agent the panel shows, with its last Herdr state and program. */
+  let agent: {
+    machine: string;
+    pane: string;
+    status: AgentStatus | null;
+    program: string | undefined;
+  } | null = null;
   /** The question that the blocked agent waits on. */
   let asked: PendingQuestion | null = null;
   /** Robert chose the terminal over the question form, or the answer did not take. */
   let terminal = false;
+  /** Robert took the terminal that a slow or failed stop offered. It shows while the agent works. */
+  let stopTerminal = false;
   /** The call ID of the question whose form hid while it had the focus. */
   let refocus: string | null = null;
   let answerTimer: ReturnType<typeof setTimeout> | undefined;
@@ -331,6 +382,19 @@ export function createAgentPanel(options: {
   let images: string[] = [];
   /** Agents with a prompt on its way. A prompt runs code, so their Send button waits until it arrives. */
   const sending = new Set<string>();
+  /**
+   * Agents whose stop waits for Herdr's state to change, with the timer that
+   * gives up. Their Stop button spins and sends no second Esc meanwhile.
+   */
+  const stopping = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Agents whose rewind runs. Send and Stop wait meanwhile. */
+  const rewinding = new Set<string>();
+  /** The prompts the panel sent to its agent during its turn (see createTurn). */
+  const turn = createTurn();
+  /** The last prompt that reached the agent, the newest prompt where no transcript says. */
+  let lastSent: string | null = null;
+  /** Text that a stop or a rewind moved while the prompt was open in the editor. It goes after the editor's text. */
+  let movedWhileEditing = "";
   /** Counts screen reads. Over SSH their replies can arrive out of order. */
   let screenReads = 0;
   let maxHeight = options.maxHeight;
@@ -347,12 +411,15 @@ export function createAgentPanel(options: {
   const touch = matchMedia("(pointer: coarse)").matches;
   const fontSize = touch ? 16 : 13;
   const padding = touch ? 8 : 6;
+  /** The text's padding on the right, clear of the buttons: Send, and Stop next to it while it shows. */
+  const paddingFor = (stop: boolean) =>
+    `${padding}px ${(touch ? 56 : 34) + (stop ? (touch ? 48 : 26) : 0)}px ${padding}px ${padding + 2}px`;
   OverType.setTheme(PAGE_THEME);
   const [editor] = new OverType(part("div.prompt-editor"), {
     fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
     fontSize: `${fontSize}px`,
     lineHeight: LINE_HEIGHT,
-    padding: `${padding}px ${touch ? 56 : 34}px ${padding}px ${padding + 2}px`,
+    padding: paddingFor(false),
     autoResize: true,
     // Three lines, or the two buttons on top of each other, 6 px from the
     // box's edges and 4 px apart (style.css).
@@ -544,13 +611,220 @@ export function createAgentPanel(options: {
     questionForm.focus();
   });
 
-  /** Shows the question form, or the answer view, while the agent is blocked. */
+  /**
+   * Shows the question form, or the answer view, while the agent is
+   * blocked. The answer view shows the terminal also while the agent works,
+   * once Robert took the terminal that a slow or failed stop offered.
+   */
   function showViews(): void {
     const form = asked !== null && !terminal;
+    const blocked = agent?.status === "blocked";
+    const working = agent?.status === "working";
     questionForm.node.hidden = !form;
-    answer.hidden = !agent?.blocked || form;
+    answer.hidden = form || !(blocked || (stopTerminal && working));
+    answerNote.textContent = blocked
+      ? "The agent waits for an answer."
+      : "The agent works.";
     showQuestion.hidden = asked === null;
   }
+
+  function openTerminal(): void {
+    showViews();
+    keysInput.focus();
+    void loadScreen();
+  }
+
+  /**
+   * Shows the Stop button while the agent works. It spins while its stop
+   * waits. Stop, Send, and a rewind wait for each other, so the copy of the
+   * turn that a stop or a rewind takes holds every prompt that reached the
+   * agent, and no prompt lands in the program's rewind menu.
+   */
+  function showStop(): void {
+    const shows = agent?.status === "working";
+    const waits = stopping.has(agentKey());
+    const sends = sending.has(agentKey());
+    const rewinds = rewinding.has(agentKey());
+    // The text keeps clear of the button.
+    if (stopButton.hidden === shows)
+      editor.reinit({ padding: paddingFor(shows) });
+    // The browser takes the focus off a button that hides or is disabled,
+    // and the keys would go to the list, where letters are commands. Not on
+    // a touch screen, where the focus brings up the keyboard.
+    const leaves = !shows || waits || sends || rewinds;
+    if (leaves && document.activeElement === stopButton && !touch)
+      promptBox.focus();
+    stopButton.hidden = !shows;
+    sendButton.disabled = sends || waits || rewinds;
+    stopButton.disabled = waits || sends || rewinds;
+    stopButton.classList.toggle("waiting", waits);
+    const label = waits ? "Stopping…" : "Stop the agent's turn";
+    stopButton.title = label;
+    stopButton.setAttribute("aria-label", label);
+    part("button.stop svg").innerHTML = waits ? ICONS.refresh : ICONS.stop;
+  }
+
+  function endStop(key: string): void {
+    clearTimeout(stopping.get(key));
+    stopping.delete(key);
+    showStop();
+  }
+
+  /**
+   * Puts text after an agent's draft, also when the panel shows another
+   * agent. While the prompt is open in the editor, the text waits for it.
+   */
+  function putText(key: string, text: string): void {
+    if (editing === key) {
+      movedWhileEditing = addText(movedWhileEditing, text);
+      return;
+    }
+    const next = addText(loadDraft(key), text);
+    saveDraft(key, next);
+    if (agentKey() === key) editor.setValue(next);
+  }
+
+  /**
+   * Stops the agent's turn: the server sends one Esc and waits for the
+   * agent to stop working. It then answers the text of the program's prompt
+   * box, which it emptied, and that text comes into this box. The button
+   * spins until Herdr's state changes, or for WAIT_MS at most, and then the
+   * result line offers the terminal.
+   */
+  async function stopTurn(): Promise<void> {
+    if (!agent) return;
+    const key = agentKey();
+    if (stopping.has(key)) return;
+    if (sending.has(key)) {
+      result.textContent = "A prompt is on its way. Stop once it arrives.";
+      return;
+    }
+    if (rewinding.has(key)) {
+      result.textContent = "A rewind runs. It stops the agent itself.";
+      return;
+    }
+    if (agent.status !== "working") {
+      result.textContent =
+        "The agent does not work, so there is no turn to stop.";
+      return;
+    }
+    const { machine, pane, program } = agent;
+    // The stop ends the turn, and the turn's prompts with it.
+    const copy = copyTurn();
+    // Claude starts the prompts queued during the turn right after a stop,
+    // so it may work on although the stop took.
+    const queued =
+      program === "claude" && copy.prompts.length
+        ? " It may be running the prompts that you sent during the turn."
+        : "";
+    let late = false;
+    const timer = setTimeout(() => {
+      endStop(key);
+      late = true;
+      if (agentKey() !== key || agent?.status !== "working") return;
+      result.replaceChildren(
+        `The agent still works ${WAIT_MS / 1000} s after Stop.${queued} `,
+        terminalButton(),
+      );
+    }, WAIT_MS);
+    stopping.set(key, timer);
+    showStop();
+    result.textContent = "Stopping…";
+    let box: string | null;
+    try {
+      ({ box } = await postJson<{ box: string | null }>(
+        agentUrl(machine, pane, "stop"),
+        {},
+      ));
+    } catch (err) {
+      if (stopping.get(key) === timer) endStop(key);
+      // Such as the agent that still works 10 s after the Esc.
+      const error = err instanceof Error ? err.message : String(err);
+      if (agentKey() !== key)
+        return options.notice(`Stopping ${pane} failed: ${error}`);
+      result.replaceChildren(
+        `Stop failed: ${error}${queued} `,
+        terminalButton(),
+      );
+      return;
+    }
+    const text = boxText(box, copy);
+    if (text !== null) putText(key, text);
+    if (!late && agentKey() === key)
+      result.textContent = stopMessage(program, copy.prompts, text !== null);
+  }
+
+  function rewindWait(): string | null {
+    const key = agentKey();
+    if (sending.has(key))
+      return "A prompt is on its way. Rewind once it arrives.";
+    if (stopping.has(key)) return "A stop runs. Rewind once it ends.";
+    if (rewinding.has(key)) return "A rewind runs already.";
+    return null;
+  }
+
+  async function rewind(
+    at: number,
+    files: boolean,
+  ): Promise<string | undefined> {
+    if (!agent) return "The agent is gone";
+    const wait = rewindWait();
+    if (wait) return wait;
+    const key = agentKey();
+    const { machine, pane } = agent;
+    // A rewind of a working agent stops it first, which ends the turn.
+    const copy = copyTurn();
+    rewinding.add(key);
+    showStop();
+    let reply: { text: string; box: string | null; files: boolean };
+    try {
+      reply = await postJson(agentUrl(machine, pane, "rewind"), { at, files });
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    } finally {
+      rewinding.delete(key);
+      showStop();
+    }
+    const left = boxText(reply.box, copy);
+    putText(key, left === null ? reply.text : addText(reply.text, left));
+    if (agentKey() === key) {
+      selectDraft = false;
+      promptBox.focus();
+      promptBox.setSelectionRange(
+        promptBox.value.length,
+        promptBox.value.length,
+      );
+    }
+    return undefined;
+  }
+
+  const copyTurn = (): TurnCopy => ({
+    prompts: turn.prompts(),
+    last: lastSent,
+  });
+
+  /** The full text of the program's box after a stop or a rewind (stopText), or null when it was empty. */
+  function boxText(box: string | null, copy: TurnCopy): string | null {
+    const found = options.fromTranscript?.(copy.prompts) ?? {
+      unrecorded: copy.prompts,
+      newest: null,
+    };
+    const texts = found.unrecorded.map((p) => p.text).filter((t) => t.trim());
+    return stopText(box, texts, found.newest ?? copy.last);
+  }
+
+  function terminalButton(): HTMLButtonElement {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Show terminal";
+    button.addEventListener("click", () => {
+      stopTerminal = true;
+      openTerminal();
+    });
+    return button;
+  }
+
+  stopButton.addEventListener("click", () => void stopTurn());
 
   /**
    * Sends the answers. When the agent still waits on the same question a
@@ -574,8 +848,8 @@ export function createAgentPanel(options: {
       terminal = true;
       showViews();
       void loadScreen();
-      result.textContent = `The agent still waits on this question ${ANSWER_WAIT_MS / 1000} s after the answer, so its dialog may not have taken the keys. Answer it here in the terminal.`;
-    }, ANSWER_WAIT_MS);
+      result.textContent = `The agent still waits on this question ${WAIT_MS / 1000} s after the answer, so its dialog may not have taken the keys. Answer it here in the terminal.`;
+    }, WAIT_MS);
   }
   part("div.key-buttons").addEventListener("click", (e) => {
     const key = (e.target as HTMLElement).closest<HTMLElement>("button")
@@ -607,6 +881,8 @@ export function createAgentPanel(options: {
       saveDraft(key, reply.text);
       if (agentKey() === key) editor.setValue(reply.text);
     }
+    if (movedWhileEditing) putText(key, movedWhileEditing);
+    movedWhileEditing = "";
     // Another agent's box is not read-only (see open).
     promptBox.readOnly = false;
     if (agentKey() === key) promptBox.focus();
@@ -671,17 +947,24 @@ export function createAgentPanel(options: {
     e.preventDefault();
     const key = agentKey();
     if (editing === key) return echo(EDITING, true);
-    if (!agent || sending.has(key)) return;
+    if (!agent || sending.has(key) || stopping.has(key) || rewinding.has(key))
+      return;
     const prompt = { text: promptBox.value, images };
     if (!prompt.text.trim() && !prompt.images.length) return;
     const { machine, pane } = agent;
+    // What a stop may find in the program's box, trimmed as the reader
+    // trims prompts. A failed send takes this one away.
+    const mark = { text: prompt.text.trim(), images: prompt.images };
+    turn.sent(mark);
     sending.add(key);
-    sendButton.disabled = true;
+    showStop();
     const sent = act(machine, pane, "prompt", prompt);
     options.onPrompt?.(prompt, sent);
     const error = await sent;
     sending.delete(key);
-    sendButton.disabled = sending.has(agentKey());
+    showStop();
+    if (error) turn.failed(mark);
+    else if (agentKey() === key) lastSent = mark.text;
     // Keep anything typed or added while the prompt was on its way.
     if (!error && loadDraft(key) === prompt.text) saveDraft(key, "");
     const sentImages = (list: string[]) =>
@@ -699,9 +982,12 @@ export function createAgentPanel(options: {
   return {
     node,
     open(next) {
-      agent = next && { ...next, blocked: false };
+      agent = next && { ...next, status: null, program: undefined };
+      turn.status(null);
+      lastSent = null;
       asked = null;
       terminal = false;
+      stopTerminal = false;
       refocus = null;
       clearTimeout(answerTimer);
       questionForm.clear();
@@ -716,9 +1002,9 @@ export function createAgentPanel(options: {
       screen.textContent = "";
       result.textContent = "";
       markSent(false);
-      sendButton.disabled = sending.has(agentKey());
+      showStop();
     },
-    update(status, question) {
+    update(status, question, program) {
       if (!agent) return;
       const blocked = status === "blocked";
       const next = blocked ? question : null;
@@ -729,9 +1015,15 @@ export function createAgentPanel(options: {
         terminal = false;
       }
       asked = next;
-      if (blocked && !agent.blocked) void loadScreen();
-      agent.blocked = blocked;
+      if (blocked && agent.status !== "blocked") void loadScreen();
+      agent.status = status;
+      agent.program = program;
+      turn.status(status);
+      if (status !== "working") stopTerminal = false;
+      // The stop took, or the agent stopped by itself.
+      if (status !== "working" && stopping.has(agentKey())) endStop(agentKey());
       showViews();
+      showStop();
       promptForm.hidden = status === null || blocked;
       // Two changes take the focus out of the form while Robert works in
       // it. A new question replaces its content: the agent can ask again
@@ -751,12 +1043,15 @@ export function createAgentPanel(options: {
       }
     },
     focus() {
-      if (!agent?.blocked) promptBox.focus();
+      if (agent?.status !== "blocked") promptBox.focus();
       else if (!questionForm.node.hidden) questionForm.focus();
       else keysInput.focus();
     },
     send() {
-      if (!promptForm.hidden) promptForm.requestSubmit();
+      // The terminal can show above the prompt form while the agent works.
+      if (!answer.hidden && answer.contains(document.activeElement))
+        keysForm.requestSubmit();
+      else if (!promptForm.hidden) promptForm.requestSubmit();
       else if (!questionForm.node.hidden) questionForm.node.requestSubmit();
       else if (!answer.hidden) keysForm.requestSubmit();
     },
@@ -772,6 +1067,11 @@ export function createAgentPanel(options: {
       // would lose. It also sends the input event that OverType redraws on.
       document.execCommand("insertText", false, "\n");
     },
+    stop() {
+      void stopTurn();
+    },
+    rewindWait,
+    rewind,
     edit() {
       if (promptForm.hidden) return false;
       if (agent && !editing) void editPrompt(agent.pane);
@@ -786,4 +1086,26 @@ export function createAgentPanel(options: {
       fitHeight();
     },
   };
+}
+
+/**
+ * What a stop did, and what the program did with the prompts sent during
+ * the turn (docs/rewind.org, "Stop"): Claude sends them, while Codex and Pi
+ * put them back into their own box, which the server empties.
+ */
+function stopMessage(
+  program: string | undefined,
+  sentDuring: Prompt[],
+  moved: boolean,
+): string {
+  const name = program === "codex" ? "Codex" : program === "pi" ? "Pi" : null;
+  const queued = !sentDuring.length
+    ? ""
+    : program === "claude"
+      ? " Claude sends the prompts that you sent during the turn now."
+      : name && moved
+        ? ` ${name} put the prompts that you sent during the turn back into its prompt box.`
+        : "";
+  const box = moved ? " The text of its prompt box is in this box now." : "";
+  return `Stopped.${queued}${box}`;
 }

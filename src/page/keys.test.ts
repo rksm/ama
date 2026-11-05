@@ -104,9 +104,13 @@ describe("the binding tables", () => {
       expect(sequences.filter((k) => !isKeySequence(k))).toEqual([]);
     });
 
-    test(`${page}: every command has its own name, and the shared ones are there`, () => {
-      const names = table.flatMap((s) => s.commands.map((c) => c.name));
-      expect(new Set(names).size).toBe(names.length);
+    test(`${page}: every name names one command, and the shared ones are there`, () => {
+      const commands = (table as Table).flatMap((s) => s.commands);
+      const names = commands.map((c) => c.name);
+      // A command in two sections, such as stop in the list and the panel,
+      // is the same command.
+      const byName = new Map(commands.map((c) => [c.name, c]));
+      expect(commands.filter((c) => byName.get(c.name) !== c)).toEqual([]);
       expect(names).toEqual(
         expect.arrayContaining(["help", "palette", "cancel"]),
       );
@@ -220,8 +224,6 @@ describe("lookup", () => {
   test("a key that starts no binding stays with the browser", () => {
     expect(lookup(OVERVIEW, [], "C-f", LIST)).toEqual({ type: "unbound" });
     expect(lookup(OVERVIEW, [], "s-c", PANEL)).toEqual({ type: "unbound" });
-    // C-c copies in the list. Only the panel has C-c C-c.
-    expect(lookup(OVERVIEW, [], "C-c", LIST)).toEqual({ type: "unbound" });
     // S starts setting a status by hand. Plain s stays free.
     expect(lookup(OVERVIEW, [], "s", LIST)).toEqual({ type: "unbound" });
   });
@@ -246,6 +248,14 @@ describe("lookup", () => {
     });
     expect(lookup(OVERVIEW, ["C-c"], "C-c", PANEL)).toMatchObject({
       command: "send",
+    });
+    // C-c in the list starts only C-c C-k, which stops in the panel too.
+    expect(lookup(OVERVIEW, [], "C-c", LIST)).toEqual({
+      type: "prefix",
+      next: [{ key: "C-k", label: "Stop the agent's turn" }],
+    });
+    expect(lookup(OVERVIEW, ["C-c"], "C-k", PANEL)).toMatchObject({
+      command: "stop",
     });
     expect(lookup(OVERVIEW, [], "s-RET", PANEL)).toMatchObject({
       command: "send",

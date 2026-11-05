@@ -120,13 +120,9 @@ function groupBlocks(entries: Entry[]): (CallBlock | EntryBlock | RunBlock)[] {
   return out;
 }
 
+/** A rewind fold's one line, with the counts that the Rewind dialog shows too. */
 export function rewindLabel(block: RewindBlock): string {
-  const entries = entriesOf(block);
-  const count = (kind: Entry["kind"], noun: string) => {
-    const n = entries.filter((e) => e.kind === kind).length;
-    return `${n} ${noun}${n === 1 ? "" : "s"}`;
-  };
-  return `Rewound · ${count("prompt", "prompt")}, ${count("reply", "reply")}, ${count("call", "tool call")} · not in the agent's context`;
+  return `Rewound · ${countLabel(entriesOf(block))} · not in the agent's context`;
 }
 
 /** The entries a block shows. A block whose entries stay the same objects needs no new DOM. */
@@ -151,6 +147,23 @@ export function runLabel(run: RunBlock): string {
     .map(([tool, n]) => (n > 1 ? `${tool} ×${n}` : tool));
   const failed = calls.filter((b) => b.result?.error).length;
   return `${calls.length} tool calls${tools.length ? ` (${tools.join(", ")})` : ""}${failed ? `, ${failed} failed` : ""}`;
+}
+
+/**
+ * What a stretch of entries holds, such as "3 prompts, 4 replies, 41 tool
+ * calls". Progress notes do not count as replies.
+ */
+export function countLabel(entries: Entry[]): string {
+  const count = (kind: "prompt" | "reply" | "call") =>
+    entries.filter((e) => e.kind === kind && (e.kind !== "reply" || e.final))
+      .length;
+  const plural = (n: number, one: string, many: string) =>
+    `${n} ${n === 1 ? one : many}`;
+  return [
+    plural(count("prompt"), "prompt", "prompts"),
+    plural(count("reply"), "reply", "replies"),
+    plural(count("call"), "tool call", "tool calls"),
+  ].join(", ");
 }
 
 /**

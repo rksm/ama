@@ -54,6 +54,7 @@ import {
   blocks,
   type CallBlock,
   copyText,
+  countLabel,
   type EntryBlock,
   entriesOf,
   keyOf,
@@ -613,7 +614,7 @@ function entryNode(entry: EntryBlock["entry"]): HTMLElement {
         ? [tag("queued", "Typed while the agent worked")]
         : [];
       node.append(
-        head("Prompt", entry.time, ...queued),
+        head("Prompt", entry.time, ...queued, rewindButton(entry.at)),
         html("markdown", markdown.prompt(entry.text)),
         ...images(entry.images),
         ...imageLineButton(entry),
@@ -740,6 +741,15 @@ function showAll(list: (Entry | null)[]): HTMLElement[] {
   );
 }
 
+/** A prompt's Rewind button. It shows only where a rewind works (see canRewind and conversation.css). */
+function rewindButton(at: number): HTMLElement {
+  const button = el("button", "button rewind", "↶ Rewind");
+  button.type = "button";
+  button.title = "Rewind the agent to this prompt";
+  button.dataset.rewind = String(at);
+  return button;
+}
+
 /** A button that loads the whole transcript line at `at`. */
 function lineButton(at: number, label: string, previous?: number): HTMLElement {
   const button = el("button", "button", label);
@@ -847,6 +857,8 @@ container.addEventListener("click", (e) => {
     render();
     return;
   }
+  const rewind = target.closest<HTMLElement>("button[data-rewind]");
+  if (rewind) return askRewind(Number(rewind.dataset.rewind));
   const button = target.closest<HTMLButtonElement>("button[data-at]");
   if (button) {
     button.disabled = true;
@@ -1012,10 +1024,25 @@ const agentPanel = createAgentPanel({
       renderSent();
     }
   },
+  // After a stop or a rewind, the program's box may hold the turn's prompts
+  // that the transcript has not recorded, or the newest prompt (stopText in
+  // sent.ts).
+  fromTranscript: (turn) => {
+    const loaded = [...entries.values()];
+    return { unrecorded: unrecorded(turn, loaded), newest: newestPrompt() };
+  },
   maxHeight: savedPromptMaxHeight(),
   recommendButton: true,
 });
 byId("dock").append(agentPanel.node);
+
+function newestPrompt(): string | null {
+  let newest: Entry | null = null;
+  for (const entry of entries.values())
+    if (entry.kind === "prompt" && (!newest || entry.at > newest.at))
+      newest = entry;
+  return newest?.kind === "prompt" ? newest.text : null;
+}
 // A closed agent and a subagent take no prompts.
 agentPanel.open(readOnly ? null : { machine, pane });
 
@@ -1030,7 +1057,9 @@ let focusPanel = !matchMedia("(pointer: coarse)").matches;
 function renderPanel(): void {
   const status = herdrStatus();
   byId("dock").hidden = status === null;
-  agentPanel.update(status, agentMessage?.agent?.question ?? null);
+  const agent = agentMessage?.agent;
+  agentPanel.update(status, agent?.question ?? null, agent?.herdr.agent);
+  document.body.toggleAttribute("data-rewind", canRewind());
   if (status !== null && focusPanel) {
     focusPanel = false;
     agentPanel.focus();
@@ -1440,6 +1469,72 @@ async function switchModel(
 
 byId("model-button").addEventListener("click", () => void pickModel());
 
+// ---------------------------------------------------------------------------
+// Rewind: each prompt's Rewind button and e. The dialog says what the agent
+// forgets, and the server drives the program's own rewind menu. The prompt's
+// text then comes into the prompt box. See docs/rewind.org.
+
+/** The programs whose rewind the server drives. */
+const REWINDS = ["claude", "codex", "pi"];
+
+/** Whether the page offers Rewind: on a live agent's page, for Claude, Codex, and Pi. */
+function canRewind(): boolean {
+  const program = agentMessage?.agent?.herdr.agent ?? "";
+  return !readOnly && herdrStatus() !== null && REWINDS.includes(program);
+}
+
+const rewindDialog = byId<HTMLDialogElement>("rewind-dialog");
+/** The prompt that the open Rewind dialog asks about, and whether its agent is Claude. */
+let rewinding: { at: number; claude: boolean } | null = null;
+
+function askRewind(at: number) {
+  if (!canRewind())
+    return echo(
+      readOnly || herdrStatus() === null
+        ? "Only a live agent rewinds"
+        : "Only Claude, Codex, and Pi agents rewind",
+    );
+  const loaded = [...entries.values()];
+  const prompt = loaded.find((e) => e.kind === "prompt" && e.at === at);
+  if (prompt?.kind !== "prompt") return echo("Select a prompt to rewind to");
+  // Such as a prompt on its way: Send, Stop, and a rewind wait for each other.
+  const wait = agentPanel.rewindWait();
+  if (wait) return echo(wait);
+  // The newest page loads first, so every entry after the prompt is here.
+  const drops = loaded.filter((e) => e.at >= at);
+  const ms = prompt.time === null ? Number.NaN : Date.parse(prompt.time);
+  const time = Number.isNaN(ms) ? "" : ` · ${when(ms)}`;
+  byId("rewind-prompt").textContent = `"${firstLine(prompt.text)}"${time}`;
+  byId("rewind-drops").textContent =
+    `The agent forgets this prompt and everything after it: ${countLabel(drops)}. The prompt goes back into the prompt box, so you can change it and send it again.`;
+  const claude = agentMessage?.agent?.herdr.agent === "claude";
+  byId("rewind-files").hidden = !claude;
+  byId("rewind-files-note").hidden = claude;
+  // Back to keeping the files.
+  rewindDialog.querySelector("form")?.reset();
+  byId("rewind-stop").hidden = herdrStatus() !== "working";
+  rewinding = { at, claude };
+  rewindDialog.returnValue = "";
+  rewindDialog.showModal();
+}
+
+// The form closes the dialog with the button's value. Escape and C-g leave "".
+rewindDialog.addEventListener("close", async () => {
+  const asked = rewinding;
+  rewinding = null;
+  if (!asked || rewindDialog.returnValue !== "rewind") return;
+  const restore = rewindDialog.querySelector<HTMLInputElement>(
+    "input[value=restore]",
+  );
+  const files = asked.claude && !!restore?.checked;
+  echo("Rewinding…", true);
+  const error = await agentPanel.rewind(asked.at, files);
+  if (error) {
+    echo("");
+    notice(`Rewind failed: ${error}`);
+  } else echo("Rewound. The prompt is in the box.");
+});
+
 const RUN: Run<typeof CONVERSATION> = {
   "next-block": () => hold(() => moveSelection("next-row")),
   "previous-block": () => hold(() => moveSelection("previous-row")),
@@ -1502,6 +1597,16 @@ const RUN: Run<typeof CONVERSATION> = {
     }
   },
   model: () => void pickModel(),
+  stop: () => {
+    if (readOnly) echo("Only a live agent's page stops its agent");
+    else agentPanel.stop();
+  },
+  rewind: () => {
+    const shown = selectedEntries();
+    const prompt = shown?.length === 1 ? shown[0] : undefined;
+    if (prompt?.kind === "prompt") askRewind(prompt.at);
+    else echo("Select a prompt to rewind to");
+  },
   send: () => agentPanel.send(),
   newline: () => agentPanel.newline(),
   // C-g leaves the keys field of the answer view, as cancel does elsewhere.
@@ -1516,6 +1621,12 @@ startKeys({
   run: RUN,
   items: BLOCKS,
   panel: byId("dock"),
+  // The Rewind dialog: C-g cancels, as ESC does.
+  dialogKey: (name) => {
+    if (name !== "C-g" || !rewindDialog.open) return false;
+    rewindDialog.close("cancel");
+    return true;
+  },
 });
 // The page does not follow config.yaml live: it takes the keys that the
 // overview saw last.

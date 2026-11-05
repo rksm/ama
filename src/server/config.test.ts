@@ -230,8 +230,9 @@ test("the repo's config.yaml passes the checks and names every command of every 
   ).text();
   const { keys } = parseConfig(text);
   for (const [page, table] of Object.entries(TABLES)) {
-    const names = table.flatMap((s) => s.commands.map((c) => c.name));
-    expect(Object.keys(keys[page as Page]).sort()).toEqual(names.sort());
+    // A command of the list and the panel, such as stop, is one entry.
+    const names = new Set(table.flatMap((s) => s.commands.map((c) => c.name)));
+    expect(Object.keys(keys[page as Page]).sort()).toEqual([...names].sort());
   }
 });
 

@@ -83,6 +83,8 @@ export const ICONS = {
   check: `<path d="M5 12l5 5L20 7"/>`,
   // A spark: a model writes something.
   spark: `<path d="M12 3c.6 4.6 3.9 8.1 9 9-5.1.9-8.4 4.4-9 9-.6-4.6-3.9-8.1-9-9 5.1-.9 8.4-4.4 9-9z"/>`,
+  // A square, as on a media player: stops the agent's turn.
+  stop: `<rect x="7" y="7" width="10" height="10" rx="1" fill="currentColor"/>`,
 };
 
 /** A button that shows only an icon. Its label is both the tooltip and the name for screen readers. */

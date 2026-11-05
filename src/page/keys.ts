@@ -124,6 +124,17 @@ export const EVERYWHERE = {
 } as const satisfies Section;
 
 /**
+ * Stops the agent's turn, as Emacs's kill-compilation does. The overview and
+ * the conversation page bind it in the list and in the panel, so the help
+ * shows it in both sections and the palette lists it once.
+ */
+export const STOP = {
+  name: "stop",
+  label: "Stop the agent's turn",
+  keys: ["C-c C-k"],
+} as const;
+
+/**
  * Emacs keys in the agent panel's text fields, on the pages with a panel.
  * Chrome ignores the GTK Emacs key theme (see docs/keys.org).
  */
@@ -271,6 +282,7 @@ export const OVERVIEW = [
         label: "Clean up the agent, then close it, or cancel that",
         keys: ["K"],
       },
+      STOP,
       { name: "copy-pane", label: "Copy the pane ID", keys: ["w"] },
       { name: "copy-session", label: "Copy the session ID", keys: ["W"] },
       { name: "open-link", label: "Open the summary's link", keys: ["o"] },
@@ -371,6 +383,7 @@ export const OVERVIEW = [
         label: "Edit the prompt in $EDITOR, on the server's machine",
         keys: ["C-g"],
       },
+      STOP,
       { name: "next-agent", label: "Next agent", keys: ["M-n"] },
       { name: "previous-agent", label: "Previous agent", keys: ["M-p"] },
     ],
@@ -472,6 +485,12 @@ export const CONVERSATION = [
         label: "Switch the agent's model and effort",
         keys: ["m"],
       },
+      STOP,
+      {
+        name: "rewind",
+        label: "Rewind the agent to the selected prompt",
+        keys: ["e"],
+      },
     ],
   },
   { title: "Help", context: "list", commands: [HELP] },
@@ -495,6 +514,7 @@ export const CONVERSATION = [
         label: "Edit the prompt in $EDITOR, on the server's machine",
         keys: ["C-g"],
       },
+      STOP,
       {
         name: "generate-recommended-reply",
         label: "Insert a recommended reply at the cursor",

@@ -24,6 +24,7 @@ import { join } from "node:path";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
   cdp,
+  isOpen,
   js,
   keysOf,
   load,
@@ -656,6 +657,65 @@ test("w copies the selected block's text, and loads a clipped text in full first
   expect(await text("#entries > .selected")).not.toContain("[…]");
   await press("w");
   await untilClipboard(FIRST);
+});
+
+test("e asks before it rewinds to the selected prompt: ESC and C-g cancel, and a failed rewind shows the server's error", async () => {
+  const PROMPT_BLOCK = 3;
+  const DIALOG = "rewind-dialog";
+  const buttonShows = (index: number) =>
+    js<boolean>(
+      `getComputedStyle(document.querySelectorAll("#entries > [data-key]:not([hidden])")[${index}].querySelector(".rewind")).visibility === "visible"`,
+    );
+  // The Rewind button shows on the selected prompt, not on the others.
+  await selectBlock(PROMPT_BLOCK);
+  await waitFor(
+    () => buttonShows(PROMPT_BLOCK),
+    "the selected prompt's button",
+  );
+  expect(await buttonShows(0)).toBe(false);
+  // A reply is no prompt.
+  await press("p");
+  await press("e");
+  expect(await text("#echo")).toBe("Select a prompt to rewind to");
+  expect(await isOpen(DIALOG)).toBe(false);
+  await press("n");
+
+  await press("e");
+  await until(`document.getElementById("${DIALOG}").open`);
+  expect(await text("#rewind-prompt")).toStartWith('"Second prompt."');
+  // Other checks add entries to the transcript, so the counts vary.
+  expect(await text("#rewind-drops")).toMatch(
+    /forgets this prompt and everything after it: 1 prompt, \d+ repl(y|ies), \d+ tool calls?\./,
+  );
+  // A Claude agent's dialog offers to restore the files, and keeps them.
+  expect(
+    await js<boolean>(`document.getElementById("rewind-files").hidden`),
+  ).toBe(false);
+  expect(
+    await js<boolean>(`document.querySelector("input[value=keep]").checked`),
+  ).toBe(true);
+  // The stand-in does not work, so no stop comes first.
+  expect(
+    await js<boolean>(`document.getElementById("rewind-stop").hidden`),
+  ).toBe(true);
+  expect(await isFocused(`#${DIALOG} button[value=cancel]`)).toBe(true);
+  await press("ESC");
+  await until(`!document.getElementById("${DIALOG}").open`);
+
+  await press("e");
+  await until(`document.getElementById("${DIALOG}").open`);
+  await press("C-g");
+  await until(`!document.getElementById("${DIALOG}").open`);
+
+  // The button opens the dialog too.
+  await js(`document.querySelectorAll("#entries .rewind")[1].click()`);
+  await until(`document.getElementById("${DIALOG}").open`);
+  // No server route answers yet, so the rewind fails with the server's
+  // error. This check changes when the server's rewind is on main.
+  await js(`document.querySelector("#${DIALOG} button[value=rewind]").click()`);
+  await until(
+    `document.getElementById("notice").textContent.startsWith("Rewind failed: ")`,
+  );
 });
 
 test("q goes back to the overview", async () => {

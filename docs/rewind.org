@@ -155,7 +155,7 @@ A module of its own reads each program's screen: the state of its prompt box, th
 ** The page after a stop or a rewind
 
 - After a stop, the page puts into its prompt box the prompts that it sent during the turn and that the transcript has not recorded. If there are none, and ~box~ is a placeholder or matches the start of the newest prompt, it puts that prompt. Otherwise it puts ~box~. The text goes after the draft, with a blank line between.
-- After a rewind, the prompt box gets ~text~, then ~box~ after a blank line when it is not null.
+- After a rewind, the prompt box gets ~text~, then after a blank line the text that the stop's rule makes of ~box~, when ~box~ is not null.
 - Until the transcript records the rewind, the page folds the entries from the picked prompt on, with the note "The agent records the rewind with your next prompt."
 
 ** Reading rewinds

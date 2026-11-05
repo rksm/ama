@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { claudeItems } from "../conversation/claude.ts";
 import { codexItems } from "../conversation/codex.ts";
 import { clip, type Entry } from "../conversation/entries.ts";
-import { unrecorded } from "./sent.ts";
+import { addText, createTurn, stopText, unrecorded } from "./sent.ts";
 
 /** A prompt that the page sent, with images as data URLs. */
 const sent = (text: string, images: string[] = []) => ({ text, images });
@@ -162,4 +162,73 @@ test("a sent prompt of images alone is recorded by the next prompt", () => {
   expect(
     unrecorded([first, second], [reply("ok"), prompt("[Image #1]")]),
   ).toEqual([second]);
+});
+
+test("after a stop, an empty program box moves nothing, also with prompts the transcript has not recorded", () => {
+  // Claude sends a turn's prompts on a stop, so they reach the transcript.
+  expect(stopText(null, ["also lint"], "fix it")).toBeNull();
+});
+
+test("after a stop, the prompts sent during the turn replace the box as the screen showed it", () => {
+  expect(
+    stopText("[Pasted text #1 +3 lines]", ["one\ntwo", "three"], "fix it"),
+  ).toBe("one\ntwo\n\nthree");
+});
+
+test("after a stop without such prompts, a placeholder or the newest prompt's start gives that prompt", () => {
+  const newest = "Fix the tests\nand then\nthe lint errors.";
+  for (const box of [
+    "[Pasted text #1 +2 lines]",
+    "[paste #1 +15 lines]",
+    "[Pasted Content 1234 chars]",
+    "Fix the tests and",
+  ])
+    expect(stopText(box, [], newest)).toBe(newest);
+});
+
+test("after a stop, any other box text moves as shown", () => {
+  expect(stopText("typed in Herdr", [], "fix it")).toBe("typed in Herdr");
+  expect(stopText("[Pasted text #1 +3 lines]", [], null)).toBe(
+    "[Pasted text #1 +3 lines]",
+  );
+});
+
+test("moved text goes after the draft, with a blank line between", () => {
+  expect(addText("", "fix it")).toBe("fix it");
+  expect(addText(" \n", "fix it")).toBe("fix it");
+  expect(addText("draft\n", "fix it")).toBe("draft\n\nfix it");
+});
+
+test("a turn keeps the prompts sent while the agent works, until the turn ends", () => {
+  const turn = createTurn();
+  turn.status("idle");
+  // A prompt to an idle agent starts a turn, but is not sent during one.
+  turn.sent(sent("start"));
+  turn.status("working");
+  const a = sent("steer A");
+  turn.sent(a);
+  // A dialog in the middle of the turn keeps them.
+  turn.status("blocked");
+  turn.status("working");
+  const b = sent("steer B");
+  turn.sent(b);
+  expect(turn.prompts()).toEqual([a, b]);
+  turn.status("idle");
+  expect(turn.prompts()).toEqual([]);
+  // A later turn, started in the terminal, starts empty.
+  turn.status("working");
+  expect(turn.prompts()).toEqual([]);
+});
+
+test("a failed send leaves the turn's prompts", () => {
+  const turn = createTurn();
+  turn.status("working");
+  const a = sent("same text");
+  const b = sent("same text");
+  turn.sent(a);
+  turn.sent(b);
+  // The failed send leaves, though another prompt has the same text.
+  turn.failed(a);
+  expect(turn.prompts()).toEqual([b]);
+  expect(turn.prompts()[0]).toBe(b);
 });

@@ -771,7 +771,11 @@ function updatePanel(): void {
   byId("panel-sub").innerHTML = agent
     ? `${badge(statusOf(agent))}${herdrTag(agent)} ${esc(target?.info.label)}`
     : "This agent is gone.";
-  agentPanel.update(agent?.herdr.agent_status ?? null, agent?.question ?? null);
+  agentPanel.update(
+    agent?.herdr.agent_status ?? null,
+    agent?.question ?? null,
+    agent?.herdr.agent,
+  );
 }
 
 byId("rows").addEventListener("click", (e) => {
@@ -843,16 +847,20 @@ byId("new-workspace").addEventListener("click", () => askNewWorkspace());
 // each render moves it under its agent's new badge. The keys S y, S i, S d,
 // and S s set a status without the menu, also for a whole workspace. The
 // Silence buttons of an agent row and a workspace header silence the agent
-// or the workspace. The menu's last entry, and S u, mark the agent unread in
-// Herdr.
+// or the workspace. The menu's Mark unread entry, and S u, mark the agent
+// unread in Herdr. While the agent works, its last entry, and C-c C-k, stop
+// its turn in the agent panel.
 
 const statusMenu = byId("status-menu");
 const statusEntries = MANUAL_STATUSES.map(
   (s) =>
     `<button type="button" class="badge s-${s}" data-status="${s}">${STATUS[s].label}</button>`,
 ).join("");
-statusMenu.innerHTML = `${statusEntries}<button type="button" class="badge mark-unread" data-unread title="Only an idle agent can be marked unread">Mark unread</button>`;
-const unreadEntry = statusMenu.lastElementChild as HTMLButtonElement;
+statusMenu.innerHTML = `${statusEntries}<button type="button" class="badge mark-unread" data-unread title="Only an idle agent can be marked unread">Mark unread</button><button type="button" class="badge stop-turn" data-stop title="Stop the agent's turn">Stop</button>`;
+const unreadEntry = statusMenu.querySelector(
+  "[data-unread]",
+) as HTMLButtonElement;
+const stopEntry = statusMenu.querySelector("[data-stop]") as HTMLButtonElement;
 /** The agent whose status the open menu sets. */
 let statusFor: { machine: string; pane: string } | null = null;
 
@@ -879,6 +887,7 @@ function placeStatusMenu(): void {
   }
   const agent = targets.get(statusFor.machine)?.agents.get(statusFor.pane);
   unreadEntry.disabled = !agent || !canMarkUnread(agent);
+  stopEntry.hidden = agent?.herdr.agent_status !== "working";
   const rect = badge.getBoundingClientRect();
   statusMenu.style.top = `${rect.bottom + scrollY + 4}px`;
   statusMenu.style.left = `${rect.left + scrollX}px`;
@@ -896,11 +905,22 @@ statusMenu.addEventListener("click", (e) => {
   const { machine, pane } = statusFor;
   statusMenu.hidePopover();
   if (button.dataset.unread !== undefined) return markUnread(machine, pane);
+  if (button.dataset.stop !== undefined) return stopAgent(machine, pane);
   setStatus(
     agentUrl(machine, pane, "status"),
     button.dataset.status as ManualStatus | "silenced",
   );
 });
+
+/**
+ * Stops an agent's turn in the agent panel, which shows how the stop goes
+ * and takes the text from the program's prompt box.
+ */
+function stopAgent(machine: string, pane: string): void {
+  if (panel?.machine !== machine || panel.pane !== pane)
+    openPanel(machine, pane);
+  agentPanel.stop();
+}
 
 /** Marks an idle agent unread in Herdr, as Herdr's own key does. */
 async function markUnread(machine: string, pane: string): Promise<void> {
@@ -1385,6 +1405,11 @@ const RUN: Run<typeof OVERVIEW> = {
   "new-workspace": () => askNewWorkspace(),
   close: () =>
     withAgent((r) => askClose(r.target.id, r.agent.herdr.pane_id, "close")),
+  // The panel's agent while the focus is in the panel, else the selected one.
+  stop: () => {
+    if (byId("panel").contains(document.activeElement)) agentPanel.stop();
+    else withAgent((r) => stopAgent(r.target.id, r.agent.herdr.pane_id));
+  },
   "close-and-cleanup": () =>
     withAgent((r) =>
       r.agent.cleanup

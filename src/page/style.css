@@ -512,11 +512,18 @@ button.badge:hover {
 .status-menu .badge {
   padding: 3px 10px;
 }
-/* Not a status: an outline in the color of the unread tag. */
-.status-menu .mark-unread {
+/* Not a status: an outline in the color of the unread tag, or, in the blocked color, for Stop of a working agent. */
+.status-menu .mark-unread,
+.status-menu .stop-turn {
   color: var(--accent);
   background: transparent;
   box-shadow: inset 0 0 0 1px currentColor;
+}
+.status-menu .stop-turn {
+  color: var(--blocked);
+}
+.status-menu .stop-turn[hidden] {
+  display: none;
 }
 .status-menu .mark-unread:disabled {
   color: var(--muted);
@@ -831,14 +838,25 @@ tr.group .error {
 .agent-panel .prompt-box:has(textarea:read-only) {
   opacity: 0.6;
 }
-.agent-panel .send {
+/* Send, and Stop left of it while the agent works (agent-panel.ts). */
+.agent-panel .prompt-buttons {
   position: absolute;
   right: 6px;
   bottom: 6px;
   /* Above OverType's layers. */
   z-index: 2;
+  display: flex;
+  gap: 4px;
+}
+.agent-panel .prompt-buttons button {
   padding: 0;
   border-radius: 50%;
+}
+/* .icon sets display, which would beat the hidden attribute. */
+.agent-panel .stop[hidden] {
+  display: none;
+}
+.agent-panel .send {
   color: var(--surface);
   background: var(--accent);
   border-color: var(--accent);
@@ -855,6 +873,18 @@ tr.group .error {
 @media (pointer: coarse) {
   .agent-panel .recommend {
     bottom: 54px;
+  }
+}
+/* A stop waits for Herdr's state to change. The button is disabled, but keeps its look. */
+.agent-panel .stop.waiting {
+  opacity: 1;
+}
+.agent-panel .stop.waiting svg {
+  animation: spin 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-panel .stop.waiting svg {
+    animation: none;
   }
 }
 /* A prompt went out: the button shows a check for a moment (agent-panel.ts). */

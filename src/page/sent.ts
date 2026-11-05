@@ -1,8 +1,12 @@
 // The prompts that the conversation page sent and the transcript has not
 // recorded yet. The page shows them below the entries, marked "sent", until
-// the live stream brings an entry that records each one.
+// the live stream brings an entry that records each one. The agent panel
+// keeps the prompts that it sent during a turn (createTurn), and after a
+// stop or a rewind takes their text back from the program's prompt box
+// (stopText).
 
 import type { Entry } from "../conversation/entries.ts";
+import type { AgentStatus } from "../herdr/client.ts";
 import type { Prompt } from "./agent-panel.ts";
 
 /**
@@ -43,4 +47,67 @@ function records(entry: Entry, prompt: Prompt): boolean {
 /** The text with each run of whitespace as one space. */
 function spaced(text: string): string {
   return text.replace(/\s+/g, " ");
+}
+
+/**
+ * The prompts that the agent panel sent while its agent worked, oldest
+ * first: what a stop may find in the program's prompt box. A prompt counts
+ * once its send sets off, and leaves again when the send fails. The list
+ * clears when the turn ends: when Herdr's state becomes idle or done, or the
+ * agent goes. A dialog in the middle of a turn (blocked) does not end it.
+ */
+export function createTurn() {
+  let prompts: Prompt[] = [];
+  let working = false;
+  return {
+    prompts: () => prompts,
+    status(status: AgentStatus | null): void {
+      working = status === "working";
+      if (status === "idle" || status === "done" || status === null)
+        prompts = [];
+    },
+    sent(prompt: Prompt): void {
+      if (working) prompts = [...prompts, prompt];
+    },
+    failed(prompt: Prompt): void {
+      prompts = prompts.filter((p) => p !== prompt);
+    },
+  };
+}
+
+/**
+ * A paste that a program's prompt box shows in place of its text: Claude's
+ * "[Pasted text #1 +3 lines]", Pi's "[paste #1 +15 lines]", or Codex's
+ * "[Pasted Content 1234 chars]". See docs/prompt-sync.org.
+ */
+const PLACEHOLDER =
+  /\[(Pasted text #\d+|paste #\d+|Pasted Content \d+)[^\]\n]*\]/;
+
+/**
+ * The text that a stop moves from the program's prompt box into the page's,
+ * by docs/rewind.org, "The page after a stop or a rewind". `box` is the
+ * program's box as its screen showed it, or null when it was empty: then
+ * the program kept nothing, as Claude sends the prompts of a turn on a stop.
+ * Else the box's full text comes from the texts of the prompts that the page
+ * sent during the turn and the transcript has not recorded. Without them, the box may
+ * hold the newest prompt, which a Claude stop before any output puts back:
+ * when it shows a placeholder or the prompt's start, the text is that
+ * prompt. Otherwise it is the box as shown.
+ */
+export function stopText(
+  box: string | null,
+  unrecorded: string[],
+  newest: string | null,
+): string | null {
+  if (box === null) return null;
+  if (unrecorded.length) return unrecorded.join("\n\n");
+  const shown = spaced(box).trim();
+  const start = newest !== null && spaced(newest).trim().startsWith(shown);
+  if (newest !== null && (PLACEHOLDER.test(box) || start)) return newest;
+  return box;
+}
+
+/** The draft with the text after it, with a blank line between. */
+export function addText(draft: string, text: string): string {
+  return draft.trim() ? `${draft.trimEnd()}\n\n${text}` : text;
 }

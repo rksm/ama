@@ -4,6 +4,7 @@ import {
   type Block,
   blocks,
   copyText,
+  countLabel,
   entriesOf,
   type RunBlock,
   rewindLabel,
@@ -179,5 +180,27 @@ test("the copied text holds each entry's text, a call's tool and input, and its 
   const entries = [prompt(), call("a"), result("a"), call("b", "Edit"), edit];
   expect(copyText(entries)).toBe(
     "Do it\n\nBash: a\n\nok\n\nEdit: b\n\n-old\n+new",
+  );
+});
+
+test("a stretch counts its prompts, final replies, and tool calls", () => {
+  const progress: Entry = {
+    ...place(),
+    kind: "reply",
+    text: "Working",
+    final: false,
+  };
+  expect(
+    countLabel([
+      prompt(),
+      thinking(),
+      call("a"),
+      result("a"),
+      progress,
+      reply(),
+    ]),
+  ).toBe("1 prompt, 1 reply, 1 tool call");
+  expect(countLabel([prompt(), prompt(), call("a"), call("b")])).toBe(
+    "2 prompts, 0 replies, 2 tool calls",
   );
 });

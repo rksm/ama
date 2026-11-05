@@ -538,3 +538,39 @@ pre.output.error {
 .rewound {
   opacity: 0.65;
 }
+
+/*
+ * A prompt's Rewind button, at the right end of its header. It shows on
+ * hover and on the selected prompt, always on a touch screen, and only
+ * where a rewind works: conversation.ts sets data-rewind on the body.
+ */
+.prompt .rewind {
+  float: right;
+  font-size: 12px;
+  visibility: hidden;
+}
+.prompt:hover .rewind,
+.prompt.selected .rewind {
+  visibility: visible;
+}
+@media (pointer: coarse) {
+  .prompt .rewind {
+    visibility: visible;
+  }
+}
+body:not([data-rewind]) .prompt .rewind {
+  display: none;
+}
+.rewind-files {
+  border: none;
+  margin: 0 0 8px;
+  padding: 0;
+}
+.rewind-files legend {
+  padding: 0;
+  font-weight: 600;
+}
+.rewind-files label {
+  display: block;
+  margin-top: 4px;
+}
