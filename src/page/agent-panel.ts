@@ -8,7 +8,7 @@
 // and keys. The page's panel keys, such as RET, send through send() (see
 // keyboard.ts), and C-g opens the prompt in $EDITOR on the server's machine
 // through edit(). On the conversation page, C-c C-r and a button above Send
-// insert a recommended reply at the cursor, as a paste does
+// insert a recommended reply at the cursor, as a paste does, and select it
 // (recommendReply()).
 // A "/" or "$" in the box completes the agent's commands (command-menu.ts).
 // Images pasted or dropped into the box show as thumbnails above it, stay
@@ -639,12 +639,15 @@ export function createAgentPanel(options: {
     } else {
       result.textContent = "";
       // The box keeps its cursor over the focus, and a draft that open()
-      // loaded stays unselected, so the reply replaces nothing. insertText
-      // keeps the undo history and sends the input event that OverType
-      // redraws and saves the draft on.
+      // loaded stays unselected, so the reply replaces only text that Robert
+      // selected. insertText keeps the undo history and sends the input
+      // event that OverType redraws and saves the draft on. The reply ends
+      // up selected, so typing or a new reply replaces it.
       selectDraft = false;
       promptBox.focus();
+      const start = promptBox.selectionStart;
       document.execCommand("insertText", false, reply.text);
+      promptBox.setSelectionRange(start, promptBox.selectionEnd);
     }
   }
   recommendButton?.addEventListener("click", () => void recommendReply());

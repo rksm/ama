@@ -460,7 +460,7 @@ test("a slash at the start of the prompt or after a space lists the agent's comm
   );
 });
 
-test("C-c C-r and the button above Send insert a recommended reply at the cursor", async () => {
+test("C-c C-r and the button above Send insert a recommended reply at the cursor and select it", async () => {
   const box = "#dock textarea";
   const prompt = () => js<string>(`document.querySelector("${box}").value`);
   await press("RET");
@@ -473,15 +473,19 @@ test("C-c C-r and the button above Send insert a recommended reply at the cursor
     async () => (await prompt()) === `a${reply}b`,
     "the reply at the cursor",
   );
-  // The cursor follows the reply, as after a paste.
-  expect(
-    await js<number>(`document.querySelector("${box}").selectionStart`),
-  ).toBe(1 + reply.length);
+  const selection = () =>
+    js<number[]>(
+      `(() => { const t = document.querySelector("${box}"); return [t.selectionStart, t.selectionEnd]; })()`,
+    );
+  expect(await selection()).toEqual([1, 1 + reply.length]);
+  // A new reply takes the place of the selected one.
   await js(`document.querySelector("#dock .recommend").click()`);
+  const next = `reply(transcript: a${reply}b)`;
   await waitFor(
-    async () => (await prompt()) === `a${reply}reply(transcript: a${reply}b)b`,
+    async () => (await prompt()) === `a${next}b`,
     "the button's reply",
   );
+  expect(await selection()).toEqual([1, 1 + next.length]);
 });
 
 test("PgUp and PgDn in the prompt box scroll the conversation, and the focus and the selection stay", async () => {
