@@ -326,10 +326,36 @@ function onCursor(change: (at: Cursor) => void): () => void {
   };
 }
 
+/** The start of the line that holds the index. */
+function lineStart(value: string, index: number): number {
+  return value.slice(0, index).lastIndexOf("\n") + 1;
+}
+
 /** The end of the line that holds the index, before its line break. */
 function lineEnd(value: string, index: number): number {
   const end = value.indexOf("\n", index);
   return end === -1 ? value.length : end;
+}
+
+/**
+ * Moves the cursor one line down or up, and on the last or the first line to
+ * the end or the start of the text, as Emacs does. Chrome moves it by lines
+ * on screen, as the arrow keys do. Firefox moves no cursor in a text field
+ * this way, so there it moves by lines of the text and keeps the column.
+ */
+function moveLine(at: Cursor, direction: "forward" | "backward"): void {
+  getSelection()?.modify("move", direction, "line");
+  const { selectionStart, selectionEnd } = at.field;
+  if (selectionStart !== at.start || selectionEnd !== at.end) return;
+  const start = lineStart(at.value, at.start);
+  const end = lineEnd(at.value, at.start);
+  const column = at.start - start;
+  let to = direction === "backward" ? 0 : at.value.length;
+  if (direction === "backward" && start > 0)
+    to = Math.min(lineStart(at.value, start - 1) + column, start - 1);
+  if (direction === "forward" && end < at.value.length)
+    to = Math.min(end + 1 + column, lineEnd(at.value, end + 1));
+  at.field.setSelectionRange(to, to);
 }
 
 const isWord = (char: string | undefined) => /[\p{L}\p{N}]/u.test(char ?? "");
@@ -373,18 +399,21 @@ function kill(at: Cursor, end: number): void {
 
 /**
  * The commands of EDITING, as in Emacs. Lines are the text's lines, not the
- * wrapped ones on screen. The edits go through execCommand, which keeps the
- * field's undo history and sends the input event that OverType redraws on.
+ * wrapped ones on screen, except for C-n and C-p in Chrome. The edits go
+ * through execCommand, which keeps the field's undo history and sends the
+ * input event that OverType redraws on.
  */
 const editing: Record<Commands<[typeof EDITING]>, () => void> = {
   "beginning-of-line": onCursor((at) => {
-    const start = at.value.slice(0, at.start).lastIndexOf("\n") + 1;
+    const start = lineStart(at.value, at.start);
     at.field.setSelectionRange(start, start);
   }),
   "end-of-line": onCursor((at) => {
     const end = lineEnd(at.value, at.end);
     at.field.setSelectionRange(end, end);
   }),
+  "next-line": onCursor((at) => moveLine(at, "forward")),
+  "previous-line": onCursor((at) => moveLine(at, "backward")),
   "forward-word": onCursor((at) => {
     const end = wordEnd(at.value, at.end);
     at.field.setSelectionRange(end, end);

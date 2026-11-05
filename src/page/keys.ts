@@ -141,6 +141,12 @@ export const EDITING = {
       label: "Move to the end of the line",
       keys: ["C-e"],
     },
+    { name: "next-line", label: "Move to the next line", keys: ["C-n"] },
+    {
+      name: "previous-line",
+      label: "Move to the previous line",
+      keys: ["C-p"],
+    },
     { name: "forward-word", label: "Move forward one word", keys: ["M-f"] },
     { name: "backward-word", label: "Move back one word", keys: ["M-b"] },
     { name: "delete-char", label: "Delete the next character", keys: ["C-d"] },

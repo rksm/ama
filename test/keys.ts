@@ -447,7 +447,7 @@ test("Back from the conversation page selects the row again, and scrolls to wher
   }
 });
 
-test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send a prompt, C-j and S-RET start a new line and continue a list, C-b makes no bold, and the Emacs keys edit and kill", async () => {
+test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send a prompt, C-j and S-RET start a new line and continue a list, C-b makes no bold, and the Emacs keys move, edit, and kill", async () => {
   await js(`getSelection().selectAllChildren(document.querySelector("h1"))`);
   expect(await prevented("C-c")).toBe(false);
 
@@ -538,6 +538,36 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   expect(await value()).toBe("threeone two\n");
   await press("C-d");
   expect(await value()).toBe("threeonetwo\n");
+  // C-n and C-p move by lines and keep the column, and at the last or the
+  // first line go to the end or the start of the text.
+  await press("C-x h");
+  await press("C-d");
+  await type("abcd");
+  await press("C-j");
+  await type("ab");
+  await press("C-j");
+  await type("abcdef");
+  const lineMoves = async () => {
+    const seen: number[] = [];
+    const at = (n: number) =>
+      js(`document.querySelector("${PROMPT}").setSelectionRange(${n}, ${n})`);
+    await at(2);
+    for (const key of ["C-n", "C-n", "C-p", "C-p", "C-p"]) {
+      await press(key);
+      seen.push((await selection())[0] ?? -1);
+    }
+    await at(10);
+    await press("C-n");
+    seen.push((await selection())[0] ?? -1);
+    return seen;
+  };
+  expect(await lineMoves()).toEqual([7, 10, 7, 2, 0, 14]);
+  // The same where the browser cannot move the cursor by lines, as Firefox.
+  await js(
+    "window.modify = Selection.prototype.modify; Selection.prototype.modify = () => {}",
+  );
+  expect(await lineMoves()).toEqual([7, 10, 7, 2, 0, 14]);
+  await js("Selection.prototype.modify = window.modify");
   // With selected text, C-x cuts, as in any text field.
   await press("C-x h");
   expect(await prevented("C-x")).toBe(false);
