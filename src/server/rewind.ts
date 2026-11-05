@@ -16,7 +16,7 @@
 // quit, and never two C-c to an agent within 1 s. docs/rewind.org holds the
 // plan and the results of the live tests that this follows.
 
-import type { Entry } from "../conversation/entries.ts";
+import { type Entry, rewindRanges } from "../conversation/entries.ts";
 import type { Agent, Ssh } from "../conversation/read.ts";
 import type { AgentStatus, HerdrAgent, Target } from "../herdr/client.ts";
 import { errorMessage } from "../herdr/client.ts";
@@ -485,7 +485,8 @@ async function readConversation(
     if (page.before === null || page.before <= at) break;
     page = await reader.olderPage(agent, ssh, page.before);
   }
-  const dropped = rewinds(entries);
+  // The rule of the page and the summaries for what a rewind drops.
+  const dropped = rewindRanges(entries);
   const kept = (offset: number) =>
     !dropped.some((r) => r.after < offset && offset < r.at);
   if (!kept(at)) throw new Changed("a rewind dropped this prompt already");
@@ -521,22 +522,6 @@ async function hasTwin(
   return found.some(
     (p) => p.at !== at && kept(p.at) && showsPrompt(row, p.text),
   );
-}
-
-/**
- * The ranges that rewinds dropped: an entry `{ kind: "rewind", after }` at
- * `at` drops every entry between `after` and `at` (docs/rewind.org,
- * "Reading rewinds").
- */
-function rewinds(entries: Entry[]): { after: number; at: number }[] {
-  // lessismore: the reading of rewinds comes on another branch, so this
-  // reads the entry kind by its shape. Revisit when Entry has it.
-  return entries.flatMap((e) => {
-    const { kind, after } = e as { kind: string; after?: unknown };
-    return kind === "rewind" && typeof after === "number"
-      ? [{ after, at: e.at }]
-      : [];
-  });
 }
 
 async function herdrStatus(run: Run): Promise<AgentStatus | null> {

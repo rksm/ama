@@ -544,8 +544,9 @@ bytes ${offset} ${ENTRY_BYTES} | head -n 1`,
 
 /**
  * The prompts of the lines that hold `word`, as the transcript stores it,
- * with their byte offsets and texts. One grep on the agent's machine finds
- * the lines, so a check for prompts of the same text reads no pages. `word`
+ * with their byte offsets and texts. One grep per file on the agent's
+ * machine finds the lines, so a check for prompts of the same text reads no
+ * pages. A Codex thread's files read as one stream, as in a page. `word`
  * must hold no whitespace, since the transcript escapes line breaks and
  * tabs. Null without a transcript.
  */
@@ -555,24 +556,31 @@ export async function promptsWith(
   word: string,
   signal?: AbortSignal,
 ): Promise<{ at: number; text: string }[] | null> {
-  const file = transcript(agent);
+  const file = await source(agent, ssh, signal);
   if (!file) return null;
   // As JSON stores it: with a backslash before a quote or a backslash.
-  const stored = JSON.stringify(word).slice(1, -1);
+  const stored = shellQuote(JSON.stringify(word).slice(1, -1));
   // lessismore: a line above LINE_BYTES, such as a prompt with a large
   // image, arrives cut and does not parse, so its prompt is missing.
   // Revisit when a rewind picks such a prompt's twin.
+  // Each found line comes as "<the file's start in the stream> <its offset
+  // in the file>:<line>".
+  const grep = (path: string, start: number) =>
+    `LC_ALL=C grep -a -b -F -e ${stored} -- ${path} | LC_ALL=C cut -b 1-${LINE_BYTES + 32} | sed 's/^/${start} /'`;
   const output = await runScript(
-    `${file.find}
-LC_ALL=C grep -a -b -F -e ${shellQuote(stored)} -- "$f" | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
+    file.find
+      ? `${file.find}\n${grep('"$f"', 0)}`
+      : file.parts.map((p) => grep(shellQuote(p.path), p.start)).join("\n"),
     ssh,
     signal,
   );
   if (output === null) return null;
   return output.split("\n").flatMap((row) => {
-    const colon = row.indexOf(":");
-    const at = Number(row.slice(0, colon));
-    if (colon < 0 || !isOffset(at)) return [];
+    const space = row.indexOf(" ");
+    const colon = row.indexOf(":", space);
+    const at =
+      Number(row.slice(0, space)) + Number(row.slice(space + 1, colon));
+    if (space < 0 || colon < 0 || !isOffset(at)) return [];
     return parseLine(
       file.parse,
       at,

@@ -336,6 +336,41 @@ test("Claude counts a skill command as a row, and its quote wraps a long line", 
   });
 });
 
+test("a prompt that an earlier rewind dropped is no row", async () => {
+  const claude = agent(
+    "claude",
+    "claude-start-empty",
+    [
+      ["prompt /rewind", "claude-rewind-paste-up0"],
+      ["keys up", "claude-rewind-paste-up1"],
+      ["keys up", "claude-rewind-paste-up2"],
+      ["keys enter", "claude-rewind-options-nocode"],
+      ["keys 1", "claude-rewound-paste"],
+      ["keys ctrl+c", "claude-box-cleared"],
+    ],
+    {
+      prompts: [
+        [200, OK8],
+        [250, "Dropped by the rewind"],
+        [300, OK7],
+      ],
+    },
+  );
+  // Claude records the rewind with the next prompt: OK 7 goes on after the
+  // line at 240, so the prompt at 250 is out of the conversation.
+  claude.entries.push({
+    kind: "rewind",
+    after: 240,
+    time: null,
+    at: 300,
+    n: 1,
+  });
+  expect(await answer(claude.rewind({ at: 200, files: false }))).toEqual({
+    status: 200,
+    body: { text: OK8, box: null, files: false },
+  });
+});
+
 test("Claude restores the files when asked and offered", async () => {
   const edit =
     'Use the Edit tool to append a line "three" to notes.txt, then reply with OK 11';
@@ -676,11 +711,7 @@ test("a rewind checks its input and the prompt at `at`", async () => {
     409,
   );
   // A rewind item at 400 dropped everything after 50.
-  codex.entries.push({
-    kind: "rewind",
-    after: 50,
-    at: 400,
-  } as unknown as Entry);
+  codex.entries.push({ kind: "rewind", after: 50, time: null, at: 400, n: 0 });
   const { status, body } = await answer(
     codex.rewind({ at: 100, files: false }),
   );

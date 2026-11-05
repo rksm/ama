@@ -1114,3 +1114,36 @@ test("promptsWith finds the prompts that hold a word, as each format stores it",
     await promptsWith(pi(join(home, "none.jsonl")), machine, "x"),
   ).toBeNull();
 });
+
+test("promptsWith follows a Codex thread's chain of files, at the page's offsets", async () => {
+  const id = "44444444-4444-4444-8444-444444444444";
+  const dir = join(home, ".codex/sessions/2026/11/06");
+  await mkdir(dir, { recursive: true });
+  const meta = (history_base?: unknown) =>
+    json({ type: "session_meta", payload: { id, history_base } });
+  const message = (message: string) =>
+    json({ type: "event_msg", payload: { type: "user_message", message } });
+  const first = await transcript(
+    join(dir, `rollout-2026-11-06T00-00-00-${id}.jsonl`),
+    [meta(), message("again please"), message("other")],
+  );
+  const second = await transcript(
+    join(dir, `rollout-2026-11-06T00-01-00-${id}_55555555.jsonl`),
+    [
+      meta({ thread_id: id, end_byte_offset: first.offsets[2] }),
+      message("again please"),
+    ],
+  );
+  const agent: Agent = {
+    agent_session: { agent: "codex", kind: "id", value: id },
+  };
+  const retried = first.end + (second.offsets[1] ?? 0);
+  expect(await promptsWith(agent, machine, "again")).toEqual([
+    { at: first.offsets[1] ?? -1, text: "again please" },
+    { at: retried, text: "again please" },
+  ]);
+  const page = await newestPage(agent, machine);
+  expect(
+    page?.entries.filter((e) => e.kind === "prompt").map((e) => e.at),
+  ).toContain(retried);
+});
