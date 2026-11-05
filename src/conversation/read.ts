@@ -10,9 +10,15 @@
 // The server calls these functions; the page never names a file.
 
 import { claudeItems } from "./claude.ts";
-import { codexItems } from "./codex.ts";
-import { clip, type Entry, type Item, largeItem } from "./entries.ts";
-import { grokItems } from "./grok.ts";
+import { MESSAGE_LINES as CODEX_LINES, codexItems } from "./codex.ts";
+import {
+  clip,
+  type Entry,
+  type Item,
+  largeItem,
+  rewindRanges,
+} from "./entries.ts";
+import { MESSAGE_LINES as GROK_LINES, grokItems } from "./grok.ts";
 import { activeBranch, piItems } from "./pi.ts";
 import { type PendingQuestion, pendingQuestion } from "./question.ts";
 
@@ -55,7 +61,7 @@ export type Ssh = readonly string[] | null;
  * The items of one parsed line. `previous` is the parsed line before it, the
  * large entry of a line that the reader cut, or undefined.
  */
-type Parse = (line: unknown, previous: unknown) => Item[];
+type Parse = (line: unknown, previous: unknown, after?: number) => Item[];
 
 const PARSERS: Record<string, Parse> = {
   claude: claudeItems,
@@ -76,6 +82,256 @@ const LINE_BYTES = MB;
 // transcripts hold such lines; the largest seen so far had 38 MB.
 const ENTRY_BYTES = 64 * MB;
 
+type Part = { path: string; start: number; size: number; after?: number };
+type Source = {
+  parts: Part[];
+  base: number;
+  size: number;
+  parse: Parse;
+  format: string;
+};
+
+/** Resolve a Codex history chain before reading it. Old files keep all their bytes. */
+async function source(
+  agent: Agent,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<Source | null> {
+  const file = transcript(agent);
+  if (!file) return null;
+  const format = agent.agent_session?.agent ?? "";
+  const parts: Part[] = [];
+  let find = file.find;
+  let base = 0;
+  let boundary: number | undefined;
+  const seen = new Set<string>();
+  for (;;) {
+    const output = await runScript(
+      `${find}\nprintf '%s\\n' "$f" "$base"\nwc -c < "$f"\nhead -c ${LINE_BYTES} "$f" | head -n 1`,
+      ssh,
+      signal,
+    );
+    if (output === null) {
+      if (parts.length) throw new Error("Codex history base is missing");
+      return null;
+    }
+    const [path = "", baseText = "", sizeText = "", meta = ""] =
+      output.split("\n");
+    const size = Number(sizeText);
+    if (!isOffset(size) || seen.has(path))
+      throw new Error("Invalid transcript chain");
+    seen.add(path);
+    if (boundary !== undefined && boundary > size)
+      throw new Error("Codex history boundary is outside its base file");
+    base = Number(baseText);
+    const part: Part = { path, size, start: 0 };
+    parts.unshift(part);
+    if (format !== "codex") break;
+    let history: { thread_id?: unknown; end_byte_offset?: unknown } | undefined;
+    try {
+      history = JSON.parse(meta).payload?.history_base;
+    } catch {
+      throw new Error("Codex rollout header is not complete");
+    }
+    if (!history) break;
+    const id = history.thread_id;
+    boundary = history.end_byte_offset as number;
+    if (
+      typeof id !== "string" ||
+      !/^[A-Za-z0-9-]+$/.test(id) ||
+      !isOffset(boundary)
+    ) {
+      throw new Error("Invalid Codex history base");
+    }
+    part.after = boundary - 1;
+    // A base names a file ID, not the newest rollout of that thread.
+    find = `${newest([
+      `~/.codex/sessions/*/*/*/rollout-*-${shellQuote(id)}.jsonl`,
+      `~/.codex/sessions/*/*/*/rollout-*_${shellQuote(id)}.jsonl`,
+      `~/.codex/archived_sessions/rollout-*-${shellQuote(id)}.jsonl`,
+      `~/.codex/archived_sessions/rollout-*_${shellQuote(id)}.jsonl`,
+    ])}\n${agent.subagent ? subagentBase(format) : "base=0"}`;
+  }
+  let size = 0;
+  for (const [i, part] of parts.entries()) {
+    part.start = size;
+    if (part.after !== undefined) part.after += parts[i - 1]?.start ?? 0;
+    size += part.size;
+  }
+  return { parts, base, size, parse: file.parse, format };
+}
+
+/** Shell functions for a byte range of the virtual transcript, without copying its files. */
+function sourceScript(source: Source): string {
+  return `size=${source.size}
+base=${source.base}
+part() {
+  lo=$((range_start > $2 ? range_start : $2))
+  hi=$((range_end < $2 + $3 ? range_end : $2 + $3))
+  [ "$hi" -le "$lo" ] || tail -c +$((lo - $2 + 1)) "$1" | head -c $((hi - lo))
+}
+bytes() {
+  range_start=$1
+  range_end=$(($1 + $2))
+${source.parts.map((p) => `  part ${shellQuote(p.path)} ${p.start} ${p.size}`).join("\n")}
+}`;
+}
+
+type BranchNode = {
+  id: string;
+  parent: string | null;
+  candidate: boolean;
+  significant: boolean;
+};
+
+/** A branch can start only at a human Claude prompt, or at a Pi tree line. */
+function branchNode(
+  format: string,
+  line: unknown,
+  items: Item[],
+): BranchNode | null {
+  if (!line || typeof line !== "object") return null;
+  const l = line as Record<string, unknown>;
+  if (
+    format === "pi" &&
+    typeof l.id === "string" &&
+    (typeof l.parentId === "string" || l.parentId === null)
+  ) {
+    return { id: l.id, parent: l.parentId, candidate: true, significant: true };
+  }
+  if (
+    format !== "claude" ||
+    l.isSidechain ||
+    typeof l.uuid !== "string" ||
+    (typeof l.parentUuid !== "string" && l.parentUuid !== null)
+  )
+    return null;
+  const prompt = items.some((i) => i.kind === "prompt" && !i.queued);
+  return {
+    id: l.uuid,
+    parent: l.parentUuid,
+    candidate: l.type === "user" && prompt && !l.logicalParentUuid,
+    // Notifications and hook attachments may share a parent. They do not
+    // advance the conversation against which a human prompt is compared.
+    significant:
+      items.some((i) =>
+        ["prompt", "reply", "call", "result", "thinking"].includes(i.kind),
+      ) ||
+      l.subtype === "local_command" ||
+      l.subtype === "compact_boundary" ||
+      l.isCompactSummary === true,
+  };
+}
+
+/** Find the conversation line before a read window, skipping bookkeeping. */
+async function previousBranch(
+  file: Source,
+  before: number,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<{ node: BranchNode; at: number } | undefined> {
+  let end = before;
+  let length = WINDOW_BYTES;
+  while (end > file.base) {
+    const start = Math.max(file.base, end - length);
+    const text = await runScript(
+      `${sourceScript(file)}\nbytes ${start} ${end - start} | LC_ALL=C grep -a -b '' | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
+      ssh,
+      signal,
+    );
+    const rows = (text ?? "").trimEnd().split("\n");
+    for (const row of rows.toReversed()) {
+      const colon = row.indexOf(":");
+      const at = start + Number(row.slice(0, colon));
+      const parsed = parseLine(
+        file.parse,
+        at,
+        row.slice(colon + 1),
+        0,
+        undefined,
+      );
+      const node = branchNode(file.format, parsed.line, parsed.entries);
+      if (node?.significant) return { node, at };
+    }
+    if (start === file.base) break;
+    // Include a line cut by the window in the next, larger read.
+    length *= 2;
+    end = before;
+  }
+  return undefined;
+}
+
+/** Stateful only within a batch; parents outside it are looked up on the agent's machine. */
+async function branchReader(
+  file: Source,
+  from: number,
+  ssh: Ssh,
+  signal?: AbortSignal,
+) {
+  const branching = file.format === "claude" || file.format === "pi";
+  let previous = branching
+    ? await previousBranch(file, from, ssh, signal)
+    : undefined;
+  const offsets = new Map<string, number>();
+  if (previous) offsets.set(previous.node.id, previous.at);
+  let previousLine: unknown;
+  return async (at: number, text: string, bytes: number) => {
+    const parsed = parseLine(file.parse, at, text, bytes, previousLine);
+    previousLine = parsed.line;
+    const node = branchNode(file.format, parsed.line, parsed.entries);
+    let after = file.parts.find((part) => part.start === at)?.after;
+    if (node) {
+      if (node.candidate && previous && node.parent !== previous.node.id) {
+        let parent =
+          node.parent === null ? file.base - 1 : offsets.get(node.parent);
+        if (
+          parent === undefined &&
+          node.parent &&
+          /^[A-Za-z0-9_-]+$/.test(node.parent)
+        ) {
+          const field = file.format === "claude" ? "uuid" : "id";
+          const pattern = `"${field}"[[:space:]]*:[[:space:]]*"${node.parent}"`;
+          const found = await runScript(
+            `${sourceScript(file)}\nbytes 0 ${at} | LC_ALL=C grep -a -b -E ${shellQuote(pattern)} | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
+            ssh,
+            signal,
+          );
+          for (const row of (found ?? "").split("\n")) {
+            const colon = row.indexOf(":");
+            try {
+              // A tool's input can contain a field with the same name.
+              const line = JSON.parse(row.slice(colon + 1));
+              if (line[field] === node.parent) {
+                parent = Number(row.slice(0, colon));
+                break;
+              }
+            } catch {
+              /* A cut or malformed line is not a parent. */
+            }
+          }
+        }
+        if (parent !== undefined && parent < previous.at) after = parent;
+      }
+      offsets.set(node.id, at);
+      if (node.significant) previous = { node, at };
+    }
+    if (after === undefined) return parsed;
+    const items: Item[] =
+      file.format === "codex"
+        ? [
+            { kind: "rewind", after, time: parsed.items[0]?.time ?? null },
+            ...parsed.items,
+          ]
+        : file.parse(parsed.line, undefined, after);
+    return {
+      line: parsed.line,
+      items,
+      entries: items
+        .filter((i) => i.kind !== "usage")
+        .map((item, n) => ({ ...item, at, n })),
+    };
+  };
+}
 /** The newest entries, or null when the agent has no transcript that the dashboard reads. */
 export function newestPage(
   agent: Agent,
@@ -102,7 +358,7 @@ export async function olderPage(
 
 /**
  * Reads windows of the transcript back from `before`, or from the file's
- * end, until the page is full. One script per window finds the file, prints
+ * end, until the page is full. One script per window prints
  * its size, the window's start, whether the window ends at a line start, and
  * $base, then prints each line of the window with its byte offset in the
  * window. `cut` keeps a line of an image from crossing the network in full.
@@ -113,7 +369,7 @@ async function readPage(
   before: number | null,
   signal?: AbortSignal,
 ): Promise<Page | null> {
-  const file = transcript(agent);
+  const file = await source(agent, ssh, signal);
   if (!file) return null;
   let entries: Entry[] = [];
   let end = before; // where the next window ends; null for the file's end
@@ -126,9 +382,9 @@ async function readPage(
   // line above LINE_BYTES parses the same either way, so it stays out.
   if (before !== null && isOffset(before)) {
     const line = await runScript(
-      `${file.find}
+      `${sourceScript(file)}
 ${startsLine(before)} || exit 1
-tail -c +${before + 1} "$f" | head -c ${LINE_BYTES + 1} | head -n 1`,
+bytes ${before} ${LINE_BYTES + 1} | head -n 1`,
       ssh,
       signal,
     );
@@ -142,13 +398,12 @@ tail -c +${before + 1} "$f" | head -c ${LINE_BYTES + 1} | head -n 1`,
     // as binary. The cut leaves room for grep's offset in front of the line.
     // An offset below $base gives no lines: such a `before` is not complete.
     const output = await runScript(
-      `${file.find}
-size=$(wc -c < "$f")
+      `${sourceScript(file)}
 end=${end ?? "$size"}
 start=$((end - ${length} > base ? end - ${length} : base))
 ${startsLine("$end")} && complete=1 || complete=0
 echo "$size $start $complete $base"
-[ $start -gt $end ] || tail -c +$((start + 1)) "$f" | head -c $((end - start)) | LC_ALL=C grep -a -b '' | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
+[ $start -gt $end ] || bytes "$start" "$((end - start))" | LC_ALL=C grep -a -b '' | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
       ssh,
       signal,
     );
@@ -185,18 +440,17 @@ echo "$size $start $complete $base"
       bytes: (lines[i + 1]?.at ?? linesEnd) - line.at - 1,
     }));
     const windowEntries: Entry[] = [];
-    let previous: unknown;
+    const reader = await branchReader(file, lines[0]?.at ?? linesEnd, ssh, signal);
     for (const { at, text, bytes } of sized) {
-      const parsed = parseLine(file.parse, at, text, bytes, previous);
+      const parsed = await reader(at, text, bytes);
       windowEntries.push(...parsed.entries.map(clip));
-      previous = parsed.line;
     }
     // This window ends with the line before the newer window's first line,
     // so that line parses again with it: a Codex prompt takes its images
     // from the line before it, and a Pi line its branch change.
     if (first) {
       const { at, text, bytes } = first;
-      const again = parseLine(file.parse, at, text, bytes, previous);
+      const again = await reader(at, text, bytes);
       entries = [
         ...again.entries.map(clip),
         ...entries.filter((e) => e.at !== at),
@@ -230,15 +484,15 @@ export async function lineEntries(
   signal?: AbortSignal,
   previous?: number,
 ): Promise<Entry[] | null> {
-  const file = transcript(agent);
+  const file = await source(agent, ssh, signal);
   const offsets = previous === undefined ? [at] : [previous, at];
   if (!file || !offsets.every(isOffset)) return null;
   const text = await runScript(
-    `${file.find}
+    `${sourceScript(file)}
 ${offsets
   .map(
     (offset) => `${startsLine(offset)} || exit 1
-tail -c +${offset + 1} "$f" | head -c ${ENTRY_BYTES} | head -n 1`,
+bytes ${offset} ${ENTRY_BYTES} | head -n 1`,
   )
   .join("\n")}`,
     ssh,
@@ -249,13 +503,13 @@ tail -c +${offset + 1} "$f" | head -c ${ENTRY_BYTES} | head -n 1`,
   if (text === null || !text.endsWith("\n")) return null;
   const lines = text.slice(0, -1).split("\n");
   if (lines.length !== offsets.length) return null;
-  let parsed: unknown;
+  const reader = await branchReader(file, previous ?? at, ssh, signal);
   if (previous !== undefined) {
     const before = lines[0] ?? "";
     if (previous + Buffer.byteLength(before) + 1 !== at) return null;
-    parsed = parseLine(file.parse, previous, before, 0, undefined).line;
+    await reader(previous, before, 0);
   }
-  return parseLine(file.parse, at, lines.at(-1) ?? "", 0, parsed).entries;
+  return (await reader(at, lines.at(-1) ?? "", 0)).entries;
 }
 
 /**
@@ -307,6 +561,61 @@ export function parseLines(text: string, format: string): Item[] {
   });
 }
 
+/** The first prompt and recent items still in context, for summaries. */
+export async function summaryItems(
+  agent: Agent,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<{ first: Item | undefined; recent: Item[] } | null> {
+  const file = await source(agent, ssh, signal);
+  if (!file) return null;
+  const patterns =
+    file.format === "codex"
+      ? [...CODEX_LINES, '"type":"session_meta"']
+      : file.format === "grok"
+        ? GROK_LINES
+        : null;
+  const filter = patterns
+    ? ` | LC_ALL=C grep -a -F ${patterns.map((p) => `-e ${shellQuote(p)}`).join(" ")}`
+    : "";
+  // Keep offsets before filtering. They also name the rewind ranges.
+  // lessismore: Claude and Pi reads scan all lines to find dropped branches.
+  // Revisit when the size of their transcripts makes summary reads slow.
+  const text = await runScript(
+    `${sourceScript(file)}\nbytes 0 ${file.size} | LC_ALL=C grep -a -b ''${filter} | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
+    ssh,
+    signal,
+  );
+  if (text === null) return null;
+  const reader = await branchReader(file, 0, ssh, signal);
+  const items: (Item & { at: number; position: number })[] = [];
+  let position = 0;
+  for (const row of text.split("\n")) {
+    const colon = row.indexOf(":");
+    if (colon < 0) continue;
+    const at = Number(row.slice(0, colon));
+    const parsed = await reader(at, row.slice(colon + 1), 0);
+    position += Buffer.byteLength(row) + 1;
+    items.push(
+      ...parsed.items
+        .filter((i) => ["prompt", "reply", "usage", "rewind"].includes(i.kind))
+        .map((i) => ({ ...i, at, position })),
+    );
+  }
+  const ranges = rewindRanges(items);
+  const active = items.filter(
+    (i) => !ranges.some((r) => r.after < i.at && i.at < r.at),
+  );
+  return {
+    first: active.find((i) => i.kind === "prompt"),
+    recent: active.filter((i) =>
+      patterns
+        ? i.position > position - 8_000_000
+        : i.at >= file.size - 8_000_000,
+    ),
+  };
+}
+
 /**
  * Follows the transcript from byte `from`, a line start. Calls `onEntries`
  * with the clipped entries of each batch of new complete lines and the byte
@@ -318,6 +627,8 @@ export function follow(
   from: number,
   onEntries: (entries: Entry[], end: number) => void,
 ): Follower {
+  if (agent.agent_session?.agent === "codex")
+    return followChain(agent, ssh, from, onEntries);
   const file = transcript(agent);
   if (!file) {
     const ended = Promise.resolve({ reason: "no transcript", fresh: true });
@@ -331,6 +642,8 @@ export function follow(
   // screenshot, though the server keeps only its first LINE_BYTES. Revisit
   // when an open page slows a remote machine's connection.
   const script = `${file.find}
+size=$(wc -c < "$f")
+bytes() { tail -c +$(($1 + 1)) "$f" | head -c "$2"; }
 ${startsLine(from)} || exit 2
 exec tail -c +${from + 1} -F --pid=$PPID "$f"`;
   const proc = Bun.spawn([...(ssh ?? []), "sh", "-s"], {
@@ -340,6 +653,7 @@ exec tail -c +${from + 1} -F --pid=$PPID "$f"`;
   });
   let stopped = false;
   let failure: string | null = null;
+  const metadata = new AbortController();
 
   // Splits the output into lines. A line can arrive in several chunks, and
   // offsets count bytes, so the split works on bytes. It keeps at most the
@@ -347,7 +661,9 @@ exec tail -c +${from + 1} -F --pid=$PPID "$f"`;
   // the rest.
   const read = async () => {
     let offset = from;
-    let previous: unknown;
+    const resolved = await source(agent, ssh, metadata.signal);
+    if (!resolved) return;
+    const reader = await branchReader(resolved, from, ssh, metadata.signal);
     let kept: Uint8Array[] = [];
     let bytes = 0; // of the current line so far
     for await (const chunk of proc.stdout) {
@@ -363,9 +679,8 @@ exec tail -c +${from + 1} -F --pid=$PPID "$f"`;
         bytes += part.length;
         if (newline === -1) break;
         const text = Buffer.concat(kept).toString();
-        const parsed = parseLine(file.parse, offset, text, bytes, previous);
+        const parsed = await reader(offset, text, bytes);
         entries.push(...parsed.entries.map(clip));
-        previous = parsed.line;
         offset += bytes + 1;
         kept = [];
         bytes = 0;
@@ -397,9 +712,93 @@ exec tail -c +${from + 1} -F --pid=$PPID "$f"`;
     ended,
     stop() {
       stopped = true;
+      metadata.abort();
       proc.kill();
     },
   };
+}
+
+/** Codex rotates files on rewind. Poll the chain as well as its newest bytes. */
+function followChain(
+  agent: Agent,
+  ssh: Ssh,
+  from: number,
+  onEntries: (entries: Entry[], end: number) => void,
+): Follower {
+  if (!isOffset(from)) throw new Error(`not a byte offset: ${from}`);
+  const controller = new AbortController();
+  const ended = (async () => {
+    let offset = from;
+    try {
+      while (!controller.signal.aborted) {
+        const file = await source(agent, ssh, controller.signal);
+        if (!file) return { reason: "no transcript", fresh: true };
+        let length = WINDOW_BYTES;
+        while (offset <= file.size && !controller.signal.aborted) {
+          const end = Math.min(file.size, offset + length);
+          const output = await runScript(
+            `${sourceScript(file)}
+${startsLine(offset)} || exit 1
+${startsLine(end)} && complete=1 || complete=0
+echo "$complete"
+bytes ${offset} ${end - offset} | LC_ALL=C grep -a -b '' | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
+            ssh,
+            controller.signal,
+          );
+          if (output === null)
+            return {
+              reason: `byte ${offset} does not start a line`,
+              fresh: true,
+            };
+          const [complete, ...rows] = output.split("\n");
+          rows.pop();
+          const lines = rows.map((row) => {
+            const colon = row.indexOf(":");
+            return {
+              at: offset + Number(row.slice(0, colon)),
+              text: row.slice(colon + 1),
+            };
+          });
+          const through = complete === "1" ? end : (lines.pop()?.at ?? offset);
+          if (through === offset && end < file.size) {
+            length *= 2;
+            continue;
+          }
+          const reader = await branchReader(
+            file,
+            offset,
+            ssh,
+            controller.signal,
+          );
+          const entries: Entry[] = [];
+          for (const [i, line] of lines.entries()) {
+            entries.push(
+              ...(
+                await reader(
+                  line.at,
+                  line.text,
+                  (lines[i + 1]?.at ?? through) - line.at - 1,
+                )
+              ).entries.map(clip),
+            );
+          }
+          offset = through;
+          if (entries.length && !controller.signal.aborted)
+            onEntries(entries, offset);
+          if (end === file.size) break;
+          length = WINDOW_BYTES;
+        }
+        if (offset > file.size)
+          return { reason: "transcript shrank", fresh: true };
+        await Bun.sleep(1000);
+      }
+    } catch (error) {
+      if (!controller.signal.aborted)
+        return { reason: String(error), fresh: false };
+    }
+    return { reason: "stopped", fresh: false };
+  })();
+  return { ended, stop: () => controller.abort() };
 }
 
 /**
@@ -413,10 +812,10 @@ function parseLine(
   text: string,
   bytes: number,
   previous: unknown,
-): { entries: Entry[]; line: unknown } {
+): { entries: Entry[]; items: Item[]; line: unknown } {
   if (bytes > LINE_BYTES) {
     const large = { ...largeItem(text, bytes), at, n: 0 };
-    return { entries: [large], line: large };
+    return { entries: [large], items: [], line: large };
   }
   let line: unknown;
   let items: Item[];
@@ -426,10 +825,10 @@ function parseLine(
     // a wrong type counts as a line that does not parse.
     items = parse(line, previous);
   } catch {
-    return { entries: [], line: undefined }; // such as a line a crash left
+    return { entries: [], items: [], line: undefined }; // such as a line a crash left
   }
   const shown = items.filter((item) => item.kind !== "usage");
-  return { entries: shown.map((item, n) => ({ ...item, at, n })), line };
+  return { entries: shown.map((item, n) => ({ ...item, at, n })), items, line };
 }
 
 /**
@@ -489,7 +888,7 @@ export function findTranscript(session: AgentSession): string | null {
     // Pi reports a path instead of an ID.
     paths = idPaths(agent, shellQuote(value));
   }
-  return paths.length ? newest(paths) : null;
+  return paths.length ? newest(paths, agent === "codex") : null;
 }
 
 /**
@@ -511,7 +910,7 @@ export function findSubagent(session: AgentSession): string | null {
     case "codex":
       // lessismore: Codex reports a thread ID. With a path, no child passes
       // the check. Revisit when Codex reports a path.
-      return `${newest(idPaths("codex", '"$id"'))}
+      return `${newest(idPaths("codex", '"$id"'), true)}
 head -c 2048 "$f" | grep -q -F ${names("parent_thread_id")} || exit 1`;
     case "pi":
       // A child's file name ends in its ID.
@@ -617,7 +1016,9 @@ function idPaths(agent: string, id: string): string[] {
     case "codex":
       return [
         `~/.codex/sessions/*/*/*/rollout-*-${id}.jsonl`,
+        `~/.codex/sessions/*/*/*/rollout-*-${id}_*.jsonl`,
         `~/.codex/archived_sessions/rollout-*-${id}.jsonl`,
+        `~/.codex/archived_sessions/rollout-*-${id}_*.jsonl`,
       ];
     case "grok":
       return [`~/.grok/sessions/*/${id}/updates.jsonl`];
@@ -627,8 +1028,13 @@ function idPaths(agent: string, id: string): string[] {
 }
 
 /** The script lines that set $f to the newest file of `paths`, or exit with 1 without one and 3 when it cannot be read. */
-function newest(paths: string[]): string {
-  return `f=$(ls -t ${paths.join(" ")} 2>/dev/null | head -n 1)
+function newest(paths: string[], rollout = false): string {
+  // Rollout names carry their creation time. A copy or equal mtimes must
+  // not make the reader switch back to an older file of the thread.
+  const list = rollout
+    ? `for candidate in ${paths.join(" ")}; do [ ! -f "$candidate" ] || printf '%s\\t%s\\n' "\${candidate##*/}" "$candidate"; done | sort -r | cut -f 2-`
+    : `ls -t ${paths.join(" ")} 2>/dev/null`;
+  return `f=$(${list} | head -n 1)
 [ -n "$f" ] || exit 1
 [ -r "$f" ] || { echo "cannot read $f" >&2; exit 3; }`;
 }
@@ -689,13 +1095,13 @@ export function shellQuote(s: string): string {
 }
 
 /**
- * A shell test that byte `offset` of $f starts a line of the conversation:
- * it lies between $base and the file's end, and it is $base or follows a
+ * A shell test that byte `offset` starts a line of the virtual transcript:
+ * it lies between $base and $size, and it is $base or follows a
  * newline. `$(…)` drops a trailing newline, so it is empty when the byte
  * before is one.
  */
 function startsLine(offset: number | string): string {
-  return `{ [ ${offset} -ge "$base" ] && [ ${offset} -le "$(wc -c < "$f")" ] && { [ ${offset} -eq "$base" ] || [ -z "$(tail -c +${offset} "$f" | head -c 1)" ]; }; }`;
+  return `{ [ ${offset} -ge "$base" ] && [ ${offset} -le "$size" ] && { [ ${offset} -eq "$base" ] || [ -z "$(bytes $((${offset} - 1)) 1)" ]; }; }`;
 }
 
 /** Offsets go into shell scripts, so they must be whole numbers. */

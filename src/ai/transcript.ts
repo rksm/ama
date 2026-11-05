@@ -3,17 +3,12 @@
 // session's first prompt, and how full the model's context is. The parsers of src/conversation/ read the lines,
 // as for the conversation page; the excerpt keeps their prompts and replies.
 
-import { MESSAGE_LINES as CODEX_LINES } from "../conversation/codex.ts";
 import type { ContextUse, Item } from "../conversation/entries.ts";
-import { MESSAGE_LINES as GROK_LINES } from "../conversation/grok.ts";
 import {
   type AgentSession,
-  parseLines,
   piContextWindow,
-  runScript,
   type Ssh,
-  shellQuote,
-  transcript,
+  summaryItems,
 } from "../conversation/read.ts";
 
 /** The fields of a Herdr agent entry (`agent.list`) that the AI module reads. */
@@ -61,45 +56,11 @@ export async function readTranscript(
   ssh: Ssh,
   signal?: AbortSignal,
 ): Promise<Transcript> {
-  const file = transcript(agent);
-  if (!file) return NO_TRANSCRIPT;
-  // Set, since the agent has a transcript.
-  const format = agent.agent_session?.agent ?? "";
-
-  // One script finds the newest matching file and prints its start and its
-  // end. It runs the same way here and on a remote machine, where it reaches
-  // `sh` through SSH. Transcripts can reach hundreds of MB, but the first
-  // prompt sits near the start and the recent messages at the end. Cut lines
-  // do not parse and are skipped, and a Pi branch ends where its older
-  // entries were cut off. grep needs -a, or a file with a NUL byte, as a
-  // crash can leave, counts as binary.
-  const messageLines = MESSAGE_LINES[format];
-  const grep = messageLines
-    ? `LC_ALL=C grep -a -F ${messageLines.map((l) => `-e ${shellQuote(l)}`).join(" ")}`
-    : null;
-  const head = grep
-    ? `${grep} -m ${HEAD_LINES} "$f" | head -c ${HEAD_BYTES}`
-    : `head -c ${HEAD_BYTES} "$f"`;
-  const tail = grep
-    ? `${grep} "$f" | tail -c ${TAIL_BYTES}`
-    : `tail -c ${TAIL_BYTES} "$f"`;
-  const script = `${file.find}
-${head}
-echo
-echo '${TAIL_START}'
-${tail}`;
-  const text = await runScript(script, ssh, signal);
-  if (text === null) return NO_TRANSCRIPT;
-
-  // The prompts and replies in a part of the output. Parsed without the line
-  // before, they lose only images and dividers, which the excerpt leaves out.
-  const messages = (items: Item[]): Message[] => items.flatMap(message);
-  const split = text.indexOf(`\n${TAIL_START}\n`);
-  const tailItems = parseLines(text.slice(split + 1), format);
-  const recent = messages(tailItems);
-  const first = messages(
-    parseLines(text.slice(0, Math.max(split, 0)), format),
-  ).find((m) => m.role === "user");
+  const items = await summaryItems(agent, ssh, signal);
+  if (!items) return NO_TRANSCRIPT;
+  const tailItems = items.recent;
+  const recent = tailItems.flatMap(message);
+  const first = items.first && message(items.first)[0];
   // The excerpt keeps the last few prompts. The first one needs no second copy when it is one of them.
   const kept = recent.filter((m) => m.role === "user").slice(-PROMPT_COUNT);
   const inExcerpt = kept.some(
@@ -142,27 +103,6 @@ function message(item: Item): Message[] {
   const role = item.kind === "prompt" ? "user" : "assistant";
   return [{ role, text, time: item.time }];
 }
-
-/**
- * The lines that can hold a prompt or a reply, of the formats whose
- * transcripts are mostly tool output. The read keeps only these.
- */
-const MESSAGE_LINES: Record<string, string[]> = {
-  codex: CODEX_LINES,
-  grok: GROK_LINES,
-};
-
-// The first prompt sits within the first 8 kB of every transcript on storm.
-const HEAD_BYTES = 256_000;
-const HEAD_LINES = 20;
-// A line between the start and the end of the file. It is not JSON, so it
-// cannot be a transcript line.
-const TAIL_START = "--- tail ---";
-
-// lessismore: reads only the last 8 MB, so a long Claude or Pi session can
-// lose prompts older than that. Codex and Grok keep their message lines
-// first, which fit. Revisit when excerpts miss the task an agent works on.
-const TAIL_BYTES = 8_000_000;
 
 // Transcript lines can be out of order, so take the latest time, not the
 // last line.

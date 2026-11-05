@@ -48,6 +48,55 @@ test("claude: real prompts and replies, latest real time", async () => {
   });
 });
 
+test("a rewind removes dropped prompts, replies, and usage from the summary", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "herdr-dashboard-rewind-"));
+  const path = join(dir, "session.jsonl");
+  try {
+    const lines = [
+      {
+        type: "system",
+        subtype: "local_command",
+        uuid: "base",
+        parentUuid: null,
+      },
+      {
+        type: "user",
+        uuid: "old",
+        parentUuid: "base",
+        message: { content: "Discard this task." },
+      },
+      {
+        type: "assistant",
+        uuid: "reply",
+        parentUuid: "old",
+        message: {
+          content: "Discard this answer.",
+          usage: { input_tokens: 100 },
+        },
+      },
+      {
+        type: "user",
+        uuid: "new",
+        parentUuid: "base",
+        timestamp: "2026-11-05T10:00:00.000Z",
+        message: { content: "The replacement task." },
+      },
+    ];
+    await Bun.write(
+      path,
+      `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`,
+    );
+    expect(await readTranscript(agent("claude", "path", path), null)).toEqual({
+      lastActivity: "2026-11-05T10:00:00.000Z",
+      excerpt: "User:\nThe replacement task.",
+      firstPrompt: null,
+      context: null,
+    });
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
 test("codex: item_completed events, without injected context", async () => {
   const codex = agent("codex", "id", "22222222-2222-4222-8222-222222222222");
   expect(await readTranscript(codex, machine)).toEqual({

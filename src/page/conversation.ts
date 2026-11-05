@@ -57,6 +57,7 @@ import {
   type EntryBlock,
   entriesOf,
   keyOf,
+  rewindLabel,
   runLabel,
 } from "./blocks.ts";
 import { UNREAD_TITLE } from "./html.ts";
@@ -473,6 +474,10 @@ function render(): void {
         : buildNode(block);
     nextNodes.set(block.key, { shows, link, node });
     node.classList.toggle("in-run", run !== null);
+    node.classList.toggle(
+      "rewound",
+      run?.classList.contains("rewound") ?? false,
+    );
     // A run's items are in its group, so a folded run's header takes the
     // selection from them (keepSelection in keys.ts).
     if (run) node.dataset.group = run.dataset.group;
@@ -483,7 +488,7 @@ function render(): void {
     order.add(node);
   };
   for (const block of blocks(sorted)) {
-    if (block.kind !== "run") {
+    if (block.kind !== "run" && block.kind !== "rewind") {
       place(block, null);
       continue;
     }
@@ -491,8 +496,15 @@ function render(): void {
     const header =
       block.items
         .map((item) => runs.get(item.key))
-        .find((found) => found && !order.has(found)) ?? runHeader();
-    const label = runLabel(block);
+        .find(
+          (found) =>
+            found &&
+            !order.has(found) &&
+            found.classList.contains("rewound") === (block.kind === "rewind"),
+        ) ?? runHeader();
+    header.classList.toggle("rewound", block.kind === "rewind");
+    const label =
+      block.kind === "rewind" ? rewindLabel(block) : runLabel(block);
     const toggle = header.firstElementChild as HTMLElement;
     if (toggle.textContent !== label) toggle.textContent = label;
     order.add(header);

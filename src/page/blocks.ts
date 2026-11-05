@@ -2,7 +2,7 @@
 // entries it loaded and derives the blocks from all of them on each change,
 // so older pages, live entries, and reloaded lines all take one path.
 
-import type { Entry } from "../conversation/entries.ts";
+import { type Entry, rewindRanges } from "../conversation/entries.ts";
 
 type Of<K extends Entry["kind"]> = Extract<Entry, { kind: K }>;
 
@@ -19,7 +19,7 @@ export interface CallBlock {
 export interface EntryBlock {
   kind: "entry";
   key: string;
-  entry: Exclude<Entry, { kind: "call" | "result" }>;
+  entry: Exclude<Entry, { kind: "call" | "result" | "rewind" }>;
 }
 
 /** Two or more calls between two prompts, replies, or dividers, with what sits between them. */
@@ -28,19 +28,52 @@ export interface RunBlock {
   items: (CallBlock | EntryBlock)[];
 }
 
-export type Block = CallBlock | EntryBlock | RunBlock;
+export interface RewindBlock {
+  kind: "rewind";
+  items: (CallBlock | EntryBlock)[];
+}
+
+export type Block = CallBlock | EntryBlock | RunBlock | RewindBlock;
 
 export const keyOf = (entry: Entry) => `${entry.at} ${entry.n}`;
 
 /** Groups entries, sorted by place, into blocks. */
 export function blocks(entries: Entry[]): Block[] {
+  const ranges = rewindRanges(entries);
+  const out: Block[] = [];
+  let group: Entry[] = [];
+  let range: (typeof ranges)[number] | undefined;
+  const flush = () => {
+    const grouped = groupBlocks(group);
+    if (range && grouped.length)
+      out.push({
+        kind: "rewind",
+        items: grouped.flatMap((b) => (b.kind === "run" ? b.items : [b])),
+      });
+    else out.push(...grouped);
+    group = [];
+  };
+  for (const entry of entries) {
+    if (entry.kind === "rewind") continue;
+    const next = ranges.find((r) => r.after < entry.at && entry.at < r.at);
+    if (range !== next) {
+      flush();
+      range = next;
+    }
+    group.push(entry);
+  }
+  flush();
+  return out;
+}
+
+function groupBlocks(entries: Entry[]): (CallBlock | EntryBlock | RunBlock)[] {
   const results = new Map<string, Of<"result">>();
   const calls = new Set<string>();
   for (const entry of entries) {
     if (entry.kind === "result") results.set(entry.id, entry);
     if (entry.kind === "call") calls.add(entry.id);
   }
-  const out: Block[] = [];
+  const out: (CallBlock | EntryBlock | RunBlock)[] = [];
   let stretch: (CallBlock | EntryBlock)[] = [];
   const endStretch = () => {
     if (stretch.filter((b) => b.kind === "call").length >= 2) {
@@ -51,6 +84,7 @@ export function blocks(entries: Entry[]): Block[] {
     stretch = [];
   };
   for (const entry of entries) {
+    if (entry.kind === "rewind") continue;
     if (
       entry.kind === "prompt" ||
       entry.kind === "reply" ||
@@ -84,6 +118,15 @@ export function blocks(entries: Entry[]): Block[] {
   }
   endStretch();
   return out;
+}
+
+export function rewindLabel(block: RewindBlock): string {
+  const entries = entriesOf(block);
+  const count = (kind: Entry["kind"], noun: string) => {
+    const n = entries.filter((e) => e.kind === kind).length;
+    return `${n} ${noun}${n === 1 ? "" : "s"}`;
+  };
+  return `Rewound · ${count("prompt", "prompt")}, ${count("reply", "reply")}, ${count("call", "tool call")} · not in the agent's context`;
 }
 
 /** The entries a block shows. A block whose entries stay the same objects needs no new DOM. */

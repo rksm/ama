@@ -37,7 +37,9 @@ export type Item = { time: string | null } & (
       diff: string | null;
       images: Image[];
     }
-  /** A mark in the conversation: a compaction (`text` holds the summary), an interruption, a new session, a changed Pi branch. */
+  /** Entries after this byte offset and before this item left the context. */
+  | { kind: "rewind"; after: number }
+  /** A mark in the conversation: a compaction (`text` holds the summary), an interruption, or a new session. */
   | { kind: "divider"; label: string; text: string }
   /**
    * Context the agent's program injected: system reminders, hook output,
@@ -83,6 +85,26 @@ export interface Image {
   bytes: number;
   /** A data URL, or null for a type the page does not show. */
   data: string | null;
+}
+
+/** Merge overlapping rewind ranges, so an entry folds only once. */
+export function rewindRanges(
+  entries: readonly { kind: string; at: number; after?: number }[],
+): { after: number; at: number }[] {
+  const ranges = entries
+    .flatMap((e) =>
+      e.kind === "rewind" && e.after !== undefined
+        ? [{ after: e.after, at: e.at }]
+        : [],
+    )
+    .sort((a, b) => a.after - b.after);
+  const out: { after: number; at: number }[] = [];
+  for (const range of ranges) {
+    const last = out.at(-1);
+    if (last && range.after < last.at) last.at = Math.max(last.at, range.at);
+    else out.push({ ...range });
+  }
+  return out;
 }
 
 /** Image types the page shows. SVG can carry script, so it is not one of them. */
@@ -153,6 +175,7 @@ export function clip(entry: Entry): Entry {
       break;
     case "reply":
     case "large":
+    case "rewind":
       out = entry;
       break;
     case "thinking":

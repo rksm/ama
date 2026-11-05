@@ -4,7 +4,9 @@ import {
   type Block,
   blocks,
   copyText,
+  entriesOf,
   type RunBlock,
+  rewindLabel,
   runLabel,
 } from "./blocks.ts";
 
@@ -49,13 +51,42 @@ const result = (id: string, error = false): Entry => ({
 /** Each block as a short string, such as "prompt" or "run(a b)". */
 function shape(list: Block[]): string[] {
   const one = (block: Block): string =>
-    block.kind === "run"
-      ? `run(${block.items.map(one).join(" ")})`
+    block.kind === "run" || block.kind === "rewind"
+      ? `${block.kind}(${block.items.map(one).join(" ")})`
       : block.kind === "call"
         ? `${block.call ? "" : "?"}${block.id}${block.result ? "" : "…"}`
         : block.entry.kind;
   return list.map(one);
 }
+
+test("rewinds fold once, including older entries loaded later and same-line prompts", () => {
+  const kept = prompt();
+  const dropped = [prompt(), call("dropped"), result("dropped"), reply()];
+  const rewind: Entry = { ...place(), kind: "rewind", after: kept.at };
+  const next = { ...prompt(), at: rewind.at, n: 1 };
+  const entries = [kept, ...dropped, rewind, next];
+  expect(shape(blocks(entries))).toEqual([
+    "prompt",
+    "rewind(prompt dropped reply)",
+    "prompt",
+  ]);
+  const fold = blocks(entries)[1];
+  if (fold?.kind !== "rewind") throw new Error("missing rewind block");
+  expect(rewindLabel(fold)).toBe(
+    "Rewound · 1 prompt, 1 reply, 1 tool call · not in the agent's context",
+  );
+  expect(copyText(entriesOf(fold))).toBe(
+    "Do it\n\nBash: dropped\n\nok\n\nDone",
+  );
+  expect(shape(blocks(entries.slice(3)))).toEqual([
+    "rewind(?dropped reply)",
+    "prompt",
+  ]);
+  const second: Entry = { ...place(), kind: "rewind", after: kept.at - 1 };
+  expect(shape(blocks([...entries, second]))).toEqual([
+    "rewind(prompt prompt dropped reply prompt)",
+  ]);
+});
 
 test("two or more calls between replies fold into one run, with what sits between them", () => {
   const entries = [

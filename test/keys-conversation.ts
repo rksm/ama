@@ -240,6 +240,60 @@ afterAll(async () => {
 // ---------------------------------------------------------------------------
 // The keys
 
+test("a rewind fold starts closed, selects, toggles with TAB, and copies with w", async () => {
+  const saved = await Bun.file(transcript).text();
+  try {
+    appendFileSync(
+      transcript,
+      user("Keep this branch.", { uuid: "fold-base", parentUuid: null }) +
+        user("Dropped prompt.", {
+          uuid: "fold-drop",
+          parentUuid: "fold-base",
+        }) +
+        line({
+          type: "assistant",
+          uuid: "fold-reply",
+          parentUuid: "fold-drop",
+          message: { content: "Dropped reply." },
+        }) +
+        user("New branch.", { uuid: "fold-new", parentUuid: "fold-base" }),
+    );
+    await until('document.querySelector(".run.rewound") !== null');
+    expect(await text(".run.rewound")).toContain(
+      "1 prompt, 1 reply, 0 tool calls",
+    );
+    expect(
+      await js<string>(
+        'document.querySelector(".run.rewound button").getAttribute("aria-expanded")',
+      ),
+    ).toBe("false");
+    // Jump to the last prompt and move to its rewind fold.
+    for (const _ of await blocks()) await press("n");
+    await press("p");
+    expect(
+      await js<boolean>(
+        'document.querySelector(".selected").classList.contains("rewound")',
+      ),
+    ).toBe(true);
+    await press("w");
+    await untilClipboard("Dropped prompt.\n\nDropped reply.");
+    await press("TAB");
+    expect(
+      await js<string>(
+        'document.querySelector(".run.rewound button").getAttribute("aria-expanded")',
+      ),
+    ).toBe("true");
+    await press("TAB");
+    expect(
+      await js<string>(
+        'document.querySelector(".run.rewound button").getAttribute("aria-expanded")',
+      ),
+    ).toBe("false");
+  } finally {
+    await Bun.write(transcript, saved);
+  }
+});
+
 test("the selection starts at the last block, and n, p, C-p, and the arrows move it", async () => {
   const keys = await blocks();
   expect(keys).toHaveLength(6);

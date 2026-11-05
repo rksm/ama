@@ -2,8 +2,7 @@
 //
 // Pi 1.4 writes version 3 session files: a header line, then lines that form
 // a tree through `id` and `parentId`. The page shows the lines in file order,
-// so the entries of an abandoned branch stay where Pi wrote them, and a
-// divider marks each place where the branch changes.
+// so an abandoned branch stays where Pi wrote it, inside a rewind fold.
 
 import { type Image, type Item, image } from "./entries.ts";
 
@@ -53,28 +52,25 @@ type PiLine = {
   content?: Content;
 };
 
-/** The items of one parsed transcript line. `previous` is the line before it in the file, or undefined. */
-export function piItems(line: unknown, previous: unknown): Item[] {
+/** The reader resolves a rewind's parent offset and passes it as `after`. */
+export function piItems(
+  line: unknown,
+  _previous: unknown,
+  after?: number,
+): Item[] {
   const l = line as PiLine;
   const time = l.timestamp ?? null;
-  // Pi writes a branch summary when the user moves to another branch with
-  // /tree, so the summary is the divider of that change.
-  if (l.type === "branch_summary") {
-    return [
-      { kind: "divider", label: "Branch changed", text: l.summary ?? "", time },
-    ];
-  }
   const items: Item[] = [];
-  // In file order, a tree line's parent is mostly the line before it. When
-  // it is not, this line continues another branch.
-  // lessismore: a follower starts without the line before it, so a branch
-  // change on its first line shows no divider, and "Show all" on such a line
-  // drops it. Revisit when Pi sessions show often.
-  const prev = previous as PiLine | undefined;
-  if (isTree(l) && isTree(prev) && l.parentId !== prev.id) {
-    items.push({ kind: "divider", label: "Branch changed", text: "", time });
-  }
+  if (after !== undefined) items.push({ kind: "rewind", after, time });
   switch (l.type) {
+    case "branch_summary":
+      items.push({
+        kind: "divider",
+        label: "Branch summary",
+        text: l.summary ?? "",
+        time,
+      });
+      break;
     case "message":
       if (l.message) items.push(...messageItems(l.message, l.id ?? "", time));
       break;

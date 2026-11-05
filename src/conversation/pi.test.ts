@@ -210,7 +210,7 @@ test("an error and an interruption end with a divider", () => {
   ]);
 });
 
-test("a divider where the branch changes, but not at a window's start", () => {
+test("a rewind names the parent offset that the reader resolved", () => {
   // Line 22 continues from line 14, not from line 21.
   const prompt: Item = {
     kind: "prompt",
@@ -219,18 +219,19 @@ test("a divider where the branch changes, but not at a window's start", () => {
     images: [],
     time: time(22),
   };
-  expect(itemsAt(22)).toEqual([
-    { kind: "divider", label: "Branch changed", text: "", time: time(22) },
+  expect(piItems(lines[21], undefined, 123)).toEqual([
+    { kind: "rewind", after: 123, time: time(22) },
     prompt,
   ]);
   expect(piItems(lines[21], undefined)).toEqual([prompt]);
 });
 
-test("a branch summary is the one divider of its branch change", () => {
-  expect(itemsAt(23)).toEqual([
+test("a branch summary keeps its text after the rewind", () => {
+  expect(piItems(lines[22], undefined, 123)).toEqual([
+    { kind: "rewind", after: 123, time: time(23) },
     {
       kind: "divider",
-      label: "Branch changed",
+      label: "Branch summary",
       text: "The user asked for a sharper image. Nothing changed yet.",
       time: time(23),
     },

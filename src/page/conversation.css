@@ -534,3 +534,7 @@ pre.output.error {
 .call .open-subagent {
   margin-left: 8px;
 }
+/* Rewound entries stay readable when opened, but are outside the context. */
+.rewound {
+  opacity: 0.65;
+}

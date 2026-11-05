@@ -499,7 +499,8 @@ Content:
 - Prompts and replies, rendered as Markdown with code highlighting (markdown-it and highlight.js with about 12 languages, on this page only). Prompts typed while the agent worked show as queued.
 - Tool calls with their results, thinking, and diffs of file edits. Tool calls and thinking start collapsed. A run of tool calls between two replies folds into one block, such as "14 tool calls (Bash ×9, Read ×4, Edit)".
 - A shell command that Robert ran in Claude Code after =!= shows as a call of the tool =!=, with its output as the result.
-- Dividers for compactions, interruptions, new sessions, and changes of a Pi branch. Pi sessions show in file order.
+- Dividers for compactions, interruptions, and new sessions. Pi branch summaries keep their text.
+- A rewind folds the entries it dropped into one closed, dimmed block, such as "Rewound · 3 prompts, 4 replies, 41 tool calls · not in the agent's context". The block selects, opens, and copies like a run of tool calls. Overlapping rewinds fold each entry once, including entries that load with older pages. A rewind made in the terminal shows the same way.
 - Injected context, such as system reminders, hook output, and skill listings, hides behind a "Show context" switch. So does a built-in command that the agent's program runs itself, such as Claude Code's =/fork=, which never reaches the agent. It shows as typed.
 - Thinking only when the transcript holds its text. Claude stores most thinking as a signature only, and Codex encrypts its reasoning.
 - Images below 1 MB load with their page. Larger ones, and any transcript line above 1 MB, load on a click. Codex keeps a prompt's images in the line before the prompt's own. When the reader cut that line, the prompt shows a button such as "Load the image (3.6 MB)", which loads the prompt's line parsed with that one, and the cut line shows no block of its own.
@@ -514,11 +515,14 @@ Content:
 - When the agent closes, the page keeps what it loaded and says so. When its session changes, such as after Claude's ~/clear~, the page starts over with the new session and says so.
 
 Reading:
-- One entry model for all formats (=src/conversation/entries.ts=), one parser per format. The excerpt for [[*AI summaries]] uses the same parsers, and keeps their prompts and replies.
+- One entry model for all formats (=src/conversation/entries.ts=), one parser per format. The excerpt for [[*AI summaries]] uses the same parsers, and keeps their prompts and replies that no rewind dropped.
+- A ~rewind~ item names ~after~, the byte offset of the parent line. Entries with ~after < at < rewind.at~ left the agent's context. Claude records this on the next human prompt whose parent lies behind the conversation's last line. Queued prompts, task notifications, compactions, sidechain lines, and bookkeeping do not start a rewind. Pi records it when a tree line names an earlier parent. The reader looks up parents outside its window on the agent's machine.
 - Transcripts only grow, so the byte offset of a line names its entries: it is their ID, the cursor for older pages, and the ID of each live event.
 - The server reads byte windows from the end of the file with one ~sh~ script, on this machine or over SSH, as transcript reads for summaries do. The script cuts each line at 1 MB before it leaves the machine. A cut line becomes a "large" entry that loads on a click.
 - The newest page reads 1 MB windows back from the end until it holds 100 entries or the server has read 8 MB. Older pages load when Robert scrolls to the top.
-- The server follows the end of the file with ~tail -c +<offset> -F~, here or over SSH, while a page is open. The page's own SSE stream sends the new entries, with the byte offset after them as the event ID, so a reconnect resumes where it stopped.
+- The server follows the end of the file with ~tail -c +<offset> -F~, here or over SSH, while a page is open. For Codex it checks the rollout chain and new bytes once a second, so an open page follows a rewind into its new file. The page's own SSE stream sends the new entries, with the byte offset after them as the event ID, so a reconnect resumes where it stopped.
+- Codex 0.166 rewinds into =rollout-<timestamp>-<thread>_<file id>.jsonl=. The lookup uses the newest timestamp in the file name. Its ~session_meta.history_base~ names the prior file's ID and ~end_byte_offset~. The reader joins the whole files in chain order, including the dropped bytes, so offsets stay unique and stable. Each later file's first line carries a rewind whose ~after~ lies just before that boundary in the base file. Pages, single-line reads, live updates, summaries, and closed conversations use this chain. Missing or invalid bases report a read error. Older Codex ~thread_rolled_back~ events are not read as rewinds.
+- Summary reads scan Claude and Pi lines to find rewinds before choosing the first prompt and the recent excerpt. Codex and Grok reads keep their message lines first. Lines are cut at 1 MB before they leave the machine, as for page reads.
 - Claude's transcript paths are those of [[*Agent sessions and transcripts]]. For Grok, the page and the summaries read =updates.jsonl= in the session folder, which has times. A Pi session path must be absolute and end in =.jsonl=.
 
 Guards, on top of [[*HTTP API]]'s:

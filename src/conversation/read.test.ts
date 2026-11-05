@@ -9,7 +9,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { Entry } from "./entries.ts";
 import {
   type Agent,
@@ -20,6 +20,7 @@ import {
   piContextWindow,
   readQuestion,
   readsTranscript,
+  summaryItems,
 } from "./read.ts";
 
 // The Pi parser turns each line below into one prompt entry. The tests that
@@ -53,7 +54,7 @@ function piLine(i: number, text: string): string {
 
 /** Writes the lines, each with its newline, and returns the path and the byte offset of each line. */
 async function transcript(name: string, lines: string[], rest = "") {
-  const path = join(home, name);
+  const path = resolve(home, name);
   await writeFile(path, lines.map((l) => `${l}\n`).join("") + rest);
   const offsets: number[] = [];
   let at = 0;
@@ -458,6 +459,261 @@ async function until(done: () => boolean) {
   for (let i = 0; i < 500 && !done(); i++) await Bun.sleep(10);
   expect(done()).toBe(true);
 }
+
+const json = (value: unknown) => JSON.stringify(value);
+
+test("Claude rewinds to a local command, across a window and bookkeeping", async () => {
+  const prompt = (uuid: string, parentUuid: string, content: string) =>
+    json({
+      type: "user",
+      uuid,
+      parentUuid,
+      origin: { kind: "human" },
+      message: { content },
+    });
+  const lines = [
+    json({ type: "bookkeeping", data: { uuid: "base" } }),
+    json({
+      type: "system",
+      subtype: "local_command",
+      uuid: "base",
+      parentUuid: null,
+      content: "Model changed",
+    }),
+    prompt("old", "base", "Dropped task"),
+    json({
+      type: "assistant",
+      uuid: "answer",
+      parentUuid: "old",
+      message: { content: "Dropped answer" },
+    }),
+    json({ type: "bookkeeping", padding: "x".repeat(2 * MB) }),
+    json({ type: "last-prompt", prompt: "not a conversation line" }),
+    prompt("new", "base", "New task"),
+  ];
+  const { path, offsets, end } = await transcript("claude-rewind.jsonl", lines);
+  const agent: Agent = {
+    agent_session: { agent: "claude", kind: "path", value: path },
+  };
+  const expected = { kind: "rewind", after: offsets[1], at: offsets[6], n: 0 };
+  expect((await newestPage(agent, machine))?.entries).toContainEqual(
+    expect.objectContaining(expected),
+  );
+  expect(
+    (await lineEntries(agent, machine, offsets[6] ?? -1))?.[0],
+  ).toMatchObject(expected);
+  const summary = await summaryItems(agent, machine);
+  expect(summary?.first).toMatchObject({ kind: "prompt", text: "New task" });
+  expect(summary?.recent.filter((i) => i.kind === "reply")).toEqual([]);
+  const arrived: Entry[] = [];
+  const follower = follow(agent, machine, end, (items) =>
+    arrived.push(...items),
+  );
+  try {
+    await appendFile(path, `${prompt("again", "base", "Another task")}\n`);
+    await until(() => arrived.length > 0);
+    expect(arrived[0]).toMatchObject({
+      kind: "rewind",
+      after: offsets[1],
+      at: end,
+    });
+  } finally {
+    follower.stop();
+    await follower.ended;
+  }
+});
+
+test("Claude queued prompts, notifications, compactions, and sidechains are not rewinds", async () => {
+  const lines = [
+    {
+      type: "user",
+      uuid: "prompt",
+      parentUuid: null,
+      message: { content: "Task" },
+    },
+    {
+      type: "assistant",
+      uuid: "reply",
+      parentUuid: "prompt",
+      message: { content: "Working" },
+    },
+    {
+      type: "attachment",
+      uuid: "queued",
+      parentUuid: "prompt",
+      attachment: {
+        type: "queued_command",
+        commandMode: "prompt",
+        origin: { kind: "human" },
+        prompt: "Also this",
+      },
+    },
+    {
+      type: "user",
+      uuid: "notice1",
+      parentUuid: "reply",
+      message: { content: "<task-notification>Done</task-notification>" },
+    },
+    {
+      type: "user",
+      uuid: "notice2",
+      parentUuid: "reply",
+      message: { content: "<task-notification>Done too</task-notification>" },
+    },
+    {
+      type: "user",
+      uuid: "side",
+      parentUuid: "prompt",
+      isSidechain: true,
+      message: { content: "Child task" },
+    },
+    { type: "user", parentUuid: "prompt", message: { content: "No uuid" } },
+    {
+      type: "system",
+      subtype: "compact_boundary",
+      uuid: "compact",
+      parentUuid: null,
+      logicalParentUuid: "reply",
+    },
+    {
+      type: "user",
+      uuid: "summary",
+      parentUuid: "compact",
+      isCompactSummary: true,
+      message: { content: "Summary" },
+    },
+    { type: "file-history-snapshot" },
+    {
+      type: "user",
+      uuid: "next",
+      parentUuid: "summary",
+      message: { content: "Continue" },
+    },
+  ];
+  const { path } = await transcript(
+    "claude-not-rewinds.jsonl",
+    lines.map(json),
+  );
+  const page = await newestPage(
+    { agent_session: { agent: "claude", kind: "path", value: path } },
+    machine,
+  );
+  expect(page?.entries.filter((i) => i.kind === "rewind")).toEqual([]);
+});
+
+test("Pi resolves an older parent and keeps a branch summary", async () => {
+  const lines = [
+    piLine(0, "Keep"),
+    piLine(1, "Drop"),
+    json({
+      type: "branch_summary",
+      id: "s",
+      parentId: "e0",
+      summary: "Branch notes",
+    }),
+  ];
+  const { path, offsets } = await transcript("pi-rewind.jsonl", lines);
+  expect(
+    (await lineEntries(pi(path), machine, offsets[2] ?? -1))?.map(
+      (e) => e.kind,
+    ),
+  ).toEqual(["rewind", "divider"]);
+  expect((await newestPage(pi(path), machine))?.entries.at(-2)).toMatchObject({
+    kind: "rewind",
+    after: 0,
+  });
+  expect(
+    (await summaryItems(pi(path), machine))?.recent
+      .filter((e) => e.kind === "prompt")
+      .map((e) => e.text),
+  ).toEqual(["Keep"]);
+});
+
+test("Codex reads and follows a three-file chain with stable offsets", async () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const secondId = "22222222-2222-4222-8222-222222222222";
+  const dir = join(home, ".codex/sessions/2026/11/05");
+  await mkdir(dir, { recursive: true });
+  const meta = (history_base?: unknown) =>
+    json({ type: "session_meta", payload: { id, history_base } });
+  const message = (message: string) =>
+    json({ type: "event_msg", payload: { type: "user_message", message } });
+  const root = [meta(), message("Keep"), message("Drop one")];
+  const first = await transcript(
+    join(dir, `rollout-2026-11-05T00-00-00-${id}.jsonl`),
+    root,
+  );
+  const agent: Agent = {
+    agent_session: { agent: "codex", kind: "id", value: id },
+  };
+  const arrived: Entry[] = [];
+  const follower = follow(agent, machine, first.end, (items) =>
+    arrived.push(...items),
+  );
+  try {
+    const second = await transcript(
+      join(dir, `rollout-2026-11-05T00-01-00-${id}_${secondId}.jsonl`),
+      [
+        meta({ thread_id: id, end_byte_offset: first.offsets[2] }),
+        message("Drop two"),
+      ],
+    );
+    await Promise.race([
+      until(() =>
+        arrived.some((e) => e.kind === "prompt" && e.text === "Drop two"),
+      ),
+      follower.ended.then((end) => {
+        throw new Error(JSON.stringify(end));
+      }),
+    ]);
+    const third = await transcript(
+      join(dir, `rollout-2026-11-05T00-02-00-${id}_33333333.jsonl`),
+      [
+        meta({ thread_id: secondId, end_byte_offset: second.offsets[1] }),
+        message("Newest"),
+      ],
+    );
+    await until(() =>
+      arrived.some((e) => e.kind === "prompt" && e.text === "Newest"),
+    );
+    const page = await newestPage(agent, machine);
+    expect(page?.end).toBe(first.end + second.end + third.end);
+    expect(
+      page?.entries
+        .filter((e) => e.kind === "rewind")
+        .map((e) => [e.at, e.after]),
+    ).toEqual([
+      [first.end, (first.offsets[2] ?? 0) - 1],
+      [first.end + second.end, first.end + (second.offsets[1] ?? 0) - 1],
+    ]);
+    const at = first.end + second.end + (third.offsets[1] ?? 0);
+    expect((await lineEntries(agent, machine, at))?.[0]).toMatchObject({
+      kind: "prompt",
+      text: "Newest",
+      at,
+    });
+    expect(
+      (await lineEntries(agent, machine, first.offsets[2] ?? -1))?.[0],
+    ).toMatchObject({ kind: "prompt", text: "Drop one" });
+    expect(
+      (await olderPage(agent, machine, first.end))?.entries
+        .filter((e) => e.kind === "prompt")
+        .map((e) => e.text),
+    ).toEqual(["Keep", "Drop one"]);
+    expect(
+      (await olderPage(agent, machine, first.end + second.end))?.entries.at(-1),
+    ).toMatchObject({ kind: "prompt", text: "Drop two" });
+    expect(
+      (await summaryItems(agent, machine))?.recent
+        .filter((e) => e.kind === "prompt")
+        .map((e) => e.text),
+    ).toEqual(["Keep", "Newest"]);
+    expect(arrived.filter((e) => e.kind === "rewind")).toHaveLength(2);
+  } finally {
+    follower.stop();
+    await follower.ended;
+  }
+}, 15_000);
 
 test("a Pi model's window comes from the catalog in Pi's agent folder", async () => {
   const agentDir = join(home, "pi-agent");
