@@ -1147,3 +1147,50 @@ test("promptsWith follows a Codex thread's chain of files, at the page's offsets
     page?.entries.filter((e) => e.kind === "prompt").map((e) => e.at),
   ).toContain(retried);
 });
+
+test("promptsWith reports a line it cannot parse, but not a Codex prompt's image line", async () => {
+  const id = "66666666-6666-4666-8666-666666666666";
+  const dir = join(home, ".codex/sessions/2026/11/07");
+  await mkdir(dir, { recursive: true });
+  const meta = json({ type: "session_meta", payload: { id } });
+  const huge = `data:image/png;base64,${"A".repeat(MB + 100)}`;
+  // As Codex 0.166 writes a prompt with a pasted image: first the prompt as
+  // the model got it, with the image inline, then the prompt's own item.
+  const withImage = json({
+    type: "response_item",
+    payload: {
+      type: "message",
+      role: "user",
+      content: [
+        { type: "input_text", text: "look again" },
+        { type: "input_image", image_url: huge },
+      ],
+    },
+  });
+  const item = json({
+    type: "event_msg",
+    payload: {
+      type: "item_completed",
+      item: {
+        type: "UserMessage",
+        content: [{ type: "text", text: "look again" }],
+      },
+    },
+  });
+  // A large line that holds the word, with no prompt line after it.
+  const output = json({
+    type: "response_item",
+    payload: { type: "function_call_output", output: `look again ${huge}` },
+  });
+  const { offsets } = await transcript(
+    join(dir, `rollout-2026-11-07T00-00-00-${id}.jsonl`),
+    [meta, withImage, item, output],
+  );
+  const codex: Agent = {
+    agent_session: { agent: "codex", kind: "id", value: id },
+  };
+  expect(await promptsWith(codex, machine, "again")).toEqual([
+    { at: offsets[2] ?? -1, text: "look again" },
+    { at: offsets[3] ?? -1, text: null },
+  ]);
+});

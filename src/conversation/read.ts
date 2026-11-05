@@ -546,7 +546,9 @@ bytes ${offset} ${ENTRY_BYTES} | head -n 1`,
  * The prompts of the lines that hold `word`, as the transcript stores it,
  * with their byte offsets and texts. One grep per file on the agent's
  * machine finds the lines, so a check for prompts of the same text reads no
- * pages. A Codex thread's files read as one stream, as in a page. `word`
+ * pages. A Codex thread's files read as one stream, as in a page. A line
+ * that holds the word but does not parse, such as one above LINE_BYTES that
+ * the grep cuts, comes with the text null: its prompt is unknown. `word`
  * must hold no whitespace, since the transcript escapes line breaks and
  * tabs. Null without a transcript.
  */
@@ -555,18 +557,15 @@ export async function promptsWith(
   ssh: Ssh,
   word: string,
   signal?: AbortSignal,
-): Promise<{ at: number; text: string }[] | null> {
+): Promise<{ at: number; text: string | null }[] | null> {
   const file = await source(agent, ssh, signal);
   if (!file) return null;
   // As JSON stores it: with a backslash before a quote or a backslash.
   const stored = shellQuote(JSON.stringify(word).slice(1, -1));
-  // lessismore: a line above LINE_BYTES, such as a prompt with a large
-  // image, arrives cut and does not parse, so its prompt is missing.
-  // Revisit when a rewind picks such a prompt's twin.
-  // Each found line comes as "<the file's start in the stream> <its offset
-  // in the file>:<line>".
+  // Each found line comes as "<the file's start in the stream> <its line
+  // number in the file>:<its offset in the file>:<line>".
   const grep = (path: string, start: number) =>
-    `LC_ALL=C grep -a -b -F -e ${stored} -- ${path} | LC_ALL=C cut -b 1-${LINE_BYTES + 32} | sed 's/^/${start} /'`;
+    `LC_ALL=C grep -a -n -b -F -e ${stored} -- ${path} | LC_ALL=C cut -b 1-${LINE_BYTES + 48} | sed 's/^/${start} /'`;
   const output = await runScript(
     file.find
       ? `${file.find}\n${grep('"$f"', 0)}`
@@ -575,21 +574,34 @@ export async function promptsWith(
     signal,
   );
   if (output === null) return null;
-  return output.split("\n").flatMap((row) => {
-    const space = row.indexOf(" ");
-    const colon = row.indexOf(":", space);
-    const at =
-      Number(row.slice(0, space)) + Number(row.slice(space + 1, colon));
-    if (space < 0 || colon < 0 || !isOffset(at)) return [];
-    return parseLine(
-      file.parse,
-      at,
-      row.slice(colon + 1),
-      0,
-      undefined,
-    ).entries.flatMap((e) =>
-      e.kind === "prompt" ? [{ at, text: e.text }] : [],
-    );
+  // The prompts of each found line, or null for a line that does not parse.
+  const hits = output.split("\n").flatMap((row) => {
+    const match = /^(\d+) (\d+):(\d+):/.exec(row);
+    if (!match) return [];
+    const [, part, number, offset] = match.map(Number) as number[];
+    const at = (part ?? 0) + (offset ?? 0);
+    const text = row.slice(match[0].length);
+    const { entries, line } = parseLine(file.parse, at, text, 0, undefined);
+    const prompts =
+      line === undefined
+        ? null
+        : entries.flatMap((e) => (e.kind === "prompt" ? [e.text] : []));
+    return [{ at, part, number: number ?? 0, prompts }];
+  });
+  return hits.flatMap((hit): { at: number; text: string | null }[] => {
+    if (hit.prompts) return hit.prompts.map((text) => ({ at: hit.at, text }));
+    // Codex keeps a prompt's images in the line right before the prompt's
+    // own line (see ImageLine), and that line is often above LINE_BYTES.
+    // When the grep found the prompt's line, the cut line is part of it.
+    const imageLine =
+      file.format === "codex" &&
+      hits.some(
+        (next) =>
+          next.part === hit.part &&
+          next.number === hit.number + 1 &&
+          !!next.prompts?.length,
+      );
+    return imageLine ? [] : [{ at: hit.at, text: null }];
   });
 }
 

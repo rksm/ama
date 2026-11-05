@@ -264,7 +264,7 @@ The server counts the prompts after the picked one that the conversation still h
 ** Limits
 
 - Claude and Pi record a rewind only with the next prompt. Until then, the transcript still holds the dropped prompts. So a second rewind before a new prompt counts them, ends on another row, and the row check leaves the menu.
-- The grep misses a twin in a line above 1 MB, such as a prompt with a large image, since such a line does not parse.
+- The grep cuts a line above 1 MB, so the line does not parse, and its prompt is unknown. Such a line that holds the word counts as a twin, and the rewind refuses: a prompt with a large screenshot, or a large tool result. Codex's line with a prompt's images does not count when the prompt's own line follows it, since that line shows the prompt.
 - A twin that an older rewind dropped, before the pages that the server read, still counts, so its prompt gets refused.
 - When Claude starts the next turn right after a stop, with prompts that came during the turn, a rewind answers 409.
 - A transcript line above 1 MB, as with a large image, reads as a ~large~ entry. A prompt in such a line does not count, so the menu's row is then not the prompt, and the rewind changes nothing.

@@ -172,7 +172,7 @@ export async function rewindAgent(
         hasTwin(reader, agent, ssh, at, conversation.kept, row);
       if (await twin({ text: prompt.text, part: "all" })) {
         throw new Changed(
-          "another prompt of the conversation reads the same as this one, so rewind it in the terminal; no rewind happened",
+          "another prompt of the conversation may read the same as this one, so rewind it in the terminal; no rewind happened",
         );
       }
       if ((await herdrStatus(run)) === "working") {
@@ -362,7 +362,7 @@ async function pick(
   if (await twin(row)) {
     return leave(
       run,
-      "another prompt reads the same as this one in the menu, so rewind it in the terminal",
+      "another prompt may read the same as this one in the menu, so rewind it in the terminal",
     );
   }
   await client.sendKeys(target, pane, ["enter"]);
@@ -478,12 +478,19 @@ async function readConversation(
   ssh: Ssh,
   at: number,
 ): Promise<{ later: number; kept: (offset: number) => boolean }> {
-  const entries: Entry[] = [];
+  let entries: Entry[] = [];
   let page = await reader.newestPage(agent, ssh);
   while (page) {
-    entries.unshift(...page.entries);
-    if (page.before === null || page.before <= at) break;
-    page = await reader.olderPage(agent, ssh, page.before);
+    entries = [...page.entries, ...entries];
+    const before = page.before;
+    if (before === null || before <= at) break;
+    page = await reader.olderPage(agent, ssh, before);
+    // An older page sends the newer page's first line again, parsed with
+    // the line before it, so it may hold a rewind entry that the newer copy
+    // lacks. Its copy replaces the newer one, as on the page.
+    if (page?.entries.some((e) => e.at === before)) {
+      entries = entries.filter((e) => e.at !== before);
+    }
   }
   // The rule of the page and the summaries for what a rewind drops.
   const dropped = rewindRanges(entries);
@@ -519,8 +526,12 @@ async function hasTwin(
     .reduce((longest, w) => (w.length > longest.length ? w : longest), "");
   if (!word) return false;
   const found = (await reader.promptsWith(agent, ssh, word)) ?? [];
+  // A line that does not parse, such as one above 1 MB, may be a twin.
   return found.some(
-    (p) => p.at !== at && kept(p.at) && showsPrompt(row, p.text),
+    (p) =>
+      p.at !== at &&
+      kept(p.at) &&
+      (p.text === null || showsPrompt(row, p.text)),
   );
 }
 

@@ -52,6 +52,10 @@ function agent(
     afterEsc?: AgentStatus;
     hold?: Promise<void>;
     prompts?: [number, string][];
+    /** Splits the conversation into two pages, which share the line at this offset. */
+    pageAt?: number;
+    /** Lines that hold every word but do not parse, such as cut ones. */
+    unreadable?: number[];
   } = {},
 ) {
   let screen = fixture(start);
@@ -117,15 +121,33 @@ function agent(
       return entries.filter((e) => e.at === at);
     },
     async newestPage() {
-      return { entries, before: null, end: 1_000 };
+      const split = options.pageAt;
+      return split === undefined
+        ? { entries, before: null, end: 1_000 }
+        : {
+            entries: entries.filter((e) => e.at >= split),
+            before: split,
+            end: 1_000,
+          };
     },
-    // As the grep: every prompt that holds the word.
+    // As readPage: the older page holds the line at `before` again.
+    async olderPage(_agent: unknown, _ssh: unknown, before: number) {
+      return {
+        entries: entries.filter((e) => e.at <= before),
+        before: null,
+        end: before,
+      };
+    },
+    // As the grep: every prompt that holds the word, and the lines that do not parse.
     async promptsWith(_agent: unknown, _ssh: unknown, word: string) {
-      return entries.flatMap((e) =>
-        e.kind === "prompt" && e.text.includes(word)
-          ? [{ at: e.at, text: e.text }]
-          : [],
-      );
+      return [
+        ...entries.flatMap((e) =>
+          e.kind === "prompt" && e.text.includes(word)
+            ? [{ at: e.at, text: e.text }]
+            : [],
+        ),
+        ...(options.unreadable ?? []).map((at) => ({ at, text: null })),
+      ];
     },
   } as unknown as ConversationReader;
 
@@ -451,6 +473,53 @@ test("Codex rewinds with Esc, Esc, ← per later prompt, and Enter", async () =>
   });
 });
 
+test("pages that share a line count its prompt once", async () => {
+  const codex = agent(
+    "codex",
+    "codex-start-empty",
+    [
+      ["keys esc", "codex-esc1"],
+      ["keys esc", "codex-rewind-open"],
+      ["keys left", "codex-rewind-left1"],
+      ["keys left", "codex-rewind-left2"],
+      ["keys left", null],
+      ["keys left", "codex-rewind-left4"],
+      ["keys enter", "codex-rewound"],
+      ["keys ctrl+c", "codex-start-empty"],
+    ],
+    {
+      prompts: [
+        [100, "Reply with OK 3"],
+        [200, "Run the shell command sleep 40, then reply with DONE"],
+        [300, "Reply with B"],
+        [400, OK8],
+        [500, OK7],
+      ],
+      // The newest page starts with "Reply with B", and the older one ends with it.
+      pageAt: 300,
+    },
+  );
+  expect(await answer(codex.rewind({ at: 100, files: false }))).toEqual({
+    status: 200,
+    body: { text: "Reply with OK 3", box: null, files: false },
+  });
+});
+
+test("a line that the search cannot read counts as a twin", async () => {
+  const codex = agent("codex", "codex-start-empty", [], {
+    prompts: [[100, "Reply with OK 3"]],
+    unreadable: [50],
+  });
+  const { status, body } = await answer(
+    codex.rewind({ at: 100, files: false }),
+  );
+  expect(status).toBe(409);
+  expect(body.error).toStartWith(
+    "another prompt of the conversation may read the same",
+  );
+  expect(codex.writes).toEqual([]);
+});
+
 test("Codex refuses a steer, and the server empties the box it filled", async () => {
   const codex = agent(
     "codex",
@@ -538,7 +607,7 @@ test("a prompt with a twin of the same text gets no key", async () => {
     status: 409,
     body: {
       error:
-        "another prompt of the conversation reads the same as this one, so rewind it in the terminal; no rewind happened",
+        "another prompt of the conversation may read the same as this one, so rewind it in the terminal; no rewind happened",
     },
   });
   // Not even the stop.
@@ -569,7 +638,7 @@ test("a cut row that another prompt starts with too leaves the menu", async () =
   );
   expect(status).toBe(409);
   expect(body.error).toBe(
-    "another prompt reads the same as this one in the menu, so rewind it in the terminal; no rewind happened",
+    "another prompt may read the same as this one in the menu, so rewind it in the terminal; no rewind happened",
   );
 });
 
