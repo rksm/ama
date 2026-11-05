@@ -11,7 +11,7 @@
 import { randomBytes } from "node:crypto";
 import { runScript } from "../conversation/read.ts";
 import { errorMessage, type Target } from "../herdr/client.ts";
-import { type ActionClient, findAgent } from "./actions.ts";
+import { type ActionClient, findAgent, sendingTo } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
 import type { Store } from "./state.ts";
 
@@ -72,25 +72,27 @@ export async function sendPrompt(
     // limit for a request without traffic.
     server.timeout(req, 0);
   }
-  try {
-    if (!images.length) {
-      await client.promptAgent(target, pane, text);
-    } else {
-      // Codex attaches a path only when its paste holds nothing else, so
-      // each path gets its own paste.
-      for (const file of await saveImages(target, images, options.folder)) {
-        await client.pasteText(target, pane, file);
-        await Bun.sleep(options.pauseMs);
+  return sendingTo(target, pane, async () => {
+    try {
+      if (!images.length) {
+        await client.promptAgent(target, pane, text);
+      } else {
+        // Codex attaches a path only when its paste holds nothing else, so
+        // each path gets its own paste.
+        for (const file of await saveImages(target, images, options.folder)) {
+          await client.pasteText(target, pane, file);
+          await Bun.sleep(options.pauseMs);
+        }
+        // Pi keeps a pasted path as text, so the space keeps the path apart
+        // from the text's first word.
+        if (text.trim()) await client.promptAgent(target, pane, ` ${text}`);
+        else await client.sendKeys(target, pane, ["enter"]);
       }
-      // Pi keeps a pasted path as text, so the space keeps the path apart
-      // from the text's first word.
-      if (text.trim()) await client.promptAgent(target, pane, ` ${text}`);
-      else await client.sendKeys(target, pane, ["enter"]);
+    } catch (err) {
+      return errorResponse(502, errorMessage(err));
     }
-  } catch (err) {
-    return errorResponse(502, errorMessage(err));
-  }
-  return Response.json({ ok: true });
+    return Response.json({ ok: true });
+  });
 }
 
 /** The prompt in the request's body, or what is wrong with it. */

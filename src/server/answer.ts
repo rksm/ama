@@ -19,7 +19,7 @@ import {
   type Question,
 } from "../conversation/question.ts";
 import { errorMessage, type Target } from "../herdr/client.ts";
-import { type ActionClient, findAgent } from "./actions.ts";
+import { type ActionClient, findAgent, sendingTo } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
 import type { Store } from "./state.ts";
 
@@ -77,17 +77,19 @@ export async function answerQuestion(
   // Over SSH, each step takes a round trip, and many can outlast Bun's
   // 10 s limit for a request without traffic.
   server.timeout(req, 0);
-  try {
-    for (const [i, step] of answerSteps(question, answers).entries()) {
-      if (i > 0) await Bun.sleep(STEP_PAUSE_MS);
-      if ("text" in step)
-        await client.pasteText(found.target, path.pane, step.text);
-      else await client.sendKeys(found.target, path.pane, step.keys);
+  return sendingTo(found.target, path.pane, async () => {
+    try {
+      for (const [i, step] of answerSteps(question, answers).entries()) {
+        if (i > 0) await Bun.sleep(STEP_PAUSE_MS);
+        if ("text" in step)
+          await client.pasteText(found.target, path.pane, step.text);
+        else await client.sendKeys(found.target, path.pane, step.keys);
+      }
+    } catch (err) {
+      return errorResponse(502, errorMessage(err));
     }
-  } catch (err) {
-    return errorResponse(502, errorMessage(err));
-  }
-  return Response.json({ ok: true });
+    return Response.json({ ok: true });
+  });
 }
 
 /** The answers, one per question, or what is wrong with them. */

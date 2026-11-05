@@ -11,12 +11,20 @@ import type {
 import type { ActionClient } from "./actions.ts";
 import type { ConversationReader } from "./conversation.ts";
 import type { Program } from "./programs.ts";
+import { sendPrompt } from "./prompt.ts";
 import { rewindAgent, showsPrompt, stopAgent, type Timing } from "./rewind.ts";
 import { Store } from "./state.ts";
 
 const local: Target = { id: "local", label: "storm", ssh: null };
 const PANE = "w1:p1";
-const TIMING: Timing = { step: 0, poll: 0, stop: 20, screen: 0, ctrlC: 0 };
+const TIMING: Timing = {
+  step: 0,
+  poll: 0,
+  stop: 20,
+  screen: 0,
+  done: 0,
+  ctrlC: 0,
+};
 const server = { timeout() {} };
 
 /** A screen from the live tests, as in screen.test.ts. */
@@ -31,8 +39,8 @@ function fixture(name: string): string {
  * An agent of `program` whose screen starts as fixture `start`. Each write
  * to it must be the next of `steps`, and turns its screen into that step's
  * fixture, or keeps it with null. Herdr's state starts as `status` and
- * turns idle on Esc, unless `keepsWorking`. `prompts` are the
- * conversation's prompts, by offset.
+ * turns `afterEsc` on Esc, idle by default. Keys wait for `hold`.
+ * `prompts` are the conversation's prompts, by offset.
  */
 function agent(
   program: Program,
@@ -40,7 +48,8 @@ function agent(
   steps: [string, string | null][],
   options: {
     status?: AgentStatus;
-    keepsWorking?: boolean;
+    afterEsc?: AgentStatus;
+    hold?: Promise<void>;
     prompts?: [number, string][];
   } = {},
 ) {
@@ -55,7 +64,7 @@ function agent(
     const step = steps[writes.length - 1];
     if (step?.[0] !== what) throw new Error(`unexpected write: ${what}`);
     if (step[1]) screen = fixture(step[1]);
-    if (what === "keys esc" && !options.keepsWorking) status = "idle";
+    if (what === "keys esc") status = options.afterEsc ?? "idle";
   };
   const herdr: HerdrAgent = {
     pane_id: PANE,
@@ -83,6 +92,7 @@ function agent(
       write(`prompt ${text}`);
     },
     async sendKeys(_target: Target, _pane: string, keys: string[]) {
+      await options.hold;
       write(`keys ${keys.join(" ")}`);
     },
     async snapshot() {
@@ -120,6 +130,9 @@ function agent(
     entries,
     stop: () =>
       stopAgent(post({}), server, path, store, [local], client, TIMING),
+    /** A prompt through the route that the page uses. */
+    prompt: (text: string) =>
+      sendPrompt(post({ text }), server, path, store, [local], client),
     rewind: (body: unknown, timing = TIMING) =>
       rewindAgent(
         post(body),
@@ -184,7 +197,7 @@ test("a stop refuses an agent that does not work, and one that keeps working", a
 
   const busy = agent("pi", "pi-turn-queued", [["keys esc", null]], {
     status: "working",
-    keepsWorking: true,
+    afterEsc: "working",
   });
   expect(await answer(busy.stop())).toEqual({
     status: 409,
@@ -209,24 +222,51 @@ test("a stop stops when C-c leaves text in the box", async () => {
   expect(body.error).toContain("did not empty");
 });
 
-test("one stop or rewind per agent at a time", async () => {
+test("one route at a time sends keys to an agent: a prompt waits out a stop", async () => {
+  let release = () => {};
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const codex = agent(
     "codex",
     "codex-turn-queued",
     [["keys esc", "codex-stopped-box"]],
-    {
-      status: "working",
-    },
+    { status: "working", hold },
   );
-  const [first, second] = await Promise.all([
-    answer(codex.stop()),
-    answer(codex.stop()),
-  ]);
-  expect(first.status).toBe(200);
-  expect(second).toEqual({
-    status: 409,
-    body: { error: "a stop or rewind of this agent runs already" },
+  const stop = answer(codex.stop());
+  const second = await answer(codex.stop());
+  const prompt = await answer(codex.prompt("also check the tests"));
+  release();
+  expect((await stop).status).toBe(200);
+  const busy =
+    "the dashboard is still sending keys to this agent; try again when it is done";
+  expect(second).toEqual({ status: 409, body: { error: busy } });
+  expect(prompt).toEqual({ status: 409, body: { error: busy } });
+  expect(codex.writes).toEqual(["keys esc"]);
+});
+
+test("a stop of Claude that keeps working says that Claude may run queued prompts", async () => {
+  const claude = agent("claude", "claude-turn-queued", [["keys esc", null]], {
+    status: "working",
+    afterEsc: "working",
   });
+  const { status, body } = await answer(claude.stop());
+  expect(status).toBe(409);
+  expect(body.error).toBe(
+    "the agent still works 10 s after Esc; Claude may be running the prompts that were queued during the turn",
+  );
+});
+
+test("a stop leaves the box of an agent that asks for an approval alone", async () => {
+  const codex = agent("codex", "codex-turn-queued", [["keys esc", null]], {
+    status: "working",
+    afterEsc: "blocked",
+  });
+  expect(await answer(codex.stop())).toEqual({
+    status: 200,
+    body: { box: null },
+  });
+  expect(codex.writes).toEqual(["keys esc"]);
 });
 
 test("Claude rewinds with /rewind, ↑ per row from (current), and the option's number", async () => {
@@ -253,6 +293,35 @@ test("Claude rewinds with /rewind, ↑ per row from (current), and the option's 
   expect(await answer(claude.rewind({ at: 200, files: true }))).toEqual({
     status: 200,
     body: { text: OK8, box: null, files: false },
+  });
+});
+
+test("Claude counts a skill command as a row, and its quote wraps a long line", async () => {
+  const wide =
+    "Reply with OK 1. This first line is longer than the width of the pane, so that we can see whether the confirmation cuts it with an ellipsis or wraps it.\nThis is the second line.";
+  const claude = agent(
+    "claude",
+    "claude-start-empty",
+    [
+      ["prompt /rewind", "claude-rewind-skill-open"],
+      ["keys up", "claude-rewind-skill-up1"],
+      ["keys up", "claude-rewind-skill-up2"],
+      ["keys up", "claude-rewind-skill-up3"],
+      ["keys enter", "claude-rewind-options-wide"],
+      ["keys 1", "claude-rewound-paste"],
+      ["keys ctrl+c", "claude-box-cleared"],
+    ],
+    {
+      prompts: [
+        [100, wide],
+        [200, "/say-ok with some arguments"],
+        [300, "Reply with OK 3"],
+      ],
+    },
+  );
+  expect(await answer(claude.rewind({ at: 100, files: false }))).toEqual({
+    status: 200,
+    body: { text: wide, box: null, files: false },
   });
 });
 
@@ -407,6 +476,90 @@ test("a working agent stops before the rewind", async () => {
   const { status, body } = await answer(pi.rewind({ at: 300, files: false }));
   expect(status).toBe(200);
   expect(body).toEqual({ text: OK7, box: "Reply with B", files: false });
+});
+
+test("a row that another prompt shows too leaves the menu", async () => {
+  // A count that is off by one would land on the older "Reply with B".
+  const codex = agent(
+    "codex",
+    "codex-start-empty",
+    [
+      ["keys esc", "codex-esc1"],
+      ["keys esc", "codex-rewind-open"],
+      ["keys left", "codex-rewind-left1"],
+      ["keys left", "codex-rewind-left2"],
+      ["keys esc", "codex-start-empty"],
+    ],
+    {
+      prompts: [
+        [100, "Reply with B"],
+        [300, "Reply with B"],
+        [400, OK8],
+        [500, OK7],
+      ],
+    },
+  );
+  const { status, body } = await answer(
+    codex.rewind({ at: 300, files: false }),
+  );
+  expect(status).toBe(409);
+  expect(body.error).toBe(
+    "another prompt reads the same as this one in the menu, so rewind in the terminal; nothing changed",
+  );
+});
+
+test("a failed rewind answers the text that it took out of the box", async () => {
+  // The transcript misses OK 7, so the menu selects OK 7 and not OK 8.
+  const pi = agent(
+    "pi",
+    "pi-stopped-box",
+    [
+      ["keys ctrl+c", "pi-start-empty"],
+      ["prompt /tree", "pi-tree-open"],
+      ["keys ctrl+u", "pi-tree-users"],
+      ["keys esc", "pi-start-empty"],
+    ],
+    { prompts: [[200, OK8]] },
+  );
+  const { status, body } = await answer(pi.rewind({ at: 200, files: false }));
+  expect(status).toBe(409);
+  expect(body.box).toBe("Reply with B");
+});
+
+test("after the key that picks, a slow screen gets no Esc", async () => {
+  const codex = agent(
+    "codex",
+    "codex-start-empty",
+    [
+      ["keys esc", "codex-esc1"],
+      ["keys esc", "codex-rewind-left4"],
+      ["keys enter", null],
+    ],
+    { prompts: [[100, "Reply with OK 3"]] },
+  );
+  const { status, body } = await answer(
+    codex.rewind({ at: 100, files: false }),
+  );
+  expect(status).toBe(409);
+  expect(body.error).toEndWith(
+    "the rewind may have happened, so check the terminal",
+  );
+  expect(codex.writes.at(-1)).toBe("keys enter");
+});
+
+test("a rewind refuses a blocked agent", async () => {
+  const codex = agent("codex", "codex-stopped-box", [], {
+    status: "blocked",
+    prompts: [[100, "Reply with OK 3"]],
+  });
+  const { status, body } = await answer(
+    codex.rewind({ at: 100, files: false }),
+  );
+  expect(status).toBe(409);
+  expect(body.error).toBe(
+    "the agent is blocked; rewind it while it waits for a prompt",
+  );
+  expect(codex.writes).toEqual([]);
 });
 
 test("a rewind checks its input and the prompt at `at`", async () => {

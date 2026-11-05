@@ -54,7 +54,11 @@ interface Line {
 }
 
 export function readScreen(program: Program, ansi: string): Screen {
-  const lines = ansi.split("\n").map(parseLine);
+  // Herdr's read holds the pane's rows, without a newline after the last.
+  const lines = ansi
+    .replace(/\r?\n$/, "")
+    .split("\n")
+    .map(parseLine);
   const read = { claude: readClaude, codex: readCodex, pi: readPi }[program];
   return read(lines) ?? { kind: "unknown" };
 }
@@ -118,9 +122,15 @@ function readClaude(lines: Line[]): Screen | null {
 
 /**
  * Codex's prompt box starts at its last line that starts with "›" and ends
- * at a blank line. Esc Esc opens "Browsing transcript", which marks the
- * selected prompt's text in reverse video and shows it whole, unless it is
- * taller than the pane: then the pane shows its end at the top.
+ * above its footer: a blank line, the status line, and the key hints, the
+ * screen's last two lines. The box's further lines start with two spaces,
+ * or are blank between paragraphs. Codex also marks each prompt in its
+ * history with "›", so a "›" line above other lines is no box: the bottom
+ * then shows another view, such as an approval.
+ *
+ * Esc Esc opens "Browsing transcript", which marks the selected prompt's
+ * text in reverse video and shows it whole, unless it is taller than the
+ * pane: then the pane shows its end at the top.
  */
 function readCodex(lines: Line[]): Screen | null {
   if (lines.some((l) => l.text.includes("Browsing transcript"))) {
@@ -136,10 +146,15 @@ function readCodex(lines: Line[]): Screen | null {
     return { kind: "menu", selected: { text, cut: marked[0]?.i === 0 } };
   }
   const start = lines.findLastIndex((l) => l.text.startsWith("›"));
-  if (start < 0) return null;
-  let end = start + 1;
-  while (end < lines.length && lines[end]?.text.trim()) end++;
-  return { kind: "box", text: boxText(lines.slice(start, end), "› ") };
+  const box = lines.slice(start, -2);
+  if (
+    start < 0 ||
+    !box.length ||
+    box.slice(1).some((l) => l.text.trim() && !l.text.startsWith("  "))
+  ) {
+    return null;
+  }
+  return { kind: "box", text: boxText(box, "› ") };
 }
 
 /**

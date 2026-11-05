@@ -67,6 +67,27 @@ test("a box shows typed text, pasted lines, and paste placeholders", () => {
   );
 });
 
+test("Codex's box ends above its footer, so a blank line inside a draft stays", () => {
+  const paragraphs = fixture("codex-box-paste4").replace(
+    "line two",
+    "        ",
+  );
+  expect(readScreen("codex", paragraphs)).toEqual(
+    box("line one\n\nline three\nline four"),
+  );
+});
+
+test("a prompt in Codex's history above another view is no box", () => {
+  // codex-stopped-box without its box: the last "›" line is then the
+  // history's "› Reply with B", above "■ Conversation interrupted".
+  const noBox = fixture("codex-stopped-box")
+    .split("\n")
+    .map((line) => (line.includes("Ask Codex") ? "" : line))
+    .join("\n");
+  expect(noBox).not.toContain("Ask Codex");
+  expect(readScreen("codex", noBox)).toEqual({ kind: "unknown" });
+});
+
 test("a stop or a rewind leaves a prompt in the box", () => {
   expect(read("claude-stopped-early")).toEqual(
     box("Write a 1500-word story about a fox. No tools."),
@@ -94,6 +115,24 @@ test("Claude's menu marks the selected row, and ends a cut row with …", () => 
   );
   // A prompt of several lines shows its first line.
   expect(read("claude-rewind-paste-up2")).toEqual(row("Reply with OK 8", true));
+});
+
+test("Claude lists a skill command as a row with its text", () => {
+  expect(read("claude-rewind-skill-up2")).toEqual(
+    row("/say-ok with some arguments"),
+  );
+});
+
+test("Claude wraps a long quoted line, and cuts the quote without a mark", () => {
+  const wide = read("claude-rewind-options-wide");
+  expect(wide.kind === "choices" && wide.message).toBe(
+    "Reply with OK 1. This first line is longer than the width of the pane, so that we can see whether the\nconfirmation cuts it with an ellipsis or wraps it.\nThis is the second line.",
+  );
+  // About 500 characters of a first line of 776, cut inside a word.
+  const veryWide = read("claude-rewind-options-verywide");
+  expect(veryWide.kind === "choices" && veryWide.message).toEndWith(
+    "word69 word70 wo",
+  );
 });
 
 test("Claude quotes the picked message and numbers its options", () => {

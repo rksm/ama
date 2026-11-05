@@ -210,38 +210,43 @@ export async function handleAgentRequest(
     if (action === "cleanup" && !codexOptions(store)) {
       return errorResponse(409, SUMMARIES_OFF);
     }
-    return callHerdr(async () => {
-      // Right before the close, so an agent that took over the pane since
-      // the confirmation, or a tab or workspace it did not name, stays.
-      // Herdr answers one request per connection, so a change between this
-      // read and the close stays possible.
-      const plan = closePlan(await client.snapshot(target), pane, null);
-      if (!plan || !sameTarget(plan, body)) {
-        throw new Changed(
-          `pane ${pane} on ${target.label} changed since the confirmation; nothing was closed`,
-        );
-      }
-      if (action === "cleanup") {
-        if (!cleaner.watch(target, listed)) {
-          throw new Changed(`${pane} on ${target.label} already cleans up`);
+    const closeOrCleanUp = () =>
+      callHerdr(async () => {
+        // Right before the close, so an agent that took over the pane since
+        // the confirmation, or a tab or workspace it did not name, stays.
+        // Herdr answers one request per connection, so a change between this
+        // read and the close stays possible.
+        const plan = closePlan(await client.snapshot(target), pane, null);
+        if (!plan || !sameTarget(plan, body)) {
+          throw new Changed(
+            `pane ${pane} on ${target.label} changed since the confirmation; nothing was closed`,
+          );
         }
+        if (action === "cleanup") {
+          if (!cleaner.watch(target, listed)) {
+            throw new Changed(`${pane} on ${target.label} already cleans up`);
+          }
+          try {
+            await client.promptAgent(target, pane, "/cleanup");
+          } catch (err) {
+            cleaner.cancel(target.id, pane);
+            throw err;
+          }
+          return;
+        }
+        // The closed list notes that the dashboard closed it.
+        store.setClosing(target.id, pane, true);
         try {
-          await client.promptAgent(target, pane, "/cleanup");
+          await client.closePane(target, pane);
         } catch (err) {
-          cleaner.cancel(target.id, pane);
+          store.setClosing(target.id, pane, false);
           throw err;
         }
-        return;
-      }
-      // The closed list notes that the dashboard closed it.
-      store.setClosing(target.id, pane, true);
-      try {
-        await client.closePane(target, pane);
-      } catch (err) {
-        store.setClosing(target.id, pane, false);
-        throw err;
-      }
-    });
+      });
+    // The cleanup types a prompt.
+    return action === "cleanup"
+      ? sendingTo(target, pane, closeOrCleanUp)
+      : closeOrCleanUp();
   }
   const keys = body?.keys;
   if (!isKeyList(keys)) {
@@ -250,7 +255,9 @@ export async function handleAgentRequest(
       `keys must be a list of 1 to ${MAX_KEYS} key names, such as "enter", "y", or "ctrl+c"`,
     );
   }
-  return callHerdr(() => client.sendKeys(target, pane, keys));
+  return sendingTo(target, pane, () =>
+    callHerdr(() => client.sendKeys(target, pane, keys)),
+  );
 }
 
 /**
@@ -265,6 +272,35 @@ export function findAgent(
   const target = findMachine(targets, path.machine);
   const agent = target && store.agent(target.id, path.pane);
   return target && agent ? { target, agent } : undefined;
+}
+
+/** The agents that a route sends keys or text to now, as "<machine ID> <pane>". */
+const sending = new Set<string>();
+
+/**
+ * Runs `send` unless another route sends keys or text to the same agent,
+ * and answers 409 then. An Enter from a prompt in the middle of a rewind
+ * would pick a menu row, so every route that writes to an agent takes this
+ * lock: prompt, keys, answer, model, stop, rewind, and the cleanup's prompt.
+ */
+export async function sendingTo(
+  target: Target,
+  pane: string,
+  send: () => Promise<Response>,
+): Promise<Response> {
+  const key = `${target.id} ${pane}`;
+  if (sending.has(key)) {
+    return errorResponse(
+      409,
+      "the dashboard is still sending keys to this agent; try again when it is done",
+    );
+  }
+  sending.add(key);
+  try {
+    return await send();
+  } finally {
+    sending.delete(key);
+  }
 }
 
 /** Answers with the call's result, 409 for a Changed error, and 502 for any other. */
