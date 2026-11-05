@@ -275,11 +275,14 @@ export interface AgentPanel {
    * prompt's text goes after the draft in the prompt box, then the text
    * that the program's box held, by the stop's rule, and the box takes the
    * focus. An error answer can hold both, and they go into the box too.
-   * Resolves with the error, if any, and whether the rewind happened.
+   * `images` are the prompt's images as data URLs, which join the draft's
+   * images. Resolves with the error, if any, and whether the rewind
+   * happened.
    */
   rewind(
     at: number,
     files: boolean,
+    images: string[],
   ): Promise<{ error?: string; rewound: boolean }>;
   /**
    * Opens the prompt in $EDITOR on the server's machine, while the prompt
@@ -807,6 +810,7 @@ export function createAgentPanel(options: {
   async function rewind(
     at: number,
     files: boolean,
+    images: string[],
   ): Promise<{ error?: string; rewound: boolean }> {
     if (!agent) return { error: "The agent is gone", rewound: false };
     const wait = rewindWait();
@@ -831,7 +835,13 @@ export function createAgentPanel(options: {
     // An error answer holds the prompt's text once the rewind happened, and
     // the box's text once the server took it out of the program's box.
     const text = stringField(reply, "text");
-    if (text !== null) putText(key, text);
+    // Claude Code and Codex record an image as a mark before the text. With
+    // the images back in the draft, a send adds marks of its own.
+    const unmarked =
+      text !== null && images.length
+        ? text.replace(/^(\[Image #\d+\]\s*)+/, "")
+        : text;
+    if (unmarked !== null) putPrompt(key, { text: unmarked, images });
     const left = boxText(stringField(reply, "box"), copy);
     if (left) putPrompt(key, left);
     if ((text !== null || left) && agentKey() === key) {

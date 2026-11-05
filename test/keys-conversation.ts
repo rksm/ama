@@ -772,8 +772,48 @@ test("e asks before it rewinds to the selected prompt: ESC and C-g cancel, a fai
     `document.querySelector("#dock textarea").value.endsWith("\\n\\nFirst prompt.\\n\\nmore")`,
   );
   expect(await text("#notice")).toBe(
-    "Rewind failed: the rewind happened, but the box did not empty",
+    "Rewind incomplete: the rewind happened, but the box did not empty",
   );
+  expect(await text("#echo")).toBe("Rewound. The prompt is in the box.");
+});
+
+test("a rewind to a prompt with an image gives back the image, and the text without its mark", async () => {
+  const saved = await Bun.file(transcript).text();
+  try {
+    appendFileSync(
+      transcript,
+      user([
+        {
+          type: "image",
+          source: { type: "base64", media_type: "image/png", data: PNG },
+        },
+        { type: "text", text: "Look at this." },
+      ]),
+    );
+    await until(
+      `[...document.querySelectorAll("#entries .prompt img")].length === 1`,
+    );
+    // The page's own answer stands in for a rewind that worked, as the
+    // stand-in shows no rewind menu.
+    await js(`window.fetch = () =>
+      Promise.resolve(Response.json({ text: "[Image #1] Look at this.", box: null, files: false }))`);
+    await js(
+      `[...document.querySelectorAll("#entries .rewind")].at(-1).click()`,
+    );
+    await until(`document.getElementById("rewind-dialog").open`);
+    await js(
+      `document.querySelector("#rewind-dialog button[value=rewind]").click()`,
+    );
+    await until(
+      `document.querySelector("#dock textarea").value === "Look at this."`,
+    );
+    await until(
+      `document.querySelectorAll("#dock .prompt-image img").length === 1`,
+    );
+    expect(await text("#echo")).toBe("Rewound. The prompt is in the box.");
+  } finally {
+    await Bun.write(transcript, saved);
+  }
 });
 
 test("q goes back to the overview", async () => {

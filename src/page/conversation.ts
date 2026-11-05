@@ -1085,14 +1085,16 @@ const sentFrom = new WeakMap<Prompt, number>();
 
 const lastAt = () => Math.max(-1, ...[...entries.values()].map((e) => e.at));
 
-/** The newest prompt of the transcript that no rewind dropped, as its text. */
+/** The newest prompt of the transcript that no rewind dropped, with the images that the page loaded. */
 function newestPrompt(): Prompt | null {
   const all = loaded();
   const prompts = all
     .filter((e) => e.kind === "prompt")
     .sort((a, b) => b.at - a.at);
   const newest = prompts.find((e) => !dropped(all, e.at));
-  return newest?.kind === "prompt" ? { text: newest.text, images: [] } : null;
+  if (newest?.kind !== "prompt") return null;
+  const images = newest.images.flatMap((image) => image.data ?? []);
+  return { text: newest.text, images };
 }
 // A closed agent and a subagent take no prompts.
 agentPanel.open(readOnly ? null : { machine, pane });
@@ -1571,6 +1573,30 @@ function askRewind(at: number) {
   rewindDialog.showModal();
 }
 
+/**
+ * The images of the prompt at `at`, as data URLs, for the prompt box. A
+ * Codex prompt's images can sit in a line too large to come with the page:
+ * the page loads it first, as the prompt's "Load the image" button does.
+ * `missing` counts the images that the page cannot give back, such as one
+ * of a type that it does not show.
+ */
+async function promptImages(
+  at: number,
+): Promise<{ urls: string[]; missing: number }> {
+  const find = () =>
+    [...entries.values()].find((e) => e.kind === "prompt" && e.at === at);
+  let prompt = find();
+  if (prompt?.kind === "prompt" && prompt.imageLine) {
+    echo("Loading the prompt's images…", true);
+    await loadLine(at, prompt.imageLine.at);
+    prompt = find();
+  }
+  if (prompt?.kind !== "prompt") return { urls: [], missing: 0 };
+  const urls = prompt.images.flatMap((image) => image.data ?? []);
+  const expected = prompt.imageLine?.count ?? prompt.images.length;
+  return { urls, missing: Math.max(0, expected - urls.length) };
+}
+
 // The form closes the dialog with the button's value. Escape and C-g leave "".
 rewindDialog.addEventListener("close", async () => {
   const asked = rewinding;
@@ -1580,11 +1606,22 @@ rewindDialog.addEventListener("close", async () => {
     "input[value=restore]",
   );
   const files = asked.claude && !!restore?.checked;
+  const images = await promptImages(asked.at);
   echo("Rewinding…", true);
-  const { error, rewound } = await agentPanel.rewind(asked.at, files);
-  echo(rewound ? "Rewound. The prompt is in the box." : "");
+  const { error, rewound } = await agentPanel.rewind(
+    asked.at,
+    files,
+    images.urls,
+  );
+  const missing = images.missing
+    ? ` ${images.missing} of its images did not load, so they are not in the box.`
+    : "";
+  echo(
+    rewound ? `Rewound. The prompt is in the box.${missing}` : "",
+    !!missing,
+  );
   // Also after a rewind, such as when the server could not empty the box.
-  if (error) notice(`Rewind failed: ${error}`);
+  if (error) notice(`Rewind ${rewound ? "incomplete" : "failed"}: ${error}`);
   if (rewound) {
     // The fold shows until the transcript records the rewind, which it may
     // have done before the answer came.
