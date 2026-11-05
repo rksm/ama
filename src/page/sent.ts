@@ -7,6 +7,7 @@
 
 import type { Entry } from "../conversation/entries.ts";
 import type { AgentStatus } from "../herdr/client.ts";
+import { splitPlaceholders } from "../view/images.ts";
 import type { Prompt } from "./agent-panel.ts";
 
 /**
@@ -28,20 +29,21 @@ export function unrecorded(sent: Prompt[], arrived: Entry[]): Prompt[] {
 /**
  * Whether an entry records a sent prompt. A prompt entry records it, and so
  * does the "command" context of a built-in command that the agent's program
- * runs itself, such as Claude Code's /fork. The agents put their marks of a
- * prompt's images in front of its text: Claude Code and Codex "[Image #1]",
- * and Pi the image's path. So a sent prompt with images only ends a prompt
- * entry's text, and one of images alone matches the next prompt entry.
+ * runs itself, such as Claude Code's /fork. The agents mark a prompt's
+ * images in its text in their own way: Claude Code and Codex with their own
+ * numbers, such as "[Image #4]", and Pi with the image's path. So a prompt
+ * with images compares without its image marks.
  */
 function records(entry: Entry, prompt: Prompt): boolean {
-  const text = spaced(prompt.text);
   if (entry.kind === "context") {
-    return entry.label === "command" && spaced(entry.text) === text;
+    return (
+      entry.label === "command" && spaced(entry.text) === spaced(prompt.text)
+    );
   }
   if (entry.kind !== "prompt") return false;
   return prompt.images.length
-    ? spaced(entry.text).endsWith(text)
-    : spaced(entry.text) === text;
+    ? withoutMarks(entry.text) === withoutMarks(prompt.text)
+    : spaced(entry.text) === spaced(prompt.text);
 }
 
 /** The text with each run of whitespace as one space. */
@@ -91,9 +93,9 @@ const PLACEHOLDER =
  * prompts of a turn on a stop. Else the box's full content comes from the
  * prompts that the page sent during the turn and the transcript has not
  * recorded. Without them, the box may hold the newest prompt, which a Claude
- * stop before any output puts back: when it shows a placeholder or the
- * prompt's start, the content is that prompt. Otherwise it is the box's text
- * as shown.
+ * stop before any output puts back: when it shows a placeholder of a paste
+ * or the prompt's start, without the image marks, the content is that
+ * prompt. Otherwise it is the box's text as shown.
  */
 export function stopText(
   box: string | null,
@@ -109,9 +111,9 @@ export function stopText(
         .join("\n\n"),
       images: unrecorded.flatMap((p) => p.images),
     };
-  const shown = spaced(box).trim();
-  const start = !!newest?.text && spaced(newest.text).trim().startsWith(shown);
-  // A prompt of images alone shows as no placeholder of a paste.
+  // The agents show a prompt's images with their own marks.
+  const shown = withoutMarks(box);
+  const start = !!newest?.text && withoutMarks(newest.text).startsWith(shown);
   if (newest?.text && (PLACEHOLDER.test(box) || start)) return newest;
   return { text: box, images: [] };
 }
@@ -119,4 +121,16 @@ export function stopText(
 /** The draft with the text after it, with a blank line between. */
 export function addText(draft: string, text: string): string {
   return draft.trim() ? `${draft.trimEnd()}\n\n${text}` : text;
+}
+
+/** The text without image marks: placeholders, and words that are absolute paths of images. */
+function withoutMarks(text: string): string {
+  const words = splitPlaceholders(text)
+    .filter((part) => typeof part === "string")
+    .join(" ")
+    .split(/\s+/);
+  return words
+    .filter((word) => !/^\/\S*\.(png|jpe?g|gif|webp)$/i.test(word))
+    .join(" ")
+    .trim();
 }

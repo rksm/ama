@@ -540,11 +540,13 @@ test("the prompt box grows with its text up to half the window, and shrinks when
   expect(await height()).toBe(empty);
 });
 
-test("an image pasted or dropped into the prompt box shows above it until its button removes it, stays over a reload, and Send posts it", async () => {
+test("an image pasted or dropped into the prompt box goes in as a placeholder, shows above the box while the text names it, stays over a reload, and Send posts it in its place", async () => {
   const thumbnails = "#dock .prompt-image img";
+  const box = () =>
+    js<string>(`document.querySelector("#dock textarea").value`);
   await press("RET");
   // dispatchEvent returns whether the page let the default happen: text
-  // pastes as before, and an image file goes to the thumbnails.
+  // pastes as before, and an image file goes in as a placeholder.
   const pastes = await js<boolean[]>(`(() => {
     const box = document.querySelector("#dock textarea");
     const bytes = Uint8Array.from(atob("${PNG}"), (c) => c.charCodeAt(0));
@@ -572,16 +574,33 @@ test("an image pasted or dropped into the prompt box shows above it until its bu
   for (const type of ["dragEnter", "dragOver", "drop"])
     await cdp("Input.dispatchDragEvent", { type, x, y, data });
   await waitFor(async () => (await count(thumbnails)) === 2, "two thumbnails");
+  expect(await box()).toBe("[Image #1] [Image #2] ");
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll("#dock .prompt-image .number")].map((n) => n.textContent)`,
+    ),
+  ).toEqual(["#1", "#2"]);
+
+  // The first thumbnail's button takes its placeholder out of the text, and
+  // undo brings it back.
   await js(`document.querySelector("#dock .prompt-image button").click()`);
   expect(await isFocused("#dock textarea")).toBe(true);
   await waitFor(async () => (await count(thumbnails)) === 1, "one thumbnail");
+  expect(await box()).toBe("[Image #2] ");
+  await js(`document.execCommand("undo")`);
+  await waitFor(async () => (await count(thumbnails)) === 2, "the image back");
+  // Deleting the placeholder with keys drops the image too.
+  await js(`{
+    const box = document.querySelector("#dock textarea");
+    box.setSelectionRange(0, "[Image #1] ".length);
+    document.execCommand("delete");
+  }`);
+  await waitFor(async () => (await count(thumbnails)) === 1, "one thumbnail");
+  expect(await box()).toBe("[Image #2] ");
+
+  // The draft's image goes with a send after a reload. The check reads the
+  // body that the page posts.
   await reload();
-  await waitFor(
-    async () => (await count(thumbnails)) === 1,
-    "the thumbnail after the reload",
-  );
-  // The check reads the body that the page posts, whatever the server does
-  // with the images.
   await js(`{
     const send = window.fetch;
     window.fetch = (url, init) => {
@@ -589,18 +608,19 @@ test("an image pasted or dropped into the prompt box shows above it until its bu
       return send(url, init);
     };
   }`);
-  await type("look");
   await press("RET");
   await waitFor(
     () =>
       js<boolean>(`document.querySelector("#dock .send").ariaLabel === "Sent"`),
     "the check on Send",
   );
+  // The page numbers the placeholders it sends from 1.
   expect(await js<unknown>("window.posted")).toEqual({
-    text: "look",
+    text: "[Image #1] ",
     images: [`data:image/png;base64,${PNG}`],
   });
   await waitFor(async () => (await count(thumbnails)) === 0, "no thumbnail");
+  expect(await box()).toBe("");
   // The "sent" mark shows the image.
   expect(await count("#sent img")).toBe(1);
 });
@@ -791,7 +811,7 @@ test("e asks before it rewinds to the selected prompt: ESC and C-g cancel, a fai
   expect(await text("#echo")).toBe("Rewound. The prompt is in the box.");
 });
 
-test("a rewind to a prompt with an image gives back the image, and the text without its mark", async () => {
+test("a rewind to a prompt with an image gives back the image, with its mark as the draft's placeholder", async () => {
   const saved = await Bun.file(transcript).text();
   try {
     appendFileSync(
@@ -818,8 +838,9 @@ test("a rewind to a prompt with an image gives back the image, and the text with
     await js(
       `document.querySelector("#rewind-dialog button[value=rewind]").click()`,
     );
+    // Claude Code's own number, whatever it is, becomes the draft's.
     await until(
-      `document.querySelector("#dock textarea").value === "Look at this."`,
+      `document.querySelector("#dock textarea").value === "[Image #1] Look at this."`,
     );
     await until(
       `document.querySelectorAll("#dock .prompt-image img").length === 1`,

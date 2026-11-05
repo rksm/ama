@@ -143,24 +143,35 @@ test("each prompt entry takes away one sent prompt, the oldest first", () => {
   expect(unrecorded([go, again], [prompt("go"), prompt("go")])).toEqual([]);
 });
 
-test("a prompt with images takes away a sent prompt whose text ends it, after the agents' marks of the images", () => {
-  // Claude Code and Codex mark an image as [Image #N], and Pi as its path.
+test("a prompt with images takes away its sent prompt, whatever marks the agent gave its images", () => {
+  const mine = sent("See [Image #1] and [Image #2]\tnow", [PNG, PNG]);
+  // Claude Code numbers images across its session, Codex adds spaces, Pi
+  // records the paths, and a page from before placeholders sent the images
+  // first.
   for (const recorded of [
-    "[Image #1] [Image #2]  fix\tit",
-    "/tmp/herdr-dashboard-images-1000/4f2a.png fix it",
+    "See [Image #4] and [Image #5] now",
+    "See [Image #1]  and [Image #2]  now",
+    "See /tmp/herdr-dashboard-images-1000/4f2a.png and /tmp/herdr-dashboard-images-1000/9b1c.png now",
   ]) {
-    expect(unrecorded([sent("fix it", [PNG])], [prompt(recorded)])).toEqual([]);
+    expect(unrecorded([mine], [prompt(recorded)])).toEqual([]);
   }
-  // Without images, only the whole text matches.
-  const plain = sent("fix it");
-  expect(unrecorded([plain], [prompt("[Image #1] fix it")])).toEqual([plain]);
+  const old = sent("fix it", [PNG]);
+  expect(unrecorded([old], [prompt("[Image #1] fix it")])).toEqual([]);
+  // Other words still tell prompts apart.
+  expect(
+    unrecorded([mine], [prompt("See [Image #1] and [Image #2] later")]),
+  ).toEqual([mine]);
 });
 
-test("a sent prompt of images alone is recorded by the next prompt", () => {
-  const first = sent("", [PNG]);
+test("a sent prompt of images alone is recorded by the next prompt of images alone", () => {
+  const first = sent("[Image #1]", [PNG]);
   const second = sent("then this");
+  expect(unrecorded([first, second], [prompt("hello")])).toEqual([
+    first,
+    second,
+  ]);
   expect(
-    unrecorded([first, second], [reply("ok"), prompt("[Image #1]")]),
+    unrecorded([first, second], [reply("ok"), prompt("[Image #3]")]),
   ).toEqual([second]);
 });
 
@@ -188,6 +199,18 @@ test("after a stop without such prompts, a placeholder or the newest prompt's st
     "Fix the tests and",
   ])
     expect(stopText(box, [], newest)).toBe(newest);
+});
+
+test("after a stop, the newest prompt's start counts without the agents' marks of its images", () => {
+  const newest = sent("[Image #1] fix it", [PNG]);
+  // Claude Code counts images across its session, and Pi shows the path.
+  for (const box of [
+    "[Image #4] fix it",
+    "/tmp/herdr-dashboard-images-1000/4f2a.png fix",
+  ])
+    expect(stopText(box, [], newest)).toBe(newest);
+  const images = sent("[Image #1]", [PNG]);
+  expect(stopText("[Image #3]", [], images)).toBe(images);
 });
 
 test("after a stop, any other box text moves as shown", () => {
@@ -238,4 +261,10 @@ test("a failed send leaves the turn's prompts", () => {
   turn.failed(a);
   expect(turn.prompts()).toEqual([b]);
   expect(turn.prompts()[0]).toBe(b);
+});
+
+test("a prompt without images matches only its whole text, image paths too", () => {
+  const a = sent("Inspect /tmp/a.png");
+  expect(unrecorded([a], [prompt("Inspect /tmp/b.png")])).toEqual([a]);
+  expect(unrecorded([a], [prompt("Inspect  /tmp/a.png")])).toEqual([]);
 });

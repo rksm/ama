@@ -827,6 +827,18 @@ tr.group .error {
   right: 2px;
   padding: 0;
 }
+/* The image's number in its placeholder, such as [Image #2]. */
+.agent-panel .prompt-image .number {
+  position: absolute;
+  bottom: 3px;
+  left: 3px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 16px;
+}
 /* Room for the 44 px button. */
 @media (pointer: coarse) {
   .agent-panel .prompt-image img {
