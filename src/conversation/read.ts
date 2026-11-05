@@ -612,9 +612,11 @@ export async function summaryItems(
     : "";
   const numbered = "LC_ALL=C grep -a -b ''";
   const head = `bytes 0 "$size" | ${numbered}${filter} | head -c 256000`;
+  // A leading blank row survives an uncut tail. Otherwise, discard the cut
+  // first row, whose offset may be incomplete even when its JSON is whole.
   const tail = patterns
-    ? `bytes 0 "$size" | ${numbered}${filter} | tail -c 8000000`
-    : `bytes "$start" "$((size - start))" | ${numbered} | tail -c 8000000`;
+    ? `{ echo; bytes 0 "$size" | ${numbered}${filter}; } | tail -c 8000001 | sed '1d'`
+    : `bytes "$start" "$((size - start))" | ${numbered}`;
   const text = await runScript(
     `${sourceScript(file)}
 start=$((size > 8000000 ? size - 8000000 : 0))
@@ -650,7 +652,9 @@ ${tail} | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
   // therefore needs no predecessor read; later lines share the page's reader.
   const reader = await branchReader(file, base, ssh, signal);
   const items: (Item & { at: number })[] = [];
-  for (const row of text.slice(split + "\n--- tail ---\n".length).split("\n")) {
+  const rows = text.slice(split + "\n--- tail ---\n".length).split("\n");
+  if (!patterns && start > 0) rows.shift();
+  for (const row of rows) {
     const colon = row.indexOf(":");
     if (colon < 0 || !/^\d+$/.test(row.slice(0, colon))) continue;
     const at = Number(row.slice(0, colon)) + (patterns ? 0 : start);

@@ -749,7 +749,7 @@ test("a rewind on a Pi line without other items uses that line's time", async ()
 });
 
 test("a large Claude summary transfers only its head and tail, in one script", async () => {
-  const { path } = await transcript(
+  const { path, offsets } = await transcript(
     "bounded-summary.jsonl",
     Array.from({ length: 2000 }, (_, i) =>
       json({
@@ -776,9 +776,53 @@ test("a large Claude summary transfers only its head and tail, in one script", a
     kind: "prompt",
     text: expect.stringContaining("Prompt 0 "),
   });
-  expect((await stat(wire)).size).toBeLessThanOrEqual(8_256_256);
+  // Numbering adds up to eight bytes per row in this fixture.
+  expect((await stat(wire)).size).toBeLessThanOrEqual(
+    8_256_256 + offsets.length * 8,
+  );
   expect(await Bun.file(calls).text()).toBe("call\n");
 });
+
+test.each([
+  ["claude", { type: "user", message: { content: "Prompt" } }],
+  ["pi", { type: "message", message: { role: "user", content: "Prompt" } }],
+  [
+    "codex",
+    { type: "event_msg", payload: { type: "user_message", message: "Prompt" } },
+  ],
+  [
+    "grok",
+    {
+      params: {
+        update: {
+          sessionUpdate: "user_message_chunk",
+          content: { type: "text", text: "Prompt" },
+        },
+      },
+    },
+  ],
+] as const)(
+  "%s summary tail keeps only real line offsets",
+  async (format, line) => {
+    // At this size, cutting the numbered output to 8 MB cuts through an offset.
+    const padded = { ...line, padding: "" };
+    padded.padding = " ".repeat(208 - JSON.stringify(padded).length);
+    const { path, offsets } = await transcript(
+      `tail-${format}.jsonl`,
+      Array(format === "codex" || format === "grok" ? 38_490 : 38_327).fill(
+        JSON.stringify(padded),
+      ),
+    );
+    const items = await readSummaryItems(
+      { agent_session: { agent: format, kind: "path", value: path } },
+      machine,
+    );
+    const starts = new Set(offsets);
+    expect(items?.recent.length).toBeGreaterThan(0);
+    expect(items?.recent.filter((item) => !starts.has(item.at))).toEqual([]);
+    expect(items?.recent.at(-1)?.at).toBe(offsets.at(-1));
+  },
+);
 
 test("Codex reads and follows a three-file chain with stable offsets", async () => {
   const id = "11111111-1111-4111-8111-111111111111";

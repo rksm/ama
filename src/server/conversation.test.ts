@@ -459,7 +459,10 @@ test("Codex checks its rollout only when Herdr changes its status, resuming at t
   );
   await next();
   expect(followers).toHaveLength(1);
-  store.applySnapshot("local", snapshot([{ ...codex, agent_status: "idle" }]));
+  store.applySnapshot(
+    "local",
+    snapshot([{ ...codex, agent_status: "idle", state_change_seq: 2 }]),
+  );
   await next();
   expect(followers.map((f) => [f.from, f.stopped])).toEqual([
     [100, true],
@@ -467,6 +470,17 @@ test("Codex checks its rollout only when Herdr changes its status, resuming at t
   ]);
   followers[1]?.send([reply(150, "new rollout")], 200);
   expect((await next())?.id).toBe("s1 200");
+  // Two changes can reach the store together, with the same final status.
+  store.applySnapshot(
+    "local",
+    snapshot([{ ...codex, agent_status: "idle", state_change_seq: 4 }]),
+  );
+  await next();
+  expect(followers.map((f) => [f.from, f.stopped])).toEqual([
+    [100, true],
+    [150, true],
+    [200, false],
+  ]);
 });
 
 test("when the agent leaves, the stream sends null and ends", async () => {

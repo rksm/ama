@@ -383,7 +383,7 @@ function liveStream(
         const updated = change.upsert.find((a) => a.herdr.pane_id === pane);
         if (!updated) return;
         const statusChanged =
-          updated.herdr.agent_status !== agent.herdr.agent_status;
+          updated.herdr.state_change_seq !== agent.herdr.state_change_seq;
         agent = updated;
         sendAgent(updated);
         if (sessionOf(updated) !== session) {
