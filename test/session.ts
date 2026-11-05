@@ -10,9 +10,14 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { request } from "../src/herdr/client.ts";
+import { type HerdrAgent, request, type Target } from "../src/herdr/client.ts";
 import { localTarget } from "../src/herdr/targets.ts";
 
+/**
+ * Waits until `check` holds. A timeout's message says, for each test
+ * session that runs, whether its Herdr server still answers, and shows the
+ * screen of each stand-in that Herdr does not list (see explain).
+ */
 export async function waitFor(
   check: () => boolean | Promise<boolean>,
   what: string,
@@ -26,11 +31,69 @@ export async function waitFor(
     }
     await Bun.sleep(100);
   }
-  throw new Error(`timed out waiting for ${what}`);
+  throw new Error(`timed out waiting for ${what}${await explain()}`);
 }
 
 /** Counts the sessions of this process, so each one has its own name. */
 let sessions = 0;
+
+/**
+ * The test sessions of this process that run, by name, with their
+ * stand-ins: the agent of each pane that runStandIn started.
+ */
+const running = new Map<
+  string,
+  { target: Target; standIns: Map<string, string> }
+>();
+
+/**
+ * What a timeout's message adds. Another process can stop a test session's
+ * server in the middle of a run, such as an agent that takes the session for
+ * its own. And a stand-in that never started leaves its pane at the shell.
+ * Both showed only as timeouts before.
+ */
+async function explain(): Promise<string> {
+  const notes: string[] = [];
+  for (const [name, { target, standIns }] of running) {
+    const listed = await request(target, "agent.list").catch(() => null);
+    const agents = (listed as { agents?: HerdrAgent[] } | null)?.agents;
+    if (!agents) {
+      notes.push(
+        `The Herdr server of test session ${name} does not answer. Another process may have stopped it.`,
+      );
+      continue;
+    }
+    notes.push(`The Herdr server of test session ${name} answers.`);
+    for (const [pane, agent] of standIns) {
+      if (agents.some((a) => a.pane_id === pane && a.agent === agent)) continue;
+      // A read that sends the pane nothing (BRIEF.org, "Pane reads"). A
+      // pane that a check closed fails it, and is no stand-in to explain.
+      const read = await request(target, "pane.read", {
+        pane_id: pane,
+        source: "visible",
+        format: "ansi",
+      }).catch(() => null);
+      const text = (read as { read?: { text?: string } } | null)?.read?.text;
+      if (text === undefined) continue;
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: this regex finds escape sequences
+      const screen = text.replace(/\x1b\[[0-9;:]*m/g, "").trimEnd();
+      // The shell, when it never ran the stand-in, or the stand-in, when
+      // Herdr did not take it for the agent.
+      const info = await request(target, "pane.process_info", {
+        pane_id: pane,
+      }).catch(() => null);
+      const foreground = (
+        info as {
+          process_info?: { foreground_processes?: { argv?: string[] }[] };
+        } | null
+      )?.process_info?.foreground_processes?.[0]?.argv?.[0];
+      notes.push(
+        `Herdr does not list the ${agent} stand-in in pane ${pane}. Its foreground process is ${foreground ?? "unknown"}. The pane shows:\n${screen}`,
+      );
+    }
+  }
+  return notes.length ? `\n${notes.join("\n")}` : "";
+}
 
 /**
  * The session `hd-<recipe>-<pid>-<n>` for a test that `just <recipe>` runs,
@@ -52,6 +115,7 @@ export function testSession(recipe: string) {
   const target = localTarget(name);
   const dir = mkdtempSync(join(tmpdir(), `${name}-`));
   let server: Bun.Subprocess | undefined;
+  const standIns = new Map<string, string>();
 
   async function herdr(...args: string[]) {
     const proc = Bun.spawn(["herdr", "--session", name, ...args], {
@@ -82,6 +146,7 @@ export function testSession(recipe: string) {
         await request(target, "ping");
         return true;
       }, "the test session");
+      running.set(name, { target, standIns });
     },
 
     /**
@@ -97,6 +162,7 @@ export function testSession(recipe: string) {
         `exec -a ${agent} bash -c 'while IFS= read -r line; do echo "got: $line"; done'\n`,
       );
       await herdr("pane", "run", pane, `exec bash ${script}`);
+      standIns.set(pane, agent);
     },
 
     /** Sets a stand-in's status, as an agent's hook would. */
@@ -119,6 +185,7 @@ export function testSession(recipe: string) {
     },
 
     async stop() {
+      running.delete(name);
       await herdr("server", "stop").catch(() => {});
       server?.kill();
       await server?.exited;

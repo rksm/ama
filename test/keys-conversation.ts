@@ -759,8 +759,9 @@ test("e asks before it rewinds to the selected prompt: ESC, C-g, and n cancel, y
   // The stand-in shows no rewind menu, so the server's rewind fails, and
   // the page shows its error. Nothing folds, and the box stays empty.
   await js(`document.querySelector("#${DIALOG} button[value=rewind]").click()`);
-  // The route reads the stand-in's screen and its transcript, which can
-  // take longer than until's 3 s.
+  // The route answers in about 0.3 s, but asks Herdr, which can be slow
+  // while other tests run. A timeout here once left nothing to go on, so its
+  // message says what the page showed.
   await waitFor(
     () =>
       js<boolean>(
@@ -768,7 +769,15 @@ test("e asks before it rewinds to the selected prompt: ESC, C-g, and n cancel, y
       ),
     "the rewind's error",
     10_000,
-  );
+  ).catch(async (err) => {
+    const shown = await js<string>(`JSON.stringify({
+      echo: document.getElementById("echo")?.textContent,
+      notice: document.getElementById("notice").textContent,
+      dialogOpen: document.getElementById("${DIALOG}").open,
+      returnValue: document.getElementById("${DIALOG}").returnValue,
+    })`);
+    throw new Error(`${err.message}\nThe page showed: ${shown}`);
+  });
   // The server's message depends on what earlier checks left on the
   // stand-in's screen, such as "the agent is unknown; rewind it while it
   // waits for a prompt".
@@ -795,7 +804,10 @@ test("e asks before it rewinds to the selected prompt: ESC, C-g, and n cancel, y
   await until(
     `document.querySelector("#dock textarea").value === "Second prompt.\\n\\ntyped in Herdr"`,
   );
-  expect(await text("#echo")).toBe("Rewound. The prompt is in the box.");
+  // The page writes the echo after the panel filled the prompt box.
+  await until(
+    `document.getElementById("echo").textContent === "Rewound. The prompt is in the box."`,
+  );
   expect(await isFocused("#dock textarea")).toBe(true);
   await until(
     `document.querySelector(".run.rewound")?.textContent.endsWith("The agent records the rewind with your next prompt.") ?? false`,
@@ -814,8 +826,10 @@ test("e asks before it rewinds to the selected prompt: ESC, C-g, and n cancel, y
   await until(
     `document.querySelector("#dock textarea").value.endsWith("\\n\\nFirst prompt.\\n\\nmore")`,
   );
-  expect(await text("#notice")).toBe(
-    "Rewind incomplete: the rewind happened, but the box did not empty",
+  // The page writes the echo and then the notice after the panel filled the
+  // prompt box, in one step.
+  await until(
+    `document.getElementById("notice").textContent === "Rewind incomplete: the rewind happened, but the box did not empty"`,
   );
   expect(await text("#echo")).toBe("Rewound. The prompt is in the box.");
 });
@@ -854,7 +868,10 @@ test("a rewind to a prompt with an image gives back the image, with its mark as 
     await until(
       `document.querySelectorAll("#dock .prompt-image img").length === 1`,
     );
-    expect(await text("#echo")).toBe("Rewound. The prompt is in the box.");
+    // The page writes the echo after the panel filled the prompt box.
+    await until(
+      `document.getElementById("echo").textContent === "Rewound. The prompt is in the box."`,
+    );
   } finally {
     await Bun.write(transcript, saved);
   }
