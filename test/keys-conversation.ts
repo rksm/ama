@@ -492,6 +492,8 @@ test("an image pasted or dropped into the prompt box shows above it until its bu
     images: [`data:image/png;base64,${PNG}`],
   });
   expect(await count(thumbnails)).toBe(0);
+  // The "sent" mark shows the image.
+  expect(await count("#sent img")).toBe(1);
 });
 
 test("f focuses the agent in Herdr", async () => {
