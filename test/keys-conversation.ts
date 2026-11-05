@@ -70,7 +70,7 @@ const reply = (text: string) =>
     },
   });
 /** A tool call and its result. */
-const call = (id: string, name: string) =>
+const call = (id: string, name: string, output = "a b") =>
   line({
     type: "assistant",
     message: {
@@ -78,21 +78,23 @@ const call = (id: string, name: string) =>
       content: [{ type: "tool_use", id, name, input: { command: "ls" } }],
       stop_reason: "tool_use",
     },
-  }) + user([{ type: "tool_result", tool_use_id: id, content: "a b" }]);
+  }) + user([{ type: "tool_result", tool_use_id: id, content: output }]);
 
-/** A prompt longer than the page gets in one piece (CLIP_CHARS). */
+/** A prompt longer than CLIP_CHARS, which the page still gets whole. */
 const FIRST = ["First prompt.", ...Array(400).fill("More words.")].join(" ");
+/** A tool output longer than the page gets in one piece (CLIP_CHARS). */
+const OUTPUT = Array(400).fill("More output.").join(" ");
 /** A reply taller than the screen. */
 const LONG = Array.from({ length: 120 }, (_, i) => `Line ${i + 1}.`).join(
   "\n\n",
 );
 
-// The blocks: a clipped prompt, context (hidden until Show context), a call,
-// a long reply, a prompt, a run of two calls, and a reply.
+// The blocks: a long prompt, context (hidden until Show context), a call with
+// a clipped output, a long reply, a prompt, a run of two calls, and a reply.
 const TRANSCRIPT = [
   user(FIRST),
   user("A system reminder.", { isMeta: true }),
-  call("t1", "Bash"),
+  call("t1", "Bash", OUTPUT),
   reply(LONG),
   user("Second prompt."),
   call("t2", "Read"),
@@ -460,10 +462,15 @@ test("w copies the selected block's text, and loads a clipped text in full first
   await press("w");
   await untilClipboard("Second reply.");
   await selectBlock(CALL);
+  // The page builds a call's body at the toggle event after it opens.
+  await press("TAB");
+  await until(
+    `document.querySelector("#entries > .selected").textContent.includes("[…]")`,
+  );
   await press("w");
-  await untilClipboard("Bash: ls\n\na b");
+  await untilClipboard(`Bash: ls\n\n${OUTPUT}`);
   await selectBlock(0);
-  expect(await text("#entries > .selected")).toContain("[…]");
+  expect(await text("#entries > .selected")).not.toContain("[…]");
   await press("w");
   await untilClipboard(FIRST);
 });

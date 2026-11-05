@@ -26,7 +26,7 @@ test("a prompt with the same text takes a sent prompt away", () => {
   expect(unrecorded(["fix it"], [prompt("fix it")])).toEqual([]);
 });
 
-test("a long prompt with outer whitespace takes its sent prompt away, from each parser through clip", () => {
+test("a long prompt with outer whitespace stays whole and takes its sent prompt away, from each parser through clip", () => {
   // The page sends what Robert typed, and keeps it trimmed as the mark.
   const typed = ` \n${"a".repeat(3_000)}${"b".repeat(3_000)}\n `;
   const time = "2026-11-02T10:00:00.000Z";
@@ -67,7 +67,7 @@ test("a long prompt with outer whitespace takes its sent prompt away, from each 
       .filter((item) => item.kind !== "usage")
       .map((item) => clip({ ...item, at: 0, n: 0 }));
     expect(entries.map((e) => [parser, e.kind, e.clipped])).toEqual([
-      [parser, "prompt", 6_000],
+      [parser, "prompt", undefined],
     ]);
     expect(unrecorded([typed.trim()], entries)).toEqual([]);
   }

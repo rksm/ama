@@ -988,14 +988,12 @@ function renderPanel(): void {
 
 /**
  * Takes away the sent prompts that entries from the live stream record.
- * lessismore: marks match by text alone, which has three limits. A page
+ * lessismore: marks match by text alone, which has two limits. A page
  * sent again after a reconnect holds older prompts too, and one with the
- * same text takes a mark away early. Two long prompts that share their
- * first and last 2,000 characters clip to the same text, so either can take
- * away the other's mark. Built-in Claude commands such as /model become
- * context, not prompts, so their mark stays until the page reloads. The
- * marks only show; what reaches the agent is never affected. Revisit when
- * one of these shows up in use.
+ * same text takes a mark away early. Built-in Claude commands such as
+ * /model become context, not prompts, so their mark stays until the page
+ * reloads. The marks only show; what reaches the agent is never affected.
+ * Revisit when one of these shows up in use.
  */
 function settle(arrived: Entry[]): void {
   sent = unrecorded(sent, arrived);
@@ -1218,7 +1216,8 @@ function selectedEntries(): Entry[] | null {
 
 /**
  * Copies the selected block's text (see copyText). The page holds long texts
- * clipped, so it first loads their lines in full, as "Show all" does.
+ * other than prompts and replies clipped, so it first loads their lines in
+ * full, as "Show all" does.
  */
 async function copyBlock(): Promise<void> {
   let shown = selectedEntries();

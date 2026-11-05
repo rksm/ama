@@ -108,37 +108,34 @@ export function largeItem(
   };
 }
 
-export const CLIP_CHARS = 4_000;
+const CLIP_CHARS = 4_000;
 const HALF = CLIP_CHARS / 2;
 const TITLE_CHARS = 200;
 
-/** A text as the page gets it: one longer than CLIP_CHARS keeps its first and last 2,000 characters. */
-export function clipText(text: string): string {
-  if (text.length <= CLIP_CHARS) return text;
-  return `${text.slice(0, HALF)}\n[…]\n${text.slice(-HALF)}`;
-}
-
 /**
- * Cuts each text longer than CLIP_CHARS with clipText, for the page. Image
- * data stays: the reader already cut lines above 1 MB.
+ * Cuts each text longer than CLIP_CHARS to its first and last 2,000
+ * characters, for the page. Prompts and replies stay whole: Robert reads
+ * them in full. Image data stays: the reader already cut lines above 1 MB.
  */
 export function clip(entry: Entry): Entry {
   let clipped: number | undefined;
   const cut = (text: string) => {
-    if (text.length > CLIP_CHARS) {
-      clipped = Math.max(clipped ?? 0, text.length);
-    }
-    return clipText(text);
+    if (text.length <= CLIP_CHARS) return text;
+    clipped = Math.max(clipped ?? 0, text.length);
+    return `${text.slice(0, HALF)}\n[…]\n${text.slice(-HALF)}`;
   };
   let out: Entry;
   switch (entry.kind) {
     case "prompt":
-      // Trimmed before the cut, as the page trims the prompts it sends, so
-      // that a long prompt still matches its "sent" mark (src/page/sent.ts).
-      // Only the Claude parser trims prompts itself.
-      out = { ...entry, text: cut(entry.text.trim()) };
+      // Trimmed, as the page trims the prompts it sends, so that a prompt
+      // matches its "sent" mark (src/page/sent.ts). Only the Claude parser
+      // trims prompts itself.
+      out = { ...entry, text: entry.text.trim() };
       break;
     case "reply":
+    case "large":
+      out = entry;
+      break;
     case "thinking":
     case "divider":
     case "context":
@@ -159,8 +156,6 @@ export function clip(entry: Entry): Entry {
         diff: entry.diff === null ? null : cut(entry.diff),
       };
       break;
-    case "large":
-      out = entry;
   }
   return clipped === undefined ? out : { ...out, clipped };
 }
