@@ -110,3 +110,12 @@ Robert asked on 2026-11-05 for a placeholder in the prompt's text for each image
 - Check with real agents on storm, through the conversation page in headless Chrome: a prompt with text, an image, more text, a second image, and a question. Claude Code recorded ~Here is the first picture: [Image #9] and this is the second: [Image #10] Which words …~ with both images, Codex the same with its own numbers, and Pi with the paths. All three answered "first=PELICAN 42, second=HERON 77", and each "sent" mark went.
 - Claude Code collapses a long or multi-line paste into ~[Pasted text #N +M lines]~ and records each in its own ~<pasted_content>~, so the Claude parser now unwraps every such paste of a prompt and joins it with the text around it, as typed.
 - Drafts that hold images from before the placeholders lose those images, since no text names them.
+
+* Files
+
+Robert asked on 2026-11-05 for any kind of file as an attachment, sent as a path, and for an upload button for a phone.
+
+- Any file that is not a PNG, JPEG, GIF, or WebP image goes into the text as ~[File #N]~. Images and files share one count per draft. The server saves each attachment in a folder of its own under its name, in =${TMPDIR:-/tmp}/herdr-dashboard-files-<uid>/=, and puts a file's path into the text in its placeholder's place. Images still go as pasted paths of their own.
+- No agent attaches a pasted path of a file other than an image, so the model reads the file with its own tools. A check with a one-page PDF on storm: Claude Code read it with its Read tool in 2 s, Codex parsed it with Python in 23 s, after it found no PDF tool, and Pi read the raw PDF. All three named its words. A plain path did the job, so Claude Code's ~@path~ form stayed out.
+- The paperclip button left of Send opens the browser's file picker. On a touch screen the placeholders go in without the box's focus, which would bring up the keyboard.
+- A check through the server: a PDF sent with ~POST prompt~ reached the real Claude Code, which read it and named its words.

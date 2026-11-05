@@ -827,7 +827,20 @@ tr.group .error {
   right: 2px;
   padding: 0;
 }
-/* The image's number in its placeholder, such as [Image #2]. */
+/* A file other than an image, by its name, as tall as a thumbnail. */
+.agent-panel .prompt-image .file {
+  display: flex;
+  align-items: center;
+  height: 64px;
+  max-width: 160px;
+  padding: 0 26px 0 8px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+/* The attachment's number in its placeholder, such as [Image #2]. */
 .agent-panel .prompt-image .number {
   position: absolute;
   bottom: 3px;
@@ -841,9 +854,13 @@ tr.group .error {
 }
 /* Room for the 44 px button. */
 @media (pointer: coarse) {
-  .agent-panel .prompt-image img {
+  .agent-panel .prompt-image img,
+  .agent-panel .prompt-image .file {
     height: 96px;
     max-width: 200px;
+  }
+  .agent-panel .prompt-image .file {
+    padding-right: 48px;
   }
 }
 /* The prompt is open in $EDITOR (agent-panel.ts). */

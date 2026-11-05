@@ -1100,7 +1100,7 @@ function newestPrompt(): Prompt | null {
   const newest = prompts.find((e) => !dropped(all, e.at));
   if (newest?.kind !== "prompt") return null;
   const images = newest.images.flatMap((image) => image.data ?? []);
-  return { text: newest.text, images };
+  return { text: newest.text, images, files: [] };
 }
 // A closed agent and a subagent take no prompts.
 agentPanel.open(readOnly ? null : { machine, pane });
@@ -1155,6 +1155,7 @@ function renderSent(): void {
         head("Prompt", null, tag("sent", title)),
         html("markdown", markdown.prompt(prompt.text)),
         ...images(prompt.images.flatMap((url) => imageFromUrl(url) ?? [])),
+        ...prompt.files.map((file) => el("p", "muted", `File: ${file.name}`)),
       );
       return node;
     }),

@@ -7,7 +7,7 @@
 
 import type { Entry } from "../conversation/entries.ts";
 import type { AgentStatus } from "../herdr/client.ts";
-import { splitPlaceholders } from "../view/images.ts";
+import { FOLDER, splitPlaceholders } from "../view/attachments.ts";
 import type { Prompt } from "./agent-panel.ts";
 
 /**
@@ -31,8 +31,9 @@ export function unrecorded(sent: Prompt[], arrived: Entry[]): Prompt[] {
  * does the "command" context of a built-in command that the agent's program
  * runs itself, such as Claude Code's /fork. The agents mark a prompt's
  * images in its text in their own way: Claude Code and Codex with their own
- * numbers, such as "[Image #4]", and Pi with the image's path. So a prompt
- * with images compares without its image marks.
+ * numbers, such as "[Image #4]", and Pi with the image's path, and every
+ * agent records a file's path. So a prompt with attachments compares
+ * without their marks.
  */
 function records(entry: Entry, prompt: Prompt): boolean {
   if (entry.kind === "context") {
@@ -41,7 +42,7 @@ function records(entry: Entry, prompt: Prompt): boolean {
     );
   }
   if (entry.kind !== "prompt") return false;
-  return prompt.images.length
+  return prompt.images.length || prompt.files.length
     ? withoutMarks(entry.text) === withoutMarks(prompt.text)
     : spaced(entry.text) === spaced(prompt.text);
 }
@@ -110,12 +111,13 @@ export function stopText(
         .filter((t) => t.trim())
         .join("\n\n"),
       images: unrecorded.flatMap((p) => p.images),
+      files: unrecorded.flatMap((p) => p.files),
     };
   // The agents show a prompt's images with their own marks.
   const shown = withoutMarks(box);
   const start = !!newest?.text && withoutMarks(newest.text).startsWith(shown);
   if (newest?.text && (PLACEHOLDER.test(box) || start)) return newest;
-  return { text: box, images: [] };
+  return { text: box, images: [], files: [] };
 }
 
 /** The draft with the text after it, with a blank line between. */
@@ -123,14 +125,22 @@ export function addText(draft: string, text: string): string {
   return draft.trim() ? `${draft.trimEnd()}\n\n${text}` : text;
 }
 
-/** The text without image marks: placeholders, and words that are absolute paths of images. */
+/**
+ * The text without the marks of its attachments: placeholders, and words
+ * that are absolute paths of images or of files in the attachments' folder,
+ * as Pi records images and every agent records files.
+ */
 function withoutMarks(text: string): string {
   const words = splitPlaceholders(text)
     .filter((part) => typeof part === "string")
     .join(" ")
     .split(/\s+/);
   return words
-    .filter((word) => !/^\/\S*\.(png|jpe?g|gif|webp)$/i.test(word))
+    .filter(
+      (word) =>
+        !/^\/\S*\.(png|jpe?g|gif|webp)$/i.test(word) &&
+        !(word.startsWith("/") && word.includes(`/${FOLDER}-`)),
+    )
     .join(" ")
     .trim();
 }

@@ -35,7 +35,7 @@ import {
   statSync,
 } from "node:fs";
 import { homedir, hostname } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { LiveMessage } from "../src/server/conversation.ts";
 import { startDashboard } from "../src/server/server.ts";
 import type { AgentView, Change, WorkspaceView } from "../src/server/state.ts";
@@ -225,7 +225,7 @@ test("prompt, keys, and focus reach the agent through the HTTP API", async () =>
   expect(await screen()).not.toContain("rm -rf");
 }, 40_000);
 
-test("a prompt with an image pastes the path of the saved image, then the text", async () => {
+test("a prompt with an image and a file pastes the path of the saved image, then the text with the file's path in it", async () => {
   const base = dashboard?.url;
   if (!base) throw new Error("no dashboard");
   // A 1×1 PNG.
@@ -237,24 +237,39 @@ test("a prompt with an image pastes the path of the saved image, then the text",
     method: "POST",
     headers: { Origin: base.origin, "Content-Type": "application/json" },
     body: JSON.stringify({
-      text: "what is this?",
+      text: "what is this? [File #1]",
       images: [`data:image/png;base64,${png.toString("base64")}`],
+      files: [{ name: "my notes.txt", url: "data:text/plain;base64,bm90ZXM=" }],
     }),
   });
   expect(res.status).toBe(200);
 
   // The stand-in echoes the line that the paste and the prompt make.
+  let image = "";
   let file = "";
   await waitFor(async () => {
     const screen = await fetch(
       new URL(`api/agents/local/${paneId}/screen`, base),
     );
     const { text } = (await screen.json()) as { text: string };
-    file = /got: (\/\S+\.png) what is this\?/.exec(text)?.[1] ?? "";
+    // The pane wraps the long line, in a path or at a space.
+    const flat = text
+      .split("\n")
+      .map((line) => line.trimEnd())
+      .join("");
+    const got =
+      /got: (\/\S+?\.png)\s*what\s*is\s*this\?\s*(\/\S+?my_notes\.txt)/.exec(
+        flat,
+      );
+    image = got?.[1] ?? "";
+    file = got?.[2] ?? "";
     return file !== "";
-  }, "the image's path and the text");
-  expect(readFileSync(file)).toEqual(png);
-  rmSync(file);
+  }, "the image's path and the text with the file's path");
+  expect(readFileSync(image)).toEqual(png);
+  expect(file).toMatch(/\/my_notes\.txt$/);
+  expect(readFileSync(file, "utf8")).toBe("notes");
+  // Each attachment has a folder of its own.
+  for (const path of [image, file]) rmSync(dirname(path), { recursive: true });
 }, 30_000);
 
 test("read and unread reach Herdr through the HTTP API", async () => {

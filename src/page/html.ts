@@ -79,6 +79,7 @@ export const ICONS = {
   copy: `<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>`,
   // An arrow up: sends a prompt.
   send: `<path d="M12 19V5M5 12l7-7 7 7"/>`,
+  paperclip: `<path d="m21 11-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6L15 6.6"/>`,
   // A check mark: the prompt went out.
   check: `<path d="M5 12l5 5L20 7"/>`,
   // A spark: a model writes something.

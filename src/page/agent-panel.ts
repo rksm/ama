@@ -11,11 +11,12 @@
 // insert a recommended reply at the cursor, as a paste does, and select it
 // (recommendReply()).
 // A "/" or "$" in the box completes the agent's commands (command-menu.ts).
-// An image pasted or dropped into the box goes into the text as a
-// placeholder, such as "[Image #1]", at the cursor, as in Claude Code and
-// Codex, and shows as a thumbnail above the box. The image itself waits in
-// IndexedDB with the draft, and goes with the prompt in its placeholder's
-// place (src/view/images.ts).
+// A file pasted, dropped, or uploaded with the paperclip button goes into
+// the text as a placeholder at the cursor: "[Image #1]" for an image, as in
+// Claude Code and Codex, and "[File #2]" for any other file. It shows above
+// the box, an image as a thumbnail and another file by its name. The file
+// itself waits in IndexedDB with the draft, and goes with the prompt in its
+// placeholder's place (src/view/attachments.ts).
 // While Herdr says the agent works, a Stop button next to Send stops its
 // turn, and the text that the server takes out of the program's own prompt
 // box comes into this one (sent.ts). See docs/rewind.org.
@@ -31,12 +32,15 @@ import type { AgentStatus } from "../herdr/client.ts";
 import type { Answer } from "../server/answer.ts";
 import type { AgentCommand } from "../server/programs.ts";
 import {
-  numberImages,
+  type Attachment,
+  type Mark,
+  numberAttachments,
+  placeAttachments,
   placeholder,
   placeholderNumbers,
-  placeImages,
+  type SentFile,
   withoutPlaceholder,
-} from "../view/images.ts";
+} from "../view/attachments.ts";
 import { renderAnsi } from "./ansi.ts";
 import { createCommandMenu } from "./command-menu.ts";
 import { ICONS, iconButton } from "./html.ts";
@@ -114,52 +118,53 @@ function saveDraft(key: string, text: string): void {
 }
 
 /**
- * The draft's images live in IndexedDB under the same key as its text: an
- * image can take megabytes, more than localStorage holds. IndexedDB sends
+ * The draft's attachments live in IndexedDB under the same key as its text:
+ * a file can take megabytes, more than localStorage holds. IndexedDB sends
  * other tabs no storage event, so each change tells them through
- * IMAGES_CHANNEL.
+ * ATTACHMENTS_CHANNEL. The database and the channel keep the names from
+ * when only images went, so drafts from then still load.
  */
-let imageDb: Promise<IDBDatabase> | undefined;
-const IMAGES_CHANNEL = "herdr-dashboard-images";
+let attachmentDb: Promise<IDBDatabase> | undefined;
+const ATTACHMENTS_CHANNEL = "herdr-dashboard-images";
 
 /**
- * A draft's image: its number in its placeholder, and its data URL. A
- * removed placeholder leaves its image here, so undo can bring it back. A
- * sent prompt takes away the images that the draft no longer names.
+ * A removed placeholder leaves its attachment in the draft, so undo can
+ * bring it back. A sent prompt takes away the attachments that the draft
+ * no longer names.
  */
-interface DraftImage {
-  n: number;
-  url: string;
-}
-
-const isDraftImage = (value: unknown): value is DraftImage =>
-  typeof (value as DraftImage)?.n === "number" &&
-  typeof (value as DraftImage)?.url === "string";
+const isAttachment = (value: unknown): value is Attachment => {
+  const { n, url, name } = (value ?? {}) as Partial<Attachment>;
+  return (
+    typeof n === "number" &&
+    typeof url === "string" &&
+    (name === undefined || typeof name === "string")
+  );
+};
 
 /**
- * Changes an agent's draft images in one transaction, so that changes from
+ * Changes an agent's draft attachments in one transaction, so that changes from
  * two tabs keep each other's. Resolves with the new list once it is stored.
  * A change that returns the same list only reads it. Images stored before
  * the placeholders, as bare data URLs, are left out, since no text names
  * them.
  */
-async function changeImages(
+async function changeAttachments(
   key: string,
-  change: (list: DraftImage[]) => DraftImage[],
-): Promise<DraftImage[]> {
-  imageDb ??= new Promise((resolve, reject) => {
+  change: (list: Attachment[]) => Attachment[],
+): Promise<Attachment[]> {
+  attachmentDb ??= new Promise((resolve, reject) => {
     const open = indexedDB.open("herdr-dashboard", 1);
     open.onupgradeneeded = () => open.result.createObjectStore("images");
     open.onsuccess = () => resolve(open.result);
     open.onerror = () => reject(open.error);
   });
-  const transaction = (await imageDb).transaction("images", "readwrite");
+  const transaction = (await attachmentDb).transaction("images", "readwrite");
   const store = transaction.objectStore("images");
-  let next: DraftImage[] = [];
+  let next: Attachment[] = [];
   const get = store.get(key);
   get.onsuccess = () => {
     const stored: unknown[] = Array.isArray(get.result) ? get.result : [];
-    const list = stored.filter(isDraftImage);
+    const list = stored.filter(isAttachment);
     next = change(list);
     if (next === list && list.length === stored.length) return;
     if (next.length) store.put(next, key);
@@ -261,6 +266,7 @@ function dataUrl(file: File): Promise<string> {
 export interface Prompt {
   text: string;
   images: string[];
+  files: SentFile[];
 }
 
 export interface AgentPanel {
@@ -393,6 +399,8 @@ export function createAgentPanel(options: {
         <div class="prompt-editor"></div>
         ${options.recommendButton ? `<button type="button" class="icon recommend" title="${RECOMMEND}" aria-label="${RECOMMEND}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.spark}</svg></button>` : ""}
         <div class="prompt-buttons">
+          <button type="button" class="icon attach" title="Attach files" aria-label="Attach files"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.paperclip}</svg></button>
+          <input type="file" class="attach-input" multiple hidden />
           <button type="button" class="icon stop" title="Stop the agent's turn" aria-label="Stop the agent's turn" hidden><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.stop}</svg></button>
           <button type="submit" class="icon send" title="Send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.send}</svg></button>
         </div>
@@ -409,7 +417,9 @@ export function createAgentPanel(options: {
   const sendButton = part<HTMLButtonElement>("button.send");
   const recommendButton =
     node.querySelector<HTMLButtonElement>("button.recommend");
-  const imageRow = part("div.prompt-images");
+  const attachmentRow = part("div.prompt-images");
+  const attachButton = part<HTMLButtonElement>("button.attach");
+  const fileInput = part<HTMLInputElement>("input.attach-input");
   const stopButton = part<HTMLButtonElement>("button.stop");
   const result = part("p.result");
   const showQuestion = part<HTMLButtonElement>("button.show-question");
@@ -444,14 +454,14 @@ export function createAgentPanel(options: {
   let answerTimer: ReturnType<typeof setTimeout> | undefined;
   /** The box shows a draft that open() loaded. Its next focus selects it, so typing replaces it. */
   let selectDraft = false;
-  /** The draft images of the agent that the panel shows, as stored. */
-  let images: DraftImage[] = [];
-  /** The images that the thumbnails show, in the order of their placeholders. */
-  let shown: DraftImage[] = [];
-  /** Images that a paste or a drop is still reading or storing. A send waits for them. */
+  /** The draft attachments of the agent that the panel shows, as stored. */
+  let attachments: Attachment[] = [];
+  /** The attachments that show above the box, in the order of their placeholders. */
+  let shown: Attachment[] = [];
+  /** Files that a paste, a drop, or an upload is still reading or storing. A send waits for them. */
   let reading: Promise<unknown> = Promise.resolve();
   /**
-   * The highest number that a paste gave out since open(). The image of a
+   * The highest number that a paste gave out since open(). The file of a
    * paste still on its way is in no list yet, and its placeholder may be
    * gone, as after an undo.
    */
@@ -487,9 +497,9 @@ export function createAgentPanel(options: {
   const touch = matchMedia("(pointer: coarse)").matches;
   const fontSize = touch ? 16 : 13;
   const padding = touch ? 8 : 6;
-  /** The text's padding on the right, clear of the buttons: Send, and Stop next to it while it shows. */
+  /** The text's padding on the right, clear of the buttons: Send and the paperclip, and Stop between them while it shows. */
   const paddingFor = (stop: boolean) =>
-    `${padding}px ${(touch ? 56 : 34) + (stop ? (touch ? 48 : 26) : 0)}px ${padding}px ${padding + 2}px`;
+    `${padding}px ${(touch ? 56 : 34) + (touch ? 48 : 26) * (stop ? 2 : 1)}px ${padding}px ${padding + 2}px`;
   OverType.setTheme(PAGE_THEME);
   const [editor] = new OverType(part("div.prompt-editor"), {
     fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
@@ -517,7 +527,7 @@ export function createAgentPanel(options: {
     onChange: (value) => {
       if (agent) saveDraft(agentKey(), value);
       // The editor calls this once while it starts, before promptBox is set.
-      showImages(value);
+      showAttachments(value);
     },
   }) as [OverTypeInstance];
   // OverType binds C-b, C-i, C-k, C-[, C-], C-S-7, and C-S-8 to Markdown
@@ -539,9 +549,9 @@ export function createAgentPanel(options: {
     if (agent && e.key === draftItem(agentKey()))
       editor.setValue(e.newValue ?? "");
   });
-  const imagesChannel = new BroadcastChannel(IMAGES_CHANNEL);
-  imagesChannel.addEventListener("message", (e) => {
-    if (agent && e.data === agentKey()) void updateImages(agentKey());
+  const attachmentsChannel = new BroadcastChannel(ATTACHMENTS_CHANNEL);
+  attachmentsChannel.addEventListener("message", (e) => {
+    if (agent && e.data === agentKey()) void updateAttachments(agentKey());
   });
   const commandMenu = createCommandMenu(promptBox, () => {
     if (!agent) return null;
@@ -561,132 +571,163 @@ export function createAgentPanel(options: {
       if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) e.stopPropagation();
     });
 
-  // An image pasted or dropped into the box goes in as a placeholder at the
-  // cursor, and waits in the draft's images under the placeholder's number.
-  // Text pastes and drops as before. OverType's own fileUpload option would
-  // put Markdown links in.
-  function takeImages(e: Event, data: DataTransfer | null): void {
-    const files = [...(data?.files ?? [])].filter((file) =>
-      IMAGE_TYPES.has(file.type),
-    );
-    if (!files.length) return;
-    e.preventDefault();
+  // A file pasted, dropped, or uploaded goes in as a placeholder at the
+  // cursor, and waits in the draft's attachments under the placeholder's
+  // number. Text pastes and drops as before. OverType's own fileUpload
+  // option would put Markdown links in.
+  function takeFiles(files: File[]): void {
     const key = agentKey();
-    // A number that no stored image and no placeholder has yet.
+    // A number that no stored attachment and no placeholder has yet.
     const first =
       Math.max(
         given,
-        ...images.map((image) => image.n),
+        ...attachments.map((a) => a.n),
         ...placeholderNumbers(promptBox.value),
       ) + 1;
-    const numbers = files.map((_, i) => first + i);
+    const marks = files.map(
+      (file, i): Mark => ({
+        kind: IMAGE_TYPES.has(file.type) ? "Image" : "File",
+        n: first + i,
+      }),
+    );
     given = first + files.length - 1;
-    insertPlaceholders(numbers);
-    // A failed read or store takes the paste's placeholders out again, so
-    // that no later send posts them as text. Neither step rejects, so a
-    // send can always wait for them.
+    insertPlaceholders(marks);
+    // A failed read or store takes the placeholders out again, so that no
+    // later send posts them as text. Neither step rejects, so a send can
+    // always wait for them.
     const read = Promise.all(files.map(dataUrl))
       .then(
         (urls) =>
-          updateImages(key, (list) => [
+          updateAttachments(key, (list) => [
             ...list,
-            ...numbers.map((n, i) => ({ n, url: urls[i] ?? "" })),
+            ...marks.map(({ kind, n }, i) => ({
+              n,
+              url: urls[i] ?? "",
+              ...(kind === "File" && { name: files[i]?.name ?? "file" }),
+            })),
           ]),
         (err) => {
           if (agentKey() === key)
-            result.textContent = `Could not read the image: ${err}`;
+            result.textContent = `Could not read the file: ${err}`;
           return false;
         },
       )
       .then((stored) => {
         if (stored) return;
-        const drop = (text: string) => numbers.reduce(withoutPlaceholder, text);
+        const drop = (text: string) =>
+          marks.reduce((done, { n }) => withoutPlaceholder(done, n), text);
         if (agentKey() === key) editor.setValue(drop(promptBox.value));
         else saveDraft(key, drop(loadDraft(key)));
       });
     reading = Promise.all([reading, read]);
   }
-  promptBox.addEventListener("paste", (e) => takeImages(e, e.clipboardData));
-  promptBox.addEventListener("drop", (e) => takeImages(e, e.dataTransfer));
+  const take = (e: Event, data: DataTransfer | null) => {
+    const files = [...(data?.files ?? [])];
+    if (!files.length) return;
+    e.preventDefault();
+    takeFiles(files);
+  };
+  promptBox.addEventListener("paste", (e) => take(e, e.clipboardData));
+  promptBox.addEventListener("drop", (e) => take(e, e.dataTransfer));
   // By the HTML spec, a text field takes only dragged text by itself, though
   // Chrome takes files too. A browser may hide the type of a dragged file
   // until the drop, so the box takes any file.
   promptBox.addEventListener("dragover", (e) => {
     if (e.dataTransfer?.types.includes("Files")) e.preventDefault();
   });
+  // The paperclip button picks files, as on a phone, where nothing pastes
+  // or drops a file.
+  attachButton.addEventListener("click", () => fileInput.click());
+  fileInput.addEventListener("change", () => {
+    takeFiles([...(fileInput.files ?? [])]);
+    // So that the same file can come again.
+    fileInput.value = "";
+  });
 
   /**
    * Types the placeholders at the cursor, apart from the words around them,
-   * and a space after them to go on typing, as Claude Code and Codex do.
+   * and a space after them to go on typing, as Claude Code and Codex do. On
+   * a touch screen the box takes no focus, which would bring up the
+   * keyboard, so undo cannot take the placeholders back there.
    */
-  function insertPlaceholders(numbers: number[]): void {
-    // A drop can come while the box has no focus, and its first focus
-    // would select a loaded draft, which the placeholders would replace.
-    selectDraft = false;
-    promptBox.focus();
+  function insertPlaceholders(marks: Mark[]): void {
     const { value, selectionStart: start, selectionEnd: end } = promptBox;
     const before = start > 0 && /\S/.test(value[start - 1] ?? "") ? " " : "";
     const after = /\s/.test(value[end] ?? "") ? "" : " ";
-    const text = numbers.map(placeholder).join(" ");
+    const text = `${before}${marks.map(placeholder).join(" ")}${after}`;
+    if (touch) {
+      editor.setValue(value.slice(0, start) + text + value.slice(end));
+      return;
+    }
+    // A drop or the button can come while the box has no focus, and its
+    // first focus would select a loaded draft, which the text would replace.
+    selectDraft = false;
+    promptBox.focus();
+    promptBox.setSelectionRange(start, end);
     // insertText keeps the box's undo history and sends the input event
     // that OverType redraws on.
-    document.execCommand("insertText", false, `${before}${text}${after}`);
+    document.execCommand("insertText", false, text);
   }
 
   /**
-   * Changes the stored images of an agent's prompt and tells the other tabs.
+   * Changes the stored attachments of an agent's prompt and tells the other tabs.
    * Without a change, it only loads them. Shows them while the panel shows
    * the agent. Resolves with whether it worked.
    */
-  async function updateImages(
+  async function updateAttachments(
     key: string,
-    change?: (list: DraftImage[]) => DraftImage[],
+    change?: (list: Attachment[]) => Attachment[],
   ): Promise<boolean> {
     try {
-      const list = await changeImages(key, change ?? ((list) => list));
-      if (change) imagesChannel.postMessage(key);
+      const list = await changeAttachments(key, change ?? ((list) => list));
+      if (change) attachmentsChannel.postMessage(key);
       if (agentKey() === key) {
-        images = list;
-        showImages(promptBox.value);
+        attachments = list;
+        showAttachments(promptBox.value);
       }
       return true;
     } catch (err) {
       if (agentKey() === key)
-        result.textContent = `Could not read or store the images: ${err}`;
+        result.textContent = `Could not read or store the files: ${err}`;
       return false;
     }
   }
 
   /**
-   * Shows the stored images that the box's text names in its placeholders
-   * as thumbnails, in their order. It redraws only when they change, so
-   * typing does not decode the images again.
+   * Shows the stored attachments that the box's text names in its
+   * placeholders, in their order: an image as a thumbnail, another file by
+   * its name. It redraws only when they change, so typing does not decode
+   * the images again.
    */
-  function showImages(text: string): void {
-    const byNumber = new Map(images.map((image) => [image.n, image]));
+  function showAttachments(text: string): void {
+    const byNumber = new Map(attachments.map((a) => [a.n, a]));
     const next = [...new Set(placeholderNumbers(text))].flatMap(
       (n) => byNumber.get(n) ?? [],
     );
     if (next.length === shown.length && next.every((x, i) => x === shown[i]))
       return;
     shown = next;
-    imageRow.replaceChildren(
-      ...next.map(({ n, url }) => {
+    attachmentRow.replaceChildren(
+      ...next.map(({ n, url, name }) => {
         const item = document.createElement("span");
         item.className = "prompt-image";
-        item.innerHTML = iconButton(
-          "close",
-          `Remove image #${n}`,
-          `data-n="${n}"`,
-        );
-        const img = document.createElement("img");
-        img.src = url;
-        img.alt = placeholder(n);
-        img.title = placeholder(n);
+        item.innerHTML = iconButton("close", `Remove #${n}`, `data-n="${n}"`);
         const label = document.createElement("span");
         label.className = "number";
         label.textContent = `#${n}`;
-        item.prepend(img, label);
+        if (name === undefined) {
+          const img = document.createElement("img");
+          img.src = url;
+          img.alt = img.title = placeholder({ kind: "Image", n });
+          item.prepend(img, label);
+        } else {
+          // Text only: a file's name comes from the file.
+          const file = document.createElement("span");
+          file.className = "file";
+          file.textContent = name;
+          file.title = name;
+          item.prepend(file, label);
+        }
         return item;
       }),
     );
@@ -694,7 +735,7 @@ export function createAgentPanel(options: {
   // A thumbnail's button takes its placeholders out of the text. It edits
   // as the keys do, so undo brings them back, and typing goes on in the
   // box. On a touch screen, the box's focus would bring up the keyboard.
-  imageRow.addEventListener("click", (e) => {
+  attachmentRow.addEventListener("click", (e) => {
     const button = (e.target as Element).closest<HTMLElement>("button");
     if (!button) return;
     const text = withoutPlaceholder(promptBox.value, Number(button.dataset.n));
@@ -946,7 +987,7 @@ export function createAgentPanel(options: {
     const text = stringField(reply, "text");
     // Claude Code and Codex record each image as a mark in the text, in the
     // images' order, so the marks become the draft's placeholders.
-    if (text !== null) await putPrompt(key, { text, images });
+    if (text !== null) await putPrompt(key, { text, images, files: [] });
     const left = boxText(stringField(reply, "box"), copy);
     if (left) await putPrompt(key, left);
     if ((text !== null || left) && agentKey() === key) {
@@ -980,20 +1021,21 @@ export function createAgentPanel(options: {
    * (numberImages).
    */
   async function putPrompt(key: string, prompt: Prompt): Promise<void> {
-    let back = numberImages(prompt.text, prompt.images, 1);
-    if (prompt.images.length)
-      await updateImages(key, (list) => {
+    const { text, images, files } = prompt;
+    let back = numberAttachments(text, images, files, 1);
+    if (back.attachments.length)
+      await updateAttachments(key, (list) => {
         const first =
           Math.max(
             agentKey() === key ? given : 0,
-            ...list.map((image) => image.n),
+            ...list.map((a) => a.n),
             ...placeholderNumbers(loadDraft(key)),
           ) + 1;
-        back = numberImages(prompt.text, prompt.images, first);
-        return [...list, ...back.images];
+        back = numberAttachments(text, images, files, first);
+        return [...list, ...back.attachments];
       });
     if (agentKey() === key)
-      given = Math.max(given, ...back.images.map((image) => image.n));
+      given = Math.max(given, ...back.attachments.map((a) => a.n));
     if (back.text.trim()) putText(key, back.text);
   }
 
@@ -1149,17 +1191,17 @@ export function createAgentPanel(options: {
     try {
       await reading;
       const stored = placeholderNumbers(typed).length
-        ? await changeImages(key, (list) => list)
+        ? await changeAttachments(key, (list) => list)
         : [];
-      prompt = placeImages(typed, new Map(stored.map((i) => [i.n, i.url])));
+      prompt = placeAttachments(typed, new Map(stored.map((a) => [a.n, a])));
     } catch (err) {
       sending.delete(key);
       showStop();
-      return showResult(key, pane, `Could not read the images: ${err}`, "");
+      return showResult(key, pane, `Could not read the files: ${err}`, "");
     }
     // What a stop may find in the program's box, trimmed as the reader
     // trims prompts. A failed send takes this one away.
-    const mark = { text: prompt.text.trim(), images: prompt.images };
+    const mark = { ...prompt, text: prompt.text.trim() };
     turn.sent(mark);
     const sent = act(machine, pane, "prompt", prompt);
     options.onPrompt?.(mark, sent);
@@ -1176,7 +1218,7 @@ export function createAgentPanel(options: {
       markSent(true);
     }
     if (!error)
-      void updateImages(key, (list) => {
+      void updateAttachments(key, (list) => {
         const named = new Set(placeholderNumbers(loadDraft(key)));
         const kept = list.filter((image) => named.has(image.n));
         return kept.length === list.length ? list : kept;
@@ -1199,10 +1241,10 @@ export function createAgentPanel(options: {
       const draft = agent ? loadDraft(agentKey()) : "";
       editor.setValue(draft);
       selectDraft = draft !== "";
-      images = [];
+      attachments = [];
       given = 0;
-      showImages(promptBox.value);
-      if (agent) void updateImages(agentKey());
+      showAttachments(promptBox.value);
+      if (agent) void updateAttachments(agentKey());
       commandMenu.reset();
       promptBox.readOnly = editing === agentKey();
       keysInput.value = "";

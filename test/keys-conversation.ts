@@ -618,11 +618,69 @@ test("an image pasted or dropped into the prompt box goes in as a placeholder, s
   expect(await js<unknown>("window.posted")).toEqual({
     text: "[Image #1] ",
     images: [`data:image/png;base64,${PNG}`],
+    files: [],
   });
   await waitFor(async () => (await count(thumbnails)) === 0, "no thumbnail");
   expect(await box()).toBe("");
   // The "sent" mark shows the image.
   expect(await count("#sent img")).toBe(1);
+});
+
+test("a file other than an image, pasted or picked with the paperclip button, goes in as a file placeholder, shows by its name, and Send posts it", async () => {
+  const chips = "#dock .prompt-image .file";
+  const box = () =>
+    js<string>(`document.querySelector("#dock textarea").value`);
+  await press("RET");
+  await js(`(() => {
+    const box = document.querySelector("#dock textarea");
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(
+      new File(["%PDF-1.4 OSPREY 19"], "Field report.pdf", { type: "application/pdf" }),
+    );
+    box.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  })()`);
+  await waitFor(async () => (await count(chips)) === 1, "the file's chip");
+  expect(await box()).toBe("[File #1] ");
+  expect(await text(chips)).toBe("Field report.pdf");
+  // The paperclip button's file input, as on a phone.
+  const notes = join(session.dir, "notes.txt");
+  await Bun.write(notes, "notes");
+  const { root } = await cdp<{ root: { nodeId: number } }>(
+    "DOM.getDocument",
+    {},
+  );
+  const { nodeId } = await cdp<{ nodeId: number }>("DOM.querySelector", {
+    nodeId: root.nodeId,
+    selector: "#dock input.attach-input",
+  });
+  await cdp("DOM.setFileInputFiles", { files: [notes], nodeId });
+  await waitFor(async () => (await count(chips)) === 2, "the picked file");
+  expect(await box()).toBe("[File #1] [File #2] ");
+  await js(`{
+    const send = window.fetch;
+    window.fetch = (url, init) => {
+      if (String(url).endsWith("/prompt")) window.posted = JSON.parse(init.body);
+      return send(url, init);
+    };
+  }`);
+  await press("RET");
+  await waitFor(
+    () =>
+      js<boolean>(`document.querySelector("#dock .send").ariaLabel === "Sent"`),
+    "the check on Send",
+  );
+  expect(await js<unknown>("window.posted")).toEqual({
+    text: "[File #1] [File #2] ",
+    images: [],
+    files: [
+      {
+        name: "Field report.pdf",
+        url: `data:application/pdf;base64,${btoa("%PDF-1.4 OSPREY 19")}`,
+      },
+      { name: "notes.txt", url: `data:text/plain;base64,${btoa("notes")}` },
+    ],
+  });
+  await waitFor(async () => (await count(chips)) === 0, "no chip");
 });
 
 test("f focuses the agent in Herdr", async () => {
