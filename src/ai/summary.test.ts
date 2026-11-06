@@ -9,6 +9,7 @@ import {
   checkAgentSummary,
   checkWorkspaceLine,
   DEFAULT_CODEX,
+  DEFAULT_SUMMARY_PROMPT,
   summarizeAgent,
   summarizeWorkspace,
 } from "./summary.ts";
@@ -169,6 +170,7 @@ test("summarizeAgent runs an isolated codex and checks its answer", async () => 
       text: input,
       from: "transcript",
       nameFiles: false,
+      instructions: DEFAULT_SUMMARY_PROMPT,
       ssh: null,
     },
     { ...DEFAULT_CODEX, effort: "none" },
@@ -209,6 +211,7 @@ test("summarizeAgent asks for files and keeps those on the agent's machine, as f
         text,
         from: "transcript",
         nameFiles: true,
+        instructions: DEFAULT_SUMMARY_PROMPT,
         ssh: null,
       },
       DEFAULT_CODEX,
@@ -229,6 +232,7 @@ test("summarizeAgent asks for files and keeps those on the agent's machine, as f
         text,
         from: "transcript",
         nameFiles: true,
+        instructions: DEFAULT_SUMMARY_PROMPT,
         ssh: ["sh", "-c", "exit 255"],
       },
       DEFAULT_CODEX,
@@ -274,6 +278,7 @@ test("the prompt carries the first prompt and the terminal title", () => {
     text: "User:\nBook the notary photo test.",
     from: "transcript" as const,
     nameFiles: true,
+    instructions: DEFAULT_SUMMARY_PROMPT,
   };
   const withFirst = agentPrompt({
     ...input,
@@ -295,4 +300,20 @@ test("the prompt carries the first prompt and the terminal title", () => {
   });
   expect(without).toContain("Terminal title: none\n");
   expect(without).not.toContain("first prompt:");
+});
+
+test("the instructions lead the prompt, and the files field follows them while open-files is on", () => {
+  const input = {
+    agent: { agent: "claude", pane_id: "w1:p1", agent_status: "idle" },
+    workspace: "demo",
+    text: "User:\nFix the build.",
+    from: "transcript" as const,
+    instructions: "Say what the agent does.\n\nFields:\n- work: the task.",
+  };
+  expect(agentPrompt({ ...input, nameFiles: true })).toStartWith(
+    "Say what the agent does.\n\nFields:\n- work: the task.\n- files: up to five files",
+  );
+  expect(agentPrompt({ ...input, nameFiles: false })).toStartWith(
+    "Say what the agent does.\n\nFields:\n- work: the task.\n\nHerdr state is",
+  );
 });

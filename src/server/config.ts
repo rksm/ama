@@ -19,6 +19,7 @@ import {
 import {
   type CodexOptions,
   DEFAULT_CODEX,
+  DEFAULT_SUMMARY_PROMPT,
   EFFORTS,
   type Effort,
 } from "../ai/summary.ts";
@@ -47,7 +48,11 @@ export interface Config {
   maxWidth: number | null;
   /** The tallest the prompt box of the agent panel grows, in percent of the window's height. */
   promptMaxHeight: number;
-  summaries: { provider: (typeof PROVIDERS)[number] } & CodexOptions;
+  /** The AI summaries: the provider, how Codex runs, and the instructions that lead an agent's summary prompt (see src/ai/summary.ts). */
+  summaries: {
+    provider: (typeof PROVIDERS)[number];
+    prompt: string;
+  } & CodexOptions;
   /** The recommended reply of the conversation page's prompt box (see src/ai/reply.ts). */
   reply: ReplyOptions;
   /**
@@ -82,7 +87,11 @@ export interface Config {
 export const DEFAULT_CONFIG: Config = {
   maxWidth: 1600,
   promptMaxHeight: DEFAULT_PROMPT_MAX_HEIGHT,
-  summaries: { provider: "codex", ...DEFAULT_CODEX },
+  summaries: {
+    provider: "codex",
+    ...DEFAULT_CODEX,
+    prompt: DEFAULT_SUMMARY_PROMPT,
+  },
   reply: DEFAULT_REPLY,
   openFiles: true,
   openLinks: "browser",
@@ -198,6 +207,9 @@ function parseSummaries(
     } else if (key === "fast") {
       if (typeof v === "boolean") summaries.fast = v;
       else problems.push("summaries.fast must be true or false");
+    } else if (key === "prompt") {
+      if (typeof v === "string" && v.trim()) summaries.prompt = v.trim();
+      else problems.push("summaries.prompt must be text");
     } else {
       problems.push(`unknown key "summaries.${key}"`);
     }

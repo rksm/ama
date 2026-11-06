@@ -30,6 +30,24 @@ export const DEFAULT_CODEX: CodexOptions = {
   fast: false,
 };
 
+/**
+ * The instructions that lead an agent's summary prompt: what the fields of
+ * the answer mean. config.yaml's summaries.prompt can replace them. The
+ * files field, when config.yaml's open-files is on, and what the dashboard
+ * knows about the agent follow them (see agentPrompt).
+ */
+export const DEFAULT_SUMMARY_PROMPT = `You write the status of one coding agent for Robert's dashboard. Robert runs many coding agents in Herdr, a terminal multiplexer. Answer from the text below only. Do not run commands.
+
+Fields:
+- work: what the agent works on, in one line of at most 80 characters. Name the task, not the agent. The recent messages may cover only one step of a larger task, which the first prompt and the terminal title show: name the larger task. When the session moved on to another task, name both, such as "Tax advisor handover; now the AWS support case".
+- status: one of these:
+  - needs_you: the agent waits for Robert: a question, an approval, a review, a merge, a deploy, or something Robert must do by hand.
+  - in_progress: the work continues without Robert, for example a PR that waits for CI or workers that the agent started and that still run, or the agent stopped in the middle of a task.
+  - done: the work is finished. An offer to do more, such as a cleanup or a follow-up, does not count as waiting.
+  Judge the whole task, not only the last reply. A question that Robert has not answered, or a PR that waits for his review or merge, still needs him when a side question came after it.
+- next: one or two sentences: the next step, or the question the agent waits on.
+- links: the pull requests, issues, and Linear tickets the work is about, each with a short label such as "PR #12". Copy each URL exactly as it appears below. Leave the list empty when there are none.`;
+
 // Features that a summary never needs. Off, they cannot load plugins,
 // install MCP dependencies, ask for MCP input, or start MCP apps. Codex
 // 0.166 has all four; it ignores a feature name it does not know.
@@ -66,6 +84,8 @@ export type SummaryInput = {
   firstPrompt?: string | null;
   /** Whether the summary names files, as config.yaml's open-files says. */
   nameFiles: boolean;
+  /** The instructions that lead the prompt, as config.yaml's summaries.prompt says. */
+  instructions: string;
   /** The way to reach the agent's machine, which must hold those files. Null for this machine. */
   ssh: Ssh;
 };
@@ -160,6 +180,7 @@ export function agentPrompt({
   from,
   firstPrompt,
   nameFiles,
+  instructions,
 }: Omit<SummaryInput, "ssh">) {
   const first = firstPrompt
     ? `The session's first prompt:
@@ -169,17 +190,7 @@ ${firstPrompt}
 
 `
     : "";
-  return `You write the status of one coding agent for Robert's dashboard. Robert runs many coding agents in Herdr, a terminal multiplexer. Answer from the text below only. Do not run commands.
-
-Fields:
-- work: what the agent works on, in one line of at most 80 characters. Name the task, not the agent. The recent messages may cover only one step of a larger task, which the first prompt and the terminal title show: name the larger task. When the session moved on to another task, name both, such as "Tax advisor handover; now the AWS support case".
-- status: one of these:
-  - needs_you: the agent waits for Robert: a question, an approval, a review, a merge, a deploy, or something Robert must do by hand.
-  - in_progress: the work continues without Robert, for example a PR that waits for CI or workers that the agent started and that still run, or the agent stopped in the middle of a task.
-  - done: the work is finished. An offer to do more, such as a cleanup or a follow-up, does not count as waiting.
-  Judge the whole task, not only the last reply. A question that Robert has not answered, or a PR that waits for his review or merge, still needs him when a side question came after it.
-- next: one or two sentences: the next step, or the question the agent waits on.
-- links: the pull requests, issues, and Linear tickets the work is about, each with a short label such as "PR #12". Copy each URL exactly as it appears below. Leave the list empty when there are none.
+  return `${instructions}
 ${nameFiles ? "- files: up to five files that the work is about and that Robert may want to open, such as a draft, a plan, notes, a report, or the source file at the center of a change. Copy each path exactly as it appears below, without a line number. Leave the list empty when there are none.\n" : ""}
 Herdr state is what Herdr sees in the terminal now: working (the agent runs a turn), blocked (an approval or question dialog is open), idle or done (the agent waits for input), or unknown.
 

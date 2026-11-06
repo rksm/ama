@@ -191,6 +191,7 @@ test("each Codex call runs as config.yaml's summaries section says right then", 
         model: "gpt-x",
         effort: "none",
         fast: true,
+        prompt: "Say it short.",
       },
     },
     null,
@@ -205,6 +206,7 @@ test("each Codex call runs as config.yaml's summaries section says right then", 
   const codex = { model: "gpt-x", effort: "none", fast: true } as const;
   // The agent's summary, then the workspace line.
   expect(ai.codex).toEqual([codex, codex]);
+  expect(ai.inputs[0]?.instructions).toBe("Say it short.");
   expect(store.agent("local", "w1:p1")?.summary?.effort).toBe("none");
 });
 

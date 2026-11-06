@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DEFAULT_SUMMARY_PROMPT } from "../ai/summary.ts";
 import { type Page, TABLES } from "../page/keys.ts";
 import {
   type Config,
@@ -62,20 +63,22 @@ test("a bad value, an unknown key, or a broken file is refused with each problem
   expect(() => parseConfig("max-width: [1")).toThrow();
 });
 
-test("the summaries section sets the provider, the model, the effort, and fast mode", () => {
+test("the summaries section sets the provider, the model, the effort, fast mode, and the prompt", () => {
   expect(DEFAULT_CONFIG.summaries).toEqual({
     provider: "codex",
     model: "gpt-6-luna",
     effort: "low",
     fast: false,
+    prompt: DEFAULT_SUMMARY_PROMPT,
   });
   const text =
-    "summaries:\n  provider: none\n  model: gpt-x\n  effort: none\n  fast: true\n";
+    "summaries:\n  provider: none\n  model: gpt-x\n  effort: none\n  fast: true\n  prompt: |\n    Write the status.\n";
   expect(parseConfig(text).summaries).toEqual({
     provider: "none",
     model: "gpt-x",
     effort: "none",
     fast: true,
+    prompt: "Write the status.",
   });
   // A missing key keeps its default.
   expect(parseConfig("summaries:\n  effort: high\n").summaries).toEqual({
@@ -90,10 +93,10 @@ test("the summaries section sets the provider, the model, the effort, and fast m
 test("a bad summaries value is refused with each problem", () => {
   expect(() =>
     parseConfig(
-      "summaries:\n  provider: claude\n  model: ''\n  effort: minimal\n  fast: yes\n  speed: 2\n",
+      "summaries:\n  provider: claude\n  model: ''\n  effort: minimal\n  fast: yes\n  prompt: []\n  speed: 2\n",
     ),
   ).toThrow(
-    'summaries.provider must be codex or none, not "claude"; summaries.model must be a model name, such as gpt-6-luna; summaries.effort must be none, low, medium, high, not "minimal"; summaries.fast must be true or false; unknown key "summaries.speed"',
+    'summaries.provider must be codex or none, not "claude"; summaries.model must be a model name, such as gpt-6-luna; summaries.effort must be none, low, medium, high, not "minimal"; summaries.fast must be true or false; summaries.prompt must be text; unknown key "summaries.speed"',
   );
   expect(() => parseConfig("summaries: fast\n")).toThrow(
     "summaries must hold keys",

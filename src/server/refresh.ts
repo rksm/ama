@@ -82,8 +82,8 @@ export const SUMMARIES_OFF =
 
 /** config.yaml's Codex settings as they are now, or null while it turns the summaries off. */
 export function codexOptions(store: Store): CodexOptions | null {
-  const { provider, ...codex } = store.getConfig().summaries;
-  return provider === "codex" ? codex : null;
+  const { provider, model, effort, fast } = store.getConfig().summaries;
+  return provider === "codex" ? { model, effort, fast } : null;
 }
 
 export interface RefreshOptions {
@@ -240,6 +240,7 @@ export class Refresher {
           from: transcript.excerpt ? "transcript" : "pane",
           firstPrompt: transcript.firstPrompt,
           nameFiles: store.getConfig().openFiles,
+          instructions: store.getConfig().summaries.prompt,
           ssh: target.ssh,
         },
         codex,

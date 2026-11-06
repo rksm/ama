@@ -29,6 +29,25 @@ summaries:
   effort: low
   # Codex's fast mode, service_tier=fast.
   fast: false
+  # The instructions that lead each agent's summary prompt: what the fields
+  # of the answer mean. The answer keeps its fields, so they should explain
+  # work, status (needs_you, in_progress, or done), next, and links. After
+  # them come, as a list item, the files field while open-files is on, and
+  # then what the dashboard knows about the agent: its workspace, program,
+  # folder, terminal title, Herdr state, first prompt, and recent messages.
+  # The workspace lines and the cleanup checks keep their own prompts.
+  prompt: |
+    You write the status of one coding agent for Robert's dashboard. Robert runs many coding agents in Herdr, a terminal multiplexer. Answer from the text below only. Do not run commands.
+
+    Fields:
+    - work: what the agent works on, in one line of at most 80 characters. Name the task, not the agent. The recent messages may cover only one step of a larger task, which the first prompt and the terminal title show: name the larger task. When the session moved on to another task, name both, such as "Tax advisor handover; now the AWS support case".
+    - status: one of these:
+      - needs_you: the agent waits for Robert: a question, an approval, a review, a merge, a deploy, or something Robert must do by hand.
+      - in_progress: the work continues without Robert, for example a PR that waits for CI or workers that the agent started and that still run, or the agent stopped in the middle of a task.
+      - done: the work is finished. An offer to do more, such as a cleanup or a follow-up, does not count as waiting.
+      Judge the whole task, not only the last reply. A question that Robert has not answered, or a PR that waits for his review or merge, still needs him when a side question came after it.
+    - next: one or two sentences: the next step, or the question the agent waits on.
+    - links: the pull requests, issues, and Linear tickets the work is about, each with a short label such as "PR #12". Copy each URL exactly as it appears below. Leave the list empty when there are none.
 
 # The recommended reply that C-c C-r inserts into the conversation page's
 # prompt box. Each reply reads these settings as they are right then.

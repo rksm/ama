@@ -6,6 +6,7 @@ import { parseArgs } from "node:util";
 import {
   type AgentSummary,
   DEFAULT_CODEX,
+  DEFAULT_SUMMARY_PROMPT,
   EFFORTS,
   type Effort,
   summarizeAgent,
@@ -96,6 +97,7 @@ await eachLimit(agents, CONCURRENCY, async (agent) => {
           from,
           firstPrompt,
           nameFiles: true,
+          instructions: DEFAULT_SUMMARY_PROMPT,
           ssh: target.ssh,
         },
         { ...DEFAULT_CODEX, effort },
