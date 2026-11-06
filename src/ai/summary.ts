@@ -134,7 +134,7 @@ export async function summarizeAgent(
   } catch (err) {
     if (signal?.aborted) throw err;
     console.error(
-      `checking the files of ${input.agent.pane_id} failed: ${err}`,
+      `${input.agent.pane_id}: ${err instanceof Error ? err.message : err}`,
     );
   }
   return { ...summary, files };

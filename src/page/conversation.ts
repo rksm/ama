@@ -1721,7 +1721,10 @@ async function openConversationLinks(): Promise<void> {
   try {
     files = await conversationFiles();
   } catch (err) {
-    failed = `Checking the files failed: ${errorText(err)}`;
+    failed =
+      err instanceof Error && err.name === "TimeoutError"
+        ? `Checking the files took more than ${FILE_CHECK_MS / 1000} s`
+        : `Checking the files failed: ${errorText(err)}`;
   }
   openLinks(
     conversationLinks(),

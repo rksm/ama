@@ -149,7 +149,8 @@ export function paths(text: string): string[] {
       } else if (token.type === "link_close") {
         inLink = false;
       } else if (inLink) {
-        // A link's text labels its address, which counts already.
+        // A link's text labels its address. A file's address counts
+        // above, and a web link names no file here.
       } else if (token.type === "code_inline") {
         if (mayBePath(token.content)) found.push(token.content);
       } else if (token.type === "text") {
