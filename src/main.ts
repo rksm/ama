@@ -39,7 +39,15 @@ const stateDir =
   values["state-dir"] ??
   env.HERDR_DASHBOARD_STATE_DIR ??
   join(homedir(), ".local", "state", "herdr-dashboard");
-const configFile = values.config ?? env.HERDR_DASHBOARD_CONFIG ?? "config.yaml";
+// Robert's settings. Each key that the file leaves out keeps its default, which the repo's config.yaml lists.
+const configFile =
+  values.config ??
+  env.HERDR_DASHBOARD_CONFIG ??
+  join(
+    env.XDG_CONFIG_HOME || join(homedir(), ".config"),
+    "herdr-dashboard",
+    "config.yaml",
+  );
 const tailnetHost = values["tailnet-host"] ?? env.HERDR_DASHBOARD_TAILNET_HOST;
 const tailnetUser = values["tailnet-user"] ?? env.HERDR_DASHBOARD_TAILNET_USER;
 let tailnet: Tailnet | undefined;

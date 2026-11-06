@@ -247,19 +247,22 @@ test("a bad keys section is refused with each problem", () => {
     expect(message).toContain(problem);
 });
 
-test("the repo's config.yaml passes the checks and names every command of every page", async () => {
+test("the repo's config.yaml says the defaults, with every command of every page and its keys", async () => {
   const text = await Bun.file(
     new URL("../../config.yaml", import.meta.url),
   ).text();
-  const { keys } = parseConfig(text);
+  const config = parseConfig(text);
+  expect({ ...config, keys: DEFAULT_CONFIG.keys }).toEqual(DEFAULT_CONFIG);
   for (const [page, table] of Object.entries(TABLES)) {
     // A command of the list and the panel, such as stop, is one entry.
-    const names = new Set(table.flatMap((s) => s.commands.map((c) => c.name)));
-    expect(Object.keys(keys[page as Page]).sort()).toEqual([...names].sort());
+    const defaults = Object.fromEntries(
+      table.flatMap((s) => s.commands.map((c) => [c.name, c.keys])),
+    );
+    expect(config.keys[page as Page]).toEqual(defaults);
   }
 });
 
-test("the watch applies each change, keeps the last good config on errors, and takes a missing file as the defaults", async () => {
+test("the watch applies each change, keeps the last good config on errors, and takes a missing file as the defaults until it shows up", async () => {
   const dir = await mkdtemp(join(tmpdir(), "herdr-dashboard-test-"));
   const file = join(dir, "config.yaml");
   const seen: [Config, string | null][] = [];
@@ -291,6 +294,11 @@ test("the watch applies each change, keeps the last good config on errors, and t
     await rm(file);
     await until(() => last()?.[1] === null);
     expect(last()).toEqual([DEFAULT_CONFIG, null]);
+
+    // A file that shows up later applies too.
+    await Bun.write(file, "max-width: 1800\n");
+    await until(() => last()?.[0].maxWidth === 1800);
+    expect(last()).toEqual([width(1800), null]);
   } finally {
     stop();
     await rm(dir, { recursive: true, force: true });

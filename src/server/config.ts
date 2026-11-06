@@ -1,5 +1,8 @@
-// Robert's settings in config.yaml. The server reads the file at start and
-// again whenever it changes. The SSE stream takes each change to the
+// Robert's settings in his config.yaml (see main.ts for where it sits). Each
+// key that the file leaves out, also inside a section, keeps its default in
+// DEFAULT_CONFIG, which the repo's config.yaml lists with a comment for each
+// key. The server reads the file at start and again whenever it changes.
+// The SSE stream takes each change to the
 // overview, and each refresh reads the summaries section anew, as each
 // recommended reply reads the reply section. BRIEF.org's
 // "Config file" section lists the keys. The keys section rebinds the pages'
@@ -75,6 +78,7 @@ export interface Config {
   agentCommands: { claude: string; codex: string; pi: string };
 }
 
+/** The defaults. The repo's config.yaml says the same, and a unit test checks that. */
 export const DEFAULT_CONFIG: Config = {
   maxWidth: 1600,
   promptMaxHeight: DEFAULT_PROMPT_MAX_HEIGHT,
@@ -88,7 +92,7 @@ export const DEFAULT_CONFIG: Config = {
   agentCommands: { claude: "claude", codex: "codex", pi: "pi" },
 };
 
-/** Reads the text of config.yaml. Throws an error that names each problem. */
+/** Reads the text of config.yaml over the defaults. Throws an error that names each problem. */
 export function parseConfig(text: string): Config {
   const data: unknown = Bun.YAML.parse(text);
   // An empty file, or one with only comments, sets nothing.

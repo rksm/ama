@@ -1,5 +1,13 @@
-# Settings of the Herdr dashboard. The server reloads this file within a
-# second of a change. BRIEF.org's "Config file" section lists the keys.
+# The defaults of the Herdr dashboard's settings, with a comment for each
+# key. BRIEF.org's "Config file" section lists the keys. The code holds the
+# same defaults, and a unit test checks that this file says them.
+#
+# Your own settings go into ~/.config/herdr-dashboard/config.yaml, into
+# $XDG_CONFIG_HOME/herdr-dashboard/config.yaml when that variable is set, or
+# into the file that --config names. Each key there replaces its default
+# here, also inside a section such as summaries or keys.overview, and a key
+# left out keeps it. A list, such as a command's keys, replaces the whole
+# list. The server reloads that file within a second of a change.
 
 # The widest the overview and the closed page get, in pixels, or none for
 # the full window.
@@ -20,7 +28,7 @@ summaries:
   # The reasoning effort: none (no thinking), low, medium, or high.
   effort: low
   # Codex's fast mode, service_tier=fast.
-  fast: true
+  fast: false
 
 # The recommended reply that C-c C-r inserts into the conversation page's
 # prompt box. Each reply reads these settings as they are right then.
@@ -73,9 +81,9 @@ open-links: browser
 auto-summaries:
   # Whether the switch is on when the server starts: true or false. The
   # server reads this one only at start.
-  on-at-start: true
+  on-at-start: false
   # An agent's summary runs this long after the agent starts or ends a turn.
-  delay: 5
+  delay: 30
   # A workspace's AI line runs once no automatic summary of its agents has
   # started for this long,
   line-quiet: 300
@@ -84,16 +92,16 @@ auto-summaries:
 
 # A command that the server runs after f focused an agent in Herdr. It gets
 # the agent's Herdr session in HERDR_DASHBOARD_SESSION, and for a saved
-# machine its SSH target in HERDR_DASHBOARD_SSH_TARGET. [] runs none. herdr-raise-terminal comes from
-# /etc/nixos and brings the WezTerm tab with the Herdr client to the front.
-focus-hook: [herdr-raise-terminal]
+# machine its SSH target in HERDR_DASHBOARD_SSH_TARGET. [] runs none. The
+# command is a list of words, such as [herdr-raise-terminal].
+focus-hook: []
 
 # The agents that the overview can start, in a new tab or a new workspace,
 # and the line that the server types into the new shell to start each one.
 # The shell runs it as if Robert typed it, so it may be an alias.
 agent-commands:
-  claude: cl
-  codex: cx
+  claude: claude
+  codex: codex
   pi: pi
 
 # The keyboard shortcuts of each page: each command's list of key sequences,
@@ -114,23 +122,23 @@ keys:
     group-header: [u]
     next-waiting: [N]
     previous-waiting: [P]
-    first-row: [M-<]
-    last-row: [M->]
-    page-down: [C-v]
-    page-up: [M-v]
+    first-row: [M-<, Home]
+    last-row: [M->, End]
+    page-down: [C-v, PgDn]
+    page-up: [M-v, PgUp]
     recenter: [C-l]
     toggle-fold: [TAB]
     toggle-fold-all: [S-TAB]
     fold: [←]
     unfold: [→]
-    open: [C-RET]
+    open: [RET]
     focus: [f]
     refresh: [r]
     status-needs_you: [S y]
     status-in_progress: [S i]
     status-done: [S d]
-    status-silenced: [S s, h]
-    mark-unread: [S u, C-M-u]
+    status-silenced: [S s]
+    mark-unread: [S u]
     new-agent: [a]
     new-workspace: [A]
     close: [k]
@@ -139,7 +147,7 @@ keys:
     copy-pane: [w]
     copy-session: [W]
     open-link: [o]
-    conversation: [RET]
+    conversation: [v]
     narrow: [C-x n s]
     widen: [C-x n w]
     refresh-all: [g]
@@ -183,10 +191,10 @@ keys:
   conversation:
     next-block: [n, C-n, ↓]
     previous-block: [p, C-p, ↑]
-    first-block: [M-<]
-    last-block: [M->]
-    page-down: [C-v]
-    page-up: [M-v]
+    first-block: [M-<, Home]
+    last-block: [M->, End]
+    page-down: [C-v, PgDn]
+    page-up: [M-v, PgUp]
     recenter: [C-l]
     toggle-fold: [TAB]
     toggle-fold-all: [S-TAB]
@@ -195,7 +203,7 @@ keys:
     show-terminal: [t t]
     prompt: [RET]
     focus: [f]
-    back: [q, ESC, C-M-g]
+    back: [q]
     subagents: [s]
     open-link: [o]
     model: [m]

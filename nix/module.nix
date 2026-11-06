@@ -42,8 +42,8 @@ in
     configFile = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
-      example = "/home/sample/projects/ai/herdr-dashboard/config.yaml";
-      description = "The config file, which the dashboard reloads when it changes. Null uses config.yaml in the service's working directory, the home directory.";
+      example = "/home/sample/herdr-dashboard.yaml";
+      description = "The config file, which the dashboard reloads when it changes. A key that it leaves out keeps its default. Null uses ~/.config/herdr-dashboard/config.yaml, or that file under $XDG_CONFIG_HOME when set.";
     };
     # `tailscale serve` needs root or the Tailscale operator, so the host's
     # NixOS config runs it, not this module.

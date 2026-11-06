@@ -29,8 +29,9 @@ export const USAGE = `Usage:
                   [--stale-days N] [--state-dir DIR]
                   [--config FILE] [--tailnet-host HOST --tailnet-user LOGIN]
       Runs the dashboard server on 127.0.0.1. It reads its settings from FILE,
-      by default config.yaml in the working directory, and reloads them when
-      the file changes. With the tailnet flags, it also takes requests that
+      by default ~/.config/herdr-dashboard/config.yaml, or that file under
+      $XDG_CONFIG_HOME when set, and reloads them when the file changes. A
+      key that the file leaves out keeps its default. With the tailnet flags, it also takes requests that
       \`tailscale serve\` forwards for HOST, but only from the Tailscale login
       LOGIN. C-g in the prompt box opens the prompt in $EDITOR on this
       machine.
