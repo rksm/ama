@@ -193,12 +193,24 @@ test("n on the last loaded entry loads older entries, and the next n goes on", a
   expect(await selected()).toEqual(["older-98"]);
 });
 
-test("/ goes to the search field, and ESC leaves it", async () => {
+test("/ goes to the search field, RET leaves it, ESC empties it, and ESC leaves it", async () => {
+  const search = () => js<string>(`document.getElementById("q").value`);
   await press("n");
   await press("/");
   expect(await focused()).toBe("q");
+  // Only the selected entry's summary holds the word, so it stays selected.
+  await type("fixture");
+  await press("RET");
+  expect(await focused()).not.toBe("q");
+  expect(await search()).toBe("fixture");
+  await until(`location.search.includes("search=fixture")`);
+  await press("/");
+  await press("ESC");
+  expect(await focused()).toBe("q");
+  expect(await search()).toBe("");
   await press("ESC");
   expect(await focused()).not.toBe("q");
+  await until(`!location.search.includes("search=")`);
   expect(await selected()).toEqual(["resumable"]);
 });
 

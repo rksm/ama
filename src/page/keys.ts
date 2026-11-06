@@ -116,7 +116,8 @@ export const EVERYWHERE = {
     { name: "palette", label: "Command palette", keys: ["M-x"] },
     {
       name: "cancel",
-      label: "Cancel: a pending key, the panel, or the text field",
+      label:
+        "Cancel: a pending key, the search text, the panel, or the text field",
       keys: ["C-g", "ESC"],
     },
     {

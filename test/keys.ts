@@ -274,17 +274,25 @@ test("RET opens the panel, M-n moves it to the next agent, and ESC closes it", a
   expect(await isOpen("panel")).toBe(false);
 });
 
-test("/ goes to the search field, n types there, and ESC leaves it", async () => {
+test("/ goes to the search field, n types there, RET leaves it, ESC empties it, and ESC leaves it", async () => {
+  const search = () => js<string>(`document.getElementById("q").value`);
   await press("n");
   const before = await selected();
   await press("/");
   expect(await focused()).toBe("q");
   await press("n");
-  expect(await js<string>(`document.getElementById("q").value`)).toBe("n");
+  expect(await search()).toBe("n");
   expect(await selected()).toEqual(before);
+  await press("RET");
+  expect(await focused()).not.toBe("q");
+  expect(await search()).toBe("n");
+  await press("/");
+  await press("ESC");
+  expect(await focused()).toBe("q");
+  expect(await search()).toBe("");
+  expect(await js<string>("location.search")).not.toContain("search=");
   await press("ESC");
   expect(await focused()).not.toBe("q");
-  expect(await js<string>(`document.getElementById("q").value`)).toBe("n");
 });
 
 test("M-x opens the palette, words filter it, RET runs an entry, PgDn and PgUp page, and C-g closes it", async () => {

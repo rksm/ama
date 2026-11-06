@@ -340,6 +340,7 @@ document.body.append(help);
 
 const NOTES = [
   "In the palette, ↑ and ↓ (also C-p and C-n, M-p and M-n) pick an entry, PgUp and PgDn move by one page, and RET runs it.",
+  "In a search field, RET goes back to the list and keeps the search.",
   "C-n works only in a Chrome app window: browsers keep it for a new window. n and ↓ work everywhere.",
   "In the agent panel, C-w kills only in a Chrome app window. Other windows close the tab on C-w, and the browser may ask first.",
 ];
@@ -373,6 +374,14 @@ function isTextField(el: Element | null): boolean {
     (el.matches("input:not([type=checkbox]), textarea, select") ||
       el.isContentEditable)
   );
+}
+
+/** The focused search field, such as the overview's, or null. */
+function searchField(): HTMLInputElement | null {
+  const focus = document.activeElement;
+  return focus instanceof HTMLInputElement && focus.type === "search"
+    ? focus
+    : null;
 }
 
 /** Whether text is selected, in the focused field or on the page. */
@@ -566,6 +575,15 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
     help: () => showHelp(table, page.helpNote),
     palette: () => openPalette(paletteEntries(), "M-x"),
     cancel: () => {
+      // A search field with text empties first and keeps the focus. The
+      // delete goes through execCommand, as the editing commands do, so it
+      // sends the input event that filters the list.
+      const search = searchField();
+      if (search?.value) {
+        search.select();
+        document.execCommand("delete");
+        return;
+      }
       const focus = document.activeElement;
       if (page.closePanel?.()) return;
       // Also a check box or a button in a panel that stays, such as the
@@ -659,6 +677,14 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
     const item = document.activeElement?.closest<HTMLElement>(itemSelector);
     if (item) select(item.dataset.key);
     if (!pending.length) {
+      // RET in a search field confirms the search: the field keeps its
+      // text, and the keys go back to the list.
+      const search = searchField();
+      if (name === "RET" && search) {
+        e.preventDefault();
+        search.blur();
+        return;
+      }
       // C-c copies selected text, and C-x cuts it in a text field. Only
       // without a selection do they start C-c C-c and C-x h.
       if (name === "C-c" && hasSelectedText()) return;
