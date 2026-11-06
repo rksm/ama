@@ -1,4 +1,4 @@
-# A home-manager module that runs the dashboard as a systemd user service
+# A home-manager module that runs the dashboard as a user service
 # and puts its executable, with the CLI, on PATH.
 #
 # The service takes herdr, codex, and ssh from PATH on purpose: they must
@@ -15,6 +15,15 @@ self:
 }:
 let
   cfg = config.services.herdr-dashboard;
+  command = [
+    (lib.getExe cfg.package)
+  ]
+  ++ lib.cli.toCommandLineGNU { } {
+    inherit (cfg) session port;
+    config = cfg.configFile;
+    tailnet-host = cfg.tailnet.host or null;
+    tailnet-user = cfg.tailnet.user or null;
+  };
 in
 {
   options.services.herdr-dashboard = {
@@ -73,22 +82,45 @@ in
     # The same executable runs the CLI for agents: `herdr-dashboard agents`.
     home.packages = [ cfg.package ];
 
-    systemd.user.services.herdr-dashboard = {
+    systemd.user.services.herdr-dashboard = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
       Unit.Description = "Herdr dashboard";
       Service = {
-        ExecStart = lib.escapeShellArgs (
-          [ (lib.getExe cfg.package) ]
-          ++ lib.cli.toCommandLineGNU { } {
-            inherit (cfg) session port;
-            config = cfg.configFile;
-            tailnet-host = cfg.tailnet.host or null;
-            tailnet-user = cfg.tailnet.user or null;
-          }
-        );
+        ExecStart = lib.escapeShellArgs command;
         Restart = "on-failure";
         RestartSec = 5;
       };
       Install.WantedBy = [ "default.target" ];
+    };
+
+    launchd.agents.herdr-dashboard = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
+      enable = true;
+      config = {
+        ProgramArguments = command;
+        RunAtLoad = true;
+        KeepAlive = true;
+        ThrottleInterval = 5;
+        WorkingDirectory = config.home.homeDirectory;
+        # launchd does not load the shell's PATH or its session variables.
+        EnvironmentVariables = {
+          PATH = lib.concatStringsSep ":" [
+            "${config.home.profileDirectory}/bin"
+            "${config.home.homeDirectory}/.nix-profile/bin"
+            "/run/current-system/sw/bin"
+            "/nix/var/nix/profiles/default/bin"
+            "/opt/homebrew/bin"
+            "/usr/local/bin"
+            "/usr/bin"
+            "/bin"
+            "/usr/sbin"
+            "/sbin"
+          ];
+        }
+        // lib.optionalAttrs (config.home.sessionVariables ? EDITOR) {
+          inherit (config.home.sessionVariables) EDITOR;
+        };
+        StandardOutPath = "${config.home.homeDirectory}/Library/Logs/herdr-dashboard.log";
+        StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/herdr-dashboard.log";
+      };
     };
   };
 }

@@ -743,16 +743,18 @@ The executable that runs the server is also the CLI for agents. Without a comman
 - The CLI sends the ~Origin~ header and the JSON body that the server requires, so the server's checks stay as they are.
 - Exit codes: 0 done, 1 the dashboard failed or did not answer, 2 bad arguments, 3 the wait ran out and the output shows the summaries so far.
 
-** NixOS service
+** User service
 
 - The flake exports a home-manager module with options for ~enable~, ~session~, ~port~, ~configFile~, ~tailnet~, and ~package~. ~configFile~ is a string, not a Nix path: a path would copy the file into the store, and edits would not reach the service.
 - The module also puts the package on Robert's ~PATH~, for the CLI.
-- It runs the server as a systemd user service. The service must find ~herdr~, ~codex~ and ~ssh~, and use Robert's SSH config and Codex login.
+- It runs the server as a systemd user service on Linux and a launchd agent on macOS. The service must find ~herdr~, ~codex~ and ~ssh~, and use Robert's SSH config and Codex login. The macOS agent uses the Nix profile's programs and starts at login. Its log is =~/Library/Logs/herdr-dashboard.log=.
+- The package includes the GNU tools that its transcript scripts need, also on macOS.
 - Wire it into =/etc/nixos= for storm only:
   1. Add the flake input. The repo is private, so use an SSH URL.
   2. Enable the module in storm's home configuration with ~session = "storm"~, and leave ~configFile~ at its default, Robert's =~/.config/herdr-dashboard/config.yaml=.
   3. Show Robert the diff.
   4. Deploy only after he confirms.
+- On macOS, =~/nixos/macos= enables the same module for both Macs, with the local Herdr session named after the machine. ~herdr-dashboard-app~ opens ~http://127.0.0.1:4780~ in a Chrome app window.
 
 ** Tailscale
 
@@ -803,4 +805,3 @@ Commit after each step and push to the private repo.
 - Network access beyond ~localhost~ and ~tailscale serve~, and login.
 - Creating or closing workspaces, tabs, or panes.
 - A history of past summaries.
-- Hosts other than storm.

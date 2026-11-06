@@ -8,7 +8,8 @@ import { editText } from "./edit.ts";
 const runtimeDir = process.env.XDG_RUNTIME_DIR;
 let dir = "";
 afterEach(() => {
-  process.env.XDG_RUNTIME_DIR = runtimeDir;
+  if (runtimeDir === undefined) delete process.env.XDG_RUNTIME_DIR;
+  else process.env.XDG_RUNTIME_DIR = runtimeDir;
   rmSync(dir, { recursive: true, force: true });
 });
 function useRuntimeDir(): void {

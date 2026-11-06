@@ -3,6 +3,10 @@
   lib,
   stdenvNoCC,
   bun,
+  makeWrapper,
+  coreutils,
+  gnugrep,
+  findutils,
 }:
 let
   fs = lib.fileset;
@@ -46,7 +50,10 @@ stdenvNoCC.mkDerivation {
       ../tsconfig.json
     ];
   };
-  nativeBuildInputs = [ bun ];
+  nativeBuildInputs = [
+    bun
+    makeWrapper
+  ];
   buildPhase = ''
     runHook preBuild
     export HOME=$TMPDIR
@@ -59,6 +66,15 @@ stdenvNoCC.mkDerivation {
   installPhase = ''
     runHook preInstall
     install -D herdr-dashboard $out/bin/herdr-dashboard
+    # Transcript scripts use GNU options, including tail --pid and stat -c.
+    wrapProgram $out/bin/herdr-dashboard \
+      --prefix PATH : ${
+        lib.makeBinPath [
+          coreutils
+          gnugrep
+          findutils
+        ]
+      }
     runHook postInstall
   '';
   # The server and the page sit in a bundle at the end of the executable.

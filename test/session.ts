@@ -7,7 +7,7 @@
 // here would not help: Bun.spawn passes on the environment that the process
 // started with.
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type HerdrAgent, request, type Target } from "../src/herdr/client.ts";
@@ -126,7 +126,7 @@ export function testSession(recipe: string) {
   }
   const name = `hd-${recipe}-${process.pid}-${++sessions}`;
   const target = localTarget(name);
-  const dir = mkdtempSync(join(tmpdir(), `${name}-`));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), `${name}-`)));
   let server: Bun.Subprocess | undefined;
   const standIns = new Map<string, string>();
 
