@@ -915,6 +915,14 @@ container.addEventListener("click", (e) => {
   }
 });
 
+// A double click on inline code selects all of it. The browser would select
+// one word, and code such as `dorny/paths-filter` holds characters that end
+// a word. In a code block, a double click still selects a word.
+container.addEventListener("dblclick", (e) => {
+  const code = (e.target as Element).closest("code");
+  if (code && !code.closest("pre")) getSelection()?.selectAllChildren(code);
+});
+
 function setAll(open: boolean): void {
   for (const toggle of container.querySelectorAll(".run-toggle")) {
     toggle.setAttribute("aria-expanded", String(open));

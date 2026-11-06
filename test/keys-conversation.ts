@@ -100,6 +100,8 @@ const LONG = [
   `See [PR #7](${PR}) and ${ONE}.`,
   ...Array.from({ length: 120 }, (_, i) => `Line ${i + 1}.`),
 ].join("\n\n");
+/** The last reply, with inline code that holds characters that end a word. */
+const SECOND_REPLY = "Second reply, about `test-changes`.";
 
 // The blocks: a long prompt, context (hidden until Show context), a call with
 // a clipped output, a long reply, a prompt, a run of two calls, and a reply.
@@ -111,7 +113,7 @@ const TRANSCRIPT = [
   user("Second prompt."),
   call("t2", "Read"),
   call("t3", "Grep"),
-  reply("Second reply."),
+  reply(SECOND_REPLY),
 ].join("");
 
 /** A subagent's transcript and meta file, as Claude writes them. */
@@ -765,7 +767,7 @@ test("w copies the selected block's text, and loads a clipped text in full first
   // An earlier check added entries after the reply.
   await selectBlock(LAST);
   await press("w");
-  await untilClipboard("Second reply.");
+  await untilClipboard(SECOND_REPLY);
   await selectBlock(CALL);
   // The page builds a call's body at the toggle event after it opens.
   await press("TAB");
@@ -1060,6 +1062,22 @@ test("a rewind to a prompt after a cut one keeps the page's own fold until the t
   } finally {
     await Bun.write(transcript, saved);
   }
+});
+
+test("a double click on inline code selects all of the code", async () => {
+  const { x, y } = await js<{ x: number; y: number }>(`(() => {
+    const code = [...document.querySelectorAll("#entries code")].at(-1);
+    code.scrollIntoView({ block: "center" });
+    const { left, top, height } = code.getBoundingClientRect();
+    // On "test", which a double click alone would select.
+    return { x: left + 4, y: top + height / 2 };
+  })()`);
+  for (const clickCount of [1, 2]) {
+    const click = { x, y, button: "left", clickCount };
+    await cdp("Input.dispatchMouseEvent", { ...click, type: "mousePressed" });
+    await cdp("Input.dispatchMouseEvent", { ...click, type: "mouseReleased" });
+  }
+  await until(`getSelection().toString() === "test-changes"`);
 });
 
 test("q goes back to the overview", async () => {
