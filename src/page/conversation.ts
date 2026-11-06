@@ -339,7 +339,6 @@ function renderHeader(): void {
         tab: closedEntry.tabLabel,
         pane: null,
         name: closedEntry.name,
-        cwd: closedEntry.cwd,
         work: closedEntry.work,
         next: closedEntry.next,
       }
@@ -349,7 +348,6 @@ function renderHeader(): void {
         tab: agentMessage?.tab ?? null,
         pane,
         name: agent?.herdr.name ?? null,
-        cwd: agent?.herdr.cwd ?? null,
         work: agent?.summary?.summary.work ?? null,
         next: agent?.summary?.summary.next ?? null,
       };
@@ -388,8 +386,13 @@ function renderHeader(): void {
   }
   state.push(tag(shown.machine, "Machine"));
   if (shown.name) state.push(tag(shown.name, "Pane name"));
-  if (shown.cwd) {
-    state.push(tag(shortFolder(shown.cwd), `Working directory\n${shown.cwd}`));
+  const cwd = agentCwd();
+  if (cwd) {
+    const folder = el("button", "tag", shortFolder(cwd));
+    folder.type = "button";
+    folder.title = `Copy the working directory\n${cwd}`;
+    folder.addEventListener("click", () => void copyFolder());
+    state.push(folder);
   }
   // The server ends the stream on purpose to read again, so a closed
   // stream that the browser reopens is normal.
@@ -1425,6 +1428,24 @@ async function copyBlock(): Promise<void> {
   echo(`Copied ${text.length.toLocaleString("en-US")} characters`);
 }
 
+/** The agent's working directory: the closed entry's, or the live agent's. */
+function agentCwd(): string | null {
+  return closedEntry
+    ? closedEntry.cwd
+    : (agentMessage?.agent?.herdr.cwd ?? null);
+}
+
+async function copyFolder(): Promise<void> {
+  const cwd = agentCwd();
+  if (!cwd) return echo("Herdr names no working directory for this agent");
+  try {
+    await navigator.clipboard.writeText(cwd);
+  } catch (err) {
+    return notice(`Could not copy the working directory: ${errorText(err)}`);
+  }
+  echo(`Copied ${cwd}`);
+}
+
 function selectedBlock(): HTMLElement | null {
   const key = selectedItem()?.key;
   if (key === undefined) return null;
@@ -1718,9 +1739,7 @@ async function conversationFiles(): Promise<string[]> {
       "/api/files",
       {
         machine: fileMachine(),
-        cwd: closedEntry
-          ? closedEntry.cwd
-          : (agentMessage?.agent?.herdr.cwd ?? null),
+        cwd: agentCwd(),
         paths,
       },
       AbortSignal.timeout(FILE_CHECK_MS),
@@ -1788,6 +1807,7 @@ const RUN: Run<typeof CONVERSATION> = {
   },
 
   "copy-block": () => void copyBlock(),
+  "copy-folder": () => void copyFolder(),
 
   "show-context": () => showContext.click(),
   "show-terminal": () => {

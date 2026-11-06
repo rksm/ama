@@ -41,6 +41,12 @@ main {
 .bar .tag {
   margin-left: 0;
 }
+/* The working directory's tag copies it on a click. */
+.bar button.tag {
+  font-family: inherit;
+  background: none;
+  cursor: copy;
+}
 #state {
   display: inline-flex;
   flex-wrap: wrap;

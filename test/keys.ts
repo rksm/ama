@@ -395,13 +395,26 @@ test("1 to 4 switch the presets, and t d toggles the Done chip", async () => {
   expect(await done()).toBe("true");
 });
 
-test("w copies the pane ID", async () => {
+test("w p copies the pane ID", async () => {
   await select(agentKey(pane.idle));
-  await press("w");
+  await press("w p");
   await untilClipboard(pane.idle);
 });
 
-test("w copies the pane ID of the row that holds the focus", async () => {
+// The stand-ins run in the folder of their workspace.
+test("w d and a click on the folder copy the working directory", async () => {
+  await select(agentKey(pane.idle));
+  await js(`navigator.clipboard.writeText("")`);
+  await press("w d");
+  await untilClipboard("/tmp");
+  await js(`navigator.clipboard.writeText("")`);
+  await js(
+    `document.querySelector('${rowOf(pane.idle)} [data-act="copy-folder"]').click()`,
+  );
+  await untilClipboard("/tmp");
+});
+
+test("w p copies the pane ID of the row that holds the focus", async () => {
   // Each group holds two agents, so the second agent row follows the first.
   const [first, second] = await agentPanes();
   if (!first || !second) throw new Error("too few agents");
@@ -415,7 +428,7 @@ test("w copies the pane ID of the row that holds the focus", async () => {
   }
   expect(await focusedRow()).toBe(agentKey(second));
   await js(`navigator.clipboard.writeText("")`);
-  await press("w");
+  await press("w p");
   await untilClipboard(second);
 });
 

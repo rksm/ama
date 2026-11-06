@@ -329,13 +329,15 @@ export function markdown(view: AgentsJson, base: URL, now: number): string {
       }
     }
     lines.push(
-      "| Status | Workspace · tab | Agent | What it works on | Last activity | State and next step |",
+      "| Status | Workspace · tab · folder | Agent | What it works on | Last activity | State and next step |",
       "|---|---|---|---|---|---|",
     );
     for (const agent of group.agents) {
       const row = [
         statusCell(agent),
-        [agent.workspaceLabel, agent.tabLabel].filter(Boolean).join(" · "),
+        [agent.workspaceLabel, agent.tabLabel, agent.cwd && `\`${agent.cwd}\``]
+          .filter(Boolean)
+          .join(" · "),
         agentCell(agent),
         agent.work ?? (agent.title ? `_${agent.title}_` : "—"),
         activityCell(agent, now),

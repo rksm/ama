@@ -298,8 +298,13 @@ export const OVERVIEW = [
         keys: ["K"],
       },
       STOP,
-      { name: "copy-pane", label: "Copy the pane ID", keys: ["w"] },
-      { name: "copy-session", label: "Copy the session ID", keys: ["W"] },
+      { name: "copy-pane", label: "Copy the pane ID", keys: ["w p"] },
+      { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
+      {
+        name: "copy-folder",
+        label: "Copy the working directory",
+        keys: ["w d"],
+      },
       {
         name: "open-link",
         label: "Open the summary's link or file",
@@ -462,6 +467,11 @@ export const CONVERSATION = [
     context: "list",
     commands: [
       { name: "copy-block", label: "Copy the block's text", keys: ["w"] },
+      {
+        name: "copy-folder",
+        label: "Copy the working directory",
+        keys: ["W"],
+      },
     ],
   },
   {

@@ -422,6 +422,10 @@ button.copy {
 button.copy:hover code {
   outline: 1px solid var(--border);
 }
+/* A long working directory wraps inside its copy button. */
+td .folder button.copy {
+  text-align: start;
+}
 /* A copy button says "Copied" for a second. An icon button widens to say it. */
 button[data-copied]::after {
   content: "Copied";
@@ -436,6 +440,7 @@ td.pane .context {
   font-size: 12px;
 }
 td.pane .name,
+td .folder,
 td .tab {
   display: block;
   color: var(--muted);

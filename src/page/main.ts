@@ -38,6 +38,7 @@ import {
   type Sort,
   STATUS,
   type Status,
+  shortFolder,
   shortSession,
   statusOf,
   when,
@@ -313,12 +314,16 @@ function rowHtml(row: Row, group: string): string {
   const contextLine = context
     ? `<span class="context" title="${esc(contextTitle(context))}">${esc(contextLabel(context))}</span>`
     : "";
+  // A path breaks only after a slash.
+  const folder = herdr.cwd
+    ? `<span class="folder">${copyButton("copy-folder", id, `Copy the working directory\n${herdr.cwd}`, herdr.cwd, esc(shortFolder(herdr.cwd)).replaceAll("/", "/<wbr>"))}</span>`
+    : "";
   // N and P jump between the agents that wait for Robert: those of the preset "Needs you".
   const you: readonly Status[] = PRESETS.you;
   const waiting = you.includes(row.status) ? " data-waiting" : "";
   return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}>
     <td data-label="Status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" popovertarget="status-menu" data-act="status" ${ids}>${STATUS[row.status].label}</button>${herdrTag(row.agent)}${row.agent.manualStatus && !row.agent.silenced ? setByHand("The next summary replaces it") : ""}${cleaning}${progressMark(progress)}</td>
-    <td data-label="Workspace">${esc(row.workspaceLabel)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}${row.agent.tabLabel ? `<span class="tab" title="Tab">${esc(row.agent.tabLabel)}</span>` : ""}</td>
+    <td data-label="Workspace">${esc(row.workspaceLabel)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}${row.agent.tabLabel ? `<span class="tab" title="Tab">${esc(row.agent.tabLabel)}</span>` : ""}${folder}</td>
     <td data-label="Pane" class="pane">${copyButton("copy-pane", id, "Copy pane ID", herdr.pane_id, `<code>${esc(herdr.pane_id)}</code>`)}${sessionLine}${contextLine}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}</td>
     <td data-label="What it works on">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}</td>
     <td data-label="Last activity" class="when">${date}${stale ? `<span class="tag">stale</span>` : ""}</td>
@@ -799,8 +804,8 @@ byId("rows").addEventListener("click", (e) => {
     view.collapsed = toggleGroup(view.collapsed, group, shown, e.altKey);
     return render();
   }
-  if (button && (action === "copy-pane" || action === "copy-session")) {
-    return copy(button.dataset.copy ?? "", button);
+  if (button?.dataset.copy !== undefined) {
+    return copy(button.dataset.copy, button);
   }
   if (!machine) return;
   if (action === "silence-workspace" && workspace) {
@@ -1436,6 +1441,12 @@ const RUN: Run<typeof OVERVIEW> = {
       if (session) copy(session.value, copyButtonOf("copy-session"));
       else echo("This agent has no session");
     }),
+  "copy-folder": () =>
+    withAgent((r) => {
+      const { cwd } = r.agent.herdr;
+      if (cwd) copy(cwd, copyButtonOf("copy-folder"));
+      else echo("Herdr names no working directory for this agent");
+    }),
   "open-link": () =>
     withAgent((r) => {
       const summary = r.agent.summary?.summary;
@@ -1486,7 +1497,7 @@ const RUN: Run<typeof OVERVIEW> = {
 };
 
 /** The selected row's copy button, which then says "Copied". */
-const copyButtonOf = (act: "copy-pane" | "copy-session") =>
+const copyButtonOf = (act: "copy-pane" | "copy-session" | "copy-folder") =>
   byId("rows").querySelector<HTMLElement>(`tr.selected [data-act="${act}"]`);
 
 /**

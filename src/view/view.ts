@@ -622,6 +622,8 @@ export interface AgentJson {
   title: string | null;
   /** The agent's session reference, such as Claude's session UUID or the path of Pi's session file. */
   session: SessionJson | null;
+  /** The working directory, as Herdr reports it. */
+  cwd: string | null;
   work: string | null;
   next: string | null;
   links: Link[];
@@ -773,6 +775,7 @@ function agentJson(row: Row): AgentJson {
     unread: isUnread(row.agent),
     title: herdr.terminal_title_stripped || null,
     session: sessionJson(herdr.agent_session),
+    cwd: herdr.cwd ?? null,
     work: summary?.summary.work ?? null,
     next: summary?.summary.next ?? null,
     links: webLinks(summary?.summary.links ?? []),

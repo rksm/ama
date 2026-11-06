@@ -504,6 +504,7 @@ test("the JSON names agents and workspaces by machine label", () => {
     unread: false,
     title: null,
     session: null,
+    cwd: null,
     work: "Some work",
     next: "Next step.",
     links: [],

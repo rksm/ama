@@ -248,10 +248,15 @@ afterAll(async () => {
 }, 30_000); // `herdr server stop` may wait up to 15 s
 
 // The stand-in runs in the folder of its workspace.
-test("the header names the agent's working directory", async () => {
-  await until(
-    `[...document.querySelectorAll("#state .tag")].some((t) => t.textContent === "/tmp" && t.title === "Working directory\\n/tmp")`,
-  );
+test("the header names the working directory, and a click or W copies it", async () => {
+  const folder = `[...document.querySelectorAll("#state button.tag")].find((t) => t.textContent === "/tmp")`;
+  await until(`${folder}?.title === "Copy the working directory\\n/tmp"`);
+  await js(`navigator.clipboard.writeText("")`);
+  await js(`${folder}.click()`);
+  await untilClipboard("/tmp");
+  await js(`navigator.clipboard.writeText("")`);
+  await press("W");
+  await untilClipboard("/tmp");
 });
 
 // ---------------------------------------------------------------------------
