@@ -42,6 +42,7 @@ import {
   herdrLabel,
   isUnread,
   STATUS,
+  shortFolder,
   statusOf,
   when,
 } from "../view/view.ts";
@@ -338,6 +339,7 @@ function renderHeader(): void {
         tab: closedEntry.tabLabel,
         pane: null,
         name: closedEntry.name,
+        cwd: closedEntry.cwd,
         work: closedEntry.work,
         next: closedEntry.next,
       }
@@ -347,6 +349,7 @@ function renderHeader(): void {
         tab: agentMessage?.tab ?? null,
         pane,
         name: agent?.herdr.name ?? null,
+        cwd: agent?.herdr.cwd ?? null,
         work: agent?.summary?.summary.work ?? null,
         next: agent?.summary?.summary.next ?? null,
       };
@@ -385,6 +388,9 @@ function renderHeader(): void {
   }
   state.push(tag(shown.machine, "Machine"));
   if (shown.name) state.push(tag(shown.name, "Pane name"));
+  if (shown.cwd) {
+    state.push(tag(shortFolder(shown.cwd), `Working directory\n${shown.cwd}`));
+  }
   // The server ends the stream on purpose to read again, so a closed
   // stream that the browser reopens is normal.
   if (!connected && !gone) {

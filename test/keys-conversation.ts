@@ -247,6 +247,13 @@ afterAll(async () => {
   await session.stop();
 }, 30_000); // `herdr server stop` may wait up to 15 s
 
+// The stand-in runs in the folder of its workspace.
+test("the header names the agent's working directory", async () => {
+  await until(
+    `[...document.querySelectorAll("#state .tag")].some((t) => t.textContent === "/tmp" && t.title === "Working directory\\n/tmp")`,
+  );
+});
+
 // ---------------------------------------------------------------------------
 // The keys
 

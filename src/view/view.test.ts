@@ -12,6 +12,7 @@ import {
   findMachine,
   herdrLabel,
   parseFilters,
+  shortFolder,
   shortSession,
   statusOf,
   unknownNames,
@@ -564,6 +565,15 @@ test("a session's short form is its ID's first 8 characters", () => {
     ),
   ).toBe("01a0664d");
   expect(shortSession(ref("path", "/tmp/session.jsonl"))).toBe("session");
+});
+
+test("a working directory shows its home folder as ~", () => {
+  expect(shortFolder("/home/sample/projects/hyper")).toBe("~/projects/hyper");
+  expect(shortFolder("/home/sample")).toBe("~");
+  expect(shortFolder("/Users/sample/x")).toBe("~/x");
+  expect(shortFolder("/root/x")).toBe("~/x");
+  expect(shortFolder("/rooted/x")).toBe("/rooted/x");
+  expect(shortFolder("/tmp/home/sample")).toBe("/tmp/home/sample");
 });
 
 test("rows with equal keys come out in the same order from any input order", () => {

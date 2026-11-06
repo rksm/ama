@@ -681,6 +681,16 @@ export function shortSession({
   return id.slice(0, 8);
 }
 
+/**
+ * A working directory with its home folder as "~", such as
+ * "~/projects/hyper" for "/home/sample/projects/hyper". The page does not
+ * know a machine's home, so a folder of /home or /Users, or /root, counts
+ * as one.
+ */
+export function shortFolder(cwd: string): string {
+  return cwd.replace(/^(\/(home|Users)\/[^/]+|\/root)(?=\/|$)/, "~");
+}
+
 /** The links that open a web page. Any other scheme, such as javascript:, never shows. */
 export const webLinks = (links: Link[]) =>
   links.filter((l) => /^https?:\/\//.test(l.url));
