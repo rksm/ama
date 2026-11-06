@@ -498,6 +498,13 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
       const leaves = isTextField(focus) || page.panel?.contains(focus);
       if (focus instanceof HTMLElement && leaves) focus.blur();
     },
+    // A browser lets a page close only a tab that a script opened, or one
+    // with a single page in its history. Storm's Chrome lifts that rule with
+    // --blink-settings=allowScriptsToCloseWindows=true (docs/keys.org).
+    "close-window": () => {
+      window.close();
+      if (!window.closed) echo("The browser keeps this tab open");
+    },
     // The lookup keeps C-u pending for the command after it, so it never runs.
     "prefix-argument": () => {},
     ...editing,

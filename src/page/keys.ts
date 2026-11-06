@@ -99,8 +99,7 @@ export type Commands<T extends Table> = T[number]["commands"][number]["name"];
  */
 export type SharedCommand =
   | "help"
-  | "palette"
-  | "cancel"
+  | Commands<[typeof EVERYWHERE]>
   | "prefix-argument"
   | Commands<[typeof EDITING]>;
 
@@ -119,6 +118,11 @@ export const EVERYWHERE = {
       name: "cancel",
       label: "Cancel: a pending key, the panel, or the text field",
       keys: ["C-g", "ESC"],
+    },
+    {
+      name: "close-window",
+      label: "Close the tab or window",
+      keys: ["C-x k"],
     },
   ],
 } as const satisfies Section;

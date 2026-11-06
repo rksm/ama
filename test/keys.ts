@@ -351,6 +351,17 @@ test("C-x n s narrows to the selected row's workspace, and C-x n w widens", asyn
   expect(await agentPanes()).toHaveLength(4);
 });
 
+test("C-x k closes the tab, also from a text field, and says so when the browser keeps it open", async () => {
+  // A stand-in, since storm's Chrome lets the page close the test's tab.
+  await js("window.closes = 0; window.close = () => { window.closes++; }");
+  await press("C-x k");
+  expect(await js<number>("window.closes")).toBe(1);
+  expect(await text("#echo")).toBe("The browser keeps this tab open");
+  await press("/");
+  await press("C-x k");
+  expect(await js<number>("window.closes")).toBe(2);
+});
+
 test("1 to 4 switch the presets, and t d toggles the Done chip", async () => {
   const preset = () =>
     js<string | null>(

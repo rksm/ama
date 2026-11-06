@@ -143,6 +143,7 @@ describe("configured keys", () => {
       '"n" is bound twice, to next-row and focus',
       '"C-x" (focus) starts "C-x n s" (narrow)',
       '"C-x" (focus) starts "C-x n w" (widen)',
+      '"C-x" (focus) starts "C-x k" (close-window)',
     ]);
   });
 
@@ -231,7 +232,10 @@ describe("lookup", () => {
   test("a prefix waits, and lists the keys that can follow", () => {
     expect(lookup(OVERVIEW, [], "C-x", LIST)).toEqual({
       type: "prefix",
-      next: [{ key: "n", label: "+prefix" }],
+      next: [
+        { key: "n", label: "+prefix" },
+        { key: "k", label: "Close the tab or window" },
+      ],
     });
     expect(lookup(OVERVIEW, ["C-x"], "n", LIST)).toEqual({
       type: "prefix",
