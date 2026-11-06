@@ -130,26 +130,33 @@ export function links(text: string): Link[] {
 /**
  * The paths that a prompt or a reply may name, in order, for o: the address
  * of each link that is not a web link, such as Codex's links to local files,
- * each code span without spaces that holds a "/" or a ".", and each word of
- * the text that holds a "/". Most name no file: the server keeps those that
- * name one on the agent's machine (src/conversation/files.ts).
+ * and each code span and each word of the text that may be a path: without
+ * spaces, no URL, and with a "/" or a dot before a letter, as in WIP.org.
+ * Most name no file: the server keeps those that name one on the agent's
+ * machine (src/conversation/files.ts).
  */
 export function paths(text: string): string[] {
   const found: string[] = [];
-  const noUrl = (word: string) => word !== "" && !/\s|:\/\//.test(word);
+  const mayBePath = (word: string) =>
+    !/\s|:\/\//.test(word) && /\/|\.[A-Za-z]/.test(word);
   for (const block of replies.parse(text, {})) {
+    let inLink = false;
     for (const token of block.children ?? []) {
       if (token.type === "link_open") {
+        inLink = true;
         const href = String(token.attrGet("href") ?? "");
         if (!isWebLink(href)) found.push(replies.normalizeLinkText(href));
+      } else if (token.type === "link_close") {
+        inLink = false;
+      } else if (inLink) {
+        // A link's text labels its address, which counts already.
       } else if (token.type === "code_inline") {
-        if (noUrl(token.content) && /[./]/.test(token.content))
-          found.push(token.content);
+        if (mayBePath(token.content)) found.push(token.content);
       } else if (token.type === "text") {
         for (const word of token.content.split(/\s+/)) {
           // Without the marks around it, such as "(see /tmp/a.md)."
           const path = word.replace(/^[([{<"'*_]+|[)\]}>"'*_.,;:!?]+$/g, "");
-          if (noUrl(path) && path.includes("/")) found.push(path);
+          if (mayBePath(path)) found.push(path);
         }
       }
     }

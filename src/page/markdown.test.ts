@@ -65,15 +65,16 @@ test("links lists a text's links in order, each with its text or its bare addres
   ]);
 });
 
-test("paths lists what may name a file: link addresses, code spans, and words with a slash", () => {
+test("paths lists what may name a file: link addresses, and code spans and words with a slash or an extension", () => {
   expect(
     paths(
-      "Saved the draft to `/tmp/pr-6249-comment.md` (see ~/org/private.org). Notes in `WIP.org`, the fix in server-directory/src/postgres.rs:42.\nCodex links [main.rs](</home/r/My Repo/main.rs:7>), and https://example.com/a/b and [PR](https://x.org/p/1) are web links. `npm test` and and/or are no paths, but the server checks them.",
+      "Saved the draft to `/tmp/pr-6249-comment.md` (see ~/org/private.org). Notes in `WIP.org` and notes.md, the fix in server-directory/src/postgres.rs:42.\nCodex links [main.rs](</home/r/My Repo/main.rs:7>), and https://example.com/a/b and [PR](https://x.org/p/1) are web links. `npm test`, version 0.166, and the end. are no paths. and/or is none either, but the server checks it.",
     ),
   ).toEqual([
     "/tmp/pr-6249-comment.md",
     "~/org/private.org",
     "WIP.org",
+    "notes.md",
     "server-directory/src/postgres.rs:42",
     "/home/r/My Repo/main.rs:7",
     "and/or",

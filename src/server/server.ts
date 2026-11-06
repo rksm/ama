@@ -334,7 +334,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/files/open": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
-        openFile(req, targets, editor),
+        openFile(req, store, targets, editor),
       "/api/closed": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         listClosed(req, closed, store, targets),

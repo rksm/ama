@@ -57,18 +57,21 @@ test("POST /api/files answers with the paths that name files, unless open-files 
 });
 
 test("POST /api/files/open runs the editor on the file, and on a remote file's TRAMP path", async () => {
+  const store = new Store(7, targets);
   const log = join(dir, "editor.log");
   // A stand-in editor that writes down the path it gets.
   const editor = `printf '%s\\n' >>${log}`;
   const file = join(dir, "WIP.org");
   const opened = await openFile(
     request({ machine: "storm", path: file }),
+    store,
     targets,
     editor,
   );
   expect(await opened.json()).toEqual({ file });
   const remoteOpened = await openFile(
     request({ machine: "agent-1", path: file }),
+    store,
     targets,
     editor,
   );
@@ -79,6 +82,7 @@ test("POST /api/files/open runs the editor on the file, and on a remote file's T
 
   const failed = await openFile(
     request({ machine: "storm", path: file }),
+    store,
     targets,
     "echo no Emacs >&2; false",
   );
@@ -91,13 +95,26 @@ test("POST /api/files/open runs the editor on the file, and on a remote file's T
     [{ machine: "storm", path: "WIP.org" }, 400],
     [{ machine: "nowhere", path: file }, 404],
   ] as const) {
-    const answer = await openFile(request(body), targets, editor);
+    const answer = await openFile(request(body), store, targets, editor);
     expect([body, answer.status]).toEqual([body, status]);
   }
   const noEditor = await openFile(
     request({ machine: "storm", path: file }),
+    store,
     targets,
     undefined,
   );
   expect(noEditor.status).toBe(409);
+
+  store.setConfig({ ...DEFAULT_CONFIG, openFiles: false }, null);
+  const off = await openFile(
+    request({ machine: "storm", path: file }),
+    store,
+    targets,
+    editor,
+  );
+  expect([off.status, await off.json()]).toEqual([
+    409,
+    { error: "config.yaml turns open-files off" },
+  ]);
 });

@@ -17,6 +17,7 @@ beforeAll(async () => {
   await writeFile(join(home, "repo/WIP.org"), "");
   await writeFile(join(home, "repo/src/postgres.rs"), "");
   await writeFile(join(home, "it's here.md"), "");
+  await writeFile(join(home, "repo/2026-11-06.md"), "");
 });
 
 afterAll(() => rm(home, { recursive: true, force: true }));
@@ -48,11 +49,23 @@ test("drops a line or a file URL's scheme, and ignores relative paths without a 
   const repo = join(home, "repo");
   expect(
     await findFiles(
-      ["src/postgres.rs:42", "WIP.org:3:7", "src/postgres.rs#L10-L12"],
+      [
+        "src/postgres.rs:42",
+        "WIP.org:3:7",
+        "src/postgres.rs#L10-L12",
+        "src/postgres.rs:12-30",
+        "WIP.org#L3C2",
+        "WIP.org#L10C1-L12C4",
+        "2026-11-06.md",
+      ],
       repo,
       machine,
     ),
-  ).toEqual([join(repo, "src/postgres.rs"), join(repo, "WIP.org")]);
+  ).toEqual([
+    join(repo, "src/postgres.rs"),
+    join(repo, "WIP.org"),
+    join(repo, "2026-11-06.md"),
+  ]);
   expect(
     await findFiles(
       [`file://${repo}/WIP.org`, "WIP.org", "a\nb"],

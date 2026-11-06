@@ -34,6 +34,7 @@ import type { PaletteEntry } from "./palette.ts";
 import {
   refuseFrame,
   savedKeys,
+  savedOpenFiles,
   showSavedMaxWidth,
   showSavedTheme,
 } from "./start.ts";
@@ -383,7 +384,10 @@ const RUN: Run<typeof CLOSED> = {
       if (e.conversation) location.assign(e.conversation);
       else sayMissing(e, "conversation page");
     }),
-  "open-link": () => withEntry((e) => openLinks(e.links, e.files, e.machine)),
+  "open-link": () =>
+    withEntry((e) =>
+      openLinks(e.links, savedOpenFiles() ? e.files : [], e.machine),
+    ),
   forget: () =>
     withEntry((e) => {
       const button = buttonOf(e.id, "forget");

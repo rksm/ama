@@ -113,6 +113,11 @@ test("only files whose path appears in the input stay, as written", () => {
   // An answer without files, as when config.yaml turns them off.
   const { files: _, ...withoutFiles } = summary;
   expect(checkAgentSummary(withoutFiles, input).files).toEqual([]);
+  // At most five.
+  const six = ["a.md", "b.md", "c.md", "d.md", "e.md", "f.md"];
+  expect(
+    checkAgentSummary({ ...summary, files: six }, six.join(" ")).files,
+  ).toEqual(six.slice(0, 5));
 });
 
 test("a workspace line is a non-empty string", () => {
@@ -215,6 +220,20 @@ test("summarizeAgent asks for files and keeps those on the agent's machine, as f
       '"required":["work","status","next","links","files"]',
     );
     expect(calls).toContain("- files: up to five files");
+
+    // A failed check, as over a dropped SSH connection, keeps the summary.
+    const failed = await summarizeAgent(
+      {
+        agent: { agent: "claude", pane_id: "w1:p1", cwd, agent_status: "idle" },
+        workspace: "demo",
+        text,
+        from: "transcript",
+        nameFiles: true,
+        ssh: ["sh", "-c", "exit 255"],
+      },
+      DEFAULT_CODEX,
+    );
+    expect([failed.work, failed.files]).toEqual([summary.work, []]);
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }

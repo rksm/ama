@@ -214,11 +214,16 @@ export async function post(
 }
 
 /** POSTs a JSON body and returns the JSON reply. Throws with the server's error. */
-export async function postJson<T>(url: string, body: object): Promise<T> {
+export async function postJson<T>(
+  url: string,
+  body: object,
+  signal?: AbortSignal,
+): Promise<T> {
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+    signal,
   });
   const reply = await res.json().catch(() => undefined);
   if (!res.ok)

@@ -70,9 +70,12 @@ export async function checkFiles(
  */
 export async function openFile(
   req: Request,
+  store: Store,
   targets: Target[],
   editor: string | undefined,
 ): Promise<Response> {
+  if (!store.getConfig().openFiles)
+    return errorResponse(409, "config.yaml turns open-files off");
   if (!editor) return errorResponse(409, "the server has no $EDITOR");
   const body = await req.json().catch(() => undefined);
   const target = machineOf(body, targets);

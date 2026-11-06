@@ -86,6 +86,7 @@ import { unrecorded } from "./sent.ts";
 import {
   refuseFrame,
   savedKeys,
+  savedOpenFiles,
   savedPromptMaxHeight,
   showSavedTheme,
 } from "./start.ts";
@@ -1671,13 +1672,18 @@ function conversationLinks(): Link[] {
   return [...byUrl.values()];
 }
 
+/** How long o waits for the file check: a browser opens a new tab only within about 5 s of the key press. */
+const FILE_CHECK_MS = 3000;
+
 /**
  * The files that o offers, on the agent's machine: the summary's, then
  * those that the loaded prompts and replies name, newest first, as the
- * server finds them there. A subagent's page knows no working directory, so
- * there only full paths and paths in ~ name files.
+ * server finds them there. None while config.yaml's open-files is off. A
+ * subagent's page knows no working directory, so there only full paths and
+ * paths in ~ name files.
  */
 async function conversationFiles(): Promise<string[]> {
+  if (!savedOpenFiles()) return [];
   const summary =
     closedEntry?.files ?? agentMessage?.agent?.summary?.summary.files ?? [];
   const said = messageTexts()
@@ -1688,13 +1694,17 @@ async function conversationFiles(): Promise<string[]> {
   // A saved machine's check runs over SSH.
   echo("Checking the files…", true);
   try {
-    const { files } = await postJson<{ files: string[] }>("/api/files", {
-      machine: fileMachine(),
-      cwd: closedEntry
-        ? closedEntry.cwd
-        : (agentMessage?.agent?.herdr.cwd ?? null),
-      paths,
-    });
+    const { files } = await postJson<{ files: string[] }>(
+      "/api/files",
+      {
+        machine: fileMachine(),
+        cwd: closedEntry
+          ? closedEntry.cwd
+          : (agentMessage?.agent?.herdr.cwd ?? null),
+        paths,
+      },
+      AbortSignal.timeout(FILE_CHECK_MS),
+    );
     return files;
   } finally {
     echo("");
@@ -1707,13 +1717,20 @@ const fileMachine = () => closedEntry?.machine ?? machine;
 /** o: the links and the files of the summary and the loaded conversation. */
 async function openConversationLinks(): Promise<void> {
   let files: string[] = [];
-  let none = "The loaded conversation has no link or file";
+  let failed = "";
   try {
     files = await conversationFiles();
   } catch (err) {
-    none = `Checking the files failed: ${errorText(err)}`;
+    failed = `Checking the files failed: ${errorText(err)}`;
   }
-  openLinks(conversationLinks(), files, fileMachine(), none);
+  openLinks(
+    conversationLinks(),
+    files,
+    fileMachine(),
+    "The loaded conversation has no link or file",
+  );
+  // After openLinks, whose echo would hide it.
+  if (failed) echo(failed);
 }
 
 const RUN: Run<typeof CONVERSATION> = {

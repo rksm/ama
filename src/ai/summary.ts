@@ -109,7 +109,8 @@ const WORKSPACE_SCHEMA = {
 /**
  * Codex runs until it answers, `signal` aborts it, or it times out. The
  * summary keeps the files that it names only when the agent's machine has
- * them.
+ * them. A failed check, such as a dropped SSH connection, keeps the summary
+ * without files, since Codex's answer cost the most.
  */
 export async function summarizeAgent(
   input: SummaryInput,
@@ -122,12 +123,20 @@ export async function summarizeAgent(
     await runCodex(prompt, schema, codex, signal),
     prompt,
   );
-  const files = await findFiles(
-    summary.files ?? [],
-    input.agent.cwd,
-    input.ssh,
-    signal,
-  );
+  let files: string[] = [];
+  try {
+    files = await findFiles(
+      summary.files ?? [],
+      input.agent.cwd,
+      input.ssh,
+      signal,
+    );
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    console.error(
+      `checking the files of ${input.agent.pane_id} failed: ${err}`,
+    );
+  }
   return { ...summary, files };
 }
 
@@ -198,8 +207,9 @@ ${agents.join("\n")}`;
 /**
  * Checks Codex's answer against the schema, and rejects an empty work or
  * next line. Keeps only links whose URL is a whole http(s) URL of the input,
- * so the page never shows a made-up link, and only files whose path the
- * input holds, as written there. An answer without files names none.
+ * so the page never shows a made-up link, and only the first five files
+ * whose path the input holds, as written there. An answer without files
+ * names none.
  */
 export function checkAgentSummary(
   output: unknown,
@@ -243,7 +253,7 @@ export function checkAgentSummary(
     status: o.status as Status,
     next,
     links: [...links.values()],
-    files: [...new Set(files)],
+    files: [...new Set(files)].slice(0, 5),
   };
 }
 

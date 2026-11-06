@@ -128,6 +128,7 @@ function apply(change: Change): void {
     agentPanel.setMaxHeight(view.promptMaxHeight);
     view.keys = change.config.keys;
     bindKeys(change.config.keys.overview);
+    view.openFiles = change.config.openFiles;
     configError = change.error;
   } else {
     const target = targets.get(change.target);
@@ -194,6 +195,8 @@ interface View extends Filters {
    * load and the other pages start with them (see savedKeys).
    */
   keys: Record<Page, KeyConfig> | null;
+  /** config.yaml's open-files, as the server last sent it. Kept here for the other pages (see savedOpenFiles). */
+  openFiles: boolean;
 }
 
 const DEFAULTS: View = {
@@ -204,6 +207,7 @@ const DEFAULTS: View = {
   maxWidth: null,
   promptMaxHeight: DEFAULT_PROMPT_MAX_HEIGHT,
   keys: null,
+  openFiles: true,
 };
 let view: View = { ...DEFAULTS };
 try {
@@ -1431,7 +1435,8 @@ const RUN: Run<typeof OVERVIEW> = {
   "open-link": () =>
     withAgent((r) => {
       const summary = r.agent.summary?.summary;
-      openLinks(summary?.links ?? [], summary?.files ?? [], r.target.label);
+      const files = view.openFiles ? (summary?.files ?? []) : [];
+      openLinks(summary?.links ?? [], files, r.target.label);
     }),
   conversation: () => withAgent((r) => location.assign(conversationUrl(r))),
   narrow: () => {
