@@ -120,8 +120,8 @@ function setup() {
       workspaces.push({ workspace_id: "w9", label: "new", number });
       return { workspace: "w9", tab: "w9:t1", pane: "w9:p1" };
     },
-    async createTab(target, workspace, label) {
-      calls.push(["tab", target.id, workspace, label]);
+    async createTab(target, workspace, cwd, label) {
+      calls.push(["tab", target.id, workspace, cwd, label]);
       return `${workspace}:p9`;
     },
     async renameTab(target, tab, label) {
@@ -310,7 +310,7 @@ test("only agents that the page lists can be reached", async () => {
   expect(calls).toEqual([]);
 });
 
-test("an agent starts in a new tab of a listed workspace, with config.yaml's command line", async () => {
+test("an agent starts in a new tab of a listed workspace, in its folder, with config.yaml's command line", async () => {
   const { calls, start, store } = setup();
   store.setConfig(
     {
@@ -319,38 +319,52 @@ test("an agent starts in a new tab of a listed workspace, with config.yaml's com
     },
     null,
   );
+  const dir = mkdtempSync(join(tmpdir(), "new-tab-"));
   const started = await start("local/w1/agents", {
     agent: "claude",
+    folder: dir,
     tabLabel: " review ",
   });
   expect(started).toEqual({
     status: 200,
     json: { workspace: "w1", pane: "w1:p9" },
   });
-  // An empty name, or none, leaves Herdr's.
+  // An empty name, or none, leaves Herdr's. ~ is the home folder.
   for (const tabLabel of [" ", undefined]) {
-    const res = await start("agent-1/wJ/agents", { agent: "codex", tabLabel });
+    const res = await start("local/w1/agents", {
+      agent: "codex",
+      folder: "~",
+      tabLabel,
+    });
     expect(res.status).toBe(200);
   }
   expect(calls).toEqual([
-    ["tab", "local", "w1", "review"],
+    ["tab", "local", "w1", dir, "review"],
     ["type", "local", "w1:p9", "cl"],
-    ["tab", "m1", "wJ", null],
-    ["type", "m1", "wJ:p9", "cx"],
-    ["tab", "m1", "wJ", null],
-    ["type", "m1", "wJ:p9", "cx"],
+    ["tab", "local", "w1", homedir(), null],
+    ["type", "local", "w1:p9", "cx"],
+    ["tab", "local", "w1", homedir(), null],
+    ["type", "local", "w1:p9", "cx"],
   ]);
 
   calls.length = 0;
-  expect((await start("local/wJ/agents", { agent: "pi" })).status).toBe(404);
-  expect((await start("nope/w1/agents", { agent: "pi" })).status).toBe(404);
-  expect((await start("local/w1/agents", { agent: "grok" })).status).toBe(400);
+  const pi = { agent: "pi", folder: dir };
+  expect((await start("local/wJ/agents", pi)).status).toBe(404);
+  expect((await start("nope/w1/agents", pi)).status).toBe(404);
+  expect(
+    (await start("local/w1/agents", { ...pi, agent: "grok" })).status,
+  ).toBe(400);
   expect((await start("local/w1/agents", {})).status).toBe(400);
   for (const tabLabel of ["a\nb", 7, null, "x".repeat(101)]) {
-    const res = await start("local/w1/agents", { agent: "pi", tabLabel });
+    const res = await start("local/w1/agents", { ...pi, tabLabel });
+    expect(res.status).toBe(400);
+  }
+  for (const folder of [`${dir}/missing`, "relative/path", undefined]) {
+    const res = await start("local/w1/agents", { ...pi, folder });
     expect(res.status).toBe(400);
   }
   expect(calls).toEqual([]);
+  rmSync(dir, { recursive: true });
 });
 
 test("a new workspace starts in its folder, right after the selected workspace or at the end", async () => {

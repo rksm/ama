@@ -858,7 +858,10 @@ test("the dashboard starts an agent in a new workspace, after another one or at 
     "the place at the end",
   );
 
-  const tab = await post(`/${second.workspace}/agents`, { agent: "pi" });
+  const tab = await post(`/${second.workspace}/agents`, {
+    agent: "pi",
+    folder: "~",
+  });
   expect(tab.status).toBe(200);
   const { pane } = (await tab.json()) as { pane: string };
   await waitFor(

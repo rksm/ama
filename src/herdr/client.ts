@@ -302,18 +302,20 @@ export async function createWorkspace(
 }
 
 /**
- * Creates a tab at the end of the workspace's tab bar, without focusing it,
- * and returns its pane. Herdr picks the shell's folder, as for its own new
- * tab, and without a label the tab's name.
+ * Creates a tab at the end of the workspace's tab bar, whose shell starts in
+ * `cwd`, without focusing it, and returns its pane. As for createWorkspace,
+ * the caller checks the folder. Without a label, Herdr picks the tab's name.
  */
 export async function createTab(
   target: Target,
   workspaceId: string,
+  cwd: string,
   label: string | null,
 ): Promise<string> {
   const result = expectType(
     await request(target, "tab.create", {
       workspace_id: workspaceId,
+      cwd,
       label,
       focus: false,
     }),

@@ -811,8 +811,9 @@ byId("rows").addEventListener("click", (e) => {
   if (action === "silence-workspace" && workspace) {
     return setStatus(workspaceStatusUrl(machine, workspace), "silenced");
   }
-  if (action === "new-agent" && workspace)
-    return askNewAgent(machine, workspace);
+  // The button sits in the header of its workspace's group.
+  const first = shownGroups.find((g) => g.key === group)?.rows[0];
+  if (action === "new-agent" && first) return askNewAgent(first);
   if (!pane) return;
   if (action === "open") return openPanel(machine, pane);
   if (action === "close") return askClose(machine, pane, "close");
@@ -1112,35 +1113,33 @@ let starting:
   | null = null;
 
 /**
- * Opens the Start dialog with empty names. With a folder, it asks for the
- * name and folder of a new workspace too. The first field has the focus:
- * the workspace's name, or for a new tab the tab's.
+ * Opens the Start dialog with empty names and the given folder. For a new
+ * workspace, it asks for the workspace's name too. The first field has the
+ * focus: the workspace's name, or for a new tab the tab's.
  */
 function askStart(
   start: NonNullable<typeof starting>,
   title: string,
   where: string,
-  folder: string | null,
+  folder: string,
 ): void {
   starting = start;
   byId("start-title").textContent = title;
   byId("start-where").textContent = where;
-  byId("start-workspace-field").hidden = folder === null;
-  byId("start-folder-field").hidden = folder === null;
+  byId("start-workspace-field").hidden = "workspace" in start;
   workspaceField.value = "";
   tabField.value = "";
-  folderField.value = folder ?? "";
+  folderField.value = folder;
   startDialog.showModal();
 }
 
-function askNewAgent(machine: string, workspace: string): void {
-  const info = targets.get(machine)?.info;
-  const label = info?.workspaces.find((w) => w.id === workspace)?.label;
+/** The new tab goes in the row's workspace, and starts in its agent's folder. */
+function askNewAgent(row: Row): void {
   askStart(
-    { machine, workspace },
+    { machine: row.target.id, workspace: row.agent.herdr.workspace_id },
     "Start an agent in a new tab",
-    `In workspace "${label ?? workspace}" on ${info?.label ?? machine}.`,
-    null,
+    `In workspace "${row.workspaceLabel}" on ${row.target.label}.`,
+    row.agent.herdr.cwd ?? "~",
   );
 }
 
@@ -1175,17 +1174,18 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
   const start = starting;
   if (!start || !agent || agent === "cancel") return;
   const machine = encodeURIComponent(start.machine);
+  const folder = folderField.value.trim();
   const [url, body] =
     "workspace" in start
       ? [
           `/api/workspaces/${machine}/${encodeURIComponent(start.workspace)}/agents`,
-          { agent, tabLabel: tabField.value },
+          { agent, folder, tabLabel: tabField.value },
         ]
       : [
           `/api/workspaces/${machine}`,
           {
             agent,
-            folder: folderField.value.trim(),
+            folder,
             after: start.after,
             workspaceLabel: workspaceField.value,
             tabLabel: tabField.value,
@@ -1417,7 +1417,7 @@ const RUN: Run<typeof OVERVIEW> = {
   "new-agent": () => {
     const row = selectedAgent() ?? selectedWorkspaceHeader();
     if (!row) return echo("Select an agent or a workspace header first");
-    askNewAgent(row.target.id, row.agent.herdr.workspace_id);
+    askNewAgent(row);
   },
   "new-workspace": () => askNewWorkspace(),
   close: () =>

@@ -65,6 +65,7 @@ export interface ActionClient {
   createTab(
     target: Target,
     workspaceId: string,
+    cwd: string,
     label: string | null,
   ): Promise<string>;
   renameTab(target: Target, tabId: string, label: string): Promise<void>;
@@ -440,16 +441,15 @@ function isKey(key: string): boolean {
  * into it, as Robert would. So the line may be an alias of his shell. Herdr
  * recognizes the agent once its process runs.
  *
- * - POST /api/workspaces/<machine>/<workspace>/agents {agent, tabLabel}: in
- *   a new tab of the workspace
+ * - POST /api/workspaces/<machine>/<workspace>/agents {agent, folder,
+ *   tabLabel}: in a new tab of the workspace
  * - POST /api/workspaces/<machine> {agent, folder, after, workspaceLabel,
- *   tabLabel}: in a new workspace whose shell starts in `folder`. Herdr's
- *   sidebar shows it right after workspace `after`, or at the end when
- *   `after` is null or gone.
+ *   tabLabel}: in a new workspace. Herdr's sidebar shows it right after
+ *   workspace `after`, or at the end when `after` is null or gone.
  *
- * The labels name the new tab and workspace. An empty or missing one leaves
- * Herdr's own name. Both answer {workspace, pane}. The caller has checked
- * the request.
+ * The new shell starts in `folder`. The labels name the new tab and
+ * workspace. An empty or missing one leaves Herdr's own name. Both answer
+ * {workspace, pane}. The caller has checked the request.
  */
 export async function handleStartRequest(
   req: Request,
@@ -479,20 +479,6 @@ export async function handleStartRequest(
   }
   const tab = tabLabel?.trim() || null;
 
-  const workspace = path.workspace;
-  if (workspace !== undefined) {
-    const listed = store
-      .state()
-      .targets.find((t) => t.id === target.id)
-      ?.workspaces.some((w) => w.id === workspace);
-    if (!listed) return errorResponse(404, "no such workspace");
-    return callHerdr(async () => {
-      const pane = await client.createTab(target, workspace, tab);
-      await client.typeLine(target, pane, command);
-      return { workspace, pane };
-    });
-  }
-
   const { folder, after } = body;
   if (!isFolder(folder)) {
     return errorResponse(
@@ -500,7 +486,14 @@ export async function handleStartRequest(
       "folder must be an absolute path, or ~ or a path that starts with ~/",
     );
   }
-  if (after !== null && typeof after !== "string") {
+  const workspace = path.workspace;
+  if (workspace !== undefined) {
+    const listed = store
+      .state()
+      .targets.find((t) => t.id === target.id)
+      ?.workspaces.some((w) => w.id === workspace);
+    if (!listed) return errorResponse(404, "no such workspace");
+  } else if (after !== null && typeof after !== "string") {
     return errorResponse(400, "after must be a workspace ID or null");
   }
   let cwd: string | null;
@@ -511,6 +504,14 @@ export async function handleStartRequest(
   }
   if (cwd === null) {
     return errorResponse(400, `${target.label} has no folder ${folder}`);
+  }
+
+  if (workspace !== undefined) {
+    return callHerdr(async () => {
+      const pane = await client.createTab(target, workspace, cwd, tab);
+      await client.typeLine(target, pane, command);
+      return { workspace, pane };
+    });
   }
   return callHerdr(async () => {
     const created = await client.createWorkspace(

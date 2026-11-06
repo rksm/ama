@@ -865,7 +865,7 @@ test("A starts an agent in a new workspace after the row's workspace, with the n
   expect(tabs.map((t) => t.label)).toEqual(["cxp"]);
 });
 
-test("a and a workspace header's + button start an agent in a new tab, and its row gets selected", async () => {
+test("a and a workspace header's + button start an agent in a new tab, in the folder typed in the dialog, and its row gets selected", async () => {
   const frontend = pane.idle.split(":")[0] ?? "";
   await select(agentKey(pane.idle));
   await press("a");
@@ -877,9 +877,10 @@ test("a and a workspace header's + button start an agent in a new tab, and its r
       `document.getElementById("start-workspace-field").hidden`,
     ),
   ).toBe(true);
+  // The folder is the selected agent's.
   expect(
-    await js<boolean>(`document.getElementById("start-folder-field").hidden`),
-  ).toBe(true);
+    await js<string>(`document.getElementById("start-folder").value`),
+  ).toBe("/tmp");
   expect(await js<string>("document.activeElement.id")).toBe("start-tab");
   await press("C-g");
 
@@ -889,9 +890,13 @@ test("a and a workspace header's + button start an agent in a new tab, and its r
     `document.querySelector('#rows tr.group [data-act="new-agent"][data-workspace="${frontend}"]').click()`,
   );
   await until(`document.getElementById("start-dialog").open`);
-  // The tab's name has the focus. TAB goes on to the agents' buttons, where
-  // p starts pi.
+  const folder = join(session.dir, "tab");
+  mkdirSync(folder);
+  await js(`document.getElementById("start-folder").value = "${folder}"`);
+  // The tab's name has the focus. TAB goes on to the folder and then to the
+  // agents' buttons, where p starts pi.
   await type("review");
+  await press("TAB");
   await press("TAB");
   await press("p");
   const others = Object.values(pane).map(agentKey);
@@ -912,6 +917,10 @@ test("a and a workspace header's + button start an agent in a new tab, and its r
     .result as { tabs: { label: string }[] };
   expect(tabs.length).toBe(2);
   expect(tabs.map((t) => t.label)).toContain("review");
+  const shown = (await herdr("pane", "get", started)).result as {
+    pane: { cwd: string };
+  };
+  expect(shown.pane.cwd).toBe(folder);
 
   // The other checks expect the four stand-ins.
   await herdr("pane", "close", started);
