@@ -127,6 +127,36 @@ export function links(text: string): Link[] {
   return found;
 }
 
+/**
+ * The paths that a prompt or a reply may name, in order, for o: the address
+ * of each link that is not a web link, such as Codex's links to local files,
+ * each code span without spaces that holds a "/" or a ".", and each word of
+ * the text that holds a "/". Most name no file: the server keeps those that
+ * name one on the agent's machine (src/conversation/files.ts).
+ */
+export function paths(text: string): string[] {
+  const found: string[] = [];
+  const noUrl = (word: string) => word !== "" && !/\s|:\/\//.test(word);
+  for (const block of replies.parse(text, {})) {
+    for (const token of block.children ?? []) {
+      if (token.type === "link_open") {
+        const href = String(token.attrGet("href") ?? "");
+        if (!isWebLink(href)) found.push(replies.normalizeLinkText(href));
+      } else if (token.type === "code_inline") {
+        if (noUrl(token.content) && /[./]/.test(token.content))
+          found.push(token.content);
+      } else if (token.type === "text") {
+        for (const word of token.content.split(/\s+/)) {
+          // Without the marks around it, such as "(see /tmp/a.md)."
+          const path = word.replace(/^[([{<"'*_]+|[)\]}>"'*_.,;:!?]+$/g, "");
+          if (noUrl(path) && path.includes("/")) found.push(path);
+        }
+      }
+    }
+  }
+  return found;
+}
+
 /** HTML for one line of text, such as a summary line with `code`. */
 export function inline(text: string): string {
   return replies.renderInline(text);

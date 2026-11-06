@@ -1,7 +1,8 @@
 // C-g in the prompt box: the server opens the prompt in Robert's $EDITOR and
 // sends the text back once the editor exits. The editor runs on this
 // machine, wherever the browser runs. Robert's $EDITOR is emacsclient, which
-// opens the file in his running Emacs and waits for C-x #.
+// opens the file in his running Emacs and waits for C-x #. The files that o
+// offers open in it too (see files.ts).
 
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,10 +12,17 @@ import { errorMessage } from "../herdr/client.ts";
 import { errorResponse } from "./checks.ts";
 
 /**
+ * The command that runs the editor on a file. The editor is a command line,
+ * as $EDITOR is: the shell splits it into words, and the file comes last.
+ */
+export function editorCommand(editor: string, file: string): string[] {
+  return ["sh", "-c", `${editor} "$1"`, "editor", file];
+}
+
+/**
  * Writes the text to a .md file, runs the editor on it, and returns the
- * file's text once the editor exits. The editor is a command line, as
- * $EDITOR is: the shell splits it into words, and the file comes last.
- * Throws with the editor's error output when it fails.
+ * file's text once the editor exits. Throws with the editor's error output
+ * when it fails.
  */
 export async function editText(editor: string, text: string): Promise<string> {
   // In the user's runtime dir, which Robert's Emacs can read.
@@ -24,7 +32,7 @@ export async function editText(editor: string, text: string): Promise<string> {
   const file = join(dir, "prompt.md");
   try {
     await writeFile(file, text);
-    const proc = Bun.spawn(["sh", "-c", `${editor} "$1"`, "editor", file], {
+    const proc = Bun.spawn(editorCommand(editor, file), {
       stdin: "ignore",
       stdout: "ignore",
       stderr: "pipe",

@@ -283,6 +283,8 @@ test("every route with data refuses another Host", async () => {
     ["/api/agents/local/w1:p1/subagents/a1/entry?at=0", "GET"],
     ["/api/refresh", "POST"],
     ["/api/edit", "POST"],
+    ["/api/files", "POST"],
+    ["/api/files/open", "POST"],
     ["/api/closed", "GET"],
     ["/api/closed/c1", "GET"],
     ["/api/closed/c1/forget", "POST"],

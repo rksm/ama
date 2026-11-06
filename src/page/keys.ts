@@ -299,7 +299,11 @@ export const OVERVIEW = [
       STOP,
       { name: "copy-pane", label: "Copy the pane ID", keys: ["w"] },
       { name: "copy-session", label: "Copy the session ID", keys: ["W"] },
-      { name: "open-link", label: "Open the summary's link", keys: ["o"] },
+      {
+        name: "open-link",
+        label: "Open the summary's link or file",
+        keys: ["o"],
+      },
       {
         name: "conversation",
         label: "Open the agent's conversation page",
@@ -490,7 +494,7 @@ export const CONVERSATION = [
       },
       {
         name: "open-link",
-        label: "Open a link of the summary or the conversation",
+        label: "Open a link or a file of the summary or the conversation",
         keys: ["o"],
       },
     ],
@@ -585,7 +589,11 @@ export const CLOSED = [
         label: "Open the conversation, read-only",
         keys: ["v", "RET"],
       },
-      { name: "open-link", label: "Open the summary's link", keys: ["o"] },
+      {
+        name: "open-link",
+        label: "Open the summary's link or file",
+        keys: ["o"],
+      },
       { name: "forget", label: "Forget the entry", keys: ["k y"] },
     ],
   },

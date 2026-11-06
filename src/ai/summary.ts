@@ -7,6 +7,8 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { findFiles } from "../conversation/files.ts";
+import type { Ssh } from "../conversation/read.ts";
 import type { Agent } from "./transcript.ts";
 
 // "none" means no thinking. Codex rejects "minimal".
@@ -46,6 +48,12 @@ export type AgentSummary = {
   status: Status;
   next: string;
   links: Link[];
+  /**
+   * The full paths of the files that the work is about, on the agent's
+   * machine. Summaries from before files, and those that config.yaml's
+   * open-files turned off, name none.
+   */
+  files?: string[];
 };
 
 export type SummaryInput = {
@@ -56,6 +64,10 @@ export type SummaryInput = {
   from: "transcript" | "pane";
   /** The session's first prompt, when the excerpt does not hold it. */
   firstPrompt?: string | null;
+  /** Whether the summary names files, as config.yaml's open-files says. */
+  nameFiles: boolean;
+  /** The way to reach the agent's machine, which must hold those files. Null for this machine. */
+  ssh: Ssh;
 };
 
 const AGENT_SCHEMA = {
@@ -78,6 +90,15 @@ const AGENT_SCHEMA = {
   },
 };
 
+const AGENT_SCHEMA_WITH_FILES = {
+  ...AGENT_SCHEMA,
+  required: [...AGENT_SCHEMA.required, "files"],
+  properties: {
+    ...AGENT_SCHEMA.properties,
+    files: { type: "array", items: { type: "string" } },
+  },
+};
+
 const WORKSPACE_SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -85,17 +106,29 @@ const WORKSPACE_SCHEMA = {
   properties: { line: { type: "string" } },
 };
 
-/** Codex runs until it answers, `signal` aborts it, or it times out. */
+/**
+ * Codex runs until it answers, `signal` aborts it, or it times out. The
+ * summary keeps the files that it names only when the agent's machine has
+ * them.
+ */
 export async function summarizeAgent(
   input: SummaryInput,
   codex: CodexOptions,
   signal?: AbortSignal,
 ): Promise<AgentSummary> {
   const prompt = agentPrompt(input);
-  return checkAgentSummary(
-    await runCodex(prompt, AGENT_SCHEMA, codex, signal),
+  const schema = input.nameFiles ? AGENT_SCHEMA_WITH_FILES : AGENT_SCHEMA;
+  const summary = checkAgentSummary(
+    await runCodex(prompt, schema, codex, signal),
     prompt,
   );
+  const files = await findFiles(
+    summary.files ?? [],
+    input.agent.cwd,
+    input.ssh,
+    signal,
+  );
+  return { ...summary, files };
 }
 
 /** One line about a workspace, written from the summaries of its agents. */
@@ -117,7 +150,8 @@ export function agentPrompt({
   text,
   from,
   firstPrompt,
-}: SummaryInput) {
+  nameFiles,
+}: Omit<SummaryInput, "ssh">) {
   const first = firstPrompt
     ? `The session's first prompt:
 -----
@@ -137,7 +171,7 @@ Fields:
   Judge the whole task, not only the last reply. A question that Robert has not answered, or a PR that waits for his review or merge, still needs him when a side question came after it.
 - next: one or two sentences: the next step, or the question the agent waits on.
 - links: the pull requests, issues, and Linear tickets the work is about, each with a short label such as "PR #12". Copy each URL exactly as it appears below. Leave the list empty when there are none.
-
+${nameFiles ? "- files: up to five files that the work is about and that Robert may want to open, such as a draft, a plan, notes, a report, or the source file at the center of a change. Copy each path exactly as it appears below, without a line number. Leave the list empty when there are none.\n" : ""}
 Herdr state is what Herdr sees in the terminal now: working (the agent runs a turn), blocked (an approval or question dialog is open), idle or done (the agent waits for input), or unknown.
 
 Workspace: ${workspace}
@@ -164,7 +198,8 @@ ${agents.join("\n")}`;
 /**
  * Checks Codex's answer against the schema, and rejects an empty work or
  * next line. Keeps only links whose URL is a whole http(s) URL of the input,
- * so the page never shows a made-up link.
+ * so the page never shows a made-up link, and only files whose path the
+ * input holds, as written there. An answer without files names none.
  */
 export function checkAgentSummary(
   output: unknown,
@@ -198,11 +233,17 @@ export function checkAgentSummary(
       links.set(url, { label: text, url });
     }
   }
+  const files = Array.isArray(o.files)
+    ? o.files
+        .map((path) => (typeof path === "string" ? path.trim() : ""))
+        .filter((path) => path && input.includes(path))
+    : [];
   return {
     work,
     status: o.status as Status,
     next,
     links: [...links.values()],
+    files: [...new Set(files)],
   };
 }
 

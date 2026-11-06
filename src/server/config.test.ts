@@ -35,6 +35,14 @@ test("config.yaml sets prompt-max-height in percent of the window", () => {
     );
 });
 
+test("open-files turns the files of o on or off, on by default", () => {
+  expect(DEFAULT_CONFIG.openFiles).toBe(true);
+  expect(parseConfig("open-files: false\n").openFiles).toBe(false);
+  expect(() => parseConfig("open-files: no\n")).toThrow(
+    "open-files must be true or false",
+  );
+});
+
 test("a bad value, an unknown key, or a broken file is refused with each problem", () => {
   expect(() => parseConfig("max-width: 0")).toThrow("max-width must be");
   expect(() => parseConfig("max-width: wide")).toThrow('not "wide"');

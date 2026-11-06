@@ -89,7 +89,15 @@ await eachLimit(agents, CONCURRENCY, async (agent) => {
     try {
       const { firstPrompt } = transcript;
       const summary = await summarizeAgent(
-        { agent, workspace, text, from, firstPrompt },
+        {
+          agent,
+          workspace,
+          text,
+          from,
+          firstPrompt,
+          nameFiles: true,
+          ssh: target.ssh,
+        },
         { ...DEFAULT_CODEX, effort },
       );
       summaries.push({ agent, effort, summary });

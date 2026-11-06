@@ -625,6 +625,8 @@ export interface AgentJson {
   work: string | null;
   next: string | null;
   links: Link[];
+  /** The full paths of the files that the summary names, on the agent's machine. */
+  files: string[];
   lastActivity: string | null;
   stale: boolean;
   /** The agent did something after its summary ran. */
@@ -764,6 +766,7 @@ function agentJson(row: Row): AgentJson {
     work: summary?.summary.work ?? null,
     next: summary?.summary.next ?? null,
     links: webLinks(summary?.summary.links ?? []),
+    files: summary?.summary.files ?? [],
     lastActivity: iso(row.date),
     stale: row.stale,
     outdated: row.agent.outdated,

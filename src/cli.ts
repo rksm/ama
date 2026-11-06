@@ -396,6 +396,7 @@ function nextCell(agent: AgentJson): string {
     parts.unshift(`Asks: ${questions.join(" ")}`);
   }
   for (const link of agent.links) parts.push(`[${link.label}](${link.url})`);
+  for (const file of agent.files) parts.push(`\`${file}\``);
   if (agent.outdated) parts.push("(outdated)");
   if (agent.error) parts.push(`Refresh failed: ${agent.error}`);
   return parts.join(" ");
@@ -431,6 +432,7 @@ export function closedMarkdown(
         : "not summarized";
       const next = [e.next ? `${status}: ${e.next}` : status];
       for (const link of e.links) next.push(`[${link.label}](${link.url})`);
+      for (const file of e.files) next.push(`\`${file}\``);
       if (e.outdated) next.push("(outdated)");
       const row = [
         e.closedBy === "dashboard" ? `${time}, by the dashboard` : time,

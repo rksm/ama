@@ -239,6 +239,8 @@ export class Refresher {
           text,
           from: transcript.excerpt ? "transcript" : "pane",
           firstPrompt: transcript.firstPrompt,
+          nameFiles: store.getConfig().openFiles,
+          ssh: target.ssh,
         },
         codex,
         signal,

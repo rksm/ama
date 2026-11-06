@@ -91,25 +91,46 @@ export function cancel(): void {
 
 /**
  * The key "o" on every page: opens a web link in a new tab, such as a
- * summary's. With several links, the palette picks one. `none` is the echo
- * when there is no link.
+ * summary's, or a file of the agent's machine in the server's $EDITOR. With
+ * several, the palette picks one. `none` is the echo when there is none.
  */
 export function openLinks(
-  found: Link[],
-  none = "The summary has no link",
+  links: Link[],
+  files: string[],
+  machine: string,
+  none = "The summary has no link or file",
 ): void {
-  const links = webLinks(found);
-  const open = (url: string) => window.open(url, "_blank", "noopener");
-  const [first, ...more] = links;
-  if (!first) echo(none);
-  else if (!more.length) open(first.url);
-  else {
-    const entries = links.map((l) => ({
+  const entries = [
+    ...webLinks(links).map((l) => ({
       // A bare address is its own label.
       label: l.label === l.url ? l.url : `${l.label}: ${l.url}`,
-      run: () => open(l.url),
-    }));
-    openPalette(entries, "Open a link");
+      run: () => window.open(l.url, "_blank", "noopener"),
+    })),
+    ...files.map((path) => ({
+      label: path,
+      run: () => void openFile(machine, path),
+    })),
+  ];
+  const [first, ...more] = entries;
+  if (!first) echo(none);
+  else if (!more.length) first.run();
+  else openPalette(entries, "Open a link or a file");
+}
+
+/** Asks the server to open a file of the machine in its $EDITOR. */
+async function openFile(machine: string, path: string): Promise<void> {
+  echo(`Opening ${path}…`, true);
+  try {
+    const res = await fetch("/api/files/open", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ machine, path }),
+    });
+    const reply = await res.json().catch(() => undefined);
+    if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
+    echo(`Opened ${path} in the editor`);
+  } catch (err) {
+    echo(`Opening ${path} failed: ${err instanceof Error ? err.message : err}`);
   }
 }
 

@@ -42,6 +42,11 @@ export interface Config {
   /** The recommended reply of the conversation page's prompt box (see src/ai/reply.ts). */
   reply: ReplyOptions;
   /**
+   * Whether o offers the files that agents name: summaries name them, and
+   * the conversation page finds them in its messages (see src/server/files.ts).
+   */
+  openFiles: boolean;
+  /**
    * The automatic summaries: whether their switch is on when the server
    * starts, and their times in seconds. See src/server/auto.ts.
    */
@@ -67,6 +72,7 @@ export const DEFAULT_CONFIG: Config = {
   promptMaxHeight: DEFAULT_PROMPT_MAX_HEIGHT,
   summaries: { provider: "codex", ...DEFAULT_CODEX },
   reply: DEFAULT_REPLY,
+  openFiles: true,
   autoSummaries: { onAtStart: false, delay: 30, lineQuiet: 300, lineMax: 1800 },
   keys: { overview: {}, conversation: {}, closed: {} },
   focusHook: [],
@@ -112,6 +118,9 @@ export function parseConfig(text: string): Config {
       config.summaries = parseSummaries(value, problems);
     } else if (key === "reply") {
       config.reply = parseReply(value, problems);
+    } else if (key === "open-files") {
+      if (typeof value === "boolean") config.openFiles = value;
+      else problems.push("open-files must be true or false");
     } else if (key === "auto-summaries") {
       config.autoSummaries = parseAutoSummaries(value, problems);
     } else if (key === "keys") {

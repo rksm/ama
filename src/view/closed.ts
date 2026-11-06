@@ -96,6 +96,8 @@ export interface ClosedAgentJson {
   manualStatus: ManualStatus | null;
   next: string | null;
   links: Link[];
+  /** The full paths of the files that the summary names, on the agent's machine. */
+  files: string[];
   summarizedAt: string | null;
   /** The agent did something after its summary ran. */
   outdated: boolean;

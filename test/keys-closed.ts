@@ -216,7 +216,7 @@ test("w copies the resume command, or says that the entry has none", async () =>
 test("o says that an entry has no link, or lists its links in the palette", async () => {
   await press("n n");
   await press("o");
-  expect(await text("#echo")).toBe("The summary has no link");
+  expect(await text("#echo")).toBe("The summary has no link or file");
   await press("p");
   await press("o");
   expect(await isOpen("palette")).toBe(true);

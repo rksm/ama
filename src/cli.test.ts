@@ -141,6 +141,7 @@ const agentJson = (patch: Partial<AgentJson>): AgentJson => ({
   work: "Ship the | parser",
   next: "Nothing.",
   links: [],
+  files: [],
   lastActivity: "2026-11-02T11:00:00.000Z",
   stale: false,
   outdated: false,
@@ -226,6 +227,7 @@ const VIEW: AgentsJson = {
           tabLabel: "parser",
           progress: "running",
           links: [{ label: "PR 12", url: "https://github.com/o/r/pull/12" }],
+          files: ["/tmp/pr-12-comment.md"],
           outdated: true,
         }),
         agentJson({
@@ -275,7 +277,7 @@ test("Markdown shows the machines, then a table per group like the page", () => 
       "",
       "| Status | Workspace · tab | Agent | What it works on | Last activity | State and next step |",
       "|---|---|---|---|---|---|",
-      `| Working, refreshing | alpha · parser | \`storm:w1:p1\` | Ship the \\| parser | ${at("2026-11-02T11:00:00.000Z")} (1 h ago) | Nothing. [PR 12](https://github.com/o/r/pull/12) (outdated) |`,
+      `| Working, refreshing | alpha · parser | \`storm:w1:p1\` | Ship the \\| parser | ${at("2026-11-02T11:00:00.000Z")} (1 h ago) | Nothing. [PR 12](https://github.com/o/r/pull/12) \`/tmp/pr-12-comment.md\` (outdated) |`,
       `| Not summarized (unread) | alpha | \`storm:w1:p2\` (codex, reviewer) | _Review PR 12_ | ${at("2026-10-20T12:00:00.000Z")} (13 d ago, stale) | not summarized Refresh failed: codex failed |`,
     ].join("\n"),
   );
@@ -522,6 +524,7 @@ const closedJson = (patch: Partial<ClosedAgentJson>): ClosedAgentJson => ({
   manualStatus: null,
   next: null,
   links: [],
+  files: [],
   summarizedAt: null,
   outdated: false,
   lastActivity: null,
@@ -545,6 +548,7 @@ const CLOSED: ClosedAgentsJson = {
       status: "needs_you",
       next: "Merge it.",
       links: [{ label: "PR 7", url: "https://github.com/o/r/pull/7" }],
+      files: ["/home/sample/notes.org"],
       outdated: true,
       resume: null,
       conversation: null,
@@ -573,7 +577,7 @@ test("closed Markdown shows a table per day", () => {
       "",
       "| Closed | Where | Agent | What it worked on | State and next step | Resume |",
       "|---|---|---|---|---|---|",
-      "| 18:00 | agent-1 · review | claude, porter | Port the \\| page | Needs you: Merge it. [PR 7](https://github.com/o/r/pull/7) (outdated) | transcript deleted |",
+      "| 18:00 | agent-1 · review | claude, porter | Port the \\| page | Needs you: Merge it. [PR 7](https://github.com/o/r/pull/7) `/home/sample/notes.org` (outdated) | transcript deleted |",
     ].join("\n"),
   );
   // A status set by hand shows in place of the summary's, also without one.

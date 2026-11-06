@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type AgentSummary,
@@ -17,6 +18,7 @@ const summary: AgentSummary = {
   status: "needs_you",
   next: "Merge the PR.",
   links: [{ label: "PR #7", url: "https://github.com/example/app/pull/7" }],
+  files: [],
 };
 const input = "Agent:\nOpened https://github.com/example/app/pull/7.";
 
@@ -90,6 +92,29 @@ test("a link must match a whole URL of the input", () => {
   ).toEqual(links.slice(0, 3).map((l) => l.url));
 });
 
+test("only files whose path appears in the input stay, as written", () => {
+  const text =
+    "Saved the draft to `/tmp/pr-6249-comment.md` and updated WIP.org.";
+  const files = [
+    " /tmp/pr-6249-comment.md ",
+    "WIP.org",
+    // Made up: not in the input.
+    "~/.ssh/id_ed25519",
+    // A duplicate, and broken items.
+    "WIP.org",
+    "",
+    3,
+    null,
+  ];
+  expect(checkAgentSummary({ ...summary, files }, text).files).toEqual([
+    "/tmp/pr-6249-comment.md",
+    "WIP.org",
+  ]);
+  // An answer without files, as when config.yaml turns them off.
+  const { files: _, ...withoutFiles } = summary;
+  expect(checkAgentSummary(withoutFiles, input).files).toEqual([]);
+});
+
 test("a workspace line is a non-empty string", () => {
   expect(checkWorkspaceLine({ line: " Dark mode waits for a merge. " })).toBe(
     "Dark mode waits for a merge.",
@@ -138,6 +163,8 @@ test("summarizeAgent runs an isolated codex and checks its answer", async () => 
       workspace: "demo",
       text: input,
       from: "transcript",
+      nameFiles: false,
+      ssh: null,
     },
     { ...DEFAULT_CODEX, effort: "none" },
   );
@@ -149,6 +176,9 @@ test("summarizeAgent runs an isolated codex and checks its answer", async () => 
   );
   expect(calls).not.toContain("HERDR_");
   expect(calls).toContain('"enum":["needs_you","in_progress","done"]');
+  // Without files, Codex is not asked for them.
+  expect(calls).not.toContain('"files"');
+  expect(calls).not.toContain("- files:");
   expect(calls).toContain("Workspace: demo\n");
   expect(calls).toContain("Herdr state: idle\n");
   expect(calls).toContain(input);
@@ -156,6 +186,38 @@ test("summarizeAgent runs an isolated codex and checks its answer", async () => 
   const cwd = calls.match(/^cwd: (.*)$/m)?.[1] ?? "";
   expect(cwd).toContain("herdr-dashboard-codex-");
   expect(existsSync(cwd)).toBe(false);
+});
+
+test("summarizeAgent asks for files and keeps those on the agent's machine, as full paths", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "summary-files-"));
+  try {
+    await writeFile(join(cwd, "WIP.org"), "");
+    const text = "Agent:\nNotes are in WIP.org, the draft in draft.md.";
+    process.env.FAKE_CODEX_OUTPUT = JSON.stringify({
+      ...summary,
+      files: ["WIP.org", "draft.md"],
+    });
+    const result = await summarizeAgent(
+      {
+        agent: { agent: "claude", pane_id: "w1:p1", cwd, agent_status: "idle" },
+        workspace: "demo",
+        text,
+        from: "transcript",
+        nameFiles: true,
+        ssh: null,
+      },
+      DEFAULT_CODEX,
+    );
+    // draft.md is not on the machine.
+    expect(result.files).toEqual([join(cwd, "WIP.org")]);
+    const calls = await Bun.file(log).text();
+    expect(calls).toContain(
+      '"required":["work","status","next","links","files"]',
+    );
+    expect(calls).toContain("- files: up to five files");
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
 });
 
 test("summarizeWorkspace sends the agent summaries, with the model and fast mode it gets", async () => {
@@ -192,6 +254,7 @@ test("the prompt carries the first prompt and the terminal title", () => {
     workspace: "GmbH Move",
     text: "User:\nBook the notary photo test.",
     from: "transcript" as const,
+    nameFiles: true,
   };
   const withFirst = agentPrompt({
     ...input,

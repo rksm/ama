@@ -176,6 +176,7 @@ Robert's settings live in =config.yaml= in the project's root. Git tracks it, wi
 | ~reply.effort~ | an effort that the harness takes: for ~claude~ ~low~, ~medium~, ~high~, ~xhigh~, or ~max~, for ~codex~ ~none~, ~low~, ~medium~, or ~high~, for ~pi~ ~off~, ~minimal~, ~low~, ~medium~, ~high~, ~xhigh~, or ~max~ | ~medium~ | The reasoning effort. |
 | ~reply.fast~ | ~true~ or ~false~, only for ~codex~ | ~false~ | Codex's fast mode, ~service_tier=fast~, as for the summaries. |
 | ~reply.prompt~ | text | the instructions in =src/ai/reply.ts= | The instructions: the system prompt, or for ~codex~, which takes none, the start of the prompt. The message with what the dashboard knows about the agent follows them. |
+| ~open-files~ | ~true~ or ~false~ | ~true~ | Whether =o= offers the files that agents name, and opens them in =$EDITOR= (see [[*Files]]). ~false~ asks Codex for no files and checks no paths. |
 | ~auto-summaries.on-at-start~ | ~true~ or ~false~ | ~false~ | Whether the "auto" switch is on when the server starts (see [[*AI summaries]]). The server reads this key only at start. |
 | ~auto-summaries.delay~ | a whole number of seconds | ~30~ | How long after an agent starts or ends a turn its automatic summary runs (see [[*AI summaries]]). |
 | ~auto-summaries.line-quiet~ | a whole number of seconds | ~300~ | How long no automatic summary of a workspace's agents must start before its line runs. |
@@ -292,7 +293,7 @@ In the list:
 | =K=                                  | clean up the agent, then close it, after the Close dialog. On an agent that cleans up: cancel                         |
 | =C-c C-k=                            | stop the agent's turn in its agent panel, which opens                                                                 |
 | =w=, =W=                             | copy the pane ID, copy the session ID                                                                                 |
-| =o=                                  | open the summary's link. With several links, pick one in the palette                                                  |
+| =o=                                  | open the summary's link or file (see [[*Files]]). With several, pick one in the palette                               |
 | =v=                                  | open the agent's conversation page                                                                                    |
 | =C-x n s=                            | narrow: set the Workspace filter to the selected row's workspace                                                      |
 | =C-x n w=                            | widen: Machine and Workspace back to All, and no search                                                               |
@@ -353,7 +354,7 @@ The selected item is a block, as the page groups the entries: a prompt, a reply,
 | =f=                               | focus the agent in Herdr, on a subagent's page its agent. A closed agent has no pane                                                      |
 | =q=                               | back to the overview, for a closed agent to the Recently closed page, or for a subagent to its agent's page                               |
 | =s=                               | open the list of the agent's subagents, with the focus on its first row                                                                   |
-| =o=                               | open a link: the summary's first, then those of the loaded prompts and replies, newest first. With several links, pick one in the palette |
+| =o=                               | open a link or a file: the summary's first, then those of the loaded prompts and replies, newest first, the links before the files. With several, pick one in the palette |
 | =m=                               | switch the agent's model and effort in the palette                                                                                        |
 | =C-c C-k=                         | stop the agent's turn                                                                                                                     |
 | =e=                               | rewind the agent to the selected prompt, after the Rewind dialog                                                                          |
@@ -361,7 +362,7 @@ The selected item is a block, as the page groups the entries: a prompt, a reply,
 
 In the Rewind dialog, =y= confirms and =n= cancels, as in the overview's Close dialog. Cancel has the focus, so =RET= cancels too.
 
-=o= takes the links of the prompts and replies as the page links them. A Markdown link shows its text, such as "PR #12", and a bare address shows alone. The page misses a link in an older page that has not loaded yet. A subagent has no summary.
+=o= takes the links of the prompts and replies as the page links them, and the files that they name (see [[*Files]]). A Markdown link shows its text, such as "PR #12", and a bare address shows alone. The page misses a link in an older page that has not loaded yet. A subagent has no summary.
 
 =w= copies a block's text: a prompt's or a reply's markdown, the text of thinking, context, or a divider, and for a tool call its tool, its input, and its result's diff and output. On a run's header, it copies the run's blocks that show. Blank lines part the pieces. The page clips a text longer than 4,000 characters, other than a prompt or a reply, so =w= first loads it in full, as "Show all" does, and copies the whole text.
 
@@ -382,7 +383,7 @@ The selected item is an entry.
 | =/=, =C-s=                        | go to the search field                                                       |
 | =w=                               | copy the resume command                                                      |
 | =v=, =RET=                        | open the conversation, read-only                                             |
-| =o=                               | open the summary's link. With several links, pick one in the palette         |
+| =o=                               | open the summary's link or file. With several, pick one in the palette       |
 | =k= then =y=                      | Forget the entry. =k= asks in the echo area, =y= forgets, other keys keep it |
 | =g=                               | load the list again                                                          |
 | =q=                               | back to the overview                                                         |
@@ -449,10 +450,22 @@ Output per agent (JSON schema):
 - ~status~ :: ~needs_you~, ~in_progress~ or ~done~.
 - ~next~ :: one or two sentences: the next step, or the question the agent waits on.
 - ~links~ :: label and URL for PRs, issues, and Linear tickets.
+- ~files~ :: up to five paths of files that the work is about, as the input writes them. Only while ~open-files~ is on (see [[*Files]]).
 
-Keep a link only if its URL appears in the input. Drop any other link.
+Keep a link only if its URL appears in the input. Drop any other link. Keep a file only if its path appears in the input and names a file on the agent's machine, and store its full path.
 
 Output per workspace: one line. A second, cheap Codex call writes it from the agent summaries of that workspace.
+
+** Files
+
+=o= offers the files that an agent names, besides its links, and opens them in =$EDITOR=. =config.yaml='s ~open-files~ turns this off (see [[*Config file]]).
+
+- A summary names up to five files that the work is about, such as a draft, a plan, notes, a report, or the source file at the center of a change: Codex's ~files~ (see [[*AI summaries]]).
+- The conversation page also finds paths in its loaded prompts and replies: the address of each link that is not a web link, such as Codex's links to local files, each code span without spaces that holds a =/= or a =.=, and each word of the text that holds a =/=. Most of these name no file.
+- The server checks each path on the agent's machine, over SSH for a saved machine, and keeps those that name a file, as full paths. A relative path counts from the agent's working directory, and =~= is the machine's home folder. A line after a path, as in =src/main.ts:42= or =main.ts#L42=, and a =file://= in front still name the file.
+- A summary stores the full paths. The conversation page asks for its check when =o= runs, for the summary's files too, since a file may have gone since. A subagent's page knows no working directory, so there only full paths and paths in =~= name files.
+- =o= lists the links first, then the files. With one, it opens it at once. A file opens in the server's =$EDITOR=, as =C-g= opens a prompt. A saved machine's file opens as =/ssh:<SSH target>:<path>=, which Emacs reads through TRAMP. The server first checks that the file is still there, since an editor opens a missing file as a new one. emacsclient runs until Robert is done with the file, so the server answers after a second, or sooner with the editor's error.
+- With ~open-files: false~, a summary asks Codex for no files, and the server checks no paths. A summary from before keeps its files until its agent's next summary.
 
 ** Storage
 
@@ -641,6 +654,8 @@ The page:
 | POST | ~/api/workspaces/<machine>~ | ~{agent, folder, after, workspaceLabel, tabLabel}~: a new workspace in ~folder~ with ~agent~ started in it, right after workspace ~after~, or at the end when ~after~ is null. An empty or missing label leaves Herdr's name. Answers ~{workspace, pane}~; 400 when the machine has no such folder |
 | POST | ~/api/workspaces/<machine>/<workspace>/agents~ | ~{agent, tabLabel}~: a new tab in the workspace with ~agent~ started in it. Answers ~{workspace, pane}~ |
 | POST | ~/api/edit~ | ~{text}~: opens the text in the server's =$EDITOR= and answers with ~{text}~ once the editor exits, or ~{error}~ when it fails. The answer starts at once, so no browser gives up while Robert edits. 409 without =$EDITOR= |
+| POST | ~/api/files~ | ~{machine, cwd, paths}~: answers ~{files}~, the full paths of those paths that name a file on the machine, in their order, each once (see [[*Files]]). ~cwd~ is the agent's working directory, or null. It checks the first 500. ~{files: []}~ while ~open-files~ is off |
+| POST | ~/api/files/open~ | ~{machine, path}~: opens the file at the full path in the server's =$EDITOR=, a saved machine's file as =/ssh:<SSH target>:<path>=. Answers ~{file}~, the path that the editor got. 404 when the machine has no such file, 502 when the editor fails within a second, 409 without =$EDITOR= |
 | POST | ~/api/unsilence~ | ~{}~: ends every silence. Answers ~{unsilenced}~, the number of agents it unsilenced |
 | GET | ~/api/agents/<machine>/<pane>/close~ | the close target ~{agent, session, tab, workspace}~, where ~tab~ and ~workspace~ are the IDs that close with the pane or null, and for the confirmation the ~pane~, ~name~, ~work~, ~title~, ~tabLabel~, and ~workspaceLabel~ |
 | POST | ~/api/agents/<machine>/<pane>/close~ | ~{agent, session, tab, workspace}~ as the GET returned; 409 when any of them changed |
@@ -693,7 +708,7 @@ Filters, the same in the page's URL, in ~GET /api/agents~, in ~POST /api/refresh
 - ~subAgentsHidden~: the server does not track hidden sub-agents, so no view lists them.
 - ~machines~: each machine with its status, error, and next retry.
 - ~workspaces~: the workspaces of the shown agents, with their AI lines.
-- ~groups~: the page's groups, each with its label, counts, the number of unread agents (~unread~), last activity (~lastActivity~), and agents. With ~group=none~, one group without a label holds all agents. Each agent has its name, its tab label (~tabLabel~), its session reference (~session~: ~agent~, ~kind~, and ~value~, or null), the merged status, the status set by hand (~manualStatus~, or null), a pending close-and-cleanup (~cleanup~: ~{checking, error}~, or null), Herdr's state, the question that a blocked agent waits on (~question~, a ~PendingQuestion~ as in [[*Live state]], or null), how full its context is (~context~: ~{tokens, window}~, with ~window~ null when unknown, or null), whether it is unread (~unread~), work, next, links, last activity, the stale and outdated marks, the progress, and the last refresh error.
+- ~groups~: the page's groups, each with its label, counts, the number of unread agents (~unread~), last activity (~lastActivity~), and agents. With ~group=none~, one group without a label holds all agents. Each agent has its name, its tab label (~tabLabel~), its session reference (~session~: ~agent~, ~kind~, and ~value~, or null), the merged status, the status set by hand (~manualStatus~, or null), a pending close-and-cleanup (~cleanup~: ~{checking, error}~, or null), Herdr's state, the question that a blocked agent waits on (~question~, a ~PendingQuestion~ as in [[*Live state]], or null), how full its context is (~context~: ~{tokens, window}~, with ~window~ null when unknown, or null), whether it is unread (~unread~), work, next, links, the full paths of the summary's files (~files~), last activity, the stale and outdated marks, the progress, and the last refresh error.
 
 ~POST /api/refresh~ without ~wait~ answers 202 at once with the number of queued agents. With ~wait: true~, it answers when the refresh is done: its agents and its workspace lines, also those it joined from an earlier refresh. It waits at most 5 minutes. The answer is ~{queued, done, view}~, with the view for the filters in the query. It is 200 when the refresh is done and 202 with ~done: false~ when the wait ran out. The refresh goes on after the wait ends or the client leaves.
 

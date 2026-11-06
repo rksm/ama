@@ -371,6 +371,7 @@ async function entriesJson(
       manualStatus: e.manualStatus,
       next: summary?.summary.next ?? null,
       links: webLinks(summary?.summary.links ?? []),
+      files: summary?.summary.files ?? [],
       summarizedAt: iso(summary?.ranAt ?? null),
       outdated: e.outdated,
       lastActivity: iso(e.lastActivity),

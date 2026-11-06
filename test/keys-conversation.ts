@@ -949,6 +949,40 @@ test("o lists the links of the prompts and replies in the palette, newest first 
   expect(await isOpen("palette")).toBe(false);
 });
 
+test("o lists the files that the prompts and replies name after the links, and opens one in the editor", async () => {
+  const saved = await Bun.file(transcript).text();
+  const notes = join(TRANSCRIPT_DIR, "notes.md");
+  await Bun.write(notes, "The draft.\n");
+  try {
+    appendFileSync(
+      transcript,
+      reply(`Notes are in \`${notes}\`, and none in /no/such/notes.md.`),
+    );
+    await until(
+      `document.getElementById("entries").textContent.includes("Notes are in")`,
+    );
+    await press("o");
+    await until(`document.getElementById("palette").open`);
+    expect(
+      await js<string[]>(
+        `[...document.querySelectorAll("#palette-list li")].map((li) => li.textContent)`,
+      ),
+    ).toEqual([ONE, `PR #7: ${PR}`, notes]);
+    await type("notes");
+    await press("RET");
+    // The test dashboard's editor is a stand-in: sed -i s/draft/edited/.
+    await waitFor(
+      async () => (await Bun.file(notes).text()) === "The edited.\n",
+      "the edited notes",
+    );
+    await until(
+      `document.getElementById("echo").textContent === ${JSON.stringify(`Opened ${notes} in the editor`)}`,
+    );
+  } finally {
+    await Bun.write(transcript, saved);
+  }
+});
+
 test("a rewind to a prompt after a cut one keeps the page's own fold until the transcript records it", async () => {
   const saved = await Bun.file(transcript).text();
   // As in the live check: a stop before any output cut "Cut prompt.", and
@@ -1061,7 +1095,9 @@ test("a subagent's page is read-only, lists the agent's subagents, and q goes ba
   await press("t t");
   expect(await text("#echo")).toBe("A subagent has no terminal");
   await press("o");
-  expect(await text("#echo")).toBe("The loaded conversation has no link");
+  expect(await text("#echo")).toBe(
+    "The loaded conversation has no link or file",
+  );
   // No panel, so RET does nothing.
   await press("RET");
   expect(await js<boolean>(`document.getElementById("dock").hidden`)).toBe(

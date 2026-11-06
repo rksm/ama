@@ -134,7 +134,9 @@ export function isStoredSummary(value: unknown): value is StoredSummary {
     typeof v.summary?.work === "string" &&
     typeof v.summary.next === "string" &&
     STATUSES.includes(v.summary.status) &&
-    Array.isArray(v.summary.links)
+    Array.isArray(v.summary.links) &&
+    // Summaries from before files have none.
+    (v.summary.files === undefined || Array.isArray(v.summary.files))
   );
 }
 

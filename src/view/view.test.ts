@@ -506,6 +506,7 @@ test("the JSON names agents and workspaces by machine label", () => {
     work: "Some work",
     next: "Next step.",
     links: [],
+    files: [],
     lastActivity: "2026-10-23T12:00:00.000Z",
     stale: true,
     outdated: false,

@@ -1646,6 +1646,14 @@ rewindDialog.addEventListener("close", async () => {
   }
 });
 
+/** The texts of the loaded prompts and replies, oldest first. */
+function messageTexts(): string[] {
+  return [...entries.values()]
+    .filter((e) => e.kind === "prompt" || e.kind === "reply")
+    .sort((a, b) => a.at - b.at || a.n - b.n)
+    .map((e) => e.text);
+}
+
 /**
  * The links that o offers: the summary's, then those of the loaded prompts
  * and replies, newest first, each address once. A subagent has no summary.
@@ -1653,16 +1661,59 @@ rewindDialog.addEventListener("close", async () => {
 function conversationLinks(): Link[] {
   const summary =
     closedEntry?.links ?? agentMessage?.agent?.summary?.summary.links ?? [];
-  const said = [...entries.values()]
-    .filter((e) => e.kind === "prompt" || e.kind === "reply")
-    .sort((a, b) => a.at - b.at || a.n - b.n)
-    .flatMap((e) => markdown.links(e.text))
+  const said = messageTexts()
+    .flatMap((text) => markdown.links(text))
     .reverse();
   const byUrl = new Map<string, Link>();
   for (const link of [...summary, ...said]) {
     if (!byUrl.has(link.url)) byUrl.set(link.url, link);
   }
   return [...byUrl.values()];
+}
+
+/**
+ * The files that o offers, on the agent's machine: the summary's, then
+ * those that the loaded prompts and replies name, newest first, as the
+ * server finds them there. A subagent's page knows no working directory, so
+ * there only full paths and paths in ~ name files.
+ */
+async function conversationFiles(): Promise<string[]> {
+  const summary =
+    closedEntry?.files ?? agentMessage?.agent?.summary?.summary.files ?? [];
+  const said = messageTexts()
+    .flatMap((text) => markdown.paths(text))
+    .reverse();
+  const paths = [...new Set([...summary, ...said])];
+  if (!paths.length) return [];
+  // A saved machine's check runs over SSH.
+  echo("Checking the files…", true);
+  try {
+    const { files } = await postJson<{ files: string[] }>("/api/files", {
+      machine: fileMachine(),
+      cwd: closedEntry
+        ? closedEntry.cwd
+        : (agentMessage?.agent?.herdr.cwd ?? null),
+      paths,
+    });
+    return files;
+  } finally {
+    echo("");
+  }
+}
+
+/** The machine of the agent's files: a closed agent's, or the one in the URL. */
+const fileMachine = () => closedEntry?.machine ?? machine;
+
+/** o: the links and the files of the summary and the loaded conversation. */
+async function openConversationLinks(): Promise<void> {
+  let files: string[] = [];
+  let none = "The loaded conversation has no link or file";
+  try {
+    files = await conversationFiles();
+  } catch (err) {
+    none = `Checking the files failed: ${errorText(err)}`;
+  }
+  openLinks(conversationLinks(), files, fileMachine(), none);
 }
 
 const RUN: Run<typeof CONVERSATION> = {
@@ -1726,8 +1777,7 @@ const RUN: Run<typeof CONVERSATION> = {
       subagentsMenu.showPopover();
     }
   },
-  "open-link": () =>
-    openLinks(conversationLinks(), "The loaded conversation has no link"),
+  "open-link": () => void openConversationLinks(),
   model: () => void pickModel(),
   stop: () => {
     if (readOnly) echo("Only a live agent's page stops its agent");

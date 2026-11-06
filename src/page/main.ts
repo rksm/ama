@@ -1429,7 +1429,10 @@ const RUN: Run<typeof OVERVIEW> = {
       else echo("This agent has no session");
     }),
   "open-link": () =>
-    withAgent((r) => openLinks(r.agent.summary?.summary.links ?? [])),
+    withAgent((r) => {
+      const summary = r.agent.summary?.summary;
+      openLinks(summary?.links ?? [], summary?.files ?? [], r.target.label);
+    }),
   conversation: () => withAgent((r) => location.assign(conversationUrl(r))),
   narrow: () => {
     const row = selectedAgent() ?? selectedWorkspaceHeader();

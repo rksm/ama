@@ -48,6 +48,7 @@ import {
   handleSubagentRequest,
 } from "./conversation.ts";
 import { handleEditRequest } from "./edit.ts";
+import { checkFiles, openFile } from "./files.ts";
 import { follow } from "./live.ts";
 import { answerModels, switchModel } from "./models.ts";
 import { answerCommands, askProgram, type ProgramAsker } from "./programs.ts";
@@ -87,7 +88,7 @@ export interface DashboardOptions {
   configFile: string;
   /** Accept requests that `tailscale serve` forwards from this tailnet user. */
   tailnet?: Tailnet;
-  /** The command that opens a prompt for C-g, as $EDITOR (see edit.ts). Without it, C-g fails. */
+  /** The command that opens a prompt for C-g, and a file for o, as $EDITOR (see edit.ts). Without it, both fail. */
   editor?: string;
   /** Asks an agent's program for its models and commands. Tests pass a stand-in, so no agent program runs. */
   askProgram?: ProgramAsker;
@@ -326,6 +327,14 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         handleEditRequest(req, server, editor),
+      "/api/files": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        checkFiles(req, store, targets),
+      "/api/files/open": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        openFile(req, targets, editor),
       "/api/closed": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         listClosed(req, closed, store, targets),
