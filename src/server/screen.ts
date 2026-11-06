@@ -86,7 +86,9 @@ export function codexRefusal(ansi: string): string | null {
  * Claude shows its menu below a line of "▔". Its list marks the selected
  * row with "❯" and ends with "(current)". After a pick, it quotes the
  * message in lines that start with "│", up to four, and numbers its options.
- * The prompt box sits between two lines of "─", after "❯".
+ * The prompt box sits between two lines of "─", after "❯". The upper line
+ * ends with the session's title when it has one, such as a fork's:
+ * "──── Load test setup ⑂ back to load testing ─".
  */
 function readClaude(lines: Line[]): Screen | null {
   const top = lines.findLastIndex((l) => /^▔+$/.test(l.text.trim()));
@@ -114,7 +116,7 @@ function readClaude(lines: Line[]): Screen | null {
         : { text: row, part: "all" },
     };
   }
-  const rules = ruleLines(lines, /^─{20,}$/);
+  const rules = ruleLines(lines, /^─{20,}.*─$/);
   const [start, end] = rules.slice(-2);
   if (start === undefined || end === undefined) return null;
   const box = lines.slice(start + 1, end);

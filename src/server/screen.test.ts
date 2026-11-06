@@ -67,6 +67,16 @@ test("a box shows typed text, pasted lines, and paste placeholders", () => {
   );
 });
 
+test("Claude's box reads under a border with the session's title", () => {
+  // Claude 2.1.318 writes the title in the border's gray, such as a fork's.
+  const titled = fixture("claude-box-typed").replace(
+    `${"─".repeat(40)}\x1b[0m`,
+    " Load test setup ⑂ back to load testing ─\x1b[0m",
+  );
+  expect(titled).not.toEqual(fixture("claude-box-typed"));
+  expect(readScreen("claude", titled)).toEqual(box("hello"));
+});
+
 test("Codex's box ends above its footer, so a blank line inside a draft stays", () => {
   const paragraphs = fixture("codex-box-paste4").replace(
     "line two",
