@@ -36,7 +36,7 @@ test("claude: real prompts and replies, latest real time", async () => {
     excerpt: [
       "User:\nAdd a dark mode to the settings page.",
       "Agent:\nI'll look at the settings page first.",
-      // Typed while the agent worked, so queued.
+      // Typed while the agent worked, and absorbed during the turn.
       "User:\nAlso keep the colors of the logo.",
       "User:\n/review the theme toggle",
       "Agent:\nThe toggle works. PR: https://github.com/example/app/pull/7",

@@ -34,7 +34,7 @@ test("a prompt with an image", () => {
     {
       kind: "prompt",
       text: "Why does the logo look blurry?",
-      queued: false,
+      absorbed: false,
       images: [
         {
           mime: "image/png",
@@ -132,7 +132,7 @@ test("a skill call shows as /skill:, with the skill text as context", () => {
     {
       kind: "prompt",
       text: "/skill:review the header change",
-      queued: false,
+      absorbed: false,
       images: [],
       time: time(15),
     },
@@ -215,7 +215,7 @@ test("a prompt on another branch keeps its text", () => {
   const prompt: Item = {
     kind: "prompt",
     text: "Try a sharper image instead.",
-    queued: false,
+    absorbed: false,
     images: [],
     time: time(22),
   };
@@ -236,7 +236,7 @@ test("a branch summary keeps its text after the rewind", () => {
     {
       kind: "prompt",
       text: "Keep the CSS fix.",
-      queued: false,
+      absorbed: false,
       images: [],
       time: time(24),
     },

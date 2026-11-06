@@ -37,7 +37,7 @@ test("a typed prompt", () => {
     {
       kind: "prompt",
       text: "Add a retry to the upload client.",
-      queued: false,
+      absorbed: false,
       images: [],
       time: "2026-11-01T09:00:00.000Z",
     },
@@ -49,7 +49,7 @@ test("a prompt with a pasted image", () => {
     {
       kind: "prompt",
       text: "[Image #1] The button overlaps the footer.",
-      queued: false,
+      absorbed: false,
       images: [image("image/png", PNG)],
       time: "2026-11-01T09:01:00.000Z",
     },
@@ -58,16 +58,16 @@ test("a prompt with a pasted image", () => {
 
 test("a skill command shows as /name args", () => {
   expect(items("skill-command")).toMatchObject([
-    { kind: "prompt", text: "/review src/upload.ts", queued: false },
+    { kind: "prompt", text: "/review src/upload.ts", absorbed: false },
   ]);
 });
 
-test("a prompt typed while the agent works is queued", () => {
+test("a prompt that Claude took during a turn is absorbed", () => {
   expect(items("queued-prompt")).toEqual([
     {
       kind: "prompt",
       text: "Also log each retry.",
-      queued: true,
+      absorbed: true,
       images: [],
       time: "2026-11-01T09:00:18.000Z",
     },
@@ -324,7 +324,7 @@ test("a subagent's lines, all marked isSidechain, parse like the session's", () 
     {
       kind: "prompt",
       text: "Find every caller of send().",
-      queued: false,
+      absorbed: false,
       images: [],
       time: "2026-11-01T09:00:41.000Z",
     },
@@ -386,7 +386,7 @@ test("a teammate's message is its prompt, without the markup when it is one", ()
     {
       kind: "prompt",
       text: "Find every caller of send().",
-      queued: false,
+      absorbed: false,
       images: [],
       time: "2026-11-01T09:20:00.000Z",
     },
@@ -425,7 +425,7 @@ test("a prompt of several pastes around its images shows as typed", () => {
   ]);
 });
 
-test("a pasted prompt shows without its wrapper, also when queued", () => {
+test("a pasted prompt shows without its wrapper, also when absorbed", () => {
   // Claude Code wraps a long or multi-line paste, such as a prompt that the
   // dashboard sends, in <pasted_content id="…">, and turns tabs into spaces.
   const pasted =
@@ -445,7 +445,7 @@ test("a pasted prompt shows without its wrapper, also when queued", () => {
     {
       kind: "prompt",
       text: "Fix the build.\n\n- one\n    two",
-      queued: false,
+      absorbed: false,
       images: [],
       time,
     },
@@ -465,7 +465,11 @@ test("a pasted prompt shows without its wrapper, also when queued", () => {
       undefined,
     ),
   ).toMatchObject([
-    { kind: "prompt", text: "Fix the build.\n\n- one\n    two", queued: true },
+    {
+      kind: "prompt",
+      text: "Fix the build.\n\n- one\n    two",
+      absorbed: true,
+    },
   ]);
   // Typed text next to a paste joins it, as typed.
   const mixed = `Also this:\n${pasted}`;

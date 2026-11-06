@@ -253,7 +253,7 @@ function branchNode(
         1 &&
       !l.isCompactSummary &&
       !l.logicalParentUuid &&
-      items.some((i) => i.kind === "prompt" && !i.queued),
+      items.some((i) => i.kind === "prompt" && !i.absorbed),
     candidate:
       l.type === "user" &&
       !l.isCompactSummary &&
@@ -264,7 +264,7 @@ function branchNode(
     significant:
       items.some(
         (i) =>
-          (i.kind === "prompt" && !i.queued) ||
+          (i.kind === "prompt" && !i.absorbed) ||
           ["reply", "call", "result", "thinking"].includes(i.kind),
       ) ||
       l.subtype === "local_command" ||

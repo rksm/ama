@@ -46,7 +46,7 @@ test("paginated: a prompt, with the pasted image from the line before", () => {
     {
       kind: "prompt",
       text: "[Image #1] The cart badge covers the logo.",
-      queued: false,
+      absorbed: false,
       images: [image("image/png", PNG)],
       time: "2026-11-01T10:00:08.000Z",
     },
@@ -67,7 +67,7 @@ test("paginated: a prompt whose image line the reader cut names that line", () =
     {
       kind: "prompt",
       text: "[Image #1] The cart badge covers the logo.",
-      queued: false,
+      absorbed: false,
       images: [],
       time: "2026-11-01T10:00:08.000Z",
       imageLine: { at: 1234, bytes: 3_600_000, count: 1 },
@@ -360,7 +360,7 @@ test("a subagent's task from its parent is a prompt, its encrypted part marked",
     {
       kind: "prompt",
       text: "Message Type: NEW_TASK\nTask name: /root/reviewer\nSender: /root\nPayload:\n\n(encrypted)",
-      queued: false,
+      absorbed: false,
       images: [],
       time: "2026-11-01T10:00:31.500Z",
     },
@@ -404,7 +404,7 @@ test("legacy: prompts with images, replies, reasoning, and plans", () => {
     {
       kind: "prompt",
       text: "Add a coupon field to the checkout.",
-      queued: false,
+      absorbed: false,
       images: [image("image/png", PNG)],
       time: "2026-08-01T09:00:06.000Z",
     },

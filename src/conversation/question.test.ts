@@ -232,7 +232,7 @@ test("other calls and their results may follow a waiting question; its result, a
   for (const after of [
     result("toolu_1"),
     { kind: "reply", text: "Never mind.", final: true, time },
-    { kind: "prompt", text: "Yes.", queued: false, images: [], time },
+    { kind: "prompt", text: "Yes.", absorbed: false, images: [], time },
     { kind: "divider", label: "Interrupted", text: "", time },
   ] satisfies Item[]) {
     expect(pendingQuestion("claude", [ask, after])).toBeNull();

@@ -23,7 +23,7 @@ const prompt = (): Entry => ({
   ...place(),
   kind: "prompt",
   text: "Do it",
-  queued: false,
+  absorbed: false,
   images: [],
 });
 const reply = (): Entry => ({

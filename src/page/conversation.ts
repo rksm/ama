@@ -654,11 +654,16 @@ function entryNode(entry: EntryBlock["entry"]): HTMLElement {
   switch (entry.kind) {
     case "prompt": {
       const node = el("article", "prompt");
-      const queued = entry.queued
-        ? [tag("queued", "Typed while the agent worked")]
+      const absorbed = entry.absorbed
+        ? [
+            tag(
+              "absorbed",
+              "Claude got this prompt during its turn, with a tool result, and kept working",
+            ),
+          ]
         : [];
       node.append(
-        head("Prompt", entry.time, ...queued, rewindButton(entry.at)),
+        head("Prompt", entry.time, ...absorbed, rewindButton(entry.at)),
         html("markdown", markdown.prompt(entry.text)),
         ...images(entry.images),
         ...imageLineButton(entry),

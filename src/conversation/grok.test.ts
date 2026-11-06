@@ -23,7 +23,7 @@ test("prompts, replies, and thinking", () => {
     {
       kind: "prompt",
       text: "Add a --verbose flag to the CLI.",
-      queued: false,
+      absorbed: false,
       images: [],
       time: time(2),
     },
@@ -206,7 +206,7 @@ test("without agentTimestampMs, the time comes from the line's seconds", () => {
     {
       kind: "prompt",
       text: "Thanks.",
-      queued: false,
+      absorbed: false,
       images: [],
       time: "2026-10-30T09:10:00.000Z",
     },

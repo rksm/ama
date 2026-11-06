@@ -12,13 +12,13 @@ const sent = (text: string, images: string[] = [], files: SentFile[] = []) => ({
   files,
 });
 const PNG = "data:image/png;base64,iVBORw0KGgo=";
-const prompt = (text: string, queued = false): Entry => ({
+const prompt = (text: string, absorbed = false): Entry => ({
   at: 0,
   n: 0,
   time: null,
   kind: "prompt",
   text,
-  queued,
+  absorbed,
   images: [],
 });
 const reply = (text: string): Entry => ({
@@ -129,7 +129,7 @@ test("a built-in command that Claude Code runs itself takes its sent prompt away
   expect(unrecorded([sent(typed)], [reminder])).toEqual([sent(typed)]);
 });
 
-test("a queued prompt counts too", () => {
+test("an absorbed prompt counts too", () => {
   expect(unrecorded([sent("fix it")], [prompt("fix it", true)])).toEqual([]);
 });
 

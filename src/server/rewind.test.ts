@@ -110,7 +110,7 @@ function agent(
   const entries: Entry[] = (options.prompts ?? []).map(([at, text]) => ({
     kind: "prompt",
     text,
-    queued: false,
+    absorbed: false,
     images: [],
     time: null,
     at,

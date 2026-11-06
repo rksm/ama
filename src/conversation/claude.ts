@@ -90,8 +90,11 @@ export function claudeItems(line: unknown, _previous: unknown): Item[] {
   if (e.type === "user") {
     return userItems(e, time);
   }
-  // Prompts typed while the agent works, and task notifications that arrive
-  // meanwhile, reach the agent as queued commands. No user line repeats them.
+  // Claude queues the prompts typed while the agent works, and the task
+  // notifications that arrive meanwhile. It writes this line when it gives
+  // one to the model with a tool result, within the turn ("absorbed_mid_turn"
+  // in its queue-operation line). No user line repeats them. A prompt that
+  // waits until the turn ends gets a user line instead, and starts a turn.
   if (e.type === "attachment" && e.attachment?.type === "queued_command") {
     const { prompt, commandMode, origin } = e.attachment;
     const { text, images } = textAndImages(prompt);
@@ -100,7 +103,7 @@ export function claudeItems(line: unknown, _previous: unknown): Item[] {
         {
           kind: "prompt",
           text: unwrapped(text.trim()),
-          queued: true,
+          absorbed: true,
           images,
           time,
         },
@@ -248,10 +251,10 @@ function userItems(e: Line, time: string | null): Item[] {
   } else if (text.startsWith("<command-message>")) {
     // A skill command, shown as "/name args".
     const prompt = typedCommand(text);
-    items.push({ kind: "prompt", text: prompt, queued: false, images, time });
+    items.push({ kind: "prompt", text: prompt, absorbed: false, images, time });
   } else {
     const prompt = unwrapped(text);
-    items.push({ kind: "prompt", text: prompt, queued: false, images, time });
+    items.push({ kind: "prompt", text: prompt, absorbed: false, images, time });
   }
   return items;
 }

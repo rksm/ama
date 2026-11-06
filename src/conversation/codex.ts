@@ -171,7 +171,7 @@ export function codexItems(line: unknown, previous: unknown): Item[] {
     // A message to a subagent from an agent above it, such as its task,
     // starts a turn of the subagent.
     if (p.author && p.recipient?.startsWith(`${p.author}/`)) {
-      return [{ kind: "prompt", text, queued: false, images: [], time }];
+      return [{ kind: "prompt", text, absorbed: false, images: [], time }];
     }
     const label = `Message from ${p.author ?? "an agent"}`;
     return [{ kind: "context", label, text, time }];
@@ -219,7 +219,7 @@ function eventItems(
       const text = p.message ?? "";
       const images = (p.images ?? []).flatMap((url) => imageFromUrl(url) ?? []);
       return text || images.length > 0
-        ? [{ kind: "prompt", text, queued: false, images, time }]
+        ? [{ kind: "prompt", text, absorbed: false, images, time }]
         : [];
     }
     case "agent_message":
@@ -271,7 +271,7 @@ function turnItems(
       const prompt: Item = {
         kind: "prompt",
         text,
-        queued: false,
+        absorbed: false,
         images,
         time,
       };

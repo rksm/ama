@@ -89,7 +89,7 @@ export function grokItems(line: unknown, _previous: unknown): Item[] {
         const label = text.match(/^<([a-z-]+)[\s>]/)?.[1] ?? "context";
         return [{ kind: "context", label, text, time }];
       }
-      return [{ kind: "prompt", text, queued: false, images: [], time }];
+      return [{ kind: "prompt", text, absorbed: false, images: [], time }];
     case "agent_message_chunk":
       return text ? [{ kind: "reply", text, final: true, time }] : [];
     case "agent_thought_chunk":

@@ -14,7 +14,8 @@ export type Item = { time: string | null } & (
   | {
       kind: "prompt";
       text: string;
-      queued: boolean;
+      /** The agent got the prompt during its turn and kept working (Claude only). */
+      absorbed: boolean;
       images: Image[];
       imageLine?: ImageLine;
     }
