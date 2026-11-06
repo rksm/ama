@@ -70,6 +70,13 @@ import {
   summaryKey,
 } from "./state.ts";
 
+/**
+ * The app's icon, which src/page/app.webmanifest names as /icon.svg. Chrome
+ * ignores an SVG icon in a data: URL there, and Bun gives the manifest a
+ * hashed name, so the icon needs a route of its own.
+ */
+const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#2f5fd0"/><path fill="#fff" d="M18 16h8v13h12V16h8v32h-8V35H26v13h-8z"/></svg>`;
+
 export interface DashboardOptions {
   targets: herdr.Target[];
   port: number;
@@ -217,6 +224,9 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/agents/:machine/:pane/subagents/:id": conversationPage,
       "/closed": closedPage,
       "/closed/:id": conversationPage,
+      "/icon.svg": new Response(ICON, {
+        headers: { "content-type": "image/svg+xml" },
+      }),
       "/api/state": (req, server) =>
         checkHost(req, server.port, tailnet) ?? Response.json(store.state()),
       "/api/agents": (req, server) =>

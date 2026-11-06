@@ -1,0 +1,16 @@
+{
+  "id": "/",
+  "name": "Herdr dashboard",
+  "short_name": "Herdr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["tabbed"],
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

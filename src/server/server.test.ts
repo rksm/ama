@@ -241,6 +241,23 @@ test("a refresh while config.yaml turns the summaries off gets a 409", async () 
   expect(gate.calls).toBe(0);
 });
 
+test("each page links the app manifest, and each icon that it names loads", async () => {
+  const { base, get } = setup();
+  for (const path of ["/", "/agents/local/w1:p1", "/closed"]) {
+    const html = await (await get(path)).text();
+    const link = /<link[^>]*rel="manifest"[^>]*>/.exec(html)?.[0] ?? "";
+    const href = /href="([^"]+)"/.exec(link)?.[1] ?? "";
+    const manifestUrl = new URL(href, `${base}${path}`);
+    const manifest = await (await fetch(manifestUrl)).json();
+    expect(manifest.icons.length).toBeGreaterThan(0);
+    for (const icon of manifest.icons) {
+      const response = await fetch(new URL(icon.src, manifestUrl));
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe(icon.type);
+    }
+  }
+});
+
 test("every route with data refuses another Host", async () => {
   const { base } = setup();
   for (const [path, method] of [
