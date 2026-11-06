@@ -43,6 +43,14 @@ test("open-files turns the files of o on or off, on by default", () => {
   );
 });
 
+test("open-links has the browser or the desktop open links to other sites, the browser by default", () => {
+  expect(DEFAULT_CONFIG.openLinks).toBe("browser");
+  expect(parseConfig("open-links: desktop\n").openLinks).toBe("desktop");
+  expect(() => parseConfig("open-links: firefox\n")).toThrow(
+    'open-links must be browser or desktop, not "firefox"',
+  );
+});
+
 test("a bad value, an unknown key, or a broken file is refused with each problem", () => {
   expect(() => parseConfig("max-width: 0")).toThrow("max-width must be");
   expect(() => parseConfig("max-width: wide")).toThrow('not "wide"');

@@ -5,7 +5,8 @@
 // place (the selection and the scroll position after Back), the echo area,
 // the help (?), the palette (M-x), and cancel (C-g, ESC). It adds the echo
 // area and the help to the page, so no page holds their markup. It also
-// holds openLinks, the "o" of every page. See BRIEF.org, "Keyboard".
+// holds openLinks, the "o" of every page, and opens web links, also on a
+// click, as config.yaml's open-links says. See BRIEF.org, "Keyboard".
 
 import type { Link } from "../ai/summary.ts";
 import { webLinks } from "../view/view.ts";
@@ -31,6 +32,7 @@ import {
   paletteDialog,
   paletteKey,
 } from "./palette.ts";
+import { savedLinksOnDesktop } from "./start.ts";
 
 /** What each of a page's own commands does. `arg` is the prefix argument C-u. */
 export type Run<T extends Table> = Record<
@@ -90,8 +92,8 @@ export function cancel(): void {
 }
 
 /**
- * The key "o" on every page: opens a web link in a new tab, such as a
- * summary's, or a file of the agent's machine in the server's $EDITOR. With
+ * The key "o" on every page: opens a web link, such as a summary's (see
+ * openLink), or a file of the agent's machine in the server's $EDITOR. With
  * several, the palette picks one. `none` is the echo when there is none.
  */
 export function openLinks(
@@ -104,11 +106,17 @@ export function openLinks(
     ...webLinks(links).map((l) => ({
       // A bare address is its own label.
       label: l.label === l.url ? l.url : `${l.label}: ${l.url}`,
-      run: () => window.open(l.url, "_blank", "noopener"),
+      run: () => openLink(l.url),
     })),
     ...files.map((path) => ({
       label: path,
-      run: () => void openFile(machine, path),
+      run: () =>
+        void openOnServer(
+          "/api/files/open",
+          { machine, path },
+          path,
+          `Opened ${path} in the editor`,
+        ),
     })),
   ];
   const [first, ...more] = entries;
@@ -117,20 +125,66 @@ export function openLinks(
   else openPalette(entries, "Open a link or a file");
 }
 
-/** Asks the server to open a file of the machine in its $EDITOR. */
-async function openFile(machine: string, path: string): Promise<void> {
-  echo(`Opening ${path}…`, true);
+/**
+ * Whether a web link opens with the desktop's opener on the server's
+ * machine: a link to another site, while config.yaml's open-links is
+ * "desktop". The dashboard's own links always open in the browser.
+ */
+function opensOnDesktop(url: string): boolean {
+  const target = URL.parse(url, location.href);
+  return (
+    savedLinksOnDesktop() &&
+    target !== null &&
+    target.origin !== location.origin &&
+    (target.protocol === "http:" || target.protocol === "https:")
+  );
+}
+
+/** Opens a web link in a new tab, or with the desktop's opener (see opensOnDesktop). */
+function openLink(url: string): void {
+  if (!opensOnDesktop(url)) window.open(url, "_blank", "noopener");
+  else
+    void openOnServer(
+      "/api/links/open",
+      { url },
+      url,
+      `Opened ${url} on the desktop`,
+    );
+}
+
+// A click on a link goes the same way as o, also with a modifier key or the
+// middle button.
+for (const type of ["click", "auxclick"]) {
+  document.addEventListener(type, (e) => {
+    const link = e.target instanceof Element && e.target.closest("a[href]");
+    const button = e instanceof MouseEvent ? e.button : -1;
+    if (!(link instanceof HTMLAnchorElement) || button < 0 || button > 1)
+      return;
+    if (!opensOnDesktop(link.href)) return;
+    e.preventDefault();
+    openLink(link.href);
+  });
+}
+
+/** Asks the server to open something, and says in the echo area how it went. */
+async function openOnServer(
+  route: string,
+  body: object,
+  what: string,
+  opened: string,
+): Promise<void> {
+  echo(`Opening ${what}…`, true);
   try {
-    const res = await fetch("/api/files/open", {
+    const res = await fetch(route, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ machine, path }),
+      body: JSON.stringify(body),
     });
     const reply = await res.json().catch(() => undefined);
     if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
-    echo(`Opened ${path} in the editor`);
+    echo(opened);
   } catch (err) {
-    echo(`Opening ${path} failed: ${err instanceof Error ? err.message : err}`);
+    echo(`Opening ${what} failed: ${err instanceof Error ? err.message : err}`);
   }
 }
 

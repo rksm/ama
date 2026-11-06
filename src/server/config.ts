@@ -33,6 +33,12 @@ import { DEFAULT_PROMPT_MAX_HEIGHT } from "../page/start.ts";
 /** Who writes the AI summaries. "none" turns them off. More providers will come. */
 export const PROVIDERS = ["codex", "none"] as const;
 
+/**
+ * Who opens a link to another site: the page's browser, or the desktop's
+ * opener on the server's machine, such as xdg-open (see src/server/links.ts).
+ */
+export const LINK_OPENERS = ["browser", "desktop"] as const;
+
 export interface Config {
   /** The widest the overview and the closed page get, in pixels. Null uses the full window. */
   maxWidth: number | null;
@@ -46,6 +52,8 @@ export interface Config {
    * the conversation page finds them in its messages (see src/server/files.ts).
    */
   openFiles: boolean;
+  /** Who opens a link to another site. The dashboard's own links stay in the browser. */
+  openLinks: (typeof LINK_OPENERS)[number];
   /**
    * The automatic summaries: whether their switch is on when the server
    * starts, and their times in seconds. See src/server/auto.ts.
@@ -73,6 +81,7 @@ export const DEFAULT_CONFIG: Config = {
   summaries: { provider: "codex", ...DEFAULT_CODEX },
   reply: DEFAULT_REPLY,
   openFiles: true,
+  openLinks: "browser",
   autoSummaries: { onAtStart: false, delay: 30, lineQuiet: 300, lineMax: 1800 },
   keys: { overview: {}, conversation: {}, closed: {} },
   focusHook: [],
@@ -121,6 +130,12 @@ export function parseConfig(text: string): Config {
     } else if (key === "open-files") {
       if (typeof value === "boolean") config.openFiles = value;
       else problems.push("open-files must be true or false");
+    } else if (key === "open-links") {
+      if (LINK_OPENERS.includes(value)) config.openLinks = value;
+      else
+        problems.push(
+          `open-links must be ${LINK_OPENERS.join(" or ")}, not ${JSON.stringify(value)}`,
+        );
     } else if (key === "auto-summaries") {
       config.autoSummaries = parseAutoSummaries(value, problems);
     } else if (key === "keys") {

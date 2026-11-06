@@ -920,6 +920,47 @@ test("config.yaml's keys rebind the overview without a reload", async () => {
   await waitFor(() => moves("n"), "n to move the selection again");
 });
 
+test("config.yaml's open-links: desktop has the server open a link to another site, and the dashboard's own links stay with the browser", async () => {
+  const opened = () => Bun.file(join(session.dir, "opened")).text();
+  const setting = () =>
+    js<unknown>(
+      `JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}").openLinks`,
+    );
+  // A link to another site, as a summary shows one, and one of the dashboard.
+  await js(`document.body.insertAdjacentHTML("beforeend",
+    '<a id="away" href="https://example.com/pull/1" target="_blank">PR</a><a id="home" href="/closed">closed</a>')`);
+  await Bun.write(CONFIG_FILE, `${AGENT_COMMANDS}open-links: desktop\n`);
+  try {
+    await waitFor(async () => (await setting()) === "desktop", "open-links");
+    await js(`document.getElementById("away").click()`);
+    await waitFor(
+      async () => (await opened()) === "https://example.com/pull/1\n",
+      "the opener to get the link",
+    );
+    expect(await text("#echo")).toBe(
+      "Opened https://example.com/pull/1 on the desktop",
+    );
+    // The middle button goes the same way.
+    await js(`document.getElementById("away").dispatchEvent(
+      new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }))`);
+    await waitFor(
+      async () => (await opened()).split("\n").length === 3,
+      "the opener to get the link again",
+    );
+    // The window listener runs after the page's, and keeps the page here.
+    const kept = await js<boolean>(`(() => {
+      let prevented;
+      addEventListener("click", (e) => { prevented = e.defaultPrevented; e.preventDefault(); }, { once: true });
+      document.getElementById("home").click();
+      return prevented;
+    })()`);
+    expect(kept).toBe(false);
+  } finally {
+    await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
+  }
+  await waitFor(async () => (await setting()) === "browser", "open-links");
+});
+
 // Sets statuses by hand, so it runs after the tests that expect none. It
 // ends the silences again: the last test expects all four stand-ins.
 test("a group header shows Herdr's blocked and working in badges, and its counts leave them out", async () => {

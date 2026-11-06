@@ -49,6 +49,7 @@ import {
 } from "./conversation.ts";
 import { handleEditRequest } from "./edit.ts";
 import { checkFiles, openFile } from "./files.ts";
+import { openLink } from "./links.ts";
 import { follow } from "./live.ts";
 import { answerModels, switchModel } from "./models.ts";
 import { answerCommands, askProgram, type ProgramAsker } from "./programs.ts";
@@ -90,6 +91,12 @@ export interface DashboardOptions {
   tailnet?: Tailnet;
   /** The command that opens a prompt for C-g, and a file for o, as $EDITOR (see edit.ts). Without it, both fail. */
   editor?: string;
+  /**
+   * The desktop's opener for config.yaml's open-links: desktop, such as
+   * ["xdg-open"], which takes the URL as its last argument (see links.ts).
+   * Tests pass a stand-in, so no browser opens. Without it, such links fail.
+   */
+  opener?: string[];
   /** Asks an agent's program for its models and commands. Tests pass a stand-in, so no agent program runs. */
   askProgram?: ProgramAsker;
   /** Writes a recommended reply with Claude. Tests pass a stand-in, so no Claude runs. */
@@ -139,6 +146,7 @@ export async function startDashboard(options: DashboardOptions) {
     save,
     closed,
     editor: options.editor,
+    opener: options.opener,
     askProgram: options.askProgram,
     writeReply: options.writeReply,
   });
@@ -179,6 +187,7 @@ export interface ServeOptions {
   closed: ClosedList;
   waitMs?: number;
   editor?: string;
+  opener?: string[];
   askProgram?: ProgramAsker;
   writeReply?: ReplyWriter;
 }
@@ -201,6 +210,7 @@ export function serve(options: ServeOptions): Server<undefined> {
     save,
     closed,
     editor,
+    opener,
   } = options;
   const waitMs = options.waitMs ?? WAIT_MS;
   const ask = options.askProgram ?? askProgram;
@@ -335,6 +345,10 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         openFile(req, store, targets, editor),
+      "/api/links/open": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        openLink(req, store, opener),
       "/api/closed": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         listClosed(req, closed, store, targets),

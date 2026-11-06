@@ -61,6 +61,13 @@ reply:
 # reads. false asks for no files and checks no paths.
 open-files: true
 
+# Who opens a link to another site, such as a summary's PR: browser opens it
+# in the page's browser, desktop has the server open it with the desktop's
+# default, xdg-open on Linux and open on macOS. That runs on the server's
+# machine, also when the page runs on another one. The dashboard's own links
+# always open in the browser.
+open-links: browser
+
 # The automatic summaries, while the overview's "auto" switch is on. Times
 # in whole seconds. Each wait takes them as they are when it starts.
 auto-summaries:

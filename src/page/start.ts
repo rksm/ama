@@ -1,7 +1,7 @@
 // What every page does first: it refuses to run in a frame, and it shows the
 // theme that the overview saved. The overview and the closed page also share
 // config.yaml's width, the overview and the conversation page its prompt
-// height, and every page its keys and its open-files.
+// height, and every page its keys, its open-files, and its open-links.
 
 import type { KeyConfig, Page } from "./keys.ts";
 
@@ -77,12 +77,22 @@ export function savedOpenFiles(): boolean {
   return savedView().openFiles !== false;
 }
 
+/**
+ * config.yaml's open-links, as the overview saw it last: whether a link to
+ * another site opens with the desktop's opener on the server's machine. Off
+ * by default.
+ */
+export function savedLinksOnDesktop(): boolean {
+  return savedView().openLinks === "desktop";
+}
+
 function savedView(): {
   theme?: unknown;
   maxWidth?: unknown;
   promptMaxHeight?: unknown;
   keys?: unknown;
   openFiles?: unknown;
+  openLinks?: unknown;
 } {
   try {
     return JSON.parse(localStorage.getItem(SAVED_VIEW) ?? "{}") ?? {};

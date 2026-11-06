@@ -65,6 +65,8 @@ const dashboard = await startDashboard({
   configFile,
   tailnet,
   editor: env.EDITOR,
+  // The desktop's default for a URL, for config.yaml's open-links: desktop.
+  opener: process.platform === "darwin" ? ["open"] : ["xdg-open"],
 });
 console.log(
   `herdr-dashboard: ${dashboard.url} (${targets.map((t) => t.label).join(", ")})`,

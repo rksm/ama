@@ -129,6 +129,7 @@ function apply(change: Change): void {
     view.keys = change.config.keys;
     bindKeys(change.config.keys.overview);
     view.openFiles = change.config.openFiles;
+    view.openLinks = change.config.openLinks;
     configError = change.error;
   } else {
     const target = targets.get(change.target);
@@ -197,6 +198,8 @@ interface View extends Filters {
   keys: Record<Page, KeyConfig> | null;
   /** config.yaml's open-files, as the server last sent it. Kept here for the other pages (see savedOpenFiles). */
   openFiles: boolean;
+  /** config.yaml's open-links, as the server last sent it. Kept here for every page (see savedLinksOnDesktop). */
+  openLinks: string;
 }
 
 const DEFAULTS: View = {
@@ -208,6 +211,7 @@ const DEFAULTS: View = {
   promptMaxHeight: DEFAULT_PROMPT_MAX_HEIGHT,
   keys: null,
   openFiles: true,
+  openLinks: "browser",
 };
 let view: View = { ...DEFAULTS };
 try {

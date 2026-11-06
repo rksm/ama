@@ -285,6 +285,7 @@ test("every route with data refuses another Host", async () => {
     ["/api/edit", "POST"],
     ["/api/files", "POST"],
     ["/api/files/open", "POST"],
+    ["/api/links/open", "POST"],
     ["/api/closed", "GET"],
     ["/api/closed/c1", "GET"],
     ["/api/closed/c1/forget", "POST"],
