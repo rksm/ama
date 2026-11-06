@@ -44,6 +44,17 @@ test("open-files turns the files of o on or off, on by default", () => {
   );
 });
 
+test("file-opener is the desktop's opener or a command line, the desktop by default", () => {
+  expect(DEFAULT_CONFIG.fileOpener).toBe("desktop");
+  expect(parseConfig("file-opener: emacsclient -n\n").fileOpener).toBe(
+    "emacsclient -n",
+  );
+  for (const bad of ['""', "[emacsclient, -n]", "true"])
+    expect(() => parseConfig(`file-opener: ${bad}\n`)).toThrow(
+      "file-opener must be desktop or a command line",
+    );
+});
+
 test("open-links has the browser or the desktop open links to other sites, the browser by default", () => {
   expect(DEFAULT_CONFIG.openLinks).toBe("browser");
   expect(parseConfig("open-links: desktop\n").openLinks).toBe("desktop");

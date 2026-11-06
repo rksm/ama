@@ -988,7 +988,7 @@ test("o lists the links of the prompts and replies in the palette, newest first 
   expect(await isOpen("palette")).toBe(false);
 });
 
-test("o lists the files that the prompts and replies name after the links, and opens one in the editor", async () => {
+test("o lists the files that the prompts and replies name after the links, and opens one on the desktop", async () => {
   const saved = await Bun.file(transcript).text();
   const notes = join(TRANSCRIPT_DIR, "notes.md");
   await Bun.write(notes, "The draft.\n");
@@ -1009,13 +1009,14 @@ test("o lists the files that the prompts and replies name after the links, and o
     ).toEqual([ONE, `PR #7: ${PR}`, notes]);
     await type("notes");
     await press("RET");
-    // The test dashboard's editor is a stand-in: sed -i s/draft/edited/.
+    // The test dashboard's opener is a stand-in that writes down each path.
     await waitFor(
-      async () => (await Bun.file(notes).text()) === "The edited.\n",
-      "the edited notes",
+      async () =>
+        (await Bun.file(join(session.dir, "opened")).text()) === `${notes}\n`,
+      "the opener to get the notes",
     );
     await until(
-      `document.getElementById("echo").textContent === ${JSON.stringify(`Opened ${notes} in the editor`)}`,
+      `document.getElementById("echo").textContent === ${JSON.stringify(`Opened ${notes}`)}`,
     );
   } finally {
     await Bun.write(transcript, saved);

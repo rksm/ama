@@ -73,7 +73,8 @@ const dashboard = await startDashboard({
   configFile,
   tailnet,
   editor: env.EDITOR,
-  // The desktop's default for a URL, for config.yaml's open-links: desktop.
+  // The desktop's default for a URL or a file, for config.yaml's open-links
+  // and file-opener.
   opener: process.platform === "darwin" ? ["open"] : ["xdg-open"],
 });
 console.log(

@@ -93,7 +93,7 @@ export function cancel(): void {
 
 /**
  * The key "o" on every page: opens a web link, such as a summary's (see
- * openLink), or a file of the agent's machine in the server's $EDITOR. With
+ * openLink), or a file of the agent's machine with config.yaml's file-opener. With
  * several, the palette picks one. `none` is the echo when there is none.
  */
 export function openLinks(
@@ -115,7 +115,7 @@ export function openLinks(
           "/api/files/open",
           { machine, path },
           path,
-          `Opened ${path} in the editor`,
+          `Opened ${path}`,
         ),
     })),
   ];

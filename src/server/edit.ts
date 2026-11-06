@@ -1,8 +1,7 @@
 // C-g in the prompt box: the server opens the prompt in Robert's $EDITOR and
 // sends the text back once the editor exits. The editor runs on this
 // machine, wherever the browser runs. Robert's $EDITOR is emacsclient, which
-// opens the file in his running Emacs and waits for C-x #. The files that o
-// offers open in it too (see files.ts).
+// opens the file in his running Emacs and waits for C-x #.
 
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -12,11 +11,12 @@ import { errorMessage } from "../herdr/client.ts";
 import { errorResponse } from "./checks.ts";
 
 /**
- * The command that runs the editor on a file. The editor is a command line,
- * as $EDITOR is: the shell splits it into words, and the file comes last.
+ * The command that runs the editor, without the file, which comes as its
+ * last argument. The editor is a command line, as $EDITOR is: the shell
+ * splits it into words. config.yaml's file-opener is one too.
  */
-export function editorCommand(editor: string, file: string): string[] {
-  return ["sh", "-c", `${editor} "$1"`, "editor", file];
+export function editorCommand(editor: string): string[] {
+  return ["sh", "-c", `${editor} "$1"`, "editor"];
 }
 
 /**
@@ -32,7 +32,7 @@ export async function editText(editor: string, text: string): Promise<string> {
   const file = join(dir, "prompt.md");
   try {
     await writeFile(file, text);
-    const proc = Bun.spawn(editorCommand(editor, file), {
+    const proc = Bun.spawn([...editorCommand(editor), file], {
       stdin: "ignore",
       stdout: "ignore",
       stderr: "pipe",

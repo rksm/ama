@@ -1,7 +1,7 @@
 // The files that o offers besides the links (see BRIEF.org, "Files"): the
 // check of the paths that the conversation page finds in its messages, and
-// the opening of a file in the server's $EDITOR. A summary's files come
-// checked from src/ai/summary.ts.
+// the opening of a file with config.yaml's file-opener. A summary's files
+// come checked from src/ai/summary.ts.
 
 import { findFiles } from "../conversation/files.ts";
 import { errorMessage, type Target } from "../herdr/client.ts";
@@ -9,13 +9,11 @@ import { sshTarget } from "../herdr/targets.ts";
 import { findMachine } from "../view/view.ts";
 import { errorResponse } from "./checks.ts";
 import { editorCommand } from "./edit.ts";
+import { runOpener } from "./links.ts";
 import type { Store } from "./state.ts";
 
 /** The most paths that one check takes. The page sends the newest first. */
 const MAX_PATHS = 500;
-
-/** How long an open waits for the editor to fail. */
-const EARLY_MS = 1000;
 
 /** The target that a request's `machine` names, by its ID or its label. */
 function machineOf(body: unknown, targets: Target[]): Target | undefined {
@@ -63,20 +61,18 @@ export async function checkFiles(
 
 /**
  * POST /api/files/open `{machine, path}`: opens the file at the full path
- * in the server's $EDITOR, as C-g opens a prompt. A remote machine's file
- * opens as /ssh:<SSH target>:<path>, which Emacs reads through TRAMP. An
- * editor such as emacsclient runs until Robert is done with the file, so
- * the answer waits only for an early failure, such as no running Emacs.
+ * with config.yaml's file-opener. A command line gets a remote machine's
+ * file as /ssh:<SSH target>:<path>, which Emacs reads through TRAMP. The
+ * desktop's opener, such as xdg-open, opens only this machine's files.
  */
 export async function openFile(
   req: Request,
   store: Store,
   targets: Target[],
-  editor: string | undefined,
+  opener: string[] | undefined,
 ): Promise<Response> {
-  if (!store.getConfig().openFiles)
-    return errorResponse(409, "config.yaml turns open-files off");
-  if (!editor) return errorResponse(409, "the server has no $EDITOR");
+  const { openFiles, fileOpener } = store.getConfig();
+  if (!openFiles) return errorResponse(409, "config.yaml turns open-files off");
   const body = await req.json().catch(() => undefined);
   const target = machineOf(body, targets);
   if (!target) return errorResponse(404, "no such machine");
@@ -84,6 +80,15 @@ export async function openFile(
   if (typeof path !== "string" || !path.startsWith("/")) {
     return errorResponse(400, "send {machine, path} with a full path");
   }
+  const desktop = fileOpener === "desktop";
+  // Each takes the file as its last argument.
+  const command = desktop ? opener : editorCommand(fileOpener);
+  if (!command) return errorResponse(409, "the server has no opener for files");
+  if (desktop && target.ssh)
+    return errorResponse(
+      409,
+      `the desktop opens only this machine's files, not those of ${target.label}. config.yaml's file-opener can name a command that does, such as emacsclient -n`,
+    );
   // The file may have gone since the check, and an editor opens a missing
   // file as a new one.
   let found: string | undefined;
@@ -95,18 +100,7 @@ export async function openFile(
   if (!found) return errorResponse(404, `${target.label} has no file ${path}`);
   const host = sshTarget(target);
   const file = host ? `/ssh:${host}:${found}` : found;
-  const proc = Bun.spawn(editorCommand(editor, file), {
-    stdin: "ignore",
-    stdout: "ignore",
-    stderr: "pipe",
-  });
-  const error = new Response(proc.stderr).text();
-  const code = await Promise.race([proc.exited, Bun.sleep(EARLY_MS)]);
-  if (typeof code === "number" && code !== 0) {
-    return errorResponse(
-      502,
-      `the editor failed: ${(await error).trim() || `exit ${code}`}`,
-    );
-  }
+  const error = await runOpener([...command, file]);
+  if (error) return errorResponse(502, `the opener failed: ${error}`);
   return Response.json({ file });
 }

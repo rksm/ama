@@ -60,6 +60,11 @@ export interface Config {
    * the conversation page finds them in its messages (see src/server/files.ts).
    */
   openFiles: boolean;
+  /**
+   * What opens such a file: "desktop", the desktop's opener, or a shell
+   * command line that takes the file as its last word, as $EDITOR does.
+   */
+  fileOpener: string;
   /** Who opens a link to another site. The dashboard's own links stay in the browser. */
   openLinks: (typeof LINK_OPENERS)[number];
   /**
@@ -94,6 +99,7 @@ export const DEFAULT_CONFIG: Config = {
   },
   reply: DEFAULT_REPLY,
   openFiles: true,
+  fileOpener: "desktop",
   openLinks: "browser",
   autoSummaries: { onAtStart: false, delay: 30, lineQuiet: 300, lineMax: 1800 },
   keys: { overview: {}, conversation: {}, closed: {} },
@@ -143,6 +149,13 @@ export function parseConfig(text: string): Config {
     } else if (key === "open-files") {
       if (typeof value === "boolean") config.openFiles = value;
       else problems.push("open-files must be true or false");
+    } else if (key === "file-opener") {
+      if (typeof value === "string" && value.trim())
+        config.fileOpener = value.trim();
+      else
+        problems.push(
+          "file-opener must be desktop or a command line, such as emacsclient -n",
+        );
     } else if (key === "open-links") {
       if (LINK_OPENERS.includes(value)) config.openLinks = value;
       else

@@ -56,65 +56,79 @@ test("POST /api/files answers with the paths that name files, unless open-files 
   expect(await off.json()).toEqual({ files: [] });
 });
 
-test("POST /api/files/open runs the editor on the file, and on a remote file's TRAMP path", async () => {
+test("POST /api/files/open runs file-opener's command line on the file, and on a remote file's TRAMP path", async () => {
+  const log = join(dir, "command.log");
   const store = new Store(7, targets);
-  const log = join(dir, "editor.log");
-  // A stand-in editor that writes down the path it gets.
-  const editor = `printf '%s\\n' >>${log}`;
+  // A stand-in command line that writes down the path it gets.
+  store.setConfig(
+    { ...DEFAULT_CONFIG, fileOpener: `printf '%s\\n' >>${log}` },
+    null,
+  );
   const file = join(dir, "WIP.org");
-  const opened = await openFile(
-    request({ machine: "storm", path: file }),
-    store,
-    targets,
-    editor,
-  );
+  const open = (body: unknown) =>
+    openFile(request(body), store, targets, undefined);
+  const opened = await open({ machine: "storm", path: file });
   expect(await opened.json()).toEqual({ file });
-  const remoteOpened = await openFile(
-    request({ machine: "agent-1", path: file }),
-    store,
-    targets,
-    editor,
-  );
+  const remoteOpened = await open({ machine: "agent-1", path: file });
   expect(await remoteOpened.json()).toEqual({
     file: `/ssh:agent-1:${file}`,
   });
   expect(await readFile(log, "utf8")).toBe(`${file}\n/ssh:agent-1:${file}\n`);
 
-  const failed = await openFile(
-    request({ machine: "storm", path: file }),
-    store,
-    targets,
-    "echo no Emacs >&2; false",
-  );
-  expect([failed.status, await failed.json()]).toEqual([
-    502,
-    { error: "the editor failed: no Emacs" },
-  ]);
   for (const [body, status] of [
     [{ machine: "storm", path: join(dir, "gone.org") }, 404],
     [{ machine: "storm", path: "WIP.org" }, 400],
     [{ machine: "nowhere", path: file }, 404],
   ] as const) {
-    const answer = await openFile(request(body), store, targets, editor);
+    const answer = await open(body);
     expect([body, answer.status]).toEqual([body, status]);
   }
-  const noEditor = await openFile(
+
+  store.setConfig(
+    { ...DEFAULT_CONFIG, fileOpener: "echo no Emacs >&2; false" },
+    null,
+  );
+  const failed = await open({ machine: "storm", path: file });
+  expect([failed.status, await failed.json()]).toEqual([
+    502,
+    { error: "the opener failed: no Emacs" },
+  ]);
+
+  store.setConfig({ ...DEFAULT_CONFIG, openFiles: false }, null);
+  const off = await open({ machine: "storm", path: file });
+  expect([off.status, await off.json()]).toEqual([
+    409,
+    { error: "config.yaml turns open-files off" },
+  ]);
+});
+
+test("POST /api/files/open opens a file of this machine with the desktop's opener by default", async () => {
+  const log = join(dir, "opener.log");
+  const store = new Store(7, targets);
+  // A stand-in for xdg-open that writes down the path it gets.
+  const opener = ["sh", "-c", 'printf "%s\\n" "$1" >>"$0"', log];
+  const file = join(dir, "WIP.org");
+  const opened = await openFile(
+    request({ machine: "storm", path: file }),
+    store,
+    targets,
+    opener,
+  );
+  expect(await opened.json()).toEqual({ file });
+  expect(await readFile(log, "utf8")).toBe(`${file}\n`);
+
+  const remote = await openFile(
+    request({ machine: "agent-1", path: file }),
+    store,
+    targets,
+    opener,
+  );
+  expect(remote.status).toBe(409);
+  const noOpener = await openFile(
     request({ machine: "storm", path: file }),
     store,
     targets,
     undefined,
   );
-  expect(noEditor.status).toBe(409);
-
-  store.setConfig({ ...DEFAULT_CONFIG, openFiles: false }, null);
-  const off = await openFile(
-    request({ machine: "storm", path: file }),
-    store,
-    targets,
-    editor,
-  );
-  expect([off.status, await off.json()]).toEqual([
-    409,
-    { error: "config.yaml turns open-files off" },
-  ]);
+  expect(noOpener.status).toBe(409);
 });

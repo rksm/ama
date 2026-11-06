@@ -80,13 +80,20 @@ reply:
     - The message can end with Robert's draft from his prompt box. The draft stays in the box, and your text goes in next to it, so never repeat or rephrase the draft. Take it as what the reply must say, and write only what it leaves out. When the draft says it all, answer with a short closing sentence.
     - Answer with the reply text only: no preamble, no quotes, no explanation.
 
-# Whether o offers the files that agents name, besides the links, and opens
-# them in the server's $EDITOR: true or false. A summary names the files
-# that the work is about, and the conversation page finds paths in its
-# loaded messages. The server keeps each that is a file on the agent's
-# machine, and opens a remote one as /ssh:<machine>:<path>, which Emacs
-# reads. false asks for no files and checks no paths.
+# Whether o offers the files that agents name, besides the links: true or
+# false. A summary names the files that the work is about, and the
+# conversation page finds paths in its loaded messages. The server keeps
+# each that is a file on the agent's machine. false asks for no files and
+# checks no paths.
 open-files: true
+
+# What opens a file for o, on the server's machine. desktop opens it with the
+# desktop's default, xdg-open on Linux and open on macOS, and opens only the
+# files of this machine. Anything else is a shell command line that gets the
+# file as its last word, as $EDITOR does, such as emacsclient -n. It gets a
+# saved machine's file as /ssh:<machine>:<path>, which Emacs reads through
+# TRAMP. The server reports only the errors of the command's first second.
+file-opener: desktop
 
 # Who opens a link to another site, such as a summary's PR: browser opens it
 # in the page's browser, desktop has the server open it with the desktop's

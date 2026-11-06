@@ -89,12 +89,13 @@ export interface DashboardOptions {
   configFile: string;
   /** Accept requests that `tailscale serve` forwards from this tailnet user. */
   tailnet?: Tailnet;
-  /** The command that opens a prompt for C-g, and a file for o, as $EDITOR (see edit.ts). Without it, both fail. */
+  /** The command that opens a prompt for C-g, as $EDITOR (see edit.ts). Without it, C-g fails. */
   editor?: string;
   /**
-   * The desktop's opener for config.yaml's open-links: desktop, such as
-   * ["xdg-open"], which takes the URL as its last argument (see links.ts).
-   * Tests pass a stand-in, so no browser opens. Without it, such links fail.
+   * The desktop's opener for config.yaml's open-links: desktop and
+   * file-opener: desktop, such as ["xdg-open"], which takes the URL or the
+   * file as its last argument (see links.ts and files.ts). Tests pass a
+   * stand-in, so no browser opens. Without it, such links and files fail.
    */
   opener?: string[];
   /** Asks an agent's program for its models and commands. Tests pass a stand-in, so no agent program runs. */
@@ -344,7 +345,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/files/open": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
-        openFile(req, store, targets, editor),
+        openFile(req, store, targets, opener),
       "/api/links/open": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
