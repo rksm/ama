@@ -73,6 +73,7 @@ import {
   moveSelection,
   openLinks,
   type Run,
+  recenter,
   select,
   selectedItem,
   shownItems,
@@ -1747,6 +1748,7 @@ const RUN: Run<typeof CONVERSATION> = {
   },
   "page-down": () => hold(() => scrollScreen(1)),
   "page-up": () => hold(() => scrollScreen(-1)),
+  recenter: () => hold(recenter),
   "scroll-down": () => scrollFromPanel(1),
   "scroll-up": () => scrollFromPanel(-1),
 

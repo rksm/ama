@@ -345,6 +345,7 @@ The selected item is a block, as the page groups the entries: a prompt, a reply,
 | =M-<=, =Home=                     | first loaded block. Older entries load as before, when the top comes into view                                                            |
 | =M->=, =End=                      | last block, and the page follows new entries again                                                                                        |
 | =C-v=, =M-v=, =PgDn=, =PgUp=      | one screen down or up                                                                                                                     |
+| =C-l=                             | scroll the selected block to the center, then the top, then the bottom, between the bar and the panel, as on the overview                 |
 | =TAB=                             | fold or unfold the selected block                                                                                                         |
 | =S-TAB=                           | Collapse all, or Expand all when all blocks are folded                                                                                    |
 | =w=                               | copy the selected block's text                                                                                                            |

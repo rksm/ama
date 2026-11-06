@@ -736,6 +736,31 @@ test("after a key move, new entries keep the selected block in view", async () =
   expect(await selectedInView()).toBe(true);
 });
 
+test("C-l scrolls the selected block to the center, the top, and the bottom between the bar and the panel, and after a move to the center again", async () => {
+  // The long reply before the prompt, and the one that the check above
+  // added at the end, give the prompt room to reach each place.
+  await selectBlock(3);
+  /** Where the selected block is between the bar and the panel, or else its top edge. */
+  const place = () =>
+    js<string>(`(() => {
+      const { top, bottom } = document.querySelector("#entries > .selected").getBoundingClientRect();
+      const barBottom = document.querySelector("header").getBoundingClientRect().bottom;
+      const dockTop = document.getElementById("dock").getBoundingClientRect().top;
+      const near = (a, b) => Math.abs(a - b) <= 1;
+      if (near((top + bottom) / 2, (barBottom + dockTop) / 2)) return "center";
+      if (near(top, barBottom)) return "top";
+      if (near(bottom, dockTop)) return "bottom";
+      return \`top at \${top}\`;
+    })()`);
+  for (const want of ["center", "top", "bottom", "center"]) {
+    await press("C-l");
+    expect(await place()).toBe(want);
+  }
+  await press("n");
+  await press("C-l");
+  expect(await place()).toBe("center");
+});
+
 test("w copies the selected block's text, and loads a clipped text in full first", async () => {
   // An earlier check added entries after the reply.
   await selectBlock(LAST);

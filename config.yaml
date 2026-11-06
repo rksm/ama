@@ -180,6 +180,7 @@ keys:
     last-block: [M->]
     page-down: [C-v]
     page-up: [M-v]
+    recenter: [C-l]
     toggle-fold: [TAB]
     toggle-fold-all: [S-TAB]
     copy-block: [w]
