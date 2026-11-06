@@ -327,6 +327,7 @@ test("Markdown shows the machines, then a table per group like the page", () => 
     question: {
       agent: "claude",
       callId: "toolu_1",
+      tool: "AskUserQuestion",
       questions: [
         question("Which auth method?", ["JWT tokens", "Session cookies"]),
         question("Anything else?", []),

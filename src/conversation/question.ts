@@ -1,8 +1,8 @@
 // The choice question that a blocked agent waits on, read from the items at
 // the end of its transcript. Claude Code's AskUserQuestion, Codex's
-// request_user_input, and Pi's questionnaire tool ask much the same: one or
-// more questions, each with options and maybe a free-text answer. See
-// docs/questions.org.
+// request_user_input and request_user_input_async, and Pi's questionnaire
+// tool ask much the same: one or more questions, each with options and maybe
+// a free-text answer. See docs/questions.org.
 //
 // The call's input is untrusted transcript data. The parsers keep a question
 // tool's input as JSON in the call item (entries.ts), and this module reads
@@ -14,16 +14,21 @@ import type { Item } from "./entries.ts";
 
 /** A choice question that an agent waits on, from its transcript. */
 export interface PendingQuestion {
-  /** The agent whose dialog asks. Its kind decides the keys that answer it. */
+  /** The agent whose dialog asks. */
   agent: "claude" | "codex" | "pi";
-  /** The tool call's ID. A new question has a new one. */
+  /**
+   * The question tool, such as AskUserQuestion. It decides the keys that
+   * answer the dialog: Codex has two tools with different dialogs.
+   */
+  tool: string;
+  /** The tool call's ID, the first one's for Codex's async questions. A new question has a new one. */
   callId: string;
   /** One or more, in the dialog's order. */
   questions: Question[];
 }
 
 export interface Question {
-  /** Codex's and Pi's ID; Claude's question text. */
+  /** Codex's and Pi's ID; the question text of Claude and of Codex's async questions. */
   id: string;
   /** The short label: Claude's and Codex's header, Pi's label, or "". */
   header: string;
@@ -37,7 +42,10 @@ export interface Question {
 
 type Fields = Record<string, unknown>;
 
-/** Each agent's question tool, and how one question of its input reads. */
+/**
+ * Each agent's question tool that waits for the answer, and how one
+ * question of its input reads. Codex's async questions follow below.
+ */
 const TOOLS: Record<
   PendingQuestion["agent"],
   { name: string; question: (q: Fields) => Question | null }
@@ -114,7 +122,8 @@ export function claudePreviews(
  * tool without its result. A prompt, a reply, or a divider after the call
  * means that the question was dropped. Other calls and their results may
  * follow it: Claude runs a call that it made next to the question, and
- * writes its result first. `agent` is the transcript's format, such as
+ * writes its result first. Without such a call, a Codex agent may wait on
+ * its async questions. `agent` is the transcript's format, such as
  * "claude", and `items` are the items at the transcript's end, in order.
  */
 export function pendingQuestion(
@@ -124,14 +133,89 @@ export function pendingQuestion(
   if (!Object.hasOwn(TOOLS, agent)) return null;
   const kind = agent as PendingQuestion["agent"];
   const tool = TOOLS[kind];
-  let call: Extract<Item, { kind: "call" }> | null = null;
+  let call: Call | null = null;
   for (const item of items) {
     if (item.kind === "call" && item.tool === tool.name) call = item;
     else if (item.kind === "result" && item.id === call?.id) call = null;
     else if (["prompt", "reply", "divider"].includes(item.kind)) call = null;
   }
-  const questions = call && questionsOf(call.input, tool.question);
-  return call && questions ? { agent: kind, callId: call.id, questions } : null;
+  // Codex's dialog of a waiting question takes the keys before its list of
+  // async questions does.
+  if (!call) return kind === "codex" ? asyncQuestions(items) : null;
+  const questions = questionsOf(call.input, tool.question);
+  return questions
+    ? { agent: kind, tool: tool.name, callId: call.id, questions }
+    : null;
+}
+
+type Call = Extract<Item, { kind: "call" }>;
+
+/**
+ * The questions of Codex's request_user_input_async calls that wait for an
+ * answer, in the order that Codex lists them. The agent goes on working
+ * after it asks, and Codex keeps each question under its prompt box until
+ * an answer (its result, see codex.ts) or the turn's end. A final reply or
+ * a divider ends the turn. A prompt starts a new turn, or steers this one,
+ * which keeps the questions. The two look alike, so a prompt drops them
+ * all: a form that misses a question is better than one whose keys answer
+ * another one. For the same reason, a question that does not fit drops the
+ * others.
+ */
+function asyncQuestions(items: Item[]): PendingQuestion | null {
+  let calls: Call[] = [];
+  for (const item of items) {
+    if (item.kind === "call" && item.tool === ASYNC_TOOL) calls.push(item);
+    else if (item.kind === "result") {
+      calls = calls.filter((call) => call.id !== item.id);
+    } else if (
+      item.kind === "prompt" ||
+      item.kind === "divider" ||
+      (item.kind === "reply" && item.final)
+    ) {
+      calls = [];
+    }
+  }
+  const questions: Question[] = [];
+  for (const call of calls) {
+    // codex.ts makes one call per question.
+    const [question] = questionsOf(call.input, asyncQuestion) ?? [];
+    if (!question) return null;
+    questions.push(question);
+  }
+  const [first] = calls;
+  return first
+    ? { agent: "codex", tool: ASYNC_TOOL, callId: first.id, questions }
+    : null;
+}
+
+const ASYNC_TOOL = "request_user_input_async";
+
+/**
+ * One question of Codex's request_user_input_async: a title and maybe
+ * options as plain text. Codex always offers a free-text answer. It drops
+ * an option above 512 bytes from its list, which would shift the numbers,
+ * so such a question gives no form.
+ * lessismore: the keys pick by digit, so a question with more than 9
+ * options gives no form. Revisit when Codex asks with more options; in
+ * Robert's 90 calls until 2026-11-06, it used at most 3.
+ */
+function asyncQuestion(q: Fields): Question | null {
+  const options = q.options ?? [];
+  if (!isText(q.title) || !Array.isArray(options) || options.length > 9) {
+    return null;
+  }
+  const bytes = new TextEncoder();
+  const fits = (o: unknown): o is string =>
+    isText(o) && bytes.encode(o).length <= 512;
+  if (!options.every(fits)) return null;
+  return {
+    id: q.title,
+    header: "",
+    question: q.title,
+    options: options.map((label) => ({ label, description: "", preview: "" })),
+    multiSelect: false,
+    other: true,
+  };
 }
 
 /** The questions of a call's JSON input, or null when one does not fit. */

@@ -498,6 +498,7 @@ test("a blocked agent's question holds until its status changes", () => {
   const question: PendingQuestion = {
     agent: "claude",
     callId: "toolu_1",
+    tool: "AskUserQuestion",
     questions: [
       {
         id: "Ship it?",

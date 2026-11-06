@@ -95,6 +95,63 @@ test("paginated: commentary is a progress note, a final answer is final", () => 
   ]);
 });
 
+test("paginated: async questions are a call each, and their answers its result", () => {
+  const rollout = lines("async-question.jsonl");
+  const id = (i: number) =>
+    JSON.stringify(["request_user_input_async", "call_demo_async", i]);
+  expect(items(rollout, "async-question")).toEqual([
+    {
+      kind: "call",
+      id: id(0),
+      tool: "request_user_input_async",
+      title: "Which auth method should the API use?",
+      input: JSON.stringify(
+        {
+          questions: [
+            {
+              title: "Which auth method should the API use?",
+              options: ["JWT tokens", "Session cookies"],
+            },
+          ],
+        },
+        null,
+        2,
+      ),
+      time: "2026-11-06T10:00:02.000Z",
+    },
+    expect.objectContaining({
+      kind: "call",
+      id: id(1),
+      title: "Which port should it listen on?",
+    }),
+  ]);
+  // Codex sends a list of answers, and its desktop app one answer alone.
+  expect(items(rollout, "async-answer")).toEqual([
+    {
+      kind: "result",
+      id: id(0),
+      output: "JWT tokens",
+      error: false,
+      diff: null,
+      images: [],
+      time: "2026-11-06T10:00:20.000Z",
+    },
+  ]);
+  expect(items(rollout, "async-answer-object")).toMatchObject([
+    { kind: "result", id: id(1), output: "8080" },
+  ]);
+  // Text around the tags makes a prompt.
+  const answer = rollout.find((l) => l.fixture === "async-answer") as {
+    payload: { item: { content: { text: string }[] } };
+  };
+  const quoted = structuredClone(answer);
+  const block = quoted.payload.item.content[0] as { text: string };
+  block.text = `Quoted: ${block.text}`;
+  expect(codexItems(quoted, undefined)).toMatchObject([
+    { kind: "prompt", text: block.text },
+  ]);
+});
+
 test("paginated: only reasoning with a summary is thinking", () => {
   expect(items(paginated, "reasoning-summary")).toMatchObject([
     {

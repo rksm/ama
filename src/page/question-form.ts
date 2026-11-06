@@ -34,7 +34,7 @@ export interface QuestionForm {
   show(question: PendingQuestion): void;
   /** Shows no question. */
   clear(): void;
-  /** Puts the focus on the current question's pick, or its first option. */
+  /** Puts the focus on the current question's pick, or its first row. */
   focus(): void;
   /** Turns the Submit button off while an answer is on its way, and after. */
   setSent(sent: boolean): void;
@@ -98,11 +98,11 @@ export function createQuestionForm(options: {
   }
 
   function focus(): void {
-    const page = pages()[current];
-    const input =
-      page?.querySelector<HTMLInputElement>("input.pick:checked") ??
-      page?.querySelector<HTMLInputElement>("input.pick");
-    input?.focus();
+    const picked = pages()
+      [current]?.querySelector("input.pick:checked")
+      ?.closest(".option");
+    const all = rows();
+    (all.find((row) => row.closest(".option") === picked) ?? all[0])?.focus();
   }
 
   /** Shows question `index` and puts the focus in it. */
@@ -249,11 +249,15 @@ export function createQuestionForm(options: {
           ),
         );
         if (q.other) {
+          // Codex asks many async questions without options.
+          const [label, hint] = q.options.length
+            ? ["Other answer", "Other: type an answer"]
+            : ["Answer", "Type an answer"];
           cards.push(
             option(
               "other",
               q.options.length + 1,
-              `<input class="other-text" type="text" autocomplete="off" aria-label="Other answer" placeholder="Other: type an answer" />`,
+              `<input class="other-text" type="text" autocomplete="off" aria-label="${label}" placeholder="${hint}" />`,
             ),
           );
         }

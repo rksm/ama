@@ -313,6 +313,7 @@ function ask(store: Store): void {
   store.setQuestion("local", blocked, {
     agent: "claude",
     callId: "toolu_ask",
+    tool: "AskUserQuestion",
     questions: [
       {
         id: "Echo or reverse?",

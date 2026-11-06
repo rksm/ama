@@ -152,7 +152,10 @@ export function answerSteps(
   const steps: Step[] = [];
   const keys = (...names: string[]) => steps.push({ keys: names });
   const paste = (text: string) => steps.push({ text });
-  /** The number of an option, from 1. The tools ask for at most 4 options. */
+  /**
+   * The number of an option, from 1. The tools ask for at most 4 options,
+   * and question.ts takes async questions with at most 9.
+   */
   const number = (index: number) => String(index + 1);
   const { questions } = question;
 
@@ -184,6 +187,18 @@ export function answerSteps(
       }
     }
     if (questions.length > 1 || questions[0]?.multiSelect) keys("enter");
+  } else if (question.tool === "request_user_input_async") {
+    // Codex 0.167 lists its async questions under the prompt box, closed,
+    // and Shift+Left opens them on the first one. A number picks an option
+    // and sends it as the answer, and the next question shows. A paste goes
+    // to the free-text field, with or without options, and Enter sends it.
+    keys("shift+left");
+    for (const { picks, text } of answers) {
+      if (text) {
+        paste(text);
+        keys("enter");
+      } else keys(number(picks[0] as number));
+    }
   } else if (question.agent === "codex") {
     // Codex 0.166. A number picks an option and moves on, and on the last
     // question it submits. Free text is a note on "None of the above", the

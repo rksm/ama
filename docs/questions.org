@@ -13,7 +13,7 @@ Research on 2026-11-03, with Claude Code 2.1.316, Codex 0.166, and Pi 1.5.0. The
 
 | Kind            | Claude Code                                      | Codex                                             | Pi                                                  |
 |-----------------+--------------------------------------------------+---------------------------------------------------+-----------------------------------------------------|
-| Choice question | AskUserQuestion: 1–4 questions, 2–4 options each | ~request_user_input~: 1–3 questions               | ~questionnaire~ tool (installed extension)          |
+| Choice question | AskUserQuestion: 1–4 questions, 2–4 options each | ~request_user_input~: 1–3 questions; async ones   | ~questionnaire~ tool (installed extension)          |
 | Approval        | Bash, file edits, web fetch, MCP tools, and more | command, patch, network, permissions              | none: Pi asks no approvals, the MCP approval is off |
 | Plan approval   | ExitPlanMode                                     | "Implement this plan?", a TUI screen only         | none: the plan-mode extension is not installed      |
 | Form            | MCP elicitation                                  | MCP elicitation, also used for MCP tool approvals | MCP elicitation through ~pi-mcp-adapter~            |
@@ -32,6 +32,24 @@ The choice questions have nearly the same shape in all three agents:
 
 So one form can serve all three.
 
+* Codex's async questions
+
+Research on 2026-11-06, in the source at tag ~rust-v0.167.0~ (=codex-rs/core/src/tools/handlers/request_user_input_async.rs=, =codex-rs/tui/src/bottom_pane/async_questions/=, =codex-rs/tui/src/chatwidget/questions.rs=) and in Robert's rollouts.
+
+- The input is a list of questions, each a ~title~ and maybe ~options~, as plain text. The first option is preselected. Codex always offers a free-text answer. In Robert's 90 calls until 2026-11-06, 48 questions had no options and the rest had at most 3. One call asked 2 questions.
+- The tool answers ~{"accepted":true}~ at once, and the agent goes on working. An ~AgentMessage~ item with ~delivery: "async"~ and the questions follows the call. Codex writes it to the rollout before the TUI gets it.
+- The TUI lists the questions closed under its prompt box ("? 2 questions", "shift+← to answer"), and sets the terminal title to "[ ! ] Action Required" while any wait. Herdr reports that as ~blocked~, so the agent shows ~blocked~ while it works.
+- =Shift+Left= (or =Alt+Up=) opens the list on its first question. There a digit picks an option or "Other", =Up= and =Down= move, and =RET= takes the selected option. A paste goes to the free-text field. =RET= sends the answer, and the next question shows. =C-]= skips a question without an answer, and writes nothing.
+- Each answer is a prompt of its own: ~<send_user_message_question_reply>~, then ~[{"answer", "question", "questionItemId"}]~, then the closing tag. ~questionItemId~ is ~["request_user_input_async", <item ID>, <index>]~. A running turn takes it as a steer.
+- The TUI drops all questions at the turn's end, answered or not.
+
+The dashboard (=src/conversation/codex.ts=) makes one call per question, with its ~questionItemId~ as ID, and the answer its result. A Codex agent waits on the questions without an answer after the last prompt, final reply, or divider (=src/conversation/question.ts=). A steer keeps the questions in Codex, but the dashboard cannot tell a steer from a new turn, so it drops them. A form that misses a question is better than one whose keys answer another one.
+
+Tested live on 2026-11-06 with Codex 0.167.0 on gpt-6.1-sol in the throwaway Herdr session ~hd-async-live~, with ~CODEX_HOME~ set to a copy of Robert's config with Herdr's hook only. Each question asked the agent to run ~sleep~ afterwards, so the questions waited while it worked. All answers reached Codex:
+- Two questions of one call, the first with three options, the second without. ~POST answer~ with option 3 and a text sent =Shift+Left=, =3=, the text, and =RET=.
+- One question with options, answered with a text. The paste went to its free-text field.
+- One question without options, answered in the overview's panel in Chrome: the focus started in the text field, and the text and =RET= sent it.
+
 * Where the dashboard finds the question
 
 Herdr reports only the state ~blocked~, without the question. The dashboard needs the question from somewhere else.
@@ -45,7 +63,7 @@ Herdr reports only the state ~blocked~, without the question. The dashboard need
 ** Codex
 
 - The rollout has the tool call before any dialog opens. For ~request_user_input~, its ~function_call~ holds the full questions. Rollouts of 0.128 and 0.136 show this. The 0.166 rollouts hold no example yet, but the 0.166 source shows the same: the tool runs outside code mode, and Codex writes its call before it runs it.
-- In Robert's rollouts from October and November, the model used only ~request_user_input_async~. That tool asks in a reply and does not wait, so the agent never turns blocked for it.
+- In Robert's rollouts from October and November, the model used only ~request_user_input_async~. That tool does not wait, but its questions still make the agent ~blocked~. See [[*Codex's async questions]].
 - Approval requests are never written. The waiting tool call shows what Codex wants to do. In Robert's sessions most calls are the code-mode tool ~exec~, whose input is JavaScript that calls ~tools.exec_command({cmd, …})~. So the dashboard must find the command inside the code.
 - Robert runs with ~approval_policy: "never"~ in almost all turns. Approvals are rare, questions are not.
 - Codex's ~PermissionRequest~ hook gets approvals, but before the dialog opens, and it can only allow or deny. No hook can answer a question.
@@ -83,6 +101,7 @@ The choice-question rows are verified in the source on 2026-11-04 (step 2): Clau
 - Claude Code :: A single-select question with a preview shows the previews beside the options and has no "Other" row, so the dashboard offers no free text there. One single-select question has no review tab: its answer submits. The review tab opens on "Submit answers". In a multi-select question, a digit toggles and leaves the cursor where it is. A paste on any row goes to the "Other" field and ticks it. Tab from an option row goes to the next question; from the "Other" field it goes to the Next row. The answer holds the text itself.
 - Codex :: Each question starts on option 1, and =k= wraps from there to "None of the above", the row after the options. Its digit picks it without a note, so the text needs the row. A paste there goes to the row's note, and RET takes the note and moves on. The answer is ~["None of the above", "user_note: <text>"]~. On the last question, with all others answered, the answer submits.
 - Pi :: The questionnaire has no digits, and each question starts on its first option. Several questions end on a Submit tab. The answer reads "user wrote: <text>".
+- Codex's async questions :: =Shift+Left= opens the closed list, then a digit or a paste and =RET= per question, each sent as its own answer. See [[*Codex's async questions]].
 
 The dashboard never sends the keys that drop the question or do harm:
 - Esc, in all three.

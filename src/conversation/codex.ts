@@ -6,7 +6,8 @@
 // output. The response items next to them repeat it for the model, with code
 // mode's JavaScript, so the parser skips them. Only three kinds hold what no
 // item does: the images that a script returns, messages from other agents,
-// and questions to the user (request_user_input) with their answers. Older
+// and questions to the user (request_user_input) with their answers. The
+// questions that do not wait (request_user_input_async) are items. Older
 // "legacy" rollouts have no such items. Their user_message and agent_message
 // events hold the messages, and their response items are the only record of
 // tool calls.
@@ -90,6 +91,9 @@ type TurnItem = {
   /** UserMessage and AgentMessage */
   content?: Block[];
   phase?: string;
+  /** AgentMessage: "async", with `questions`, for request_user_input_async */
+  delivery?: string;
+  questions?: unknown[];
   /** Reasoning */
   summary_text?: string[];
   /** CommandExecution */
@@ -250,6 +254,9 @@ function turnItems(
   const id = item.id ?? "";
   switch (item.type) {
     case "UserMessage": {
+      const text = textOf(item.content);
+      const answers = asyncAnswers(text, time);
+      if (answers) return answers;
       // The item names a pasted image by its path only. The line before it
       // is the prompt as the model got it, with the image data. That line
       // is often above 1 MB, and then the reader cut it, so the prompt
@@ -261,7 +268,6 @@ function turnItems(
       const before = previous?.payload;
       const images =
         pasted && before?.role === "user" ? imagesOf(before.content) : [];
-      const text = textOf(item.content);
       const prompt: Item = {
         kind: "prompt",
         text,
@@ -276,7 +282,9 @@ function turnItems(
       return [prompt];
     }
     case "AgentMessage":
-      return reply(textOf(item.content), item.phase, time);
+      return item.delivery === "async" && Array.isArray(item.questions)
+        ? asyncQuestions(id, item.questions, time)
+        : reply(textOf(item.content), item.phase, time);
     // A plan that the agent proposes in plan mode.
     case "Plan":
       return item.text
@@ -445,6 +453,67 @@ function turnItems(
 function reply(text: string, phase: string | undefined, time: Time): Item[] {
   if (!text) return [];
   return [{ kind: "reply", text, final: phase !== "commentary", time }];
+}
+
+// Codex's request_user_input_async asks without waiting: the agent goes on
+// working, and Codex lists the questions under its prompt box until each
+// gets an answer. An AgentMessage item holds the questions, and Codex sends
+// each answer as a prompt. They become a call per question and its result,
+// as the other question tools are. An answer names its question
+// ["request_user_input_async", <item ID>, <index>], so the call takes that
+// as its ID.
+
+function asyncQuestions(id: string, questions: unknown[], time: Time): Item[] {
+  return questions.map((question, i) => {
+    const { title } = (question ?? {}) as { title?: unknown };
+    return {
+      kind: "call",
+      id: JSON.stringify(["request_user_input_async", id, i]),
+      tool: "request_user_input_async",
+      title: titleOf(typeof title === "string" ? title : ""),
+      input: JSON.stringify({ questions: [question] }, null, 2),
+      time,
+    };
+  });
+}
+
+const ANSWER_START = "<send_user_message_question_reply>";
+const ANSWER_END = "</send_user_message_question_reply>";
+
+/**
+ * The results of a prompt that answers async questions: one reply, or a
+ * list of them, each {questionItemId, question, answer}, in Codex's tags.
+ * Null for any other prompt.
+ */
+function asyncAnswers(text: string, time: Time): Item[] | null {
+  const body = text.trim();
+  if (!body.startsWith(ANSWER_START) || !body.endsWith(ANSWER_END)) {
+    return null;
+  }
+  let replies: unknown;
+  try {
+    replies = JSON.parse(body.slice(ANSWER_START.length, -ANSWER_END.length));
+  } catch {
+    return null;
+  }
+  const results: Item[] = [];
+  for (const reply of Array.isArray(replies) ? replies : [replies]) {
+    const { questionItemId: id, answer } = (reply ?? {}) as Record<
+      string,
+      unknown
+    >;
+    if (typeof id !== "string" || typeof answer !== "string") return null;
+    results.push({
+      kind: "result",
+      id,
+      output: answer,
+      error: false,
+      diff: null,
+      images: [],
+      time,
+    });
+  }
+  return results.length ? results : null;
 }
 
 // The tool calls of a legacy rollout: a function call with JSON arguments,

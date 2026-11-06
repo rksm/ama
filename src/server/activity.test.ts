@@ -26,6 +26,7 @@ function agent(pane: string, patch: Partial<HerdrAgent> = {}): HerdrAgent {
 const question: PendingQuestion = {
   agent: "claude",
   callId: "toolu_1",
+  tool: "AskUserQuestion",
   questions: [
     {
       id: "Ship it?",

@@ -21,6 +21,7 @@ test("Claude waits on its AskUserQuestion call until the result", () => {
   expect(questionAt("claude", 5)).toEqual({
     agent: "claude",
     callId: "toolu_demo_ask",
+    tool: "AskUserQuestion",
     questions: [
       {
         id: "Which auth method should the API use?",
@@ -63,6 +64,7 @@ test("Codex waits on its request_user_input call until the output, in both rollo
   const question: PendingQuestion = {
     agent: "codex",
     callId: "call_demo_ask",
+    tool: "request_user_input",
     questions: [
       {
         id: "auth_method",
@@ -97,11 +99,66 @@ test("Codex waits on its request_user_input call until the output, in both rollo
   }
 });
 
+test("Codex's async questions wait, while the agent works, until their answers or the turn's end", () => {
+  const all = readFileSync(
+    join(import.meta.dir, "fixtures", "codex", "async-question.jsonl"),
+    "utf8",
+  )
+    .trim()
+    .split("\n");
+  const read = (lines: (string | undefined)[]) =>
+    pendingQuestion("codex", parseLines(lines.join("\n"), "codex"));
+  const id = (i: number) =>
+    JSON.stringify(["request_user_input_async", "call_demo_async", i]);
+  const auth = {
+    id: "Which auth method should the API use?",
+    header: "",
+    question: "Which auth method should the API use?",
+    options: [
+      { label: "JWT tokens", description: "", preview: "" },
+      { label: "Session cookies", description: "", preview: "" },
+    ],
+    multiSelect: false,
+    other: true,
+  };
+  const port = {
+    ...auth,
+    id: "Which port should it listen on?",
+    question: "Which port should it listen on?",
+    options: [],
+  };
+  const both: PendingQuestion = {
+    agent: "codex",
+    tool: "request_user_input_async",
+    callId: id(0),
+    questions: [auth, port],
+  };
+  expect(read(all.slice(0, 3))).toEqual(both);
+  // A progress note and the call's output do not end them.
+  expect(read(all.slice(0, 5))).toEqual(both);
+  expect(read(all.slice(0, 6))).toEqual({
+    ...both,
+    callId: id(1),
+    questions: [port],
+  });
+  expect(read(all.slice(0, 7))).toBeNull(); // both answered
+  // The final reply ends the turn, and a prompt may start a new one.
+  expect(read([...all.slice(0, 5), all[7]])).toBeNull();
+  expect(read([...all.slice(0, 5), all[0]])).toBeNull();
+
+  // A question with more options than digits gives no form, and drops the
+  // others: its keys would answer them.
+  const many = JSON.parse(all[2] as string);
+  many.payload.item.questions[1].options = "123456789X".split("");
+  expect(read([all[0], JSON.stringify(many)])).toBeNull();
+});
+
 test("Pi waits on its questionnaire call until the result", () => {
   // After the call comes an extension's state line.
   expect(questionAt("pi", 4)).toEqual({
     agent: "pi",
     callId: "toolu_demo_ask",
+    tool: "questionnaire",
     questions: [
       {
         id: "scope",

@@ -19,10 +19,22 @@ function question(patch: Partial<Question> = {}): Question {
   };
 }
 
+/** Each agent's tool that waits for the answer. */
+const TOOLS = {
+  claude: "AskUserQuestion",
+  codex: "request_user_input",
+  pi: "questionnaire",
+};
+
 const asked = (
   agent: PendingQuestion["agent"],
   ...questions: Question[]
-): PendingQuestion => ({ agent, callId: "call-1", questions });
+): PendingQuestion => ({
+  agent,
+  tool: TOOLS[agent],
+  callId: "call-1",
+  questions,
+});
 
 const pick = (...picks: number[]): Answer => ({ picks, text: "" });
 const write = (text: string): Answer => ({ picks: [], text });
@@ -146,5 +158,35 @@ test("Codex picks by number, and takes a text as a note on its last row", () => 
     { keys: ["enter"] },
     // The last number submits.
     { keys: ["2"] },
+  ]);
+});
+
+test("Codex opens its async questions, picks by number, and sends a text with Enter", () => {
+  const freeText = question({ options: [] });
+  const both = {
+    ...asked("codex", question(), freeText),
+    tool: "request_user_input_async",
+  };
+  expect(readAnswers(both, [pick(1), write("8080")])).toEqual([
+    pick(1),
+    write("8080"),
+  ]);
+  expect(readAnswers(both, [pick(1), pick(0)])).toBe(
+    "answer 2: picks must be option indexes from 0 to -1",
+  );
+  expect(answerSteps(both, [pick(1), write("8080")])).toEqual([
+    { keys: ["shift+left"] },
+    // Each answer goes out at once, and the next question shows.
+    { keys: ["2"] },
+    { text: "8080" },
+    { keys: ["enter"] },
+  ]);
+  // A text for a question with options goes to its free-text field too.
+  expect(answerSteps(both, [write("D"), write("8080")])).toEqual([
+    { keys: ["shift+left"] },
+    { text: "D" },
+    { keys: ["enter"] },
+    { text: "8080" },
+    { keys: ["enter"] },
   ]);
 });
