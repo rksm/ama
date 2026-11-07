@@ -72,10 +72,23 @@ Tested on 2026-11-05 and 2026-11-06 with Chrome 155 and Chromium 155, with real 
 - The policy ~WebAppInstallForceList~ installs the app, tested in a sandbox: =bwrap --dev-bind / / --tmpfs /etc/opt/chrome= with the policy file bound into =/etc/opt/chrome/policies/managed=. But it installs the app into every profile that Chrome starts on the machine, a headless one too. Each writes the launcher =chrome-<app ID>-Default.desktop= into =$HOME/.local/share/applications=, with ~--user-data-dir~ of its own profile. On storm, =just keys=, the chrome-devtools MCP, and agent-browser start Chrome with Robert's home, so they would replace his launcher with one that opens a deleted test profile.
 
 - ~window.close()~ closes an app tab only while its history holds one page, such as a =C-t= tab or the launch tab, and with its last tab the window. After a navigation in the tab, Chrome refuses it: "Scripts may close only the windows that were opened by them". An app's tab gets no exception. Chrome's code allows it otherwise only for a window that a script opened, and for an Isolated Web App with the Window Management permission ([[https://github.com/chromium/chromium/blob/5869fe313571d75152b77813cf0a4ee26a4e6df0/third_party/blink/renderer/core/frame/dom_window.cc#L630][dom_window.cc]]).
-- A Codex agent tested the ways around that on 2026-11-06. These failed: ~launch_handler~, ~tab_strip~, the Window Management permission for a normal installed app, ~history.pushState()~ in one document, and ~window.open('', '_self')~. ~location.replace()~ keeps the history at one page, but costs Back. ~window.open()~ from the app opens an app window, not a tab. A small extension, loaded by hand into one profile, closed a navigated tab with ~chrome.tabs.remove()~. The switch ~--blink-settings=allowScriptsToCloseWindows=true~ lets every page close its own tab, the app's and every other site's.
+- A Codex agent tested the ways around that on 2026-11-06. These failed: ~launch_handler~, ~tab_strip~, the Window Management permission for a normal installed app, ~history.pushState()~ in one document, and ~window.open('', '_self')~. ~location.replace()~ keeps the history at one page, but costs Back. ~window.open()~ from the app, without ~noopener~, opens an app window, not a tab. A small extension, loaded by hand into one profile, closed a navigated tab with ~chrome.tabs.remove()~. The switch ~--blink-settings=allowScriptsToCloseWindows=true~ lets every page close its own tab, the app's and every other site's.
 How to test this again:
 - Set =HOME= to a temp folder. Chrome writes an installed app's launcher and icons into =$HOME= even for a throwaway profile.
+- On macOS, keep =HOME= and pass ~--use-mock-keychain~. With a temp =HOME=, macOS asked on Robert's screen for a keychain to store "Chrome". The checks of 2026-11-07 removed their test app with ~PWA.uninstall~ at the end, and left nothing in =~/Applications/Chrome Apps.localized=.
 - Chrome's DevTools protocol answers its =PWA= domain only over ~--remote-debugging-pipe~, not over a debugging port. ~PWA.install~ installs an app that opens in a browser tab. ~PWA.changeAppUserSettings~ with ~displayMode: "standalone"~ gives it its window, then ~PWA.launch~ opens it.
+
+** Cmd-T in the installed app on macOS
+
+On macOS, Chrome builds the menu bar of an installed app without New Tab and Close Tab: ~BuildFileMenu~ in [[https://github.com/chromium/chromium/blob/main/chrome/browser/ui/cocoa/main_menu_builder.mm][main_menu_builder.mm]] drops them with ~remove_if(is_pwa)~. Cmd-T reaches the page, as every key does in an app window. When the page leaves it alone, Chrome finds no menu item for it, and nothing happens. On Linux, Chrome's own key table runs =C-t= in the app. So the pages bind =s-t= to =new-tab=, which calls ~window.open("/", "_blank", "noopener")~.
+
+Checked on 2026-11-07 on airy with headless Chrome 157, a throwaway profile, ~--enable-features=DesktopPWAsTabStrip~, and an installed test app with ~display_override: ["tabbed"]~. A keydown from the DevTools protocol ran each call, with and without Cmd held, and both gave the same result:
+
+| Call from the app's page                                            | Opens                      |
+|---------------------------------------------------------------------+----------------------------|
+| ~window.open(url)~                                                  | a window of its own        |
+| ~window.open(url, "_blank", "noopener")~                            | a tab of the app, in front |
+| ~click()~ on a ~target=_blank~ link, with or without ~rel=noopener~ | a tab of the app, in front |
 
 ** Text fields
 

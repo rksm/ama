@@ -591,6 +591,13 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
       const leaves = isTextField(focus) || page.panel?.contains(focus);
       if (focus instanceof HTMLElement && leaves) focus.blur();
     },
+    // On macOS, the menu of an installed Chrome app has no New Tab, so Cmd-T
+    // does nothing there unless the page opens the tab. With noopener, the
+    // tab opens in the app's window; without it, in a window of its own
+    // (docs/keys.org).
+    "new-tab": () => {
+      window.open("/", "_blank", "noopener");
+    },
     // A browser lets a page close only a tab that a script opened, or one
     // with a single page in its history. Storm's Chrome lifts that rule with
     // --blink-settings=allowScriptsToCloseWindows=true (docs/keys.org).

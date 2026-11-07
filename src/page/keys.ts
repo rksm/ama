@@ -126,6 +126,11 @@ export const EVERYWHERE = {
       keys: ["C-g", "ESC"],
     },
     {
+      name: "new-tab",
+      label: "Open the overview in a new tab",
+      keys: ["s-t"],
+    },
+    {
       name: "close-window",
       label: "Close the tab or window",
       keys: ["C-x k"],
