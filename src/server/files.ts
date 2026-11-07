@@ -60,8 +60,9 @@ export async function checkFiles(
 }
 
 /**
- * POST /api/files/open `{machine, path}`: opens the file at the full path
- * with config.yaml's file-opener. A command line gets a remote machine's
+ * POST /api/files/open `{machine, path}`: opens the file or folder at the
+ * full path with config.yaml's file-opener. A folder is the agent's working
+ * directory, which o offers last. A command line gets a remote machine's
  * file as /ssh:<SSH target>:<path>, which Emacs reads through TRAMP. The
  * desktop's opener, such as xdg-open, opens only this machine's files.
  */
@@ -93,11 +94,14 @@ export async function openFile(
   // file as a new one.
   let found: string | undefined;
   try {
-    [found] = await findFiles([path], null, target.ssh, req.signal);
+    [found] = await findFiles([path], null, target.ssh, req.signal, {
+      folders: true,
+    });
   } catch (err) {
     return errorResponse(502, errorMessage(err));
   }
-  if (!found) return errorResponse(404, `${target.label} has no file ${path}`);
+  if (!found)
+    return errorResponse(404, `${target.label} has no file or folder ${path}`);
   const host = sshTarget(target);
   const file = host ? `/ssh:${host}:${found}` : found;
   const error = await runOpener([...command, file]);

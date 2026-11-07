@@ -10,13 +10,15 @@ import { runScript, type Ssh, shellQuote } from "./read.ts";
  * their order, each once. A relative path counts from the agent's working
  * directory `cwd`, and without one names no file. ~ is the machine's home
  * folder. Agents add a line to a path, as in src/main.ts:42-50 or main.ts#L42,
- * and Codex writes a file URL: these name the file.
+ * and Codex writes a file URL: these name the file. With `folders`, a folder
+ * counts too, as the working directory that o offers.
  */
 export async function findFiles(
   paths: readonly string[],
   cwd: string | null | undefined,
   ssh: Ssh,
   signal?: AbortSignal,
+  { folders = false } = {},
 ): Promise<string[]> {
   const full = paths.flatMap((written) => {
     const path = written
@@ -31,7 +33,7 @@ export async function findFiles(
   if (!full.length) return [];
   const script = `for f in ${full.map(shellQuote).join(" ")}; do
   case $f in "~/"*) f="$HOME/\${f#"~/"}" ;; esac
-  [ ! -f "$f" ] || printf '%s\\n' "$f"
+  if [ -f "$f" ]${folders ? ' || [ -d "$f" ]' : ""}; then printf '%s\\n' "$f"; fi
 done
 `;
   const output = await runScript(script, ssh, signal, "checking the files");

@@ -93,12 +93,15 @@ export function cancel(): void {
 
 /**
  * The key "o" on every page: opens a web link, such as a summary's (see
- * openLink), or a file of the agent's machine with config.yaml's file-opener. With
+ * openLink), or a file of the agent's machine with config.yaml's file-opener,
+ * or last the agent's working directory `cwd` with the same opener. A page
+ * passes the files and `cwd` only while config.yaml's open-files is on. With
  * several, the palette picks one. `none` is the echo when there is none.
  */
 export function openLinks(
   links: Link[],
   files: string[],
+  cwd: string | null | undefined,
   machine: string,
   none = "The summary has no link or file",
 ): void {
@@ -108,7 +111,7 @@ export function openLinks(
       label: l.label === l.url ? l.url : `${l.label}: ${l.url}`,
       run: () => openLink(l.url),
     })),
-    ...files.map((path) => ({
+    ...[...files, ...(cwd ? [cwd] : [])].map((path) => ({
       label: path,
       run: () =>
         void openOnServer(

@@ -1451,7 +1451,8 @@ const RUN: Run<typeof OVERVIEW> = {
     withAgent((r) => {
       const summary = r.agent.summary?.summary;
       const files = view.openFiles ? (summary?.files ?? []) : [];
-      openLinks(summary?.links ?? [], files, r.target.label);
+      const cwd = view.openFiles ? r.agent.herdr.cwd : null;
+      openLinks(summary?.links ?? [], files, cwd, r.target.label);
     }),
   conversation: () => withAgent((r) => location.assign(conversationUrl(r))),
   narrow: () => {

@@ -36,7 +36,8 @@ test("POST /api/files answers with the paths that name files, unless open-files 
   const body = {
     machine: "storm",
     cwd: dir,
-    paths: ["WIP.org:3", "missing.org", `${dir}/WIP.org`, "and/or"],
+    // A folder names no file here.
+    paths: ["WIP.org:3", "missing.org", `${dir}/WIP.org`, "and/or", dir],
   };
   const res = await checkFiles(request(body), store, targets);
   expect(await res.json()).toEqual({ files: [join(dir, "WIP.org")] });
@@ -73,7 +74,12 @@ test("POST /api/files/open runs file-opener's command line on the file, and on a
   expect(await remoteOpened.json()).toEqual({
     file: `/ssh:agent-1:${file}`,
   });
-  expect(await readFile(log, "utf8")).toBe(`${file}\n/ssh:agent-1:${file}\n`);
+  // A folder, as the working directory that o offers.
+  const folder = await open({ machine: "storm", path: dir });
+  expect(await folder.json()).toEqual({ file: dir });
+  expect(await readFile(log, "utf8")).toBe(
+    `${file}\n/ssh:agent-1:${file}\n${dir}\n`,
+  );
 
   for (const [body, status] of [
     [{ machine: "storm", path: join(dir, "gone.org") }, 404],

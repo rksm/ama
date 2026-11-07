@@ -225,10 +225,12 @@ test("w copies the resume command, or says that the entry has none", async () =>
   expect(await text("#echo")).toBe("This agent has no resume command");
 });
 
-test("o says that an entry has no link, or lists its links in the palette", async () => {
+test("o opens the working directory of an entry without links, or lists the links and then the working directory in the palette", async () => {
   await press("n n");
   await press("o");
-  expect(await text("#echo")).toBe("The summary has no link or file");
+  // The test dashboard's opener is a stand-in that writes down each path.
+  await until(`document.getElementById("echo").textContent === "Opened /tmp"`);
+  expect(await Bun.file(join(session.dir, "opened")).text()).toBe("/tmp\n");
   await press("p");
   await press("o");
   expect(await isOpen("palette")).toBe(true);
@@ -236,7 +238,7 @@ test("o says that an entry has no link, or lists its links in the palette", asyn
     await js<string[]>(
       `[...document.querySelectorAll("#palette-list li")].map((li) => li.textContent)`,
     ),
-  ).toEqual(LINKS.map((l) => `${l.label}: ${l.url}`));
+  ).toEqual([...LINKS.map((l) => `${l.label}: ${l.url}`), "/tmp"]);
 });
 
 test("keys act at once after C-g or ESC closes the palette, or RET runs an entry", async () => {

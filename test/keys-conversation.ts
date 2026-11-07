@@ -977,7 +977,7 @@ test("a rewind to a prompt with an image gives back the image, with its mark as 
   }
 });
 
-test("o lists the links of the prompts and replies in the palette, newest first and each once", async () => {
+test("o lists the links of the prompts and replies in the palette, newest first and each once, and last the working directory", async () => {
   await press("o");
   expect(await isOpen("palette")).toBe(true);
   // The long reply's last link comes first. The first prompt's link is the
@@ -986,7 +986,7 @@ test("o lists the links of the prompts and replies in the palette, newest first 
     await js<string[]>(
       `[...document.querySelectorAll("#palette-list li")].map((li) => li.textContent)`,
     ),
-  ).toEqual([ONE, `PR #7: ${PR}`]);
+  ).toEqual([ONE, `PR #7: ${PR}`, realpathSync("/tmp")]);
   await press("C-g");
   expect(await isOpen("palette")).toBe(false);
 });
@@ -1009,7 +1009,7 @@ test("o lists the files that the prompts and replies name after the links, and o
       await js<string[]>(
         `[...document.querySelectorAll("#palette-list li")].map((li) => li.textContent)`,
       ),
-    ).toEqual([ONE, `PR #7: ${PR}`, notes]);
+    ).toEqual([ONE, `PR #7: ${PR}`, notes, realpathSync("/tmp")]);
     await type("notes");
     await press("RET");
     // The test dashboard's opener is a stand-in that writes down each path.

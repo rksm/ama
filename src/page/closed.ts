@@ -385,9 +385,11 @@ const RUN: Run<typeof CLOSED> = {
       else sayMissing(e, "conversation page");
     }),
   "open-link": () =>
-    withEntry((e) =>
-      openLinks(e.links, savedOpenFiles() ? e.files : [], e.machine),
-    ),
+    withEntry((e) => {
+      const openFiles = savedOpenFiles();
+      const files = openFiles ? e.files : [];
+      openLinks(e.links, files, openFiles ? e.cwd : null, e.machine);
+    }),
   forget: () =>
     withEntry((e) => {
       const button = buttonOf(e.id, "forget");

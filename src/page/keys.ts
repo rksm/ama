@@ -317,7 +317,7 @@ export const OVERVIEW = [
       },
       {
         name: "open-link",
-        label: "Open the summary's link or file",
+        label: "Open the summary's link or file, or the working directory",
         keys: ["o"],
       },
       {
@@ -520,7 +520,8 @@ export const CONVERSATION = [
       },
       {
         name: "open-link",
-        label: "Open a link or a file of the summary or the conversation",
+        label:
+          "Open a link or a file of the summary or the conversation, or the working directory",
         keys: ["o"],
       },
     ],
@@ -617,7 +618,7 @@ export const CLOSED = [
       },
       {
         name: "open-link",
-        label: "Open the summary's link or file",
+        label: "Open the summary's link or file, or the working directory",
         keys: ["o"],
       },
       { name: "forget", label: "Forget the entry", keys: ["k y"] },

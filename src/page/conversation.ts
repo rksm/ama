@@ -1768,6 +1768,7 @@ async function openConversationLinks(): Promise<void> {
   openLinks(
     conversationLinks(),
     files,
+    savedOpenFiles() ? agentCwd() : null,
     fileMachine(),
     "The loaded conversation has no link or file",
   );
