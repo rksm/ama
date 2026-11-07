@@ -12,12 +12,16 @@
 
 import type { Item } from "./entries.ts";
 
-/** A choice question that an agent waits on, from its transcript. */
+/**
+ * A question that an agent waits on: a choice question from its transcript,
+ * or a dialog on its screen (DIALOG in src/server/answer.ts).
+ */
 export interface PendingQuestion {
   /** The agent whose dialog asks. */
   agent: "claude" | "codex" | "pi";
   /**
-   * The question tool, such as AskUserQuestion. It decides the keys that
+   * The question tool, such as AskUserQuestion, or "dialog" for a dialog
+   * on the screen, such as a permission prompt. It decides the keys that
    * answer the dialog: Codex has two tools with different dialogs.
    */
   tool: string;

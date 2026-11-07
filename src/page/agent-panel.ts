@@ -20,10 +20,12 @@
 // While Herdr says the agent works, a Stop button next to Send stops its
 // turn, and the text that the server takes out of the program's own prompt
 // box comes into this one (sent.ts). See docs/rewind.org.
-// While the agent is blocked on a choice question from its transcript, it
-// shows the question form (question-form.ts). For any other dialog, and on
-// "Show terminal", it shows the answer view: the pane's visible text, key
-// buttons, and a field for typed keys. See BRIEF.org, "Agent actions".
+// While the agent is blocked on a choice question from its transcript, or
+// on a dialog that the server reads from its screen, such as a permission
+// prompt, it shows the question form (question-form.ts). For any other
+// dialog, and on "Show terminal", it shows the answer view: the pane's
+// visible text, key buttons, and a field for typed keys. See BRIEF.org,
+// "Agent actions".
 
 import OverType, { type OverTypeInstance } from "overtype";
 import { IMAGE_TYPES } from "../conversation/entries.ts";

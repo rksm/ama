@@ -1549,6 +1549,79 @@ test("a blocked agent's question shows as a form, and its answer reaches the age
   ).toBe(true);
 });
 
+test("a dialog on a blocked agent's screen shows as a form, and its answer moves the dialog's mark and picks", async () => {
+  const pane = (
+    await herdr("workspace", "create", "--cwd", "/tmp", "--label", "permits")
+  ).result.root_pane.pane_id;
+  // A stand-in Claude without a transcript that shows a permission prompt.
+  // ↓ and ↑ move its mark, and Enter names the marked row.
+  const rows = ["Yes", "Yes, and don't ask again for touch commands", "No"];
+  for (const mark of rows.keys()) {
+    const lines = [
+      "─".repeat(40),
+      " Bash command",
+      "",
+      " touch notes.txt",
+      "",
+      " Do you want to proceed?",
+      ...rows.map((row, i) => ` ${i === mark ? "❯" : " "} ${i + 1}. ${row}`),
+      "",
+      " Enter to confirm · Esc to cancel",
+    ];
+    await Bun.write(join(session.dir, `dialog${mark}.txt`), lines.join("\n"));
+  }
+  const script = join(session.dir, "dialog.sh");
+  await Bun.write(
+    script,
+    `exec -a claude bash -c '
+at=0
+show() { printf "\\033[H\\033[2J"; cat ${session.dir}/dialog$at.txt; }
+show
+while IFS= read -rsn1 key; do
+  if [ "$key" = $(printf "\\033") ]; then
+    read -rsn2 rest
+    if [ "$rest" = "[B" ] && [ $at -lt 2 ]; then at=$((at + 1)); fi
+    if [ "$rest" = "[A" ] && [ $at -gt 0 ]; then at=$((at - 1)); fi
+    show
+  elif [ -z "$key" ]; then
+    printf "\\033[H\\033[2Jpicked %s\\n────────\\n" $((at + 1))
+  fi
+done'\n`,
+  );
+  await herdr("pane", "run", pane, `exec bash ${script}`);
+  const view = async () => {
+    const res = await fetch(new URL("api/agents", base));
+    const agents = ((await res.json()) as AgentsJson).groups.flatMap(
+      (g) => g.agents,
+    );
+    return agents.find((a) => a.pane === pane);
+  };
+  await waitFor(
+    async () => (await view())?.question?.tool === "dialog",
+    "the dialog",
+  );
+
+  await load(new URL(`agents/local/${encodeURIComponent(pane)}`, base).href);
+  await until(`!document.querySelector("#dock .question-form").hidden`);
+  expect(await text("#dock .question-head strong")).toBe("Claude asks");
+  expect(await text("#dock .question-text")).toBe(
+    "Bash command\n\ntouch notes.txt\n\nDo you want to proceed?",
+  );
+  expect(await count("#dock .current .option")).toBe(3);
+  await waitFor(() => isFocused("#dock input.pick"), "the focus in the form");
+  // The server moves the mark down one row, sees it there, and sends Enter.
+  await press("2");
+  await press("RET");
+  await waitFor(async () => {
+    const url = new URL(`api/agents/local/${pane}/screen`, base);
+    const screen = (await (await fetch(url)).json()) as { text: string };
+    return screen.text.includes("picked 2");
+  }, "the pick in the terminal");
+  await until(
+    `document.querySelector("#dock .result").textContent === "Sent the answer."`,
+  );
+});
+
 // Last, since it adds a call to the transcript.
 test("a call that starts a subagent loads the list again, and the call links to its subagent", async () => {
   await until(

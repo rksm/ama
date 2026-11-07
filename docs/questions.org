@@ -118,6 +118,56 @@ Keys have one weakness: they assume the dialog's state. If Robert moved the curs
 
 A Claude hook answers without that weakness. It needs a hook program on each agent machine that reaches the dashboard and waits for the answer. That is more moving parts. It can come later, for Claude only.
 
+* Dialogs on the screen
+
+Research and live tests on 2026-11-07, with Claude Code 2.1.318, Codex 0.167.0, and Pi 1.5.0 in throwaway Herdr sessions, each program in a scratch folder.
+
+Some dialogs write nothing to the transcript: Claude's folder trust check ("Accessing workspace:") and its permission prompts, Codex's folder access screen and its approvals, and Pi's project trust prompt. A trust check comes before the session starts, so the agent has no transcript yet. So the dashboard reads these dialogs from the screen (~readDialog~ in =src/server/screen.ts=), for a blocked agent whose transcript holds no question.
+
+Each dialog draws some text, then rows with one of them marked, then a line of keys:
+
+| What             | Claude Code                                                        | Codex                                                                  | Pi                                                |
+|------------------+--------------------------------------------------------------------+------------------------------------------------------------------------+---------------------------------------------------|
+| Marked row       | =❯ No, exit=, =❯ 1. Yes=                                           | =› 1. Trust and continue=, =› 1. Yes, proceed (y)=, in reverse video   | =→ Trust=                                         |
+| Line of keys     | "Enter to confirm · Esc to cancel", "Esc to cancel · Tab to amend" | "Press enter to confirm or esc to cancel", "enter continue · esc back" | "↑↓ navigate  enter select  escape/ctrl+c cancel" |
+| Above the dialog | a rule of =─=                                                      | the last history item, such as "• Running touch made-by-test"          | a rule of =─=                                     |
+| Herdr's status   | ~blocked~                                                          | ~blocked~                                                              | ~idle~, ~blocked~ only with the rule below        |
+
+- All three move the mark with =↓= and =↑=, and =RET= picks the marked row. Claude's trust check and Pi's rows have no numbers. So the dashboard answers every dialog with the arrows. It reads the screen before the moves and after them, and it sends =RET= only when the screen marks the picked row. A dialog that changed, or a mark that Robert moved in the terminal, gets no =RET=.
+- A long row or path wraps at the pane's edge, also in the middle of a word. A wrapped line ends at the edge in Claude's rows, one column short in Claude's and Pi's paths, and two columns short in Codex's. Sentences wrap at the same widths. So the width of a line does not tell a wrapped path from a wrapped sentence, and the form keeps the screen's line breaks.
+- Some Claude prompts count down: "Claude Code will automatically block this request in 1:21, to avoid holding up an unattended session". So the check that the screen still shows the same dialog leaves out digits, and spaces and line breaks too, which change with the pane's width.
+- The form shows such a dialog as one question with its rows as options. It does not show the approval card of [[*Approval]].
+
+** Pi's trust prompt and Herdr
+
+Pi asks before ~session_start~. Herdr's own Pi extension reports nothing before ~session_start~, and it ignores ~herdr:blocked~ until then, so no extension can report the prompt. Herdr reads a detection manifest from =<config dir>/agent-detection/pi.toml= in place of its own =pi.toml=. A copy of Herdr's =pi.toml= with this rule made the trust prompt ~blocked~, and ~idle~ again after the answer:
+
+#+BEGIN_SRC toml
+[[rules]]
+id = "trust_project_folder"
+state = "blocked"
+priority = 950
+region = "bottom_non_empty_lines(24)"
+visible_blocker = true
+contains = ["Trust project folder?", "enter select"]
+#+END_SRC
+
+Nothing installs the rule yet. It can go into Robert's Herdr fork (=src/detect/manifests/pi.toml=) or, through his home-manager config, into =~/.config/herdr/agent-detection/pi.toml=. Pi asks only in a folder with project resources, such as =.pi/settings.json= or =.agents/skills=.
+
+** Live test
+
+A test dashboard against a throwaway session answered each dialog through ~POST answer~, as the page does:
+- Claude's trust check: "Yes, I trust this folder", one =↓=. Then its Bash prompt for =touch made-by-test=: "Yes". The command ran.
+- Codex's folder access screen: "Trust and continue". Then its approval: "Yes, and don't ask again …", one =↓=. Codex wrote "You approved codex to always run commands that start with touch made-by-test".
+- Pi's trust prompt: "Trust (this session only)", two =↓=. Pi wrote no =trust.json=.
+
+The setup:
+- Claude 2.1.318 starts in auto mode and asks nothing, so the test ran ~claude --permission-mode default~. ~--setting-sources project,local~ kept Robert's hooks off, and Haiku answered.
+- Codex 0.167 takes only ~on-request~ and ~never~ for ~-a~. With ~-a on-request -s read-only~, it asked to run =touch=. ~CODEX_HOME~ was a copy of Robert's config without ~notify~.
+- Pi ran with ~PI_CODING_AGENT_DIR~ set to a folder with Herdr's extensions only, and the Herdr test server with ~XDG_CONFIG_HOME~ set to a folder with the Pi rule. On macOS, that folder's path must be short: Herdr's socket path under it must stay within 104 characters.
+
+=src/server/fixtures/screens/= keeps the screens of these tests: =claude-trust=, =claude-permission-bash=, =claude-permission-write=, =codex-trust=, =codex-approval=, =pi-trust=, and variants with another row marked.
+
 * How it looks
 
 The form replaces the screen in the panel: in the overview's agent panel and in the conversation page's dock. A link "Show terminal" switches to today's view, and back.
@@ -180,7 +230,7 @@ A blocked row's "next step" can show the question itself, such as "Asks: Which a
 
 1. Done: prove Claude's timing (see [[*Claude Code]]).
 2. Choice questions for all three agents: read the waiting call from the transcript (done: ~question~ on the agent's view), show the form, answer with keys (done: =src/page/question-form.ts=, ~POST answer~). Add the Pi extension that reports ~blocked~, through Robert's NixOS config.
-3. Approvals and plan approval: Claude's permission prompts and ExitPlanMode, then Codex's command and patch approvals.
+3. Approvals and plan approval: Claude's permission prompts and ExitPlanMode, then Codex's command and patch approvals. Done for the dialogs on the screen (see [[*Dialogs on the screen]]): Claude's permission prompts, Codex's approvals, and the folder trust checks of all three. Pi's trust prompt needs the Herdr rule. Plan approval is not checked yet.
 4. Done: the overview row's question.
 5. Maybe: a Claude ~PermissionRequest~ hook that answers without keys.
 

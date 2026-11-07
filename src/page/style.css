@@ -985,6 +985,12 @@ tr.group .error {
 .question-page.current {
   visibility: visible;
 }
+/* A dialog read from the screen keeps its lines, such as a command's. */
+.question-text,
+.option-label {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .question-text {
   margin: 6px 0 8px;
   font-weight: 600;

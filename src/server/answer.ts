@@ -1,27 +1,95 @@
 // POST /api/agents/<machine>/<pane>/answer {callId, answers}: answers the
-// choice question that a blocked agent waits on (PendingQuestion in
+// question that a blocked agent waits on (PendingQuestion in
 // src/conversation/question.ts) with the keys of the agent's dialog.
 //
 // The page sends the answers as data, and this module owns the rest: it
 // checks the body at this edge, refuses with 409 when the agent no longer
-// waits on that call, and turns the answers into keys (answerSteps) that it
-// sends through Herdr. docs/questions.org holds the research on each
-// dialog, and which parts the source of each agent confirms.
+// waits on that call, and turns the answers into keys that it sends
+// through Herdr. docs/questions.org holds the research on each dialog, and
+// which parts the source of each agent confirms.
 //
-// Keys assume the dialog's state: a fresh dialog, as the agent opened it. If
-// Robert moved its cursor in the terminal, they pick something else. So the
-// keys pick by number where the dialog has numbers, and the page falls back
-// to the terminal when the agent still waits after the answer.
+// A question comes from one of two places (waitingQuestion). A question
+// tool's call in the transcript holds the questions, and answerSteps turns
+// the answers into keys. Those keys assume a fresh dialog, as the agent
+// opened it. If Robert moved its cursor in the terminal, they pick
+// something else. So they pick by number where the dialog has numbers, and
+// the page falls back to the terminal when the agent still waits after the
+// answer. Any other dialog, such as a permission prompt or a folder trust
+// check, is read from the screen (DIALOG). Its answer reads the screen
+// before it moves the dialog's mark, and again before Enter (answerDialog).
 
 import {
   claudePreviews,
   type PendingQuestion,
   type Question,
 } from "../conversation/question.ts";
-import { errorMessage, type Target } from "../herdr/client.ts";
+import { readQuestion } from "../conversation/read.ts";
+import {
+  errorMessage,
+  type HerdrAgent,
+  readPane,
+  type Target,
+} from "../herdr/client.ts";
 import { type ActionClient, findAgent, sendingTo } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
+import { programOf } from "./programs.ts";
+import { type Dialog, readDialog } from "./screen.ts";
 import type { Store } from "./state.ts";
+
+/**
+ * The tool of a question that is a dialog on the agent's screen, read by
+ * readDialog in screen.ts, and not a tool's call in its transcript.
+ */
+export const DIALOG = "dialog";
+
+/**
+ * The question that a blocked agent waits on: the call of a question tool at
+ * the end of its transcript, or else the dialog on its screen. The screen
+ * read is ANSI, which sends the pane nothing (BRIEF.org, "Pane reads").
+ */
+export async function waitingQuestion(
+  agent: HerdrAgent,
+  target: Target,
+): Promise<PendingQuestion | null> {
+  const asked = await readQuestion(agent, target.ssh);
+  const program = programOf(agent);
+  if (asked || !program) return asked;
+  const dialog = readDialog(
+    program,
+    await readPane(target, agent.pane_id, "visible"),
+  );
+  return dialog && dialogQuestion(program, dialog, agent.state_change_seq);
+}
+
+/**
+ * A dialog as a question with one pick and no free text. Its call ID names
+ * the status count, as the store keeps a question only while that stays.
+ */
+export function dialogQuestion(
+  program: PendingQuestion["agent"],
+  dialog: Dialog,
+  stateChangeSeq: number,
+): PendingQuestion {
+  return {
+    agent: program,
+    tool: DIALOG,
+    callId: `dialog-${stateChangeSeq}`,
+    questions: [
+      {
+        id: dialog.text,
+        header: "",
+        question: dialog.text,
+        options: dialog.rows.map((label) => ({
+          label,
+          description: "",
+          preview: "",
+        })),
+        multiSelect: false,
+        other: false,
+      },
+    ],
+  };
+}
 
 /**
  * The answer to one question: the indexes of the picked options, from 0,
@@ -77,6 +145,12 @@ export async function answerQuestion(
   // Over SSH, each step takes a round trip, and many can outlast Bun's
   // 10 s limit for a request without traffic.
   server.timeout(req, 0);
+  if (question.tool === DIALOG) {
+    const pick = answers[0]?.picks[0] ?? 0;
+    return sendingTo(found.target, path.pane, () =>
+      answerDialog(client, found.target, path.pane, question, pick),
+    );
+  }
   return sendingTo(found.target, path.pane, async () => {
     try {
       for (const [i, step] of answerSteps(question, answers).entries()) {
@@ -90,6 +164,71 @@ export async function answerQuestion(
     }
     return Response.json({ ok: true });
   });
+}
+
+/**
+ * Picks row `pick` of the dialog on the agent's screen: moves the mark there
+ * with Down or Up, and sends Enter once the screen marks it. Each read checks
+ * that the screen still shows the dialog of the question, so a dialog that
+ * changed, or a mark that Robert moved in the terminal meanwhile, gets no
+ * Enter. All three programs move the mark with the arrows. Claude's trust
+ * check and Pi's rows have no numbers, so the arrows serve every dialog.
+ */
+export async function answerDialog(
+  client: Pick<ActionClient, "readPane" | "sendKeys">,
+  target: Target,
+  pane: string,
+  question: PendingQuestion,
+  pick: number,
+): Promise<Response> {
+  const asked = question.questions[0];
+  async function read(): Promise<Dialog | null> {
+    const ansi = await client.readPane(target, pane, "visible");
+    const dialog = readDialog(question.agent, ansi);
+    return dialog && asked && sameDialog(dialog, asked) ? dialog : null;
+  }
+  try {
+    const dialog = await read();
+    if (!dialog) {
+      return errorResponse(
+        409,
+        "the agent shows another dialog now; answer it in the terminal",
+      );
+    }
+    const moves = pick - dialog.selected;
+    for (let i = 0; i < Math.abs(moves); i++) {
+      await client.sendKeys(target, pane, [moves > 0 ? "down" : "up"]);
+      await Bun.sleep(STEP_PAUSE_MS);
+    }
+    if (moves !== 0 && (await read())?.selected !== pick) {
+      return errorResponse(
+        409,
+        "the dialog does not mark the picked row after the moves, so nothing was picked; answer it in the terminal",
+      );
+    }
+    await client.sendKeys(target, pane, ["enter"]);
+  } catch (err) {
+    return errorResponse(502, errorMessage(err));
+  }
+  return Response.json({ ok: true });
+}
+
+/**
+ * Whether the dialog is the one that the question shows. The comparison
+ * leaves out spaces and line breaks, which move when the pane's width
+ * changes, and digits, which change in a countdown that Claude shows in some
+ * prompts: "Claude Code will automatically block this request in 1:21".
+ */
+function sameDialog(dialog: Dialog, asked: Question): boolean {
+  const shape = (text: string, rows: string[]) =>
+    [text, ...rows].map((s) => s.replace(/[\s\d]/g, "")).join("\n");
+  return (
+    shape(dialog.text, dialog.rows) ===
+    shape(
+      asked.question,
+      asked.options.map((o) => o.label),
+    )
+  );
 }
 
 /** The answers, one per question, or what is wrong with them. */

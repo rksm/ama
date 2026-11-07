@@ -612,7 +612,7 @@ export interface AgentJson {
   /** A close-and-cleanup that waits for the agent's cleanup. */
   cleanup: Cleanup | null;
   herdrStatus: string;
-  /** The choice question that the blocked agent waits on, from its transcript. */
+  /** The question that the blocked agent waits on, from its transcript or its screen. */
   question: PendingQuestion | null;
   /** How full the model's context was after its newest call, from its transcript. */
   context: ContextUse | null;

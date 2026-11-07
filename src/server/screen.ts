@@ -1,13 +1,16 @@
 // Reads what Claude Code, Codex, or Pi shows in its pane, from an ANSI read
 // of the visible screen: the prompt box, the rewind menu and its selected
-// row, and what the program asks after a pick. The stop and rewind routes
-// (rewind.ts) read the screen before each key that they cannot take back.
+// row, what the program asks after a pick, and a dialog that a blocked
+// agent waits on. The stop and rewind routes (rewind.ts) and the answer to
+// a dialog (answer.ts) read the screen before each key that they cannot
+// take back.
 //
 // The colors tell a dimmed hint from typed text: all three programs draw a
 // hint or a suggestion with SGR 2 (dim). docs/rewind.org, "Results of the
-// live tests", describes each screen, and fixtures/screens/ keeps them.
-// Each reader matches one program version's layout: Claude Code 2.1.318,
-// Codex 0.166.0, and Pi 1.5.0.
+// live tests", and docs/questions.org, "Dialogs on the screen", describe
+// each screen, and fixtures/screens/ keeps them. Each reader matches one
+// program version's layout: Claude Code 2.1.318, Codex 0.166.0 (its
+// dialogs 0.167.0), and Pi 1.5.0.
 
 import type { Program } from "./programs.ts";
 
@@ -55,13 +58,118 @@ interface Line {
 }
 
 export function readScreen(program: Program, ansi: string): Screen {
-  // Herdr's read holds the pane's rows, without a newline after the last.
-  const lines = ansi
+  const read = { claude: readClaude, codex: readCodex, pi: readPi }[program];
+  return read(screenLines(ansi)) ?? { kind: "unknown" };
+}
+
+/** Herdr's read holds the pane's rows, without a newline after the last. */
+function screenLines(ansi: string): Line[] {
+  return ansi
     .replace(/\r?\n$/, "")
     .split("\n")
     .map(parseLine);
-  const read = { claude: readClaude, codex: readCodex, pi: readPi }[program];
-  return read(lines) ?? { kind: "unknown" };
+}
+
+/**
+ * A dialog that the program waits on in place of its prompt box: some text,
+ * then rows to pick from, one of them marked, then a line of keys. Claude
+ * Code's folder trust check and permission prompts, Codex's folder access
+ * screen and approvals, and Pi's project trust prompt look so.
+ */
+export interface Dialog {
+  /**
+   * The lines above the rows, as the screen shows them, without their
+   * common indent: a title, a command or a folder, and a question such as
+   * "Do you want to proceed?".
+   */
+  text: string;
+  /** The rows' labels, without their marks and numbers. A label that takes several lines keeps its line breaks. */
+  rows: string[];
+  /** The index of the marked row, which Enter picks. */
+  selected: number;
+}
+
+/**
+ * How each program draws its dialogs: the line of keys under the rows, a
+ * row with its mark or a space and its label, and a further line of a
+ * row's label. A long label wraps, and keeps its line breaks, since the
+ * width of a line does not tell a wrapped path from a wrapped sentence.
+ */
+const DIALOGS: Record<Program, { keys: RegExp; row: RegExp; more: RegExp }> = {
+  // "Enter to confirm · Esc to cancel" under "❯ No, exit", and
+  // "Esc to cancel · Tab to amend" under "❯ 1. Yes". Its question,
+  // such as "Do you want to proceed?", sits right above the rows.
+  claude: {
+    keys: /^(Enter to confirm · )?Esc to cancel\b/,
+    row: /^ ([❯ ]) (?:\d+\. )?(\S.*)$/,
+    more: /^ {4,}\S/,
+  },
+  // "Press enter to confirm or esc to cancel" under "› 1. Yes, proceed
+  // (y)", and "enter continue · esc back" under "› 1. Trust and continue".
+  codex: {
+    keys: /^(Press enter to confirm or esc to cancel|enter continue · esc back)$/,
+    row: /^([› ]) \d+\. (\S.*)$/,
+    more: /^ {3,}\S/,
+  },
+  // Pi's startup selector, "→ Trust". The folder of "Trust parent folder"
+  // follows on the next lines, one column further left than the rows.
+  pi: {
+    keys: /^↑↓ navigate +enter select\b/,
+    row: /^ ([→ ]) (\S.*)$/,
+    more: /^ \S/,
+  },
+};
+
+/**
+ * The dialog that the screen shows, or null for another screen. Its line of
+ * keys is the last line, but for blank lines and rules. The rows sit above
+ * it, and end above at a blank line or at a line of text, such as Claude's
+ * "Do you want to proceed?". The text starts below the last line above the
+ * rows that starts at the left edge: Claude's and Pi's rule of "─", or
+ * Codex's last history item, such as "• Running touch notes.txt". Claude's
+ * lines of "╌" around a command or a diff do not count, and the text leaves
+ * them out.
+ */
+export function readDialog(program: Program, ansi: string): Dialog | null {
+  const texts = screenLines(ansi).map((l) => l.text.trimEnd());
+  const { keys, row, more } = DIALOGS[program];
+  const end = texts.findLastIndex((t) => t.trim() && !/^─+$/.test(t.trim()));
+  if (!keys.test(texts[end]?.trim() ?? "")) return null;
+  let last = end - 1;
+  while (last >= 0 && !texts[last]) last--;
+  let first = last + 1;
+  while (first > 0) {
+    const above = texts[first - 1] ?? "";
+    if (!row.test(above) && !more.test(above)) break;
+    first--;
+  }
+
+  const rows: string[] = [];
+  let selected = -1;
+  for (const text of texts.slice(first, last + 1)) {
+    const match = text.match(row);
+    if (match) {
+      if (match[1] !== " ") {
+        if (selected >= 0) return null;
+        selected = rows.length;
+      }
+      rows.push(match[2] ?? "");
+    } else if (rows.length) rows[rows.length - 1] += `\n${text.trim()}`;
+    else return null;
+  }
+  if (selected < 0) return null;
+
+  const top = texts.findLastIndex((t, i) => i < first && /^[^ ╌]/.test(t));
+  const lines = texts.slice(top + 1, first).filter((t) => !/^\s*╌+$/.test(t));
+  const indent = Math.min(
+    ...lines.filter((t) => t).map((t) => t.length - t.trimStart().length),
+  );
+  const text = lines
+    .map((t) => t.slice(indent))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/^\n+|\n+$/g, "");
+  return { text, rows, selected };
 }
 
 /**

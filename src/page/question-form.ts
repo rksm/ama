@@ -1,9 +1,10 @@
 // The question form of the agent panel (agent-panel.ts): the choice question
-// that a blocked agent waits on, read from its transcript, with one tab per
-// question, the options as cards, and an "Other" field. It collects the
-// answers and hands them to the panel, which sends them to the server. The
-// server turns them into the keys of the agent's dialog (answer.ts), so the
-// form knows no agent's keys. See BRIEF.org, "Agent actions".
+// that a blocked agent waits on, read from its transcript or its screen,
+// with one tab per question, the options as cards, and an "Other" field. A
+// dialog's text and rows keep the line breaks of the screen. It collects
+// the answers and hands them to the panel, which sends them to the server.
+// The server turns them into the keys of the agent's dialog (answer.ts), so
+// the form knows no agent's keys. See BRIEF.org, "Agent actions".
 //
 // The form keeps its layout while Robert picks: all questions sit in one
 // grid cell, and only the current one shows, so the form is as tall as the

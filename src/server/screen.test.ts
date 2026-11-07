@@ -1,8 +1,15 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Program } from "./programs.ts";
-import { codexRefusal, type Row, readScreen, type Screen } from "./screen.ts";
+import {
+  codexRefusal,
+  type Dialog,
+  type Row,
+  readDialog,
+  readScreen,
+  type Screen,
+} from "./screen.ts";
 
 /** A screen from the live tests: Claude Code 2.1.318, Codex 0.166.0, Pi 1.5.0. */
 function fixture(name: string): string {
@@ -247,4 +254,107 @@ test("a screen without a box or menu reads as unknown", () => {
   expect(
     readScreen("pi", "\u001b[0m\u001b[38;2;1;2;3mnothing\u001b[0m"),
   ).toEqual({ kind: "unknown" });
+});
+
+function dialog(name: string): Dialog | null {
+  return readDialog(name.split("-")[0] as Program, fixture(name));
+}
+
+/** The path of the scratch folders in the live tests of the dialogs. */
+const RUN =
+  "/private/tmp/claude-501/-Users-sample-projects-ai-herdr-dashboard/26d3032a-6bf2-4fce-ac1c-eec5e0277c78/scratchpad";
+
+test("each program's dialogs read as text, rows, and the marked row", () => {
+  // Claude's trust check: no numbers. The folder wraps at the pane's edge.
+  const trust = `Accessing workspace:
+
+${RUN}/tru
+st/work/claude
+
+Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source
+project, or work from your team). If not, take a moment to review what's in this folder first.
+
+Claude Code'll be able to read, edit, and execute files here.
+
+Security guide`;
+  const trustRows = ["No, exit", "Yes, I trust this folder"];
+  expect(dialog("claude-trust")).toEqual({
+    text: trust,
+    rows: trustRows,
+    selected: 0,
+  });
+  expect(dialog("claude-trust-yes")).toMatchObject({
+    rows: trustRows,
+    selected: 1,
+  });
+
+  // A permission prompt: its question right above the rows, a wrapped row,
+  // and the lines of "╌" left out.
+  const bash = {
+    text: `Bash command
+Tip: auto mode handles these prompts for you — choose "switch to auto mode" below
+Create empty file made-by-test in working directory
+touch made-by-test
+Do you want to proceed?`,
+    rows: [
+      "Yes",
+      "Yes, and always allow access to /private/tmp/claude-501/-Users-sample-projects-ai-herdr-dashboard/26d3032a-6bf2-4\nfce-ac1c-eec5e0277c78/scratchpad/trust/run3/work/perm from this project",
+      "Yes, and switch to auto mode · auto mode handles these prompts for you",
+      "No",
+    ],
+  };
+  expect(dialog("claude-permission-bash")).toEqual({ ...bash, selected: 0 });
+  expect(dialog("claude-permission-bash-3")).toEqual({ ...bash, selected: 2 });
+  // A file's lines keep their indent past the dialog's own.
+  expect(dialog("claude-permission-write")).toMatchObject({
+    text: "Create file\nhello.txt\n 1 hi\nDo you want to create hello.txt?",
+    selected: 0,
+  });
+
+  // Codex's approval below its history, and its folder access screen.
+  const approval = {
+    text: `Would you like to run the following command?
+
+Environment: local
+
+Reason: Allow creating made-by-test in the current directory? The filesystem sandbox is read-only.
+
+$ touch made-by-test`,
+    rows: [
+      "Yes, proceed (y)",
+      "Yes, and don't ask again for commands that start with `touch made-by-test` (p)",
+      "No, and tell Codex what to do differently (esc)",
+    ],
+  };
+  expect(dialog("codex-approval")).toEqual({ ...approval, selected: 0 });
+  expect(dialog("codex-approval-2")).toEqual({ ...approval, selected: 1 });
+  expect(dialog("codex-trust")).toMatchObject({
+    rows: ["Trust and continue", "Back to Agent Command Center"],
+    selected: 0,
+  });
+  expect(dialog("codex-trust")?.text).toStartWith("Folder access\n");
+
+  // Pi's trust prompt: the parent folder's lines belong to its row.
+  const piRows = (run: string) => [
+    "Trust",
+    `Trust parent folder\n(${RUN}/tr\nust/${run}work)`,
+    "Trust (this session only)",
+    "Do not trust",
+    "Do not trust (this session only)",
+  ];
+  expect(dialog("pi-trust")).toMatchObject({ rows: piRows(""), selected: 0 });
+  expect(dialog("pi-trust-3")).toMatchObject({
+    rows: piRows("run2/"),
+    selected: 2,
+  });
+  expect(dialog("pi-trust")?.text).toStartWith("Trust project folder?\n");
+});
+
+test("prompt boxes, rewind menus, and Claude's rewind options read as no dialog", () => {
+  const dialogs = /trust|permission|approval/;
+  const others = readdirSync(join(import.meta.dir, "fixtures/screens"))
+    .map((file) => file.replace(/\.ansi$/, ""))
+    .filter((name) => !dialogs.test(name));
+  expect(others.length).toBeGreaterThan(50);
+  for (const name of others) expect([name, dialog(name)]).toEqual([name, null]);
 });

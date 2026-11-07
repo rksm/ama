@@ -5,16 +5,17 @@
 // read says how full the agent's context is.
 //
 // Herdr says only that an agent is blocked, not what it waits on. So for a
-// blocked agent, the tracker also reads the choice question at the end of
-// its transcript. The store drops the question once the agent's status
-// changes.
+// blocked agent, the tracker also reads the question it waits on: a choice
+// question at the end of its transcript, or else a dialog on its screen,
+// such as a permission prompt (waitingQuestion in answer.ts). The store
+// drops the question once the agent's status changes.
 //
 // It works from the store's changes, so it never sees hidden sub-agents.
 
 import { readTranscript, type Transcript } from "../ai/transcript.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
-import { readQuestion } from "../conversation/read.ts";
 import { errorMessage, type HerdrAgent, type Target } from "../herdr/client.ts";
+import { waitingQuestion } from "./answer.ts";
 import { type Store, summaryKey } from "./state.ts";
 
 // A local read takes about 25 ms; a remote one costs an SSH round trip.
@@ -32,8 +33,8 @@ export function trackActivity(
   ) => Promise<Transcript> = readTranscript,
   ask: (
     agent: HerdrAgent,
-    ssh: Target["ssh"],
-  ) => Promise<PendingQuestion | null> = readQuestion,
+    target: Target,
+  ) => Promise<PendingQuestion | null> = waitingQuestion,
 ): () => void {
   const byId = new Map(targets.map((t) => [t.id, t]));
   /** The agent session and status count each pane had at its last read. */
@@ -48,7 +49,7 @@ export function trackActivity(
     }
     store.setContext(target.id, agent, context);
     if (agent.agent_status === "blocked") {
-      store.setQuestion(target.id, agent, await ask(agent, target.ssh));
+      store.setQuestion(target.id, agent, await ask(agent, target));
     }
   }
 
