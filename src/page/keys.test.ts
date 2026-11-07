@@ -71,6 +71,25 @@ describe("keyName", () => {
     expect(name("Dead", { altKey: true, code: "KeyN" })).toBe("M-n");
   });
 
+  test("Option-Shift-comma and period reach the first and last commands on every page", () => {
+    for (const [key, code, symbol, position] of [
+      ["¯", "Comma", "<", "first"],
+      ["˘", "Period", ">", "last"],
+    ] as const) {
+      const event = press(key, { code, altKey: true, shiftKey: true });
+      const sequence = keyName(event, false) ?? "";
+      expect(sequence).toBe(`M-${symbol}`);
+      for (const [page, table] of Object.entries(TABLES)) {
+        expect(lookup(table, [], sequence, ["list"])).toMatchObject({
+          type: "run",
+          command: `${position}-${page === "conversation" ? "block" : "row"}`,
+        });
+      }
+      expect(keyName(event, true)).toBe(`M-${key}`);
+      expect(name(key, { code, altKey: true })).toBe(`M-${key}`);
+    }
+  });
+
   test("in a text field, Option types as usual", () => {
     const option = press("Dead", { altKey: true, code: "KeyN" });
     expect(keyName(option, true)).toBe("M-Dead");

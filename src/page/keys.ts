@@ -52,14 +52,19 @@ const MODIFIERS = new Set([
  * composes text have no name: they stay with the browser.
  *
  * On macOS, Option composes characters: Option-x types "≈", and Option-n is
- * a dead key. Outside a text field, such a letter key gets its name from its
- * place, so Option-x is "M-x". In a text field, Option types as usual.
+ * a dead key. Outside a text field, letters and shifted comma and period
+ * get their names from their places, so Option-x is "M-x" and
+ * Option-Shift-. is "M->". In a text field, Option types as usual.
  */
 export function keyName(e: KeyPress, inTextField: boolean): string | undefined {
   if (e.isComposing || MODIFIERS.has(e.key)) return undefined;
-  const letter = /^Key([A-Z])$/.exec(e.code)?.[1];
-  const composed = !inTextField && e.altKey && !/^[ -~]$/.test(e.key) && letter;
-  const key = composed ? (e.shiftKey ? letter : letter.toLowerCase()) : e.key;
+  let key = e.key;
+  if (!inTextField && e.altKey && !/^[ -~]$/.test(key)) {
+    const letter = /^Key([A-Z])$/.exec(e.code)?.[1];
+    if (letter) key = e.shiftKey ? letter : letter.toLowerCase();
+    else if (e.shiftKey && e.code === "Comma") key = "<";
+    else if (e.shiftKey && e.code === "Period") key = ">";
+  }
   const named = NAMED[key];
   const printable = named === undefined && [...key].length === 1;
   return `${e.ctrlKey ? "C-" : ""}${e.altKey ? "M-" : ""}${e.shiftKey && !printable ? "S-" : ""}${e.metaKey ? "s-" : ""}${named ?? key}`;

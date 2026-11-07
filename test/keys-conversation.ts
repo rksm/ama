@@ -18,7 +18,7 @@ import {
   setDefaultTimeout,
   test,
 } from "bun:test";
-import { appendFileSync, mkdirSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentsJson } from "../src/view/view.ts";
@@ -249,14 +249,17 @@ afterAll(async () => {
 
 // The stand-in runs in the folder of its workspace.
 test("the header names the working directory, and a click or W copies it", async () => {
-  const folder = `[...document.querySelectorAll("#state button.tag")].find((t) => t.textContent === "/tmp")`;
-  await until(`${folder}?.title === "Copy the working directory\\n/tmp"`);
+  const cwd = realpathSync("/tmp");
+  const folder = `[...document.querySelectorAll("#state button.tag")].find((t) => t.textContent === ${JSON.stringify(cwd)})`;
+  await until(
+    `${folder}?.title === ${JSON.stringify(`Copy the working directory\n${cwd}`)}`,
+  );
   await js(`navigator.clipboard.writeText("")`);
   await js(`${folder}.click()`);
-  await untilClipboard("/tmp");
+  await untilClipboard(cwd);
   await js(`navigator.clipboard.writeText("")`);
   await press("W");
-  await untilClipboard("/tmp");
+  await untilClipboard(cwd);
 });
 
 // ---------------------------------------------------------------------------

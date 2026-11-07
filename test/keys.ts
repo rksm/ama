@@ -17,7 +17,7 @@ import {
   setDefaultTimeout,
   test,
 } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
@@ -406,12 +406,12 @@ test("w d and a click on the folder copy the working directory", async () => {
   await select(agentKey(pane.idle));
   await js(`navigator.clipboard.writeText("")`);
   await press("w d");
-  await untilClipboard("/tmp");
+  await untilClipboard(realpathSync("/tmp"));
   await js(`navigator.clipboard.writeText("")`);
   await js(
     `document.querySelector('${rowOf(pane.idle)} [data-act="copy-folder"]').click()`,
   );
-  await untilClipboard("/tmp");
+  await untilClipboard(realpathSync("/tmp"));
 });
 
 test("w p copies the pane ID of the row that holds the focus", async () => {
@@ -678,9 +678,13 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   );
   expect(await lineMoves()).toEqual([7, 10, 7, 2, 0, 14]);
   await js("Selection.prototype.modify = window.modify");
-  // With selected text, C-x cuts, as in any text field.
+  // With selected text, C-x stays with the browser. Only Linux cuts with it.
   await press("C-x h");
   expect(await prevented("C-x")).toBe(false);
+  if (process.platform === "darwin") {
+    expect(await value()).toBe("abcd\nab\nabcdef");
+    await press("C-d");
+  }
   expect(await value()).toBe("");
   // C-w kills the selected text and M-w copies it. Both copy it to the
   // clipboard too, and C-y inserts it. A kill before the selection does not
@@ -828,7 +832,7 @@ test("A starts an agent in a new workspace after the row's workspace, with the n
   expect(await js<string>("document.activeElement.id")).toBe("start-workspace");
   expect(
     await js<string>(`document.getElementById("start-folder").value`),
-  ).toBe("/tmp");
+  ).toBe(realpathSync("/tmp"));
   await press("C-g");
   expect(await isOpen("start-dialog")).toBe(false);
 
@@ -880,7 +884,7 @@ test("a and a workspace header's + button start an agent in a new tab, in the fo
   // The folder is the selected agent's.
   expect(
     await js<string>(`document.getElementById("start-folder").value`),
-  ).toBe("/tmp");
+  ).toBe(realpathSync("/tmp"));
   expect(await js<string>("document.activeElement.id")).toBe("start-tab");
   await press("C-g");
 

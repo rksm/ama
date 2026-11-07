@@ -44,6 +44,12 @@ From documentation, not tested:
 - Firefox has no Keyboard Lock API and no app windows on Linux.
 - Keyboard Lock only adds keys that the desktop would take, such as =M-TAB=. My Xvfb setup has no desktop to test that with, and the dashboard does not need those keys.
 
+** macOS Option keys
+
+Checked on 2026-11-07 in Chrome on airy with real key events. Option-Shift-period reaches the page as ~key: "˘", code: "Period"~, and Option-Shift-comma as ~key: "¯", code: "Comma"~. The browser delivers both. The character differs from the shortcut's name.
+
+Outside text fields, =keyName= maps these to =M->= and =M-<=, like its mapping of Option letters. In a text field, the same keys still type =˘= and =¯=.
+
 ** Robert's desktop and extensions
 
 Read from his settings, not tested:

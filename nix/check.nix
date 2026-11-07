@@ -16,8 +16,8 @@ runCommand "herdr-dashboard-check"
   }
   ''
     export HOME=$TMPDIR
-    herdr-dashboard --port 4780 &
-    url=http://127.0.0.1:4780
+    herdr-dashboard --port 4791 &
+    url=http://127.0.0.1:4791
     curl -sSf --retry 30 --retry-connrefused --retry-delay 1 $url/ > page.html
     grep '<title>Herdr Agents</title>' page.html
     script=$(grep -o '<script[^>]* src="/[^"]*"' page.html | sed 's/.* src="//; s/"$//')
