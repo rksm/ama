@@ -79,8 +79,8 @@ describe("keyName", () => {
       const event = press(key, { code, altKey: true, shiftKey: true });
       const sequence = keyName(event, false) ?? "";
       expect(sequence).toBe(`M-${symbol}`);
-      for (const [page, table] of Object.entries(TABLES)) {
-        expect(lookup(table, [], sequence, ["list"])).toMatchObject({
+      for (const page of ["overview", "conversation", "closed"] as const) {
+        expect(lookup(TABLES[page], [], sequence, ["list"])).toMatchObject({
           type: "run",
           command: `${position}-${page === "conversation" ? "block" : "row"}`,
         });
@@ -113,26 +113,28 @@ describe("keyName", () => {
 });
 
 describe("the binding tables", () => {
-  for (const [page, table] of Object.entries(TABLES)) {
-    test(`${page}: every key can reach its command, and takes no key from a text field`, () => {
+  for (const [section, table] of Object.entries(TABLES)) {
+    test(`${section}: every key can reach its command, and takes no key from a text field`, () => {
       expect(keyProblems(table)).toEqual([]);
     });
 
-    test(`${page}: every key is a name that keyName gives`, () => {
+    test(`${section}: every key is a name that keyName gives`, () => {
       const sequences = table.flatMap((s) => s.commands.flatMap((c) => c.keys));
       expect(sequences.filter((k) => !isKeySequence(k))).toEqual([]);
     });
 
-    test(`${page}: every name names one command, and the shared ones are there`, () => {
+    test(`${section}: every name names one command, and a page has the shared ones`, () => {
       const commands = (table as Table).flatMap((s) => s.commands);
       const names = commands.map((c) => c.name);
       // A command in two sections, such as stop in the list and the panel,
       // is the same command.
       const byName = new Map(commands.map((c) => [c.name, c]));
       expect(commands.filter((c) => byName.get(c.name) !== c)).toEqual([]);
-      expect(names).toEqual(
-        expect.arrayContaining(["help", "palette", "cancel"]),
-      );
+      // The palette's keys apply only in the palette, so it shares none.
+      if (section !== "palette")
+        expect(names).toEqual(
+          expect.arrayContaining(["help", "palette", "cancel"]),
+        );
     });
   }
 });

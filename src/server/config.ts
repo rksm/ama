@@ -26,8 +26,8 @@ import {
 import {
   isKeySequence,
   type KeyConfig,
+  type KeySection,
   keyProblems,
-  type Page,
   TABLES,
   type Table,
   withKeys,
@@ -77,8 +77,8 @@ export interface Config {
     lineQuiet: number;
     lineMax: number;
   };
-  /** The keys section: for each page, the commands that it rebinds. The others keep their keys. */
-  keys: Record<Page, KeyConfig>;
+  /** The keys section: for each page and the palette, the commands that it rebinds. The others keep their keys. */
+  keys: Record<KeySection, KeyConfig>;
   /** The command that runs after each focus (see actions.ts). Empty for none. */
   focusHook: string[];
   /**
@@ -102,7 +102,7 @@ export const DEFAULT_CONFIG: Config = {
   fileOpener: "desktop",
   openLinks: "browser",
   autoSummaries: { onAtStart: false, delay: 30, lineQuiet: 300, lineMax: 1800 },
-  keys: { overview: {}, conversation: {}, closed: {} },
+  keys: { overview: {}, conversation: {}, closed: {}, palette: {} },
   focusHook: [],
   agentCommands: { claude: "claude", codex: "codex", pi: "pi" },
 };
@@ -339,36 +339,36 @@ function parseAgentCommands(
 }
 
 /**
- * The keys section: per page, each command's list of key sequences. A
- * command that the section leaves out keeps its keys, and [] unbinds it.
- * The page's table with these keys must pass keyProblems.
+ * The keys section: per page and for the palette, each command's list of
+ * key sequences. A command that the section leaves out keeps its keys, and
+ * [] unbinds it. The section's table with these keys must pass keyProblems.
  */
 function parseKeys(value: unknown, problems: string[]): Config["keys"] {
   const keys = { ...DEFAULT_CONFIG.keys };
   if (value === null) return keys;
   if (typeof value !== "object" || Array.isArray(value)) {
     problems.push(
-      `keys must hold a section per page: ${Object.keys(TABLES).join(", ")}`,
+      `keys must hold a section per page and one for the palette: ${Object.keys(TABLES).join(", ")}`,
     );
     return keys;
   }
-  for (const [page, commands] of Object.entries(value)) {
-    if (!Object.hasOwn(TABLES, page)) {
-      problems.push(`unknown page "keys.${page}"`);
+  for (const [section, commands] of Object.entries(value)) {
+    if (!Object.hasOwn(TABLES, section)) {
+      problems.push(`unknown section "keys.${section}"`);
       continue;
     }
-    const table: Table = TABLES[page as Page];
+    const table: Table = TABLES[section as KeySection];
     if (commands === null) continue;
     if (typeof commands !== "object" || Array.isArray(commands)) {
       problems.push(
-        `keys.${page} must map commands to keys, such as next-row: [n, C-n]`,
+        `keys.${section} must map commands to keys, such as next-row: [n, C-n]`,
       );
       continue;
     }
     const names = table.flatMap((s) => s.commands.map((c) => c.name));
     const bound: KeyConfig = {};
     for (const [command, sequences] of Object.entries(commands)) {
-      const where = `keys.${page}.${command}`;
+      const where = `keys.${section}.${command}`;
       if (!names.includes(command)) {
         problems.push(`unknown command "${where}"`);
       } else if (
@@ -388,8 +388,8 @@ function parseKeys(value: unknown, problems: string[]): Config["keys"] {
       }
     }
     for (const problem of keyProblems(withKeys(table, bound)))
-      problems.push(`keys.${page}: ${problem}`);
-    keys[page as Page] = bound;
+      problems.push(`keys.${section}: ${problem}`);
+    keys[section as KeySection] = bound;
   }
   return keys;
 }

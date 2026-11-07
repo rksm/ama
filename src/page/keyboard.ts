@@ -27,10 +27,12 @@ import {
   withKeys,
 } from "./keys.ts";
 import {
+  bindPaletteKeys,
   openPalette,
   type PaletteEntry,
   paletteDialog,
   paletteKey,
+  paletteTable,
 } from "./palette.ts";
 import { savedLinksOnDesktop } from "./start.ts";
 
@@ -333,7 +335,8 @@ export function recenter(): void {
 }
 
 // ---------------------------------------------------------------------------
-// The help. It shows the page's table as it is when the help opens.
+// The help. It shows the page's table and the palette's as they are when
+// the help opens.
 
 const help = document.createElement("dialog");
 help.id = "help";
@@ -342,7 +345,6 @@ help.setAttribute("aria-labelledby", "help-title");
 document.body.append(help);
 
 const NOTES = [
-  "In the palette, ↑ and ↓ (also C-p and C-n, M-p and M-n) pick an entry, PgUp and PgDn move by one page, and RET runs it.",
   "In a search field, RET goes back to the list and keeps the search.",
   "C-n works only in a Chrome app window: browsers keep it for a new window. n and ↓ work everywhere.",
   "In the agent panel, C-w kills only in a Chrome app window. Other windows close the tab on C-w, and the browser may ask first.",
@@ -554,12 +556,14 @@ let defaults: Table = [];
 let table: Table = [];
 
 /**
- * Binds the page's commands to config.yaml's keys. A command that `keys`
- * leaves out keeps the table's keys. The keys, the help, and the palette
- * read the bound table when they need it, so a change takes effect at once.
+ * Binds the page's commands and the palette's to config.yaml's keys. A
+ * command that the keys leave out keeps the table's keys. The keys, the
+ * help, and the palette read the bound tables when they need them, so a
+ * change takes effect at once.
  */
-export function bindKeys(keys: KeyConfig): void {
+export function bindKeys(keys: KeyConfig, paletteKeys: KeyConfig): void {
   table = withKeys(defaults, keys);
+  bindPaletteKeys(paletteKeys);
 }
 
 /**
@@ -575,7 +579,7 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
   let pending: string[] = [];
 
   const shared: Record<SharedCommand, (arg: boolean) => void> = {
-    help: () => showHelp(table, page.helpNote),
+    help: () => showHelp([...table, ...paletteTable()], page.helpNote),
     palette: () => openPalette(paletteEntries(), "M-x"),
     cancel: () => {
       // A search field with text empties first and keeps the focus. The

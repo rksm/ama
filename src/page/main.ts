@@ -77,7 +77,7 @@ import {
   startKeys,
   updateSelection,
 } from "./keyboard.ts";
-import { type KeyConfig, move, OVERVIEW, type Page } from "./keys.ts";
+import { type KeyConfig, type KeySection, move, OVERVIEW } from "./keys.ts";
 import { moves } from "./motion.ts";
 import type { PaletteEntry } from "./palette.ts";
 import {
@@ -128,7 +128,7 @@ function apply(change: Change): void {
     view.promptMaxHeight = change.config.promptMaxHeight;
     agentPanel.setMaxHeight(view.promptMaxHeight);
     view.keys = change.config.keys;
-    bindKeys(change.config.keys.overview);
+    bindKeys(change.config.keys.overview, change.config.keys.palette);
     view.openFiles = change.config.openFiles;
     view.openLinks = change.config.openLinks;
     configError = change.error;
@@ -196,7 +196,7 @@ interface View extends Filters {
    * config.yaml's keys, as the server last sent them. Kept here, so the next
    * load and the other pages start with them (see savedKeys).
    */
-  keys: Record<Page, KeyConfig> | null;
+  keys: Record<KeySection, KeyConfig> | null;
   /** config.yaml's open-files, as the server last sent it. Kept here for the other pages (see savedOpenFiles). */
   openFiles: boolean;
   /** config.yaml's open-links, as the server last sent it. Kept here for every page (see savedLinksOnDesktop). */
@@ -1617,6 +1617,6 @@ startKeys({
     "In the Close dialog, y confirms and n cancels. In the Start dialog, c, x, and p start claude, codex, and pi outside the text fields, and RET in a text field starts claude.",
 });
 // The keys of the last load, until the server sends config.yaml's.
-bindKeys(savedKeys("overview"));
+bindKeys(savedKeys("overview"), savedKeys("palette"));
 
 render();

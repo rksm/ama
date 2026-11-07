@@ -1878,7 +1878,7 @@ startKeys({
 });
 // The page does not follow config.yaml live: it takes the keys that the
 // overview saw last.
-bindKeys(savedKeys("conversation"));
+bindKeys(savedKeys("conversation"), savedKeys("palette"));
 
 renderTop();
 

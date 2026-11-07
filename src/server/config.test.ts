@@ -3,7 +3,7 @@ import { mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_SUMMARY_PROMPT } from "../ai/summary.ts";
-import { type Page, TABLES } from "../page/keys.ts";
+import { type KeySection, TABLES } from "../page/keys.ts";
 import {
   type Config,
   DEFAULT_CONFIG,
@@ -213,13 +213,14 @@ test("agent-commands sets the line that starts each agent, and a missing agent k
     );
 });
 
-test("the keys section rebinds a page's commands, and [] unbinds one", () => {
+test("the keys section rebinds a page's commands and the palette's, and [] unbinds one", () => {
   const text =
-    'keys:\n  overview:\n    next-row: [j, ↓]\n    help: ["?", F1]\n    refresh: []\n  closed:\n';
+    'keys:\n  overview:\n    next-row: [j, ↓]\n    help: ["?", F1]\n    refresh: []\n  closed:\n  palette:\n    next-entry: [C-j]\n';
   expect(parseConfig(text).keys).toEqual({
     overview: { "next-row": ["j", "↓"], help: ["?", "F1"], refresh: [] },
     conversation: {},
     closed: {},
+    palette: { "next-entry": ["C-j"] },
   });
 });
 
@@ -237,6 +238,9 @@ test("a bad keys section is refused with each problem", () => {
     "    palette: [x]",
     "  closed:",
     "    overview: [g]",
+    "  palette:",
+    "    run-entry: [C-c C-c]",
+    "    close-palette: [q]",
     "",
   ].join("\n");
   let message = "";
@@ -246,9 +250,9 @@ test("a bad keys section is refused with each problem", () => {
     message = String(err);
   }
   for (const problem of [
-    'unknown page "keys.sidebar"',
+    'unknown section "keys.sidebar"',
     // A name that every object has is no page either.
-    'unknown page "keys.constructor"',
+    'unknown section "keys.constructor"',
     'unknown command "keys.overview.jump"',
     "keys.overview.next-row must be a list of keys",
     // YAML reads an unquoted ? as a map.
@@ -257,6 +261,9 @@ test("a bad keys section is refused with each problem", () => {
     'keys.overview: "n" is bound twice, to next-row and refresh',
     'keys.overview: "x" (palette) applies in text fields',
     'keys.closed: "g" is bound twice, to reload and overview',
+    // The palette keeps no pending keys, and its field has the focus.
+    'keys.palette: run-entry takes one key, not "C-c C-c"',
+    'keys.palette: "q" (close-palette) applies in text fields',
   ])
     expect(message).toContain(problem);
 });
@@ -272,7 +279,7 @@ test("the repo's config.yaml says the defaults, with every command of every page
     const defaults = Object.fromEntries(
       table.flatMap((s) => s.commands.map((c) => [c.name, c.keys])),
     );
-    expect(config.keys[page as Page]).toEqual(defaults);
+    expect(config.keys[page as KeySection]).toEqual(defaults);
   }
 });
 

@@ -3,7 +3,7 @@
 // config.yaml's width, the overview and the conversation page its prompt
 // height, and every page its keys, its open-files, and its open-links.
 
-import type { KeyConfig, Page } from "./keys.ts";
+import type { KeyConfig, KeySection } from "./keys.ts";
 
 /**
  * Stops the page's script when the page runs inside a frame. Another site
@@ -57,13 +57,15 @@ export function savedPromptMaxHeight(): number {
 }
 
 /**
- * config.yaml's keys for a page, as the overview saw them last. A page binds
- * them at load. The saved view may come from an older page, so only lists of
- * strings count.
+ * config.yaml's keys for a page or the palette, as the overview saw them
+ * last. A page binds them at load. The saved view may come from an older
+ * page, so only lists of strings count.
  */
-export function savedKeys(page: Page): KeyConfig {
-  const all = savedView().keys as Partial<Record<Page, unknown>> | undefined;
-  const keys = all?.[page];
+export function savedKeys(section: KeySection): KeyConfig {
+  const all = savedView().keys as
+    | Partial<Record<KeySection, unknown>>
+    | undefined;
+  const keys = all?.[section];
   if (typeof keys !== "object" || keys === null) return {};
   return Object.fromEntries(
     Object.entries(keys).filter(

@@ -637,21 +637,51 @@ export const CLOSED = [
   EVERYWHERE,
 ] as const satisfies Table;
 
-// ---------------------------------------------------------------------------
-// Configured keys. config.yaml's keys section rebinds each page's commands
-// by name. src/server/config.ts checks it with these functions, and the
-// pages apply it with withKeys.
+/**
+ * The keys of the palette (palette.ts), the same on every page. The palette
+ * keeps no pending keys, so each command takes single keys. They apply in
+ * the palette's text field, as an "everywhere" section does, so none may
+ * type a character.
+ */
+export const PALETTE = [
+  {
+    title: "In the palette",
+    context: "everywhere",
+    commands: [
+      { name: "next-entry", label: "Next entry", keys: ["↓", "C-n", "M-n"] },
+      {
+        name: "previous-entry",
+        label: "Previous entry",
+        keys: ["↑", "C-p", "M-p"],
+      },
+      { name: "next-page", label: "One page down", keys: ["PgDn"] },
+      { name: "previous-page", label: "One page up", keys: ["PgUp"] },
+      { name: "run-entry", label: "Run the entry", keys: ["RET"] },
+      {
+        name: "close-palette",
+        label: "Close the palette",
+        keys: ["C-g", "ESC"],
+      },
+    ],
+  },
+] as const satisfies Table;
 
-/** Each page's table, by its name in config.yaml. */
+// ---------------------------------------------------------------------------
+// Configured keys. config.yaml's keys section rebinds each page's commands,
+// and the palette's, by name. src/server/config.ts checks it with these
+// functions, and the pages apply it with withKeys.
+
+/** Each table by its section in config.yaml's keys: each page's, and the palette's. */
 export const TABLES = {
   overview: OVERVIEW,
   conversation: CONVERSATION,
   closed: CLOSED,
+  palette: PALETTE,
 } as const;
 
-export type Page = keyof typeof TABLES;
+export type KeySection = keyof typeof TABLES;
 
-/** A page's configured keys: the key sequences of each command that config.yaml names. */
+/** A section's configured keys: the key sequences of each command that config.yaml names. */
 export type KeyConfig = Record<string, readonly string[]>;
 
 /** The table with the configured keys. A command that `keys` leaves out keeps its keys. */
@@ -686,8 +716,13 @@ export function isKeySequence(sequence: string): boolean {
   return sequence.split(" ").every(isKeyName);
 }
 
-/** The commands that keyboard.ts and lookup read as one key. */
-const ONE_KEY = ["prefix-argument", "help", "cancel"];
+/** The commands that keyboard.ts, lookup, and the palette read as one key. */
+const ONE_KEY = [
+  "prefix-argument",
+  "help",
+  "cancel",
+  ...PALETTE.flatMap((s) => s.commands.map((c) => c.name)),
+];
 
 /**
  * Whether a key types a character in a text field: SPC or a printable
@@ -708,8 +743,9 @@ function typesText(key: string): boolean {
  * - a sequence bound twice in one context, or one that starts another
  *   where both apply. A list or panel binding may take the keys of an
  *   "everywhere" one: it wins there (see lookup);
- * - prefix-argument, help, or cancel bound to more than one key, since the
- *   lookup and the help read them as one key;
+ * - prefix-argument, help, cancel, or a palette command bound to more than
+ *   one key, since the lookup, the help, and the palette read them as one
+ *   key;
  * - a cancel key after the first key of a sequence, where it cancels;
  * - a first key that types a character, such as x or SPC, in an
  *   "everywhere" or "panel" section, which apply in text fields.

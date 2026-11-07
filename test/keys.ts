@@ -931,22 +931,38 @@ test("a and a workspace header's + button start an agent in a new tab, in the fo
   await until(`!document.querySelector('${rowOf(started)}')`);
 }, 40_000);
 
-test("config.yaml's keys rebind the overview without a reload", async () => {
+test("config.yaml's keys rebind the overview and the palette without a reload", async () => {
   // The dashboard reads this file. The server checks it each second, so
   // each step presses its key until it works.
   const file = CONFIG_FILE;
   await Bun.write(
     file,
-    `${AGENT_COMMANDS}keys:\n  overview:\n    next-row: [j]\n`,
+    `${AGENT_COMMANDS}keys:\n  overview:\n    next-row: [j]\n  palette:\n    next-entry: [C-j]\n`,
   );
   const moves = async (key: string) => {
     const before = await selected();
     await press(key);
     return JSON.stringify(await selected()) !== JSON.stringify(before);
   };
+  const activeEntry = () =>
+    js<number>(
+      `[...document.querySelectorAll("#palette-list li")].findIndex((li) => li.ariaSelected === "true")`,
+    );
   try {
     await waitFor(() => moves("j"), "j to move the selection");
     expect(await moves("n")).toBe(false);
+    // The palette's keys came with the same change.
+    await press("M-x");
+    await press("C-j");
+    expect(await activeEntry()).toBe(1);
+    await press("C-n");
+    expect(await activeEntry()).toBe(1);
+    await press("C-g");
+    expect(await isOpen("palette")).toBe(false);
+    // The help shows them too.
+    await press("?");
+    expect(await text("#help")).toContain("C-jNext entry");
+    await press("ESC");
   } finally {
     await Bun.write(file, AGENT_COMMANDS);
   }

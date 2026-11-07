@@ -3,9 +3,18 @@
 // run. M-x fills it with the page's commands and settings (keyboard.ts), the
 // overview's "o" with the links of an agent's summary, and the conversation
 // page's "m" with the agent's models and efforts. This module adds
-// the dialog to the page, so no page holds its markup.
+// the dialog to the page, so no page holds its markup. Its keys are the
+// PALETTE table of keys.ts, with config.yaml's keys.
 
-import { matchesWords } from "./keys.ts";
+import {
+  type Commands,
+  type KeyConfig,
+  lookup,
+  matchesWords,
+  PALETTE,
+  type Table,
+  withKeys,
+} from "./keys.ts";
 
 export interface PaletteEntry {
   label: string;
@@ -107,20 +116,37 @@ function page(): number {
   return Math.max(1, inView - 1);
 }
 
-/**
- * Handles a key while the palette is open. Returns whether it took the key.
- * C-v stays paste, since the focus is in the field.
- */
-export function paletteKey(name: string): boolean {
-  if (name === "↓" || name === "C-n" || name === "M-n") activate(active + 1);
-  else if (name === "↑" || name === "C-p" || name === "M-p")
-    activate(active - 1);
-  else if (name === "PgDn") activate(active + page());
-  else if (name === "PgUp") activate(active - page());
-  else if (name === "RET") {
+/** The palette's table with config.yaml's keys (see bindPaletteKeys). */
+let table: Table = PALETTE;
+
+/** Binds the palette's commands to config.yaml's keys, as bindKeys does a page's. */
+export function bindPaletteKeys(keys: KeyConfig): void {
+  table = withKeys(PALETTE, keys);
+}
+
+/** The palette's bound table, for the help. */
+export const paletteTable = (): Table => table;
+
+const RUN: Record<Commands<typeof PALETTE>, () => void> = {
+  "next-entry": () => activate(active + 1),
+  "previous-entry": () => activate(active - 1),
+  "next-page": () => activate(active + page()),
+  "previous-page": () => activate(active - page()),
+  "run-entry": () => {
     const entry = matching[active];
     if (entry) run(entry);
-  } else if (name === "C-g" || name === "ESC") closePalette();
-  else return false;
+  },
+  "close-palette": closePalette,
+};
+
+/**
+ * Handles a key while the palette is open. Returns whether it took the key.
+ * Each command takes one key (see keyProblems), and any other key goes to
+ * the field: C-v stays paste.
+ */
+export function paletteKey(name: string): boolean {
+  const found = lookup(table, [], name, ["everywhere"]);
+  if (found.type !== "run") return false;
+  RUN[found.command as Commands<typeof PALETTE>]();
   return true;
 }

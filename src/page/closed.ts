@@ -424,7 +424,7 @@ startKeys({
 });
 // The page does not follow config.yaml live: it takes the keys that the
 // overview saw last.
-bindKeys(savedKeys("closed"));
+bindKeys(savedKeys("closed"), savedKeys("palette"));
 
 searchBox.value = filters.search;
 load(false);

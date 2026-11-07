@@ -130,14 +130,14 @@ agent-commands:
   codex: codex
   pi: pi
 
-# The keyboard shortcuts of each page: each command's list of key sequences,
-# in the notation of BRIEF.org's "Keyboard" section. C- is Ctrl, M- is Alt,
-# s- is Cmd or Super, and a space separates the keys of a sequence, as in
-# C-x n s. [] unbinds a command, and a command left out keeps its default
-# keys. Quote a key that YAML reads as something else, such as "?" or "1".
-# The overview applies a change at once. The other pages take the keys that
-# the overview last saw, at their next load. The palette's own keys and the
-# Close dialog's y and n stay fixed.
+# The keyboard shortcuts of each page and of the palette: each command's
+# list of key sequences, in the notation of BRIEF.org's "Keyboard" section.
+# C- is Ctrl, M- is Alt, s- is Cmd or Super, and a space separates the keys
+# of a sequence, as in C-x n s. [] unbinds a command, and a command left out
+# keeps its default keys. Quote a key that YAML reads as something else, such
+# as "?" or "1". The overview applies a change at once. The other pages take
+# the keys that the overview last saw, at their next load. The y and n of
+# the Close and Rewind dialogs stay fixed.
 keys:
   # The overview at /.
   overview:
@@ -282,3 +282,13 @@ keys:
     cancel: [C-g, ESC]
     new-tab: [s-t]
     close-window: [C-x k]
+  # The palette of M-x, o, and m, on every page. Each command takes single
+  # keys, and none may type a character, since the palette's field has the
+  # focus.
+  palette:
+    next-entry: [↓, C-n, M-n]
+    previous-entry: [↑, C-p, M-p]
+    next-page: [PgDn]
+    previous-page: [PgUp]
+    run-entry: [RET]
+    close-palette: [C-g, ESC]
