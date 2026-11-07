@@ -233,6 +233,8 @@ const KEYS: Record<string, [string, string, number]> = {
   "-": ["-", "Minus", 189],
   "/": ["/", "Slash", 191],
   "?": ["?", "Slash", 191],
+  "<": ["<", "Comma", 188],
+  ">": [">", "Period", 190],
 };
 
 function keyOf(name: string): [string, string, number] {
@@ -247,7 +249,7 @@ function keyOf(name: string): [string, string, number] {
 /** Presses one key, such as "n", "N", "?", or "RET", with modifier bits. */
 async function pressKey(name: string, modifiers = 0) {
   const [key, code, keyCode] = keyOf(name);
-  const bits = /^[A-Z?]$/.test(key) ? modifiers | MODIFIER.S : modifiers;
+  const bits = /^[A-Z?<>]$/.test(key) ? modifiers | MODIFIER.S : modifiers;
   // A key types its character, unless Ctrl or Alt is down. Enter types "\r".
   const typed = key === "Enter" ? "\r" : key.length === 1 ? key : undefined;
   const text = bits & (MODIFIER.C | MODIFIER.M) ? undefined : typed;

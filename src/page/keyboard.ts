@@ -673,7 +673,14 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
     const focus = document.activeElement;
     if (focus instanceof HTMLElement && focus.closest("dialog:not([open])"))
       focus.blur();
-    const name = keyName(e, isTextField(document.activeElement));
+    // The palette's field is a search, so Option keys there take their names
+    // from their places, as outside text fields: M-n, M-<. An unbound one
+    // still types its character, since the page leaves it to the browser.
+    const field = document.activeElement;
+    const name = keyName(
+      e,
+      isTextField(field) && !paletteDialog.contains(field),
+    );
     if (!name) return;
     // An open popover, such as the overview's status menu, keeps all its
     // keys. The browser closes it on ESC.

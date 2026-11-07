@@ -295,7 +295,7 @@ test("/ goes to the search field, n types there, RET leaves it, ESC empties it, 
   expect(await focused()).not.toBe("q");
 });
 
-test("M-x opens the palette, words filter it, RET runs an entry, PgDn and PgUp page, and C-g closes it", async () => {
+test("M-x opens the palette, words filter it, RET runs an entry, PgDn and PgUp page, M-< and M-> go to the ends, and C-g closes it", async () => {
   await press("M-x");
   expect(await isOpen("palette")).toBe(true);
   expect(await focused()).toBe("palette-input");
@@ -334,6 +334,24 @@ test("M-x opens the palette, words filter it, RET runs an entry, PgDn and PgUp p
   expect(await active()).toBeLessThan(count - 1);
   await press("PgUp");
   expect(await active()).toBe(0);
+  await press("M->");
+  expect(await active()).toBe(count - 1);
+  await press("M-<");
+  expect(await active()).toBe(0);
+  // On macOS, Option-Shift-period comes as "˘" (docs/keys.org). The
+  // palette's field still takes it as M->, as a page does outside fields.
+  const optionShiftPeriod = {
+    key: "˘",
+    code: "Period",
+    windowsVirtualKeyCode: 190,
+    modifiers: 9, // Alt and Shift
+  };
+  await cdp("Input.dispatchKeyEvent", {
+    ...optionShiftPeriod,
+    type: "rawKeyDown",
+  });
+  await cdp("Input.dispatchKeyEvent", { ...optionShiftPeriod, type: "keyUp" });
+  expect(await active()).toBe(count - 1);
   await press("C-g");
   expect(await isOpen("palette")).toBe(false);
 });

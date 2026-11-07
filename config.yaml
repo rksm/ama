@@ -290,5 +290,7 @@ keys:
     previous-entry: [↑, C-p, M-p]
     next-page: [PgDn]
     previous-page: [PgUp]
+    first-entry: [M-<]
+    last-entry: [M->]
     run-entry: [RET]
     close-palette: [C-g, ESC]

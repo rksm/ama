@@ -48,7 +48,7 @@ From documentation, not tested:
 
 Checked on 2026-11-07 in Chrome on airy with real key events. Option-Shift-period reaches the page as ~key: "˘", code: "Period"~, and Option-Shift-comma as ~key: "¯", code: "Comma"~. The browser delivers both. The character differs from the shortcut's name.
 
-Outside text fields, =keyName= maps these to =M->= and =M-<=, like its mapping of Option letters. In a text field, the same keys still type =˘= and =¯=.
+Outside text fields, =keyName= maps these to =M->= and =M-<=, like its mapping of Option letters. In a text field, the same keys still type =˘= and =¯=. The palette's search field counts as outside, so its =M-n=, =M-p=, =M-<=, and =M->= work on macOS. An Option key that the palette does not bind still types there, since the page leaves it to the browser.
 
 ** Robert's desktop and extensions
 

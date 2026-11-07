@@ -132,6 +132,8 @@ const RUN: Record<Commands<typeof PALETTE>, () => void> = {
   "previous-entry": () => activate(active - 1),
   "next-page": () => activate(active + page()),
   "previous-page": () => activate(active - page()),
+  "first-entry": () => activate(0),
+  "last-entry": () => activate(matching.length - 1),
   "run-entry": () => {
     const entry = matching[active];
     if (entry) run(entry);
