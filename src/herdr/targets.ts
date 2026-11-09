@@ -2,7 +2,7 @@
 // saved machine from `herdr machine list`.
 
 import { mkdirSync } from "node:fs";
-import { hostname, tmpdir } from "node:os";
+import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { errorMessage, type Target } from "./client.ts";
 
@@ -97,12 +97,19 @@ export function sshTarget(target: Target): string | null {
   return target.ssh?.at(-1) ?? null;
 }
 
-/** Our own directory for SSH control sockets, so the dashboard never shares a master with Robert's SSH setup. */
+/**
+ * Our own directory for SSH control sockets, so the dashboard never shares a
+ * master with Robert's SSH setup.
+ *
+ * macOS allows socket paths of at most 104 bytes, and SSH first binds the
+ * socket under a name 17 bytes longer than ControlPath. macOS has no
+ * XDG_RUNTIME_DIR, and its $TMPDIR is too long for that, so the sockets go
+ * into ~/.ssh there.
+ */
 function controlDir(): string {
-  const dir = join(
-    process.env.XDG_RUNTIME_DIR || tmpdir(),
-    "herdr-dashboard-ssh",
-  );
+  const dir = process.env.XDG_RUNTIME_DIR
+    ? join(process.env.XDG_RUNTIME_DIR, "herdr-dashboard-ssh")
+    : join(homedir(), ".ssh", "herdr-dashboard");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dir;
 }
