@@ -149,6 +149,20 @@ export const STOP = {
   keys: ["C-c C-k"],
 } as const;
 
+/** Closes the agent, after the Close dialog (close-dialog.ts). The overview and the conversation page bind it. */
+export const CLOSE = {
+  name: "close",
+  label: "Close the agent",
+  keys: ["k"],
+} as const;
+
+/** Cleans up the agent and then closes it, after the Close dialog, or cancels a pending one. */
+export const CLOSE_AND_CLEANUP = {
+  name: "close-and-cleanup",
+  label: "Clean up the agent, then close it, or cancel that",
+  keys: ["K"],
+} as const;
+
 /**
  * Emacs keys in the agent panel's text fields, on the pages with a panel.
  * Chrome ignores the GTK Emacs key theme (see docs/keys.org).
@@ -301,12 +315,8 @@ export const OVERVIEW = [
         label: "Start an agent in a new workspace after the row's workspace",
         keys: ["A"],
       },
-      { name: "close", label: "Close the agent", keys: ["k"] },
-      {
-        name: "close-and-cleanup",
-        label: "Clean up the agent, then close it, or cancel that",
-        keys: ["K"],
-      },
+      CLOSE,
+      CLOSE_AND_CLEANUP,
       STOP,
       { name: "copy-pane", label: "Copy the pane ID", keys: ["w p"] },
       { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
@@ -547,6 +557,8 @@ export const CONVERSATION = [
         label: "Rewind the agent to the selected prompt",
         keys: ["e"],
       },
+      CLOSE,
+      CLOSE_AND_CLEANUP,
     ],
   },
   { title: "Help", context: "list", commands: [HELP] },

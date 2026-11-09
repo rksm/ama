@@ -245,6 +245,8 @@ keys:
     model: [m]
     stop: [C-c C-k]
     rewind: [e]
+    close: [k]
+    close-and-cleanup: [K]
     help: ["?"]
     palette: [M-x]
     cancel: [C-g, ESC]

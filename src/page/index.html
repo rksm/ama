@@ -108,22 +108,6 @@
       <footer id="footer"></footer>
     </main>
 
-    <!-- The confirmation before closing an agent. Cancel has the focus, so Enter does not close by accident. -->
-    <dialog id="close-dialog" class="modal confirm" aria-labelledby="close-title">
-      <form method="dialog">
-        <strong id="close-title">Close this agent?</strong>
-        <p id="close-work" class="close-work"></p>
-        <p id="close-where" class="muted"></p>
-        <p id="close-intro">Its process ends. This closes:</p>
-        <ul id="close-items"></ul>
-        <div class="panel-row">
-          <button type="submit" value="cancel" autofocus>Cancel</button>
-          <!-- main.ts sets its value and label: Close, or Clean up and close. -->
-          <button type="submit" id="close-confirm" value="close" class="danger">Close</button>
-        </div>
-      </form>
-    </dialog>
-
     <!-- The dialog that starts an agent: in a new tab of a workspace, or in a new workspace, which also asks
          for its name and folder. Empty names leave Herdr's. The first agent's button is the form's default, so
          RET in a text field starts it. Each agent button's data-key starts it too, outside the text fields. -->

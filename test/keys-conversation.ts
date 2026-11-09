@@ -1193,6 +1193,9 @@ test("a subagent's page is read-only, lists the agent's subagents, and q goes ba
     true,
   );
   expect(await isFocused("body")).toBe(true);
+  // A subagent has no pane of its own, so k does not ask the server.
+  await press("k");
+  expect(await text("#echo")).toBe("Only a live agent's page closes its agent");
   // Only the list and the subagent's newest page: no live stream, no pane
   // read, and no action.
   const api = `/api${new URL(page).pathname}/subagents`;
@@ -1695,4 +1698,27 @@ test("↓, ↑, C-n, and C-p move the focus over the list of subagents, and the 
   expect(await js<number>("scrollY")).toBe(scrollY);
   expect(await listOpen()).toBe(true);
   await press("ESC");
+});
+
+// ---------------------------------------------------------------------------
+// Closing. Runs last: y closes the stand-in, which the other checks use.
+
+// K only asks: a confirmed cleanup would prompt the stand-in and call Codex.
+test("K and k ask before they close the agent, n cancels, and y closes it", async () => {
+  await press("K");
+  await until(`document.getElementById("close-dialog").open`);
+  expect(await text("#close-title")).toBe("Clean up and close this agent?");
+  expect(await text("#close-confirm")).toBe("Clean up and close");
+  expect(await text("#close-where")).toContain(`pane ${pane} on `);
+  await press("n");
+  expect(await isOpen("close-dialog")).toBe(false);
+  await press("k");
+  await until(`document.getElementById("close-dialog").open`);
+  expect(await text("#close-title")).toBe("Close this agent?");
+  await press("y");
+  await until(
+    `document.querySelector("#state .badge")?.textContent === "Gone"`,
+  );
+  await press("k");
+  expect(await text("#echo")).toBe("Only a live agent's page closes its agent");
 });

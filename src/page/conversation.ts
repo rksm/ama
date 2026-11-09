@@ -66,7 +66,13 @@ import {
   rewindLabel,
   runLabel,
 } from "./blocks.ts";
-import { UNREAD_TITLE } from "./html.ts";
+import {
+  askClose,
+  type CloseMode,
+  cancelCleanup,
+  closeDialogKey,
+} from "./close-dialog.ts";
+import { CLEANUP_TITLE, cleanupLabel, UNREAD_TITLE } from "./html.ts";
 import {
   bindKeys,
   cancel,
@@ -380,6 +386,13 @@ function renderHeader(): void {
     );
     herdr.classList.toggle("unread", unread);
     state.push(herdr);
+    if (agent.cleanup) {
+      const { error } = agent.cleanup;
+      const title = error
+        ? `${CLEANUP_TITLE}. Its last check failed: ${error}`
+        : CLEANUP_TITLE;
+      state.push(tag(cleanupLabel(agent.cleanup), title));
+    }
     if (agent.context) {
       state.push(tag(contextLabel(agent.context), contextTitle(agent.context)));
     }
@@ -1711,6 +1724,20 @@ rewindDialog.addEventListener("close", async () => {
   }
 });
 
+/**
+ * k and K: the Close dialog for the page's agent, or on K the end of its
+ * pending close-and-cleanup. A closed or gone agent and a subagent have no
+ * pane of their own to close.
+ */
+function closeAgent(mode: CloseMode): void {
+  const message = gone ? null : agentMessage;
+  if (readOnly || !message?.agent)
+    echo("Only a live agent's page closes its agent");
+  else if (mode === "cleanup" && message.agent.cleanup)
+    void cancelCleanup(machine, pane);
+  else void askClose(machine, pane, mode, message.machine);
+}
+
 /** The texts of the loaded prompts and replies, oldest first. */
 function messageTexts(): string[] {
   return [...entries.values()]
@@ -1875,6 +1902,8 @@ const RUN: Run<typeof CONVERSATION> = {
     if (prompt?.kind === "prompt") askRewind(prompt.at);
     else echo("Select a prompt to rewind to");
   },
+  close: () => closeAgent("close"),
+  "close-and-cleanup": () => closeAgent("cleanup"),
   send: () => agentPanel.send(),
   newline: () => agentPanel.newline(),
   // C-g leaves the keys field of the answer view, as cancel does elsewhere.
@@ -1889,16 +1918,16 @@ startKeys({
   run: RUN,
   items: BLOCKS,
   panel: byId("dock"),
-  // The Rewind dialog, as the overview's Close dialog: y confirms, n and
-  // C-g cancel, as ESC does.
+  // The Rewind dialog and the Close dialog: y confirms, n and C-g cancel,
+  // as ESC does.
   dialogKey: (name) => {
-    if (!rewindDialog.open) return false;
+    if (!rewindDialog.open) return closeDialogKey(name);
     const answer =
       name === "y" ? "rewind" : name === "n" || name === "C-g" ? "cancel" : "";
     if (answer) rewindDialog.close(answer);
     return answer !== "";
   },
-  helpNote: "In the Rewind dialog, y confirms and n cancels.",
+  helpNote: "In the Rewind and Close dialogs, y confirms and n cancels.",
 });
 // The page does not follow config.yaml live: it takes the keys that the
 // overview saw last.

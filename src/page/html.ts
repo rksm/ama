@@ -1,8 +1,9 @@
-// The HTML pieces that the overview and the page of closed agents share.
+// The HTML pieces that the overview and the page of closed agents share, and
+// texts that the conversation page shares too.
 // Text from Herdr, a transcript, or a summary goes in through esc or fmt.
 
 import type { Link } from "../ai/summary.ts";
-import type { AgentView } from "../server/state.ts";
+import type { AgentView, Cleanup } from "../server/state.ts";
 import {
   herdrLabel,
   isUnread,
@@ -28,6 +29,14 @@ export function badge(status: Status): string {
 /** The tooltip of Herdr's state "unread" on the overview and the conversation page. */
 export const UNREAD_TITLE =
   "Herdr state: the agent finished a turn that nobody has read since. Its conversation page and Focus mark it read.";
+
+/** The tooltip of a pending close-and-cleanup's tag, on the overview and the conversation page. */
+export const CLEANUP_TITLE = "The agent closes once its cleanup is done";
+
+/** The text of a pending close-and-cleanup's tag. */
+export function cleanupLabel(cleanup: Cleanup): string {
+  return cleanup.checking ? "checking cleanup" : "cleaning up";
+}
 
 /** The tag of the agent's Herdr state. An unread agent's tag stands out. */
 export function herdrTag(agent: AgentView): string {
