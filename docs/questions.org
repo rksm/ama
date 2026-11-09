@@ -140,19 +140,28 @@ Each dialog draws some text, then rows with one of them marked, then a line of k
 
 ** Pi's trust prompt and Herdr
 
-Pi asks before ~session_start~. Herdr's own Pi extension reports nothing before ~session_start~, and it ignores ~herdr:blocked~ until then, so no extension can report the prompt. Herdr reads a detection manifest from =<config dir>/agent-detection/pi.toml= in place of its own =pi.toml=. A copy of Herdr's =pi.toml= with this rule made the trust prompt ~blocked~, and ~idle~ again after the answer:
+Pi asks before ~session_start~. Herdr's own Pi extension reports nothing before ~session_start~, and it ignores ~herdr:blocked~ until then, so no extension can report the prompt. Once the extension reports, Herdr stops reading Pi's screen. So a screen rule in Herdr's Pi detection manifest sees only what comes before ~session_start~, such as the trust prompt.
+
+Robert's Herdr fork has such a rule in =src/detect/manifests/pi.toml=, since commit [[https://github.com/rksm/herdr/commit/9dac718f][9dac718f]]:
 
 #+BEGIN_SRC toml
 [[rules]]
-id = "trust_project_folder"
+id = "project_trust_prompt"
 state = "blocked"
 priority = 950
 region = "bottom_non_empty_lines(24)"
 visible_blocker = true
-contains = ["Trust project folder?", "enter select"]
+line_regex = [
+  '^\s*Trust project folder\?\s*$',
+  '^\s*↑↓ navigate\s+enter select\s+escape/ctrl\+c cancel\s*$',
+]
 #+END_SRC
 
-Nothing installs the rule yet. It can go into Robert's Herdr fork (=src/detect/manifests/pi.toml=) or, through his home-manager config, into =~/.config/herdr/agent-detection/pi.toml=. Pi asks only in a folder with project resources, such as =.pi/settings.json= or =.agents/skills=.
+- The rule needs both lines, each as a whole line, so prose that only mentions the words does not match.
+- The commit also raises the manifest's version to =2026.11.07.1=. Herdr prefers the =pi.toml= that it downloaded from herdr.dev over its built-in one, unless the download's version is older. The download had =2026.10.01.1=, without the rule.
+- On a Nix build of the fork, Pi 1.5.0 showed as ~blocked~ while its trust prompt was up, and as ~idle~ after the answer.
+- A running Herdr gets the rule only after a rebuild and a restart of its server.
+- Pi asks only in a folder with project resources, such as =.pi/settings.json= or =.agents/skills=.
 
 ** Live test
 
