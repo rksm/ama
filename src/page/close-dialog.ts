@@ -38,12 +38,13 @@ const notice = (text: string) => {
 };
 
 export type CloseMode = "close" | "cleanup";
-/** The agent the open dialog asks about. */
+/** The agent the open dialog asks about, and what to do once the server took the close or the cleanup. */
 let closing: {
   machine: string;
   pane: string;
   plan: ClosePlan;
   mode: CloseMode;
+  onTaken: (() => void) | undefined;
 } | null = null;
 /** Counts close requests. A slow answer for an earlier request opens no dialog. */
 let asks = 0;
@@ -51,13 +52,15 @@ let asks = 0;
 /**
  * Opens the Close dialog for the agent in `pane`, after the server says what
  * closing takes with it. `machine` is the machine's ID or label, and
- * `machineLabel` the label that the dialog names.
+ * `machineLabel` the label that the dialog names. `onTaken` runs once the
+ * server took the close or the cleanup.
  */
 export async function askClose(
   machine: string,
   pane: string,
   mode: CloseMode,
   machineLabel: string,
+  onTaken?: () => void,
 ): Promise<void> {
   const ask = ++asks;
   let plan: ClosePlan | undefined;
@@ -75,7 +78,7 @@ export async function askClose(
     notice(`Close failed: ${error}`);
     return;
   }
-  closing = { machine, pane, plan, mode };
+  closing = { machine, pane, plan, mode, onTaken };
   const cleanup = mode === "cleanup";
   byId("close-title").textContent = cleanup
     ? "Clean up and close this agent?"
@@ -126,7 +129,7 @@ closeDialog.addEventListener("close", async () => {
   const asked = closing;
   closing = null;
   if (!asked || closeDialog.returnValue !== asked.mode) return;
-  const { machine, pane, plan, mode } = asked;
+  const { machine, pane, plan, mode, onTaken } = asked;
   // What the dialog named. The server closes only while this still holds.
   const { agent, session, tab, workspace } = plan;
   const error = await act(machine, pane, mode, {
@@ -139,9 +142,11 @@ closeDialog.addEventListener("close", async () => {
     notice(
       `${mode === "cleanup" ? "Cleaning up" : "Closing"} ${pane} failed: ${error}`,
     );
-  } else if (mode === "cleanup") {
-    echo(`Sent /cleanup to ${pane}. It closes once its cleanup is done.`);
+    return;
   }
+  if (mode === "cleanup")
+    echo(`Sent /cleanup to ${pane}. It closes once its cleanup is done.`);
+  onTaken?.();
 });
 
 /** The dialog's keys while it is open: y confirms, n and C-g cancel, as ESC does. Returns whether it took the key. */

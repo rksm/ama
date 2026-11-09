@@ -177,6 +177,8 @@ type AgentMessage = Extract<LiveMessage, { type: "agent" }>;
 /** The last agent message that had an agent. When the agent goes, the header keeps it. */
 let agentMessage: AgentMessage | null = null;
 let gone = false;
+/** Whether the server took a close or a close-and-cleanup that this page asked for (see leaveWhenClosed). */
+let closeTaken = false;
 /** Herdr's state of the agent, or null before the page knows the agent and after it is gone. */
 const herdrStatus = () =>
   gone ? null : (agentMessage?.agent?.herdr.agent_status ?? null);
@@ -247,6 +249,7 @@ function receive(message: LiveMessage): void {
       gone = true;
       live?.close();
       renderTop();
+      leaveWhenClosed();
     }
     renderHeader();
     updateTerminal();
@@ -1733,9 +1736,28 @@ function closeAgent(mode: CloseMode): void {
   const message = gone ? null : agentMessage;
   if (readOnly || !message?.agent)
     echo("Only a live agent's page closes its agent");
-  else if (mode === "cleanup" && message.agent.cleanup)
+  else if (mode === "cleanup" && message.agent.cleanup) {
+    closeTaken = false;
     void cancelCleanup(machine, pane);
-  else void askClose(machine, pane, mode, message.machine);
+  } else
+    void askClose(machine, pane, mode, message.machine, () => {
+      closeTaken = true;
+      // The agent may have gone before the server's answer came.
+      leaveWhenClosed();
+    });
+}
+
+/**
+ * Once the agent that this page closed is gone, returns to the overview. A
+ * cleanup can take minutes, and the page shows it until then. The URL's
+ * hash names the agent's workspace, so the overview selects it, unless the
+ * workspace closed with its last agent (selectClosedIn in main.ts). The
+ * dead page leaves the browser's history.
+ */
+function leaveWhenClosed(): void {
+  if (!closeTaken || !gone) return;
+  const workspace = `${machine}:${agentMessage?.agent?.herdr.workspace_id ?? ""}`;
+  location.replace(`/#${new URLSearchParams({ workspace })}`);
 }
 
 /** The texts of the loaded prompts and replies, oldest first. */

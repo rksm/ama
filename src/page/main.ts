@@ -628,6 +628,7 @@ function render(animate = false): void {
     `Showing ${table.shown.length} of ${table.rows.length} agents.`;
   save();
   selectStarted(table.rows, table.groups);
+  selectClosedIn(state, table.groups);
 }
 
 // Every change rebuilds the whole table. Nothing in it holds typed text: that
@@ -1119,6 +1120,37 @@ function selectStarted(rows: Row[], groups: RowGroup[]): void {
     render();
   }
   select(key, true);
+}
+
+/**
+ * The workspace of the agent that a conversation page closed, as
+ * "<machine>:<workspace ID>". That page returns to the overview with it in
+ * the URL's hash (leaveWhenClosed in conversation.ts).
+ */
+let closedIn = new URLSearchParams(location.hash.slice(1)).get("workspace");
+// A reload or a copied link would select the workspace again.
+if (location.hash)
+  history.replaceState(null, "", location.pathname + location.search);
+
+/**
+ * After the first render with the state: selects the header of the
+ * workspace in closedIn, and scrolls to it. When the workspace closed with
+ * its last agent, the filters hide it, or the view does not group by
+ * workspace, the selection stays as the page keeps it.
+ */
+function selectClosedIn(state: State, groups: RowGroup[]): void {
+  if (closedIn === null || !state.targets.length) return;
+  const found = findWorkspace(state.targets, closedIn);
+  closedIn = null;
+  if (!found || view.group !== "workspace") return;
+  const group = groups.find((g) =>
+    g.rows.some(
+      (r) =>
+        r.target.id === found.target.id &&
+        r.agent.herdr.workspace_id === found.workspace.id,
+    ),
+  );
+  if (group) select(`group ${group.key}`, true);
 }
 
 /**

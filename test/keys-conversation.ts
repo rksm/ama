@@ -182,14 +182,17 @@ async function selectBlock(index: number) {
 let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
 let base = "";
 let page = "";
-/** The stand-in agent's pane. */
+/** The stand-in agent's pane, and its workspace's ID. */
 let pane = "";
+let workspace = "";
 
 beforeAll(async () => {
   await session.start();
-  pane = (
+  const created = (
     await herdr("workspace", "create", "--cwd", "/tmp", "--label", "chat")
-  ).result.root_pane.pane_id;
+  ).result;
+  pane = created.root_pane.pane_id;
+  workspace = created.workspace.workspace_id;
   // Herdr takes a reported session only for an agent it knows, such as claude.
   await session.runStandIn(pane, "claude");
   dashboard = await startTestDashboard(session);
@@ -1704,7 +1707,26 @@ test("↓, ↑, C-n, and C-p move the focus over the list of subagents, and the 
 // Closing. Runs last: y closes the stand-in, which the other checks use.
 
 // K only asks: a confirmed cleanup would prompt the stand-in and call Codex.
-test("K and k ask before they close the agent, n cancels, and y closes it", async () => {
+test("K and k ask before they close the agent, n cancels, and y closes it and returns to its workspace", async () => {
+  // A second agent keeps the workspace open after the close.
+  const other = (
+    await herdr(
+      "tab",
+      "create",
+      "--workspace",
+      workspace,
+      "--cwd",
+      "/tmp",
+      "--no-focus",
+    )
+  ).result.root_pane.pane_id;
+  await session.runStandIn(other, "omp");
+  await waitFor(async () => {
+    const res = await fetch(new URL("api/agents", base));
+    const view = (await res.json()) as AgentsJson;
+    return view.groups.some((g) => g.agents.some((a) => a.pane === other));
+  }, "the second agent");
+
   await press("K");
   await until(`document.getElementById("close-dialog").open`);
   expect(await text("#close-title")).toBe("Clean up and close this agent?");
@@ -1716,9 +1738,9 @@ test("K and k ask before they close the agent, n cancels, and y closes it", asyn
   await until(`document.getElementById("close-dialog").open`);
   expect(await text("#close-title")).toBe("Close this agent?");
   await press("y");
+  // The overview takes the conversation page's place and drops the hash.
+  await until(`location.pathname === "/" && location.hash === ""`);
   await until(
-    `document.querySelector("#state .badge")?.textContent === "Gone"`,
+    `document.querySelector("#rows .selected")?.dataset.key === "group workspace local ${workspace}"`,
   );
-  await press("k");
-  expect(await text("#echo")).toBe("Only a live agent's page closes its agent");
 });
