@@ -188,9 +188,10 @@ export function countLabel(entries: Entry[]): string {
 }
 
 /**
- * The text that "w" copies from a block's entries: a prompt's or a reply's
- * markdown, the text of thinking, context, and a divider, a tool call's tool
- * and input, and a result's diff and output. Blank lines part them.
+ * The text that "w" copies and C-g opens from a block's entries: a prompt's
+ * or a reply's markdown, the text of thinking, context, and a divider, a tool
+ * call's tool and input, and a result's diff and output. Blank lines part
+ * them.
  */
 export function copyText(entries: Entry[]): string {
   const texts = entries.map((entry) => {

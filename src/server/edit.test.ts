@@ -1,8 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { editText } from "./edit.ts";
+import { editText, viewText } from "./edit.ts";
 
 // editText puts its file in XDG_RUNTIME_DIR, which each test points here.
 const runtimeDir = process.env.XDG_RUNTIME_DIR;
@@ -34,6 +40,29 @@ test("editText throws with the editor's error output, and removes its file", asy
   );
   await expect(editText("false", "x")).rejects.toThrow(
     "the editor exited with 1",
+  );
+  expect(readdirSync(dir)).toEqual([]);
+});
+
+test("viewText opens a read-only file, returns while the editor runs, and removes the file once it exits", async () => {
+  useRuntimeDir();
+  const out = join(dir, "out");
+  // Writes down the text of a read-only file, and runs until done shows up.
+  const editor = `[ -w "$1" ] || cat "$1" >"${out}"; until [ -e "${dir}/done" ]; do sleep 0.05; done;`;
+  await viewText(editor, "# A reply\n");
+  expect(readFileSync(out, "utf8")).toBe("# A reply\n");
+  const folders = () =>
+    readdirSync(dir).filter((name) => name.startsWith("herdr-dashboard-"));
+  expect(folders()).toHaveLength(1);
+  writeFileSync(join(dir, "done"), "");
+  for (let i = 0; i < 100 && folders().length; i++) await Bun.sleep(20);
+  expect(folders()).toEqual([]);
+});
+
+test("viewText throws when the editor fails at once, and removes its file", async () => {
+  useRuntimeDir();
+  await expect(viewText("echo no display >&2; exit 1;", "x")).rejects.toThrow(
+    "no display",
   );
   expect(readdirSync(dir)).toEqual([]);
 });

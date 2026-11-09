@@ -1404,28 +1404,49 @@ function selectedEntries(): Entry[] | null {
 }
 
 /**
- * Copies the selected block's text (see copyText). The page holds long texts
- * other than prompts and replies clipped, so it first loads their lines in
- * full, as "Show all" does.
+ * The selected block's text (see copyText), or null once the echo area said
+ * why there is none. The page holds long texts other than prompts and
+ * replies clipped, so it first loads their lines in full, as "Show all" does.
  */
-async function copyBlock(): Promise<void> {
+async function selectedText(): Promise<string | null> {
   let shown = selectedEntries();
-  if (!shown) return echo("No block selected");
+  if (!shown) {
+    echo("No block selected");
+    return null;
+  }
   const cut = shown.filter((e) => e.clipped || e.kind === "large");
   if (cut.length) {
     const lines = [...new Set(cut.map((e) => e.at))];
     if (!(await Promise.all(lines.map((at) => loadLine(at)))).every(Boolean))
-      return;
+      return null;
     shown = selectedEntries() ?? [];
   }
   const text = copyText(shown);
-  if (!text) return echo("The block has no text");
+  if (!text) echo("The block has no text");
+  return text || null;
+}
+
+async function copyBlock(): Promise<void> {
+  const text = await selectedText();
+  if (text === null) return;
   try {
     await navigator.clipboard.writeText(text);
   } catch (err) {
     return notice(`Could not copy the block: ${errorText(err)}`);
   }
   echo(`Copied ${text.length.toLocaleString("en-US")} characters`);
+}
+
+/** Opens the selected block's text read-only in $EDITOR, on the server's machine. */
+async function viewBlock(): Promise<void> {
+  const text = await selectedText();
+  if (text === null) return;
+  try {
+    await postJson("/api/view", { text });
+  } catch (err) {
+    return notice(`Could not open the block: ${errorText(err)}`);
+  }
+  echo("The block is open in your editor, read-only");
 }
 
 /** The agent's working directory: the closed entry's, or the live agent's. */
@@ -1808,6 +1829,7 @@ const RUN: Run<typeof CONVERSATION> = {
   },
 
   "copy-block": () => void copyBlock(),
+  "view-block": () => void viewBlock(),
   "copy-folder": () => void copyFolder(),
 
   "show-context": () => showContext.click(),

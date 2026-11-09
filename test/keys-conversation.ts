@@ -797,6 +797,24 @@ test("w copies the selected block's text, and loads a clipped text in full first
   await untilClipboard(FIRST);
 });
 
+test("C-g opens the selected block's text read-only in the editor, and still closes the help", async () => {
+  // An earlier check added entries after the reply.
+  await selectBlock(LAST);
+  await press("C-g");
+  await waitFor(
+    async () =>
+      (await Bun.file(join(session.dir, "viewed")).text()) === SECOND_REPLY,
+    "the editor to get the reply",
+  );
+  await until(
+    `document.getElementById("echo").textContent === "The block is open in your editor, read-only"`,
+  );
+  await press("?");
+  expect(await isOpen("help")).toBe(true);
+  await press("C-g");
+  expect(await isOpen("help")).toBe(false);
+});
+
 test("e asks before it rewinds to the selected prompt: ESC, C-g, and n cancel, y confirms, a failed rewind shows the server's error, and a rewind fills the prompt box and folds", async () => {
   const PROMPT_BLOCK = 3;
   const DIALOG = "rewind-dialog";

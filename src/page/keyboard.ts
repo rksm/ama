@@ -655,11 +655,14 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
   function modalKey(dialog: Element, name: string): boolean {
     if (dialog === paletteDialog) return paletteKey(name);
     if (dialog !== help) return page.dialogKey?.(name) ?? false;
-    // The keys of help and of cancel close the help.
-    const found = lookup(table, [], name, ["list", "everywhere"]);
+    // The keys of help and of cancel close the help, also a cancel key that
+    // the list binds to a command of its own, as the conversation page's C-g.
+    const command = (context: Context) => {
+      const found = lookup(table, [], name, [context]);
+      return found.type === "run" ? found.command : undefined;
+    };
     const closes =
-      found.type === "run" &&
-      (found.command === "help" || found.command === "cancel");
+      command("list") === "help" || command("everywhere") === "cancel";
     if (closes) help.close();
     return closes;
   }

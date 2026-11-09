@@ -473,10 +473,16 @@ export const CONVERSATION = [
     ],
   },
   {
-    title: "Copying",
+    title: "Copying and viewing",
     context: "list",
     commands: [
       { name: "copy-block", label: "Copy the block's text", keys: ["w"] },
+      {
+        name: "view-block",
+        label:
+          "Open the block's text read-only in $EDITOR, on the server's machine",
+        keys: ["C-g"],
+      },
       {
         name: "copy-folder",
         label: "Copy the working directory",

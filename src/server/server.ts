@@ -47,7 +47,7 @@ import {
   handleConversationRequest,
   handleSubagentRequest,
 } from "./conversation.ts";
-import { handleEditRequest } from "./edit.ts";
+import { handleEditRequest, handleViewRequest } from "./edit.ts";
 import { checkFiles, openFile } from "./files.ts";
 import { openLink } from "./links.ts";
 import { follow } from "./live.ts";
@@ -89,7 +89,7 @@ export interface DashboardOptions {
   configFile: string;
   /** Accept requests that `tailscale serve` forwards from this tailnet user. */
   tailnet?: Tailnet;
-  /** The command that opens a prompt for C-g, as $EDITOR (see edit.ts). Without it, C-g fails. */
+  /** The command that opens a prompt or a block for C-g, as $EDITOR (see edit.ts). Without it, C-g fails. */
   editor?: string;
   /**
    * The desktop's opener for config.yaml's open-links: desktop and
@@ -338,6 +338,10 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         handleEditRequest(req, server, editor),
+      "/api/view": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        handleViewRequest(req, editor),
       "/api/files": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??

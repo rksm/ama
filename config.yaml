@@ -227,6 +227,7 @@ keys:
     toggle-fold: [TAB]
     toggle-fold-all: [S-TAB]
     copy-block: [w]
+    view-block: [C-g]
     copy-folder: [W]
     show-context: [t c]
     show-terminal: [t t]

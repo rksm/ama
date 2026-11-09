@@ -26,8 +26,10 @@ export function startTestDashboard(session: ReturnType<typeof testSession>) {
     stateDir: join(session.dir, "state"),
     // The defaults, unless a check writes this file.
     configFile: join(session.dir, "config.yaml"),
-    // A stand-in, so that no check opens Robert's editor.
-    editor: "sed -i s/draft/edited/",
+    // A stand-in, so that no check opens Robert's editor. It edits a prompt,
+    // and writes down the text of each read-only file, as C-g on a
+    // conversation block opens.
+    editor: `[ -w "$1" ] || cat "$1" >>"${join(session.dir, "viewed")}"; sed -i s/draft/edited/`,
     // A stand-in, so that no check opens a browser. It writes down each URL.
     opener: [
       "sh",
