@@ -82,14 +82,22 @@ in
     # The same executable runs the CLI for agents: `herdr-dashboard agents`.
     home.packages = [ cfg.package ];
 
+    # The service starts and stops with the desktop session, because xdg-open
+    # needs the session's WAYLAND_DISPLAY, DISPLAY, and XDG_CURRENT_DESKTOP.
+    # A service keeps the environment that it started with, and with
+    # lingering, default.target starts before the desktop exports them.
     systemd.user.services.herdr-dashboard = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
-      Unit.Description = "Herdr dashboard";
+      Unit = {
+        Description = "Herdr dashboard";
+        PartOf = [ "graphical-session.target" ];
+        After = [ "graphical-session.target" ];
+      };
       Service = {
         ExecStart = lib.escapeShellArgs command;
         Restart = "on-failure";
         RestartSec = 5;
       };
-      Install.WantedBy = [ "default.target" ];
+      Install.WantedBy = [ "graphical-session.target" ];
     };
 
     launchd.agents.herdr-dashboard = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {

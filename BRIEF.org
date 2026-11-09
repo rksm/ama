@@ -749,7 +749,7 @@ The executable that runs the server is also the CLI for agents. Without a comman
 
 - The flake exports a home-manager module with options for ~enable~, ~session~, ~port~, ~configFile~, ~tailnet~, and ~package~. ~configFile~ is a string, not a Nix path: a path would copy the file into the store, and edits would not reach the service.
 - The module also puts the package on Robert's ~PATH~, for the CLI.
-- It runs the server as a systemd user service on Linux and a launchd agent on macOS. The service must find ~herdr~, ~codex~ and ~ssh~, and use Robert's SSH config and Codex login. The macOS agent uses the Nix profile's programs and starts at login. Its log is =~/Library/Logs/herdr-dashboard.log=.
+- It runs the server as a systemd user service on Linux and a launchd agent on macOS. The service must find ~herdr~, ~codex~ and ~ssh~, and use Robert's SSH config and Codex login. The macOS agent uses the Nix profile's programs and starts at login. Its log is =~/Library/Logs/herdr-dashboard.log=. The Linux service starts and stops with the desktop session (~graphical-session.target~): the desktop's opener needs its display variables, and a service that started before the desktop, as at boot with lingering, lacks them.
 - The package includes the GNU tools that its transcript scripts need, also on macOS.
 - Wire it into =/etc/nixos= for storm only:
   1. Add the flake input. The repo is private, so use an SSH URL.
