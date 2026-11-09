@@ -47,8 +47,8 @@ import {
   handleConversationRequest,
   handleSubagentRequest,
 } from "./conversation.ts";
-import { handleEditRequest, handleViewRequest } from "./edit.ts";
-import { checkFiles, openFile } from "./files.ts";
+import { handleEditRequest } from "./edit.ts";
+import { checkFiles, openBlock, openFile } from "./files.ts";
 import { openLink } from "./links.ts";
 import { follow } from "./live.ts";
 import { answerModels, switchModel } from "./models.ts";
@@ -89,13 +89,14 @@ export interface DashboardOptions {
   configFile: string;
   /** Accept requests that `tailscale serve` forwards from this tailnet user. */
   tailnet?: Tailnet;
-  /** The command that opens a prompt or a block for C-g, as $EDITOR (see edit.ts). Without it, C-g fails. */
+  /** The command that opens a prompt for C-g, as $EDITOR (see edit.ts). Without it, C-g fails. */
   editor?: string;
   /**
-   * The desktop's opener for config.yaml's open-links: desktop and
-   * file-opener: desktop, such as ["xdg-open"], which takes the URL or the
-   * file as its last argument (see links.ts and files.ts). Tests pass a
-   * stand-in, so no browser opens. Without it, such links and files fail.
+   * The desktop's opener for config.yaml's open-links: desktop,
+   * file-opener: desktop, and block-viewer: desktop, such as ["xdg-open"],
+   * which takes the URL or the file as its last argument (see links.ts and
+   * files.ts). Tests pass a stand-in, so no browser opens. Without it, such
+   * links, files, and blocks fail.
    */
   opener?: string[];
   /** Asks an agent's program for its models and commands. Tests pass a stand-in, so no agent program runs. */
@@ -338,10 +339,6 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         handleEditRequest(req, server, editor),
-      "/api/view": (req, server) =>
-        checkHost(req, server.port, tailnet) ??
-        checkAction(req) ??
-        handleViewRequest(req, editor),
       "/api/files": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
@@ -350,6 +347,10 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         openFile(req, store, targets, opener),
+      "/api/blocks/open": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        openBlock(req, store, opener),
       "/api/links/open": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??

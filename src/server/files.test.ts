@@ -1,10 +1,18 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Target } from "../herdr/client.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
-import { checkFiles, openFile } from "./files.ts";
+import { checkFiles, openBlock, openFile } from "./files.ts";
 import { Store } from "./state.ts";
 
 let dir: string;
@@ -137,4 +145,47 @@ test("POST /api/files/open opens a file of this machine with the desktop's opene
     undefined,
   );
   expect(noOpener.status).toBe(409);
+});
+
+test("POST /api/blocks/open writes the text to a read-only file, opens it with block-viewer, and deletes the files older than a day", async () => {
+  const runtimeDir = process.env.XDG_RUNTIME_DIR;
+  process.env.XDG_RUNTIME_DIR = dir;
+  try {
+    const log = join(dir, "viewer.log");
+    const store = new Store(7, targets);
+    // A stand-in command line that writes down the path it gets.
+    store.setConfig(
+      { ...DEFAULT_CONFIG, blockViewer: `printf '%s\\n' >>${log}` },
+      null,
+    );
+    const open = (body: unknown) => openBlock(request(body), store, undefined);
+    const first = await open({ text: "# A reply\n" });
+    const { file } = await first.json();
+    expect(await readFile(log, "utf8")).toBe(`${file}\n`);
+    expect(await readFile(file, "utf8")).toBe("# A reply\n");
+    expect((await stat(file)).mode & 0o777).toBe(0o444);
+
+    const old = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+    await utimes(file, old, old);
+    const second = await (await open({ text: "A prompt." })).json();
+    expect(await readdir(join(dir, "herdr-dashboard-blocks"))).toEqual([
+      second.file.split("/").at(-1),
+    ]);
+
+    expect((await open({ block: "x" })).status).toBe(400);
+    store.setConfig(
+      { ...DEFAULT_CONFIG, blockViewer: "echo no Emacs >&2; false" },
+      null,
+    );
+    const failed = await open({ text: "x" });
+    expect([failed.status, await failed.json()]).toEqual([
+      502,
+      { error: "the viewer failed: no Emacs" },
+    ]);
+    store.setConfig(DEFAULT_CONFIG, null);
+    expect((await open({ text: "x" })).status).toBe(409);
+  } finally {
+    if (runtimeDir === undefined) delete process.env.XDG_RUNTIME_DIR;
+    else process.env.XDG_RUNTIME_DIR = runtimeDir;
+  }
 });

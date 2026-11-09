@@ -65,6 +65,8 @@ export interface Config {
    * command line that takes the file as its last word, as $EDITOR does.
    */
   fileOpener: string;
+  /** What opens a conversation block's text for C-g, as fileOpener does (see files.ts). */
+  blockViewer: string;
   /** Who opens a link to another site. The dashboard's own links stay in the browser. */
   openLinks: (typeof LINK_OPENERS)[number];
   /**
@@ -100,6 +102,7 @@ export const DEFAULT_CONFIG: Config = {
   reply: DEFAULT_REPLY,
   openFiles: true,
   fileOpener: "desktop",
+  blockViewer: "desktop",
   openLinks: "browser",
   autoSummaries: { onAtStart: false, delay: 30, lineQuiet: 300, lineMax: 1800 },
   keys: { overview: {}, conversation: {}, closed: {}, palette: {} },
@@ -155,6 +158,13 @@ export function parseConfig(text: string): Config {
       else
         problems.push(
           "file-opener must be desktop or a command line, such as emacsclient -n",
+        );
+    } else if (key === "block-viewer") {
+      if (typeof value === "string" && value.trim())
+        config.blockViewer = value.trim();
+      else
+        problems.push(
+          "block-viewer must be desktop or a command line, such as emacsclient -n",
         );
     } else if (key === "open-links") {
       if (LINK_OPENERS.includes(value)) config.openLinks = value;

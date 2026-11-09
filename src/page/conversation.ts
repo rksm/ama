@@ -1437,16 +1437,18 @@ async function copyBlock(): Promise<void> {
   echo(`Copied ${text.length.toLocaleString("en-US")} characters`);
 }
 
-/** Opens the selected block's text read-only in $EDITOR, on the server's machine. */
+/** Opens the selected block's text read-only with config.yaml's block-viewer, on the server's machine. */
 async function viewBlock(): Promise<void> {
   const text = await selectedText();
   if (text === null) return;
   try {
-    await postJson("/api/view", { text });
+    const { file } = await postJson<{ file: string }>("/api/blocks/open", {
+      text,
+    });
+    echo(`Opened ${file}`);
   } catch (err) {
-    return notice(`Could not open the block: ${errorText(err)}`);
+    notice(`Could not open the block: ${errorText(err)}`);
   }
-  echo("The block is open in your editor, read-only");
 }
 
 /** The agent's working directory: the closed entry's, or the live agent's. */

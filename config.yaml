@@ -95,6 +95,12 @@ open-files: true
 # TRAMP. The server reports only the errors of the command's first second.
 file-opener: desktop
 
+# What opens a block of the conversation page for C-g, on the server's
+# machine: desktop or a command line, as for file-opener. It gets a
+# read-only .md file with the block's text in $XDG_RUNTIME_DIR, which the
+# server deletes after a day.
+block-viewer: desktop
+
 # Who opens a link to another site, such as a summary's PR: browser opens it
 # in the page's browser, desktop has the server open it with the desktop's
 # default, xdg-open on Linux and open on macOS. That runs on the server's

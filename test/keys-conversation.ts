@@ -18,7 +18,13 @@ import {
   setDefaultTimeout,
   test,
 } from "bun:test";
-import { appendFileSync, mkdirSync, realpathSync, rmSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentsJson } from "../src/view/view.ts";
@@ -797,18 +803,24 @@ test("w copies the selected block's text, and loads a clipped text in full first
   await untilClipboard(FIRST);
 });
 
-test("C-g opens the selected block's text read-only in the editor, and still closes the help", async () => {
+test("C-g opens the selected block's text read-only with block-viewer, and still closes the help", async () => {
   // An earlier check added entries after the reply.
   await selectBlock(LAST);
   await press("C-g");
-  await waitFor(
-    async () =>
-      (await Bun.file(join(session.dir, "viewed")).text()) === SECOND_REPLY,
-    "the editor to get the reply",
-  );
+  // The test dashboard's opener is a stand-in that writes down each path.
+  const log = join(session.dir, "opened");
+  let file = "";
+  await waitFor(async () => {
+    file = (await Bun.file(log).text()).trim();
+    return (await Bun.file(file).text()) === SECOND_REPLY;
+  }, "the viewer to get the reply");
+  expect(statSync(file).mode & 0o777).toBe(0o444);
   await until(
-    `document.getElementById("echo").textContent === "The block is open in your editor, read-only"`,
+    `document.getElementById("echo").textContent === ${JSON.stringify(`Opened ${file}`)}`,
   );
+  // The file is in Robert's runtime dir, and o's check reads the log.
+  rmSync(file);
+  rmSync(log);
   await press("?");
   expect(await isOpen("help")).toBe(true);
   await press("C-g");

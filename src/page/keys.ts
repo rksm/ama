@@ -480,7 +480,7 @@ export const CONVERSATION = [
       {
         name: "view-block",
         label:
-          "Open the block's text read-only in $EDITOR, on the server's machine",
+          "Open the block's text read-only, with config.yaml's block-viewer",
         keys: ["C-g"],
       },
       {

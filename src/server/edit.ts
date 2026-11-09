@@ -1,8 +1,7 @@
 // C-g in the prompt box: the server opens the prompt in Robert's $EDITOR and
-// sends the text back once the editor exits. C-g on a block of the
-// conversation page opens the block's text read-only. The editor runs on
-// this machine, wherever the browser runs. Robert's $EDITOR is emacsclient,
-// which opens the file in his running Emacs and waits for C-x #.
+// sends the text back once the editor exits. The editor runs on this
+// machine, wherever the browser runs. Robert's $EDITOR is emacsclient, which
+// opens the file in his running Emacs and waits for C-x #.
 
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -26,57 +25,29 @@ export function editorCommand(editor: string): string[] {
  * when it fails.
  */
 export async function editText(editor: string, text: string): Promise<string> {
-  const dir = await textFolder();
+  // In the user's runtime dir, which Robert's Emacs can read.
+  const dir = await mkdtemp(
+    join(process.env.XDG_RUNTIME_DIR ?? tmpdir(), "herdr-dashboard-prompt-"),
+  );
   const file = join(dir, "prompt.md");
   try {
     await writeFile(file, text);
-    await runEditor(editor, file);
+    const proc = Bun.spawn([...editorCommand(editor), file], {
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "pipe",
+    });
+    const [error, code] = await Promise.all([
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    if (code !== 0)
+      throw new Error(error.trim() || `the editor exited with ${code}`);
     // An editor ends a saved file with a line break, which a prompt does not need.
     return (await readFile(file, "utf8")).replace(/\n+$/, "");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-}
-
-/**
- * Writes the text to a read-only .md file and runs the editor on it. Robert
- * may keep a block open for hours, and a page that waited on each one would
- * run out of connections to the server. So this returns after a second, or
- * throws when the editor failed by then, and removes the file once the
- * editor exits.
- */
-export async function viewText(editor: string, text: string): Promise<void> {
-  const dir = await textFolder();
-  const file = join(dir, "block.md");
-  await writeFile(file, text, { mode: 0o444 });
-  const exited = runEditor(editor, file).finally(() =>
-    rm(dir, { recursive: true, force: true }),
-  );
-  // A later failure has no page to go to.
-  exited.catch(() => {});
-  await Promise.race([exited, Bun.sleep(1000)]);
-}
-
-/** A new folder in the user's runtime dir, which Robert's Emacs can read. */
-function textFolder(): Promise<string> {
-  return mkdtemp(
-    join(process.env.XDG_RUNTIME_DIR ?? tmpdir(), "herdr-dashboard-text-"),
-  );
-}
-
-/** Runs the editor on the file. Throws with its error output when it fails. */
-async function runEditor(editor: string, file: string): Promise<void> {
-  const proc = Bun.spawn([...editorCommand(editor), file], {
-    stdin: "ignore",
-    stdout: "ignore",
-    stderr: "pipe",
-  });
-  const [error, code] = await Promise.all([
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  if (code !== 0)
-    throw new Error(error.trim() || `the editor exited with ${code}`);
 }
 
 /**
@@ -118,25 +89,4 @@ export async function handleEditRequest(
       "Cache-Control": "no-store",
     },
   });
-}
-
-/**
- * POST /api/view `{text}`: opens the text read-only in the editor (see
- * viewText) and answers `{}`, or the editor's error.
- */
-export async function handleViewRequest(
-  req: Request,
-  editor: string | undefined,
-): Promise<Response> {
-  if (req.method !== "POST") return errorResponse(405, "use POST");
-  if (!editor) return errorResponse(409, "the server has no $EDITOR");
-  const body = await req.json().catch(() => undefined);
-  if (typeof body?.text !== "string")
-    return errorResponse(400, "the body must be {text}");
-  try {
-    await viewText(editor, body.text);
-    return Response.json({});
-  } catch (err) {
-    return errorResponse(500, `the editor failed: ${errorMessage(err)}`);
-  }
 }
