@@ -53,9 +53,18 @@ main {
   align-items: center;
   gap: 4px;
 }
-/* A key move scrolls the selected block clear of the bar and the panel at the bottom. conversation.ts measures them. */
+/*
+ * A key move scrolls the selected block clear of the bar and the panel at the
+ * bottom. conversation.ts measures them. The panel's room is the blocks'
+ * margin, not the page's padding: Chrome keeps the caret clear of the page's
+ * padding too, and the caret in the panel never is, so each key in the
+ * prompt box would scroll the page down.
+ */
 html {
-  scroll-padding: var(--bar-height, 0px) 0 var(--dock-height, 0px);
+  scroll-padding-top: var(--bar-height, 0px);
+}
+#entries > * {
+  scroll-margin-bottom: var(--dock-height, 0px);
 }
 /* The echo area (see style.css) sits above the panel, so it covers no part of the prompt box. */
 #echo {

@@ -565,15 +565,22 @@ test("C-c C-r and the button above Send insert a recommended reply at the cursor
   expect(await selection()).toEqual([1, 1 + next.length]);
 });
 
-test("PgUp and PgDn in the prompt box scroll the conversation, and the focus and the selection stay", async () => {
+test("PgUp and PgDn in the prompt box scroll the conversation, and the focus and the selection stay, also while Robert types", async () => {
   const keys = await blocks();
   await press("RET");
   const bottom = await js<number>("scrollY");
   await press("PgUp");
-  const moved = bottom - (await js<number>("scrollY"));
-  expect(Math.abs(moved - (await screenHeight()))).toBeLessThanOrEqual(1);
+  const up = await js<number>("scrollY");
+  expect(Math.abs(bottom - up - (await screenHeight()))).toBeLessThanOrEqual(1);
   expect(await isFocused("#dock textarea")).toBe(true);
   expect(await selected()).toEqual([keys[LAST]]);
+  await type("abc");
+  expect(await js<number>("scrollY")).toBe(up);
+  await js(`{
+    const box = document.querySelector("#dock textarea");
+    box.value = "";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  }`);
   await press("PgDn");
   expect(await js<number>("scrollY")).toBe(bottom);
   expect(await isFocused("#dock textarea")).toBe(true);
