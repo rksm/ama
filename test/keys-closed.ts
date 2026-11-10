@@ -204,7 +204,7 @@ test("n on the last loaded entry loads older entries, and the next n goes on", a
   expect(await selected()).toEqual(["older-98"]);
 });
 
-test("/ goes to the search field, RET leaves it, ESC empties it, and ESC leaves it", async () => {
+test("/ goes to the search field and selects its text, RET leaves it, ESC empties it, and ESC leaves it", async () => {
   const search = () => js<string>(`document.getElementById("q").value`);
   await press("n");
   await press("/");
@@ -216,6 +216,11 @@ test("/ goes to the search field, RET leaves it, ESC empties it, and ESC leaves 
   expect(await search()).toBe("fixture");
   await until(`location.search.includes("search=fixture")`);
   await press("/");
+  expect(
+    await js<number[]>(
+      `[document.getElementById("q").selectionStart, document.getElementById("q").selectionEnd]`,
+    ),
+  ).toEqual([0, 7]);
   await press("ESC");
   expect(await focused()).toBe("q");
   expect(await search()).toBe("");

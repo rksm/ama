@@ -405,7 +405,7 @@ The selected item is an entry.
 | =p=, =C-p=, =↑=                          | previous entry                                                                                   |
 | =M-<=, =M->=, =Home=, =End=              | first or last loaded entry                                                                       |
 | =C-v=, =M-v=, =PgDn=, =PgUp=             | one screen down or up                                                                            |
-| =/=, =C-s=                               | go to the search field                                                                           |
+| =/=, =C-s=                               | go to the search field and select its text                                                       |
 | =r=                                      | resume the agent in Herdr and open its conversation                                              |
 | =w= then =r= or =d=                      | copy the resume command or the working directory                                                 |
 | =v=, =RET=                               | open the conversation, read-only                                                                 |

@@ -455,7 +455,7 @@ const RUN: Run<typeof CLOSED> = {
     }),
 
   reload: () => load(false),
-  search: () => searchBox.focus(),
+  search: () => searchBox.select(),
   overview: () => location.assign("/"),
 };
 
