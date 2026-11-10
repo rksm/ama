@@ -486,17 +486,19 @@ export const CONVERSATION = [
     title: "Copying and viewing",
     context: "list",
     commands: [
-      { name: "copy-block", label: "Copy the block's text", keys: ["w"] },
+      { name: "copy-block", label: "Copy the block's text", keys: ["w w"] },
+      { name: "copy-pane", label: "Copy the pane ID", keys: ["w p"] },
+      { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
+      {
+        name: "copy-folder",
+        label: "Copy the working directory",
+        keys: ["w d"],
+      },
       {
         name: "view-block",
         label:
           "Open the block's text read-only, with config.yaml's block-viewer",
         keys: ["C-g"],
-      },
-      {
-        name: "copy-folder",
-        label: "Copy the working directory",
-        keys: ["W"],
       },
     ],
   },

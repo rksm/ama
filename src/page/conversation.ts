@@ -407,7 +407,7 @@ function renderHeader(): void {
     const folder = el("button", "tag", shortFolder(cwd));
     folder.type = "button";
     folder.title = `Copy the working directory\n${cwd}`;
-    folder.addEventListener("click", () => void copyFolder());
+    folder.addEventListener("click", copyFolder);
     state.push(folder);
   }
   // The server ends the stream on purpose to read again, so a closed
@@ -1474,15 +1474,20 @@ function agentCwd(): string | null {
     : (agentMessage?.agent?.herdr.cwd ?? null);
 }
 
-async function copyFolder(): Promise<void> {
-  const cwd = agentCwd();
-  if (!cwd) return echo("Herdr names no working directory for this agent");
+/** Copies a short value, such as the pane ID, and names it in the echo area. */
+async function copyValue(value: string, what: string): Promise<void> {
   try {
-    await navigator.clipboard.writeText(cwd);
+    await navigator.clipboard.writeText(value);
   } catch (err) {
-    return notice(`Could not copy the working directory: ${errorText(err)}`);
+    return notice(`Could not copy the ${what}: ${errorText(err)}`);
   }
-  echo(`Copied ${cwd}`);
+  echo(`Copied ${value}`);
+}
+
+function copyFolder(): void {
+  const cwd = agentCwd();
+  if (cwd) void copyValue(cwd, "working directory");
+  else echo("Herdr names no working directory for this agent");
 }
 
 function selectedBlock(): HTMLElement | null {
@@ -1880,8 +1885,20 @@ const RUN: Run<typeof CONVERSATION> = {
   },
 
   "copy-block": () => void copyBlock(),
+  // A subagent's page copies its agent's pane, as f focuses it.
+  "copy-pane": () => {
+    if (closedId !== null) echo("A closed agent has no pane");
+    else void copyValue(pane, "pane ID");
+  },
+  "copy-session": () => {
+    const session = closedEntry
+      ? closedEntry.session
+      : agentMessage?.agent?.herdr.agent_session;
+    if (session) void copyValue(session.value, "session ID");
+    else echo("This agent has no session");
+  },
+  "copy-folder": copyFolder,
   "view-block": () => void viewBlock(),
-  "copy-folder": () => void copyFolder(),
 
   "show-context": () => showContext.click(),
   "show-terminal": () => {

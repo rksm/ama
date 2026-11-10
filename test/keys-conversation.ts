@@ -257,7 +257,7 @@ afterAll(async () => {
 }, 30_000); // `herdr server stop` may wait up to 15 s
 
 // The stand-in runs in the folder of its workspace.
-test("the header names the working directory, and a click or W copies it", async () => {
+test("the header names the working directory, and a click or w d copies it", async () => {
   const cwd = realpathSync("/tmp");
   const folder = `[...document.querySelectorAll("#state button.tag")].find((t) => t.textContent === ${JSON.stringify(cwd)})`;
   await until(
@@ -267,14 +267,21 @@ test("the header names the working directory, and a click or W copies it", async
   await js(`${folder}.click()`);
   await untilClipboard(cwd);
   await js(`navigator.clipboard.writeText("")`);
-  await press("W");
+  await press("w d");
   await untilClipboard(cwd);
+});
+
+test("w p copies the pane ID, and w s the session ID", async () => {
+  await press("w p");
+  await untilClipboard(pane);
+  await press("w s");
+  await untilClipboard(sessionId);
 });
 
 // ---------------------------------------------------------------------------
 // The keys
 
-test("a rewind fold starts closed, selects, toggles with TAB, and copies with w", async () => {
+test("a rewind fold starts closed, selects, toggles with TAB, and copies with w w", async () => {
   const saved = await Bun.file(transcript).text();
   try {
     appendFileSync(
@@ -309,7 +316,7 @@ test("a rewind fold starts closed, selects, toggles with TAB, and copies with w"
         'document.querySelector(".selected").classList.contains("rewound")',
       ),
     ).toBe(true);
-    await press("w");
+    await press("w w");
     await untilClipboard("Dropped prompt.\n\nDropped reply.");
     await press("TAB");
     expect(
@@ -787,10 +794,10 @@ test("C-l scrolls the selected block to the center, the top, and the bottom betw
   expect(await place()).toBe("center");
 });
 
-test("w copies the selected block's text, and loads a clipped text in full first", async () => {
+test("w w copies the selected block's text, and loads a clipped text in full first", async () => {
   // An earlier check added entries after the reply.
   await selectBlock(LAST);
-  await press("w");
+  await press("w w");
   await untilClipboard(SECOND_REPLY);
   await selectBlock(CALL);
   // The page builds a call's body at the toggle event after it opens.
@@ -798,11 +805,11 @@ test("w copies the selected block's text, and loads a clipped text in full first
   await until(
     `document.querySelector("#entries > .selected").textContent.includes("[…]")`,
   );
-  await press("w");
+  await press("w w");
   await untilClipboard(`Bash: ls\n\n${OUTPUT}`);
   await selectBlock(0);
   expect(await text("#entries > .selected")).not.toContain("[…]");
-  await press("w");
+  await press("w w");
   await untilClipboard(FIRST);
 });
 
