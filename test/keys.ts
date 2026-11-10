@@ -274,7 +274,7 @@ test("RET opens the panel, M-n moves it to the next agent, and ESC closes it", a
   expect(await isOpen("panel")).toBe(false);
 });
 
-test("/ goes to the search field, n types there, RET leaves it, ESC empties it, and ESC leaves it", async () => {
+test("/ goes to the search field and selects its text, n types there, RET leaves it, ESC empties it, and ESC leaves it", async () => {
   const search = () => js<string>(`document.getElementById("q").value`);
   await press("n");
   const before = await selected();
@@ -287,6 +287,11 @@ test("/ goes to the search field, n types there, RET leaves it, ESC empties it, 
   expect(await focused()).not.toBe("q");
   expect(await search()).toBe("n");
   await press("/");
+  expect(
+    await js<number[]>(
+      `[document.getElementById("q").selectionStart, document.getElementById("q").selectionEnd]`,
+    ),
+  ).toEqual([0, 1]);
   await press("ESC");
   expect(await focused()).toBe("q");
   expect(await search()).toBe("");

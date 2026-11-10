@@ -1423,7 +1423,7 @@ const RUN: Run<typeof OVERVIEW> = {
     view.unreadOnly = !view.unreadOnly;
     render();
   },
-  search: () => byId("q").focus(),
+  search: () => byId<HTMLInputElement>("q").select(),
 
   send: () => agentPanel.send(),
   newline: () => agentPanel.newline(),

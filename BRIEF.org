@@ -317,7 +317,7 @@ In the list:
 | =1= =2= =3= =4=                      | the presets All, Not done, Done, Needs you                                                                            |
 | =t= then =b= =w= =y= =i= =d= =u= =s= | turn a status chip on or off: Blocked, Working, Needs you, In progress, Done, Not summarized, Silenced                |
 | =t= then =r=                         | Unread only on or off                                                                                                 |
-| =/=, =C-s=                           | go to the search field                                                                                                |
+| =/=, =C-s=                           | go to the search field and select its text                                                                            |
 | =?=                                  | show the keys                                                                                                         |
 | =C-u=                                | prefix argument: the next =g= or =r= forces, and the next =t= selects only that chip                                  |
 
