@@ -71,8 +71,19 @@ html {
   }
 }
 .bar .notice {
-  flex-basis: 100%;
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 12;
+  width: max-content;
+  max-width: min(420px, calc(100vw - 32px));
   margin: 0;
+  padding: 10px 14px;
+  background: var(--surface);
+  border: 1px solid var(--blocked);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
+  overflow-wrap: anywhere;
 }
 .bar .controls {
   margin-left: auto;

@@ -989,6 +989,32 @@ test("e asks before it rewinds to the selected prompt: ESC, C-g, and n cancel, y
   expect(await text("#echo")).toBe("Rewound. The prompt is in the box.");
 });
 
+test("a conversation error appears as a toast and clears after its timeout", async () => {
+  await js(`(() => {
+    const real = window.fetch;
+    window.fetch = (url, init) =>
+      String(url).endsWith("/rewind")
+        ? Promise.resolve(Response.json({ error: "try again" }, { status: 409 }))
+        : real(url, init);
+  })()`);
+  await js(`document.querySelector("#entries .rewind").click()`);
+  await until(`document.getElementById("rewind-dialog").open`);
+  await press("y");
+  await until(
+    `document.getElementById("notice").textContent === "Rewind failed: try again"`,
+  );
+  expect(
+    await js<string>(
+      `getComputedStyle(document.getElementById("notice")).position`,
+    ),
+  ).toBe("fixed");
+  await waitFor(
+    () => js<boolean>(`document.getElementById("notice").textContent === ""`),
+    "the notice to clear",
+    8_000,
+  );
+});
+
 test("a rewind to a prompt with an image gives back the image, with its mark as the draft's placeholder", async () => {
   const saved = await Bun.file(transcript).text();
   try {

@@ -258,7 +258,7 @@ function receive(message: LiveMessage): void {
     pageOpened = true;
   } else {
     readFailed = true;
-    notice(`Could not read the transcript: ${message.error}`);
+    notice(`Could not read the transcript: ${message.error}`, true);
   }
 }
 
@@ -303,8 +303,13 @@ for (const event of ["focus", "pointerdown", "keydown"])
   window.addEventListener(event, () => void markRead(false), true);
 document.addEventListener("visibilitychange", () => void markRead(false));
 
-function notice(text: string): void {
+let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+function notice(text: string, persistent = false): void {
+  clearTimeout(noticeTimer);
   byId("notice").textContent = text;
+  if (text && !persistent) {
+    noticeTimer = setTimeout(() => notice(""), 6000);
+  }
 }
 
 /** A failed request, with the server's error and the HTTP status. */
@@ -1995,7 +2000,7 @@ if (live) {
   live.onerror = () => {
     connected = false;
     if (live.readyState === EventSource.CLOSED && !gone) {
-      notice("The live stream stopped. Reload the page to try again.");
+      notice("The live stream stopped. Reload the page to try again.", true);
     }
     renderHeader();
   };
@@ -2033,7 +2038,7 @@ async function openReadOnly(): Promise<void> {
     } catch (err) {
       // A 404 here can also mean that the closed agent was forgotten, or
       // that the agent went, meanwhile.
-      notice(`Could not read the transcript: ${errorText(err)}`);
+      notice(`Could not read the transcript: ${errorText(err)}`, true);
     }
   }
   receive({ type: "page", session: null, page });
@@ -2048,16 +2053,17 @@ async function loadClosedEntry(): Promise<boolean> {
       err instanceof RequestError && err.status === 404
         ? "This agent is not in the list of recently closed agents. It was forgotten, or it closed more than 365 days ago."
         : `Could not load the closed agent: ${errorText(err)}`,
+      true,
     );
     return false;
   }
   renderHeader();
   if (closedEntry.transcriptDeleted) {
-    notice("The transcript is deleted.");
+    notice("The transcript is deleted.", true);
     return false;
   }
   if (!closedEntry.conversation) {
-    notice("The dashboard does not read this agent's transcript.");
+    notice("The dashboard does not read this agent's transcript.", true);
     return false;
   }
   return true;
