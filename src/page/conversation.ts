@@ -27,11 +27,13 @@ import {
   rewindRanges,
 } from "../conversation/entries.ts";
 import type { Subagent } from "../conversation/subagents.ts";
+import type { BackgroundTask, Tasks } from "../conversation/tasks.ts";
 import type {
   LineEntries,
   LiveMessage,
   OlderPage,
   SubagentList,
+  TaskOutput,
 } from "../server/conversation.ts";
 import type { ModelsAnswer } from "../server/models.ts";
 import type { ModelChoice } from "../server/programs.ts";
@@ -53,6 +55,7 @@ import {
   type Prompt,
   postJson,
 } from "./agent-panel.ts";
+import { renderAnsi } from "./ansi.ts";
 import {
   blocks,
   type CallBlock,
@@ -253,6 +256,7 @@ function receive(message: LiveMessage): void {
       leaveWhenClosed();
     }
     renderHeader();
+    renderTasks();
     updateTerminal();
     renderPanel();
     void markRead(pageOpened);
@@ -482,6 +486,141 @@ function tag(text: string, title: string): HTMLElement {
   node.title = title;
   return node;
 }
+
+// ---------------------------------------------------------------------------
+// Tasks
+//
+// A Claude agent's task list and background tasks, from the agent's view
+// (src/conversation/tasks.ts). An open background task shows the end of its
+// output, read again every OUTPUT_POLL_MS while the task runs and the page
+// shows. A render keeps what Robert opened and closed.
+
+/** The tasks as last rendered, as JSON: other changes of the view render nothing. */
+let renderedTasks = "null";
+/** The background tasks whose output shows, by ID. */
+const openOutputs = new Set<string>();
+/** The output that each background task's last read gave, by ID. */
+const outputs = new Map<string, string | null>();
+const OUTPUT_POLL_MS = 3000;
+/** The newest background tasks that the page lists. */
+const BACKGROUND_SHOWN = 20;
+
+function shownTasks(): Tasks | null {
+  return gone ? null : (agentMessage?.agent?.tasks ?? null);
+}
+
+function renderTasks(): void {
+  const tasks = shownTasks();
+  const json = JSON.stringify(tasks);
+  if (json === renderedTasks) return;
+  renderedTasks = json;
+  const panel = byId("tasks");
+  const wasOpen = (selector: string) =>
+    panel.querySelector<HTMLDetailsElement>(selector)?.open;
+  const parts: HTMLElement[] = [];
+  const list = tasks?.list ?? [];
+  if (list.length) {
+    const done = list.filter((t) => t.status === "completed").length;
+    const details = el("details", "task-list");
+    details.open = wasOpen(".task-list") ?? done < list.length;
+    const items = el("ol", "body");
+    for (const task of list) {
+      const running = task.status === "in_progress";
+      const item = el(
+        "li",
+        `task ${task.status}`,
+        running ? (task.active ?? task.subject) : task.subject,
+      );
+      item.title = task.subject;
+      items.append(item);
+    }
+    details.append(el("summary", "", `Tasks ${done}/${list.length}`), items);
+    parts.push(details);
+  }
+  const background = tasks?.background ?? [];
+  if (background.length) {
+    const running = background.filter((b) => b.status === "running").length;
+    const ended = background.length - running;
+    const details = el("details", "background");
+    details.open = wasOpen(".background") ?? running > 0;
+    const counts = [running && `${running} running`, ended && `${ended} ended`];
+    const body = el("div", "body");
+    for (const task of background.toReversed().slice(0, BACKGROUND_SHOWN)) {
+      body.append(backgroundTask(task));
+    }
+    details.append(
+      el(
+        "summary",
+        "",
+        `Background tasks: ${counts.filter(Boolean).join(", ")}`,
+      ),
+      body,
+    );
+    parts.push(details);
+  }
+  panel.replaceChildren(...parts);
+}
+
+/** A background task as a block that opens to its output. */
+function backgroundTask(task: BackgroundTask): HTMLElement {
+  const node = el("details", `bg-task ${task.status}`);
+  node.dataset.id = task.id;
+  const summary = el("summary");
+  summary.append(
+    el("span", "kind", task.kind),
+    el("span", "title", task.title),
+    el("span", "state", task.outcome ?? "running"),
+  );
+  if (task.started) summary.title = `Started ${when(Date.parse(task.started))}`;
+  const output = el("pre", "output");
+  node.append(summary, output);
+  showOutput(task.id, output);
+  // The toggle also fires when a render opens the block again.
+  node.addEventListener("toggle", () => {
+    if (!node.open) openOutputs.delete(task.id);
+    else {
+      openOutputs.add(task.id);
+      void loadOutput(task.id);
+    }
+  });
+  node.open = openOutputs.has(task.id);
+  return node;
+}
+
+function showOutput(id: string, pre: HTMLElement): void {
+  const text = outputs.get(id);
+  if (text === undefined) pre.textContent = "Loading…";
+  else if (text === null) pre.textContent = "The output file is gone.";
+  else if (!text) pre.textContent = "No output yet.";
+  // The output comes with colors. renderAnsi puts in text, never HTML.
+  else renderAnsi(pre, text);
+}
+
+async function loadOutput(id: string): Promise<void> {
+  try {
+    const answer = await getJson<TaskOutput>(
+      api(`background?id=${encodeURIComponent(id)}`),
+    );
+    outputs.set(id, answer.output);
+  } catch (err) {
+    // Such as a task that left the view meanwhile.
+    outputs.set(id, `Could not read the output: ${errorText(err)}`);
+  }
+  // Task IDs hold only letters and digits.
+  const pre = byId("tasks").querySelector<HTMLElement>(
+    `.bg-task[data-id="${id}"] > .output`,
+  );
+  if (pre) showOutput(id, pre);
+}
+
+setInterval(() => {
+  if (document.visibilityState !== "visible") return;
+  for (const task of shownTasks()?.background ?? []) {
+    if (task.status === "running" && openOutputs.has(task.id)) {
+      void loadOutput(task.id);
+    }
+  }
+}, OUTPUT_POLL_MS);
 
 // The pane's text, for agents without a transcript and behind the "Show
 // terminal" switch. See terminal.ts.

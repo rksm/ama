@@ -150,6 +150,7 @@ html {
 
 /* Collapsed blocks: one line each, with a turning arrow like the overview's group headers. */
 #entries summary,
+#tasks summary,
 .run-toggle {
   display: block;
   width: 100%;
@@ -161,10 +162,12 @@ html {
   cursor: pointer;
   list-style: none;
 }
-#entries summary::-webkit-details-marker {
+#entries summary::-webkit-details-marker,
+#tasks summary::-webkit-details-marker {
   display: none;
 }
 #entries summary::before,
+#tasks summary::before,
 .run-toggle::before {
   content: "▸";
   display: inline-block;
@@ -172,10 +175,12 @@ html {
   color: var(--muted);
 }
 #entries details[open] > summary::before,
+#tasks details[open] > summary::before,
 .run-toggle[aria-expanded="true"]::before {
   transform: rotate(90deg);
 }
 #entries summary:hover,
+#tasks summary:hover,
 .run-toggle:hover {
   background: var(--surface-2);
 }
@@ -375,6 +380,68 @@ pre.output.error {
   text-transform: none;
   letter-spacing: normal;
   color: var(--text);
+}
+
+/* A Claude agent's task list and background tasks, above the end line. */
+.tasks-panel:not(:empty) {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.tasks-panel ol {
+  list-style: none;
+  margin: 0;
+}
+.task::before {
+  display: inline-block;
+  width: 18px;
+}
+.task.pending::before {
+  content: "○";
+  color: var(--muted);
+}
+.task.in_progress {
+  font-weight: 600;
+}
+.task.in_progress::before {
+  content: "●";
+  color: var(--working);
+}
+.task.completed {
+  color: var(--muted);
+}
+.task.completed::before {
+  content: "✓";
+}
+.bg-task .kind {
+  font-weight: 600;
+  margin-right: 8px;
+}
+.bg-task .title {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+}
+.bg-task .state {
+  color: var(--muted);
+  margin-left: 8px;
+}
+.bg-task.running .state {
+  color: var(--working);
+}
+.bg-task.failed .state {
+  color: var(--blocked);
+  font-weight: 600;
+}
+.bg-task > .output {
+  max-height: 24em;
+  overflow: auto;
+  margin: 4px 0 8px 20px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
 }
 
 .end {

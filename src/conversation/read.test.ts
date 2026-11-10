@@ -23,6 +23,8 @@ import {
   readQuestion,
   summaryItems as readSummaryItems,
   readsTranscript,
+  readTaskOutput,
+  readTasks,
   shellQuote,
 } from "./read.ts";
 
@@ -1538,4 +1540,73 @@ test("promptsWith reports a line it cannot parse, but not a Codex prompt's image
     { at: offsets[2] ?? -1, text: "look again" },
     { at: offsets[3] ?? -1, text: null },
   ]);
+});
+
+test("readTasks greps the whole Claude transcript, and readTaskOutput finds a task's output by its ID", async () => {
+  // The tasks fixture, with 3 MB of other lines between its tasks and its
+  // updates: more than the summaries' tail.
+  const lines = readFileSync(
+    join(import.meta.dir, "fixtures", "claude", "tasks.jsonl"),
+    "utf8",
+  )
+    .trim()
+    .split("\n");
+  const filler = Array.from({ length: 3000 }, (_, i) =>
+    JSON.stringify({ type: "progress", n: i, data: "x".repeat(1000) }),
+  );
+  await mkdir(join(home, ".claude/projects/tasks"), { recursive: true });
+  await writeFile(
+    join(home, ".claude/projects/tasks/c-tasks.jsonl"),
+    [...lines.slice(0, 4), ...filler, ...lines.slice(4, 16)]
+      .map((l) => `${l}\n`)
+      .join(""),
+  );
+  const claude: Agent = {
+    agent_session: { agent: "claude", kind: "id", value: "c-tasks" },
+  };
+  const tasks = await readTasks(claude, machine);
+  expect(tasks?.list.map((t) => [t.subject, t.status])).toEqual([
+    ["Build the relay", "completed"],
+    ["Profile the relay", "pending"],
+  ]);
+  expect(tasks?.background.map((b) => [b.id, b.status])).toEqual([
+    ["bjchmya29", "completed"],
+    ["bx5rh3rd2", "stopped"],
+  ]);
+  expect(
+    await readTasks(
+      { agent_session: { agent: "claude", kind: "id", value: "none" } },
+      machine,
+    ),
+  ).toBeNull();
+
+  // Claude keeps the output under its temp folder, in the folder of the
+  // session that ran the task.
+  const temp = join(home, "temp");
+  const uid = process.getuid?.() ?? 0;
+  const folder = join(temp, `claude-${uid}`, "-home-demo", "s1", "tasks");
+  await mkdir(folder, { recursive: true });
+  await writeFile(
+    join(folder, "bjchmya29.output"),
+    "\x1b[32mok\x1b[0m\nbuilt\n",
+  );
+  const withTemp = [...machine, `TMPDIR=${temp}`, "CLAUDE_CODE_TMPDIR="];
+  // The page shows the colors.
+  const task = (id: string, output: string | null = null) => ({ id, output });
+  expect(await readTaskOutput(task("bjchmya29"), withTemp)).toBe(
+    "\x1b[32mok\x1b[0m\nbuilt\n",
+  );
+  expect(await readTaskOutput(task("b0000000"), withTemp)).toBeNull();
+  expect(await readTaskOutput(task("../x"), withTemp)).toBeNull();
+  // The file that the transcript names comes first, wherever it is.
+  const named = join(home, "nix-shell", "s2", "tasks", "bjchmya29.output");
+  await mkdir(join(named, ".."), { recursive: true });
+  await writeFile(named, "named\n");
+  expect(await readTaskOutput(task("bjchmya29", named), withTemp)).toBe(
+    "named\n",
+  );
+  // A path that names another file counts as none.
+  expect(
+    await readTaskOutput(task("bjchmya29", join(home, "secret")), withTemp),
+  ).toBe("\x1b[32mok\x1b[0m\nbuilt\n");
 });

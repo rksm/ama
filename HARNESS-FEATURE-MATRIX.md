@@ -40,12 +40,16 @@ The column "Other" stands for any other agent kind that Herdr knows. It shows th
 | Last activity                               | yes    | yes   | yes     | yes  | no    | `readTranscript` in `src/ai/transcript.ts`, `src/server/activity.ts`  |
 | How full the context is                     | yes    | yes   | yes     | no   | no    | `usage` items of the parsers, `piContextWindow` in `read.ts`          |
 | AI summary of the agent                     | yes    | yes   | yes     | yes  | yes   | `summaryItems` in `read.ts`; pane text for Other (`refresh.ts`)       |
+| Task list and its progress                  | yes    | no    | no      | no   | no    | `src/conversation/tasks.ts`, `readTasks` in `read.ts`                 |
+| Background tasks and their output           | yes    | no    | no      | no   | no    | `tasks.ts`, `readTaskOutput` in `read.ts`, `src/server/conversation.ts` |
 
 - Status: Herdr reports Pi as `blocked` during a questionnaire only with the Pi extension `herdr-blocked.ts`, and during the trust prompt only with the detection rule of Robert's Herdr fork. See [Outside this repo](#outside-this-repo).
 - Transcript lookup: Claude names a session UUID under `~/.claude/projects/`. Codex names a thread ID, whose newest rollout the lookup picks by its file name, also in `archived_sessions/` and with a rewind's `_<id>` suffix. Pi names the file's path, and the lookup takes only a path from Pi. Grok names a session folder under `~/.grok/sessions/`, and the readers read its `updates.jsonl`. The lookup reads the default folders and ignores `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and `GROK_HOME`. Only the read of Pi's settings takes `PI_CODING_AGENT_DIR` (`askPi` in `programs.ts`).
 - Session that a terminal attached to: Claude's `/resume` can attach a terminal to a background job. The lookup follows the job's `state.json` to the session that the job writes, and the live follower checks for an attach or a return every 3 s.
 - Context: Claude's window is always 1M tokens (`CONTEXT_WINDOW` in `claude.ts`). Codex records its window in each `token_count` event. Pi's window comes from Pi's model catalog, `models-store.json`.
 - AI summary: the excerpt reads only the message lines of Codex and Grok (`MESSAGE_LINES` in `codex.ts` and `grok.ts`). An agent without a transcript gets a summary from its pane's text.
+- Task list: Claude's `TaskCreate` and `TaskUpdate`, or `TodoWrite` in older versions. The overview's row shows how many tasks are done and the current one, and the conversation page the whole list. The server greps the whole transcript at each status change, and every 10 s while the agent works (`src/server/activity.ts`). Codex's `update_plan` would be its counterpart.
+- Background tasks: Claude's `Bash` with `run_in_background` and its `Monitor` watches, until a `<task-notification>` or `TaskStop` ends them. The page shows each one's output from the file that Claude keeps under its temp folder. The transcript names a shell's file, but a running monitor's file only turns up under `/tmp/claude-<uid>` or a nix shell's temp folder.
 
 ### Conversation page
 

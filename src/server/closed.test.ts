@@ -422,6 +422,7 @@ const reader: ConversationReader = {
   readsTranscript: () => true,
   listSubagents: async () => [],
   readPromptHistory: async () => [],
+  readTaskOutput: async () => null,
 };
 
 let stop = () => {};

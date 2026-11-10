@@ -580,6 +580,12 @@ tr.group .group-toggle + .tag {
 .note .links {
   margin-top: 2px;
 }
+/* A Claude agent's open tasks and background tasks (tasksLine in view.ts). */
+.note .tasks {
+  color: var(--working);
+  font-size: 12px;
+  margin-bottom: 2px;
+}
 .note .links a {
   margin-right: 10px;
   white-space: nowrap;

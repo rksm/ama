@@ -15,6 +15,7 @@ import type {
   OlderPage,
   PromptHistory,
   SubagentList,
+  TaskOutput,
 } from "./conversation.ts";
 import { type RefreshClient, Refresher } from "./refresh.ts";
 import { serve } from "./server.ts";
@@ -134,6 +135,9 @@ function fakeReader() {
     // Names the folder it got, so a test sees the route's choice.
     async readPromptHistory(folder) {
       return [{ text: "fix it", time: 1, harness: "pi", folder }];
+    },
+    async readTaskOutput(task) {
+      return `output of ${task.id}`;
     },
   };
   return { reader, pages, followers };
@@ -616,6 +620,34 @@ test("GET prompts reads the prompts of the agent's folder, and with all those of
     prompts: [{ ...prompt, folder: null }],
   });
   expect((await get("storm/w9:p9/prompts")).status).toBe(404);
+});
+
+test("GET background reads the output of a background task that the agent's view lists", async () => {
+  const { get, store } = setup();
+  const view = store.agent("local", "w1:p1");
+  if (!view) throw new Error("no agent");
+  store.setTasks("local", view.herdr, {
+    list: [],
+    background: [
+      {
+        id: "bjchmya29",
+        kind: "shell",
+        title: "Build",
+        status: "running",
+        started: null,
+        outcome: null,
+        output: null,
+      },
+    ],
+  });
+  const res = await get("storm/w1:p1/background?id=bjchmya29");
+  expect(res.headers.get("cache-control")).toBe("no-store");
+  expect((await res.json()) as TaskOutput).toEqual({
+    output: "output of bjchmya29",
+  });
+  // Another ID never reaches the reader.
+  expect((await get("storm/w1:p1/background?id=b0000000")).status).toBe(404);
+  expect((await get("storm/w1:p1/background")).status).toBe(404);
 });
 
 test("a subagent's conversation reads as the agent's, by its ID", async () => {

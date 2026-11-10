@@ -135,6 +135,7 @@ const agentJson = (patch: Partial<AgentJson>): AgentJson => ({
   herdrStatus: "idle",
   question: null,
   context: null,
+  tasks: null,
   unread: false,
   title: null,
   session: null,

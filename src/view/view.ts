@@ -9,6 +9,7 @@
 import type { Link } from "../ai/summary.ts";
 import type { ContextUse } from "../conversation/entries.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
+import type { Tasks } from "../conversation/tasks.ts";
 import type { AgentSession } from "../herdr/client.ts";
 import type {
   AgentView,
@@ -616,6 +617,8 @@ export interface AgentJson {
   question: PendingQuestion | null;
   /** How full the model's context was after its newest call, from its transcript. */
   context: ContextUse | null;
+  /** Claude's task list and background tasks, from its transcript. Null for other agents. */
+  tasks: Tasks | null;
   /** Herdr's state is "done": the agent finished a turn that nobody has read since. */
   unread: boolean;
   /** The terminal title. Claude sets it to the session's topic. */
@@ -652,6 +655,32 @@ export function contextTitle({ tokens, window }: ContextUse): string {
   return window
     ? `${n(tokens)} of ${n(window)} tokens in the model's context window, after its newest call`
     : `${n(tokens)} tokens in the model's context, after its newest call. The window's size is unknown.`;
+}
+
+/**
+ * A Claude agent's open work in one line, such as "tasks 1/3: Profiling the
+ * relay · 2 in background": how many tasks of its list are done, the one it
+ * works on or the next, and its running background tasks. Null when
+ * nothing is open.
+ */
+export function tasksLine(tasks: Tasks | null): string | null {
+  if (!tasks) return null;
+  const parts: string[] = [];
+  const { list } = tasks;
+  const done = list.filter((t) => t.status === "completed").length;
+  if (done < list.length) {
+    const current =
+      list.find((t) => t.status === "in_progress") ??
+      list.find((t) => t.status === "pending");
+    const what =
+      current?.status === "in_progress"
+        ? (current.active ?? current.subject)
+        : current?.subject;
+    parts.push(`tasks ${done}/${list.length}${what ? `: ${what}` : ""}`);
+  }
+  const running = tasks.background.filter((b) => b.status === "running").length;
+  if (running) parts.push(`${running} in background`);
+  return parts.length ? parts.join(" · ") : null;
 }
 
 export interface SessionJson {
@@ -772,6 +801,7 @@ function agentJson(row: Row): AgentJson {
     herdrStatus: herdr.agent_status,
     question: row.agent.question,
     context: row.agent.context,
+    tasks: row.agent.tasks,
     unread: isUnread(row.agent),
     title: herdr.terminal_title_stripped || null,
     session: sessionJson(herdr.agent_session),

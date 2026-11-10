@@ -9,6 +9,8 @@
 // - GET subagents: the agent's subagents. See SubagentList.
 // - GET prompts, and prompts?all: the prompts sent in the agent's folder,
 //   or in all folders, on its machine. See PromptHistory.
+// - GET background?id=<task ID>: the end of the output of one of the
+//   agent's Claude background tasks. See TaskOutput.
 // - GET subagents/<id>/conversation?before=<offset> and
 //   subagents/<id>/entry?at=<offset>: as above, for one subagent.
 //
@@ -32,6 +34,7 @@ import {
   type olderPage,
   type promptsWith,
   type readsTranscript,
+  type readTaskOutput,
   type Ssh,
   SUBAGENT_ID,
 } from "../conversation/read.ts";
@@ -101,6 +104,11 @@ export interface PromptHistory {
   prompts: PastPrompt[];
 }
 
+/** The answer of GET background: the end of the task's output, or null when its file is gone. */
+export interface TaskOutput {
+  output: string | null;
+}
+
 /** The transcript reads of src/conversation/read.ts, subagents.ts, and history.ts. Tests pass a fake. */
 export interface ConversationReader {
   newestPage: typeof newestPage;
@@ -111,6 +119,7 @@ export interface ConversationReader {
   readsTranscript: typeof readsTranscript;
   listSubagents: typeof listSubagents;
   readPromptHistory: typeof readPromptHistory;
+  readTaskOutput: typeof readTaskOutput;
 }
 
 export const CONVERSATION_ACTIONS = new Set([
@@ -119,6 +128,7 @@ export const CONVERSATION_ACTIONS = new Set([
   "entry",
   "subagents",
   "prompts",
+  "background",
 ]);
 
 // Transcripts hold secrets from tool output, so the browser keeps no copy on disk.
@@ -193,6 +203,20 @@ export async function handleConversationRequest(
         prompts: await reader.readPromptHistory(folder, target.ssh, req.signal),
       };
       return Response.json(history, { headers: NO_STORE });
+    } catch (err) {
+      return errorResponse(502, errorMessage(err));
+    }
+  }
+  if (path.action === "background") {
+    // Only a task that the agent's view lists: the client never names a file.
+    const id = new URL(req.url).searchParams.get("id");
+    const task = agent.tasks?.background.find((t) => t.id === id);
+    if (!task) return errorResponse(404, "no such background task");
+    try {
+      const answer: TaskOutput = {
+        output: await reader.readTaskOutput(task, target.ssh, req.signal),
+      };
+      return Response.json(answer, { headers: NO_STORE });
     } catch (err) {
       return errorResponse(502, errorMessage(err));
     }

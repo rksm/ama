@@ -16,6 +16,7 @@ import {
   PARAMS,
   STATUS,
   splitName,
+  tasksLine,
   when,
 } from "./view/view.ts";
 
@@ -398,6 +399,8 @@ function nextCell(agent: AgentJson): string {
     );
     parts.unshift(`Asks: ${questions.join(" ")}`);
   }
+  const tasks = tasksLine(agent.tasks);
+  if (tasks) parts.push(`(${tasks})`);
   for (const link of agent.links) parts.push(`[${link.label}](${link.url})`);
   for (const file of agent.files) parts.push(`\`${file}\``);
   if (agent.outdated) parts.push("(outdated)");
