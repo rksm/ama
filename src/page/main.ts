@@ -1424,6 +1424,7 @@ const RUN: Run<typeof OVERVIEW> = {
     render();
   },
   search: () => byId<HTMLInputElement>("q").select(),
+  "recently-closed": () => location.assign("/closed"),
 
   send: () => agentPanel.send(),
   newline: () => agentPanel.newline(),
@@ -1442,7 +1443,7 @@ const copyButtonOf = (act: "copy-pane" | "copy-session" | "copy-folder") =>
 
 /**
  * The palette's entries after the commands: one per choice of the settings
- * without keys of their own, and the Recently closed page.
+ * without keys of their own.
  */
 function paletteEntries(): PaletteEntry[] {
   const entries: PaletteEntry[] = [];
@@ -1509,10 +1510,6 @@ function paletteEntries(): PaletteEntry[] {
       },
     },
     { label: "Copy the view link", run: () => copy(location.href) },
-    {
-      label: "Open the Recently closed page",
-      run: () => location.assign("/closed"),
-    },
   );
   return entries;
 }

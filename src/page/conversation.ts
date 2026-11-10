@@ -2066,6 +2066,7 @@ const RUN: Run<typeof CONVERSATION> = {
     if (error) notice(`Focus failed: ${error}`);
   },
   back: () => location.assign(byId<HTMLAnchorElement>("back").href),
+  "recently-closed": () => location.assign("/closed"),
   // Opening the list loads it again. An open list keeps all keys, so this
   // runs only while it is closed.
   subagents: () => {

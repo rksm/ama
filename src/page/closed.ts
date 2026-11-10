@@ -251,7 +251,8 @@ byId("rows").addEventListener("click", (event) => {
   );
   const entry = entries.find((e) => e.id === button?.dataset.id);
   if (!button || !entry) return;
-  if (button.dataset.act === "copy") copyResume(button, entry.resume ?? "");
+  if (button.dataset.act === "copy")
+    copy(entry.resume ?? "", "resume command", button);
   else if (button.dataset.act === "resume") resume(button, entry);
   else forget(button, entry.id);
 });
@@ -287,15 +288,20 @@ async function resume(
   }
 }
 
-/** Copies the resume command. For a second, the button says "Copied". */
-async function copyResume(button: HTMLElement, command: string): Promise<void> {
+/** Copies a value. For a second, the button, if any, says "Copied". */
+async function copy(
+  value: string,
+  what: string,
+  button?: HTMLElement,
+): Promise<void> {
   try {
-    await navigator.clipboard.writeText(command);
+    await navigator.clipboard.writeText(value);
   } catch (err) {
-    byId("notice").textContent = `Could not copy the resume command: ${err}`;
+    byId("notice").textContent = `Could not copy the ${what}: ${err}`;
     return;
   }
-  echo(`Copied ${command}`);
+  echo(`Copied ${value}`);
+  if (!button) return;
   button.dataset.copied = "";
   setTimeout(() => delete button.dataset.copied, 1000);
 }
@@ -423,8 +429,13 @@ const RUN: Run<typeof CLOSED> = {
   "copy-resume": () =>
     withEntry((e) => {
       const button = buttonOf(e.id, "copy");
-      if (button && e.resume) copyResume(button, e.resume);
+      if (button && e.resume) copy(e.resume, "resume command", button);
       else sayMissing(e, "resume command");
+    }),
+  "copy-folder": () =>
+    withEntry((e) => {
+      if (e.cwd) copy(e.cwd, "working directory");
+      else echo("Herdr named no working directory for this agent");
     }),
   conversation: () =>
     withEntry((e) => {

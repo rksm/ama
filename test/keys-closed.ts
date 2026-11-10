@@ -225,14 +225,16 @@ test("/ goes to the search field, RET leaves it, ESC empties it, and ESC leaves 
   expect(await selected()).toEqual(["resumable"]);
 });
 
-test("w copies the resume command, or says that the entry has none", async () => {
-  const resume = (await closedJson()).entries[0]?.resume;
-  expect(resume).toContain("pi --session");
+test("w r copies the resume command, or says that the entry has none, and w d the working directory", async () => {
+  const [entry] = (await closedJson()).entries;
+  expect(entry?.resume).toContain("pi --session");
   await press("n");
-  await press("w");
-  await untilClipboard(resume ?? "");
+  await press("w r");
+  await untilClipboard(entry?.resume ?? "");
+  await press("w d");
+  await untilClipboard(entry?.cwd ?? "");
   await press("n");
-  await press("w");
+  await press("w r");
   expect(await text("#echo")).toBe("This agent has no resume command");
 });
 

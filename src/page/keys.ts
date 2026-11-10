@@ -178,6 +178,16 @@ export const RESUME = {
   keys: ["R"],
 } as const;
 
+/**
+ * Opens the Recently closed page. The overview and the conversation page
+ * bind it, without default keys: config.yaml's keys section can give it some.
+ */
+export const RECENTLY_CLOSED = {
+  name: "recently-closed",
+  label: "Open the Recently closed page",
+  keys: [],
+} as const;
+
 /** Cleans up the agent and then closes it, after the Close dialog, or cancels a pending one. */
 export const CLOSE_AND_CLEANUP = {
   name: "close-and-cleanup",
@@ -416,6 +426,7 @@ export const OVERVIEW = [
       },
       { name: "unread-only", label: "Toggle Unread only", keys: ["t r"] },
       { name: "search", label: "Go to the search field", keys: ["/", "C-s"] },
+      RECENTLY_CLOSED,
     ],
   },
   {
@@ -562,6 +573,7 @@ export const CONVERSATION = [
         label: "Open the list of subagents",
         keys: ["s"],
       },
+      RECENTLY_CLOSED,
       {
         name: "open-link",
         label:
@@ -659,7 +671,12 @@ export const CLOSED = [
     context: "list",
     commands: [
       { name: "resume", label: "Resume the agent in Herdr", keys: ["r"] },
-      { name: "copy-resume", label: "Copy the resume command", keys: ["w"] },
+      { name: "copy-resume", label: "Copy the resume command", keys: ["w r"] },
+      {
+        name: "copy-folder",
+        label: "Copy the working directory",
+        keys: ["w d"],
+      },
       {
         name: "conversation",
         label: "Open the conversation, read-only",
