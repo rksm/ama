@@ -82,6 +82,8 @@ export const ICONS = {
   power: `<path d="M12 3v8"/><path d="M6.34 6.34a8 8 0 1 0 11.32 0"/>`,
   // A bell with a slash: silences agents until they do something.
   silence: `<path d="M8.7 3A6 6 0 0 1 18 8c0 2 .2 3.6.6 5"/><path d="M17 17H3s3-2 3-9c0-.6.1-1.2.3-1.7"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path d="m2 2 20 20"/>`,
+  // A play triangle: starts a closed agent's session again.
+  resume: `<path d="M8 5v14l11-7z"/>`,
   // Starts something new, such as an agent in a new tab.
   plus: `<path d="M12 5v14M5 12h14"/>`,
   // Two sheets: copies something.

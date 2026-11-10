@@ -506,33 +506,54 @@ export async function handleStartRequest(
     return errorResponse(400, `${target.label} has no folder ${folder}`);
   }
 
-  if (workspace !== undefined) {
-    return callHerdr(async () => {
-      const pane = await client.createTab(target, workspace, cwd, tab);
-      await client.typeLine(target, pane, command);
-      return { workspace, pane };
-    });
-  }
-  return callHerdr(async () => {
-    const created = await client.createWorkspace(
+  return callHerdr(() =>
+    startAgent(
+      client,
       target,
+      workspace !== undefined
+        ? { workspace }
+        : { after, label: workspaceLabel?.trim() || null },
       cwd,
-      workspaceLabel?.trim() || null,
-    );
-    // Herdr puts a new workspace where its own setting says, so the server
-    // moves it. A workspace's number is its place in the sidebar, from 1.
-    const { workspaces } = await client.snapshot(target);
-    const previous = workspaces.find((w) => w.workspace_id === after);
-    await client.moveWorkspace(
-      target,
-      created.workspace,
-      previous ? previous.number : workspaces.length,
-    );
-    // Herdr's workspace.create names only the workspace.
-    if (tab) await client.renameTab(target, created.tab, tab);
-    await client.typeLine(target, created.pane, command);
-    return { workspace: created.workspace, pane: created.pane };
-  });
+      tab,
+      command,
+    ),
+  );
+}
+
+/**
+ * Starts a fresh shell in `cwd`, in a new tab of a workspace or in a new
+ * workspace, and types `line` into it. Herdr's sidebar shows a new
+ * workspace right after workspace `after`, or at the end when `after` is
+ * null or gone. A null label leaves Herdr's own name. Answers where the
+ * shell runs.
+ */
+export async function startAgent(
+  client: ActionClient,
+  target: Target,
+  where: { workspace: string } | { after: string | null; label: string | null },
+  cwd: string,
+  tabLabel: string | null,
+  line: string,
+): Promise<{ workspace: string; pane: string }> {
+  if ("workspace" in where) {
+    const pane = await client.createTab(target, where.workspace, cwd, tabLabel);
+    await client.typeLine(target, pane, line);
+    return { workspace: where.workspace, pane };
+  }
+  const created = await client.createWorkspace(target, cwd, where.label);
+  // Herdr puts a new workspace where its own setting says, so the server
+  // moves it. A workspace's number is its place in the sidebar, from 1.
+  const { workspaces } = await client.snapshot(target);
+  const previous = workspaces.find((w) => w.workspace_id === where.after);
+  await client.moveWorkspace(
+    target,
+    created.workspace,
+    previous ? previous.number : workspaces.length,
+  );
+  // Herdr's workspace.create names only the workspace.
+  if (tabLabel) await client.renameTab(target, created.tab, tabLabel);
+  await client.typeLine(target, created.pane, line);
+  return { workspace: created.workspace, pane: created.pane };
 }
 
 /** A name from the Start dialog's field, or none. */
@@ -562,7 +583,7 @@ function isFolder(folder: unknown): folder is string {
  * machine has no such folder. Herdr would start a shell in the home folder
  * instead, and it does not know ~.
  */
-async function findFolder(
+export async function findFolder(
   target: Target,
   folder: string,
 ): Promise<string | null> {

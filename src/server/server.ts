@@ -40,6 +40,7 @@ import {
   handleClosedRequest,
   listClosed,
   loadClosed,
+  resumeClosed,
 } from "./closed.ts";
 import { watchConfig } from "./config.ts";
 import {
@@ -360,6 +361,18 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         listClosed(req, closed, store, targets),
       "/api/closed/:id": closedEntry,
+      "/api/closed/:id/resume": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        resumeClosed(
+          req,
+          server,
+          req.params.id,
+          closed,
+          store,
+          targets,
+          actions,
+        ),
       "/api/closed/:id/:action": closedEntry,
     },
     fetch: () => new Response("Not found", { status: 404 }),

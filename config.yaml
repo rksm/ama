@@ -285,6 +285,7 @@ keys:
     last-row: [M->, End]
     page-down: [C-v, PgDn]
     page-up: [M-v, PgUp]
+    resume: [r]
     copy-resume: [w]
     conversation: [v, RET]
     open-link: [o]

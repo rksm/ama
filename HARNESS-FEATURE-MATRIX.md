@@ -99,6 +99,7 @@ The column "Other" stands for any other agent kind that Herdr knows. It shows th
 | Focus and close                                | yes    | yes     | yes         | yes         | yes         | `actions.ts`                                                  |
 | Close and clean up                             | yes    | not checked | not checked | not checked | not checked | `handleAgentRequest` in `actions.ts`, `src/server/cleanup.ts` |
 | Resume command of a closed agent               | yes    | yes     | yes         | yes         | no          | `RESUME` in `src/server/closed.ts`                            |
+| Resume a closed agent in Herdr                 | yes    | yes     | not checked | no          | no          | `resumeLine` and `resumeClosed` in `closed.ts`, `agent-commands` |
 | Read a closed agent's conversation             | yes    | yes     | yes         | yes         | no          | `closed.ts`, `deletedTranscripts`                             |
 
 - Images: the server pastes each image's path alone, for every harness. Claude and Codex turn such a paste into an attached image. Codex does so only when the paste holds nothing else. Claude drops an Enter while it reads the image, so the server waits 1 s after each path (`IMAGE_PAUSE_MS`). Pi keeps the path as text, and its model reads the file if it chooses to. Text next to a path gets a space, for Pi. Files other than images go into the text as paths for every agent. See `docs/images.org`.

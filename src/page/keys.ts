@@ -645,6 +645,7 @@ export const CLOSED = [
     title: "The selected entry",
     context: "list",
     commands: [
+      { name: "resume", label: "Resume the agent in Herdr", keys: ["r"] },
       { name: "copy-resume", label: "Copy the resume command", keys: ["w"] },
       {
         name: "conversation",
