@@ -1,0 +1,194 @@
+#+TITLE: Claude hooks for permission requests and notifications
+
+* The idea in one sentence
+
+A Claude hook on the agent's machine saves each permission request as a file and waits for an answer file. The dashboard reaches the machine over SSH, reads the request, and writes the answer. Claude's own dialog stays on the screen the whole time, so the terminal works as before, and the first answer wins.
+
+* Why
+
+Today the dashboard reads a permission prompt from the screen and answers it with keys (=src/server/screen.ts=, ~answerDialog~ in =src/server/answer.ts=). That works, but it has limits, which [[file:questions.org::*Dialogs on the screen][questions.org, "Dialogs on the screen"]] describes:
+- Lines on the screen wrap at the pane's edge, so the form shows a long command or path broken at odd places.
+- Claude cuts a long command short on the screen. The form cannot show what it does not see.
+- The keys assume the dialog's state. If Robert moved the mark in the terminal, the dashboard sends no =RET=.
+- A screen change in a new Claude version breaks the reader.
+
+A ~PermissionRequest~ hook gets the request as JSON: the tool, its full input, the folder, the permission mode, and Claude's suggested rules. Its answer is JSON too. So a hook removes the screen read and the keys for the most common dialog.
+
+Claude Code 2.1.318 and later start in auto mode, which asks few questions. So permission prompts are rarer than they were. The hook helps most for agents that run in ~default~ or ~acceptEdits~ mode, and for subagents' requests.
+
+* Facts from a live test
+
+Test on 2026-11-10 with Claude Code 2.1.321, in a scratch folder and a private tmux server. ~--setting-sources project,local~ kept Robert's hooks off. The test hook was in the folder's =.claude/settings.local.json=. It saved its input to a file and waited for an answer file.
+
+| Case                                                 | What happened                                                                                                                                  |
+|------------------------------------------------------+------------------------------------------------------------------------------------------------------------------------------------------------|
+| The hook waits                                       | Claude shows its dialog at once, next to the waiting hook. The dialog works.                                                                   |
+| Robert answers in the terminal                       | The answer applies. Claude does not stop the hook, and it ignores what the hook prints later.                                                   |
+| The hook prints ~allow~                              | The dialog closes, and the command runs.                                                                                                       |
+| The hook prints ~deny~ with a ~message~              | The dialog closes. Claude gets the message as the tool's error. It said that the message "isn't from you" and did not follow it.               |
+| The hook prints ~deny~ with ~interrupt: true~        | The dialog closes, and the turn ends with "Interrupted · What should Claude do instead?", as when Robert picks "No" in the terminal.             |
+| The hook reaches its ~timeout~                       | Claude sends it =SIGTERM=. The dialog stays and works.                                                                                         |
+| A second hook waits without an answer                | The first hook's ~allow~ applies at once. Claude does not wait for the second hook. This is the case of =moshi-hook=, which Robert runs too.    |
+
+The hook's input, from that test:
+
+#+BEGIN_SRC js
+{
+  "session_id": "8f07214d-74ca-4d69-aa66-90e1fe754a1c",
+  "transcript_path": "/home/sample/.claude/projects/-tmp-hooktest-K1qP/8f07214d-….jsonl",
+  "cwd": "/tmp/hooktest.K1qP",
+  "prompt_id": "a8714f8e-3280-46bd-966e-d03d705e23ae",
+  "permission_mode": "default",
+  "effort": { "level": "medium" },
+  "hook_event_name": "PermissionRequest",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "touch made-by-test",
+    "description": "Create empty file made-by-test in working directory"
+  },
+  "permission_suggestions": [
+    { "type": "addDirectories", "directories": ["/tmp/hooktest.K1qP"], "destination": "session" },
+    { "type": "setMode", "mode": "acceptEdits", "destination": "session" }
+  ]
+}
+#+END_SRC
+
+The input has no ~tool_use_id~. A hook process inherits Claude's environment, including ~HERDR_PANE_ID~.
+
+From [[https://code.claude.com/docs/en/hooks][Claude Code's hook docs]]:
+- A hook that exits 0 and prints nothing gives no decision, so the normal dialog decides. Exit code 2 does nothing on this event.
+- ~onFailure: "block"~ turns a failed hook into a deny. The dashboard's hook never sets it.
+- The default ~timeout~ is 600 s.
+- The answer is ~{"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {…}}}~. The ~decision~ holds ~behavior~ (~allow~ or ~deny~), and for ~allow~ an optional ~updatedPermissions~ list, such as one of the ~permission_suggestions~. For ~deny~, it holds an optional ~message~ and ~interrupt~.
+- ~AskUserQuestion~ and ~ExitPlanMode~ also come through this event. An ~allow~ for them needs ~updatedInput~ with the answer. For ~ExitPlanMode~, Claude puts the plan's text into ~tool_input.plan~.
+- In a session that cannot show a dialog, such as one started with ~claude -p~, Claude denies the request when no hook decides. So a waiting hook there would only delay the deny.
+- Claude does not run this event for a sandboxed command's network request.
+
+* How the terminal stays usable when the dashboard is down
+
+The dialog does not depend on the dashboard. The hook only adds a second way to answer:
+- Claude shows its dialog while the hook waits. Robert answers in the terminal as always, and Claude ignores the hook's late output.
+- If the dashboard is down, the hook waits until its ~timeout~, and Claude then stops it. Its files go away, and the dialog stays.
+- If the hook cannot write its file, for example on a full disk, it exits 0 without output. Claude goes on with the dialog.
+- The hook prints only an answer that the dashboard wrote. It makes no decision of its own, it exits 0, and its settings leave ~onFailure~ unset.
+- The hook does nothing outside a Herdr pane, so it never delays the deny in a session without a dialog. Without ~HERDR_PANE_ID~, it exits at once.
+- The hook does nothing in a background session (~CLAUDE_CODE_SESSION_KIND=bg~), as Herdr's own Claude hook does. Such a session inherits ~HERDR_PANE_ID~ from the pane that started it.
+
+So the worst case with the dashboard down matches today's case without the hook: Robert answers in the terminal.
+
+* Design
+
+** The request folder
+
+Each agent machine has one folder, =~/.cache/herdr-dashboard/permission-requests/=, with mode 700. The hook creates it.
+
+- A request is =<seconds>-<pid>.json=. It holds the hook's input as Claude sent it.
+- An answer is =<seconds>-<pid>.answer=, next to its request. It holds the JSON that the hook prints.
+- The hook removes both files when it ends: after an answer, at its ~timeout~, or when Claude stops it.
+
+Files and SSH are the right transport here. The dashboard already reaches every machine over SSH (~runScript~ in =src/conversation/read.ts=). An HTTP hook would need the reverse path: the dashboard listens on =127.0.0.1= only, so a hook on agent-1 cannot reach it.
+
+** The hook
+
+A POSIX shell script with no dependencies:
+
+#+BEGIN_SRC sh
+#!/bin/sh
+# Claude PermissionRequest hook for herdr-dashboard. It saves the request
+# and prints the answer that the dashboard writes. Without an answer it
+# prints nothing, so Claude's own dialog decides.
+[ -n "${HERDR_PANE_ID:-}" ] || exit 0
+[ "${CLAUDE_CODE_SESSION_KIND:-}" != bg ] || exit 0
+dir="$HOME/.cache/herdr-dashboard/permission-requests"
+mkdir -p -m 700 "$dir" || exit 0
+req="$dir/$(date +%s)-$$"
+trap 'rm -f "$req.json.tmp" "$req.json" "$req.answer"' EXIT
+trap 'exit 0' TERM INT HUP
+cat > "$req.json.tmp" && mv "$req.json.tmp" "$req.json" || exit 0
+while [ ! -f "$req.answer" ]; do sleep 0.2; done
+cat "$req.answer"
+#+END_SRC
+
+Claude's settings name it for every tool, without a ~timeout~, so the default of 600 s applies:
+
+#+BEGIN_SRC js
+{ "hooks": { "PermissionRequest": [
+  { "hooks": [{ "type": "command", "command": "~/.local/bin/herdr-dashboard-permission-hook" }] }
+] } }
+#+END_SRC
+
+The script lives in this repo, as =hooks/claude-permission.sh=. Robert's NixOS config installs it on each machine as =herdr-dashboard-permission-hook=, and adds it to Claude's settings for each host (=~/configs/ai/claude/settings.<host>.json=), as it installs the Pi extension =herdr-blocked.ts=.
+
+** Reading a request
+
+The question tracker (=src/server/activity.ts=) asks ~waitingQuestion~ in =src/server/answer.ts= for the question of a blocked agent. For a Claude agent, it looks in this order:
+1. A choice question at the end of the transcript, as today.
+2. New: the newest request in the folder whose ~session_id~ is the agent's session. The transcript lookup already finds that session, also after an attach (~CLAUDE_ATTACH~ in =read.ts=). A request for ~AskUserQuestion~ or ~ExitPlanMode~ does not count in this step, since step 1 handles questions.
+3. A dialog on the screen, as today.
+
+The dashboard ignores a request older than 600 s and removes it. Its hook ended without cleaning up.
+
+** Answering a request
+
+The form shows the request with the tool's full input:
+- a command and its folder
+- a file edit as a diff, from ~tool_input~
+- an MCP tool and its arguments
+
+The form offers four answers:
+
+| Answer                           | The answer file                                                                                       |
+|----------------------------------+-------------------------------------------------------------------------------------------------------|
+| Allow                            | ~behavior: "allow"~                                                                                   |
+| Allow, and one suggestion        | ~behavior: "allow"~, with that ~permission_suggestions~ entry as ~updatedPermissions~, one button each |
+| Deny                             | ~behavior: "deny"~, ~interrupt: true~                                                                 |
+| Deny, and tell Claude            | ~behavior: "deny"~, ~interrupt: true~, then the text as a normal prompt                               |
+
+- "Deny, and tell Claude" sends the text as a prompt (=src/server/prompt.ts=), not as the deny ~message~. In the live test, Claude ignored a ~message~ as text that did not come from the user. A prompt after the interrupt is what Robert's own "No" and a typed reason give.
+- Claude's dialog builds its rows itself, and the suggestions do not match them exactly. So the buttons name each suggestion by what it does, such as "Allow, and add /tmp/x to this session's folders", and not by the dialog's wording.
+- The server writes the answer through ~runScript~ to a temp file and moves it into place, so the hook never reads half a file.
+- After the answer, the server waits until Herdr no longer reports the agent as ~blocked~, as ~answerDialog~ does today.
+
+** Stale requests
+
+An answer in the terminal leaves the hook waiting, with its request file, until its ~timeout~. So the folder can hold a request whose dialog is gone. Three rules keep that harmless:
+- The dashboard reads requests only for an agent that Herdr reports as ~blocked~.
+- The newest request of a session wins. A new dialog always comes after a stale one.
+- An answer to a stale request does nothing: Claude ignores the hook's late output, and the hook then removes its files. The next read shows the right request or the screen.
+
+Several requests can wait at once, such as from parallel subagents. Claude shows one dialog at a time and queues the others. Each answer goes to its own hook, so the dashboard can answer them in any order.
+
+* Notification
+
+A ~Notification~ hook cannot block or change anything. Claude runs it with ~message~, ~notification_type~, and the common fields. The live test saw ~permission_prompt~ with "Claude needs your permission". Hook docs list these types:
+
+| Type                                                       | When                                                               | New for the dashboard?                                      |
+|------------------------------------------------------------+--------------------------------------------------------------------+-------------------------------------------------------------|
+| ~permission_prompt~                                        | a permission prompt has waited about 6 s, and nobody typed         | no: the ~PermissionRequest~ hook comes sooner                |
+| ~idle_prompt~                                              | about 60 s after a turn ended, and nobody typed                    | no: Herdr reports ~done~ and ~idle~ at once                  |
+| ~elicitation_dialog~, ~elicitation_url_dialog~             | an MCP server asks for a form or a URL                             | yes: the transcript and the screen readers do not see it     |
+| ~quota_auto_resume_fired~, ~_stale~, ~_disabled~           | the usage limit and Claude's resume after it                       | yes: today the dashboard cannot tell this wait from idle      |
+| ~agent_needs_input~, ~agent_completed~                     | not checked                                                        | not checked                                                 |
+| ~auth_success~, ~auth_storage_failure~, ~plugin_notification~ | login and plugins                                                  | no                                                          |
+
+So status changes and browser notifications do not need this hook. Herdr's status already gives them, for every harness. The hook adds a reason to a status that the dashboard cannot explain today.
+
+The design:
+- The hook runs with ~async: true~, so Claude never waits for it.
+- It writes its input to =~/.cache/herdr-dashboard/notifications/<session_id>.json=, replacing the previous one. The file holds the session's newest notification.
+- When Herdr reports a status change for a Claude agent, the server reads that file for the agent's session. A notification from before the status change does not count.
+- The overview's row and the panel show its ~message~ for a blocked agent whose question no other read finds, such as an MCP form, and for a usage-limit wait.
+
+* Steps
+
+1. Add =hooks/claude-permission.sh=, the request read in ~waitingQuestion~, and the answer write next to ~answerDialog~. Unit-test the read and the write against a temp folder with ~ssh~ null.
+2. Check it live in a throwaway Herdr session: a Claude with ~--permission-mode default --setting-sources project,local~ in a scratch folder, with the hook in the folder's =.claude/settings.local.json=. Answer from the dashboard, from the terminal, and with the dashboard stopped.
+3. Add the hook to Robert's NixOS config for storm and agent-1. Deploy only after Robert confirms.
+4. Update =HARNESS-FEATURE-MATRIX.md=: the row "Answer a dialog on the screen" and its notes, and "Outside this repo".
+5. Add the ~Notification~ hook and the usage-limit and MCP-form reasons. First check the types that the table marks "not checked", and the quota types' messages.
+6. Later: the plan approval card through ~ExitPlanMode~'s request, which holds the plan's text. That needs ~updatedInput~ for an ~allow~. See [[file:questions.org::*Plan approval][questions.org, "Plan approval"]].
+
+* Open questions
+
+- Does an attached background session show its permission dialog in the terminal that attached it? The hook skips background sessions for now.
+- =moshi-hook= waits on ~PermissionRequest~ too. The live test showed that a waiting second hook does not delay the first answer. Does =moshi-hook= cancel its phone prompt when the dashboard answers first?

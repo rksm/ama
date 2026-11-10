@@ -241,7 +241,7 @@ A blocked row's "next step" can show the question itself, such as "Asks: Which a
 2. Choice questions for all three agents: read the waiting call from the transcript (done: ~question~ on the agent's view), show the form, answer with keys (done: =src/page/question-form.ts=, ~POST answer~). Add the Pi extension that reports ~blocked~, through Robert's NixOS config.
 3. Approvals and plan approval: Claude's permission prompts and ExitPlanMode, then Codex's command and patch approvals. Done for the dialogs on the screen (see [[*Dialogs on the screen]]): Claude's permission prompts, Codex's approvals, and the folder trust checks of all three. Pi's trust prompt needs the Herdr rule. Plan approval is not checked yet.
 4. Done: the overview row's question.
-5. Maybe: a Claude ~PermissionRequest~ hook that answers without keys.
+5. Maybe: a Claude ~PermissionRequest~ hook that answers without keys. See [[file:hooks.org][hooks.org]].
 
 Forms (MCP elicitation) stay with the screen view. They are rare in Robert's sessions.
 
@@ -255,5 +255,5 @@ Robert decided on 2026-11-03:
 
 * Open questions
 
-- Do the dashboard's answer and ~moshi-hook~ get in each other's way? Both can answer a Claude dialog, and the first answer wins.
+- Do the dashboard's answer and ~moshi-hook~ get in each other's way? Both can answer a Claude dialog, and the first answer wins. A live test on 2026-11-10 showed that a waiting second hook does not delay a hook's answer (see [[file:hooks.org][hooks.org]]).
 - Codex's =n= and =ESC= end the turn. The form must never send them by accident.
