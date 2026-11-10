@@ -280,6 +280,25 @@ pre code {
   padding: 0;
   font-size: inherit;
 }
+/* A code block's Copy button sits at its top right. It shows on hover, and always on a touch screen. */
+.code-block {
+  position: relative;
+}
+.code-block > button.icon {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  visibility: hidden;
+}
+.code-block:hover > button.icon,
+.code-block > button.icon:focus-visible {
+  visibility: visible;
+}
+@media (pointer: coarse) {
+  .code-block > button.icon {
+    visibility: visible;
+  }
+}
 /* Tool input and output wrap, so a phone needs no sideways scrolling. Code in Markdown keeps its lines. */
 pre.input,
 pre.output,

@@ -110,9 +110,12 @@ const PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 /** A tool output longer than the page gets in one piece (CLIP_CHARS). */
 const OUTPUT = Array(400).fill("More output.").join(" ");
+/** The code block of the long reply. */
+const CODE = "just test\njust check";
 /** A reply taller than the screen. */
 const LONG = [
   `See [PR #7](${PR}) and ${ONE}.`,
+  `\`\`\`sh\n${CODE}\n\`\`\``,
   ...Array.from({ length: 120 }, (_, i) => `Line ${i + 1}.`),
 ].join("\n\n");
 /** The last reply, with inline code that holds characters that end a word. */
@@ -1180,7 +1183,7 @@ test("a rewind to a prompt after a cut one keeps the page's own fold until the t
 
 test("a double click on inline code selects all of the code", async () => {
   const { x, y } = await js<{ x: number; y: number }>(`(() => {
-    const code = [...document.querySelectorAll("#entries code")].at(-1);
+    const code = [...document.querySelectorAll("#entries :not(pre) > code")].at(-1);
     code.scrollIntoView({ block: "center" });
     const { left, top, height } = code.getBoundingClientRect();
     // On "test", which a double click alone would select.
@@ -1192,6 +1195,28 @@ test("a double click on inline code selects all of the code", async () => {
     await cdp("Input.dispatchMouseEvent", { ...click, type: "mouseReleased" });
   }
   await until(`getSelection().toString() === "test-changes"`);
+});
+
+test("a code block's button shows on hover and copies the code", async () => {
+  const { x, y } = await js<{ x: number; y: number }>(`(() => {
+    const button = document.querySelector("#entries [data-copy-code]");
+    button.scrollIntoView({ block: "center" });
+    const { left, top, width, height } = button.getBoundingClientRect();
+    return { x: left + width / 2, y: top + height / 2 };
+  })()`);
+  const shown = () =>
+    js<string>(
+      `getComputedStyle(document.querySelector("#entries [data-copy-code]")).visibility`,
+    );
+  // Off the block: an earlier check left the mouse somewhere.
+  await cdp("Input.dispatchMouseEvent", { x: 0, y: 0, type: "mouseMoved" });
+  expect(await shown()).toBe("hidden");
+  await cdp("Input.dispatchMouseEvent", { x, y, type: "mouseMoved" });
+  expect(await shown()).toBe("visible");
+  const click = { x, y, button: "left", clickCount: 1 };
+  await cdp("Input.dispatchMouseEvent", { ...click, type: "mousePressed" });
+  await cdp("Input.dispatchMouseEvent", { ...click, type: "mouseReleased" });
+  await untilClipboard(CODE);
 });
 
 test("q goes back to the overview", async () => {

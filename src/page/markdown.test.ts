@@ -80,3 +80,12 @@ test("paths lists what may name a file: link addresses, and code spans and words
     "and/or",
   ]);
 });
+
+test("each code block gets a copy button", () => {
+  for (const text of ["```ts\nconst a = 1;\n```", "    indented"]) {
+    expect(reply(text)).toStartWith(
+      '<div class="code-block"><button type="button" class="icon" title="Copy the code"',
+    );
+  }
+  expect(reply("`inline`")).not.toContain("<button");
+});

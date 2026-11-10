@@ -1077,6 +1077,8 @@ container.addEventListener("click", (e) => {
     render();
     return;
   }
+  const code = target.closest<HTMLElement>("button[data-copy-code]");
+  if (code) return void copyCode(code);
   const rewind = target.closest<HTMLElement>("button[data-rewind]");
   if (rewind) return askRewind(Number(rewind.dataset.rewind));
   const button = target.closest<HTMLButtonElement>("button[data-at]");
@@ -1629,6 +1631,22 @@ async function copyValue(value: string, what: string): Promise<void> {
     return notice(`Could not copy the ${what}: ${errorText(err)}`);
   }
   echo(`Copied ${value}`);
+}
+
+/** Copies the code of a code block from its button, and marks the button "Copied" for a second. */
+async function copyCode(button: HTMLElement): Promise<void> {
+  // Without the line end that closes the block, so a pasted command does not run at once.
+  const code = (
+    button.parentElement?.querySelector("pre")?.textContent ?? ""
+  ).replace(/\n$/, "");
+  try {
+    await navigator.clipboard.writeText(code);
+  } catch (err) {
+    return notice(`Could not copy the code: ${errorText(err)}`);
+  }
+  echo(`Copied ${code.length.toLocaleString("en-US")} characters`);
+  button.dataset.copied = "";
+  setTimeout(() => delete button.dataset.copied, 1000);
 }
 
 function copyFolder(): void {

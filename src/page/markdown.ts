@@ -22,6 +22,7 @@ import xml from "highlight.js/lib/languages/xml";
 import yaml from "highlight.js/lib/languages/yaml";
 import MarkdownIt from "markdown-it";
 import type { Link } from "../ai/summary.ts";
+import { iconButton } from "./html.ts";
 
 for (const [name, language] of Object.entries({
   bash,
@@ -87,6 +88,12 @@ function setUp(breaks: boolean) {
     if (!isWebLink(src)) return `<span ${titleOf(src)}>${text}</span>`;
     return `<a href="${escapeHtml(src)}" target="_blank" rel="noopener noreferrer">${text}</a>`;
   };
+  // Each code block gets a button that copies its code (conversation.ts).
+  for (const rule of ["fence", "code_block"]) {
+    const render = md.renderer.rules[rule];
+    md.renderer.rules[rule] = (...args) =>
+      `<div class="code-block">${iconButton("copy", "Copy the code", "data-copy-code")}${render?.(...args) ?? ""}</div>`;
+  }
   return md;
 }
 
