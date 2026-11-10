@@ -252,6 +252,41 @@ test("TAB folds the selected group, and S-TAB folds all, then unfolds all", asyn
   expect(await agentPanes()).toHaveLength(4);
 });
 
+test("M-j lists the headers and agents from the selected row, words filter them, and RET selects one and unfolds its group", async () => {
+  const all = await rows();
+  const panes = await agentPanes();
+  const last = panes.at(-1) ?? "";
+  await select(all[1] ?? "");
+  await press("S-TAB");
+  await press("M-j");
+  expect(await isOpen("palette")).toBe(true);
+  const entries = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#palette-list li")].map((li) => li.textContent)`,
+    );
+  // Both groups' headers and all four agents, also those of folded groups.
+  expect(await entries()).toHaveLength(all.length);
+  // The header of the selected row's group, which S-TAB selected.
+  expect(
+    await js<number>(
+      `[...document.querySelectorAll("#palette-list li")].findIndex((li) => li.ariaSelected === "true")`,
+    ),
+  ).toBe(0);
+  // The test types no ":", so the pane ID's parts go in as two words.
+  await type(last.replace(":", " "));
+  const found = await entries();
+  expect(found.length).toBeGreaterThan(0);
+  expect(found.length).toBeLessThan(all.length);
+  for (const entry of found) expect(entry).toContain(last);
+  await press("C-g");
+  await press("M-j");
+  await press("M->");
+  await press("RET");
+  expect(await isOpen("palette")).toBe(false);
+  expect(await selected()).toEqual([agentKey(last)]);
+  expect(await agentPanes()).toEqual(panes.slice(2));
+});
+
 test("the toolbar's Collapse all folds all groups, then says Expand all and unfolds them", async () => {
   expect(await text("#fold-all")).toBe("Collapse all");
   await js(`document.getElementById("fold-all").click()`);

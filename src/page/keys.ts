@@ -273,6 +273,11 @@ export const OVERVIEW = [
         label: "Scroll the row to the center, top, or bottom, in turn",
         keys: ["C-l"],
       },
+      {
+        name: "jump",
+        label: "Jump to a workspace or an agent of the list",
+        keys: ["M-j"],
+      },
     ],
   },
   {

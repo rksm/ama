@@ -240,7 +240,7 @@ test("a bad keys section is refused with each problem", () => {
     "  sidebar: {}",
     "  constructor: {}",
     "  overview:",
-    "    jump: [j]",
+    "    teleport: [j]",
     "    next-row: n",
     "    help: [?]",
     "    focus: [S-f, Ctrl-x]",
@@ -263,7 +263,7 @@ test("a bad keys section is refused with each problem", () => {
     'unknown section "keys.sidebar"',
     // A name that every object has is no page either.
     'unknown section "keys.constructor"',
-    'unknown command "keys.overview.jump"',
+    'unknown command "keys.overview.teleport"',
     "keys.overview.next-row must be a list of keys",
     // YAML reads an unquoted ? as a map.
     "keys.overview.help must be a list of keys",

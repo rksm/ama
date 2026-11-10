@@ -159,6 +159,7 @@ keys:
     page-down: [C-v, PgDn]
     page-up: [M-v, PgUp]
     recenter: [C-l]
+    jump: [M-j]
     toggle-fold: [TAB]
     toggle-fold-all: [S-TAB]
     fold: [←]

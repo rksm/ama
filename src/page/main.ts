@@ -82,7 +82,7 @@ import {
 } from "./keyboard.ts";
 import { type KeyConfig, type KeySection, move, OVERVIEW } from "./keys.ts";
 import { moves } from "./motion.ts";
-import type { PaletteEntry } from "./palette.ts";
+import { openPalette, type PaletteEntry } from "./palette.ts";
 import { openResume, resumeCommand } from "./resume.ts";
 import {
   DEFAULT_PROMPT_MAX_HEIGHT,
@@ -1287,6 +1287,55 @@ function stepPanel(how: "next-agent" | "previous-agent"): void {
   }
 }
 
+/**
+ * M-j: lists the group headers and agents that the filters show in the
+ * palette, as Emacs's imenu does, and selects the picked one. The list holds
+ * the agents of folded groups too, and picking one unfolds its group. The
+ * palette starts on the selected row.
+ */
+function jump(): void {
+  const targets = shownGroups.flatMap((group) => [
+    ...(group.label === null
+      ? []
+      : [{ key: `group ${group.key}`, label: group.label, group: null }]),
+    ...group.rows.map((row) => {
+      const { herdr, summary } = row.agent;
+      const where = [
+        STATUS[row.status].label,
+        row.target.label,
+        row.workspaceLabel,
+        row.agent.tabLabel,
+        herdr.pane_id,
+      ];
+      return {
+        key: agentKey(row),
+        label:
+          summary?.summary.work ||
+          herdr.terminal_title_stripped ||
+          herdr.pane_id,
+        detail: where.filter(Boolean).join(" · "),
+        group: group.key,
+      };
+    }),
+  ]);
+  if (!targets.length) {
+    echo("No agents match these filters");
+    return;
+  }
+  const entries = targets.map(({ key, group, ...shown }) => ({
+    ...shown,
+    run: () => {
+      if (group !== null && view.collapsed.includes(group)) {
+        view.collapsed = view.collapsed.filter((g) => g !== group);
+        render();
+      }
+      select(key, true);
+    },
+  }));
+  const start = targets.findIndex((t) => t.key === selectedItem()?.key);
+  openPalette(entries, "Jump to a workspace or an agent", Math.max(0, start));
+}
+
 /** What each of the overview's commands does. `arg` is the prefix argument C-u. */
 const RUN: Run<typeof OVERVIEW> = {
   "next-row": () => moveSelection("next-row"),
@@ -1301,6 +1350,7 @@ const RUN: Run<typeof OVERVIEW> = {
   "page-down": () => moveSelection("page-down"),
   "page-up": () => moveSelection("page-up"),
   recenter,
+  jump,
 
   "toggle-fold": () => foldGroup(),
   "toggle-fold-all": () => foldAll(),
