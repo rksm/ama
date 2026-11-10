@@ -225,6 +225,8 @@ keys:
   conversation:
     next-block: [n, C-n, ↓]
     previous-block: [p, C-p, ↑]
+    next-prompt: [M-n]
+    previous-prompt: [M-p]
     first-block: [M-<, Home]
     last-block: [M->, End]
     page-down: [C-v, PgDn]

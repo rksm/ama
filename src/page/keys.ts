@@ -447,6 +447,8 @@ export const CONVERSATION = [
         label: "Previous block",
         keys: ["p", "C-p", "↑"],
       },
+      { name: "next-prompt", label: "Next prompt", keys: ["M-n"] },
+      { name: "previous-prompt", label: "Previous prompt", keys: ["M-p"] },
       {
         name: "first-block",
         label: "First loaded block",
@@ -922,6 +924,8 @@ export interface ShownRow {
   header: boolean;
   /** An agent that waits for Robert (data-waiting): its merged status is Blocked or Needs you. */
   waiting: boolean;
+  /** A prompt block on the conversation page (data-prompt). */
+  prompt: boolean;
   /** The key of the item's group (data-group). */
   group: string;
 }
@@ -939,7 +943,9 @@ export type Move =
   | "next-waiting"
   | "previous-waiting"
   | "next-agent"
-  | "previous-agent";
+  | "previous-agent"
+  | "next-prompt"
+  | "previous-prompt";
 
 /**
  * The key of the row that a move selects. Without a selection, every move
@@ -964,6 +970,7 @@ export function move(
   const isHeader = (r: ShownRow) => r.header;
   const isAgent = (r: ShownRow) => !r.header;
   const isWaiting = (r: ShownRow) => r.waiting;
+  const isPrompt = (r: ShownRow) => r.prompt;
   switch (how) {
     case "next-row":
       return to(at + 1);
@@ -993,6 +1000,10 @@ export function move(
       return ahead(isAgent);
     case "previous-agent":
       return behind(isAgent);
+    case "next-prompt":
+      return ahead(isPrompt);
+    case "previous-prompt":
+      return behind(isPrompt);
   }
 }
 

@@ -679,6 +679,7 @@ function entryNode(entry: EntryBlock["entry"]): HTMLElement {
   switch (entry.kind) {
     case "prompt": {
       const node = el("article", "prompt");
+      node.dataset.prompt = "";
       const absorbed = entry.absorbed
         ? [
             tag(
@@ -1856,6 +1857,8 @@ async function openConversationLinks(): Promise<void> {
 const RUN: Run<typeof CONVERSATION> = {
   "next-block": () => hold(() => moveSelection("next-row")),
   "previous-block": () => hold(() => moveSelection("previous-row")),
+  "next-prompt": () => hold(() => moveSelection("next-prompt")),
+  "previous-prompt": () => hold(() => moveSelection("previous-prompt")),
   "first-block": () => hold(() => moveSelection("first-row")),
   "last-block": () => {
     moveSelection("last-row");

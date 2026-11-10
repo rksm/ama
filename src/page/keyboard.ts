@@ -253,6 +253,7 @@ function readItems(): ShownRow[] {
     key: el.dataset.key ?? "",
     header: "header" in el.dataset,
     waiting: "waiting" in el.dataset,
+    prompt: "prompt" in el.dataset,
     group: el.dataset.group ?? "",
   }));
 }

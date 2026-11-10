@@ -339,12 +339,12 @@ describe("lookup", () => {
 
 // Two groups, as the table shows them: a header, then its agents.
 const ROWS: ShownRow[] = [
-  { key: "group a", header: true, waiting: false, group: "a" },
-  { key: "agent 1", header: false, waiting: false, group: "a" },
-  { key: "agent 2", header: false, waiting: true, group: "a" },
-  { key: "group b", header: true, waiting: false, group: "b" },
-  { key: "agent 3", header: false, waiting: false, group: "b" },
-  { key: "agent 4", header: false, waiting: true, group: "b" },
+  { key: "group a", header: true, waiting: false, prompt: false, group: "a" },
+  { key: "agent 1", header: false, waiting: false, prompt: false, group: "a" },
+  { key: "agent 2", header: false, waiting: true, prompt: false, group: "a" },
+  { key: "group b", header: true, waiting: false, prompt: false, group: "b" },
+  { key: "agent 3", header: false, waiting: false, prompt: false, group: "b" },
+  { key: "agent 4", header: false, waiting: true, prompt: false, group: "b" },
 ];
 
 describe("move", () => {
@@ -383,6 +383,26 @@ describe("move", () => {
     expect(move(ROWS, "agent 2", "next-agent", 3)).toBe("agent 3");
     expect(move(ROWS, "agent 3", "previous-agent", 3)).toBe("agent 2");
     expect(move(ROWS, "agent 1", "previous-agent", 3)).toBe("agent 1");
+  });
+
+  test("to prompts", () => {
+    const blocks: ShownRow[] = [
+      "prompt 1",
+      "reply 1",
+      "prompt 2",
+      "reply 2",
+    ].map((key) => ({
+      key,
+      header: false,
+      waiting: false,
+      prompt: key.startsWith("prompt"),
+      group: "",
+    }));
+    expect(move(blocks, "reply 2", "previous-prompt", 3)).toBe("prompt 2");
+    expect(move(blocks, "prompt 2", "previous-prompt", 3)).toBe("prompt 1");
+    expect(move(blocks, "prompt 1", "previous-prompt", 3)).toBe("prompt 1");
+    expect(move(blocks, "prompt 1", "next-prompt", 3)).toBe("prompt 2");
+    expect(move(blocks, "prompt 2", "next-prompt", 3)).toBe("prompt 2");
   });
 
   test("a view without groups has no headers", () => {

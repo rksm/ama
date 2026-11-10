@@ -364,6 +364,21 @@ test("the selection starts at the last block, and n, p, C-p, and the arrows move
   }
 });
 
+test("M-p and M-n move from prompt to prompt", async () => {
+  const keys = await blocks();
+  const steps: [string, number][] = [
+    ["M-p", 3],
+    ["M-p", 0],
+    ["M-p", 0],
+    ["M-n", 3],
+    ["M-n", 3],
+  ];
+  for (const [key, index] of steps) {
+    await press(key);
+    expect(await selected(), `after ${key}`).toEqual([keys[index]]);
+  }
+});
+
 test("TAB folds and unfolds the selected call and the selected run", async () => {
   await selectBlock(RUN);
   await press("TAB");
