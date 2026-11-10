@@ -1,8 +1,9 @@
 // The command palette: a modal dialog with a field and a list of entries.
 // Typed words narrow the list (see matchesWords), and keys pick the entry to
 // run. M-x fills it with the page's commands and settings (keyboard.ts), the
-// overview's "o" with the links of an agent's summary, and the conversation
-// page's "m" with the agent's models and efforts. This module adds
+// overview's "o" with the links of an agent's summary, the conversation
+// page's "m" with the agent's models and efforts, and R on both pages with
+// the conversations to resume (resume.ts). This module adds
 // the dialog to the page, so no page holds its markup. Its keys are the
 // PALETTE table of keys.ts, with config.yaml's keys.
 
@@ -18,6 +19,8 @@ import {
 
 export interface PaletteEntry {
   label: string;
+  /** A second line under the label, such as a conversation's first prompt. Typed words match it too. */
+  detail?: string;
   /** The keys of the same command, shown next to the label. */
   keys?: string;
   run: () => void;
@@ -57,13 +60,23 @@ export function openPalette(
 }
 
 function showMatching(): void {
-  matching = entries.filter((entry) => matchesWords(entry.label, input.value));
+  matching = entries.filter((entry) =>
+    matchesWords(`${entry.label} ${entry.detail ?? ""}`, input.value),
+  );
   list.replaceChildren(
     ...matching.map((entry, i) => {
       const li = document.createElement("li");
       li.id = `palette-${i}`;
       li.setAttribute("role", "option");
-      li.append(entry.label);
+      if (entry.detail) {
+        const text = document.createElement("span");
+        const detail = document.createElement("span");
+        text.className = "palette-text";
+        detail.className = "palette-detail";
+        detail.textContent = entry.detail;
+        text.append(entry.label, detail);
+        li.append(text);
+      } else li.append(entry.label);
       if (entry.keys) {
         const kbd = document.createElement("kbd");
         kbd.textContent = entry.keys;

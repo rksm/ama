@@ -65,6 +65,12 @@ import { type ReplyWriter, recommendReply } from "./reply.ts";
 import { rewindAgent, stopAgent } from "./rewind.ts";
 import { loadSaved, savedFile, saver } from "./saved.ts";
 import {
+  answerSessions,
+  listSessions,
+  resumeSession,
+  type SessionLister,
+} from "./sessions.ts";
+import {
   type Change,
   type ManualStatus,
   type State,
@@ -103,6 +109,8 @@ export interface DashboardOptions {
   askProgram?: ProgramAsker;
   /** Writes a recommended reply with Claude. Tests pass a stand-in, so no Claude runs. */
   writeReply?: ReplyWriter;
+  /** Lists the sessions that /resume takes. Tests pass a stand-in, so no Codex runs. */
+  listSessions?: SessionLister;
 }
 
 export async function startDashboard(options: DashboardOptions) {
@@ -151,6 +159,7 @@ export async function startDashboard(options: DashboardOptions) {
     opener: options.opener,
     askProgram: options.askProgram,
     writeReply: options.writeReply,
+    listSessions: options.listSessions,
   });
 
   return {
@@ -192,6 +201,7 @@ export interface ServeOptions {
   opener?: string[];
   askProgram?: ProgramAsker;
   writeReply?: ReplyWriter;
+  listSessions?: SessionLister;
 }
 
 /**
@@ -217,6 +227,7 @@ export function serve(options: ServeOptions): Server<undefined> {
   const waitMs = options.waitMs ?? WAIT_MS;
   const ask = options.askProgram ?? askProgram;
   const write = options.writeReply ?? writeReply;
+  const list = options.listSessions ?? listSessions;
   const closedEntry = (
     req: Request & { params: { id: string; action?: string } },
     server: Server<undefined>,
@@ -272,7 +283,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/agents/:machine/:pane/subagents/:id/:action": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         handleSubagentRequest(req, req.params, store, targets, conversations),
-      // Bun picks these routes over the one above for /prompt, /answer, /reply, /stop, /rewind, /commands, /models, /model, and /status.
+      // Bun picks these routes over the one above for /prompt, /answer, /reply, /stop, /rewind, /commands, /models, /model, /sessions, /resume, and /status.
       "/api/agents/:machine/:pane/prompt": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
@@ -311,6 +322,13 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         switchModel(req, server, req.params, store, targets, actions, ask),
+      "/api/agents/:machine/:pane/sessions": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        answerSessions(req, server, req.params, store, targets, list),
+      "/api/agents/:machine/:pane/resume": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        resumeSession(req, server, req.params, store, targets, actions, list),
       "/api/agents/:machine/:pane/status": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??

@@ -1200,6 +1200,17 @@ kbd {
 #palette-list li[aria-selected="true"] {
   background: var(--selected-bg);
 }
+.palette-text {
+  min-width: 0;
+}
+.palette-detail {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 footer {
   color: var(--muted);

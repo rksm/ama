@@ -213,6 +213,32 @@ export async function sendKeys(
 }
 
 /**
+ * Reports the agent's session to Herdr, as Herdr's hook of the agent's
+ * program does when a session starts. `seq` orders the reports, so this one
+ * wins over the hook's earlier ones. Herdr's Codex hook runs only when a
+ * turn starts, so the server reports a session that /resume opened
+ * (src/server/sessions.ts).
+ */
+export async function reportSession(
+  target: Target,
+  paneId: string,
+  agent: string,
+  sessionId: string,
+): Promise<void> {
+  expectType(
+    await request(target, "pane.report_agent_session", {
+      pane_id: paneId,
+      source: `herdr:${agent}`,
+      agent,
+      seq: Date.now() * 1_000_000,
+      agent_session_id: sessionId,
+      session_start_source: "resume",
+    }),
+    "ok",
+  );
+}
+
+/**
  * Shows the agent's pane in the Herdr client. Herdr marks every agent of the
  * pane's tab read, also while no terminal with a Herdr client has the focus.
  */

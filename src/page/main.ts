@@ -82,6 +82,7 @@ import {
 import { type KeyConfig, type KeySection, move, OVERVIEW } from "./keys.ts";
 import { moves } from "./motion.ts";
 import type { PaletteEntry } from "./palette.ts";
+import { openResume, resumeCommand } from "./resume.ts";
 import {
   DEFAULT_PROMPT_MAX_HEIGHT,
   refuseFrame,
@@ -751,6 +752,7 @@ const agentPanel = createAgentPanel({
     byId("notice").textContent = text;
   },
   maxHeight: view.promptMaxHeight,
+  resume: openResume,
 });
 byId("panel").append(agentPanel.node);
 /** The copy button that just copied, as "<data-act> <data-id>". Renders keep its "Copied" mark. */
@@ -1351,6 +1353,10 @@ const RUN: Run<typeof OVERVIEW> = {
     if (byId("panel").contains(document.activeElement)) agentPanel.stop();
     else withAgent((r) => stopAgent(r.target.id, r.agent.herdr.pane_id));
   },
+  resume: () =>
+    withAgent((r) =>
+      resumeCommand(r.target.id, r.agent.herdr.pane_id, r.agent.herdr.agent),
+    ),
   "close-and-cleanup": () =>
     withAgent((r) =>
       r.agent.cleanup

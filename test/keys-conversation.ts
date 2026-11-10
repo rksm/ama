@@ -1399,6 +1399,88 @@ test("m picks a model and then its effort in the palette, and the agent gets its
   }, "the commands");
 });
 
+test("/resume and R list the conversations to resume, and a pick sends /resume with the session", async () => {
+  const resumer = (
+    await herdr("workspace", "create", "--cwd", "/tmp", "--label", "resumer")
+  ).result.root_pane.pane_id;
+  // A Claude stand-in that draws an empty prompt box, as the server checks
+  // before /resume, without echoing what it gets. Herdr reads its screen:
+  // the dialog's footer, and then a rule line, leave it idle.
+  const rule = "─".repeat(30);
+  const script = join(session.dir, "resumer.sh");
+  await Bun.write(
+    script,
+    `stty -echo
+exec -a claude bash -c 'echo "claude stand-in"; echo "Enter to confirm · Esc to cancel"; sleep 1; printf "%s\\n" "${rule}" "❯ " "${rule}"; while IFS= read -r line; do echo "got: $line"; done'\n`,
+  );
+  await herdr("pane", "run", resumer, `exec bash ${script}`);
+  const agent = async () => {
+    const res = await fetch(new URL("api/agents", base));
+    const view = (await res.json()) as AgentsJson;
+    return view.groups.flatMap((g) => g.agents).find((a) => a.pane === resumer);
+  };
+  await waitFor(
+    async () => (await agent())?.herdrStatus === "idle",
+    "an idle claude",
+  );
+  await load(new URL(`agents/local/${encodeURIComponent(resumer)}`, base).href);
+  const entries = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#palette-list li")].map((li) => li.textContent)`,
+    );
+  const box = () =>
+    js<string>(`document.querySelector("#dock textarea").value`);
+  // /resume alone opens the list in place of the program's own picker.
+  await waitFor(() => isFocused("#dock textarea"), "the focus in the box");
+  await type("/resume");
+  await press("RET");
+  await until(`document.getElementById("palette").open`);
+  expect(await entries()).toEqual([
+    "Fix the login page · 2 h agoPlease fix the login page · 0a8c41da",
+    "Write the tests · 5 min ago2871addb",
+  ]);
+  expect(await box()).toBe("");
+  // ESC gives the focus back to the box, and a second one leaves it.
+  await press("ESC");
+  await leavePromptBox();
+  // So does R, and typed words find a session by its ID or its first prompt.
+  await press("R");
+  await until(`document.getElementById("palette").open`);
+  await type("2871 tests");
+  expect(await entries()).toEqual(["Write the tests · 5 min ago2871addb"]);
+  await press("RET");
+  await until(
+    `document.getElementById("echo").textContent === 'Resuming "Write the tests"…'`,
+  );
+  const screen = async () => {
+    const res = await fetch(
+      new URL(
+        `api/agents/local/${encodeURIComponent(resumer)}/screen?source=recent`,
+        base,
+      ),
+    );
+    return ((await res.json()) as { text: string }).text;
+  };
+  await waitFor(
+    async () =>
+      (await screen()).includes(
+        "got: /resume 2871addb-7e5a-406f-ba66-466cdae8c770",
+      ),
+    "the /resume command",
+  );
+  // The stand-in reports no session to Herdr, so the server gives up.
+  await waitFor(
+    () =>
+      js<boolean>(
+        `document.getElementById("notice").textContent.includes("did not report session 2871addb")`,
+      ),
+    "the server's answer",
+    20_000,
+  );
+  // The agent got no /resume as a prompt of its own.
+  expect((await screen()).match(/got: \/resume/g)?.length).toBe(1);
+}, 40_000);
+
 test("an agent without a transcript has no Subagents button, and s says why", async () => {
   const plain = (
     await herdr("workspace", "create", "--cwd", "/tmp", "--label", "plain")
