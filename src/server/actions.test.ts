@@ -94,6 +94,9 @@ function setup() {
     async sendKeys(target, pane, keys) {
       calls.push(["keys", target.id, pane, keys]);
     },
+    async reportSession(target, pane, agent, session) {
+      calls.push(["report", target.id, pane, agent, session]);
+    },
     async pasteText(target, pane, text) {
       calls.push(["paste", target.id, pane, text]);
     },

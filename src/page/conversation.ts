@@ -90,6 +90,7 @@ import {
 import { CONVERSATION, keyName } from "./keys.ts";
 import * as markdown from "./markdown.ts";
 import { openPalette } from "./palette.ts";
+import { openResume, resumeCommand } from "./resume.ts";
 import { unrecorded } from "./sent.ts";
 import {
   refuseFrame,
@@ -1129,6 +1130,7 @@ const agentPanel = createAgentPanel({
   },
   maxHeight: savedPromptMaxHeight(),
   recommendButton: true,
+  resume: openResume,
 });
 byId("dock").append(agentPanel.node);
 
@@ -1948,6 +1950,12 @@ const RUN: Run<typeof CONVERSATION> = {
     const prompt = shown?.length === 1 ? shown[0] : undefined;
     if (prompt?.kind === "prompt") askRewind(prompt.at);
     else echo("Select a prompt to rewind to");
+  },
+  resume: () => {
+    const agent = gone ? null : agentMessage?.agent;
+    if (readOnly || !agent)
+      echo("Only a live agent's page resumes a conversation");
+    else resumeCommand(machine, pane, agent.herdr.agent);
   },
   close: () => closeAgent("close"),
   "close-and-cleanup": () => closeAgent("cleanup"),

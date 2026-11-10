@@ -380,6 +380,16 @@ export function createAgentPanel(options: {
   maxHeight: number;
   /** Shows the button for recommendReply() above Send. */
   recommendButton?: boolean;
+  /**
+   * Opens the dashboard's list of the agent's conversations in place of
+   * sending /resume alone (openResume in resume.ts). Returns false for a
+   * program without one, which then gets /resume as typed.
+   */
+  resume: (
+    machine: string,
+    pane: string,
+    program: string | undefined,
+  ) => boolean;
 }): AgentPanel {
   const node = document.createElement("div");
   node.className = "agent-panel";
@@ -1274,6 +1284,15 @@ export function createAgentPanel(options: {
     const { machine, pane } = agent;
     const typed = promptBox.value;
     if (!typed.trim()) return;
+    // The program's own picker would show only in its terminal.
+    if (
+      typed.trim() === "/resume" &&
+      options.resume(machine, pane, agent.program)
+    ) {
+      saveDraft(key, "");
+      editor.setValue("");
+      return;
+    }
     sending.add(key);
     showStop();
     // The prompt is the text as it is now, with the images that its

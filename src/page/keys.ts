@@ -167,6 +167,17 @@ export const CLOSE = {
   keys: ["k"],
 } as const;
 
+/**
+ * Lists the conversations that a Claude or a Codex agent can resume, as
+ * sending /resume does (resume.ts). The overview and the conversation page
+ * bind it.
+ */
+export const RESUME = {
+  name: "resume",
+  label: "Resume another conversation in the agent",
+  keys: ["R"],
+} as const;
+
 /** Cleans up the agent and then closes it, after the Close dialog, or cancels a pending one. */
 export const CLOSE_AND_CLEANUP = {
   name: "close-and-cleanup",
@@ -329,6 +340,7 @@ export const OVERVIEW = [
       CLOSE,
       CLOSE_AND_CLEANUP,
       STOP,
+      RESUME,
       { name: "copy-pane", label: "Copy the pane ID", keys: ["w p"] },
       { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
       {
@@ -573,6 +585,7 @@ export const CONVERSATION = [
         label: "Rewind the agent to the selected prompt",
         keys: ["e"],
       },
+      RESUME,
       CLOSE,
       CLOSE_AND_CLEANUP,
     ],

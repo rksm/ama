@@ -2,8 +2,9 @@
 // Typed words narrow the list (see matchesWords), and keys pick the entry to
 // run. M-x fills it with the page's commands and settings (keyboard.ts), the
 // overview's "o" with the links of an agent's summary, the conversation
-// page's "m" with the agent's models and efforts, and the prompt box's C-r
-// with the prompts sent before (agent-panel.ts). This module adds
+// page's "m" with the agent's models and efforts, the prompt box's C-r
+// with the prompts sent before (agent-panel.ts), and R on both pages
+// with the conversations to resume (resume.ts). This module adds
 // the dialog to the page, so no page holds its markup. Its keys are the
 // PALETTE table of keys.ts, with config.yaml's keys.
 
@@ -21,7 +22,10 @@ export interface PaletteEntry {
   label: string;
   /** The keys of the same command, shown next to the label. */
   keys?: string;
-  /** A muted line under the label, such as when a prompt was sent. */
+  /**
+   * A muted line under the label, such as when a prompt was sent, or a
+   * conversation's first prompt. Typed words match it too.
+   */
   detail?: string;
   run: () => void;
 }
@@ -75,7 +79,9 @@ export function openPalette(
 }
 
 function showMatching(): void {
-  const all = entries.filter((entry) => matchesWords(entry.label, input.value));
+  const all = entries.filter((entry) =>
+    matchesWords(`${entry.label} ${entry.detail ?? ""}`, input.value),
+  );
   matching = all.slice(0, SHOWN);
   more.hidden = all.length <= SHOWN;
   more.textContent = `${all.length - SHOWN} more entries. Type more words to find them.`;

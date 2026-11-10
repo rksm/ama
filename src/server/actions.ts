@@ -51,6 +51,12 @@ export interface ActionClient {
   ): Promise<string>;
   promptAgent(target: Target, paneId: string, text: string): Promise<void>;
   sendKeys(target: Target, paneId: string, keys: string[]): Promise<void>;
+  reportSession(
+    target: Target,
+    paneId: string,
+    agent: string,
+    sessionId: string,
+  ): Promise<void>;
   pasteText(target: Target, paneId: string, text: string): Promise<void>;
   focusAgent(target: Target, paneId: string): Promise<void>;
   revealAgent(target: Target, paneId: string): Promise<void>;

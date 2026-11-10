@@ -37,6 +37,21 @@ export function startTestDashboard(session: ReturnType<typeof testSession>) {
     ],
     // A stand-in, so that no check runs Claude. It names what it got.
     writeReply: async ({ from, draft }) => `reply(${from}: ${draft})`,
+    // A stand-in, so that no check runs Codex. It lists two sessions.
+    listSessions: async () => [
+      {
+        id: "0a8c41da-08fe-4b45-84db-9002dcb22abc",
+        title: "Fix the login page",
+        prompt: "Please fix the login page",
+        updatedAt: Date.now() - 2 * 3_600_000,
+      },
+      {
+        id: "2871addb-7e5a-406f-ba66-466cdae8c770",
+        title: null,
+        prompt: "Write the tests\nfor the parser",
+        updatedAt: Date.now() - 5 * 60_000,
+      },
+    ],
     // A stand-in, so that no check runs an agent's program.
     askProgram: async () => ({
       models: [
