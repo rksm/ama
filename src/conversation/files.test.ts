@@ -75,3 +75,34 @@ test("drops a line or a file URL's scheme, and ignores relative paths without a 
   ).toEqual([join(repo, "WIP.org")]);
   expect(await findFiles([], repo, machine)).toEqual([]);
 });
+
+test("counts a relative path from the folders that the other paths name", async () => {
+  const review = join(home, "docs/plans/review");
+  await mkdir(join(review, "notes"), { recursive: true });
+  await mkdir(join(home, "docs/plans/e2ee"));
+  await writeFile(join(review, "report.html"), "");
+  await writeFile(join(review, "notes/pr-1.org"), "");
+  await writeFile(join(home, "repo/pr-1.org"), "");
+  // As a reply names them: a folder in ~, a path from its parent's parent,
+  // and then a folder and a file next to that path's file.
+  const said = [
+    "~/docs/plans/e2ee",
+    "plans/review/report.html",
+    "notes/",
+    "pr-1.org",
+  ];
+  expect(await findFiles(said, join(home, "elsewhere"), machine)).toEqual([
+    join(review, "report.html"),
+    join(review, "notes/pr-1.org"),
+  ]);
+  // The working directory comes first.
+  expect(await findFiles(said, join(home, "repo"), machine)).toEqual([
+    join(review, "report.html"),
+    join(home, "repo/pr-1.org"),
+  ]);
+});
+
+test("checks no path that a join leaves outside ~ or /", async () => {
+  // Such a path could end the check script's here-document.
+  expect(await findFiles(["../../END", "../x"], "~/repo", machine)).toEqual([]);
+});

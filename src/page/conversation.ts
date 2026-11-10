@@ -1962,8 +1962,8 @@ const FILE_CHECK_MS = 3000;
  * The files that o offers, on the agent's machine: the summary's, then
  * those that the loaded prompts and replies name, newest first, as the
  * server finds them there. None while config.yaml's open-files is off. A
- * subagent's page knows no working directory, so there only full paths and
- * paths in ~ name files.
+ * subagent's page knows no working directory, so there a relative path
+ * names a file only next to a folder that the other paths name.
  */
 async function conversationFiles(): Promise<string[]> {
   if (!savedOpenFiles()) return [];
