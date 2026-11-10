@@ -10,12 +10,15 @@
 //   ends it too. A monitor's events come as notifications without a status.
 //
 // The fold reads the parser's items, so a call's result applies the call:
-// a failed call changes nothing.
+// a failed call changes nothing. A monitor ends at its timeout, at most an
+// hour after its start, so one that is past it counts as expired: Claude
+// records no end when it quit while the monitor ran.
 //
-// lessismore: a background task that Claude did not report ended, as when
-// Claude quit while it ran, stays "running". Revisit when such tasks show up
-// in the overview: Claude may record its restart, and a monitor its expiry. The page imports this file, so it uses no
-// Bun or DOM APIs.
+// lessismore: a background shell that Claude did not report ended, as when
+// Claude quit while it ran, stays "running". Revisit when such shells show
+// up in the overview: Claude may record its restart.
+//
+// The page imports this file, so it uses no Bun or DOM APIs.
 
 import type { Item } from "./entries.ts";
 
@@ -35,7 +38,10 @@ export interface BackgroundTask {
   kind: "shell" | "monitor";
   /** The call's description, or its command. */
   title: string;
-  /** "running" until the end, then the notification's status: "completed", "failed", "killed", or "stopped". */
+  /**
+   * "running" until the end, then the notification's status: "completed",
+   * "failed", "killed", or "stopped". A monitor past its timeout is "expired".
+   */
   status: string;
   /** When the call's result came. */
   started: string | null;
@@ -59,6 +65,9 @@ const CREATED = /^Task #(\S+) created successfully/;
 const SHELL_STARTED =
   /^Command running in background with ID: (\w+)\. Output is being written to: (\S+\.output)/;
 const MONITOR_STARTED = /^Monitor started \(task (\w+)/;
+/** Monitor's default timeout, and the most it takes. */
+const MONITOR_TIMEOUT_MS = 300_000;
+const MONITOR_MAX_MS = 3_600_000;
 
 /**
  * Text that each transcript line the fold needs holds, as the transcript
@@ -87,9 +96,11 @@ const isStatus = (s: unknown): s is TaskStatus =>
   typeof s === "string" && STATUSES.includes(s);
 const text = (v: unknown) => (typeof v === "string" && v.trim() ? v : null);
 
-export function foldTasks(items: readonly Item[]): Tasks {
+export function foldTasks(items: readonly Item[], now = Date.now()): Tasks {
   let list: Task[] = [];
   const background = new Map<string, BackgroundTask>();
+  /** When each monitor times out, in ms since the epoch. */
+  const timeouts = new Map<string, number>();
   const calls = new Map<string, Extract<Item, { kind: "call" }>>();
   for (const item of items) {
     if (item.kind === "call") calls.set(item.id, item);
@@ -152,6 +163,11 @@ export function foldTasks(items: readonly Item[]): Tasks {
         outcome: null,
         output: output ?? null,
       });
+      // A persistent monitor's result names no expiry.
+      if (!shell && item.time && item.output.includes("expires in")) {
+        const ms = Number(input.timeout_ms) || MONITOR_TIMEOUT_MS;
+        timeouts.set(id, Date.parse(item.time) + Math.min(ms, MONITOR_MAX_MS));
+      }
     } else if (call.tool === "TaskStop") {
       // A stop often comes without a notification.
       const task = background.get(String(input.task_id ?? input.shell_id));
@@ -159,6 +175,13 @@ export function foldTasks(items: readonly Item[]): Tasks {
         task.status = "stopped";
         task.outcome = "stopped";
       }
+    }
+  }
+  for (const [id, end] of timeouts) {
+    const task = background.get(id);
+    if (task?.status === "running" && end < now) {
+      task.status = "expired";
+      task.outcome = "expired";
     }
   }
   return { list, background: [...background.values()] };

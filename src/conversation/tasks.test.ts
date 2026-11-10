@@ -13,9 +13,12 @@ const lines = readFileSync(
   .trim()
   .split("\n");
 
+/** Before the monitor of line 10 times out, 10 minutes after its start. */
+const NOW = Date.parse("2026-11-10T13:15:00.000Z");
+
 /** The tasks after the transcript's first n lines. */
-const tasksAt = (n: number) =>
-  foldTasks(parseLines(lines.slice(0, n).join("\n"), "claude"));
+const tasksAt = (n: number, now = NOW) =>
+  foldTasks(parseLines(lines.slice(0, n).join("\n"), "claude"), now);
 
 const shell: BackgroundTask = {
   id: "bjchmya29",
@@ -72,6 +75,16 @@ test("background shells and monitors run until a notification ends them", () => 
     { ...shell, status: "completed", outcome: "completed (exit code 0)" },
     monitor,
   ]);
+});
+
+test("a monitor past its timeout has expired, as when Claude quit while it ran", () => {
+  expect(
+    tasksAt(12, Date.parse("2026-11-10T13:21:00.000Z")).background[1],
+  ).toEqual({
+    ...monitor,
+    status: "expired",
+    outcome: "expired",
+  });
 });
 
 test("TaskStop stops a background task", () => {
@@ -145,7 +158,7 @@ test("TodoWrite replaces the list", () => {
 test("the grep's patterns keep every line that the fold needs", () => {
   const kept = lines.filter((line) => TASK_LINES.some((p) => line.includes(p)));
   const fold = (some: string[]) =>
-    foldTasks(parseLines(some.join("\n"), "claude"));
+    foldTasks(parseLines(some.join("\n"), "claude"), NOW);
   for (let n = 1; n <= lines.length; n++) {
     const prefix = lines.slice(0, n);
     expect(fold(prefix.filter((l) => kept.includes(l)))).toEqual(fold(prefix));
