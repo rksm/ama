@@ -9,6 +9,7 @@
 import type { AgentSummary } from "../ai/summary.ts";
 import type { ContextUse } from "../conversation/entries.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
+import type { Tasks } from "../conversation/tasks.ts";
 import type { HerdrAgent, HerdrWorkspace, Snapshot } from "../herdr/client.ts";
 import type { ClosedList } from "./closed.ts";
 import { type Config, DEFAULT_CONFIG } from "./config.ts";
@@ -118,6 +119,8 @@ export interface AgentView {
   question: PendingQuestion | null;
   /** How full the model's context was after its newest call, from its transcript. */
   context: ContextUse | null;
+  /** Claude's task list and background tasks, from its transcript. Null for other agents. */
+  tasks: Tasks | null;
   /** A pending close-and-cleanup. */
   cleanup: Cleanup | null;
   /** The agent did something after its summary ran. */
@@ -249,6 +252,8 @@ export class Store {
   private readonly questions = new Map<string, Asked>();
   /** By summary key. The activity tracker reads them. */
   private readonly contexts = new Map<string, ContextUse>();
+  /** By summary key. The activity tracker reads them. */
+  private readonly tasks = new Map<string, Tasks>();
   /** Pending close-and-cleanups, by summary key. cleanup.ts keeps them. */
   private readonly cleanups = new Map<string, Cleanup>();
   /** Runs and failures, by summary key or line key. */
@@ -390,6 +395,16 @@ export class Store {
     if (!view || summaryKey(targetId, view.herdr) !== key) return;
     if (context) this.contexts.set(key, context);
     else this.contexts.delete(key);
+    this.rebuild(key);
+  }
+
+  /** Sets the agent's tasks, if the pane still holds the same agent session. */
+  setTasks(targetId: string, agent: HerdrAgent, tasks: Tasks | null): void {
+    const key = summaryKey(targetId, agent);
+    const view = this.entry(targetId).agents.get(agent.pane_id);
+    if (!view || summaryKey(targetId, view.herdr) !== key) return;
+    if (tasks) this.tasks.set(key, tasks);
+    else this.tasks.delete(key);
     this.rebuild(key);
   }
 
@@ -653,6 +668,7 @@ export class Store {
       silenced: this.silences.has(key),
       question: this.questions.get(key)?.question ?? null,
       context: this.contexts.get(key) ?? null,
+      tasks: this.tasks.get(key) ?? null,
       cleanup: this.cleanups.get(key) ?? null,
       outdated: isOutdated(summary, lastActivity, herdr.state_change_seq),
       progress: this.progress.get(key) ?? null,

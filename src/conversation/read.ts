@@ -15,6 +15,12 @@ import { clip, type Entry, type Item, largeItem } from "./entries.ts";
 import { MESSAGE_LINES as GROK_LINES, grokItems } from "./grok.ts";
 import { activeBranch, piItems } from "./pi.ts";
 import { type PendingQuestion, pendingQuestion } from "./question.ts";
+import {
+  type BackgroundTask,
+  foldTasks,
+  TASK_LINES,
+  type Tasks,
+} from "./tasks.ts";
 
 export interface Page {
   /**
@@ -719,6 +725,75 @@ export async function readQuestion(
     ? null
     : pendingQuestion(format, parseLines(text, format));
 }
+
+/**
+ * Claude Code's task list and background tasks (tasks.ts). One grep on the
+ * agent's machine finds the lines of the whole transcript that name them,
+ * since a task can start long before its last update. It leaves out
+ * Claude's records of API requests and of its queue, which repeat the
+ * conversation. Null for other agents and without a transcript.
+ */
+// lessismore: each read greps the whole transcript, up to about 0.7 MB of
+// lines for the largest ones. Revisit when the polls of remote agents get
+// slow: keep the fold per agent and grep only the bytes after the last read.
+export async function readTasks(
+  agent: Agent,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<Tasks | null> {
+  const file = transcript(agent);
+  if (!file || agent.agent_session?.agent !== "claude") return null;
+  const patterns = TASK_LINES.map((p) => `-e ${shellQuote(p)}`).join(" ");
+  const text = await runScript(
+    `${file.find}
+LC_ALL=C grep -a -F ${patterns} -- "$f" | LC_ALL=C grep -a -v -e '^{"type":"api-request-' -e '^{"type":"queue-operation"' | LC_ALL=C cut -b 1-${LINE_BYTES}`,
+    ssh,
+    signal,
+  );
+  return text === null ? null : foldTasks(parseLines(text, "claude"));
+}
+
+/** How much of a background task's output the page gets: its end. */
+const OUTPUT_BYTES = 64 * 1024;
+
+/**
+ * The end of a Claude background task's output, or null when its file is
+ * gone. Claude names the file in the transcript (BackgroundTask.output),
+ * but names a monitor's only at its end. Until then, the read looks for the
+ * task's ID under the temp folders that Claude uses: the default one, and
+ * those of nix shells, whose TMPDIR the agents in them inherit. The folder
+ * below names the session that ran the task, which can differ from the
+ * transcript's, as after a /clear.
+ */
+// lessismore: a running monitor's output shows only from these temp folders.
+// Revisit when an agent runs Claude with another TMPDIR.
+export async function readTaskOutput(
+  task: Pick<BackgroundTask, "id" | "output">,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  const { id, output } = task;
+  if (!TASK_ID.test(id)) return null;
+  const named =
+    output?.startsWith("/") && output.endsWith(`/tasks/${id}.output`)
+      ? shellQuote(output)
+      : "";
+  const found = `claude-$(id -u)/*/*/tasks/${id}.output`;
+  const text = await runScript(
+    `for f in ${named} "\${CLAUDE_CODE_TMPDIR:-\${TMPDIR:-/tmp}}"/${found} /tmp/${found} /tmp/nix-shell.*/${found}; do
+  [ -f "$f" ] && exec tail -c ${OUTPUT_BYTES} "$f"
+done
+exit 1`,
+    ssh,
+    signal,
+    "reading the task's output",
+  );
+  // The cut can split a UTF-8 character; the decoder then shows one mark.
+  return text;
+}
+
+/** Claude's background task IDs, such as "bx5rh3rd2". They go into a shell script. */
+export const TASK_ID = /^[A-Za-z0-9]{1,64}$/;
 
 /**
  * The items of the lines in `text`, a part of a transcript in `format`, each

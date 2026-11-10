@@ -40,6 +40,7 @@ import {
   shortFolder,
   shortSession,
   statusOf,
+  tasksLine,
   when,
   workspaceFilterStands,
 } from "../view/view.ts";
@@ -291,6 +292,8 @@ function rowHtml(row: Row, group: string): string {
     : `<span class="muted">not summarized</span>`;
   const { question, cleanup } = row.agent;
   const asked = question ? `<div>${fmt(asks(question))}</div>` : "";
+  const open = tasksLine(row.agent.tasks);
+  const tasks = open ? `<div class="tasks">${esc(open)}</div>` : "";
   const failed = `${error ? `<div class="error">Refresh failed: ${esc(error)}</div>` : ""}${cleanup?.error ? `<div class="error">Cleanup check failed: ${esc(cleanup.error)}</div>` : ""}`;
   const cleaning = cleanup
     ? `<span class="tag" title="${CLEANUP_TITLE}">${cleanupLabel(cleanup)}</span>`
@@ -329,7 +332,7 @@ function rowHtml(row: Row, group: string): string {
     <td data-label="Pane" class="pane">${copyButton("copy-pane", id, "Copy pane ID", herdr.pane_id, `<code>${esc(herdr.pane_id)}</code>`)}${sessionLine}${contextLine}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}</td>
     <td data-label="What it works on">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}</td>
     <td data-label="Last activity" class="when">${date}${stale ? `<span class="tag">stale</span>` : ""}</td>
-    <td data-label="State and next step" class="note">${asked}${note}${failed}</td>
+    <td data-label="State and next step" class="note">${asked}${tasks}${note}${failed}</td>
     <td data-label="Actions" class="actions">${iconButton("focus", "Focus this agent in Herdr", `data-act="focus" ${ids}`)} ${iconButton("prompt", answerOrPrompt, `data-act="open" ${ids}`)} ${iconButton("silence", "Silence this agent until it does something", `data-act="silence" ${ids}`)} ${iconButton("power", "Close this agent", `data-act="close" ${ids}`)}</td>
   </tr>`;
 }

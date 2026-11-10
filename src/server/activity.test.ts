@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Transcript } from "../ai/transcript.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
+import type { Tasks } from "../conversation/tasks.ts";
 import type { HerdrAgent, Target } from "../herdr/client.ts";
 import { trackActivity } from "./activity.ts";
 import { Store } from "./state.ts";
@@ -142,4 +143,50 @@ test("queued reads of agents that left are dropped, and stop drops the rest", as
   release();
   await Bun.sleep(5);
   expect(reads).toHaveLength(4);
+});
+
+test("the tasks of a working Claude agent are read again while it works", async () => {
+  const store = new Store(7, [local]);
+  const polls: string[] = [];
+  const tasks = async (a: HerdrAgent): Promise<Tasks | null> => {
+    polls.push(a.pane_id);
+    return {
+      list: [{ id: "1", subject: "Build", active: null, status: "pending" }],
+      background: [],
+    };
+  };
+  const read = async (): Promise<Transcript> => ({
+    lastActivity: null,
+    excerpt: null,
+    firstPrompt: null,
+    context: null,
+  });
+  // Only an online machine's agents are polled.
+  store.setStatus("local", "online");
+  const stop = trackActivity(store, [local], read, undefined, tasks, 10);
+  const claude = {
+    source: "herdr:claude",
+    agent: "claude",
+    kind: "id" as const,
+    value: "s1",
+  };
+  store.applySnapshot("local", {
+    workspaces: [],
+    tabs,
+    agents: [
+      agent("w1:p1", { agent_status: "working", agent_session: claude }),
+      agent("w1:p2", { agent_status: "idle", agent_session: claude }),
+      agent("w1:p3", {
+        agent: "codex",
+        agent_status: "working",
+        agent_session: { ...claude, agent: "codex", value: "t1" },
+      }),
+    ],
+  });
+  await Bun.sleep(35);
+  stop();
+  // Each agent once at its first sight; then only the working Claude agent.
+  expect(polls.filter((p) => p !== "w1:p1").sort()).toEqual(["w1:p2", "w1:p3"]);
+  expect(polls.filter((p) => p === "w1:p1").length).toBeGreaterThan(2);
+  expect(store.agent("local", "w1:p1")?.tasks?.list[0]?.subject).toBe("Build");
 });

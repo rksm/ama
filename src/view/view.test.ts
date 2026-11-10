@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { AgentSummary } from "../ai/summary.ts";
+import type { TaskStatus } from "../conversation/tasks.ts";
 import type { HerdrAgent } from "../herdr/client.ts";
 import type { AgentView, State, TargetView } from "../server/state.ts";
 import {
@@ -15,6 +16,7 @@ import {
   shortFolder,
   shortSession,
   statusOf,
+  tasksLine,
   unknownNames,
   viewJson,
   workspaceFilterStands,
@@ -46,6 +48,7 @@ function agent(
     silenced: false,
     question: null,
     context: null,
+    tasks: null,
     cleanup: null,
     outdated: false,
     progress: null,
@@ -501,6 +504,7 @@ test("the JSON names agents and workspaces by machine label", () => {
     herdrStatus: "idle",
     question: null,
     context: null,
+    tasks: null,
     unread: false,
     title: null,
     session: null,
@@ -609,4 +613,51 @@ test("a workspace filter stands while its machine has listed no workspaces", () 
   expect(
     unknownNames({ ...DEFAULT_FILTERS, workspace: "agent-1:w3" }, all),
   ).toEqual([]);
+});
+
+test("the tasks line counts the done tasks and names the current one", () => {
+  const task = (
+    id: string,
+    status: TaskStatus,
+    active: string | null = null,
+  ) => ({
+    id,
+    subject: `Task ${id}`,
+    active,
+    status,
+  });
+  const shell = (status: string) => ({
+    id: "b1",
+    kind: "shell" as const,
+    title: "Build",
+    status,
+    started: null,
+    outcome: null,
+    output: null,
+  });
+  expect(tasksLine(null)).toBeNull();
+  expect(
+    tasksLine({
+      list: [
+        task("1", "completed"),
+        task("2", "in_progress", "Doing 2"),
+        task("3", "pending"),
+      ],
+      background: [shell("running"), shell("completed")],
+    }),
+  ).toBe("tasks 1/3: Doing 2 · 1 in background");
+  // Without a running task, the next one.
+  expect(
+    tasksLine({
+      list: [task("1", "completed"), task("2", "pending")],
+      background: [],
+    }),
+  ).toBe("tasks 1/2: Task 2");
+  // A finished list and finished background tasks leave nothing open.
+  expect(
+    tasksLine({
+      list: [task("1", "completed")],
+      background: [shell("failed")],
+    }),
+  ).toBeNull();
 });
