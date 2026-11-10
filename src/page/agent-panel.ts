@@ -422,7 +422,8 @@ export function createAgentPanel(options: {
         </div>
       </div>
     </form>
-    <p class="result" role="status"></p>`;
+    <p class="result" role="status"></p>
+    <p class="toast sent-notice" role="status"></p>`;
   const part = <T extends HTMLElement>(selector: string) =>
     node.querySelector(selector) as T;
   const answer = part("div.answer");
@@ -438,6 +439,16 @@ export function createAgentPanel(options: {
   const fileInput = part<HTMLInputElement>("input.attach-input");
   const stopButton = part<HTMLButtonElement>("button.stop");
   const result = part("p.result");
+  const sentNotice = part("p.sent-notice");
+  let sentNoticeTimer: ReturnType<typeof setTimeout> | undefined;
+  function showSent(text: string, clearAfter = false): void {
+    clearTimeout(sentNoticeTimer);
+    sentNotice.textContent = text;
+    if (clearAfter)
+      sentNoticeTimer = setTimeout(() => {
+        sentNotice.textContent = "";
+      }, 2500);
+  }
   const showQuestion = part<HTMLButtonElement>("button.show-question");
   const answerNote = part("span.answer-note");
   const questionForm = createQuestionForm({
@@ -795,8 +806,10 @@ export function createAgentPanel(options: {
     error: string | undefined,
     sent: string,
   ): void {
-    if (agentKey() === key) result.textContent = error ?? sent;
-    else if (error) options.notice(`Sending to ${pane} failed: ${error}`);
+    if (agentKey() === key) {
+      result.textContent = error ?? "";
+      showSent(error ? "" : sent, !!sent && !error);
+    } else if (error) options.notice(`Sending to ${pane} failed: ${error}`);
   }
 
   async function sendKeys(keys: string[]): Promise<void> {
@@ -1079,7 +1092,8 @@ export function createAgentPanel(options: {
     const { machine, pane } = agent;
     const { callId } = asked;
     questionForm.setSent(true);
-    result.textContent = "Sending the answer…";
+    result.textContent = "";
+    showSent("Sending the answer…");
     const error = await act(machine, pane, "answer", { callId, answers });
     if (error && agentKey() === key) questionForm.setSent(false);
     showResult(key, pane, error, "Sent the answer.");
@@ -1332,6 +1346,7 @@ export function createAgentPanel(options: {
       keysInput.value = "";
       screen.textContent = "";
       result.textContent = "";
+      showSent("");
       markSent(false);
       showStop();
     },

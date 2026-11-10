@@ -1729,9 +1729,14 @@ test("a blocked agent's question shows as a form, and its answer reaches the age
     return /got: 2\s*\n[\s\S]*got: 2hello/.test(screen.text);
   }, "the answer in the terminal");
   await until(
-    `document.querySelector("#dock .result").textContent === "Sent the answer."`,
+    `document.querySelector("#dock .sent-notice").textContent === "Sent the answer."`,
   );
-
+  expect(await text("#dock .result")).toBe("");
+  expect(
+    await js<string>(
+      `getComputedStyle(document.querySelector("#dock .sent-notice")).position`,
+    ),
+  ).toBe("fixed");
   // A rule line ends the dialog, and the prompt box comes back.
   await herdr("pane", "send-text", asker, "────────\n");
   await until(`!document.querySelector("#dock .prompt-form").hidden`);
@@ -1809,7 +1814,7 @@ done'\n`,
     return screen.text.includes("picked 2");
   }, "the pick in the terminal");
   await until(
-    `document.querySelector("#dock .result").textContent === "Sent the answer."`,
+    `document.querySelector("#dock .sent-notice").textContent === "Sent the answer."`,
   );
 });
 

@@ -769,9 +769,15 @@ test("RET in the keys field sends the keys of a blocked agent, C-g there closes 
   await type("y");
   await press("RET");
   await waitFor(
-    async () => (await text(RESULT)) === "Sent y.",
+    async () => (await text("#panel .sent-notice")) === "Sent y.",
     "Sent y.",
     3_000,
+  );
+  expect(await text(RESULT)).toBe("");
+  await waitFor(
+    async () => (await text("#panel .sent-notice")) === "",
+    "the sent notice to clear",
+    4_000,
   );
   // The answer view has no prompt to edit, so C-g cancels, as elsewhere.
   await press("C-g");
