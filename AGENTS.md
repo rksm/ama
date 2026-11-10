@@ -43,6 +43,14 @@ Run all commands in the nix dev shell. Direnv loads it, or prefix a command with
 
 Tools belong in `flake.nix`. `package.json` holds only libraries and type packages. Add a dependency only when it pays off. The version of `@types/bun` matches the Bun version from the flake. After `nix flake update`, run `bun add -d @types/bun@$(bun --version)`. After a change to the runtime dependencies, `nix build` fails on the hash of `node_modules`. Put the hash that it reports into `nix/package.nix`.
 
+## Harness support
+
+`HARNESS-FEATURE-MATRIX.md` lists what the dashboard supports for each harness (Claude Code, Codex, Pi, Grok, and any other agent that Herdr knows), and where each feature's harness-specific code lives. Its section "Add a harness" gives the order of the work for a new harness.
+
+- Update the matrix in the commit that adds, changes, or removes harness-specific code: a feature for one or some harnesses, a new harness, or dropped support. A feature that only some harnesses have gets a row too, with `no` or `n/a` for the others.
+- Its section "Versions last checked" names the version of each harness that the screen readers, key sequences, and parsers match. After you check features against a newer version, update that harness's version and date.
+- Before you work on a harness's features, compare its installed version (`claude --version`, `codex --version`, `pi --version`, `grok --version`) with the table. When the installed version is newer, or the table's date is more than a month old, tell Robert and offer to recheck that harness's rows.
+
 ## Layout
 
 - `src/main.ts`: the entry point. Without a command, it reads the server flags and their environment variables and starts the server. The commands `agents`, `refresh`, and `closed` run the CLI in `src/cli.ts`.
