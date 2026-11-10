@@ -243,12 +243,19 @@ test("w r copies the resume command, or says that the entry has none, and w d th
   expect(await text("#echo")).toBe("This agent has no resume command");
 });
 
-test("r resumes the agent in a new workspace of its old name and opens its conversation, or says why it cannot", async () => {
+test("r says why it cannot summarize an entry without a transcript", async () => {
+  // The resumable entry has a transcript, and its r would run Codex.
   await press("n n");
   await press("r");
+  expect(await text("#echo")).toBe("This agent has no transcript to summarize");
+});
+
+test("R resumes the agent in a new workspace of its old name and opens its conversation, or says why it cannot", async () => {
+  await press("n n");
+  await press("R");
   expect(await text("#echo")).toBe("This agent has no resume command");
   await press("p");
-  await press("r");
+  await press("R");
   // The session has no workspace "keys" yet, so Resume makes one.
   await waitFor(
     () => js<boolean>(`location.pathname.startsWith("/agents/")`),

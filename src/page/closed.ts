@@ -288,6 +288,41 @@ async function resume(
   }
 }
 
+/** The entries whose summary runs, so a second r waits for the first. */
+const refreshing = new Set<string>();
+
+/** Summarizes the agent again from its transcript and shows the new summary. */
+async function refresh(entry: ClosedAgentJson): Promise<void> {
+  if (refreshing.has(entry.id)) {
+    echo("The summary runs already");
+    return;
+  }
+  refreshing.add(entry.id);
+  echo(`Summarizing ${entry.agent ?? "the agent"}…`);
+  try {
+    const res = await fetch(
+      `/api/closed/${encodeURIComponent(entry.id)}/refresh`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      },
+    );
+    const reply = await res.json().catch(() => undefined);
+    if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
+    // A reload or a Forget in the meantime may have dropped the entry.
+    entries = entries.map((e) => (e.id === entry.id ? reply : e));
+    render();
+    echo("Summarized");
+  } catch (err) {
+    echo("");
+    byId("notice").textContent =
+      `Could not summarize the agent: ${err instanceof Error ? err.message : err}`;
+  } finally {
+    refreshing.delete(entry.id);
+  }
+}
+
 /** Copies a value. For a second, the button, if any, says "Copied". */
 async function copy(
   value: string,
@@ -418,6 +453,11 @@ const RUN: Run<typeof CLOSED> = {
   "page-down": () => moveDown("page-down"),
   "page-up": () => moveSelection("page-up"),
 
+  refresh: () =>
+    withEntry((e) => {
+      if (e.conversation) refresh(e);
+      else sayMissing(e, "transcript to summarize");
+    }),
   resume: () =>
     withEntry((e) => {
       const button = buttonOf(e.id, "resume");

@@ -1,5 +1,6 @@
 // Refreshes: the AI summaries that Robert asks for, with "Refresh all", the
-// page's r key, or the CLI, and those that auto.ts starts. They and the
+// page's r key, or the CLI, and those that auto.ts starts, and the summary
+// of a closed agent that the Recently closed page's r asks for (closed.ts). They and the
 // checks of a close-and-cleanup (cleanup.ts) are the only paths to Codex.
 //
 // A refresh takes its agents from the store, so hidden sub-agents never
@@ -33,7 +34,13 @@ import {
   readRecentText,
   type Target,
 } from "../herdr/client.ts";
-import { type AgentView, lineKey, type Store, summaryKey } from "./state.ts";
+import {
+  type AgentView,
+  lineKey,
+  type Store,
+  type StoredSummary,
+  summaryKey,
+} from "./state.ts";
 
 export interface RefreshRequest {
   scope: "all" | "workspace" | "agent";
@@ -156,6 +163,62 @@ export class Refresher {
   refreshLine(targetId: string, workspaceId: string): void {
     const target = this.targets.find((t) => t.id === targetId);
     if (target && this.codex()) this.queueLine(target, workspaceId, false);
+  }
+
+  /**
+   * Summarizes a closed agent from its transcript, under the label its
+   * workspace had, and returns the summary and the agent's last activity.
+   * The pane is gone, so without a transcript there is nothing to read.
+   * It waits for a slot, as the jobs do.
+   */
+  async summarizeClosed(
+    agent: HerdrAgent,
+    workspace: string,
+    target: Target,
+    request: AbortSignal,
+  ): Promise<{ summary: StoredSummary; lastActivity: number | null }> {
+    if (!this.codex()) throw new SummariesOff(SUMMARIES_OFF);
+    const { client } = this.options;
+    const signal = AbortSignal.any([this.abort.signal, request]);
+    const free = await this.slot();
+    try {
+      signal.throwIfAborted();
+      const start = performance.now();
+      const transcript = await client.readTranscript(agent, target.ssh, signal);
+      const codex = this.codex();
+      if (!codex) throw new SummariesOff(SUMMARIES_OFF);
+      if (!transcript.excerpt) throw new Error("found no transcript");
+      const lastActivity = transcript.lastActivity
+        ? Date.parse(transcript.lastActivity)
+        : null;
+      const summary = await client.summarizeAgent(
+        {
+          agent,
+          workspace,
+          text: transcript.excerpt,
+          from: "transcript",
+          firstPrompt: transcript.firstPrompt,
+          nameFiles: this.store.getConfig().openFiles,
+          instructions: this.store.getConfig().summaries.prompt,
+          ssh: target.ssh,
+        },
+        codex,
+        signal,
+      );
+      return {
+        summary: {
+          summary,
+          ranAt: Date.now(),
+          lastActivity,
+          stateChangeSeq: agent.state_change_seq,
+          effort: codex.effort,
+          runMs: Math.round(performance.now() - start),
+        },
+        lastActivity,
+      };
+    } finally {
+      free();
+    }
   }
 
   /** Aborts the running Codex calls and ends the refreshes. */

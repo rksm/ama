@@ -40,6 +40,7 @@ import {
   handleClosedRequest,
   listClosed,
   loadClosed,
+  refreshClosed,
   resumeClosed,
 } from "./closed.ts";
 import { watchConfig } from "./config.ts";
@@ -390,6 +391,18 @@ export function serve(options: ServeOptions): Server<undefined> {
           store,
           targets,
           actions,
+        ),
+      "/api/closed/:id/refresh": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        refreshClosed(
+          req,
+          server,
+          req.params.id,
+          closed,
+          store,
+          targets,
+          refresher,
         ),
       "/api/closed/:id/:action": closedEntry,
     },

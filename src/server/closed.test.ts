@@ -434,13 +434,14 @@ function setup(
   entries: ClosedEntry[],
   targets = [machine, remote],
   actions = {} as ActionClient,
+  client = {} as RefreshClient,
 ) {
   const closed = new ClosedList(entries);
   const store = new Store(7, targets, undefined, closed);
   // As live.ts does after the first snapshot. agent-1 stays connecting.
   store.setStatus(targets[0]?.id ?? "", "online");
   const refresher = new Refresher(store, targets, {
-    client: {} as RefreshClient,
+    client,
     concurrency: 1,
     save: () => {},
   });
@@ -455,7 +456,10 @@ function setup(
     save: () => {},
     closed,
   });
-  stop = () => server.stop(true);
+  stop = () => {
+    refresher.stop();
+    server.stop(true);
+  };
   const base = `http://127.0.0.1:${server.port}`;
   const get = (path: string) => fetch(`${base}${path}`);
   const post = (path: string, headers: Record<string, string> = {}) =>
@@ -661,6 +665,77 @@ test("one entry, and forget with the checks of an action", async () => {
   expect((await post(`/api/closed/${a.id}/forget`)).status).toBe(404);
   const list = (await (await get("/api/closed")).json()) as ClosedAgentsJson;
   expect(list.entries.map((e) => e.id)).toEqual([b.id]);
+});
+
+test("refresh summarizes a closed agent from its transcript and saves the summary in its entry", async () => {
+  const kept = entry({ outdated: true, workspaceLabel: "demo" });
+  const pi = entry({}, { agent: "pi", agent_session: undefined });
+  const asked: { pane: string; workspace: string; text: string }[] = [];
+  const client: RefreshClient = {
+    readTranscript: async () => ({
+      lastActivity: "2026-11-09T10:00:00.000Z",
+      excerpt: "User:\nFix the build.",
+      firstPrompt: null,
+      context: null,
+    }),
+    readRecent: async () => {
+      throw new Error("a closed agent has no pane");
+    },
+    summarizeAgent: async (input) => {
+      asked.push({
+        pane: input.agent.pane_id,
+        workspace: input.workspace,
+        text: input.text,
+      });
+      return { work: "Fixed the build", status: "done", next: "", links: [] };
+    },
+    summarizeWorkspace: async () => "",
+  };
+  const { closed, store, post } = setup(
+    [kept, pi],
+    [machine, remote],
+    {} as ActionClient,
+    client,
+  );
+  const res = await post(`/api/closed/${kept.id}/refresh`);
+  const json = (await res.json()) as ClosedAgentJson;
+  expect([res.status, json.work, json.status, json.outdated]).toEqual([
+    200,
+    "Fixed the build",
+    "done",
+    false,
+  ]);
+  expect(json.lastActivity).toBe("2026-11-09T10:00:00.000Z");
+  expect(asked).toEqual([
+    {
+      pane: kept.herdr.pane_id,
+      workspace: "demo",
+      text: "User:\nFix the build.",
+    },
+  ]);
+  expect(closed.find(kept.id)?.summary?.summary.work).toBe("Fixed the build");
+
+  expect(await error(await post(`/api/closed/${pi.id}/refresh`))).toEqual([
+    409,
+    "the dashboard reads no transcript of this agent",
+  ]);
+  expect((await post("/api/closed/nope/refresh")).status).toBe(404);
+  expect(
+    (
+      await post(`/api/closed/${kept.id}/refresh`, {
+        Origin: "https://evil.example",
+      })
+    ).status,
+  ).toBe(403);
+  store.setConfig(
+    {
+      ...DEFAULT_CONFIG,
+      summaries: { ...DEFAULT_CONFIG.summaries, provider: "none" },
+    },
+    null,
+  );
+  expect((await post(`/api/closed/${kept.id}/refresh`)).status).toBe(409);
+  expect(asked).toHaveLength(1);
 });
 
 test("a closed agent's conversation reads as a listed agent's", async () => {

@@ -1,7 +1,7 @@
 // The recently closed agents: the list that the store records them in, its
 // file closed.json in --state-dir, the search and the pages of GET
-// /api/closed, the resume command and the Resume action, the transcript
-// check, and the routes under /api/closed/<id>. See BRIEF.org, "Recently closed agents".
+// /api/closed, the resume command and the Resume action, the refresh of a
+// summary, the transcript check, and the routes under /api/closed/<id>. See BRIEF.org, "Recently closed agents".
 
 import { join } from "node:path";
 import type { Server } from "bun";
@@ -29,6 +29,7 @@ import {
 import { checkAction, errorResponse } from "./checks.ts";
 import type { Config } from "./config.ts";
 import { type ConversationReader, serveTranscript } from "./conversation.ts";
+import { type Refresher, SummariesOff } from "./refresh.ts";
 import { isManualStatus, isStoredSummary, isTime, loadJson } from "./saved.ts";
 import type { ManualStatus, Store, StoredSummary } from "./state.ts";
 
@@ -100,6 +101,21 @@ export class ClosedList {
   find(id: string): ClosedEntry | undefined {
     this.prune();
     return this.entries.find((e) => e.id === id);
+  }
+
+  /** Puts a new summary into the entry. False when there is no such entry. */
+  summarized(
+    id: string,
+    summary: StoredSummary,
+    lastActivity: number | null,
+  ): boolean {
+    const entry = this.entries.find((e) => e.id === id);
+    if (!entry) return false;
+    entry.summary = summary;
+    entry.lastActivity = lastActivity ?? entry.lastActivity;
+    entry.outdated = false;
+    this.save();
+    return true;
   }
 
   /** Removes the entry for good. False when there is no such entry. */
@@ -324,6 +340,51 @@ export async function resumeClosed(
       conversation: `/agents/${encodeURIComponent(target.label)}/${encodeURIComponent(started.pane)}`,
     };
   });
+}
+
+/**
+ * POST /api/closed/<id>/refresh: summarizes the closed agent again from its
+ * transcript, as r on the overview does for a listed agent, and answers the
+ * entry with the new summary. The caller has checked the request.
+ */
+export async function refreshClosed(
+  req: Request,
+  server: Server<undefined>,
+  id: string,
+  closed: ClosedList,
+  store: Store,
+  targets: Target[],
+  refresher: Refresher,
+): Promise<Response> {
+  const entry = closed.find(id);
+  if (!entry) return errorResponse(404, "no such closed agent");
+  const target = targets.find((t) => t.id === entry.target);
+  if (!target)
+    return errorResponse(404, `the dashboard no longer lists ${entry.machine}`);
+  if (!readsTranscript(entry.herdr))
+    return errorResponse(
+      409,
+      "the dashboard reads no transcript of this agent",
+    );
+  // Codex takes longer than Bun's 10 s without traffic.
+  server.timeout(req, 0);
+  try {
+    const { summary, lastActivity } = await refresher.summarizeClosed(
+      entry.herdr,
+      entry.workspaceLabel ?? entry.herdr.workspace_id,
+      target,
+      req.signal,
+    );
+    if (!closed.summarized(id, summary, lastActivity))
+      return errorResponse(404, "no such closed agent");
+  } catch (err) {
+    return errorResponse(
+      err instanceof SummariesOff ? 409 : 502,
+      errorMessage(err),
+    );
+  }
+  const [json] = await entriesJson([entry], store, targets, req.signal);
+  return Response.json(json);
 }
 
 /** Whether the store lists an agent in the pane within `ms`. */
