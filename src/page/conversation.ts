@@ -1958,6 +1958,7 @@ const RUN: Run<typeof CONVERSATION> = {
     if (!agentPanel.edit()) cancel();
   },
   "generate-recommended-reply": () => agentPanel.recommendReply(),
+  "search-prompts": () => agentPanel.searchPrompts(),
 };
 
 startKeys({

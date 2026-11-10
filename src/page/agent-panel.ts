@@ -9,7 +9,8 @@
 // keyboard.ts), and C-g opens the prompt in $EDITOR on the server's machine
 // through edit(). On the conversation page, C-c C-r and a button above Send
 // insert a recommended reply at the cursor, as a paste does, and select it
-// (recommendReply()).
+// (recommendReply()). C-r lists the prompts sent before in the palette, and
+// the picked one takes the place of the box's text (searchPrompts()).
 // A "/" or "$" in the box completes the agent's commands (command-menu.ts).
 // A file pasted, dropped, or uploaded with the paperclip button goes into
 // the text as a placeholder at the cursor: "[Image #1]" for an image, as in
@@ -32,6 +33,7 @@ import { IMAGE_TYPES } from "../conversation/entries.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { AgentStatus } from "../herdr/client.ts";
 import type { Answer } from "../server/answer.ts";
+import type { PromptHistory } from "../server/conversation.ts";
 import type { AgentCommand } from "../server/programs.ts";
 import {
   type Attachment,
@@ -43,10 +45,12 @@ import {
   type SentFile,
   withoutPlaceholder,
 } from "../view/attachments.ts";
+import { age } from "../view/view.ts";
 import { renderAnsi } from "./ansi.ts";
 import { createCommandMenu } from "./command-menu.ts";
 import { ICONS, iconButton } from "./html.ts";
 import { echo } from "./keyboard.ts";
+import { openPalette, paletteDialog } from "./palette.ts";
 import { createQuestionForm } from "./question-form.ts";
 import { addText, createTurn, stopText } from "./sent.ts";
 
@@ -335,6 +339,11 @@ export interface AgentPanel {
    * conversation, and the prompt box's text, and inserts it at the cursor.
    */
   recommendReply(): void;
+  /**
+   * Lists the prompts sent before in the agent's folder, in the palette, as
+   * a shell's C-r does. The picked one takes the place of the box's text.
+   */
+  searchPrompts(): void;
   /** Sets the tallest the prompt box grows, in percent of the window's height. */
   setMaxHeight(percent: number): void;
 }
@@ -1161,6 +1170,72 @@ export function createAgentPanel(options: {
   }
   recommendButton?.addEventListener("click", () => void recommendReply());
 
+  /**
+   * The prompts sent in the agent's folder and below it, or with `all` in
+   * every folder, on the agent's machine and in every harness, newest first
+   * (src/conversation/history.ts). In the palette, C-r switches between the
+   * two lists and keeps the typed words.
+   */
+  async function searchPrompts(all: boolean): Promise<void> {
+    if (!agent) return;
+    const key = agentKey();
+    // A switch whose list comes after the palette closed opens nothing.
+    const switching = paletteDialog.open;
+    echo(
+      all ? "Reading the prompts of all folders…" : "Reading the prompts…",
+      true,
+    );
+    let history: PromptHistory;
+    try {
+      const url = agentUrl(
+        agent.machine,
+        agent.pane,
+        all ? "prompts?all" : "prompts",
+      );
+      const res = await fetch(url);
+      const reply = await res.json();
+      if (!res.ok) throw new Error(reply.error ?? `HTTP ${res.status}`);
+      history = reply;
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err);
+      return echo(`Reading the prompts failed: ${why}`);
+    }
+    echo("");
+    if (agentKey() !== key || (switching && !paletteDialog.open)) return;
+    const { folder, prompts } = history;
+    const now = Date.now();
+    openPalette(
+      prompts.map((p) => ({
+        label: p.text,
+        detail: [
+          age(p.time, now),
+          p.harness,
+          p.folder === folder ? null : (p.folder ?? "folder unknown"),
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        run: () => replaceText(p.text),
+      })),
+      folder ? `Prompts sent in ${folder}` : "Prompts sent in all folders",
+      0,
+      () => void searchPrompts(folder !== null),
+    );
+  }
+
+  /** Puts `text` in place of the box's text, as an edit, so undo brings the old text back. */
+  function replaceText(text: string): void {
+    if (promptForm.hidden || editing === agentKey()) return;
+    if (touch) {
+      editor.setValue(text);
+      return;
+    }
+    selectDraft = false;
+    promptBox.focus();
+    promptBox.select();
+    // As in the attachment row's click: insertText keeps the undo history.
+    document.execCommand("insertText", false, text);
+  }
+
   let sentTimer: ReturnType<typeof setTimeout> | undefined;
   /**
    * Shows a sent prompt as a check on the Send button for two seconds, so
@@ -1336,6 +1411,11 @@ export function createAgentPanel(options: {
     recommendReply() {
       if (promptForm.hidden) echo("The agent takes no prompt now");
       else void recommendReply();
+    },
+    searchPrompts() {
+      if (promptForm.hidden) echo("The agent takes no prompt now");
+      else if (editing === agentKey()) echo(EDITING, true);
+      else void searchPrompts(false);
     },
     setMaxHeight(percent) {
       maxHeight = percent;

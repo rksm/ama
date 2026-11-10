@@ -1,8 +1,9 @@
 // The command palette: a modal dialog with a field and a list of entries.
 // Typed words narrow the list (see matchesWords), and keys pick the entry to
 // run. M-x fills it with the page's commands and settings (keyboard.ts), the
-// overview's "o" with the links of an agent's summary, and the conversation
-// page's "m" with the agent's models and efforts. This module adds
+// overview's "o" with the links of an agent's summary, the conversation
+// page's "m" with the agent's models and efforts, and the prompt box's C-r
+// with the prompts sent before (agent-panel.ts). This module adds
 // the dialog to the page, so no page holds its markup. Its keys are the
 // PALETTE table of keys.ts, with config.yaml's keys.
 
@@ -20,6 +21,8 @@ export interface PaletteEntry {
   label: string;
   /** The keys of the same command, shown next to the label. */
   keys?: string;
+  /** A muted line under the label, such as when a prompt was sent. */
+  detail?: string;
   run: () => void;
 }
 
@@ -31,39 +34,65 @@ paletteDialog.setAttribute("aria-label", "Command palette");
 paletteDialog.innerHTML = `
   <input id="palette-input" role="combobox" aria-controls="palette-list" aria-expanded="true"
     aria-autocomplete="list" autocomplete="off" autofocus />
-  <ul id="palette-list" role="listbox"></ul>`;
+  <ul id="palette-list" role="listbox"></ul>
+  <p id="palette-more" class="muted" hidden></p>`;
 document.body.append(paletteDialog);
 const input = paletteDialog.querySelector("input") as HTMLInputElement;
 const list = paletteDialog.querySelector("ul") as HTMLUListElement;
+const more = paletteDialog.querySelector("p") as HTMLParagraphElement;
+
+// lessismore: the list shows the first SHOWN matches, and more words find
+// the others. Building thousands of entries, such as the prompts of all
+// folders, took half a second per key. Revisit when a list needs to scroll
+// past them.
+const SHOWN = 200;
 
 let entries: PaletteEntry[] = [];
-/** The entries that match the typed words, in the list's order. */
+/** The entries that match the typed words and that the list shows, in its order. */
 let matching: PaletteEntry[] = [];
 /** The index of the active entry in `matching`. RET runs it. */
 let active = 0;
+/** Runs on toggle-all-folders: the prompt search's switch between the agent's folder and all folders. */
+let toggle: (() => void) | undefined;
 
-/** Opens the palette on `all`, with the entry at `start` active. */
+/**
+ * Opens the palette on `all`, with the entry at `start` active. On an open
+ * palette, it keeps the typed words, as for the prompt search's `toggle`.
+ */
 export function openPalette(
   all: PaletteEntry[],
   placeholder: string,
   start = 0,
+  onToggle?: () => void,
 ): void {
   entries = all;
-  input.value = "";
+  toggle = onToggle;
+  if (!paletteDialog.open) input.value = "";
   input.placeholder = placeholder;
   showMatching();
-  paletteDialog.showModal();
+  if (!paletteDialog.open) paletteDialog.showModal();
   activate(start);
 }
 
 function showMatching(): void {
-  matching = entries.filter((entry) => matchesWords(entry.label, input.value));
+  const all = entries.filter((entry) => matchesWords(entry.label, input.value));
+  matching = all.slice(0, SHOWN);
+  more.hidden = all.length <= SHOWN;
+  more.textContent = `${all.length - SHOWN} more entries. Type more words to find them.`;
   list.replaceChildren(
     ...matching.map((entry, i) => {
       const li = document.createElement("li");
       li.id = `palette-${i}`;
       li.setAttribute("role", "option");
-      li.append(entry.label);
+      const label = document.createElement("span");
+      label.className = "label";
+      label.textContent = entry.label;
+      li.append(label);
+      if (entry.detail) {
+        const detail = document.createElement("small");
+        detail.textContent = entry.detail;
+        label.append(detail);
+      }
       if (entry.keys) {
         const kbd = document.createElement("kbd");
         kbd.textContent = entry.keys;
@@ -139,6 +168,7 @@ const RUN: Record<Commands<typeof PALETTE>, () => void> = {
     if (entry) run(entry);
   },
   "close-palette": closePalette,
+  "toggle-all-folders": () => toggle?.(),
 };
 
 /**

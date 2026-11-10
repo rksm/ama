@@ -7,6 +7,8 @@
 // - GET entry?at=<offset>&previous=<offset>: the entries of one transcript
 //   line in full, parsed with the line before it when `previous` names that.
 // - GET subagents: the agent's subagents. See SubagentList.
+// - GET prompts, and prompts?all: the prompts sent in the agent's folder,
+//   or in all folders, on its machine. See PromptHistory.
 // - GET subagents/<id>/conversation?before=<offset> and
 //   subagents/<id>/entry?at=<offset>: as above, for one subagent.
 //
@@ -21,6 +23,7 @@
 
 import type { Server } from "bun";
 import type { Entry } from "../conversation/entries.ts";
+import type { PastPrompt, readPromptHistory } from "../conversation/history.ts";
 import {
   type Agent,
   type follow,
@@ -92,7 +95,13 @@ export interface SubagentList {
   subagents: Subagent[];
 }
 
-/** The transcript reads of src/conversation/read.ts and subagents.ts. Tests pass a fake. */
+/** The answer of GET prompts: the folder that the prompts were sent in or below, or null for all folders, and the prompts, newest first. */
+export interface PromptHistory {
+  folder: string | null;
+  prompts: PastPrompt[];
+}
+
+/** The transcript reads of src/conversation/read.ts, subagents.ts, and history.ts. Tests pass a fake. */
 export interface ConversationReader {
   newestPage: typeof newestPage;
   olderPage: typeof olderPage;
@@ -101,6 +110,7 @@ export interface ConversationReader {
   follow: typeof follow;
   readsTranscript: typeof readsTranscript;
   listSubagents: typeof listSubagents;
+  readPromptHistory: typeof readPromptHistory;
 }
 
 export const CONVERSATION_ACTIONS = new Set([
@@ -108,6 +118,7 @@ export const CONVERSATION_ACTIONS = new Set([
   "conversation",
   "entry",
   "subagents",
+  "prompts",
 ]);
 
 // Transcripts hold secrets from tool output, so the browser keeps no copy on disk.
@@ -168,6 +179,20 @@ export async function handleConversationRequest(
         ),
       };
       return Response.json(list, { headers: NO_STORE });
+    } catch (err) {
+      return errorResponse(502, errorMessage(err));
+    }
+  }
+  if (path.action === "prompts") {
+    // Without a folder from Herdr, the search lists all folders.
+    const all = new URL(req.url).searchParams.has("all");
+    const folder = all ? null : (agent.herdr.cwd ?? null);
+    try {
+      const history: PromptHistory = {
+        folder,
+        prompts: await reader.readPromptHistory(folder, target.ssh, req.signal),
+      };
+      return Response.json(history, { headers: NO_STORE });
     } catch (err) {
       return errorResponse(502, errorMessage(err));
     }

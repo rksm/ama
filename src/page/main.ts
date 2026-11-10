@@ -1422,6 +1422,7 @@ const RUN: Run<typeof OVERVIEW> = {
   edit: () => {
     if (!agentPanel.edit()) cancel();
   },
+  "search-prompts": () => agentPanel.searchPrompts(),
   "next-agent": () => stepPanel("next-agent"),
   "previous-agent": () => stepPanel("previous-agent"),
 };

@@ -149,6 +149,17 @@ export const STOP = {
   keys: ["C-c C-k"],
 } as const;
 
+/**
+ * Lists the prompts sent before in the palette, and puts the picked one in
+ * the prompt box, as a shell's C-r does. The panel of the overview and of
+ * the conversation page bind it.
+ */
+export const SEARCH_PROMPTS = {
+  name: "search-prompts",
+  label: "Search the prompts sent before, in this folder or in all folders",
+  keys: ["C-r"],
+} as const;
+
 /** Closes the agent, after the Close dialog (close-dialog.ts). The overview and the conversation page bind it. */
 export const CLOSE = {
   name: "close",
@@ -428,6 +439,7 @@ export const OVERVIEW = [
         keys: ["C-g"],
       },
       STOP,
+      SEARCH_PROMPTS,
       { name: "next-agent", label: "Next agent", keys: ["M-n"] },
       { name: "previous-agent", label: "Previous agent", keys: ["M-p"] },
     ],
@@ -592,6 +604,7 @@ export const CONVERSATION = [
         label: "Insert a recommended reply at the cursor",
         keys: ["C-c C-r"],
       },
+      SEARCH_PROMPTS,
       {
         name: "scroll-down",
         label: "Scroll the conversation one screen down",
@@ -685,6 +698,11 @@ export const PALETTE = [
         name: "close-palette",
         label: "Close the palette",
         keys: ["C-g", "ESC"],
+      },
+      {
+        name: "toggle-all-folders",
+        label: "In the prompt search: the agent's folder, or all folders",
+        keys: ["C-r"],
       },
     ],
   },

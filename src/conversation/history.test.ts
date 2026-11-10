@@ -1,0 +1,122 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { readPromptHistory } from "./history.ts";
+
+let home: string;
+// Stands in for ["ssh", …, "host"]: a machine whose home is `home`.
+let machine: string[];
+
+const lines = (...records: object[]) =>
+  records.map((r) => `${JSON.stringify(r)}\n`).join("");
+const at = (minute: number) => Date.UTC(2026, 10, 10, 10, minute);
+const iso = (minute: number) => new Date(at(minute)).toISOString();
+const THREAD = "01a1c246-6344-70d2-85ca-21b8b374222f";
+
+beforeAll(async () => {
+  home = await mkdtemp(join(tmpdir(), "herdr-dashboard-test-"));
+  machine = ["env", `HOME=${home}`];
+  const write = (path: string, text: string) =>
+    Bun.write(join(home, path), text);
+  await write(
+    ".claude/history.jsonl",
+    lines(
+      { display: "same text", timestamp: at(1), project: "/p/app" },
+      {
+        display: "Read [Pasted text #1 +2 lines] and [Pasted text #2]",
+        pastedContents: {
+          "1": { id: 1, type: "text", content: "a\nb" },
+          "2": { id: 2, type: "text", contentHash: "c0ffee" },
+        },
+        timestamp: at(2),
+        project: "/p/app/worktree",
+      },
+      // Claude deleted the paste from its cache, so the mark stays.
+      {
+        display: "Old [Pasted text #1 +9 lines]",
+        pastedContents: { "1": { id: 1, contentHash: "gone" } },
+        timestamp: at(3),
+        project: "/p/app",
+      },
+      { display: "In a sibling folder", timestamp: at(4), project: "/p/app2" },
+    ),
+  );
+  await write(".claude/paste-cache/c0ffee.txt", "cached\npaste\n");
+  await write(
+    ".codex/history.jsonl",
+    lines(
+      { session_id: THREAD, ts: at(5) / 1000, text: "same text" },
+      { session_id: "unknown", ts: at(6) / 1000, text: "No rollout left" },
+    ),
+  );
+  await write(
+    `.codex/sessions/2026/11/10/rollout-2026-11-10T11-00-00-${THREAD}.jsonl`,
+    lines({ type: "session_meta", payload: { id: THREAD, cwd: "/p/app" } }),
+  );
+  await write(
+    ".pi/agent/sessions/--p-app--/2026-11-10T10-07-00-000Z_x.jsonl",
+    lines(
+      { type: "session", version: 3, id: "x", cwd: "/p/app" },
+      {
+        type: "message",
+        id: "m1",
+        parentId: null,
+        timestamp: iso(7),
+        message: { role: "user", content: [{ type: "text", text: "From Pi" }] },
+      },
+      {
+        type: "message",
+        id: "m2",
+        parentId: "m1",
+        timestamp: iso(7),
+        message: { role: "assistant", content: [{ type: "text", text: "Hi" }] },
+      },
+    ),
+  );
+  await write(
+    ".grok/sessions/%2Fp%2Fapp/s1/updates.jsonl",
+    lines({
+      timestamp: at(8) / 1000,
+      params: {
+        update: {
+          sessionUpdate: "user_message_chunk",
+          content: { type: "text", text: "From Grok" },
+        },
+      },
+    }),
+  );
+});
+
+afterAll(() => rm(home, { recursive: true }));
+
+test("readPromptHistory lists the prompts of every harness in a folder and below it, newest first, each text once", async () => {
+  const prompts = await readPromptHistory("/p/app", machine);
+  expect(prompts.map((p) => [p.text, p.harness, p.folder])).toEqual([
+    ["From Grok", "grok", "/p/app"],
+    ["From Pi", "pi", "/p/app"],
+    ["same text", "codex", "/p/app"],
+    ["Old [Pasted text #1 +9 lines]", "claude", "/p/app"],
+    ["Read a\nb and cached\npaste", "claude", "/p/app/worktree"],
+  ]);
+  expect(prompts[0]?.time).toBe(at(8));
+});
+
+test("readPromptHistory with no folder lists every folder, also prompts whose folder is unknown", async () => {
+  const prompts = await readPromptHistory(null, machine);
+  expect(prompts.map((p) => [p.text, p.folder])).toEqual([
+    ["From Grok", "/p/app"],
+    ["From Pi", "/p/app"],
+    ["No rollout left", null],
+    ["same text", "/p/app"],
+    ["In a sibling folder", "/p/app2"],
+    ["Old [Pasted text #1 +9 lines]", "/p/app"],
+    ["Read a\nb and cached\npaste", "/p/app/worktree"],
+  ]);
+});
+
+test("readPromptHistory finds nothing on a machine without any harness", async () => {
+  const empty = await mkdtemp(join(tmpdir(), "herdr-dashboard-test-"));
+  expect(await readPromptHistory(null, ["env", `HOME=${empty}`])).toEqual([]);
+  await rm(empty, { recursive: true });
+});

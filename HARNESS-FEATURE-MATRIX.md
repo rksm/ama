@@ -94,6 +94,7 @@ The column "Other" stands for any other agent kind that Herdr knows. It shows th
 | Plan approval as a card of its own             | no     | no      | n/a         | no          | no          | planned in `docs/questions.org`                               |
 | Keys field                                     | yes    | yes     | yes         | yes         | yes         | `src/page/agent-panel.ts`                                     |
 | Recommended reply (`C-c C-r`)                  | yes    | yes     | yes         | yes         | yes         | `src/server/reply.ts`; pane text for Other                    |
+| Prompt search (`C-r`) finds its prompts        | yes    | yes     | yes         | yes         | no          | `src/conversation/history.ts`                                 |
 | Start a new agent                              | yes    | yes     | yes         | no          | no          | `agent-commands` in `src/server/config.ts`, `actions.ts`, the Start dialog in `src/page/index.html` |
 | Focus and close                                | yes    | yes     | yes         | yes         | yes         | `actions.ts`                                                  |
 | Close and clean up                             | yes    | not checked | not checked | not checked | not checked | `handleAgentRequest` in `actions.ts`, `src/server/cleanup.ts` |
@@ -109,6 +110,7 @@ The column "Other" stands for any other agent kind that Herdr knows. It shows th
 - Dialogs on the screen: Claude's folder trust check and permission prompts, Codex's folder access screen and approvals, and Pi's project trust prompt.
 - Plan approval: Claude's `ExitPlanMode` and Codex's "Implement this plan?" fall back to the keys field, unless the screen reader takes them for a dialog. Nobody checked that. Pi's plan mode extension is not installed. MCP forms (elicitation) also stay with the keys field, for all harnesses.
 - Close and clean up: the server types `/cleanup` for every harness, which runs Claude's skill. Codex takes a skill after `$`, and Pi as `/skill:<name>`, so the cleanup may not run there.
+- Prompt search: the search lists the prompts of every harness for any agent, from the records on the agent's machine. Claude and Codex write each prompt to their `history.jsonl`. Claude names the folder there, and keeps a long paste's text in the line or in `paste-cache/`, which it empties of old pastes. Codex names the thread, whose rollout names the folder. Pi and Grok keep no such file, so the search greps the user messages out of their session files and reads them with their parsers. Pi names the folder in a session file's first line, and Grok in its session folder's name. The search reads the default folders, as the transcript lookup does.
 - Start: `config.yaml`'s `agent-commands` names one command line for each of `claude`, `codex`, and `pi`. The Start dialog has a button for each, with the keys `c`, `x`, and `p`.
 
 ### Small differences

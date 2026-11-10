@@ -13,6 +13,7 @@ import type {
   ConversationReader,
   LiveMessage,
   OlderPage,
+  PromptHistory,
   SubagentList,
 } from "./conversation.ts";
 import { type RefreshClient, Refresher } from "./refresh.ts";
@@ -129,6 +130,10 @@ function fakeReader() {
     readsTranscript: (agent) => agent.agent_session !== undefined,
     async listSubagents(agent) {
       return agent.agent_session?.value === "s1" ? [subagent] : [];
+    },
+    // Names the folder it got, so a test sees the route's choice.
+    async readPromptHistory(folder) {
+      return [{ text: "fix it", time: 1, harness: "pi", folder }];
     },
   };
   return { reader, pages, followers };
@@ -589,6 +594,28 @@ test("GET subagents lists the agent's subagents with the agent's names", async (
   const none = await get("local/w1:p2/subagents");
   expect(((await none.json()) as SubagentList).subagents).toEqual([]);
   expect((await get("storm/w9:p9/subagents")).status).toBe(404);
+});
+
+test("GET prompts reads the prompts of the agent's folder, and with all those of every folder", async () => {
+  const { get, store } = setup();
+  store.applySnapshot(
+    "local",
+    snapshot([{ ...agent("w1:p1", "s1"), cwd: "/p/app" }]),
+  );
+  const res = await get("storm/w1:p1/prompts");
+  expect(res.headers.get("cache-control")).toBe("no-store");
+  // The fake reader names the folder it got.
+  const prompt = { text: "fix it", time: 1, harness: "pi" } as const;
+  expect((await res.json()) as PromptHistory).toEqual({
+    folder: "/p/app",
+    prompts: [{ ...prompt, folder: "/p/app" }],
+  });
+  const all = await get("storm/w1:p1/prompts?all");
+  expect((await all.json()) as PromptHistory).toEqual({
+    folder: null,
+    prompts: [{ ...prompt, folder: null }],
+  });
+  expect((await get("storm/w9:p9/prompts")).status).toBe(404);
 });
 
 test("a subagent's conversation reads as the agent's, by its ID", async () => {

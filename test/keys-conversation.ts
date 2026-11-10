@@ -7,8 +7,9 @@
 // by its session ID in ~/.claude/projects/*/, so the check writes a fake one
 // into ~/.claude/projects/-tmp-<session>/ and deletes that folder at the end,
 // as test/smoke.ts does. A subagent's transcript and meta file sit in that
-// folder too, as Claude writes them. It stops and deletes only its own
-// session.
+// folder too, as Claude writes them. For the prompt search, it writes a Pi
+// session into ~/.pi/agent/sessions/--hd-<session>--/ and deletes that
+// folder at the end too. It stops and deletes only its own session.
 
 import {
   afterAll,
@@ -58,6 +59,14 @@ const TRANSCRIPT_DIR = join(
 const sessionId = crypto.randomUUID();
 const transcript = join(TRANSCRIPT_DIR, `${sessionId}.jsonl`);
 const SUBAGENTS = join(TRANSCRIPT_DIR, sessionId, "subagents");
+/** The prompt search's Pi session, in a folder that no real Pi session uses. */
+const PI_DIR = join(
+  homedir(),
+  ".pi",
+  "agent",
+  "sessions",
+  `--hd-${session.name}--`,
+);
 
 setDefaultTimeout(15_000);
 
@@ -251,6 +260,7 @@ beforeEach(async () => {
 
 afterAll(async () => {
   rmSync(TRANSCRIPT_DIR, { recursive: true, force: true });
+  rmSync(PI_DIR, { recursive: true, force: true });
   await stopChrome();
   await dashboard?.stop();
   await session.stop();
@@ -1423,6 +1433,103 @@ test("m picks a model and then its effort in the palette, and the agent gets its
     const { text } = (await res.json()) as { text: string };
     return /got: \/model opus[\s\S]*got: \/effort high/.test(text);
   }, "the commands");
+});
+
+test("C-r lists the prompts of the agent's folder, C-r again those of all folders, and RET puts one in the box", async () => {
+  // The agent's folder is the test's own, so no prompt of Robert's is in it.
+  const folder = join(session.dir, "project");
+  mkdirSync(join(folder, "sub"), { recursive: true });
+  const message = (id: string, minutes: number, text: string) => ({
+    type: "message",
+    id,
+    parentId: null,
+    timestamp: new Date(Date.now() - minutes * 60_000).toISOString(),
+    message: { role: "user", content: [{ type: "text", text }] },
+  });
+  const piSession = (cwd: string, ...records: object[]) =>
+    [{ type: "session", version: 3, id: "x", cwd }, ...records]
+      .map((r) => `${JSON.stringify(r)}\n`)
+      .join("");
+  const marker = `zq${process.pid}`;
+  await Bun.write(
+    join(PI_DIR, "a.jsonl"),
+    piSession(
+      folder,
+      message("m1", 90, `First prompt ${marker}`),
+      message("m2", 30, "Second prompt"),
+    ),
+  );
+  await Bun.write(
+    join(PI_DIR, "b.jsonl"),
+    piSession(join(folder, "sub"), message("m3", 60, "In a subfolder")),
+  );
+  const searcher = (
+    await herdr("workspace", "create", "--cwd", folder, "--label", "searcher")
+  ).result.root_pane.pane_id;
+  await session.runStandIn(searcher, "claude");
+  await waitFor(async () => {
+    const res = await fetch(new URL("api/agents", base));
+    const view = (await res.json()) as AgentsJson;
+    return view.groups.some((g) => g.agents.some((a) => a.pane === searcher));
+  }, "the agent");
+
+  await load(
+    new URL(`agents/local/${encodeURIComponent(searcher)}`, base).href,
+  );
+  const box = "#dock textarea";
+  await waitFor(() => isFocused(box), "the focus in the box");
+  await type("draft");
+  const entries = () =>
+    js<string[][]>(
+      `[...document.querySelectorAll("#palette-list .label")].map((l) => [l.firstChild.textContent, l.querySelector("small")?.textContent])`,
+    );
+  const active = () =>
+    js<string | null>(
+      `document.querySelector('#palette-list li[aria-selected="true"] .label')?.firstChild.textContent ?? null`,
+    );
+  const placeholder = () =>
+    js<string>(`document.getElementById("palette-input").placeholder`);
+  await press("C-r");
+  await until(`document.getElementById("palette").open`);
+  expect(await placeholder()).toBe(`Prompts sent in ${folder}`);
+  // Newest first. A prompt from below the folder names its folder.
+  expect(await entries()).toEqual([
+    ["Second prompt", "30 min ago · pi"],
+    ["In a subfolder", `1 h ago · pi · ${join(folder, "sub")}`],
+    [`First prompt ${marker}`, "2 h ago · pi"],
+  ]);
+  expect(await active()).toBe("Second prompt");
+  await press("M->");
+  expect(await active()).toBe(`First prompt ${marker}`);
+  await press("M-<");
+  expect(await active()).toBe("Second prompt");
+
+  // The typed words stay when C-r switches to all folders.
+  await type(marker);
+  expect(await entries()).toEqual([[`First prompt ${marker}`, "2 h ago · pi"]]);
+  await press("C-r");
+  await until(
+    `document.getElementById("palette-input").placeholder === "Prompts sent in all folders"`,
+  );
+  expect(
+    await js<string>(`document.getElementById("palette-input").value`),
+  ).toBe(marker);
+  expect(await entries()).toEqual([
+    [`First prompt ${marker}`, `2 h ago · pi · ${folder}`],
+  ]);
+  await press("C-r");
+  await until(
+    `document.getElementById("palette-input").placeholder === ${JSON.stringify(`Prompts sent in ${folder}`)}`,
+  );
+
+  // The picked prompt takes the place of the draft, and undo brings it back.
+  await press("RET");
+  expect(await isOpen("palette")).toBe(false);
+  expect(await isFocused(box)).toBe(true);
+  const prompt = () => js<string>(`document.querySelector("${box}").value`);
+  expect(await prompt()).toBe(`First prompt ${marker}`);
+  await js(`document.execCommand("undo")`);
+  expect(await prompt()).toBe("draft");
 });
 
 test("an agent without a transcript has no Subagents button, and s says why", async () => {

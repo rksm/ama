@@ -81,7 +81,7 @@ const WINDOW_BYTES = MB;
 const PAGE_ENTRIES = 100;
 const PAGE_BYTES = 8 * MB;
 /** A longer line leaves the machine cut, and becomes a large item. */
-const LINE_BYTES = MB;
+export const LINE_BYTES = MB;
 // lessismore: a line above 64 MB never loads in full. Revisit when
 // transcripts hold such lines; the largest seen so far had 38 MB.
 const ENTRY_BYTES = 64 * MB;

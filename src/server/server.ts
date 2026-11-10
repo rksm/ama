@@ -4,6 +4,7 @@
 
 import type { Server } from "bun";
 import { writeReply } from "../ai/reply.ts";
+import { readPromptHistory } from "../conversation/history.ts";
 import * as transcripts from "../conversation/read.ts";
 import { listSubagents } from "../conversation/subagents.ts";
 import * as herdr from "../herdr/client.ts";
@@ -144,7 +145,7 @@ export async function startDashboard(options: DashboardOptions) {
     targets,
     actions: herdr,
     cleaner,
-    conversations: { ...transcripts, listSubagents },
+    conversations: { ...transcripts, listSubagents, readPromptHistory },
     save,
     closed,
     editor: options.editor,

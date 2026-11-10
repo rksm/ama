@@ -1200,6 +1200,22 @@ kbd {
 #palette-list li[aria-selected="true"] {
   background: var(--selected-bg);
 }
+/* A prompt of the prompt search can be long: its first three lines show. */
+#palette-list .label {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+#palette-list .label small {
+  display: block;
+  color: var(--muted);
+}
+#palette-more {
+  margin: 6px 8px 0;
+}
 
 footer {
   color: var(--muted);
