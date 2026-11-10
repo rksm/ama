@@ -14,7 +14,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Entry } from "../conversation/entries.ts";
-import type { HerdrAgent, Target } from "../herdr/client.ts";
+import type { HerdrAgent, LayoutSnapshot, Target } from "../herdr/client.ts";
 import type { ClosedAgentJson, ClosedAgentsJson } from "../view/closed.ts";
 import type { ActionClient } from "./actions.ts";
 import { Cleaner } from "./cleanup.ts";
@@ -24,7 +24,9 @@ import {
   deletedTranscripts,
   loadClosed,
   resumeCommand,
+  resumeLine,
 } from "./closed.ts";
+import { DEFAULT_CONFIG } from "./config.ts";
 import type { ConversationReader } from "./conversation.ts";
 import { type RefreshClient, Refresher } from "./refresh.ts";
 import { saver } from "./saved.ts";
@@ -325,6 +327,24 @@ test("the resume command changes to the directory and resumes the session", () =
   ).toBeNull();
 });
 
+test("the resume line is config.yaml's command line with the resume arguments", () => {
+  const commands = { claude: "cl", codex: "cx --yolo", pi: "pi" };
+  const line = (agent: string, value: string, cwd?: string) =>
+    resumeLine(
+      { ...entry().herdr, agent_session: session(agent, value), cwd },
+      commands,
+    );
+  expect(line("claude", "1a2b", "/tmp")).toBe("cl --resume '1a2b'");
+  expect(line("codex", "019a", "/tmp")).toBe("cx --yolo resume '019a'");
+  expect(line("pi", "/home/r/.pi/s.jsonl", "/tmp")).toBe(
+    "pi --session '/home/r/.pi/s.jsonl'",
+  );
+  // agent-commands has no grok, and a resume needs the directory.
+  expect(line("grok", "4444", "/tmp")).toBeNull();
+  expect(line("claude", "1a2b")).toBeNull();
+  expect(line("omp", "x", "/tmp")).toBeNull();
+});
+
 test("the transcript check finds deleted transcripts with one script per machine", async () => {
   const kept = entry();
   const gone = entry({}, { agent_session: session("claude", "gone") });
@@ -409,7 +429,11 @@ afterEach(() => stop());
 
 const remote: Target = { id: "m1", label: "agent-1", ssh: ["false"] };
 
-function setup(entries: ClosedEntry[], targets = [machine, remote]) {
+function setup(
+  entries: ClosedEntry[],
+  targets = [machine, remote],
+  actions = {} as ActionClient,
+) {
   const closed = new ClosedList(entries);
   const store = new Store(7, targets, undefined, closed);
   // As live.ts does after the first snapshot. agent-1 stays connecting.
@@ -424,8 +448,8 @@ function setup(entries: ClosedEntry[], targets = [machine, remote]) {
     store,
     refresher,
     targets,
-    actions: {} as ActionClient,
-    cleaner: new Cleaner(store, {} as ActionClient),
+    actions,
+    cleaner: new Cleaner(store, actions),
     conversations: reader,
     save: () => {},
     closed,
@@ -507,20 +531,22 @@ test("GET /api/closed lists the entries with their actions", async () => {
     outdated: true,
     lastActivity: "2026-11-02T09:00:00.000Z",
     resume: "cd '/home/sample/projects/demo' && claude --resume 'kept'",
+    resumable: true,
     conversation: `/closed/${kept.id}`,
     transcriptDeleted: false,
   } satisfies ClosedAgentJson);
   const actions = answer.entries.map((e) => [
     e.id,
     e.resume !== null,
+    e.resumable,
     e.conversation !== null,
     e.transcriptDeleted,
   ]);
   expect(actions).toEqual([
-    [kept.id, true, true, false],
-    [gone.id, false, false, true],
+    [kept.id, true, true, true, false],
+    [gone.id, false, false, false, true],
     // agent-1 is not online, so its transcripts go unchecked.
-    [offline.id, true, true, false],
+    [offline.id, true, true, true, false],
   ]);
 });
 
@@ -671,4 +697,103 @@ test("a closed agent's conversation reads as a listed agent's", async () => {
   ]);
   expect((await get("/api/closed/nope/conversation")).status).toBe(404);
   expect((await get(path(kept, "live"))).status).toBe(404);
+});
+
+test("resume starts the agent in a new tab of its workspace, or in a new workspace, and waits until Herdr lists it", async () => {
+  const kept = entry({ tabLabel: "fix" }, { cwd: "/tmp" });
+  const moved = entry(
+    { workspaceLabel: "gone" },
+    { agent_session: session("claude", "moved"), cwd: "/tmp" },
+  );
+  const grok = entry(
+    {},
+    { agent_session: session("grok", "4444"), cwd: "/tmp" },
+  );
+  const nowhere = entry(
+    {},
+    { agent_session: session("claude", "nowhere"), cwd: "/nowhere" },
+  );
+  const calls: unknown[][] = [];
+  const layout: LayoutSnapshot = {
+    workspaces: [{ workspace_id: "w1", label: "demo", number: 1 }],
+    tabs: [],
+    panes: [],
+    agents: [],
+  };
+  const client: Partial<ActionClient> = {
+    snapshot: async () => layout,
+    createTab: async (_, workspace, cwd, label) => {
+      calls.push(["tab", workspace, cwd, label]);
+      return `${workspace}:p9`;
+    },
+    createWorkspace: async (_, cwd, label) => {
+      calls.push(["workspace", cwd, label]);
+      return { workspace: "w2", tab: "w2:t1", pane: "w2:p1" };
+    },
+    moveWorkspace: async (_, workspace, index) => {
+      calls.push(["move", workspace, index]);
+    },
+    renameTab: async (_, tab, label) => {
+      calls.push(["rename tab", tab, label]);
+    },
+    // Herdr lists the agent a moment after its program starts.
+    typeLine: async (_, pane, line) => {
+      calls.push(["type", pane, line]);
+      const [workspace = ""] = pane.split(":");
+      setTimeout(() => {
+        store.applySnapshot("local", {
+          workspaces: [{ workspace_id: workspace, label: "demo", number: 1 }],
+          tabs: [{ tab_id: `${workspace}:t9`, label: "fix" }],
+          agents: [
+            {
+              ...kept.herdr,
+              pane_id: pane,
+              workspace_id: workspace,
+              tab_id: `${workspace}:t9`,
+            },
+          ],
+        });
+      }, 50);
+    },
+  };
+  const { closed, post, store } = setup(
+    [kept, moved, grok, nowhere],
+    [machine],
+    client as ActionClient,
+  );
+  const commands = { ...DEFAULT_CONFIG.agentCommands, claude: "cl" };
+  store.setConfig({ ...DEFAULT_CONFIG, agentCommands: commands }, null);
+
+  const res = await post(`/api/closed/${kept.id}/resume`);
+  expect([res.status, await res.json()]).toEqual([
+    200,
+    { workspace: "w1", pane: "w1:p9", conversation: "/agents/storm/w1%3Ap9" },
+  ]);
+  // Herdr lists the session again, so the entry leaves the list.
+  expect(closed.find(kept.id)).toBeUndefined();
+  expect(await (await post(`/api/closed/${moved.id}/resume`)).json()).toEqual({
+    workspace: "w2",
+    pane: "w2:p1",
+    conversation: "/agents/storm/w2%3Ap1",
+  });
+  expect(calls).toEqual([
+    ["tab", "w1", "/tmp", "fix"],
+    ["type", "w1:p9", "cl --resume 'kept'"],
+    ["workspace", "/tmp", "gone"],
+    ["move", "w2", 1],
+    ["rename tab", "w2:t1", "1"],
+    ["type", "w2:p1", "cl --resume 'moved'"],
+  ]);
+
+  expect(await error(await post(`/api/closed/${grok.id}/resume`))).toEqual([
+    409,
+    "the dashboard cannot resume this agent",
+  ]);
+  expect(await error(await post(`/api/closed/${nowhere.id}/resume`))).toEqual([
+    409,
+    "storm has no folder /nowhere",
+  ]);
+  expect((await post("/api/closed/nope/resume")).status).toBe(404);
+  const evil = { Origin: "https://evil.example" };
+  expect((await post(`/api/closed/${kept.id}/resume`, evil)).status).toBe(403);
 });

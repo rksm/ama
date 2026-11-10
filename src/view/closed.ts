@@ -104,6 +104,8 @@ export interface ClosedAgentJson {
   lastActivity: string | null;
   /** A shell command for the entry's machine that resumes the session in its directory. */
   resume: string | null;
+  /** POST /api/closed/<id>/resume can start the agent again: config.yaml's agent-commands names its program. */
+  resumable: boolean;
   /** The path of the read-only conversation page, when the dashboard reads the transcript. */
   conversation: string | null;
   /** The transcript is gone, so there is nothing to resume or read. */

@@ -39,7 +39,7 @@ import {
   until,
   untilClipboard,
 } from "./browser.ts";
-import { testSession } from "./session.ts";
+import { standInScript, testSession, waitFor } from "./session.ts";
 
 const session = testSession("keys");
 
@@ -139,8 +139,19 @@ let base = "";
 const closedJson = async () =>
   (await (await fetch(new URL("api/closed", base))).json()) as ClosedAgentsJson;
 
+/**
+ * config.yaml's agent-commands: pi runs a stand-in agent that ignores the
+ * resume arguments, so Resume starts no real agent.
+ */
+const PI_STAND_IN = join(session.dir, "pi.sh");
+
 beforeAll(async () => {
   await session.start();
+  await Bun.write(PI_STAND_IN, standInScript("pi"));
+  await Bun.write(
+    join(session.dir, "config.yaml"),
+    `agent-commands:\n  pi: exec bash ${PI_STAND_IN}\n`,
+  );
   mkdirSync(join(session.dir, "state"));
   await Bun.write(
     join(session.dir, "state", "closed.json"),
@@ -224,6 +235,34 @@ test("w copies the resume command, or says that the entry has none", async () =>
   await press("w");
   expect(await text("#echo")).toBe("This agent has no resume command");
 });
+
+test("r resumes the agent in a new workspace of its old name and opens its conversation, or says why it cannot", async () => {
+  await press("n n");
+  await press("r");
+  expect(await text("#echo")).toBe("This agent has no resume command");
+  await press("p");
+  await press("r");
+  // The session has no workspace "keys" yet, so Resume makes one.
+  await waitFor(
+    () => js<boolean>(`location.pathname.startsWith("/agents/")`),
+    "the conversation page of the resumed agent",
+    30_000,
+  );
+  const pane = decodeURIComponent(
+    (await js<string>("location.pathname")).split("/")[3] ?? "",
+  );
+  const workspaces = (await session.herdr("workspace", "list")).result
+    .workspaces as { workspace_id: string; label: string }[];
+  const tabs = (await session.herdr("tab", "list")).result.tabs as {
+    tab_id: string;
+    label: string;
+  }[];
+  expect(workspaces.map((w) => w.label)).toContain("keys");
+  expect(tabs.map((t) => t.label)).toContain("resumable");
+  expect(pane).toStartWith(
+    workspaces.find((w) => w.label === "keys")?.workspace_id ?? "none",
+  );
+}, 45_000);
 
 test("o opens the working directory of an entry without links, or lists the links and then the working directory in the palette", async () => {
   await press("n n");

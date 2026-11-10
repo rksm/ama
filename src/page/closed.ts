@@ -161,14 +161,21 @@ function rowHtml(e: ClosedAgentJson, now: number): string {
     ? `${status} ${noteHtml(e.next ?? "", e.links, `summarized ${age(Date.parse(e.summarizedAt), now)}`, e.outdated)}`
     : status;
   const id = `data-id="${esc(e.id)}"`;
+  const resume = e.resumable
+    ? iconButton(
+        "resume",
+        "Resume the agent in Herdr",
+        `data-act="resume" ${id}`,
+      )
+    : "";
   const reopen = e.transcriptDeleted
     ? `<span class="muted">transcript deleted</span>`
     : e.resume
-      ? iconButton(
+      ? `${resume} ${iconButton(
           "copy",
           `Copy the resume command\n${e.resume}`,
           `data-act="copy" ${id}`,
-        )
+        )}`
       : "";
   return `<tr class="agent" data-key="${esc(e.id)}">
     <td data-label="Closed" class="when">${time} ${how}<br><span class="age">${age(closedAt, now)}</span></td>
@@ -245,8 +252,40 @@ byId("rows").addEventListener("click", (event) => {
   const entry = entries.find((e) => e.id === button?.dataset.id);
   if (!button || !entry) return;
   if (button.dataset.act === "copy") copyResume(button, entry.resume ?? "");
+  else if (button.dataset.act === "resume") resume(button, entry);
   else forget(button, entry.id);
 });
+
+/**
+ * Starts the agent again in Herdr, in a new tab of its workspace, and opens
+ * its conversation page. The server answers once Herdr lists the agent.
+ */
+async function resume(
+  button: HTMLButtonElement,
+  entry: ClosedAgentJson,
+): Promise<void> {
+  if (button.disabled) return;
+  button.disabled = true;
+  echo(`Resuming ${entry.agent ?? "the agent"} in ${entry.cwd}…`);
+  try {
+    const res = await fetch(
+      `/api/closed/${encodeURIComponent(entry.id)}/resume`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      },
+    );
+    const reply = await res.json().catch(() => undefined);
+    if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
+    location.assign(reply.conversation);
+  } catch (err) {
+    button.disabled = false;
+    echo("");
+    byId("notice").textContent =
+      `Could not resume the agent: ${err instanceof Error ? err.message : err}`;
+  }
+}
 
 /** Copies the resume command. For a second, the button says "Copied". */
 async function copyResume(button: HTMLElement, command: string): Promise<void> {
@@ -333,8 +372,8 @@ async function forget(button: HTMLButtonElement, id: string): Promise<void> {
 // ---------------------------------------------------------------------------
 // Keys. keyboard.ts runs the shared ones and the selection.
 
-/** A button in the entry's row: its copy or its Forget button. */
-const buttonOf = (id: string, act: "copy" | "forget") =>
+/** A button in the entry's row: its Resume, copy, or Forget button. */
+const buttonOf = (id: string, act: "resume" | "copy" | "forget") =>
   byId("rows").querySelector<HTMLButtonElement>(
     `button[data-act="${act}"][data-id="${CSS.escape(id)}"]`,
   );
@@ -373,6 +412,14 @@ const RUN: Run<typeof CLOSED> = {
   "page-down": () => moveDown("page-down"),
   "page-up": () => moveSelection("page-up"),
 
+  resume: () =>
+    withEntry((e) => {
+      const button = buttonOf(e.id, "resume");
+      if (button) resume(button, e);
+      else if (e.resume && !e.transcriptDeleted)
+        echo("config.yaml's agent-commands has no command for this program");
+      else sayMissing(e, "resume command");
+    }),
   "copy-resume": () =>
     withEntry((e) => {
       const button = buttonOf(e.id, "copy");
