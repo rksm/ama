@@ -542,7 +542,8 @@ function renderTasks(): void {
     const running = background.filter((b) => b.status === "running").length;
     const ended = background.length - running;
     const details = el("details", "background");
-    details.open = wasOpen(".background") ?? running > 0;
+    // Closed at each page load: the list can grow long.
+    details.open = wasOpen(".background") ?? false;
     const counts = [running && `${running} running`, ended && `${ended} ended`];
     const body = el("div", "body");
     for (const task of background.toReversed().slice(0, BACKGROUND_SHOWN)) {
