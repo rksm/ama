@@ -108,7 +108,8 @@ export interface AgentView {
   order: number;
   /**
    * When the agent last did something, in ms since the epoch: its newest
-   * real transcript message, or the last status change the server saw.
+   * real transcript message, or, when its transcript gives none, the last
+   * status change that the activity tracker saw.
    */
   lastActivity: number | null;
   summary: StoredSummary | null;
@@ -506,7 +507,7 @@ export class Store {
     this.emit({ type: "settings", ...this.settings });
     if (this.settings.showSubAgents === old.showSubAgents) return;
     for (const [id, target] of this.targets) {
-      this.replaceAgents(id, target.polled, Date.now());
+      this.replaceAgents(id, target.polled);
     }
   }
 
@@ -537,13 +538,13 @@ export class Store {
     target.workspaces = snapshot.workspaces;
     this.updateInfo(id, { workspaces: this.workspaceViews(id) });
     target.tabs = new Map(snapshot.tabs.map((tab) => [tab.tab_id, tab.label]));
-    this.replaceAgents(id, snapshot.agents, now);
+    this.replaceAgents(id, snapshot.agents);
   }
 
   /** Applies Herdr's agent list, hidden sub-agents included. */
   applyAgents(id: string, agents: HerdrAgent[], now = Date.now()): void {
     this.recordClosed(id, agents, now);
-    this.replaceAgents(id, agents, now);
+    this.replaceAgents(id, agents);
   }
 
   /**
@@ -587,7 +588,7 @@ export class Store {
   }
 
   /** Replaces the target's agents and pushes only those that changed. */
-  private replaceAgents(id: string, agents: HerdrAgent[], now: number): void {
+  private replaceAgents(id: string, agents: HerdrAgent[]): void {
     const target = this.entry(id);
     target.polled = agents;
     // A tab that no snapshot has named yet might be a sub-agent's. The event
@@ -614,12 +615,12 @@ export class Store {
         continue;
       }
       // Another agent session in the same pane starts without a last activity.
+      // A status change alone sets none: the activity tracker reads the
+      // transcript after it (activity.ts).
       const same =
         old !== undefined &&
         summaryKey(id, old.herdr) === summaryKey(id, herdr);
-      const statusChanged =
-        same && old.herdr.state_change_seq !== herdr.state_change_seq;
-      const lastActivity = statusChanged ? now : same ? old.lastActivity : null;
+      const lastActivity = same ? old.lastActivity : null;
       const view = this.agentView(id, herdr, order, lastActivity);
       next.set(herdr.pane_id, view);
       upsert.push(view);

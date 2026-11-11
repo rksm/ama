@@ -1,8 +1,11 @@
 // Keeps each agent's last activity up to date with its transcript: the time
 // of its newest real message. The tracker reads the transcript when the
 // store first shows an agent and after each status change, not on every
-// poll. The store itself records the time of each status change. The same
-// read says how full the agent's context is.
+// poll. Only when the transcript gives no time does a status change count,
+// with the time the tracker saw it. A status change alone is no activity: a
+// Herdr restart resets every agent's status count and detects each restored
+// agent anew, and a mark unread changes the status too. The same read says
+// how full the agent's context is.
 //
 // Herdr says only that an agent is blocked, not what it waits on. So for a
 // blocked agent, the tracker also reads the question it waits on: a choice
@@ -30,8 +33,17 @@ const READS_AT_ONCE = 4;
 /** A grep of the whole transcript takes about 20 ms for one of 50 MB. */
 const TASKS_POLL_MS = 10_000;
 
-/** `tasksOnly` for a poll of a working agent's tasks. */
-type Job = { target: Target; agent: HerdrAgent; tasksOnly: boolean };
+/**
+ * `tasksOnly` for a poll of a working agent's tasks. `changedAt` is when the
+ * tracker saw the agent session's status change, or null when the store
+ * first showed it.
+ */
+type Job = {
+  target: Target;
+  agent: HerdrAgent;
+  tasksOnly: boolean;
+  changedAt: number | null;
+};
 
 /** Starts tracking. Returns the function that stops it. */
 export function trackActivity(
@@ -53,18 +65,22 @@ export function trackActivity(
 ): () => void {
   const byId = new Map(targets.map((t) => [t.id, t]));
   /** The agent session and status count each pane had at its last read. */
-  const seen = new Map<string, string>();
+  const seen = new Map<string, { session: string; seq: number }>();
   const queue: Job[] = [];
   let reading = 0;
   /** The panes whose task poll waits or runs, so a slow read does not pile up polls. */
   const polling = new Set<string>();
 
-  async function update({ target, agent, tasksOnly }: Job): Promise<void> {
+  async function update({
+    target,
+    agent,
+    tasksOnly,
+    changedAt,
+  }: Job): Promise<void> {
     if (!tasksOnly) {
       const { lastActivity, context } = await read(agent, target.ssh);
-      if (lastActivity) {
-        store.addActivity(target.id, agent, Date.parse(lastActivity));
-      }
+      const time = lastActivity ? Date.parse(lastActivity) : changedAt;
+      if (time !== null) store.addActivity(target.id, agent, time);
       store.setContext(target.id, agent, context);
       if (agent.agent_status === "blocked") {
         store.setQuestion(target.id, agent, await ask(agent, target));
@@ -110,10 +126,17 @@ export function trackActivity(
     for (const pane of change.remove) seen.delete(`${target.id} ${pane}`);
     for (const { herdr } of change.upsert) {
       const pane = `${target.id} ${herdr.pane_id}`;
-      const state = `${summaryKey(target.id, herdr)} ${herdr.state_change_seq}`;
-      if (seen.get(pane) === state) continue;
-      seen.set(pane, state);
-      queue.push({ target, agent: herdr, tasksOnly: false });
+      const session = summaryKey(target.id, herdr);
+      const seq = herdr.state_change_seq;
+      const old = seen.get(pane);
+      if (old?.session === session && old.seq === seq) continue;
+      seen.set(pane, { session, seq });
+      queue.push({
+        target,
+        agent: herdr,
+        tasksOnly: false,
+        changedAt: old?.session === session ? Date.now() : null,
+      });
     }
     pump();
   });
@@ -131,7 +154,7 @@ export function trackActivity(
           continue;
         }
         polling.add(pane);
-        queue.push({ target, agent: herdr, tasksOnly: true });
+        queue.push({ target, agent: herdr, tasksOnly: true, changedAt: null });
       }
     }
     pump();

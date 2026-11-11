@@ -106,7 +106,7 @@ test("a move in Herdr's list pushes the agents with their new places", () => {
   ]);
 });
 
-test("a poll pushes only the agent whose status changed and stamps its activity", () => {
+test("a poll pushes only the agent whose status changed, without a last activity", () => {
   const { store, changes } = storeWithLog();
   store.applySnapshot("local", snapshot, 1_000);
   changes.length = 0;
@@ -125,14 +125,15 @@ test("a poll pushes only the agent whose status changed and stamps its activity"
   if (change?.type !== "agents") throw new Error("expected an agents change");
   expect(change.upsert.map((a) => a.herdr.pane_id)).toEqual(["w1:p1"]);
   expect(change.upsert[0]?.herdr.agent_status).toBe("working");
-  expect(change.upsert[0]?.lastActivity).toBe(5_000);
+  // The activity tracker sets it after reading the transcript.
+  expect(change.upsert[0]?.lastActivity).toBeNull();
   expect(change.remove).toEqual([]);
 });
 
 test("a new title pushes the agent but keeps its last activity", () => {
   const { store, changes } = storeWithLog();
   store.applyAgents("local", [agent("w1:p1")], 1_000);
-  store.applyAgents("local", [agent("w1:p1", { state_change_seq: 2 })], 2_000);
+  store.addActivity("local", agent("w1:p1"), 2_000);
   changes.length = 0;
 
   store.applyAgents(
@@ -577,7 +578,7 @@ test("progress, errors, and lines reach the views and the SSE stream", () => {
 test("another agent session in a pane starts without the old last activity", () => {
   const { store } = storeWithLog();
   store.applyAgents("local", [agent("w1:p1")], 1_000);
-  store.applyAgents("local", [agent("w1:p1", { state_change_seq: 2 })], 5_000);
+  store.addActivity("local", agent("w1:p1"), 5_000);
   expect(store.agent("local", "w1:p1")?.lastActivity).toBe(5_000);
 
   const restored = agent("w1:p1", {

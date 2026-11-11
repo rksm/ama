@@ -482,7 +482,7 @@ function headerHtml(): { sub: string; banners: string } {
       `<button type="button" class="show-warnings" title="Show the hidden warnings again">${hidden} hidden ${hidden === 1 ? "warning" : "warnings"}</button>`,
     );
   }
-  const sub = `Live: ${parts.join(", ")}. Last activity is the newest message of each transcript, or the last status change this server saw.`;
+  const sub = `Live: ${parts.join(", ")}. Last activity is the newest message of each transcript, or, without one, the last status change this server saw.`;
   return { sub, banners: banners.join("") };
 }
 

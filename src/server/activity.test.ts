@@ -89,6 +89,41 @@ test("the transcript is read when an agent appears and after a status change onl
   stop();
 });
 
+test("a status change sets the last activity only for an agent whose transcript gives no time", async () => {
+  const store = new Store(7, [local]);
+  const message = "2026-11-02T10:00:00.000Z";
+  const read = async (a: HerdrAgent): Promise<Transcript> => ({
+    lastActivity: a.pane_id === "w1:p1" ? message : null,
+    excerpt: null,
+    firstPrompt: null,
+    context: null,
+  });
+  const stop = trackActivity(store, [local], read);
+  const snapshot = (seq: number) =>
+    store.applySnapshot("local", {
+      workspaces: [],
+      tabs,
+      agents: [
+        agent("w1:p1", { state_change_seq: seq }),
+        agent("w1:p2", { state_change_seq: seq }),
+      ],
+    });
+  snapshot(7);
+  await Bun.sleep(5);
+  // An agent the store first shows has no status change to count.
+  expect(store.agent("local", "w1:p2")?.lastActivity).toBeNull();
+
+  // A Herdr restart resets the status counts.
+  const before = Date.now();
+  snapshot(1);
+  await Bun.sleep(5);
+  expect(store.agent("local", "w1:p1")?.lastActivity).toBe(Date.parse(message));
+  expect(store.agent("local", "w1:p2")?.lastActivity).toBeGreaterThanOrEqual(
+    before,
+  );
+  stop();
+});
+
 test("the question is read only for a blocked agent", async () => {
   const { store, asks, stop, snapshot } = setup();
   snapshot([agent("w1:p1")]);

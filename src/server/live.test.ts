@@ -130,7 +130,6 @@ test("polling picks up a status change without any event", async () => {
 
   await waitFor(() => statusOf("w1:p1") === "blocked", "the status change");
   expect(herdr.calls).toContain("list");
-  expect(view()?.agents[0]?.lastActivity).not.toBeNull();
 });
 
 test("after events_lost it subscribes again and reloads", async () => {
