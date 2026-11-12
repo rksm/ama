@@ -229,7 +229,7 @@ Port the one-off page and keep these parts:
 - Light and dark themes, a layout that works on a phone, and settings kept in ~localStorage~.
 
 Add these parts:
-- A fifth show preset, "Your turn": Blocked, Needs you, and Done. It shows the agents that stopped for Robert, to answer them, or to review and close them.
+- A show preset "Your turn", between Not done and Done: Blocked, Needs you, and Done. It shows the agents that stopped for Robert, to answer them, or to review and close them.
 - A "Refresh all" button. Agents and workspaces have no Refresh button of their own: the auto summaries and the =r= key cover them.
 - A "force" toggle next to Refresh all.
 - An "auto" switch next to it for the automatic summaries (see [[*AI summaries]]).
@@ -316,7 +316,7 @@ In the list:
 | =C-x n s=                            | narrow: set the Workspace filter to the selected row's workspace                                                      |
 | =C-x n w=                            | widen: Machine and Workspace back to All, and no search                                                               |
 | =g=                                  | Refresh all                                                                                                           |
-| =1= =2= =3= =4= =5=                  | the presets All, Not done, Done, Needs you, Your turn                                                                 |
+| =1= =2= =3= =4= =5=                  | the presets All, Not done, Your turn, Done, Needs you                                                                 |
 | =t= then =b= =w= =y= =i= =d= =u= =s= | turn a status chip on or off: Blocked, Working, Needs you, In progress, Done, Not summarized, Silenced                |
 | =t= then =r=                         | Unread only on or off                                                                                                 |
 | =/=, =C-s=                           | go to the search field and select its text                                                                            |

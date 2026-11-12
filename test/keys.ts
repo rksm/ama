@@ -435,9 +435,9 @@ test("1 to 5 switch the presets, and t d toggles the Done chip", async () => {
     );
   const presets: [string, string][] = [
     ["2", "open"],
-    ["3", "done"],
-    ["4", "you"],
-    ["5", "turn"],
+    ["3", "turn"],
+    ["4", "done"],
+    ["5", "you"],
     ["1", "all"],
   ];
   for (const [key, name] of presets) {
