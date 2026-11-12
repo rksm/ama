@@ -375,7 +375,7 @@ test("bad parameters give one error each and keep their defaults", () => {
   expect(errors).toEqual([
     'unknown parameter "color"; use show, status, machine, workspace, search, stale, unread, sort, group',
     'give "machine" only once',
-    'show must be one of all, open, done, you, not "mine"',
+    'show must be one of all, open, done, you, turn, not "mine"',
     'stale must be one of show, hide, not "yes"',
     'unread must be one of all, only, not "yes"',
     'sort must be one of date-desc, date-asc, status, workspace, herdr, workspace-activity, not "new"',

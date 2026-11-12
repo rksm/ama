@@ -190,6 +190,7 @@ keys:
     show-open: ["2"]
     show-done: ["3"]
     show-you: ["4"]
+    show-turn: ["5"]
     chip-blocked: [t b]
     chip-working: [t w]
     chip-needs_you: [t y]

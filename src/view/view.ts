@@ -53,12 +53,17 @@ export const MANUAL_STATUSES: readonly (ManualStatus | "silenced")[] = [
   "silenced",
 ];
 
-/** The page's "Show" buttons. None shows silenced agents: only the Silenced chip does. */
+/**
+ * The page's "Show" buttons. None shows silenced agents: only the Silenced
+ * chip does. "Your turn" shows the agents that stopped for Robert: to answer
+ * them, or to review and close them.
+ */
 export const PRESETS = {
   all: ALL_STATUSES.filter((s) => s !== "silenced"),
   open: ["blocked", "working", "needs_you", "in_progress", "unsummarized"],
   done: ["done"],
   you: ["blocked", "needs_you"],
+  turn: ["blocked", "needs_you", "done"],
 } satisfies Record<string, Status[]>;
 export type Preset = keyof typeof PRESETS;
 

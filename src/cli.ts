@@ -54,7 +54,9 @@ export const USAGE = `Usage:
       match, with a resume command for each, in a table per day.
 
 Filters, as on the page and in GET /api/agents:
-  --show all|open|done|you     the page's presets; "you" is blocked and needs_you
+  --show all|open|done|you|turn
+                               the page's presets; "you" is blocked and needs_you,
+                               "turn" is blocked, needs_you, and done
   --status S,S,...             blocked, working, needs_you, in_progress, done, unsummarized,
                                silenced; only this flag shows silenced agents
   --machine NAME               a machine's label or ID

@@ -428,7 +428,7 @@ test("C-x k closes the tab, also from a text field, and says so when the browser
   expect(await js<number>("window.closes")).toBe(2);
 });
 
-test("1 to 4 switch the presets, and t d toggles the Done chip", async () => {
+test("1 to 5 switch the presets, and t d toggles the Done chip", async () => {
   const preset = () =>
     js<string | null>(
       `document.querySelector('#preset button[aria-pressed="true"]')?.dataset.preset ?? null`,
@@ -437,6 +437,7 @@ test("1 to 4 switch the presets, and t d toggles the Done chip", async () => {
     ["2", "open"],
     ["3", "done"],
     ["4", "you"],
+    ["5", "turn"],
     ["1", "all"],
   ];
   for (const [key, name] of presets) {
