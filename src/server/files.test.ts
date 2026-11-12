@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import {
+  mkdir,
   mkdtemp,
   readdir,
   readFile,
@@ -12,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Target } from "../herdr/client.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
-import { checkFiles, openBlock, openFile } from "./files.ts";
+import { checkFiles, listFiles, openBlock, openFile } from "./files.ts";
 import { Store } from "./state.ts";
 
 let dir: string;
@@ -188,4 +189,56 @@ test("POST /api/blocks/open writes the text to a read-only file, opens it with b
     if (runtimeDir === undefined) delete process.env.XDG_RUNTIME_DIR;
     else process.env.XDG_RUNTIME_DIR = runtimeDir;
   }
+});
+
+test("GET files lists the files in the agent's folder, and their folders, as git or find sees them", async () => {
+  // A git repository with a tracked, an untracked, and an ignored file.
+  const repo = join(dir, "repo");
+  await mkdir(join(repo, "src/page"), { recursive: true });
+  await mkdir(join(repo, "build"));
+  await writeFile(join(repo, ".gitignore"), "build/\n");
+  await writeFile(join(repo, "build/out.js"), "");
+  await writeFile(join(repo, "src/page/main.ts"), "");
+  await writeFile(join(repo, "README.md"), "");
+  await Bun.$`git -C ${repo} init -q && git -C ${repo} add src`.quiet();
+  // A folder outside git, with a hidden folder.
+  const plain = join(dir, "plain");
+  await mkdir(join(plain, ".cache"), { recursive: true });
+  await mkdir(join(plain, "a"));
+  await writeFile(join(plain, ".cache/x"), "");
+  await writeFile(join(plain, "a/b.txt"), "");
+
+  const store = new Store(7, targets);
+  const snapshot = (cwds: string[]) => ({
+    workspaces: [{ workspace_id: "w1", label: "alpha", number: 1 }],
+    tabs: [{ tab_id: "w1:t1", label: "1" }],
+    agents: cwds.map((cwd, i) => ({
+      pane_id: `w1:p${i + 1}`,
+      workspace_id: "w1",
+      tab_id: "w1:t1",
+      agent: "claude",
+      agent_status: "idle" as const,
+      state_change_seq: 1,
+      cwd,
+    })),
+  });
+  store.applySnapshot("local", snapshot([repo, plain, join(dir, "gone")]));
+  store.applySnapshot("m1", snapshot([plain]));
+  const list = async (machine: string, pane: string) => {
+    const res = await listFiles(
+      new Request("http://127.0.0.1/"),
+      { machine, pane },
+      store,
+      targets,
+    );
+    return [res.status, await res.json()];
+  };
+  expect(await list("storm", "w1:p1")).toEqual([
+    200,
+    [".gitignore", "README.md", "src/", "src/page/", "src/page/main.ts"],
+  ]);
+  expect(await list("storm", "w1:p2")).toEqual([200, ["a/", "a/b.txt"]]);
+  expect(await list("agent-1", "w1:p1")).toEqual([200, ["a/", "a/b.txt"]]);
+  expect(await list("storm", "w1:p3")).toEqual([200, []]);
+  expect((await list("storm", "w1:p9"))[0]).toBe(404);
 });

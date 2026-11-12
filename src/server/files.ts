@@ -2,15 +2,18 @@
 // check of the paths that the conversation page finds in its messages, and
 // the opening of a file with config.yaml's file-opener. A summary's files
 // come checked from src/ai/summary.ts. C-g on a conversation block opens the
-// block's text as a file with config.yaml's block-viewer.
+// block's text as a file with config.yaml's block-viewer. The prompt box's
+// completion of "@" lists the files in the agent's working directory.
 
 import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findFiles } from "../conversation/files.ts";
+import { runScript, shellQuote } from "../conversation/read.ts";
 import { errorMessage, type Target } from "../herdr/client.ts";
 import { sshTarget } from "../herdr/targets.ts";
 import { findMachine } from "../view/view.ts";
+import { findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
 import { editorCommand } from "./edit.ts";
 import { runOpener } from "./links.ts";
@@ -111,6 +114,60 @@ export async function openFile(
   const error = await runOpener([...command, file]);
   if (error) return errorResponse(502, `the opener failed: ${error}`);
   return Response.json({ file });
+}
+
+/** The most files that one listing reads. */
+const MAX_LISTED = 50_000;
+
+/**
+ * GET /api/agents/<machine>/<pane>/files: the files in the agent's working
+ * directory and below it, and their folders, as paths relative to it, for
+ * the completion of "@" in the prompt box. A folder's path ends with "/" and
+ * comes before its files. In a git repository, git lists the files and
+ * leaves out those that .gitignore names. Elsewhere, find lists them and
+ * leaves out hidden ones.
+ */
+export async function listFiles(
+  req: Request,
+  path: { machine: string; pane: string },
+  store: Store,
+  targets: Target[],
+): Promise<Response> {
+  if (req.method !== "GET") return errorResponse(405, "use GET");
+  const found = findAgent(path, store, targets);
+  if (!found) return errorResponse(404, "no such agent");
+  const { cwd } = found.agent.herdr;
+  if (!cwd) return Response.json([]);
+  // core.quotePath=false keeps a path with letters such as "é" as it is.
+  // lessismore: find stops after the first files in its walk, so in a large
+  // folder such as ~ the deeper ones of some subfolders are missing. Revisit
+  // when the completion misses files that Robert looks for.
+  const script = `cd ${shellQuote(cwd)} || exit 1
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  git -c core.quotePath=false ls-files --cached --others --exclude-standard
+else
+  find . -mindepth 1 -name '.*' -prune -o -type f -print | cut -c3-
+fi | head -n ${MAX_LISTED}
+`;
+  let output: string | null;
+  try {
+    output = await runScript(
+      script,
+      found.target.ssh,
+      req.signal,
+      "listing the files",
+    );
+  } catch (err) {
+    return errorResponse(502, errorMessage(err));
+  }
+  const paths = new Set<string>();
+  for (const file of (output ?? "").split("\n")) {
+    if (!file) continue;
+    for (let at = file.indexOf("/"); at > 0; at = file.indexOf("/", at + 1))
+      paths.add(file.slice(0, at + 1));
+    paths.add(file);
+  }
+  return Response.json([...paths]);
 }
 
 /** How long a block's file stays, for its viewer. */

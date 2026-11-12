@@ -11,7 +11,8 @@
 // insert a recommended reply at the cursor, as a paste does, and select it
 // (recommendReply()). C-r lists the prompts sent before in the palette, and
 // the picked one takes the place of the box's text (searchPrompts()).
-// A "/" or "$" in the box completes the agent's commands (command-menu.ts).
+// A "/" or "$" in the box completes the agent's commands, and an "@" the
+// files in its working directory (completion.ts).
 // A file pasted, dropped, or uploaded with the paperclip button goes into
 // the text as a placeholder at the cursor: "[Image #1]" for an image, as in
 // Claude Code and Codex, and "[File #2]" for any other file. It shows above
@@ -34,7 +35,6 @@ import type { PendingQuestion } from "../conversation/question.ts";
 import type { AgentStatus } from "../herdr/client.ts";
 import type { Answer } from "../server/answer.ts";
 import type { PromptHistory } from "../server/conversation.ts";
-import type { AgentCommand } from "../server/programs.ts";
 import {
   type Attachment,
   type Mark,
@@ -47,7 +47,7 @@ import {
 } from "../view/attachments.ts";
 import { age } from "../view/view.ts";
 import { renderAnsi } from "./ansi.ts";
-import { createCommandMenu } from "./command-menu.ts";
+import { createCompletion } from "./completion.ts";
 import { ICONS, iconButton } from "./html.ts";
 import { echo } from "./keyboard.ts";
 import { openPalette, paletteDialog } from "./palette.ts";
@@ -217,6 +217,14 @@ export async function post(
   } catch (err) {
     return err instanceof Error ? err.message : String(err);
   }
+}
+
+/** GETs the JSON reply. Throws with the server's error. */
+async function getJson<T>(url: string): Promise<T> {
+  const res = await fetch(url);
+  const reply = await res.json().catch(() => undefined);
+  if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
+  return reply;
 }
 
 /** POSTs a JSON body and returns the JSON reply. Throws with the server's error. */
@@ -590,16 +598,12 @@ export function createAgentPanel(options: {
   attachmentsChannel.addEventListener("message", (e) => {
     if (agent && e.data === agentKey()) void updateAttachments(agentKey());
   });
-  const commandMenu = createCommandMenu(promptBox, () => {
-    if (!agent) return null;
-    const url = agentUrl(agent.machine, agent.pane, "commands");
-    return fetch(url).then(async (res) => {
-      const reply = await res.json();
-      if (!res.ok) throw new Error(reply.error ?? `HTTP ${res.status}`);
-      return reply as AgentCommand[];
-    });
+  const completion = createCompletion(promptBox, {
+    commands: () =>
+      agent && getJson(agentUrl(agent.machine, agent.pane, "commands")),
+    files: () => agent && getJson(agentUrl(agent.machine, agent.pane, "files")),
   });
-  part("div.prompt-box").before(commandMenu.node);
+  part("div.prompt-box").before(completion.node);
   // The page's keys send on RET. On a touch screen, RET types a new line
   // instead, as in a phone's messaging apps, and the Send button sends: the
   // box keeps the key from the page's keys.
@@ -1360,7 +1364,7 @@ export function createAgentPanel(options: {
       given = 0;
       showAttachments(promptBox.value);
       if (agent) void updateAttachments(agentKey());
-      commandMenu.reset();
+      completion.reset();
       promptBox.readOnly = editing === agentKey();
       keysInput.value = "";
       screen.textContent = "";

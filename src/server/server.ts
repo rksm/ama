@@ -51,7 +51,7 @@ import {
   handleSubagentRequest,
 } from "./conversation.ts";
 import { handleEditRequest } from "./edit.ts";
-import { checkFiles, openBlock, openFile } from "./files.ts";
+import { checkFiles, listFiles, openBlock, openFile } from "./files.ts";
 import { openLink } from "./links.ts";
 import { follow } from "./live.ts";
 import { answerModels, switchModel } from "./models.ts";
@@ -286,7 +286,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/agents/:machine/:pane/subagents/:id/:action": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         handleSubagentRequest(req, req.params, store, targets, conversations),
-      // Bun picks these routes over the one above for /prompt, /answer, /reply, /stop, /rewind, /commands, /models, /model, /sessions, /resume, and /status.
+      // Bun picks these routes over the one above for /prompt, /answer, /reply, /stop, /rewind, /commands, /files, /models, /model, /sessions, /resume, and /status.
       "/api/agents/:machine/:pane/prompt": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
@@ -318,6 +318,9 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/agents/:machine/:pane/commands": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         answerCommands(req, server, req.params, store, targets, ask),
+      "/api/agents/:machine/:pane/files": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        listFiles(req, req.params, store, targets),
       "/api/agents/:machine/:pane/models": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         answerModels(req, server, req.params, store, targets, ask),

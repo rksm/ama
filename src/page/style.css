@@ -796,11 +796,12 @@ tr.group .error {
   border-color: var(--accent);
 }
 /*
- * The agent's commands that the word at the cursor matches (command-menu.ts),
- * right above the prompt box. It sits in the flow, since the panel and the
- * conversation page's dock scroll and would cut off a list that floats.
+ * The agent's commands or files that the word at the cursor matches
+ * (completion.ts), right above the prompt box. It sits in the flow, since
+ * the panel and the conversation page's dock scroll and would cut off a
+ * list that floats.
  */
-.agent-panel .command-menu {
+.agent-panel .completion {
   max-height: min(40vh, 300px);
   overflow: auto;
   margin-bottom: 4px;
@@ -811,7 +812,7 @@ tr.group .error {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
 }
-.agent-panel .command-menu [role="option"] {
+.agent-panel .completion [role="option"] {
   display: flex;
   gap: 12px;
   padding: 3px 6px;
@@ -819,13 +820,13 @@ tr.group .error {
   cursor: pointer;
   white-space: nowrap;
 }
-.agent-panel .command-menu [aria-selected="true"] {
+.agent-panel .completion [aria-selected="true"] {
   background: var(--selected-bg);
 }
-.agent-panel .command-menu .name {
+.agent-panel .completion .name {
   flex: none;
 }
-.agent-panel .command-menu .description {
+.agent-panel .completion .description {
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--muted);

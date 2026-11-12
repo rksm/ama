@@ -25,6 +25,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -488,7 +489,7 @@ test("the prompt box keeps its text over a reload and selects it, and a sent pro
 });
 
 test("a slash at the start of the prompt or after a space lists the agent's commands, and the list keeps its keys", async () => {
-  const menu = "#dock .command-menu";
+  const menu = "#dock .completion";
   const shown = () => js<boolean>(`!document.querySelector("${menu}").hidden`);
   const names = () =>
     js<string[]>(
@@ -538,6 +539,58 @@ test("a slash at the start of the prompt or after a space lists the agent's comm
       js<boolean>(`document.querySelector("#dock .send").ariaLabel === "Sent"`),
     "the check on Send",
   );
+});
+
+test("an @ lists the files and folders in the agent's folder, and a folder goes on with what it holds", async () => {
+  // A git repository of the test's own, so git lists the files in its order.
+  const folder = join(session.dir, "files");
+  mkdirSync(join(folder, "src", "page"), { recursive: true });
+  for (const file of ["notes.md", "src/main.ts", "src/page/main.ts"])
+    writeFileSync(join(folder, file), "");
+  await Bun.$`git -C ${folder} init -q`.quiet();
+  const filer = (
+    await herdr("workspace", "create", "--cwd", folder, "--label", "filer")
+  ).result.root_pane.pane_id;
+  await session.runStandIn(filer, "claude");
+  await waitFor(async () => {
+    const res = await fetch(new URL("api/agents", base));
+    const view = (await res.json()) as AgentsJson;
+    return view.groups.some((g) => g.agents.some((a) => a.pane === filer));
+  }, "the agent");
+  await load(new URL(`agents/local/${encodeURIComponent(filer)}`, base).href);
+  const box = "#dock textarea";
+  await waitFor(() => isFocused(box), "the focus in the box");
+  const menu = "#dock .completion";
+  const shown = () => js<boolean>(`!document.querySelector("${menu}").hidden`);
+  const names = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("${menu} .name")].map((n) => n.textContent)`,
+    );
+  const prompt = () => js<string>(`document.querySelector("${box}").value`);
+  const listed = (expected: string[]) =>
+    waitFor(
+      async () => JSON.stringify(await names()) === JSON.stringify(expected),
+      `the list ${expected.join(", ")}`,
+    );
+
+  // A file's own name comes first, and then the one in fewer folders.
+  await type("see @main");
+  await listed(["@src/main.ts", "@src/page/main.ts"]);
+  await press("TAB");
+  expect(await prompt()).toBe("see @src/main.ts ");
+  expect(await shown()).toBe(false);
+  // A folder goes in without a space, and the list shows what it holds.
+  await type("@pa");
+  await listed(["@src/page/", "@src/page/main.ts"]);
+  await press("TAB");
+  expect(await prompt()).toBe("see @src/main.ts @src/page/");
+  await listed(["@src/page/main.ts"]);
+  await press("RET");
+  expect(await prompt()).toBe("see @src/main.ts @src/page/main.ts ");
+  // The files load again each time the list opens, so a new one shows.
+  writeFileSync(join(folder, "src", "new.ts"), "");
+  await type("@new");
+  await listed(["@src/new.ts"]);
 });
 
 test("C-c C-r and the button above Send insert a recommended reply at the cursor and select it", async () => {
