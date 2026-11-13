@@ -118,7 +118,7 @@ export interface AgentPath {
 }
 
 const MAX_KEYS = 20;
-const MAX_LABEL_LENGTH = 100;
+export const MAX_LABEL_LENGTH = 100;
 
 /** Handles one request. The caller has checked its Host header. */
 export async function handleAgentRequest(
@@ -562,8 +562,8 @@ export async function startAgent(
   return { workspace: created.workspace, pane: created.pane };
 }
 
-/** A name from the Start dialog's field, or none. */
-function isLabel(label: unknown): label is string | undefined {
+/** A name from a dialog's field, such as a new tab's, or none. */
+export function isLabel(label: unknown): label is string | undefined {
   return (
     label === undefined ||
     (typeof label === "string" &&

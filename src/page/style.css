@@ -810,7 +810,8 @@ tr.group .error {
 }
 /* The prompt form and the answer view of agent-panel.ts, in the overview's panel and on the conversation page. */
 .agent-panel input,
-#start-dialog input {
+#start-dialog input,
+#fork-dialog input {
   font: inherit;
   color: var(--text);
   background: var(--surface-2);
@@ -1184,7 +1185,8 @@ tr.group .error {
 .modal::backdrop {
   background: rgb(0 0 0 / 0.4);
 }
-#start-dialog input {
+#start-dialog input,
+#fork-dialog input {
   display: block;
   width: 100%;
   margin: 4px 0 8px;

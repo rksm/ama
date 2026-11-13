@@ -13,8 +13,8 @@ The screen readers, key sequences, and transcript parsers match these versions. 
 
 | Harness     | Kind     | Checked against                                                     | Date       |
 |-------------|----------|---------------------------------------------------------------------|------------|
-| Claude Code | `claude` | 2.1.318, and 2.1.321 for `/resume`                                  | 2026-11-10 |
-| Codex       | `codex`  | 0.166.0, and 0.167.0 for the dialogs, the async questions, and `/resume` | 2026-11-10 |
+| Claude Code | `claude` | 2.1.318, 2.1.321 for `/resume`, and 2.1.323 for the fork            | 2026-11-13 |
+| Codex       | `codex`  | 0.166.0, 0.167.0 for the dialogs, the async questions, and `/resume`, and 0.167.2 for the fork | 2026-11-13 |
 | Pi          | `pi`     | 1.5.0                                                               | 2026-11-07 |
 | Grok        | `grok`   | 1.0, transcripts only                                               | 2026-11-03 |
 
@@ -92,6 +92,7 @@ The column "Other" stands for any other agent kind that Herdr knows. It shows th
 | Complete files after `@` in the prompt box     | yes    | yes     | yes         | yes         | yes         | `listFiles` in `src/server/files.ts`, `completion.ts`         |
 | Switch the model and effort                    | yes    | yes     | yes         | no          | no          | `programs.ts`, `switchCommands` in `src/server/models.ts`     |
 | Resume another conversation                    | yes    | yes     | no          | no          | no          | `src/server/sessions.ts`, `src/page/resume.ts`                |
+| Fork into a new tab (`F`)                      | yes    | yes     | not checked | no          | no          | `SESSION_ARGS` in `src/server/closed.ts`, `src/server/fork.ts`, `src/page/fork-dialog.ts`, `agent-commands` |
 | Stop a turn                                    | yes    | yes     | yes         | no          | no          | `stopAgent` in `src/server/rewind.ts`, `src/server/screen.ts` |
 | Rewind to a prompt                             | yes    | yes     | yes         | no          | no          | `MENUS` in `rewind.ts`, `screen.ts`                           |
 | Restore files on a rewind                      | yes    | n/a     | n/a         | no          | no          | `pick` in `rewind.ts`                                         |
@@ -104,8 +105,8 @@ The column "Other" stands for any other agent kind that Herdr knows. It shows th
 | Start a new agent                              | yes    | yes     | yes         | no          | no          | `agent-commands` in `src/server/config.ts`, `actions.ts`, the Start dialog in `src/page/index.html` |
 | Focus and close                                | yes    | yes     | yes         | yes         | yes         | `actions.ts`                                                  |
 | Close and clean up                             | yes    | not checked | not checked | not checked | not checked | `handleAgentRequest` in `actions.ts`, `src/server/cleanup.ts` |
-| Resume command of a closed agent               | yes    | yes     | yes         | yes         | no          | `RESUME` in `src/server/closed.ts`                            |
-| Resume a closed agent in Herdr                 | yes    | yes     | not checked | no          | no          | `resumeLine` and `resumeClosed` in `closed.ts`, `agent-commands` |
+| Resume command of a closed agent               | yes    | yes     | yes         | yes         | no          | `SESSION_ARGS` in `src/server/closed.ts`                      |
+| Resume a closed agent in Herdr                 | yes    | yes     | not checked | no          | no          | `sessionLine` and `resumeClosed` in `closed.ts`, `agent-commands` |
 | Read a closed agent's conversation             | yes    | yes     | yes         | yes         | no          | `closed.ts`, `deletedTranscripts`                             |
 
 - Images: the server pastes each image's path alone, for every harness. Claude and Codex turn such a paste into an attached image. Codex does so only when the paste holds nothing else. Claude drops an Enter while it reads the image, so the server waits 1 s after each path (`IMAGE_PAUSE_MS`). Pi keeps the path as text, and its model reads the file if it chooses to. Text next to a path gets a space, for Pi. Files other than images go into the text as paths for every agent. See `docs/images.org`.
@@ -113,6 +114,7 @@ The column "Other" stands for any other agent kind that Herdr knows. It shows th
 - Completion: the server asks the agent's program for its commands. Claude answers its SDK `initialize`, Codex's `app-server` its `skills/list`, which the prompt takes after `$`, and Pi's RPC mode its `get_commands`. A table per program in `programs.ts` adds the built-in commands that the answers leave out.
 - Model switch: Claude saves the switch as its default for new sessions. Codex lists only the models that are not hidden. Pi takes only the models of `enabledModels` in its `settings.json`, when that names any.
 - Resume: sending `/resume` alone, or `R`, lists the conversations of the agent's folder in the palette, and a pick types `/resume <id>`. The server reads Claude's list from `~/.claude/projects/<folder name>/`, and asks Codex's `app-server` for `thread/list`. Herdr's Claude hook reports the resumed session at once. Codex runs its hooks only when a turn starts, so the server reports a resumed Codex session to Herdr itself (`reportSession` in `src/herdr/client.ts`). Pi has a `/resume` too, which the panel sends to Pi as typed.
+- Fork: the server starts the program's own fork from the command line in a new tab: `claude --resume <id> --fork-session`, `codex fork <id>`, or `pi --fork <path>`, after the `agent-commands` line. Grok has `--resume <id> --fork-session` too, but `agent-commands` has no grok line. Herdr learns a forked Codex agent's session only with its first prompt.
 - Stop: one `Esc`. When the program's prompt box then shows text, a `C-c` empties it, and the text moves into the dashboard's box. Claude sends the prompts that came during the turn after a stop. Codex and Pi put them back into their box. For Grok and Other the page shows the Stop button, and the server answers 409.
 - Rewind: Claude's `/rewind`, Codex's `Esc Esc`, and Pi's `/tree` with `C-u`. Codex refuses a steer (`codexRefusal` in `screen.ts`), and Pi asks whether to summarize the branch. `docs/rewind.org` holds the details. The page's own list of harnesses with Rewind is `REWINDS` in `src/page/conversation.ts`.
 - Choice questions: Claude's `AskUserQuestion`, with multi-select and previews. Codex's `request_user_input`, and its `request_user_input_async`, which does not wait and often has no options: the form then shows a text field alone. Pi's `questionnaire` extension. The overview's row shows the question too. See `docs/questions.org`.
@@ -160,7 +162,7 @@ Some support needs code outside this repo:
 The rows above are the features that a new harness can get. Add them in this order, since the later ones build on the earlier ones:
 
 1. Add the transcript lookup to `idPaths` and `findTranscript` in `src/conversation/read.ts`. Write a parser `src/conversation/<harness>.ts` with fixtures, and add it to `PARSERS`. Give it `usage` items for the context. This brings the conversation page, last activity, the summaries' excerpt, and the closed agent's page.
-2. Add the resume command to `RESUME` in `src/server/closed.ts`.
+2. Add the resume and fork arguments to `SESSION_ARGS` in `src/server/closed.ts`.
 3. Add the subagents: `findSubagent` and `subagentBase` in `read.ts`, and a format in `src/conversation/subagents.ts`.
 4. Add the model and effort lines to `FORMATS` in `src/conversation/model.ts`.
 5. Add an ask to `PROBES` in `src/server/programs.ts`. That adds the harness to the `Program` type, and `just check` then names the tables that need an entry: the screen readers and `DIALOGS` in `src/server/screen.ts`, `MENUS` in `src/server/rewind.ts`, and `switchCommands` in `src/server/models.ts`. Record the screens as fixtures in `src/server/fixtures/screens/`. Add the harness to `REWINDS` in `src/page/conversation.ts` by hand.

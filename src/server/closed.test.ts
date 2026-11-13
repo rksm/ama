@@ -24,7 +24,7 @@ import {
   deletedTranscripts,
   loadClosed,
   resumeCommand,
-  resumeLine,
+  sessionLine,
 } from "./closed.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
 import type { ConversationReader } from "./conversation.ts";
@@ -372,9 +372,10 @@ test("the resume command changes to the directory and resumes the session", () =
 test("the resume line is config.yaml's command line with the resume arguments", () => {
   const commands = { claude: "cl", codex: "cx --yolo", pi: "pi" };
   const line = (agent: string, value: string, cwd?: string) =>
-    resumeLine(
+    sessionLine(
       { ...entry().herdr, agent_session: session(agent, value), cwd },
       commands,
+      "resume",
     );
   expect(line("claude", "1a2b", "/tmp")).toBe("cl --resume '1a2b'");
   expect(line("codex", "019a", "/tmp")).toBe("cx --yolo resume '019a'");

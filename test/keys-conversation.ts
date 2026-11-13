@@ -208,6 +208,12 @@ beforeAll(async () => {
   workspace = created.workspace.workspace_id;
   // Herdr takes a reported session only for an agent it knows, such as claude.
   await session.runStandIn(pane, "claude");
+  // The Fork check starts config.yaml's claude line. This one runs the
+  // stand-in, which ignores the fork arguments, so no real agent starts.
+  await Bun.write(
+    join(session.dir, "config.yaml"),
+    `agent-commands:\n  claude: exec bash ${join(session.dir, "claude.sh")}\n`,
+  );
   dashboard = await startTestDashboard(session);
   base = dashboard.url.href;
   page = new URL(`agents/local/${encodeURIComponent(pane)}`, base).href;
@@ -2531,6 +2537,51 @@ test("↓, ↑, C-n, and C-p move the focus over the list of subagents, and the 
 // Closing. Runs last: y closes the stand-in, which the other checks use.
 
 // K only asks: a confirmed cleanup would prompt the stand-in and call Codex.
+test("F asks for a tab name, forks the agent into a new tab of its workspace, and opens the new agent's conversation", async () => {
+  type Tab = { tab_id: string; label: string };
+  const tabs = async () =>
+    (await herdr("tab", "list", "--workspace", workspace)).result.tabs as Tab[];
+  const [own] = await tabs();
+  await press("F");
+  await until(`document.getElementById("fork-dialog").open`);
+  expect(await text("#fork-where")).toContain(`"chat"`);
+  // The name is selected, so typing replaces it.
+  expect(await js<string>(`document.getElementById("fork-tab").value`)).toBe(
+    `${own?.label} fork`,
+  );
+  expect(await js<string>("document.activeElement.id")).toBe("fork-tab");
+  await press("C-g");
+  expect(await isOpen("fork-dialog")).toBe(false);
+  expect((await tabs()).length).toBe(1);
+
+  await press("F");
+  await until(`document.getElementById("fork-dialog").open`);
+  await type("branch");
+  await press("RET");
+  // Herdr may take several seconds to see the stand-in.
+  await waitFor(
+    () => js<boolean>(`location.href !== ${JSON.stringify(page)}`),
+    "the conversation page of the fork",
+    30_000,
+  );
+  const fork = decodeURIComponent(
+    (await js<string>("location.pathname")).split("/")[3] ?? "",
+  );
+  expect(fork).toStartWith(`${workspace}:`);
+  expect(fork).not.toBe(pane);
+  const branch = (await tabs()).find((t) => t.label === "branch");
+  expect(branch).toBeDefined();
+  // Herdr's view moved to the fork's tab.
+  const shown = (await herdr("pane", "get", fork)).result.pane as {
+    tab_id: string;
+    focused: boolean;
+  };
+  expect([shown.tab_id, shown.focused]).toEqual([branch?.tab_id ?? "", true]);
+
+  // The other checks expect the one stand-in.
+  await herdr("pane", "close", fork);
+}, 45_000);
+
 test("K and k ask before they close the agent, n cancels, and y closes it and returns to its workspace", async () => {
   // A second agent keeps the workspace open after the close.
   const other = (

@@ -260,52 +260,101 @@ function isClosedEntry(value: unknown): value is ClosedEntry {
 // ---------------------------------------------------------------------------
 // Resuming, and the transcript check
 
-/** The arguments after each program's name that resume a session. */
-const RESUME = new Map([
-  ["claude", "--resume"],
-  ["codex", "resume"],
-  ["pi", "--session"],
-  ["grok", "--resume"],
+/**
+ * What each program takes after its name to resume a session, and to fork
+ * it: to copy it into a new session that the program then runs.
+ */
+const SESSION_ARGS = new Map<
+  string,
+  Record<"resume" | "fork", (id: string) => string>
+>([
+  [
+    "claude",
+    {
+      resume: (id) => `--resume ${id}`,
+      fork: (id) => `--resume ${id} --fork-session`,
+    },
+  ],
+  ["codex", { resume: (id) => `resume ${id}`, fork: (id) => `fork ${id}` }],
+  ["pi", { resume: (id) => `--session ${id}`, fork: (id) => `--fork ${id}` }],
+  [
+    "grok",
+    {
+      resume: (id) => `--resume ${id}`,
+      fork: (id) => `--resume ${id} --fork-session`,
+    },
+  ],
 ]);
 
-/** The program and its resume arguments, or null for an agent without a session or of another program. */
-function resumeArgs(herdr: HerdrAgent): { agent: string; args: string } | null {
+/** The program and its arguments for the agent's session, or null for an agent without a session or of another program. */
+function sessionArgs(
+  herdr: HerdrAgent,
+  how: "resume" | "fork",
+): { agent: string; args: string } | null {
   const session = herdr.agent_session;
-  const args = session && RESUME.get(session.agent);
+  const args = session && SESSION_ARGS.get(session.agent);
   if (!session || !args) return null;
-  return { agent: session.agent, args: `${args} ${shellQuote(session.value)}` };
+  return { agent: session.agent, args: args[how](shellQuote(session.value)) };
 }
 
 /** A shell command that changes to the agent's directory and resumes its session, or null. */
 export function resumeCommand(herdr: HerdrAgent): string | null {
-  const resume = resumeArgs(herdr);
+  const resume = sessionArgs(herdr, "resume");
   if (!resume) return null;
   const command = `${resume.agent} ${resume.args}`;
   return herdr.cwd ? `cd ${shellQuote(herdr.cwd)} && ${command}` : command;
 }
 
 /**
- * The line that Resume types into a new shell in the agent's directory:
- * config.yaml's agent-commands line for its program, so Robert's own flags
- * apply, with the resume arguments. Null without a directory, or for a
- * program that agent-commands lacks, such as grok.
+ * The line that resumes or forks the agent's session, typed into a new
+ * shell in the agent's directory: config.yaml's agent-commands line for its
+ * program, so Robert's own flags apply, with the session arguments. Null
+ * without a directory, or for a program that agent-commands lacks, such as
+ * grok.
  */
-export function resumeLine(
+export function sessionLine(
   herdr: HerdrAgent,
   commands: Config["agentCommands"],
+  how: "resume" | "fork",
 ): string | null {
-  const resume = resumeArgs(herdr);
-  if (!resume || !herdr.cwd || !Object.hasOwn(commands, resume.agent))
+  const session = sessionArgs(herdr, how);
+  if (!session || !herdr.cwd || !Object.hasOwn(commands, session.agent))
     return null;
-  return `${commands[resume.agent as keyof typeof commands]} ${resume.args}`;
+  return `${commands[session.agent as keyof typeof commands]} ${session.args}`;
 }
 
-/** How long Resume waits for Herdr to list the agent that it started. */
-const RESUME_WAIT_MS = 30_000;
+/** How long a start waits for Herdr to list the agent that it started. */
+const LISTED_WAIT_MS = 30_000;
+
+/**
+ * Starts an agent with startAgent, and waits until Herdr lists it, so that
+ * its conversation page finds it. Answers where it runs, with the page's
+ * path as `conversation`.
+ */
+export async function startListed(
+  client: ActionClient,
+  store: Store,
+  target: Target,
+  where: Parameters<typeof startAgent>[2],
+  cwd: string,
+  tabLabel: string | null,
+  line: string,
+): Promise<{ workspace: string; pane: string; conversation: string }> {
+  const started = await startAgent(client, target, where, cwd, tabLabel, line);
+  if (!(await listed(store, target.id, started.pane, LISTED_WAIT_MS))) {
+    throw new Error(
+      `the line runs in pane ${started.pane} on ${target.label}, but Herdr listed no agent there within ${LISTED_WAIT_MS / 1000} s`,
+    );
+  }
+  return {
+    ...started,
+    conversation: `/agents/${encodeURIComponent(target.label)}/${encodeURIComponent(started.pane)}`,
+  };
+}
 
 /**
  * POST /api/closed/<id>/resume: starts the closed agent again, in its
- * directory, with resumeLine. It goes into a new tab of the tab's old name,
+ * directory, with sessionLine. It goes into a new tab of the tab's old name,
  * in the first workspace of the old name on its machine, or in a new
  * workspace of that name at the end of Herdr's sidebar. The answer waits
  * until Herdr lists the new agent, so that its conversation page finds it:
@@ -328,7 +377,7 @@ export async function resumeClosed(
   if (!target)
     return errorResponse(404, `the dashboard no longer lists ${entry.machine}`);
   const { herdr, workspaceLabel, tabLabel } = entry;
-  const line = resumeLine(herdr, store.getConfig().agentCommands);
+  const line = sessionLine(herdr, store.getConfig().agentCommands, "resume");
   if (!line || !herdr.cwd)
     return errorResponse(409, "the dashboard cannot resume this agent");
   let cwd: string | null;
@@ -346,8 +395,9 @@ export async function resumeClosed(
       workspaceLabel === null
         ? undefined
         : workspaces.find((w) => w.label === workspaceLabel);
-    const started = await startAgent(
+    return startListed(
       client,
+      store,
       target,
       workspace
         ? { workspace: workspace.workspace_id }
@@ -356,15 +406,6 @@ export async function resumeClosed(
       tabLabel,
       line,
     );
-    if (!(await listed(store, target.id, started.pane, RESUME_WAIT_MS))) {
-      throw new Error(
-        `the resume line runs in pane ${started.pane} on ${target.label}, but Herdr listed no agent there within ${RESUME_WAIT_MS / 1000} s`,
-      );
-    }
-    return {
-      ...started,
-      conversation: `/agents/${encodeURIComponent(target.label)}/${encodeURIComponent(started.pane)}`,
-    };
   });
 }
 
@@ -588,7 +629,7 @@ async function entriesJson(
       resumable:
         !gone &&
         target !== undefined &&
-        resumeLine(herdr, store.getConfig().agentCommands) !== null,
+        sessionLine(herdr, store.getConfig().agentCommands, "resume") !== null,
       // The conversation routes read only on a machine the dashboard lists.
       conversation:
         !gone && target && readsTranscript(herdr)

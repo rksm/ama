@@ -221,6 +221,17 @@ export const RESUME = {
 } as const;
 
 /**
+ * Forks the agent into a new tab of its workspace, after the Fork dialog
+ * (fork-dialog.ts), and opens the new agent's conversation page. The
+ * overview and the conversation page bind it.
+ */
+export const FORK = {
+  name: "fork",
+  label: "Fork the agent into a new tab",
+  keys: ["F"],
+} as const;
+
+/**
  * Opens the Recently closed page. The overview and the conversation page
  * bind it, without default keys: config.yaml's keys section can give it some.
  */
@@ -409,6 +420,7 @@ export const OVERVIEW = [
       CLOSE_AND_CLEANUP,
       STOP,
       RESUME,
+      FORK,
       { name: "copy-pane", label: "Copy the pane ID", keys: ["w p"] },
       { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
       {
@@ -662,6 +674,7 @@ export const CONVERSATION = [
         keys: ["e"],
       },
       RESUME,
+      FORK,
       EDIT_LABELS,
       CLOSE,
       CLOSE_AND_CLEANUP,

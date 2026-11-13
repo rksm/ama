@@ -80,6 +80,7 @@ import {
   cancelCleanup,
   closeDialogKey,
 } from "./close-dialog.ts";
+import { askFork, forkDialogKey } from "./fork-dialog.ts";
 import { CLEANUP_TITLE, cleanupLabel, labelHue, UNREAD_TITLE } from "./html.ts";
 import {
   bindKeys,
@@ -2159,6 +2160,18 @@ const RUN: Run<typeof CONVERSATION> = {
       echo("Only a live agent's page resumes a conversation");
     else resumeCommand(machine, pane, agent.herdr.agent);
   },
+  fork: () => {
+    const message = gone ? null : agentMessage;
+    if (readOnly || !message?.agent)
+      echo("Only a live agent's page forks its agent");
+    else
+      askFork(
+        machine,
+        message.agent.herdr,
+        message.tab,
+        `In workspace "${message.workspace}" on ${message.machine}.`,
+      );
+  },
   close: () => closeAgent("close"),
   "close-and-cleanup": () => closeAgent("cleanup"),
   send: () => agentPanel.send(),
@@ -2181,9 +2194,9 @@ startKeys({
   items: BLOCKS,
   panel: byId("dock"),
   // The Rewind dialog and the Close dialog: y confirms, n and C-g cancel,
-  // as ESC does.
+  // as ESC does. The Fork dialog: C-g cancels.
   dialogKey: (name) => {
-    if (!rewindDialog.open) return closeDialogKey(name);
+    if (!rewindDialog.open) return forkDialogKey(name) || closeDialogKey(name);
     const answer =
       name === "y" ? "rewind" : name === "n" || name === "C-g" ? "cancel" : "";
     if (answer) rewindDialog.close(answer);

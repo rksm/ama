@@ -57,6 +57,7 @@ import {
 import { soloChip, toggleGroup } from "./clicks.ts";
 import { askClose, cancelCleanup, closeDialogKey } from "./close-dialog.ts";
 import { type CompletionSettings, DEFAULT_COMPLETION } from "./completion.ts";
+import { askFork, forkDialogKey } from "./fork-dialog.ts";
 import {
   badge,
   CLEANUP_TITLE,
@@ -1515,6 +1516,15 @@ const RUN: Run<typeof OVERVIEW> = {
     if (byId("panel").contains(document.activeElement)) agentPanel.stop();
     else withAgent((r) => stopAgent(r.target.id, r.agent.herdr.pane_id));
   },
+  fork: () =>
+    withAgent((r) =>
+      askFork(
+        r.target.id,
+        r.agent.herdr,
+        r.agent.tabLabel,
+        `In workspace "${r.workspaceLabel}" on ${r.target.label}.`,
+      ),
+    ),
   resume: () =>
     withAgent((r) =>
       resumeCommand(r.target.id, r.agent.herdr.pane_id, r.agent.herdr.agent),
@@ -1699,7 +1709,8 @@ startKeys({
   },
   // The Start dialog: an agent button's key presses it, but not in a text
   // field, where letters type. C-g cancels.
-  // The Close dialog: y confirms, n and C-g cancel.
+  // The Close dialog: y confirms, n and C-g cancel. The Fork dialog: C-g
+  // cancels.
   dialogKey: (name) => {
     if (startDialog.open) {
       const typing = document.activeElement instanceof HTMLInputElement;
@@ -1712,7 +1723,7 @@ startKeys({
       else if (name === "C-g") startDialog.close();
       return !!button || name === "C-g";
     }
-    return closeDialogKey(name);
+    return forkDialogKey(name) || closeDialogKey(name);
   },
   paletteEntries,
   helpNote:
