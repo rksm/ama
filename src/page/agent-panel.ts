@@ -235,8 +235,8 @@ export async function post(
 }
 
 /** GETs the JSON reply. Throws with the server's error. */
-async function getJson<T>(url: string): Promise<T> {
-  const res = await fetch(url);
+async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(url, { signal });
   const reply = await res.json().catch(() => undefined);
   if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
   return reply;
@@ -632,18 +632,23 @@ export function createAgentPanel(options: {
   });
   /** The newest page of the agent's conversation, on the overview, which loads none of its own. */
   let pageEntries: readonly Entry[] = [];
+  /** The load of that page. Another agent's ends it, so stepping with M-n leaves no reads behind. */
+  let pageLoad = new AbortController();
   /**
    * Loads that page, each time the prompt box gets the focus or shows
    * another agent with the focus, as on M-n.
    */
   function loadPage(): void {
+    pageLoad.abort();
     if (options.entries || !agent) return;
-    const key = agentKey();
+    const load = new AbortController();
+    pageLoad = load;
     getJson<OlderPage>(
       agentUrl(agent.machine, agent.pane, "conversation"),
+      load.signal,
     ).then(
       (page) => {
-        if (agentKey() === key) pageEntries = page.entries;
+        if (!load.signal.aborted) pageEntries = page.entries;
       },
       // Without a transcript, the words come from the draft alone.
       () => {},
@@ -1427,6 +1432,7 @@ export function createAgentPanel(options: {
       if (agent) void updateAttachments(agentKey());
       completion.reset();
       pageEntries = [];
+      pageLoad.abort();
       if (document.activeElement === promptBox) loadPage();
       promptBox.readOnly = editing === agentKey();
       keysInput.value = "";

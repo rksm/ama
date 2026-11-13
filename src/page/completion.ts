@@ -80,7 +80,8 @@ export function completionWord(
 const WORDS = /[\p{L}\p{N}_]+(?:[-./][\p{L}\p{N}_]+)*/gu;
 /** The part of a word before the cursor. While Robert types, it may end in a dash, a dot, or a slash. */
 const WORD_BEFORE = /[\p{L}\p{N}_][\p{L}\p{N}_\-./]*$/u;
-const WORD_AFTER = /^[\p{L}\p{N}_\-./]*/u;
+/** The part of a word after the cursor. It ends as a word does, so a pick keeps a sentence's period. */
+const WORD_AFTER = /^[\p{L}\p{N}_]*(?:[-./][\p{L}\p{N}_]+)*/u;
 /** A symbol: the text of inline code on one line. */
 const SYMBOLS = /`([^`\n]+)`/g;
 
@@ -168,10 +169,10 @@ export function recentMessages(
 
 /**
  * The ghost text at the cursor: the rest of the newest word that starts with
- * the typed letters, in any case, or after an open backtick the rest of the
- * newest symbol that starts with the typed text, and the closing backtick.
- * The typed letters stay as they are. A use that followed the same word as
- * the typed one comes first. Null unless the cursor ends its line, so that
+ * the typed letters, apart from the case of the first one, or after an open
+ * backtick the rest of the newest symbol that starts with the typed text,
+ * and the closing backtick. The typed letters stay as they are. A use that
+ * followed the same word as the typed one comes first. Null unless the cursor ends its line, so that
  * the ghost text covers no text, and unless enough is typed and the rest is
  * long enough. `uses` leaves out the typed word itself.
  */
@@ -185,20 +186,47 @@ export function ghostText(
   const spot = wordAt(text, cursor);
   const least = spot.symbol ? settings.minSymbolLength : settings.minWordLength;
   if (spot.typed.length < least) return null;
-  // Prose capitalizes the first word of a sentence, so words match in any
-  // case. Code does not, so symbols match as typed.
-  const fold = (s: string) => (spot.symbol ? s : s.toLowerCase());
-  const typed = fold(spot.typed);
+  // Prose capitalizes the first word of a sentence, so a word's first
+  // letter matches in either case. Code does not, so symbols match as typed.
+  const { typed } = spot;
   const fits = (use: Use) =>
     use.symbol === spot.symbol &&
     use.text.length - typed.length >= settings.minGhostLength &&
-    fold(use.text).startsWith(typed);
+    (spot.symbol
+      ? use.text.startsWith(typed)
+      : use.text.slice(0, 1).toLowerCase() ===
+          typed.slice(0, 1).toLowerCase() &&
+        use.text.slice(1).startsWith(typed.slice(1)));
   const after = text.slice(0, spot.start).match(WORDS)?.at(-1)?.toLowerCase();
   const best =
     uses.find((use) => fits(use) && use.after === after) ?? uses.find(fits);
   if (!best) return null;
   const rest = best.text.slice(typed.length);
   return spot.symbol ? `${rest}\`` : rest;
+}
+
+/**
+ * What a pick from the list puts in place of the typed word. A command and a
+ * file get a space after them, and a folder none, so that the list goes on
+ * with what the folder holds. A word goes in as listed, with a capital first
+ * letter where Robert typed one, as at the start of a sentence. A symbol gets
+ * its closing backtick, unless `next`, the character after the word, is one.
+ */
+export function pickText(
+  source: Spot["source"],
+  typed: string,
+  name: string,
+  next: string | undefined,
+): string {
+  if (source === "symbols") return next === "`" ? name : `${name}\``;
+  if (source === "words") {
+    const first = typed.slice(0, 1);
+    const capital = first !== first.toLowerCase();
+    return capital && name.slice(0, 1) === first.toLowerCase()
+      ? first + name.slice(1)
+      : name;
+  }
+  return name.endsWith("/") ? name : `${name} `;
 }
 
 /**
@@ -294,7 +322,7 @@ interface Source {
 }
 
 /** The word that the list completes, and where its entries come from. */
-interface Spot {
+export interface Spot {
   start: number;
   end: number;
   /** The typed word, with its sigil. A selected entry may already name it. */
@@ -485,48 +513,21 @@ export function createCompletion(options: {
     }
   }
 
-  /**
-   * Puts the selected entry in place of the word. A command and a file get a
-   * space after them, and a folder none, so the list goes on with what the
-   * folder holds. A symbol gets its closing backtick, unless one follows.
-   */
+  /** Puts the selected entry in place of the word (pickText). */
   function complete(spot: Spot): void {
     const entry = shown[selected];
     if (!entry) {
       close();
       return;
     }
-    const { name } = entry;
-    let text: string;
-    if (spot.source === "symbols")
-      text = box.value[spot.end] === "`" ? name : `${name}\``;
-    else if (spot.source === "words")
-      // The typed letters stay, as with ghost text, such as the capital at
-      // the start of a sentence.
-      text = name.toLowerCase().startsWith(spot.word.toLowerCase())
-        ? spot.word + name.slice(spot.word.length)
-        : name;
-    else text = name.endsWith("/") ? name : `${name} `;
+    const next = box.value[spot.end];
+    const text = pickText(spot.source, spot.word, entry.name, next);
     // The list of words closes after a pick, though the word goes on.
     wordsFrom = null;
     box.setSelectionRange(spot.start, spot.end);
     // insertText keeps the box's undo history and sends the input event
     // that OverType redraws on, and that updates the list.
     document.execCommand("insertText", false, text);
-  }
-
-  /** The ghost text at the cursor, or null. */
-  function ghost(): string | null {
-    const cursor = box.selectionStart;
-    if (cursor !== typedTo || cursor !== box.selectionEnd) typedTo = -1;
-    const shows =
-      settings().ghost &&
-      node.hidden &&
-      document.activeElement === box &&
-      typedTo !== -1;
-    if (!shows) return null;
-    const spot = wordAt(box.value, cursor);
-    return ghostText(box.value, cursor, uses(spot), settings());
   }
 
   function hideGhost(): void {
@@ -608,14 +609,24 @@ export function createCompletion(options: {
     },
     drawGhost() {
       hideGhost();
-      const rest = ghost();
+      const cursor = box.selectionStart;
+      // A move of the cursor ends the typing that ghost text follows.
+      if (cursor !== typedTo || cursor !== box.selectionEnd) typedTo = -1;
+      const shows =
+        settings().ghost &&
+        node.hidden &&
+        document.activeElement === box &&
+        typedTo !== -1;
+      if (!shows) return;
+      const spot = wordAt(box.value, cursor);
+      const rest = ghostText(box.value, cursor, uses(spot), settings());
       if (rest === null) return;
       // The layer repeats the box's text up to the cursor unseen, as the
       // textarea lays it out, so the ghost text starts at the cursor. It
       // floats over OverType's own copy and scrolls with it (style.css).
       const layer = document.createElement("span");
       layer.className = "ghost-layer";
-      layer.append(box.value.slice(0, box.selectionStart));
+      layer.append(box.value.slice(0, cursor));
       preview.append(layer);
       // Ghost text that does not fit on the cursor's line would wrap, or
       // take the typed letters along to the next line, and cover the text

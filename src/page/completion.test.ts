@@ -7,6 +7,7 @@ import {
   fileEntry,
   ghostText,
   matching,
+  pickText,
   recentMessages,
   wordAt,
   wordUses,
@@ -156,6 +157,11 @@ test("A word at the cursor runs over letters, digits, and underscores, and inner
     typed: "src/ser",
     symbol: false,
   });
+  // A period or a dash at its end is no part of it.
+  expect(wordAt("Run the tes.", 11).end).toBe(11);
+  expect(wordAt("Wait for pro...", 12).end).toBe(12);
+  // A dot or a slash that joins two parts is.
+  expect(wordAt("see src/main.ts", 7).end).toBe(15);
   // After a space, the word is empty.
   expect(wordAt("done. ", 6)).toEqual({
     start: 6,
@@ -233,8 +239,13 @@ test("Ghost text offers the rest of the newest word that starts with the typed l
   expect(ghost("unm", messages)).toBe("erged");
   expect(ghost("unme", messages)).toBe("rged");
   expect(ghost("unmea", messages)).toBe("sured");
-  // In any case, and the typed letters stay.
+  // The first letter in either case, and the typed letters stay.
   expect(ghost("So Unmea", messages)).toBe("sured");
+  expect(ghost("the unme", ["Unmerged."])).toBe("rged");
+  // The other letters only as the word has them, so no mixed case comes out.
+  expect(ghost("brie", ["BRIEF.org"])).toBeNull();
+  expect(ghost("BRIE", ["BRIEF.org"])).toBe("F.org");
+  expect(ghost("createc", ["createCompletion"])).toBeNull();
   // A rest shorter than min-ghost-length shows none.
   expect(ghost("unmeasur", messages)).toBeNull();
   expect(ghost("unmeasur", messages, { minGhostLength: 1 })).toBe("ed");
@@ -266,4 +277,21 @@ test("After a backtick, ghost text offers the newest symbol, as typed, with the 
   expect(ghost("the `", messages, { minSymbolLength: 0 })).toBe("spawn_all`");
   // Without a backtick, a symbol's words complete as words.
   expect(ghost("the space_m", messages)).toBe("embership");
+});
+
+test("A pick puts in a word as listed, with a typed capital at its start, and a symbol with its closing backtick", () => {
+  expect(pickText("words", "Unm", "unmerged", undefined)).toBe("Unmerged");
+  expect(pickText("words", "brie", "BRIEF.org", undefined)).toBe("BRIEF.org");
+  expect(pickText("words", "readm", "README", ".")).toBe("README");
+  expect(pickText("words", "unm", "Unmerged", undefined)).toBe("Unmerged");
+  expect(pickText("symbols", "spa", "space_membership", " ")).toBe(
+    "space_membership`",
+  );
+  expect(pickText("symbols", "spa", "space_membership", "`")).toBe(
+    "space_membership",
+  );
+  expect(pickText("commands", "/comp", "/compact", undefined)).toBe(
+    "/compact ",
+  );
+  expect(pickText("files", "@sr", "@src/", undefined)).toBe("@src/");
 });

@@ -692,6 +692,7 @@ test("ghost text offers the rest of a word of the conversation, TAB puts it in, 
   expect(await prevented("TAB")).toBe(false);
 });
 
+// A check of the overview's panel, here since this file sets up the agent with a transcript.
 test("on the overview, the panel offers the words of the agent's conversation, also after M-n or M-p", async () => {
   // A second agent, without a transcript, whose panel opens first.
   const other = (
