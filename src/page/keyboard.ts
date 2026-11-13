@@ -736,7 +736,10 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
     pending = found.type === "prefix" ? keys : [];
     if (found.type === "run") {
       echo("");
-      if (run[found.command]?.(found.arg) !== PASS) e.preventDefault();
+      const passed = run[found.command]?.(found.arg) === PASS;
+      // The keys before the last of a sequence went to the page, so only a
+      // single key passes.
+      if (!passed || keys.length > 1) e.preventDefault();
       return;
     }
     e.preventDefault();

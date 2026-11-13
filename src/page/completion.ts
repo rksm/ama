@@ -7,8 +7,8 @@
 // replies and of the draft that fit the word at the cursor, and after an
 // open backtick the symbols, the texts of their inline code. The list keeps
 // its keys while it shows, as the palette does: ↑, ↓, C-p, and C-n move, TAB
-// and RET complete, and ESC and C-g close it. RET on a word that already
-// names the selected entry sends the prompt as usual.
+// and RET complete, and ESC and C-g close it. RET on a command or a file that
+// the word already names sends the prompt as usual.
 //
 // While Robert types at the end of a line, ghost text after the cursor shows
 // the rest of the newest word or symbol that fits, as Copilot does, and
@@ -344,8 +344,13 @@ export function createCompletion(options: {
    * The list stays while the cursor is in that word.
    */
   let wordsFrom: number | null = null;
-  /** Where the last typed character left the cursor. Ghost text shows only there, so a move of the cursor hides it. */
+  /**
+   * Where the last typed character left the cursor, or -1. Ghost text shows
+   * only there, so a move of the cursor hides it until Robert types again.
+   */
   let typedTo = -1;
+  /** The ghost text on screen, which accept-word puts in. */
+  let drawn: string | null = null;
   /** The uses of the messages' words, kept while the messages stay the same. */
   let read: { texts: readonly string[]; uses: Use[] } = { texts: [], uses: [] };
 
@@ -465,6 +470,7 @@ export function createCompletion(options: {
       ...(more > 0 ? [row("", `${more} more match`, -1)] : []),
     );
     node.hidden = !note && !shown.length;
+    if (!node.hidden) hideGhost();
     select(0);
   }
 
@@ -491,14 +497,16 @@ export function createCompletion(options: {
       return;
     }
     const { name } = entry;
-    const text =
-      spot.source === "symbols"
-        ? box.value[spot.end] === "`"
-          ? name
-          : `${name}\``
-        : spot.source === "words" || name.endsWith("/")
-          ? name
-          : `${name} `;
+    let text: string;
+    if (spot.source === "symbols")
+      text = box.value[spot.end] === "`" ? name : `${name}\``;
+    else if (spot.source === "words")
+      // The typed letters stay, as with ghost text, such as the capital at
+      // the start of a sentence.
+      text = name.toLowerCase().startsWith(spot.word.toLowerCase())
+        ? spot.word + name.slice(spot.word.length)
+        : name;
+    else text = name.endsWith("/") ? name : `${name} `;
     // The list of words closes after a pick, though the word goes on.
     wordsFrom = null;
     box.setSelectionRange(spot.start, spot.end);
@@ -510,26 +518,35 @@ export function createCompletion(options: {
   /** The ghost text at the cursor, or null. */
   function ghost(): string | null {
     const cursor = box.selectionStart;
+    if (cursor !== typedTo || cursor !== box.selectionEnd) typedTo = -1;
     const shows =
       settings().ghost &&
       node.hidden &&
       document.activeElement === box &&
-      cursor === box.selectionEnd &&
-      cursor === typedTo;
+      typedTo !== -1;
     if (!shows) return null;
     const spot = wordAt(box.value, cursor);
     return ghostText(box.value, cursor, uses(spot), settings());
   }
 
+  function hideGhost(): void {
+    preview.querySelector(".ghost-layer")?.remove();
+    drawn = null;
+  }
+
   box.addEventListener("focus", () => fetchEntries(commands));
   box.addEventListener("input", (e) => {
-    const typed = e instanceof InputEvent && e.inputType === "insertText";
+    // A typed character, not a paste, a pick from the list, or ghost text.
+    const typed =
+      e instanceof InputEvent &&
+      e.inputType === "insertText" &&
+      [...(e.data ?? "")].length === 1;
     typedTo = typed ? box.selectionStart : -1;
     update();
   });
   box.addEventListener("blur", () => {
     close();
-    preview.querySelector(".ghost-layer")?.remove();
+    hideGhost();
   });
   box.addEventListener("keydown", (e) => {
     if (node.hidden) return;
@@ -545,8 +562,11 @@ export function createCompletion(options: {
     else if (e.key === "ArrowUp" || isCtrl(e, "p")) select(selected - 1);
     else if (e.key === "Tab" && plain) complete(spot);
     else if (e.key === "Enter" && plain) {
-      // A word that already names the entry sends, as RET does without the list.
-      if (spot.word === shown[selected]?.name) {
+      // A command or a file that the word already names sends, as RET does
+      // without the list. A word or a symbol goes in, a symbol with its
+      // closing backtick.
+      const sigil = spot.source === "commands" || spot.source === "files";
+      if (sigil && spot.word === shown[selected]?.name) {
         close();
         handled = false;
       } else complete(spot);
@@ -570,23 +590,24 @@ export function createCompletion(options: {
       forget(commands);
       close();
       typedTo = -1;
+      hideGhost();
     },
     listWords() {
-      const cursor = box.selectionStart;
-      // A command's or a file's word has its own list.
-      if (document.activeElement !== box || completionWord(box.value, cursor))
-        return;
-      wordsFrom = wordAt(box.value, cursor).start;
+      if (document.activeElement !== box) return;
+      // On a command's or a file's word, update shows that list again.
+      wordsFrom = wordAt(box.value, box.selectionStart).start;
       update();
     },
     acceptGhost() {
-      const rest = ghost();
-      if (rest === null) return false;
-      document.execCommand("insertText", false, rest);
+      const cursor = box.selectionStart;
+      // The text on screen, while the cursor stays where it was drawn.
+      const shows = cursor === typedTo && cursor === box.selectionEnd;
+      if (drawn === null || !shows) return false;
+      document.execCommand("insertText", false, drawn);
       return true;
     },
     drawGhost() {
-      preview.querySelector(".ghost-layer")?.remove();
+      hideGhost();
       const rest = ghost();
       if (rest === null) return;
       // The layer repeats the box's text up to the cursor unseen, as the
@@ -594,11 +615,19 @@ export function createCompletion(options: {
       // floats over OverType's own copy and scrolls with it (style.css).
       const layer = document.createElement("span");
       layer.className = "ghost-layer";
+      layer.append(box.value.slice(0, box.selectionStart));
+      preview.append(layer);
+      // Ghost text that does not fit on the cursor's line would wrap, or
+      // take the typed letters along to the next line, and cover the text
+      // there. Either adds a line to the layer, so the ghost text shows only
+      // when the layer keeps its height.
+      const height = layer.offsetHeight;
       const shown = document.createElement("span");
       shown.className = "ghost";
       shown.textContent = rest;
-      layer.append(box.value.slice(0, box.selectionStart), shown);
-      preview.append(layer);
+      layer.append(shown);
+      if (layer.offsetHeight === height) drawn = rest;
+      else layer.remove();
     },
   };
 }

@@ -632,7 +632,11 @@ export function createAgentPanel(options: {
   });
   /** The newest page of the agent's conversation, on the overview, which loads none of its own. */
   let pageEntries: readonly Entry[] = [];
-  promptBox.addEventListener("focus", () => {
+  /**
+   * Loads that page, each time the prompt box gets the focus or shows
+   * another agent with the focus, as on M-n.
+   */
+  function loadPage(): void {
     if (options.entries || !agent) return;
     const key = agentKey();
     getJson<OlderPage>(
@@ -644,7 +648,8 @@ export function createAgentPanel(options: {
       // Without a transcript, the words come from the draft alone.
       () => {},
     );
-  });
+  }
+  promptBox.addEventListener("focus", loadPage);
   const completion = createCompletion({
     box: promptBox,
     preview: editor.preview,
@@ -1422,6 +1427,7 @@ export function createAgentPanel(options: {
       if (agent) void updateAttachments(agentKey());
       completion.reset();
       pageEntries = [];
+      if (document.activeElement === promptBox) loadPage();
       promptBox.readOnly = editing === agentKey();
       keysInput.value = "";
       screen.textContent = "";
