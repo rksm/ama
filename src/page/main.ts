@@ -701,7 +701,7 @@ function render(animate = false): void {
   byId("footer").textContent =
     `Showing ${table.shown.length} of ${table.rows.length} agents.`;
   save();
-  selectStarted(table.rows, table.groups);
+  openStarted(table.rows, table.groups);
   selectClosedIn(state, table.groups);
 }
 
@@ -1106,7 +1106,8 @@ byId("banners").addEventListener("click", (e) => {
 // agent, and for a new workspace its name and folder. It also asks for
 // labels: a new workspace gets them, and in a new tab the agent. The server
 // types config.yaml's command line for that agent into the new shell.
-// Herdr's view stays where it is.
+// Herdr's view stays where it is, and the page opens the agent's
+// conversation once Herdr sees the agent.
 
 const startDialog = byId<HTMLDialogElement>("start-dialog");
 const workspaceField = byId<HTMLInputElement>("start-workspace");
@@ -1128,7 +1129,7 @@ labelsField.addEventListener("input", () => {
     .find((e) => e !== null);
   labelsField.setCustomValidity(error ?? "");
 });
-/** The data-key of the agent that the last start began, until its row gets selected, for a minute at most. */
+/** The data-key of the agent that the last start began, until its conversation opens, for a minute at most. */
 let started: { key: string; until: number } | null = null;
 /** Where the open Start dialog starts its agent: in a workspace's new tab, or in a new workspace after `after`. */
 let starting:
@@ -1228,7 +1229,7 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
       key: `agent ${start.machine}/${pane}`,
       until: Date.now() + 60_000,
     };
-    echo(`Started ${agent}. Its row gets selected once Herdr sees it.`);
+    echo(`Started ${agent}. Its conversation opens once Herdr sees it.`);
     // The row may have come before the answer.
     scheduleRender();
   } catch (err) {
@@ -1239,10 +1240,11 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
 
 /**
  * After a render: once Herdr sees the started agent, selects its row,
- * unfolds its group, and scrolls to it. Filters that hide it leave the
- * selection alone.
+ * unfolds its group, and opens its conversation page. The overview saves
+ * the selection when it goes, so Back returns to the row. Filters that hide
+ * the row leave the selection alone.
  */
-function selectStarted(rows: Row[], groups: RowGroup[]): void {
+function openStarted(rows: Row[], groups: RowGroup[]): void {
   if (!started) return;
   const { key, until } = started;
   const row = rows.find((r) => agentKey(r) === key);
@@ -1250,15 +1252,14 @@ function selectStarted(rows: Row[], groups: RowGroup[]): void {
   started = null;
   if (!row) return;
   const group = groups.find((g) => g.rows.includes(row));
-  if (!group) {
-    echo("The filters hide the new agent");
-    return;
+  if (group) {
+    if (view.collapsed.includes(group.key)) {
+      view.collapsed = view.collapsed.filter((g) => g !== group.key);
+      render();
+    }
+    select(key, true);
   }
-  if (view.collapsed.includes(group.key)) {
-    view.collapsed = view.collapsed.filter((g) => g !== group.key);
-    render();
-  }
-  select(key, true);
+  location.assign(conversationUrl(row));
 }
 
 /**

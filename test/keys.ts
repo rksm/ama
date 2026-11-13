@@ -954,7 +954,7 @@ test("A starts an agent in a new workspace after the row's workspace, with the n
   expect(tabs.map((t) => t.label)).toEqual(["cxp"]);
 });
 
-test("a and a workspace header's + button start an agent in a new tab, in the folder and with the labels typed in the dialog, and its row gets selected", async () => {
+test("a and a workspace header's + button start an agent in a new tab, in the folder and with the labels typed in the dialog, and open its conversation", async () => {
   const frontend = pane.idle.split(":")[0] ?? "";
   await select(agentKey(pane.idle));
   await press("a");
@@ -990,20 +990,27 @@ test("a and a workspace header's + button start an agent in a new tab, in the fo
   await type("today");
   await press("TAB");
   await press("p");
-  const others = Object.values(pane).map(agentKey);
+  // Herdr may take several seconds to see the stand-in. The page then opens
+  // its conversation.
+  const shownPane = async () => {
+    const path = await js<string>("location.pathname");
+    return path.startsWith("/agents/")
+      ? decodeURIComponent(path.split("/").at(-1) ?? "")
+      : "";
+  };
   await waitFor(
-    async () => {
-      const [key] = await selected();
-      return (
-        !!key?.startsWith(agentKey(`${frontend}:`)) && !others.includes(key)
-      );
-      // Herdr may take several seconds to see the stand-in.
-    },
-    "the new agent's row, selected",
+    async () => (await shownPane()).startsWith(`${frontend}:`),
+    "the new agent's conversation page",
     25_000,
   );
-  const [key = ""] = await selected();
-  const started = key.slice(agentKey("").length);
+  const started = await shownPane();
+  expect(Object.values(pane)).not.toContain(started);
+  // Back returns to the overview, with the new agent's row selected.
+  await js("history.back()");
+  await waitFor(
+    async () => (await selected())[0] === agentKey(started),
+    "the new agent's row, selected",
+  );
   const { tabs } = (await herdr("tab", "list", "--workspace", frontend))
     .result as { tabs: { label: string }[] };
   expect(tabs.length).toBe(2);
