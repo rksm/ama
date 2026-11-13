@@ -342,6 +342,21 @@ export const EDITING = {
       label: "Insert the last killed or copied text",
       keys: ["C-y"],
     },
+    {
+      name: "select-word",
+      label: "Select to the end of the word, or one word more",
+      keys: ["M-@"],
+    },
+    {
+      name: "select-line",
+      label: "Select the line with its line break, or one line more",
+      keys: ["M-l"],
+    },
+    {
+      name: "select-paragraph",
+      label: "Select the paragraph, or one paragraph more",
+      keys: ["M-h"],
+    },
     { name: "select-all", label: "Select all text", keys: ["C-x h"] },
     // The browser's own undo, under keys that config.yaml can change, such
     // as Emacs's C-_. s-z is Cmd-z on macOS.
