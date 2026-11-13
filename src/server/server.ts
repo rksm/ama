@@ -378,11 +378,11 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/workspaces/:machine": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
-        handleStartRequest(req, req.params, store, targets, actions),
+        handleStartRequest(req, req.params, store, targets, actions, save),
       "/api/workspaces/:machine/:workspace/agents": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
-        handleStartRequest(req, req.params, store, targets, actions),
+        handleStartRequest(req, req.params, store, targets, actions, save),
       "/api/unsilence": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??

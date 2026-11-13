@@ -254,6 +254,8 @@ interface TargetEntry {
   workspaces: HerdrWorkspace[];
   /** The panes that the dashboard's Close action closes. */
   closing: Set<string>;
+  /** By pane: the labels for the agent that a start typed into the pane's shell, until Herdr lists it. */
+  startLabels: Map<string, { labels: string[]; until: number }>;
 }
 
 export class Store {
@@ -319,6 +321,7 @@ export class Store {
         polled: [],
         workspaces: [],
         closing: new Set(),
+        startLabels: new Map(),
       });
     }
   }
@@ -519,6 +522,22 @@ export class Store {
   }
 
   /**
+   * Gives the agent that a start typed into the pane's shell these labels,
+   * once Herdr lists it. Herdr needs some seconds to see a started agent, and
+   * a command that fails starts none, so the wait ends after a minute: Herdr
+   * can give a later pane the same ID.
+   */
+  labelStarted(
+    targetId: string,
+    paneId: string,
+    labels: string[],
+    now = Date.now(),
+  ): void {
+    const until = now + 60_000;
+    this.entry(targetId).startLabels.set(paneId, { labels, until });
+  }
+
+  /**
    * The labels that the summary of the agent with this key may pick from:
    * those that a listed agent carries, without config.yaml's ai-exclude and
    * those that Robert took off this agent. None while labels.ai is off.
@@ -678,14 +697,14 @@ export class Store {
     target.workspaces = snapshot.workspaces;
     this.updateInfo(id, { workspaces: this.workspaceViews(id) });
     target.tabs = new Map(snapshot.tabs.map((tab) => [tab.tab_id, tab.label]));
-    this.movePaneLabels(id, snapshot.agents);
+    this.movePaneLabels(id, snapshot.agents, now);
     this.replaceAgents(id, snapshot.agents);
   }
 
   /** Applies Herdr's agent list, hidden sub-agents included. */
   applyAgents(id: string, agents: HerdrAgent[], now = Date.now()): void {
     this.recordClosed(id, agents, now);
-    this.movePaneLabels(id, agents);
+    this.movePaneLabels(id, agents, now);
     this.replaceAgents(id, agents);
   }
 
@@ -784,11 +803,29 @@ export class Store {
    * prompt. They end when the pane holds no agent any more, since Herdr can
    * give a later pane the same ID. So `agents` is Herdr's own list, never
    * the store's copy, which is empty before the first one arrives.
-   * lessismore: the move and the end reach summaries.json only with the
-   * next save. Revisit when such labels go missing or come back after a
-   * server restart.
+   * A started agent gets the labels of its start first (labelStarted).
+   * lessismore: the labels of a start, the move, and the end reach
+   * summaries.json only with the next save, and a start's labels that still
+   * wait end with the server. Revisit when such labels go missing or come
+   * back after a server restart.
    */
-  private movePaneLabels(targetId: string, agents: HerdrAgent[]): void {
+  private movePaneLabels(
+    targetId: string,
+    agents: HerdrAgent[],
+    now: number,
+  ): void {
+    const { startLabels } = this.entry(targetId);
+    for (const [pane, { labels, until }] of [...startLabels]) {
+      const agent = agents.find((a) => a.pane_id === pane);
+      if (agent || now > until) startLabels.delete(pane);
+      if (!agent) continue;
+      const key = summaryKey(targetId, agent);
+      const merged = new Set([
+        ...(this.storedLabels.get(key) ?? []),
+        ...labels,
+      ]);
+      this.storedLabels.set(key, [...merged].sort());
+    }
     const prefix = `${targetId} pane `;
     // The labels that Robert took off the agent go the same way.
     for (const map of [this.storedLabels, this.removedLabels]) {

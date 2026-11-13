@@ -29,6 +29,7 @@ import {
   findMachine,
   findWorkspace,
   type Group,
+  labelError,
   MANUAL_STATUSES,
   NO_LABEL,
   PRESETS,
@@ -1055,14 +1056,31 @@ byId("banners").addEventListener("click", (e) => {
 // Starting an agent: in a new tab of a workspace (a workspace header's +
 // button, or a on its rows), or in a new workspace (the toolbar's New
 // workspace button, or A). The dialog asks for the tab's name and which
-// agent, and for a new workspace its name and folder. The server types
-// config.yaml's command line for that agent into the new shell. Herdr's view
-// stays where it is.
+// agent, and for a new workspace its name and folder. It also asks for
+// labels: a new workspace gets them, and in a new tab the agent. The server
+// types config.yaml's command line for that agent into the new shell.
+// Herdr's view stays where it is.
 
 const startDialog = byId<HTMLDialogElement>("start-dialog");
 const workspaceField = byId<HTMLInputElement>("start-workspace");
 const tabField = byId<HTMLInputElement>("start-tab");
 const folderField = byId<HTMLInputElement>("start-folder");
+const labelsField = byId<HTMLInputElement>("start-labels");
+
+/** The label names typed in the Start dialog, with spaces or commas between them. */
+function typedLabels(): string[] {
+  const names = labelsField.value.toLowerCase().split(/[\s,]+/);
+  return [...new Set(names.filter(Boolean))];
+}
+
+// A name that is no label keeps the form from starting an agent, and the
+// browser shows why at the field.
+labelsField.addEventListener("input", () => {
+  const error = typedLabels()
+    .map(labelError)
+    .find((e) => e !== null);
+  labelsField.setCustomValidity(error ?? "");
+});
 /** The data-key of the agent that the last start began, until its row gets selected, for a minute at most. */
 let started: { key: string; until: number } | null = null;
 /** Where the open Start dialog starts its agent: in a workspace's new tab, or in a new workspace after `after`. */
@@ -1072,9 +1090,9 @@ let starting:
   | null = null;
 
 /**
- * Opens the Start dialog with empty names and the given folder. For a new
- * workspace, it asks for the workspace's name too. The first field has the
- * focus: the workspace's name, or for a new tab the tab's.
+ * Opens the Start dialog with empty names, no labels, and the given folder.
+ * For a new workspace, it asks for the workspace's name too. The first
+ * field has the focus: the workspace's name, or for a new tab the tab's.
  */
 function askStart(
   start: NonNullable<typeof starting>,
@@ -1086,9 +1104,13 @@ function askStart(
   byId("start-title").textContent = title;
   byId("start-where").textContent = where;
   byId("start-workspace-field").hidden = "workspace" in start;
+  byId("start-labels-of").textContent =
+    "workspace" in start ? "of the agent" : "of the workspace";
   workspaceField.value = "";
   tabField.value = "";
   folderField.value = folder;
+  labelsField.value = "";
+  labelsField.setCustomValidity("");
   startDialog.showModal();
 }
 
@@ -1134,11 +1156,12 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
   if (!start || !agent || agent === "cancel") return;
   const machine = encodeURIComponent(start.machine);
   const folder = folderField.value.trim();
+  const labels = typedLabels();
   const [url, body] =
     "workspace" in start
       ? [
           `/api/workspaces/${machine}/${encodeURIComponent(start.workspace)}/agents`,
-          { agent, folder, tabLabel: tabField.value },
+          { agent, folder, tabLabel: tabField.value, labels },
         ]
       : [
           `/api/workspaces/${machine}`,
@@ -1148,6 +1171,7 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
             after: start.after,
             workspaceLabel: workspaceField.value,
             tabLabel: tabField.value,
+            labels,
           },
         ];
   echo(`Starting ${agent}…`);

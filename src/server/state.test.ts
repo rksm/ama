@@ -919,6 +919,26 @@ test("an agent without a session keeps its labels with its pane, until its sessi
   ]);
 });
 
+test("a started agent gets its start's labels once Herdr lists it, for a minute at most", () => {
+  const { store } = storeWithLog();
+  const labels = () => store.state().targets[0]?.agents[0]?.labels;
+  store.labelStarted("local", "w1:p1", ["urgent"], 0);
+  store.labelStarted("local", "w1:p2", ["herdr"], 0);
+  // The pane holds a shell until the agent's process runs.
+  store.applyAgents("local", [], 1000);
+  store.applyAgents("local", [agent("w1:p1")], 2000);
+  expect(labels()).toEqual(["urgent"]);
+  // They are the agent's own from then on, and Robert can take them off.
+  store.changeLabels(summaryKey("local", agent("w1:p1")), [], ["urgent"]);
+  store.applyAgents("local", [agent("w1:p1")], 3000);
+  expect(labels()).toEqual([]);
+
+  // No agent came, and a later pane can have the same ID.
+  store.applyAgents("local", [], 61_000);
+  store.applyAgents("local", [agent("w1:p2")], 62_000);
+  expect(labels()).toEqual([]);
+});
+
 test("a rule's label follows the agent's folder, its workspace's name, and config.yaml", () => {
   const { store, changes } = storeWithLog();
   const rules = (

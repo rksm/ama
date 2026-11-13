@@ -893,7 +893,7 @@ test("g, C-u g, and r ask for summaries", async () => {
   });
 });
 
-test("A starts an agent in a new workspace after the row's workspace, with the names and the folder typed in the dialog", async () => {
+test("A starts an agent in a new workspace after the row's workspace, with the names, the folder, and the labels typed in the dialog", async () => {
   await select(agentKey(pane.other));
   await press("A");
   await until(`document.getElementById("start-dialog").open`);
@@ -916,6 +916,13 @@ test("A starts an agent in a new workspace after the row's workspace, with the n
   await type("api");
   await press("TAB");
   await type("cxp");
+  // A name that is no label starts nothing.
+  await js(`document.getElementById("start-labels").focus()`);
+  await type("none");
+  await press("RET");
+  expect(await isOpen("start-dialog")).toBe(true);
+  await js(`document.getElementById("start-labels").select()`);
+  await type("Docs urgent");
   // RET starts the first agent, claude.
   await press("RET");
   await waitFor(
@@ -933,13 +940,21 @@ test("A starts an agent in a new workspace after the row's workspace, with the n
     (w) => w.number === (backend?.number ?? 0) + 1,
   );
   expect(created?.label).toBe("api");
+  // The workspace has the labels.
+  const state = (await (await fetch(new URL("api/state", base))).json()) as {
+    targets: { workspaces: { id: string; labels: string[] }[] }[];
+  };
+  expect(
+    state.targets[0]?.workspaces.find((w) => w.id === created?.workspace_id)
+      ?.labels,
+  ).toEqual(["docs", "urgent"]);
   const { tabs } = (
     await herdr("tab", "list", "--workspace", created?.workspace_id ?? "")
   ).result as { tabs: { label: string }[] };
   expect(tabs.map((t) => t.label)).toEqual(["cxp"]);
 });
 
-test("a and a workspace header's + button start an agent in a new tab, in the folder typed in the dialog, and its row gets selected", async () => {
+test("a and a workspace header's + button start an agent in a new tab, in the folder and with the labels typed in the dialog, and its row gets selected", async () => {
   const frontend = pane.idle.split(":")[0] ?? "";
   await select(agentKey(pane.idle));
   await press("a");
@@ -967,10 +982,12 @@ test("a and a workspace header's + button start an agent in a new tab, in the fo
   const folder = join(session.dir, "tab");
   mkdirSync(folder);
   await js(`document.getElementById("start-folder").value = "${folder}"`);
-  // The tab's name has the focus. TAB goes on to the folder and then to the
-  // agents' buttons, where p starts pi.
+  // The tab's name has the focus. TAB goes on to the folder, to the labels,
+  // and then to the agents' buttons, where p starts pi.
   await type("review");
   await press("TAB");
+  await press("TAB");
+  await type("today");
   await press("TAB");
   await press("p");
   const others = Object.values(pane).map(agentKey);
@@ -995,6 +1012,13 @@ test("a and a workspace header's + button start an agent in a new tab, in the fo
     pane: { cwd: string };
   };
   expect(shown.pane.cwd).toBe(folder);
+  // The agent has the label, and the workspace's other agents do not.
+  expect(await text(`${rowOf(started)} .labels`)).toBe("today");
+  expect(
+    await js<boolean>(
+      `!document.querySelector('${rowOf(pane.idle)} .label-chip')`,
+    ),
+  ).toBe(true);
 
   // The other checks expect the four stand-ins.
   await herdr("pane", "close", started);

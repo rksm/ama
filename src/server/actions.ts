@@ -36,11 +36,16 @@ import {
   type Target,
 } from "../herdr/client.ts";
 import { sshTarget } from "../herdr/targets.ts";
-import { canMarkUnread, findMachine, isUnread } from "../view/view.ts";
+import {
+  canMarkUnread,
+  findMachine,
+  isUnread,
+  labelError,
+} from "../view/view.ts";
 import { checkAction, errorResponse } from "./checks.ts";
 import type { Cleaner } from "./cleanup.ts";
 import { codexOptions, SUMMARIES_OFF } from "./refresh.ts";
-import type { AgentView, Store } from "./state.ts";
+import { type AgentView, lineKey, type Store } from "./state.ts";
 
 /** The Herdr calls the actions make. Tests pass a fake. */
 export interface ActionClient {
@@ -448,13 +453,15 @@ function isKey(key: string): boolean {
  * recognizes the agent once its process runs.
  *
  * - POST /api/workspaces/<machine>/<workspace>/agents {agent, folder,
- *   tabLabel}: in a new tab of the workspace
+ *   tabLabel, labels}: in a new tab of the workspace
  * - POST /api/workspaces/<machine> {agent, folder, after, workspaceLabel,
- *   tabLabel}: in a new workspace. Herdr's sidebar shows it right after
- *   workspace `after`, or at the end when `after` is null or gone.
+ *   tabLabel, labels}: in a new workspace. Herdr's sidebar shows it right
+ *   after workspace `after`, or at the end when `after` is null or gone.
  *
- * The new shell starts in `folder`. The labels name the new tab and
- * workspace. An empty or missing one leaves Herdr's own name. Both answer
+ * The new shell starts in `folder`. `tabLabel` and `workspaceLabel` name the
+ * new tab and workspace. An empty or missing one leaves Herdr's own name.
+ * `labels` are the labels of BRIEF.org's "Labels": a new workspace gets
+ * them, and in a new tab the agent, once Herdr lists it. Both answer
  * {workspace, pane}. The caller has checked the request.
  */
 export async function handleStartRequest(
@@ -463,6 +470,7 @@ export async function handleStartRequest(
   store: Store,
   targets: Target[],
   client: ActionClient,
+  save: () => void,
 ): Promise<Response> {
   const target = findMachine(targets, path.machine);
   if (!target) return errorResponse(404, "no such machine");
@@ -484,6 +492,12 @@ export async function handleStartRequest(
     );
   }
   const tab = tabLabel?.trim() || null;
+  const labels: unknown = body.labels ?? [];
+  if (!Array.isArray(labels)) {
+    return errorResponse(400, "labels must be a list of labels");
+  }
+  const labelProblem = labels.map(labelError).find((e) => e !== null);
+  if (labelProblem) return errorResponse(400, labelProblem);
 
   const { folder, after } = body;
   if (!isFolder(folder)) {
@@ -512,8 +526,8 @@ export async function handleStartRequest(
     return errorResponse(400, `${target.label} has no folder ${folder}`);
   }
 
-  return callHerdr(() =>
-    startAgent(
+  return callHerdr(async () => {
+    const started = await startAgent(
       client,
       target,
       workspace !== undefined
@@ -522,8 +536,16 @@ export async function handleStartRequest(
       cwd,
       tab,
       command,
-    ),
-  );
+    );
+    if (labels.length === 0) return started;
+    if (workspace !== undefined) {
+      store.labelStarted(target.id, started.pane, labels);
+    } else {
+      store.changeLabels(lineKey(target.id, started.workspace), labels, []);
+      save();
+    }
+    return started;
+  });
 }
 
 /**

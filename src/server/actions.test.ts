@@ -196,6 +196,7 @@ function setup() {
       store,
       [local, machine],
       client,
+      () => {},
     );
     return { status: res.status, json: await res.json() };
   }
@@ -362,6 +363,10 @@ test("an agent starts in a new tab of a listed workspace, in its folder, with co
     const res = await start("local/w1/agents", { ...pi, tabLabel });
     expect(res.status).toBe(400);
   }
+  for (const labels of ["herdr", ["Herdr"], ["none"], [7]]) {
+    const res = await start("local/w1/agents", { ...pi, labels });
+    expect(res.status).toBe(400);
+  }
   for (const folder of [`${dir}/missing`, "relative/path", undefined]) {
     const res = await start("local/w1/agents", { ...pi, folder });
     expect(res.status).toBe(400);
@@ -425,6 +430,27 @@ test("a new workspace starts in its folder, right after the selected workspace o
   expect(badName.status).toBe(400);
   expect(calls).toEqual([]);
   rmSync(dir, { recursive: true });
+});
+
+test("a start's labels go on the new workspace, or in a new tab on the agent once Herdr lists it", async () => {
+  const { start, store, live } = setup();
+  const labels = ["urgent", "herdr"];
+  await start("local", { agent: "pi", folder: "~", after: null, labels });
+  expect(store.saved().labels).toEqual({
+    "local workspace w9": ["herdr", "urgent"],
+  });
+
+  // The new tab's pane holds a shell first, and no agent.
+  await start("local/w1/agents", { agent: "pi", folder: "~", labels });
+  const { agents } = live.local as LayoutSnapshot;
+  store.applyAgents("local", agents);
+  const started = { ...(agents[0] as HerdrAgent), pane_id: "w1:p9" };
+  store.applyAgents("local", [...agents, started]);
+  const shown = store
+    .state()
+    .targets.find((t) => t.id === "local")
+    ?.agents.find((a) => a.herdr.pane_id === "w1:p9");
+  expect(shown?.labels).toEqual(["herdr", "urgent"]);
 });
 
 test("unknown or unsafe keys are refused", async () => {
