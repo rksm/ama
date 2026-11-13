@@ -172,9 +172,10 @@ export function recentMessages(
  * the typed letters, apart from the case of the first one, or after an open
  * backtick the rest of the newest symbol that starts with the typed text,
  * and the closing backtick. The typed letters stay as they are. A use that
- * followed the same word as the typed one comes first. Null unless the cursor ends its line, so that
- * the ghost text covers no text, and unless enough is typed and the rest is
- * long enough. `uses` leaves out the typed word itself.
+ * followed the same word as the typed one comes first. Null unless the
+ * cursor ends its line, so that the ghost text covers no text, and unless
+ * enough is typed and the rest is long enough. `uses` leaves out the typed
+ * word itself.
  */
 export function ghostText(
   text: string,
