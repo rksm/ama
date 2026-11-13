@@ -4,6 +4,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { AgentSummary } from "../ai/summary.ts";
 import type { HerdrAgent, Target } from "../herdr/client.ts";
+import { parseSnippet } from "../view/snippets.ts";
 import type { AgentsJson } from "../view/view.ts";
 import type { ActionClient } from "./actions.ts";
 import { Cleaner } from "./cleanup.ts";
@@ -204,7 +205,7 @@ test("bad filters get a 400 that names them", async () => {
   expect(post.status).toBe(405);
 });
 
-test("the SSE stream sends the state, then the config, then each change", async () => {
+test("the SSE stream sends the state, then the config and the snippets' problems, then each change", async () => {
   const { store, get } = setup();
   const res = await get("/api/events");
   if (!res.body) throw new Error("no body");
@@ -220,15 +221,31 @@ test("the SSE stream sends the state, then the config, then each change", async 
       .slice(0, count)
       .map((m) => JSON.parse(m.slice("data: ".length)));
   };
-  expect((await messages(2)).map((m) => m.type)).toEqual(["state", "config"]);
+  expect((await messages(3)).map((m) => m.type)).toEqual([
+    "state",
+    "config",
+    "snippets",
+  ]);
   const config = { ...DEFAULT_CONFIG, maxWidth: null };
   store.setConfig(config, "config.yaml: unknown key");
-  expect((await messages(3))[2]).toEqual({
+  expect((await messages(4))[3]).toEqual({
     type: "config",
     config,
     error: "config.yaml: unknown key",
   });
   await reader.cancel();
+});
+
+test("GET /api/snippets gives the snippets, and the stream the skipped files' problems", async () => {
+  const { store, get } = setup();
+  expect(await (await get("/api/snippets")).json()).toEqual({ snippets: [] });
+  const snippets = [parseSnippet("rv", "# key: rv\n# --\nReview $1.")];
+  store.setSnippets({ snippets, problems: ["snippets/bad: line 1: no end"] });
+  expect(await (await get("/api/snippets")).json()).toEqual({ snippets });
+  expect(store.snippetsChange()).toEqual({
+    type: "snippets",
+    problems: ["snippets/bad: line 1: no end"],
+  });
 });
 
 test("a refresh while config.yaml turns the summaries off gets a 409", async () => {

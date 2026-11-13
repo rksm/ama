@@ -13,7 +13,9 @@
 // While Robert types at the end of a line, ghost text after the cursor shows
 // the rest of the newest word or symbol that fits, as Copilot does, and
 // accept-word puts it in. A word that followed the same word as the typed one
-// comes first. OverType redraws its copy of the text at each change and each
+// comes first. In a snippet's field that offers values (snippets.ts), the
+// list shows these values, and a pick moves on to the next field. OverType
+// redraws its copy of the text at each change and each
 // move of the cursor, which drops the ghost text, so the panel has it drawn
 // again after each redraw (drawGhost).
 //
@@ -23,6 +25,7 @@
 // the list opens on an "@" (files.ts).
 
 import type { Entry as ConversationEntry } from "../conversation/entries.ts";
+import type { SnippetFields } from "./snippets.ts";
 
 /** An entry of the list, such as "/compact", "@src/main.ts", or a word. */
 export interface Entry {
@@ -212,6 +215,7 @@ export function ghostText(
  * with what the folder holds. A word goes in as listed, with a capital first
  * letter where Robert typed one, as at the start of a sentence. A symbol gets
  * its closing backtick, unless `next`, the character after the word, is one.
+ * A snippet field's value goes in as listed.
  */
 export function pickText(
   source: Spot["source"],
@@ -219,6 +223,7 @@ export function pickText(
   name: string,
   next: string | undefined,
 ): string {
+  if (source === "choices") return name;
   if (source === "symbols") return next === "`" ? name : `${name}\``;
   if (source === "words") {
     const first = typed.slice(0, 1);
@@ -305,6 +310,8 @@ export interface Completion {
   node: HTMLElement;
   /** Forgets the loaded entries, for another agent, and closes the list. */
   reset(): void;
+  /** Shows the list that fits the cursor now, or closes it, as after a move to a snippet's field. */
+  update(): void;
   /** Lists the words or the symbols that fit the word at the cursor (complete-word). */
   listWords(): void;
   /** Puts the ghost text in, and returns whether one showed (accept-word). */
@@ -328,7 +335,7 @@ export interface Spot {
   end: number;
   /** The typed word, with its sigil. A selected entry may already name it. */
   word: string;
-  source: "commands" | "files" | "words" | "symbols";
+  source: "commands" | "files" | "words" | "symbols" | "choices";
 }
 
 /**
@@ -337,6 +344,7 @@ export interface Spot {
  * for, and `files` the paths in its working directory, a folder's with a
  * "/" at the end. Each returns null without an agent. `messages` gives the
  * texts of the conversation's newest prompts and replies, oldest first.
+ * `fields` are the box's snippet fields.
  */
 export function createCompletion(options: {
   box: HTMLTextAreaElement;
@@ -345,6 +353,7 @@ export function createCompletion(options: {
   files: () => Promise<string[]> | null;
   messages: () => readonly string[];
   settings: () => CompletionSettings;
+  fields: SnippetFields;
 }): Completion {
   const { box, preview, settings } = options;
   const node = document.createElement("div");
@@ -429,8 +438,16 @@ export function createCompletion(options: {
   /** The word that the list completes at the cursor, or null when the list has none. */
   function spotAt(): Spot | null {
     const cursor = box.selectionStart;
-    if (document.activeElement !== box || cursor !== box.selectionEnd)
-      return null;
+    if (document.activeElement !== box) return null;
+    // A snippet's field with values: the typed start of a value, or
+    // nothing while the whole field is selected, as its default is at first.
+    const choice = options.fields.choice();
+    if (choice && choice.start <= cursor && box.selectionEnd <= choice.end) {
+      const whole = box.selectionEnd - cursor === choice.end - choice.start;
+      const word = whole ? "" : box.value.slice(choice.start, cursor);
+      return { start: choice.start, end: choice.end, word, source: "choices" };
+    }
+    if (cursor !== box.selectionEnd) return null;
     const found = completionWord(box.value, cursor);
     if (found)
       return { ...found, source: found.word[0] === "@" ? "files" : "commands" };
@@ -470,6 +487,8 @@ export function createCompletion(options: {
     }
     let all: Entry[];
     let note: string;
+    /** The entry that the list selects at first. */
+    let first = 0;
     if (spot.source === "commands" || spot.source === "files") {
       const from = spot.source === "files" ? files : commands;
       fetchEntries(from);
@@ -479,6 +498,23 @@ export function createCompletion(options: {
       // Until the entries arrive, the list says why it is empty.
       const waiting = !from.entries && (from.loading || from.failure);
       note = waiting ? from.failure || `Loading the ${from.what}…` : "";
+    } else if (spot.source === "choices") {
+      const values = options.fields.choice()?.values ?? [];
+      const entries = values.map((name) => ({ name, description: "" }));
+      const text = box.value.slice(spot.start, spot.end);
+      // On the whole field, as after TAB or S-TAB to it, the list shows the
+      // values in the snippet's order and selects the field's own, so a
+      // pick keeps it. A text that is none of the values, also no text,
+      // gets no list, so TAB moves on and keeps it too.
+      if (spot.word) all = matching(entries, "", spot.word);
+      else all = values.includes(text) ? entries : [];
+      // A value typed in full is selected too, before a longer one.
+      first = Math.max(
+        0,
+        all.findIndex((entry) => entry.name === text),
+      );
+      // Another value can be typed, so the list goes when none fits.
+      note = "";
     } else {
       const symbol = spot.source === "symbols";
       const names = new Set(
@@ -500,7 +536,7 @@ export function createCompletion(options: {
     );
     node.hidden = !note && !shown.length;
     if (!node.hidden) hideGhost();
-    select(0);
+    select(first);
   }
 
   function select(index: number): void {
@@ -529,6 +565,7 @@ export function createCompletion(options: {
     // insertText keeps the box's undo history and sends the input event
     // that OverType redraws on, and that updates the list.
     document.execCommand("insertText", false, text);
+    if (spot.source === "choices") options.fields.next();
   }
 
   function hideGhost(): void {
@@ -538,6 +575,8 @@ export function createCompletion(options: {
 
   box.addEventListener("focus", () => fetchEntries(commands));
   box.addEventListener("input", (e) => {
+    // A mirror that takes its field's text is no typing.
+    if (options.fields.syncing()) return;
     // A typed character, not a paste, a pick from the list, or ghost text.
     const typed =
       e instanceof InputEvent &&
@@ -557,8 +596,15 @@ export function createCompletion(options: {
     if (!spot) return close();
     const plain = !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
     const some = shown.length > 0;
+    // In a snippet's fields, ESC and C-g end the snippet, and TAB moves to
+    // the next field (snippets.ts): the list closes and leaves them the
+    // key. Only a list of a field's values keeps TAB, for the pick.
+    const inFields = options.fields.active();
+    const quits = e.key === "Escape" || isCtrl(e, "g");
+    const moves = e.key === "Tab" && plain && spot.source !== "choices";
+    if (inFields && (quits || moves)) return close();
     let handled = true;
-    if (e.key === "Escape" || isCtrl(e, "g")) close();
+    if (quits) close();
     else if (!some) handled = false;
     else if (e.key === "ArrowDown" || isCtrl(e, "n")) select(selected + 1);
     else if (e.key === "ArrowUp" || isCtrl(e, "p")) select(selected - 1);
@@ -588,6 +634,7 @@ export function createCompletion(options: {
 
   return {
     node,
+    update,
     reset() {
       forget(commands);
       close();

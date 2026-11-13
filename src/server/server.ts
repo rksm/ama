@@ -74,6 +74,7 @@ import {
   resumeSession,
   type SessionLister,
 } from "./sessions.ts";
+import { handleNewSnippet, snippetsDir, watchSnippets } from "./snippets.ts";
 import {
   type Change,
   lineKey,
@@ -129,6 +130,10 @@ export async function startDashboard(options: DashboardOptions) {
   const stopConfig = watchConfig(options.configFile, (config, error) =>
     store.setConfig(config, error),
   );
+  const stopSnippets = watchSnippets(
+    snippetsDir(options.configFile),
+    (snippets) => store.setSnippets(snippets),
+  );
   // watchConfig has read the file by now. A later change to on-at-start waits for the next start.
   store.setSettings({
     autoSummaries: store.getConfig().autoSummaries.onAtStart,
@@ -161,6 +166,7 @@ export async function startDashboard(options: DashboardOptions) {
     save,
     closed,
     editor: options.editor,
+    snippetsDir: snippetsDir(options.configFile),
     opener: options.opener,
     askProgram: options.askProgram,
     writeReply: options.writeReply,
@@ -177,6 +183,7 @@ export async function startDashboard(options: DashboardOptions) {
       cleaner.stop();
       stopTracking();
       stopConfig();
+      stopSnippets();
       server.stop(true);
       await Promise.all([flushed(), closedSaver.flushed()]);
     },
@@ -203,6 +210,8 @@ export interface ServeOptions {
   closed: ClosedList;
   waitMs?: number;
   editor?: string;
+  /** The folder of the snippet files, where new-snippet makes one (snippets.ts). */
+  snippetsDir?: string;
   opener?: string[];
   askProgram?: ProgramAsker;
   writeReply?: ReplyWriter;
@@ -373,6 +382,12 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         startRefresh(req, server, store, refresher, targets, waitMs),
+      "/api/snippets": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        (req.method === "POST"
+          ? (checkAction(req) ??
+            handleNewSnippet(req, options.snippetsDir, editor))
+          : Response.json({ snippets: store.getSnippets() })),
       "/api/edit": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
@@ -703,6 +718,7 @@ function eventStream(
       };
       send({ type: "state", state: store.state() });
       send(store.configChange());
+      send(store.snippetsChange());
       unlisten = store.listen(send);
     },
     cancel() {

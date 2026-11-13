@@ -875,7 +875,8 @@ tr.group .error {
  * text of the copy, which must stay in line with the textarea's. It takes
  * the copy's padding.
  */
-.agent-panel .overtype-preview .ghost-layer {
+.agent-panel .overtype-preview .ghost-layer,
+.agent-panel .overtype-preview .snippet-layer {
   position: absolute;
   top: 0;
   left: 0;
@@ -886,6 +887,15 @@ tr.group .error {
 }
 .agent-panel .overtype-preview .ghost {
   color: var(--muted);
+}
+/*
+ * The fields and mirrors of a snippet (snippets.ts): marks in a layer that
+ * repeats the box's whole text unseen. An empty field shows as a thin line.
+ */
+.agent-panel .overtype-preview .snippet-field {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
 }
 /*
  * The images of the prompt (agent-panel.ts): thumbnails above the box, each

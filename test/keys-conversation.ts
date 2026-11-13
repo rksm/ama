@@ -698,6 +698,312 @@ test("ghost text offers the rest of a word of the conversation, TAB puts it in, 
   expect(await prevented("TAB")).toBe(false);
 });
 
+test("TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirror follows its field, a field lists its values, and insert-snippet lists the snippets", async () => {
+  const dir = join(session.dir, "snippets");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "review"),
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a snippet writes its fields as ${1:default}
+    "# name: Review\n# key: rv\n# --\nReview ${1:the diff} with ${2|codex,claude,grok|}.\nAsk $2 about $1.$0 Thanks.\n",
+  );
+  writeFileSync(join(dir, "ship"), "# key: sh\n# --\nCommit and push.");
+  writeFileSync(join(dir, "ship-pr"), "# key: sh\n# --\nOpen a `PR` for $1.");
+  writeFileSync(
+    join(dir, "echo"),
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a snippet writes its fields as ${1:default}
+    "# key: ec\n# --\n$1 and ${1:x}, then ${2:y}",
+  );
+  writeFileSync(
+    join(dir, "branch"),
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a snippet writes its fields as ${1|a,b|}
+    "# key: br\n# --\nOn ${1|origin/main,main-next,main|} do $2",
+  );
+  writeFileSync(join(dir, "broken"), "${1:open");
+  await waitFor(
+    () =>
+      js<boolean>(
+        `fetch("/api/snippets").then((r) => r.json()).then((j) => j.snippets.length === 5)`,
+      ),
+    "the server to read the snippets",
+  );
+  const box = "#dock textarea";
+  const prompt = () => js<string>(`document.querySelector("${box}").value`);
+  const selection = () =>
+    js<string>(
+      `(() => { const b = document.querySelector("${box}"); return b.value.slice(0, b.selectionStart) + "[" + b.value.slice(b.selectionStart, b.selectionEnd) + "]" + b.value.slice(b.selectionEnd); })()`,
+    );
+  const marks = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#dock .snippet-field")].map((m) => m.textContent)`,
+    );
+  const values = () =>
+    js<string[]>(
+      `document.querySelector("#dock .completion").hidden ? [] : [...document.querySelectorAll("#dock .completion .name")].map((n) => n.textContent)`,
+    );
+  const clear = () =>
+    js(`{
+      const box = document.querySelector("${box}");
+      box.value = "";
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    }`);
+  // The box loads the snippets when it gets the focus.
+  const loads = () =>
+    js<number>(
+      `performance.getEntriesByType("resource").filter((e) => e.name.endsWith("/api/snippets")).length`,
+    );
+  const before = await loads();
+  await press("RET");
+  await waitFor(async () => (await loads()) > before, "the snippets to load");
+  await nextFrames();
+  await clear();
+
+  // The key expands, and the first field's default is selected.
+  await type("Now rv");
+  expect(await prevented("TAB")).toBe(true);
+  expect(await selection()).toBe(
+    "Now Review [the diff] with codex.\nAsk codex about the diff. Thanks.",
+  );
+  await nextFrames();
+  expect(await marks()).toEqual(["the diff", "codex", "codex", "the diff"]);
+  // Each mark lies on its field's text in OverType's copy, also on the second line.
+  const gaps = await js<number[]>(`(() => {
+    const preview = document.querySelector("#dock .overtype-preview");
+    const walker = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT);
+    const rects = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.parentElement.closest(".snippet-layer, .ghost-layer")) continue;
+      for (const word of ["the diff", "codex"]) {
+        const at = node.data.indexOf(word);
+        if (at < 0) continue;
+        const range = document.createRange();
+        range.setStart(node, at);
+        range.setEnd(node, at + word.length);
+        rects.push([word, range.getBoundingClientRect()]);
+      }
+    }
+    const marks = [...preview.querySelectorAll(".snippet-field")];
+    return marks.flatMap((mark) => {
+      const box = mark.getBoundingClientRect();
+      const fits = rects.filter(([word]) => word === mark.textContent);
+      return [Math.min(...fits.map(([, r]) => Math.abs(r.left - box.left) + Math.abs(r.top - box.top) + Math.abs(r.width - box.width)))];
+    });
+  })()`);
+  expect(gaps.length).toBe(4);
+  for (const gap of gaps) expect(gap).toBeLessThan(2);
+  // Typing replaces the default, and the mirror follows each key.
+  await type("it");
+  expect(await selection()).toBe(
+    "Now Review it[] with codex.\nAsk codex about it. Thanks.",
+  );
+  // TAB moves to the field with values, which the completion's list shows.
+  await press("TAB");
+  expect(await selection()).toBe(
+    "Now Review it with [codex].\nAsk codex about it. Thanks.",
+  );
+  expect(await values()).toEqual(["codex", "claude", "grok"]);
+  // S-TAB goes back, and the list closes.
+  await press("S-TAB");
+  expect(await selection()).toBe(
+    "Now Review [it] with codex.\nAsk codex about it. Thanks.",
+  );
+  expect(await values()).toEqual([]);
+  await press("TAB");
+  // Back on a field with values, a typed text that is no value gets no
+  // list, so TAB keeps it. For a value, the list selects that value.
+  await type("gemini");
+  expect(await values()).toEqual([]);
+  await press("S-TAB");
+  await press("TAB");
+  expect(await values()).toEqual([]);
+  expect(await selection()).toStartWith("Now Review it with [gemini].");
+  await type("claude");
+  await press("S-TAB");
+  await press("TAB");
+  expect(await values()).toEqual(["codex", "claude", "grok"]);
+  expect(await text('#dock .completion [aria-selected="true"] .name')).toBe(
+    "claude",
+  );
+  await press("TAB");
+  expect(await selection()).toBe(
+    "Now Review it with claude.\nAsk claude about it.[] Thanks.",
+  );
+  await clear();
+  await type("Now rv");
+  await press("TAB");
+  await type("it");
+  await press("TAB");
+  // Typed letters narrow the values, and TAB picks one and moves on to the
+  // exit, which ends the snippet.
+  await type("g");
+  expect(await values()).toEqual(["grok"]);
+  expect(await prompt()).toBe("Now Review it with g.\nAsk g about it. Thanks.");
+  await press("TAB");
+  expect(await selection()).toBe(
+    "Now Review it with grok.\nAsk grok about it.[] Thanks.",
+  );
+  await nextFrames();
+  expect(await marks()).toEqual([]);
+  expect(await values()).toEqual([]);
+
+  // The list keeps the values' order and selects the field's own, so TAB
+  // keeps a default with a slash. An emptied field gets no list, and TAB
+  // leaves it empty.
+  await clear();
+  await type("br");
+  await press("TAB");
+  expect(await values()).toEqual(["origin/main", "main-next", "main"]);
+  expect(await text('#dock .completion [aria-selected="true"] .name')).toBe(
+    "origin/main",
+  );
+  await press("TAB");
+  expect(await selection()).toBe("On origin/main do []");
+  await press("S-TAB");
+  await press("C-d");
+  expect(await values()).toEqual([]);
+  await press("TAB");
+  expect(await selection()).toBe("On  do []");
+  // A value typed in full is the pick, before a longer one that the
+  // snippet lists first.
+  await press("S-TAB");
+  await type("main");
+  expect(await values()).toEqual(["main-next", "main", "origin/main"]);
+  await press("TAB");
+  expect(await selection()).toBe("On main do []");
+
+  // ESC first ends the snippet and keeps its text and the focus.
+  await clear();
+  await type("rv");
+  await press("TAB");
+  await press("ESC");
+  await nextFrames();
+  expect(await marks()).toEqual([]);
+  expect(await prompt()).toStartWith("Review the diff with codex.");
+  expect(await js<boolean>(`document.activeElement.matches("${box}")`)).toBe(
+    true,
+  );
+  // In a field with values, the first ESC ends the snippet too, and closes the list.
+  await clear();
+  await type("rv");
+  await press("TAB");
+  await press("TAB");
+  expect(await values()).toEqual(["codex", "claude", "grok"]);
+  await press("ESC");
+  await nextFrames();
+  expect(await marks()).toEqual([]);
+  expect(await values()).toEqual([]);
+  expect(await js<boolean>(`document.activeElement.matches("${box}")`)).toBe(
+    true,
+  );
+  // A mirror before its field follows too, and the cursor stays in the field.
+  await clear();
+  await type("ec");
+  await press("TAB");
+  expect(await selection()).toBe("x and [x], then y");
+  await type("/co");
+  expect(await selection()).toBe("/co and /co[], then y");
+  // TAB moves on, though the list of commands shows for the field's text.
+  expect(await values()).toEqual(["/compact", "/autocompact"]);
+  await press("TAB");
+  expect(await selection()).toBe("/co and /co, then [y]");
+  expect(await values()).toEqual([]);
+  // An undo in a field keeps the snippet. An undo of a mirror's edit ends it.
+  await type("ab");
+  await js(`document.execCommand("undo")`);
+  await nextFrames();
+  expect(await prompt()).toBe("/co and /co, then a");
+  expect((await marks()).length).toBe(3);
+  await press("S-TAB");
+  await type("z");
+  expect(await prompt()).toBe("z and z, then a");
+  await js(`document.execCommand("undo")`);
+  await nextFrames();
+  expect(await marks()).toEqual([]);
+  // An edit outside the fields ends it too.
+  await clear();
+  await type("rv");
+  await press("TAB");
+  await press("C-a");
+  await type("x");
+  await nextFrames();
+  expect(await marks()).toEqual([]);
+  expect(await prompt()).toStartWith("xReview the diff");
+
+  // Two snippets with one key show in the palette, with their keys and the
+  // start of their text. Typed words match the name, not the text.
+  await clear();
+  await type("sh");
+  await press("TAB");
+  await until(`document.getElementById("palette").open`);
+  const entries = () =>
+    js<(string | null | undefined)[][]>(
+      `[...document.querySelectorAll("#palette-list li")].map((li) => [li.querySelector(".label").firstChild.textContent, li.querySelector("small")?.textContent, li.querySelector("kbd")?.textContent])`,
+    );
+  expect(await entries()).toEqual([
+    ["ship", "Commit and push.", "sh"],
+    ["ship-pr", "Open a `PR` for .", "sh"],
+  ]);
+  await type("commit");
+  expect(await entries()).toEqual([]);
+  await press("C-a");
+  await press("C-k");
+  await type("pr");
+  await press("RET");
+  expect(await selection()).toBe("Open a `PR` for [].");
+
+  // insert-snippet lists all of them, and the pick replaces the selected text.
+  await press("C-x h");
+  await press("M-x");
+  await type("insert a snippet");
+  await press("RET");
+  await until(
+    `document.getElementById("palette-input").placeholder === "Insert a snippet"`,
+  );
+  expect((await entries()).map(([name]) => name)).toEqual([
+    "branch",
+    "echo",
+    "Review",
+    "ship",
+    "ship-pr",
+  ]);
+  await type("ship");
+  await press("RET");
+  expect(await prompt()).toBe("Commit and push.");
+
+  // new-snippet asks for a name and makes a file with the box's text as its
+  // body. The server opens it in the editor, here a stand-in.
+  await press("M-x");
+  await type("make a new snippet");
+  await press("RET");
+  await until(
+    `document.getElementById("palette-input").placeholder === "Name of the new snippet"`,
+  );
+  expect(await entries()).toEqual([]);
+  await type("a/b");
+  expect(await entries()).toEqual([
+    [
+      "Make the snippet a/b",
+      "a snippet's name is a file name, without a slash or a line break",
+      null,
+    ],
+  ]);
+  await press("C-a");
+  await press("C-k");
+  await type("Push it");
+  await press("RET");
+  await waitFor(
+    async () => (await text("#echo"))?.startsWith("Made ") ?? false,
+    "the echo of the new snippet",
+  );
+  expect(await text("#echo")).toBe(
+    `Made ${join(dir, "Push it")}. It is open in the editor`,
+  );
+  expect(await Bun.file(join(dir, "Push it")).text()).toBe(
+    "# -*- mode: snippet -*-\n# name: Push it\n# key: \n# --\nCommit and push.\n",
+  );
+  await clear();
+  rmSync(dir, { recursive: true });
+});
+
 // A check of the overview's panel, here since this file sets up the agent with a transcript.
 test("on the overview, the panel offers the words of the agent's conversation, also after M-n or M-p", async () => {
   // A second agent, without a transcript, whose panel opens first.

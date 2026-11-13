@@ -115,6 +115,8 @@ const targets = new Map<
 let serverDown = false;
 /** Why the server refused config.yaml, if it did. */
 let configError: string | null = null;
+/** The problem of each snippet file that the server skipped, as the server words it. */
+let snippetProblems: string[] = [];
 
 function apply(change: Change): void {
   if (change.type === "state") {
@@ -144,6 +146,8 @@ function apply(change: Change): void {
     view.openLinks = change.config.openLinks;
     view.completion = change.config.completion;
     configError = change.error;
+  } else if (change.type === "snippets") {
+    snippetProblems = change.problems;
   } else {
     const target = targets.get(change.target);
     if (!target) return;
@@ -500,6 +504,9 @@ function headerHtml(): { sub: string; banners: string } {
     banners.push(
       `<div class="banner"><span>${esc(configError)}. The dashboard keeps the settings it had before.</span></div>`,
     );
+  }
+  for (const problem of snippetProblems) {
+    banners.push(`<div class="banner"><span>${esc(problem)}.</span></div>`);
   }
   if (hidden) {
     banners.push(
@@ -1589,6 +1596,8 @@ const RUN: Run<typeof OVERVIEW> = {
   "search-prompts": () => agentPanel.searchPrompts(),
   "complete-word": () => agentPanel.completeWord(),
   "accept-word": () => agentPanel.acceptWord(),
+  "insert-snippet": () => agentPanel.insertSnippet(),
+  "new-snippet": () => agentPanel.newSnippet(),
   "next-agent": () => stepPanel("next-agent"),
   "previous-agent": () => stepPanel("previous-agent"),
 };
