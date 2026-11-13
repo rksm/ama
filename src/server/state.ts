@@ -12,8 +12,10 @@ import type { PendingQuestion } from "../conversation/question.ts";
 import type { Tasks } from "../conversation/tasks.ts";
 import type { HerdrAgent, HerdrWorkspace, Snapshot } from "../herdr/client.ts";
 import { labelsOf } from "../view/view.ts";
+import type { Snippet } from "../view/snippets.ts";
 import type { ClosedList } from "./closed.ts";
 import { type Config, DEFAULT_CONFIG, ruleLabels } from "./config.ts";
+import type { Snippets } from "./snippets.ts";
 
 /**
  * A sub-agent runs in a tab whose label starts with a tag in brackets whose
@@ -232,6 +234,8 @@ export type Change =
   | ({ type: "settings" } & Settings)
   /** config.yaml's settings, and why the file was last refused. The stream sends it after the state. */
   | { type: "config"; config: Config; error: string | null }
+  /** The problems of the snippet files that the server skipped (snippets.ts). The stream sends it after the config. */
+  | { type: "snippets"; problems: string[] }
   | { type: "agents"; target: string; upsert: AgentView[]; remove: string[] };
 
 interface TargetEntry {
@@ -258,6 +262,7 @@ export class Store {
   private settings: Settings = { showSubAgents: false, autoSummaries: false };
   private config: Config = DEFAULT_CONFIG;
   private configError: string | null = null;
+  private snippets: Snippets = { snippets: [], problems: [] };
   private readonly summaries: Map<string, StoredSummary>;
   private readonly lines: Map<string, StoredLine>;
   private readonly manualStatuses: Map<string, ManualStatus>;
@@ -614,6 +619,20 @@ export class Store {
     for (const [id, target] of this.targets) {
       this.replaceAgents(id, target.polled);
     }
+  }
+
+  /** The snippets of the prompt box, as the snippets' folder holds them now. */
+  getSnippets(): Snippet[] {
+    return this.snippets.snippets;
+  }
+
+  snippetsChange(): Change {
+    return { type: "snippets", problems: this.snippets.problems };
+  }
+
+  setSnippets(snippets: Snippets): void {
+    this.snippets = snippets;
+    this.emit(this.snippetsChange());
   }
 
   getSettings(): Settings {

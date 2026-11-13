@@ -74,6 +74,7 @@ import {
   resumeSession,
   type SessionLister,
 } from "./sessions.ts";
+import { snippetsDir, watchSnippets } from "./snippets.ts";
 import {
   type Change,
   lineKey,
@@ -129,6 +130,10 @@ export async function startDashboard(options: DashboardOptions) {
   const stopConfig = watchConfig(options.configFile, (config, error) =>
     store.setConfig(config, error),
   );
+  const stopSnippets = watchSnippets(
+    snippetsDir(options.configFile),
+    (snippets) => store.setSnippets(snippets),
+  );
   // watchConfig has read the file by now. A later change to on-at-start waits for the next start.
   store.setSettings({
     autoSummaries: store.getConfig().autoSummaries.onAtStart,
@@ -177,6 +182,7 @@ export async function startDashboard(options: DashboardOptions) {
       cleaner.stop();
       stopTracking();
       stopConfig();
+      stopSnippets();
       server.stop(true);
       await Promise.all([flushed(), closedSaver.flushed()]);
     },
@@ -373,6 +379,9 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         startRefresh(req, server, store, refresher, targets, waitMs),
+      "/api/snippets": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        Response.json({ snippets: store.getSnippets() }),
       "/api/edit": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
@@ -703,6 +712,7 @@ function eventStream(
       };
       send({ type: "state", state: store.state() });
       send(store.configChange());
+      send(store.snippetsChange());
       unlisten = store.listen(send);
     },
     cancel() {

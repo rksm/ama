@@ -1,0 +1,256 @@
+// Prompt snippets (BRIEF.org, "Snippets"): what the server and the prompt
+// box share. A snippet is a file in yasnippet's format: header lines such as
+// "# name: review" and "# key: rv", the line "# --", and the body. The body
+// is text with places in it:
+//
+//   $1, ${1}          a field, which TAB stops at, in the order of the numbers
+//   ${1:default}      a field that starts with a default text
+//   ${1|a,b,c|}       a field that offers values and starts with the first
+//   $0                where the cursor goes after the last field
+//
+// A number that comes again is a mirror: it repeats the field's text. The
+// field is the place with a default or values, or else the first one.
+// A backslash before "$" or another backslash gives that character, and in a
+// default also before "}", and in the values before "," and "|". Everything
+// else is plain text, backticks too, and "${" before anything but a digit.
+//
+// The server parses the files (src/server/snippets.ts), so the page gets
+// only snippets that parse. The page expands one into the prompt box and
+// keeps its stops in step with the edits (src/page/snippets.ts). This
+// module uses no Bun or DOM APIs.
+
+/** A place in a snippet's body: a field, a mirror, or the exit $0. */
+export interface Place {
+  /** The number. 0 is the exit. */
+  n: number;
+  /** The text it starts with: the default, the first value, or for a mirror its field's. */
+  text: string;
+  mirror: boolean;
+  /** The values that a field offers, or null. */
+  choices: string[] | null;
+}
+
+export interface Snippet {
+  name: string;
+  /** What TAB expands in the prompt box, or null for a snippet of the list alone. */
+  key: string | null;
+  body: (string | Place)[];
+}
+
+/** A place of an expanded snippet in the prompt box's text. An empty one has start = end. */
+export interface Stop {
+  n: number;
+  start: number;
+  end: number;
+  mirror: boolean;
+  choices: string[] | null;
+}
+
+/**
+ * Reads a snippet file. Without the line "# --", the whole file is the body.
+ * The name is the header's, or else the file's. Other header lines are
+ * ignored, so a file from Emacs loads. One line break at the end of the
+ * file is no part of the body. Throws an error that names the problem and
+ * its line.
+ */
+export function parseSnippet(fileName: string, text: string): Snippet {
+  const lines = text.split("\n");
+  const rule = lines.findIndex((line) => /^# --\s*$/.test(line));
+  let name = fileName;
+  let key: string | null = null;
+  for (const line of lines.slice(0, Math.max(rule, 0))) {
+    const [, field, value = ""] =
+      /^#\s*(name|key)\s*:\s*(.*?)\s*$/.exec(line) ?? [];
+    if (field === "name" && value) name = value;
+    if (field === "key" && value) key = value;
+  }
+  if (key !== null && /\s/.test(key))
+    throw new Error(
+      `the key ${JSON.stringify(key)} holds a space, so TAB could never expand it`,
+    );
+  const body = lines
+    .slice(rule + 1)
+    .join("\n")
+    .replace(/\n$/, "");
+  return { name, key, body: parseBody(body, rule + 2) };
+}
+
+/** A place as the body writes it. `defines` says that it has a default or values, which makes it the field. */
+type Written = Place & { defines: boolean; line: number };
+
+/** The body's text and places. `firstLine` is the body's first line in the file, for the errors. */
+function parseBody(body: string, firstLine: number): (string | Place)[] {
+  const parts: (string | Written)[] = [];
+  let i = 0;
+  const line = () => firstLine + body.slice(0, i).split("\n").length - 1;
+  const fail = (problem: string, at = line()): never => {
+    throw new Error(`line ${at}: ${problem}`);
+  };
+  /**
+   * Reads text from i up to an unescaped character of `ends`, and leaves i
+   * on it. A backslash before "$", a backslash, or a character of `ends`
+   * gives that character. Another field in the text is an error.
+   */
+  const until = (ends: string, what: string): string => {
+    let text = "";
+    for (; i < body.length; i++) {
+      const [c = "", next = ""] = [body[i], body[i + 1]];
+      if (c === "\\" && next && `$\\${ends}`.includes(next)) {
+        text += next;
+        i++;
+      } else if (ends.includes(c)) return text;
+      else if (c === "$" && /^(\d|\{\d)/.test(body.slice(i + 1)))
+        fail(`${what} cannot hold another field. Write \\$ for a dollar sign`);
+      else text += c;
+    }
+    return fail(`${what} has no end`);
+  };
+  const add = (text: string) => {
+    if (typeof parts.at(-1) === "string") parts[parts.length - 1] += text;
+    else parts.push(text);
+  };
+
+  while (i < body.length) {
+    const [c = "", next = ""] = [body[i], body[i + 1]];
+    const braced = c === "$" && next === "{";
+    const digits = /^\d+/.exec(body.slice(i + (braced ? 2 : 1)))?.[0];
+    if (c === "\\" && (next === "$" || next === "\\")) {
+      add(next);
+      i += 2;
+    } else if (c !== "$" || digits === undefined) {
+      add(c);
+      i++;
+    } else {
+      const place: Written = {
+        n: Number(digits),
+        text: "",
+        mirror: false,
+        choices: null,
+        defines: false,
+        line: line(),
+      };
+      i += digits.length + (braced ? 2 : 1);
+      if (braced) {
+        const kind = body[i];
+        const field = `\${${digits}`;
+        if (kind === ":") {
+          i++;
+          place.text = until("}", `the default of ${field}:…}`);
+          place.defines = true;
+        } else if (kind === "|") {
+          const values: string[] = [];
+          do {
+            i++;
+            values.push(until(",|", `the values of ${field}|…|}`));
+          } while (body[i] === ",");
+          i++;
+          if (body[i] !== "}") fail(`${field}|…| must end with |}`);
+          if (values.some((value) => !value))
+            fail(`${field}|…|} needs values, such as ${field}|yes,no|}`);
+          place.choices = values;
+          place.text = values[0] ?? "";
+          place.defines = true;
+        } else if (kind !== "}") {
+          fail(`${field} must go on with }, :, or |`);
+        }
+        i++;
+      }
+      parts.push(place);
+    }
+  }
+
+  // The field of each number, by which the others become its mirrors.
+  const fields = new Map<number, Written>();
+  for (const part of parts) {
+    if (typeof part === "string") continue;
+    const field = fields.get(part.n);
+    if (part.n === 0 && (field || part.defines))
+      fail("$0 is where the cursor ends, once, without a default", part.line);
+    if (field?.defines && part.defines)
+      fail(`field ${part.n} has two defaults`, part.line);
+    if (!field || part.defines) fields.set(part.n, part);
+  }
+  return parts.map((part) => {
+    if (typeof part === "string") return part;
+    const { n, choices } = part;
+    const field = fields.get(n) ?? part;
+    return field === part
+      ? { n, text: part.text, mirror: false, choices }
+      : { n, text: field.text, mirror: true, choices: null };
+  });
+}
+
+/**
+ * A snippet's text, and its stops in the order of the text for an insert at
+ * `at`. The exit is the stop 0: where $0 is, or else at the end.
+ */
+export function expand(
+  snippet: Snippet,
+  at: number,
+): { text: string; stops: Stop[] } {
+  let text = "";
+  const stops: Stop[] = [];
+  for (const part of snippet.body) {
+    if (typeof part === "string") {
+      text += part;
+      continue;
+    }
+    const start = at + text.length;
+    text += part.text;
+    const { n, mirror, choices } = part;
+    stops.push({ n, start, end: at + text.length, mirror, choices });
+  }
+  if (!stops.some((stop) => stop.n === 0)) {
+    const end = at + text.length;
+    stops.push({ n: 0, start: end, end, mirror: false, choices: null });
+  }
+  return { text, stops };
+}
+
+/** The indexes of the stops that TAB goes through: the fields by their numbers, then the exit. */
+export function tabOrder(stops: readonly Stop[]): number[] {
+  const order = stops
+    .map((stop, i) => ({ stop, i }))
+    .filter(({ stop }) => !stop.mirror)
+    .sort((a, b) => a.stop.n - b.stop.n)
+    .map(({ i }) => i);
+  // The exit has the lowest number and comes last.
+  return [...order.slice(1), ...order.slice(0, 1)];
+}
+
+/** Changes the length of the stop at `index` by `delta`, and moves the stops after it. */
+export function resize(stops: Stop[], index: number, delta: number): void {
+  for (const [i, stop] of stops.entries()) {
+    if (i > index) stop.start += delta;
+    if (i >= index) stop.end += delta;
+  }
+}
+
+/**
+ * Takes an edit into the stops: the text from `start` to `end` got `delta`
+ * characters longer. Returns the index of the field that holds the edit,
+ * the one at `current` first, since empty fields can share a place. Returns
+ * -1 for an edit outside the fields, which ends the snippet.
+ */
+export function trackEdit(
+  stops: Stop[],
+  current: number,
+  start: number,
+  end: number,
+  delta: number,
+): number {
+  const holds = (stop: Stop | undefined) =>
+    stop !== undefined &&
+    !stop.mirror &&
+    stop.n !== 0 &&
+    stop.start <= start &&
+    end <= stop.end;
+  const index = holds(stops[current]) ? current : stops.findIndex(holds);
+  if (index >= 0) resize(stops, index, delta);
+  return index;
+}
+
+/** The text before the cursor back to a space or the start of the text: what TAB compares with the snippets' keys. */
+export function keyBefore(text: string, cursor: number): string {
+  return /\S*$/.exec(text.slice(0, cursor))?.[0] ?? "";
+}

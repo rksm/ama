@@ -698,6 +698,182 @@ test("ghost text offers the rest of a word of the conversation, TAB puts it in, 
   expect(await prevented("TAB")).toBe(false);
 });
 
+test("TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirror follows its field, a field lists its values, and insert-snippet lists the snippets", async () => {
+  const dir = join(session.dir, "snippets");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "review"),
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a snippet writes its fields as ${1:default}
+    "# name: Review\n# key: rv\n# --\nReview ${1:the diff} with ${2|codex,claude,grok|}.\nAsk $2 about $1.$0 Thanks.\n",
+  );
+  writeFileSync(join(dir, "ship"), "# key: sh\n# --\nCommit and push.");
+  writeFileSync(join(dir, "ship-pr"), "# key: sh\n# --\nOpen a `PR` for $1.");
+  writeFileSync(join(dir, "broken"), "${1:open");
+  await waitFor(
+    () =>
+      js<boolean>(
+        `fetch("/api/snippets").then((r) => r.json()).then((j) => j.snippets.length === 3)`,
+      ),
+    "the server to read the snippets",
+  );
+  const box = "#dock textarea";
+  const prompt = () => js<string>(`document.querySelector("${box}").value`);
+  const selection = () =>
+    js<string>(
+      `(() => { const b = document.querySelector("${box}"); return b.value.slice(0, b.selectionStart) + "[" + b.value.slice(b.selectionStart, b.selectionEnd) + "]" + b.value.slice(b.selectionEnd); })()`,
+    );
+  const marks = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#dock .snippet-field")].map((m) => m.textContent)`,
+    );
+  const values = () =>
+    js<string[]>(
+      `document.querySelector("#dock .completion").hidden ? [] : [...document.querySelectorAll("#dock .completion .name")].map((n) => n.textContent)`,
+    );
+  const clear = () =>
+    js(`{
+      const box = document.querySelector("${box}");
+      box.value = "";
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    }`);
+  // The box loads the snippets when it gets the focus.
+  const loads = () =>
+    js<number>(
+      `performance.getEntriesByType("resource").filter((e) => e.name.endsWith("/api/snippets")).length`,
+    );
+  const before = await loads();
+  await press("RET");
+  await waitFor(async () => (await loads()) > before, "the snippets to load");
+  await nextFrames();
+  await clear();
+
+  // The key expands, and the first field's default is selected.
+  await type("Now rv");
+  expect(await prevented("TAB")).toBe(true);
+  expect(await selection()).toBe(
+    "Now Review [the diff] with codex.\nAsk codex about the diff. Thanks.",
+  );
+  await nextFrames();
+  expect(await marks()).toEqual(["the diff", "codex", "codex", "the diff"]);
+  // Each mark lies on its field's text in OverType's copy, also on the second line.
+  const gaps = await js<number[]>(`(() => {
+    const preview = document.querySelector("#dock .overtype-preview");
+    const walker = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT);
+    const rects = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.parentElement.closest(".snippet-layer, .ghost-layer")) continue;
+      for (const word of ["the diff", "codex"]) {
+        const at = node.data.indexOf(word);
+        if (at < 0) continue;
+        const range = document.createRange();
+        range.setStart(node, at);
+        range.setEnd(node, at + word.length);
+        rects.push([word, range.getBoundingClientRect()]);
+      }
+    }
+    const marks = [...preview.querySelectorAll(".snippet-field")];
+    return marks.flatMap((mark) => {
+      const box = mark.getBoundingClientRect();
+      const fits = rects.filter(([word]) => word === mark.textContent);
+      return [Math.min(...fits.map(([, r]) => Math.abs(r.left - box.left) + Math.abs(r.top - box.top) + Math.abs(r.width - box.width)))];
+    });
+  })()`);
+  expect(gaps.length).toBe(4);
+  for (const gap of gaps) expect(gap).toBeLessThan(2);
+  // Typing replaces the default, and the mirror follows each key.
+  await type("it");
+  expect(await selection()).toBe(
+    "Now Review it[] with codex.\nAsk codex about it. Thanks.",
+  );
+  // TAB moves to the field with values, which the completion's list shows.
+  await press("TAB");
+  expect(await selection()).toBe(
+    "Now Review it with [codex].\nAsk codex about it. Thanks.",
+  );
+  expect(await values()).toEqual(["codex", "claude", "grok"]);
+  // S-TAB goes back, and the list closes.
+  await press("S-TAB");
+  expect(await selection()).toBe(
+    "Now Review [it] with codex.\nAsk codex about it. Thanks.",
+  );
+  expect(await values()).toEqual([]);
+  await press("TAB");
+  // Typed letters narrow the values, and TAB picks one and moves on to the
+  // exit, which ends the snippet.
+  await type("g");
+  expect(await values()).toEqual(["grok"]);
+  expect(await prompt()).toBe("Now Review it with g.\nAsk g about it. Thanks.");
+  await press("TAB");
+  expect(await selection()).toBe(
+    "Now Review it with grok.\nAsk grok about it.[] Thanks.",
+  );
+  await nextFrames();
+  expect(await marks()).toEqual([]);
+  expect(await values()).toEqual([]);
+
+  // ESC first ends the snippet and keeps its text and the focus.
+  await clear();
+  await type("rv");
+  await press("TAB");
+  await press("ESC");
+  await nextFrames();
+  expect(await marks()).toEqual([]);
+  expect(await prompt()).toStartWith("Review the diff with codex.");
+  expect(await js<boolean>(`document.activeElement.matches("${box}")`)).toBe(
+    true,
+  );
+  // An edit outside the fields ends it too.
+  await clear();
+  await type("rv");
+  await press("TAB");
+  await press("C-a");
+  await type("x");
+  await nextFrames();
+  expect(await marks()).toEqual([]);
+  expect(await prompt()).toStartWith("xReview the diff");
+
+  // Two snippets with one key show in the palette, with their keys and the
+  // start of their text. Typed words match the name, not the text.
+  await clear();
+  await type("sh");
+  await press("TAB");
+  await until(`document.getElementById("palette").open`);
+  const entries = () =>
+    js<(string | undefined)[][]>(
+      `[...document.querySelectorAll("#palette-list li")].map((li) => [li.querySelector(".label").firstChild.textContent, li.querySelector("small")?.textContent, li.querySelector("kbd")?.textContent])`,
+    );
+  expect(await entries()).toEqual([
+    ["ship", "Commit and push.", "sh"],
+    ["ship-pr", "Open a `PR` for .", "sh"],
+  ]);
+  await type("commit");
+  expect(await entries()).toEqual([]);
+  await press("C-a");
+  await press("C-k");
+  await type("pr");
+  await press("RET");
+  expect(await selection()).toBe("Open a `PR` for [].");
+
+  // insert-snippet lists all of them, and the pick replaces the selected text.
+  await press("C-x h");
+  await press("M-x");
+  await type("insert a snippet");
+  await press("RET");
+  await until(
+    `document.getElementById("palette-input").placeholder === "Insert a snippet"`,
+  );
+  expect((await entries()).map(([name]) => name)).toEqual([
+    "Review",
+    "ship",
+    "ship-pr",
+  ]);
+  await type("ship");
+  await press("RET");
+  expect(await prompt()).toBe("Commit and push.");
+  await clear();
+  rmSync(dir, { recursive: true });
+});
+
 // A check of the overview's panel, here since this file sets up the agent with a transcript.
 test("on the overview, the panel offers the words of the agent's conversation, also after M-n or M-p", async () => {
   // A second agent, without a transcript, whose panel opens first.

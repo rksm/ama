@@ -179,6 +179,18 @@ export const ACCEPT_WORD = {
   keys: ["TAB"],
 } as const;
 
+/**
+ * Lists the snippets in the palette, and puts the picked one in the prompt
+ * box (BRIEF.org, "Snippets"). The keys of a snippet's fields are the box's
+ * own (snippets.ts). The panel of the overview and of the conversation page
+ * bind it.
+ */
+export const INSERT_SNIPPET = {
+  name: "insert-snippet",
+  label: "Insert a snippet into the prompt",
+  keys: [],
+} as const;
+
 /** Closes the agent, after the Close dialog (close-dialog.ts). The overview and the conversation page bind it. */
 export const CLOSE = {
   name: "close",
@@ -502,6 +514,7 @@ export const OVERVIEW = [
       SEARCH_PROMPTS,
       COMPLETE_WORD,
       ACCEPT_WORD,
+      INSERT_SNIPPET,
       { name: "next-agent", label: "Next agent", keys: ["M-n"] },
       { name: "previous-agent", label: "Previous agent", keys: ["M-p"] },
     ],
@@ -672,6 +685,7 @@ export const CONVERSATION = [
       SEARCH_PROMPTS,
       COMPLETE_WORD,
       ACCEPT_WORD,
+      INSERT_SNIPPET,
       {
         name: "scroll-down",
         label: "Scroll the conversation one screen down",

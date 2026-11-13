@@ -17,7 +17,7 @@ import {
   setDefaultTimeout,
   test,
 } from "bun:test";
-import { mkdirSync, realpathSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
@@ -1301,6 +1301,23 @@ test("l labels an agent and a workspace, the chips and t l filter by label, and 
     await js<boolean>(`document.getElementById("label-chips").hidden`),
   ).toBe(true);
   expect(await chips("#rows .label-chip")).toEqual([]);
+
+test("a snippet file that does not parse shows in a banner, until it is fixed", async () => {
+  const dir = join(session.dir, "snippets");
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, "broken");
+  const banners = () =>
+    js<string[]>(
+      `[...document.querySelectorAll(".banner")].map((b) => b.textContent)`,
+    );
+  writeFileSync(file, "Review $1.\n${1:open");
+  await waitFor(async () => (await banners()).length === 1, "the banner");
+  expect(await banners()).toEqual([
+    `${file}: line 2: the default of \${1:…} has no end. The dashboard skips this snippet.`,
+  ]);
+  writeFileSync(file, "Review $1.");
+  await waitFor(async () => (await banners()).length === 0, "no banner");
+  rmSync(dir, { recursive: true });
 });
 
 test("K asks before it cleans up and closes an agent, and n cancels", async () => {

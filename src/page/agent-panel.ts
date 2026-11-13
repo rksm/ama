@@ -15,7 +15,9 @@
 // files in its working directory. complete-word lists the words of the
 // conversation's newest prompts and replies, and ghost text after the cursor
 // offers the rest of the typed word, which accept-word puts in
-// (completion.ts).
+// (completion.ts). TAB after a snippet's key expands the snippet, and
+// insert-snippet lists the snippets in the palette. TAB and S-TAB then move
+// through the snippet's fields (snippets.ts).
 // A file pasted, dropped, or uploaded with the paperclip button goes into
 // the text as a placeholder at the cursor: "[Image #1]" for an image, as in
 // Claude Code and Codex, and "[File #2]" for any other file. It shows above
@@ -48,6 +50,7 @@ import {
   type SentFile,
   withoutPlaceholder,
 } from "../view/attachments.ts";
+import { expand, keyBefore, type Snippet } from "../view/snippets.ts";
 import { age } from "../view/view.ts";
 import { renderAnsi } from "./ansi.ts";
 import {
@@ -60,6 +63,7 @@ import { echo, PASS } from "./keyboard.ts";
 import { openPalette, paletteDialog } from "./palette.ts";
 import { createQuestionForm } from "./question-form.ts";
 import { addText, createTurn, stopText } from "./sent.ts";
+import { createSnippetFields } from "./snippets.ts";
 
 // OverType calls onRender after each redraw of its copy of the box's text,
 // but its types leave the option out.
@@ -367,6 +371,12 @@ export interface AgentPanel {
    * a shell's C-r does. The picked one takes the place of the box's text.
    */
   searchPrompts(): void;
+  /**
+   * Lists the snippets in the palette. The picked one goes in at the cursor
+   * of the prompt box, in place of selected text, with its first field
+   * selected (snippets.ts).
+   */
+  insertSnippet(): void;
   /** Lists the words of the conversation that complete the word at the cursor in the prompt box. */
   completeWord(): void;
   /** Puts in the ghost text of the prompt box. Returns PASS when none shows, so the key keeps its browser meaning. */
@@ -574,8 +584,8 @@ export function createAgentPanel(options: {
   const paddingFor = (stop: boolean) =>
     `${padding}px ${(touch ? 56 : 34) + (touch ? 48 : 26) * (stop ? 2 : 1)}px ${padding}px ${padding + 2}px`;
   OverType.setTheme(PAGE_THEME);
-  /** Draws the ghost text again, once the completion exists. */
-  let drawGhost = () => {};
+  /** Draws the ghost text and the marks of a snippet's fields again, once they exist. */
+  let drawLayers = () => {};
   const [editor] = new OverType(part("div.prompt-editor"), {
     fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
     fontSize: `${fontSize}px`,
@@ -605,12 +615,21 @@ export function createAgentPanel(options: {
       showAttachments(value);
     },
     // A redraw drops the ghost text. The editor calls this while it starts too.
-    onRender: () => drawGhost(),
+    onRender: () => drawLayers(),
   }) as [OverTypeInstance];
   // OverType binds C-b, C-i, C-k, C-[, C-], C-S-7, and C-S-8 to Markdown
   // edits and has no option to drop them. Without them, a text field's own
   // keys work, such as the GTK Emacs theme's C-b and C-k.
   editor.shortcuts.handleKeydown = () => false;
+  // OverType hears keys on the document, and on TAB it indents the lines of
+  // selected text. A TAB that the box's own listeners took, such as one that
+  // selects a snippet's field, must not reach it. Its type does not declare
+  // the method.
+  const keys = editor as unknown as { handleKeydown(e: KeyboardEvent): void };
+  const overtypeKeydown = keys.handleKeydown.bind(editor);
+  keys.handleKeydown = (e) => {
+    if (!e.defaultPrevented) overtypeKeydown(e);
+  };
   const promptBox = editor.textarea;
   // A click places the caret after this, so only a focus by key or by the
   // page selects the draft.
@@ -655,6 +674,13 @@ export function createAgentPanel(options: {
     );
   }
   promptBox.addEventListener("focus", loadPage);
+  // The fields hear of an edit before the completion does, so its list
+  // sees a field's new end.
+  const fields = createSnippetFields({
+    box: promptBox,
+    preview: editor.preview,
+    onMove: () => completion.update(),
+  });
   const completion = createCompletion({
     box: promptBox,
     preview: editor.preview,
@@ -667,9 +693,80 @@ export function createAgentPanel(options: {
         options.completion().messages,
       ),
     settings: options.completion,
+    fields,
   });
-  drawGhost = completion.drawGhost;
+  drawLayers = () => {
+    completion.drawGhost();
+    fields.draw();
+  };
   part("div.prompt-box").before(completion.node);
+  /**
+   * The snippets, as the server read them from the folder next to
+   * config.yaml. They load each time the prompt box gets the focus, so TAB
+   * finds a key at once.
+   */
+  let snippets: Snippet[] = [];
+  const loadSnippets = async () => {
+    snippets = (await getJson<{ snippets: Snippet[] }>("/api/snippets"))
+      .snippets;
+  };
+  promptBox.addEventListener(
+    "focus",
+    () => void loadSnippets().catch(() => {}),
+  );
+  // After the completion's list, which keeps TAB while it shows: TAB moves
+  // on in a snippet's fields, or expands the snippet whose key is the text
+  // before the cursor, back to a space. Else TAB stays with the page's
+  // keys, for accept-word. Snippets with the same key show in the list.
+  promptBox.addEventListener("keydown", (e) => {
+    fields.keydown(e);
+    const modified = e.ctrlKey || e.altKey || e.metaKey || e.shiftKey;
+    const cursor = promptBox.selectionStart;
+    const typing = cursor === promptBox.selectionEnd && !promptBox.readOnly;
+    if (e.defaultPrevented || e.key !== "Tab" || modified || !typing) return;
+    const key = keyBefore(promptBox.value, cursor);
+    const found = key ? snippets.filter((snippet) => snippet.key === key) : [];
+    const [first] = found;
+    if (!first) return;
+    e.preventDefault();
+    if (found.length === 1) fields.insert(first, cursor - key.length, cursor);
+    else listSnippets(found, cursor - key.length, cursor);
+  });
+
+  /** Lists snippets in the palette. The picked one takes the place of the box's text from `start` to `end`. */
+  function listSnippets(list: Snippet[], start: number, end: number): void {
+    const key = agentKey();
+    openPalette(
+      list.map((snippet) => ({
+        label: snippet.name,
+        keys: snippet.key ?? undefined,
+        detail: expand(snippet, 0).text.trim().split("\n")[0],
+        match: `${snippet.name} ${snippet.key ?? ""}`,
+        run: () => {
+          if (agentKey() === key && !promptForm.hidden && editing !== key)
+            fields.insert(snippet, start, end);
+        },
+      })),
+      "Insert a snippet",
+    );
+  }
+
+  /** insert-snippet: lists the folder's snippets as they are now. */
+  async function insertSnippet(): Promise<void> {
+    const key = agentKey();
+    try {
+      await loadSnippets();
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err);
+      return echo(`Reading the snippets failed: ${why}`);
+    }
+    if (agentKey() !== key) return;
+    if (!snippets.length)
+      return echo(
+        "No snippets yet. They are files in the folder snippets next to config.yaml",
+      );
+    listSnippets(snippets, promptBox.selectionStart, promptBox.selectionEnd);
+  }
   // The page's keys send on RET. On a touch screen, RET types a new line
   // instead, as in a phone's messaging apps, and the Send button sends: the
   // box keeps the key from the page's keys.
@@ -1431,6 +1528,7 @@ export function createAgentPanel(options: {
       showAttachments(promptBox.value);
       if (agent) void updateAttachments(agentKey());
       completion.reset();
+      fields.end();
       pageEntries = [];
       pageLoad.abort();
       if (document.activeElement === promptBox) loadPage();
@@ -1523,6 +1621,11 @@ export function createAgentPanel(options: {
       if (promptForm.hidden) echo("The agent takes no prompt now");
       else if (editing === agentKey()) echo(EDITING, true);
       else void searchPrompts(false);
+    },
+    insertSnippet() {
+      if (promptForm.hidden) echo("The agent takes no prompt now");
+      else if (editing === agentKey()) echo(EDITING, true);
+      else void insertSnippet();
     },
     completeWord() {
       if (!options.completion().list)
