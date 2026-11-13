@@ -496,13 +496,19 @@ export class Store {
       .filter((l) => !remove.includes(l))
       .sort();
     setOrDelete(this.storedLabels, key, labels);
-    // A label of the AI that is taken off stays off, until it is added again.
-    const fromAi = this.summaries.get(key)?.summary.labels ?? [];
-    const removed = [
-      ...(this.removedLabels.get(key) ?? []),
-      ...remove.filter((l) => fromAi.includes(l)),
-    ].filter((l) => !add.includes(l));
-    setOrDelete(this.removedLabels, key, [...new Set(removed)].sort());
+    // A label that is taken off an agent stays off, also for the AI, until
+    // it is added again. A workspace's key remembers nothing: the route
+    // takes the label off each of its agents.
+    const ofWorkspace = [...this.targets.keys()].some((id) =>
+      key.startsWith(lineKey(id, "")),
+    );
+    if (!ofWorkspace) {
+      const removed = [
+        ...(this.removedLabels.get(key) ?? []),
+        ...remove,
+      ].filter((l) => !add.includes(l));
+      setOrDelete(this.removedLabels, key, [...new Set(removed)].sort());
+    }
     this.rebuild(key);
     return labels;
   }
@@ -517,12 +523,9 @@ export class Store {
     if (!ai) return [];
     const not = [...aiExclude, ...(this.removedLabels.get(key) ?? [])];
     const inUse = new Set<string>();
-    for (const target of this.targets.values()) {
+    for (const [id, target] of this.targets) {
       for (const view of target.agents.values()) {
-        const workspace = target.info.workspaces.find(
-          (w) => w.id === view.herdr.workspace_id,
-        );
-        for (const label of labelsOf(view, workspace)) inUse.add(label);
+        for (const label of this.agentLabels(id, view)) inUse.add(label);
       }
     }
     return [...inUse].filter((l) => !not.includes(l)).sort();
@@ -539,11 +542,14 @@ export class Store {
         ...new Set(labels.flatMap((l) => (l !== from ? [l] : to ? [to] : []))),
       ].sort();
     const changed = new Set<string>();
+    // A removal that changed shows another set of AI labels, and does not count.
+    const unremoved: string[] = [];
     for (const map of [this.storedLabels, this.removedLabels]) {
       for (const [key, labels] of [...map]) {
         if (!labels.includes(from)) continue;
         setOrDelete(map, key, swap(labels));
         if (map === this.storedLabels) changed.add(key);
+        else unremoved.push(key);
       }
     }
     // The labels of the AI, in the stored summaries.
@@ -554,7 +560,7 @@ export class Store {
       this.summaries.set(key, { ...stored, summary });
       changed.add(key);
     }
-    for (const key of changed) this.rebuild(key);
+    for (const key of new Set([...changed, ...unremoved])) this.rebuild(key);
     return changed.size;
   }
 
@@ -765,18 +771,19 @@ export class Store {
    */
   private movePaneLabels(targetId: string, agents: HerdrAgent[]): void {
     const prefix = `${targetId} pane `;
-    for (const [key, labels] of [...this.storedLabels]) {
-      if (!key.startsWith(prefix)) continue;
-      const agent = agents.find((a) => a.pane_id === key.slice(prefix.length));
-      if (agent && !agent.agent_session) continue;
-      this.storedLabels.delete(key);
-      if (!agent) continue;
-      const session = summaryKey(targetId, agent);
-      const merged = new Set([
-        ...(this.storedLabels.get(session) ?? []),
-        ...labels,
-      ]);
-      this.storedLabels.set(session, [...merged].sort());
+    // The labels that Robert took off the agent go the same way.
+    for (const map of [this.storedLabels, this.removedLabels]) {
+      for (const [key, labels] of [...map]) {
+        if (!key.startsWith(prefix)) continue;
+        const pane = key.slice(prefix.length);
+        const agent = agents.find((a) => a.pane_id === pane);
+        if (agent && !agent.agent_session) continue;
+        map.delete(key);
+        if (!agent) continue;
+        const session = summaryKey(targetId, agent);
+        const merged = new Set([...(map.get(session) ?? []), ...labels]);
+        map.set(session, [...merged].sort());
+      }
     }
   }
 

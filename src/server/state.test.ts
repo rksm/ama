@@ -894,10 +894,15 @@ test("an agent without a session keeps its labels with its pane, until its sessi
   restarted.applySnapshot("local", { ...snapshot, agents: [agent("w1:p1")] });
   expect(restarted.state().targets[0]?.agents[0]?.labels).toEqual(["urgent"]);
 
-  // Herdr reports the session at the agent's first prompt.
+  store.changeLabels(summaryKey("local", agent("w1:p1")), [], ["today"]);
+  // Herdr reports the session at the agent's first prompt. The labels that
+  // Robert took off move too.
   store.applyAgents("local", [agent("w1:p1", session)]);
   expect(labels()).toEqual(["urgent"]);
   expect(store.saved().labels).toEqual({ "local session s1": ["urgent"] });
+  expect(store.saved().removedLabels).toEqual({
+    "local session s1": ["today"],
+  });
 
   // An agent that leaves without a session takes its labels along: a later
   // agent in a pane of the same ID has none.
@@ -907,6 +912,11 @@ test("an agent without a session keeps its labels with its pane, until its sessi
   store.applyAgents("local", [agent("w1:p2")]);
   expect(labels()).toEqual([]);
   expect(store.saved().labels).toEqual({ "local session s1": ["urgent"] });
+  // A workspace's key remembers no removal.
+  store.changeLabels(lineKey("local", "w1"), [], ["herdr"]);
+  expect(Object.keys(store.saved().removedLabels)).toEqual([
+    "local session s1",
+  ]);
 });
 
 test("a rule's label follows the agent's folder, its workspace's name, and config.yaml", () => {

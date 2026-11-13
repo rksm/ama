@@ -466,7 +466,7 @@ Robert sorts agents and workspaces with labels, such as =herdr=, =urgent=, or =i
 - An agent's labels are its own labels, its workspace's labels, and the labels that rules and the AI give it. So every agent of a workspace has the workspace's labels, also an agent that starts later, and no agent can opt out.
 - A workspace shows a label when the label is stored on it, or when every listed agent of the workspace has it. Hidden sub-agents do not count.
 - An agent's own labels belong to its session. A new session in the same pane, as after =/clear=, starts without them. A session that shows up again, as after a Herdr restart or a Resume, has them again.
-- An agent without a session, such as a Codex agent before its first prompt, keeps its labels with its pane. When Herdr reports the agent's session, the labels move to the session. When the pane's agent leaves before that, the labels end, since Herdr can give a later pane the same ID.
+- An agent without a session, such as a Codex agent before its first prompt, keeps its labels with its pane. When Herdr reports the agent's session, the labels move to the session. The labels that Robert took off the agent move with them. When the pane's agent leaves before that, both end, since Herdr can give a later pane the same ID.
 - Adding a label to a workspace stores it on the workspace. Removing a label from a workspace takes it off the workspace and off each listed agent of the workspace, so the workspace no longer shows it.
 - On an agent, a label that its workspace gives cannot be removed. The picker says where it comes from.
 
@@ -484,7 +484,8 @@ AI labels:
 - ~labels.ai: false~ turns the AI labels off: the next summary of each agent picks none. Labels from earlier summaries stay until then.
 - The server stores the AI's labels with the summary, and each summary sets them anew. An outdated summary's labels still count.
 - A row shows a label that only the AI gave with a dashed border, and the picker says "from the AI". ~GET /api/agents~ lists them as ~aiLabels~.
-- Robert removes an AI label like one of his own, in the picker or through a workspace. The removal sticks for the agent's session: the server remembers it, and later summaries do not pick the label for this agent. Adding the label by hand ends that.
+- Robert removes an AI label like one of his own, in the picker or through a workspace. Each removal of a label from an agent sticks for the agent's session, whoever gave the label: the server remembers it, and later summaries do not pick the label for this agent. Adding the label by hand ends that.
+- A summary keeps only the labels that are still a choice when it ends, so a rename or a removal during the Codex call holds.
 - A rename and a remove also change the AI labels in the stored summaries and the remembered removals.
 - The summary of a closed agent picks no labels. Its entry keeps the labels that the agent had.
 
@@ -581,6 +582,7 @@ Output per workspace: one line. A second, cheap Codex call writes it from the ag
 - Store with each summary: the time it ran, the agent's last activity at that time, its ~state_change_seq~ from before the transcript read, the effort, and the run time.
 - A summary is outdated when the agent's last activity is newer than the stored one, or when its ~state_change_seq~ differs from the stored one. So a status change during the transcript read leaves the summary outdated.
 - Store the labels set by hand in the same file (see [[*Labels]]): an agent's with the summary's key, a workspace's with its machine and workspace ID.
+- Store the labels that Robert took off an agent in the same file, with the summary's key. Each summary holds its own AI labels.
 - Store the statuses set by hand and the silences in the same file, with the same key. A silence holds its time and the agent's ~state_change_seq~ at that time, so it also ends right after a server restart, for an agent without transcript times.
 
 ** Agent actions
