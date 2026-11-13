@@ -832,6 +832,25 @@ tr.group .error {
   color: var(--muted);
 }
 /*
+ * The ghost text (completion.ts) sits in OverType's copy of the box's text,
+ * after a layer that repeats the text up to the cursor unseen, so it starts
+ * at the cursor and scrolls with the copy. The layer floats, so it moves no
+ * text of the copy, which must stay in line with the textarea's. It takes
+ * the copy's padding.
+ */
+.agent-panel .overtype-preview .ghost-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  /* biome-ignore lint/complexity/noImportantStyles: OverType's reset sets padding: 0 !important */
+  padding: inherit !important;
+  color: transparent;
+}
+.agent-panel .overtype-preview .ghost {
+  color: var(--muted);
+}
+/*
  * The images of the prompt (agent-panel.ts): thumbnails above the box, each
  * with its remove button in the top-right corner.
  */

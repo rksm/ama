@@ -24,6 +24,10 @@ import {
   type Effort,
 } from "../ai/summary.ts";
 import {
+  type CompletionSettings,
+  DEFAULT_COMPLETION,
+} from "../page/completion.ts";
+import {
   isKeySequence,
   type KeyConfig,
   type KeySection,
@@ -79,6 +83,8 @@ export interface Config {
     lineQuiet: number;
     lineMax: number;
   };
+  /** The word completion in the prompt box of the agent panel (see src/page/completion.ts). */
+  completion: CompletionSettings;
   /** The keys section: for each page and the palette, the commands that it rebinds. The others keep their keys. */
   keys: Record<KeySection, KeyConfig>;
   /** The command that runs after each focus (see actions.ts). Empty for none. */
@@ -105,6 +111,7 @@ export const DEFAULT_CONFIG: Config = {
   blockViewer: "desktop",
   openLinks: "browser",
   autoSummaries: { onAtStart: false, delay: 30, lineQuiet: 300, lineMax: 1800 },
+  completion: DEFAULT_COMPLETION,
   keys: { overview: {}, conversation: {}, closed: {}, palette: {} },
   focusHook: [],
   agentCommands: { claude: "claude", codex: "codex", pi: "pi" },
@@ -174,6 +181,8 @@ export function parseConfig(text: string): Config {
         );
     } else if (key === "auto-summaries") {
       config.autoSummaries = parseAutoSummaries(value, problems);
+    } else if (key === "completion") {
+      config.completion = parseCompletion(value, problems);
     } else if (key === "keys") {
       config.keys = parseKeys(value, problems);
     } else if (key === "focus-hook") {
@@ -312,6 +321,49 @@ function parseAutoSummaries(
     }
   }
   return auto;
+}
+
+/**
+ * The keys of the completion section's numbers, their fields in
+ * CompletionSettings, and the least that each takes. A word's ghost text
+ * needs a typed letter, else it would show after every space.
+ */
+const COMPLETION_NUMBERS = {
+  messages: ["messages", 0],
+  "min-word-length": ["minWordLength", 1],
+  "min-symbol-length": ["minSymbolLength", 0],
+  "min-ghost-length": ["minGhostLength", 1],
+} as const;
+
+/** The completion section: the two switches and the numbers. A missing key keeps its default. */
+function parseCompletion(
+  value: unknown,
+  problems: string[],
+): CompletionSettings {
+  const completion = { ...DEFAULT_CONFIG.completion };
+  if (value === null) return completion;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    problems.push("completion must hold keys, such as ghost: true");
+    return completion;
+  }
+  for (const [key, v] of Object.entries(value)) {
+    if (key === "ghost" || key === "list") {
+      if (typeof v === "boolean") completion[key] = v;
+      else problems.push(`completion.${key} must be true or false`);
+    } else if (!Object.hasOwn(COMPLETION_NUMBERS, key)) {
+      problems.push(`unknown key "completion.${key}"`);
+    } else {
+      const [field, least] =
+        COMPLETION_NUMBERS[key as keyof typeof COMPLETION_NUMBERS];
+      if (typeof v === "number" && Number.isInteger(v) && v >= least)
+        completion[field] = v;
+      else
+        problems.push(
+          `completion.${key} must be a whole number from ${least}, not ${JSON.stringify(v)}`,
+        );
+    }
+  }
+  return completion;
 }
 
 /** The agent-commands section: per agent, one line. A missing agent keeps its default. */

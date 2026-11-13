@@ -251,6 +251,7 @@ const KEYS: Record<string, [string, string, number]> = {
   "<": ["<", "Comma", 188],
   ">": [">", "Period", 190],
   "@": ["@", "Digit2", 50],
+  "`": ["`", "Backquote", 192],
 };
 
 function keyOf(name: string): [string, string, number] {

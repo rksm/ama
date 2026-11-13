@@ -593,6 +593,74 @@ test("an @ lists the files and folders in the agent's folder, and a folder goes 
   await listed(["@src/new.ts"]);
 });
 
+test("ghost text offers the rest of a word of the conversation, TAB puts it in, and C-M-i and M-/ list the words", async () => {
+  const box = "#dock textarea";
+  const prompt = () => js<string>(`document.querySelector("${box}").value`);
+  const ghost = () => text("#dock .ghost");
+  const showsGhost = (rest: string | null) =>
+    waitFor(async () => (await ghost()) === rest, `the ghost text ${rest}`);
+  const menu = "#dock .completion";
+  const listed = (expected: string[]) =>
+    waitFor(
+      async () =>
+        JSON.stringify(
+          await js<string[]>(
+            `[...document.querySelectorAll("${menu} .name")].map((n) => n.textContent)`,
+          ),
+        ) === JSON.stringify(expected),
+      `the list ${expected.join(", ")}`,
+    );
+  await press("RET");
+  // After a backtick, the symbol of the last reply, with its closing backtick.
+  await type("about `te");
+  await showsGhost("st-changes`");
+  await press("TAB");
+  expect(await prompt()).toBe("about `test-changes`");
+  await showsGhost(null);
+  // A word of the prompts.
+  await type(" pro");
+  await showsGhost("mpt");
+  // The ghost text starts where OverType's copy of the text ends: at the cursor.
+  const gap = await js<number[]>(`(() => {
+    const preview = document.querySelector("#dock .overtype-preview");
+    const walker = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT);
+    let last = null;
+    for (let node = walker.nextNode(); node; node = walker.nextNode())
+      if (!node.parentElement.closest(".ghost-layer") && node.data.trim()) last = node;
+    const range = document.createRange();
+    range.setStart(last, last.length);
+    const end = range.getBoundingClientRect();
+    const start = document.querySelector("#dock .ghost").getBoundingClientRect();
+    return [start.left - end.left, start.top - end.top];
+  })()`);
+  expect(Math.abs(gap[0] ?? 9)).toBeLessThan(1);
+  expect(Math.abs(gap[1] ?? 9)).toBeLessThan(2);
+  await press("TAB");
+  expect(await prompt()).toBe("about `test-changes` prompt");
+  // C-M-i lists the words that hold the typed letters, and typing narrows it.
+  await type(" wo");
+  await press("C-M-i");
+  await listed(["words"]);
+  await type("r");
+  await listed(["words"]);
+  await press("RET");
+  expect(await prompt()).toBe("about `test-changes` prompt words");
+  expect(await js<boolean>(`document.querySelector("${menu}").hidden`)).toBe(
+    true,
+  );
+  // After a backtick, M-/ lists the symbols.
+  await type(" `");
+  await press("M-/");
+  await listed(["test-changes"]);
+  await press("TAB");
+  expect(await prompt()).toBe(
+    "about `test-changes` prompt words `test-changes`",
+  );
+  // Without ghost text, TAB stays with the browser.
+  await type(" ");
+  expect(await prevented("TAB")).toBe(false);
+});
+
 test("C-c C-r and the button above Send insert a recommended reply at the cursor and select it", async () => {
   const box = "#dock textarea";
   const prompt = () => js<string>(`document.querySelector("${box}").value`);

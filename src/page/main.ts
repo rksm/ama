@@ -53,6 +53,7 @@ import {
 } from "./agent-panel.ts";
 import { soloChip, toggleGroup } from "./clicks.ts";
 import { askClose, cancelCleanup, closeDialogKey } from "./close-dialog.ts";
+import { type CompletionSettings, DEFAULT_COMPLETION } from "./completion.ts";
 import {
   badge,
   CLEANUP_TITLE,
@@ -135,6 +136,7 @@ function apply(change: Change): void {
     bindKeys(change.config.keys.overview, change.config.keys.palette);
     view.openFiles = change.config.openFiles;
     view.openLinks = change.config.openLinks;
+    view.completion = change.config.completion;
     configError = change.error;
   } else {
     const target = targets.get(change.target);
@@ -205,6 +207,8 @@ interface View extends Filters {
   openFiles: boolean;
   /** config.yaml's open-links, as the server last sent it. Kept here for every page (see savedLinksOnDesktop). */
   openLinks: string;
+  /** config.yaml's completion section, as the server last sent it. Kept here for the conversation page (see savedCompletion). */
+  completion: CompletionSettings;
 }
 
 const DEFAULTS: View = {
@@ -217,6 +221,7 @@ const DEFAULTS: View = {
   keys: null,
   openFiles: true,
   openLinks: "browser",
+  completion: DEFAULT_COMPLETION,
 };
 let view: View = { ...DEFAULTS };
 try {
@@ -755,6 +760,7 @@ const agentPanel = createAgentPanel({
     byId("notice").textContent = text;
   },
   maxHeight: view.promptMaxHeight,
+  completion: () => view.completion,
   resume: openResume,
 });
 byId("panel").append(agentPanel.node);
@@ -1484,6 +1490,8 @@ const RUN: Run<typeof OVERVIEW> = {
     if (!agentPanel.edit()) cancel();
   },
   "search-prompts": () => agentPanel.searchPrompts(),
+  "complete-word": () => agentPanel.completeWord(),
+  "accept-word": () => agentPanel.acceptWord(),
   "next-agent": () => stepPanel("next-agent"),
   "previous-agent": () => stepPanel("previous-agent"),
 };

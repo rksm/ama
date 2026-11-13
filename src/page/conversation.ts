@@ -97,6 +97,7 @@ import { openResume, resumeCommand } from "./resume.ts";
 import { unrecorded } from "./sent.ts";
 import {
   refuseFrame,
+  savedCompletion,
   savedKeys,
   savedOpenFiles,
   savedPromptMaxHeight,
@@ -1239,6 +1240,8 @@ function watchTop(): void {
  */
 let sent: Prompt[] = [];
 
+/** config.yaml's completion section, as the overview saw it last. */
+const completionSettings = savedCompletion();
 const agentPanel = createAgentPanel({
   notice,
   onPrompt: async (mark, error) => {
@@ -1271,6 +1274,8 @@ const agentPanel = createAgentPanel({
     };
   },
   maxHeight: savedPromptMaxHeight(),
+  completion: () => completionSettings,
+  entries: loaded,
   recommendButton: true,
   resume: openResume,
 });
@@ -2126,6 +2131,8 @@ const RUN: Run<typeof CONVERSATION> = {
   },
   "generate-recommended-reply": () => agentPanel.recommendReply(),
   "search-prompts": () => agentPanel.searchPrompts(),
+  "complete-word": () => agentPanel.completeWord(),
+  "accept-word": () => agentPanel.acceptWord(),
 };
 
 startKeys({

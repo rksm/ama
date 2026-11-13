@@ -196,6 +196,29 @@ test("the auto-summaries section sets the switch at start and the three times in
   );
 });
 
+test("the completion section sets the two switches and the numbers", () => {
+  expect(
+    parseConfig(
+      "completion:\n  ghost: false\n  messages: 0\n  min-symbol-length: 0\n",
+    ).completion,
+  ).toEqual({
+    ...DEFAULT_CONFIG.completion,
+    ghost: false,
+    messages: 0,
+    minSymbolLength: 0,
+  });
+  expect(() =>
+    parseConfig(
+      "completion:\n  list: no\n  min-word-length: 0\n  min-ghost-length: 2.5\n  delay: 1\n",
+    ),
+  ).toThrow(
+    'completion.list must be true or false; completion.min-word-length must be a whole number from 1, not 0; completion.min-ghost-length must be a whole number from 1, not 2.5; unknown key "completion.delay"',
+  );
+  expect(() => parseConfig("completion: true\n")).toThrow(
+    "completion must hold keys",
+  );
+});
+
 test("focus-hook names a command as a list of words, and [] names none", () => {
   expect(DEFAULT_CONFIG.focusHook).toEqual([]);
   expect(

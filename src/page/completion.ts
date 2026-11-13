@@ -2,21 +2,59 @@
 // the start of the prompt or after a space shows a list above the box: a "/",
 // or a "$" for Codex's skills, the agent's matching commands, and an "@" the
 // matching files and folders in the agent's working directory, as Claude
-// Code's own "@" does. The list keeps its keys while it shows, as the palette
-// does: ↑, ↓, C-p, and C-n move, TAB and RET complete, and ESC and C-g close
-// it. RET on a word that already names the selected entry sends the prompt
-// as usual.
+// Code's own "@" does. complete-word shows the same list for any word, as
+// Emacs's company does: the words of the conversation's newest prompts and
+// replies and of the draft that fit the word at the cursor, and after an
+// open backtick the symbols, the texts of their inline code. The list keeps
+// its keys while it shows, as the palette does: ↑, ↓, C-p, and C-n move, TAB
+// and RET complete, and ESC and C-g close it. RET on a word that already
+// names the selected entry sends the prompt as usual.
+//
+// While Robert types at the end of a line, ghost text after the cursor shows
+// the rest of the newest word or symbol that fits, as Copilot does, and
+// accept-word puts it in. A word that followed the same word as the typed one
+// comes first. OverType redraws its copy of the text at each change and each
+// move of the cursor, which drops the ghost text, so the panel has it drawn
+// again after each redraw (drawGhost).
 //
 // The server asks the agent's program for its commands (programs.ts), which
 // can take a few seconds, so they load once the box has the focus, and stay.
 // The agent adds and deletes files as it works, so the files load each time
 // the list opens on an "@" (files.ts).
 
-/** An entry of the list, such as "/compact" or "@src/main.ts". */
+import type { Entry as ConversationEntry } from "../conversation/entries.ts";
+
+/** An entry of the list, such as "/compact", "@src/main.ts", or a word. */
 export interface Entry {
   name: string;
   description: string;
 }
+
+/** config.yaml's completion section. */
+export interface CompletionSettings {
+  /** Whether ghost text shows. */
+  ghost: boolean;
+  /** Whether complete-word lists words. */
+  list: boolean;
+  /** How many of the newest prompts and replies supply the words. */
+  messages: number;
+  /** The fewest letters of a word typed before its ghost text shows, at least 1. */
+  minWordLength: number;
+  /** The fewest characters typed after a backtick before a symbol's ghost text shows. */
+  minSymbolLength: number;
+  /** The fewest characters that ghost text adds, the closing backtick not counted. */
+  minGhostLength: number;
+}
+
+/** The defaults. The repo's config.yaml says the same. */
+export const DEFAULT_COMPLETION: CompletionSettings = {
+  ghost: true,
+  list: true,
+  messages: 20,
+  minWordLength: 3,
+  minSymbolLength: 1,
+  minGhostLength: 3,
+};
 
 /** The most entries that the list shows. More letters find the others. */
 const MAX_SHOWN = 200;
@@ -34,6 +72,136 @@ export function completionWord(
 }
 
 /**
+ * A word: letters, digits, and underscores, also joined by single dashes,
+ * dots, and slashes, as in "space_membership", "herdr-dashboard", and
+ * "src/main.ts". A word ends before a dot or a dash at its end, as at the
+ * end of a sentence.
+ */
+const WORDS = /[\p{L}\p{N}_]+(?:[-./][\p{L}\p{N}_]+)*/gu;
+/** The part of a word before the cursor. While Robert types, it may end in a dash, a dot, or a slash. */
+const WORD_BEFORE = /[\p{L}\p{N}_][\p{L}\p{N}_\-./]*$/u;
+const WORD_AFTER = /^[\p{L}\p{N}_\-./]*/u;
+/** A symbol: the text of inline code on one line. */
+const SYMBOLS = /`([^`\n]+)`/g;
+
+/** A word or a symbol to complete at the cursor. */
+export interface WordSpot {
+  start: number;
+  /** Where it ends, after the cursor too. */
+  end: number;
+  /** What is typed of it before the cursor. */
+  typed: string;
+  /** Whether it is a symbol: a backtick before it on its line opened inline code. */
+  symbol: boolean;
+}
+
+/**
+ * The word or the symbol at the cursor. After an odd number of backticks on
+ * the line, it is a symbol from the last of them up to the next backtick.
+ * Else it is the word around the cursor, which may be empty, as after a
+ * space.
+ */
+export function wordAt(text: string, cursor: number): WordSpot {
+  const line = text.slice(text.lastIndexOf("\n", cursor - 1) + 1, cursor);
+  const after = text.slice(cursor);
+  const symbol = line.split("`").length % 2 === 0;
+  const typed = symbol
+    ? line.slice(line.lastIndexOf("`") + 1)
+    : (WORD_BEFORE.exec(line)?.[0] ?? "");
+  const rest = (symbol ? /^[^`\n]*/ : WORD_AFTER).exec(after)?.[0] ?? "";
+  return {
+    start: cursor - typed.length,
+    end: cursor + rest.length,
+    typed,
+    symbol,
+  };
+}
+
+/** A word or a symbol in a message or the draft, and the word before it in lower case, its context. */
+export interface Use {
+  text: string;
+  symbol: boolean;
+  after: string;
+}
+
+/**
+ * The words and the symbols of texts, which come oldest first, as a list
+ * with the newest first: the last text's last word is first. A symbol's
+ * words count as words too.
+ */
+export function wordUses(texts: readonly string[]): Use[] {
+  const uses: Use[] = [];
+  for (const text of texts) {
+    const found = [
+      ...[...text.matchAll(WORDS)].map((m) => ({
+        at: m.index,
+        text: m[0],
+        symbol: false,
+      })),
+      ...[...text.matchAll(SYMBOLS)].map((m) => ({
+        at: m.index,
+        text: m[1] ?? "",
+        symbol: true,
+      })),
+    ].sort((a, b) => a.at - b.at);
+    let after = "";
+    for (const { text: word, symbol } of found) {
+      uses.push({ text: word, symbol, after });
+      if (!symbol) after = word.toLowerCase();
+    }
+  }
+  return uses.reverse();
+}
+
+/** The texts of the newest prompts and replies among a conversation's entries, oldest first. */
+export function recentMessages(
+  entries: readonly ConversationEntry[],
+  count: number,
+): string[] {
+  const messages = entries
+    .flatMap((e) => (e.kind === "prompt" || e.kind === "reply" ? [e] : []))
+    .sort((a, b) => a.at - b.at);
+  return messages
+    .slice(Math.max(0, messages.length - count))
+    .map((e) => e.text);
+}
+
+/**
+ * The ghost text at the cursor: the rest of the newest word that starts with
+ * the typed letters, in any case, or after an open backtick the rest of the
+ * newest symbol that starts with the typed text, and the closing backtick.
+ * The typed letters stay as they are. A use that followed the same word as
+ * the typed one comes first. Null unless the cursor ends its line, so that
+ * the ghost text covers no text, and unless enough is typed and the rest is
+ * long enough. `uses` leaves out the typed word itself.
+ */
+export function ghostText(
+  text: string,
+  cursor: number,
+  uses: readonly Use[],
+  settings: CompletionSettings,
+): string | null {
+  if (cursor < text.length && text[cursor] !== "\n") return null;
+  const spot = wordAt(text, cursor);
+  const least = spot.symbol ? settings.minSymbolLength : settings.minWordLength;
+  if (spot.typed.length < least) return null;
+  // Prose capitalizes the first word of a sentence, so words match in any
+  // case. Code does not, so symbols match as typed.
+  const fold = (s: string) => (spot.symbol ? s : s.toLowerCase());
+  const typed = fold(spot.typed);
+  const fits = (use: Use) =>
+    use.symbol === spot.symbol &&
+    use.text.length - typed.length >= settings.minGhostLength &&
+    fold(use.text).startsWith(typed);
+  const after = text.slice(0, spot.start).match(WORDS)?.at(-1)?.toLowerCase();
+  const best =
+    uses.find((use) => fits(use) && use.after === after) ?? uses.find(fits);
+  if (!best) return null;
+  const rest = best.text.slice(typed.length);
+  return spot.symbol ? `${rest}\`` : rest;
+}
+
+/**
  * A file's entry: "@" and its path, which Claude Code reads as the file. A
  * path with a space goes in quotes, which Claude Code reads too.
  */
@@ -42,23 +210,27 @@ export function fileEntry(path: string): Entry {
 }
 
 /**
- * The entries that a word matches, fuzzily: those with its sigil whose name
- * holds the rest of the word's letters in order, in any case, such as
- * "/delcl" for "/delegate-to-claude" and "@srvfil" for
- * "@src/server/files.ts". The best come first: those whose last part holds
- * the letters, as a file's own name does, before those whose folders do,
- * then by rank, then those in fewer folders. A folder that the word already
- * names gives way to what it holds.
+ * The entries that start with a sigil, such as "/", and match the typed
+ * letters after it, fuzzily: their names hold the letters in order, in any
+ * case, such as "/delcl" for "/delegate-to-claude" and "@srvfil" for
+ * "@src/server/files.ts". Words have no sigil. The best come first: those
+ * whose last part holds the letters, as a file's own name does, before those
+ * whose folders do, then by rank, then those in fewer folders. A folder that
+ * the word already names gives way to what it holds.
  */
-export function matching(entries: Entry[], word: string): Entry[] {
-  const typed = word.slice(1).toLowerCase();
+export function matching(
+  entries: Entry[],
+  sigil: string,
+  typed: string,
+): Entry[] {
+  const letters = typed.toLowerCase();
   const ranked = entries.flatMap((entry) => {
-    if (entry.name[0] !== word[0]) return [];
-    if (entry.name === word && word.endsWith("/")) return [];
-    const path = entry.name.slice(1).toLowerCase();
+    if (!entry.name.startsWith(sigil)) return [];
+    if (entry.name === sigil + typed && typed.endsWith("/")) return [];
+    const path = entry.name.slice(sigil.length).toLowerCase();
     const bare = path.replace(/\/$/, "");
-    const own = rank(bare.slice(bare.lastIndexOf("/") + 1), typed);
-    const at = own ?? rank(path, typed);
+    const own = rank(bare.slice(bare.lastIndexOf("/") + 1), letters);
+    const at = own ?? rank(path, letters);
     if (at === null) return [];
     const depth = bare.split("/").length;
     return [{ entry, inFolders: own === null ? 1 : 0, at, depth }];
@@ -104,6 +276,12 @@ export interface Completion {
   node: HTMLElement;
   /** Forgets the loaded entries, for another agent, and closes the list. */
   reset(): void;
+  /** Lists the words or the symbols that fit the word at the cursor (complete-word). */
+  listWords(): void;
+  /** Puts the ghost text in, and returns whether one showed (accept-word). */
+  acceptGhost(): boolean;
+  /** Draws the ghost text into OverType's copy of the text, after OverType redrew it. */
+  drawGhost(): void;
 }
 
 /** Entries that load from the server, once they arrived, or why they did not. */
@@ -115,19 +293,31 @@ interface Source {
   loading: Promise<unknown> | null;
 }
 
+/** The word that the list completes, and where its entries come from. */
+interface Spot {
+  start: number;
+  end: number;
+  /** The typed word, with its sigil. A selected entry may already name it. */
+  word: string;
+  source: "commands" | "files" | "words" | "symbols";
+}
+
 /**
- * Adds the completion to a prompt box. `commands` fetches the commands of
- * the agent that the box is for, and `files` the paths in its working
- * directory, a folder's with a "/" at the end. Each returns null without an
- * agent.
+ * Adds the completion to a prompt box. `preview` is OverType's copy of the
+ * box's text. `commands` fetches the commands of the agent that the box is
+ * for, and `files` the paths in its working directory, a folder's with a
+ * "/" at the end. Each returns null without an agent. `messages` gives the
+ * texts of the conversation's newest prompts and replies, oldest first.
  */
-export function createCompletion(
-  box: HTMLTextAreaElement,
-  load: {
-    commands: () => Promise<Entry[]> | null;
-    files: () => Promise<string[]> | null;
-  },
-): Completion {
+export function createCompletion(options: {
+  box: HTMLTextAreaElement;
+  preview: HTMLElement;
+  commands: () => Promise<Entry[]> | null;
+  files: () => Promise<string[]> | null;
+  messages: () => readonly string[];
+  settings: () => CompletionSettings;
+}): Completion {
+  const { box, preview, settings } = options;
   const node = document.createElement("div");
   node.className = "completion";
   node.setAttribute("role", "listbox");
@@ -141,14 +331,23 @@ export function createCompletion(
     failure: "",
     loading: null,
   });
-  const commands = source("commands", load.commands);
+  const commands = source("commands", options.commands);
   const files = source(
     "files",
-    () => load.files()?.then((paths) => paths.map(fileEntry)) ?? null,
+    () => options.files()?.then((paths) => paths.map(fileEntry)) ?? null,
   );
   /** The list's entries, and the selected one. */
   let shown: Entry[] = [];
   let selected = 0;
+  /**
+   * Where the word starts that complete-word opened the list on, or null.
+   * The list stays while the cursor is in that word.
+   */
+  let wordsFrom: number | null = null;
+  /** Where the last typed character left the cursor. Ghost text shows only there, so a move of the cursor hides it. */
+  let typedTo = -1;
+  /** The uses of the messages' words, kept while the messages stay the same. */
+  let read: { texts: readonly string[]; uses: Use[] } = { texts: [], uses: [] };
 
   function fetchEntries(from: Source): void {
     if (from.entries || from.failure || from.loading) return;
@@ -178,7 +377,38 @@ export function createCompletion(
   function close(): void {
     node.hidden = true;
     shown = [];
+    wordsFrom = null;
     forget(files);
+  }
+
+  /** The uses of the words of the draft, without the word to complete, and of the messages: the draft's first. */
+  function uses(spot: { start: number; end: number }): Use[] {
+    const texts = options.messages();
+    const same =
+      texts.length === read.texts.length &&
+      texts.every((text, i) => text === read.texts[i]);
+    if (!same) read = { texts, uses: wordUses(texts) };
+    const draft = box.value.slice(0, spot.start) + box.value.slice(spot.end);
+    return [...wordUses([draft]), ...read.uses];
+  }
+
+  /** The word that the list completes at the cursor, or null when the list has none. */
+  function spotAt(): Spot | null {
+    const cursor = box.selectionStart;
+    if (document.activeElement !== box || cursor !== box.selectionEnd)
+      return null;
+    const found = completionWord(box.value, cursor);
+    if (found)
+      return { ...found, source: found.word[0] === "@" ? "files" : "commands" };
+    if (wordsFrom === null) return null;
+    const word = wordAt(box.value, cursor);
+    if (word.start !== wordsFrom) return null;
+    return {
+      start: word.start,
+      end: word.end,
+      word: word.typed,
+      source: word.symbol ? "symbols" : "words",
+    };
   }
 
   /** A row of the list. Names and descriptions come from the agent's machine, so they go in as text. */
@@ -199,22 +429,35 @@ export function createCompletion(
 
   /** Shows the entries that the word at the cursor matches, or closes the list. */
   function update(): void {
-    const found =
-      document.activeElement === box && box.selectionStart === box.selectionEnd
-        ? completionWord(box.value, box.selectionStart)
-        : null;
-    if (!found) {
+    const spot = spotAt();
+    if (!spot) {
       close();
       return;
     }
-    const from = found.word[0] === "@" ? files : commands;
-    fetchEntries(from);
-    const all = from.entries ? matching(from.entries, found.word) : [];
+    let all: Entry[];
+    let note: string;
+    if (spot.source === "commands" || spot.source === "files") {
+      const from = spot.source === "files" ? files : commands;
+      fetchEntries(from);
+      all = from.entries
+        ? matching(from.entries, spot.word.slice(0, 1), spot.word.slice(1))
+        : [];
+      // Until the entries arrive, the list says why it is empty.
+      const waiting = !from.entries && (from.loading || from.failure);
+      note = waiting ? from.failure || `Loading the ${from.what}…` : "";
+    } else {
+      const symbol = spot.source === "symbols";
+      const names = new Set(
+        uses(spot)
+          .filter((use) => use.symbol === symbol)
+          .map((use) => use.text),
+      );
+      const entries = [...names].map((name) => ({ name, description: "" }));
+      all = matching(entries, "", spot.word);
+      note = all.length ? "" : `No ${symbol ? "symbol" : "word"} fits`;
+    }
     shown = all.slice(0, MAX_SHOWN);
     const more = all.length - shown.length;
-    // Until the entries arrive, the list says why it is empty.
-    const waiting = !from.entries && (from.loading || from.failure);
-    const note = waiting ? from.failure || `Loading the ${from.what}…` : "";
     node.replaceChildren(
       ...(note
         ? [row("", note, -1)]
@@ -237,34 +480,62 @@ export function createCompletion(
   }
 
   /**
-   * Puts the selected entry in place of the word, with a space after it. A
-   * folder gets none, so the list goes on with what the folder holds.
+   * Puts the selected entry in place of the word. A command and a file get a
+   * space after them, and a folder none, so the list goes on with what the
+   * folder holds. A symbol gets its closing backtick, unless one follows.
    */
-  function complete(found: { start: number; end: number }): void {
+  function complete(spot: Spot): void {
     const entry = shown[selected];
     if (!entry) {
       close();
       return;
     }
-    box.setSelectionRange(found.start, found.end);
+    const { name } = entry;
+    const text =
+      spot.source === "symbols"
+        ? box.value[spot.end] === "`"
+          ? name
+          : `${name}\``
+        : spot.source === "words" || name.endsWith("/")
+          ? name
+          : `${name} `;
+    // The list of words closes after a pick, though the word goes on.
+    wordsFrom = null;
+    box.setSelectionRange(spot.start, spot.end);
     // insertText keeps the box's undo history and sends the input event
     // that OverType redraws on, and that updates the list.
-    const folder = entry.name.endsWith("/");
-    document.execCommand(
-      "insertText",
-      false,
-      folder ? entry.name : `${entry.name} `,
-    );
+    document.execCommand("insertText", false, text);
+  }
+
+  /** The ghost text at the cursor, or null. */
+  function ghost(): string | null {
+    const cursor = box.selectionStart;
+    const shows =
+      settings().ghost &&
+      node.hidden &&
+      document.activeElement === box &&
+      cursor === box.selectionEnd &&
+      cursor === typedTo;
+    if (!shows) return null;
+    const spot = wordAt(box.value, cursor);
+    return ghostText(box.value, cursor, uses(spot), settings());
   }
 
   box.addEventListener("focus", () => fetchEntries(commands));
-  box.addEventListener("input", update);
-  box.addEventListener("blur", close);
+  box.addEventListener("input", (e) => {
+    const typed = e instanceof InputEvent && e.inputType === "insertText";
+    typedTo = typed ? box.selectionStart : -1;
+    update();
+  });
+  box.addEventListener("blur", () => {
+    close();
+    preview.querySelector(".ghost-layer")?.remove();
+  });
   box.addEventListener("keydown", (e) => {
     if (node.hidden) return;
     // The cursor may have left the word, such as on ←.
-    const found = completionWord(box.value, box.selectionStart);
-    if (!found) return close();
+    const spot = spotAt();
+    if (!spot) return close();
     const plain = !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
     const some = shown.length > 0;
     let handled = true;
@@ -272,13 +543,13 @@ export function createCompletion(
     else if (!some) handled = false;
     else if (e.key === "ArrowDown" || isCtrl(e, "n")) select(selected + 1);
     else if (e.key === "ArrowUp" || isCtrl(e, "p")) select(selected - 1);
-    else if (e.key === "Tab" && plain) complete(found);
+    else if (e.key === "Tab" && plain) complete(spot);
     else if (e.key === "Enter" && plain) {
       // A word that already names the entry sends, as RET does without the list.
-      if (found.word === shown[selected]?.name) {
+      if (spot.word === shown[selected]?.name) {
         close();
         handled = false;
-      } else complete(found);
+      } else complete(spot);
     } else handled = false;
     if (handled) e.preventDefault();
   });
@@ -287,10 +558,10 @@ export function createCompletion(
   node.addEventListener("click", (e) => {
     const option = (e.target as Element).closest<HTMLElement>("[data-index]");
     const index = Number(option?.dataset.index ?? -1);
-    const found = completionWord(box.value, box.selectionStart);
-    if (index < 0 || !found) return;
+    const spot = spotAt();
+    if (index < 0 || !spot) return;
     select(index);
-    complete(found);
+    complete(spot);
   });
 
   return {
@@ -298,6 +569,36 @@ export function createCompletion(
     reset() {
       forget(commands);
       close();
+      typedTo = -1;
+    },
+    listWords() {
+      const cursor = box.selectionStart;
+      // A command's or a file's word has its own list.
+      if (document.activeElement !== box || completionWord(box.value, cursor))
+        return;
+      wordsFrom = wordAt(box.value, cursor).start;
+      update();
+    },
+    acceptGhost() {
+      const rest = ghost();
+      if (rest === null) return false;
+      document.execCommand("insertText", false, rest);
+      return true;
+    },
+    drawGhost() {
+      preview.querySelector(".ghost-layer")?.remove();
+      const rest = ghost();
+      if (rest === null) return;
+      // The layer repeats the box's text up to the cursor unseen, as the
+      // textarea lays it out, so the ghost text starts at the cursor. It
+      // floats over OverType's own copy and scrolls with it (style.css).
+      const layer = document.createElement("span");
+      layer.className = "ghost-layer";
+      const shown = document.createElement("span");
+      shown.className = "ghost";
+      shown.textContent = rest;
+      layer.append(box.value.slice(0, box.selectionStart), shown);
+      preview.append(layer);
     },
   };
 }

@@ -12,7 +12,10 @@
 // (recommendReply()). C-r lists the prompts sent before in the palette, and
 // the picked one takes the place of the box's text (searchPrompts()).
 // A "/" or "$" in the box completes the agent's commands, and an "@" the
-// files in its working directory (completion.ts).
+// files in its working directory. complete-word lists the words of the
+// conversation's newest prompts and replies, and ghost text after the cursor
+// offers the rest of the typed word, which accept-word puts in
+// (completion.ts).
 // A file pasted, dropped, or uploaded with the paperclip button goes into
 // the text as a placeholder at the cursor: "[Image #1]" for an image, as in
 // Claude Code and Codex, and "[File #2]" for any other file. It shows above
@@ -30,11 +33,11 @@
 // "Agent actions".
 
 import OverType, { type OverTypeInstance } from "overtype";
-import { IMAGE_TYPES } from "../conversation/entries.ts";
+import { type Entry, IMAGE_TYPES } from "../conversation/entries.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { AgentStatus } from "../herdr/client.ts";
 import type { Answer } from "../server/answer.ts";
-import type { PromptHistory } from "../server/conversation.ts";
+import type { OlderPage, PromptHistory } from "../server/conversation.ts";
 import {
   type Attachment,
   type Mark,
@@ -47,12 +50,24 @@ import {
 } from "../view/attachments.ts";
 import { age } from "../view/view.ts";
 import { renderAnsi } from "./ansi.ts";
-import { createCompletion } from "./completion.ts";
+import {
+  type CompletionSettings,
+  createCompletion,
+  recentMessages,
+} from "./completion.ts";
 import { ICONS, iconButton } from "./html.ts";
-import { echo } from "./keyboard.ts";
+import { echo, PASS } from "./keyboard.ts";
 import { openPalette, paletteDialog } from "./palette.ts";
 import { createQuestionForm } from "./question-form.ts";
 import { addText, createTurn, stopText } from "./sent.ts";
+
+// OverType calls onRender after each redraw of its copy of the box's text,
+// but its types leave the option out.
+declare module "overtype" {
+  interface Options {
+    onRender?: (preview: HTMLElement) => void;
+  }
+}
 
 /**
  * The prompt box's colors are the page's, so they follow its light and dark
@@ -352,6 +367,10 @@ export interface AgentPanel {
    * a shell's C-r does. The picked one takes the place of the box's text.
    */
   searchPrompts(): void;
+  /** Lists the words of the conversation that complete the word at the cursor in the prompt box. */
+  completeWord(): void;
+  /** Puts in the ghost text of the prompt box. Returns PASS when none shows, so the key keeps its browser meaning. */
+  acceptWord(): typeof PASS | undefined;
   /** Sets the tallest the prompt box grows, in percent of the window's height. */
   setMaxHeight(percent: number): void;
 }
@@ -386,6 +405,15 @@ export function createAgentPanel(options: {
   ) => { unrecorded: Prompt[]; newest: Prompt | null };
   /** The tallest the prompt box grows, in percent of the window's height: config.yaml's prompt-max-height. */
   maxHeight: number;
+  /** config.yaml's completion section. */
+  completion: () => CompletionSettings;
+  /**
+   * The entries of the agent's conversation that the page loaded, whose
+   * newest prompts and replies supply the words of the completion. Without
+   * it, the panel loads the newest page of the conversation each time the
+   * prompt box gets the focus.
+   */
+  entries?: () => readonly Entry[];
   /** Shows the button for recommendReply() above Send. */
   recommendButton?: boolean;
   /**
@@ -546,6 +574,8 @@ export function createAgentPanel(options: {
   const paddingFor = (stop: boolean) =>
     `${padding}px ${(touch ? 56 : 34) + (touch ? 48 : 26) * (stop ? 2 : 1)}px ${padding}px ${padding + 2}px`;
   OverType.setTheme(PAGE_THEME);
+  /** Draws the ghost text again, once the completion exists. */
+  let drawGhost = () => {};
   const [editor] = new OverType(part("div.prompt-editor"), {
     fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
     fontSize: `${fontSize}px`,
@@ -574,6 +604,8 @@ export function createAgentPanel(options: {
       // The editor calls this once while it starts, before promptBox is set.
       showAttachments(value);
     },
+    // A redraw drops the ghost text. The editor calls this while it starts too.
+    onRender: () => drawGhost(),
   }) as [OverTypeInstance];
   // OverType binds C-b, C-i, C-k, C-[, C-], C-S-7, and C-S-8 to Markdown
   // edits and has no option to drop them. Without them, a text field's own
@@ -598,11 +630,35 @@ export function createAgentPanel(options: {
   attachmentsChannel.addEventListener("message", (e) => {
     if (agent && e.data === agentKey()) void updateAttachments(agentKey());
   });
-  const completion = createCompletion(promptBox, {
+  /** The newest page of the agent's conversation, on the overview, which loads none of its own. */
+  let pageEntries: readonly Entry[] = [];
+  promptBox.addEventListener("focus", () => {
+    if (options.entries || !agent) return;
+    const key = agentKey();
+    getJson<OlderPage>(
+      agentUrl(agent.machine, agent.pane, "conversation"),
+    ).then(
+      (page) => {
+        if (agentKey() === key) pageEntries = page.entries;
+      },
+      // Without a transcript, the words come from the draft alone.
+      () => {},
+    );
+  });
+  const completion = createCompletion({
+    box: promptBox,
+    preview: editor.preview,
     commands: () =>
       agent && getJson(agentUrl(agent.machine, agent.pane, "commands")),
     files: () => agent && getJson(agentUrl(agent.machine, agent.pane, "files")),
+    messages: () =>
+      recentMessages(
+        options.entries?.() ?? pageEntries,
+        options.completion().messages,
+      ),
+    settings: options.completion,
   });
+  drawGhost = completion.drawGhost;
   part("div.prompt-box").before(completion.node);
   // The page's keys send on RET. On a touch screen, RET types a new line
   // instead, as in a phone's messaging apps, and the Send button sends: the
@@ -1365,6 +1421,7 @@ export function createAgentPanel(options: {
       showAttachments(promptBox.value);
       if (agent) void updateAttachments(agentKey());
       completion.reset();
+      pageEntries = [];
       promptBox.readOnly = editing === agentKey();
       keysInput.value = "";
       screen.textContent = "";
@@ -1455,6 +1512,12 @@ export function createAgentPanel(options: {
       else if (editing === agentKey()) echo(EDITING, true);
       else void searchPrompts(false);
     },
+    completeWord() {
+      if (!options.completion().list)
+        echo("The word list is off in config.yaml's completion section");
+      else completion.listWords();
+    },
+    acceptWord: () => (completion.acceptGhost() ? undefined : PASS),
     setMaxHeight(percent) {
       maxHeight = percent;
       fitHeight();
