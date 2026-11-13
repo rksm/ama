@@ -750,6 +750,7 @@ export function createAgentPanel(options: {
       const before = documentBefore(
         options.entries?.() ?? pageEntries,
         options.completion().messages,
+        options.completion().copilotPrompt,
       );
       const body = { before, draft, after: DOCUMENT_AFTER, cursor, more };
       return (await postJson<{ texts: string[] }>("/api/copilot", body, signal))

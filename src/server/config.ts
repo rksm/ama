@@ -414,7 +414,11 @@ function parseCompletion(
     return completion;
   }
   for (const [key, v] of Object.entries(value)) {
-    if (key === "copilot-command") {
+    if (key === "copilot-prompt") {
+      if (typeof v === "string" && v.trim())
+        completion.copilotPrompt = v.trim();
+      else problems.push("completion.copilot-prompt must be text");
+    } else if (key === "copilot-command") {
       const words =
         Array.isArray(v) && v.every((word) => typeof word === "string" && word);
       if (words && v.length) completion.copilotCommand = v;

@@ -200,7 +200,7 @@ test("the auto-summaries section sets the switch at start and the three times in
 test("the completion section sets the switches and the numbers", () => {
   expect(
     parseConfig(
-      "completion:\n  copilot: true\n  messages: 0\n  copilot-idle-delay: 0\n  copilot-command: [node, server.js]\n  other-conversations: false\n  closed-days: 0\n",
+      "completion:\n  copilot: true\n  messages: 0\n  copilot-idle-delay: 0\n  copilot-command: [node, server.js]\n  copilot-prompt: ' My notes. '\n  other-conversations: false\n  closed-days: 0\n",
     ).completion,
   ).toEqual({
     ...DEFAULT_CONFIG.completion,
@@ -208,6 +208,7 @@ test("the completion section sets the switches and the numbers", () => {
     messages: 0,
     copilotIdleDelay: 0,
     copilotCommand: ["node", "server.js"],
+    copilotPrompt: "My notes.",
     otherConversations: false,
     closedDays: 0,
   });

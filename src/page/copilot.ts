@@ -37,26 +37,32 @@ const REPLY = "## The agent's reply\n\n> ";
 
 /**
  * The document that Copilot completes, up to the draft: the newest `count`
- * prompts and replies among a conversation's entries, as Markdown, and the
- * heading of the prompt that the draft is. A long one keeps its end.
+ * prompts and replies among a conversation's entries, as Markdown, after
+ * `prompt`, config.yaml's completion.copilot-prompt, and then the heading
+ * of the prompt that the draft is. A long one keeps its lead and its end.
  *
  * Copilot's model continues a text. After a chat's question it writes the
  * answer, such as "Sure! Here are the commands". So the document is no
- * chat: it is the writer's own notes of his instructions, with the agent's
- * replies as quotes, and DOCUMENT_AFTER starts the next reply after the
+ * chat: the default lead calls it the writer's own notes of his
+ * instructions, the agent's replies are quotes, and DOCUMENT_AFTER starts the next reply after the
  * cursor. The model then fills in the instruction, which is the draft.
  */
 export function documentBefore(
   entries: readonly Entry[],
   count: number,
+  prompt: string,
 ): string {
   const parts = recentEntries(entries, count).map((e) =>
     e.kind === "prompt"
       ? `${INSTRUCTION}${e.text}\n\n`
       : `${REPLY}${e.text.replaceAll("\n", "\n> ")}\n\n`,
   );
-  const text = `# Instructions for the coding agent\n\nEach section is one instruction that I typed for my coding agent, in my own words. The agent's replies are quoted for context.\n\n${parts.join("")}${INSTRUCTION}`;
-  return text.slice(-MAX_BEFORE);
+  // The lead stays whole: the oldest messages go first.
+  const lead = `${prompt}\n\n`;
+  const rest = `${parts.join("")}${INSTRUCTION}`;
+  return (
+    lead + rest.slice(-Math.max(INSTRUCTION.length, MAX_BEFORE - lead.length))
+  );
 }
 
 /** What follows the draft in the document: the start of the agent's next reply. */

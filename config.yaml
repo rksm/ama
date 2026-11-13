@@ -164,6 +164,17 @@ completion:
   # server runs it on its own machine and finds it on its PATH, as it does
   # codex.
   copilot-command: [copilot-language-server, --stdio]
+  # The text that leads the document that Copilot completes. Copilot's model
+  # continues a text, so this is no instruction to the model: it says what
+  # kind of document follows. After it come the conversation's prompts, each
+  # under the heading "My instruction", the agent's replies as quotes under
+  # "The agent's reply", and your draft as the last instruction. A lead that
+  # reads like a chat makes the model answer your prompt instead of
+  # completing it.
+  copilot-prompt: |
+    # Instructions for the coding agent
+
+    Each section is one instruction that I typed for my coding agent, in my own words. The agent's replies are quoted for context.
 
 # A command that the server runs after f focused an agent in Herdr. It gets
 # the agent's Herdr session in HERDR_DASHBOARD_SESSION, and for a saved

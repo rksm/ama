@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Entry } from "../conversation/entries.ts";
+import { DEFAULT_COMPLETION } from "./completion.ts";
 import {
   documentBefore,
   follow,
@@ -18,8 +19,8 @@ test("An accept command puts in all of a suggestion, its next word, or its next 
   expect(nextPart("\n\n", "word")).toBe("\n\n");
 });
 
-const TITLE =
-  "# Instructions for the coding agent\n\nEach section is one instruction that I typed for my coding agent, in my own words. The agent's replies are quoted for context.\n\n";
+const PROMPT = DEFAULT_COMPLETION.copilotPrompt;
+const TITLE = `${PROMPT}\n\n`;
 
 test("The document holds the newest prompts as instructions and the replies as quotes, and ends where the draft starts", () => {
   const entry = (kind: "prompt" | "reply", text: string, at: number) =>
@@ -31,10 +32,19 @@ test("The document holds the newest prompts as instructions and the replies as q
     entry("prompt", "Fix it.", 1),
     entry("prompt", "Old.", 0),
   ];
-  expect(documentBefore(entries, 2)).toBe(
+  expect(documentBefore(entries, 2, PROMPT)).toBe(
     `${TITLE}## My instruction\n\nFix it.\n\n## The agent's reply\n\n> Done.\n> All pass.\n\n## My instruction\n\n`,
   );
-  expect(documentBefore([], 2)).toBe(`${TITLE}## My instruction\n\n`);
+  expect(documentBefore([], 2, PROMPT)).toBe(`${TITLE}## My instruction\n\n`);
+  // A long document keeps its lead, and of the messages their end.
+  const long = documentBefore(
+    [entry("prompt", "x".repeat(20_000), 0)],
+    2,
+    "Lead",
+  );
+  expect(long).toHaveLength(12_000);
+  expect(long).toStartWith("Lead\n\nxxx");
+  expect(long).toEndWith("xxx\n\n## My instruction\n\n");
 });
 
 test("A suggestion stays while it is typed on, and any other change drops it", () => {

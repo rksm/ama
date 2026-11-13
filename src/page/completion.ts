@@ -45,6 +45,8 @@ export interface CompletionSettings {
   copilotIdleDelay: number;
   /** The command of the Copilot language server, as a list of words. Only the server reads it. */
   copilotCommand: string[];
+  /** The text that leads the document that Copilot completes (documentBefore in copilot.ts). */
+  copilotPrompt: string;
 }
 
 /** The defaults. The repo's config.yaml says the same. */
@@ -56,6 +58,8 @@ export const DEFAULT_COMPLETION: CompletionSettings = {
   copilot: false,
   copilotIdleDelay: 300,
   copilotCommand: ["copilot-language-server", "--stdio"],
+  copilotPrompt:
+    "# Instructions for the coding agent\n\nEach section is one instruction that I typed for my coding agent, in my own words. The agent's replies are quoted for context.",
 };
 
 /** The most entries that the list shows. More letters find the others. */
