@@ -646,10 +646,16 @@ test("Copilot's suggestion shows at the cursor after a pause, the accept command
   await js(
     `localStorage.setItem("herdr-dashboard-view", JSON.stringify({ completion: { copilot: true, copilotIdleDelay: 50 } }))`,
   );
+  // The reload starts after the command returns, so a mark tells the old
+  // page from the new one.
+  await js("window.old = true");
   await cdp("Page.reload");
   await waitFor(
-    () => js<boolean>(`document.getElementById("dock")?.hidden === false`),
-    "the panel",
+    () =>
+      js<boolean>(
+        `!window.old && document.getElementById("dock")?.hidden === false`,
+      ),
+    "the panel of the reloaded page",
   );
   const box = "#dock textarea";
   const prompt = () => js<string>(`document.querySelector("${box}").value`);

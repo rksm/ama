@@ -103,6 +103,11 @@ export const refreshes: unknown[] = [];
  * which may use the clipboard on `origin`.
  */
 export async function startChrome(dir: string, origin: string): Promise<void> {
+  // Bun's dev server bundles a page at its first request, and then reloads
+  // the pages that are open. So every page is bundled before Chrome opens
+  // one: Chrome asks for "/" by itself, for the web app manifest.
+  for (const path of ["/", "/closed", "/agents/local/none"])
+    await fetch(new URL(path, origin));
   // With port 0, Chrome picks a free port and writes it to this file.
   // The back-forward cache would keep each page of an earlier test with its
   // SSE stream open, and the seventh page would wait for a free connection.
