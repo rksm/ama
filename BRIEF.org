@@ -877,7 +877,7 @@ Filters, the same in the page's URL, in ~GET /api/agents~, in ~POST /api/refresh
 | ~machine~ | ~all~ or a machine | ~all~ |
 | ~workspace~ | ~all~ or a workspace | ~all~ |
 | ~search~ | text | none |
-| ~label~ | labels, comma-separated: the agents with all of them. ~none~ alone: the agents without a label | none |
+| ~label~ | labels, comma-separated: the agents with all of them. ~none~: the agents without a label. A =!= before a label: the agents without it, and ~!none~ those with a label. See [[*Labels]] | none |
 | ~stale~ | ~show~ or ~hide~ | ~show~ |
 | ~unread~ | ~all~, or ~only~ for the agents that are unread in Herdr | ~all~ |
 | ~sort~ | ~date-desc~, ~date-asc~, ~status~, ~workspace~, ~herdr~, ~workspace-activity~ | ~date-desc~ |
