@@ -139,6 +139,33 @@ test("the question is read only for a blocked agent", async () => {
   stop();
 });
 
+test("a blocked agent without a question is asked once more", async () => {
+  const store = new Store(7, [local]);
+  const read = async (): Promise<Transcript> => ({
+    lastActivity: null,
+    excerpt: null,
+    firstPrompt: null,
+    context: null,
+  });
+  // Claude writes the question's call after the first read.
+  const answers = [null, question, null];
+  let asks = 0;
+  const ask = async () => answers[asks++] ?? null;
+  const stop = trackActivity(store, [local], read, ask, undefined, 10_000, 10);
+  store.applySnapshot("local", {
+    workspaces: [],
+    tabs,
+    agents: [agent("w1:p1", { agent_status: "blocked" })],
+  });
+  await Bun.sleep(5);
+  expect(asks).toBe(1);
+  expect(store.agent("local", "w1:p1")?.question).toBeNull();
+  await Bun.sleep(40);
+  expect(asks).toBe(2);
+  expect(store.agent("local", "w1:p1")?.question).toEqual(question);
+  stop();
+});
+
 test("hidden sub-agents are never read", async () => {
   const { reads, stop, snapshot } = setup();
   snapshot([agent("w1:p1"), agent("w1:p2", { tab_id: "w1:t2" })]);

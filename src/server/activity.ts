@@ -11,7 +11,9 @@
 // blocked agent, the tracker also reads the question it waits on: a choice
 // question at the end of its transcript, or else a dialog on its screen,
 // such as a permission prompt (waitingQuestion in answer.ts). The store
-// drops the question once the agent's status changes.
+// drops the question once the agent's status changes. Claude can write a
+// question's call to its transcript after Herdr reports the agent blocked,
+// so a read without a question runs once more, QUESTION_RETRY_MS later.
 //
 // The same reads give a Claude agent's task list and background tasks
 // (src/conversation/tasks.ts). Herdr's status stays "working" through a
@@ -32,6 +34,11 @@ import { type Store, summaryKey } from "./state.ts";
 const READS_AT_ONCE = 4;
 /** A grep of the whole transcript takes about 20 ms for one of 50 MB. */
 const TASKS_POLL_MS = 10_000;
+/**
+ * On 2026-11-13, Claude wrote a question's call about 0.9 s after it made
+ * the call, together with the result of a Bash call next to it.
+ */
+const QUESTION_RETRY_MS = 3_000;
 
 /**
  * `tasksOnly` for a poll of a working agent's tasks. `changedAt` is when the
@@ -62,6 +69,7 @@ export function trackActivity(
     ssh: Target["ssh"],
   ) => Promise<Tasks | null> = readTasks,
   pollMs = TASKS_POLL_MS,
+  retryMs = QUESTION_RETRY_MS,
 ): () => void {
   const byId = new Map(targets.map((t) => [t.id, t]));
   /** The agent session and status count each pane had at its last read. */
@@ -70,6 +78,28 @@ export function trackActivity(
   let reading = 0;
   /** The panes whose task poll waits or runs, so a slow read does not pile up polls. */
   const polling = new Set<string>();
+  /** The waiting second reads of a question. */
+  const retries = new Set<Timer>();
+
+  /**
+   * Reads the question once more, outside the queue: it is one read. The
+   * store drops the answer when the agent's status changed meanwhile.
+   */
+  function askAgain(agent: HerdrAgent, target: Target): void {
+    const timer = setTimeout(() => {
+      retries.delete(timer);
+      ask(agent, target)
+        .then((question) => {
+          if (question) store.setQuestion(target.id, agent, question);
+        })
+        .catch((err) =>
+          console.error(
+            `reading the question of ${agent.pane_id} on ${target.label} failed: ${errorMessage(err)}`,
+          ),
+        );
+    }, retryMs);
+    retries.add(timer);
+  }
 
   async function update({
     target,
@@ -83,7 +113,9 @@ export function trackActivity(
       if (time !== null) store.addActivity(target.id, agent, time);
       store.setContext(target.id, agent, context);
       if (agent.agent_status === "blocked") {
-        store.setQuestion(target.id, agent, await ask(agent, target));
+        const question = await ask(agent, target);
+        store.setQuestion(target.id, agent, question);
+        if (!question) askAgain(agent, target);
       }
     }
     store.setTasks(target.id, agent, await tasks(agent, target.ssh));
@@ -162,6 +194,7 @@ export function trackActivity(
   return () => {
     unlisten();
     clearInterval(timer);
+    for (const retry of retries) clearTimeout(retry);
     queue.length = 0;
   };
 }
