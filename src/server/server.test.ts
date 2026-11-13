@@ -551,6 +551,8 @@ test("POST labels/rename and labels/remove change a label everywhere", async () 
   for (const [path, body, status] of [
     ["/api/labels/rename", { from: "herdr" }, 400],
     ["/api/labels/rename", { from: "herdr", to: "No" }, 400],
+    // Null is no new name: only the remove route removes.
+    ["/api/labels/rename", { from: "herdr", to: null }, 400],
     ["/api/labels/remove", {}, 400],
     ["/api/labels/merge", { label: "herdr" }, 404],
   ] as const) {

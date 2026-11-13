@@ -653,7 +653,8 @@ async function changeLabels(
  * POST /api/labels/rename gives a label another name, `{from, to}`, and
  * POST /api/labels/remove takes a label off everything, `{label}`: stored
  * labels of agents, workspaces, and sessions that are gone, and the labels of
- * closed agents. Answers how many of them had it: `{changed}`.
+ * closed agents. Answers how many agents, sessions, and workspaces had it
+ * stored: `{changed}`. A closed agent's entry does not count again.
  */
 async function renameLabel(
   req: Request,
@@ -667,14 +668,13 @@ async function renameLabel(
   }
   const body = await req.json().catch(() => undefined);
   const from: unknown = action === "rename" ? body?.from : body?.label;
-  const to: unknown = action === "rename" ? body?.to : null;
-  const error = labelError(from) ?? (to === null ? null : labelError(to));
+  const error =
+    labelError(from) ?? (action === "rename" ? labelError(body?.to) : null);
   if (error) return errorResponse(400, error);
-  const changed =
-    from === to
-      ? 0
-      : store.renameLabel(from as string, to as string | null) +
-        closed.renameLabel(from as string, to as string | null);
+  const to: string | null = action === "rename" ? body.to : null;
+  if (from === to) return Response.json({ changed: 0 });
+  const changed = store.renameLabel(from as string, to);
+  closed.renameLabel(from as string, to);
   save();
   return Response.json({ changed });
 }

@@ -147,7 +147,9 @@ export function parseCommand(
   const query = new URLSearchParams();
   for (const param of PARAMS) {
     const value = values[param];
-    if (value !== undefined) query.set(param, value);
+    if (value === undefined) continue;
+    // A typed label is lowercase, as for `label add`.
+    query.set(param, param === "label" ? value.toLowerCase() : value);
   }
   const command: Command = { name, url, format, query };
   if (name === "label") {
@@ -285,7 +287,7 @@ export async function runCli(
       console.log(
         reply.labels
           ? `Labels now stored: ${reply.labels.join(", ") || "none"}`
-          : `Changed ${reply.changed} agents, workspaces, and closed agents.`,
+          : `Changed ${reply.changed} agents and workspaces.`,
       );
       return 0;
     }

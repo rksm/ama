@@ -16,6 +16,9 @@ function notice(text: string): void {
   if (node) node.textContent = text;
 }
 
+/** The picker's requests, in the order of the changes. */
+let requests: Promise<void> = Promise.resolve();
+
 /** The typed text as a label's name, and why it is none, if so. */
 function typedLabel(typed: string): { name: string; error: string | null } {
   const name = typed.trim().toLowerCase();
@@ -43,10 +46,9 @@ export function editLabels(
     ? `workspace ${row.workspaceLabel}`
     : `agent ${herdr.pane_id}`;
   const has = workspace ? row.workspaceLabels : row.labels;
-  // An agent cannot drop a label that its workspace gives it.
-  const given = workspace
-    ? []
-    : has.filter((l) => !row.agent.labels.includes(l));
+  // An agent cannot drop a label that its workspace gives it, also when it
+  // has the label itself.
+  const given = workspace ? [] : (row.workspace?.labels ?? []);
   const on = new Set(has);
   const names = [...has, ...inUse.filter((l) => !on.has(l))];
 
@@ -55,9 +57,16 @@ export function editLabels(
     const add = !on.has(name);
     if (add) on.add(name);
     else on.delete(name);
-    void post(url, add ? { add: [name] } : { remove: [name] }).then((error) => {
-      if (error) notice(`Changing the labels failed: ${error}`);
-    });
+    // One request after the other, so that two quick changes of a label
+    // reach the server in their order.
+    requests = requests
+      .then(() => post(url, add ? { add: [name] } : { remove: [name] }))
+      .then((error) => {
+        if (!error) return;
+        if (add) on.delete(name);
+        else on.add(name);
+        notice(`Changing the labels failed: ${error}`);
+      });
   };
   const show = (start: number) => {
     const entries = names.map((name, i) => ({

@@ -21,7 +21,7 @@ test("filters pass on as query parameters, and --url and the environment pick th
       "--unread",
       "only",
       "--label",
-      "herdr,urgent",
+      "Herdr,urgent",
       "--format",
       "json",
     ],
@@ -726,7 +726,7 @@ test("label posts the change and prints what the server answers", async () => {
   const rename = await run(["label", "rename", "herdr", "tools"], fake.url);
   expect([rename.code, rename.stdout]).toEqual([
     0,
-    "Changed 3 agents, workspaces, and closed agents.\n",
+    "Changed 3 agents and workspaces.\n",
   ]);
   expect(fake.seen[1]?.body).toEqual({ from: "herdr", to: "tools" });
   stopFake();

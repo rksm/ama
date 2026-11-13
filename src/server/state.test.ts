@@ -865,3 +865,32 @@ test("labels stay with an agent's session and with a workspace, and a rename rea
   expect(labels()).toEqual([[], []]);
   expect(store.saved().labels).toEqual({});
 });
+
+test("an agent without a session keeps its labels with its pane, until its session shows up or it leaves", () => {
+  const { store } = storeWithLog();
+  const session = {
+    agent_session: {
+      source: "herdr:codex",
+      agent: "codex",
+      kind: "id" as const,
+      value: "s1",
+    },
+  };
+  const labels = () => store.state().targets[0]?.agents[0]?.labels;
+  store.applySnapshot("local", { ...snapshot, agents: [agent("w1:p1")] });
+  store.changeLabels(summaryKey("local", agent("w1:p1")), ["urgent"], []);
+
+  // Herdr reports the session at the agent's first prompt.
+  store.applyAgents("local", [agent("w1:p1", session)]);
+  expect(labels()).toEqual(["urgent"]);
+  expect(store.saved().labels).toEqual({ "local session s1": ["urgent"] });
+
+  // An agent that leaves without a session takes its labels along: a later
+  // agent in a pane of the same ID has none.
+  store.applyAgents("local", [agent("w1:p2")]);
+  store.changeLabels(summaryKey("local", agent("w1:p2")), ["herdr"], []);
+  store.applyAgents("local", []);
+  store.applyAgents("local", [agent("w1:p2")]);
+  expect(labels()).toEqual([]);
+  expect(store.saved().labels).toEqual({ "local session s1": ["urgent"] });
+});

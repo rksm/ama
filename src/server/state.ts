@@ -622,10 +622,7 @@ export class Store {
         herdr: view.herdr,
         workspaceLabel: labels.workspace,
         tabLabel: labels.tab,
-        labels: labelsOf(
-          view,
-          target.info.workspaces.find((w) => w.id === view.herdr.workspace_id),
-        ),
+        labels: this.agentLabels(id, view),
         summary: view.summary,
         manualStatus: view.manualStatus,
         lastActivity: view.lastActivity,
@@ -655,6 +652,7 @@ export class Store {
           const label = target.tabs.get(a.tab_id);
           return label !== undefined && !isSubAgentTab(label);
         });
+    this.movePaneLabels(id, agents);
     const next = new Map<string, AgentView>();
     const upsert: AgentView[] = [];
     for (const [order, raw] of shown.entries()) {
@@ -687,6 +685,31 @@ export class Store {
     target.agents = next;
     if (upsert.length || remove.length)
       this.emit({ type: "agents", target: id, upsert, remove });
+  }
+
+  /**
+   * An agent without a session keeps its labels with its pane. They move to
+   * its session once Herdr reports one, as for a Codex agent at its first
+   * prompt. They end when the pane holds no agent any more, since Herdr can
+   * give a later pane the same ID.
+   * lessismore: the move reaches summaries.json only with the next save.
+   * Revisit when labels of such agents go missing after a server restart.
+   */
+  private movePaneLabels(targetId: string, agents: HerdrAgent[]): void {
+    const prefix = `${targetId} pane `;
+    for (const [key, labels] of [...this.storedLabels]) {
+      if (!key.startsWith(prefix)) continue;
+      const agent = agents.find((a) => a.pane_id === key.slice(prefix.length));
+      if (agent && !agent.agent_session) continue;
+      this.storedLabels.delete(key);
+      if (!agent) continue;
+      const session = summaryKey(targetId, agent);
+      const merged = new Set([
+        ...(this.storedLabels.get(session) ?? []),
+        ...labels,
+      ]);
+      this.storedLabels.set(session, [...merged].sort());
+    }
   }
 
   private agentView(
