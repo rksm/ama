@@ -487,6 +487,8 @@ export function createCompletion(options: {
     }
     let all: Entry[];
     let note: string;
+    /** The entry that the list selects at first. */
+    let first = 0;
     if (spot.source === "commands" || spot.source === "files") {
       const from = spot.source === "files" ? files : commands;
       fetchEntries(from);
@@ -498,11 +500,20 @@ export function createCompletion(options: {
       note = waiting ? from.failure || `Loading the ${from.what}…` : "";
     } else if (spot.source === "choices") {
       const values = options.fields.choice()?.values ?? [];
-      all = matching(
-        values.map((name) => ({ name, description: "" })),
-        "",
-        spot.word,
-      );
+      const text = box.value.slice(spot.start, spot.end);
+      // On the whole field, as after TAB or S-TAB to it, the list selects
+      // the field's own value, so a pick keeps it. A text that is none of
+      // the values gets no list, so TAB moves on and keeps it too.
+      const own = spot.word === "" && text !== "";
+      all =
+        own && !values.includes(text)
+          ? []
+          : matching(
+              values.map((name) => ({ name, description: "" })),
+              "",
+              spot.word,
+            );
+      if (own) first = Math.max(0, values.indexOf(text));
       // Another value can be typed, so the list goes when none fits.
       note = "";
     } else {
@@ -526,7 +537,7 @@ export function createCompletion(options: {
     );
     node.hidden = !note && !shown.length;
     if (!node.hidden) hideGhost();
-    select(0);
+    select(first);
   }
 
   function select(index: number): void {

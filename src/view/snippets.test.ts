@@ -46,9 +46,9 @@ test("a key with a space is an error that names its line", () => {
   );
 });
 
-test("a file with CRLF line ends parses as one with LF", () => {
+test("a file with a byte order mark and CRLF line ends parses as one without", () => {
   expect(
-    parseSnippet("f", "# key: rv\r\n# --\r\nReview ${1:x}\r\nnow\r\n"),
+    parseSnippet("f", "\uFEFF# key: rv\r\n# --\r\nReview ${1:x}\r\nnow\r\n"),
   ).toEqual({
     name: "f",
     key: "rv",

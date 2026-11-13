@@ -55,8 +55,11 @@ export interface Stop {
  */
 export function parseSnippet(fileName: string, text: string): Snippet {
   // A textarea holds no "\r", so a file with such line ends would not fit
-  // the box's text.
-  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  // the box's text. A byte order mark would hide the first header line.
+  const lines = text
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n?/g, "\n")
+    .split("\n");
   const rule = lines.findIndex((line) => /^# --\s*$/.test(line));
   let name = fileName;
   let key: string | null = null;
@@ -120,14 +123,16 @@ function parseBody(body: string, firstLine: number): (string | Place)[] {
     else parts.push(text);
   };
 
+  /** The start of a place at i: "$1" or "${1". */
+  const start = /\$(\{?)(\d+)/y;
   while (i < body.length) {
     const [c = "", next = ""] = [body[i], body[i + 1]];
-    const braced = c === "$" && next === "{";
-    const digits = /^\d+/.exec(body.slice(i + (braced ? 2 : 1)))?.[0];
+    start.lastIndex = i;
+    const [opening, brace, digits] = (c === "$" && start.exec(body)) || [];
     if (c === "\\" && (next === "$" || next === "\\")) {
       add(next);
       i += 2;
-    } else if (c !== "$" || digits === undefined) {
+    } else if (opening === undefined) {
       add(c);
       i++;
     } else {
@@ -139,8 +144,8 @@ function parseBody(body: string, firstLine: number): (string | Place)[] {
         defines: false,
         at: i,
       };
-      i += digits.length + (braced ? 2 : 1);
-      if (braced) {
+      i += opening.length;
+      if (brace) {
         const kind = body[i];
         const field = `\${${digits}`;
         if (kind === ":") {

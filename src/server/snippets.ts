@@ -47,7 +47,8 @@ function snippetFiles(dir: string): { name: string; stamp: string }[] {
           ? [{ name, stamp: `${stat.size} ${stat.mtimeMs} ${stat.ctimeMs}` }]
           : [];
       } catch (err) {
-        // Such as a link that leads nowhere. The read then reports it.
+        // Such as a link that loops, or a file that the server may not
+        // stat. The read then reports it.
         return [{ name, stamp: String(err) }];
       }
     });

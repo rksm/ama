@@ -803,6 +803,30 @@ test("TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirr
   );
   expect(await values()).toEqual([]);
   await press("TAB");
+  // Back on a field with values, a typed text that is no value gets no
+  // list, so TAB keeps it. For a value, the list selects that value.
+  await type("gemini");
+  expect(await values()).toEqual([]);
+  await press("S-TAB");
+  await press("TAB");
+  expect(await values()).toEqual([]);
+  expect(await selection()).toStartWith("Now Review it with [gemini].");
+  await type("claude");
+  await press("S-TAB");
+  await press("TAB");
+  expect(await values()).toEqual(["codex", "claude", "grok"]);
+  expect(await text('#dock .completion [aria-selected="true"] .name')).toBe(
+    "claude",
+  );
+  await press("TAB");
+  expect(await selection()).toBe(
+    "Now Review it with claude.\nAsk claude about it.[] Thanks.",
+  );
+  await clear();
+  await type("Now rv");
+  await press("TAB");
+  await type("it");
+  await press("TAB");
   // Typed letters narrow the values, and TAB picks one and moves on to the
   // exit, which ends the snippet.
   await type("g");

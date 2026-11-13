@@ -648,7 +648,7 @@ The prompt box expands snippets, as yasnippet does in Emacs. Robert asked for th
 
 - Files :: one file per snippet in the folder =snippets= next to =config.yaml=, so by default =~/.config/herdr-dashboard/snippets/=. The server reads the files directly in the folder. It leaves out subfolders, hidden files, and the files that Emacs keeps next to an edited file, such as =rv~=, =#rv#=, and =.#rv=. A missing or empty folder means no snippets. The repo ships none.
 - Reload :: the server reads the folder at start and again within a second after a file in it changes. It polls the files' stats, as it does for =config.yaml=.
-- Format :: yasnippet's file format: header lines, the line =# --=, and the body. The server reads the header lines =# name:= and =# key:= and ignores the others, so a file from Emacs loads. A file without =# --= is all body. A snippet without a name takes its file's name. A snippet without a key shows only in the list. A key holds no space. One line break at the end of the file is no part of the body. Line ends of the kinds CRLF and CR read as LF.
+- Format :: yasnippet's file format: header lines, the line =# --=, and the body. The server reads the header lines =# name:= and =# key:= and ignores the others, so a file from Emacs loads. A file without =# --= is all body. A snippet without a name takes its file's name. A snippet without a key shows only in the list. A key holds no space. One line break at the end of the file is no part of the body. Line ends of the kinds CRLF and CR read as LF. A byte order mark at the start of the file is dropped.
 - Body :: text with places in it. The folder is for the dashboard only, so the body is a dialect of yasnippet's: it has no Elisp, no transforms, no variables, and no nested fields.
   - ~$1~ and ~${1}~ are a field. =TAB= stops at the fields in the order of their numbers.
   - ~${1:default}~ is a field that starts with a default text.
@@ -665,7 +665,7 @@ The prompt box expands snippets, as yasnippet does in Emacs. Robert asked for th
   - =TAB= after the last field puts the cursor at the exit and ends the snippet.
   - The first =ESC= or =C-g= ends the snippet and keeps its text, and closes the completion's list. The next one does what it did before.
   - =RET= sends as always, except while the completion's list shows: there it picks, as it does outside a snippet. A field that Robert did not visit sends its default.
-- Values :: a field with values shows them in the completion's list. Typed letters narrow the list. =TAB= or =RET= puts the selected value in and moves to the next field. Another text can be typed too: the list closes when no value fits, and =TAB= moves on.
+- Values :: a field with values shows them in the completion's list. Typed letters narrow the list. =TAB= or =RET= puts the selected value in and moves to the next field. Another text can be typed too: the list closes when no value fits, and =TAB= moves on. When =TAB= or =S-TAB= comes back to the field, the list selects the field's own value, so a pick keeps it, and a text that is no value gets no list.
 - Mirrors :: a mirror takes its field's text after each edit of the field.
 - End :: the snippet also ends at an edit outside its fields, and when the box's text changes without an edit, as after a sent prompt or for another agent's draft. A page reload keeps the text and drops the fields.
 - Where :: only in the prompt box of the agent panel, on the overview and the conversation page. A touch screen has no way to insert a snippet.
