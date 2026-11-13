@@ -158,6 +158,15 @@ export function closePalette(only?: string): void {
   if (only !== undefined && input.placeholder !== only) return;
   paletteDialog.close();
   input.blur();
+  // The dialog gives the focus back to the element that had it, such as the
+  // prompt box. After a close inside a keydown, as on ESC, Chrome on Linux
+  // then sends that element the keys but types no text into it, until it
+  // gets the focus anew (AGENTS.md, "Lessons").
+  const back = document.activeElement;
+  if (back instanceof HTMLElement && back !== document.body) {
+    back.blur();
+    back.focus();
+  }
 }
 
 /** One page of the list: the entries in view, less one, which stays in view. */
