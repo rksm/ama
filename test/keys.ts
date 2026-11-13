@@ -417,6 +417,43 @@ test("C-x n s narrows to the selected row's workspace, and C-x n w widens", asyn
   expect(await agentPanes()).toHaveLength(4);
 });
 
+test("a tab keeps its own filters at /, a new tab starts from the filters saved last, without their search, and filters-per-tab: false turns that off", async () => {
+  const goTo = (url: string) => cdp("Page.navigate", { url });
+  /** Shows a view and waits until the tab saved it. */
+  const show = async (query: string) => {
+    await goTo(`${base}?${query}`);
+    await until(
+      `sessionStorage.getItem("herdr-dashboard-tab-query") === ${JSON.stringify(query)}`,
+    );
+  };
+  /** Runs `script` on a page of the same origin without the overview, so no save overwrites it. */
+  const away = async (script: string) => {
+    const detour = new URL("/not-a-page", base).href;
+    await goTo(detour);
+    await until(`location.href === ${JSON.stringify(detour)}`);
+    await js(script);
+  };
+  const otherTabSaved = (more = "") =>
+    `localStorage.setItem("herdr-dashboard-view", JSON.stringify({ statuses: ["working"], sort: "status"${more} }))`;
+
+  await show("show=done&search=zzz");
+  // "/", as from a conversation page's "All agents".
+  await away(otherTabSaved());
+  await goTo(base);
+  await until(`location.search === "?show=done&search=zzz"`);
+  expect(await js<string>(`document.getElementById("q").value`)).toBe("zzz");
+  // A new tab has no sessionStorage of its own.
+  await away(`sessionStorage.clear(); ${otherTabSaved()}`);
+  await goTo(base);
+  await until(`location.search === "?status=working&sort=status"`);
+  // With filters-per-tab: false, as the page saw it last, "/" takes the
+  // saved filters in a tab with its own too.
+  await show("show=done&search=zzz");
+  await away(otherTabSaved(", filtersPerTab: false"));
+  await goTo(base);
+  await until(`location.search === "?status=working&sort=status"`);
+});
+
 test("C-x k closes the tab, also from a text field, and says so when the browser keeps it open", async () => {
   // A stand-in, since storm's Chrome lets the page close the test's tab.
   await js("window.closes = 0; window.close = () => { window.closes++; }");

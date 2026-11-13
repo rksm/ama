@@ -108,6 +108,13 @@ block-viewer: desktop
 # always open in the browser.
 open-links: browser
 
+# Whether each browser tab keeps the overview's filters, sort, grouping, and
+# search for itself: true or false. With true, the overview without a query
+# in its URL, as after "All agents" on a conversation page, shows its tab's
+# view, and a new tab starts from the filters that any tab saved last. With
+# false, it always shows those, without a search.
+filters-per-tab: true
+
 # The automatic summaries, while the overview's "auto" switch is on. Times
 # in whole seconds. Each wait takes them as they are when it starts.
 auto-summaries:

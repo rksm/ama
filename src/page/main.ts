@@ -148,6 +148,7 @@ function apply(change: Change): void {
     bindKeys(change.config.keys.overview, change.config.keys.palette);
     view.openFiles = change.config.openFiles;
     view.openLinks = change.config.openLinks;
+    view.filtersPerTab = change.config.filtersPerTab;
     view.completion = change.config.completion;
     configError = change.error;
   } else if (change.type === "snippets") {
@@ -192,8 +193,8 @@ events.onerror = () => {
 };
 
 // ---------------------------------------------------------------------------
-// View settings: the filters, kept in the URL and in localStorage, and the
-// page's own settings, kept in localStorage only
+// View settings: the filters, kept in the URL, in the tab's sessionStorage,
+// and in localStorage, and the page's own settings, kept in localStorage only
 
 interface View extends Filters {
   theme: "auto" | "light" | "dark";
@@ -221,6 +222,8 @@ interface View extends Filters {
   openFiles: boolean;
   /** config.yaml's open-links, as the server last sent it. Kept here for every page (see savedLinksOnDesktop). */
   openLinks: string;
+  /** config.yaml's filters-per-tab, as the server last sent it. Kept here, since a load needs it before the server answers. */
+  filtersPerTab: boolean;
   /** config.yaml's completion section, as the server last sent it. Kept here for the conversation page (see savedCompletion). */
   completion: CompletionSettings;
 }
@@ -235,6 +238,7 @@ const DEFAULTS: View = {
   keys: null,
   openFiles: true,
   openLinks: "browser",
+  filtersPerTab: true,
   completion: DEFAULT_COMPLETION,
 };
 let view: View = { ...DEFAULTS };
@@ -244,9 +248,24 @@ try {
 } catch {
   // Storage is unavailable: use the defaults.
 }
+/**
+ * The sessionStorage key of the tab's last query. With filters-per-tab, each
+ * tab keeps its own filters, so "/", as from a conversation page's "All
+ * agents", shows the tab's view, not the one that another tab saved last.
+ */
+const TAB_QUERY = "herdr-dashboard-tab-query";
+
 // A URL with a query names the whole view, so a bookmark shows what it
-// showed. A URL without one shows the saved filters.
-const urlParams = new URLSearchParams(location.search);
+// showed. A URL without one shows the filters that any tab saved last,
+// without their search, unless config.yaml's filters-per-tab has the tab
+// show its own last view.
+let query = location.search.slice(1);
+try {
+  if (view.filtersPerTab) query ||= sessionStorage.getItem(TAB_QUERY) ?? "";
+} catch {
+  // Storage is unavailable: the saved filters.
+}
+const urlParams = new URLSearchParams(query);
 if (urlParams.size) {
   const { filters, errors } = parseFilters(urlParams);
   view = { ...view, ...filters };
@@ -255,16 +274,17 @@ if (urlParams.size) {
 }
 byId<HTMLInputElement>("q").value = view.search;
 
-/** Saves the settings, and puts the filters into the URL. */
+/** Saves the settings, and puts the filters into the URL and the tab's storage. */
 function save(): void {
-  // A new visit starts without a search. The URL keeps it.
+  // A new tab starts without a search. The tab's own query keeps it.
   const { search: _, ...saved } = view;
+  const query = filtersQuery(view);
   try {
     localStorage.setItem(SAVED_VIEW, JSON.stringify(saved));
+    sessionStorage.setItem(TAB_QUERY, query);
   } catch {
     // Storage is unavailable: the settings last until the page reloads.
   }
-  const query = filtersQuery(view);
   if (query !== location.search.slice(1)) {
     history.replaceState(null, "", query ? `?${query}` : location.pathname);
   }
