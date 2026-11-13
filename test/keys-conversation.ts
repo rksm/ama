@@ -1672,6 +1672,45 @@ test("m picks a model and then its effort in the palette, and the agent gets its
   }, "the commands");
 });
 
+test("l labels the agent in the palette, and the header shows its labels", async () => {
+  const entries = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#palette-list li")].map((li) => (li.ariaChecked === "true" ? "✓ " : "") + li.textContent)`,
+    );
+  await press("l");
+  await until(`document.getElementById("palette").open`);
+  await type("review");
+  expect(await entries()).toEqual(["Create review"]);
+  await press("RET");
+  expect(await entries()).toEqual(["✓ review"]);
+  await until(
+    `document.querySelector("#state .label-chip")?.textContent === "review"`,
+  );
+  // RET turns the label off again, and the picker stays open.
+  await press("RET");
+  expect(await entries()).toEqual(["review"]);
+  await until(`!document.querySelector("#state .label-chip")`);
+  await press("ESC");
+  expect(await isOpen("palette")).toBe(false);
+
+  // The header shows a label of the agent's workspace too, and the picker
+  // says where it comes from.
+  const change = (body: object) =>
+    js<number>(
+      `fetch("/api/workspaces/local/${workspace}/labels", { method: "POST", headers: { "Content-Type": "application/json" }, body: ${JSON.stringify(JSON.stringify(body))} }).then((res) => res.status)`,
+    );
+  expect(await change({ add: ["chat"] })).toBe(200);
+  await until(
+    `document.querySelector("#state .label-chip")?.textContent === "chat"`,
+  );
+  await press("l");
+  await until(`document.getElementById("palette").open`);
+  expect(await entries()).toEqual(["✓ chatfrom the workspace"]);
+  await press("ESC");
+  expect(await change({ remove: ["chat"] })).toBe(200);
+  await until(`!document.querySelector("#state .label-chip")`);
+});
+
 test("C-r lists the prompts of the agent's folder, C-r again those of all folders, and RET puts one in the box", async () => {
   // The agent's folder is the test's own, so no prompt of Robert's is in it.
   const folder = join(session.dir, "project");

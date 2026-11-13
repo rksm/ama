@@ -83,6 +83,7 @@ function entry(
       ...herdr,
     },
     workspaceLabel: "keys",
+    labels: [],
     tabLabel: id,
     summary,
     manualStatus: null,

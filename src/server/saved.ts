@@ -5,6 +5,7 @@
 import { mkdir, open, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { STATUSES } from "../ai/summary.ts";
+import { labelError } from "../view/view.ts";
 import type {
   ManualStatus,
   Saved,
@@ -23,6 +24,7 @@ export function loadSaved(file: string): Promise<Saved> {
     lines: {},
     manualStatuses: {},
     silences: {},
+    labels: {},
   };
   return loadJson(file, empty, (data) => {
     const saved = data as Partial<Saved> | null;
@@ -38,6 +40,8 @@ export function loadSaved(file: string): Promise<Saved> {
         : {},
       // Files from before silences have none.
       silences: isRecord(saved.silences) ? keep(saved.silences, isSilence) : {},
+      // Files from before labels have none.
+      labels: isRecord(saved.labels) ? keep(saved.labels, isLabels) : {},
     };
   });
 }
@@ -158,6 +162,14 @@ export function isTime(value: unknown): value is number {
 function isSilence(value: unknown): value is Silence {
   const v = value as Silence | null;
   return isTime(v?.at) && Number.isInteger(v.stateChangeSeq);
+}
+
+function isLabels(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every((l) => labelError(l) === null)
+  );
 }
 
 function isStoredLine(value: unknown): value is StoredLine {

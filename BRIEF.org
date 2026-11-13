@@ -311,6 +311,7 @@ In the list:
 | =r=                                  | refresh the agent's summary, or on a workspace header the workspace's                                                 |
 | =S= then =y= =i= =d= =s=             | set the status by hand: Needs you, In progress, Done, Silenced. On a workspace header, for all the workspace's agents |
 | =S= then =u=                         | mark the agent unread in Herdr                                                                                        |
+| =l=                                  | edit the labels of the agent, or on a workspace header the workspace's (see [[*Labels]])                              |
 | =a=                                  | start an agent in a new tab of the row's workspace, after the Start dialog                                            |
 | =A=                                  | start an agent in a new workspace after the row's workspace, after the Start dialog                                   |
 | =k=                                  | close the agent, after the Close dialog                                                                               |
@@ -326,6 +327,7 @@ In the list:
 | =1= =2= =3= =4= =5=                  | the presets All, Not done, Your turn, Done, Needs you                                                                 |
 | =t= then =b= =w= =y= =i= =d= =u= =s= | turn a status chip on or off: Blocked, Working, Needs you, In progress, Done, Not summarized, Silenced                |
 | =t= then =r=                         | Unread only on or off                                                                                                 |
+| =t= then =l=                         | filter by label: the label chips in the palette (see [[*Labels]])                                                     |
 | =/=, =C-s=                           | go to the search field and select its text                                                                            |
 | =?=                                  | show the keys                                                                                                         |
 | =C-u=                                | prefix argument: the next =g= or =r= forces, and the next =t= selects only that chip                                  |
@@ -355,7 +357,7 @@ In the Close dialog, =y= confirms and =n= cancels. Cancel has the focus, so =RET
 
 In the Start dialog, =c=, =x=, and =p= start claude, codex, and pi, but not in its text fields, where they type. =RET= in a text field starts claude, the first agent. =TAB= moves from the fields to the buttons. =C-g= and =ESC= cancel.
 
-The command palette lists every command with its keys, and the settings without keys of their own: Group by, Sort by, Machine, Workspace, Theme, Hide stale, Show sub-agents, Auto summaries, the force switch, Show the hidden warnings, Unsilence all, Reset the filters, and Copy the view link. The command ~recently-closed~ opens the Recently closed page in the same tab, on the overview and on the conversation page. It has no default keys, so the palette is its way in, unless =config.yaml='s keys section binds it. Typed words filter the list. An entry stays when its label contains every word, in any case. =↑=, =↓=, =C-p=, =C-n=, =M-p=, and =M-n= move in the list, =PgUp= and =PgDn= move by one page, =M-<= and =M->= go to the first and the last entry, =RET= runs the entry, and =C-g= or =ESC= closes the palette. These are the defaults of the palette's own commands, which =config.yaml='s keys section rebinds as a page's (see [[*Config file]]), and the help lists them in a section of their own. The same palette lists the links and files of =o=, the group headers and agents of the overview's =M-j=, the models of =m=, and the prompts of the prompt box's =C-r=, with the same keys. In the prompt search, =C-r= switches between the agent's folder and all folders (~toggle-all-folders~). The palette shows the first 200 entries that match, and a line under them says how many more match. More words find those.
+The command palette lists every command with its keys, and the settings without keys of their own: Group by, Sort by, Machine, Workspace, Theme, Hide stale, Show sub-agents, Auto summaries, the force switch, Show the hidden warnings, Unsilence all, Rename a label, Remove a label everywhere (see [[*Labels]]), Reset the filters, and Copy the view link. The command ~recently-closed~ opens the Recently closed page in the same tab, on the overview and on the conversation page. It has no default keys, so the palette is its way in, unless =config.yaml='s keys section binds it. Typed words filter the list. An entry stays when its label contains every word, in any case. =↑=, =↓=, =C-p=, =C-n=, =M-p=, and =M-n= move in the list, =PgUp= and =PgDn= move by one page, =M-<= and =M->= go to the first and the last entry, =RET= runs the entry, and =C-g= or =ESC= closes the palette. These are the defaults of the palette's own commands, which =config.yaml='s keys section rebinds as a page's (see [[*Config file]]), and the help lists them in a section of their own. The same palette lists the links and files of =o=, the group headers and agents of the overview's =M-j=, the models of =m=, the labels of =l= and =t l=, and the prompts of the prompt box's =C-r=, with the same keys. In the label pickers, =RET= turns a label on or off, and the list stays open. In the prompt search, =C-r= switches between the agent's folder and all folders (~toggle-all-folders~). The palette shows the first 200 entries that match, and a line under them says how many more match. More words find those.
 
 The echo area shows a waiting prefix and the keys that can follow it. For three seconds it also shows short replies, such as "Copied w1:p3" or "No agent selected".
 
@@ -388,6 +390,7 @@ The selected item is a block, as the page groups the entries: a prompt, a reply,
 | =C-c C-k=                                | stop the agent's turn                                                                                                                                                                                     |
 | =e=                                      | rewind the agent to the selected prompt, after the Rewind dialog                                                                                                                                          |
 | =R=                                      | resume another conversation of a Claude or Codex agent, from a list in the palette                                                                                                                        |
+| =l=                                      | edit the agent's labels in the label picker (see [[*Labels]])                                                                                                                                             |
 | =k=                                      | close the agent, after the Close dialog                                                                                                                                                                   |
 | =K=                                      | clean up the agent, then close it, after the Close dialog. On an agent that cleans up: cancel                                                                                                             |
 | =?=, =M-x=, =ESC=, =s-t=, =C-x k=        | as on the overview                                                                                                                                                                                        |
@@ -449,6 +452,41 @@ Robert can silence an agent: its row's Silence button, or the status menu's Sile
 A silence ends by itself when the agent does something after it: its last activity is newer than the silence, or its ~state_change_seq~ changed. So a new transcript message, a prompt, a turn, a dialog, and a mark unread all end it. A read does not, since it leaves ~state_change_seq~ as it is. A Herdr server restart resets the count, so it ends every silence too. A summary keeps a silence. A status set by hand ends it, so the status menu also unsilences. The workspace line still counts a silenced agent with its other status.
 
 The palette's "Unsilence all" ends every silence, on every machine, and sets no status: each agent shows its other status again. The palette lists it while an agent is silenced.
+
+** Labels
+
+Robert sorts agents and workspaces with labels, such as =herdr=, =urgent=, or =in-review=, and filters the overview by them. A label is a topic, a priority, or a stage of the work. An agent or a workspace can have several.
+
+- A label's name holds lowercase letters, digits, =-=, and =_=, at most 30 characters. The page and the CLI make a typed name lowercase. The name =none= is taken: it stands for "no label" in the filter.
+- No list defines the labels. A label exists while a listed agent carries it. The first use of a name makes the label.
+- The server stores the labels set by hand in two places: on an agent, by the key of its summary (see [[*Storage]]), and on a workspace, by its machine and workspace ID. Herdr keeps a workspace's ID across a restart.
+- An agent's labels are its own labels and its workspace's labels. So every agent of a workspace has the workspace's labels, also an agent that starts later, and no agent can opt out. Steps 15 and 16 add the labels that rules and the AI give.
+- A workspace shows a label when the label is stored on it, or when every listed agent of the workspace has it. Hidden sub-agents do not count.
+- An agent's own labels belong to its session. A new session in the same pane, as after =/clear=, starts without them. A session that shows up again, as after a Herdr restart or a Resume, has them again.
+- Adding a label to a workspace stores it on the workspace. Removing a label from a workspace takes it off the workspace and off each listed agent of the workspace, so the workspace no longer shows it.
+- On an agent, a label that its workspace gives cannot be removed. The picker says where it comes from.
+
+The filter:
+- The filter names labels, and an agent shows when it has all of them. =none= alone shows the agents without a label. The URL, ~GET /api/agents~, and the CLI name the filter ~label~, such as ~label=herdr,urgent~. A label that no agent carries shows no agents and is no error.
+- The text search also finds an agent's labels.
+- There is no grouping by label: an agent with two labels would sit in two groups.
+
+The page:
+- A row of label chips sits under the toolbar, above the table: one chip per label that a listed agent carries, in the order of the names, each with the count of the listed agents that carry it, and a "No label" chip last. The row is absent while no agent carries a label. A click turns a chip on or off. "No label" turns the other label chips off, and each of them turns "No label" off. A selected label that no agent carries any more keeps its chip, with the count 0, so Robert can turn it off.
+- A chip's color comes from the label's name: a hash picks one of a few hues, so a label looks the same everywhere and needs no setup.
+- With the grouping by workspace, a workspace header shows the workspace's labels after its name, and a row shows only the labels that the header does not show. In the other groupings, a row shows all the agent's labels. A row's labels sit under its working directory.
+- =l= opens the label picker for the selected item: an agent row's agent, or a workspace header's workspace. The picker lists every label in use, with the item's labels checked and first. Typing narrows the list. =RET= turns the selected label on or off and keeps the picker open, and =ESC= or =C-g= closes it. A typed name that is no label yet adds a row that makes it, after the labels that match. A toggle shows at once, and the picker keeps the order that it opened with. The conversation page has the same picker for its agent, under =l= too.
+- =t l= opens the same picker for the filter: =RET= turns a label chip on or off. It lists "No label" too.
+- The palette lists "Edit labels", "Filter by label", "Rename a label", and "Remove a label everywhere". Rename asks for the label and then for the new name. A rename onto a label that exists merges the two. Remove asks for the label, then to confirm, and takes it off every agent and workspace. Both offer the labels that a listed agent carries. Both change the stored labels of closed sessions too, and the labels in the page's filter.
+
+Closed agents:
+- A closed agent's entry keeps the labels that the agent had, its workspace's included. The Recently closed page shows them in the entry's row, and its search finds them. A rename and a remove change them too.
+- Resume starts the agent with the same session, so its own labels apply again.
+
+The API and the CLI (see [[*HTTP API]] and [[*CLI]]):
+- ~POST /api/agents/<machine>/<pane>/labels~ and ~POST /api/workspaces/<machine>/<workspace>/labels~ take ~{add, remove}~, each a list of names, and answer the new labels. ~POST /api/labels/rename~ takes ~{from, to}~, and ~POST /api/labels/remove~ takes ~{label}~.
+- ~herdr-dashboard label add|remove (--agent A | --workspace W) NAME...~, ~label rename OLD NEW~, and ~label delete NAME~ call these routes. A label that an agent or a script sets this way counts as set by hand.
+- ~GET /api/agents~ gives each agent its ~labels~ and each workspace the ~labels~ that its header shows. The CLI's Markdown lists an agent's labels in its agent cell, as =#herdr #urgent=.
 
 ** AI summaries
 
@@ -663,6 +701,7 @@ An entry, copied when the agent leaves:
 - A random ID, the close time, and how the agent left: ~dashboard~ when the dashboard's Close action closed it, ~herdr~ otherwise. The Close action marks the pane before it calls ~pane.close~ and drops the mark when the call fails.
 - The machine, and the agent's fields as Herdr last reported them (~AgentView.herdr~): the agent program, its name, the session reference, the cwd, the terminal title, and the pane, tab, and workspace IDs.
 - The workspace and tab labels from the last snapshot that held the agent.
+- The agent's labels then, its workspace's included (see [[*Labels]]).
 - The stored summary, the status set by hand (see [[*Statuses]]), the last activity, and the outdated mark. The page and the CLI show a status set by hand in place of the AI status, with its "set by hand" mark, as the overview does.
 
 Storage:
@@ -672,8 +711,8 @@ Storage:
 
 The page:
 - Entries show newest first, grouped by the day they closed: "Today", "Yesterday", then dates such as "Fri 30 Oct".
-- Each entry shows the close time and how the agent left, the machine, the workspace, the tab, the agent program and name, the terminal title, the cwd, and the session reference. Its summary shows as on the overview: work, status, next, and links, with the summary's age and the outdated mark. The entry also shows the last activity.
-- A search box and a machine select filter the list. They use the overview's parameter names, ~search~ and ~machine~, also in the page's URL. The search ignores case and matches the work, the next step, the terminal title, the name, the workspace, the tab, and the cwd.
+- Each entry shows the close time and how the agent left, the machine, the workspace, the tab, the agent program and name, the terminal title, the cwd, its labels, and the session reference. Its summary shows as on the overview: work, status, next, and links, with the summary's age and the outdated mark. The entry also shows the last activity.
+- A search box and a machine select filter the list. They use the overview's parameter names, ~search~ and ~machine~, also in the page's URL. The search ignores case and matches the work, the next step, the terminal title, the name, the workspace, the tab, the cwd, and the labels.
 - The server sends the newest 100 matches. A "Load older" button fetches the next 100.
 - The page does not update live. New entries show after a reload.
 - Each entry has four actions:
@@ -713,6 +752,10 @@ The page:
 | POST   | ~/api/agents/<machine>/<pane>/unread~                                      | marks an idle agent unread, and does nothing for an unread one; 409 for an agent that is neither                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | POST   | ~/api/agents/<machine>/<pane>/status~                                      | ~{status}~: ~needs_you~, ~in_progress~, or ~done~, set by hand until the agent's next summary, or ~silenced~ until the agent does something                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | POST   | ~/api/workspaces/<machine>/<workspace>/status~                             | ~{status}~ as above, for every agent of the workspace                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| POST   | ~/api/agents/<machine>/<pane>/labels~ | ~{add, remove}~, either or both, each a list of label names: changes the labels stored on the agent (see [[*Labels]]). Answers ~{labels}~, the labels then stored on it. 400 for a bad name |
+| POST   | ~/api/workspaces/<machine>/<workspace>/labels~ | ~{add, remove}~ as above, for the labels stored on the workspace. A removed label also leaves each listed agent of the workspace |
+| POST   | ~/api/labels/rename~ | ~{from, to}~: renames a label on every agent, workspace, and closed agent. Answers ~{changed}~, how many of them had it |
+| POST   | ~/api/labels/remove~ | ~{label}~: takes a label off every agent, workspace, and closed agent. Answers ~{changed}~ as above |
 | POST   | ~/api/workspaces/<machine>~                                                | ~{agent, folder, after, workspaceLabel, tabLabel}~: a new workspace in ~folder~ with ~agent~ started in it, right after workspace ~after~, or at the end when ~after~ is null. An empty or missing label leaves Herdr's name. Answers ~{workspace, pane}~; 400 when the machine has no such folder                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | POST   | ~/api/workspaces/<machine>/<workspace>/agents~                             | ~{agent, folder, tabLabel}~: a new tab in ~folder~ in the workspace with ~agent~ started in it. Answers ~{workspace, pane}~; 400 when the machine has no such folder                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | POST   | ~/api/edit~                                                                | ~{text}~: opens the text in the server's =$EDITOR= and answers with ~{text}~ once the editor exits, or ~{error}~ when it fails. The answer starts at once, so no browser gives up while Robert edits. 409 without =$EDITOR=                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
@@ -763,6 +806,7 @@ Filters, the same in the page's URL, in ~GET /api/agents~, in ~POST /api/refresh
 | ~machine~ | ~all~ or a machine | ~all~ |
 | ~workspace~ | ~all~ or a workspace | ~all~ |
 | ~search~ | text | none |
+| ~label~ | labels, comma-separated: the agents with all of them. ~none~ alone: the agents without a label | none |
 | ~stale~ | ~show~ or ~hide~ | ~show~ |
 | ~unread~ | ~all~, or ~only~ for the agents that are unread in Herdr | ~all~ |
 | ~sort~ | ~date-desc~, ~date-asc~, ~status~, ~workspace~, ~herdr~, ~workspace-activity~ | ~date-desc~ |
@@ -775,8 +819,8 @@ Filters, the same in the page's URL, in ~GET /api/agents~, in ~POST /api/refresh
 - ~filters~, ~staleDays~, ~total~, ~shown~, and ~counts~: all agents by status, like the chips.
 - ~subAgentsHidden~: the server does not track hidden sub-agents, so no view lists them.
 - ~machines~: each machine with its status, error, and next retry.
-- ~workspaces~: the workspaces of the shown agents, with their AI lines.
-- ~groups~: the page's groups, each with its label, counts, the number of unread agents (~unread~), last activity (~lastActivity~), and agents. With ~group=none~, one group without a label holds all agents. Each agent has its name, its tab label (~tabLabel~), its session reference (~session~: ~agent~, ~kind~, and ~value~, or null), its working directory (~cwd~, or null), the merged status, the status set by hand (~manualStatus~, or null), a pending close-and-cleanup (~cleanup~: ~{checking, error}~, or null), Herdr's state, the question that a blocked agent waits on (~question~, a ~PendingQuestion~ as in [[*Live state]], or null), how full its context is (~context~: ~{tokens, window}~, with ~window~ null when unknown, or null), whether it is unread (~unread~), work, next, links, the full paths of the summary's files (~files~), last activity, the stale and outdated marks, the progress, and the last refresh error.
+- ~workspaces~: the workspaces of the shown agents, with their AI lines and the labels that their headers show (~labels~).
+- ~groups~: the page's groups, each with its label, counts, the number of unread agents (~unread~), last activity (~lastActivity~), and agents. With ~group=none~, one group without a label holds all agents. Each agent has its name, its tab label (~tabLabel~), its session reference (~session~: ~agent~, ~kind~, and ~value~, or null), its working directory (~cwd~, or null), its labels (~labels~), the merged status, the status set by hand (~manualStatus~, or null), a pending close-and-cleanup (~cleanup~: ~{checking, error}~, or null), Herdr's state, the question that a blocked agent waits on (~question~, a ~PendingQuestion~ as in [[*Live state]], or null), how full its context is (~context~: ~{tokens, window}~, with ~window~ null when unknown, or null), whether it is unread (~unread~), work, next, links, the full paths of the summary's files (~files~), last activity, the stale and outdated marks, the progress, and the last refresh error.
 
 ~POST /api/refresh~ without ~wait~ answers 202 at once with the number of queued agents. With ~wait: true~, it answers when the refresh is done: its agents and its workspace lines, also those it joined from an earlier refresh. It waits at most 5 minutes. The answer is ~{queued, done, view}~, with the view for the filters in the query. It is 200 when the refresh is done and 202 with ~done: false~ when the wait ran out. The refresh goes on after the wait ends or the client leaves.
 
@@ -784,9 +828,10 @@ Filters, the same in the page's URL, in ~GET /api/agents~, in ~POST /api/refresh
 
 The executable that runs the server is also the CLI for agents. Without a command, it runs the server, so the systemd unit stays as it is.
 
-- ~herdr-dashboard agents [filters] [--format md|json]~ prints the view. ~md~, the default, prints a Markdown table per group, like the page. A blocked agent's question starts its next-step cell, with every question and its options. The agent cell says how full the context is, as the page does.
+- ~herdr-dashboard agents [filters] [--format md|json]~ prints the view. ~md~, the default, prints a Markdown table per group, like the page. A blocked agent's question starts its next-step cell, with every question and its options. The agent cell says how full the context is, as the page does, and lists the agent's labels, as =#herdr #urgent=. A workspace's heading lists the workspace's labels the same way.
 - ~herdr-dashboard refresh [--workspace W | --agent A] [--force] [--wait] [filters] [--format md|json]~ starts a refresh of all agents, of one workspace, or of one agent, then prints the view. Only ~--workspace~ and ~--agent~ narrow the refresh; the other filters narrow the output.
-- ~herdr-dashboard closed [--machine M] [--search TEXT] [--format md|json]~ prints the newest 100 closed agents that match, as ~GET /api/closed~ returns them. ~md~ prints a Markdown table per day.
+- ~herdr-dashboard closed [--machine M] [--search TEXT] [--format md|json]~ prints the newest 100 closed agents that match, as ~GET /api/closed~ returns them. ~md~ prints a Markdown table per day, with each agent's labels as in ~agents~.
+- ~herdr-dashboard label add|remove (--agent A | --workspace W) NAME...~ adds labels to an agent or a workspace, or removes them, and prints the labels then stored on it. ~label rename OLD NEW~ and ~label delete NAME~ change a label on every agent, workspace, and closed agent, and print how many had it. The CLI makes the typed names lowercase.
 - ~--url~, or ~HERDR_DASHBOARD_URL~, names the server. The default is ~http://127.0.0.1:4780~.
 - The CLI sends the ~Origin~ header and the JSON body that the server requires, so the server's checks stay as they are.
 - Exit codes: 0 done, 1 the dashboard failed or did not answer, 2 bad arguments, 3 the wait ran out and the output shows the summaries so far.
@@ -837,6 +882,9 @@ Commit after each step and push to the private repo.
 11. Add the agent conversation page, read-only and live. Prompting, keys, and the rest of [[*Agent conversation page]] follow.
 12. Let keys drive the page, as in [[*Keyboard]].
 13. Add [[*Recently closed agents]]: first recording and storage, the API, and the CLI, then the page and the read-only conversation.
+14. Add [[*Labels]] set by hand: storage, the filter, the chips, the picker, the API, the CLI, and the closed agents.
+15. Add label rules in =config.yaml=: a label for a working folder or a workspace name. A rule's label is computed, not stored, and cannot be removed by hand.
+16. Add AI labels: each agent summary picks from the labels in use, except those that =config.yaml= excludes. A switch in =config.yaml= turns them off. A removal by hand sticks for the session.
 
 * Checks
 

@@ -1,6 +1,7 @@
 // The command-line client: `herdr-dashboard agents` prints the page's view,
-// `herdr-dashboard refresh` asks for new summaries first, and
-// `herdr-dashboard closed` prints the recently closed agents. They talk to
+// `herdr-dashboard refresh` asks for new summaries first,
+// `herdr-dashboard closed` prints the recently closed agents, and
+// `herdr-dashboard label` changes labels. They talk to
 // the running dashboard over HTTP, so the server's view and its request
 // checks stay the only ones. The filter flags pass on as query parameters,
 // and the server checks them.
@@ -23,7 +24,7 @@ import {
 export const DEFAULT_URL = "http://127.0.0.1:4780";
 
 /** The CLI's commands. Without one, the executable runs the server. */
-export const COMMANDS = ["agents", "refresh", "closed"] as const;
+export const COMMANDS = ["agents", "refresh", "closed", "label"] as const;
 
 export const USAGE = `Usage:
   herdr-dashboard [--session NAME] [--port N] [--concurrency N]
@@ -53,6 +54,16 @@ export const USAGE = `Usage:
       Prints the newest 100 agents that closed in the last 365 days and
       match, with a resume command for each, in a table per day.
 
+  herdr-dashboard label add|remove (--agent MACHINE:PANE | --workspace MACHINE:ID)
+                         NAME... [--url URL]
+      Adds labels to an agent or a workspace, or removes them, and prints
+      the labels then stored on it. An agent also has its workspace's labels.
+
+  herdr-dashboard label rename OLD NEW [--url URL]
+  herdr-dashboard label delete NAME [--url URL]
+      Renames a label, or takes it off, on every agent, workspace, and
+      closed agent.
+
 Filters, as on the page and in GET /api/agents:
   --show all|open|done|you|turn
                                the page's presets; "you" is blocked and needs_you,
@@ -62,6 +73,8 @@ Filters, as on the page and in GET /api/agents:
   --machine NAME               a machine's label or ID
   --workspace MACHINE:ID       such as storm:w1
   --search TEXT
+  --label L,L,...              the agents with all these labels; "none": those
+                               without a label
   --stale show|hide
   --unread all|only            "only": the agents that are unread in Herdr
   --sort date-desc|date-asc|status|workspace|herdr|workspace-activity
@@ -102,6 +115,8 @@ export interface Command {
     force: boolean;
     wait: boolean;
   };
+  /** The route and its body, for the command "label". */
+  label?: { path: string; body: Record<string, unknown> };
 }
 
 export function parseCommand(
@@ -118,7 +133,8 @@ export function parseCommand(
   const [given, ...extra] = positionals;
   const name = COMMANDS.find((c) => c === given);
   if (!name) throw new Failure(`unknown command "${given}"`, 2);
-  if (extra.length) throw new Failure(`unexpected "${extra[0]}"`, 2);
+  if (extra.length && name !== "label")
+    throw new Failure(`unexpected "${extra[0]}"`, 2);
 
   const format = values.format ?? "md";
   if (format !== "md" && format !== "json")
@@ -134,6 +150,18 @@ export function parseCommand(
     if (value !== undefined) query.set(param, value);
   }
   const command: Command = { name, url, format, query };
+  if (name === "label") {
+    const other = Object.keys(values).find(
+      (key) => !["agent", "workspace", "url"].includes(key),
+    );
+    if (other)
+      throw new Failure(
+        `label takes only --agent, --workspace, and --url, not --${other}`,
+        2,
+      );
+    command.label = labelRequest(extra, values.agent, values.workspace);
+    return command;
+  }
   if (name === "closed") {
     const other = Object.keys(values).find(
       (key) => !["machine", "search", "format", "url"].includes(key),
@@ -170,6 +198,49 @@ export function parseCommand(
   return command;
 }
 
+/** The route and the body of a `label` command. The server checks the label names. */
+function labelRequest(
+  [action, ...typed]: string[],
+  agent: string | undefined,
+  workspace: string | undefined,
+): NonNullable<Command["label"]> {
+  const names = typed.map((name) => name.toLowerCase());
+  if (action === "rename" || action === "delete") {
+    if (agent !== undefined || workspace !== undefined)
+      throw new Failure(
+        `label ${action} changes every agent and workspace, so it takes no --agent or --workspace`,
+        2,
+      );
+    const [from, to] = names;
+    if (action === "rename") {
+      if (names.length !== 2)
+        throw new Failure("label rename takes OLD and NEW", 2);
+      return { path: "/api/labels/rename", body: { from, to } };
+    }
+    if (names.length !== 1) throw new Failure("label delete takes one NAME", 2);
+    return { path: "/api/labels/remove", body: { label: from } };
+  }
+  if (action !== "add" && action !== "remove")
+    throw new Failure("label takes add, remove, rename, or delete", 2);
+  if ((agent === undefined) === (workspace === undefined))
+    throw new Failure(`label ${action} takes --agent or --workspace`, 2);
+  if (!names.length)
+    throw new Failure(`label ${action} takes one or more label names`, 2);
+  const [machine, id] = splitName(agent ?? workspace ?? "") ?? [];
+  if (!machine || !id)
+    throw new Failure(
+      agent !== undefined
+        ? "--agent takes MACHINE:PANE, such as storm:w1:p1"
+        : "--workspace takes MACHINE:ID, such as storm:w1",
+      2,
+    );
+  const kind = agent !== undefined ? "agents" : "workspaces";
+  return {
+    path: `/api/${kind}/${encodeURIComponent(machine)}/${encodeURIComponent(id)}/labels`,
+    body: { [action]: names },
+  };
+}
+
 function parseFlags(args: string[]) {
   const text = { type: "string" } as const;
   return parseArgs({
@@ -181,6 +252,7 @@ function parseFlags(args: string[]) {
       machine: text,
       workspace: text,
       search: text,
+      label: text,
       stale: text,
       unread: text,
       sort: text,
@@ -204,6 +276,19 @@ export async function runCli(
     const { url, query, refresh } = command;
     const withQuery = (path: string) =>
       new URL(`${path}${query.size ? `?${query}` : ""}`, url);
+    if (command.label) {
+      const { path, body } = command.label;
+      const reply = (await call(new URL(path, url), post(url, body))) as {
+        labels?: string[];
+        changed?: number;
+      };
+      console.log(
+        reply.labels
+          ? `Labels now stored: ${reply.labels.join(", ") || "none"}`
+          : `Changed ${reply.changed} agents, workspaces, and closed agents.`,
+      );
+      return 0;
+    }
     if (command.name === "closed") {
       const closed = (await call(withQuery("/api/closed"))) as ClosedAgentsJson;
       console.log(
@@ -218,10 +303,7 @@ export async function runCli(
       return 0;
     }
     const reply = (await call(withQuery("/api/refresh"), {
-      method: "POST",
-      // The server takes an action only as JSON with an Origin that matches its Host.
-      headers: { Origin: url.origin, "Content-Type": "application/json" },
-      body: JSON.stringify(refresh),
+      ...post(url, refresh),
       // Bun's fetch gives up on 5 minutes without traffic by default.
       timeout: false,
       signal: AbortSignal.timeout(
@@ -246,6 +328,15 @@ export async function runCli(
       console.error("Run herdr-dashboard --help for the usage.");
     return err.exitCode;
   }
+}
+
+/** A POST of `body`. The server takes an action only as JSON with an Origin that matches its Host. */
+function post(url: URL, body: unknown): RequestInit {
+  return {
+    method: "POST",
+    headers: { Origin: url.origin, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  };
 }
 
 /** Calls the dashboard and returns its JSON. Bad arguments exit with 2, everything else with 1. */
@@ -323,13 +414,17 @@ export function markdown(view: AgentsJson, base: URL, now: number): string {
       const last = group.lastActivity
         ? `; last activity ${age(Date.parse(group.lastActivity), now)}`
         : "";
-      lines.push(`## ${group.label} (${counts}${unread}${last})`, "");
-      // The page shows the workspace's AI line in its group header.
-      if (view.filters.group === "workspace") {
-        const id = group.agents[0]?.workspace;
-        const line = view.workspaces.find((w) => w.id === id)?.line;
-        if (line) lines.push(line, "");
-      }
+      // The page shows the workspace's labels and its AI line in its group header.
+      const id = group.agents[0]?.workspace;
+      const workspace =
+        view.filters.group === "workspace"
+          ? view.workspaces.find((w) => w.id === id)
+          : undefined;
+      lines.push(
+        `## ${group.label}${hashtags(workspace?.labels ?? [])} (${counts}${unread}${last})`,
+        "",
+      );
+      if (workspace?.line) lines.push(workspace.line, "");
     }
     lines.push(
       "| Status | Workspace · tab · folder | Agent | What it works on | Last activity | State and next step |",
@@ -354,6 +449,10 @@ export function markdown(view: AgentsJson, base: URL, now: number): string {
 
 const cell = (text: string) =>
   text.replace(/\s+/g, " ").trim().replaceAll("|", "\\|");
+
+/** Labels after a name, such as " #herdr #urgent", or nothing. */
+const hashtags = (labels: readonly string[]) =>
+  labels.map((label) => ` #${label}`).join("");
 
 function statusCell(agent: AgentJson): string {
   const label = STATUS[agent.status].label;
@@ -381,7 +480,7 @@ function agentCell(agent: AgentJson): string {
     agent.name ?? "",
     agent.context ? contextLabel(agent.context) : "",
   ].filter(Boolean);
-  return `\`${agent.id}\`${extra.length ? ` (${extra.join(", ")})` : ""}`;
+  return `\`${agent.id}\`${extra.length ? ` (${extra.join(", ")})` : ""}${hashtags(agent.labels)}`;
 }
 
 function activityCell(agent: AgentJson, now: number): string {
@@ -445,7 +544,7 @@ export function closedMarkdown(
       const row = [
         e.closedBy === "dashboard" ? `${time}, by the dashboard` : time,
         [e.machine, e.workspaceLabel, e.tabLabel].filter(Boolean).join(" · "),
-        [e.agent, e.name].filter(Boolean).join(", ") || "—",
+        `${[e.agent, e.name].filter(Boolean).join(", ") || "—"}${hashtags(e.labels)}`,
         e.work ?? (e.title ? `_${e.title}_` : "—"),
         next.join(" "),
         e.transcriptDeleted

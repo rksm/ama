@@ -11,6 +11,7 @@ import type { ContextUse } from "../conversation/entries.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { Tasks } from "../conversation/tasks.ts";
 import type { HerdrAgent, HerdrWorkspace, Snapshot } from "../herdr/client.ts";
+import { labelsOf } from "../view/view.ts";
 import type { ClosedList } from "./closed.ts";
 import { type Config, DEFAULT_CONFIG } from "./config.ts";
 
@@ -86,12 +87,16 @@ export interface Saved {
   manualStatuses: Record<string, ManualStatus>;
   /** By summary key. */
   silences: Record<string, Silence>;
+  /** The labels set by hand: an agent's by summary key, a workspace's by line key. */
+  labels: Record<string, string[]>;
 }
 
 export interface WorkspaceView {
   id: string;
   label: string;
   number: number;
+  /** The labels stored on the workspace. Each of its agents has them too. */
+  labels: string[];
   /** The AI line about the workspace. */
   line: StoredLine | null;
   progress: Progress | null;
@@ -116,6 +121,8 @@ export interface AgentView {
   manualStatus: ManualStatus | null;
   /** Robert silenced the agent, and it did nothing since. */
   silenced: boolean;
+  /** The agent's own labels, set by hand. Its workspace's labels come on top: labelsOf in view.ts. */
+  labels: string[];
   /** The question that the blocked agent waits on, from its transcript or its screen. */
   question: PendingQuestion | null;
   /** How full the model's context was after its newest call, from its transcript. */
@@ -249,6 +256,8 @@ export class Store {
   private readonly lines: Map<string, StoredLine>;
   private readonly manualStatuses: Map<string, ManualStatus>;
   private readonly silences: Map<string, Silence>;
+  /** By summary key or line key. No entry is empty. */
+  private readonly storedLabels: Map<string, string[]>;
   /** By summary key. The activity tracker reads them. */
   private readonly questions = new Map<string, Asked>();
   /** By summary key. The activity tracker reads them. */
@@ -269,6 +278,7 @@ export class Store {
       lines: {},
       manualStatuses: {},
       silences: {},
+      labels: {},
     },
     /** Where the store records closed agents. The server always passes one. */
     private readonly closed?: ClosedList,
@@ -277,6 +287,7 @@ export class Store {
     this.lines = new Map(Object.entries(saved.lines));
     this.manualStatuses = new Map(Object.entries(saved.manualStatuses));
     this.silences = new Map(Object.entries(saved.silences));
+    this.storedLabels = new Map(Object.entries(saved.labels));
     for (const { id, label } of targets) {
       const info: TargetInfo = {
         id,
@@ -309,6 +320,14 @@ export class Store {
     return this.targets.get(targetId)?.agents.get(paneId);
   }
 
+  /** All the agent's labels: its own and its workspace's. */
+  agentLabels(targetId: string, agent: AgentView): string[] {
+    const workspace = this.entry(targetId).info.workspaces.find(
+      (w) => w.id === agent.herdr.workspace_id,
+    );
+    return labelsOf(agent, workspace);
+  }
+
   /** The labels of the agent's workspace and tab, from the last snapshot. */
   labels(
     targetId: string,
@@ -330,6 +349,7 @@ export class Store {
       lines: Object.fromEntries(this.lines),
       manualStatuses: Object.fromEntries(this.manualStatuses),
       silences: Object.fromEntries(this.silences),
+      labels: Object.fromEntries(this.storedLabels),
     };
   }
 
@@ -451,6 +471,38 @@ export class Store {
     return unsilenced;
   }
 
+  /**
+   * Adds labels to the agent or workspace that `key` names, a summary key or
+   * a line key, and removes others. Returns its labels.
+   */
+  changeLabels(
+    key: string,
+    add: readonly string[],
+    remove: readonly string[],
+  ): string[] {
+    const old = this.storedLabels.get(key) ?? [];
+    const labels = [...new Set([...old, ...add])]
+      .filter((l) => !remove.includes(l))
+      .sort();
+    if (labels.length) this.storedLabels.set(key, labels);
+    else this.storedLabels.delete(key);
+    this.rebuild(key);
+    return labels;
+  }
+
+  /**
+   * Gives the label `from` the name `to` wherever it is stored, also on
+   * sessions and workspaces that are gone, or with `to` null takes it off.
+   * Returns how many agents and workspaces had it.
+   */
+  renameLabel(from: string, to: string | null): number {
+    const keys = [...this.storedLabels]
+      .filter(([, labels]) => labels.includes(from))
+      .map(([key]) => key);
+    for (const key of keys) this.changeLabels(key, to ? [to] : [], [from]);
+    return keys.length;
+  }
+
   setLine(key: string, line: StoredLine): void {
     this.lines.set(key, line);
     this.errors.delete(key);
@@ -570,6 +622,10 @@ export class Store {
         herdr: view.herdr,
         workspaceLabel: labels.workspace,
         tabLabel: labels.tab,
+        labels: labelsOf(
+          view,
+          target.info.workspaces.find((w) => w.id === view.herdr.workspace_id),
+        ),
         summary: view.summary,
         manualStatus: view.manualStatus,
         lastActivity: view.lastActivity,
@@ -667,6 +723,7 @@ export class Store {
       summary,
       manualStatus: this.manualStatuses.get(key) ?? null,
       silenced: this.silences.has(key),
+      labels: this.storedLabels.get(key) ?? [],
       question: this.questions.get(key)?.question ?? null,
       context: this.contexts.get(key) ?? null,
       tasks: this.tasks.get(key) ?? null,
@@ -685,6 +742,7 @@ export class Store {
           id: w.workspace_id,
           label: w.label,
           number: w.number,
+          labels: this.storedLabels.get(key) ?? [],
           line: this.lines.get(key) ?? null,
           progress: this.progress.get(key) ?? null,
           error: this.errors.get(key) ?? null,

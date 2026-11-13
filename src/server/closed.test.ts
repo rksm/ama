@@ -86,6 +86,7 @@ function entry(
     },
     workspaceLabel: "demo",
     tabLabel: "1",
+    labels: [],
     summary: null,
     manualStatus: null,
     lastActivity: null,
@@ -171,7 +172,10 @@ test("the query filters by machine and by search text, newest first", () => {
     { target: "m1", tabLabel: "[review]" },
     { name: "Blake" },
   );
-  const plain = entry({ workspaceLabel: null }, { cwd: undefined });
+  const plain = entry(
+    { workspaceLabel: null, labels: ["in-review"] },
+    { cwd: undefined },
+  );
   const list = new ClosedList([plain, remote, work]);
   const ids = (target: string | null, search: string) =>
     list.query(target, search, null).entries.map((e) => e.id);
@@ -185,11 +189,32 @@ test("the query filters by machine and by search text, newest first", () => {
     "DEMO",
     "[review]",
     "projects/demo",
+    "in-rev",
   ]) {
     expect([search, ids(null, search).length > 0]).toEqual([search, true]);
   }
   expect(ids(null, "  merge  ")).toEqual([work.id]);
   expect(ids("local", "blake")).toEqual([]);
+});
+
+test("a rename and a remove change the labels of the entries that have the label", () => {
+  let saves = 0;
+  const both = entry({ labels: ["herdr", "tools"] });
+  const one = entry({ labels: ["herdr", "urgent"] });
+  const other = entry({ labels: ["urgent"] });
+  const list = new ClosedList([both, one, other], () => saves++);
+  // A rename onto a label that the entry has merges the two.
+  expect(list.renameLabel("herdr", "tools")).toBe(2);
+  expect([both.labels, one.labels, other.labels]).toEqual([
+    ["tools"],
+    ["tools", "urgent"],
+    ["urgent"],
+  ]);
+  expect(list.renameLabel("urgent", null)).toBe(2);
+  expect([one.labels, other.labels]).toEqual([["tools"], []]);
+  expect(saves).toBe(2);
+  expect(list.renameLabel("gone", "x")).toBe(0);
+  expect(saves).toBe(2);
 });
 
 test("pages of 100 follow a cursor that holds when entries share a time, come, or go", () => {
@@ -287,6 +312,23 @@ test("closed.json loads like the summaries file", async () => {
     expect((await loadClosed(file)).map((e) => [e.id, e.manualStatus])).toEqual(
       old.map((e) => [e.id, e.manualStatus]),
     );
+
+    // So do the labels: an entry from before them has none, and a bad name goes.
+    const labeled = [entry(), entry({ labels: ["herdr"] }), entry()];
+    const { labels: __, ...withoutLabels } = labeled[0] as ClosedEntry;
+    await writeFile(
+      file,
+      JSON.stringify([
+        withoutLabels,
+        { ...labeled[1], labels: ["herdr", "No Label", 7] },
+        { ...labeled[2], labels: "herdr" },
+      ]),
+    );
+    expect((await loadClosed(file)).map((e) => e.labels)).toEqual([
+      [],
+      ["herdr"],
+      [],
+    ]);
 
     // A file that does not parse, or is no list, is moved aside.
     for (const text of ['[{"id": "half', '{"entries": []}']) {
@@ -480,6 +522,7 @@ test("GET /api/closed lists the entries with their actions", async () => {
   const kept = entry(
     {
       closedBy: "dashboard",
+      labels: ["herdr"],
       lastActivity: Date.UTC(2026, 10, 2, 9),
       outdated: true,
       summary: {
@@ -525,6 +568,7 @@ test("GET /api/closed lists the entries with their actions", async () => {
     name: "porter",
     title: "Fix the build",
     cwd: "/home/sample/projects/demo",
+    labels: ["herdr"],
     session: { agent: "claude", kind: "id", value: "kept" },
     work: "Port the page",
     status: "needs_you",

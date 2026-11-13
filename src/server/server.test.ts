@@ -194,7 +194,7 @@ test("bad filters get a 400 that names them", async () => {
     'sort must be one of date-desc, date-asc, status, workspace, herdr, workspace-activity, not "newest"',
   );
   expect(await error("machine=tuxedo&statuss=done")).toBe(
-    'unknown parameter "statuss"; use show, status, machine, workspace, search, stale, unread, sort, group; no machine "tuxedo"; the machines are storm, agent-1',
+    'unknown parameter "statuss"; use show, status, machine, workspace, search, stale, unread, label, sort, group; no machine "tuxedo"; the machines are storm, agent-1',
   );
   expect(await error("workspace=w1")).toContain('no workspace "w1"');
   const post = await fetch(
@@ -467,6 +467,95 @@ test("POST a workspace's status silences all its agents, only status=silenced li
   expect(await unsilence.json()).toEqual({ unsilenced: 1 });
   expect(saves.count).toBe(2);
   expect(await ids("")).toEqual(["storm:w1:p1 working", "storm:w2:p1 blocked"]);
+});
+
+test("POST labels adds and removes labels of an agent and a workspace, and the filter reads them", async () => {
+  const { store, get, post, saves } = setup();
+  store.applyAgents("local", [
+    agent("w1:p1", { agent_status: "working" }),
+    agent("w1:p2"),
+    agent("w2:p1", { agent_status: "blocked" }),
+  ]);
+  const labels = async (query = "") =>
+    Object.fromEntries(
+      ((await (await get(`/api/agents?${query}`)).json()) as AgentsJson).groups
+        .flatMap((g) => g.agents)
+        .map((a) => [a.id, a.labels.join(" ")]),
+    );
+  const added = await post("/api/agents/storm/w1:p1/labels", {
+    add: ["urgent", "herdr"],
+  });
+  expect(await added.json()).toEqual({ labels: ["herdr", "urgent"] });
+  await post("/api/agents/storm/w1:p2/labels", { add: ["urgent"] });
+  await post("/api/workspaces/storm/w1/labels", { add: ["topic"] });
+  expect(saves.count).toBe(3);
+  expect(await labels()).toEqual({
+    "storm:w1:p1": "herdr topic urgent",
+    "storm:w1:p2": "topic urgent",
+    "storm:w2:p1": "",
+  });
+  expect(await labels("label=herdr,topic")).toEqual({
+    "storm:w1:p1": "herdr topic urgent",
+  });
+  expect(await labels("label=none")).toEqual({ "storm:w2:p1": "" });
+
+  // Off a workspace means off its agents too: both had "urgent" themselves.
+  const removed = await post("/api/workspaces/storm/w1/labels", {
+    remove: ["urgent", "topic"],
+  });
+  expect(await removed.json()).toEqual({ labels: [] });
+  expect(await labels()).toEqual({
+    "storm:w1:p1": "herdr",
+    "storm:w1:p2": "",
+    "storm:w2:p1": "",
+  });
+
+  for (const [path, body, status] of [
+    ["/api/agents/storm/w1:p1/labels", {}, 400],
+    ["/api/agents/storm/w1:p1/labels", { add: "herdr" }, 400],
+    ["/api/agents/storm/w1:p1/labels", { add: ["Herdr"] }, 400],
+    ["/api/agents/storm/w1:p1/labels", { add: ["none"] }, 400],
+    ["/api/agents/storm/w9:p1/labels", { add: ["herdr"] }, 404],
+    ["/api/workspaces/storm/w9/labels", { add: ["herdr"] }, 404],
+    ["/api/workspaces/nowhere/w1/labels", { add: ["herdr"] }, 404],
+  ] as const) {
+    expect([path, body, (await post(path, body)).status]).toEqual([
+      path,
+      body,
+      status,
+    ]);
+  }
+  expect(store.saved().labels).toEqual({
+    "local session session-w1:p1": ["herdr"],
+  });
+});
+
+test("POST labels/rename and labels/remove change a label everywhere", async () => {
+  const { store, post } = setup();
+  await post("/api/agents/storm/w1:p1/labels", { add: ["herdr", "today"] });
+  await post("/api/workspaces/storm/w2/labels", { add: ["today"] });
+  const renamed = await post("/api/labels/rename", {
+    from: "today",
+    to: "urgent",
+  });
+  expect(await renamed.json()).toEqual({ changed: 2 });
+  expect(store.saved().labels).toEqual({
+    "local session session-w1:p1": ["herdr", "urgent"],
+    "local workspace w2": ["urgent"],
+  });
+  const removed = await post("/api/labels/remove", { label: "urgent" });
+  expect(await removed.json()).toEqual({ changed: 2 });
+  expect(store.saved().labels).toEqual({
+    "local session session-w1:p1": ["herdr"],
+  });
+  for (const [path, body, status] of [
+    ["/api/labels/rename", { from: "herdr" }, 400],
+    ["/api/labels/rename", { from: "herdr", to: "No" }, 400],
+    ["/api/labels/remove", {}, 400],
+    ["/api/labels/merge", { label: "herdr" }, 404],
+  ] as const) {
+    expect([path, (await post(path, body)).status]).toEqual([path, status]);
+  }
 });
 
 test("the tailnet user reaches the API through tailscale serve", async () => {

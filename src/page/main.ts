@@ -19,6 +19,7 @@ import {
   canMarkUnread,
   contextLabel,
   contextTitle,
+  countLabels,
   countStatuses,
   countUnread,
   DEFAULT_FILTERS,
@@ -28,6 +29,7 @@ import {
   findWorkspace,
   type Group,
   MANUAL_STATUSES,
+  NO_LABEL,
   PRESETS,
   type Preset,
   parseFilters,
@@ -63,6 +65,8 @@ import {
   herdrTag,
   ICONS,
   iconButton,
+  labelChip,
+  labelHue,
   noteHtml,
   setByHand,
   workLink,
@@ -82,6 +86,7 @@ import {
   updateSelection,
 } from "./keyboard.ts";
 import { type KeyConfig, type KeySection, move, OVERVIEW } from "./keys.ts";
+import { editLabels, removeLabel, renameLabel } from "./labels.ts";
 import { moves } from "./motion.ts";
 import { openPalette, type PaletteEntry } from "./palette.ts";
 import { openResume, resumeCommand } from "./resume.ts";
@@ -329,12 +334,20 @@ function rowHtml(row: Row, group: string): string {
   const folder = herdr.cwd
     ? `<span class="folder">${copyButton("copy-folder", id, `Copy the working directory\n${herdr.cwd}`, herdr.cwd, esc(shortFolder(herdr.cwd)).replaceAll("/", "/<wbr>"))}</span>`
     : "";
+  // A workspace's header shows the labels that all its agents have.
+  const ownLabels =
+    view.group === "workspace"
+      ? row.labels.filter((l) => !row.workspaceLabels.includes(l))
+      : row.labels;
+  const labels = ownLabels.length
+    ? `<span class="labels">${ownLabels.map(labelChip).join(" ")}</span>`
+    : "";
   // N and P jump between the agents that wait for Robert: those of the preset "Needs you".
   const you: readonly Status[] = PRESETS.you;
   const waiting = you.includes(row.status) ? " data-waiting" : "";
   return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}>
     <td data-label="Status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" popovertarget="status-menu" data-act="status" ${ids}>${STATUS[row.status].label}</button>${herdrTag(row.agent)}${row.agent.manualStatus && !row.agent.silenced ? setByHand("The next summary replaces it") : ""}${cleaning}${progressMark(progress)}</td>
-    <td data-label="Workspace">${esc(row.workspaceLabel)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}${row.agent.tabLabel ? `<span class="tab" title="Tab">${esc(row.agent.tabLabel)}</span>` : ""}${folder}</td>
+    <td data-label="Workspace">${esc(row.workspaceLabel)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}${row.agent.tabLabel ? `<span class="tab" title="Tab">${esc(row.agent.tabLabel)}</span>` : ""}${folder}${labels}</td>
     <td data-label="Pane" class="pane">${copyButton("copy-pane", id, "Copy pane ID", herdr.pane_id, `<code>${esc(herdr.pane_id)}</code>`)}${sessionLine}${contextLine}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}</td>
     <td data-label="What it works on">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}</td>
     <td data-label="Last activity" class="when">${date}${stale ? `<span class="tag">stale</span>` : ""}</td>
@@ -396,7 +409,11 @@ function groupHtml(
     rows[0]?.status ?? "unsummarized",
   );
   const toggle = `<button type="button" class="group-toggle" data-act="toggle" data-id="${esc(key)}" aria-expanded="${open}" title="Collapse or expand. Alt-click: all groups.">${esc(label)}</button>`;
-  return `<tr class="group" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="7"><span class="mark s-${first}" aria-hidden="true"></span>${toggle}${badges}<span class="meta">${meta}</span>${view.group === "workspace" ? workspaceHtml(rows[0]) : ""}</td></tr>`;
+  const labels =
+    view.group === "workspace"
+      ? (rows[0]?.workspaceLabels ?? []).map((l) => ` ${labelChip(l)}`).join("")
+      : "";
+  return `<tr class="group" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="7"><span class="mark s-${first}" aria-hidden="true"></span>${toggle}${labels}${badges}<span class="meta">${meta}</span>${view.group === "workspace" ? workspaceHtml(rows[0]) : ""}</td></tr>`;
 }
 
 /** The workspace's buttons New agent and Silence, its progress mark, and its AI line, in its group header. */
@@ -558,6 +575,7 @@ function render(animate = false): void {
   placeStatusMenu();
   updateSelection();
   shownGroups = table.groups;
+  listedRows = table.rows;
   updatePanel();
   // The toolbar's button does what S-TAB does, for a phone without keys.
   const fold = foldState();
@@ -570,6 +588,17 @@ function render(animate = false): void {
     (s) =>
       `<button type="button" class="chip s-${s}" data-status="${s}" aria-pressed="${view.statuses.includes(s)}" title="Ctrl-click: only this status, or all again">${STATUS[s].label} ${counts[s]}</button>`,
   ).join("");
+  // The label chips, absent while no agent has a label and the filter names none.
+  const counted = countLabels(table.rows, view.labels);
+  const labelChips = byId("label-chips");
+  labelChips.hidden = !counted.labels.length && !view.labels.length;
+  labelChips.innerHTML = [
+    ...counted.labels.map(
+      ([label, count]) =>
+        `<button type="button" class="chip label-chip" style="${labelHue(label)}" data-label="${esc(label)}" aria-pressed="${view.labels.includes(label)}">${esc(label)} ${count}</button>`,
+    ),
+    `<button type="button" class="chip s-unsummarized" data-label="${NO_LABEL}" aria-pressed="${view.labels.includes(NO_LABEL)}" title="The agents without a label">No label ${counted.none}</button>`,
+  ].join("");
   for (const button of document.querySelectorAll<HTMLElement>(
     "#preset button",
   )) {
@@ -671,6 +700,19 @@ function toggleChip(status: Status, solo: boolean): void {
   render();
 }
 
+/**
+ * Turns a label chip on or off. "No label" turns the label chips off, and
+ * each of them turns "No label" off.
+ */
+function toggleLabel(label: string): void {
+  if (view.labels.includes(label))
+    view.labels = view.labels.filter((l) => l !== label);
+  else if (label === NO_LABEL) view.labels = [NO_LABEL];
+  else
+    view.labels = [...view.labels.filter((l) => l !== NO_LABEL), label].sort();
+  render();
+}
+
 function showPreset(name: Preset): void {
   view.statuses = [...PRESETS[name]];
   render();
@@ -681,6 +723,11 @@ byId("chips").addEventListener("click", (e) => {
     ?.dataset.status as Status | undefined;
   // Cmd-click on macOS, where ctrl-click opens the context menu.
   if (status) toggleChip(status, e.ctrlKey || e.metaKey);
+});
+byId("label-chips").addEventListener("click", (e) => {
+  const label = (e.target as HTMLElement).closest<HTMLElement>(".chip")?.dataset
+    .label;
+  if (label) toggleLabel(label);
 });
 byId("preset").addEventListener("click", (e) => {
   const name = (e.target as HTMLElement).closest<HTMLElement>("button")?.dataset
@@ -1194,6 +1241,40 @@ byId("panel-close").addEventListener("click", closePanel);
 
 /** The groups of the last render. */
 let shownGroups: RowGroup[] = [];
+/** All listed agents of the last render, also those that the filters hide. */
+let listedRows: Row[] = [];
+
+/** The labels that a listed agent has, in the order of their names. */
+const labelsInUse = () => countLabels(listedRows).labels.map(([l]) => l);
+
+/**
+ * t l: the label chips in the palette. RET turns the selected chip on or
+ * off, and the list stays open.
+ */
+function filterByLabel(start = 0): void {
+  const { labels, none } = countLabels(listedRows, view.labels);
+  const chips: [string, string][] = [
+    ...labels.map(([l, n]): [string, string] => [l, `${l} · ${n}`]),
+    [NO_LABEL, `No label · ${none}`],
+  ];
+  const entries = chips.map(([name, label], i) => ({
+    label,
+    checked: view.labels.includes(name),
+    run: () => {
+      toggleLabel(name);
+      filterByLabel(i);
+    },
+  }));
+  openPalette(entries, "Filter by label", start);
+}
+
+/** After a rename, or a removal with `to` null: the label filter follows. */
+function fixLabelFilter(from: string, to: string | null): void {
+  if (!view.labels.includes(from)) return;
+  const others = view.labels.filter((l) => l !== from && l !== to);
+  view.labels = (to === null ? others : [...others, to]).sort();
+  render();
+}
 
 function selectedAgent(): Row | undefined {
   return shownGroups
@@ -1397,6 +1478,12 @@ const RUN: Run<typeof OVERVIEW> = {
   "status-silenced": () => setSelectedStatus("silenced"),
   "mark-unread": () =>
     withAgent((r) => markUnread(r.target.id, r.agent.herdr.pane_id)),
+  "edit-labels": () => {
+    const agent = selectedAgent();
+    const row = agent ?? selectedWorkspaceHeader();
+    if (!row) return echo("Select an agent or a workspace header first");
+    editLabels(row, !agent, labelsInUse());
+  },
   "new-agent": () => {
     const row = selectedAgent() ?? selectedWorkspaceHeader();
     if (!row) return echo("Select an agent or a workspace header first");
@@ -1480,6 +1567,7 @@ const RUN: Run<typeof OVERVIEW> = {
     view.unreadOnly = !view.unreadOnly;
     render();
   },
+  "filter-label": () => filterByLabel(),
   search: () => byId<HTMLInputElement>("q").select(),
   "recently-closed": () => location.assign("/closed"),
 
@@ -1560,6 +1648,14 @@ function paletteEntries(): PaletteEntry[] {
   );
   if (silenced) entries.push({ label: "Unsilence all", run: unsilenceAll });
   entries.push(
+    {
+      label: "Rename a label",
+      run: () => renameLabel(labelsInUse(), fixLabelFilter),
+    },
+    {
+      label: "Remove a label everywhere",
+      run: () => removeLabel(labelsInUse(), (l) => fixLabelFilter(l, null)),
+    },
     {
       label: "Reset the filters",
       run: () => {

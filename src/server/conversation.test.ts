@@ -287,6 +287,7 @@ test("the stream for an agent that the server does not list says it is gone and 
     remote: false,
     workspace: null,
     tab: null,
+    labels: [],
   });
   const res = await get("local/w9:p9/live");
   expect(res.headers.get("content-type")).toBe("text/event-stream");
@@ -389,6 +390,7 @@ test("the live stream sends the agent, the newest page, and new entries with the
     machine: "storm",
     workspace: "alpha",
     tab: "main",
+    labels: [],
   });
   expect(await next()).toEqual({
     id: "s1 100",
@@ -527,6 +529,7 @@ test("when the agent leaves, the stream sends null and ends", async () => {
     remote: false,
     workspace: "alpha",
     tab: "main",
+    labels: [],
   });
   expect(await next()).toBeNull();
   expect(followers[0]?.stopped).toBe(true);

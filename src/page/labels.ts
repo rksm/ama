@@ -1,0 +1,175 @@
+// The label pickers, in the palette: l edits the labels of an agent or a
+// workspace on the overview and of the agent on the conversation page, and
+// the palette's "Rename a label" and "Remove a label everywhere" change a
+// label on everything. RET on a label turns it on or off, and the picker
+// stays open. The overview's filter picker (t l) is in main.ts. See
+// BRIEF.org, "Labels".
+
+import { labelError, type Row } from "../view/view.ts";
+import { post, postJson } from "./agent-panel.ts";
+import { echo } from "./keyboard.ts";
+import { openPalette, type PaletteEntry } from "./palette.ts";
+
+/** Both pages have a notice for errors. */
+function notice(text: string): void {
+  const node = document.getElementById("notice");
+  if (node) node.textContent = text;
+}
+
+/** The typed text as a label's name, and why it is none, if so. */
+function typedLabel(typed: string): { name: string; error: string | null } {
+  const name = typed.trim().toLowerCase();
+  return { name, error: labelError(name) };
+}
+
+/**
+ * Opens the picker for the labels of the row's agent, or with `workspace`
+ * of the row's workspace. It lists the labels that the agent or the
+ * workspace has first, then the others `inUse`. The list keeps this order
+ * while the picker is open, so a label stays in its place when it turns on
+ * or off. A typed name that is no label yet adds the entry that makes it.
+ */
+export function editLabels(
+  row: Row,
+  workspace: boolean,
+  inUse: readonly string[],
+): void {
+  const { herdr } = row.agent;
+  const machine = encodeURIComponent(row.target.id);
+  const url = workspace
+    ? `/api/workspaces/${machine}/${encodeURIComponent(herdr.workspace_id)}/labels`
+    : `/api/agents/${machine}/${encodeURIComponent(herdr.pane_id)}/labels`;
+  const what = workspace
+    ? `workspace ${row.workspaceLabel}`
+    : `agent ${herdr.pane_id}`;
+  const has = workspace ? row.workspaceLabels : row.labels;
+  // An agent cannot drop a label that its workspace gives it.
+  const given = workspace
+    ? []
+    : has.filter((l) => !row.agent.labels.includes(l));
+  const on = new Set(has);
+  const names = [...has, ...inUse.filter((l) => !on.has(l))];
+
+  // The picker shows the change at once. The pages follow the server.
+  const toggle = (name: string) => {
+    const add = !on.has(name);
+    if (add) on.add(name);
+    else on.delete(name);
+    void post(url, add ? { add: [name] } : { remove: [name] }).then((error) => {
+      if (error) notice(`Changing the labels failed: ${error}`);
+    });
+  };
+  const show = (start: number) => {
+    const entries = names.map((name, i) => ({
+      label: name,
+      checked: on.has(name),
+      detail: given.includes(name) ? "from the workspace" : undefined,
+      run: () => {
+        if (given.includes(name))
+          echo(`The workspace gives "${name}". Take it off the workspace.`);
+        else toggle(name);
+        show(i);
+      },
+    }));
+    openPalette(entries, `Labels of ${what}`, start, undefined, create);
+  };
+  const create = (typed: string): PaletteEntry | undefined => {
+    const { name, error } = typedLabel(typed);
+    if (!name || names.includes(name)) return undefined;
+    return {
+      label: `Create ${name}`,
+      detail: error ?? undefined,
+      run: () => {
+        if (error) echo(error);
+        else {
+          names.unshift(name);
+          toggle(name);
+        }
+        show(0);
+      },
+    };
+  };
+  show(0);
+}
+
+/**
+ * Asks for one of the labels `inUse` and for its new name, and renames it
+ * on every agent and workspace. `renamed` runs after the server did it.
+ */
+export function renameLabel(
+  inUse: readonly string[],
+  renamed: (from: string, to: string) => void,
+): void {
+  pickLabel(inUse, "Rename which label?", (from) => {
+    const rename = (typed: string): PaletteEntry | undefined => {
+      const { name: to, error } = typedLabel(typed);
+      if (!to) return undefined;
+      return {
+        label: `Rename ${from} to ${to}`,
+        detail: error ?? undefined,
+        run: () => {
+          if (error) echo(error);
+          else
+            void changeEverywhere("rename", { from, to }, () =>
+              renamed(from, to),
+            );
+        },
+      };
+    };
+    openPalette([], `New name for ${from}`, 0, undefined, rename);
+  });
+}
+
+/**
+ * Asks for one of the labels `inUse`, and once more whether to remove it,
+ * and takes it off every agent and workspace. `removed` runs after the
+ * server did it.
+ */
+export function removeLabel(
+  inUse: readonly string[],
+  removed: (label: string) => void,
+): void {
+  pickLabel(inUse, "Remove which label everywhere?", (label) => {
+    const entries = [
+      { label: "Keep it", run: () => {} },
+      {
+        label: `Remove ${label} from every agent and workspace`,
+        run: () =>
+          void changeEverywhere("remove", { label }, () => removed(label)),
+      },
+    ];
+    openPalette(entries, `Remove the label ${label}?`);
+  });
+}
+
+function pickLabel(
+  inUse: readonly string[],
+  placeholder: string,
+  picked: (label: string) => void,
+): void {
+  if (!inUse.length) {
+    echo("No agent has a label");
+    return;
+  }
+  const entries = inUse.map((label) => ({ label, run: () => picked(label) }));
+  openPalette(entries, placeholder);
+}
+
+async function changeEverywhere(
+  action: "rename" | "remove",
+  body: object,
+  done: () => void,
+): Promise<void> {
+  try {
+    const { changed } = await postJson<{ changed: number }>(
+      `/api/labels/${action}`,
+      body,
+    );
+    done();
+    echo(
+      `${action === "rename" ? "Renamed" : "Removed"} the label on ${changed} ${changed === 1 ? "agent or workspace" : "agents and workspaces"}`,
+    );
+  } catch (err) {
+    notice(`The label's ${action} failed: ${(err as Error).message}`);
+  }
+}

@@ -37,10 +37,15 @@ import type {
 } from "../server/conversation.ts";
 import type { ModelsAnswer } from "../server/models.ts";
 import type { ModelChoice } from "../server/programs.ts";
+import type { State } from "../server/state.ts";
 import type { ClosedAgentJson } from "../view/closed.ts";
 import {
+  buildView,
   contextLabel,
   contextTitle,
+  countLabels,
+  DEFAULT_FILTERS,
+  findMachine,
   herdrLabel,
   isUnread,
   STATUS,
@@ -75,7 +80,7 @@ import {
   cancelCleanup,
   closeDialogKey,
 } from "./close-dialog.ts";
-import { CLEANUP_TITLE, cleanupLabel, UNREAD_TITLE } from "./html.ts";
+import { CLEANUP_TITLE, cleanupLabel, labelHue, UNREAD_TITLE } from "./html.ts";
 import {
   bindKeys,
   cancel,
@@ -91,6 +96,7 @@ import {
   updateSelection,
 } from "./keyboard.ts";
 import { CONVERSATION, keyName } from "./keys.ts";
+import { editLabels } from "./labels.ts";
 import * as markdown from "./markdown.ts";
 import { openPalette } from "./palette.ts";
 import { openResume, resumeCommand } from "./resume.ts";
@@ -409,6 +415,11 @@ function renderHeader(): void {
     }
     if (agent.context) {
       state.push(tag(contextLabel(agent.context), contextTitle(agent.context)));
+    }
+    for (const label of agentMessage?.labels ?? []) {
+      const chip = el("span", "label-chip", label);
+      chip.style.cssText = labelHue(label);
+      state.push(chip);
     }
   }
   state.push(tag(shown.machine, "Machine"));
@@ -1720,6 +1731,32 @@ function scrollScreen(direction: 1 | -1): void {
 }
 
 // ---------------------------------------------------------------------------
+// The labels: l opens the overview's picker for the page's agent. The picker
+// lists the labels of all agents, which only the server's state holds.
+
+async function pickLabels(): Promise<void> {
+  if (readOnly || herdrStatus() === null)
+    return echo("Only a live agent's page edits labels");
+  let state: State;
+  try {
+    state = await getJson<State>("/api/state");
+  } catch (err) {
+    return notice(`Listing the labels failed: ${errorText(err)}`);
+  }
+  const { rows } = buildView(state, DEFAULT_FILTERS, Date.now());
+  const target = findMachine(state.targets, machine);
+  const row = rows.find(
+    (r) => r.target.id === target?.id && r.agent.herdr.pane_id === pane,
+  );
+  if (!row) return echo("The agent is gone");
+  editLabels(
+    row,
+    false,
+    countLabels(rows).labels.map(([label]) => label),
+  );
+}
+
+// ---------------------------------------------------------------------------
 // The model switch: m and the Model button. The server asks the agent's
 // program for its models (src/server/models.ts). The palette picks a model,
 // then one of its efforts, and the server types the program's own slash
@@ -2105,6 +2142,7 @@ const RUN: Run<typeof CONVERSATION> = {
   },
   "open-link": () => void openConversationLinks(),
   model: () => void pickModel(),
+  "edit-labels": () => void pickLabels(),
   stop: () => {
     if (readOnly) echo("Only a live agent's page stops its agent");
     else agentPanel.stop();

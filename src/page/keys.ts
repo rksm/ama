@@ -207,6 +207,16 @@ export const RECENTLY_CLOSED = {
   keys: [],
 } as const;
 
+/**
+ * Opens the label picker (labels.ts): for the overview's selected agent or
+ * workspace, and for the conversation page's agent.
+ */
+export const EDIT_LABELS = {
+  name: "edit-labels",
+  label: "Edit labels",
+  keys: ["l"],
+} as const;
+
 /** Cleans up the agent and then closes it, after the Close dialog, or cancels a pending one. */
 export const CLOSE_AND_CLEANUP = {
   name: "close-and-cleanup",
@@ -361,6 +371,7 @@ export const OVERVIEW = [
         label: "Mark the agent unread in Herdr",
         keys: ["S u"],
       },
+      EDIT_LABELS,
       {
         name: "new-agent",
         label: "Start an agent in a new tab of the row's workspace",
@@ -450,6 +461,7 @@ export const OVERVIEW = [
         keys: ["t s"],
       },
       { name: "unread-only", label: "Toggle Unread only", keys: ["t r"] },
+      { name: "filter-label", label: "Filter by label", keys: ["t l"] },
       { name: "search", label: "Go to the search field", keys: ["/", "C-s"] },
       RECENTLY_CLOSED,
     ],
@@ -625,6 +637,7 @@ export const CONVERSATION = [
         keys: ["e"],
       },
       RESUME,
+      EDIT_LABELS,
       CLOSE,
       CLOSE_AND_CLEANUP,
     ],

@@ -6,6 +6,7 @@ import {
   type Change,
   isOutdated,
   isSubAgentTab,
+  lineKey,
   Store,
   summaryKey,
 } from "./state.ts";
@@ -344,6 +345,7 @@ test("a saved summary follows its agent session, also into another pane", () => 
     lines: {},
     manualStatuses: {},
     silences: {},
+    labels: {},
   });
   store.applySnapshot("local", {
     workspaces: [],
@@ -427,6 +429,7 @@ test("a saved silence holds after a restart until the agent did something", () =
       lines: {},
       manualStatuses: {},
       silences: { [key]: { at: 2_000, stateChangeSeq: 1 } },
+      labels: {},
     });
     store.applySnapshot("local", {
       workspaces: [],
@@ -637,6 +640,8 @@ test("an agent whose pane holds no agent any more is recorded with what the stor
   const key = summaryKey("local", agent("w1:p1", s("s1")));
   store.setSummary(key, stored(null, 2_000));
   store.addActivity("local", agent("w1:p1", s("s1")), 3_000);
+  store.changeLabels(key, ["urgent"], []);
+  store.changeLabels(lineKey("local", "w1"), ["herdr"], []);
 
   // The agent exited and left a shell, or its pane closed: either way,
   // Herdr's list no longer has an agent in the pane.
@@ -655,6 +660,8 @@ test("an agent whose pane holds no agent any more is recorded with what the stor
     tabLabel: "1",
     summary: stored(null, 2_000),
     manualStatus: null,
+    // Its own label and its workspace's.
+    labels: ["herdr", "urgent"],
     lastActivity: 3_000,
     outdated: true,
   });
@@ -810,4 +817,51 @@ test("a close mark ends with its pane, also when the store stopped showing the p
   expect(closed.saved().map((e) => [e.herdr.pane_id, e.closedBy])).toEqual([
     [sub.pane_id, "herdr"],
   ]);
+});
+
+test("labels stay with an agent's session and with a workspace, and a rename reaches sessions that are gone", () => {
+  const { store, changes } = storeWithLog();
+  const session = (value: string) => ({
+    agent_session: {
+      source: "herdr:claude",
+      agent: "claude",
+      kind: "id" as const,
+      value,
+    },
+  });
+  const first = agent("w1:p1", session("one"));
+  store.applySnapshot("local", { ...snapshot, agents: [first] });
+  const key = summaryKey("local", first);
+  changes.length = 0;
+
+  expect(store.changeLabels(key, ["urgent", "herdr"], [])).toEqual([
+    "herdr",
+    "urgent",
+  ]);
+  expect(store.changeLabels(lineKey("local", "w1"), ["topic"], [])).toEqual([
+    "topic",
+  ]);
+  expect(changes.map((c) => c.type)).toEqual(["agents", "target"]);
+  const labels = () => {
+    const [target] = store.state().targets;
+    return [
+      target?.agents[0]?.labels,
+      target?.workspaces.find((w) => w.id === "w1")?.labels,
+    ];
+  };
+  expect(labels()).toEqual([["herdr", "urgent"], ["topic"]]);
+
+  // Another session in the pane, as after /clear, has none of the agent's.
+  store.applyAgents("local", [agent("w1:p1", session("two"))]);
+  expect(labels()).toEqual([[], ["topic"]]);
+  // A rename also reaches the first session, which is gone. Onto a label that exists, it merges.
+  expect(store.renameLabel("urgent", "herdr")).toBe(1);
+  expect(store.renameLabel("topic", "herdr")).toBe(1);
+  store.applyAgents("local", [first]);
+  expect(labels()).toEqual([["herdr"], ["herdr"]]);
+
+  // Without its last label, an entry leaves the file.
+  expect(store.renameLabel("herdr", null)).toBe(2);
+  expect(labels()).toEqual([[], []]);
+  expect(store.saved().labels).toEqual({});
 });
