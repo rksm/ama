@@ -7,11 +7,13 @@ import {
   buildView,
   contextLabel,
   contextTitle,
+  countLabels,
   DEFAULT_FILTERS,
   type Filters,
   filtersQuery,
   findMachine,
   herdrLabel,
+  labelError,
   parseFilters,
   shortFolder,
   shortSession,
@@ -46,6 +48,9 @@ function agent(
     summary: null,
     manualStatus: null,
     silenced: false,
+    labels: [],
+    ruleLabels: [],
+    aiLabels: [],
     question: null,
     context: null,
     tasks: null,
@@ -87,10 +92,11 @@ function target(
   };
 }
 
-const ws = (id: string, label: string) => ({
+const ws = (id: string, label: string, labels: string[] = []) => ({
   id,
   label,
   number: Number(id.slice(1)),
+  labels,
   line: null,
   progress: null,
   error: null,
@@ -345,12 +351,13 @@ test("query parameters round-trip, and only the statuses always show", () => {
     search: "pr 12",
     hideStale: true,
     unreadOnly: true,
+    labels: ["herdr", "urgent"],
     sort: "status",
     group: "none",
   };
   const query = filtersQuery(filters);
   expect(query).toBe(
-    "show=you&machine=storm&workspace=storm%3Aw1&search=pr+12&stale=hide&unread=only&sort=status&group=none",
+    "show=you&machine=storm&workspace=storm%3Aw1&search=pr+12&stale=hide&unread=only&label=herdr%2Curgent&sort=status&group=none",
   );
   expect(parseFilters(new URLSearchParams(query))).toEqual({
     filters: { ...filters, statuses: ["blocked", "needs_you"] },
@@ -373,7 +380,7 @@ test("bad parameters give one error each and keep their defaults", () => {
     ),
   );
   expect(errors).toEqual([
-    'unknown parameter "color"; use show, status, machine, workspace, search, stale, unread, sort, group',
+    'unknown parameter "color"; use show, status, machine, workspace, search, stale, unread, label, sort, group',
     'give "machine" only once',
     'show must be one of all, open, done, you, turn, not "mine"',
     'stale must be one of show, hide, not "yes"',
@@ -498,6 +505,8 @@ test("the JSON names agents and workspaces by machine label", () => {
     pane: "w1:p2",
     name: null,
     agent: "claude",
+    labels: [],
+    aiLabels: [],
     status: "done",
     manualStatus: null,
     cleanup: null,
@@ -660,4 +669,106 @@ test("the tasks line counts the done tasks and names the current one", () => {
       background: [shell("failed")],
     }),
   ).toBeNull();
+});
+
+/** storm's w1 carries "herdr"; w1:p1 has "urgent" too, and w2:p1 "urgent" alone. agent-1's agent has none. */
+function labeled(): State {
+  const s = state();
+  const storm = s.targets[0] as TargetView;
+  storm.workspaces = [ws("w1", "alpha", ["herdr"]), ws("w2", "beta")];
+  for (const a of storm.agents) {
+    // A rule's label counts like the agent's own.
+    if (a.herdr.pane_id === "w1:p1") a.ruleLabels = ["urgent"];
+    if (a.herdr.pane_id === "w2:p1") a.labels = ["urgent"];
+  }
+  return s;
+}
+
+const panes = (s: State, query: string) =>
+  buildView(s, parseFilters(new URLSearchParams(query)).filters, NOW)
+    .shown.map((row) => `${row.target.label}:${row.agent.herdr.pane_id}`)
+    .sort();
+
+test("an agent has its own labels and its workspace's, and the filter wants all of its labels", () => {
+  const s = labeled();
+  const view = buildView(s, DEFAULT_FILTERS, NOW);
+  expect(view.rows.map((row) => [row.agent.herdr.pane_id, row.labels])).toEqual(
+    [
+      ["w1:p1", ["herdr", "urgent"]],
+      ["w1:p2", ["herdr"]],
+      ["w2:p1", ["urgent"]],
+      ["w1:p1", []],
+    ],
+  );
+  expect(panes(s, "label=herdr")).toEqual(["storm:w1:p1", "storm:w1:p2"]);
+  expect(panes(s, "label=urgent,herdr")).toEqual(["storm:w1:p1"]);
+  expect(panes(s, "label=none")).toEqual(["agent-1:w1:p1"]);
+  // A label that no agent carries shows nothing, and is no error.
+  expect(parseFilters(new URLSearchParams("label=gone"))).toEqual({
+    filters: { ...DEFAULT_FILTERS, labels: ["gone"] },
+    errors: [],
+  });
+  expect(panes(s, "label=gone")).toEqual([]);
+  // The search finds labels.
+  expect(panes(s, "search=URGENT")).toEqual(["storm:w1:p1", "storm:w2:p1"]);
+  expect(countLabels(view.rows, ["gone", "none"])).toEqual({
+    labels: [
+      ["gone", 0],
+      ["herdr", 2],
+      ["urgent", 2],
+    ],
+    none: 1,
+  });
+});
+
+test("a workspace shows the labels that all its listed agents have", () => {
+  const s = labeled();
+  const shows = (state: State) =>
+    Object.fromEntries(
+      viewJson(state, DEFAULT_FILTERS, NOW).workspaces.map((w) => [
+        w.id,
+        w.labels,
+      ]),
+    );
+  expect(shows(s)).toEqual({
+    "storm:w1": ["herdr"],
+    "storm:w2": ["urgent"],
+    "agent-1:w1": [],
+  });
+  // Every agent of w1 has "urgent" now, so the workspace shows it too.
+  const second = s.targets[0]?.agents.find((a) => a.herdr.pane_id === "w1:p2");
+  if (second) second.labels = ["urgent"];
+  expect(shows(s)["storm:w1"]).toEqual(["herdr", "urgent"]);
+  // The filters do not change it: only one of w1's agents shows here.
+  const working = viewJson(
+    labeled(),
+    { ...DEFAULT_FILTERS, statuses: ["working"] },
+    NOW,
+  );
+  expect(working.workspaces.map((w) => [w.id, w.labels])).toEqual([
+    ["storm:w1", ["herdr"]],
+  ]);
+  expect(working.groups[0]?.agents[0]?.labels).toEqual(["herdr", "urgent"]);
+});
+
+test('a label name is lowercase, short, and not the filter\'s "none"', () => {
+  for (const name of ["herdr", "in-review", "p_1", "a".repeat(30)]) {
+    expect([name, labelError(name)]).toEqual([name, null]);
+  }
+  for (const name of [
+    "",
+    "Urgent",
+    "two words",
+    "a,b",
+    "a".repeat(31),
+    "none",
+    7,
+    null,
+  ]) {
+    expect([name, typeof labelError(name)]).toEqual([name, "string"]);
+  }
+  for (const query of ["label=Urgent", "label=none,herdr"]) {
+    const { filters, errors } = parseFilters(new URLSearchParams(query));
+    expect([query, errors.length, filters.labels]).toEqual([query, 1, []]);
+  }
 });

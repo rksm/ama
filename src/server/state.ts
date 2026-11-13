@@ -11,8 +11,9 @@ import type { ContextUse } from "../conversation/entries.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { Tasks } from "../conversation/tasks.ts";
 import type { HerdrAgent, HerdrWorkspace, Snapshot } from "../herdr/client.ts";
+import { labelsOf } from "../view/view.ts";
 import type { ClosedList } from "./closed.ts";
-import { type Config, DEFAULT_CONFIG } from "./config.ts";
+import { type Config, DEFAULT_CONFIG, ruleLabels } from "./config.ts";
 
 /**
  * A sub-agent runs in a tab whose label starts with a tag in brackets whose
@@ -86,12 +87,18 @@ export interface Saved {
   manualStatuses: Record<string, ManualStatus>;
   /** By summary key. */
   silences: Record<string, Silence>;
+  /** The labels set by hand: an agent's by summary key, a workspace's by line key. */
+  labels: Record<string, string[]>;
+  /** By summary key: the labels of the AI that Robert took off the agent, so its next summary does not give them again. */
+  removedLabels: Record<string, string[]>;
 }
 
 export interface WorkspaceView {
   id: string;
   label: string;
   number: number;
+  /** The labels stored on the workspace. Each of its agents has them too. */
+  labels: string[];
   /** The AI line about the workspace. */
   line: StoredLine | null;
   progress: Progress | null;
@@ -116,6 +123,12 @@ export interface AgentView {
   manualStatus: ManualStatus | null;
   /** Robert silenced the agent, and it did nothing since. */
   silenced: boolean;
+  /** The agent's own labels, set by hand. Its workspace's labels come on top: labelsOf in view.ts. */
+  labels: string[];
+  /** The labels that config.yaml's rules give the agent. Nobody removes them by hand. */
+  ruleLabels: string[];
+  /** The labels that the agent's summary gave it and that Robert did not take off. */
+  aiLabels: string[];
   /** The question that the blocked agent waits on, from its transcript or its screen. */
   question: PendingQuestion | null;
   /** How full the model's context was after its newest call, from its transcript. */
@@ -249,6 +262,10 @@ export class Store {
   private readonly lines: Map<string, StoredLine>;
   private readonly manualStatuses: Map<string, ManualStatus>;
   private readonly silences: Map<string, Silence>;
+  /** By summary key or line key. No entry is empty. */
+  private readonly storedLabels: Map<string, string[]>;
+  /** By summary key. No entry is empty. */
+  private readonly removedLabels: Map<string, string[]>;
   /** By summary key. The activity tracker reads them. */
   private readonly questions = new Map<string, Asked>();
   /** By summary key. The activity tracker reads them. */
@@ -269,6 +286,8 @@ export class Store {
       lines: {},
       manualStatuses: {},
       silences: {},
+      labels: {},
+      removedLabels: {},
     },
     /** Where the store records closed agents. The server always passes one. */
     private readonly closed?: ClosedList,
@@ -277,6 +296,8 @@ export class Store {
     this.lines = new Map(Object.entries(saved.lines));
     this.manualStatuses = new Map(Object.entries(saved.manualStatuses));
     this.silences = new Map(Object.entries(saved.silences));
+    this.storedLabels = new Map(Object.entries(saved.labels));
+    this.removedLabels = new Map(Object.entries(saved.removedLabels));
     for (const { id, label } of targets) {
       const info: TargetInfo = {
         id,
@@ -309,6 +330,14 @@ export class Store {
     return this.targets.get(targetId)?.agents.get(paneId);
   }
 
+  /** All the agent's labels: its own and its workspace's. */
+  agentLabels(targetId: string, agent: AgentView): string[] {
+    const workspace = this.entry(targetId).info.workspaces.find(
+      (w) => w.id === agent.herdr.workspace_id,
+    );
+    return labelsOf(agent, workspace);
+  }
+
   /** The labels of the agent's workspace and tab, from the last snapshot. */
   labels(
     targetId: string,
@@ -330,6 +359,8 @@ export class Store {
       lines: Object.fromEntries(this.lines),
       manualStatuses: Object.fromEntries(this.manualStatuses),
       silences: Object.fromEntries(this.silences),
+      labels: Object.fromEntries(this.storedLabels),
+      removedLabels: Object.fromEntries(this.removedLabels),
     };
   }
 
@@ -451,6 +482,88 @@ export class Store {
     return unsilenced;
   }
 
+  /**
+   * Adds labels to the agent or workspace that `key` names, a summary key or
+   * a line key, and removes others. Returns its labels.
+   */
+  changeLabels(
+    key: string,
+    add: readonly string[],
+    remove: readonly string[],
+  ): string[] {
+    const old = this.storedLabels.get(key) ?? [];
+    const labels = [...new Set([...old, ...add])]
+      .filter((l) => !remove.includes(l))
+      .sort();
+    setOrDelete(this.storedLabels, key, labels);
+    // A label that is taken off an agent stays off, also for the AI, until
+    // it is added again. A workspace's key remembers nothing: the route
+    // takes the label off each of its agents.
+    const ofWorkspace = [...this.targets.keys()].some((id) =>
+      key.startsWith(lineKey(id, "")),
+    );
+    if (!ofWorkspace) {
+      const removed = [
+        ...(this.removedLabels.get(key) ?? []),
+        ...remove,
+      ].filter((l) => !add.includes(l));
+      setOrDelete(this.removedLabels, key, [...new Set(removed)].sort());
+    }
+    this.rebuild(key);
+    return labels;
+  }
+
+  /**
+   * The labels that the summary of the agent with this key may pick from:
+   * those that a listed agent carries, without config.yaml's ai-exclude and
+   * those that Robert took off this agent. None while labels.ai is off.
+   */
+  labelChoices(key: string): string[] {
+    const { ai, aiExclude } = this.config.labels;
+    if (!ai) return [];
+    const not = [...aiExclude, ...(this.removedLabels.get(key) ?? [])];
+    const inUse = new Set<string>();
+    for (const [id, target] of this.targets) {
+      for (const view of target.agents.values()) {
+        for (const label of this.agentLabels(id, view)) inUse.add(label);
+      }
+    }
+    return [...inUse].filter((l) => !not.includes(l)).sort();
+  }
+
+  /**
+   * Gives the label `from` the name `to` wherever it is stored, also on
+   * sessions and workspaces that are gone, or with `to` null takes it off.
+   * Returns how many agents and workspaces had it.
+   */
+  renameLabel(from: string, to: string | null): number {
+    const swap = (labels: string[]) =>
+      [
+        ...new Set(labels.flatMap((l) => (l !== from ? [l] : to ? [to] : []))),
+      ].sort();
+    const changed = new Set<string>();
+    // A removal that changed shows another set of AI labels, and does not count.
+    const unremoved: string[] = [];
+    for (const map of [this.storedLabels, this.removedLabels]) {
+      for (const [key, labels] of [...map]) {
+        if (!labels.includes(from)) continue;
+        setOrDelete(map, key, swap(labels));
+        if (map === this.storedLabels) changed.add(key);
+        else unremoved.push(key);
+      }
+    }
+    // The labels of the AI, in the stored summaries.
+    for (const [key, stored] of this.summaries) {
+      const labels = stored.summary.labels ?? [];
+      if (!labels.includes(from)) continue;
+      const summary = { ...stored.summary, labels: swap(labels) };
+      this.summaries.set(key, { ...stored, summary });
+      changed.add(key);
+    }
+    for (const key of new Set([...changed, ...unremoved])) this.rebuild(key);
+    return changed.size;
+  }
+
   setLine(key: string, line: StoredLine): void {
     this.lines.set(key, line);
     this.errors.delete(key);
@@ -490,9 +603,17 @@ export class Store {
   }
 
   setConfig(config: Config, error: string | null): void {
+    const rulesChanged = !Bun.deepEquals(
+      config.labels.rules,
+      this.config.labels.rules,
+    );
     this.config = config;
     this.configError = error;
     this.emit(this.configChange());
+    if (!rulesChanged) return;
+    for (const [id, target] of this.targets) {
+      this.replaceAgents(id, target.polled);
+    }
   }
 
   getSettings(): Settings {
@@ -538,12 +659,14 @@ export class Store {
     target.workspaces = snapshot.workspaces;
     this.updateInfo(id, { workspaces: this.workspaceViews(id) });
     target.tabs = new Map(snapshot.tabs.map((tab) => [tab.tab_id, tab.label]));
+    this.movePaneLabels(id, snapshot.agents);
     this.replaceAgents(id, snapshot.agents);
   }
 
   /** Applies Herdr's agent list, hidden sub-agents included. */
   applyAgents(id: string, agents: HerdrAgent[], now = Date.now()): void {
     this.recordClosed(id, agents, now);
+    this.movePaneLabels(id, agents);
     this.replaceAgents(id, agents);
   }
 
@@ -570,6 +693,7 @@ export class Store {
         herdr: view.herdr,
         workspaceLabel: labels.workspace,
         tabLabel: labels.tab,
+        labels: this.agentLabels(id, view),
         summary: view.summary,
         manualStatus: view.manualStatus,
         lastActivity: view.lastActivity,
@@ -609,7 +733,9 @@ export class Store {
         old &&
         Bun.deepEquals(old.herdr, herdr) &&
         old.tabLabel === tabLabel &&
-        old.order === order
+        old.order === order &&
+        // A new workspace name or new rules can change them.
+        Bun.deepEquals(old.ruleLabels, this.ruleLabels(id, herdr))
       ) {
         next.set(herdr.pane_id, old);
         continue;
@@ -631,6 +757,34 @@ export class Store {
     target.agents = next;
     if (upsert.length || remove.length)
       this.emit({ type: "agents", target: id, upsert, remove });
+  }
+
+  /**
+   * An agent without a session keeps its labels with its pane. They move to
+   * its session once Herdr reports one, as for a Codex agent at its first
+   * prompt. They end when the pane holds no agent any more, since Herdr can
+   * give a later pane the same ID. So `agents` is Herdr's own list, never
+   * the store's copy, which is empty before the first one arrives.
+   * lessismore: the move and the end reach summaries.json only with the
+   * next save. Revisit when such labels go missing or come back after a
+   * server restart.
+   */
+  private movePaneLabels(targetId: string, agents: HerdrAgent[]): void {
+    const prefix = `${targetId} pane `;
+    // The labels that Robert took off the agent go the same way.
+    for (const map of [this.storedLabels, this.removedLabels]) {
+      for (const [key, labels] of [...map]) {
+        if (!key.startsWith(prefix)) continue;
+        const pane = key.slice(prefix.length);
+        const agent = agents.find((a) => a.pane_id === pane);
+        if (agent && !agent.agent_session) continue;
+        map.delete(key);
+        if (!agent) continue;
+        const session = summaryKey(targetId, agent);
+        const merged = new Set([...(map.get(session) ?? []), ...labels]);
+        map.set(session, [...merged].sort());
+      }
+    }
   }
 
   private agentView(
@@ -667,6 +821,11 @@ export class Store {
       summary,
       manualStatus: this.manualStatuses.get(key) ?? null,
       silenced: this.silences.has(key),
+      labels: this.storedLabels.get(key) ?? [],
+      ruleLabels: this.ruleLabels(targetId, herdr),
+      aiLabels: (summary?.summary.labels ?? []).filter(
+        (l) => !this.removedLabels.get(key)?.includes(l),
+      ),
       question: this.questions.get(key)?.question ?? null,
       context: this.contexts.get(key) ?? null,
       tasks: this.tasks.get(key) ?? null,
@@ -677,6 +836,13 @@ export class Store {
     };
   }
 
+  private ruleLabels(targetId: string, herdr: HerdrAgent): string[] {
+    const workspace = this.entry(targetId).workspaces.find(
+      (w) => w.workspace_id === herdr.workspace_id,
+    );
+    return ruleLabels(this.config.labels.rules, herdr.cwd, workspace?.label);
+  }
+
   private workspaceViews(targetId: string): WorkspaceView[] {
     return this.entry(targetId)
       .workspaces.map((w) => {
@@ -685,6 +851,7 @@ export class Store {
           id: w.workspace_id,
           label: w.label,
           number: w.number,
+          labels: this.storedLabels.get(key) ?? [],
           line: this.lines.get(key) ?? null,
           progress: this.progress.get(key) ?? null,
           error: this.errors.get(key) ?? null,
@@ -735,6 +902,16 @@ export class Store {
   private emit(change: Change): void {
     for (const listener of this.listeners) listener(change);
   }
+}
+
+/** Sets a key's list, or drops the key when the list is empty. */
+function setOrDelete(
+  map: Map<string, string[]>,
+  key: string,
+  list: string[],
+): void {
+  if (list.length) map.set(key, list);
+  else map.delete(key);
 }
 
 /**

@@ -72,6 +72,11 @@ export type AgentSummary = {
    * open-files turned off, name none.
    */
   files?: string[];
+  /**
+   * The labels that fit the work, picked from the input's labels. Summaries
+   * from before labels, and those that got none to pick from, name none.
+   */
+  labels?: string[];
 };
 
 export type SummaryInput = {
@@ -86,6 +91,8 @@ export type SummaryInput = {
   nameFiles: boolean;
   /** The instructions that lead the prompt, as config.yaml's summaries.prompt says. */
   instructions: string;
+  /** The labels that the summary may give the agent. Empty asks for none. */
+  labels: string[];
   /** The way to reach the agent's machine, which must hold those files. Null for this machine. */
   ssh: Ssh;
 };
@@ -110,14 +117,20 @@ const AGENT_SCHEMA = {
   },
 };
 
-const AGENT_SCHEMA_WITH_FILES = {
-  ...AGENT_SCHEMA,
-  required: [...AGENT_SCHEMA.required, "files"],
-  properties: {
-    ...AGENT_SCHEMA.properties,
-    files: { type: "array", items: { type: "string" } },
-  },
-};
+/** The schema of an agent's summary, with the files and the labels that the input asks for. */
+function agentSchema({ nameFiles, labels }: SummaryInput) {
+  const more = {
+    ...(nameFiles && { files: { type: "array", items: { type: "string" } } }),
+    ...(labels.length > 0 && {
+      labels: { type: "array", items: { type: "string", enum: labels } },
+    }),
+  };
+  return {
+    ...AGENT_SCHEMA,
+    required: [...AGENT_SCHEMA.required, ...Object.keys(more)],
+    properties: { ...AGENT_SCHEMA.properties, ...more },
+  };
+}
 
 const WORKSPACE_SCHEMA = {
   type: "object",
@@ -138,10 +151,10 @@ export async function summarizeAgent(
   signal?: AbortSignal,
 ): Promise<AgentSummary> {
   const prompt = agentPrompt(input);
-  const schema = input.nameFiles ? AGENT_SCHEMA_WITH_FILES : AGENT_SCHEMA;
   const summary = checkAgentSummary(
-    await runCodex(prompt, schema, codex, signal),
+    await runCodex(prompt, agentSchema(input), codex, signal),
     prompt,
+    input.labels,
   );
   let files: string[] = [];
   try {
@@ -181,6 +194,7 @@ export function agentPrompt({
   firstPrompt,
   nameFiles,
   instructions,
+  labels,
 }: Omit<SummaryInput, "ssh">) {
   const first = firstPrompt
     ? `The session's first prompt:
@@ -191,7 +205,7 @@ ${firstPrompt}
 `
     : "";
   return `${instructions}
-${nameFiles ? "- files: up to five files that the work is about and that Robert may want to open, such as a draft, a plan, notes, a report, or the source file at the center of a change. Copy each path exactly as it appears below, without a line number. Leave the list empty when there are none.\n" : ""}
+${nameFiles ? "- files: up to five files that the work is about and that Robert may want to open, such as a draft, a plan, notes, a report, or the source file at the center of a change. Copy each path exactly as it appears below, without a line number. Leave the list empty when there are none.\n" : ""}${labels.length ? `- labels: the labels from this list that clearly fit the work: ${labels.join(", ")}. Robert sorts his agents with them, by topic, priority, or stage of the work. Pick none when in doubt, and leave the list empty when none fits.\n` : ""}
 Herdr state is what Herdr sees in the terminal now: working (the agent runs a turn), blocked (an approval or question dialog is open), idle or done (the agent waits for input), or unknown.
 
 Workspace: ${workspace}
@@ -220,11 +234,12 @@ ${agents.join("\n")}`;
  * next line. Keeps only links whose URL is a whole http(s) URL of the input,
  * so the page never shows a made-up link, and only the first five files
  * whose path the input holds, as written there. An answer without files
- * names none.
+ * names none. Keeps only the labels that are among `labels`.
  */
 export function checkAgentSummary(
   output: unknown,
   input: string,
+  labels: readonly string[] = [],
 ): AgentSummary {
   const o = (output ?? {}) as Partial<Record<keyof AgentSummary, unknown>>;
   const work = typeof o.work === "string" ? o.work.trim() : "";
@@ -265,6 +280,9 @@ export function checkAgentSummary(
     next,
     links: [...links.values()],
     files: [...new Set(files)].slice(0, 5),
+    labels: labels.filter(
+      (l) => Array.isArray(o.labels) && o.labels.includes(l),
+    ),
   };
 }
 

@@ -116,3 +116,24 @@ export function iconButton(
 export function workLink(href: string, content: string, attrs = ""): string {
   return `<a class="work" href="${esc(href)}" title="Open the conversation" ${attrs}>${content}</a>`;
 }
+
+// A few hues that read as different colors in the light and the dark theme.
+const LABEL_HUES = [0, 28, 80, 145, 185, 215, 265, 320];
+
+/**
+ * A label's chip. A hash of the name picks the hue, so a label has the same
+ * color on every page and needs no setup. style.css makes the colors from
+ * the hue.
+ */
+export function labelChip(name: string, fromAi = false): string {
+  return fromAi
+    ? `<span class="label-chip ai" style="${labelHue(name)}" title="The AI summary gave this label">${esc(name)}</span>`
+    : `<span class="label-chip" style="${labelHue(name)}">${esc(name)}</span>`;
+}
+
+/** The style that gives an element with the class label-chip the label's hue. */
+export function labelHue(name: string): string {
+  let hash = 0;
+  for (const char of name) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return `--hue: ${LABEL_HUES[hash % LABEL_HUES.length]}`;
+}

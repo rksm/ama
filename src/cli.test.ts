@@ -20,6 +20,8 @@ test("filters pass on as query parameters, and --url and the environment pick th
       "agent-1",
       "--unread",
       "only",
+      "--label",
+      "Herdr,urgent",
       "--format",
       "json",
     ],
@@ -28,7 +30,9 @@ test("filters pass on as query parameters, and --url and the environment pick th
   expect(command.name).toBe("agents");
   expect(command.format).toBe("json");
   expect(command.url.href).toBe("http://localhost:4790/");
-  expect(command.query.toString()).toBe("show=you&machine=agent-1&unread=only");
+  expect(command.query.toString()).toBe(
+    "show=you&machine=agent-1&unread=only&label=herdr%2Curgent",
+  );
   expect(command.refresh).toBeUndefined();
   const defaults = parseCommand(["agents"], {});
   expect([defaults.url.origin, defaults.format]).toEqual([
@@ -94,6 +98,38 @@ test("bad arguments fail with exit code 2", () => {
       "closed takes only --machine, --search, --format, and --url, not --show",
     ],
     [["closed", "--wait"], "closed takes only"],
+    [["label"], "label takes add, remove, rename, or delete"],
+    [["label", "add", "herdr"], "label add takes --agent or --workspace"],
+    [
+      [
+        "label",
+        "add",
+        "--agent",
+        "storm:w1:p1",
+        "--workspace",
+        "storm:w1",
+        "x",
+      ],
+      "label add takes --agent or --workspace",
+    ],
+    [
+      ["label", "remove", "--agent", "storm:w1:p1"],
+      "label remove takes one or more label names",
+    ],
+    [
+      ["label", "add", "--workspace", "storm", "herdr"],
+      "--workspace takes MACHINE:ID, such as storm:w1",
+    ],
+    [["label", "rename", "herdr"], "label rename takes OLD and NEW"],
+    [["label", "delete", "a", "b"], "label delete takes one NAME"],
+    [
+      ["label", "delete", "--agent", "storm:w1:p1", "herdr"],
+      "label delete changes every agent and workspace",
+    ],
+    [
+      ["label", "add", "--agent", "storm:w1:p1", "--format", "json", "herdr"],
+      "label takes only --agent, --workspace, and --url, not --format",
+    ],
   ] as [string[], string][]) {
     expect(() => parseCommand(args, {})).toThrow(message);
   }
@@ -120,6 +156,27 @@ test("closed passes on the machine and the search", () => {
   expect(command.refresh).toBeUndefined();
 });
 
+test("label names its route and body, with the names in lowercase", () => {
+  const label = (...args: string[]) =>
+    parseCommand(["label", ...args], {}).label;
+  expect(label("add", "--agent", "agent-1:w5G:p2", "Herdr", "urgent")).toEqual({
+    path: "/api/agents/agent-1/w5G%3Ap2/labels",
+    body: { add: ["herdr", "urgent"] },
+  });
+  expect(label("remove", "--workspace", "storm:w1", "herdr")).toEqual({
+    path: "/api/workspaces/storm/w1/labels",
+    body: { remove: ["herdr"] },
+  });
+  expect(label("rename", "Herdr", "tools")).toEqual({
+    path: "/api/labels/rename",
+    body: { from: "herdr", to: "tools" },
+  });
+  expect(label("delete", "herdr")).toEqual({
+    path: "/api/labels/remove",
+    body: { label: "herdr" },
+  });
+});
+
 const agentJson = (patch: Partial<AgentJson>): AgentJson => ({
   id: "storm:w1:p1",
   machine: "storm",
@@ -129,6 +186,8 @@ const agentJson = (patch: Partial<AgentJson>): AgentJson => ({
   pane: "w1:p1",
   name: null,
   agent: "claude",
+  labels: [],
+  aiLabels: [],
   status: "done",
   manualStatus: null,
   cleanup: null,
@@ -181,6 +240,7 @@ const VIEW: AgentsJson = {
     search: "",
     hideStale: false,
     unreadOnly: false,
+    labels: [],
     sort: "date-desc",
     group: "workspace",
   },
@@ -209,6 +269,7 @@ const VIEW: AgentsJson = {
     {
       id: "storm:w1",
       label: "alpha",
+      labels: ["herdr"],
       line: "Alpha ships the parser.",
       lineAt: null,
       progress: null,
@@ -238,6 +299,7 @@ const VIEW: AgentsJson = {
           pane: "w1:p2",
           agent: "codex",
           name: "reviewer",
+          labels: ["herdr", "urgent"],
           status: "unsummarized",
           herdrStatus: "done",
           unread: true,
@@ -274,14 +336,14 @@ test("Markdown shows the machines, then a table per group like the page", () => 
       "tuxedo is unreachable: ssh: connect timed out.",
       "Sub-agents are hidden.",
       "",
-      "## storm · alpha (1 working, 1 not summarized, 1 unread; last activity 1 h ago)",
+      "## storm · alpha #herdr (1 working, 1 not summarized, 1 unread; last activity 1 h ago)",
       "",
       "Alpha ships the parser.",
       "",
       "| Status | Workspace · tab · folder | Agent | What it works on | Last activity | State and next step |",
       "|---|---|---|---|---|---|",
       `| Working, refreshing | alpha · parser · \`/home/sample/alpha\` | \`storm:w1:p1\` | Ship the \\| parser | ${at("2026-11-02T11:00:00.000Z")} (1 h ago) | Nothing. [PR 12](https://github.com/o/r/pull/12) \`/tmp/pr-12-comment.md\` (outdated) |`,
-      `| Not summarized (unread) | alpha | \`storm:w1:p2\` (codex, reviewer) | _Review PR 12_ | ${at("2026-10-20T12:00:00.000Z")} (13 d ago, stale) | not summarized Refresh failed: codex failed |`,
+      `| Not summarized (unread) | alpha | \`storm:w1:p2\` (codex, reviewer) #herdr #urgent | _Review PR 12_ | ${at("2026-10-20T12:00:00.000Z")} (13 d ago, stale) | not summarized Refresh failed: codex failed |`,
     ].join("\n"),
   );
   expect(
@@ -522,6 +584,7 @@ const closedJson = (patch: Partial<ClosedAgentJson>): ClosedAgentJson => ({
   name: null,
   title: "Fix the build",
   cwd: "/tmp",
+  labels: [],
   session: { agent: "claude", kind: "id", value: "s1" },
   work: null,
   status: null,
@@ -549,6 +612,7 @@ const CLOSED: ClosedAgentsJson = {
       machine: "agent-1",
       workspaceLabel: null,
       name: "porter",
+      labels: ["herdr", "urgent"],
       work: "Port the | page",
       status: "needs_you",
       next: "Merge it.",
@@ -582,7 +646,7 @@ test("closed Markdown shows a table per day", () => {
       "",
       "| Closed | Where | Agent | What it worked on | State and next step | Resume |",
       "|---|---|---|---|---|---|",
-      "| 18:00 | agent-1 · review | claude, porter | Port the \\| page | Needs you: Merge it. [PR 7](https://github.com/o/r/pull/7) `/home/sample/notes.org` (outdated) | transcript deleted |",
+      "| 18:00 | agent-1 · review | claude, porter #herdr #urgent | Port the \\| page | Needs you: Merge it. [PR 7](https://github.com/o/r/pull/7) `/home/sample/notes.org` (outdated) | transcript deleted |",
     ].join("\n"),
   );
   // A status set by hand shows in place of the summary's, also without one.
@@ -630,5 +694,54 @@ test("closed prints the newest closed agents as JSON or Markdown", async () => {
   expect([badMachine.code, badMachine.stderr]).toEqual([
     2,
     'no machine "tuxedo"\nRun herdr-dashboard --help for the usage.\n',
+  ]);
+}, 15_000);
+
+// ---------------------------------------------------------------------------
+// label
+
+test("label posts the change and prints what the server answers", async () => {
+  const fake = fakeDashboard((path) =>
+    path === "/api/labels/rename"
+      ? Response.json({ changed: 3 })
+      : Response.json({ labels: ["herdr", "urgent"] }),
+  );
+  const add = await run(
+    ["label", "add", "--agent", "storm:w1:p1", "Urgent"],
+    fake.url,
+  );
+  expect([add.code, add.stdout, add.stderr]).toEqual([
+    0,
+    "Labels now stored: herdr, urgent\n",
+    "",
+  ]);
+  const [request] = fake.seen;
+  expect([request?.method, request?.path, request?.body]).toEqual([
+    "POST",
+    "/api/agents/storm/w1%3Ap1/labels",
+    { add: ["urgent"] },
+  ]);
+  expect(request?.headers.origin).toBe(fake.url);
+  expect(request?.headers["content-type"]).toBe("application/json");
+
+  const rename = await run(["label", "rename", "herdr", "tools"], fake.url);
+  expect([rename.code, rename.stdout]).toEqual([
+    0,
+    "Changed the label in 3 places.\n",
+  ]);
+  expect(fake.seen[1]?.body).toEqual({ from: "herdr", to: "tools" });
+  stopFake();
+
+  // The server checks the names.
+  const bad = fakeDashboard(() =>
+    Response.json({ error: "a label holds …" }, { status: 400 }),
+  );
+  const badName = await run(
+    ["label", "add", "--workspace", "storm:w1", "a b"],
+    bad.url,
+  );
+  expect([badName.code, badName.stderr]).toEqual([
+    2,
+    "a label holds …\nRun herdr-dashboard --help for the usage.\n",
   ]);
 }, 15_000);

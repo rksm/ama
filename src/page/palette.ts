@@ -4,7 +4,8 @@
 // overview's "o" with the links of an agent's summary, the conversation
 // page's "m" with the agent's models and efforts, the prompt box's C-r
 // with the prompts sent before (agent-panel.ts), and R on both pages
-// with the conversations to resume (resume.ts). This module adds
+// with the conversations to resume (resume.ts), and l with the labels
+// (labels.ts). This module adds
 // the dialog to the page, so no page holds its markup. Its keys are the
 // PALETTE table of keys.ts, with config.yaml's keys.
 
@@ -27,6 +28,8 @@ export interface PaletteEntry {
    * conversation's first prompt. Typed words match it too.
    */
   detail?: string;
+  /** Shows the entry as a switch that is on or off, as the label pickers do. */
+  checked?: boolean;
   run: () => void;
 }
 
@@ -58,19 +61,24 @@ let matching: PaletteEntry[] = [];
 let active = 0;
 /** Runs on toggle-all-folders: the prompt search's switch between the agent's folder and all folders. */
 let toggle: (() => void) | undefined;
+/** Makes an entry from the typed text, such as "Create <name>". It goes after the matching entries. */
+let forTyped: ((typed: string) => PaletteEntry | undefined) | undefined;
 
 /**
  * Opens the palette on `all`, with the entry at `start` active. On an open
  * palette, it keeps the typed words, as for the prompt search's `toggle`.
+ * `typed` adds an entry made from the typed text.
  */
 export function openPalette(
   all: PaletteEntry[],
   placeholder: string,
   start = 0,
   onToggle?: () => void,
+  typed?: (typed: string) => PaletteEntry | undefined,
 ): void {
   entries = all;
   toggle = onToggle;
+  forTyped = typed;
   if (!paletteDialog.open) input.value = "";
   input.placeholder = placeholder;
   showMatching();
@@ -82,7 +90,8 @@ function showMatching(): void {
   const all = entries.filter((entry) =>
     matchesWords(`${entry.label} ${entry.detail ?? ""}`, input.value),
   );
-  matching = all.slice(0, SHOWN);
+  const typed = forTyped?.(input.value);
+  matching = [...all.slice(0, SHOWN), ...(typed ? [typed] : [])];
   more.hidden = all.length <= SHOWN;
   more.textContent = `${all.length - SHOWN} more entries. Type more words to find them.`;
   list.replaceChildren(
@@ -90,6 +99,8 @@ function showMatching(): void {
       const li = document.createElement("li");
       li.id = `palette-${i}`;
       li.setAttribute("role", "option");
+      if (entry.checked !== undefined)
+        li.setAttribute("aria-checked", String(entry.checked));
       const label = document.createElement("span");
       label.className = "label";
       label.textContent = entry.label;
@@ -136,7 +147,9 @@ function run(entry: PaletteEntry): void {
  * until then. Its close event comes as late, even after the palette opens
  * again. So the field gives up the focus here.
  */
-function closePalette(): void {
+export function closePalette(only?: string): void {
+  // A late caller closes only its own list, which its placeholder names.
+  if (only !== undefined && input.placeholder !== only) return;
   paletteDialog.close();
   input.blur();
 }

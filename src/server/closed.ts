@@ -19,7 +19,13 @@ import {
   cursorText,
   parseClosedQuery,
 } from "../view/closed.ts";
-import { findMachine, iso, sessionJson, webLinks } from "../view/view.ts";
+import {
+  findMachine,
+  iso,
+  labelError,
+  sessionJson,
+  webLinks,
+} from "../view/view.ts";
 import {
   type ActionClient,
   callHerdr,
@@ -49,6 +55,8 @@ export interface ClosedEntry {
   herdr: HerdrAgent;
   workspaceLabel: string | null;
   tabLabel: string;
+  /** The labels the agent had, its workspace's included, in the order of their names. */
+  labels: string[];
   summary: StoredSummary | null;
   /** The status Robert set by hand. It wins over the summary's status. */
   manualStatus: ManualStatus | null;
@@ -118,6 +126,20 @@ export class ClosedList {
     return true;
   }
 
+  /**
+   * Gives the label `from` the name `to` in every entry, or with `to` null
+   * takes it off. Returns how many entries had it.
+   */
+  renameLabel(from: string, to: string | null): number {
+    const having = this.entries.filter((e) => e.labels.includes(from));
+    for (const entry of having) {
+      const kept = entry.labels.filter((l) => l !== from);
+      entry.labels = [...new Set(to ? [...kept, to] : kept)].sort();
+    }
+    if (having.length) this.save();
+    return having.length;
+  }
+
   /** Removes the entry for good. False when there is no such entry. */
   forget(id: string): boolean {
     const kept = this.entries.filter((e) => e.id !== id);
@@ -182,6 +204,7 @@ function searchText(e: ClosedEntry): string {
     e.workspaceLabel,
     e.tabLabel,
     e.herdr.cwd,
+    ...e.labels,
   ]
     .join(" ")
     .toLowerCase();
@@ -199,10 +222,13 @@ export function loadClosed(file: string): Promise<ClosedEntry[]> {
   return loadJson<ClosedEntry[]>(file, [], (data) => {
     if (!Array.isArray(data)) throw new Error("not a list");
     // As in summaries.json, a status set by hand that is missing, as in
-    // files from before it, or wrong counts as none.
+    // files from before it, or wrong counts as none. So do the labels.
     return data.filter(isClosedEntry).map((e) => ({
       ...e,
       manualStatus: isManualStatus(e.manualStatus) ? e.manualStatus : null,
+      labels: Array.isArray(e.labels)
+        ? e.labels.filter((l) => labelError(l) === null)
+        : [],
     }));
   });
 }
@@ -547,6 +573,7 @@ async function entriesJson(
       name: herdr.name ?? null,
       title: herdr.terminal_title_stripped || null,
       cwd: herdr.cwd ?? null,
+      labels: e.labels,
       session: sessionJson(herdr.agent_session),
       work: summary?.summary.work ?? null,
       status: e.manualStatus ?? summary?.summary.status ?? null,

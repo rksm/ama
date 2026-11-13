@@ -117,6 +117,72 @@ export type Sort = (typeof SORTS)[number];
 export const GROUPS = ["workspace", "status", "machine", "none"] as const;
 export type Group = (typeof GROUPS)[number];
 
+// ---------------------------------------------------------------------------
+// Labels
+//
+// Robert, or an agent through the CLI, gives agents and workspaces labels. An
+// agent has its own labels and its workspace's. See BRIEF.org, "Labels".
+
+/** In the label filter: the agents without a label. So no label has this name. */
+export const NO_LABEL = "none";
+
+/** Why `name` is no label name, or null when it is one. */
+export function labelError(name: unknown): string | null {
+  if (typeof name !== "string" || !/^[a-z0-9_-]{1,30}$/.test(name)) {
+    return `a label holds 1 to 30 lowercase letters, digits, "-", or "_", not ${JSON.stringify(name)}`;
+  }
+  return name === NO_LABEL
+    ? `"${NO_LABEL}" names the agents without a label, so no label has that name`
+    : null;
+}
+
+/** The agent's labels in the order of their names: its own, its workspace's, and those that rules and the AI give it. */
+export function labelsOf(
+  agent: AgentView,
+  workspace: WorkspaceView | undefined,
+): string[] {
+  return [
+    ...new Set([
+      ...agent.labels,
+      ...agent.ruleLabels,
+      ...agent.aiLabels,
+      ...(workspace?.labels ?? []),
+    ]),
+  ].sort();
+}
+
+/** The labels that only the AI's summary gives the agent. The page marks them. */
+export function aiOnly(
+  agent: AgentView,
+  workspace: WorkspaceView | undefined,
+): string[] {
+  const others = labelsOf({ ...agent, aiLabels: [] }, workspace);
+  return agent.aiLabels.filter((l) => !others.includes(l));
+}
+
+/**
+ * How many rows carry each label, in the order of the names, and how many
+ * carry none. `also` adds labels that no row carries, with the count 0: the
+ * filter's.
+ */
+export function countLabels(
+  rows: readonly Row[],
+  also: readonly string[] = [],
+): { labels: [string, number][]; none: number } {
+  const counts = new Map<string, number>(
+    also.filter((l) => l !== NO_LABEL).map((l) => [l, 0]),
+  );
+  let none = 0;
+  for (const row of rows) {
+    if (row.labels.length === 0) none++;
+    for (const l of row.labels) counts.set(l, (counts.get(l) ?? 0) + 1);
+  }
+  return {
+    labels: [...counts].sort(([a], [b]) => a.localeCompare(b)),
+    none,
+  };
+}
+
 export interface Filters {
   statuses: Status[];
   /** "all", or a machine's ID or label. */
@@ -128,6 +194,8 @@ export interface Filters {
   hideStale: boolean;
   /** Only the agents that are unread in Herdr. */
   unreadOnly: boolean;
+  /** The agent has every one of these labels. NO_LABEL alone: it has none. */
+  labels: string[];
   sort: Sort;
   group: Group;
 }
@@ -139,6 +207,7 @@ export const DEFAULT_FILTERS: Filters = {
   search: "",
   hideStale: false,
   unreadOnly: false,
+  labels: [],
   sort: "date-desc",
   group: "workspace",
 };
@@ -221,6 +290,7 @@ export const PARAMS = [
   "search",
   "stale",
   "unread",
+  "label",
   "sort",
   "group",
 ] as const;
@@ -268,6 +338,18 @@ export function parseFilters(params: URLSearchParams): {
   if (stale) filters.hideStale = stale === "hide";
   const unread = choose("unread", ["all", "only"]);
   if (unread) filters.unreadOnly = unread === "only";
+  const labels = [
+    ...new Set((params.get("label") ?? "").split(",").filter(Boolean)),
+  ].sort();
+  const badLabels = labels.flatMap((l) =>
+    l === NO_LABEL ? [] : (labelError(l) ?? []),
+  );
+  if (badLabels.length) errors.push(...badLabels);
+  else if (labels.length > 1 && labels.includes(NO_LABEL)) {
+    errors.push(
+      `give label=${NO_LABEL} alone: it shows the agents without a label`,
+    );
+  } else filters.labels = labels;
   filters.sort = choose("sort", SORTS) ?? filters.sort;
   filters.group = choose("group", GROUPS) ?? filters.group;
   return { filters, errors };
@@ -330,6 +412,7 @@ export function filtersQuery(filters: Filters): string {
   }
   if (filters.hideStale) params.set("stale", "hide");
   if (filters.unreadOnly) params.set("unread", "only");
+  if (filters.labels.length) params.set("label", filters.labels.join(","));
   if (filters.sort !== DEFAULT_FILTERS.sort) params.set("sort", filters.sort);
   if (filters.group !== DEFAULT_FILTERS.group)
     params.set("group", filters.group);
@@ -346,6 +429,14 @@ export interface Row {
   workspace: WorkspaceView | undefined;
   /** The workspace's label, or its ID when the snapshot has no such workspace. */
   workspaceLabel: string;
+  /** The agent's labels, in the order of their names: its own and its workspace's. */
+  labels: string[];
+  /**
+   * The labels that the agent's workspace shows: those that every listed
+   * agent of the workspace has. The labels stored on the workspace are among
+   * them, since each of its agents has those.
+   */
+  workspaceLabels: string[];
   /** Last activity in ms since the epoch, or null when unknown. */
   date: number | null;
   /** Idle for longer than the server's stale days. */
@@ -453,10 +544,23 @@ export function buildView(state: State, filters: Filters, now: number): View {
         status: statusOf(agent),
         workspace,
         workspaceLabel: workspace?.label ?? agent.herdr.workspace_id,
+        labels: labelsOf(agent, workspace),
+        workspaceLabels: [],
         date,
         stale: date !== null && (now - date) / 86_400_000 > state.staleDays,
       });
     }
+  }
+
+  for (const group of Map.groupBy(
+    rows,
+    (row) => GROUP.workspace(row).id,
+  ).values()) {
+    const [first, ...rest] = group.map((row) => row.labels);
+    const shared = (first ?? []).filter((l) =>
+      rest.every((r) => r.includes(l)),
+    );
+    for (const row of group) row.workspaceLabels = shared;
   }
 
   const machine =
@@ -478,6 +582,9 @@ export function buildView(state: State, filters: Filters, now: number): View {
           row.agent.herdr.workspace_id === workspace.workspace.id)) &&
       !(filters.hideStale && row.stale) &&
       (!filters.unreadOnly || isUnread(row.agent)) &&
+      filters.labels.every((l) =>
+        l === NO_LABEL ? row.labels.length === 0 : row.labels.includes(l),
+      ) &&
       (!search || searchText(row).includes(search)),
   );
   const shown =
@@ -512,7 +619,7 @@ function newest(rows: readonly Row[]): number | null {
   return dates.length ? Math.max(...dates) : null;
 }
 
-function searchText({ agent, workspaceLabel }: Row): string {
+function searchText({ agent, workspaceLabel, labels }: Row): string {
   const { herdr } = agent;
   const summary = agent.summary?.summary;
   return [
@@ -525,6 +632,7 @@ function searchText({ agent, workspaceLabel }: Row): string {
     herdr.cwd,
     summary?.work,
     summary?.next,
+    ...labels,
   ]
     .join(" ")
     .toLowerCase();
@@ -578,6 +686,8 @@ export interface WorkspaceJson {
   /** "<machine>:<workspace ID>". */
   id: string;
   label: string;
+  /** The labels that the workspace's header shows: those that all its agents have. */
+  labels: string[];
   /** The workspace's AI line. */
   line: string | null;
   lineAt: string | null;
@@ -611,6 +721,10 @@ export interface AgentJson {
   name: string | null;
   /** The agent program, such as claude or codex. */
   agent: string | null;
+  /** The agent's labels: its own, its workspace's, and those that rules and the AI give it. */
+  labels: string[];
+  /** Those of the labels that only the AI's summary gives the agent. */
+  aiLabels: string[];
   /** The merged status: the status set by hand, else Herdr's state while blocked or working, else the AI status. */
   status: Status;
   /** The status Robert set by hand, until the agent's next summary. */
@@ -756,6 +870,7 @@ export function viewJson(
     workspaces.set(id, {
       id,
       label: row.workspaceLabel,
+      labels: row.workspaceLabels,
       line: w?.line?.line ?? null,
       lineAt: iso(w?.line?.ranAt ?? null),
       progress: w?.progress ?? null,
@@ -800,6 +915,8 @@ function agentJson(row: Row): AgentJson {
     pane: herdr.pane_id,
     name: herdr.name ?? null,
     agent: herdr.agent ?? null,
+    labels: row.labels,
+    aiLabels: aiOnly(row.agent, row.workspace),
     status: row.status,
     manualStatus: row.agent.manualStatus,
     cleanup: row.agent.cleanup,

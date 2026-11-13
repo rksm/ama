@@ -14,7 +14,7 @@ export const CLOSED_PARAMS = ["machine", "search", "before"] as const;
 export interface ClosedQuery {
   /** "all", or a machine's ID or label. */
   machine: string;
-  /** Text to find, ignoring case, in the work, next step, title, name, workspace, tab, and cwd. */
+  /** Text to find, ignoring case, in the work, next step, title, name, workspace, tab, cwd, and labels. */
   search: string;
   /** The page starts after this place in the list, or with the newest entry when null. */
   before: Cursor | null;
@@ -88,6 +88,8 @@ export interface ClosedAgentJson {
   /** The terminal title. Claude sets it to the session's topic. */
   title: string | null;
   cwd: string | null;
+  /** The labels the agent had when it closed: its own and its workspace's. */
+  labels: string[];
   session: SessionJson | null;
   work: string | null;
   /** The status set by hand, else the summary's status. Null without either. */

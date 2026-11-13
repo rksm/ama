@@ -550,6 +550,43 @@ button.badge:hover {
   padding: 0 5px;
   margin-left: 4px;
 }
+/* A label's chip (labelChip in html.ts). The hue comes from the label's
+   name. Mixing it with the text color and the background keeps it readable
+   in both themes. */
+.label-chip {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 400;
+  border-radius: 999px;
+  padding: 0 7px;
+  white-space: nowrap;
+  color: color-mix(in srgb, hsl(var(--hue) 75% 45%) 65%, var(--text));
+  background: color-mix(in srgb, hsl(var(--hue) 75% 50%) 16%, transparent);
+}
+/* A label that only the AI summary gave. */
+.label-chip.ai {
+  outline: 1px dashed
+    color-mix(in srgb, hsl(var(--hue) 75% 45%) 60%, transparent);
+  outline-offset: -1px;
+}
+/* The label filter's chips are as large as the status chips. */
+.chip.label-chip {
+  font-size: 13px;
+  padding: 3px 10px;
+}
+#label-chips {
+  margin: -6px 0 16px;
+}
+#label-chips[hidden] {
+  display: none;
+}
+/* A row's labels, under its working directory. */
+td .labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 2px;
+}
 /* Herdr's states that want a look, in Herdr's colors: unread (Herdr's
    "done") in rows and group headers, blocked and working in group headers.
    They stand out, as an unread mail does. */
@@ -1247,6 +1284,17 @@ kbd {
 }
 #palette-list li[aria-selected="true"] {
   background: var(--selected-bg);
+}
+/* An entry that is on or off, as in the label pickers: a check mark leads it. */
+#palette-list li[aria-checked] {
+  justify-content: flex-start;
+}
+#palette-list li[aria-checked]::before {
+  content: "✓";
+  visibility: hidden;
+}
+#palette-list li[aria-checked="true"]::before {
+  visibility: visible;
 }
 /* A prompt of the prompt search can be long: its first three lines show. */
 #palette-list .label {

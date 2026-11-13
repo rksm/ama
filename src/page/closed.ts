@@ -15,6 +15,7 @@ import {
   esc,
   fmt,
   iconButton,
+  labelChip,
   noteHtml,
   setByHand,
   workLink,
@@ -143,6 +144,10 @@ function rowHtml(e: ClosedAgentJson, now: number): string {
       ? `<span class="detail" title="${esc(`Session ${e.session.kind === "path" ? "file" : "ID"}: ${e.session.value}`)}">session ${esc(shortSession(e.session))}</span>`
       : "",
     e.cwd ? `<span class="detail">${esc(e.cwd)}</span>` : "",
+    // Under the working directory, as on the overview.
+    e.labels.length
+      ? `<span class="detail">${e.labels.map((l) => labelChip(l)).join(" ")}</span>`
+      : "",
   ].join("");
   // Without a summary, the terminal title is the best hint, as on the overview.
   const workText = e.work

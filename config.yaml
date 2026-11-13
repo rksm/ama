@@ -162,6 +162,30 @@ agent-commands:
   codex: codex
   pi: pi
 
+# Labels (see BRIEF.org, "Labels"). Each rule gives its label to the agents
+# that it matches, on top of the labels set by hand. A rule's label cannot be
+# removed by hand: change the rule.
+# - folder: the agent's working directory is this folder or lies under it. ~
+#   is the home folder on any machine, and * stands for any text within one
+#   folder name, as in ~/projects/*/herdr.
+# - workspace: the whole name of the agent's workspace, without regard to
+#   case. * stands for any text, as in "infra*".
+# A rule with both must match both. For example:
+#   rules:
+#     - label: herdr
+#       folder: ~/projects/ai/herdr*
+#     - label: infra
+#       workspace: "infra*"
+labels:
+  rules: []
+  # Whether an agent's AI summary also picks labels for the agent: true or
+  # false. It picks only from the labels that some agent carries already, so
+  # it makes no label. A label that it gives shows with a dashed border, and
+  # taking it off by hand keeps it off for that session.
+  ai: true
+  # The labels that the summary never picks, such as [urgent, today].
+  ai-exclude: []
+
 # The keyboard shortcuts of each page and of the palette: each command's
 # list of key sequences, in the notation of BRIEF.org's "Keyboard" section.
 # C- is Ctrl, M- is Alt, s- is Cmd or Super, and a space separates the keys
@@ -198,6 +222,7 @@ keys:
     status-done: [S d]
     status-silenced: [S s]
     mark-unread: [S u]
+    edit-labels: [l]
     new-agent: [a]
     new-workspace: [A]
     close: [k]
@@ -225,6 +250,7 @@ keys:
     chip-unsummarized: [t u]
     chip-silenced: [t s]
     unread-only: [t r]
+    filter-label: [t l]
     search: [/, C-s]
     recently-closed: []
     help: ["?"]
@@ -284,6 +310,7 @@ keys:
     stop: [C-c C-k]
     rewind: [e]
     resume: [R]
+    edit-labels: [l]
     close: [k]
     close-and-cleanup: [K]
     help: ["?"]

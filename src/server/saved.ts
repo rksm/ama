@@ -5,6 +5,7 @@
 import { mkdir, open, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { STATUSES } from "../ai/summary.ts";
+import { labelError } from "../view/view.ts";
 import type {
   ManualStatus,
   Saved,
@@ -23,6 +24,8 @@ export function loadSaved(file: string): Promise<Saved> {
     lines: {},
     manualStatuses: {},
     silences: {},
+    labels: {},
+    removedLabels: {},
   };
   return loadJson(file, empty, (data) => {
     const saved = data as Partial<Saved> | null;
@@ -38,6 +41,11 @@ export function loadSaved(file: string): Promise<Saved> {
         : {},
       // Files from before silences have none.
       silences: isRecord(saved.silences) ? keep(saved.silences, isSilence) : {},
+      // Files from before labels have none.
+      labels: isRecord(saved.labels) ? keep(saved.labels, isLabels) : {},
+      removedLabels: isRecord(saved.removedLabels)
+        ? keep(saved.removedLabels, isLabels)
+        : {},
     };
   });
 }
@@ -136,7 +144,11 @@ export function isStoredSummary(value: unknown): value is StoredSummary {
     STATUSES.includes(v.summary.status) &&
     Array.isArray(v.summary.links) &&
     // Summaries from before files have none.
-    (v.summary.files === undefined || Array.isArray(v.summary.files))
+    (v.summary.files === undefined || Array.isArray(v.summary.files)) &&
+    // Summaries from before labels have none.
+    (v.summary.labels === undefined ||
+      (Array.isArray(v.summary.labels) &&
+        v.summary.labels.every((l) => labelError(l) === null)))
   );
 }
 
@@ -158,6 +170,14 @@ export function isTime(value: unknown): value is number {
 function isSilence(value: unknown): value is Silence {
   const v = value as Silence | null;
   return isTime(v?.at) && Number.isInteger(v.stateChangeSeq);
+}
+
+function isLabels(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every((l) => labelError(l) === null)
+  );
 }
 
 function isStoredLine(value: unknown): value is StoredLine {

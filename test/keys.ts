@@ -1171,6 +1171,138 @@ test("an agent's Silence button hides it, and Unsilence all brings it back", asy
 });
 
 // Only asks: a confirmed cleanup would prompt the stand-in and call Codex.
+test("l labels an agent and a workspace, the chips and t l filter by label, and the palette renames and removes a label", async () => {
+  const entries = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#palette-list li")].map((li) => (li.ariaChecked === "true" ? "✓ " : "") + li.textContent)`,
+    );
+  const chips = (selector: string) =>
+    js<string[]>(
+      `[...document.querySelectorAll(${JSON.stringify(selector)})].map((chip) => chip.textContent)`,
+    );
+  const pressed = () => chips('#label-chips [aria-pressed="true"]');
+  const echoed = () => text("#echo");
+  const header = "#rows tr.group.selected";
+  expect(
+    await js<boolean>(`document.getElementById("label-chips").hidden`),
+  ).toBe(true);
+
+  // An agent: a typed name makes the label, in lowercase, and the picker stays.
+  await js(`document.querySelector('${rowOf(pane.idle)}').click()`);
+  await press("l");
+  expect(await isOpen("palette")).toBe(true);
+  expect(await entries()).toEqual([]);
+  await type("Urgent");
+  expect(await entries()).toEqual(["Create urgent"]);
+  await press("RET");
+  expect(await isOpen("palette")).toBe(true);
+  expect(await entries()).toEqual(["✓ urgent"]);
+  await until(
+    `document.querySelector('${rowOf(pane.idle)} .labels')?.textContent === "urgent"`,
+  );
+  // A name with a space is no label.
+  await type("a b");
+  await press("RET");
+  expect(await echoed()).toContain("a label holds");
+  expect(await entries()).toEqual(["✓ urgent"]);
+  await press("ESC");
+  expect(await isOpen("palette")).toBe(false);
+  expect(await chips("#label-chips .chip")).toEqual(["urgent 1", "No label 3"]);
+
+  // A workspace: its header shows the label, and its agents cannot drop it.
+  await press("u");
+  await press("l");
+  expect(await entries()).toEqual(["urgent"]);
+  await type("front");
+  await press("RET");
+  expect(await entries()).toEqual(["✓ front", "urgent"]);
+  await press("C-g");
+  await until(
+    `document.querySelector('${header} .label-chip')?.textContent === "front"`,
+  );
+  expect(await chips(`${rowOf(pane.idle)} .label-chip`)).toEqual(["urgent"]);
+  expect(await chips(`${rowOf(pane.blocked)} .label-chip`)).toEqual([]);
+  await js(`document.querySelector('${rowOf(pane.idle)}').click()`);
+  await press("l");
+  expect(await entries()).toEqual(["✓ frontfrom the workspace", "✓ urgent"]);
+  await press("RET");
+  expect(await echoed()).toContain("The workspace gives");
+  expect(await entries()).toEqual(["✓ frontfrom the workspace", "✓ urgent"]);
+  await press("ESC");
+
+  // A chip filters, and the URL names the filter.
+  await js(
+    `document.querySelector('#label-chips [data-label="urgent"]').click()`,
+  );
+  expect(await agentPanes()).toEqual([pane.idle]);
+  expect(await js<string>("location.search")).toBe("?show=all&label=urgent");
+  await js(
+    `document.querySelector('#label-chips [data-label="urgent"]').click()`,
+  );
+  expect((await agentPanes()).length).toBe(4);
+  // t l: "No label" and the labels turn each other off.
+  await press("t l");
+  expect(await entries()).toEqual(["front · 2", "urgent · 1", "No label · 2"]);
+  await type("no");
+  await press("RET");
+  expect(await isOpen("palette")).toBe(true);
+  expect(await pressed()).toEqual(["No label 2"]);
+  expect((await agentPanes()).sort()).toEqual(
+    [pane.other, pane.closable].sort(),
+  );
+  await press("ESC");
+  await press("t l");
+  await press("RET");
+  expect(await entries()).toEqual([
+    "✓ front · 2",
+    "urgent · 1",
+    "No label · 2",
+  ]);
+  await press("ESC");
+  expect(await pressed()).toEqual(["front 2"]);
+
+  // A rename changes the label everywhere, and in the filter.
+  await press("M-x");
+  await type("rename a label");
+  await press("RET");
+  expect(await entries()).toEqual(["front", "urgent"]);
+  await press("RET");
+  await type("fe");
+  expect(await entries()).toEqual(["Rename front to fe"]);
+  await press("RET");
+  expect(await isOpen("palette")).toBe(false);
+  await until(`location.search === "?show=all&label=fe"`);
+  await press("n");
+  await press("u");
+  await until(
+    `document.querySelector('${header} .label-chip')?.textContent === "fe"`,
+  );
+  expect(await pressed()).toEqual(["fe 2"]);
+
+  // A removal asks once more, and the filter drops the label.
+  for (const label of ["fe", "urgent"]) {
+    await press("M-x");
+    await type("remove a label everywhere");
+    await press("RET");
+    await type(label);
+    await press("RET");
+    expect(await entries()).toEqual([
+      "Keep it",
+      `Remove ${label} from every agent and workspace`,
+    ]);
+    await press("C-n");
+    await press("RET");
+    await until(
+      `!document.querySelector('#label-chips [data-label="${label}"]')`,
+    );
+  }
+  expect(await js<string>("location.search")).toBe("?show=all");
+  expect(
+    await js<boolean>(`document.getElementById("label-chips").hidden`),
+  ).toBe(true);
+  expect(await chips("#rows .label-chip")).toEqual([]);
+});
+
 test("K asks before it cleans up and closes an agent, and n cancels", async () => {
   await select(agentKey(pane.closable));
   await press("K");

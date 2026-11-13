@@ -13,7 +13,7 @@ import {
   SummariesOff,
   UnknownTarget,
 } from "./refresh.ts";
-import { lineKey, Store, summaryKey } from "./state.ts";
+import { lineKey, Store, type StoredSummary, summaryKey } from "./state.ts";
 
 const local: Target = { id: "local", label: "storm", ssh: null };
 
@@ -58,6 +58,8 @@ class FakeAi implements RefreshClient {
   running = 0;
   mostAtOnce = 0;
   failWith: string | undefined;
+  /** The labels that each summary picks. */
+  labels: string[] = [];
   private pending: (() => void)[] = [];
 
   async readTranscript(a: HerdrAgent): Promise<Transcript> {
@@ -88,7 +90,10 @@ class FakeAi implements RefreshClient {
     if (signal) this.signals.push(signal);
     await this.slot(signal);
     if (this.failWith) throw new Error(this.failWith);
-    return summary(`work of ${input.agent.pane_id}`);
+    return {
+      ...summary(`work of ${input.agent.pane_id}`),
+      labels: this.labels,
+    };
   };
 
   summarizeWorkspace = async (
@@ -729,4 +734,79 @@ test("a stopped refresher ends the waits", async () => {
   refresher.stop();
   await Bun.sleep(5);
   expect(await isDone(done)).toBe(true);
+});
+
+test("a summary picks from the labels in use, without the excluded ones and those taken off the agent", async () => {
+  const { store, ai, refresher } = setup([
+    agent("w1:p1"),
+    agent("w2:p1", { workspace_id: "w2", tab_id: "w2:t1" }),
+  ]);
+  const key = summaryKey("local", agent("w1:p1"));
+  const refresh = async () => {
+    refresher.refresh({
+      scope: "agent",
+      machine: "local",
+      paneId: "w1:p1",
+      force: true,
+    });
+    await settle(ai);
+    return ai.inputs.at(-1)?.labels;
+  };
+  // No agent has a label, so there is nothing to pick from.
+  expect(await refresh()).toEqual([]);
+
+  store.changeLabels(summaryKey("local", agent("w2:p1")), ["herdr"], []);
+  store.changeLabels(lineKey("local", "w2"), ["urgent", "today"], []);
+  store.setConfig(
+    {
+      ...DEFAULT_CONFIG,
+      labels: { ...DEFAULT_CONFIG.labels, aiExclude: ["today"] },
+    },
+    null,
+  );
+  expect(await refresh()).toEqual(["herdr", "urgent"]);
+
+  // The summary gave "herdr". Taken off by hand, it is no choice for this agent any more.
+  store.setSummary(key, {
+    ...(store.agent("local", "w1:p1")?.summary as StoredSummary),
+    summary: { ...summary("w"), labels: ["herdr"] },
+  });
+  expect(store.agent("local", "w1:p1")?.aiLabels).toEqual(["herdr"]);
+  store.changeLabels(key, [], ["herdr"]);
+  expect(store.agent("local", "w1:p1")?.aiLabels).toEqual([]);
+  expect(await refresh()).toEqual(["urgent"]);
+
+  // A label that Robert set and took off again is no choice either.
+  store.changeLabels(key, ["urgent"], []);
+  store.changeLabels(key, [], ["urgent"]);
+  expect(await refresh()).toEqual([]);
+  store.changeLabels(key, ["urgent"], []);
+  expect(await refresh()).toEqual(["urgent"]);
+
+  store.setConfig(
+    { ...DEFAULT_CONFIG, labels: { ...DEFAULT_CONFIG.labels, ai: false } },
+    null,
+  );
+  expect(await refresh()).toEqual([]);
+});
+
+test("a summary keeps only the labels that are still a choice when it ends", async () => {
+  const { store, ai, refresher } = setup([
+    agent("w1:p1"),
+    agent("w2:p1", { workspace_id: "w2", tab_id: "w2:t1" }),
+  ]);
+  store.changeLabels(lineKey("local", "w2"), ["herdr", "old"], []);
+  ai.labels = ["herdr", "old"];
+  refresher.refresh({
+    scope: "agent",
+    machine: "local",
+    paneId: "w1:p1",
+    force: true,
+  });
+  // Codex runs with both choices. Meanwhile Robert removes "old" everywhere.
+  await Bun.sleep(5);
+  expect(ai.inputs.at(-1)?.labels).toEqual(["herdr", "old"]);
+  store.renameLabel("old", null);
+  await settle(ai);
+  expect(store.agent("local", "w1:p1")?.aiLabels).toEqual(["herdr"]);
 });

@@ -14,6 +14,7 @@ import page from "../page/index.html";
 import {
   type Filters,
   findMachine,
+  labelError,
   MANUAL_STATUSES,
   parseFilters,
   unknownNames,
@@ -75,6 +76,7 @@ import {
 } from "./sessions.ts";
 import {
   type Change,
+  lineKey,
   type ManualStatus,
   type State,
   Store,
@@ -343,6 +345,18 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         setManualStatus(req, req.params, store, targets, save),
+      "/api/agents/:machine/:pane/labels": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        changeLabels(req, req.params, store, targets, save),
+      "/api/workspaces/:machine/:workspace/labels": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        changeLabels(req, req.params, store, targets, save),
+      "/api/labels/:action": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        renameLabel(req, req.params.action, store, closed, save),
       "/api/workspaces/:machine": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
@@ -580,6 +594,90 @@ async function setManualStatus(
   }
   save();
   return Response.json({ status });
+}
+
+/**
+ * Adds labels to the agent <machine>/<pane> or the workspace
+ * <machine>/<workspace>, and removes others: `{add, remove}`, each a list of
+ * label names. Removing a label from a workspace also takes it off the
+ * workspace's listed agents, so that the workspace no longer shows it. Answers
+ * the labels now stored: `{labels}`. The SSE stream tells every page.
+ */
+async function changeLabels(
+  req: Request,
+  path: { machine: string; pane?: string; workspace?: string },
+  store: Store,
+  targets: herdr.Target[],
+  save: () => void,
+): Promise<Response> {
+  const body = await req.json().catch(() => undefined);
+  const add: unknown = body?.add ?? [];
+  const remove: unknown = body?.remove ?? [];
+  if (
+    !Array.isArray(add) ||
+    !Array.isArray(remove) ||
+    add.length + remove.length === 0
+  ) {
+    return errorResponse(400, "give add or remove, each a list of labels");
+  }
+  const error = [...add, ...remove].map(labelError).find((e) => e !== null);
+  if (error) return errorResponse(400, error);
+
+  const target = findMachine(targets, path.machine);
+  const view = store.state().targets.find((t) => t.id === target?.id);
+  if (!target || !view) return errorResponse(404, "no such machine");
+  if (path.pane !== undefined) {
+    const agent = view.agents.find((a) => a.herdr.pane_id === path.pane);
+    if (!agent) return errorResponse(404, "no such agent");
+    const key = summaryKey(target.id, agent.herdr);
+    const labels = store.changeLabels(key, add, remove);
+    save();
+    return Response.json({ labels });
+  }
+  if (!view.workspaces.some((w) => w.id === path.workspace)) {
+    return errorResponse(404, "no such workspace");
+  }
+  const key = lineKey(target.id, path.workspace as string);
+  const labels = store.changeLabels(key, add, remove);
+  if (remove.length) {
+    for (const agent of view.agents) {
+      if (agent.herdr.workspace_id !== path.workspace) continue;
+      store.changeLabels(summaryKey(target.id, agent.herdr), [], remove);
+    }
+  }
+  save();
+  return Response.json({ labels });
+}
+
+/**
+ * POST /api/labels/rename gives a label another name, `{from, to}`, and
+ * POST /api/labels/remove takes a label off everything, `{label}`: stored
+ * labels of agents, workspaces, and sessions that are gone, and the labels of
+ * closed agents. Answers in how many places it was stored: `{changed}`
+ * counts each agent, session, workspace, and closed entry.
+ */
+async function renameLabel(
+  req: Request,
+  action: string,
+  store: Store,
+  closed: ClosedList,
+  save: () => void,
+): Promise<Response> {
+  if (action !== "rename" && action !== "remove") {
+    return errorResponse(404, "Not found");
+  }
+  const body = await req.json().catch(() => undefined);
+  const from: unknown = action === "rename" ? body?.from : body?.label;
+  const error =
+    labelError(from) ?? (action === "rename" ? labelError(body?.to) : null);
+  if (error) return errorResponse(400, error);
+  const to: string | null = action === "rename" ? body.to : null;
+  if (from === to) return Response.json({ changed: 0 });
+  const changed =
+    store.renameLabel(from as string, to) +
+    closed.renameLabel(from as string, to);
+  save();
+  return Response.json({ changed });
 }
 
 /** Sends the full state, then each change, as Server-Sent Events. */

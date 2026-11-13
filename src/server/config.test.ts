@@ -8,6 +8,7 @@ import {
   type Config,
   DEFAULT_CONFIG,
   parseConfig,
+  ruleLabels,
   watchConfig,
 } from "./config.ts";
 
@@ -357,4 +358,89 @@ test("the watch applies each change, keeps the last good config on errors, and t
     stop();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("the labels section holds rules, each with a label and a folder, a workspace, or both", () => {
+  expect(parseConfig("").labels).toEqual({
+    rules: [],
+    ai: true,
+    aiExclude: [],
+  });
+  const rules = parseConfig(`
+labels:
+  rules:
+    - label: herdr
+      folder: ~/projects/ai/herdr*
+    - {label: infra, workspace: "infra*"}
+    - {label: both, folder: /srv/app/, workspace: Deploy}
+`).labels.rules;
+  expect(rules).toHaveLength(3);
+  const labels = (cwd: string | undefined, workspace?: string) =>
+    ruleLabels(rules, cwd, workspace);
+
+  // The folder itself, a folder under it, and the same on a Mac or as root.
+  expect(labels("/home/sample/projects/ai/herdr-dashboard")).toEqual(["herdr"]);
+  expect(labels("/Users/sample/projects/ai/herdr/src/page")).toEqual(["herdr"]);
+  expect(labels("/root/projects/ai/herdr")).toEqual(["herdr"]);
+  // The star stays within one folder name, and a name must match to its end.
+  expect(labels("/home/sample/projects/ai/herd")).toEqual([]);
+  expect(labels("/home/sample/projects/ai/x/herdr")).toEqual([]);
+  expect(labels("/srv/projects/ai/herdr")).toEqual([]);
+  expect(labels(undefined)).toEqual([]);
+  // A workspace's whole name, in any case.
+  expect(labels("/tmp", "Infra: terraform")).toEqual(["infra"]);
+  expect(labels("/tmp", "my infra")).toEqual([]);
+  // Both must match, and other characters of a pattern stand for themselves.
+  expect(labels("/srv/app/api", "deploy")).toEqual(["both"]);
+  expect(labels("/srv/app", "other")).toEqual([]);
+  expect(labels("/srv/apps", "deploy")).toEqual([]);
+  expect(
+    ruleLabels(
+      [
+        { label: "dot", folder: "/a.b" },
+        { label: "dot", workspace: "a+b (c)" },
+      ],
+      "/axb",
+      "a+b (c)",
+    ),
+  ).toEqual(["dot"]);
+  expect(ruleLabels([{ label: "dot", folder: "/a.b" }], "/axb", "")).toEqual(
+    [],
+  );
+});
+
+test("a bad labels section is refused with each problem", () => {
+  for (const [text, problem] of [
+    ["labels: 7", "labels must hold keys"],
+    ["labels: {rule: []}", 'unknown key "labels.rule"'],
+    ["labels: {rules: herdr}", "labels.rules must be a list"],
+    ["labels: {rules: [herdr]}", "labels.rules[0]: a rule holds"],
+    [
+      "labels: {rules: [{label: Herdr, folder: /a}]}",
+      "labels.rules[0]: a label holds",
+    ],
+    ["labels: {rules: [{label: none, folder: /a}]}", "labels.rules[0]:"],
+    ["labels: {rules: [{label: a}]}", "give folder, workspace, or both"],
+    [
+      "labels: {rules: [{label: a, folder: /a}, {label: b, folder: projects}]}",
+      "labels.rules[1]: folder must start with / or ~",
+    ],
+    ["labels: {rules: [{label: a, workspace: 7}]}", "workspace must be text"],
+    ["labels: {rules: [{label: a, folder: /a, cwd: /b}]}", 'unknown key "cwd"'],
+  ] as const) {
+    expect(() => parseConfig(text)).toThrow(problem);
+  }
+});
+
+test("labels.ai turns the AI's labels off, and labels.ai-exclude names labels that it never picks", () => {
+  expect(
+    parseConfig("labels:\n  ai: false\n  ai-exclude: [urgent, today]\n").labels,
+  ).toEqual({ rules: [], ai: false, aiExclude: ["urgent", "today"] });
+  expect(() => parseConfig("labels: {ai: yes please}")).toThrow(
+    "labels.ai must be true or false",
+  );
+  for (const bad of ["urgent", "[Urgent]", "[none]", "[7]"])
+    expect(() => parseConfig(`labels: {ai-exclude: ${bad}}`)).toThrow(
+      "labels.ai-exclude: ",
+    );
 });

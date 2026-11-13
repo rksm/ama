@@ -200,6 +200,8 @@ export class Refresher {
           firstPrompt: transcript.firstPrompt,
           nameFiles: this.store.getConfig().openFiles,
           instructions: this.store.getConfig().summaries.prompt,
+          // A closed agent's entry keeps the labels that it had.
+          labels: [],
           ssh: target.ssh,
         },
         codex,
@@ -304,13 +306,19 @@ export class Refresher {
           firstPrompt: transcript.firstPrompt,
           nameFiles: store.getConfig().openFiles,
           instructions: store.getConfig().summaries.prompt,
+          labels: store.labelChoices(key),
           ssh: target.ssh,
         },
         codex,
         signal,
       );
+      // The labels may have changed while Codex ran: a rename, a removal, or
+      // a switch in config.yaml. The summary keeps the labels that are still
+      // a choice.
+      const choices = store.labelChoices(key);
+      const labels = (summary.labels ?? []).filter((l) => choices.includes(l));
       store.setSummary(key, {
-        summary,
+        summary: { ...summary, labels },
         ranAt: Date.now(),
         // What the agent had done when the summary ran.
         lastActivity: view.lastActivity,

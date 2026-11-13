@@ -73,6 +73,8 @@ export type LiveMessage =
       remote: boolean;
       workspace: string | null;
       tab: string | null;
+      /** All the agent's labels: its own and its workspace's. */
+      labels: string[];
     }
   /** Reading the transcript failed. The page shows it; the stream then ends. */
   | { type: "error"; error: string };
@@ -169,6 +171,7 @@ export async function handleConversationRequest(
       remote: (target?.ssh ?? null) !== null,
       workspace: null,
       tab: null,
+      labels: [],
     };
     return new Response(RETRY + event(gone), { headers: STREAM_HEADERS });
   }
@@ -341,6 +344,7 @@ function liveStream(
       let agent = first;
       let session = sessionOf(first);
       let labels = store.labels(target.id, first.herdr);
+      let agentLabels = store.agentLabels(target.id, first);
       // Ends what reading the current session started: the page read and the follower.
       let reading: AbortController | undefined;
       let cursor = resumeOffset(req.headers.get("last-event-id"), session);
@@ -358,13 +362,17 @@ function liveStream(
 
       /** Null when the agent is gone: the message keeps the last labels. */
       const sendAgent = (view: AgentView | null) => {
-        if (view) labels = store.labels(target.id, view.herdr);
+        if (view) {
+          labels = store.labels(target.id, view.herdr);
+          agentLabels = store.agentLabels(target.id, view);
+        }
         send({
           type: "agent",
           agent: view,
           machine: target.label,
           remote: target.ssh !== null,
           ...labels,
+          labels: agentLabels,
         });
       };
 
@@ -436,6 +444,12 @@ function liveStream(
       // lessismore: a renamed workspace shows after the agent's next change.
       // Revisit when the page must show workspace renames at once.
       const unlisten = store.listen((change) => {
+        // The workspace's labels changed, so the agent's did.
+        if (change.type === "target" && change.target.id === target.id) {
+          const now = store.agentLabels(target.id, agent);
+          if (!Bun.deepEquals(now, agentLabels)) sendAgent(agent);
+          return;
+        }
         if (change.type !== "agents" || change.target !== target.id) return;
         if (change.remove.includes(pane)) {
           sendAgent(null);

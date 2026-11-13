@@ -98,6 +98,7 @@ await eachLimit(agents, CONCURRENCY, async (agent) => {
           firstPrompt,
           nameFiles: true,
           instructions: DEFAULT_SUMMARY_PROMPT,
+          labels: [],
           ssh: target.ssh,
         },
         { ...DEFAULT_CODEX, effort },
