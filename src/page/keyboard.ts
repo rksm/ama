@@ -556,6 +556,7 @@ const editing: Record<Commands<[typeof EDITING]>, () => void> = {
     if (killed.text) document.execCommand("insertText", false, killed.text);
   }),
   "select-all": onCursor((at) => at.field.select()),
+  undo: onCursor(() => document.execCommand("undo")),
 };
 
 /** The page's table as startKeys got it. */

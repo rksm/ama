@@ -299,6 +299,9 @@ export const EDITING = {
       keys: ["C-y"],
     },
     { name: "select-all", label: "Select all text", keys: ["C-x h"] },
+    // The browser's own undo, under keys that config.yaml can change, such
+    // as Emacs's C-_. s-z is Cmd-z on macOS.
+    { name: "undo", label: "Undo the last edit", keys: ["C-z", "s-z"] },
   ],
 } as const satisfies Section;
 

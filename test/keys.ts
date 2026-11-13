@@ -661,6 +661,11 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   expect(await value()).toBe("third\n\n- item\n- ");
   await press("C-k");
   expect(await value()).toBe("third\n- item\n- ");
+  // C-z takes the last edit back.
+  expect(await prevented("C-z")).toBe(true);
+  expect(await value()).toBe("third\n\n- item\n- ");
+  await js(`document.querySelector("${PROMPT}").setSelectionRange(6, 6)`);
+  await press("C-k");
   // C-e and C-a move to the end and the start of the line, and C-x h
   // selects all.
   const selection = () =>

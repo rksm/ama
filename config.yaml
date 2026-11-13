@@ -293,6 +293,7 @@ keys:
     kill-ring-save: [M-w]
     yank: [C-y]
     select-all: [C-x h]
+    undo: [C-z, s-z]
   # An agent's conversation page, also a closed agent's at /closed/<id> and a subagent's.
   conversation:
     next-block: [n, C-n, ↓]
@@ -356,6 +357,7 @@ keys:
     kill-ring-save: [M-w]
     yank: [C-y]
     select-all: [C-x h]
+    undo: [C-z, s-z]
   # The Recently closed page at /closed.
   closed:
     next-row: [n, C-n, ↓]
