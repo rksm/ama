@@ -479,6 +479,30 @@ function wordStart(value: string, index: number): number {
   return i;
 }
 
+const isBlank = (value: string, index: number) =>
+  value.slice(lineStart(value, index), lineEnd(value, index)).trim() === "";
+
+/**
+ * The end of the paragraph that holds the index, or from a blank line of
+ * the next one. Blank lines part paragraphs, as in Emacs.
+ */
+function paragraphEnd(value: string, index: number): number {
+  let i = index;
+  while (i < value.length && isBlank(value, i)) i = lineEnd(value, i) + 1;
+  let end = lineEnd(value, i);
+  while (end < value.length && !isBlank(value, end + 1))
+    end = lineEnd(value, end + 1);
+  return end;
+}
+
+/** The start of the paragraph that holds the index. */
+function paragraphStart(value: string, index: number): number {
+  let start = lineStart(value, index);
+  while (start > 0 && !isBlank(value, start - 1))
+    start = lineStart(value, start - 1);
+  return start;
+}
+
 /**
  * What C-y inserts: the text of the last kill. Kills in a row add up, as in
  * Emacs, so C-k C-k takes a whole line. A kill adds to the last one when it
@@ -554,6 +578,26 @@ const editing: Record<Commands<[typeof EDITING]>, () => void> = {
   }),
   yank: onCursor(() => {
     if (killed.text) document.execCommand("insertText", false, killed.text);
+  }),
+  // With selected text, the select commands keep its start and add one
+  // more word, line, or paragraph after its end, as Emacs's M-@ and M-h do
+  // when pressed again.
+  "select-word": onCursor((at) => {
+    at.field.setSelectionRange(at.start, wordEnd(at.value, at.end));
+  }),
+  // A line goes with its line break, so that an empty line selects too.
+  "select-line": onCursor((at) => {
+    const start =
+      at.start === at.end ? lineStart(at.value, at.start) : at.start;
+    const end = Math.min(lineEnd(at.value, at.end) + 1, at.value.length);
+    at.field.setSelectionRange(start, end);
+  }),
+  // From a blank line, it selects the next paragraph.
+  "select-paragraph": onCursor((at) => {
+    const selected = at.start !== at.end;
+    const end = paragraphEnd(at.value, selected ? at.end + 1 : at.start);
+    const start = selected ? at.start : paragraphStart(at.value, end);
+    at.field.setSelectionRange(start, end);
   }),
   "select-all": onCursor((at) => at.field.select()),
   undo: onCursor(() => document.execCommand("undo")),

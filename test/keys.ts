@@ -750,6 +750,40 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
     await press("C-d");
   }
   expect(await value()).toBe("");
+  // M-@ selects to the end of the word, M-l the line with its line break,
+  // and M-h the paragraph, from a blank line the next one. Pressed again,
+  // each adds one more.
+  await js(
+    `document.execCommand("insertText", false, ${JSON.stringify("one two\nthree\n\nfour\nfive\n\nsix")})`,
+  );
+  const selections = async (start: number, key: string, times: number) => {
+    await at(start);
+    const seen: number[][] = [];
+    for (let i = 0; i < times; i++) {
+      await press(key);
+      seen.push(await selection());
+    }
+    return seen;
+  };
+  expect(await selections(1, "M-@", 2)).toEqual([
+    [1, 3],
+    [1, 7],
+  ]);
+  expect(await selections(9, "M-l", 3)).toEqual([
+    [8, 14],
+    [8, 15],
+    [8, 20],
+  ]);
+  expect(await selections(16, "M-h", 2)).toEqual([
+    [15, 24],
+    [15, 29],
+  ]);
+  expect(await selections(14, "M-h", 1)).toEqual([[15, 24]]);
+  expect(await selections(2, "M-h", 1)).toEqual([[0, 13]]);
+  // With selected text, C-x would cut, so this selects all by script.
+  await at(0, 29);
+  await press("C-d");
+  expect(await value()).toBe("");
   // C-w kills the selected text and M-w copies it. Both copy it to the
   // clipboard too, and C-y inserts it. A kill before the selection does not
   // add up with C-w. Without selected text, they do nothing.
