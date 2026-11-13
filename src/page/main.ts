@@ -24,6 +24,7 @@ import {
   countStatuses,
   countUnread,
   DEFAULT_FILTERS,
+  EXCLUDE,
   type Filters,
   filtersQuery,
   findMachine,
@@ -38,6 +39,7 @@ import {
   presetOf,
   type Row,
   type RowGroup,
+  readLabelTerm,
   type Sort,
   STATUS,
   type Status,
@@ -603,12 +605,35 @@ function render(animate = false): void {
   const counted = countLabels(table.rows, view.labels);
   const labelChips = byId("label-chips");
   labelChips.hidden = !counted.labels.length && !view.labels.length;
+  // An excluded label's chip shows a minus and strikes its text through.
+  const labelChip = (
+    label: string,
+    text: string,
+    kind: string,
+    style: string,
+    title: string,
+  ) => {
+    const choice = labelChoice(label);
+    const excluded = choice === "exclude";
+    return `<button type="button" class="chip ${kind}${excluded ? " excluded" : ""}" style="${style}" title="${title}" data-label="${esc(label)}" aria-pressed="${choice !== "off"}">${excluded ? "−" : ""}${text}</button>`;
+  };
   labelChips.innerHTML = [
-    ...counted.labels.map(
-      ([label, count]) =>
-        `<button type="button" class="chip label-chip" style="${labelHue(label)}" data-label="${esc(label)}" aria-pressed="${view.labels.includes(label)}">${esc(label)} ${count}</button>`,
+    ...counted.labels.map(([label, count]) =>
+      labelChip(
+        label,
+        `${esc(label)} ${count}`,
+        "label-chip",
+        labelHue(label),
+        "Click: only the agents with this label, then all but those, then all again",
+      ),
     ),
-    `<button type="button" class="chip s-unsummarized" data-label="${NO_LABEL}" aria-pressed="${view.labels.includes(NO_LABEL)}" title="The agents without a label">No label ${counted.none}</button>`,
+    labelChip(
+      NO_LABEL,
+      `No label ${counted.none}`,
+      "s-unsummarized",
+      "",
+      "Click: only the agents without a label, then only those with one, then all again",
+    ),
   ].join("");
   for (const button of document.querySelectorAll<HTMLElement>(
     "#preset button",
@@ -711,18 +736,40 @@ function toggleChip(status: Status, solo: boolean): void {
   render();
 }
 
+/** What the label filter does with a label, or with NO_LABEL: show only the agents with it, hide them, or neither. */
+type LabelChoice = "off" | "include" | "exclude";
+
+function labelChoice(label: string): LabelChoice {
+  if (view.labels.includes(label)) return "include";
+  return view.labels.includes(EXCLUDE + label) ? "exclude" : "off";
+}
+
 /**
- * Turns a label chip on or off. "No label" turns the label chips off, and
- * each of them turns "No label" off.
+ * Sets what the label filter does with a label. Including "No label" turns
+ * the other included labels off, and including any of them turns "No label"
+ * off. Excluded labels stay.
  */
-function toggleLabel(label: string): void {
-  if (view.labels.includes(label))
-    view.labels = view.labels.filter((l) => l !== label);
-  else if (label === NO_LABEL) view.labels = [NO_LABEL];
-  else
-    view.labels = [...view.labels.filter((l) => l !== NO_LABEL), label].sort();
+function setLabel(label: string, choice: LabelChoice): void {
+  const others = view.labels.filter((t) => {
+    const term = readLabelTerm(t);
+    const clashes =
+      choice === "include" &&
+      !term.excluded &&
+      (label === NO_LABEL || term.label === NO_LABEL);
+    return term.label !== label && !clashes;
+  });
+  if (choice === "include") others.push(label);
+  if (choice === "exclude") others.push(EXCLUDE + label);
+  view.labels = others.sort();
   render();
 }
+
+/** A click on a label chip: off, then include, then exclude, then off again. */
+const NEXT_CHOICE: Record<LabelChoice, LabelChoice> = {
+  off: "include",
+  include: "exclude",
+  exclude: "off",
+};
 
 function showPreset(name: Preset): void {
   view.statuses = [...PRESETS[name]];
@@ -738,7 +785,7 @@ byId("chips").addEventListener("click", (e) => {
 byId("label-chips").addEventListener("click", (e) => {
   const label = (e.target as HTMLElement).closest<HTMLElement>(".chip")?.dataset
     .label;
-  if (label) toggleLabel(label);
+  if (label) setLabel(label, NEXT_CHOICE[labelChoice(label)]);
 });
 byId("preset").addEventListener("click", (e) => {
   const name = (e.target as HTMLElement).closest<HTMLElement>("button")?.dataset
@@ -1282,8 +1329,9 @@ let listedRows: Row[] = [];
 const labelsInUse = () => countLabels(listedRows).labels.map(([l]) => l);
 
 /**
- * t l: the label chips in the palette. RET turns the selected chip on or
- * off, and the list stays open.
+ * t l: the label chips in the palette. RET shows only the agents with the
+ * selected label, or turns that off, and exclude-entry (M-RET) hides them,
+ * or turns that off. The list stays open.
  */
 function filterByLabel(start = 0): void {
   const { labels, none } = countLabels(listedRows, view.labels);
@@ -1291,23 +1339,32 @@ function filterByLabel(start = 0): void {
     ...labels.map(([l, n]): [string, string] => [l, `${l} · ${n}`]),
     [NO_LABEL, `No label · ${none}`],
   ];
-  const entries = chips.map(([name, label], i) => ({
-    label,
-    checked: view.labels.includes(name),
-    run: () => {
-      toggleLabel(name);
-      filterByLabel(i);
-    },
-  }));
+  const flip = (name: string, choice: LabelChoice, i: number) => () => {
+    setLabel(name, labelChoice(name) === choice ? "off" : choice);
+    filterByLabel(i);
+  };
+  const entries = chips.map(([name, label], i) => {
+    const choice = labelChoice(name);
+    return {
+      label,
+      checked: choice === "exclude" ? ("excluded" as const) : choice !== "off",
+      run: flip(name, "include", i),
+      exclude: flip(name, "exclude", i),
+    };
+  });
   openPalette(entries, "Filter by label", start);
 }
 
 /** After a rename, or a removal with `to` null: the label filter follows. */
 function fixLabelFilter(from: string, to: string | null): void {
-  if (!view.labels.includes(from)) return;
-  const others = view.labels.filter((l) => l !== from && l !== to);
-  view.labels = (to === null ? others : [...others, to]).sort();
-  render();
+  const choice = labelChoice(from);
+  if (choice === "off") return;
+  view.labels = view.labels.filter((t) => {
+    const { label } = readLabelTerm(t);
+    return label !== from && label !== to;
+  });
+  if (to === null) render();
+  else setLabel(to, choice);
 }
 
 function selectedAgent(): Row | undefined {

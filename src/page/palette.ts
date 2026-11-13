@@ -29,11 +29,16 @@ export interface PaletteEntry {
    * conversation's first prompt. Typed words match it too.
    */
   detail?: string;
-  /** Shows the entry as a switch that is on or off, as the label pickers do. */
-  checked?: boolean;
+  /**
+   * Shows the entry as a switch that is on or off, as the label pickers do,
+   * or "excluded", as a label of the filter by label can be.
+   */
+  checked?: boolean | "excluded";
   /** What typed words match, in place of the label and the detail. */
   match?: string;
   run: () => void;
+  /** Runs on exclude-entry, as RET runs `run`. */
+  exclude?: () => void;
 }
 
 export const paletteDialog = document.createElement("dialog");
@@ -106,7 +111,8 @@ function showMatching(): void {
       li.id = `palette-${i}`;
       li.setAttribute("role", "option");
       if (entry.checked !== undefined)
-        li.setAttribute("aria-checked", String(entry.checked));
+        li.setAttribute("aria-checked", String(entry.checked !== false));
+      if (entry.checked === "excluded") li.dataset.excluded = "";
       const label = document.createElement("span");
       label.className = "label";
       label.textContent = entry.label;
@@ -121,7 +127,7 @@ function showMatching(): void {
         kbd.textContent = entry.keys;
         li.append(kbd);
       }
-      li.addEventListener("click", () => run(entry));
+      li.addEventListener("click", () => run(entry.run));
       return li;
     }),
   );
@@ -140,10 +146,10 @@ function activate(index: number): void {
   else input.removeAttribute("aria-activedescendant");
 }
 
-function run(entry: PaletteEntry): void {
+function run(action: () => void): void {
   // Closing first gives the focus back, so the entry acts where Robert was.
   closePalette();
-  entry.run();
+  action();
 }
 
 /**
@@ -199,7 +205,11 @@ const RUN: Record<Commands<typeof PALETTE>, () => void> = {
   "last-entry": () => activate(matching.length - 1),
   "run-entry": () => {
     const entry = matching[active];
-    if (entry) run(entry);
+    if (entry) run(entry.run);
+  },
+  "exclude-entry": () => {
+    const entry = matching[active];
+    if (entry?.exclude) run(entry.exclude);
   },
   "close-palette": closePalette,
   "toggle-all-folders": () => toggle?.(),

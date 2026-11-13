@@ -74,7 +74,8 @@ Filters, as on the page and in GET /api/agents:
   --workspace MACHINE:ID       such as storm:w1
   --search TEXT
   --label L,L,...              the agents with all these labels; "none": those
-                               without a label
+                               without a label; "!L": those without L, as in
+                               'herdr,!urgent' (quote it for the shell)
   --stale show|hide
   --unread all|only            "only": the agents that are unread in Herdr
   --sort date-desc|date-asc|status|workspace|herdr|workspace-activity

@@ -126,6 +126,18 @@ export type Group = (typeof GROUPS)[number];
 /** In the label filter: the agents without a label. So no label has this name. */
 export const NO_LABEL = "none";
 
+/** In the label filter: before a label, the agents that lack it. No label name holds it. */
+export const EXCLUDE = "!";
+
+/** A term of the label filter: a label, or NO_LABEL, that the agent has or, after EXCLUDE, lacks. */
+export function readLabelTerm(term: string): {
+  label: string;
+  excluded: boolean;
+} {
+  const excluded = term.startsWith(EXCLUDE);
+  return { label: excluded ? term.slice(EXCLUDE.length) : term, excluded };
+}
+
 /** Why `name` is no label name, or null when it is one. */
 export function labelError(name: unknown): string | null {
   if (typeof name !== "string" || !/^[a-z0-9_-]{1,30}$/.test(name)) {
@@ -170,7 +182,10 @@ export function countLabels(
   also: readonly string[] = [],
 ): { labels: [string, number][]; none: number } {
   const counts = new Map<string, number>(
-    also.filter((l) => l !== NO_LABEL).map((l) => [l, 0]),
+    also
+      .map((term) => readLabelTerm(term).label)
+      .filter((l) => l !== NO_LABEL)
+      .map((l) => [l, 0]),
   );
   let none = 0;
   for (const row of rows) {
@@ -194,7 +209,11 @@ export interface Filters {
   hideStale: boolean;
   /** Only the agents that are unread in Herdr. */
   unreadOnly: boolean;
-  /** The agent has every one of these labels. NO_LABEL alone: it has none. */
+  /**
+   * The agent has every one of these labels, and none of those after
+   * EXCLUDE, as in ["herdr", "!urgent"]. NO_LABEL: it has no label, and
+   * "!none": it has one.
+   */
   labels: string[];
   sort: Sort;
   group: Group;
@@ -341,14 +360,18 @@ export function parseFilters(params: URLSearchParams): {
   const labels = [
     ...new Set((params.get("label") ?? "").split(",").filter(Boolean)),
   ].sort();
-  const badLabels = labels.flatMap((l) =>
-    l === NO_LABEL ? [] : (labelError(l) ?? []),
+  const terms = labels.map(readLabelTerm);
+  const badLabels = terms.flatMap(({ label }) =>
+    label === NO_LABEL ? [] : (labelError(label) ?? []),
   );
+  const included = terms.filter((t) => !t.excluded).map((t) => t.label);
   if (badLabels.length) errors.push(...badLabels);
-  else if (labels.length > 1 && labels.includes(NO_LABEL)) {
+  else if (included.length > 1 && included.includes(NO_LABEL)) {
     errors.push(
-      `give label=${NO_LABEL} alone: it shows the agents without a label`,
+      `give label=${NO_LABEL} without other labels, except those after "${EXCLUDE}": it shows the agents without a label`,
     );
+  } else if (new Set(terms.map((t) => t.label)).size < terms.length) {
+    errors.push(`give a label either with "${EXCLUDE}" or without, not both`);
   } else filters.labels = labels;
   filters.sort = choose("sort", SORTS) ?? filters.sort;
   filters.group = choose("group", GROUPS) ?? filters.group;
@@ -582,9 +605,14 @@ export function buildView(state: State, filters: Filters, now: number): View {
           row.agent.herdr.workspace_id === workspace.workspace.id)) &&
       !(filters.hideStale && row.stale) &&
       (!filters.unreadOnly || isUnread(row.agent)) &&
-      filters.labels.every((l) =>
-        l === NO_LABEL ? row.labels.length === 0 : row.labels.includes(l),
-      ) &&
+      filters.labels
+        .map(readLabelTerm)
+        .every(
+          ({ label, excluded }) =>
+            (label === NO_LABEL
+              ? row.labels.length === 0
+              : row.labels.includes(label)) !== excluded,
+        ) &&
       (!search || searchText(row).includes(search)),
   );
   const shown =
