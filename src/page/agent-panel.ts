@@ -64,7 +64,7 @@ import {
   createCompletion,
   recentMessages,
 } from "./completion.ts";
-import { createCopilot, documentBefore } from "./copilot.ts";
+import { createCopilot, DOCUMENT_AFTER, documentBefore } from "./copilot.ts";
 import { ICONS, iconButton } from "./html.ts";
 import { echo, PASS } from "./keyboard.ts";
 import type { COPILOT } from "./keys.ts";
@@ -751,7 +751,7 @@ export function createAgentPanel(options: {
         options.entries?.() ?? pageEntries,
         options.completion().messages,
       );
-      const body = { before, draft, cursor, more };
+      const body = { before, draft, after: DOCUMENT_AFTER, cursor, more };
       return (await postJson<{ texts: string[] }>("/api/copilot", body, signal))
         .texts;
     },

@@ -48,7 +48,13 @@ function standIn(name: string, ...args: string[]) {
 }
 const ask = (command: string[], draft: string, signal?: AbortSignal) =>
   askCopilot(
-    { before: "# Title\n\n", draft, cursor: draft.length, more: false },
+    {
+      before: "# Title\n\n",
+      draft,
+      after: "\n\nEnd",
+      cursor: draft.length,
+      more: false,
+    },
     command,
     signal ?? new AbortController().signal,
   );
@@ -106,10 +112,11 @@ test("The route checks the body and the switch", async () => {
       }),
       { timeout: () => {} },
       store(on),
-      async ({ before, draft }) => [before + draft],
+      async ({ before, draft, after }) => [before + draft + after],
     );
-  const body = { before: "a", draft: "bc", cursor: 2, more: false };
-  expect(await (await post(body)).json()).toEqual({ texts: ["abc"] });
+  const body = { before: "a", draft: "bc", after: "d", cursor: 2, more: false };
+  expect(await (await post(body)).json()).toEqual({ texts: ["abcd"] });
+  expect((await post({ ...body, after: undefined })).status).toBe(400);
   expect((await post(body, false)).status).toBe(409);
   expect((await post({ ...body, cursor: 3 })).status).toBe(400);
   expect((await post({ ...body, more: 1 })).status).toBe(400);

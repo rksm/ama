@@ -14,10 +14,11 @@ import { MAX_BEFORE } from "../page/copilot.ts";
 import { errorResponse } from "./checks.ts";
 import type { Store } from "./state.ts";
 
-/** What the page asks about: the document before the draft, the draft, and the cursor's place in it. */
+/** What the page asks about: the document before and after the draft, the draft, and the cursor's place in it. */
 export interface CopilotInput {
   before: string;
   draft: string;
+  after: string;
   cursor: number;
   /** Asks for several suggestions, as copilot-mode does for its next and previous ones. */
   more: boolean;
@@ -30,7 +31,7 @@ export type CopilotAsker = (
   signal: AbortSignal,
 ) => Promise<string[]>;
 
-/** Handles POST /api/copilot `{before, draft, cursor, more}` and answers `{texts}`. The caller has checked the request. */
+/** Handles POST /api/copilot `{before, draft, after, cursor, more}` and answers `{texts}`. The caller has checked the request. */
 export async function suggest(
   req: Request,
   server: { timeout(req: Request, seconds: number): void },
@@ -39,16 +40,20 @@ export async function suggest(
 ): Promise<Response> {
   if (req.method !== "POST") return errorResponse(405, "use POST");
   const body = await req.json().catch(() => undefined);
-  const { before, draft, cursor, more } = body ?? {};
+  const { before, draft, after, cursor, more } = body ?? {};
   const valid =
     typeof before === "string" &&
     typeof draft === "string" &&
+    typeof after === "string" &&
     Number.isInteger(cursor) &&
     cursor >= 0 &&
     cursor <= draft.length &&
     typeof more === "boolean";
   if (!valid)
-    return errorResponse(400, "the body must be {before, draft, cursor, more}");
+    return errorResponse(
+      400,
+      "the body must be {before, draft, after, cursor, more}",
+    );
   const { copilot, copilotCommand } = store.getConfig().completion;
   if (!copilot)
     return errorResponse(
@@ -60,7 +65,13 @@ export async function suggest(
   server.timeout(req, 0);
   try {
     // The page cuts the document itself. This holds for other clients.
-    const input = { before: before.slice(-MAX_BEFORE), draft, cursor, more };
+    const input = {
+      before: before.slice(-MAX_BEFORE),
+      draft,
+      after: after.slice(0, MAX_BEFORE),
+      cursor,
+      more,
+    };
     return Response.json({
       texts: await ask(input, copilotCommand, req.signal),
     });
@@ -173,7 +184,7 @@ export const askCopilot: CopilotAsker = async (input, command, signal) => {
     throw error;
   }
   signal.throwIfAborted();
-  const text = input.before + input.draft;
+  const text = input.before + input.draft + input.after;
   const cursor = input.before.length + input.cursor;
   documents += 1;
   const uri = `file:///herdr-dashboard/prompt-${documents}.md`;

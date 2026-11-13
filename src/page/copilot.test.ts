@@ -18,22 +18,23 @@ test("An accept command puts in all of a suggestion, its next word, or its next 
   expect(nextPart("\n\n", "word")).toBe("\n\n");
 });
 
-test("The document names who wrote each of the newest prompts and replies, and ends where the draft starts", () => {
+const TITLE =
+  "# Instructions for the coding agent\n\nEach section is one instruction that I typed for my coding agent, in my own words. The agent's replies are quoted for context.\n\n";
+
+test("The document holds the newest prompts as instructions and the replies as quotes, and ends where the draft starts", () => {
   const entry = (kind: "prompt" | "reply", text: string, at: number) =>
     (kind === "prompt"
       ? { kind, text, at, n: 0, time: null }
       : { kind, text, final: true, at, n: 0, time: null }) as Entry;
   const entries = [
-    entry("reply", "Done.", 2),
+    entry("reply", "Done.\nAll pass.", 2),
     entry("prompt", "Fix it.", 1),
     entry("prompt", "Old.", 0),
   ];
   expect(documentBefore(entries, 2)).toBe(
-    "# Conversation of a user with a coding agent\n\n## User\n\nFix it.\n\n## Agent\n\nDone.\n\n## User\n\n",
+    `${TITLE}## My instruction\n\nFix it.\n\n## The agent's reply\n\n> Done.\n> All pass.\n\n## My instruction\n\n`,
   );
-  expect(documentBefore([], 2)).toBe(
-    "# Conversation of a user with a coding agent\n\n## User\n\n",
-  );
+  expect(documentBefore([], 2)).toBe(`${TITLE}## My instruction\n\n`);
 });
 
 test("A suggestion stays while it is typed on, and any other change drops it", () => {

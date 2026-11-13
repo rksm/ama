@@ -1,7 +1,7 @@
 // A stand-in for GitHub's Copilot language server, for copilot.test.ts. It
 // appends a line to the log file, its first argument, for each start and
 // each cancelled request. Its second argument is the login status that it
-// answers. A document that ends with "slow" gets no answer.
+// answers. A document that holds "slow" gets no answer.
 
 import { appendFileSync } from "node:fs";
 
@@ -30,7 +30,7 @@ function answer(message: {
   else if (method === "$/cancelRequest") appendFileSync(log, "cancel\n");
   else if (method === "textDocument/inlineCompletion") {
     const text = texts.get(params.textDocument.uri) ?? "";
-    if (text.endsWith("slow")) return;
+    if (text.includes("slow")) return;
     // The server's own request, which waits for an answer, comes first.
     send({ id: 900, method: "window/showMessageRequest", params: {} });
     const { line, character } = params.position;
