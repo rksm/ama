@@ -186,7 +186,7 @@ test("After an odd number of backticks on the line, the cursor is in a symbol up
   expect(wordAt("`\nb", 3).symbol).toBe(false);
 });
 
-test("The uses of words and symbols come newest first, each with the word before it", () => {
+test("The uses of words and symbols come newest first", () => {
   const uses = wordUses(["The `space_membership` table.", "Done, unmeasured."]);
   expect(uses).toEqual([
     { text: "unmeasured", symbol: false },

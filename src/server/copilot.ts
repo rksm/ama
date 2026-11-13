@@ -10,6 +10,7 @@
 // dashboard a stand-in (`askCopilot` in startDashboard's options).
 
 import { errorMessage } from "../herdr/client.ts";
+import { MAX_BEFORE } from "../page/copilot.ts";
 import { errorResponse } from "./checks.ts";
 import type { Store } from "./state.ts";
 
@@ -28,9 +29,6 @@ export type CopilotAsker = (
   command: string[],
   signal: AbortSignal,
 ) => Promise<string[]>;
-
-/** The most characters of the conversation that go to Copilot: its end. */
-const MAX_BEFORE = 12_000;
 
 /** Handles POST /api/copilot `{before, draft, cursor, more}` and answers `{texts}`. The caller has checked the request. */
 export async function suggest(
@@ -57,6 +55,7 @@ export async function suggest(
       "Copilot is off in config.yaml's completion section",
     );
   try {
+    // The page cuts the document itself. This holds for other clients.
     const input = { before: before.slice(-MAX_BEFORE), draft, cursor, more };
     return Response.json({
       texts: await ask(input, copilotCommand, req.signal),
@@ -134,16 +133,34 @@ interface Running {
 let running: Running | null = null;
 /** Numbers the documents, so each request has its own. */
 let documents = 0;
+/**
+ * The last start or setup that failed, such as without a login. The page
+ * asks after each pause in the typing, so the same command fails at once
+ * for a while instead of starting the program each time.
+ */
+let failure: { command: string; at: number; error: unknown } | null = null;
+const RETRY_MS = 60_000;
+/** How long the program may take to answer its setup. */
+const SETUP_MS = 20_000;
 
 /** Asks the Copilot language server, which it starts when none runs with this command. */
 export const askCopilot: CopilotAsker = async (input, command, signal) => {
   const line = JSON.stringify(command);
-  if (running?.command !== line) {
-    running?.stop();
-    running = start(command, line);
+  if (failure?.command === line && Date.now() - failure.at < RETRY_MS)
+    throw failure.error;
+  let server: Running;
+  try {
+    if (running?.command !== line) {
+      running?.stop();
+      running = null;
+      running = start(command, line);
+    }
+    server = running;
+    await server.ready;
+  } catch (error) {
+    failure = { command: line, at: Date.now(), error };
+    throw error;
   }
-  const server = running;
-  await server.ready;
   signal.throwIfAborted();
   const text = input.before + input.draft;
   const cursor = input.before.length + input.cursor;
@@ -183,28 +200,12 @@ function start(command: string[], line: string): Running {
   >();
   let requests = 0;
   let stopped = false;
-  let child: Bun.Subprocess<"pipe", "pipe", "ignore">;
-  try {
-    child = Bun.spawn(command, {
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "ignore",
-    });
-  } catch (err) {
-    const failed = Promise.reject(
-      new Error(`Could not start ${command[0]}: ${errorMessage(err)}`),
-    );
-    // The caller awaits `ready`. Until then the rejection has no handler.
-    failed.catch(() => {});
-    const never = () => failed;
-    return {
-      command: "",
-      request: never,
-      notify: () => {},
-      ready: failed,
-      stop: () => {},
-    };
-  }
+  // A missing program throws here.
+  const child = Bun.spawn(command, {
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "ignore",
+  });
 
   function send(message: object): void {
     if (stopped) return;
@@ -274,7 +275,7 @@ function start(command: string[], line: string): Running {
         signal?.addEventListener("abort", () => {
           if (!waiting.delete(id)) return;
           send({ method: "$/cancelRequest", params: { id } });
-          reject(new Error("cancelled"));
+          reject(signal.reason);
         });
         send({ id, method, params });
       });
@@ -282,15 +283,20 @@ function start(command: string[], line: string): Running {
     ready: Promise.resolve(),
   };
   const about = { name: "herdr-dashboard", version: "1" };
+  const deadline = AbortSignal.timeout(SETUP_MS);
   server.ready = (async () => {
-    await server.request("initialize", {
-      processId: process.pid,
-      rootUri: null,
-      capabilities: {},
-      initializationOptions: { editorInfo: about, editorPluginInfo: about },
-    });
+    await server.request(
+      "initialize",
+      {
+        processId: process.pid,
+        rootUri: null,
+        capabilities: {},
+        initializationOptions: { editorInfo: about, editorPluginInfo: about },
+      },
+      deadline,
+    );
     server.notify("initialized", {});
-    const login = (await server.request("checkStatus", {})) as {
+    const login = (await server.request("checkStatus", {}, deadline)) as {
       status?: string;
     };
     if (login?.status !== "OK")
@@ -298,7 +304,7 @@ function start(command: string[], line: string): Running {
         `Copilot is not signed in (${login?.status}): sign in with Emacs's copilot-login`,
       );
   })();
-  // A failed setup stops the program, so the next request starts it again.
+  // A failed setup stops the program, so a later request starts it again.
   server.ready.catch(() => stop());
   return server;
 }

@@ -702,13 +702,21 @@ test("Copilot's suggestion shows at the cursor after a pause, the accept command
   expect(await prevented("ESC")).toBe(true);
   await shows(null);
   expect(await isFocused(box)).toBe(true);
+  // After a prefix, ESC drops the suggestion and the prefix.
+  await type("w");
+  await shows(" one two\nthree seen");
+  await press("C-c q");
+  await press("ESC");
+  await shows(null);
+  await type("n");
+  expect(await prompt()).toBe("Say one two uno doswn");
   // C-g drops it too, and opens no editor.
   await type("x");
   await shows(" one two\nthree seen");
   await press("C-g");
   await shows(null);
   await nextFrames();
-  expect(await prompt()).toBe("Say one two uno dosx");
+  expect(await prompt()).toBe("Say one two uno doswnx");
   // A move of the cursor drops it. In the middle of the text, the
   // suggestion moves the copy's text after the cursor aside.
   await type("y");
@@ -717,8 +725,8 @@ test("Copilot's suggestion shows at the cursor after a pause, the accept command
   await shows(null);
   await type("z");
   await shows(" one two\nthree seen");
-  expect(await copy()).toBe("Say one two uno dosxz one two\nthree seeny");
-  expect(await prompt()).toBe("Say one two uno dosxzy");
+  expect(await copy()).toBe("Say one two uno doswnxz one two\nthree seeny");
+  expect(await prompt()).toBe("Say one two uno doswnxzy");
   // In a list item, in a code block, and on an empty line, the suggestion
   // sits at the cursor's place in the copy's line.
   const lineAt = async (value: string, cursor: number) => {
@@ -742,8 +750,8 @@ test("Copilot's suggestion shows at the cursor after a pause, the accept command
   expect(await lineAt("  # Title *b*", 6)).toBe(`  # Ti${rest}tle *b*`);
   await js(`{
     const box = document.querySelector("${box}");
-    box.value = "Say one two uno dosxzy";
-    box.setSelectionRange(21, 21);
+    box.value = "Say one two uno doswnxzy";
+    box.setSelectionRange(23, 23);
     box.dispatchEvent(new Event("input", { bubbles: true }));
   }`);
   await shows(" one two\nthree seen");
@@ -752,6 +760,11 @@ test("Copilot's suggestion shows at the cursor after a pause, the accept command
   await shows(null);
   await press("ESC");
   // copilot-mode turns the suggestions off for this browser.
+  // A pause after the box got empty asks nothing.
+  await press("C-a");
+  await press("C-k");
+  await Bun.sleep(300);
+  expect(await text("#dock .copilot")).toBeNull();
   await press("M-x");
   await type("Turn Copilot");
   await press("RET");
@@ -839,7 +852,7 @@ test("TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirr
     const walker = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT);
     const rects = [];
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (node.parentElement.closest(".snippet-layer, .ghost-layer")) continue;
+      if (node.parentElement.closest(".snippet-layer")) continue;
       for (const word of ["the diff", "codex"]) {
         const at = node.data.indexOf(word);
         if (at < 0) continue;

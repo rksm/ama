@@ -13,6 +13,7 @@
 // again after each redraw (draw), so that is where the rule is checked.
 
 import type { Entry } from "../conversation/entries.ts";
+import { recentEntries } from "./completion.ts";
 
 /** How much of a suggestion an accept command puts in. */
 export type Part = "all" | "word" | "line";
@@ -28,24 +29,23 @@ export function nextPart(text: string, part: Part): string {
   return part === "all" ? text : (pattern.exec(text)?.[0] ?? text);
 }
 
+/** The most characters of the document before the draft that go to Copilot: its end. */
+export const MAX_BEFORE = 12_000;
+
 /**
  * The document that Copilot completes, up to the draft: the newest `count`
  * prompts and replies among a conversation's entries, as Markdown, and the
- * heading of the prompt that the draft is.
+ * heading of the prompt that the draft is. A long one keeps its end.
  */
 export function documentBefore(
   entries: readonly Entry[],
   count: number,
 ): string {
-  const messages = entries
-    .flatMap((e) => (e.kind === "prompt" || e.kind === "reply" ? [e] : []))
-    .sort((a, b) => a.at - b.at);
-  const parts = messages
-    .slice(Math.max(0, messages.length - count))
-    .map(
-      (e) => `## ${e.kind === "prompt" ? "User" : "Agent"}\n\n${e.text}\n\n`,
-    );
-  return `# Conversation of a user with a coding agent\n\n${parts.join("")}## User\n\n`;
+  const parts = recentEntries(entries, count).map(
+    (e) => `## ${e.kind === "prompt" ? "User" : "Agent"}\n\n${e.text}\n\n`,
+  );
+  const text = `# Conversation of a user with a coding agent\n\n${parts.join("")}## User\n\n`;
+  return text.slice(-MAX_BEFORE);
 }
 
 /** The suggestions for one text and one place of the cursor. */
@@ -287,7 +287,8 @@ export function createCopilot(options: {
 
   box.addEventListener("input", () => {
     stop();
-    if (!enabled()) return;
+    // An empty box asks only by hand.
+    if (!enabled() || !box.value) return;
     pause = setTimeout(() => {
       // A suggestion that Robert types on stays, so nothing is asked.
       if (!shown) void ask(false, false);
@@ -319,6 +320,8 @@ export function createCopilot(options: {
     draw,
     dismiss,
     accept(part) {
+      // A redraw may be on its way, as after a move of the cursor.
+      draw();
       const text = shown?.texts[shown.index];
       if (text === undefined) return false;
       // insertText keeps the box's undo history and sends the input event
@@ -327,6 +330,7 @@ export function createCopilot(options: {
       return true;
     },
     cycle(by) {
+      draw();
       if (!shown) return false;
       const current = shown.texts[shown.index];
       const step = (texts: string[]) =>

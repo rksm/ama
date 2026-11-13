@@ -152,17 +152,23 @@ export function wordUses(texts: readonly string[]): Use[] {
   return uses.reverse();
 }
 
-/** The texts of the newest prompts and replies among a conversation's entries, oldest first. */
+/** The newest prompts and replies among a conversation's entries, oldest first. */
+export function recentEntries(
+  entries: readonly ConversationEntry[],
+  count: number,
+) {
+  const messages = entries
+    .flatMap((e) => (e.kind === "prompt" || e.kind === "reply" ? [e] : []))
+    .sort((a, b) => a.at - b.at);
+  return messages.slice(Math.max(0, messages.length - count));
+}
+
+/** Their texts. */
 export function recentMessages(
   entries: readonly ConversationEntry[],
   count: number,
 ): string[] {
-  const messages = entries
-    .flatMap((e) => (e.kind === "prompt" || e.kind === "reply" ? [e] : []))
-    .sort((a, b) => a.at - b.at);
-  return messages
-    .slice(Math.max(0, messages.length - count))
-    .map((e) => e.text);
+  return recentEntries(entries, count).map((e) => e.text);
 }
 
 /**
