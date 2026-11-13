@@ -875,13 +875,21 @@ tr.group .error {
   color: var(--muted);
 }
 /*
- * The ghost text (completion.ts) sits in OverType's copy of the box's text,
- * after a layer that repeats the text up to the cursor unseen, so it starts
- * at the cursor and scrolls with the copy. The layer floats, so it moves no
- * text of the copy, which must stay in line with the textarea's. It takes
- * the copy's padding.
+ * Copilot's suggestion (copilot.ts) sits in OverType's copy of the box's
+ * text, at the cursor, and moves the copy's text after it aside.
  */
-.agent-panel .overtype-preview .ghost-layer,
+.agent-panel .overtype-preview .copilot {
+  /* biome-ignore lint/complexity/noImportantStyles: OverType's theme colors the copy's elements with !important */
+  color: var(--muted) !important;
+  font-weight: normal;
+  font-style: normal;
+  white-space: pre-wrap;
+}
+/*
+ * The marks of a snippet's fields sit in a layer that floats over the copy,
+ * so it moves no text of the copy, which must stay in line with the
+ * textarea's. It takes the copy's padding.
+ */
 .agent-panel .overtype-preview .snippet-layer {
   position: absolute;
   top: 0;
@@ -891,12 +899,9 @@ tr.group .error {
   padding: inherit !important;
   color: transparent;
 }
-.agent-panel .overtype-preview .ghost {
-  color: var(--muted);
-}
 /*
- * The fields and mirrors of a snippet (snippets.ts): marks in a layer that
- * repeats the box's whole text unseen. An empty field shows as a thin line.
+ * The fields and mirrors of a snippet (snippets.ts): marks in the layer,
+ * which repeats the box's whole text unseen. An empty field shows as a thin line.
  */
 .agent-panel .overtype-preview .snippet-field {
   border-radius: 2px;

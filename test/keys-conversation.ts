@@ -212,7 +212,7 @@ beforeAll(async () => {
   // stand-in, which ignores the fork arguments, so no real agent starts.
   await Bun.write(
     join(session.dir, "config.yaml"),
-    `agent-commands:\n  claude: exec bash ${join(session.dir, "claude.sh")}\n`,
+    `agent-commands:\n  claude: exec bash ${join(session.dir, "claude.sh")}\ncompletion:\n  copilot: true\n`,
   );
   dashboard = await startTestDashboard(session);
   base = dashboard.url.href;
@@ -599,12 +599,9 @@ test("an @ lists the files and folders in the agent's folder, and a folder goes 
   await listed(["@src/new.ts"]);
 });
 
-test("ghost text offers the rest of a word of the conversation, TAB puts it in, and C-M-i and M-/ list the words", async () => {
+test("C-M-i and M-/ list the words and the symbols of the conversation", async () => {
   const box = "#dock textarea";
   const prompt = () => js<string>(`document.querySelector("${box}").value`);
-  const ghost = () => text("#dock .ghost");
-  const showsGhost = (rest: string | null) =>
-    waitFor(async () => (await ghost()) === rest, `the ghost text ${rest}`);
   const menu = "#dock .completion";
   const listed = (expected: string[]) =>
     waitFor(
@@ -617,40 +614,8 @@ test("ghost text offers the rest of a word of the conversation, TAB puts it in, 
       `the list ${expected.join(", ")}`,
     );
   await press("RET");
-  // After a backtick, the symbol of the last reply, with its closing backtick.
-  await type("about `te");
-  await showsGhost("st-changes`");
-  await press("TAB");
-  expect(await prompt()).toBe("about `test-changes`");
-  await showsGhost(null);
-  // A word of the prompts.
-  await type(" pro");
-  await showsGhost("mpt");
-  // The ghost text starts where OverType's copy of the text ends: at the cursor.
-  const gap = await js<number[]>(`(() => {
-    const preview = document.querySelector("#dock .overtype-preview");
-    const walker = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT);
-    let last = null;
-    for (let node = walker.nextNode(); node; node = walker.nextNode())
-      if (!node.parentElement.closest(".ghost-layer") && node.data.trim()) last = node;
-    const range = document.createRange();
-    range.setStart(last, last.length);
-    const end = range.getBoundingClientRect();
-    const start = document.querySelector("#dock .ghost").getBoundingClientRect();
-    return [start.left - end.left, start.top - end.top];
-  })()`);
-  expect(Math.abs(gap[0] ?? 9)).toBeLessThan(1);
-  expect(Math.abs(gap[1] ?? 9)).toBeLessThan(2);
-  // Typed on, it stays, though less than min-ghost-length is left of it,
-  // also after OverType's redraw once the cursor settled.
-  await type("m");
-  await showsGhost("pt");
-  await Bun.sleep(100);
-  expect(await ghost()).toBe("pt");
-  await press("TAB");
-  expect(await prompt()).toBe("about `test-changes` prompt");
   // C-M-i lists the words that hold the typed letters, and typing narrows it.
-  await type(" wo");
+  await type("about wo");
   await press("C-M-i");
   await listed(["words"]);
   await type("rds");
@@ -658,7 +623,7 @@ test("ghost text offers the rest of a word of the conversation, TAB puts it in, 
   // RET takes the pick, also on a word that names it already, and sends nothing.
   await press("RET");
   await nextFrames();
-  expect(await prompt()).toBe("about `test-changes` prompt words");
+  expect(await prompt()).toBe("about words");
   expect(await js<boolean>(`document.querySelector("${menu}").hidden`)).toBe(
     true,
   );
@@ -670,38 +635,154 @@ test("ghost text offers the rest of a word of the conversation, TAB puts it in, 
   await press("M-/");
   await listed(["test-changes"]);
   await press("TAB");
-  expect(await prompt()).toBe(
-    "about `test-changes` prompt words `test-changes`",
-  );
-  // Ghost text shows only when it fits on the cursor's line on screen.
-  const columns = await js<number>(`(() => {
-    const copy = document.querySelector("#dock .overtype-preview");
-    const style = getComputedStyle(copy);
-    const probe = document.createElement("span");
-    probe.textContent = "x".repeat(10);
-    copy.append(probe);
-    const x = probe.getBoundingClientRect().width / 10;
-    probe.remove();
-    const width = copy.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-    return Math.floor(width / x);
-  })()`);
-  /** Fills the box with one line of a long word and a space, so that the next word starts that many columns before the edge. */
-  const startAt = (before: number) =>
-    js(`{
-      const box = document.querySelector("${box}");
-      box.value = "x".repeat(${columns - before - 1}) + " ";
-      box.dispatchEvent(new Event("input", { bubbles: true }));
-    }`);
-  await startAt(8);
-  await type("pro");
-  await showsGhost("mpt");
-  await startAt(4);
-  await type("pro");
-  await nextFrames();
-  expect(await ghost()).toBeNull();
-  // Without ghost text, TAB stays with the browser.
+  expect(await prompt()).toBe("about words `test-changes`");
+  // Without the list, TAB stays with the browser.
   await type(" ");
   expect(await prevented("TAB")).toBe(false);
+});
+
+test("Copilot's suggestion shows at the cursor after a pause, the accept commands put it in, and ESC, C-g, and a move of the cursor drop it", async () => {
+  // The conversation page takes the completion settings that the overview saved.
+  await js(
+    `localStorage.setItem("herdr-dashboard-view", JSON.stringify({ completion: { copilot: true, copilotIdleDelay: 50 } }))`,
+  );
+  // The reload starts after the command returns, so a mark tells the old
+  // page from the new one.
+  await js("window.old = true");
+  await cdp("Page.reload");
+  await waitFor(
+    () =>
+      js<boolean>(
+        `!window.old && document.getElementById("dock")?.hidden === false`,
+      ),
+    "the panel of the reloaded page",
+  );
+  const box = "#dock textarea";
+  const prompt = () => js<string>(`document.querySelector("${box}").value`);
+  const copy = () => text("#dock .overtype-preview");
+  const shows = (rest: string | null) =>
+    waitFor(
+      async () => (await text("#dock .copilot")) === rest,
+      `the suggestion ${rest}`,
+      3_000,
+    );
+  await waitFor(async () => (await blocks()).length >= 6, "the blocks");
+  await press("RET");
+  await waitFor(() => isFocused(box), "the focus in the box");
+  // Without a suggestion, → stays with the box.
+  expect(await prevented("<right>")).toBe(false);
+  // The stand-in saw the conversation's replies.
+  await type("Say");
+  await shows(" one two\nthree seen");
+  expect(await prompt()).toBe("Say");
+  // The copy grew for the suggestion's second line.
+  expect(
+    await js<boolean>(`(() => {
+      const copy = document.querySelector("#dock .overtype-preview");
+      return copy.scrollHeight <= copy.clientHeight;
+    })()`),
+  ).toBe(true);
+  // A word, then typed on, then the rest of the line.
+  await press("C-M-<right>");
+  await shows(" two\nthree seen");
+  expect(await prompt()).toBe("Say one");
+  await type(" t");
+  await shows("wo\nthree seen");
+  await press("C-c q l");
+  await shows("\nthree seen");
+  expect(await prompt()).toBe("Say one two");
+  // The first move to another suggestion asks for more, at the cursor.
+  await press("C-c q n");
+  await shows(" one two\nthree seen");
+  await press("C-c q n");
+  await shows(" uno dos");
+  await press("C-c q p");
+  await shows(" one two\nthree seen");
+  await press("C-c q p");
+  await shows(" uno dos");
+  // → puts all of it in, and after the pause the next one shows.
+  await press("<right>");
+  expect(await prompt()).toBe("Say one two uno dos");
+  await shows(" one two\nthree seen");
+  // ESC drops it and does nothing else: the box keeps the focus.
+  expect(await prevented("ESC")).toBe(true);
+  await shows(null);
+  expect(await isFocused(box)).toBe(true);
+  // After a prefix, ESC drops the suggestion and the prefix.
+  await type("w");
+  await shows(" one two\nthree seen");
+  await press("C-c q");
+  await press("ESC");
+  await shows(null);
+  await type("n");
+  expect(await prompt()).toBe("Say one two uno doswn");
+  // C-g drops it too, and opens no editor.
+  await type("x");
+  await shows(" one two\nthree seen");
+  await press("C-g");
+  await shows(null);
+  await nextFrames();
+  expect(await prompt()).toBe("Say one two uno doswnx");
+  // A move of the cursor drops it. In the middle of the text, the
+  // suggestion moves the copy's text after the cursor aside.
+  await type("y");
+  await shows(" one two\nthree seen");
+  await press("<left>");
+  await shows(null);
+  await type("z");
+  await shows(" one two\nthree seen");
+  expect(await copy()).toBe("Say one two uno doswnxz one two\nthree seeny");
+  expect(await prompt()).toBe("Say one two uno doswnxzy");
+  // In a list item, in a code block, and on an empty line, the suggestion
+  // sits at the cursor's place in the copy's line.
+  const lineAt = async (value: string, cursor: number) => {
+    await js(`{
+      const box = document.querySelector("${box}");
+      box.value = ${JSON.stringify(value)};
+      box.setSelectionRange(${cursor}, ${cursor});
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    }`);
+    await shows(" one two\nthree seen");
+    return js<string>(
+      `document.querySelector("#dock .copilot").parentElement.closest("li, pre, div").textContent.replaceAll("\\u00a0", " ")`,
+    );
+  };
+  const lines = "- item\n\n```\nab\ncd\n```\n";
+  const rest = " one two\nthree seen";
+  expect(await lineAt(lines, 6)).toBe(`- item${rest}`);
+  expect(await lineAt(lines, 7)).toBe(`${rest} `);
+  expect(await lineAt(lines, 14)).toBe(`ab${rest}\ncd`);
+  expect(await lineAt(lines, 17)).toBe(`ab\ncd${rest}`);
+  expect(await lineAt("  # Title *b*", 6)).toBe(`  # Ti${rest}tle *b*`);
+  await js(`{
+    const box = document.querySelector("${box}");
+    box.value = "Say one two uno doswnxzy";
+    box.setSelectionRange(23, 23);
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  }`);
+  await shows(" one two\nthree seen");
+  // The completion's list takes the suggestion's place.
+  await press("C-M-i");
+  await shows(null);
+  await press("ESC");
+  // A pause after the box got empty asks nothing.
+  await press("C-a");
+  await press("C-k");
+  await Bun.sleep(300);
+  expect(await text("#dock .copilot")).toBeNull();
+  // copilot-mode turns the suggestions off for this browser.
+  await press("M-x");
+  await type("Turn Copilot");
+  await press("RET");
+  await waitFor(
+    async () =>
+      (await text("#echo")) === "Copilot's suggestions are off in this browser",
+    "the echo of copilot-mode",
+  );
+  await js(`document.querySelector("${box}").focus()`);
+  await type("q");
+  await Bun.sleep(300);
+  expect(await text("#dock .copilot")).toBeNull();
 });
 
 test("TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirror follows its field, a field lists its values, and insert-snippet lists the snippets", async () => {
@@ -777,7 +858,7 @@ test("TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirr
     const walker = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT);
     const rects = [];
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (node.parentElement.closest(".snippet-layer, .ghost-layer")) continue;
+      if (node.parentElement.closest(".snippet-layer")) continue;
       for (const word of ["the diff", "codex"]) {
         const at = node.data.indexOf(word);
         if (at < 0) continue;
@@ -1011,7 +1092,7 @@ test("TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirr
 });
 
 // A check of the overview's panel, here since this file sets up the agent with a transcript.
-test("on the overview, the panel offers the words of the agent's conversation, also after M-n or M-p, and those of the other conversations", async () => {
+test("on the overview, the panel lists the words of the agent's conversation, also after M-n or M-p, and those of the other conversations", async () => {
   // A second agent, without a transcript, whose panel opens first.
   const other = (
     await herdr("workspace", "create", "--cwd", session.dir, "--label", "other")
@@ -1036,7 +1117,7 @@ test("on the overview, the panel offers the words of the agent's conversation, a
   await press("RET");
   await waitFor(() => isFocused("#panel textarea"), "the focus in the box");
   // The words load after the box got the focus, so type until they are there.
-  const ghostAfter = (typed: string, rest: string, what: string) =>
+  const listedAfter = (typed: string, word: string, what: string) =>
     waitFor(async () => {
       await js(`{
         const box = document.querySelector("#panel textarea");
@@ -1044,10 +1125,13 @@ test("on the overview, the panel offers the words of the agent's conversation, a
         box.dispatchEvent(new Event("input", { bubbles: true }));
       }`);
       await type(typed);
-      return (await text("#panel .ghost")) === rest;
+      await press("C-M-i");
+      const first = await text("#panel .completion .name");
+      await press("ESC");
+      return first === word;
     }, what);
   // This agent has no transcript, so the word is the other conversation's.
-  await ghostAfter("pro", "mpt", "the ghost text from the other conversation");
+  await listedAfter("pro", "prompt", "the word from the other conversation");
   // M-n or M-p shows the agent with the transcript, and the box keeps the focus.
   const keys = await rows();
   const step =
@@ -1058,7 +1142,7 @@ test("on the overview, the panel offers the words of the agent's conversation, a
   }
   expect(await text("#panel-title")).toEndWith(` · ${pane}`);
   expect(await isFocused("#panel textarea")).toBe(true);
-  await ghostAfter("pro", "mpt", "the ghost text from the conversation");
+  await listedAfter("pro", "prompt", "the word from the conversation");
 });
 
 test("C-c C-r and the button above Send insert a recommended reply at the cursor and select it", async () => {

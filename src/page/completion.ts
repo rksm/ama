@@ -12,14 +12,8 @@
 // and RET complete, and ESC and C-g close it. RET on a command or a file that
 // the word already names sends the prompt as usual.
 //
-// While Robert types at the end of a line, ghost text after the cursor shows
-// the rest of the newest word or symbol that fits, as Copilot does, and
-// accept-word puts it in. A word that followed the same word as the typed one
-// comes first. In a snippet's field that offers values (snippets.ts), the
-// list shows these values, and a pick moves on to the next field. OverType
-// redraws its copy of the text at each change and each
-// move of the cursor, which drops the ghost text, so the panel has it drawn
-// again after each redraw (drawGhost).
+// In a snippet's field that offers values (snippets.ts), the list shows
+// these values, and a pick moves on to the next field.
 //
 // The server asks the agent's program for its commands (programs.ts), which
 // can take a few seconds, so they load once the box has the focus, and stay.
@@ -37,8 +31,6 @@ export interface Entry {
 
 /** config.yaml's completion section. */
 export interface CompletionSettings {
-  /** Whether ghost text shows. */
-  ghost: boolean;
   /** Whether complete-word lists words. */
   list: boolean;
   /** How many of a conversation's newest prompts and replies supply the words. */
@@ -47,24 +39,23 @@ export interface CompletionSettings {
   otherConversations: boolean;
   /** For how many days a closed agent's conversation supplies words. The server reads this one too. */
   closedDays: number;
-  /** The fewest letters of a word typed before its ghost text shows, at least 1. */
-  minWordLength: number;
-  /** The fewest characters typed after a backtick before a symbol's ghost text shows. */
-  minSymbolLength: number;
-  /** The fewest characters that ghost text adds when it shows up, the closing backtick not counted. */
-  minGhostLength: number;
+  /** Whether Copilot's suggestions show (copilot.ts). */
+  copilot: boolean;
+  /** For how many milliseconds the typing pauses before the box asks Copilot. */
+  copilotIdleDelay: number;
+  /** The command of the Copilot language server, as a list of words. Only the server reads it. */
+  copilotCommand: string[];
 }
 
 /** The defaults. The repo's config.yaml says the same. */
 export const DEFAULT_COMPLETION: CompletionSettings = {
-  ghost: true,
   list: true,
   messages: 20,
   otherConversations: true,
   closedDays: 7,
-  minWordLength: 3,
-  minSymbolLength: 1,
-  minGhostLength: 3,
+  copilot: false,
+  copilotIdleDelay: 300,
+  copilotCommand: ["copilot-language-server", "--stdio"],
 };
 
 /** The most entries that the list shows. More letters find the others. */
@@ -129,11 +120,10 @@ export function wordAt(text: string, cursor: number): WordSpot {
   };
 }
 
-/** A word or a symbol in a message or the draft, and the word before it in lower case, its context. */
+/** A word or a symbol in a message or the draft. */
 export interface Use {
   text: string;
   symbol: boolean;
-  after: string;
 }
 
 /**
@@ -156,65 +146,29 @@ export function wordUses(texts: readonly string[]): Use[] {
         symbol: true,
       })),
     ].sort((a, b) => a.at - b.at);
-    let after = "";
-    for (const { text: word, symbol } of found) {
-      uses.push({ text: word, symbol, after });
-      if (!symbol) after = word.toLowerCase();
-    }
+    for (const { text: word, symbol } of found)
+      uses.push({ text: word, symbol });
   }
   return uses.reverse();
 }
 
-/** The texts of the newest prompts and replies among a conversation's entries, oldest first. */
+/** The newest prompts and replies among a conversation's entries, oldest first. */
+export function recentEntries(
+  entries: readonly ConversationEntry[],
+  count: number,
+) {
+  const messages = entries
+    .flatMap((e) => (e.kind === "prompt" || e.kind === "reply" ? [e] : []))
+    .sort((a, b) => a.at - b.at);
+  return messages.slice(Math.max(0, messages.length - count));
+}
+
+/** Their texts. */
 export function recentMessages(
   entries: readonly ConversationEntry[],
   count: number,
 ): string[] {
-  const messages = entries
-    .flatMap((e) => (e.kind === "prompt" || e.kind === "reply" ? [e] : []))
-    .sort((a, b) => a.at - b.at);
-  return messages
-    .slice(Math.max(0, messages.length - count))
-    .map((e) => e.text);
-}
-
-/**
- * The ghost text at the cursor: the rest of the newest word that starts with
- * the typed letters, apart from the case of the first one, or after an open
- * backtick the rest of the newest symbol that starts with the typed text,
- * and the closing backtick. The typed letters stay as they are. A use that
- * followed the same word as the typed one comes first. Null unless the
- * cursor ends its line, so that the ghost text covers no text, and unless
- * enough is typed and the rest is long enough. `uses` leaves out the typed
- * word itself.
- */
-export function ghostText(
-  text: string,
-  cursor: number,
-  uses: readonly Use[],
-  settings: CompletionSettings,
-): string | null {
-  if (cursor < text.length && text[cursor] !== "\n") return null;
-  const spot = wordAt(text, cursor);
-  const least = spot.symbol ? settings.minSymbolLength : settings.minWordLength;
-  if (spot.typed.length < least) return null;
-  // Prose capitalizes the first word of a sentence, so a word's first
-  // letter matches in either case. Code does not, so symbols match as typed.
-  const { typed } = spot;
-  const fits = (use: Use) =>
-    use.symbol === spot.symbol &&
-    use.text.length - typed.length >= settings.minGhostLength &&
-    (spot.symbol
-      ? use.text.startsWith(typed)
-      : use.text.slice(0, 1).toLowerCase() ===
-          typed.slice(0, 1).toLowerCase() &&
-        use.text.slice(1).startsWith(typed.slice(1)));
-  const after = text.slice(0, spot.start).match(WORDS)?.at(-1)?.toLowerCase();
-  const best =
-    uses.find((use) => fits(use) && use.after === after) ?? uses.find(fits);
-  if (!best) return null;
-  const rest = best.text.slice(typed.length);
-  return spot.symbol ? `${rest}\`` : rest;
+  return recentEntries(entries, count).map((e) => e.text);
 }
 
 /**
@@ -322,10 +276,6 @@ export interface Completion {
   update(): void;
   /** Lists the words or the symbols that fit the word at the cursor (complete-word). */
   listWords(): void;
-  /** Puts the ghost text in, and returns whether one showed (accept-word). */
-  acceptGhost(): boolean;
-  /** Draws the ghost text into OverType's copy of the text, after OverType redrew it. */
-  drawGhost(): void;
 }
 
 /** Entries that load from the server, once they arrived, or why they did not. */
@@ -347,8 +297,7 @@ export interface Spot {
 }
 
 /**
- * Adds the completion to a prompt box. `preview` is OverType's copy of the
- * box's text. `commands` fetches the commands of the agent that the box is
+ * Adds the completion to a prompt box. `commands` fetches the commands of the agent that the box is
  * for, and `files` the paths in its working directory, a folder's with a
  * "/" at the end. Each returns null without an agent. `messages` gives the
  * texts of the conversation's newest prompts and replies, oldest first, and
@@ -357,15 +306,13 @@ export interface Spot {
  */
 export function createCompletion(options: {
   box: HTMLTextAreaElement;
-  preview: HTMLElement;
   commands: () => Promise<Entry[]> | null;
   files: () => Promise<string[]> | null;
   messages: () => readonly string[];
   others: () => readonly string[];
-  settings: () => CompletionSettings;
   fields: SnippetFields;
 }): Completion {
-  const { box, preview, settings } = options;
+  const { box } = options;
   const node = document.createElement("div");
   node.className = "completion";
   node.setAttribute("role", "listbox");
@@ -392,13 +339,6 @@ export function createCompletion(options: {
    * The list stays while the cursor is in that word.
    */
   let wordsFrom: number | null = null;
-  /**
-   * Where the last typed character left the cursor, or -1. Ghost text shows
-   * only there, so a move of the cursor hides it until Robert types again.
-   */
-  let typedTo = -1;
-  /** The ghost text on screen and where it starts, at the cursor. accept-word puts it in. */
-  let drawn: { at: number; text: string } | null = null;
   const ownUses = usesOf(options.messages);
   const otherUses = usesOf(options.others);
 
@@ -541,7 +481,6 @@ export function createCompletion(options: {
       ...(more > 0 ? [row("", `${more} more match`, -1)] : []),
     );
     node.hidden = !note && !shown.length;
-    if (!node.hidden) hideGhost();
     select(first);
   }
 
@@ -574,27 +513,12 @@ export function createCompletion(options: {
     if (spot.source === "choices") options.fields.next();
   }
 
-  function hideGhost(): void {
-    preview.querySelector(".ghost-layer")?.remove();
-    drawn = null;
-  }
-
   box.addEventListener("focus", () => fetchEntries(commands));
-  box.addEventListener("input", (e) => {
+  box.addEventListener("input", () => {
     // A mirror that takes its field's text is no typing.
-    if (options.fields.syncing()) return;
-    // A typed character, not a paste, a pick from the list, or ghost text.
-    const typed =
-      e instanceof InputEvent &&
-      e.inputType === "insertText" &&
-      [...(e.data ?? "")].length === 1;
-    typedTo = typed ? box.selectionStart : -1;
-    update();
+    if (!options.fields.syncing()) update();
   });
-  box.addEventListener("blur", () => {
-    close();
-    hideGhost();
-  });
+  box.addEventListener("blur", close);
   box.addEventListener("keydown", (e) => {
     if (node.hidden) return;
     // The cursor may have left the word, such as on ←.
@@ -644,75 +568,12 @@ export function createCompletion(options: {
     reset() {
       forget(commands);
       close();
-      typedTo = -1;
-      hideGhost();
     },
     listWords() {
       if (document.activeElement !== box) return;
       // On a command's or a file's word, update shows that list again.
       wordsFrom = wordAt(box.value, box.selectionStart).start;
       update();
-    },
-    acceptGhost() {
-      const cursor = box.selectionStart;
-      // The text on screen, while the cursor stays where it was drawn.
-      const shows = drawn?.at === cursor && cursor === box.selectionEnd;
-      if (drawn === null || !shows) return false;
-      document.execCommand("insertText", false, drawn.text);
-      return true;
-    },
-    drawGhost() {
-      const before = drawn;
-      hideGhost();
-      const cursor = box.selectionStart;
-      // A move of the cursor ends the typing that ghost text follows.
-      if (cursor !== typedTo || cursor !== box.selectionEnd) typedTo = -1;
-      const shows =
-        settings().ghost &&
-        node.hidden &&
-        document.activeElement === box &&
-        typedTo !== -1;
-      if (!shows) return;
-      // Ghost text stays while Robert types it on, also once its rest is
-      // shorter than min-ghost-length, as Copilot's does. A redraw without
-      // typing, as OverType's after the cursor settled, keeps it as it is.
-      const typedOn =
-        before !== null &&
-        cursor === before.at + 1 &&
-        box.value[before.at] === before.text[0] &&
-        before.text.length > 1;
-      const rest =
-        before?.at === cursor
-          ? before.text
-          : typedOn
-            ? before.text.slice(1)
-            : // A word of another conversation shows only when none of the
-              // conversation's own and of the draft fits.
-              (ghostText(
-                box.value,
-                cursor,
-                uses(wordAt(box.value, cursor)),
-                settings(),
-              ) ?? ghostText(box.value, cursor, otherUses(), settings()));
-      if (rest === null) return;
-      // The layer repeats the box's text up to the cursor unseen, as the
-      // textarea lays it out, so the ghost text starts at the cursor. It
-      // floats over OverType's own copy and scrolls with it (style.css).
-      const layer = document.createElement("span");
-      layer.className = "ghost-layer";
-      layer.append(box.value.slice(0, cursor));
-      preview.append(layer);
-      // Ghost text that does not fit on the cursor's line would wrap, or
-      // take the typed letters along to the next line, and cover the text
-      // there. Either adds a line to the layer, so the ghost text shows only
-      // when the layer keeps its height.
-      const height = layer.offsetHeight;
-      const shown = document.createElement("span");
-      shown.className = "ghost";
-      shown.textContent = rest;
-      layer.append(shown);
-      if (layer.offsetHeight === height) drawn = { at: cursor, text: rest };
-      else layer.remove();
     },
   };
 }

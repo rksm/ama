@@ -37,9 +37,9 @@ import {
 import { savedLinksOnDesktop } from "./start.ts";
 
 /**
- * What a command returns when it does not apply now, such as accept-word
- * without ghost text: its key keeps its browser meaning, such as TAB's move
- * of the focus.
+ * What a command returns when it does not apply now, such as
+ * copilot-accept-completion without a suggestion: its key keeps its browser
+ * meaning, such as →'s move of the cursor.
  */
 export const PASS = "pass";
 
@@ -677,8 +677,13 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
   }
 
   document.addEventListener("keydown", (e) => {
-    // A key that a part of the page handled itself stays handled.
-    if (e.defaultPrevented) return;
+    // A key that a part of the page handled itself stays handled. It ends
+    // a waiting prefix, as ESC on a suggestion does after C-c q.
+    if (e.defaultPrevented) {
+      if (pending.length) echo("");
+      pending = [];
+      return;
+    }
     // The browser moves the focus off a closed dialog only at its next
     // rendering, so a quick key would still go to the dialog's text field or
     // the panel. And input events can come before the dialog's close event.

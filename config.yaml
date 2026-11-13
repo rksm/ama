@@ -122,18 +122,14 @@ auto-summaries:
   # but at the latest this long after the first summary that it waits for.
   line-max: 1800
 
-# The completion of words in the prompt box of the agent panel, from the
-# newest prompts and replies of the agent's conversation, from the draft, and
-# from the other conversations. A word of the agent's own conversation or
-# of the draft comes before one of another conversation.
+# The completion in the prompt box of the agent panel: a list of words, and
+# Copilot's suggestions. The words come from the newest prompts and replies
+# of the agent's conversation, from the draft, and from the other
+# conversations. A word of the agent's own conversation or of the draft
+# comes before one of another conversation.
 # A symbol is the text of inline code, such as `space_membership`: after an
-# open backtick, the completion offers symbols, and adds the closing one.
+# open backtick, the list offers symbols, and adds the closing one.
 completion:
-  # Ghost text: right after you type at the end of a line, the rest of the
-  # newest word that fits shows after the cursor, in a pale color. A word
-  # that followed the same word as yours comes first. accept-word in the
-  # keys section puts it in.
-  ghost: true
   # Whether complete-word in the keys section lists the words that fit the
   # word at the cursor, narrowed as you type.
   list: true
@@ -147,16 +143,20 @@ completion:
   # For how many days after an agent closed its conversation supplies words.
   # With 0, only the open agents' conversations do.
   closed-days: 7
-  # The fewest letters of a word that you type before its ghost text shows,
-  # from 1.
-  min-word-length: 3
-  # The fewest characters that you type after a backtick before a symbol's
-  # ghost text shows. With 0, a backtick alone shows the newest symbol.
-  min-symbol-length: 1
-  # The fewest characters that ghost text adds when it shows up, the closing
-  # backtick not counted, so that short words do not flicker in. Once it
-  # shows, it stays while you type it on.
-  min-ghost-length: 3
+  # Copilot's suggestions, as in Emacs's copilot-mode: after a pause in your
+  # typing, GitHub Copilot's text for the place of the cursor shows there in
+  # a pale color, and the copilot commands in the keys section put it in.
+  # The newest prompts and replies of the conversation, `messages` of them,
+  # and your draft go to GitHub for it. It needs a GitHub Copilot login,
+  # which Emacs's copilot-login makes.
+  copilot: false
+  # For how many milliseconds your typing pauses before a suggestion is
+  # asked for.
+  copilot-idle-delay: 300
+  # The command of GitHub's Copilot language server, as a list of words. The
+  # server runs it on its own machine and finds it on its PATH, as it does
+  # codex.
+  copilot-command: [copilot-language-server, --stdio]
 
 # A command that the server runs after f focused an agent in Herdr. It gets
 # the agent's Herdr session in HERDR_DASHBOARD_SESSION, and for a saved
@@ -275,7 +275,13 @@ keys:
     edit: [C-g]
     search-prompts: [C-r]
     complete-word: [C-M-i, M-/]
-    accept-word: [TAB]
+    copilot-accept-completion: [→]
+    copilot-accept-completion-by-word: [C-M-→]
+    copilot-accept-completion-by-line: [C-c q l]
+    copilot-next-completion: [C-c q n]
+    copilot-previous-completion: [C-c q p]
+    copilot-complete: [C-c q c]
+    copilot-mode: []
     insert-snippet: []
     new-snippet: []
     next-agent: [M-n]
@@ -339,7 +345,13 @@ keys:
     generate-recommended-reply: [C-c C-r]
     search-prompts: [C-r]
     complete-word: [C-M-i, M-/]
-    accept-word: [TAB]
+    copilot-accept-completion: [→]
+    copilot-accept-completion-by-word: [C-M-→]
+    copilot-accept-completion-by-line: [C-c q l]
+    copilot-next-completion: [C-c q n]
+    copilot-previous-completion: [C-c q p]
+    copilot-complete: [C-c q c]
+    copilot-mode: []
     insert-snippet: []
     new-snippet: []
     scroll-down: [PgDn]

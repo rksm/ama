@@ -2183,7 +2183,7 @@ const RUN: Run<typeof CONVERSATION> = {
   "generate-recommended-reply": () => agentPanel.recommendReply(),
   "search-prompts": () => agentPanel.searchPrompts(),
   "complete-word": () => agentPanel.completeWord(),
-  "accept-word": () => agentPanel.acceptWord(),
+  ...agentPanel.copilot,
   "insert-snippet": () => agentPanel.insertSnippet(),
   "new-snippet": () => agentPanel.newSnippet(),
 };

@@ -11,7 +11,7 @@
 // A textarea knows no ranges, so each input event is compared with the text
 // before it, and the stops move with the edit (trackEdit). A mirror then
 // gets its field's text. The fields show as marks in OverType's copy of the
-// text, drawn again after each redraw, as the ghost text is.
+// text, drawn again after each redraw, as Copilot's suggestion is.
 
 import {
   expand,
@@ -100,7 +100,7 @@ export function createSnippetFields(options: {
     preview.querySelector(".snippet-layer")?.remove();
     // A mirror's edit redraws too, before the stops follow it.
     if (syncing || !current() || !active) return;
-    // The layer repeats the box's text unseen, as the ghost text's does, so
+    // The layer repeats the box's text unseen, so
     // each mark lies on its field.
     const layer = document.createElement("span");
     layer.className = "snippet-layer";
