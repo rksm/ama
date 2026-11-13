@@ -178,6 +178,13 @@ agent-commands:
 #       workspace: "infra*"
 labels:
   rules: []
+  # Whether an agent's AI summary also picks labels for the agent: true or
+  # false. It picks only from the labels that some agent carries already, so
+  # it makes no label. A label that it gives shows with a dashed border, and
+  # taking it off by hand keeps it off for that session.
+  ai: true
+  # The labels that the summary never picks, such as [urgent, today].
+  ai-exclude: []
 
 # The keyboard shortcuts of each page and of the palette: each command's
 # list of key sequences, in the notation of BRIEF.org's "Keyboard" section.

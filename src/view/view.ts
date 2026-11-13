@@ -136,7 +136,7 @@ export function labelError(name: unknown): string | null {
     : null;
 }
 
-/** The agent's labels in the order of their names: its own, its workspace's, and those that rules give it. */
+/** The agent's labels in the order of their names: its own, its workspace's, and those that rules and the AI give it. */
 export function labelsOf(
   agent: AgentView,
   workspace: WorkspaceView | undefined,
@@ -145,9 +145,19 @@ export function labelsOf(
     ...new Set([
       ...agent.labels,
       ...agent.ruleLabels,
+      ...agent.aiLabels,
       ...(workspace?.labels ?? []),
     ]),
   ].sort();
+}
+
+/** The labels that only the AI's summary gives the agent. The page marks them. */
+export function aiOnly(
+  agent: AgentView,
+  workspace: WorkspaceView | undefined,
+): string[] {
+  const others = labelsOf({ ...agent, aiLabels: [] }, workspace);
+  return agent.aiLabels.filter((l) => !others.includes(l));
 }
 
 /**
@@ -711,8 +721,10 @@ export interface AgentJson {
   name: string | null;
   /** The agent program, such as claude or codex. */
   agent: string | null;
-  /** The agent's labels: its own and its workspace's. */
+  /** The agent's labels: its own, its workspace's, and those that rules and the AI give it. */
   labels: string[];
+  /** Those of the labels that only the AI's summary gives the agent. */
+  aiLabels: string[];
   /** The merged status: the status set by hand, else Herdr's state while blocked or working, else the AI status. */
   status: Status;
   /** The status Robert set by hand, until the agent's next summary. */
@@ -904,6 +916,7 @@ function agentJson(row: Row): AgentJson {
     name: herdr.name ?? null,
     agent: herdr.agent ?? null,
     labels: row.labels,
+    aiLabels: aiOnly(row.agent, row.workspace),
     status: row.status,
     manualStatus: row.agent.manualStatus,
     cleanup: row.agent.cleanup,

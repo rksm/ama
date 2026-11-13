@@ -139,8 +139,11 @@ export interface Config {
    * server types into a new shell to start it (see actions.ts).
    */
   agentCommands: { claude: string; codex: string; pi: string };
-  /** The labels section: the rules that give agents labels. */
-  labels: { rules: LabelRule[] };
+  /**
+   * The labels section: the rules that give agents labels, whether an
+   * agent's summary picks labels for it, and the labels that it never picks.
+   */
+  labels: { rules: LabelRule[]; ai: boolean; aiExclude: string[] };
 }
 
 /** The defaults. The repo's config.yaml says the same, and a unit test checks that. */
@@ -162,7 +165,7 @@ export const DEFAULT_CONFIG: Config = {
   keys: { overview: {}, conversation: {}, closed: {}, palette: {} },
   focusHook: [],
   agentCommands: { claude: "claude", codex: "codex", pi: "pi" },
-  labels: { rules: [] },
+  labels: { rules: [], ai: true, aiExclude: [] },
 };
 
 /** Reads the text of config.yaml over the defaults. Throws an error that names each problem. */
@@ -416,7 +419,7 @@ function parseCompletion(
   return completion;
 }
 
-/** The labels section: the rules. A missing key keeps its default. */
+/** The labels section. A missing key keeps its default. */
 function parseLabels(value: unknown, problems: string[]): Config["labels"] {
   const labels = { ...DEFAULT_CONFIG.labels };
   if (value === null) return labels;
@@ -425,7 +428,16 @@ function parseLabels(value: unknown, problems: string[]): Config["labels"] {
     return labels;
   }
   for (const [key, v] of Object.entries(value)) {
-    if (key !== "rules") problems.push(`unknown key "labels.${key}"`);
+    if (key === "ai") {
+      if (typeof v === "boolean") labels.ai = v;
+      else problems.push("labels.ai must be true or false");
+    } else if (key === "ai-exclude") {
+      const bad = Array.isArray(v)
+        ? v.map(labelError).find((problem) => problem !== null)
+        : "labels.ai-exclude must be a list of labels, such as [urgent, today], or []";
+      if (bad) problems.push(`labels.ai-exclude: ${bad}`);
+      else labels.aiExclude = v;
+    } else if (key !== "rules") problems.push(`unknown key "labels.${key}"`);
     else if (!Array.isArray(v)) {
       problems.push(
         "labels.rules must be a list of rules, such as [{label: herdr, folder: ~/projects/herdr}], or []",

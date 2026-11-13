@@ -200,6 +200,8 @@ export class Refresher {
           firstPrompt: transcript.firstPrompt,
           nameFiles: this.store.getConfig().openFiles,
           instructions: this.store.getConfig().summaries.prompt,
+          // A closed agent's entry keeps the labels that it had.
+          labels: [],
           ssh: target.ssh,
         },
         codex,
@@ -304,6 +306,7 @@ export class Refresher {
           firstPrompt: transcript.firstPrompt,
           nameFiles: store.getConfig().openFiles,
           instructions: store.getConfig().summaries.prompt,
+          labels: store.labelChoices(key),
           ssh: target.ssh,
         },
         codex,

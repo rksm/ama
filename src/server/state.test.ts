@@ -347,6 +347,7 @@ test("a saved summary follows its agent session, also into another pane", () => 
     manualStatuses: {},
     silences: {},
     labels: {},
+    removedLabels: {},
   });
   store.applySnapshot("local", {
     workspaces: [],
@@ -431,6 +432,7 @@ test("a saved silence holds after a restart until the agent did something", () =
       manualStatuses: {},
       silences: { [key]: { at: 2_000, stateChangeSeq: 1 } },
       labels: {},
+      removedLabels: {},
     });
     store.applySnapshot("local", {
       workspaces: [],
@@ -911,7 +913,11 @@ test("a rule's label follows the agent's folder, its workspace's name, and confi
   const { store, changes } = storeWithLog();
   const rules = (
     ...rules: { label: string; folder?: string; workspace?: string }[]
-  ) => store.setConfig({ ...DEFAULT_CONFIG, labels: { rules } }, null);
+  ) =>
+    store.setConfig(
+      { ...DEFAULT_CONFIG, labels: { ...DEFAULT_CONFIG.labels, rules } },
+      null,
+    );
   const labels = () =>
     store.state().targets[0]?.agents.map((a) => a.ruleLabels.join(" "));
   const agents = [
@@ -943,4 +949,38 @@ test("a rule's label follows the agent's folder, its workspace's name, and confi
     agents: [agent("w1:p1", { cwd: "/tmp" }), agents[1] as HerdrAgent],
   });
   expect(labels()).toEqual(["", ""]);
+});
+
+test("a label of the AI stays off once taken off, comes back when added by hand, and follows a rename", () => {
+  const { store } = storeWithLog();
+  store.applySnapshot("local", snapshot);
+  const key = summaryKey("local", agent("w1:p1"));
+  const view = () => store.agent("local", "w1:p1");
+  const summarize = (...labels: string[]) =>
+    store.setSummary(key, {
+      ...stored(null),
+      summary: { ...stored(null).summary, labels },
+    });
+
+  summarize("herdr", "urgent");
+  expect(view()?.aiLabels).toEqual(["herdr", "urgent"]);
+  store.changeLabels(key, [], ["urgent"]);
+  // The next summary gives it again, and it stays off.
+  summarize("herdr", "urgent");
+  expect(view()?.aiLabels).toEqual(["herdr"]);
+  expect(store.saved().removedLabels).toEqual({ [key]: ["urgent"] });
+
+  // Added by hand, it is the agent's own, and the AI's again.
+  store.changeLabels(key, ["urgent"], []);
+  expect([view()?.labels, view()?.aiLabels]).toEqual([
+    ["urgent"],
+    ["herdr", "urgent"],
+  ]);
+  expect(store.saved().removedLabels).toEqual({});
+
+  // A rename reaches the summary's labels, and a removal takes them off.
+  expect(store.renameLabel("herdr", "dashboard")).toBe(1);
+  expect(view()?.aiLabels).toEqual(["dashboard", "urgent"]);
+  expect(store.renameLabel("urgent", null)).toBe(1);
+  expect([view()?.labels, view()?.aiLabels]).toEqual([[], ["dashboard"]]);
 });

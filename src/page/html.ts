@@ -125,8 +125,10 @@ const LABEL_HUES = [0, 28, 80, 145, 185, 215, 265, 320];
  * color on every page and needs no setup. style.css makes the colors from
  * the hue.
  */
-export function labelChip(name: string): string {
-  return `<span class="label-chip" style="${labelHue(name)}">${esc(name)}</span>`;
+export function labelChip(name: string, fromAi = false): string {
+  return fromAi
+    ? `<span class="label-chip ai" style="${labelHue(name)}" title="The AI summary gave this label">${esc(name)}</span>`
+    : `<span class="label-chip" style="${labelHue(name)}">${esc(name)}</span>`;
 }
 
 /** The style that gives an element with the class label-chip the label's hue. */

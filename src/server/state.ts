@@ -89,6 +89,8 @@ export interface Saved {
   silences: Record<string, Silence>;
   /** The labels set by hand: an agent's by summary key, a workspace's by line key. */
   labels: Record<string, string[]>;
+  /** By summary key: the labels of the AI that Robert took off the agent, so its next summary does not give them again. */
+  removedLabels: Record<string, string[]>;
 }
 
 export interface WorkspaceView {
@@ -125,6 +127,8 @@ export interface AgentView {
   labels: string[];
   /** The labels that config.yaml's rules give the agent. Nobody removes them by hand. */
   ruleLabels: string[];
+  /** The labels that the agent's summary gave it and that Robert did not take off. */
+  aiLabels: string[];
   /** The question that the blocked agent waits on, from its transcript or its screen. */
   question: PendingQuestion | null;
   /** How full the model's context was after its newest call, from its transcript. */
@@ -260,6 +264,8 @@ export class Store {
   private readonly silences: Map<string, Silence>;
   /** By summary key or line key. No entry is empty. */
   private readonly storedLabels: Map<string, string[]>;
+  /** By summary key. No entry is empty. */
+  private readonly removedLabels: Map<string, string[]>;
   /** By summary key. The activity tracker reads them. */
   private readonly questions = new Map<string, Asked>();
   /** By summary key. The activity tracker reads them. */
@@ -281,6 +287,7 @@ export class Store {
       manualStatuses: {},
       silences: {},
       labels: {},
+      removedLabels: {},
     },
     /** Where the store records closed agents. The server always passes one. */
     private readonly closed?: ClosedList,
@@ -290,6 +297,7 @@ export class Store {
     this.manualStatuses = new Map(Object.entries(saved.manualStatuses));
     this.silences = new Map(Object.entries(saved.silences));
     this.storedLabels = new Map(Object.entries(saved.labels));
+    this.removedLabels = new Map(Object.entries(saved.removedLabels));
     for (const { id, label } of targets) {
       const info: TargetInfo = {
         id,
@@ -352,6 +360,7 @@ export class Store {
       manualStatuses: Object.fromEntries(this.manualStatuses),
       silences: Object.fromEntries(this.silences),
       labels: Object.fromEntries(this.storedLabels),
+      removedLabels: Object.fromEntries(this.removedLabels),
     };
   }
 
@@ -486,10 +495,37 @@ export class Store {
     const labels = [...new Set([...old, ...add])]
       .filter((l) => !remove.includes(l))
       .sort();
-    if (labels.length) this.storedLabels.set(key, labels);
-    else this.storedLabels.delete(key);
+    setOrDelete(this.storedLabels, key, labels);
+    // A label of the AI that is taken off stays off, until it is added again.
+    const fromAi = this.summaries.get(key)?.summary.labels ?? [];
+    const removed = [
+      ...(this.removedLabels.get(key) ?? []),
+      ...remove.filter((l) => fromAi.includes(l)),
+    ].filter((l) => !add.includes(l));
+    setOrDelete(this.removedLabels, key, [...new Set(removed)].sort());
     this.rebuild(key);
     return labels;
+  }
+
+  /**
+   * The labels that the summary of the agent with this key may pick from:
+   * those that a listed agent carries, without config.yaml's ai-exclude and
+   * those that Robert took off this agent. None while labels.ai is off.
+   */
+  labelChoices(key: string): string[] {
+    const { ai, aiExclude } = this.config.labels;
+    if (!ai) return [];
+    const not = [...aiExclude, ...(this.removedLabels.get(key) ?? [])];
+    const inUse = new Set<string>();
+    for (const target of this.targets.values()) {
+      for (const view of target.agents.values()) {
+        const workspace = target.info.workspaces.find(
+          (w) => w.id === view.herdr.workspace_id,
+        );
+        for (const label of labelsOf(view, workspace)) inUse.add(label);
+      }
+    }
+    return [...inUse].filter((l) => !not.includes(l)).sort();
   }
 
   /**
@@ -498,11 +534,28 @@ export class Store {
    * Returns how many agents and workspaces had it.
    */
   renameLabel(from: string, to: string | null): number {
-    const keys = [...this.storedLabels]
-      .filter(([, labels]) => labels.includes(from))
-      .map(([key]) => key);
-    for (const key of keys) this.changeLabels(key, to ? [to] : [], [from]);
-    return keys.length;
+    const swap = (labels: string[]) =>
+      [
+        ...new Set(labels.flatMap((l) => (l !== from ? [l] : to ? [to] : []))),
+      ].sort();
+    const changed = new Set<string>();
+    for (const map of [this.storedLabels, this.removedLabels]) {
+      for (const [key, labels] of [...map]) {
+        if (!labels.includes(from)) continue;
+        setOrDelete(map, key, swap(labels));
+        if (map === this.storedLabels) changed.add(key);
+      }
+    }
+    // The labels of the AI, in the stored summaries.
+    for (const [key, stored] of this.summaries) {
+      const labels = stored.summary.labels ?? [];
+      if (!labels.includes(from)) continue;
+      const summary = { ...stored.summary, labels: swap(labels) };
+      this.summaries.set(key, { ...stored, summary });
+      changed.add(key);
+    }
+    for (const key of changed) this.rebuild(key);
+    return changed.size;
   }
 
   setLine(key: string, line: StoredLine): void {
@@ -763,6 +816,9 @@ export class Store {
       silenced: this.silences.has(key),
       labels: this.storedLabels.get(key) ?? [],
       ruleLabels: this.ruleLabels(targetId, herdr),
+      aiLabels: (summary?.summary.labels ?? []).filter(
+        (l) => !this.removedLabels.get(key)?.includes(l),
+      ),
       question: this.questions.get(key)?.question ?? null,
       context: this.contexts.get(key) ?? null,
       tasks: this.tasks.get(key) ?? null,
@@ -839,6 +895,16 @@ export class Store {
   private emit(change: Change): void {
     for (const listener of this.listeners) listener(change);
   }
+}
+
+/** Sets a key's list, or drops the key when the list is empty. */
+function setOrDelete(
+  map: Map<string, string[]>,
+  key: string,
+  list: string[],
+): void {
+  if (list.length) map.set(key, list);
+  else map.delete(key);
 }
 
 /**

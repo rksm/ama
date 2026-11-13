@@ -361,7 +361,11 @@ test("the watch applies each change, keeps the last good config on errors, and t
 });
 
 test("the labels section holds rules, each with a label and a folder, a workspace, or both", () => {
-  expect(parseConfig("").labels).toEqual({ rules: [] });
+  expect(parseConfig("").labels).toEqual({
+    rules: [],
+    ai: true,
+    aiExclude: [],
+  });
   const rules = parseConfig(`
 labels:
   rules:
@@ -426,4 +430,17 @@ test("a bad labels section is refused with each problem", () => {
   ] as const) {
     expect(() => parseConfig(text)).toThrow(problem);
   }
+});
+
+test("labels.ai turns the AI's labels off, and labels.ai-exclude names labels that it never picks", () => {
+  expect(
+    parseConfig("labels:\n  ai: false\n  ai-exclude: [urgent, today]\n").labels,
+  ).toEqual({ rules: [], ai: false, aiExclude: ["urgent", "today"] });
+  expect(() => parseConfig("labels: {ai: yes please}")).toThrow(
+    "labels.ai must be true or false",
+  );
+  for (const bad of ["urgent", "[Urgent]", "[none]", "[7]"])
+    expect(() => parseConfig(`labels: {ai-exclude: ${bad}}`)).toThrow(
+      "labels.ai-exclude: ",
+    );
 });

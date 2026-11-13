@@ -5,10 +5,12 @@
 // stays open. The overview's filter picker (t l) is in main.ts. See
 // BRIEF.org, "Labels".
 
-import { labelError, type Row } from "../view/view.ts";
+import { aiOnly, labelError, type Row } from "../view/view.ts";
 import { post, postJson } from "./agent-panel.ts";
 import { echo } from "./keyboard.ts";
 import { closePalette, openPalette, type PaletteEntry } from "./palette.ts";
+
+const FROM_AI = "from the AI";
 
 /** Both pages have a notice for errors. */
 function notice(text: string): void {
@@ -50,20 +52,26 @@ export function editLabels(
   // that it does not store and that a rule gives each of its agents. And an
   // agent cannot drop a label that its workspace gives it, also when it has
   // the label itself.
+  const fromAi = workspace ? [] : aiOnly(row.agent, row.workspace);
   const source = (name: string) => {
     const stored = row.workspace?.labels.includes(name) ?? false;
     if (!workspace && stored) return "from the workspace";
     const byRule = (workspace ?? [row]).every((r) =>
       r.agent.ruleLabels.includes(name),
     );
-    return byRule && !stored ? "from a rule" : undefined;
+    if (byRule && !stored) return "from a rule";
+    return fromAi.includes(name) ? FROM_AI : undefined;
   };
-  const given = has.filter(source);
+  // The AI's label comes off like one set by hand, and then stays off.
+  const given = has.filter((l) => source(l) && source(l) !== FROM_AI);
   const on = new Set(has);
   const names = [...has, ...inUse.filter((l) => !on.has(l))];
 
   // The picker shows the change at once. The pages follow the server.
+  // The labels that this picker turned on or off: the row's sources no longer hold for them.
+  const changed = new Set<string>();
   const toggle = (name: string) => {
+    changed.add(name);
     const add = !on.has(name);
     if (add) on.add(name);
     else on.delete(name);
@@ -83,7 +91,7 @@ export function editLabels(
     const entries = names.map((name, i) => ({
       label: name,
       checked: on.has(name),
-      detail: given.includes(name) ? source(name) : undefined,
+      detail: on.has(name) && !changed.has(name) ? source(name) : undefined,
       run: () => {
         if (given.includes(name))
           echo(

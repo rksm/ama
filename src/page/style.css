@@ -563,6 +563,12 @@ button.badge:hover {
   color: color-mix(in srgb, hsl(var(--hue) 75% 45%) 65%, var(--text));
   background: color-mix(in srgb, hsl(var(--hue) 75% 50%) 16%, transparent);
 }
+/* A label that only the AI summary gave. */
+.label-chip.ai {
+  outline: 1px dashed
+    color-mix(in srgb, hsl(var(--hue) 75% 45%) 60%, transparent);
+  outline-offset: -1px;
+}
 /* The label filter's chips are as large as the status chips. */
 .chip.label-chip {
   font-size: 13px;

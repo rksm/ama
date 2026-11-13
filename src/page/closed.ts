@@ -146,7 +146,7 @@ function rowHtml(e: ClosedAgentJson, now: number): string {
     e.cwd ? `<span class="detail">${esc(e.cwd)}</span>` : "",
     // Under the working directory, as on the overview.
     e.labels.length
-      ? `<span class="detail">${e.labels.map(labelChip).join(" ")}</span>`
+      ? `<span class="detail">${e.labels.map((l) => labelChip(l)).join(" ")}</span>`
       : "",
   ].join("");
   // Without a summary, the terminal title is the best hint, as on the overview.

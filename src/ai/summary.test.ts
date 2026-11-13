@@ -20,6 +20,7 @@ const summary: AgentSummary = {
   next: "Merge the PR.",
   links: [{ label: "PR #7", url: "https://github.com/example/app/pull/7" }],
   files: [],
+  labels: [],
 };
 const input = "Agent:\nOpened https://github.com/example/app/pull/7.";
 
@@ -170,6 +171,7 @@ test("summarizeAgent runs an isolated codex and checks its answer", async () => 
       text: input,
       from: "transcript",
       nameFiles: false,
+      labels: [],
       instructions: DEFAULT_SUMMARY_PROMPT,
       ssh: null,
     },
@@ -211,6 +213,7 @@ test("summarizeAgent asks for files and keeps those on the agent's machine, as f
         text,
         from: "transcript",
         nameFiles: true,
+        labels: [],
         instructions: DEFAULT_SUMMARY_PROMPT,
         ssh: null,
       },
@@ -232,6 +235,7 @@ test("summarizeAgent asks for files and keeps those on the agent's machine, as f
         text,
         from: "transcript",
         nameFiles: true,
+        labels: [],
         instructions: DEFAULT_SUMMARY_PROMPT,
         ssh: ["sh", "-c", "exit 255"],
       },
@@ -278,6 +282,7 @@ test("the prompt carries the first prompt and the terminal title", () => {
     text: "User:\nBook the notary photo test.",
     from: "transcript" as const,
     nameFiles: true,
+    labels: [],
     instructions: DEFAULT_SUMMARY_PROMPT,
   };
   const withFirst = agentPrompt({
@@ -310,10 +315,36 @@ test("the instructions lead the prompt, and the files field follows them while o
     from: "transcript" as const,
     instructions: "Say what the agent does.\n\nFields:\n- work: the task.",
   };
-  expect(agentPrompt({ ...input, nameFiles: true })).toStartWith(
+  expect(agentPrompt({ ...input, nameFiles: true, labels: [] })).toStartWith(
     "Say what the agent does.\n\nFields:\n- work: the task.\n- files: up to five files",
   );
-  expect(agentPrompt({ ...input, nameFiles: false })).toStartWith(
+  expect(agentPrompt({ ...input, nameFiles: false, labels: [] })).toStartWith(
     "Say what the agent does.\n\nFields:\n- work: the task.\n\nHerdr state is",
+  );
+});
+
+test("summarizeAgent asks for labels from a list and keeps only those", async () => {
+  process.env.FAKE_CODEX_OUTPUT = JSON.stringify({
+    ...summary,
+    labels: ["urgent", "made-up", "herdr"],
+  });
+  const result = await summarizeAgent(
+    {
+      agent: { agent: "claude", pane_id: "w1:p1", agent_status: "idle" },
+      workspace: "demo",
+      text: input,
+      from: "transcript",
+      nameFiles: false,
+      instructions: DEFAULT_SUMMARY_PROMPT,
+      labels: ["herdr", "in-review", "urgent"],
+      ssh: null,
+    },
+    DEFAULT_CODEX,
+  );
+  expect(result.labels).toEqual(["herdr", "urgent"]);
+  const calls = await Bun.file(log).text();
+  expect(calls).toContain('"enum":["herdr","in-review","urgent"]');
+  expect(calls).toContain(
+    "- labels: the labels from this list that clearly fit the work: herdr, in-review, urgent.",
   );
 });

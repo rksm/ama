@@ -187,6 +187,7 @@ const agentJson = (patch: Partial<AgentJson>): AgentJson => ({
   name: null,
   agent: "claude",
   labels: [],
+  aiLabels: [],
   status: "done",
   manualStatus: null,
   cleanup: null,

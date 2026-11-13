@@ -15,6 +15,7 @@ import type {
 import {
   ALL_STATUSES,
   age,
+  aiOnly,
   buildView,
   canMarkUnread,
   contextLabel,
@@ -339,8 +340,9 @@ function rowHtml(row: Row, group: string): string {
     view.group === "workspace"
       ? row.labels.filter((l) => !row.workspaceLabels.includes(l))
       : row.labels;
+  const fromAi = aiOnly(row.agent, row.workspace);
   const labels = ownLabels.length
-    ? `<span class="labels">${ownLabels.map(labelChip).join(" ")}</span>`
+    ? `<span class="labels">${ownLabels.map((l) => labelChip(l, fromAi.includes(l))).join(" ")}</span>`
     : "";
   // N and P jump between the agents that wait for Robert: those of the preset "Needs you".
   const you: readonly Status[] = PRESETS.you;

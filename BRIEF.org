@@ -201,6 +201,8 @@ Robert's settings live in his own =config.yaml=, outside the repo: =~/.config/he
 | ~focus-hook~                   | a command as a list of words, such as ~[herdr-raise-terminal]~, or ~[]~                                                                                                                                          | ~[]~                                    | What the server runs after each focus (see [[*Agent actions]]). The command gets the agent's Herdr session in ~HERDR_DASHBOARD_SESSION~, and for a saved machine its SSH target in ~HERDR_DASHBOARD_SSH_TARGET~. The session is empty when the server follows Herdr's own choice of session, and the SSH target is empty for this machine. It runs without a shell, and the server stops it after 10 seconds. |
 | ~agent-commands.<agent>~       | one command line, such as ~cl~                                                                                                                                                                                   | the agent's name                        | The line that the server types into a new shell to start ~claude~, ~codex~, or ~pi~ (see [[*Starting agents]]). The shell runs it as if Robert typed it, so it may be an alias.                                                                                                                                                                                                                               |
 | ~labels.rules~               | a list of rules, each ~{label, folder, workspace}~ with ~folder~, ~workspace~, or both | ~[]~ | The rules that give agents labels by their working directory or their workspace's name (see [[*Labels]]). |
+| ~labels.ai~                  | ~true~ or ~false~ | ~true~ | Whether an agent's summary also picks labels for the agent, from the labels in use (see [[*Labels]]). |
+| ~labels.ai-exclude~          | a list of labels, such as ~[urgent, today]~, or ~[]~ | ~[]~ | The labels that a summary never picks. |
 | ~keys.<page>.<command>~        | a list of key sequences, such as ~[n, C-n, ↓]~, or ~[]~                                                                                                                                                          | the keys in [[*Keyboard]]               | The keys of one command on one page: ~overview~, ~conversation~, or ~closed~, or in the palette of every page: ~palette~. ~[]~ unbinds the command.                                                                                                                                                                                                                                                           |
 
 A missing key in the summaries, reply, auto-summaries, or completion section keeps its default, so a new harness needs a model and an effort that it knows. Each Codex call reads the summaries section as it is right then, so a change applies to the next call, also within a running refresh. Each recommended reply reads the reply section likewise.
@@ -461,7 +463,7 @@ Robert sorts agents and workspaces with labels, such as =herdr=, =urgent=, or =i
 - A label's name holds lowercase letters, digits, =-=, and =_=, at most 30 characters. The page and the CLI make a typed name lowercase. The name =none= is taken: it stands for "no label" in the filter.
 - No list defines the labels. A label exists while a listed agent carries it. The first use of a name makes the label.
 - The server stores the labels set by hand in two places: on an agent, by the key of its summary (see [[*Storage]]), and on a workspace, by its machine and workspace ID. Herdr keeps a workspace's ID across a restart.
-- An agent's labels are its own labels, its workspace's labels, and the labels that rules give it. So every agent of a workspace has the workspace's labels, also an agent that starts later, and no agent can opt out. Step 16 adds the labels that the AI gives.
+- An agent's labels are its own labels, its workspace's labels, and the labels that rules and the AI give it. So every agent of a workspace has the workspace's labels, also an agent that starts later, and no agent can opt out.
 - A workspace shows a label when the label is stored on it, or when every listed agent of the workspace has it. Hidden sub-agents do not count.
 - An agent's own labels belong to its session. A new session in the same pane, as after =/clear=, starts without them. A session that shows up again, as after a Herdr restart or a Resume, has them again.
 - An agent without a session, such as a Codex agent before its first prompt, keeps its labels with its pane. When Herdr reports the agent's session, the labels move to the session. When the pane's agent leaves before that, the labels end, since Herdr can give a later pane the same ID.
@@ -475,6 +477,16 @@ Rules:
 - The server computes a rule's labels and stores none of them. They follow the agent's folder, the workspace's name, and each change of =config.yaml= at once.
 - Nobody removes a rule's label by hand: the picker shows it checked, with "from a rule", and Robert changes the rule instead. A rename and a remove leave rules alone, so a rule's label stays.
 - A rule's label counts like any other: for the filter, the chips, the workspace's labels, a closed agent's entry, and the CLI.
+
+AI labels:
+- Each agent summary (see [[*AI summaries]]) also picks labels for its agent. Codex gets the list of labels to pick from, and the server keeps only labels of that list. So the AI makes no label.
+- The list holds every label that a listed agent carries, without the labels in =config.yaml='s ~labels.ai-exclude~, such as priority labels, and without the labels that Robert took off this agent. With an empty list, the prompt and the schema ask for no labels.
+- ~labels.ai: false~ turns the AI labels off: the next summary of each agent picks none. Labels from earlier summaries stay until then.
+- The server stores the AI's labels with the summary, and each summary sets them anew. An outdated summary's labels still count.
+- A row shows a label that only the AI gave with a dashed border, and the picker says "from the AI". ~GET /api/agents~ lists them as ~aiLabels~.
+- Robert removes an AI label like one of his own, in the picker or through a workspace. The removal sticks for the agent's session: the server remembers it, and later summaries do not pick the label for this agent. Adding the label by hand ends that.
+- A rename and a remove also change the AI labels in the stored summaries and the remembered removals.
+- The summary of a closed agent picks no labels. Its entry keeps the labels that the agent had.
 
 The filter:
 - The filter names labels, and an agent shows when it has all of them. =none= alone shows the agents without a label. The URL, ~GET /api/agents~, and the CLI name the filter ~label~, such as ~label=herdr,urgent~. A label that no agent carries shows no agents and is no error.

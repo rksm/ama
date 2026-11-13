@@ -25,6 +25,7 @@ export function loadSaved(file: string): Promise<Saved> {
     manualStatuses: {},
     silences: {},
     labels: {},
+    removedLabels: {},
   };
   return loadJson(file, empty, (data) => {
     const saved = data as Partial<Saved> | null;
@@ -42,6 +43,9 @@ export function loadSaved(file: string): Promise<Saved> {
       silences: isRecord(saved.silences) ? keep(saved.silences, isSilence) : {},
       // Files from before labels have none.
       labels: isRecord(saved.labels) ? keep(saved.labels, isLabels) : {},
+      removedLabels: isRecord(saved.removedLabels)
+        ? keep(saved.removedLabels, isLabels)
+        : {},
     };
   });
 }
@@ -140,7 +144,11 @@ export function isStoredSummary(value: unknown): value is StoredSummary {
     STATUSES.includes(v.summary.status) &&
     Array.isArray(v.summary.links) &&
     // Summaries from before files have none.
-    (v.summary.files === undefined || Array.isArray(v.summary.files))
+    (v.summary.files === undefined || Array.isArray(v.summary.files)) &&
+    // Summaries from before labels have none.
+    (v.summary.labels === undefined ||
+      (Array.isArray(v.summary.labels) &&
+        v.summary.labels.every((l) => labelError(l) === null)))
   );
 }
 

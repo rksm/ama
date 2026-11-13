@@ -13,7 +13,7 @@ import {
   SummariesOff,
   UnknownTarget,
 } from "./refresh.ts";
-import { lineKey, Store, summaryKey } from "./state.ts";
+import { lineKey, Store, type StoredSummary, summaryKey } from "./state.ts";
 
 const local: Target = { id: "local", label: "storm", ssh: null };
 
@@ -729,4 +729,51 @@ test("a stopped refresher ends the waits", async () => {
   refresher.stop();
   await Bun.sleep(5);
   expect(await isDone(done)).toBe(true);
+});
+
+test("a summary picks from the labels in use, without the excluded ones and those taken off the agent", async () => {
+  const { store, ai, refresher } = setup([
+    agent("w1:p1"),
+    agent("w2:p1", { workspace_id: "w2", tab_id: "w2:t1" }),
+  ]);
+  const key = summaryKey("local", agent("w1:p1"));
+  const refresh = async () => {
+    refresher.refresh({
+      scope: "agent",
+      machine: "local",
+      paneId: "w1:p1",
+      force: true,
+    });
+    await settle(ai);
+    return ai.inputs.at(-1)?.labels;
+  };
+  // No agent has a label, so there is nothing to pick from.
+  expect(await refresh()).toEqual([]);
+
+  store.changeLabels(summaryKey("local", agent("w2:p1")), ["herdr"], []);
+  store.changeLabels(lineKey("local", "w2"), ["urgent", "today"], []);
+  store.setConfig(
+    {
+      ...DEFAULT_CONFIG,
+      labels: { ...DEFAULT_CONFIG.labels, aiExclude: ["today"] },
+    },
+    null,
+  );
+  expect(await refresh()).toEqual(["herdr", "urgent"]);
+
+  // The summary gave "herdr". Taken off by hand, it is no choice for this agent any more.
+  store.setSummary(key, {
+    ...(store.agent("local", "w1:p1")?.summary as StoredSummary),
+    summary: { ...summary("w"), labels: ["herdr"] },
+  });
+  expect(store.agent("local", "w1:p1")?.aiLabels).toEqual(["herdr"]);
+  store.changeLabels(key, [], ["herdr"]);
+  expect(store.agent("local", "w1:p1")?.aiLabels).toEqual([]);
+  expect(await refresh()).toEqual(["urgent"]);
+
+  store.setConfig(
+    { ...DEFAULT_CONFIG, labels: { ...DEFAULT_CONFIG.labels, ai: false } },
+    null,
+  );
+  expect(await refresh()).toEqual([]);
 });
