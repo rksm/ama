@@ -8,7 +8,7 @@
 import { labelError, type Row } from "../view/view.ts";
 import { post, postJson } from "./agent-panel.ts";
 import { echo } from "./keyboard.ts";
-import { openPalette, type PaletteEntry } from "./palette.ts";
+import { closePalette, openPalette, type PaletteEntry } from "./palette.ts";
 
 /** Both pages have a notice for errors. */
 function notice(text: string): void {
@@ -63,8 +63,9 @@ export function editLabels(
       .then(() => post(url, add ? { add: [name] } : { remove: [name] }))
       .then((error) => {
         if (!error) return;
-        if (add) on.delete(name);
-        else on.add(name);
+        // The picker's check marks are wrong now. The next one starts from
+        // the server's labels.
+        closePalette();
         notice(`Changing the labels failed: ${error}`);
       });
   };
@@ -176,7 +177,7 @@ async function changeEverywhere(
     );
     done();
     echo(
-      `${action === "rename" ? "Renamed" : "Removed"} the label on ${changed} ${changed === 1 ? "agent or workspace" : "agents and workspaces"}`,
+      `${action === "rename" ? "Renamed" : "Removed"} the label in ${changed} ${changed === 1 ? "place" : "places"}`,
     );
   } catch (err) {
     notice(`The label's ${action} failed: ${(err as Error).message}`);

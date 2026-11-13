@@ -726,7 +726,7 @@ test("label posts the change and prints what the server answers", async () => {
   const rename = await run(["label", "rename", "herdr", "tools"], fake.url);
   expect([rename.code, rename.stdout]).toEqual([
     0,
-    "Changed 3 agents and workspaces.\n",
+    "Changed the label in 3 places.\n",
   ]);
   expect(fake.seen[1]?.body).toEqual({ from: "herdr", to: "tools" });
   stopFake();

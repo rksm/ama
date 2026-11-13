@@ -147,7 +147,7 @@ function run(entry: PaletteEntry): void {
  * until then. Its close event comes as late, even after the palette opens
  * again. So the field gives up the focus here.
  */
-function closePalette(): void {
+export function closePalette(): void {
   paletteDialog.close();
   input.blur();
 }

@@ -879,6 +879,17 @@ test("an agent without a session keeps its labels with its pane, until its sessi
   const labels = () => store.state().targets[0]?.agents[0]?.labels;
   store.applySnapshot("local", { ...snapshot, agents: [agent("w1:p1")] });
   store.changeLabels(summaryKey("local", agent("w1:p1")), ["urgent"], []);
+  // After a restart, a settings change before the first snapshot builds the
+  // views from the store's own, empty list. That is no news from Herdr, so
+  // the labels stay.
+  const restarted = new Store(
+    7,
+    [{ id: "local", label: "storm" }],
+    store.saved(),
+  );
+  restarted.setSettings({ showSubAgents: true });
+  restarted.applySnapshot("local", { ...snapshot, agents: [agent("w1:p1")] });
+  expect(restarted.state().targets[0]?.agents[0]?.labels).toEqual(["urgent"]);
 
   // Herdr reports the session at the agent's first prompt.
   store.applyAgents("local", [agent("w1:p1", session)]);

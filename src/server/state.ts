@@ -590,12 +590,14 @@ export class Store {
     target.workspaces = snapshot.workspaces;
     this.updateInfo(id, { workspaces: this.workspaceViews(id) });
     target.tabs = new Map(snapshot.tabs.map((tab) => [tab.tab_id, tab.label]));
+    this.movePaneLabels(id, snapshot.agents);
     this.replaceAgents(id, snapshot.agents);
   }
 
   /** Applies Herdr's agent list, hidden sub-agents included. */
   applyAgents(id: string, agents: HerdrAgent[], now = Date.now()): void {
     this.recordClosed(id, agents, now);
+    this.movePaneLabels(id, agents);
     this.replaceAgents(id, agents);
   }
 
@@ -652,7 +654,6 @@ export class Store {
           const label = target.tabs.get(a.tab_id);
           return label !== undefined && !isSubAgentTab(label);
         });
-    this.movePaneLabels(id, agents);
     const next = new Map<string, AgentView>();
     const upsert: AgentView[] = [];
     for (const [order, raw] of shown.entries()) {
@@ -691,9 +692,11 @@ export class Store {
    * An agent without a session keeps its labels with its pane. They move to
    * its session once Herdr reports one, as for a Codex agent at its first
    * prompt. They end when the pane holds no agent any more, since Herdr can
-   * give a later pane the same ID.
-   * lessismore: the move reaches summaries.json only with the next save.
-   * Revisit when labels of such agents go missing after a server restart.
+   * give a later pane the same ID. So `agents` is Herdr's own list, never
+   * the store's copy, which is empty before the first one arrives.
+   * lessismore: the move and the end reach summaries.json only with the
+   * next save. Revisit when such labels go missing or come back after a
+   * server restart.
    */
   private movePaneLabels(targetId: string, agents: HerdrAgent[]): void {
     const prefix = `${targetId} pane `;

@@ -287,7 +287,7 @@ export async function runCli(
       console.log(
         reply.labels
           ? `Labels now stored: ${reply.labels.join(", ") || "none"}`
-          : `Changed ${reply.changed} agents and workspaces.`,
+          : `Changed the label in ${reply.changed} places.`,
       );
       return 0;
     }
