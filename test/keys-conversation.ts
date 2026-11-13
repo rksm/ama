@@ -716,7 +716,7 @@ test("TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirr
   writeFileSync(
     join(dir, "branch"),
     // biome-ignore lint/suspicious/noTemplateCurlyInString: a snippet writes its fields as ${1|a,b|}
-    "# key: br\n# --\nOn ${1|origin/main,main|} do $2",
+    "# key: br\n# --\nOn ${1|origin/main,main-next,main|} do $2",
   );
   writeFileSync(join(dir, "broken"), "${1:open");
   await waitFor(
@@ -851,7 +851,7 @@ test("TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirr
   await clear();
   await type("br");
   await press("TAB");
-  expect(await values()).toEqual(["origin/main", "main"]);
+  expect(await values()).toEqual(["origin/main", "main-next", "main"]);
   expect(await text('#dock .completion [aria-selected="true"] .name')).toBe(
     "origin/main",
   );
@@ -862,6 +862,13 @@ test("TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirr
   expect(await values()).toEqual([]);
   await press("TAB");
   expect(await selection()).toBe("On  do []");
+  // A value typed in full is the pick, before a longer one that the
+  // snippet lists first.
+  await press("S-TAB");
+  await type("main");
+  expect(await values()).toEqual(["main-next", "main", "origin/main"]);
+  await press("TAB");
+  expect(await selection()).toBe("On main do []");
 
   // ESC first ends the snippet and keeps its text and the focus.
   await clear();

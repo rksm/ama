@@ -508,7 +508,11 @@ export function createCompletion(options: {
       // gets no list, so TAB moves on and keeps it too.
       if (spot.word) all = matching(entries, "", spot.word);
       else all = values.includes(text) ? entries : [];
-      if (!spot.word) first = values.indexOf(text);
+      // A value typed in full is selected too, before a longer one.
+      first = Math.max(
+        0,
+        all.findIndex((entry) => entry.name === text),
+      );
       // Another value can be typed, so the list goes when none fits.
       note = "";
     } else {
