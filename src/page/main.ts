@@ -1597,6 +1597,7 @@ const RUN: Run<typeof OVERVIEW> = {
   "complete-word": () => agentPanel.completeWord(),
   "accept-word": () => agentPanel.acceptWord(),
   "insert-snippet": () => agentPanel.insertSnippet(),
+  "new-snippet": () => agentPanel.newSnippet(),
   "next-agent": () => stepPanel("next-agent"),
   "previous-agent": () => stepPanel("previous-agent"),
 };

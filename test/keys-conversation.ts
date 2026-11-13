@@ -935,7 +935,7 @@ test("TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirr
   await press("TAB");
   await until(`document.getElementById("palette").open`);
   const entries = () =>
-    js<(string | undefined)[][]>(
+    js<(string | null | undefined)[][]>(
       `[...document.querySelectorAll("#palette-list li")].map((li) => [li.querySelector(".label").firstChild.textContent, li.querySelector("small")?.textContent, li.querySelector("kbd")?.textContent])`,
     );
   expect(await entries()).toEqual([
@@ -968,6 +968,38 @@ test("TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirr
   await type("ship");
   await press("RET");
   expect(await prompt()).toBe("Commit and push.");
+
+  // new-snippet asks for a name and makes a file with the box's text as its
+  // body. The server opens it in the editor, here a stand-in.
+  await press("M-x");
+  await type("make a new snippet");
+  await press("RET");
+  await until(
+    `document.getElementById("palette-input").placeholder === "Name of the new snippet"`,
+  );
+  expect(await entries()).toEqual([]);
+  await type("a/b");
+  expect(await entries()).toEqual([
+    [
+      "Make the snippet a/b",
+      "a snippet's name is a file name, without a slash or a line break",
+      null,
+    ],
+  ]);
+  await press("C-a");
+  await press("C-k");
+  await type("Push it");
+  await press("RET");
+  await waitFor(
+    async () => (await text("#echo"))?.startsWith("Made ") ?? false,
+    "the echo of the new snippet",
+  );
+  expect(await text("#echo")).toBe(
+    `Made ${join(dir, "Push it")}. It is open in the editor`,
+  );
+  expect(await Bun.file(join(dir, "Push it")).text()).toBe(
+    "# -*- mode: snippet -*-\n# name: Push it\n# key: \n# --\nCommit and push.\n",
+  );
   await clear();
   rmSync(dir, { recursive: true });
 });

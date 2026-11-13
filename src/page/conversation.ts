@@ -2172,6 +2172,7 @@ const RUN: Run<typeof CONVERSATION> = {
   "complete-word": () => agentPanel.completeWord(),
   "accept-word": () => agentPanel.acceptWord(),
   "insert-snippet": () => agentPanel.insertSnippet(),
+  "new-snippet": () => agentPanel.newSnippet(),
 };
 
 startKeys({

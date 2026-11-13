@@ -191,6 +191,17 @@ export const INSERT_SNIPPET = {
   keys: [],
 } as const;
 
+/**
+ * Asks for a name, makes a snippet file from a template with the prompt
+ * box's text as its body, and opens it in $EDITOR on the server's machine.
+ * The panel of the overview and of the conversation page bind it.
+ */
+export const NEW_SNIPPET = {
+  name: "new-snippet",
+  label: "Make a new snippet and open it in $EDITOR, on the server's machine",
+  keys: [],
+} as const;
+
 /** Closes the agent, after the Close dialog (close-dialog.ts). The overview and the conversation page bind it. */
 export const CLOSE = {
   name: "close",
@@ -515,6 +526,7 @@ export const OVERVIEW = [
       COMPLETE_WORD,
       ACCEPT_WORD,
       INSERT_SNIPPET,
+      NEW_SNIPPET,
       { name: "next-agent", label: "Next agent", keys: ["M-n"] },
       { name: "previous-agent", label: "Previous agent", keys: ["M-p"] },
     ],
@@ -686,6 +698,7 @@ export const CONVERSATION = [
       COMPLETE_WORD,
       ACCEPT_WORD,
       INSERT_SNIPPET,
+      NEW_SNIPPET,
       {
         name: "scroll-down",
         label: "Scroll the conversation one screen down",

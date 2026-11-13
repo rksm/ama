@@ -7,6 +7,8 @@ import {
   parseSnippet,
   resize,
   type Snippet,
+  snippetNameProblem,
+  snippetTemplate,
   tabOrder,
   trackEdit,
 } from "./snippets.ts";
@@ -208,4 +210,23 @@ test("the key is the text before the cursor back to a space", () => {
   expect(keyBefore(";fix", 4)).toBe(";fix");
   expect(keyBefore("line\n/fix more", 9)).toBe("/fix");
   expect(keyBefore("rv ", 3)).toBe("");
+});
+
+test("a new snippet's file gives the text as it is, or the exit without text", () => {
+  const text = "Pay $5 to `$USER`, ${1:not a field}, C:\\dir \\$ \\n";
+  expect(parseSnippet("f", snippetTemplate("My name", text))).toEqual({
+    name: "My name",
+    key: null,
+    body: [text],
+  });
+  expect(snippetTemplate("n", "")).toBe(
+    "# -*- mode: snippet -*-\n# name: n\n# key: \n# --\n$0\n",
+  );
+});
+
+test("a snippet's name is a file name that the folder reads", () => {
+  expect(snippetNameProblem("Review and fix")).toBeNull();
+  for (const bad of ["", "a/b", "two\nlines", ".hidden", "#auto#", "backup~"])
+    expect(snippetNameProblem(bad)).not.toBeNull();
+  expect(snippetNameProblem("x".repeat(101))).toContain("100");
 });

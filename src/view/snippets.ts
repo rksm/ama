@@ -268,6 +268,32 @@ export function trackEdit(
   return index;
 }
 
+/**
+ * A new snippet's file: the header with the name and an empty key, and
+ * `text` as the body, with each "$" and backslash escaped, so that the
+ * snippet gives the text as it is. Without text, the body is the exit.
+ */
+export function snippetTemplate(name: string, text: string): string {
+  const body = text.replace(/[\\$]/g, "\\$&") || "$0";
+  return `# -*- mode: snippet -*-\n# name: ${name}\n# key: \n# --\n${body}\n`;
+}
+
+/**
+ * Why a name cannot be a snippet's file name, or null. The name is also the
+ * header's name, so it is one line.
+ */
+export function snippetNameProblem(name: string): string | null {
+  if (!name) return "a snippet needs a name";
+  if (name.length > 100) return "a snippet's name holds at most 100 characters";
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: a file name of one line, without control characters
+  if (/[/\x00-\x1f\x7f]/.test(name))
+    return "a snippet's name is a file name, without a slash or a line break";
+  // The folder leaves such files out (src/server/snippets.ts).
+  if (/^[.#]|~$/.test(name))
+    return "a snippet's name must not start with a dot or # or end with ~";
+  return null;
+}
+
 /** The text before the cursor back to a space or the start of the text: what TAB compares with the snippets' keys. */
 export function keyBefore(text: string, cursor: number): string {
   return /\S*$/.exec(text.slice(0, cursor))?.[0] ?? "";

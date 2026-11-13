@@ -5,6 +5,7 @@ import { chmod, mkdir, mkdtemp, rename, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  handleNewSnippet,
   readSnippets,
   type Snippets,
   snippetsDir,
@@ -99,6 +100,53 @@ test("the watch reads the folder at once and again after each change", async () 
     expect(seen.at(-1)).toEqual({ snippets: [], problems: [] });
   } finally {
     stop();
+    await rm(root, { recursive: true });
+  }
+});
+
+test("a new snippet makes the folder and the file, keeps a file that exists, and opens it in the editor", async () => {
+  const root = await mkdtemp(join(tmpdir(), "herdr-dashboard-snippets-"));
+  const dir = join(root, "config", "snippets");
+  const opened = join(root, "opened");
+  // A stand-in editor that writes down the file it got.
+  const editor = `echo >>${opened}`;
+  const post = (body: unknown, withEditor: string | undefined) =>
+    handleNewSnippet(
+      new Request("http://x/api/snippets", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+      dir,
+      withEditor,
+    );
+  try {
+    const file = join(dir, "Review it");
+    const made = await post({ name: " Review it ", text: "Pay $5" }, editor);
+    expect(await made.json()).toEqual({ file, created: true });
+    expect(await Bun.file(file).text()).toBe(
+      "# -*- mode: snippet -*-\n# name: Review it\n# key: \n# --\nPay \\$5\n",
+    );
+    expect(readSnippets(dir).snippets).toEqual([
+      { name: "Review it", key: null, body: ["Pay $5"] },
+    ]);
+    // The file's text stays, and the editor opens it again.
+    const again = await post({ name: "Review it", text: "other" }, editor);
+    expect(await again.json()).toEqual({ file, created: false });
+    expect(await Bun.file(file).text()).toContain("Pay \\$5");
+    expect(await Bun.file(opened).text()).toBe(`${file}\n${file}\n`);
+
+    const bad = await post({ name: "../escape", text: "" }, editor);
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).error).toContain("without a slash");
+    expect((await post({ name: "x" }, editor)).status).toBe(400);
+    expect((await post({ name: "x", text: "" }, undefined)).status).toBe(409);
+    const failed = await post(
+      { name: "x", text: "" },
+      "sh -c 'echo no >&2; exit 3'",
+    );
+    expect(failed.status).toBe(500);
+    expect((await failed.json()).error).toBe("the editor failed: no");
+  } finally {
     await rm(root, { recursive: true });
   }
 });

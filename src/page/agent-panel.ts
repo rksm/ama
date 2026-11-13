@@ -50,7 +50,12 @@ import {
   type SentFile,
   withoutPlaceholder,
 } from "../view/attachments.ts";
-import { expand, keyBefore, type Snippet } from "../view/snippets.ts";
+import {
+  expand,
+  keyBefore,
+  type Snippet,
+  snippetNameProblem,
+} from "../view/snippets.ts";
 import { age } from "../view/view.ts";
 import { renderAnsi } from "./ansi.ts";
 import {
@@ -377,6 +382,12 @@ export interface AgentPanel {
    * selected (snippets.ts).
    */
   insertSnippet(): void;
+  /**
+   * Asks for a name in the palette, and has the server make a snippet file
+   * of that name, with the prompt box's text as its body, and open it in
+   * $EDITOR on its machine.
+   */
+  newSnippet(): void;
   /** Lists the words of the conversation that complete the word at the cursor in the prompt box. */
   completeWord(): void;
   /** Puts in the ghost text of the prompt box. Returns PASS when none shows, so the key keeps its browser meaning. */
@@ -1626,6 +1637,33 @@ export function createAgentPanel(options: {
       if (promptForm.hidden) echo("The agent takes no prompt now");
       else if (editing === agentKey()) echo(EDITING, true);
       else void insertSnippet();
+    },
+    newSnippet() {
+      const text = promptBox.value;
+      openPalette([], "Name of the new snippet", 0, undefined, (typed) => {
+        const name = typed.trim();
+        if (!name) return undefined;
+        const problem = snippetNameProblem(name);
+        return {
+          label: `Make the snippet ${name}`,
+          detail: problem ?? undefined,
+          run: async () => {
+            if (problem) return echo(problem);
+            try {
+              const { file, created } = await postJson<{
+                file: string;
+                created: boolean;
+              }>("/api/snippets", { name, text });
+              echo(
+                `${created ? "Made" : "The snippet exists:"} ${file}. It is open in the editor`,
+              );
+            } catch (err) {
+              const why = err instanceof Error ? err.message : String(err);
+              echo(`Making the snippet failed: ${why}`);
+            }
+          },
+        };
+      });
     },
     completeWord() {
       if (!options.completion().list)

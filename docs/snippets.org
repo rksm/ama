@@ -9,6 +9,8 @@ The prompt box of the dashboard expands snippets, as yasnippet does in Emacs. Th
 
 A snippet is one file in =~/.config/herdr-dashboard/snippets/=, the folder next to =config.yaml=. Create the folder when it does not exist yet. The server picks up a new or changed file within a second, without a restart.
 
+The command ~new-snippet~, from =M-x=, does this for you. It asks for a name, creates the folder and the file, and opens the file in the server's =$EDITOR=. The text of the prompt box becomes the body, so you can turn a prompt that you wrote into a snippet. Add a key, put in fields, and save.
+
 The file uses yasnippet's format, so Emacs's ~snippet-mode~ highlights it:
 
 #+BEGIN_EXAMPLE
@@ -61,14 +63,16 @@ An undo of what you typed in a field keeps the snippet. With mirrors, an undo fi
 
 When two snippets have the same key, =TAB= lists them, and you pick one.
 
-To pick from all snippets, run ~insert-snippet~ from =M-x=. It has no default key. Bind one in =config.yaml=:
+To pick from all snippets, run ~insert-snippet~ from =M-x=. Neither it nor ~new-snippet~ has a default key. Bind them in =config.yaml=:
 
 #+BEGIN_EXAMPLE
 keys:
   overview:
     insert-snippet: [s-L y a]
+    new-snippet: [s-L y n]
   conversation:
     insert-snippet: [s-L y a]
+    new-snippet: [s-L y n]
 #+END_EXAMPLE
 
 * When a snippet does not load

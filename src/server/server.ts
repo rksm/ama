@@ -74,7 +74,7 @@ import {
   resumeSession,
   type SessionLister,
 } from "./sessions.ts";
-import { snippetsDir, watchSnippets } from "./snippets.ts";
+import { handleNewSnippet, snippetsDir, watchSnippets } from "./snippets.ts";
 import {
   type Change,
   lineKey,
@@ -166,6 +166,7 @@ export async function startDashboard(options: DashboardOptions) {
     save,
     closed,
     editor: options.editor,
+    snippetsDir: snippetsDir(options.configFile),
     opener: options.opener,
     askProgram: options.askProgram,
     writeReply: options.writeReply,
@@ -209,6 +210,8 @@ export interface ServeOptions {
   closed: ClosedList;
   waitMs?: number;
   editor?: string;
+  /** The folder of the snippet files, where new-snippet makes one (snippets.ts). */
+  snippetsDir?: string;
   opener?: string[];
   askProgram?: ProgramAsker;
   writeReply?: ReplyWriter;
@@ -381,7 +384,10 @@ export function serve(options: ServeOptions): Server<undefined> {
         startRefresh(req, server, store, refresher, targets, waitMs),
       "/api/snippets": (req, server) =>
         checkHost(req, server.port, tailnet) ??
-        Response.json({ snippets: store.getSnippets() }),
+        (req.method === "POST"
+          ? (checkAction(req) ??
+            handleNewSnippet(req, options.snippetsDir, editor))
+          : Response.json({ snippets: store.getSnippets() })),
       "/api/edit": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
