@@ -500,20 +500,15 @@ export function createCompletion(options: {
       note = waiting ? from.failure || `Loading the ${from.what}…` : "";
     } else if (spot.source === "choices") {
       const values = options.fields.choice()?.values ?? [];
+      const entries = values.map((name) => ({ name, description: "" }));
       const text = box.value.slice(spot.start, spot.end);
-      // On the whole field, as after TAB or S-TAB to it, the list selects
-      // the field's own value, so a pick keeps it. A text that is none of
-      // the values gets no list, so TAB moves on and keeps it too.
-      const own = spot.word === "" && text !== "";
-      all =
-        own && !values.includes(text)
-          ? []
-          : matching(
-              values.map((name) => ({ name, description: "" })),
-              "",
-              spot.word,
-            );
-      if (own) first = Math.max(0, values.indexOf(text));
+      // On the whole field, as after TAB or S-TAB to it, the list shows the
+      // values in the snippet's order and selects the field's own, so a
+      // pick keeps it. A text that is none of the values, also no text,
+      // gets no list, so TAB moves on and keeps it too.
+      if (spot.word) all = matching(entries, "", spot.word);
+      else all = values.includes(text) ? entries : [];
+      if (!spot.word) first = values.indexOf(text);
       // Another value can be typed, so the list goes when none fits.
       note = "";
     } else {

@@ -713,11 +713,16 @@ test("TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirr
     // biome-ignore lint/suspicious/noTemplateCurlyInString: a snippet writes its fields as ${1:default}
     "# key: ec\n# --\n$1 and ${1:x}, then ${2:y}",
   );
+  writeFileSync(
+    join(dir, "branch"),
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a snippet writes its fields as ${1|a,b|}
+    "# key: br\n# --\nOn ${1|origin/main,main|} do $2",
+  );
   writeFileSync(join(dir, "broken"), "${1:open");
   await waitFor(
     () =>
       js<boolean>(
-        `fetch("/api/snippets").then((r) => r.json()).then((j) => j.snippets.length === 4)`,
+        `fetch("/api/snippets").then((r) => r.json()).then((j) => j.snippets.length === 5)`,
       ),
     "the server to read the snippets",
   );
@@ -840,6 +845,24 @@ test("TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirr
   expect(await marks()).toEqual([]);
   expect(await values()).toEqual([]);
 
+  // The list keeps the values' order and selects the field's own, so TAB
+  // keeps a default with a slash. An emptied field gets no list, and TAB
+  // leaves it empty.
+  await clear();
+  await type("br");
+  await press("TAB");
+  expect(await values()).toEqual(["origin/main", "main"]);
+  expect(await text('#dock .completion [aria-selected="true"] .name')).toBe(
+    "origin/main",
+  );
+  await press("TAB");
+  expect(await selection()).toBe("On origin/main do []");
+  await press("S-TAB");
+  await press("C-d");
+  expect(await values()).toEqual([]);
+  await press("TAB");
+  expect(await selection()).toBe("On  do []");
+
   // ESC first ends the snippet and keeps its text and the focus.
   await clear();
   await type("rv");
@@ -929,6 +952,7 @@ test("TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirr
     `document.getElementById("palette-input").placeholder === "Insert a snippet"`,
   );
   expect((await entries()).map(([name]) => name)).toEqual([
+    "branch",
     "echo",
     "Review",
     "ship",
