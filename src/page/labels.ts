@@ -44,12 +44,12 @@ export function editLabels(
   const url = workspace
     ? `/api/workspaces/${machine}/${encodeURIComponent(herdr.workspace_id)}/labels`
     : `/api/agents/${machine}/${encodeURIComponent(herdr.pane_id)}/labels`;
-  const what = workspace
-    ? `workspace ${row.workspaceLabel}`
-    : `agent ${herdr.pane_id}`;
+  const title = workspace
+    ? `Labels of workspace ${row.workspaceLabel}`
+    : `Labels of agent ${herdr.pane_id}`;
   const has = workspace ? row.workspaceLabels : row.labels;
   // Nobody takes off a label that a rule gives: for a workspace, a label
-  // that it does not store and that a rule gives each of its agents. And an
+  // that a rule gives each of its agents. And an
   // agent cannot drop a label that its workspace gives it, also when it has
   // the label itself.
   const fromAi = workspace ? [] : aiOnly(row.agent, row.workspace);
@@ -59,7 +59,7 @@ export function editLabels(
     const byRule = (workspace ?? [row]).every((r) =>
       r.agent.ruleLabels.includes(name),
     );
-    if (byRule && !stored) return "from a rule";
+    if (byRule) return "from a rule";
     return fromAi.includes(name) ? FROM_AI : undefined;
   };
   // The AI's label comes off like one set by hand, and then stays off.
@@ -83,7 +83,7 @@ export function editLabels(
         if (!error) return;
         // The picker's check marks are wrong now. The next one starts from
         // the server's labels.
-        closePalette();
+        closePalette(title);
         notice(`Changing the labels failed: ${error}`);
       });
   };
@@ -103,7 +103,7 @@ export function editLabels(
         show(i);
       },
     }));
-    openPalette(entries, `Labels of ${what}`, start, undefined, create);
+    openPalette(entries, title, start, undefined, create);
   };
   const create = (typed: string): PaletteEntry | undefined => {
     const { name, error } = typedLabel(typed);

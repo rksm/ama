@@ -147,7 +147,9 @@ function run(entry: PaletteEntry): void {
  * until then. Its close event comes as late, even after the palette opens
  * again. So the field gives up the focus here.
  */
-export function closePalette(): void {
+export function closePalette(only?: string): void {
+  // A late caller closes only its own list, which its placeholder names.
+  if (only !== undefined && input.placeholder !== only) return;
   paletteDialog.close();
   input.blur();
 }
