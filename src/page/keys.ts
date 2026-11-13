@@ -160,6 +160,25 @@ export const SEARCH_PROMPTS = {
   keys: ["C-r"],
 } as const;
 
+/**
+ * The word completion in the prompt box (completion.ts): complete-word lists
+ * the words of the conversation that fit the word at the cursor, as Emacs's
+ * company does, and accept-word puts in the ghost text, as Copilot's TAB
+ * does. Without ghost text, accept-word leaves its key to the browser, so
+ * TAB still moves the focus. The panel of the overview and of the
+ * conversation page bind them.
+ */
+export const COMPLETE_WORD = {
+  name: "complete-word",
+  label: "List the words of the conversation that complete the word",
+  keys: ["C-M-i", "M-/"],
+} as const;
+export const ACCEPT_WORD = {
+  name: "accept-word",
+  label: "Put in the ghost text that completes the word",
+  keys: ["TAB"],
+} as const;
+
 /** Closes the agent, after the Close dialog (close-dialog.ts). The overview and the conversation page bind it. */
 export const CLOSE = {
   name: "close",
@@ -469,6 +488,8 @@ export const OVERVIEW = [
       },
       STOP,
       SEARCH_PROMPTS,
+      COMPLETE_WORD,
+      ACCEPT_WORD,
       { name: "next-agent", label: "Next agent", keys: ["M-n"] },
       { name: "previous-agent", label: "Previous agent", keys: ["M-p"] },
     ],
@@ -636,6 +657,8 @@ export const CONVERSATION = [
         keys: ["C-c C-r"],
       },
       SEARCH_PROMPTS,
+      COMPLETE_WORD,
+      ACCEPT_WORD,
       {
         name: "scroll-down",
         label: "Scroll the conversation one screen down",

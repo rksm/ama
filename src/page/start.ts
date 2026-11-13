@@ -1,8 +1,10 @@
 // What every page does first: it refuses to run in a frame, and it shows the
 // theme that the overview saved. The overview and the closed page also share
 // config.yaml's width, the overview and the conversation page its prompt
-// height, and every page its keys, its open-files, and its open-links.
+// height and its completion settings, and every page its keys, its
+// open-files, and its open-links.
 
+import { type CompletionSettings, DEFAULT_COMPLETION } from "./completion.ts";
 import type { KeyConfig, KeySection } from "./keys.ts";
 
 /**
@@ -88,6 +90,18 @@ export function savedLinksOnDesktop(): boolean {
   return savedView().openLinks === "desktop";
 }
 
+/**
+ * config.yaml's completion section, as the overview saw it last. The
+ * conversation page takes it at load. A setting that an older page did not
+ * save keeps its default.
+ */
+export function savedCompletion(): CompletionSettings {
+  const saved = savedView().completion;
+  return typeof saved === "object"
+    ? { ...DEFAULT_COMPLETION, ...saved }
+    : DEFAULT_COMPLETION;
+}
+
 function savedView(): {
   theme?: unknown;
   maxWidth?: unknown;
@@ -95,6 +109,7 @@ function savedView(): {
   keys?: unknown;
   openFiles?: unknown;
   openLinks?: unknown;
+  completion?: unknown;
 } {
   try {
     return JSON.parse(localStorage.getItem(SAVED_VIEW) ?? "{}") ?? {};

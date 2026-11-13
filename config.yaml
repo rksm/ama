@@ -122,6 +122,32 @@ auto-summaries:
   # but at the latest this long after the first summary that it waits for.
   line-max: 1800
 
+# The completion of words in the prompt box of the agent panel, from the
+# newest prompts and replies of the agent's conversation and from the draft.
+# A symbol is the text of inline code, such as `space_membership`: after an
+# open backtick, the completion offers symbols, and adds the closing one.
+completion:
+  # Ghost text: right after you type at the end of a line, the rest of the
+  # newest word that fits shows after the cursor, in a pale color. A word
+  # that followed the same word as yours comes first. accept-word in the
+  # keys section puts it in.
+  ghost: true
+  # Whether complete-word in the keys section lists the words that fit the
+  # word at the cursor, narrowed as you type.
+  list: true
+  # How many of the newest prompts and replies supply the words.
+  messages: 20
+  # The fewest letters of a word that you type before its ghost text shows,
+  # from 1.
+  min-word-length: 3
+  # The fewest characters that you type after a backtick before a symbol's
+  # ghost text shows. With 0, a backtick alone shows the newest symbol.
+  min-symbol-length: 1
+  # The fewest characters that ghost text adds when it shows up, the closing
+  # backtick not counted, so that short words do not flicker in. Once it
+  # shows, it stays while you type it on.
+  min-ghost-length: 3
+
 # A command that the server runs after f focused an agent in Herdr. It gets
 # the agent's Herdr session in HERDR_DASHBOARD_SESSION, and for a saved
 # machine its SSH target in HERDR_DASHBOARD_SSH_TARGET. [] runs none. The
@@ -211,6 +237,8 @@ keys:
     newline: [C-j, S-RET]
     edit: [C-g]
     search-prompts: [C-r]
+    complete-word: [C-M-i, M-/]
+    accept-word: [TAB]
     next-agent: [M-n]
     previous-agent: [M-p]
     beginning-of-line: [C-a]
@@ -268,6 +296,8 @@ keys:
     edit: [C-g]
     generate-recommended-reply: [C-c C-r]
     search-prompts: [C-r]
+    complete-word: [C-M-i, M-/]
+    accept-word: [TAB]
     scroll-down: [PgDn]
     scroll-up: [PgUp]
     beginning-of-line: [C-a]

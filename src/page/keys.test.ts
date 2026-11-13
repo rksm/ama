@@ -240,7 +240,11 @@ describe("lookup", () => {
     expect(lookup(OVERVIEW, [], "C-↓", TEXT)).toEqual({ type: "unbound" });
     expect(lookup(OVERVIEW, [], "C-↑", PANEL)).toEqual({ type: "unbound" });
     expect(lookup(OVERVIEW, [], "n", TEXT)).toEqual({ type: "unbound" });
-    expect(lookup(OVERVIEW, [], "TAB", PANEL)).toEqual({ type: "unbound" });
+    // In the panel, TAB puts in ghost text. Without it, accept-word leaves
+    // TAB to the browser, which moves the focus (keyboard.ts).
+    expect(lookup(OVERVIEW, [], "TAB", PANEL)).toMatchObject({
+      command: "accept-word",
+    });
   });
 
   test("a key that starts no binding stays with the browser", () => {

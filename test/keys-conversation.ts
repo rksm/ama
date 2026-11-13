@@ -593,6 +593,158 @@ test("an @ lists the files and folders in the agent's folder, and a folder goes 
   await listed(["@src/new.ts"]);
 });
 
+test("ghost text offers the rest of a word of the conversation, TAB puts it in, and C-M-i and M-/ list the words", async () => {
+  const box = "#dock textarea";
+  const prompt = () => js<string>(`document.querySelector("${box}").value`);
+  const ghost = () => text("#dock .ghost");
+  const showsGhost = (rest: string | null) =>
+    waitFor(async () => (await ghost()) === rest, `the ghost text ${rest}`);
+  const menu = "#dock .completion";
+  const listed = (expected: string[]) =>
+    waitFor(
+      async () =>
+        JSON.stringify(
+          await js<string[]>(
+            `[...document.querySelectorAll("${menu} .name")].map((n) => n.textContent)`,
+          ),
+        ) === JSON.stringify(expected),
+      `the list ${expected.join(", ")}`,
+    );
+  await press("RET");
+  // After a backtick, the symbol of the last reply, with its closing backtick.
+  await type("about `te");
+  await showsGhost("st-changes`");
+  await press("TAB");
+  expect(await prompt()).toBe("about `test-changes`");
+  await showsGhost(null);
+  // A word of the prompts.
+  await type(" pro");
+  await showsGhost("mpt");
+  // The ghost text starts where OverType's copy of the text ends: at the cursor.
+  const gap = await js<number[]>(`(() => {
+    const preview = document.querySelector("#dock .overtype-preview");
+    const walker = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT);
+    let last = null;
+    for (let node = walker.nextNode(); node; node = walker.nextNode())
+      if (!node.parentElement.closest(".ghost-layer") && node.data.trim()) last = node;
+    const range = document.createRange();
+    range.setStart(last, last.length);
+    const end = range.getBoundingClientRect();
+    const start = document.querySelector("#dock .ghost").getBoundingClientRect();
+    return [start.left - end.left, start.top - end.top];
+  })()`);
+  expect(Math.abs(gap[0] ?? 9)).toBeLessThan(1);
+  expect(Math.abs(gap[1] ?? 9)).toBeLessThan(2);
+  // Typed on, it stays, though less than min-ghost-length is left of it,
+  // also after OverType's redraw once the cursor settled.
+  await type("m");
+  await showsGhost("pt");
+  await Bun.sleep(100);
+  expect(await ghost()).toBe("pt");
+  await press("TAB");
+  expect(await prompt()).toBe("about `test-changes` prompt");
+  // C-M-i lists the words that hold the typed letters, and typing narrows it.
+  await type(" wo");
+  await press("C-M-i");
+  await listed(["words"]);
+  await type("rds");
+  await listed(["words"]);
+  // RET takes the pick, also on a word that names it already, and sends nothing.
+  await press("RET");
+  await nextFrames();
+  expect(await prompt()).toBe("about `test-changes` prompt words");
+  expect(await js<boolean>(`document.querySelector("${menu}").hidden`)).toBe(
+    true,
+  );
+  expect(
+    await js<string>(`document.querySelector("#dock .send").ariaLabel`),
+  ).toBe("Send");
+  // After a backtick, M-/ lists the symbols.
+  await type(" `");
+  await press("M-/");
+  await listed(["test-changes"]);
+  await press("TAB");
+  expect(await prompt()).toBe(
+    "about `test-changes` prompt words `test-changes`",
+  );
+  // Ghost text shows only when it fits on the cursor's line on screen.
+  const columns = await js<number>(`(() => {
+    const copy = document.querySelector("#dock .overtype-preview");
+    const style = getComputedStyle(copy);
+    const probe = document.createElement("span");
+    probe.textContent = "x".repeat(10);
+    copy.append(probe);
+    const x = probe.getBoundingClientRect().width / 10;
+    probe.remove();
+    const width = copy.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    return Math.floor(width / x);
+  })()`);
+  /** Fills the box with one line of a long word and a space, so that the next word starts that many columns before the edge. */
+  const startAt = (before: number) =>
+    js(`{
+      const box = document.querySelector("${box}");
+      box.value = "x".repeat(${columns - before - 1}) + " ";
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    }`);
+  await startAt(8);
+  await type("pro");
+  await showsGhost("mpt");
+  await startAt(4);
+  await type("pro");
+  await nextFrames();
+  expect(await ghost()).toBeNull();
+  // Without ghost text, TAB stays with the browser.
+  await type(" ");
+  expect(await prevented("TAB")).toBe(false);
+});
+
+// A check of the overview's panel, here since this file sets up the agent with a transcript.
+test("on the overview, the panel offers the words of the agent's conversation, also after M-n or M-p", async () => {
+  // A second agent, without a transcript, whose panel opens first.
+  const other = (
+    await herdr("workspace", "create", "--cwd", session.dir, "--label", "other")
+  ).result.root_pane.pane_id;
+  await session.runStandIn(other, "claude");
+  await load(base);
+  const rows = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#rows tr[data-key]")].map((tr) => tr.dataset.key)`,
+    );
+  const row = (id: string) => `agent local/${id}`;
+  await waitFor(async () => {
+    const keys = await rows();
+    return keys.includes(row(other)) && keys.includes(row(pane));
+  }, "both agents on the overview");
+  await press("M-<");
+  for (let i = 0; i < (await rows()).length; i++) {
+    if ((await selected())[0] === row(other)) break;
+    await press("n");
+  }
+  expect(await selected()).toEqual([row(other)]);
+  await press("RET");
+  await waitFor(() => isFocused("#panel textarea"), "the focus in the box");
+  // M-n or M-p shows the agent with the transcript, and the box keeps the focus.
+  const keys = await rows();
+  const step =
+    keys.indexOf(row(other)) < keys.indexOf(row(pane)) ? "M-n" : "M-p";
+  for (let i = 0; i < keys.length; i++) {
+    if ((await text("#panel-title"))?.endsWith(` · ${pane}`)) break;
+    await press(step);
+  }
+  expect(await text("#panel-title")).toEndWith(` · ${pane}`);
+  expect(await isFocused("#panel textarea")).toBe(true);
+  // The words load after the switch, so type until they are there.
+  await waitFor(async () => {
+    await js(`{
+      const box = document.querySelector("#panel textarea");
+      box.value = "";
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    }`);
+    await type("pro");
+    return (await text("#panel .ghost")) === "mpt";
+  }, "the ghost text from the conversation");
+});
+
 test("C-c C-r and the button above Send insert a recommended reply at the cursor and select it", async () => {
   const box = "#dock textarea";
   const prompt = () => js<string>(`document.querySelector("${box}").value`);

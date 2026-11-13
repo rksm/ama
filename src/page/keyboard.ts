@@ -36,10 +36,17 @@ import {
 } from "./palette.ts";
 import { savedLinksOnDesktop } from "./start.ts";
 
-/** What each of a page's own commands does. `arg` is the prefix argument C-u. */
+/**
+ * What a command returns when it does not apply now, such as accept-word
+ * without ghost text: its key keeps its browser meaning, such as TAB's move
+ * of the focus.
+ */
+export const PASS = "pass";
+
+/** What each of a page's own commands does. `arg` is the prefix argument C-u. A command may return PASS. */
 export type Run<T extends Table> = Record<
   Exclude<Commands<T>, SharedCommand>,
-  (arg: boolean) => void
+  (arg: boolean) => unknown
 >;
 
 export interface KeyPage<T extends Table> {
@@ -619,7 +626,7 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
   };
   runCancel = shared.cancel;
   // The bound table has the same command names as the page's table.
-  const run: Record<string, (arg: boolean) => void> = {
+  const run: Record<string, (arg: boolean) => unknown> = {
     ...page.run,
     ...shared,
   };
@@ -725,18 +732,22 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
     }
     const found = lookup(table, pending, name, where);
     if (found.type === "unbound") return;
-    e.preventDefault();
     const keys = [...pending, name];
     pending = found.type === "prefix" ? keys : [];
+    if (found.type === "run") {
+      echo("");
+      const passed = run[found.command]?.(found.arg) === PASS;
+      // The keys before the last of a sequence went to the page, so only a
+      // single key passes.
+      if (!passed || keys.length > 1) e.preventDefault();
+      return;
+    }
+    e.preventDefault();
     if (found.type === "prefix") {
       const next = found.next.map((n) => `${n.key} ${n.label}`);
       echo([`${keys.join(" ")}-`, ...next].join("   "), true);
     } else if (found.type === "quit") echo("Quit");
-    else if (found.type === "undefined") echo(`${keys.join(" ")} is undefined`);
-    else {
-      echo("");
-      run[found.command]?.(found.arg);
-    }
+    else echo(`${keys.join(" ")} is undefined`);
   });
 
   // A click on an item, or on a button in it, selects the item. It runs
