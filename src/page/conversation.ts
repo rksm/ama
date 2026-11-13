@@ -1751,7 +1751,7 @@ async function pickLabels(): Promise<void> {
   if (!row) return echo("The agent is gone");
   editLabels(
     row,
-    false,
+    null,
     countLabels(rows).labels.map(([label]) => label),
   );
 }

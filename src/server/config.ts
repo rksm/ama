@@ -37,6 +37,7 @@ import {
   withKeys,
 } from "../page/keys.ts";
 import { DEFAULT_PROMPT_MAX_HEIGHT } from "../page/start.ts";
+import { labelError, shortFolder } from "../view/view.ts";
 
 /** Who writes the AI summaries. "none" turns them off. More providers will come. */
 export const PROVIDERS = ["codex", "none"] as const;
@@ -46,6 +47,50 @@ export const PROVIDERS = ["codex", "none"] as const;
  * opener on the server's machine, such as xdg-open (see src/server/links.ts).
  */
 export const LINK_OPENERS = ["browser", "desktop"] as const;
+
+/**
+ * A rule gives its label to each agent that it matches: by the agent's
+ * working directory, by its workspace's name, or by both. See ruleLabels.
+ */
+export interface LabelRule {
+  label: string;
+  folder?: string;
+  workspace?: string;
+}
+
+/**
+ * The labels that the rules give an agent, in the order of their names.
+ * - `folder` names the working directory or a folder above it. A pattern
+ *   that starts with "~" counts from the home folder, on any machine. "*"
+ *   stands for any text within one folder name.
+ * - `workspace` is the workspace's whole name, without regard to case. "*"
+ *   stands for any text.
+ */
+export function ruleLabels(
+  rules: readonly LabelRule[],
+  cwd: string | undefined,
+  workspace: string | undefined,
+): string[] {
+  const pattern = (text: string, star: string) =>
+    text
+      .split("*")
+      .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+      .join(star);
+  const matches = (rule: LabelRule) => {
+    if (rule.folder !== undefined) {
+      const folder = rule.folder.replace(/\/+$/, "");
+      const path = folder.startsWith("~") ? shortFolder(cwd ?? "") : cwd;
+      const re = new RegExp(`^${pattern(folder, "[^/]*")}(/|$)`);
+      if (path === undefined || !re.test(path)) return false;
+    }
+    if (rule.workspace !== undefined) {
+      const re = new RegExp(`^${pattern(rule.workspace, ".*")}$`, "i");
+      if (workspace === undefined || !re.test(workspace)) return false;
+    }
+    return true;
+  };
+  return [...new Set(rules.filter(matches).map((r) => r.label))].sort();
+}
 
 export interface Config {
   /** The widest the overview and the closed page get, in pixels. Null uses the full window. */
@@ -94,6 +139,8 @@ export interface Config {
    * server types into a new shell to start it (see actions.ts).
    */
   agentCommands: { claude: string; codex: string; pi: string };
+  /** The labels section: the rules that give agents labels. */
+  labels: { rules: LabelRule[] };
 }
 
 /** The defaults. The repo's config.yaml says the same, and a unit test checks that. */
@@ -115,6 +162,7 @@ export const DEFAULT_CONFIG: Config = {
   keys: { overview: {}, conversation: {}, closed: {}, palette: {} },
   focusHook: [],
   agentCommands: { claude: "claude", codex: "codex", pi: "pi" },
+  labels: { rules: [] },
 };
 
 /** Reads the text of config.yaml over the defaults. Throws an error that names each problem. */
@@ -197,6 +245,8 @@ export function parseConfig(text: string): Config {
         );
     } else if (key === "agent-commands") {
       config.agentCommands = parseAgentCommands(value, problems);
+    } else if (key === "labels") {
+      config.labels = parseLabels(value, problems);
     } else {
       problems.push(`unknown key ${JSON.stringify(key)}`);
     }
@@ -364,6 +414,59 @@ function parseCompletion(
     }
   }
   return completion;
+}
+
+/** The labels section: the rules. A missing key keeps its default. */
+function parseLabels(value: unknown, problems: string[]): Config["labels"] {
+  const labels = { ...DEFAULT_CONFIG.labels };
+  if (value === null) return labels;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    problems.push("labels must hold keys, such as rules: []");
+    return labels;
+  }
+  for (const [key, v] of Object.entries(value)) {
+    if (key !== "rules") problems.push(`unknown key "labels.${key}"`);
+    else if (!Array.isArray(v)) {
+      problems.push(
+        "labels.rules must be a list of rules, such as [{label: herdr, folder: ~/projects/herdr}], or []",
+      );
+    } else {
+      const rules = v.flatMap((rule, i) => {
+        const problem = ruleProblem(rule);
+        if (problem) problems.push(`labels.rules[${i}]: ${problem}`);
+        return problem ? [] : [rule as LabelRule];
+      });
+      labels.rules = rules;
+    }
+  }
+  return labels;
+}
+
+/** Why `rule` is no label rule, or null when it is one. */
+function ruleProblem(rule: unknown): string | null {
+  if (typeof rule !== "object" || rule === null || Array.isArray(rule)) {
+    return "a rule holds label and folder or workspace, such as {label: herdr, folder: ~/projects/herdr}";
+  }
+  const { label, folder, workspace, ...rest } = rule as Record<string, unknown>;
+  const unknown = Object.keys(rest);
+  if (unknown.length) return `unknown key ${JSON.stringify(unknown[0])}`;
+  const bad = labelError(label);
+  if (bad) return bad;
+  if (folder === undefined && workspace === undefined) {
+    return "give folder, workspace, or both";
+  }
+  for (const [name, text] of [
+    ["folder", folder],
+    ["workspace", workspace],
+  ] as const) {
+    if (text !== undefined && (typeof text !== "string" || !text.trim())) {
+      return `${name} must be text, such as ${name === "folder" ? "~/projects/herdr" : '"infra*"'}`;
+    }
+  }
+  if (typeof folder === "string" && !/^[~/]/.test(folder)) {
+    return `folder must start with / or ~, not ${JSON.stringify(folder)}`;
+  }
+  return null;
 }
 
 /** The agent-commands section: per agent, one line. A missing agent keeps its default. */

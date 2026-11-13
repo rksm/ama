@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { HerdrAgent } from "../herdr/client.ts";
 import { ClosedList } from "./closed.ts";
+import { DEFAULT_CONFIG } from "./config.ts";
 import {
   type Change,
   isOutdated,
@@ -904,4 +905,42 @@ test("an agent without a session keeps its labels with its pane, until its sessi
   store.applyAgents("local", [agent("w1:p2")]);
   expect(labels()).toEqual([]);
   expect(store.saved().labels).toEqual({ "local session s1": ["urgent"] });
+});
+
+test("a rule's label follows the agent's folder, its workspace's name, and config.yaml", () => {
+  const { store, changes } = storeWithLog();
+  const rules = (
+    ...rules: { label: string; folder?: string; workspace?: string }[]
+  ) => store.setConfig({ ...DEFAULT_CONFIG, labels: { rules } }, null);
+  const labels = () =>
+    store.state().targets[0]?.agents.map((a) => a.ruleLabels.join(" "));
+  const agents = [
+    agent("w1:p1", { cwd: "/home/sample/projects/herdr" }),
+    agent("w2:p1", { workspace_id: "w2", cwd: "/tmp" }),
+  ];
+  store.applySnapshot("local", { ...snapshot, agents });
+  expect(labels()).toEqual(["", ""]);
+
+  changes.length = 0;
+  rules(
+    { label: "herdr", folder: "~/projects/herdr" },
+    { label: "two", workspace: "second" },
+  );
+  expect(labels()).toEqual(["herdr", "two"]);
+  expect(changes.map((c) => c.type)).toEqual(["config", "agents"]);
+  // The same rules again push no agents.
+  changes.length = 0;
+  rules(
+    { label: "herdr", folder: "~/projects/herdr" },
+    { label: "two", workspace: "second" },
+  );
+  expect(changes.map((c) => c.type)).toEqual(["config"]);
+
+  // The agent moves to another folder, and the workspace gets another name.
+  store.applySnapshot("local", {
+    ...snapshot,
+    workspaces: [{ workspace_id: "w2", label: "renamed", number: 2 }],
+    agents: [agent("w1:p1", { cwd: "/tmp" }), agents[1] as HerdrAgent],
+  });
+  expect(labels()).toEqual(["", ""]);
 });

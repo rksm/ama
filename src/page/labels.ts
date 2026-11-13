@@ -26,15 +26,15 @@ function typedLabel(typed: string): { name: string; error: string | null } {
 }
 
 /**
- * Opens the picker for the labels of the row's agent, or with `workspace`
- * of the row's workspace. It lists the labels that the agent or the
+ * Opens the picker for the labels of the row's agent, or of the row's
+ * workspace: then `workspace` holds the workspace's listed rows. It lists the labels that the agent or the
  * workspace has first, then the others `inUse`. The list keeps this order
  * while the picker is open, so a label stays in its place when it turns on
  * or off. A typed name that is no label yet adds the entry that makes it.
  */
 export function editLabels(
   row: Row,
-  workspace: boolean,
+  workspace: readonly Row[] | null,
   inUse: readonly string[],
 ): void {
   const { herdr } = row.agent;
@@ -46,9 +46,19 @@ export function editLabels(
     ? `workspace ${row.workspaceLabel}`
     : `agent ${herdr.pane_id}`;
   const has = workspace ? row.workspaceLabels : row.labels;
-  // An agent cannot drop a label that its workspace gives it, also when it
-  // has the label itself.
-  const given = workspace ? [] : (row.workspace?.labels ?? []);
+  // Nobody takes off a label that a rule gives: for a workspace, a label
+  // that it does not store and that a rule gives each of its agents. And an
+  // agent cannot drop a label that its workspace gives it, also when it has
+  // the label itself.
+  const source = (name: string) => {
+    const stored = row.workspace?.labels.includes(name) ?? false;
+    if (!workspace && stored) return "from the workspace";
+    const byRule = (workspace ?? [row]).every((r) =>
+      r.agent.ruleLabels.includes(name),
+    );
+    return byRule && !stored ? "from a rule" : undefined;
+  };
+  const given = has.filter(source);
   const on = new Set(has);
   const names = [...has, ...inUse.filter((l) => !on.has(l))];
 
@@ -73,10 +83,14 @@ export function editLabels(
     const entries = names.map((name, i) => ({
       label: name,
       checked: on.has(name),
-      detail: given.includes(name) ? "from the workspace" : undefined,
+      detail: given.includes(name) ? source(name) : undefined,
       run: () => {
         if (given.includes(name))
-          echo(`The workspace gives "${name}". Take it off the workspace.`);
+          echo(
+            source(name) === "from a rule"
+              ? `A rule in config.yaml gives "${name}". Change the rule.`
+              : `The workspace gives "${name}". Take it off the workspace.`,
+          );
         else toggle(name);
         show(i);
       },

@@ -136,12 +136,18 @@ export function labelError(name: unknown): string | null {
     : null;
 }
 
-/** The agent's labels in the order of their names: its own and its workspace's. */
+/** The agent's labels in the order of their names: its own, its workspace's, and those that rules give it. */
 export function labelsOf(
   agent: AgentView,
   workspace: WorkspaceView | undefined,
 ): string[] {
-  return [...new Set([...agent.labels, ...(workspace?.labels ?? [])])].sort();
+  return [
+    ...new Set([
+      ...agent.labels,
+      ...agent.ruleLabels,
+      ...(workspace?.labels ?? []),
+    ]),
+  ].sort();
 }
 
 /**

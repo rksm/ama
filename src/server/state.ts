@@ -13,7 +13,7 @@ import type { Tasks } from "../conversation/tasks.ts";
 import type { HerdrAgent, HerdrWorkspace, Snapshot } from "../herdr/client.ts";
 import { labelsOf } from "../view/view.ts";
 import type { ClosedList } from "./closed.ts";
-import { type Config, DEFAULT_CONFIG } from "./config.ts";
+import { type Config, DEFAULT_CONFIG, ruleLabels } from "./config.ts";
 
 /**
  * A sub-agent runs in a tab whose label starts with a tag in brackets whose
@@ -123,6 +123,8 @@ export interface AgentView {
   silenced: boolean;
   /** The agent's own labels, set by hand. Its workspace's labels come on top: labelsOf in view.ts. */
   labels: string[];
+  /** The labels that config.yaml's rules give the agent. Nobody removes them by hand. */
+  ruleLabels: string[];
   /** The question that the blocked agent waits on, from its transcript or its screen. */
   question: PendingQuestion | null;
   /** How full the model's context was after its newest call, from its transcript. */
@@ -542,9 +544,17 @@ export class Store {
   }
 
   setConfig(config: Config, error: string | null): void {
+    const rulesChanged = !Bun.deepEquals(
+      config.labels.rules,
+      this.config.labels.rules,
+    );
     this.config = config;
     this.configError = error;
     this.emit(this.configChange());
+    if (!rulesChanged) return;
+    for (const [id, target] of this.targets) {
+      this.replaceAgents(id, target.polled);
+    }
   }
 
   getSettings(): Settings {
@@ -664,7 +674,9 @@ export class Store {
         old &&
         Bun.deepEquals(old.herdr, herdr) &&
         old.tabLabel === tabLabel &&
-        old.order === order
+        old.order === order &&
+        // A new workspace name or new rules can change them.
+        Bun.deepEquals(old.ruleLabels, this.ruleLabels(id, herdr))
       ) {
         next.set(herdr.pane_id, old);
         continue;
@@ -750,6 +762,7 @@ export class Store {
       manualStatus: this.manualStatuses.get(key) ?? null,
       silenced: this.silences.has(key),
       labels: this.storedLabels.get(key) ?? [],
+      ruleLabels: this.ruleLabels(targetId, herdr),
       question: this.questions.get(key)?.question ?? null,
       context: this.contexts.get(key) ?? null,
       tasks: this.tasks.get(key) ?? null,
@@ -758,6 +771,13 @@ export class Store {
       progress: this.progress.get(key) ?? null,
       error: this.errors.get(key) ?? null,
     };
+  }
+
+  private ruleLabels(targetId: string, herdr: HerdrAgent): string[] {
+    const workspace = this.entry(targetId).workspaces.find(
+      (w) => w.workspace_id === herdr.workspace_id,
+    );
+    return ruleLabels(this.config.labels.rules, herdr.cwd, workspace?.label);
   }
 
   private workspaceViews(targetId: string): WorkspaceView[] {

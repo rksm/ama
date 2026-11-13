@@ -1482,7 +1482,14 @@ const RUN: Run<typeof OVERVIEW> = {
     const agent = selectedAgent();
     const row = agent ?? selectedWorkspaceHeader();
     if (!row) return echo("Select an agent or a workspace header first");
-    editLabels(row, !agent, labelsInUse());
+    const inWorkspace = (r: Row) =>
+      r.target.id === row.target.id &&
+      r.agent.herdr.workspace_id === row.agent.herdr.workspace_id;
+    editLabels(
+      row,
+      agent ? null : listedRows.filter(inWorkspace),
+      labelsInUse(),
+    );
   },
   "new-agent": () => {
     const row = selectedAgent() ?? selectedWorkspaceHeader();

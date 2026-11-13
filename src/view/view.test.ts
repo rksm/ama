@@ -49,6 +49,7 @@ function agent(
     manualStatus: null,
     silenced: false,
     labels: [],
+    ruleLabels: [],
     question: null,
     context: null,
     tasks: null,
@@ -674,7 +675,9 @@ function labeled(): State {
   const storm = s.targets[0] as TargetView;
   storm.workspaces = [ws("w1", "alpha", ["herdr"]), ws("w2", "beta")];
   for (const a of storm.agents) {
-    if (a.herdr.pane_id !== "w1:p2") a.labels = ["urgent"];
+    // A rule's label counts like the agent's own.
+    if (a.herdr.pane_id === "w1:p1") a.ruleLabels = ["urgent"];
+    if (a.herdr.pane_id === "w2:p1") a.labels = ["urgent"];
   }
   return s;
 }
