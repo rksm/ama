@@ -119,6 +119,11 @@ export interface Config {
   /** Who opens a link to another site. The dashboard's own links stay in the browser. */
   openLinks: (typeof LINK_OPENERS)[number];
   /**
+   * Whether "/" shows the overview's filters of its own tab, or those that
+   * any tab of the browser saved last (see main.ts).
+   */
+  filtersPerTab: boolean;
+  /**
    * The automatic summaries: whether their switch is on when the server
    * starts, and their times in seconds. See src/server/auto.ts.
    */
@@ -160,6 +165,7 @@ export const DEFAULT_CONFIG: Config = {
   fileOpener: "desktop",
   blockViewer: "desktop",
   openLinks: "browser",
+  filtersPerTab: true,
   autoSummaries: { onAtStart: false, delay: 30, lineQuiet: 300, lineMax: 1800 },
   completion: DEFAULT_COMPLETION,
   keys: { overview: {}, conversation: {}, closed: {}, palette: {} },
@@ -230,6 +236,9 @@ export function parseConfig(text: string): Config {
         problems.push(
           `open-links must be ${LINK_OPENERS.join(" or ")}, not ${JSON.stringify(value)}`,
         );
+    } else if (key === "filters-per-tab") {
+      if (typeof value === "boolean") config.filtersPerTab = value;
+      else problems.push("filters-per-tab must be true or false");
     } else if (key === "auto-summaries") {
       config.autoSummaries = parseAutoSummaries(value, problems);
     } else if (key === "completion") {
