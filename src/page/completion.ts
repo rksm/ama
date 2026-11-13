@@ -42,7 +42,7 @@ export interface CompletionSettings {
   minWordLength: number;
   /** The fewest characters typed after a backtick before a symbol's ghost text shows. */
   minSymbolLength: number;
-  /** The fewest characters that ghost text adds, the closing backtick not counted. */
+  /** The fewest characters that ghost text adds when it shows up, the closing backtick not counted. */
   minGhostLength: number;
 }
 
@@ -378,8 +378,8 @@ export function createCompletion(options: {
    * only there, so a move of the cursor hides it until Robert types again.
    */
   let typedTo = -1;
-  /** The ghost text on screen, which accept-word puts in. */
-  let drawn: string | null = null;
+  /** The ghost text on screen and where it starts, at the cursor. accept-word puts it in. */
+  let drawn: { at: number; text: string } | null = null;
   /** The uses of the messages' words, kept while the messages stay the same. */
   let read: { texts: readonly string[]; uses: Use[] } = { texts: [], uses: [] };
 
@@ -603,12 +603,13 @@ export function createCompletion(options: {
     acceptGhost() {
       const cursor = box.selectionStart;
       // The text on screen, while the cursor stays where it was drawn.
-      const shows = cursor === typedTo && cursor === box.selectionEnd;
+      const shows = drawn?.at === cursor && cursor === box.selectionEnd;
       if (drawn === null || !shows) return false;
-      document.execCommand("insertText", false, drawn);
+      document.execCommand("insertText", false, drawn.text);
       return true;
     },
     drawGhost() {
+      const before = drawn;
       hideGhost();
       const cursor = box.selectionStart;
       // A move of the cursor ends the typing that ghost text follows.
@@ -619,8 +620,25 @@ export function createCompletion(options: {
         document.activeElement === box &&
         typedTo !== -1;
       if (!shows) return;
-      const spot = wordAt(box.value, cursor);
-      const rest = ghostText(box.value, cursor, uses(spot), settings());
+      // Ghost text stays while Robert types it on, also once its rest is
+      // shorter than min-ghost-length, as Copilot's does. A redraw without
+      // typing, as OverType's after the cursor settled, keeps it as it is.
+      const typedOn =
+        before !== null &&
+        cursor === before.at + 1 &&
+        box.value[before.at] === before.text[0] &&
+        before.text.length > 1;
+      const rest =
+        before?.at === cursor
+          ? before.text
+          : typedOn
+            ? before.text.slice(1)
+            : ghostText(
+                box.value,
+                cursor,
+                uses(wordAt(box.value, cursor)),
+                settings(),
+              );
       if (rest === null) return;
       // The layer repeats the box's text up to the cursor unseen, as the
       // textarea lays it out, so the ghost text starts at the cursor. It
@@ -638,7 +656,7 @@ export function createCompletion(options: {
       shown.className = "ghost";
       shown.textContent = rest;
       layer.append(shown);
-      if (layer.offsetHeight === height) drawn = rest;
+      if (layer.offsetHeight === height) drawn = { at: cursor, text: rest };
       else layer.remove();
     },
   };

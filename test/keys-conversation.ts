@@ -635,6 +635,12 @@ test("ghost text offers the rest of a word of the conversation, TAB puts it in, 
   })()`);
   expect(Math.abs(gap[0] ?? 9)).toBeLessThan(1);
   expect(Math.abs(gap[1] ?? 9)).toBeLessThan(2);
+  // Typed on, it stays, though less than min-ghost-length is left of it,
+  // also after OverType's redraw once the cursor settled.
+  await type("m");
+  await showsGhost("pt");
+  await Bun.sleep(100);
+  expect(await ghost()).toBe("pt");
   await press("TAB");
   expect(await prompt()).toBe("about `test-changes` prompt");
   // C-M-i lists the words that hold the typed letters, and typing narrows it.

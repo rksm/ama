@@ -143,8 +143,9 @@ completion:
   # The fewest characters that you type after a backtick before a symbol's
   # ghost text shows. With 0, a backtick alone shows the newest symbol.
   min-symbol-length: 1
-  # The fewest characters that ghost text adds, the closing backtick not
-  # counted, so that short words do not flicker in and out.
+  # The fewest characters that ghost text adds when it shows up, the closing
+  # backtick not counted, so that short words do not flicker in. Once it
+  # shows, it stays while you type it on.
   min-ghost-length: 3
 
 # A command that the server runs after f focused an agent in Herdr. It gets
