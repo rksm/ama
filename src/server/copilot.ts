@@ -69,6 +69,13 @@ export async function suggest(
   }
 }
 
+/** Handles POST /api/copilot/restart, the page's copilot-restart. The caller has checked the request. */
+export function restart(req: Request): Response {
+  if (req.method !== "POST") return errorResponse(405, "use POST");
+  stopCopilot();
+  return Response.json({});
+}
+
 /** A position in a document, as the language server protocol counts it: in UTF-16 units, as a string's indexes. */
 interface Position {
   line: number;
@@ -191,9 +198,14 @@ export const askCopilot: CopilotAsker = async (input, command, signal) => {
   }
 };
 
-/** Stops the language server, when the dashboard stops. */
+/**
+ * Stops the language server, when the dashboard stops and for
+ * copilot-restart. It forgets a failed setup too, so the next request
+ * starts the program again at once.
+ */
 export function stopCopilot(): void {
   running?.stop();
+  failure = null;
 }
 
 /** Starts the language server and speaks JSON-RPC with it over its stdin and stdout. */

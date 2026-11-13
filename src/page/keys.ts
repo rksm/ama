@@ -216,6 +216,11 @@ export const COPILOT = [
     label: "Turn Copilot's suggestions on or off for this browser",
     keys: [],
   },
+  {
+    name: "copilot-restart",
+    label: "Restart Copilot's language server",
+    keys: [],
+  },
 ] as const;
 
 /**

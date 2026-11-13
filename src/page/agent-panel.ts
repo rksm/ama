@@ -1744,6 +1744,16 @@ export function createAgentPanel(options: {
       "copilot-previous-completion": () => whileShown(copilot.cycle(-1)),
       "copilot-complete": () => void copilot.complete(),
       "copilot-mode": () => void copilot.toggle(),
+      "copilot-restart": () => {
+        copilot.dismiss();
+        void post("/api/copilot/restart", {}).then((error) =>
+          echo(
+            error
+              ? `Copilot: ${error}`
+              : "Stopped Copilot's language server. The next suggestion starts it again",
+          ),
+        );
+      },
     },
     setMaxHeight(percent) {
       maxHeight = percent;

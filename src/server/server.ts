@@ -54,6 +54,7 @@ import {
 import {
   askCopilot,
   type CopilotAsker,
+  restart,
   stopCopilot,
   suggest,
 } from "./copilot.ts";
@@ -409,6 +410,10 @@ export function serve(options: ServeOptions): Server<undefined> {
           ? (checkAction(req) ??
             handleNewSnippet(req, options.snippetsDir, editor))
           : Response.json({ snippets: store.getSnippets() })),
+      "/api/copilot/restart": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        restart(req),
       "/api/copilot": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??

@@ -53,11 +53,14 @@ const ask = (command: string[], draft: string, signal?: AbortSignal) =>
     signal ?? new AbortController().signal,
   );
 
-test("One language server answers the requests, and another command starts another", async () => {
+test("One language server answers the requests, and a restart or another command starts another", async () => {
   const first = standIn("first");
   expect(await ask(first.command, "Please")).toEqual([" done"]);
   expect(await ask(first.command, "Ünï\nnext")).toEqual([" done"]);
   expect(first.lines()).toEqual(["start"]);
+  stopCopilot();
+  expect(await ask(first.command, "again")).toEqual([" done"]);
+  expect(first.lines()).toEqual(["start", "start"]);
   const second = standIn("second");
   expect(await ask(second.command, "x")).toEqual([" done"]);
   expect(second.lines()).toEqual(["start"]);
@@ -81,6 +84,10 @@ test("A failed setup fails the next requests at once, without another start", as
   await expect(ask(server.command, "x")).rejects.toThrow("not signed in");
   await Bun.sleep(50);
   expect(server.lines()).toEqual(["start"]);
+  // copilot-restart forgets the failure, so the next request starts again.
+  stopCopilot();
+  await expect(ask(server.command, "x")).rejects.toThrow("not signed in");
+  expect(server.lines()).toEqual(["start", "start"]);
   await expect(ask(["/no/such/copilot"], "x")).rejects.toThrow("ENOENT");
 });
 
