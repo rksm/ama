@@ -8,7 +8,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseSnippet, type Snippet } from "../view/snippets.ts";
 
-/** The folder's snippets, by name, and the problem of each file that was skipped. */
+/** The folder's snippets, by name, and the problem of each file that was skipped, as a sentence without its period. */
 export interface Snippets {
   snippets: Snippet[];
   problems: string[];
@@ -20,7 +20,8 @@ export function snippetsDir(configFile: string): string {
 }
 
 /**
- * The folder's snippet files with their sizes and change times, by name. A
+ * The folder's snippet files, by name, each with a stamp that changes when
+ * the file does: its size and its times, or why it cannot be read. A
  * missing folder has none. Subfolders are left out, and so are hidden files
  * and the files that Emacs keeps next to an edited one, such as "rv~",
  * "#rv#", and ".#rv".
@@ -37,11 +38,18 @@ function snippetFiles(dir: string): { name: string; stamp: string }[] {
     .filter((name) => !/^[.#]|~$/.test(name))
     .sort()
     .flatMap((name) => {
-      // A file can go away between the two reads, as on an editor's save.
-      const stat = statSync(join(dir, name), { throwIfNoEntry: false });
-      return stat?.isFile()
-        ? [{ name, stamp: `${stat.size} ${stat.mtimeMs}` }]
-        : [];
+      try {
+        // A file can go away between the two reads, as on an editor's save.
+        const stat = statSync(join(dir, name), { throwIfNoEntry: false });
+        // The ctime also changes with the file's mode, which can make it
+        // readable.
+        return stat?.isFile()
+          ? [{ name, stamp: `${stat.size} ${stat.mtimeMs} ${stat.ctimeMs}` }]
+          : [];
+      } catch (err) {
+        // Such as a link that leads nowhere. The read then reports it.
+        return [{ name, stamp: String(err) }];
+      }
     });
 }
 
@@ -54,7 +62,8 @@ export function readSnippets(dir: string): Snippets {
     try {
       snippets.push(parseSnippet(name, readFileSync(file, "utf8")));
     } catch (err) {
-      problems.push(`${file}: ${err instanceof Error ? err.message : err}`);
+      const why = err instanceof Error ? err.message : err;
+      problems.push(`${file}: ${why}. The dashboard skips this snippet`);
     }
   }
   snippets.sort((a, b) => a.name.localeCompare(b.name));
@@ -81,7 +90,8 @@ export function watchSnippets(
       seen = now;
       apply(readSnippets(dir));
     } catch (err) {
-      const problem = `${dir}: ${err instanceof Error ? err.message : err}`;
+      const why = err instanceof Error ? err.message : err;
+      const problem = `${dir}: ${why}. The dashboard has no snippets`;
       if (problem === seen) return;
       seen = problem;
       console.error(problem);

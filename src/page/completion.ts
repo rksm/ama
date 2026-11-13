@@ -586,8 +586,15 @@ export function createCompletion(options: {
     if (!spot) return close();
     const plain = !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
     const some = shown.length > 0;
+    // In a snippet's fields, ESC and C-g end the snippet, and TAB moves to
+    // the next field (snippets.ts): the list closes and leaves them the
+    // key. Only a list of a field's values keeps TAB, for the pick.
+    const inFields = options.fields.active();
+    const quits = e.key === "Escape" || isCtrl(e, "g");
+    const moves = e.key === "Tab" && plain && spot.source !== "choices";
+    if (inFields && (quits || moves)) return close();
     let handled = true;
-    if (e.key === "Escape" || isCtrl(e, "g")) close();
+    if (quits) close();
     else if (!some) handled = false;
     else if (e.key === "ArrowDown" || isCtrl(e, "n")) select(selected + 1);
     else if (e.key === "ArrowUp" || isCtrl(e, "p")) select(selected - 1);

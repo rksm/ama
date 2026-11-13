@@ -55,7 +55,9 @@ The body takes only these forms. Nested fields, variables, transforms, and Elisp
 
 A field with values shows them in a list. Type letters to narrow the list. =TAB= or =RET= puts the selected value in and moves on. You can also type a text that is not in the list.
 
-=ESC= or =C-g= ends the snippet at once and keeps its text. =RET= sends the prompt as always, with each default that you did not replace.
+=ESC= or =C-g= ends the snippet at once and keeps its text. =RET= sends the prompt as always, with each default that you did not replace. While a list shows, =RET= picks from the list instead.
+
+An undo of what you typed in a field keeps the snippet. With mirrors, an undo first takes back the mirror's text, and that ends the snippet.
 
 When two snippets have the same key, =TAB= lists them, and you pick one.
 
@@ -72,6 +74,16 @@ keys:
 * When a snippet does not load
 
 The overview shows a banner for each file that the server skipped. The banner names the file, the line, and the problem. Fix the file, and the banner goes away.
+
+The server skips a file for these problems:
+
+- The key holds a space.
+- A default holds another field, such as ~${1:in ${2:this file}}~.
+- A default or a list of values has no end, or a value is empty.
+- ~${~ and a number go on with something other than ~}~, ~:~, or ~|~, such as ~${1st}~. Write ~\${1st}~ for that text.
+- One number has two defaults.
+- ~$0~ comes twice, or has a default.
+- The server cannot read the file.
 
 A key that starts with =/=, =$=, or =@= competes with the completion of commands and files. =TAB= expands such a key only when no command or file matches it.
 

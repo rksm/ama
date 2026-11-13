@@ -40,8 +40,20 @@ test("a file without a header is all body, named after the file", () => {
   });
 });
 
-test("a key with a space is an error", () => {
-  expect(() => parseSnippet("f", "# key: a b\n# --\nx")).toThrow("space");
+test("a key with a space is an error that names its line", () => {
+  expect(() => parseSnippet("f", "# name: n\n# key: a b\n# --\nx")).toThrow(
+    'line 2: the key "a b" holds a space',
+  );
+});
+
+test("a file with CRLF line ends parses as one with LF", () => {
+  expect(
+    parseSnippet("f", "# key: rv\r\n# --\r\nReview ${1:x}\r\nnow\r\n"),
+  ).toEqual({
+    name: "f",
+    key: "rv",
+    body: ["Review ", place(1, "x"), "\nnow"],
+  });
 });
 
 test("the body holds fields, defaults, values, and the exit", () => {
@@ -101,7 +113,11 @@ test("a broken body names the problem and its line in the file", () => {
   expect(problem("${1:open")).toContain(
     "line 4: the default of ${1:…} has no end",
   );
-  expect(problem("${1|a,b}")).toContain("has no end");
+  // A place without its end names the line where it starts.
+  expect(problem("${1:open\nmore\ntext")).toContain("line 4: the default");
+  expect(problem("ok\n${1|a,b}\nmore")).toContain(
+    "line 5: the values of ${1|…|} has no end",
+  );
   expect(problem("${1|a,|}")).toContain("needs values");
   expect(problem("${1|a|b}")).toContain("must end with |}");
   expect(problem("${1 x}")).toContain("must go on with");

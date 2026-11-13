@@ -1,7 +1,7 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: a snippet writes its fields as ${1:default}
 
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rename, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -26,13 +26,18 @@ test("the folder's files are the snippets, by name, without Emacs's side files a
     for (const side of ["rv~", "#rv#", ".hidden"])
       await Bun.write(join(dir, side), "side file");
     await Bun.write(join(dir, "group", "inner"), "in a subfolder");
+    // A link that leads nowhere is no file. One that loops is a problem of
+    // its own, and the other snippets load.
+    await symlink(join(dir, "gone"), join(dir, "dangling"));
+    await symlink(join(dir, "loop"), join(dir, "loop"));
     const { snippets, problems } = readSnippets(dir);
     expect(snippets.map((s) => [s.name, s.key])).toEqual([
       ["Review", "rv"],
       ["ship", null],
     ]);
     expect(problems).toEqual([
-      `${join(dir, "bad")}: line 2: the default of \${1:…} has no end`,
+      `${join(dir, "bad")}: line 2: the default of \${1:…} has no end. The dashboard skips this snippet`,
+      expect.stringMatching(/\/loop: ELOOP.*The dashboard skips this snippet$/),
     ]);
     expect(readSnippets(join(dir, "missing"))).toEqual({
       snippets: [],
@@ -70,6 +75,19 @@ test("the watch reads the folder at once and again after each change", async () 
     await Bun.write(join(dir, "one"), "${1|a,|}");
     await until(() => seen.at(-1)?.problems.length === 1);
     expect(seen.at(-1)?.snippets).toEqual([]);
+
+    // A file that becomes readable loads, though its text did not change.
+    await Bun.write(join(dir, "one"), "locked");
+    await chmod(join(dir, "one"), 0o000);
+    await until(() => seen.at(-1)?.problems[0]?.includes("EACCES") ?? false);
+    await chmod(join(dir, "one"), 0o644);
+    await until(() => names()?.[0] === "one");
+    expect(seen.at(-1)).toEqual({
+      snippets: [{ name: "one", key: null, body: ["locked"] }],
+      problems: [],
+    });
+    await Bun.write(join(dir, "one"), "${1|a,|}");
+    await until(() => seen.at(-1)?.problems.length === 1);
 
     // Nothing changed, so nothing is read again.
     const reads = seen.length;

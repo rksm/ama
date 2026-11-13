@@ -29,6 +29,8 @@ export interface SnippetFields {
   next(): void;
   /** Ends the snippet and keeps its text. */
   end(): void;
+  /** Whether a snippet's fields are active. */
+  active(): boolean;
   /** The current field's place and values, when it offers values. */
   choice(): { start: number; end: number; values: string[] } | null;
   /** Whether an input event comes from a mirror that takes its field's text. */
@@ -149,8 +151,8 @@ export function createSnippetFields(options: {
       resize(stops, i, value.length - (stop.end - stop.start));
     }
     syncing = false;
-    // A box that refused a mirror's edit, such as a read-only one, leaves
-    // the stops off their text.
+    // A mirror's edit that the browser refused leaves the stops off their
+    // text.
     const fits = stops.every(
       (stop) => box.value.slice(stop.start, stop.end) === fieldText(stop),
     );
@@ -206,6 +208,7 @@ export function createSnippetFields(options: {
       if (current() && active) go(active.at + 1);
     },
     end,
+    active: () => current() !== undefined,
     choice() {
       const stop = current();
       return stop?.choices

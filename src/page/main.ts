@@ -115,7 +115,7 @@ const targets = new Map<
 let serverDown = false;
 /** Why the server refused config.yaml, if it did. */
 let configError: string | null = null;
-/** The problem of each snippet file that the server skipped. */
+/** The problem of each snippet file that the server skipped, as the server words it. */
 let snippetProblems: string[] = [];
 
 function apply(change: Change): void {
@@ -506,9 +506,7 @@ function headerHtml(): { sub: string; banners: string } {
     );
   }
   for (const problem of snippetProblems) {
-    banners.push(
-      `<div class="banner"><span>${esc(problem)}. The dashboard skips this snippet.</span></div>`,
-    );
+    banners.push(`<div class="banner"><span>${esc(problem)}.</span></div>`);
   }
   if (hidden) {
     banners.push(

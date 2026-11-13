@@ -708,11 +708,16 @@ test("TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirr
   );
   writeFileSync(join(dir, "ship"), "# key: sh\n# --\nCommit and push.");
   writeFileSync(join(dir, "ship-pr"), "# key: sh\n# --\nOpen a `PR` for $1.");
+  writeFileSync(
+    join(dir, "echo"),
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a snippet writes its fields as ${1:default}
+    "# key: ec\n# --\n$1 and ${1:x}, then ${2:y}",
+  );
   writeFileSync(join(dir, "broken"), "${1:open");
   await waitFor(
     () =>
       js<boolean>(
-        `fetch("/api/snippets").then((r) => r.json()).then((j) => j.snippets.length === 3)`,
+        `fetch("/api/snippets").then((r) => r.json()).then((j) => j.snippets.length === 4)`,
       ),
     "the server to read the snippets",
   );
@@ -822,6 +827,43 @@ test("TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirr
   expect(await js<boolean>(`document.activeElement.matches("${box}")`)).toBe(
     true,
   );
+  // In a field with values, the first ESC ends the snippet too, and closes the list.
+  await clear();
+  await type("rv");
+  await press("TAB");
+  await press("TAB");
+  expect(await values()).toEqual(["codex", "claude", "grok"]);
+  await press("ESC");
+  await nextFrames();
+  expect(await marks()).toEqual([]);
+  expect(await values()).toEqual([]);
+  expect(await js<boolean>(`document.activeElement.matches("${box}")`)).toBe(
+    true,
+  );
+  // A mirror before its field follows too, and the cursor stays in the field.
+  await clear();
+  await type("ec");
+  await press("TAB");
+  expect(await selection()).toBe("x and [x], then y");
+  await type("/co");
+  expect(await selection()).toBe("/co and /co[], then y");
+  // TAB moves on, though the list of commands shows for the field's text.
+  expect(await values()).toEqual(["/compact", "/autocompact"]);
+  await press("TAB");
+  expect(await selection()).toBe("/co and /co, then [y]");
+  expect(await values()).toEqual([]);
+  // An undo in a field keeps the snippet. An undo of a mirror's edit ends it.
+  await type("ab");
+  await js(`document.execCommand("undo")`);
+  await nextFrames();
+  expect(await prompt()).toBe("/co and /co, then a");
+  expect((await marks()).length).toBe(3);
+  await press("S-TAB");
+  await type("z");
+  expect(await prompt()).toBe("z and z, then a");
+  await js(`document.execCommand("undo")`);
+  await nextFrames();
+  expect(await marks()).toEqual([]);
   // An edit outside the fields ends it too.
   await clear();
   await type("rv");
@@ -863,6 +905,7 @@ test("TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirr
     `document.getElementById("palette-input").placeholder === "Insert a snippet"`,
   );
   expect((await entries()).map(([name]) => name)).toEqual([
+    "echo",
     "Review",
     "ship",
     "ship-pr",

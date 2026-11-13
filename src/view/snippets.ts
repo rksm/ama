@@ -54,20 +54,22 @@ export interface Stop {
  * its line.
  */
 export function parseSnippet(fileName: string, text: string): Snippet {
-  const lines = text.split("\n");
+  // A textarea holds no "\r", so a file with such line ends would not fit
+  // the box's text.
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
   const rule = lines.findIndex((line) => /^# --\s*$/.test(line));
   let name = fileName;
   let key: string | null = null;
-  for (const line of lines.slice(0, Math.max(rule, 0))) {
+  for (const [i, line] of lines.slice(0, Math.max(rule, 0)).entries()) {
     const [, field, value = ""] =
       /^#\s*(name|key)\s*:\s*(.*?)\s*$/.exec(line) ?? [];
     if (field === "name" && value) name = value;
     if (field === "key" && value) key = value;
+    if (field === "key" && /\s/.test(value))
+      throw new Error(
+        `line ${i + 1}: the key ${JSON.stringify(value)} holds a space, so TAB could never expand it`,
+      );
   }
-  if (key !== null && /\s/.test(key))
-    throw new Error(
-      `the key ${JSON.stringify(key)} holds a space, so TAB could never expand it`,
-    );
   const body = lines
     .slice(rule + 1)
     .join("\n")
@@ -75,23 +77,28 @@ export function parseSnippet(fileName: string, text: string): Snippet {
   return { name, key, body: parseBody(body, rule + 2) };
 }
 
-/** A place as the body writes it. `defines` says that it has a default or values, which makes it the field. */
-type Written = Place & { defines: boolean; line: number };
+/**
+ * A place as the body writes it. `defines` says that it has a default or
+ * values, which makes it the field. `at` is where it starts in the body.
+ */
+type Written = Place & { defines: boolean; at: number };
 
 /** The body's text and places. `firstLine` is the body's first line in the file, for the errors. */
 function parseBody(body: string, firstLine: number): (string | Place)[] {
   const parts: (string | Written)[] = [];
   let i = 0;
-  const line = () => firstLine + body.slice(0, i).split("\n").length - 1;
-  const fail = (problem: string, at = line()): never => {
-    throw new Error(`line ${at}: ${problem}`);
+  /** Throws the problem of the place that starts at `at` in the body, with its line in the file. */
+  const fail = (problem: string, at: number): never => {
+    const line = firstLine + body.slice(0, at).split("\n").length - 1;
+    throw new Error(`line ${line}: ${problem}`);
   };
   /**
    * Reads text from i up to an unescaped character of `ends`, and leaves i
    * on it. A backslash before "$", a backslash, or a character of `ends`
-   * gives that character. Another field in the text is an error.
+   * gives that character. Another field in the text is an error. `what`
+   * names the text for the errors, and `at` is where its place starts.
    */
-  const until = (ends: string, what: string): string => {
+  const until = (ends: string, what: string, at: number): string => {
     let text = "";
     for (; i < body.length; i++) {
       const [c = "", next = ""] = [body[i], body[i + 1]];
@@ -100,10 +107,13 @@ function parseBody(body: string, firstLine: number): (string | Place)[] {
         i++;
       } else if (ends.includes(c)) return text;
       else if (c === "$" && /^(\d|\{\d)/.test(body.slice(i + 1)))
-        fail(`${what} cannot hold another field. Write \\$ for a dollar sign`);
+        fail(
+          `${what} cannot hold another field. Write \\$ for a dollar sign`,
+          i,
+        );
       else text += c;
     }
-    return fail(`${what} has no end`);
+    return fail(`${what} has no end`, at);
   };
   const add = (text: string) => {
     if (typeof parts.at(-1) === "string") parts[parts.length - 1] += text;
@@ -127,7 +137,7 @@ function parseBody(body: string, firstLine: number): (string | Place)[] {
         mirror: false,
         choices: null,
         defines: false,
-        line: line(),
+        at: i,
       };
       i += digits.length + (braced ? 2 : 1);
       if (braced) {
@@ -135,23 +145,26 @@ function parseBody(body: string, firstLine: number): (string | Place)[] {
         const field = `\${${digits}`;
         if (kind === ":") {
           i++;
-          place.text = until("}", `the default of ${field}:…}`);
+          place.text = until("}", `the default of ${field}:…}`, place.at);
           place.defines = true;
         } else if (kind === "|") {
           const values: string[] = [];
           do {
             i++;
-            values.push(until(",|", `the values of ${field}|…|}`));
+            values.push(until(",|", `the values of ${field}|…|}`, place.at));
           } while (body[i] === ",");
           i++;
-          if (body[i] !== "}") fail(`${field}|…| must end with |}`);
+          if (body[i] !== "}") fail(`${field}|…| must end with |}`, place.at);
           if (values.some((value) => !value))
-            fail(`${field}|…|} needs values, such as ${field}|yes,no|}`);
+            fail(
+              `${field}|…|} needs values, such as ${field}|yes,no|}`,
+              place.at,
+            );
           place.choices = values;
           place.text = values[0] ?? "";
           place.defines = true;
         } else if (kind !== "}") {
-          fail(`${field} must go on with }, :, or |`);
+          fail(`${field} must go on with }, :, or |`, place.at);
         }
         i++;
       }
@@ -165,9 +178,9 @@ function parseBody(body: string, firstLine: number): (string | Place)[] {
     if (typeof part === "string") continue;
     const field = fields.get(part.n);
     if (part.n === 0 && (field || part.defines))
-      fail("$0 is where the cursor ends, once, without a default", part.line);
+      fail("$0 is where the cursor ends, once, without a default", part.at);
     if (field?.defines && part.defines)
-      fail(`field ${part.n} has two defaults`, part.line);
+      fail(`field ${part.n} has two defaults`, part.at);
     if (!field || part.defines) fields.set(part.n, part);
   }
   return parts.map((part) => {

@@ -1170,7 +1170,6 @@ test("an agent's Silence button hides it, and Unsilence all brings it back", asy
   await until(`!!document.querySelector('${rowOf(pane.closable)}')`);
 });
 
-// Only asks: a confirmed cleanup would prompt the stand-in and call Codex.
 test("l labels an agent and a workspace, the chips and t l filter by label, and the palette renames and removes a label", async () => {
   const entries = () =>
     js<string[]>(
@@ -1301,6 +1300,7 @@ test("l labels an agent and a workspace, the chips and t l filter by label, and 
     await js<boolean>(`document.getElementById("label-chips").hidden`),
   ).toBe(true);
   expect(await chips("#rows .label-chip")).toEqual([]);
+});
 
 test("a snippet file that does not parse shows in a banner, until it is fixed", async () => {
   const dir = join(session.dir, "snippets");
@@ -1320,6 +1320,7 @@ test("a snippet file that does not parse shows in a banner, until it is fixed", 
   rmSync(dir, { recursive: true });
 });
 
+// Only asks: a confirmed cleanup would prompt the stand-in and call Codex.
 test("K asks before it cleans up and closes an agent, and n cancels", async () => {
   await select(agentKey(pane.closable));
   await press("K");
