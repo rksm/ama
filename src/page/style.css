@@ -255,6 +255,11 @@ input[type="search"] {
   opacity: 1;
   border-color: currentColor;
 }
+/* A label chip that hides the agents with its label. */
+.chip.excluded {
+  border-style: dashed;
+  text-decoration: line-through;
+}
 label.check {
   display: flex;
   align-items: center;
@@ -1307,6 +1312,12 @@ kbd {
 }
 #palette-list li[aria-checked="true"]::before {
   visibility: visible;
+}
+/* A label that the filter by label excludes. The minus is as wide as the check mark. */
+#palette-list li[data-excluded]::before {
+  content: "−";
+  display: inline-block;
+  width: 1ch;
 }
 /* A prompt of the prompt search can be long: its first three lines show. */
 #palette-list .label {

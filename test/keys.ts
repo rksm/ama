@@ -1202,7 +1202,7 @@ test("an agent's Silence button hides it, and Unsilence all brings it back", asy
 test("l labels an agent and a workspace, the chips and t l filter by label, and the palette renames and removes a label", async () => {
   const entries = () =>
     js<string[]>(
-      `[...document.querySelectorAll("#palette-list li")].map((li) => (li.ariaChecked === "true" ? "✓ " : "") + li.textContent)`,
+      `[...document.querySelectorAll("#palette-list li")].map((li) => ("excluded" in li.dataset ? "− " : li.ariaChecked === "true" ? "✓ " : "") + li.textContent)`,
     );
   const chips = (selector: string) =>
     js<string[]>(
@@ -1264,6 +1264,15 @@ test("l labels an agent and a workspace, the chips and t l filter by label, and 
   );
   expect(await agentPanes()).toEqual([pane.idle]);
   expect(await js<string>("location.search")).toBe("?show=all&label=urgent");
+  // A second click hides the agents with the label, and a third turns the chip off.
+  await js(
+    `document.querySelector('#label-chips [data-label="urgent"]').click()`,
+  );
+  expect((await agentPanes()).sort()).toEqual(
+    [pane.blocked, pane.other, pane.closable].sort(),
+  );
+  expect(await js<string>("location.search")).toBe("?show=all&label=%21urgent");
+  expect(await chips("#label-chips .excluded")).toEqual(["−urgent 1"]);
   await js(
     `document.querySelector('#label-chips [data-label="urgent"]').click()`,
   );
@@ -1281,6 +1290,23 @@ test("l labels an agent and a workspace, the chips and t l filter by label, and 
   await press("ESC");
   await press("t l");
   await press("RET");
+  expect(await entries()).toEqual([
+    "✓ front · 2",
+    "urgent · 1",
+    "No label · 2",
+  ]);
+  // M-RET hides the agents with a label, and turns that off again.
+  await type("urg");
+  await press("M-RET");
+  expect(await isOpen("palette")).toBe(true);
+  expect(await entries()).toEqual([
+    "✓ front · 2",
+    "− urgent · 1",
+    "No label · 2",
+  ]);
+  expect(await agentPanes()).toEqual([pane.blocked]);
+  await type("urg");
+  await press("M-RET");
   expect(await entries()).toEqual([
     "✓ front · 2",
     "urgent · 1",

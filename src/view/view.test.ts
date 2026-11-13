@@ -351,13 +351,13 @@ test("query parameters round-trip, and only the statuses always show", () => {
     search: "pr 12",
     hideStale: true,
     unreadOnly: true,
-    labels: ["herdr", "urgent"],
+    labels: ["!urgent", "herdr"],
     sort: "status",
     group: "none",
   };
   const query = filtersQuery(filters);
   expect(query).toBe(
-    "show=you&machine=storm&workspace=storm%3Aw1&search=pr+12&stale=hide&unread=only&label=herdr%2Curgent&sort=status&group=none",
+    "show=you&machine=storm&workspace=storm%3Aw1&search=pr+12&stale=hide&unread=only&label=%21urgent%2Cherdr&sort=status&group=none",
   );
   expect(parseFilters(new URLSearchParams(query))).toEqual({
     filters: { ...filters, statuses: ["blocked", "needs_you"] },
@@ -709,9 +709,15 @@ test("an agent has its own labels and its workspace's, and the filter wants all 
     errors: [],
   });
   expect(panes(s, "label=gone")).toEqual([]);
+  // "!" before a label shows the agents without it, and "!none" those with a label.
+  expect(panes(s, "label=!urgent")).toEqual(["agent-1:w1:p1", "storm:w1:p2"]);
+  expect(panes(s, "label=herdr,!urgent")).toEqual(["storm:w1:p2"]);
+  expect(panes(s, "label=!herdr,!none")).toEqual(["storm:w2:p1"]);
+  expect(panes(s, "label=none,!urgent")).toEqual(["agent-1:w1:p1"]);
+  expect(panes(s, "label=!gone")).toHaveLength(4);
   // The search finds labels.
   expect(panes(s, "search=URGENT")).toEqual(["storm:w1:p1", "storm:w2:p1"]);
-  expect(countLabels(view.rows, ["gone", "none"])).toEqual({
+  expect(countLabels(view.rows, ["!gone", "none"])).toEqual({
     labels: [
       ["gone", 0],
       ["herdr", 2],
@@ -767,7 +773,13 @@ test('a label name is lowercase, short, and not the filter\'s "none"', () => {
   ]) {
     expect([name, typeof labelError(name)]).toEqual([name, "string"]);
   }
-  for (const query of ["label=Urgent", "label=none,herdr"]) {
+  for (const query of [
+    "label=Urgent",
+    "label=!Urgent",
+    "label=none,herdr",
+    "label=urgent,!urgent",
+    "label=none,!none",
+  ]) {
     const { filters, errors } = parseFilters(new URLSearchParams(query));
     expect([query, errors.length, filters.labels]).toEqual([query, 1, []]);
   }

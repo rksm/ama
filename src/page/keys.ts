@@ -812,6 +812,11 @@ export const PALETTE = [
       { name: "last-entry", label: "Last entry", keys: ["M->"] },
       { name: "run-entry", label: "Run the entry", keys: ["RET"] },
       {
+        name: "exclude-entry",
+        label: "In the filter by label: hide the agents with the entry's label",
+        keys: ["M-RET"],
+      },
+      {
         name: "close-palette",
         label: "Close the palette",
         keys: ["C-g", "ESC"],

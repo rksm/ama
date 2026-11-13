@@ -34,6 +34,7 @@ Verified by the test:
 | Firefox, shortcuts permission 2    | almost every =C-= and =M-= combination                                                       |
 
 - In both browsers, the page gets every other tested key first. When it calls =preventDefault()=, the browser does nothing. That covers =C-l=, =C-k=, =C-f=, =C-g=, =C-h=, =C-p=, =C-s=, =C-u=, =C-v=, =C-x=, all =M-= letters (Firefox's menu keys =M-f=, =M-e=, =M-v= too), =/= and ='= (Firefox's quick find), F1 to F12, =C-S-i= (DevTools), =M-<=, =M->=.
+- =M-RET= in a text field, the palette's ~exclude-entry~, reached the page in normal windows of Chrome 155 and Firefox 158, and the focus stayed in the field. Tested on 2026-11-13 with =xdotool= under Xvfb and openbox, as in [[*How I tested]].
 - Firefox did something on =C-m= in both runs. I did not find out what. Avoid it.
 - =C-S-t= and =C-S-q= (Chrome) and =C-S-n= and =C-S-t= (Firefox) reached the page, but only because there was no closed tab or window to reopen. Do not use them.
 - The pref ~permissions.default.shortcuts~ set to 2 is Firefox's "Block" for "Override keyboard shortcuts". It does the opposite of what we need: the browser then handles every shortcut, and the page sees none. So no setting lets a page take =C-n= in Firefox.
