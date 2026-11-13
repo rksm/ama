@@ -759,12 +759,12 @@ test("Copilot's suggestion shows at the cursor after a pause, the accept command
   await press("C-M-i");
   await shows(null);
   await press("ESC");
-  // copilot-mode turns the suggestions off for this browser.
   // A pause after the box got empty asks nothing.
   await press("C-a");
   await press("C-k");
   await Bun.sleep(300);
   expect(await text("#dock .copilot")).toBeNull();
+  // copilot-mode turns the suggestions off for this browser.
   await press("M-x");
   await type("Turn Copilot");
   await press("RET");

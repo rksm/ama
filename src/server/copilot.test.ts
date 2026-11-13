@@ -97,6 +97,7 @@ test("The route checks the body and the switch", async () => {
         method: "POST",
         body: JSON.stringify(body),
       }),
+      { timeout: () => {} },
       store(on),
       async ({ before, draft }) => [before + draft],
     );

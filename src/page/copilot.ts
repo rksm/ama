@@ -287,11 +287,11 @@ export function createCopilot(options: {
 
   box.addEventListener("input", () => {
     stop();
-    // An empty box asks only by hand.
-    if (!enabled() || !box.value) return;
+    if (!enabled()) return;
     pause = setTimeout(() => {
-      // A suggestion that Robert types on stays, so nothing is asked.
-      if (!shown) void ask(false, false);
+      // A suggestion that Robert types on stays, so nothing is asked. An
+      // empty box, also one that a send emptied meanwhile, asks only by hand.
+      if (!shown && box.value) void ask(false, false);
     }, options.delay());
   });
   box.addEventListener("blur", () => {

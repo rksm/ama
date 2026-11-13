@@ -412,7 +412,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/copilot": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
-        suggest(req, store, copilot),
+        suggest(req, server, store, copilot),
       "/api/edit": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??

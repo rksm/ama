@@ -33,6 +33,7 @@ export type CopilotAsker = (
 /** Handles POST /api/copilot `{before, draft, cursor, more}` and answers `{texts}`. The caller has checked the request. */
 export async function suggest(
   req: Request,
+  server: { timeout(req: Request, seconds: number): void },
   store: Store,
   ask: CopilotAsker,
 ): Promise<Response> {
@@ -54,6 +55,9 @@ export async function suggest(
       409,
       "Copilot is off in config.yaml's completion section",
     );
+  // The program's first start can outlast Bun's 10 s limit for a request
+  // without traffic.
+  server.timeout(req, 0);
   try {
     // The page cuts the document itself. This holds for other clients.
     const input = { before: before.slice(-MAX_BEFORE), draft, cursor, more };
@@ -283,7 +287,17 @@ function start(command: string[], line: string): Running {
     ready: Promise.resolve(),
   };
   const about = { name: "herdr-dashboard", version: "1" };
-  const deadline = AbortSignal.timeout(SETUP_MS);
+  const late = new AbortController();
+  const timer = setTimeout(
+    () =>
+      late.abort(
+        new Error(
+          `${command[0]} did not answer its setup within ${SETUP_MS / 1000} s`,
+        ),
+      ),
+    SETUP_MS,
+  );
+  const deadline = late.signal;
   server.ready = (async () => {
     await server.request(
       "initialize",
@@ -305,6 +319,6 @@ function start(command: string[], line: string): Running {
       );
   })();
   // A failed setup stops the program, so a later request starts it again.
-  server.ready.catch(() => stop());
+  server.ready.catch(() => stop()).finally(() => clearTimeout(timer));
   return server;
 }
