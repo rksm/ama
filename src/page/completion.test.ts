@@ -1,11 +1,8 @@
 import { expect, test } from "bun:test";
 import type { Entry } from "../conversation/entries.ts";
 import {
-  type CompletionSettings,
   completionWord,
-  DEFAULT_COMPLETION,
   fileEntry,
-  ghostText,
   matching,
   pickText,
   recentMessages,
@@ -192,12 +189,12 @@ test("After an odd number of backticks on the line, the cursor is in a symbol up
 test("The uses of words and symbols come newest first, each with the word before it", () => {
   const uses = wordUses(["The `space_membership` table.", "Done, unmeasured."]);
   expect(uses).toEqual([
-    { text: "unmeasured", symbol: false, after: "done" },
-    { text: "Done", symbol: false, after: "" },
-    { text: "table", symbol: false, after: "space_membership" },
-    { text: "space_membership", symbol: false, after: "the" },
-    { text: "space_membership", symbol: true, after: "the" },
-    { text: "The", symbol: false, after: "" },
+    { text: "unmeasured", symbol: false },
+    { text: "Done", symbol: false },
+    { text: "table", symbol: false },
+    { text: "space_membership", symbol: false },
+    { text: "space_membership", symbol: true },
+    { text: "The", symbol: false },
   ]);
 });
 
@@ -219,64 +216,6 @@ test("The recent messages are the texts of the newest prompts and replies, oldes
   expect(recentMessages(entries, 2)).toEqual(["b", "c"]);
   expect(recentMessages(entries, 5)).toEqual(["a", "b", "c"]);
   expect(recentMessages(entries, 0)).toEqual([]);
-});
-
-const SETTINGS: CompletionSettings = DEFAULT_COMPLETION;
-const ghost = (
-  text: string,
-  messages: string[],
-  settings: Partial<CompletionSettings> = {},
-) =>
-  ghostText(text, text.length, wordUses(messages), {
-    ...SETTINGS,
-    ...settings,
-  });
-
-test("Ghost text offers the rest of the newest word that starts with the typed letters", () => {
-  const messages = ["It stays unmeasured.", "The untested unmerged branch."];
-  // Two letters are too few, by default.
-  expect(ghost("un", messages)).toBeNull();
-  expect(ghost("unm", messages)).toBe("erged");
-  expect(ghost("unme", messages)).toBe("rged");
-  expect(ghost("unmea", messages)).toBe("sured");
-  // The first letter in either case, and the typed letters stay.
-  expect(ghost("So Unmea", messages)).toBe("sured");
-  expect(ghost("the unme", ["Unmerged."])).toBe("rged");
-  // The other letters only as the word has them, so no mixed case comes out.
-  expect(ghost("brie", ["BRIEF.org"])).toBeNull();
-  expect(ghost("BRIE", ["BRIEF.org"])).toBe("F.org");
-  expect(ghost("createc", ["createCompletion"])).toBeNull();
-  // A rest shorter than min-ghost-length shows none.
-  expect(ghost("unmeasur", messages)).toBeNull();
-  expect(ghost("unmeasur", messages, { minGhostLength: 1 })).toBe("ed");
-  expect(ghost("xyz", messages)).toBeNull();
-});
-
-test("Ghost text prefers a word that followed the same word as the typed one", () => {
-  const messages = ["the unmeasured cost", "an unmerged branch"];
-  expect(ghost("an unm", messages)).toBe("erged");
-  expect(ghost("the unm", messages)).toBe("easured");
-  // Without such a word, the newest wins.
-  expect(ghost("some unm", messages)).toBe("erged");
-});
-
-test("Ghost text shows only at the end of a line", () => {
-  const uses = wordUses(["unmeasured"]);
-  expect(ghostText("unm\nnext", 3, uses, SETTINGS)).toBe("easured");
-  expect(ghostText("unm next", 3, uses, SETTINGS)).toBeNull();
-});
-
-test("After a backtick, ghost text offers the newest symbol, as typed, with the closing backtick", () => {
-  const messages = ["Use `space_membership` and `Space`.", "Run `spawn_all`."];
-  expect(ghost("the `spa", messages)).toBe("wn_all`");
-  expect(ghost("the `space", messages)).toBe("_membership`");
-  // Symbols keep their case.
-  expect(ghost("the `Spa", messages)).toBeNull();
-  // A backtick alone needs min-symbol-length 0.
-  expect(ghost("the `", messages)).toBeNull();
-  expect(ghost("the `", messages, { minSymbolLength: 0 })).toBe("spawn_all`");
-  // Without a backtick, a symbol's words complete as words.
-  expect(ghost("the space_m", messages)).toBe("embership");
 });
 
 test("A pick puts in a word as listed, with a typed capital at its start, and a symbol with its closing backtick", () => {

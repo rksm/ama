@@ -37,6 +37,12 @@ export function startTestDashboard(session: ReturnType<typeof testSession>) {
     ],
     // A stand-in, so that no check runs Claude. It names what it got.
     writeReply: async ({ from, draft }) => `reply(${from}: ${draft})`,
+    // A stand-in, so that no check runs Copilot. It says whether it got the
+    // conversation, and gives a second text when asked for more.
+    askCopilot: async ({ before, more }) => {
+      const first = ` one two\nthree ${before.includes("## Agent") ? "seen" : "blind"}`;
+      return more ? [first, " uno dos"] : [first];
+    },
     // A stand-in, so that no check runs Codex. It lists two sessions.
     listSessions: async () => [
       {

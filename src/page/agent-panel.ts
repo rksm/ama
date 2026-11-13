@@ -13,9 +13,9 @@
 // the picked one takes the place of the box's text (searchPrompts()).
 // A "/" or "$" in the box completes the agent's commands, and an "@" the
 // files in its working directory. complete-word lists the words of the
-// conversation's newest prompts and replies, and ghost text after the cursor
-// offers the rest of the typed word, which accept-word puts in
-// (completion.ts). TAB after a snippet's key expands the snippet, and
+// conversation's newest prompts and replies (completion.ts). After a pause
+// in the typing, Copilot's suggestion shows at the cursor in a pale color,
+// and the copilot commands put it in (copilot.ts). TAB after a snippet's key expands the snippet, and
 // insert-snippet lists the snippets in the palette. TAB and S-TAB then move
 // through the snippet's fields (snippets.ts).
 // A file pasted, dropped, or uploaded with the paperclip button goes into
@@ -64,8 +64,10 @@ import {
   createCompletion,
   recentMessages,
 } from "./completion.ts";
+import { createCopilot, documentBefore } from "./copilot.ts";
 import { ICONS, iconButton } from "./html.ts";
 import { echo, PASS } from "./keyboard.ts";
+import type { COPILOT } from "./keys.ts";
 import { openPalette, paletteDialog } from "./palette.ts";
 import { createQuestionForm } from "./question-form.ts";
 import { addText, createTurn, stopText } from "./sent.ts";
@@ -393,8 +395,15 @@ export interface AgentPanel {
   newSnippet(): void;
   /** Lists the words of the conversation that complete the word at the cursor in the prompt box. */
   completeWord(): void;
-  /** Puts in the ghost text of the prompt box. Returns PASS when none shows, so the key keeps its browser meaning. */
-  acceptWord(): typeof PASS | undefined;
+  /**
+   * What the copilot commands do in the prompt box (COPILOT in keys.ts). A
+   * command that needs a suggestion returns PASS when none shows, so its
+   * key keeps its meaning in the box.
+   */
+  copilot: Record<
+    (typeof COPILOT)[number]["name"],
+    () => typeof PASS | undefined
+  >;
   /** Sets the tallest the prompt box grows, in percent of the window's height. */
   setMaxHeight(percent: number): void;
 }
@@ -598,7 +607,7 @@ export function createAgentPanel(options: {
   const paddingFor = (stop: boolean) =>
     `${padding}px ${(touch ? 56 : 34) + (touch ? 48 : 26) * (stop ? 2 : 1)}px ${padding}px ${padding + 2}px`;
   OverType.setTheme(PAGE_THEME);
-  /** Draws the ghost text and the marks of a snippet's fields again, once they exist. */
+  /** Draws Copilot's suggestion and the marks of a snippet's fields again, once they exist. */
   let drawLayers = () => {};
   const [editor] = new OverType(part("div.prompt-editor"), {
     fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
@@ -628,7 +637,7 @@ export function createAgentPanel(options: {
       // The editor calls this once while it starts, before promptBox is set.
       showAttachments(value);
     },
-    // A redraw drops the ghost text. The editor calls this while it starts too.
+    // A redraw drops what the layers drew. The editor calls this while it starts too.
     onRender: () => drawLayers(),
   }) as [OverTypeInstance];
   // OverType binds C-b, C-i, C-k, C-[, C-], C-S-7, and C-S-8 to Markdown
@@ -723,7 +732,6 @@ export function createAgentPanel(options: {
   });
   const completion = createCompletion({
     box: promptBox,
-    preview: editor.preview,
     commands: () =>
       agent && getJson(agentUrl(agent.machine, agent.pane, "commands")),
     files: () => agent && getJson(agentUrl(agent.machine, agent.pane, "files")),
@@ -733,11 +741,30 @@ export function createAgentPanel(options: {
         options.completion().messages,
       ),
     others: () => others.texts,
-    settings: options.completion,
     fields,
   });
+  const copilot = createCopilot({
+    box: promptBox,
+    preview: editor.preview,
+    ask: async (draft, cursor, more, signal) => {
+      const before = documentBefore(
+        options.entries?.() ?? pageEntries,
+        options.completion().messages,
+      );
+      const body = { before, draft, cursor, more };
+      return (await postJson<{ texts: string[] }>("/api/copilot", body, signal))
+        .texts;
+    },
+    on: () => options.completion().copilot,
+    delay: () => options.completion().copilotIdleDelay,
+    // The completion's list and a snippet's fields have the box's keys.
+    busy: () => !completion.node.hidden || fields.active(),
+    maxHeight: () => (innerHeight * maxHeight) / 100,
+    echo,
+  });
+  const whileShown = (showed: boolean) => (showed ? undefined : PASS);
   drawLayers = () => {
-    completion.drawGhost();
+    copilot.draw();
     fields.draw();
   };
   part("div.prompt-box").before(completion.node);
@@ -758,7 +785,7 @@ export function createAgentPanel(options: {
   // After the completion's list, which keeps TAB while it shows: TAB moves
   // on in a snippet's fields, or expands the snippet whose key is the text
   // before the cursor, back to a space. Else TAB stays with the page's
-  // keys, for accept-word. Snippets with the same key show in the list.
+  // keys. Snippets with the same key show in the list.
   promptBox.addEventListener("keydown", (e) => {
     fields.keydown(e);
     const modified = e.ctrlKey || e.altKey || e.metaKey || e.shiftKey;
@@ -1569,6 +1596,7 @@ export function createAgentPanel(options: {
       showAttachments(promptBox.value);
       if (agent) void updateAttachments(agentKey());
       completion.reset();
+      copilot.dismiss();
       fields.end();
       pageEntries = [];
       pageLoad.abort();
@@ -1703,8 +1731,20 @@ export function createAgentPanel(options: {
       if (!options.completion().list)
         echo("The word list is off in config.yaml's completion section");
       else completion.listWords();
+      // The list takes the place of a suggestion.
+      copilot.draw();
     },
-    acceptWord: () => (completion.acceptGhost() ? undefined : PASS),
+    copilot: {
+      "copilot-accept-completion": () => whileShown(copilot.accept("all")),
+      "copilot-accept-completion-by-word": () =>
+        whileShown(copilot.accept("word")),
+      "copilot-accept-completion-by-line": () =>
+        whileShown(copilot.accept("line")),
+      "copilot-next-completion": () => whileShown(copilot.cycle(1)),
+      "copilot-previous-completion": () => whileShown(copilot.cycle(-1)),
+      "copilot-complete": () => void copilot.complete(),
+      "copilot-mode": () => void copilot.toggle(),
+    },
     setMaxHeight(percent) {
       maxHeight = percent;
       fitHeight();

@@ -128,7 +128,7 @@ export interface Config {
     lineQuiet: number;
     lineMax: number;
   };
-  /** The word completion in the prompt box of the agent panel (see src/page/completion.ts). */
+  /** The word list and Copilot's suggestions in the prompt box of the agent panel (see src/page/completion.ts and copilot.ts). */
   completion: CompletionSettings;
   /** The keys section: for each page and the palette, the commands that it rebinds. The others keep their keys. */
   keys: Record<KeySection, KeyConfig>;
@@ -378,25 +378,22 @@ function parseAutoSummaries(
 
 /**
  * The keys of the completion section's numbers, their fields in
- * CompletionSettings, and the least that each takes. A word's ghost text
- * needs a typed letter, else it would show after every space.
+ * CompletionSettings, and the least that each takes.
  */
 const COMPLETION_NUMBERS = {
   messages: ["messages", 0],
   "closed-days": ["closedDays", 0],
-  "min-word-length": ["minWordLength", 1],
-  "min-symbol-length": ["minSymbolLength", 0],
-  "min-ghost-length": ["minGhostLength", 1],
+  "copilot-idle-delay": ["copilotIdleDelay", 0],
 } as const;
 
 /** The keys of the completion section's switches, and their fields in CompletionSettings. */
 const COMPLETION_SWITCHES = {
-  ghost: "ghost",
+  copilot: "copilot",
   list: "list",
   "other-conversations": "otherConversations",
 } as const;
 
-/** The completion section: the switches and the numbers. A missing key keeps its default. */
+/** The completion section: the switches, the numbers, and Copilot's command. A missing key keeps its default. */
 function parseCompletion(
   value: unknown,
   problems: string[],
@@ -404,11 +401,19 @@ function parseCompletion(
   const completion = { ...DEFAULT_CONFIG.completion };
   if (value === null) return completion;
   if (typeof value !== "object" || Array.isArray(value)) {
-    problems.push("completion must hold keys, such as ghost: true");
+    problems.push("completion must hold keys, such as list: true");
     return completion;
   }
   for (const [key, v] of Object.entries(value)) {
-    if (Object.hasOwn(COMPLETION_SWITCHES, key)) {
+    if (key === "copilot-command") {
+      const words =
+        Array.isArray(v) && v.every((word) => typeof word === "string" && word);
+      if (words && v.length) completion.copilotCommand = v;
+      else
+        problems.push(
+          "completion.copilot-command must be a command as a list of words, such as [copilot-language-server, --stdio]",
+        );
+    } else if (Object.hasOwn(COMPLETION_SWITCHES, key)) {
       const field =
         COMPLETION_SWITCHES[key as keyof typeof COMPLETION_SWITCHES];
       if (typeof v === "boolean") completion[field] = v;

@@ -1687,7 +1687,7 @@ const RUN: Run<typeof OVERVIEW> = {
   },
   "search-prompts": () => agentPanel.searchPrompts(),
   "complete-word": () => agentPanel.completeWord(),
-  "accept-word": () => agentPanel.acceptWord(),
+  ...agentPanel.copilot,
   "insert-snippet": () => agentPanel.insertSnippet(),
   "new-snippet": () => agentPanel.newSnippet(),
   "next-agent": () => stepPanel("next-agent"),

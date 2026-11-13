@@ -37,9 +37,9 @@ import {
 import { savedLinksOnDesktop } from "./start.ts";
 
 /**
- * What a command returns when it does not apply now, such as accept-word
- * without ghost text: its key keeps its browser meaning, such as TAB's move
- * of the focus.
+ * What a command returns when it does not apply now, such as
+ * copilot-accept-completion without a suggestion: its key keeps its browser
+ * meaning, such as →'s move of the cursor.
  */
 export const PASS = "pass";
 

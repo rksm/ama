@@ -200,22 +200,23 @@ test("the auto-summaries section sets the switch at start and the three times in
 test("the completion section sets the switches and the numbers", () => {
   expect(
     parseConfig(
-      "completion:\n  ghost: false\n  messages: 0\n  min-symbol-length: 0\n  other-conversations: false\n  closed-days: 0\n",
+      "completion:\n  copilot: true\n  messages: 0\n  copilot-idle-delay: 0\n  copilot-command: [node, server.js]\n  other-conversations: false\n  closed-days: 0\n",
     ).completion,
   ).toEqual({
     ...DEFAULT_CONFIG.completion,
-    ghost: false,
+    copilot: true,
     messages: 0,
-    minSymbolLength: 0,
+    copilotIdleDelay: 0,
+    copilotCommand: ["node", "server.js"],
     otherConversations: false,
     closedDays: 0,
   });
   expect(() =>
     parseConfig(
-      "completion:\n  list: no\n  min-word-length: 0\n  min-ghost-length: 2.5\n  delay: 1\n",
+      "completion:\n  list: no\n  closed-days: -1\n  copilot-idle-delay: 2.5\n  copilot-command: []\n  delay: 1\n",
     ),
   ).toThrow(
-    'completion.list must be true or false; completion.min-word-length must be a whole number from 1, not 0; completion.min-ghost-length must be a whole number from 1, not 2.5; unknown key "completion.delay"',
+    'completion.list must be true or false; completion.closed-days must be a whole number from 0, not -1; completion.copilot-idle-delay must be a whole number from 0, not 2.5; completion.copilot-command must be a command as a list of words, such as [copilot-language-server, --stdio]; unknown key "completion.delay"',
   );
   expect(() => parseConfig("completion: true\n")).toThrow(
     "completion must hold keys",

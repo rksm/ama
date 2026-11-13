@@ -240,10 +240,13 @@ describe("lookup", () => {
     expect(lookup(OVERVIEW, [], "C-↓", TEXT)).toEqual({ type: "unbound" });
     expect(lookup(OVERVIEW, [], "C-↑", PANEL)).toEqual({ type: "unbound" });
     expect(lookup(OVERVIEW, [], "n", TEXT)).toEqual({ type: "unbound" });
-    // In the panel, TAB puts in ghost text. Without it, accept-word leaves
-    // TAB to the browser, which moves the focus (keyboard.ts).
-    expect(lookup(OVERVIEW, [], "TAB", PANEL)).toMatchObject({
-      command: "accept-word",
+    // In the panel, → puts in Copilot's suggestion. Without one, the command
+    // leaves → to the box, which moves the cursor (keyboard.ts).
+    expect(lookup(OVERVIEW, [], "→", PANEL)).toMatchObject({
+      command: "copilot-accept-completion",
+    });
+    expect(lookup(OVERVIEW, ["C-c", "q"], "l", PANEL)).toMatchObject({
+      command: "copilot-accept-completion-by-line",
     });
   });
 

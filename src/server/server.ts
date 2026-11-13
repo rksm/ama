@@ -51,6 +51,12 @@ import {
   handleConversationRequest,
   handleSubagentRequest,
 } from "./conversation.ts";
+import {
+  askCopilot,
+  type CopilotAsker,
+  stopCopilot,
+  suggest,
+} from "./copilot.ts";
 import { handleEditRequest } from "./edit.ts";
 import { checkFiles, listFiles, openBlock, openFile } from "./files.ts";
 import { forkAgent } from "./fork.ts";
@@ -119,6 +125,8 @@ export interface DashboardOptions {
   writeReply?: ReplyWriter;
   /** Lists the sessions that /resume takes. Tests pass a stand-in, so no Codex runs. */
   listSessions?: SessionLister;
+  /** Asks Copilot for the prompt box's suggestions. Tests pass a stand-in, so no Copilot runs. */
+  askCopilot?: CopilotAsker;
 }
 
 export async function startDashboard(options: DashboardOptions) {
@@ -173,6 +181,7 @@ export async function startDashboard(options: DashboardOptions) {
     askProgram: options.askProgram,
     writeReply: options.writeReply,
     listSessions: options.listSessions,
+    askCopilot: options.askCopilot,
   });
 
   return {
@@ -182,6 +191,7 @@ export async function startDashboard(options: DashboardOptions) {
       for (const follower of followers) follower.stop();
       stopAuto();
       refresher.stop();
+      stopCopilot();
       cleaner.stop();
       stopTracking();
       stopConfig();
@@ -218,6 +228,7 @@ export interface ServeOptions {
   askProgram?: ProgramAsker;
   writeReply?: ReplyWriter;
   listSessions?: SessionLister;
+  askCopilot?: CopilotAsker;
 }
 
 /**
@@ -244,6 +255,7 @@ export function serve(options: ServeOptions): Server<undefined> {
   const ask = options.askProgram ?? askProgram;
   const write = options.writeReply ?? writeReply;
   const list = options.listSessions ?? listSessions;
+  const copilot = options.askCopilot ?? askCopilot;
   const words = otherWords(store, targets, closed, conversations);
   const closedEntry = (
     req: Request & { params: { id: string; action?: string } },
@@ -397,6 +409,10 @@ export function serve(options: ServeOptions): Server<undefined> {
           ? (checkAction(req) ??
             handleNewSnippet(req, options.snippetsDir, editor))
           : Response.json({ snippets: store.getSnippets() })),
+      "/api/copilot": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        suggest(req, store, copilot),
       "/api/edit": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??

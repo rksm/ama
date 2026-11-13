@@ -163,21 +163,60 @@ export const SEARCH_PROMPTS = {
 /**
  * The word completion in the prompt box (completion.ts): complete-word lists
  * the words of the conversation that fit the word at the cursor, as Emacs's
- * company does, and accept-word puts in the ghost text, as Copilot's TAB
- * does. Without ghost text, accept-word leaves its key to the browser, so
- * TAB still moves the focus. The panel of the overview and of the
- * conversation page bind them.
+ * company does. The panel of the overview and of the conversation page bind
+ * it.
  */
 export const COMPLETE_WORD = {
   name: "complete-word",
   label: "List the words of the conversation that complete the word",
   keys: ["C-M-i", "M-/"],
 } as const;
-export const ACCEPT_WORD = {
-  name: "accept-word",
-  label: "Put in the ghost text that completes the word",
-  keys: ["TAB"],
-} as const;
+
+/**
+ * Copilot's suggestion in the prompt box (copilot.ts), with the names of
+ * Emacs's copilot-mode. The accept commands and the next and previous ones
+ * leave their keys to the box while no suggestion shows, so → still moves
+ * the cursor. ESC and C-g drop a suggestion: these are the box's own keys,
+ * as the completion list's are. The panel of the overview and of the
+ * conversation page bind them.
+ */
+export const COPILOT = [
+  {
+    name: "copilot-accept-completion",
+    label: "Put in Copilot's suggestion",
+    keys: ["→"],
+  },
+  {
+    name: "copilot-accept-completion-by-word",
+    label: "Put in the next word of Copilot's suggestion",
+    keys: ["C-M-→"],
+  },
+  {
+    name: "copilot-accept-completion-by-line",
+    label: "Put in the next line of Copilot's suggestion",
+    keys: ["C-c q l"],
+  },
+  {
+    name: "copilot-next-completion",
+    label: "Show Copilot's next suggestion",
+    keys: ["C-c q n"],
+  },
+  {
+    name: "copilot-previous-completion",
+    label: "Show Copilot's previous suggestion",
+    keys: ["C-c q p"],
+  },
+  {
+    name: "copilot-complete",
+    label: "Ask Copilot for a suggestion now",
+    keys: ["C-c q c"],
+  },
+  {
+    name: "copilot-mode",
+    label: "Turn Copilot's suggestions on or off for this browser",
+    keys: [],
+  },
+] as const;
 
 /**
  * Lists the snippets in the palette, and puts the picked one in the prompt
@@ -539,7 +578,7 @@ export const OVERVIEW = [
       STOP,
       SEARCH_PROMPTS,
       COMPLETE_WORD,
-      ACCEPT_WORD,
+      ...COPILOT,
       INSERT_SNIPPET,
       NEW_SNIPPET,
       { name: "next-agent", label: "Next agent", keys: ["M-n"] },
@@ -712,7 +751,7 @@ export const CONVERSATION = [
       },
       SEARCH_PROMPTS,
       COMPLETE_WORD,
-      ACCEPT_WORD,
+      ...COPILOT,
       INSERT_SNIPPET,
       NEW_SNIPPET,
       {

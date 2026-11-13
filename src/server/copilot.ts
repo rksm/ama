@@ -1,0 +1,304 @@
+// POST /api/copilot: the suggestions of the prompt box (src/page/copilot.ts).
+// GitHub's Copilot language server, the program that Emacs's copilot-mode
+// runs, completes a Markdown document: the newest prompts and replies of the
+// conversation, which the page sends, and then the draft up to the cursor.
+// The server starts one process of config.yaml's completion.copilot-command
+// at the first request and keeps it. The program uses the GitHub login in
+// ~/.config/github-copilot, as Emacs does, and sends the document to GitHub.
+//
+// This file is the only one that runs the program. Tests and checks give the
+// dashboard a stand-in (`askCopilot` in startDashboard's options).
+
+import { errorMessage } from "../herdr/client.ts";
+import { errorResponse } from "./checks.ts";
+import type { Store } from "./state.ts";
+
+/** What the page asks about: the document before the draft, the draft, and the cursor's place in it. */
+export interface CopilotInput {
+  before: string;
+  draft: string;
+  cursor: number;
+  /** Asks for several suggestions, as copilot-mode does for its next and previous ones. */
+  more: boolean;
+}
+
+/** Answers the texts to insert at the cursor, the best first. Tests pass a stand-in, so no Copilot runs. */
+export type CopilotAsker = (
+  input: CopilotInput,
+  command: string[],
+  signal: AbortSignal,
+) => Promise<string[]>;
+
+/** The most characters of the conversation that go to Copilot: its end. */
+const MAX_BEFORE = 12_000;
+
+/** Handles POST /api/copilot `{before, draft, cursor, more}` and answers `{texts}`. The caller has checked the request. */
+export async function suggest(
+  req: Request,
+  store: Store,
+  ask: CopilotAsker,
+): Promise<Response> {
+  if (req.method !== "POST") return errorResponse(405, "use POST");
+  const body = await req.json().catch(() => undefined);
+  const { before, draft, cursor, more } = body ?? {};
+  const valid =
+    typeof before === "string" &&
+    typeof draft === "string" &&
+    Number.isInteger(cursor) &&
+    cursor >= 0 &&
+    cursor <= draft.length &&
+    typeof more === "boolean";
+  if (!valid)
+    return errorResponse(400, "the body must be {before, draft, cursor, more}");
+  const { copilot, copilotCommand } = store.getConfig().completion;
+  if (!copilot)
+    return errorResponse(
+      409,
+      "Copilot is off in config.yaml's completion section",
+    );
+  try {
+    const input = { before: before.slice(-MAX_BEFORE), draft, cursor, more };
+    return Response.json({
+      texts: await ask(input, copilotCommand, req.signal),
+    });
+  } catch (err) {
+    return errorResponse(502, errorMessage(err));
+  }
+}
+
+/** A position in a document, as the language server protocol counts it: in UTF-16 units, as a string's indexes. */
+interface Position {
+  line: number;
+  character: number;
+}
+
+/** An item of the answer to textDocument/inlineCompletion: `insertText` takes the place of `range`. */
+export interface InlineItem {
+  insertText: string;
+  range: { start: Position; end: Position };
+}
+
+function positionAt(text: string, offset: number): Position {
+  const start = text.lastIndexOf("\n", offset - 1) + 1;
+  return {
+    line: text.slice(0, start).split("\n").length - 1,
+    character: offset - start,
+  };
+}
+
+function offsetAt(text: string, position: Position): number {
+  const lines = text.split("\n").slice(0, position.line);
+  return lines.join("\n").length + (position.line ? 1 : 0) + position.character;
+}
+
+/**
+ * The texts that the items insert at the cursor. Copilot answers the text of
+ * a range, most often from the start of the cursor's line. An item counts
+ * when it keeps what the range holds before the cursor and after it, so that
+ * its text only adds at the cursor.
+ */
+export function insertedTexts(
+  text: string,
+  cursor: number,
+  items: readonly InlineItem[],
+): string[] {
+  const texts = items.flatMap((item) => {
+    const typed = text.slice(offsetAt(text, item.range.start), cursor);
+    const rest = text.slice(cursor, offsetAt(text, item.range.end));
+    const fits =
+      item.insertText.startsWith(typed) &&
+      item.insertText.endsWith(rest) &&
+      item.insertText.length > typed.length + rest.length;
+    return fits
+      ? [item.insertText.slice(typed.length, -rest.length || undefined)]
+      : [];
+  });
+  return [...new Set(texts)];
+}
+
+/** A running language server. */
+interface Running {
+  command: string;
+  /** Sends a request and answers its result. An aborted signal cancels it. */
+  request(
+    method: string,
+    params: unknown,
+    signal?: AbortSignal,
+  ): Promise<unknown>;
+  notify(method: string, params: unknown): void;
+  /** Settles once the server is set up and signed in. */
+  ready: Promise<void>;
+  stop(): void;
+}
+
+let running: Running | null = null;
+/** Numbers the documents, so each request has its own. */
+let documents = 0;
+
+/** Asks the Copilot language server, which it starts when none runs with this command. */
+export const askCopilot: CopilotAsker = async (input, command, signal) => {
+  const line = JSON.stringify(command);
+  if (running?.command !== line) {
+    running?.stop();
+    running = start(command, line);
+  }
+  const server = running;
+  await server.ready;
+  signal.throwIfAborted();
+  const text = input.before + input.draft;
+  const cursor = input.before.length + input.cursor;
+  documents += 1;
+  const uri = `file:///herdr-dashboard/prompt-${documents}.md`;
+  server.notify("textDocument/didOpen", {
+    textDocument: { uri, languageId: "markdown", version: 1, text },
+  });
+  try {
+    const answer = (await server.request(
+      "textDocument/inlineCompletion",
+      {
+        textDocument: { uri, version: 1 },
+        position: positionAt(text, cursor),
+        // 1 is "invoked", which answers several items, and 2 "automatic".
+        context: { triggerKind: input.more ? 1 : 2 },
+        formattingOptions: { tabSize: 2, insertSpaces: true },
+      },
+      signal,
+    )) as { items?: InlineItem[] } | null;
+    return insertedTexts(text, cursor, answer?.items ?? []);
+  } finally {
+    server.notify("textDocument/didClose", { textDocument: { uri } });
+  }
+};
+
+/** Stops the language server, when the dashboard stops. */
+export function stopCopilot(): void {
+  running?.stop();
+}
+
+/** Starts the language server and speaks JSON-RPC with it over its stdin and stdout. */
+function start(command: string[], line: string): Running {
+  const waiting = new Map<
+    number,
+    { resolve: (result: unknown) => void; reject: (err: Error) => void }
+  >();
+  let requests = 0;
+  let stopped = false;
+  let child: Bun.Subprocess<"pipe", "pipe", "ignore">;
+  try {
+    child = Bun.spawn(command, {
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+  } catch (err) {
+    const failed = Promise.reject(
+      new Error(`Could not start ${command[0]}: ${errorMessage(err)}`),
+    );
+    // The caller awaits `ready`. Until then the rejection has no handler.
+    failed.catch(() => {});
+    const never = () => failed;
+    return {
+      command: "",
+      request: never,
+      notify: () => {},
+      ready: failed,
+      stop: () => {},
+    };
+  }
+
+  function send(message: object): void {
+    if (stopped) return;
+    const body = JSON.stringify({ jsonrpc: "2.0", ...message });
+    child.stdin.write(
+      `Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`,
+    );
+    child.stdin.flush();
+  }
+
+  /** Ends every waiting request, once the program is gone. */
+  function stop(why = "The Copilot language server stopped"): void {
+    if (stopped) return;
+    stopped = true;
+    if (running === server) running = null;
+    child.kill();
+    for (const { reject } of waiting.values()) reject(new Error(why));
+    waiting.clear();
+  }
+
+  async function read(): Promise<void> {
+    let buffer = Buffer.alloc(0);
+    for await (const chunk of child.stdout) {
+      buffer = Buffer.concat([buffer, chunk]);
+      for (;;) {
+        const head = buffer.indexOf("\r\n\r\n");
+        if (head < 0) break;
+        const length = Number(
+          /Content-Length: (\d+)/i.exec(
+            buffer.subarray(0, head).toString(),
+          )?.[1],
+        );
+        if (!Number.isInteger(length))
+          return stop("The Copilot language server sent no message");
+        const end = head + 4 + length;
+        if (buffer.length < end) break;
+        const message = JSON.parse(buffer.subarray(head + 4, end).toString());
+        buffer = buffer.subarray(end);
+        if (message.method !== undefined) {
+          // The server's own requests, such as window/showMessageRequest,
+          // wait for an answer. Its notifications need none.
+          if (message.id !== undefined) send({ id: message.id, result: null });
+          continue;
+        }
+        const request = waiting.get(message.id);
+        waiting.delete(message.id);
+        if (message.error)
+          request?.reject(new Error(String(message.error.message)));
+        else request?.resolve(message.result);
+      }
+    }
+    stop(`${command[0]} ended`);
+  }
+  void read().catch((err) => stop(errorMessage(err)));
+
+  const server: Running = {
+    command: line,
+    stop,
+    notify: (method, params) => send({ method, params }),
+    request(method, params, signal) {
+      if (stopped)
+        return Promise.reject(new Error("The Copilot language server stopped"));
+      requests += 1;
+      const id = requests;
+      return new Promise((resolve, reject) => {
+        waiting.set(id, { resolve, reject });
+        signal?.addEventListener("abort", () => {
+          if (!waiting.delete(id)) return;
+          send({ method: "$/cancelRequest", params: { id } });
+          reject(new Error("cancelled"));
+        });
+        send({ id, method, params });
+      });
+    },
+    ready: Promise.resolve(),
+  };
+  const about = { name: "herdr-dashboard", version: "1" };
+  server.ready = (async () => {
+    await server.request("initialize", {
+      processId: process.pid,
+      rootUri: null,
+      capabilities: {},
+      initializationOptions: { editorInfo: about, editorPluginInfo: about },
+    });
+    server.notify("initialized", {});
+    const login = (await server.request("checkStatus", {})) as {
+      status?: string;
+    };
+    if (login?.status !== "OK")
+      throw new Error(
+        `Copilot is not signed in (${login?.status}): sign in with Emacs's copilot-login`,
+      );
+  })();
+  // A failed setup stops the program, so the next request starts it again.
+  server.ready.catch(() => stop());
+  return server;
+}
