@@ -197,16 +197,18 @@ test("the auto-summaries section sets the switch at start and the three times in
   );
 });
 
-test("the completion section sets the two switches and the numbers", () => {
+test("the completion section sets the switches and the numbers", () => {
   expect(
     parseConfig(
-      "completion:\n  ghost: false\n  messages: 0\n  min-symbol-length: 0\n",
+      "completion:\n  ghost: false\n  messages: 0\n  min-symbol-length: 0\n  other-conversations: false\n  closed-days: 0\n",
     ).completion,
   ).toEqual({
     ...DEFAULT_CONFIG.completion,
     ghost: false,
     messages: 0,
     minSymbolLength: 0,
+    otherConversations: false,
+    closedDays: 0,
   });
   expect(() =>
     parseConfig(

@@ -1011,7 +1011,7 @@ test("TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirr
 });
 
 // A check of the overview's panel, here since this file sets up the agent with a transcript.
-test("on the overview, the panel offers the words of the agent's conversation, also after M-n or M-p", async () => {
+test("on the overview, the panel offers the words of the agent's conversation, also after M-n or M-p, and those of the other conversations", async () => {
   // A second agent, without a transcript, whose panel opens first.
   const other = (
     await herdr("workspace", "create", "--cwd", session.dir, "--label", "other")
@@ -1035,6 +1035,19 @@ test("on the overview, the panel offers the words of the agent's conversation, a
   expect(await selected()).toEqual([row(other)]);
   await press("RET");
   await waitFor(() => isFocused("#panel textarea"), "the focus in the box");
+  // The words load after the box got the focus, so type until they are there.
+  const ghostAfter = (typed: string, rest: string, what: string) =>
+    waitFor(async () => {
+      await js(`{
+        const box = document.querySelector("#panel textarea");
+        box.value = "";
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+      }`);
+      await type(typed);
+      return (await text("#panel .ghost")) === rest;
+    }, what);
+  // This agent has no transcript, so the word is the other conversation's.
+  await ghostAfter("pro", "mpt", "the ghost text from the other conversation");
   // M-n or M-p shows the agent with the transcript, and the box keeps the focus.
   const keys = await rows();
   const step =
@@ -1045,16 +1058,7 @@ test("on the overview, the panel offers the words of the agent's conversation, a
   }
   expect(await text("#panel-title")).toEndWith(` · ${pane}`);
   expect(await isFocused("#panel textarea")).toBe(true);
-  // The words load after the switch, so type until they are there.
-  await waitFor(async () => {
-    await js(`{
-      const box = document.querySelector("#panel textarea");
-      box.value = "";
-      box.dispatchEvent(new Event("input", { bubbles: true }));
-    }`);
-    await type("pro");
-    return (await text("#panel .ghost")) === "mpt";
-  }, "the ghost text from the conversation");
+  await ghostAfter("pro", "mpt", "the ghost text from the conversation");
 });
 
 test("C-c C-r and the button above Send insert a recommended reply at the cursor and select it", async () => {

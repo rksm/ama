@@ -123,7 +123,9 @@ auto-summaries:
   line-max: 1800
 
 # The completion of words in the prompt box of the agent panel, from the
-# newest prompts and replies of the agent's conversation and from the draft.
+# newest prompts and replies of the agent's conversation, from the draft, and
+# from the other conversations. A word of the agent's own conversation or
+# of the draft comes before one of another conversation.
 # A symbol is the text of inline code, such as `space_membership`: after an
 # open backtick, the completion offers symbols, and adds the closing one.
 completion:
@@ -135,8 +137,16 @@ completion:
   # Whether complete-word in the keys section lists the words that fit the
   # word at the cursor, narrowed as you type.
   list: true
-  # How many of the newest prompts and replies supply the words.
+  # How many of the newest prompts and replies of a conversation supply the
+  # words.
   messages: 20
+  # Whether the conversations of the other open agents, and of the agents
+  # that closed lately, supply words too. Those in the agent's working
+  # directory come first.
+  other-conversations: true
+  # For how many days after an agent closed its conversation supplies words.
+  # With 0, only the open agents' conversations do.
+  closed-days: 7
   # The fewest letters of a word that you type before its ghost text shows,
   # from 1.
   min-word-length: 3

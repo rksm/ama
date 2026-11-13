@@ -5,7 +5,9 @@
 // Code's own "@" does. complete-word shows the same list for any word, as
 // Emacs's company does: the words of the conversation's newest prompts and
 // replies and of the draft that fit the word at the cursor, and after an
-// open backtick the symbols, the texts of their inline code. The list keeps
+// open backtick the symbols, the texts of their inline code. The other
+// conversations supply words too (words.ts on the server), which come after
+// the conversation's own and the draft's. The list keeps
 // its keys while it shows, as the palette does: ↑, ↓, C-p, and C-n move, TAB
 // and RET complete, and ESC and C-g close it. RET on a command or a file that
 // the word already names sends the prompt as usual.
@@ -39,8 +41,12 @@ export interface CompletionSettings {
   ghost: boolean;
   /** Whether complete-word lists words. */
   list: boolean;
-  /** How many of the newest prompts and replies supply the words. */
+  /** How many of a conversation's newest prompts and replies supply the words. */
   messages: number;
+  /** Whether the other conversations supply words too: the server reads this one (words.ts). */
+  otherConversations: boolean;
+  /** For how many days a closed agent's conversation supplies words. The server reads this one too. */
+  closedDays: number;
   /** The fewest letters of a word typed before its ghost text shows, at least 1. */
   minWordLength: number;
   /** The fewest characters typed after a backtick before a symbol's ghost text shows. */
@@ -54,6 +60,8 @@ export const DEFAULT_COMPLETION: CompletionSettings = {
   ghost: true,
   list: true,
   messages: 20,
+  otherConversations: true,
+  closedDays: 7,
   minWordLength: 3,
   minSymbolLength: 1,
   minGhostLength: 3,
@@ -343,7 +351,8 @@ export interface Spot {
  * box's text. `commands` fetches the commands of the agent that the box is
  * for, and `files` the paths in its working directory, a folder's with a
  * "/" at the end. Each returns null without an agent. `messages` gives the
- * texts of the conversation's newest prompts and replies, oldest first.
+ * texts of the conversation's newest prompts and replies, oldest first, and
+ * `others` those of the other conversations, the least fitting first.
  * `fields` are the box's snippet fields.
  */
 export function createCompletion(options: {
@@ -352,6 +361,7 @@ export function createCompletion(options: {
   commands: () => Promise<Entry[]> | null;
   files: () => Promise<string[]> | null;
   messages: () => readonly string[];
+  others: () => readonly string[];
   settings: () => CompletionSettings;
   fields: SnippetFields;
 }): Completion {
@@ -389,8 +399,8 @@ export function createCompletion(options: {
   let typedTo = -1;
   /** The ghost text on screen and where it starts, at the cursor. accept-word puts it in. */
   let drawn: { at: number; text: string } | null = null;
-  /** The uses of the messages' words, kept while the messages stay the same. */
-  let read: { texts: readonly string[]; uses: Use[] } = { texts: [], uses: [] };
+  const ownUses = usesOf(options.messages);
+  const otherUses = usesOf(options.others);
 
   function fetchEntries(from: Source): void {
     if (from.entries || from.failure || from.loading) return;
@@ -424,15 +434,10 @@ export function createCompletion(options: {
     forget(files);
   }
 
-  /** The uses of the words of the draft, without the word to complete, and of the messages: the draft's first. */
+  /** The uses of the words of the draft, without the word to complete, and of the conversation's messages: the draft's first. */
   function uses(spot: { start: number; end: number }): Use[] {
-    const texts = options.messages();
-    const same =
-      texts.length === read.texts.length &&
-      texts.every((text, i) => text === read.texts[i]);
-    if (!same) read = { texts, uses: wordUses(texts) };
     const draft = box.value.slice(0, spot.start) + box.value.slice(spot.end);
-    return [...wordUses([draft]), ...read.uses];
+    return [...wordUses([draft]), ...ownUses()];
   }
 
   /** The word that the list completes at the cursor, or null when the list has none. */
@@ -517,8 +522,9 @@ export function createCompletion(options: {
       note = "";
     } else {
       const symbol = spot.source === "symbols";
+      // The sort of the matches keeps this order among equal ranks.
       const names = new Set(
-        uses(spot)
+        [...uses(spot), ...otherUses()]
           .filter((use) => use.symbol === symbol)
           .map((use) => use.text),
       );
@@ -680,12 +686,14 @@ export function createCompletion(options: {
           ? before.text
           : typedOn
             ? before.text.slice(1)
-            : ghostText(
+            : // A word of another conversation shows only when none of the
+              // conversation's own and of the draft fits.
+              (ghostText(
                 box.value,
                 cursor,
                 uses(wordAt(box.value, cursor)),
                 settings(),
-              );
+              ) ?? ghostText(box.value, cursor, otherUses(), settings()));
       if (rest === null) return;
       // The layer repeats the box's text up to the cursor unseen, as the
       // textarea lays it out, so the ghost text starts at the cursor. It
@@ -706,6 +714,19 @@ export function createCompletion(options: {
       if (layer.offsetHeight === height) drawn = { at: cursor, text: rest };
       else layer.remove();
     },
+  };
+}
+
+/** The uses of the words of the texts that `texts` gives, read again only when the texts changed. */
+function usesOf(texts: () => readonly string[]): () => Use[] {
+  let read: { texts: readonly string[]; uses: Use[] } = { texts: [], uses: [] };
+  return () => {
+    const now = texts();
+    const same =
+      now.length === read.texts.length &&
+      now.every((text, i) => text === read.texts[i]);
+    if (!same) read = { texts: now, uses: wordUses(now) };
+    return read.uses;
   };
 }
 

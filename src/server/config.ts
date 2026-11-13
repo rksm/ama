@@ -383,12 +383,20 @@ function parseAutoSummaries(
  */
 const COMPLETION_NUMBERS = {
   messages: ["messages", 0],
+  "closed-days": ["closedDays", 0],
   "min-word-length": ["minWordLength", 1],
   "min-symbol-length": ["minSymbolLength", 0],
   "min-ghost-length": ["minGhostLength", 1],
 } as const;
 
-/** The completion section: the two switches and the numbers. A missing key keeps its default. */
+/** The keys of the completion section's switches, and their fields in CompletionSettings. */
+const COMPLETION_SWITCHES = {
+  ghost: "ghost",
+  list: "list",
+  "other-conversations": "otherConversations",
+} as const;
+
+/** The completion section: the switches and the numbers. A missing key keeps its default. */
 function parseCompletion(
   value: unknown,
   problems: string[],
@@ -400,8 +408,10 @@ function parseCompletion(
     return completion;
   }
   for (const [key, v] of Object.entries(value)) {
-    if (key === "ghost" || key === "list") {
-      if (typeof v === "boolean") completion[key] = v;
+    if (Object.hasOwn(COMPLETION_SWITCHES, key)) {
+      const field =
+        COMPLETION_SWITCHES[key as keyof typeof COMPLETION_SWITCHES];
+      if (typeof v === "boolean") completion[field] = v;
       else problems.push(`completion.${key} must be true or false`);
     } else if (!Object.hasOwn(COMPLETION_NUMBERS, key)) {
       problems.push(`unknown key "completion.${key}"`);

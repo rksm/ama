@@ -40,6 +40,7 @@ import type { PendingQuestion } from "../conversation/question.ts";
 import type { AgentStatus } from "../herdr/client.ts";
 import type { Answer } from "../server/answer.ts";
 import type { OlderPage, PromptHistory } from "../server/conversation.ts";
+import type { OtherMessages } from "../server/words.ts";
 import {
   type Attachment,
   type Mark,
@@ -118,6 +119,8 @@ const EDITING =
  * machine, but every 10 s on a saved machine.
  */
 const WAIT_MS = 12_000;
+/** How long the words of the other conversations stay before the next focus loads them again. */
+const OTHERS_MS = 60_000;
 
 /**
  * The localStorage key of an agent's unsent prompt. Both pages keep their
@@ -685,6 +688,32 @@ export function createAgentPanel(options: {
     );
   }
   promptBox.addEventListener("focus", loadPage);
+  /**
+   * The texts of the other conversations' newest prompts and replies, as the
+   * server orders them for the agent (words.ts), and when their load began.
+   * open() starts over for another agent.
+   */
+  let others: { at: number; texts: readonly string[] } = { at: 0, texts: [] };
+  /**
+   * Loads them when the prompt box gets the focus or shows another agent
+   * with the focus, unless the last load is newer than OTHERS_MS. The old
+   * ones stay until the new ones arrive, which can take a while when the
+   * server reads many transcripts.
+   */
+  function loadOthers(): void {
+    if (!agent || Date.now() - others.at < OTHERS_MS) return;
+    const load = { at: Date.now(), texts: others.texts };
+    others = load;
+    getJson<OtherMessages>(agentUrl(agent.machine, agent.pane, "words")).then(
+      ({ texts }) => {
+        // Another agent's load has replaced this one by then, and drops it.
+        load.texts = texts;
+      },
+      // Without them, the words come from the agent's own conversation.
+      () => {},
+    );
+  }
+  promptBox.addEventListener("focus", loadOthers);
   // The fields hear of an edit before the completion does, so its list
   // sees a field's new end.
   const fields = createSnippetFields({
@@ -703,6 +732,7 @@ export function createAgentPanel(options: {
         options.entries?.() ?? pageEntries,
         options.completion().messages,
       ),
+    others: () => others.texts,
     settings: options.completion,
     fields,
   });
@@ -1542,7 +1572,11 @@ export function createAgentPanel(options: {
       fields.end();
       pageEntries = [];
       pageLoad.abort();
-      if (document.activeElement === promptBox) loadPage();
+      others = { at: 0, texts: [] };
+      if (document.activeElement === promptBox) {
+        loadPage();
+        loadOthers();
+      }
       promptBox.readOnly = editing === agentKey();
       keysInput.value = "";
       screen.textContent = "";

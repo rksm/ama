@@ -84,6 +84,7 @@ import {
   Store,
   summaryKey,
 } from "./state.ts";
+import { otherWords } from "./words.ts";
 
 /**
  * The app's icon, which src/page/app.webmanifest names as /icon.svg. Chrome
@@ -243,6 +244,7 @@ export function serve(options: ServeOptions): Server<undefined> {
   const ask = options.askProgram ?? askProgram;
   const write = options.writeReply ?? writeReply;
   const list = options.listSessions ?? listSessions;
+  const words = otherWords(store, targets, closed, conversations);
   const closedEntry = (
     req: Request & { params: { id: string; action?: string } },
     server: Server<undefined>,
@@ -298,7 +300,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/agents/:machine/:pane/subagents/:id/:action": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         handleSubagentRequest(req, req.params, store, targets, conversations),
-      // Bun picks these routes over the one above for /prompt, /answer, /reply, /stop, /rewind, /commands, /files, /models, /model, /sessions, /resume, /fork, and /status.
+      // Bun picks these routes over the one above for /prompt, /answer, /reply, /stop, /rewind, /commands, /files, /words, /models, /model, /sessions, /resume, /fork, and /status.
       "/api/agents/:machine/:pane/prompt": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
@@ -333,6 +335,8 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/agents/:machine/:pane/files": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         listFiles(req, req.params, store, targets),
+      "/api/agents/:machine/:pane/words": (req, server) =>
+        checkHost(req, server.port, tailnet) ?? words(req, server, req.params),
       "/api/agents/:machine/:pane/models": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         answerModels(req, server, req.params, store, targets, ask),
