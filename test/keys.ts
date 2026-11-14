@@ -1052,6 +1052,16 @@ test("The Start dialog's folder field lists the folders under the home folder th
   const second = first[1] ?? "";
   await press("TAB");
   expect(await js<string>(`${folder}.value`)).toBe(second);
+  // RET picks the selected folder and closes the list. The dialog stays,
+  // so the other fields and the agents' buttons can still be set.
+  await js(`${folder}.select()`);
+  await typeHome();
+  await until(`!${list}.hidden && ${list}.querySelector(".name")`);
+  const picked = (await options())[0] ?? "";
+  await press("RET");
+  expect(await js<string>(`${folder}.value`)).toBe(picked);
+  expect(await js<boolean>(`${list}.hidden`)).toBe(true);
+  expect(await isOpen("start-dialog")).toBe(true);
   // ESC closes the list, and the dialog stays.
   await js(`${folder}.select()`);
   await typeHome();

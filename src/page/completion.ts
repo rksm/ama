@@ -576,9 +576,10 @@ interface Folders {
  * typed path in the home folder matches as "~/…", and one outside it gets
  * no list. The server lists 5 levels of folders, without hidden ones, and
  * without node_modules and target. The list keeps the keys of
- * the prompt box's list. A pick puts the folder in the field, and the list
- * goes on with what it holds. RET picks too, unless the field already names
- * a listed folder: then it starts the agent, as without the list.
+ * the prompt box's list. TAB puts the folder in the field, and the list
+ * goes on with what it holds. RET puts it in and closes the list, so Robert
+ * goes on with the dialog's other fields. While the list shows, RET never
+ * starts the agent.
  *
  * `load` asks the server for a machine's folders, as the dialog opens, so
  * they are there once Robert types. It also closes the list.
@@ -592,8 +593,7 @@ export function completeFolders(field: HTMLInputElement): {
   node.setAttribute("aria-label", "Folders");
   node.hidden = true;
   (field.closest("label") ?? field).after(node);
-  let folders: { home: string; entries: Entry[]; names: Set<string> } | null =
-    null;
+  let folders: { home: string; entries: Entry[] } | null = null;
   /** Why the folders are not there yet. */
   let note = "";
   let loading: Promise<void> | null = null;
@@ -659,15 +659,16 @@ export function completeFolders(field: HTMLInputElement): {
   field.addEventListener("keydown", (e) => {
     if (node.hidden) return;
     const plain = !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
-    const named = !!folders?.names.has(query().replace(/\/?$/, "/"));
     let handled = true;
     // The list closes, and the dialog stays.
     if (e.key === "Escape" || isCtrl(e, "g")) close();
-    else if (!shown.length) handled = false;
+    else if (e.key === "Enter" && plain) {
+      pick();
+      close();
+    } else if (!shown.length) handled = false;
     else if (e.key === "ArrowDown" || isCtrl(e, "n")) select(selected + 1);
     else if (e.key === "ArrowUp" || isCtrl(e, "p")) select(selected - 1);
     else if (e.key === "Tab" && plain) pick();
-    else if (e.key === "Enter" && plain && !named) pick();
     else handled = false;
     if (handled) e.preventDefault();
   });
@@ -695,7 +696,7 @@ export function completeFolders(field: HTMLInputElement): {
           const { home, folders: list } = reply as Folders;
           if (loading !== request) return;
           const entries = list.map((name) => ({ name, description: "" }));
-          folders = { home, entries, names: new Set(["~/", ...list]) };
+          folders = { home, entries };
         })
         .catch((err) => {
           if (loading === request)
