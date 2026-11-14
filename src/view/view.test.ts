@@ -53,6 +53,7 @@ function agent(
     aiLabels: [],
     question: null,
     context: null,
+    model: null,
     tasks: null,
     cleanup: null,
     outdated: false,

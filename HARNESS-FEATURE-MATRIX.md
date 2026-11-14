@@ -70,7 +70,7 @@ The column "Other" stands for any other agent kind that Herdr knows. It shows th
 | Error divider                                  | yes    | no      | yes | yes  | no    | parsers                                                          |
 | Rewinds made in the terminal, as folds         | yes    | yes     | yes | no   | no    | `branchReader` and the rollout chain (`source`) in `read.ts`     |
 | Subagents: list and read                       | yes    | yes     | yes | yes  | no    | `findSubagent`, `subagentBase` in `read.ts`, `subagents.ts`      |
-| Model and effort that the transcript names     | yes    | yes     | yes | no   | no    | `FORMATS` in `src/conversation/model.ts`                         |
+| Model and effort that the transcript names     | yes    | yes     | yes | no   | no    | `FORMATS` in `src/conversation/model.ts`, `activity.ts`          |
 
 - Terminal view: an agent without a transcript shows the pane's recent lines in place of the conversation. The others show the pane's visible text behind the "Show terminal" switch.
 - Progress notes: Claude's text before a tool call, and Codex's commentary.

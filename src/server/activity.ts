@@ -5,7 +5,8 @@
 // with the time the tracker saw it. A status change alone is no activity: a
 // Herdr restart resets every agent's status count and detects each restored
 // agent anew, and a mark unread changes the status too. The same read says
-// how full the agent's context is.
+// how full the agent's context is, and a grep of the transcript gives the
+// model and effort that it names last (src/conversation/model.ts).
 //
 // Herdr says only that an agent is blocked, not what it waits on. So for a
 // blocked agent, the tracker also reads the question it waits on: a choice
@@ -23,6 +24,7 @@
 // It works from the store's changes, so it never sees hidden sub-agents.
 
 import { readTranscript, type Transcript } from "../ai/transcript.ts";
+import { type ModelSetting, readModel } from "../conversation/model.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import { readTasks } from "../conversation/read.ts";
 import type { Tasks } from "../conversation/tasks.ts";
@@ -68,6 +70,10 @@ export function trackActivity(
     agent: HerdrAgent,
     ssh: Target["ssh"],
   ) => Promise<Tasks | null> = readTasks,
+  model: (
+    agent: HerdrAgent,
+    ssh: Target["ssh"],
+  ) => Promise<ModelSetting> = readModel,
   pollMs = TASKS_POLL_MS,
   retryMs = QUESTION_RETRY_MS,
 ): () => void {
@@ -108,10 +114,13 @@ export function trackActivity(
     changedAt,
   }: Job): Promise<void> {
     if (!tasksOnly) {
-      const { lastActivity, context } = await read(agent, target.ssh);
+      const [{ lastActivity, context }, setting] = await Promise.all([
+        read(agent, target.ssh),
+        model(agent, target.ssh),
+      ]);
       const time = lastActivity ? Date.parse(lastActivity) : changedAt;
       if (time !== null) store.addActivity(target.id, agent, time);
-      store.setContext(target.id, agent, context);
+      store.setModelUse(target.id, agent, context, setting);
       if (agent.agent_status === "blocked") {
         const question = await ask(agent, target);
         store.setQuestion(target.id, agent, question);

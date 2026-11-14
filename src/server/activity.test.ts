@@ -57,7 +57,8 @@ function setup() {
     asks.push(a.pane_id);
     return question;
   };
-  const stop = trackActivity(store, [local], read, ask);
+  const model = async () => ({ model: "claude-opus-5-5", effort: "high" });
+  const stop = trackActivity(store, [local], read, ask, undefined, model);
   const snapshot = (agents: HerdrAgent[]) =>
     store.applySnapshot("local", { workspaces: [], tabs, agents });
   return { store, reads, asks, stop, snapshot };
@@ -74,6 +75,10 @@ test("the transcript is read when an agent appears and after a status change onl
   expect(store.agent("local", "w1:p1")?.context).toEqual({
     tokens: 420_000,
     window: 1_000_000,
+  });
+  expect(store.agent("local", "w1:p1")?.model).toEqual({
+    model: "claude-opus-5-5",
+    effort: "high",
   });
 
   // A poll with a new title but the same status count reads nothing.
@@ -151,7 +156,16 @@ test("a blocked agent without a question is asked once more", async () => {
   const answers = [null, question, null];
   let asks = 0;
   const ask = async () => answers[asks++] ?? null;
-  const stop = trackActivity(store, [local], read, ask, undefined, 10_000, 10);
+  const stop = trackActivity(
+    store,
+    [local],
+    read,
+    ask,
+    undefined,
+    undefined,
+    10_000,
+    10,
+  );
   store.applySnapshot("local", {
     workspaces: [],
     tabs,
@@ -225,7 +239,15 @@ test("the tasks of a working Claude agent are read again while it works", async 
   });
   // Only an online machine's agents are polled.
   store.setStatus("local", "online");
-  const stop = trackActivity(store, [local], read, undefined, tasks, 10);
+  const stop = trackActivity(
+    store,
+    [local],
+    read,
+    undefined,
+    tasks,
+    async () => ({ model: null, effort: null }),
+    10,
+  );
   const claude = {
     source: "herdr:claude",
     agent: "claude",

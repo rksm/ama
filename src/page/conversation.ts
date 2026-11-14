@@ -417,6 +417,16 @@ function renderHeader(): void {
     if (agent.context) {
       state.push(tag(contextLabel(agent.context), contextTitle(agent.context)));
     }
+    if (agent.model) {
+      const { model, effort } = agent.model;
+      const text = [model, effort && `effort ${effort}`].filter((p) => p);
+      state.push(
+        tag(
+          text.join(" · "),
+          "The model and effort that the transcript names last, read at the agent's last status change",
+        ),
+      );
+    }
     for (const label of agentMessage?.labels ?? []) {
       const chip = el("span", "label-chip", label);
       chip.style.cssText = labelHue(label);

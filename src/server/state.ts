@@ -8,6 +8,7 @@
 
 import type { AgentSummary } from "../ai/summary.ts";
 import type { ContextUse } from "../conversation/entries.ts";
+import type { ModelSetting } from "../conversation/model.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { Tasks } from "../conversation/tasks.ts";
 import type { HerdrAgent, HerdrWorkspace, Snapshot } from "../herdr/client.ts";
@@ -135,6 +136,8 @@ export interface AgentView {
   question: PendingQuestion | null;
   /** How full the model's context was after its newest call, from its transcript. */
   context: ContextUse | null;
+  /** The model and effort that the agent's transcript names last, or null when it names neither. */
+  model: ModelSetting | null;
   /** Claude's task list and background tasks, from its transcript. Null for other agents. */
   tasks: Tasks | null;
   /** A pending close-and-cleanup. */
@@ -277,6 +280,8 @@ export class Store {
   private readonly questions = new Map<string, Asked>();
   /** By summary key. The activity tracker reads them. */
   private readonly contexts = new Map<string, ContextUse>();
+  /** By summary key. The activity tracker reads them. */
+  private readonly models = new Map<string, ModelSetting>();
   /** By summary key. The activity tracker reads them. */
   private readonly tasks = new Map<string, Tasks>();
   /** Pending close-and-cleanups, by summary key. cleanup.ts keeps them. */
@@ -424,17 +429,23 @@ export class Store {
     this.rebuild(key);
   }
 
-  /** Sets how full the agent's context is, if the pane still holds the same agent session. */
-  setContext(
+  /**
+   * Sets how full the agent's context is and the model and effort it uses,
+   * if the pane still holds the same agent session.
+   */
+  setModelUse(
     targetId: string,
     agent: HerdrAgent,
     context: ContextUse | null,
+    model: ModelSetting,
   ): void {
     const key = summaryKey(targetId, agent);
     const view = this.entry(targetId).agents.get(agent.pane_id);
     if (!view || summaryKey(targetId, view.herdr) !== key) return;
     if (context) this.contexts.set(key, context);
     else this.contexts.delete(key);
+    if (model.model || model.effort) this.models.set(key, model);
+    else this.models.delete(key);
     this.rebuild(key);
   }
 
@@ -884,6 +895,7 @@ export class Store {
       ),
       question: this.questions.get(key)?.question ?? null,
       context: this.contexts.get(key) ?? null,
+      model: this.models.get(key) ?? null,
       tasks: this.tasks.get(key) ?? null,
       cleanup: this.cleanups.get(key) ?? null,
       outdated: isOutdated(summary, lastActivity, herdr.state_change_seq),
