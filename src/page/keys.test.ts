@@ -51,6 +51,9 @@ describe("keyName", () => {
     expect(name("Tab")).toBe("TAB");
     expect(name("Tab", { shiftKey: true })).toBe("S-TAB");
     expect(name(" ")).toBe("SPC");
+    expect(name("Unidentified", { ctrlKey: true, code: "Space" })).toBe(
+      "C-SPC",
+    );
     expect(name("Escape")).toBe("ESC");
     expect(name("ArrowDown")).toBe("↓");
     expect(name("ArrowDown", { ctrlKey: true })).toBe("C-↓");

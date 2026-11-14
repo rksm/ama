@@ -58,7 +58,9 @@ const MODIFIERS = new Set([
  */
 export function keyName(e: KeyPress, inTextField: boolean): string | undefined {
   if (e.isComposing || MODIFIERS.has(e.key)) return undefined;
-  let key = e.key;
+  // Firefox under GNOME on Wayland, with IBus, gives C-SPC the key
+  // "Unidentified". Its place still says Space.
+  let key = e.key === "Unidentified" && e.code === "Space" ? " " : e.key;
   if (!inTextField && e.altKey && !/^[ -~]$/.test(key)) {
     const letter = /^Key([A-Z])$/.exec(e.code)?.[1];
     if (letter) key = e.shiftKey ? letter : letter.toLowerCase();
