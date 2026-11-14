@@ -124,6 +124,7 @@ filters-per-tab: true
 # With true, C-SPC sets the mark, and while the mark is on, the moves select
 # from the mark to the cursor. C-u C-SPC jumps to the mark and takes the next
 # one off the field's mark ring, and C-x C-x swaps the cursor and the mark.
+# The cursor shows as a block where the browser can: Chrome, not Firefox 158.
 emacs-selection: false
 
 # The automatic summaries, while the overview's "auto" switch is on. Times

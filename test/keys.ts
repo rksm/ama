@@ -1256,6 +1256,10 @@ test("config.yaml's emacs-selection gives the prompt box a mark: C-SPC sets it, 
   await Bun.write(CONFIG_FILE, `${AGENT_COMMANDS}emacs-selection: true\n`);
   try {
     await waitFor(async () => (await setting()) === true, "emacs-selection");
+    // The cursor is a block.
+    expect(await js<string>(`getComputedStyle(${box}).caretShape`)).toBe(
+      "block",
+    );
     // Offsets: "one two\n" 0-7, "three four\n" 8-18, "five" 19-22.
     await js(
       `${box}.select(); document.execCommand("insertText", false, ${JSON.stringify("one two\nthree four\nfive")})`,
@@ -1281,6 +1285,11 @@ test("config.yaml's emacs-selection gives the prompt box a mark: C-SPC sets it, 
     await press("C-<left>");
     expect(await selection()).toEqual([0, 18, "backward"]);
     await press("C-End");
+    expect(await selection()).toEqual([18, 23, "forward"]);
+    // C-↑ and C-↓ move by paragraphs, and the text is one.
+    await press("C-<up>");
+    expect(await selection()).toEqual([0, 18, "backward"]);
+    await press("C-<down>");
     expect(await selection()).toEqual([18, 23, "forward"]);
     await press("C-Home");
     expect(await selection()).toEqual([0, 18, "backward"]);
@@ -1323,8 +1332,9 @@ test("config.yaml's emacs-selection gives the prompt box a mark: C-SPC sets it, 
   } finally {
     await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
   }
-  // Without emacs-selection, C-SPC stays with the browser.
+  // Without emacs-selection, C-SPC stays with the browser, and the cursor is a line.
   await waitFor(async () => (await setting()) === false, "emacs-selection");
+  expect(await js<string>(`getComputedStyle(${box}).caretShape`)).toBe("auto");
   expect(await prevented("C-SPC")).toBe(false);
   await js(`${box}.select(); document.execCommand("delete")`);
   await press("ESC");

@@ -103,6 +103,7 @@ import {
   refuseFrame,
   SAVED_VIEW,
   savedKeys,
+  showEmacsSelection,
   showMaxWidth,
   showTheme,
 } from "./start.ts";
@@ -722,6 +723,7 @@ function render(animate = false): void {
   byId("staleDays").textContent = String(staleDays);
   showTheme(view.theme);
   showMaxWidth(view.maxWidth);
+  showEmacsSelection(view.emacsSelection);
 
   const running = table.rows.filter(
     (r) => r.agent.progress === "running",

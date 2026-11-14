@@ -105,9 +105,11 @@ import { unrecorded } from "./sent.ts";
 import {
   refuseFrame,
   savedCompletion,
+  savedEmacsSelection,
   savedKeys,
   savedOpenFiles,
   savedPromptHeight,
+  showEmacsSelection,
   showSavedTheme,
 } from "./start.ts";
 import { subagentRows } from "./subagents.ts";
@@ -115,6 +117,7 @@ import { terminalBlock } from "./terminal.ts";
 
 refuseFrame();
 showSavedTheme();
+showEmacsSelection(savedEmacsSelection());
 
 const [section, ...names] = location.pathname
   .split("/")

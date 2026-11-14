@@ -1007,6 +1007,18 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
     End: editing["end-of-line"],
     "C-←": editing["backward-word"],
     "C-→": editing["forward-word"],
+    // By paragraphs, as Emacs's C-↑ and C-↓. At a paragraph's start or end,
+    // they go on to the previous or the next one.
+    "C-↑": onMove(({ value, start }) => {
+      const to = paragraphStart(value, start);
+      return to === start && start > 0 ? paragraphStart(value, start - 1) : to;
+    }),
+    "C-↓": onMove(({ value, start }) => {
+      const to = paragraphEnd(value, start);
+      return to === start && start < value.length
+        ? paragraphEnd(value, start + 1)
+        : to;
+    }),
     "C-Home": onMove(() => 0),
     "C-End": onMove((at) => at.value.length),
   };
