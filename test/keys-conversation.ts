@@ -1802,6 +1802,29 @@ test("a double click on inline code selects all of the code", async () => {
   await until(`getSelection().toString() === "test-changes"`);
 });
 
+test("a click on a link leaves the keys with the page, so RET goes to the prompt box", async () => {
+  const { x, y } = await js<{ x: number; y: number }>(`(() => {
+    const link = document.querySelector('#entries a[href="${ONE}"]');
+    link.scrollIntoView({ block: "center" });
+    const { left, top, width, height } = link.getBoundingClientRect();
+    return { x: left + width / 2, y: top + height / 2 };
+  })()`);
+  const tabs = async () =>
+    (
+      await cdp<{ targetInfos: { type: string }[] }>("Target.getTargets")
+    ).targetInfos.filter((t) => t.type === "page").length;
+  const before = await tabs();
+  const click = { x, y, button: "left", clickCount: 1 };
+  await cdp("Input.dispatchMouseEvent", { ...click, type: "mousePressed" });
+  await cdp("Input.dispatchMouseEvent", { ...click, type: "mouseReleased" });
+  await waitFor(async () => (await tabs()) > before, "the link's tab");
+  expect(await js<string>("document.activeElement.tagName")).toBe("BODY");
+  await press("RET");
+  expect(await isFocused("#dock textarea")).toBe(true);
+  // The next checks start in the list.
+  await press("ESC");
+});
+
 test("a code block's button shows on hover and copies the code", async () => {
   const { x, y } = await js<{ x: number; y: number }>(`(() => {
     const button = document.querySelector("#entries [data-copy-code]");

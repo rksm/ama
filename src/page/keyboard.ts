@@ -172,6 +172,9 @@ for (const type of ["click", "auxclick"]) {
     const button = e instanceof MouseEvent ? e.button : -1;
     if (!(link instanceof HTMLAnchorElement) || button < 0 || button > 1)
       return;
+    // The browser focuses a clicked link, and then RET would open it again
+    // instead of going to the page's command.
+    link.blur();
     if (!opensOnDesktop(link.href)) return;
     e.preventDefault();
     openLink(link.href);
