@@ -438,9 +438,7 @@ button[data-copied]::after {
   font-size: 11px;
   color: var(--done);
 }
-td.pane .session,
-td.pane .context {
-  display: block;
+td.pane .session {
   color: var(--muted);
   font-size: 12px;
 }
@@ -587,13 +585,12 @@ button.badge:hover {
 #label-chips[hidden] {
   display: none;
 }
-/* A row's labels, under its working directory. */
+/* A row's labels, in the Status column, apart from the status. */
 td .labels {
   display: flex;
-  white-space: normal;
   flex-wrap: wrap;
   gap: 3px;
-  margin-top: 2px;
+  margin-top: 8px;
 }
 /* Herdr's states that want a look, in Herdr's colors: unread (Herdr's
    "done") in rows and group headers, blocked and working in group headers.
@@ -1388,6 +1385,13 @@ footer {
   }
   td .tab::before {
     content: " · ";
+  }
+  /* In the workspace grouping, the tab heads the Pane cell. */
+  td.pane .tab {
+    display: block;
+  }
+  td.pane .tab::before {
+    content: none;
   }
   tr.agent td::before {
     content: attr(data-label);
