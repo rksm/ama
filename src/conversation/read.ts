@@ -1133,8 +1133,35 @@ export function findTranscript(session: AgentSession): string | null {
     paths = idPaths(agent, shellQuote(value));
   }
   if (!paths.length) return null;
-  const find = newest(paths, agent === "codex");
-  return agent === "claude" ? `${find}\n${CLAUDE_ATTACH}` : find;
+  if (agent !== "claude") return newest(paths, agent === "codex");
+  const fork = /^[0-9a-f-]{36}$/.test(value) ? claudeFork(value) : "";
+  return `${newest(paths, false, fork)}\n${CLAUDE_ATTACH}`;
+}
+
+/**
+ * The script lines that set an empty $f to the transcript of the session
+ * that the Claude session `id` forked. `claude --resume <parent>
+ * --fork-session` writes the fork's file only at its first prompt, and then
+ * with the whole copied conversation. Until then, the parent's file holds
+ * that conversation. Claude's ~/.claude/sessions/<pid>.json names the
+ * session of each running process, and the process's arguments name the
+ * parent.
+ * lessismore: until the fork's first prompt, the parent's turns after the
+ * fork show too. Revisit when Robert forks working agents and their pages
+ * mislead him.
+ */
+function claudeFork(id: string): string {
+  return `[ -n "$f" ] || {
+  fork_pid=$(LC_ALL=C grep -l -E '"sessionId": *"${id}"' ~/.claude/sessions/*.json 2>/dev/null | head -n 1)
+  fork_pid=\${fork_pid##*/}
+  fork_args=$(ps -ww -o args= -p "\${fork_pid%.json}" 2>/dev/null)
+  case " $fork_args " in
+    *" --fork-session "*)
+      fork_parent=$(printf '%s\\n' "$fork_args" | LC_ALL=C sed -n -E 's/.*(--resume|-r)[ =]([0-9a-f-]{36}).*/\\2/p')
+      [ -z "$fork_parent" ] || f=$(ls -t ~/.claude/projects/*/"$fork_parent".jsonl 2>/dev/null | head -n 1)
+      ;;
+  esac
+}`;
 }
 
 /**
@@ -1308,14 +1335,19 @@ function idPaths(agent: string, id: string): string[] {
   }
 }
 
-/** The script lines that set $f to the newest file of `paths`, or exit with 1 without one and 3 when it cannot be read. */
-function newest(paths: string[], rollout = false): string {
+/**
+ * The script lines that set $f to the newest file of `paths`, or to what the
+ * script lines `fallback` set without one, or exit with 1 without either and
+ * 3 when it cannot be read.
+ */
+function newest(paths: string[], rollout = false, fallback = ""): string {
   // Rollout names carry their creation time. A copy or equal mtimes must
   // not make the reader switch back to an older file of the thread.
   const list = rollout
     ? `for candidate in ${paths.join(" ")}; do [ ! -f "$candidate" ] || printf '%s\\t%s\\n' "\${candidate##*/}" "$candidate"; done | sort -r | cut -f 2-`
     : `ls -t ${paths.join(" ")} 2>/dev/null`;
   return `f=$(${list} | head -n 1)
+${fallback}
 [ -n "$f" ] || exit 1
 [ -r "$f" ] || { echo "cannot read $f" >&2; exit 3; }`;
 }
