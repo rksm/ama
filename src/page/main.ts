@@ -363,15 +363,21 @@ function rowHtml(row: Row, group: string): string {
   const contextLine = context
     ? `<span class="context" title="${esc(contextTitle(context))}">${esc(contextLabel(context))}</span>`
     : "";
+  // In the workspace grouping, the group header names the workspace and its
+  // machine. So the row leaves out the Workspace column, and the Pane column
+  // shows the tab, the folder, and the labels.
+  const tab = row.agent.tabLabel
+    ? `<span class="tab" title="Tab">${esc(row.agent.tabLabel)}</span>`
+    : "";
   // A path breaks only after a slash.
   const folder = herdr.cwd
     ? `<span class="folder">${copyButton("copy-folder", id, `Copy the working directory\n${herdr.cwd}`, herdr.cwd, esc(shortFolder(herdr.cwd)).replaceAll("/", "/<wbr>"))}</span>`
     : "";
   // A workspace's header shows the labels that all its agents have.
-  const ownLabels =
-    view.group === "workspace"
-      ? row.labels.filter((l) => !row.workspaceLabels.includes(l))
-      : row.labels;
+  const byWorkspace = view.group === "workspace";
+  const ownLabels = byWorkspace
+    ? row.labels.filter((l) => !row.workspaceLabels.includes(l))
+    : row.labels;
   const fromAi = aiOnly(row.agent, row.workspace);
   const labels = ownLabels.length
     ? `<span class="labels">${ownLabels.map((l) => labelChip(l, fromAi.includes(l))).join(" ")}</span>`
@@ -381,8 +387,8 @@ function rowHtml(row: Row, group: string): string {
   const waiting = you.includes(row.status) ? " data-waiting" : "";
   return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}>
     <td data-label="Status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" popovertarget="status-menu" data-act="status" ${ids}>${STATUS[row.status].label}</button>${herdrTag(row.agent)}${row.agent.manualStatus && !row.agent.silenced ? setByHand("The next summary replaces it") : ""}${cleaning}${progressMark(progress)}</td>
-    <td data-label="Workspace">${esc(row.workspaceLabel)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}${row.agent.tabLabel ? `<span class="tab" title="Tab">${esc(row.agent.tabLabel)}</span>` : ""}${folder}${labels}</td>
-    <td data-label="Pane" class="pane">${copyButton("copy-pane", id, "Copy pane ID", herdr.pane_id, `<code>${esc(herdr.pane_id)}</code>`)}${sessionLine}${contextLine}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}</td>
+    ${byWorkspace ? "" : `<td data-label="Workspace">${esc(row.workspaceLabel)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}${tab}${folder}${labels}</td>`}
+    <td data-label="Pane" class="pane">${copyButton("copy-pane", id, "Copy pane ID", herdr.pane_id, `<code>${esc(herdr.pane_id)}</code>`)}${byWorkspace ? tab : ""}${sessionLine}${contextLine}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}${byWorkspace ? folder + labels : ""}</td>
     <td data-label="What it works on">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}</td>
     <td data-label="Last activity" class="when">${date}${stale ? `<span class="tag">stale</span>` : ""}</td>
     <td data-label="State and next step" class="note">${asked}${tasks}${note}${failed}</td>
@@ -447,7 +453,7 @@ function groupHtml(
     view.group === "workspace"
       ? (rows[0]?.workspaceLabels ?? []).map((l) => ` ${labelChip(l)}`).join("")
       : "";
-  return `<tr class="group" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="7"><span class="mark s-${first}" aria-hidden="true"></span>${toggle}${labels}${badges}<span class="meta">${meta}</span>${view.group === "workspace" ? workspaceHtml(rows[0]) : ""}</td></tr>`;
+  return `<tr class="group" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="${columnCount()}"><span class="mark s-${first}" aria-hidden="true"></span>${toggle}${labels}${badges}<span class="meta">${meta}</span>${view.group === "workspace" ? workspaceHtml(rows[0]) : ""}</td></tr>`;
 }
 
 /** The workspace's buttons New agent and Silence, its progress mark, and its AI line, in its group header. */
@@ -481,9 +487,14 @@ function progressMark(progress: Progress | null | undefined): string {
   return `<span class="progress-mark" role="img" data-progress="${progress}" title="${label}" aria-label="${label}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.refresh}</svg></span>`;
 }
 
+/** The table's columns: the workspace grouping leaves out the Workspace column (see rowHtml). */
+function columnCount(): number {
+  return view.group === "workspace" ? 6 : 7;
+}
+
 function bodyHtml(groups: RowGroup[]): string {
   if (!groups.length)
-    return `<tr><td colspan="7" class="empty">No agents match these filters.</td></tr>`;
+    return `<tr><td colspan="${columnCount()}" class="empty">No agents match these filters.</td></tr>`;
   return groups
     .map((group) => {
       const rows = () =>
@@ -669,6 +680,7 @@ function render(animate = false): void {
   }
   for (const th of document.querySelectorAll<HTMLElement>("th.sortable")) {
     const key = th.dataset.sort;
+    if (key === "workspace") th.hidden = view.group === "workspace";
     const active =
       key === "date" ? view.sort.startsWith("date") : view.sort === key;
     th.querySelector(".arrow")?.remove();
