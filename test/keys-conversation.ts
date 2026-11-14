@@ -455,6 +455,19 @@ test("RET goes to the prompt box, C-c C-c sends, and ESC leaves the box", async 
     "the check on Send",
   );
   expect(await text("#dock .result")).toBe("");
+  // With selected text, ESC first drops the selection and keeps the focus
+  // and the cursor.
+  await type("drop me");
+  await press("C-x h");
+  await press("ESC");
+  expect(await isFocused("#dock textarea")).toBe(true);
+  expect(
+    await js<number[]>(
+      `(t => [t.selectionStart, t.selectionEnd])(document.querySelector("#dock textarea"))`,
+    ),
+  ).toEqual([7, 7]);
+  await press("C-x h");
+  await press("C-w");
   await press("ESC");
   expect(await isFocused("#dock textarea")).toBe(false);
   // The keys act on the blocks again.

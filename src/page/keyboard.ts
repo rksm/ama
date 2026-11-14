@@ -432,6 +432,15 @@ function onCursor(change: (at: Cursor) => void): () => void {
   };
 }
 
+/** Drops a text field's selection and leaves the cursor where it was. */
+function dropSelection(field: HTMLInputElement | HTMLTextAreaElement): void {
+  const point =
+    field.selectionDirection === "backward"
+      ? field.selectionStart
+      : field.selectionEnd;
+  field.setSelectionRange(point, point);
+}
+
 /** The start of the line that holds the index. */
 function lineStart(value: string, index: number): number {
   return value.slice(0, index).lastIndexOf("\n") + 1;
@@ -575,9 +584,7 @@ const editing: Record<Commands<[typeof EDITING]>, () => void> = {
     if (at.start === at.end) return;
     document.execCommand("copy");
     killed = { text: at.value.slice(at.start, at.end), value: "", start: -1 };
-    const point =
-      at.field.selectionDirection === "backward" ? at.start : at.end;
-    at.field.setSelectionRange(point, point);
+    dropSelection(at.field);
   }),
   yank: onCursor(() => {
     if (killed.text) document.execCommand("insertText", false, killed.text);
@@ -647,7 +654,16 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
         document.execCommand("delete");
         return;
       }
+      // Then selected text goes, and the field keeps the focus, as C-g
+      // drops the region in Emacs.
       const focus = document.activeElement;
+      const field =
+        focus instanceof HTMLInputElement ||
+        focus instanceof HTMLTextAreaElement;
+      if (field && focus.selectionStart !== focus.selectionEnd) {
+        dropSelection(focus);
+        return;
+      }
       if (page.closePanel?.()) return;
       // Also a check box or a button in a panel that stays, such as the
       // question form on the conversation page.

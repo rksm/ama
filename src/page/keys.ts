@@ -122,7 +122,7 @@ export const EVERYWHERE = {
     {
       name: "cancel",
       label:
-        "Cancel: a pending key, the search text, the panel, or the text field",
+        "Cancel: a pending key, the search text, the selection, the panel, or the text field",
       keys: ["C-g", "ESC"],
     },
     {
