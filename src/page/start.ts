@@ -1,8 +1,8 @@
 // What every page does first: it refuses to run in a frame, and it shows the
 // theme that the overview saved. The overview and the closed page also share
 // config.yaml's width, the overview and the conversation page its prompt
-// height and its completion settings, and every page its keys, its
-// open-files, and its open-links.
+// height, its completion settings, and its emacs-selection, and every page
+// its keys, its open-files, and its open-links.
 
 import { type CompletionSettings, DEFAULT_COMPLETION } from "./completion.ts";
 import type { KeyConfig, KeySection } from "./keys.ts";
@@ -100,6 +100,11 @@ export function savedLinksOnDesktop(): boolean {
   return savedView().openLinks === "desktop";
 }
 
+/** config.yaml's emacs-selection, as the overview saw it last: whether the panel's text fields have a mark. Off by default. */
+export function savedEmacsSelection(): boolean {
+  return savedView().emacsSelection === true;
+}
+
 /**
  * config.yaml's completion section, as the overview saw it last. The
  * conversation page takes it at load. A setting that an older page did not
@@ -120,6 +125,7 @@ function savedView(): {
   openFiles?: unknown;
   openLinks?: unknown;
   completion?: unknown;
+  emacsSelection?: unknown;
 } {
   try {
     return JSON.parse(localStorage.getItem(SAVED_VIEW) ?? "{}") ?? {};

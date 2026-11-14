@@ -1239,6 +1239,87 @@ test("config.yaml's open-links: desktop has the server open a link to another si
   await waitFor(async () => (await setting()) === "browser", "open-links");
 });
 
+test("config.yaml's emacs-selection gives the prompt box a mark: C-SPC sets it, the moves select from it, C-x C-x swaps, and C-u C-SPC pops", async () => {
+  const setting = () =>
+    js<unknown>(
+      `JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}").emacsSelection`,
+    );
+  const box = `document.querySelector("${PROMPT}")`;
+  const value = () => js<string>(`${box}.value`);
+  const selection = () =>
+    js<(number | string)[]>(
+      `[${box}].flatMap((f) => [f.selectionStart, f.selectionEnd, f.selectionDirection])`,
+    );
+  const at = (i: number) => js(`${box}.setSelectionRange(${i}, ${i})`);
+  await select(agentKey(pane.idle));
+  await press("RET");
+  await Bun.write(CONFIG_FILE, `${AGENT_COMMANDS}emacs-selection: true\n`);
+  try {
+    await waitFor(async () => (await setting()) === true, "emacs-selection");
+    // Offsets: "one two\n" 0-7, "three four\n" 8-18, "five" 19-22.
+    await js(
+      `${box}.select(); document.execCommand("insertText", false, ${JSON.stringify("one two\nthree four\nfive")})`,
+    );
+    await at(0);
+    await press("C-SPC");
+    expect(await text("#echo")).toBe("Mark set");
+    await press("M-f");
+    expect(await selection()).toEqual([0, 3, "forward"]);
+    await press("C-n");
+    expect(await selection()).toEqual([0, 11, "forward"]);
+    await press("<right>");
+    await press("C-e");
+    expect(await selection()).toEqual([0, 18, "forward"]);
+    // C-x starts C-x C-x, though text is selected.
+    expect(await prevented("C-x")).toBe(true);
+    await press("C-x");
+    expect(await selection()).toEqual([0, 18, "backward"]);
+    await press("M-f");
+    expect(await selection()).toEqual([3, 18, "backward"]);
+    // C-g turns the region off, though the prompt box binds it to edit, and
+    // the arrows move again.
+    await press("C-g");
+    await press("<right>");
+    expect((await selection()).slice(0, 2)).toEqual([4, 4]);
+    // C-SPC twice turns the region off, so C-e only moves.
+    await press("C-SPC");
+    await press("C-SPC");
+    expect(await text("#echo")).toBe("Mark deactivated");
+    await press("C-e");
+    expect((await selection()).slice(0, 2)).toEqual([7, 7]);
+    // The marks so far: 4, then 18 from C-x C-x. C-u C-SPC turns the ring.
+    await press("C-u C-SPC");
+    expect((await selection()).slice(0, 2)).toEqual([4, 4]);
+    await press("C-u C-SPC");
+    expect((await selection()).slice(0, 2)).toEqual([18, 18]);
+    // The marks follow an edit before them, and the edit turns the region off.
+    await at(0);
+    await press("C-SPC");
+    await type("X");
+    await press("<right>");
+    expect((await selection()).slice(0, 2)).toEqual([2, 2]);
+    await press("C-u C-SPC");
+    expect((await selection()).slice(0, 2)).toEqual([0, 0]);
+    await press("C-u C-SPC");
+    expect((await selection()).slice(0, 2)).toEqual([5, 5]);
+    // M-@ sets the mark, so M-f goes on selecting. Typed text replaces the region.
+    await press("M-@");
+    await press("M-f");
+    expect(await selection()).toEqual([5, 14, "forward"]);
+    await type("Z");
+    expect(await value()).toBe("Xone Z four\nfive");
+    await press("<left>");
+    expect((await selection()).slice(0, 2)).toEqual([5, 5]);
+  } finally {
+    await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
+  }
+  // Without emacs-selection, C-SPC stays with the browser.
+  await waitFor(async () => (await setting()) === false, "emacs-selection");
+  expect(await prevented("C-SPC")).toBe(false);
+  await js(`${box}.select(); document.execCommand("delete")`);
+  await press("ESC");
+});
+
 // Sets statuses by hand, so it runs after the tests that expect none. It
 // ends the silences again: the last test expects all four stand-ins.
 test("a group header shows Herdr's blocked and working in badges, and its counts leave them out", async () => {

@@ -153,6 +153,7 @@ function apply(change: Change): void {
     view.openLinks = change.config.openLinks;
     view.filtersPerTab = change.config.filtersPerTab;
     view.completion = change.config.completion;
+    view.emacsSelection = change.config.emacsSelection;
     configError = change.error;
   } else if (change.type === "snippets") {
     snippetProblems = change.problems;
@@ -229,6 +230,8 @@ interface View extends Filters {
   filtersPerTab: boolean;
   /** config.yaml's completion section, as the server last sent it. Kept here for the conversation page (see savedCompletion). */
   completion: CompletionSettings;
+  /** config.yaml's emacs-selection, as the server last sent it. Kept here for every page with a panel (see savedEmacsSelection). */
+  emacsSelection: boolean;
 }
 
 const DEFAULTS: View = {
@@ -243,6 +246,7 @@ const DEFAULTS: View = {
   openLinks: "browser",
   filtersPerTab: true,
   completion: DEFAULT_COMPLETION,
+  emacsSelection: false,
 };
 let view: View = { ...DEFAULTS };
 try {

@@ -34,7 +34,7 @@ import {
   paletteKey,
   paletteTable,
 } from "./palette.ts";
-import { savedLinksOnDesktop } from "./start.ts";
+import { savedEmacsSelection, savedLinksOnDesktop } from "./start.ts";
 
 /**
  * What a command returns when it does not apply now, such as
@@ -408,9 +408,11 @@ function hasSelectedText(): boolean {
   return !(document.getSelection()?.isCollapsed ?? true);
 }
 
+type TextField = HTMLInputElement | HTMLTextAreaElement;
+
 /** The focused text field, with its text and selection. */
 interface Cursor {
-  field: HTMLInputElement | HTMLTextAreaElement;
+  field: TextField;
   value: string;
   start: number;
   end: number;
@@ -420,7 +422,7 @@ interface Cursor {
  * A command of EDITING. It acts on the focused text field, if the field has
  * a cursor: some inputs, such as checkboxes, have none.
  */
-function onCursor(change: (at: Cursor) => void): () => void {
+function onCursor(change: (at: Cursor) => unknown): () => unknown {
   return () => {
     const field = document.activeElement;
     const text =
@@ -428,17 +430,147 @@ function onCursor(change: (at: Cursor) => void): () => void {
     if (!text || field.selectionStart === null || field.selectionEnd === null)
       return;
     const { value, selectionStart: start, selectionEnd: end } = field;
-    change({ field, value, start, end });
+    return change({ field, value, start, end });
   };
 }
 
-/** Drops a text field's selection and leaves the cursor where it was. */
-function dropSelection(field: HTMLInputElement | HTMLTextAreaElement): void {
+/** The cursor: the end of the selection that moves, as Emacs's point. */
+function pointOf(field: TextField): number {
   const point =
     field.selectionDirection === "backward"
       ? field.selectionStart
       : field.selectionEnd;
+  return point ?? 0;
+}
+
+/**
+ * Drops a text field's selection and leaves the cursor where it was. It
+ * turns the region off, as C-g does in Emacs.
+ */
+function dropSelection(field: TextField): void {
+  const point = pointOf(field);
   field.setSelectionRange(point, point);
+  const marks = fieldMarks.get(field);
+  if (marks) marks.active = false;
+}
+
+// ---------------------------------------------------------------------------
+// The mark of config.yaml's emacs-selection, as in Emacs's
+// transient-mark-mode. Each text field has its own mark and mark ring.
+// While the mark is active, the field's selection runs from the mark to the
+// cursor, and each move keeps it so. Typed text replaces the region, as the
+// browser does, like Emacs's delete-selection-mode.
+
+interface Marks {
+  /** The mark first, then the mark ring, newest first. */
+  marks: number[];
+  /** Whether the region is active, so that the moves select from the mark. */
+  active: boolean;
+  /** The field's text as the marks last saw it. */
+  value: string;
+}
+
+/** Emacs's mark-ring-max. */
+const MARK_RING = 16;
+const fieldMarks = new WeakMap<TextField, Marks>();
+
+/**
+ * The field's marks. A text that changed without an edit, as when the panel
+ * shows another agent's draft, drops them.
+ */
+function marksOf(field: TextField): Marks | undefined {
+  const marks = fieldMarks.get(field);
+  return marks?.value === field.value ? marks : undefined;
+}
+
+/** Whether the focused text field has an active mark. */
+function markActive(): boolean {
+  const field = document.activeElement;
+  const text =
+    field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement;
+  return text && marksOf(field)?.active === true;
+}
+
+/** Sets the mark, pushes the old one onto the ring, and activates the region. */
+function pushMark(field: TextField, at: number): void {
+  const old = marksOf(field)?.marks ?? [];
+  fieldMarks.set(field, {
+    marks: [at, ...old].slice(0, MARK_RING + 1),
+    active: true,
+    value: field.value,
+  });
+}
+
+/** Puts the cursor at `to`, and with an active mark selects from the mark to there. */
+function setPoint(field: TextField, to: number): void {
+  const marks = marksOf(field);
+  const mark = marks?.active ? marks.marks[0] : undefined;
+  if (mark === undefined) field.setSelectionRange(to, to);
+  else {
+    const direction = to < mark ? "backward" : "forward";
+    field.setSelectionRange(Math.min(mark, to), Math.max(mark, to), direction);
+  }
+}
+
+// The marks follow each edit, as Emacs's markers do: one after the edited
+// text moves with it, and one inside it goes to its start. An edit turns the
+// region off.
+document.addEventListener("input", (e) => {
+  const field = e.target as TextField;
+  const marks = fieldMarks.get(field);
+  if (!marks) return;
+  // The edit replaced old[start, oldEnd) with the new text.
+  const old = marks.value;
+  const value = field.value;
+  let start = 0;
+  while (start < old.length && old[start] === value[start]) start++;
+  let same = 0;
+  const most = Math.min(old.length, value.length) - start;
+  while (same < most && old.at(-1 - same) === value.at(-1 - same)) same++;
+  const oldEnd = old.length - same;
+  const delta = value.length - old.length;
+  marks.marks = marks.marks.map((i) =>
+    i > start && i >= oldEnd ? i + delta : Math.min(i, start),
+  );
+  marks.value = value;
+  marks.active = false;
+});
+
+// A click puts the cursor elsewhere and turns the region off.
+document.addEventListener("pointerdown", (e) => {
+  const marks = fieldMarks.get(e.target as TextField);
+  if (marks) marks.active = false;
+});
+
+/** A mark command: it does nothing without emacs-selection. */
+function onMark(change: (at: Cursor) => unknown): () => unknown {
+  return onCursor((at) => (savedEmacsSelection() ? change(at) : PASS));
+}
+
+/**
+ * A select command sets the mark at the start of the selection, so the moves
+ * after it go on selecting. Pressed again, it keeps that mark.
+ */
+function markSelection(field: TextField): void {
+  if (!savedEmacsSelection()) return;
+  const start = field.selectionStart ?? 0;
+  const marks = marksOf(field);
+  if (marks?.active) marks.marks[0] = start;
+  else pushMark(field, start);
+}
+
+/**
+ * A move of EDITING: `to` gives the new cursor. With an active mark, it
+ * moves from the cursor alone and selects from the mark.
+ */
+function onMove(to: (at: Cursor) => number): () => unknown {
+  return onCursor((at) => {
+    const point = pointOf(at.field);
+    const from = marksOf(at.field)?.active
+      ? { ...at, start: point, end: point }
+      : at;
+    setPoint(at.field, to(from));
+  });
 }
 
 /** The start of the line that holds the index. */
@@ -453,15 +585,19 @@ function lineEnd(value: string, index: number): number {
 }
 
 /**
- * Moves the cursor one line down or up, and on the last or the first line to
- * the end or the start of the text, as Emacs does. Chrome moves it by lines
- * on screen, as the arrow keys do. Firefox moves no cursor in a text field
- * this way, so there it moves by lines of the text and keeps the column.
+ * Where the cursor goes one line down or up, and on the last or the first
+ * line to the end or the start of the text, as Emacs does. Chrome moves it
+ * by lines on screen, as the arrow keys do. Firefox moves no cursor in a
+ * text field this way, so there it moves by lines of the text and keeps the
+ * column.
  */
-function moveLine(at: Cursor, direction: "forward" | "backward"): void {
+function lineMove(at: Cursor, direction: "forward" | "backward"): number {
+  // With an active mark, the move starts from the cursor alone.
+  if (at.start === at.end) at.field.setSelectionRange(at.start, at.start);
   getSelection()?.modify("move", direction, "line");
   const { selectionStart, selectionEnd } = at.field;
-  if (selectionStart !== at.start || selectionEnd !== at.end) return;
+  if (selectionStart !== at.start || selectionEnd !== at.end)
+    return selectionStart ?? at.start;
   const start = lineStart(at.value, at.start);
   const end = lineEnd(at.value, at.start);
   const column = at.start - start;
@@ -470,7 +606,7 @@ function moveLine(at: Cursor, direction: "forward" | "backward"): void {
     to = Math.min(lineStart(at.value, start - 1) + column, start - 1);
   if (direction === "forward" && end < at.value.length)
     to = Math.min(end + 1 + column, lineEnd(at.value, end + 1));
-  at.field.setSelectionRange(to, to);
+  return to;
 }
 
 const isWord = (char: string | undefined) => /[\p{L}\p{N}]/u.test(char ?? "");
@@ -542,25 +678,13 @@ function kill(at: Cursor, end: number): void {
  * through execCommand, which keeps the field's undo history and sends the
  * input event that OverType redraws on.
  */
-const editing: Record<Commands<[typeof EDITING]>, () => void> = {
-  "beginning-of-line": onCursor((at) => {
-    const start = lineStart(at.value, at.start);
-    at.field.setSelectionRange(start, start);
-  }),
-  "end-of-line": onCursor((at) => {
-    const end = lineEnd(at.value, at.end);
-    at.field.setSelectionRange(end, end);
-  }),
-  "next-line": onCursor((at) => moveLine(at, "forward")),
-  "previous-line": onCursor((at) => moveLine(at, "backward")),
-  "forward-word": onCursor((at) => {
-    const end = wordEnd(at.value, at.end);
-    at.field.setSelectionRange(end, end);
-  }),
-  "backward-word": onCursor((at) => {
-    const start = wordStart(at.value, at.start);
-    at.field.setSelectionRange(start, start);
-  }),
+const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
+  "beginning-of-line": onMove((at) => lineStart(at.value, at.start)),
+  "end-of-line": onMove((at) => lineEnd(at.value, at.end)),
+  "next-line": onMove((at) => lineMove(at, "forward")),
+  "previous-line": onMove((at) => lineMove(at, "backward")),
+  "forward-word": onMove((at) => wordEnd(at.value, at.end)),
+  "backward-word": onMove((at) => wordStart(at.value, at.start)),
   // With selected text, it deletes that, as the Delete key does.
   "delete-char": onCursor(() => document.execCommand("forwardDelete")),
   // At the end of a line, it kills the line break.
@@ -594,6 +718,7 @@ const editing: Record<Commands<[typeof EDITING]>, () => void> = {
   // when pressed again.
   "select-word": onCursor((at) => {
     at.field.setSelectionRange(at.start, wordEnd(at.value, at.end));
+    markSelection(at.field);
   }),
   // A line goes with its line break, so that an empty line selects too.
   "select-line": onCursor((at) => {
@@ -601,6 +726,7 @@ const editing: Record<Commands<[typeof EDITING]>, () => void> = {
       at.start === at.end ? lineStart(at.value, at.start) : at.start;
     const end = Math.min(lineEnd(at.value, at.end) + 1, at.value.length);
     at.field.setSelectionRange(start, end);
+    markSelection(at.field);
   }),
   // From a blank line, it selects the next paragraph.
   "select-paragraph": onCursor((at) => {
@@ -608,8 +734,42 @@ const editing: Record<Commands<[typeof EDITING]>, () => void> = {
     const end = paragraphEnd(at.value, selected ? at.end + 1 : at.start);
     const start = selected ? at.start : paragraphStart(at.value, end);
     at.field.setSelectionRange(start, end);
+    markSelection(at.field);
   }),
-  "select-all": onCursor((at) => at.field.select()),
+  "select-all": onCursor((at) => {
+    at.field.select();
+    markSelection(at.field);
+  }),
+  // Pressed again where it set the mark, it turns the region off, as in
+  // Emacs.
+  "set-mark-command": onMark((at) => {
+    const point = pointOf(at.field);
+    const marks = marksOf(at.field);
+    if (marks?.active && marks.marks[0] === point && at.start === at.end) {
+      marks.active = false;
+      return echo("Mark deactivated");
+    }
+    pushMark(at.field, point);
+    at.field.setSelectionRange(point, point);
+    echo("Mark set");
+  }),
+  // The ring turns: the mark goes to its end.
+  "pop-to-mark-command": onMark((at) => {
+    const marks = marksOf(at.field);
+    const [mark, ...ring] = marks?.marks ?? [];
+    if (!marks || mark === undefined) return echo("No mark set");
+    marks.marks = [...ring, mark];
+    marks.active = false;
+    at.field.setSelectionRange(mark, mark);
+  }),
+  "exchange-point-and-mark": onMark((at) => {
+    const marks = marksOf(at.field);
+    const mark = marks?.marks[0];
+    if (!marks || mark === undefined) return echo("No mark set");
+    marks.marks[0] = pointOf(at.field);
+    marks.active = true;
+    setPoint(at.field, mark);
+  }),
   undo: onCursor(() => document.execCommand("undo")),
 };
 
@@ -660,7 +820,10 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
       const field =
         focus instanceof HTMLInputElement ||
         focus instanceof HTMLTextAreaElement;
-      if (field && focus.selectionStart !== focus.selectionEnd) {
+      if (
+        field &&
+        (focus.selectionStart !== focus.selectionEnd || markActive())
+      ) {
         dropSelection(focus);
         return;
       }
@@ -790,7 +953,19 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
       // without a selection do they start C-c C-c and C-x h.
       if (name === "C-c" && hasSelectedText()) return;
       const field = isTextField(document.activeElement);
-      if (name === "C-x" && field && hasSelectedText()) return;
+      // With an active mark, C-g drops the region first, as in Emacs, also
+      // where the panel binds it to edit.
+      const quits = () => {
+        const found = lookup(table, [], name, ["everywhere"]);
+        return found.type === "run" && found.command === "cancel";
+      };
+      if (markActive() && quits()) {
+        e.preventDefault();
+        shared.cancel(false);
+        return;
+      }
+      // With an active mark, C-x starts C-x C-x.
+      if (name === "C-x" && field && hasSelectedText() && !markActive()) return;
       // A focused button, link, or checkbox, in the list or the panel, keeps
       // these keys, so the keyboard can still press it and move on from it.
       // A text field is no such control: in the panel, RET sends.
@@ -817,6 +992,25 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
       echo([`${keys.join(" ")}-`, ...next].join("   "), true);
     } else if (found.type === "quit") echo("Quit");
     else echo(`${keys.join(" ")} is undefined`);
+  });
+
+  // With an active mark, the arrows, Home, and End select from the mark, as
+  // the editing commands do. This runs after the page's keys, so a key that
+  // the page took stays with it, as → on Copilot's suggestion.
+  const markMoves: Record<string, () => unknown> = {
+    ArrowLeft: onMove((at) => Math.max(at.start - 1, 0)),
+    ArrowRight: onMove((at) => Math.min(at.end + 1, at.value.length)),
+    ArrowUp: editing["previous-line"],
+    ArrowDown: editing["next-line"],
+    Home: editing["beginning-of-line"],
+    End: editing["end-of-line"],
+  };
+  document.addEventListener("keydown", (e) => {
+    const move = markMoves[e.key];
+    const modified = e.ctrlKey || e.altKey || e.metaKey || e.shiftKey;
+    if (!move || modified || e.defaultPrevented || !markActive()) return;
+    e.preventDefault();
+    move();
   });
 
   // A click on an item, or on a button in it, selects the item. It runs

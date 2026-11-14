@@ -47,6 +47,14 @@ test("open-files turns the files of o on or off, on by default", () => {
   );
 });
 
+test("emacs-selection turns the mark on or off, off by default", () => {
+  expect(DEFAULT_CONFIG.emacsSelection).toBe(false);
+  expect(parseConfig("emacs-selection: true\n").emacsSelection).toBe(true);
+  expect(() => parseConfig("emacs-selection: yes please\n")).toThrow(
+    "emacs-selection must be true or false",
+  );
+});
+
 test("file-opener is the desktop's opener or a command line, the desktop by default", () => {
   expect(DEFAULT_CONFIG.fileOpener).toBe("desktop");
   expect(parseConfig("file-opener: emacsclient -n\n").fileOpener).toBe(

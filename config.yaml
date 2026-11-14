@@ -120,6 +120,12 @@ open-links: browser
 # false, it always shows those, without a search.
 filters-per-tab: true
 
+# Whether the agent panel's text fields have Emacs's mark: true or false.
+# With true, C-SPC sets the mark, and while the mark is on, the moves select
+# from the mark to the cursor. C-u C-SPC jumps to the mark and takes the next
+# one off the field's mark ring, and C-x C-x swaps the cursor and the mark.
+emacs-selection: false
+
 # The automatic summaries, while the overview's "auto" switch is on. Times
 # in whole seconds. Each wait takes them as they are when it starts.
 auto-summaries:
@@ -326,6 +332,9 @@ keys:
     select-line: [M-l]
     select-paragraph: [M-h]
     select-all: [C-x h]
+    set-mark-command: [C-SPC, C-@]
+    pop-to-mark-command: [C-u C-SPC, C-u C-@]
+    exchange-point-and-mark: [C-x C-x]
     undo: [C-z, s-z]
   # An agent's conversation page, also a closed agent's at /closed/<id> and a subagent's.
   conversation:
@@ -400,6 +409,9 @@ keys:
     select-line: [M-l]
     select-paragraph: [M-h]
     select-all: [C-x h]
+    set-mark-command: [C-SPC, C-@]
+    pop-to-mark-command: [C-u C-SPC, C-u C-@]
+    exchange-point-and-mark: [C-x C-x]
     undo: [C-z, s-z]
   # The Recently closed page at /closed.
   closed:

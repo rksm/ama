@@ -358,6 +358,22 @@ export const EDITING = {
       keys: ["M-h"],
     },
     { name: "select-all", label: "Select all text", keys: ["C-x h"] },
+    // The mark, only with config.yaml's emacs-selection (see keyboard.ts).
+    {
+      name: "set-mark-command",
+      label: "Set the mark, or turn it off when pressed again",
+      keys: ["C-SPC", "C-@"],
+    },
+    {
+      name: "pop-to-mark-command",
+      label: "Jump to the mark, and take the next mark off the mark ring",
+      keys: ["C-u C-SPC", "C-u C-@"],
+    },
+    {
+      name: "exchange-point-and-mark",
+      label: "Swap the cursor and the mark, and select the region",
+      keys: ["C-x C-x"],
+    },
     // The browser's own undo, under keys that config.yaml can change, such
     // as Emacs's C-_. s-z is Cmd-z on macOS.
     { name: "undo", label: "Undo the last edit", keys: ["C-z", "s-z"] },
