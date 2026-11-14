@@ -654,7 +654,7 @@ test("C-M-i and M-/ list the words and the symbols of the conversation", async (
   expect(await prevented("TAB")).toBe(false);
 });
 
-test("Copilot's suggestion shows at the cursor after a pause, the accept commands put it in, and ESC, C-g, and a move of the cursor drop it", async () => {
+test("Copilot's suggestion shows at the cursor after a pause, the accept commands and a tap put it in, and ESC, C-g, and a move of the cursor drop it", async () => {
   // The conversation page takes the completion settings that the overview saved.
   await js(
     `localStorage.setItem("herdr-dashboard-view", JSON.stringify({ completion: { copilot: true, copilotIdleDelay: 50 } }))`,
@@ -767,6 +767,37 @@ test("Copilot's suggestion shows at the cursor after a pause, the accept command
   expect(await lineAt(lines, 14)).toBe(`ab${rest}\ncd`);
   expect(await lineAt(lines, 17)).toBe(`ab\ncd${rest}`);
   expect(await lineAt("  # Title *b*", 6)).toBe(`  # Ti${rest}tle *b*`);
+  // A tap beside the suggestion leaves the text as it is, and a tap on it
+  // puts all of it in.
+  const tap = async (where: string) => {
+    const [x, y] = await js<[number, number]>(`(() => {
+      const r = ${where};
+      return [r.left + 2, r.top + r.height / 2];
+    })()`);
+    await cdp("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x, y }],
+    });
+    await cdp("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+  };
+  await tap(`document.querySelector("${box}").getBoundingClientRect()`);
+  await nextFrames();
+  expect(await prompt()).toBe("  # Title *b*");
+  await js(`document.querySelector("${box}").setSelectionRange(6, 6)`);
+  await js(
+    `document.querySelector("${box}").dispatchEvent(new Event("input", { bubbles: true }))`,
+  );
+  await shows(rest);
+  await tap(
+    `[...document.querySelector("#dock .copilot").getClientRects()].at(-1)`,
+  );
+  expect(await prompt()).toBe(`  # Ti${rest}tle *b*`);
+  expect(
+    await js<number>(`document.querySelector("${box}").selectionStart`),
+  ).toBe(6 + rest.length);
   await js(`{
     const box = document.querySelector("${box}");
     box.value = "Say one two uno doswnxzy";
