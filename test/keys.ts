@@ -1266,8 +1266,13 @@ test("a group header shows Herdr's blocked and working in badges, and its counts
 test("S u marks an agent unread, and t r shows only the unread agents", async () => {
   const unread = `${rowOf(pane.idle)} .tag.unread`;
   // Earlier tests may leave an agent unread. f focuses it in Herdr, which marks it read.
+  // S u must wait for that focus: a focus that lands after the mark marks the agent read again.
+  const focusedPane = async () =>
+    (await herdr("api", "snapshot")).result.snapshot.focused_pane_id;
+  await herdr("agent", "focus", pane.blocked);
   await select(agentKey(pane.idle));
   await press("f");
+  await waitFor(async () => (await focusedPane()) === pane.idle, "the focus");
   await until(`!document.querySelector('${unread}')`);
   await press("S u");
   await until(`!!document.querySelector('${unread}')`);
