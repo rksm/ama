@@ -453,6 +453,13 @@ td .tab {
   /* In the workspace grouping, they sit in the Pane column, which does not wrap. */
   white-space: normal;
 }
+/* In the workspace grouping, the tab heads the Pane column. It names the
+   agent there, so it reads as text, apart from the pane ID and the session. */
+td.pane .tab {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
 .badge {
   display: inline-block;
   border-radius: 999px;
