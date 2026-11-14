@@ -452,6 +452,8 @@ td .tab {
   font-size: 12px;
   /* A tab label is free text: a long word must not widen the table. */
   overflow-wrap: anywhere;
+  /* In the workspace grouping, they sit in the Pane column, which does not wrap. */
+  white-space: normal;
 }
 .badge {
   display: inline-block;
@@ -588,6 +590,7 @@ button.badge:hover {
 /* A row's labels, under its working directory. */
 td .labels {
   display: flex;
+  white-space: normal;
   flex-wrap: wrap;
   gap: 3px;
   margin-top: 2px;
