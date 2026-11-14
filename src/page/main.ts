@@ -18,8 +18,6 @@ import {
   aiOnly,
   buildView,
   canMarkUnread,
-  contextLabel,
-  contextTitle,
   countLabels,
   countStatuses,
   countUnread,
@@ -353,19 +351,15 @@ function rowHtml(row: Row, group: string): string {
       : "Prompt this agent";
   const id = `${row.target.id}/${herdr.pane_id}`;
   const session = herdr.agent_session;
-  // The session line names the agent program, so the tag next to the pane ID shows only without one.
-  const sessionLine = session
+  // The session reference names the agent program, so the tag next to the pane ID shows only without one.
+  const sessionRef = session
     ? `<span class="session">${copyButton("copy-session", id, `Copy session ${session.kind === "path" ? "file" : "ID"}\n${session.value}`, session.value, `${esc(session.agent)} ${esc(shortSession(session))}`)}</span>`
     : herdr.agent && herdr.agent !== "claude"
       ? `<span class="tag">${esc(herdr.agent)}</span>`
       : "";
-  const { context } = row.agent;
-  const contextLine = context
-    ? `<span class="context" title="${esc(contextTitle(context))}">${esc(contextLabel(context))}</span>`
-    : "";
   // In the workspace grouping, the group header names the workspace and its
   // machine. So the row leaves out the Workspace column, and the Pane column
-  // shows the tab, the folder, and the labels.
+  // shows the tab first and the folder last.
   const tab = row.agent.tabLabel
     ? `<span class="tab" title="Tab">${esc(row.agent.tabLabel)}</span>`
     : "";
@@ -386,9 +380,9 @@ function rowHtml(row: Row, group: string): string {
   const you: readonly Status[] = PRESETS.you;
   const waiting = you.includes(row.status) ? " data-waiting" : "";
   return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}>
-    <td data-label="Status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" popovertarget="status-menu" data-act="status" ${ids}>${STATUS[row.status].label}</button>${herdrTag(row.agent)}${row.agent.manualStatus && !row.agent.silenced ? setByHand("The next summary replaces it") : ""}${cleaning}${progressMark(progress)}</td>
-    ${byWorkspace ? "" : `<td data-label="Workspace">${esc(row.workspaceLabel)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}${tab}${folder}${labels}</td>`}
-    <td data-label="Pane" class="pane">${copyButton("copy-pane", id, "Copy pane ID", herdr.pane_id, `<code>${esc(herdr.pane_id)}</code>`)}${byWorkspace ? tab : ""}${sessionLine}${contextLine}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}${byWorkspace ? folder + labels : ""}</td>
+    <td data-label="Status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" popovertarget="status-menu" data-act="status" ${ids}>${STATUS[row.status].label}</button>${herdrTag(row.agent)}${row.agent.manualStatus && !row.agent.silenced ? setByHand("The next summary replaces it") : ""}${cleaning}${progressMark(progress)}${labels}</td>
+    ${byWorkspace ? "" : `<td data-label="Workspace">${esc(row.workspaceLabel)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}${tab}${folder}</td>`}
+    <td data-label="Pane" class="pane">${byWorkspace ? tab : ""}${copyButton("copy-pane", id, "Copy pane ID", herdr.pane_id, `<code>${esc(herdr.pane_id)}</code>`)} ${sessionRef}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}${byWorkspace ? folder : ""}</td>
     <td data-label="What it works on">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}</td>
     <td data-label="Last activity" class="when">${date}${stale ? `<span class="tag">stale</span>` : ""}</td>
     <td data-label="State and next step" class="note">${asked}${tasks}${note}${failed}</td>

@@ -645,7 +645,11 @@ test("Back from the conversation page selects the row again, and scrolls to wher
     await js("history.back()");
     await until(`!!document.querySelector('${rowOf(pane.other)}.selected')`);
     expect(await selected()).toEqual([agentKey(pane.other)]);
-    expect(await js<number>("scrollY")).toBe(bottom);
+    // With a fractional page height, Chrome reports the bottom as the next
+    // whole pixel, but scrollTo that value lands on the pixel before it.
+    expect(
+      Math.abs((await js<number>("scrollY")) - bottom),
+    ).toBeLessThanOrEqual(1);
   } finally {
     await cdp("Emulation.clearDeviceMetricsOverride");
   }
