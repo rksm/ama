@@ -7,7 +7,8 @@
 //
 // One rule holds the suggestion: it is for one text and one place of the
 // cursor. It stays while Robert types it on, which is also how the accept
-// commands put it in, a word, a line, or all of it. Every other edit and
+// commands put it in, a word, a line, or all of it, and a tap on it all of
+// it. Every other edit and
 // every move of the cursor drops it. OverType redraws its copy at each
 // change and each move of the cursor, and the panel has the suggestion drawn
 // again after each redraw (draw), so that is where the rule is checked.
@@ -336,19 +337,43 @@ export function createCopilot(options: {
     return showed;
   }
 
+  function accept(part: Part): boolean {
+    // A redraw may be on its way, as after a move of the cursor.
+    draw();
+    const text = shown?.texts[shown.index];
+    if (text === undefined) return false;
+    // insertText keeps the box's undo history and sends the input event
+    // that OverType redraws on. The redraw then shows the rest (follow).
+    document.execCommand("insertText", false, nextPart(text, part));
+    return true;
+  }
+
+  // A tap on the suggestion puts all of it in, since a phone's keyboard has
+  // no →. The tap lands on the textarea over the copy, so its place tells
+  // whether it hit the suggestion. Its default would move the cursor there,
+  // which drops the suggestion, so the box takes the tap.
+  box.addEventListener(
+    "touchstart",
+    (e) => {
+      const touch = e.touches[0];
+      const mark = preview.querySelector(".copilot");
+      if (!touch || e.touches.length > 1 || !mark) return;
+      const hit = [...mark.getClientRects()].some(
+        (r) =>
+          touch.clientX >= r.left &&
+          touch.clientX <= r.right &&
+          touch.clientY >= r.top &&
+          touch.clientY <= r.bottom,
+      );
+      if (hit && accept("all")) e.preventDefault();
+    },
+    { passive: false },
+  );
+
   return {
     draw,
     dismiss,
-    accept(part) {
-      // A redraw may be on its way, as after a move of the cursor.
-      draw();
-      const text = shown?.texts[shown.index];
-      if (text === undefined) return false;
-      // insertText keeps the box's undo history and sends the input event
-      // that OverType redraws on. The redraw then shows the rest (follow).
-      document.execCommand("insertText", false, nextPart(text, part));
-      return true;
-    },
+    accept,
     cycle(by) {
       draw();
       if (!shown) return false;
