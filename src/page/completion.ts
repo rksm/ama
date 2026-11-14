@@ -19,6 +19,9 @@
 // can take a few seconds, so they load once the box has the focus, and stay.
 // The agent adds and deletes files as it works, so the files load each time
 // the list opens on an "@" (files.ts).
+//
+// The Start dialog's folder field shows the same list of the folders under
+// the home folder (completeFolders).
 
 import type { Entry as ConversationEntry } from "../conversation/entries.ts";
 import type { SnippetFields } from "./snippets.ts";
@@ -411,22 +414,6 @@ export function createCompletion(options: {
     };
   }
 
-  /** A row of the list. Names and descriptions come from the agent's machine, so they go in as text. */
-  function row(name: string, description: string, index: number): HTMLElement {
-    const option = document.createElement("div");
-    option.setAttribute("role", "option");
-    option.dataset.index = String(index);
-    const label = document.createElement("span");
-    label.className = "name";
-    label.textContent = name;
-    const about = document.createElement("span");
-    about.className = "description";
-    about.textContent = description;
-    // A note, such as "Loading the commands…", has no name.
-    option.append(...(name ? [label] : []), about);
-    return option;
-  }
-
   /** Shows the entries that the word at the cursor matches, or closes the list. */
   function update(): void {
     const spot = spotAt();
@@ -490,13 +477,7 @@ export function createCompletion(options: {
 
   function select(index: number): void {
     selected = Math.max(0, Math.min(index, shown.length - 1));
-    for (const option of node.children) {
-      const on =
-        option instanceof HTMLElement &&
-        option.dataset.index === String(selected);
-      option.setAttribute("aria-selected", String(on));
-      if (on) option.scrollIntoView({ block: "nearest" });
-    }
+    markSelected(node, selected);
   }
 
   /** Puts the selected entry in place of the word (pickText). */
@@ -580,6 +561,178 @@ export function createCompletion(options: {
       update();
     },
   };
+}
+
+/** GET /api/folders/<machine>: the machine's home folder, and the folders under it as "~/…/". */
+interface Folders {
+  home: string;
+  folders: string[];
+}
+
+/**
+ * Adds the completion of folders to the Start dialog's folder field: once
+ * Robert types, a list under the field shows the folders under the home
+ * folder that the field's text matches, fuzzily, as "@" matches files. A
+ * typed path in the home folder matches as "~/…", and one outside it gets
+ * no list. The server lists 5 levels of folders, without hidden ones, and
+ * without node_modules and target. The list keeps the keys of
+ * the prompt box's list. A pick puts the folder in the field, and the list
+ * goes on with what it holds. RET picks too, unless the field already names
+ * a listed folder: then it starts the agent, as without the list.
+ *
+ * `load` asks the server for a machine's folders, as the dialog opens, so
+ * they are there once Robert types. It also closes the list.
+ */
+export function completeFolders(field: HTMLInputElement): {
+  load(machine: string): void;
+} {
+  const node = document.createElement("div");
+  node.className = "completion";
+  node.setAttribute("role", "listbox");
+  node.setAttribute("aria-label", "Folders");
+  node.hidden = true;
+  (field.closest("label") ?? field).after(node);
+  let folders: { home: string; entries: Entry[]; names: Set<string> } | null =
+    null;
+  /** Why the folders are not there yet. */
+  let note = "";
+  let loading: Promise<void> | null = null;
+  /** Whether Robert typed in the field since the dialog opened or the list closed. */
+  let typed = false;
+  let shown: Entry[] = [];
+  let selected = 0;
+
+  /** The field's text, with a leading home folder as "~". */
+  function query(): string {
+    const value = field.value.trim();
+    const home = folders?.home;
+    return home && (value === home || value.startsWith(`${home}/`))
+      ? `~${value.slice(home.length)}`
+      : value;
+  }
+
+  function update(): void {
+    // A path outside the home folder gets no list, so RET takes it as it is.
+    const outside = query().startsWith("/");
+    if (!typed || outside || document.activeElement !== field) {
+      close();
+      return;
+    }
+    const all = folders ? matching(folders.entries, "", query()) : [];
+    shown = all.slice(0, MAX_SHOWN);
+    const more = all.length - shown.length;
+    node.replaceChildren(
+      ...(folders
+        ? shown.map((entry, i) => row(entry.name, "", i))
+        : [row("", note, -1)]),
+      ...(more > 0 ? [row("", `${more} more match`, -1)] : []),
+    );
+    node.hidden = !!folders && !shown.length;
+    select(0);
+  }
+
+  function select(index: number): void {
+    selected = Math.max(0, Math.min(index, shown.length - 1));
+    markSelected(node, selected);
+  }
+
+  function close(): void {
+    typed = false;
+    node.hidden = true;
+    shown = [];
+  }
+
+  function pick(): void {
+    const entry = shown[selected];
+    if (!entry) return;
+    field.select();
+    // insertText keeps the field's undo history, and its input event
+    // updates the list.
+    document.execCommand("insertText", false, entry.name);
+  }
+
+  field.addEventListener("input", () => {
+    typed = true;
+    update();
+  });
+  field.addEventListener("blur", close);
+  field.addEventListener("keydown", (e) => {
+    if (node.hidden) return;
+    const plain = !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
+    const named = !!folders?.names.has(query().replace(/\/?$/, "/"));
+    let handled = true;
+    // The list closes, and the dialog stays.
+    if (e.key === "Escape" || isCtrl(e, "g")) close();
+    else if (!shown.length) handled = false;
+    else if (e.key === "ArrowDown" || isCtrl(e, "n")) select(selected + 1);
+    else if (e.key === "ArrowUp" || isCtrl(e, "p")) select(selected - 1);
+    else if (e.key === "Tab" && plain) pick();
+    else if (e.key === "Enter" && plain && !named) pick();
+    else handled = false;
+    if (handled) e.preventDefault();
+  });
+  // A click picks a folder. The field keeps the focus.
+  node.addEventListener("mousedown", (e) => e.preventDefault());
+  node.addEventListener("click", (e) => {
+    const option = (e.target as Element).closest<HTMLElement>("[data-index]");
+    const index = Number(option?.dataset.index ?? -1);
+    if (index < 0) return;
+    select(index);
+    pick();
+  });
+
+  return {
+    load(machine) {
+      close();
+      folders = null;
+      note = "Loading the folders…";
+      const request: Promise<void> = fetch(
+        `/api/folders/${encodeURIComponent(machine)}`,
+      )
+        .then(async (res) => {
+          const reply = await res.json().catch(() => undefined);
+          if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
+          const { home, folders: list } = reply as Folders;
+          if (loading !== request) return;
+          const entries = list.map((name) => ({ name, description: "" }));
+          folders = { home, entries, names: new Set(["~/", ...list]) };
+        })
+        .catch((err) => {
+          if (loading === request)
+            note = `Could not list the folders: ${err instanceof Error ? err.message : err}`;
+        })
+        .then(() => {
+          if (loading === request) update();
+        });
+      loading = request;
+    },
+  };
+}
+
+/** A row of a list. Names and descriptions come from the agent's machine, so they go in as text. */
+function row(name: string, description: string, index: number): HTMLElement {
+  const option = document.createElement("div");
+  option.setAttribute("role", "option");
+  option.dataset.index = String(index);
+  const label = document.createElement("span");
+  label.className = "name";
+  label.textContent = name;
+  const about = document.createElement("span");
+  about.className = "description";
+  about.textContent = description;
+  // A note, such as "Loading the commands…", has no name.
+  option.append(...(name ? [label] : []), about);
+  return option;
+}
+
+/** Marks the list's row at `index` as selected, and scrolls to it. */
+function markSelected(node: HTMLElement, index: number): void {
+  for (const option of node.children) {
+    const on =
+      option instanceof HTMLElement && option.dataset.index === String(index);
+    option.setAttribute("aria-selected", String(on));
+    if (on) option.scrollIntoView({ block: "nearest" });
+  }
 }
 
 /** The uses of the words of the texts that `texts` gives, read again only when the texts changed. */

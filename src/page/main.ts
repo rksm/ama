@@ -59,7 +59,11 @@ import {
 } from "./agent-panel.ts";
 import { soloChip, toggleGroup } from "./clicks.ts";
 import { askClose, cancelCleanup, closeDialogKey } from "./close-dialog.ts";
-import { type CompletionSettings, DEFAULT_COMPLETION } from "./completion.ts";
+import {
+  type CompletionSettings,
+  completeFolders,
+  DEFAULT_COMPLETION,
+} from "./completion.ts";
 import { askFork, forkDialogKey } from "./fork-dialog.ts";
 import {
   badge,
@@ -1133,6 +1137,7 @@ const startDialog = byId<HTMLDialogElement>("start-dialog");
 const workspaceField = byId<HTMLInputElement>("start-workspace");
 const tabField = byId<HTMLInputElement>("start-tab");
 const folderField = byId<HTMLInputElement>("start-folder");
+const folderList = completeFolders(folderField);
 const labelsField = byId<HTMLInputElement>("start-labels");
 
 /** The label names typed in the Start dialog, with spaces or commas between them. */
@@ -1177,6 +1182,7 @@ function askStart(
   workspaceField.value = "";
   tabField.value = "";
   folderField.value = folder;
+  folderList.load(start.machine);
   labelsField.value = "";
   labelsField.setCustomValidity("");
   startDialog.showModal();

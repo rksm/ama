@@ -59,7 +59,13 @@ import {
   suggest,
 } from "./copilot.ts";
 import { handleEditRequest } from "./edit.ts";
-import { checkFiles, listFiles, openBlock, openFile } from "./files.ts";
+import {
+  checkFiles,
+  listFiles,
+  listFolders,
+  openBlock,
+  openFile,
+} from "./files.ts";
 import { forkAgent } from "./fork.ts";
 import { openLink } from "./links.ts";
 import { follow } from "./live.ts";
@@ -426,6 +432,9 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         checkFiles(req, store, targets),
+      "/api/folders/:machine": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        listFolders(req, req.params.machine, targets),
       "/api/files/open": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??

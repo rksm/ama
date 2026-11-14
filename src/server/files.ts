@@ -3,7 +3,8 @@
 // the opening of a file with config.yaml's file-opener. A summary's files
 // come checked from src/ai/summary.ts. C-g on a conversation block opens the
 // block's text as a file with config.yaml's block-viewer. The prompt box's
-// completion of "@" lists the files in the agent's working directory.
+// completion of "@" lists the files in the agent's working directory, and
+// the Start dialog's folder field the folders under the home folder.
 
 import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -168,6 +169,43 @@ fi | head -n ${MAX_LISTED}
     paths.add(file);
   }
   return Response.json([...paths]);
+}
+
+/**
+ * GET /api/folders/<machine>: the machine's home folder, and the folders
+ * under it as "~/…/", for the completion of the Start dialog's folder field,
+ * as `{home, folders}`. It lists 5 levels, which takes about 0.1 s for 30,000
+ * folders, and leaves out hidden folders, node_modules, and target, with
+ * what they hold.
+ */
+export async function listFolders(
+  req: Request,
+  machine: string,
+  targets: Target[],
+): Promise<Response> {
+  if (req.method !== "GET") return errorResponse(405, "use GET");
+  const target = findMachine(targets, machine);
+  if (!target) return errorResponse(404, `no machine ${machine}`);
+  // find fails on a folder that it may not read, but lists the others.
+  const script = `cd || exit 1
+pwd
+find . -mindepth 1 -maxdepth 5 \\( -name '.*' -o -name node_modules -o -name target \\) -prune -o -type d -print 2>/dev/null | head -n ${MAX_LISTED}
+`;
+  let output: string | null;
+  try {
+    output = await runScript(
+      script,
+      target.ssh,
+      req.signal,
+      "listing the folders",
+    );
+  } catch (err) {
+    return errorResponse(502, errorMessage(err));
+  }
+  const [home = "", ...paths] = (output ?? "").split("\n");
+  if (!home) return errorResponse(502, `${target.label} has no home folder`);
+  const folders = paths.filter(Boolean).map((p) => `~${p.slice(1)}/`);
+  return Response.json({ home, folders });
 }
 
 /** How long a block's file stays, for its viewer. */

@@ -13,7 +13,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Target } from "../herdr/client.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
-import { checkFiles, listFiles, openBlock, openFile } from "./files.ts";
+import {
+  checkFiles,
+  listFiles,
+  listFolders,
+  openBlock,
+  openFile,
+} from "./files.ts";
 import { Store } from "./state.ts";
 
 let dir: string;
@@ -241,4 +247,45 @@ test("GET files lists the files in the agent's folder, and their folders, as git
   expect(await list("agent-1", "w1:p1")).toEqual([200, ["a/", "a/b.txt"]]);
   expect(await list("storm", "w1:p3")).toEqual([200, []]);
   expect((await list("storm", "w1:p9"))[0]).toBe(404);
+});
+
+test("GET /api/folders/<machine> lists 5 levels of folders under the home folder, without hidden ones, node_modules, and target", async () => {
+  const home = join(dir, "home");
+  for (const folder of [
+    "a/b/c/d/e/f",
+    "a/node_modules/x",
+    "a/target/debug",
+    ".config/herdr",
+    "my folder",
+  ])
+    await mkdir(join(home, folder), { recursive: true });
+  await writeFile(join(home, "a/file.txt"), "");
+  // Stands in for SSH to a machine whose home folder is `home`.
+  const machine: Target = {
+    id: "m2",
+    label: "agent-2",
+    ssh: ["env", `HOME=${home}`],
+  };
+  const res = await listFolders(new Request("http://127.0.0.1/"), "agent-2", [
+    machine,
+  ]);
+  const { home: answered, folders } = (await res.json()) as {
+    home: string;
+    folders: string[];
+  };
+  expect(answered).toBe(home);
+  expect(folders.sort()).toEqual([
+    "~/a/",
+    "~/a/b/",
+    "~/a/b/c/",
+    "~/a/b/c/d/",
+    "~/a/b/c/d/e/",
+    "~/my folder/",
+  ]);
+  const missing = await listFolders(
+    new Request("http://127.0.0.1/"),
+    "nowhere",
+    [machine],
+  );
+  expect(missing.status).toBe(404);
 });

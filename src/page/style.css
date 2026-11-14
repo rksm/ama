@@ -840,11 +840,12 @@ tr.group .error {
 }
 /*
  * The agent's commands or files that the word at the cursor matches
- * (completion.ts), right above the prompt box. It sits in the flow, since
- * the panel and the conversation page's dock scroll and would cut off a
- * list that floats.
+ * (completion.ts), right above the prompt box, and the folders under the
+ * Start dialog's folder field. It sits in the flow, since the panel and the
+ * conversation page's dock scroll and would cut off a list that floats.
  */
-.agent-panel .completion {
+.agent-panel .completion,
+#start-dialog .completion {
   max-height: min(40vh, 300px);
   overflow: auto;
   margin-bottom: 4px;
@@ -855,7 +856,8 @@ tr.group .error {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
 }
-.agent-panel .completion [role="option"] {
+.agent-panel .completion [role="option"],
+#start-dialog .completion [role="option"] {
   display: flex;
   gap: 12px;
   padding: 3px 6px;
@@ -863,13 +865,16 @@ tr.group .error {
   cursor: pointer;
   white-space: nowrap;
 }
-.agent-panel .completion [aria-selected="true"] {
+.agent-panel .completion [aria-selected="true"],
+#start-dialog .completion [aria-selected="true"] {
   background: var(--selected-bg);
 }
-.agent-panel .completion .name {
+.agent-panel .completion .name,
+#start-dialog .completion .name {
   flex: none;
 }
-.agent-panel .completion .description {
+.agent-panel .completion .description,
+#start-dialog .completion .description {
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--muted);

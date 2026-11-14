@@ -1025,6 +1025,48 @@ test("A starts an agent in a new workspace after the row's workspace, with the n
   expect(tabs.map((t) => t.label)).toEqual(["cxp"]);
 });
 
+test("The Start dialog's folder field lists the folders under the home folder that it matches", async () => {
+  // The list reads the real home folder, read-only, so the check expects
+  // no particular folders.
+  const folder = `document.getElementById("start-folder")`;
+  const list = `document.querySelector("#start-dialog .completion")`;
+  const options = () =>
+    js<string[]>(
+      `[...${list}.querySelectorAll('[role="option"]')].map((o) => o.textContent)`,
+    );
+  // The check's keys have no "~", so it goes in as typed text.
+  const typeHome = () => js(`document.execCommand("insertText", false, "~/")`);
+  await select(agentKey(pane.other));
+  await press("a");
+  await until(`document.getElementById("start-dialog").open`);
+  // No list before Robert types in the field.
+  await js(`${folder}.focus(); ${folder}.select()`);
+  expect(await js<boolean>(`${list}.hidden`)).toBe(true);
+  await typeHome();
+  await until(`!${list}.hidden && ${list}.querySelector(".name")`);
+  const first = await options();
+  expect(first[0]).toMatch(/^~\/[^/]+\/$/);
+  // C-n selects the next folder. TAB picks it, and the list goes on with
+  // what it holds.
+  await press("C-n");
+  const second = first[1] ?? "";
+  await press("TAB");
+  expect(await js<string>(`${folder}.value`)).toBe(second);
+  // ESC closes the list, and the dialog stays.
+  await js(`${folder}.select()`);
+  await typeHome();
+  await until(`!${list}.hidden`);
+  await press("ESC");
+  expect(await js<boolean>(`${list}.hidden`)).toBe(true);
+  expect(await isOpen("start-dialog")).toBe(true);
+  // A path outside the home folder gets no list.
+  await js(`${folder}.select()`);
+  await type("/tm");
+  expect(await js<boolean>(`${list}.hidden`)).toBe(true);
+  await press("C-g");
+  expect(await isOpen("start-dialog")).toBe(false);
+});
+
 test("a and a workspace header's + button start an agent in a new tab, in the folder and with the labels typed in the dialog, and open its conversation", async () => {
   const frontend = pane.idle.split(":")[0] ?? "";
   await select(agentKey(pane.idle));
