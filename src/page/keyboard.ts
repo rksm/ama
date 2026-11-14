@@ -994,21 +994,25 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
     else echo(`${keys.join(" ")} is undefined`);
   });
 
-  // With an active mark, the arrows, Home, and End select from the mark, as
-  // the editing commands do. This runs after the page's keys, so a key that
-  // the page took stays with it, as → on Copilot's suggestion.
+  // With an active mark, the browser's own moves select from the mark, as
+  // the editing commands do: the browser would drop the selection. This runs
+  // after the page's keys, so a key that the page took stays with it, as →
+  // on Copilot's suggestion.
   const markMoves: Record<string, () => unknown> = {
-    ArrowLeft: onMove((at) => Math.max(at.start - 1, 0)),
-    ArrowRight: onMove((at) => Math.min(at.end + 1, at.value.length)),
-    ArrowUp: editing["previous-line"],
-    ArrowDown: editing["next-line"],
+    "←": onMove((at) => Math.max(at.start - 1, 0)),
+    "→": onMove((at) => Math.min(at.end + 1, at.value.length)),
+    "↑": editing["previous-line"],
+    "↓": editing["next-line"],
     Home: editing["beginning-of-line"],
     End: editing["end-of-line"],
+    "C-←": editing["backward-word"],
+    "C-→": editing["forward-word"],
+    "C-Home": onMove(() => 0),
+    "C-End": onMove((at) => at.value.length),
   };
   document.addEventListener("keydown", (e) => {
-    const move = markMoves[e.key];
-    const modified = e.ctrlKey || e.altKey || e.metaKey || e.shiftKey;
-    if (!move || modified || e.defaultPrevented || !markActive()) return;
+    const move = markMoves[keyName(e, true) ?? ""];
+    if (!move || e.defaultPrevented || !markActive()) return;
     e.preventDefault();
     move();
   });

@@ -1276,6 +1276,16 @@ test("config.yaml's emacs-selection gives the prompt box a mark: C-SPC sets it, 
     expect(await selection()).toEqual([0, 18, "backward"]);
     await press("M-f");
     expect(await selection()).toEqual([3, 18, "backward"]);
+    // The browser's own moves select too: C-← by words, as M-b, and C-End
+    // and C-Home to the end and the start of the text.
+    await press("C-<left>");
+    expect(await selection()).toEqual([0, 18, "backward"]);
+    await press("C-End");
+    expect(await selection()).toEqual([18, 23, "forward"]);
+    await press("C-Home");
+    expect(await selection()).toEqual([0, 18, "backward"]);
+    await press("M-f");
+    expect(await selection()).toEqual([3, 18, "backward"]);
     // C-g turns the region off, though the prompt box binds it to edit, and
     // the arrows move again.
     await press("C-g");
