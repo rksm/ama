@@ -1238,7 +1238,7 @@ test("PgUp and PgDn in the prompt box scroll the conversation, and the focus and
   expect(await isFocused("#dock textarea")).toBe(true);
 });
 
-test("the prompt box grows with its text up to half the window, and shrinks when it empties", async () => {
+test("the prompt box grows with its text up to half the window, keeps its height over a reload, and shrinks when it empties", async () => {
   const fill = (text: string) =>
     js(`{
       const box = document.querySelector("#dock textarea");
@@ -1251,6 +1251,9 @@ test("the prompt box grows with its text up to half the window, and shrinks when
   await fill("line\n".repeat(8));
   const eight = await height();
   expect(eight).toBeGreaterThan(empty);
+  // The page restores the draft while the box hides, before the agent's status arrives.
+  await reload();
+  expect(await height()).toBe(eight);
   await fill("line\n".repeat(200));
   expect(await height()).toBe(Math.floor(await js<number>("innerHeight / 2")));
   await fill("");

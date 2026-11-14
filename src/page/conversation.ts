@@ -107,7 +107,7 @@ import {
   savedCompletion,
   savedKeys,
   savedOpenFiles,
-  savedPromptMaxHeight,
+  savedPromptHeight,
   showSavedTheme,
 } from "./start.ts";
 import { subagentRows } from "./subagents.ts";
@@ -1285,7 +1285,7 @@ const agentPanel = createAgentPanel({
       newest: pending ? last : (newestPrompt() ?? last),
     };
   },
-  maxHeight: savedPromptMaxHeight(),
+  height: savedPromptHeight(),
   completion: () => completionSettings,
   entries: loaded,
   recommendButton: true,

@@ -13,6 +13,11 @@
 # the full window.
 max-width: 1600
 
+# The height of the agent panel's empty prompt box, in lines, from 1 to 100.
+# The conversation page takes the height that the overview last saw, at its
+# next load.
+prompt-min-height: 3
+
 # The tallest the prompt box of the agent panel grows before it scrolls, in
 # percent of the window's height, from 1 to 100. The conversation page takes
 # the height that the overview last saw, at its next load.

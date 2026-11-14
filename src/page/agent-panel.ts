@@ -72,6 +72,7 @@ import { openPalette, paletteDialog } from "./palette.ts";
 import { createQuestionForm } from "./question-form.ts";
 import { addText, createTurn, stopText } from "./sent.ts";
 import { createSnippetFields } from "./snippets.ts";
+import type { PromptHeight } from "./start.ts";
 
 // OverType calls onRender after each redraw of its copy of the box's text,
 // but its types leave the option out.
@@ -404,8 +405,8 @@ export interface AgentPanel {
     (typeof COPILOT)[number]["name"],
     () => typeof PASS | undefined
   >;
-  /** Sets the tallest the prompt box grows, in percent of the window's height. */
-  setMaxHeight(percent: number): void;
+  /** Sets the prompt box's height limits. */
+  setHeight(height: PromptHeight): void;
 }
 
 /** What a stop or a rewind copies at its start, since it ends the turn. */
@@ -436,8 +437,8 @@ export function createAgentPanel(options: {
     turn: Prompt[],
     last: Prompt | null,
   ) => { unrecorded: Prompt[]; newest: Prompt | null };
-  /** The tallest the prompt box grows, in percent of the window's height: config.yaml's prompt-max-height. */
-  maxHeight: number;
+  /** The prompt box's height limits: config.yaml's prompt-min-height and prompt-max-height. */
+  height: PromptHeight;
   /** config.yaml's completion section. */
   completion: () => CompletionSettings;
   /**
@@ -589,7 +590,7 @@ export function createAgentPanel(options: {
   let movedWhileEditing = "";
   /** Counts screen reads. Over SSH their replies can arrive out of order. */
   let screenReads = 0;
-  let maxHeight = options.maxHeight;
+  let height = options.height;
   /** The agent whose prompt is open in the editor. Its box is read-only meanwhile. */
   let editing: string | null = null;
   /** A recommended reply is on its way. */
@@ -615,12 +616,6 @@ export function createAgentPanel(options: {
     lineHeight: LINE_HEIGHT,
     padding: paddingFor(false),
     autoResize: true,
-    // Three lines, or the two buttons on top of each other, 6 px from the
-    // box's edges and 4 px apart (style.css).
-    minHeight: `${Math.max(
-      3 * fontSize * LINE_HEIGHT + 2 * padding,
-      recommendButton ? 2 * (touch ? 44 : 22) + 4 + 2 * 6 : 0,
-    )}px`,
     placeholder: "Prompt for this agent.",
     // RET sends, so it does not continue a list. newline() does.
     smartLists: false,
@@ -760,7 +755,7 @@ export function createAgentPanel(options: {
     delay: () => options.completion().copilotIdleDelay,
     // The completion's list and a snippet's fields have the box's keys.
     busy: () => !completion.node.hidden || fields.active(),
-    maxHeight: () => (innerHeight * maxHeight) / 100,
+    maxHeight: () => (innerHeight * height.max) / 100,
     echo,
   });
   const whileShown = (showed: boolean) => (showed ? undefined : PASS);
@@ -1021,12 +1016,32 @@ export function createAgentPanel(options: {
     else document.execCommand("delete");
   });
 
-  /** OverType takes the box's limit in pixels, so the limit follows the window. */
+  /**
+   * OverType takes the box's limits in pixels, so the upper one follows the
+   * window. The lower one is the lines of prompt-min-height, or the two
+   * buttons on top of each other, 6 px from the box's edges and 4 px apart
+   * (style.css). Each call measures the text again.
+   */
   function fitHeight(): void {
-    editor.reinit({ maxHeight: `${(innerHeight * maxHeight) / 100}px` });
+    const lines = height.min * fontSize * LINE_HEIGHT + 2 * padding;
+    const buttons = recommendButton ? 2 * (touch ? 44 : 22) + 4 + 2 * 6 : 0;
+    editor.reinit({
+      minHeight: `${Math.max(lines, buttons)}px`,
+      maxHeight: `${(innerHeight * height.max) / 100}px`,
+    });
   }
   fitHeight();
   addEventListener("resize", fitHeight);
+  // The box measures its text only while it shows, and a page can set a
+  // draft while it hides, as the conversation page does before the agent's
+  // status arrives. So it measures again when it shows, which changes its
+  // width from 0, and when a new width wraps the text anew.
+  let width = 0;
+  new ResizeObserver(([entry]) => {
+    if (!entry || entry.contentRect.width === width) return;
+    width = entry.contentRect.width;
+    fitHeight();
+  }).observe(editor.container);
 
   async function loadScreen(): Promise<void> {
     if (!agent) return;
@@ -1756,8 +1771,8 @@ export function createAgentPanel(options: {
         );
       },
     },
-    setMaxHeight(percent) {
-      maxHeight = percent;
+    setHeight(next) {
+      height = next;
       fitHeight();
     },
   };

@@ -25,16 +25,18 @@ test("config.yaml sets max-width in pixels, or none for the full window", () => 
   expect(parseConfig("")).toEqual(DEFAULT_CONFIG);
 });
 
-test("config.yaml sets prompt-max-height in percent of the window", () => {
-  expect(DEFAULT_CONFIG.promptMaxHeight).toBe(50);
-  expect(parseConfig("prompt-max-height: 80\n")).toEqual({
-    ...DEFAULT_CONFIG,
-    promptMaxHeight: 80,
+test("config.yaml sets prompt-min-height in lines and prompt-max-height in percent of the window", () => {
+  expect(DEFAULT_CONFIG.promptHeight).toEqual({ min: 3, max: 50 });
+  expect(parseConfig("prompt-max-height: 80\n").promptHeight).toEqual({
+    min: 3,
+    max: 80,
   });
-  for (const bad of ["0", "101", "33.3", "half"])
-    expect(() => parseConfig(`prompt-max-height: ${bad}`)).toThrow(
-      "prompt-max-height must be",
-    );
+  expect(
+    parseConfig("prompt-min-height: 5\nprompt-max-height: 80\n").promptHeight,
+  ).toEqual({ min: 5, max: 80 });
+  for (const key of ["prompt-min-height", "prompt-max-height"])
+    for (const bad of ["0", "101", "33.3", "half"])
+      expect(() => parseConfig(`${key}: ${bad}`)).toThrow(`${key} must be`);
 });
 
 test("open-files turns the files of o on or off, on by default", () => {

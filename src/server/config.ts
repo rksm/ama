@@ -36,7 +36,7 @@ import {
   type Table,
   withKeys,
 } from "../page/keys.ts";
-import { DEFAULT_PROMPT_MAX_HEIGHT } from "../page/start.ts";
+import { DEFAULT_PROMPT_HEIGHT, type PromptHeight } from "../page/start.ts";
 import { labelError, shortFolder } from "../view/view.ts";
 
 /** Who writes the AI summaries. "none" turns them off. More providers will come. */
@@ -95,8 +95,8 @@ export function ruleLabels(
 export interface Config {
   /** The widest the overview and the closed page get, in pixels. Null uses the full window. */
   maxWidth: number | null;
-  /** The tallest the prompt box of the agent panel grows, in percent of the window's height. */
-  promptMaxHeight: number;
+  /** The height limits of the agent panel's prompt box: the lines of an empty box, and the tallest it grows, in percent of the window's height. */
+  promptHeight: PromptHeight;
   /** The AI summaries: the provider, how Codex runs, and the instructions that lead an agent's summary prompt (see src/ai/summary.ts). */
   summaries: {
     provider: (typeof PROVIDERS)[number];
@@ -154,7 +154,7 @@ export interface Config {
 /** The defaults. The repo's config.yaml says the same, and a unit test checks that. */
 export const DEFAULT_CONFIG: Config = {
   maxWidth: 1600,
-  promptMaxHeight: DEFAULT_PROMPT_MAX_HEIGHT,
+  promptHeight: DEFAULT_PROMPT_HEIGHT,
   summaries: {
     provider: "codex",
     ...DEFAULT_CODEX,
@@ -197,6 +197,18 @@ export function parseConfig(text: string): Config {
         problems.push(
           `max-width must be a whole number of pixels, such as 1600, or none, not ${JSON.stringify(value)}`,
         );
+    } else if (key === "prompt-min-height") {
+      if (
+        typeof value === "number" &&
+        Number.isInteger(value) &&
+        value >= 1 &&
+        value <= 100
+      )
+        config.promptHeight = { ...config.promptHeight, min: value };
+      else
+        problems.push(
+          `prompt-min-height must be a whole number of lines from 1 to 100, such as 3, not ${JSON.stringify(value)}`,
+        );
     } else if (key === "prompt-max-height") {
       if (
         typeof value === "number" &&
@@ -204,7 +216,7 @@ export function parseConfig(text: string): Config {
         value >= 1 &&
         value <= 100
       )
-        config.promptMaxHeight = value;
+        config.promptHeight = { ...config.promptHeight, max: value };
       else
         problems.push(
           `prompt-max-height must be a whole number of percent from 1 to 100, such as 50, not ${JSON.stringify(value)}`,

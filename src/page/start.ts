@@ -49,13 +49,23 @@ export function showSavedMaxWidth(): void {
   showMaxWidth(savedView().maxWidth);
 }
 
-/** The default of config.yaml's prompt-max-height, in percent of the window's height. */
-export const DEFAULT_PROMPT_MAX_HEIGHT = 50;
+/**
+ * The prompt box's height limits: config.yaml's prompt-min-height, in
+ * lines, and prompt-max-height, in percent of the window's height.
+ */
+export interface PromptHeight {
+  min: number;
+  max: number;
+}
 
-/** config.yaml's prompt-max-height, as the overview saw it last. The conversation page takes it at load. */
-export function savedPromptMaxHeight(): number {
-  const percent = savedView().promptMaxHeight;
-  return typeof percent === "number" ? percent : DEFAULT_PROMPT_MAX_HEIGHT;
+export const DEFAULT_PROMPT_HEIGHT: PromptHeight = { min: 3, max: 50 };
+
+/** The prompt box's height limits, as the overview saw them last. The conversation page takes them at load. */
+export function savedPromptHeight(): PromptHeight {
+  const saved = savedView().promptHeight;
+  return typeof saved === "object"
+    ? { ...DEFAULT_PROMPT_HEIGHT, ...saved }
+    : DEFAULT_PROMPT_HEIGHT;
 }
 
 /**
@@ -105,7 +115,7 @@ export function savedCompletion(): CompletionSettings {
 function savedView(): {
   theme?: unknown;
   maxWidth?: unknown;
-  promptMaxHeight?: unknown;
+  promptHeight?: unknown;
   keys?: unknown;
   openFiles?: unknown;
   openLinks?: unknown;

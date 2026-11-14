@@ -100,7 +100,8 @@ import { moves } from "./motion.ts";
 import { openPalette, type PaletteEntry } from "./palette.ts";
 import { openResume, resumeCommand } from "./resume.ts";
 import {
-  DEFAULT_PROMPT_MAX_HEIGHT,
+  DEFAULT_PROMPT_HEIGHT,
+  type PromptHeight,
   refuseFrame,
   SAVED_VIEW,
   savedKeys,
@@ -146,8 +147,8 @@ function apply(change: Change): void {
     settings = { showSubAgents, autoSummaries };
   } else if (change.type === "config") {
     view.maxWidth = change.config.maxWidth;
-    view.promptMaxHeight = change.config.promptMaxHeight;
-    agentPanel.setMaxHeight(view.promptMaxHeight);
+    view.promptHeight = change.config.promptHeight;
+    agentPanel.setHeight(view.promptHeight);
     view.keys = change.config.keys;
     bindKeys(change.config.keys.overview, change.config.keys.palette);
     view.openFiles = change.config.openFiles;
@@ -215,8 +216,8 @@ interface View extends Filters {
    * next load and the closed page start with it instead of jumping.
    */
   maxWidth: number | null;
-  /** config.yaml's prompt-max-height, as the server last sent it. Kept here for the next load and the conversation page. */
-  promptMaxHeight: number;
+  /** config.yaml's prompt-min-height and prompt-max-height, as the server last sent them. Kept here for the next load and the conversation page. */
+  promptHeight: PromptHeight;
   /**
    * config.yaml's keys, as the server last sent them. Kept here, so the next
    * load and the other pages start with them (see savedKeys).
@@ -238,7 +239,7 @@ const DEFAULTS: View = {
   collapsed: [],
   hiddenWarnings: [],
   maxWidth: null,
-  promptMaxHeight: DEFAULT_PROMPT_MAX_HEIGHT,
+  promptHeight: DEFAULT_PROMPT_HEIGHT,
   keys: null,
   openFiles: true,
   openLinks: "browser",
@@ -900,7 +901,7 @@ const agentPanel = createAgentPanel({
   notice: (text) => {
     byId("notice").textContent = text;
   },
-  maxHeight: view.promptMaxHeight,
+  height: view.promptHeight,
   completion: () => view.completion,
   resume: openResume,
 });
