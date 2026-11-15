@@ -668,7 +668,7 @@ test("C-M-i and M-/ list the words and the symbols of the conversation", async (
   expect(await prevented("TAB")).toBe(false);
 });
 
-test("Copilot's suggestion shows at the cursor after a pause, the accept commands and a tap put it in, and ESC, C-g, and a move of the cursor drop it", async () => {
+test("Copilot's suggestion shows at the cursor after a pause, the accept commands and on a touch screen the accept button put it in, and ESC, C-g, and a move of the cursor drop it", async () => {
   // The conversation page takes the completion settings that the overview saved.
   await js(
     `localStorage.setItem("herdr-dashboard-view", JSON.stringify({ completion: { copilot: true, copilotIdleDelay: 50 } }))`,
@@ -781,37 +781,42 @@ test("Copilot's suggestion shows at the cursor after a pause, the accept command
   expect(await lineAt(lines, 14)).toBe(`ab${rest}\ncd`);
   expect(await lineAt(lines, 17)).toBe(`ab\ncd${rest}`);
   expect(await lineAt("  # Title *b*", 6)).toBe(`  # Ti${rest}tle *b*`);
-  // A tap beside the suggestion leaves the text as it is, and a tap on it
-  // puts all of it in.
-  const tap = async (where: string) => {
-    const [x, y] = await js<[number, number]>(`(() => {
-      const r = ${where};
-      return [r.left + 2, r.top + r.height / 2];
-    })()`);
-    await cdp("Input.dispatchTouchEvent", {
-      type: "touchStart",
-      touchPoints: [{ x, y }],
-    });
-    await cdp("Input.dispatchTouchEvent", {
-      type: "touchEnd",
-      touchPoints: [],
-    });
-  };
-  await tap(`document.querySelector("${box}").getBoundingClientRect()`);
+  // On a touch screen, the accept button takes the paperclip's place while
+  // the suggestion shows, and a press on it puts all of it in and leaves the
+  // focus in the box.
+  const shown = (selector: string) =>
+    js<boolean>(
+      `getComputedStyle(document.querySelector("#dock ${selector}")).display !== "none"`,
+    );
+  await cdp("Emulation.setTouchEmulationEnabled", { enabled: true });
+  expect([await shown(".accept"), await shown(".attach")]).toEqual([
+    true,
+    false,
+  ]);
+  const [x, y] = await js<[number, number]>(`(() => {
+    const r = document.querySelector("#dock .accept").getBoundingClientRect();
+    return [r.left + r.width / 2, r.top + r.height / 2];
+  })()`);
+  await cdp("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x, y }],
+  });
+  await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   await nextFrames();
-  expect(await prompt()).toBe("  # Title *b*");
-  await js(`document.querySelector("${box}").setSelectionRange(6, 6)`);
-  await js(
-    `document.querySelector("${box}").dispatchEvent(new Event("input", { bubbles: true }))`,
-  );
-  await shows(rest);
-  await tap(
-    `[...document.querySelector("#dock .copilot").getClientRects()].at(-1)`,
-  );
   expect(await prompt()).toBe(`  # Ti${rest}tle *b*`);
   expect(
     await js<number>(`document.querySelector("${box}").selectionStart`),
   ).toBe(6 + rest.length);
+  expect(await isFocused(box)).toBe(true);
+  // Without a suggestion, the paperclip is back. The insert asks for the
+  // next one, so a blur drops it.
+  await js(`document.querySelector("${box}").blur()`);
+  expect([await shown(".accept"), await shown(".attach")]).toEqual([
+    false,
+    true,
+  ]);
+  await js(`document.querySelector("${box}").focus()`);
+  await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
   await js(`{
     const box = document.querySelector("${box}");
     box.value = "Say one two uno doswnxzy";

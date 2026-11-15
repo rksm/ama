@@ -90,6 +90,8 @@ export const ICONS = {
   copy: `<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>`,
   // An arrow up: sends a prompt.
   send: `<path d="M12 19V5M5 12l7-7 7 7"/>`,
+  // Copilot's accept button: an arrow to a bar, as the Tab key shows.
+  accept: `<path d="M4 12h12M11 7l5 5-5 5"/><path d="M20 5v14"/>`,
   paperclip: `<path d="m21 11-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6L15 6.6"/>`,
   // A check mark: the prompt went out.
   check: `<path d="M5 12l5 5L20 7"/>`,
@@ -97,6 +99,8 @@ export const ICONS = {
   spark: `<path d="M12 3c.6 4.6 3.9 8.1 9 9-5.1.9-8.4 4.4-9 9-.6-4.6-3.9-8.1-9-9 5.1-.9 8.4-4.4 9-9z"/>`,
   // A square, as on a media player: stops the agent's turn.
   stop: `<rect x="7" y="7" width="10" height="10" rx="1" fill="currentColor"/>`,
+  // A shell prompt: opens the list of commands, as M-x does.
+  commands: `<path d="m5 7 5 5-5 5"/><path d="M12 17h7"/>`,
 };
 
 /** A button that shows only an icon. Its label is both the tooltip and the name for screen readers. */

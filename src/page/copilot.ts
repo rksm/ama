@@ -7,11 +7,11 @@
 //
 // One rule holds the suggestion: it is for one text and one place of the
 // cursor. It stays while Robert types it on, which is also how the accept
-// commands put it in, a word, a line, or all of it, and a tap on it all of
-// it. Every other edit and
-// every move of the cursor drops it. OverType redraws its copy at each
-// change and each move of the cursor, and the panel has the suggestion drawn
-// again after each redraw (draw), so that is where the rule is checked.
+// commands put it in, a word, a line, or all of it, and on a touch screen
+// the accept button all of it. Every other edit and every move of the cursor
+// drops it. OverType redraws its copy at each change and each move of the
+// cursor, and the panel has the suggestion drawn again after each redraw
+// (draw), so that is where the rule is checked.
 
 import type { Entry } from "../conversation/entries.ts";
 import { recentEntries } from "./completion.ts";
@@ -165,7 +165,9 @@ function copyLines(
  * config.yaml turns Copilot on, `delay` gives its pause in milliseconds,
  * `busy` says whether the box shows something else at the cursor, such as
  * the completion's list, `maxHeight` is the tallest the box grows, in
- * pixels, and `echo` shows a message in the page's echo area.
+ * pixels, `echo` shows a message in the page's echo area, and
+ * `acceptButton` shows while a suggestion does and puts all of it in.
+ * style.css shows it only on a touch screen, whose keyboard has no →.
  */
 export function createCopilot(options: {
   box: HTMLTextAreaElement;
@@ -181,8 +183,9 @@ export function createCopilot(options: {
   busy: () => boolean;
   maxHeight: () => number;
   echo: (text: string) => void;
+  acceptButton: HTMLButtonElement;
 }): Copilot {
-  const { box, preview, echo } = options;
+  const { box, preview, echo, acceptButton } = options;
   const wrapper = preview.parentElement as HTMLElement;
   let shown: Suggestion | null = null;
   /** The pause that runs since the last edit, and the request that is on its way. */
@@ -215,6 +218,7 @@ export function createCopilot(options: {
   /** Takes the suggestion off the copy. A redraw of OverType's has done so already. */
   function erase(): void {
     preview.querySelector(".copilot")?.remove();
+    acceptButton.hidden = true;
     for (const element of [wrapper, preview])
       element.style.removeProperty("min-height");
   }
@@ -298,6 +302,7 @@ export function createCopilot(options: {
       left -= node.data.length;
     if (!node) line.element.append(mark);
     else node.splitText(left).before(mark);
+    acceptButton.hidden = false;
     // The copy and its frame grow for the lines that the suggestion adds.
     // The textarea keeps its height, so OverType still measures the text.
     const height = Math.min(preview.scrollHeight, options.maxHeight());
@@ -348,27 +353,10 @@ export function createCopilot(options: {
     return true;
   }
 
-  // A tap on the suggestion puts all of it in, since a phone's keyboard has
-  // no →. The tap lands on the textarea over the copy, so its place tells
-  // whether it hit the suggestion. Its default would move the cursor there,
-  // which drops the suggestion, so the box takes the tap.
-  box.addEventListener(
-    "touchstart",
-    (e) => {
-      const touch = e.touches[0];
-      const mark = preview.querySelector(".copilot");
-      if (!touch || e.touches.length > 1 || !mark) return;
-      const hit = [...mark.getClientRects()].some(
-        (r) =>
-          touch.clientX >= r.left &&
-          touch.clientX <= r.right &&
-          touch.clientY >= r.top &&
-          touch.clientY <= r.bottom,
-      );
-      if (hit && accept("all")) e.preventDefault();
-    },
-    { passive: false },
-  );
+  // A press on a button would take the focus from the box, and the blur
+  // drops the suggestion.
+  acceptButton.addEventListener("mousedown", (e) => e.preventDefault());
+  acceptButton.addEventListener("click", () => accept("all"));
 
   return {
     draw,

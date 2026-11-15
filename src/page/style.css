@@ -1018,8 +1018,22 @@ tr.group .error {
   border-radius: 50%;
 }
 /* .icon sets display, which would beat the hidden attribute. */
-.agent-panel .stop[hidden] {
+.agent-panel .stop[hidden],
+.agent-panel .accept[hidden] {
   display: none;
+}
+/* Copilot's accept button (copilot.ts) is for a touch screen, whose keyboard
+   has no →. While it shows, it takes the paperclip's place, so the text's
+   margin stays as it is. */
+@media not (pointer: coarse) {
+  .agent-panel .accept {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  .agent-panel .accept:not([hidden]) + .attach {
+    display: none;
+  }
 }
 .agent-panel .send {
   color: var(--surface);
@@ -1262,6 +1276,24 @@ tr.group .error {
 }
 #echo:empty {
   display: none;
+}
+
+/* The palette's button (keyboard.ts), for a touch screen, whose keyboard has
+   no M-x. It stays at the top right, away from the prompt box and the screen
+   keyboard at the bottom, and under the overview's panel. */
+#palette-button {
+  position: fixed;
+  top: max(8px, env(safe-area-inset-top));
+  right: max(8px, env(safe-area-inset-right));
+  z-index: 9;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.15);
+}
+@media not (pointer: coarse) {
+  #palette-button {
+    display: none;
+  }
 }
 kbd {
   font:
