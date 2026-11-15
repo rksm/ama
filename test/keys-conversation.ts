@@ -610,6 +610,20 @@ test("an @ lists the files and folders in the agent's folder, and a folder goes 
   writeFileSync(join(folder, "src", "new.ts"), "");
   await type("@new");
   await listed(["@src/new.ts"]);
+  // An absolute path lists what its folder holds, and each folder that a
+  // pick names loads again.
+  // The test folder's path holds characters that type cannot press.
+  await js(
+    `document.execCommand("insertText", false, ${JSON.stringify(` @${folder}`)})`,
+  );
+  await type("/sr");
+  await listed([`@${folder}/src/`]);
+  await press("TAB");
+  await listed([
+    `@${folder}/src/main.ts`,
+    `@${folder}/src/new.ts`,
+    `@${folder}/src/page/`,
+  ]);
 });
 
 test("C-M-i and M-/ list the words and the symbols of the conversation", async () => {

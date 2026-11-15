@@ -18,7 +18,9 @@
 // The server asks the agent's program for its commands (programs.ts), which
 // can take a few seconds, so they load once the box has the focus, and stay.
 // The agent adds and deletes files as it works, so the files load each time
-// the list opens on an "@" (files.ts).
+// the list opens on an "@" (files.ts). An "@" word that starts with "/",
+// such as "@/et", lists what its folder holds, here "/", and loads again
+// for each folder that the word names.
 //
 // The Start dialog's folder field shows the same list of the folders under
 // the home folder (completeFolders).
@@ -304,17 +306,19 @@ export interface Spot {
 }
 
 /**
- * Adds the completion to a prompt box. `commands` fetches the commands of the agent that the box is
- * for, and `files` the paths in its working directory, a folder's with a
- * "/" at the end. Each returns null without an agent. `messages` gives the
- * texts of the conversation's newest prompts and replies, oldest first, and
+ * Adds the completion to a prompt box. `commands` fetches the commands of
+ * the agent that the box is for, and `files` the paths in its working
+ * directory, a folder's with a "/" at the end, or, given an absolute
+ * folder, what that folder holds. Each returns null without an agent.
+ * `messages` gives the texts of the conversation's newest prompts and
+ * replies, oldest first, and
  * `others` those of the other conversations, the least fitting first.
  * `fields` are the box's snippet fields.
  */
 export function createCompletion(options: {
   box: HTMLTextAreaElement;
   commands: () => Promise<Entry[]> | null;
-  files: () => Promise<string[]> | null;
+  files: (folder?: string) => Promise<string[]> | null;
   messages: () => readonly string[];
   others: () => readonly string[];
   fields: SnippetFields;
@@ -334,9 +338,14 @@ export function createCompletion(options: {
     loading: null,
   });
   const commands = source("commands", options.commands);
+  /** The absolute folder that the loaded files are in, or "" for the working directory. */
+  let filesFolder = "";
   const files = source(
     "files",
-    () => options.files()?.then((paths) => paths.map(fileEntry)) ?? null,
+    () =>
+      options
+        .files(filesFolder || undefined)
+        ?.then((paths) => paths.map(fileEntry)) ?? null,
   );
   /** The list's entries, and the selected one. */
   let shown: Entry[] = [];
@@ -427,6 +436,14 @@ export function createCompletion(options: {
     let first = 0;
     if (spot.source === "commands" || spot.source === "files") {
       const from = spot.source === "files" ? files : commands;
+      if (from === files) {
+        const path = spot.word.slice(1);
+        const folder = path.startsWith("/")
+          ? path.slice(0, path.lastIndexOf("/") + 1)
+          : "";
+        if (folder !== filesFolder) forget(files);
+        filesFolder = folder;
+      }
       fetchEntries(from);
       all = from.entries
         ? matching(from.entries, spot.word.slice(0, 1), spot.word.slice(1))

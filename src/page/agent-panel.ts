@@ -729,7 +729,12 @@ export function createAgentPanel(options: {
     box: promptBox,
     commands: () =>
       agent && getJson(agentUrl(agent.machine, agent.pane, "commands")),
-    files: () => agent && getJson(agentUrl(agent.machine, agent.pane, "files")),
+    files: (folder) =>
+      agent &&
+      getJson(
+        agentUrl(agent.machine, agent.pane, "files") +
+          (folder ? `?folder=${encodeURIComponent(folder)}` : ""),
+      ),
     messages: () =>
       recentMessages(
         options.entries?.() ?? pageEntries,

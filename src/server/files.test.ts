@@ -249,6 +249,46 @@ test("GET files lists the files in the agent's folder, and their folders, as git
   expect((await list("storm", "w1:p9"))[0]).toBe(404);
 });
 
+test("GET files?folder= lists what an absolute folder holds, hidden files too", async () => {
+  const folder = join(dir, "abs");
+  await mkdir(join(folder, ".hidden"), { recursive: true });
+  await mkdir(join(folder, "sub/deeper"), { recursive: true });
+  await writeFile(join(folder, "a file.txt"), "");
+  const store = new Store(7, targets);
+  store.applySnapshot("local", {
+    workspaces: [{ workspace_id: "w1", label: "alpha", number: 1 }],
+    tabs: [{ tab_id: "w1:t1", label: "1" }],
+    agents: [
+      {
+        pane_id: "w1:p1",
+        workspace_id: "w1",
+        tab_id: "w1:t1",
+        agent: "claude",
+        agent_status: "idle" as const,
+        state_change_seq: 1,
+        cwd: dir,
+      },
+    ],
+  });
+  const list = async (path: string) => {
+    const url = `http://127.0.0.1/?folder=${encodeURIComponent(path)}`;
+    const res = await listFiles(
+      new Request(url),
+      { machine: "storm", pane: "w1:p1" },
+      store,
+      targets,
+    );
+    return [res.status, await res.json()];
+  };
+  const [status, paths] = await list(`${folder}/`);
+  expect(status).toBe(200);
+  expect([...paths].sort()).toEqual(
+    [".hidden/", "a file.txt", "sub/"].map((name) => `${folder}/${name}`),
+  );
+  expect(await list(`${folder}/gone/`)).toEqual([200, []]);
+  expect((await list("relative/"))[0]).toBe(400);
+});
+
 test("GET /api/folders/<machine> lists 5 levels of folders under the home folder, without hidden ones, node_modules, and target", async () => {
   const home = join(dir, "home");
   for (const folder of [

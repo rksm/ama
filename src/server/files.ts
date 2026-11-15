@@ -126,7 +126,9 @@ const MAX_LISTED = 50_000;
  * the completion of "@" in the prompt box. A folder's path ends with "/" and
  * comes before its files. In a git repository, git lists the files and
  * leaves out those that .gitignore names. Elsewhere, find lists them and
- * leaves out hidden ones.
+ * leaves out hidden ones. With `?folder=/…/`, an absolute path, it lists
+ * only what that folder holds, hidden files too, as absolute paths, for an
+ * "@" word that starts with "/".
  */
 export async function listFiles(
   req: Request,
@@ -137,6 +139,12 @@ export async function listFiles(
   if (req.method !== "GET") return errorResponse(405, "use GET");
   const found = findAgent(path, store, targets);
   if (!found) return errorResponse(404, "no such agent");
+  const folder = new URL(req.url).searchParams.get("folder");
+  if (folder !== null) {
+    if (!folder.startsWith("/") || !folder.endsWith("/"))
+      return errorResponse(400, "folder must be an absolute path ending in /");
+    return listFolder(req, folder, found.target);
+  }
   const { cwd } = found.agent.herdr;
   if (!cwd) return Response.json([]);
   // core.quotePath=false keeps a path with letters such as "é" as it is.
@@ -169,6 +177,40 @@ fi | head -n ${MAX_LISTED}
     paths.add(file);
   }
   return Response.json([...paths]);
+}
+
+/**
+ * What one folder holds on a machine, as absolute paths, a folder's with a
+ * "/" at the end. A folder that does not exist holds nothing.
+ */
+async function listFolder(
+  req: Request,
+  folder: string,
+  target: Target,
+): Promise<Response> {
+  // The pattern ".*" also gives "." and "..", and a pattern that matches
+  // nothing stays as it is, so the loop skips names that name no file.
+  const script = `cd ${shellQuote(folder)} 2>/dev/null || exit 1
+for name in * .*; do
+  case $name in .|..) continue ;; esac
+  if [ -d "$name" ]; then printf '%s/\\n' "$name"
+  elif [ -e "$name" ] || [ -L "$name" ]; then printf '%s\\n' "$name"
+  fi
+done | head -n ${MAX_LISTED}
+`;
+  let output: string | null;
+  try {
+    output = await runScript(
+      script,
+      target.ssh,
+      req.signal,
+      "listing the folder",
+    );
+  } catch (err) {
+    return errorResponse(502, errorMessage(err));
+  }
+  const names = (output ?? "").split("\n").filter(Boolean);
+  return Response.json(names.map((name) => folder + name));
 }
 
 /**
