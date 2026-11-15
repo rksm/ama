@@ -845,14 +845,16 @@ tr.group .error {
 .agent-panel .prompt-box:focus-within {
   border-color: var(--accent);
 }
-/* With emacs-selection, the cursor is a block, as in Emacs. Chrome 155 draws
-   it; Firefox 158 knows no caret-shape and keeps its line. The prompt box
-   draws its text behind a transparent field, so a solid block would hide the
-   character under it. OverType draws the caret in --cursor. */
+/* With emacs-selection, the cursor is a block in the accent color that does
+   not blink, as in Emacs. Chrome 155 draws it; Firefox 158 knows no
+   caret-shape and keeps its line. The prompt box draws its text behind a
+   transparent field, so a solid block would hide the character under it.
+   OverType draws the caret in --cursor. */
 @supports (caret-shape: block) {
   :root[data-emacs-selection] .agent-panel :is(input, textarea) {
     caret-shape: block;
-    --cursor: color-mix(in srgb, var(--text) 45%, transparent);
+    caret-animation: manual;
+    --cursor: color-mix(in srgb, var(--accent) 70%, transparent);
     caret-color: var(--cursor);
   }
 }

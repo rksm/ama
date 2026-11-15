@@ -1256,10 +1256,12 @@ test("config.yaml's emacs-selection gives the prompt box a mark: C-SPC sets it, 
   await Bun.write(CONFIG_FILE, `${AGENT_COMMANDS}emacs-selection: true\n`);
   try {
     await waitFor(async () => (await setting()) === true, "emacs-selection");
-    // The cursor is a block.
-    expect(await js<string>(`getComputedStyle(${box}).caretShape`)).toBe(
-      "block",
-    );
+    // The cursor is a block that does not blink.
+    expect(
+      await js<string>(
+        `[getComputedStyle(${box})].map((s) => s.caretShape + " " + s.caretAnimation).join()`,
+      ),
+    ).toBe("block manual");
     // Offsets: "one two\n" 0-7, "three four\n" 8-18, "five" 19-22.
     await js(
       `${box}.select(); document.execCommand("insertText", false, ${JSON.stringify("one two\nthree four\nfive")})`,
