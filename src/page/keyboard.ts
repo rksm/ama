@@ -652,11 +652,25 @@ function paragraphStart(value: string, index: number): number {
 }
 
 /**
- * What C-y inserts: the text of the last kill. Kills in a row add up, as in
- * Emacs, so C-k C-k takes a whole line. A kill adds to the last one when it
- * starts where that one did and the text is as that one left it.
+ * The last kill. Kills in a row add up, as in Emacs, so C-k C-k takes a
+ * whole line. A kill adds to the last one when it starts where that one did
+ * and the text is as that one left it.
  */
 let killed = { text: "", value: "", start: -1 };
+
+/**
+ * The last write of a kill to the clipboard. C-y waits for it, so that it
+ * reads the kill. Writing needs no permission.
+ */
+let copying = Promise.resolve();
+
+/** Keeps a kill's text, and puts it on the clipboard, as Emacs does. */
+function keepKill(kill: typeof killed): void {
+  killed = kill;
+  copying = navigator.clipboard.writeText(kill.text).catch((err) => {
+    echo(`Could not copy: ${err}`);
+  });
+}
 
 /**
  * Deletes the text from `start` to `end` and keeps it for C-y. A kill after
@@ -669,7 +683,7 @@ function kill(at: Cursor, start: number, end: number): void {
   const same = at.value === killed.value;
   at.field.setSelectionRange(start, end);
   document.execCommand("delete");
-  killed = {
+  keepKill({
     text:
       same && start === killed.start
         ? killed.text + text
@@ -678,7 +692,37 @@ function kill(at: Cursor, start: number, end: number): void {
           : text,
     value: at.field.value,
     start,
-  };
+  });
+}
+
+/**
+ * Pastes the clipboard into the field as C-v does: it sends the field a
+ * paste event with the clipboard's text and images, so that the prompt box
+ * takes an image as an attachment, and inserts the text if no listener took
+ * the event. Chrome asks once for the permission to read the clipboard, and
+ * Firefox shows a Paste button for text that another program copied.
+ */
+async function paste(field: TextField): Promise<void> {
+  await copying;
+  const data = new DataTransfer();
+  try {
+    for (const item of await navigator.clipboard.read())
+      for (const type of item.types) {
+        const blob = await item.getType(type);
+        if (type === "text/plain") data.setData(type, await blob.text());
+        else if (type.startsWith("image/"))
+          data.items.add(new File([blob], "clipboard", { type }));
+      }
+  } catch (err) {
+    return echo(`Could not read the clipboard: ${err}`);
+  }
+  if (document.activeElement !== field) return;
+  const event = new ClipboardEvent("paste", {
+    clipboardData: data,
+    cancelable: true,
+  });
+  if (field.dispatchEvent(event))
+    document.execCommand("insertText", false, data.getData("text/plain"));
 }
 
 /**
@@ -709,12 +753,11 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
   "backward-kill-word": onCursor((at) =>
     kill(at, wordStart(at.value, at.start), at.end),
   ),
-  // The selected text is the region, as the page has no mark. C-w and M-w
-  // also put it on the clipboard, as C-x and C-c do. A selection comes
-  // between C-w and an earlier kill, so C-w starts a new kill, as in Emacs.
+  // The selected text is the region, as the page has no mark. A selection
+  // comes between C-w and an earlier kill, so C-w starts a new kill, as in
+  // Emacs.
   "kill-region": onCursor((at) => {
     if (at.start === at.end) return;
-    document.execCommand("copy");
     killed.start = -1;
     kill(at, at.start, at.end);
   }),
@@ -722,13 +765,10 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
   // in Emacs.
   "kill-ring-save": onCursor((at) => {
     if (at.start === at.end) return;
-    document.execCommand("copy");
-    killed = { text: at.value.slice(at.start, at.end), value: "", start: -1 };
+    keepKill({ text: at.value.slice(at.start, at.end), value: "", start: -1 });
     dropSelection(at.field);
   }),
-  yank: onCursor(() => {
-    if (killed.text) document.execCommand("insertText", false, killed.text);
-  }),
+  yank: onCursor((at) => paste(at.field)),
   // With selected text, the select commands keep its start and add one
   // more word, line, or paragraph after its end, as Emacs's M-@ and M-h do
   // when pressed again.

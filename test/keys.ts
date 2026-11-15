@@ -685,6 +685,10 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   expect(await text(RESULT)).toBe("");
 
   const value = () => js<string>(`document.querySelector("${PROMPT}").value`);
+  const untilValue = (text: string) =>
+    until(
+      `document.querySelector("${PROMPT}").value === ${JSON.stringify(text)}`,
+    );
   await type("third");
   await press("C-j");
   await type("line");
@@ -742,13 +746,13 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   expect(await value()).toBe("three");
   await press("M-f");
   await press("C-y");
-  expect(await value()).toBe("threeone two\n");
+  await untilValue("threeone two\n");
   // M-d kills a word, and a kill after other edits starts afresh.
   await js(`document.querySelector("${PROMPT}").setSelectionRange(0, 0)`);
   await press("M-d");
   expect(await value()).toBe(" two\n");
   await press("C-y");
-  expect(await value()).toBe("threeone two\n");
+  await untilValue("threeone two\n");
   await press("C-d");
   expect(await value()).toBe("threeonetwo\n");
   // M-Backspace kills the word before the cursor. Kills in a row add up,
@@ -761,7 +765,11 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   await press("M-Backspace");
   expect(await value()).toBe("one ");
   await press("C-y");
-  expect(await value()).toBe("one two three");
+  await untilValue("one two three");
+  // C-y inserts what another program put on the clipboard, as C-v does.
+  await js(`navigator.clipboard.writeText("four")`);
+  await press("C-y");
+  await untilValue("one two threefour");
   // C-n and C-p move by lines and keep the column, and at the last or the
   // first line go to the end or the start of the text.
   await press("C-x h");
@@ -836,9 +844,9 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   await at(0, 29);
   await press("C-d");
   expect(await value()).toBe("");
-  // C-w kills the selected text and M-w copies it. Both copy it to the
-  // clipboard too, and C-y inserts it. A kill before the selection does not
-  // add up with C-w. Without selected text, they do nothing.
+  // C-w kills the selected text and M-w copies it, and C-y inserts it. A
+  // kill before the selection does not add up with C-w. Without selected
+  // text, they do nothing.
   await type("one two three");
   await at(0, 0);
   await press("M-d");
@@ -848,13 +856,13 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   await untilClipboard(" two");
   await press("C-e");
   await press("C-y");
-  expect(await value()).toBe(" three two");
+  await untilValue(" three two");
   await at(0, 6, "backward");
   expect(await prevented("M-w")).toBe(true);
   await untilClipboard(" three");
   expect(await selection()).toEqual([0, 0]);
   await press("C-y");
-  expect(await value()).toBe(" three three two");
+  await untilValue(" three three two");
   await press("C-w");
   expect(await value()).toBe(" three three two");
   // A normal window closes the tab on C-w before the page sees the key. So

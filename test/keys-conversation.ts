@@ -1358,6 +1358,19 @@ test("an image pasted or dropped into the prompt box goes in as a placeholder, s
   expect(await box()).toBe("");
   // The "sent" mark shows the image.
   expect(await count("#sent img")).toBe(1);
+
+  // C-y pastes an image from the clipboard as C-v does.
+  await js(`(async () => {
+    const bytes = Uint8Array.from(atob("${PNG}"), (c) => c.charCodeAt(0));
+    const png = new Blob([bytes], { type: "image/png" });
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+  })()`);
+  await press("C-y");
+  await waitFor(
+    async () => (await count(thumbnails)) === 1,
+    "the yanked image",
+  );
+  expect(await box()).toMatch(/^\[Image #\d+\] $/);
 });
 
 test("a file other than an image, pasted or picked with the paperclip button, goes in as a file placeholder, shows by its name, and Send posts it", async () => {

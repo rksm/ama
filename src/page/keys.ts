@@ -346,7 +346,7 @@ export const EDITING = {
     },
     {
       name: "yank",
-      label: "Insert the last killed or copied text",
+      label: "Insert the clipboard, as C-v does",
       keys: ["C-y"],
     },
     {
