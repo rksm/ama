@@ -52,7 +52,7 @@ import {
   handleSubagentRequest,
 } from "./conversation.ts";
 import {
-  askCopilot,
+  askSuggestions,
   type CopilotAsker,
   restart,
   stopCopilot,
@@ -262,7 +262,7 @@ export function serve(options: ServeOptions): Server<undefined> {
   const ask = options.askProgram ?? askProgram;
   const write = options.writeReply ?? writeReply;
   const list = options.listSessions ?? listSessions;
-  const copilot = options.askCopilot ?? askCopilot;
+  const copilot = options.askCopilot ?? askSuggestions;
   const words = otherWords(store, targets, closed, conversations);
   const closedEntry = (
     req: Request & { params: { id: string; action?: string } },

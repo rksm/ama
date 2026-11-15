@@ -164,18 +164,45 @@ completion:
   # With 0, only the open agents' conversations do.
   closed-days: 7
   # Copilot's suggestions, as in Emacs's copilot-mode: after a pause in your
-  # typing, GitHub Copilot's text for the place of the cursor shows there in
-  # a pale color, and the copilot commands in the keys section put it in.
-  # The newest prompts and replies of the conversation, `messages` of them,
-  # and your draft go to GitHub for it. It needs a GitHub Copilot login,
-  # which Emacs's copilot-login makes.
+  # typing, a model's text for the place of the cursor shows there in a pale
+  # color, and the copilot commands in the keys section put it in. The model
+  # gets the newest prompts and replies of the conversation, `messages` of
+  # them, and your draft. copilot-model says which model answers.
   copilot: false
+  # The model of the suggestions: github, or the name of a local model that
+  # the llama-server at copilot-llama-server serves. With github, the
+  # conversation and the draft go to GitHub, and it needs a GitHub Copilot
+  # login, which Emacs's copilot-login makes. A local model keeps them on the
+  # machine. It must be a fill-in-the-middle model, since the server asks
+  # llama-server's /infill. Robert's NixOS config serves qwen2.5-coder-7b and
+  # mellum2-12b.
+  copilot-model: qwen2.5-coder-7b
+  # The address of llama-server, for a local copilot-model.
+  copilot-llama-server: http://127.0.0.1:8012
+  # The settings below shape the suggestions of a local copilot-model.
+  # A suggestion ends before the first token that the model gives less than
+  # this probability, from 0 to 1. 0 shows all the model writes; a higher gate
+  # shows fewer and shorter suggestions, which are more often right. With 0.6,
+  # a suggestion showed at 30% of the pauses in a replay of past prompts, and
+  # 69% of them were right.
+  copilot-gate: 0.6
+  # The most tokens that the model writes for a suggestion, from 1. Behind the
+  # gate, most suggestions are one or two words.
+  copilot-max-tokens: 16
+  # The most words that a suggestion keeps, or 0 for no limit. 1 shows only
+  # the next word; it goes with a lower gate, such as 0.2.
+  copilot-max-words: 0
+  # The sampling temperature, from 0 to 2. 0 always takes the likeliest
+  # token, which did as well as 0.3 in the replay.
+  copilot-temperature: 0
+  # Whether a suggestion ends at the end of its line.
+  copilot-stop-at-newline: true
   # For how many milliseconds your typing pauses before a suggestion is
   # asked for.
   copilot-idle-delay: 300
-  # The command of GitHub's Copilot language server, as a list of words. The
-  # server runs it on its own machine and finds it on its PATH, as it does
-  # codex.
+  # The command of GitHub's Copilot language server, for copilot-model
+  # github, as a list of words. The server runs it on its own machine and
+  # finds it on its PATH, as it does codex.
   copilot-command: [copilot-language-server, --stdio]
   # The text that leads the document that Copilot completes. Copilot's model
   # continues a text, so this is no instruction to the model: it says what

@@ -411,6 +411,14 @@ const COMPLETION_NUMBERS = {
   messages: ["messages", 0],
   "closed-days": ["closedDays", 0],
   "copilot-idle-delay": ["copilotIdleDelay", 0],
+  "copilot-max-tokens": ["copilotMaxTokens", 1],
+  "copilot-max-words": ["copilotMaxWords", 0],
+} as const;
+
+/** The keys of the completion section's fractions, their fields, and the least and the most that each takes. */
+const COMPLETION_FRACTIONS = {
+  "copilot-gate": ["copilotGate", 0, 1],
+  "copilot-temperature": ["copilotTemperature", 0, 2],
 } as const;
 
 /** The keys of the completion section's switches, and their fields in CompletionSettings. */
@@ -418,9 +426,10 @@ const COMPLETION_SWITCHES = {
   copilot: "copilot",
   list: "list",
   "other-conversations": "otherConversations",
+  "copilot-stop-at-newline": "copilotStopAtNewline",
 } as const;
 
-/** The completion section: the switches, the numbers, and Copilot's command. A missing key keeps its default. */
+/** The completion section: the switches, the numbers, Copilot's command and model, and llama-server's address. A missing key keeps its default. */
 function parseCompletion(
   value: unknown,
   problems: string[],
@@ -443,6 +452,32 @@ function parseCompletion(
       else
         problems.push(
           "completion.copilot-command must be a command as a list of words, such as [copilot-language-server, --stdio]",
+        );
+    } else if (key === "copilot-model") {
+      if (typeof v === "string" && /^\S+$/.test(v)) completion.copilotModel = v;
+      else
+        problems.push(
+          "completion.copilot-model must be github or the name of a model that llama-server serves, such as qwen2.5-coder-7b",
+        );
+    } else if (key === "copilot-llama-server") {
+      if (
+        typeof v === "string" &&
+        /^https?:\/\/\S+$/.test(v) &&
+        URL.canParse(v)
+      )
+        completion.copilotLlamaServer = v;
+      else
+        problems.push(
+          "completion.copilot-llama-server must be an http address, such as http://127.0.0.1:8012",
+        );
+    } else if (Object.hasOwn(COMPLETION_FRACTIONS, key)) {
+      const [field, least, most] =
+        COMPLETION_FRACTIONS[key as keyof typeof COMPLETION_FRACTIONS];
+      if (typeof v === "number" && v >= least && v <= most)
+        completion[field] = v;
+      else
+        problems.push(
+          `completion.${key} must be a number from ${least} to ${most}, not ${JSON.stringify(v)}`,
         );
     } else if (Object.hasOwn(COMPLETION_SWITCHES, key)) {
       const field =

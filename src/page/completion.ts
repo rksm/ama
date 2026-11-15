@@ -52,6 +52,20 @@ export interface CompletionSettings {
   copilotCommand: string[];
   /** The text that leads the document that Copilot completes (documentBefore in copilot.ts). */
   copilotPrompt: string;
+  /** The model of the suggestions: "github" for GitHub Copilot, or a model that llama-server serves. Only the server reads this and the settings below. */
+  copilotModel: string;
+  /** llama-server's address, for a local copilotModel. */
+  copilotLlamaServer: string;
+  /** The least probability of a token that a local model's suggestion keeps: it ends before the first token below it. */
+  copilotGate: number;
+  /** The most tokens that a local model writes for a suggestion. */
+  copilotMaxTokens: number;
+  /** The most words that a suggestion keeps, or 0 for no limit. */
+  copilotMaxWords: number;
+  /** The sampling temperature of a local model: 0 always takes the likeliest token. */
+  copilotTemperature: number;
+  /** Whether a local model's suggestion ends at the end of its line. */
+  copilotStopAtNewline: boolean;
 }
 
 /** The defaults. The repo's config.yaml says the same. */
@@ -65,6 +79,13 @@ export const DEFAULT_COMPLETION: CompletionSettings = {
   copilotCommand: ["copilot-language-server", "--stdio"],
   copilotPrompt:
     "# Instructions for the coding agent\n\nEach section is one instruction that I typed for my coding agent, in my own words. The agent's replies are quoted for context.",
+  copilotModel: "qwen2.5-coder-7b",
+  copilotLlamaServer: "http://127.0.0.1:8012",
+  copilotGate: 0.6,
+  copilotMaxTokens: 16,
+  copilotMaxWords: 0,
+  copilotTemperature: 0,
+  copilotStopAtNewline: true,
 };
 
 /** The most entries that the list shows. More letters find the others. */

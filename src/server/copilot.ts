@@ -1,17 +1,24 @@
 // POST /api/copilot: the suggestions of the prompt box (src/page/copilot.ts).
-// GitHub's Copilot language server, the program that Emacs's copilot-mode
-// runs, completes a Markdown document: the newest prompts and replies of the
+// A model completes a Markdown document: the newest prompts and replies of the
 // conversation, which the page sends, and then the draft up to the cursor.
-// The server starts one process of config.yaml's completion.copilot-command
-// at the first request and keeps it. The program uses the GitHub login in
-// ~/.config/github-copilot, as Emacs does, and sends the document to GitHub.
+// config.yaml's completion.copilot-model picks the model: github for GitHub
+// Copilot, or the name of a local model that llama-server serves (llama.ts).
+//
+// For GitHub, the Copilot language server, the program that Emacs's
+// copilot-mode runs, answers. The server starts one process of
+// completion.copilot-command at the first request and keeps it. The program
+// uses the GitHub login in ~/.config/github-copilot, as Emacs does, and sends
+// the document to GitHub.
 //
 // This file is the only one that runs the program. Tests and checks give the
-// dashboard a stand-in (`askCopilot` in startDashboard's options).
+// dashboard a stand-in (`askCopilot` in startDashboard's options), which
+// replaces both GitHub and llama-server.
 
 import { errorMessage } from "../herdr/client.ts";
+import type { CompletionSettings } from "../page/completion.ts";
 import { MAX_BEFORE } from "../page/copilot.ts";
 import { errorResponse } from "./checks.ts";
+import { askLlama } from "./llama.ts";
 import type { Store } from "./state.ts";
 
 /** What the page asks about: the document before and after the draft, the draft, and the cursor's place in it. */
@@ -24,12 +31,21 @@ export interface CopilotInput {
   more: boolean;
 }
 
-/** Answers the texts to insert at the cursor, the best first. Tests pass a stand-in, so no Copilot runs. */
+/** Answers the texts to insert at the cursor, the best first, from the model that the completion settings name. Tests pass a stand-in, so no model runs. */
 export type CopilotAsker = (
   input: CopilotInput,
-  command: string[],
+  completion: CompletionSettings,
   signal: AbortSignal,
 ) => Promise<string[]>;
+
+/** completion.copilot-model's value for GitHub Copilot. Any other value names a model of llama-server. */
+export const GITHUB = "github";
+
+/** Asks GitHub Copilot or llama-server, as completion.copilot-model says. */
+export const askSuggestions: CopilotAsker = (input, completion, signal) =>
+  completion.copilotModel === GITHUB
+    ? askCopilot(input, completion.copilotCommand, signal)
+    : askLlama(input, completion, signal);
 
 /** Handles POST /api/copilot `{before, draft, after, cursor, more}` and answers `{texts}`. The caller has checked the request. */
 export async function suggest(
@@ -54,8 +70,8 @@ export async function suggest(
       400,
       "the body must be {before, draft, after, cursor, more}",
     );
-  const { copilot, copilotCommand } = store.getConfig().completion;
-  if (!copilot)
+  const completion = store.getConfig().completion;
+  if (!completion.copilot)
     return errorResponse(
       409,
       "Copilot is off in config.yaml's completion section",
@@ -73,7 +89,7 @@ export async function suggest(
       more,
     };
     return Response.json({
-      texts: await ask(input, copilotCommand, req.signal),
+      texts: await ask(input, completion, req.signal),
     });
   } catch (err) {
     return errorResponse(502, errorMessage(err));
@@ -166,7 +182,11 @@ const RETRY_MS = 60_000;
 const SETUP_MS = 20_000;
 
 /** Asks the Copilot language server, which it starts when none runs with this command. */
-export const askCopilot: CopilotAsker = async (input, command, signal) => {
+export async function askCopilot(
+  input: CopilotInput,
+  command: string[],
+  signal: AbortSignal,
+): Promise<string[]> {
   const line = JSON.stringify(command);
   if (failure?.command === line && Date.now() - failure.at < RETRY_MS)
     throw failure.error;
@@ -207,7 +227,7 @@ export const askCopilot: CopilotAsker = async (input, command, signal) => {
   } finally {
     server.notify("textDocument/didClose", { textDocument: { uri } });
   }
-};
+}
 
 /**
  * Stops the language server, when the dashboard stops and for

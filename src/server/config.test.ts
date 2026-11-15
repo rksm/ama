@@ -210,7 +210,7 @@ test("the auto-summaries section sets the switch at start and the three times in
 test("the completion section sets the switches and the numbers", () => {
   expect(
     parseConfig(
-      "completion:\n  copilot: true\n  messages: 0\n  copilot-idle-delay: 0\n  copilot-command: [node, server.js]\n  copilot-prompt: ' My notes. '\n  other-conversations: false\n  closed-days: 0\n",
+      "completion:\n  copilot: true\n  messages: 0\n  copilot-idle-delay: 0\n  copilot-command: [node, server.js]\n  copilot-prompt: ' My notes. '\n  other-conversations: false\n  closed-days: 0\n  copilot-model: mellum2-12b\n  copilot-llama-server: http://storm:9000\n  copilot-gate: 0\n  copilot-max-tokens: 8\n  copilot-max-words: 1\n  copilot-temperature: 0.3\n  copilot-stop-at-newline: false\n",
     ).completion,
   ).toEqual({
     ...DEFAULT_CONFIG.completion,
@@ -221,6 +221,13 @@ test("the completion section sets the switches and the numbers", () => {
     copilotPrompt: "My notes.",
     otherConversations: false,
     closedDays: 0,
+    copilotModel: "mellum2-12b",
+    copilotLlamaServer: "http://storm:9000",
+    copilotGate: 0,
+    copilotMaxTokens: 8,
+    copilotMaxWords: 1,
+    copilotTemperature: 0.3,
+    copilotStopAtNewline: false,
   });
   expect(() =>
     parseConfig(
@@ -228,6 +235,13 @@ test("the completion section sets the switches and the numbers", () => {
     ),
   ).toThrow(
     'completion.list must be true or false; completion.closed-days must be a whole number from 0, not -1; completion.copilot-idle-delay must be a whole number from 0, not 2.5; completion.copilot-command must be a command as a list of words, such as [copilot-language-server, --stdio]; unknown key "completion.delay"',
+  );
+  expect(() =>
+    parseConfig(
+      "completion:\n  copilot-model: ''\n  copilot-llama-server: storm:9000\n  copilot-gate: 1.5\n  copilot-max-tokens: 0\n  copilot-temperature: -1\n",
+    ),
+  ).toThrow(
+    "completion.copilot-model must be github or the name of a model that llama-server serves, such as qwen2.5-coder-7b; completion.copilot-llama-server must be an http address, such as http://127.0.0.1:8012; completion.copilot-gate must be a number from 0 to 1, not 1.5; completion.copilot-max-tokens must be a whole number from 1, not 0; completion.copilot-temperature must be a number from 0 to 2, not -1",
   );
   expect(() => parseConfig("completion: true\n")).toThrow(
     "completion must hold keys",
