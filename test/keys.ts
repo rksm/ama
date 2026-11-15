@@ -751,6 +751,17 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   expect(await value()).toBe("threeone two\n");
   await press("C-d");
   expect(await value()).toBe("threeonetwo\n");
+  // M-Backspace kills the word before the cursor. Kills in a row add up,
+  // each in front of the last.
+  await press("C-x h");
+  await press("C-d");
+  await type("one two three");
+  await press("M-Backspace");
+  expect(await value()).toBe("one two ");
+  await press("M-Backspace");
+  expect(await value()).toBe("one ");
+  await press("C-y");
+  expect(await value()).toBe("one two three");
   // C-n and C-p move by lines and keep the column, and at the last or the
   // first line go to the end or the start of the text.
   await press("C-x h");

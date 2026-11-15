@@ -257,6 +257,7 @@ const KEYS: Record<string, [string, string, number]> = {
   PgUp: ["PageUp", "PageUp", 33],
   Home: ["Home", "Home", 36],
   End: ["End", "End", 35],
+  Backspace: ["Backspace", "Backspace", 8],
   " ": [" ", "Space", 32],
   SPC: [" ", "Space", 32],
   "-": ["-", "Minus", 189],

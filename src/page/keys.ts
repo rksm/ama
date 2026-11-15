@@ -333,6 +333,11 @@ export const EDITING = {
     { name: "delete-char", label: "Delete the next character", keys: ["C-d"] },
     { name: "kill-line", label: "Kill to the end of the line", keys: ["C-k"] },
     { name: "kill-word", label: "Kill to the end of the word", keys: ["M-d"] },
+    {
+      name: "backward-kill-word",
+      label: "Kill to the start of the word",
+      keys: ["M-Backspace"],
+    },
     { name: "kill-region", label: "Kill the selected text", keys: ["C-w"] },
     {
       name: "kill-ring-save",

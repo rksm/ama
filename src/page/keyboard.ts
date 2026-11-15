@@ -658,17 +658,26 @@ function paragraphStart(value: string, index: number): number {
  */
 let killed = { text: "", value: "", start: -1 };
 
-/** Deletes the text from the cursor to the end and keeps it for C-y. */
-function kill(at: Cursor, end: number): void {
-  if (end === at.start) return;
-  const text = at.value.slice(at.start, end);
-  const adds = at.value === killed.value && at.start === killed.start;
-  at.field.setSelectionRange(at.start, end);
+/**
+ * Deletes the text from `start` to `end` and keeps it for C-y. A kill after
+ * the last one adds its text at the end, and a kill before it, such as
+ * M-Backspace's, at the start.
+ */
+function kill(at: Cursor, start: number, end: number): void {
+  if (start === end) return;
+  const text = at.value.slice(start, end);
+  const same = at.value === killed.value;
+  at.field.setSelectionRange(start, end);
   document.execCommand("delete");
   killed = {
-    text: adds ? killed.text + text : text,
+    text:
+      same && start === killed.start
+        ? killed.text + text
+        : same && end === killed.start
+          ? text + killed.text
+          : text,
     value: at.field.value,
-    start: at.start,
+    start,
   };
 }
 
@@ -690,9 +699,16 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
   // At the end of a line, it kills the line break.
   "kill-line": onCursor((at) => {
     const end = lineEnd(at.value, at.end);
-    kill(at, end === at.start && end < at.value.length ? end + 1 : end);
+    kill(
+      at,
+      at.start,
+      end === at.start && end < at.value.length ? end + 1 : end,
+    );
   }),
-  "kill-word": onCursor((at) => kill(at, wordEnd(at.value, at.end))),
+  "kill-word": onCursor((at) => kill(at, at.start, wordEnd(at.value, at.end))),
+  "backward-kill-word": onCursor((at) =>
+    kill(at, wordStart(at.value, at.start), at.end),
+  ),
   // The selected text is the region, as the page has no mark. C-w and M-w
   // also put it on the clipboard, as C-x and C-c do. A selection comes
   // between C-w and an earlier kill, so C-w starts a new kill, as in Emacs.
@@ -700,7 +716,7 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
     if (at.start === at.end) return;
     document.execCommand("copy");
     killed.start = -1;
-    kill(at, at.end);
+    kill(at, at.start, at.end);
   }),
   // A copy starts a new kill, and the selection goes, as the region does
   // in Emacs.
