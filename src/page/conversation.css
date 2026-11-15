@@ -79,6 +79,12 @@ html {
     scroll-padding-top: 0;
   }
 }
+/* Room for the palette's button at the top right (style.css). */
+@media (pointer: coarse) {
+  .bar {
+    padding-right: max(60px, calc((100% - 1100px) / 2 + 16px));
+  }
+}
 .bar .controls {
   margin-left: auto;
   display: flex;

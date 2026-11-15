@@ -10,7 +10,7 @@
 
 import type { Link } from "../ai/summary.ts";
 import { webLinks } from "../view/view.ts";
-import { esc } from "./html.ts";
+import { esc, iconButton } from "./html.ts";
 import {
   type Commands,
   type Context,
@@ -908,6 +908,15 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
     ...editing,
   };
   runCancel = shared.cancel;
+  // A touch screen's keyboard has no M-x, so a button opens the palette
+  // there. style.css shows it only on a touch screen.
+  document.body.insertAdjacentHTML(
+    "beforeend",
+    iconButton("commands", "Commands", 'id="palette-button"'),
+  );
+  document
+    .getElementById("palette-button")
+    ?.addEventListener("click", () => shared.palette(false));
   // The bound table has the same command names as the page's table.
   const run: Record<string, (arg: boolean) => unknown> = {
     ...page.run,

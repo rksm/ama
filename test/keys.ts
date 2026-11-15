@@ -396,6 +396,23 @@ test("M-x opens the palette, words filter it, RET runs an entry, PgDn and PgUp p
   expect(await isOpen("palette")).toBe(false);
 });
 
+test("on a touch screen, a button opens the palette", async () => {
+  const shown = () =>
+    js<boolean>(
+      `getComputedStyle(document.getElementById("palette-button")).display !== "none"`,
+    );
+  expect(await shown()).toBe(false);
+  await cdp("Emulation.setTouchEmulationEnabled", { enabled: true });
+  try {
+    expect(await shown()).toBe(true);
+    await js(`document.getElementById("palette-button").click()`);
+    expect(await isOpen("palette")).toBe(true);
+    await press("C-g");
+  } finally {
+    await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
+  }
+});
+
 test("? opens the help, and ESC closes it", async () => {
   await press("?");
   expect(await isOpen("help")).toBe(true);
