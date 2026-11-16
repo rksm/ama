@@ -396,7 +396,7 @@ test("M-x opens the palette, words filter it, RET runs an entry, PgDn and PgUp p
   expect(await isOpen("palette")).toBe(false);
 });
 
-test("on a touch screen, a button opens the palette", async () => {
+test("on a touch screen, a button opens the palette, and fields have 16 px text, so iOS does not zoom into them", async () => {
   const shown = () =>
     js<boolean>(
       `getComputedStyle(document.getElementById("palette-button")).display !== "none"`,
@@ -407,8 +407,26 @@ test("on a touch screen, a button opens the palette", async () => {
     expect(await shown()).toBe(true);
     await js(`document.getElementById("palette-button").click()`);
     expect(await isOpen("palette")).toBe(true);
+    expect(
+      await js<string[]>(
+        `["palette-input", "q", "group"].map((id) => getComputedStyle(document.getElementById(id)).fontSize)`,
+      ),
+    ).toEqual(["16px", "16px", "16px"]);
     await press("C-g");
+    // The larger text still fits a phone's width.
+    await cdp("Emulation.setDeviceMetricsOverride", {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 1,
+      mobile: true,
+    });
+    expect(
+      await js<boolean>(
+        "document.documentElement.scrollWidth <= document.documentElement.clientWidth",
+      ),
+    ).toBe(true);
   } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
     await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
   }
 });

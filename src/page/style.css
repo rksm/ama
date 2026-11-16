@@ -192,10 +192,13 @@ a {
   padding: 12px;
   margin-bottom: 16px;
 }
+/* A field stays within the toolbar, and a select in it shrinks (below), as
+   on a phone, whose fields have 16 px text. */
 .field {
   display: flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
 }
 .field > span {
   color: var(--muted);
@@ -214,6 +217,9 @@ input[type="search"] {
 }
 input[type="search"] {
   min-width: 200px;
+}
+.field select {
+  min-width: 0;
 }
 .seg {
   display: inline-flex;
@@ -1207,7 +1213,7 @@ tr.group .error {
   background: var(--accent);
   border-color: var(--accent);
 }
-/* A finger needs larger targets, and digits need a keyboard. iOS Safari zooms into a text field with text under 16 px. */
+/* A finger needs larger targets, and digits need a keyboard. */
 @media (pointer: coarse) {
   .option {
     padding: 10px;
@@ -1218,8 +1224,17 @@ tr.group .error {
   .agent-panel .question-form button {
     min-height: 44px;
   }
-  .agent-panel .option .other-text {
-    font-size: 16px;
+}
+/* iOS Safari zooms into a field whose text is under 16 px when the field
+   takes the focus. So on a touch screen every field's text is 16 px, over
+   each field's own size, and pinch zoom still works. The prompt box sets
+   its own 16 px (agent-panel.ts), since OverType draws layers to match. */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    /* biome-ignore lint/complexity/noImportantStyles: a floor over each field's own size */
+    font-size: 16px !important;
   }
 }
 
