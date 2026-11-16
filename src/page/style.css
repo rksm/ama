@@ -1396,6 +1396,11 @@ kbd {
   display: inline-block;
   width: 1ch;
 }
+/* An entry that Robert marked (C-SPC): a bar at its start and bold text. */
+#palette-list li[data-marked] {
+  box-shadow: inset 3px 0 0 var(--selected-bar);
+  font-weight: 600;
+}
 /* A prompt of the prompt search can be long: its first three lines show. */
 #palette-list .label {
   display: -webkit-box;

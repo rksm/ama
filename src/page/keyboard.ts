@@ -28,6 +28,7 @@ import {
 } from "./keys.ts";
 import {
   bindPaletteKeys,
+  openActions,
   openPalette,
   type PaletteEntry,
   paletteDialog,
@@ -153,7 +154,8 @@ function renameTab(): void {
  * openLink), or a file of the agent's machine with config.yaml's file-opener,
  * or last the agent's working directory `cwd` with the same opener. A page
  * passes the files and `cwd` only while config.yaml's open-files is on. With
- * several, the palette picks one. `none` is the echo when there is none.
+ * several, the palette picks them, and its copy-entry (M-w) copies the links
+ * or the paths instead. `none` is the echo when there is none.
  */
 export function openLinks(
   links: Link[],
@@ -166,11 +168,13 @@ export function openLinks(
     ...webLinks(links).map((l) => ({
       // A bare address is its own label.
       label: l.label === l.url ? l.url : `${l.label}: ${l.url}`,
-      run: () => openLink(l.url),
+      text: l.url,
+      open: () => openLink(l.url),
     })),
     ...[...files, ...(cwd ? [cwd] : [])].map((path) => ({
       label: path,
-      run: () =>
+      text: path,
+      open: () =>
         void openOnServer(
           "/api/files/open",
           { machine, path },
@@ -181,8 +185,32 @@ export function openLinks(
   ];
   const [first, ...more] = entries;
   if (!first) echo(none);
-  else if (!more.length) first.run();
-  else openPalette(entries, "Open a link or a file");
+  else if (!more.length) first.open();
+  else
+    openActions(entries, "Open a link or a file", [
+      {
+        label: "Open",
+        run: (chosen) => {
+          for (const entry of chosen) entry.open();
+        },
+      },
+      {
+        label: "Copy",
+        command: "copy-entry",
+        run: (chosen) => void copyText(chosen.map((e) => e.text).join("\n")),
+      },
+    ]);
+}
+
+/** Copies links or paths, one per line, and says so in the echo area. */
+async function copyText(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+    const lines = text.split("\n").length;
+    echo(lines > 1 ? `Copied ${lines} lines` : `Copied ${text}`);
+  } catch (err) {
+    echo(`Copying failed: ${err instanceof Error ? err.message : err}`);
+  }
 }
 
 /**

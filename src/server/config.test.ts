@@ -323,7 +323,7 @@ test("a bad keys section is refused with each problem", () => {
     "  closed:",
     "    overview: [g]",
     "  palette:",
-    "    run-entry: [C-c C-c]",
+    "    run-entry: [C-x]",
     "    close-palette: [q]",
     "",
   ].join("\n");
@@ -346,8 +346,8 @@ test("a bad keys section is refused with each problem", () => {
     'keys.overview: "n" is bound twice, to next-row and refresh',
     'keys.overview: "x" (palette) applies in text fields',
     'keys.closed: "g" is bound twice, to reload and overview',
-    // The palette keeps no pending keys, and its field has the focus.
-    'keys.palette: run-entry takes one key, not "C-c C-c"',
+    // The palette's field has the focus.
+    'keys.palette: "C-x" (run-entry) starts "C-x h" (mark-all-entries)',
     'keys.palette: "q" (close-palette) applies in text fields',
   ])
     expect(message).toContain(problem);

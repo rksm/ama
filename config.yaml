@@ -408,9 +408,8 @@ keys:
     forget: [k y]
     reload: [g]
     overview: [q]
-  # The palette of M-x, o, m, and the prompt box's C-r, on every page. Each command takes single
-  # keys, and none may type a character, since the palette's field has the
-  # focus.
+  # The palette of M-x, o, m, and the prompt box's C-r, on every page. No
+  # key may type a character, since the palette's field has the focus.
   palette:
     next-entry: [↓, C-n, M-n]
     previous-entry: [↑, C-p, M-p]
@@ -419,6 +418,10 @@ keys:
     first-entry: [M-<]
     last-entry: [M->]
     run-entry: [RET]
+    show-actions: [TAB]
+    mark-entry: [C-SPC]
+    mark-all-entries: [C-x h]
+    copy-entry: [M-w]
     exclude-entry: [M-RET]
     close-palette: [C-g, ESC]
     toggle-all-folders: [C-r]
