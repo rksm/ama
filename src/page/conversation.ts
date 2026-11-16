@@ -93,6 +93,7 @@ import {
   select,
   selectedItem,
   shownItems,
+  showTitle,
   startKeys,
   updateSelection,
 } from "./keyboard.ts";
@@ -383,9 +384,11 @@ function renderHeader(): void {
       };
   const where = [shown.workspace, shown.tab, shown.pane].filter((part) => part);
   byId("title").textContent = where.join(" · ");
-  document.title = [shown.name || shown.pane, shown.workspace ?? shown.machine]
-    .filter((part) => part)
-    .join(" · ");
+  showTitle(
+    [shown.name || shown.pane, shown.workspace ?? shown.machine]
+      .filter((part) => part)
+      .join(" · "),
+  );
 
   const state: (Node | string)[] = [];
   if (closedEntry) {
@@ -479,9 +482,7 @@ function renderSubagentHeader(): void {
   const subagent = list?.subagents.find((s) => s.id === subagentId);
   const label = subagent?.label || (subagentId ?? "");
   byId("title").textContent = label;
-  document.title = [label, list?.workspace || list?.machine || machine].join(
-    " · ",
-  );
+  showTitle([label, list?.workspace || list?.machine || machine].join(" · "));
 
   const state = [el("span", "badge s-unsummarized", "Subagent")];
   if (subagent && subagent.done !== null) state.push(doneTag(subagent.done));

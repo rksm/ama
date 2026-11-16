@@ -137,6 +137,11 @@ export const EVERYWHERE = {
       label: "Close the tab or window",
       keys: ["C-x k"],
     },
+    {
+      name: "rename-tab",
+      label: "Name the browser tab, or empty: the page's own title",
+      keys: [],
+    },
   ],
 } as const satisfies Section;
 

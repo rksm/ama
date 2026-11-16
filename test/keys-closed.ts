@@ -334,6 +334,32 @@ test("RET opens the entry's conversation, read-only, and q there goes back to it
   expect(await selected()).toEqual(entry);
 });
 
+test("rename-tab names the browser tab on each page of the tab, and an empty name brings the page's own title back", async () => {
+  const title = () => js<string>("document.title");
+  await press("M-x");
+  await type("name the browser tab");
+  await press("RET");
+  await type("Reviews");
+  await press("RET");
+  expect(await title()).toBe("Reviews");
+  await js("location.reload()");
+  await until(`!!document.querySelector("#rows tr[data-key]")`);
+  expect(await title()).toBe("Reviews");
+  // The conversation page sets its own title after it loads.
+  await press("n");
+  await press("RET");
+  await until(`!!document.querySelector("#entries > [data-key]")`);
+  expect(await title()).toBe("Reviews");
+  await press("M-x");
+  await type("name the browser tab");
+  await press("RET");
+  await press("RET");
+  expect(await title()).not.toBe("Reviews");
+  await press("q");
+  await until(`location.pathname === "/closed"`);
+  await until(`document.title === "Recently closed agents"`);
+});
+
 test("q goes back to the overview", async () => {
   await press("q");
   await until(`location.pathname === "/"`);

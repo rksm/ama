@@ -100,6 +100,54 @@ export function cancel(): void {
   runCancel(false);
 }
 
+// The tab's name. rename-tab gives the browser tab a name that shows in
+// place of the page's own title, such as the conversation page's agent,
+// until Robert empties it. The tab's sessionStorage keeps the name, so it
+// stays on each page that the tab shows, and after a reload.
+
+const TAB_NAME = "herdr-dashboard-tab-name";
+/** The page's own title, which the tab shows without a name. */
+let pageTitle = document.title;
+
+function tabName(): string {
+  try {
+    return sessionStorage.getItem(TAB_NAME) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/** Sets the page's own title. The tab shows it unless the tab has a name. */
+export function showTitle(title = pageTitle): void {
+  pageTitle = title;
+  document.title = tabName() || title;
+}
+
+/** Asks for the tab's name in the palette. An empty name brings the page's own title back. */
+function renameTab(): void {
+  const current = tabName();
+  const named = (typed: string): PaletteEntry | undefined => {
+    const name = typed.trim();
+    if (!name && !current) return undefined;
+    return {
+      label: name ? `Name the tab ${name}` : "Show the page's own title again",
+      run: () => {
+        try {
+          if (name) sessionStorage.setItem(TAB_NAME, name);
+          else sessionStorage.removeItem(TAB_NAME);
+        } catch {
+          echo("The browser keeps no name for this tab");
+        }
+        showTitle();
+      },
+    };
+  };
+  const placeholder = current
+    ? `Name the tab (now ${current})`
+    : "Name the tab";
+  openPalette([], placeholder, 0, undefined, named);
+}
+
 /**
  * The key "o" on every page: opens a web link, such as a summary's (see
  * openLink), or a file of the agent's machine with config.yaml's file-opener,
@@ -921,6 +969,7 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
   itemSelector = page.items;
   defaults = page.table;
   table = page.table;
+  showTitle();
   /** The keys so far of an unfinished sequence, such as ["C-x", "n"]. */
   let pending: string[] = [];
 
@@ -970,6 +1019,7 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
       window.close();
       if (!window.closed) echo("The browser keeps this tab open");
     },
+    "rename-tab": renameTab,
     // The lookup keeps C-u pending for the command after it, so it never runs.
     "prefix-argument": () => {},
     ...editing,
