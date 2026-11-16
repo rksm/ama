@@ -2196,6 +2196,8 @@ const RUN: Run<typeof CONVERSATION> = {
   },
   "generate-recommended-reply": () => agentPanel.recommendReply(),
   "search-prompts": () => agentPanel.searchPrompts(),
+  "stage-prompt": () => agentPanel.stagePrompt(),
+  "pop-staged-prompt": () => agentPanel.popStagedPrompt(),
   "complete-word": () => agentPanel.completeWord(),
   ...agentPanel.copilot,
   "insert-snippet": () => agentPanel.insertSnippet(),

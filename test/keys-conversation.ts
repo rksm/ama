@@ -507,6 +507,59 @@ test("the prompt box keeps its text over a reload and selects it, and a sent pro
   expect(await js<string>(`document.querySelector("${box}").value`)).toBe("");
 });
 
+test("C-M-s stages the prompt, C-M-p takes the newest back or swaps it with the box's text, and a send brings the next one with its image", async () => {
+  const box = "#dock textarea";
+  const prompt = () => js<string>(`document.querySelector("${box}").value`);
+  const staged = () =>
+    js<string>(`(() => {
+      const note = document.querySelector("#dock .staged");
+      return note.hidden ? "" : note.textContent;
+    })()`);
+  const thumbnails = () => count("#dock .prompt-image img");
+  await press("RET");
+  // The first staged prompt names a pasted image.
+  await js(`{
+    const box = document.querySelector("${box}");
+    const bytes = Uint8Array.from(atob("${PNG}"), (c) => c.charCodeAt(0));
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([bytes], "a.png", { type: "image/png" }));
+    box.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  }`);
+  await waitFor(async () => (await thumbnails()) === 1, "the thumbnail");
+  await type("first");
+  await press("C-M-s");
+  expect(await prompt()).toBe("");
+  expect(await staged()).toBe("1 staged");
+  expect(await thumbnails()).toBe(0);
+  await type("second");
+  await press("C-M-s");
+  expect(await staged()).toBe("2 staged");
+  // With text in the box, C-M-p swaps it with the newest staged prompt.
+  await type("third");
+  await press("C-M-p");
+  expect(await prompt()).toBe("second");
+  expect(await staged()).toBe("2 staged");
+  await press("C-M-p");
+  expect(await prompt()).toBe("third");
+  // The stack outlives a reload, which selects the draft.
+  await reload();
+  expect(await staged()).toBe("2 staged");
+  // A send brings the newest staged prompt.
+  await press("RET");
+  await waitFor(async () => (await prompt()) === "second", "the next prompt");
+  expect(await staged()).toBe("1 staged");
+  await press("RET");
+  await waitFor(
+    async () => (await prompt()) === "[Image #1] first",
+    "the prompt with the image",
+  );
+  expect(await staged()).toBe("");
+  // The send of "second" kept the image that a staged prompt names.
+  await waitFor(async () => (await thumbnails()) === 1, "the image back");
+  await press("C-M-p");
+  expect(await prompt()).toBe("[Image #1] first");
+});
+
 test("a slash at the start of the prompt or after a space lists the agent's commands, and the list keeps its keys", async () => {
   const menu = "#dock .completion";
   const shown = () => js<boolean>(`!document.querySelector("${menu}").hidden`);

@@ -1803,6 +1803,8 @@ const RUN: Run<typeof OVERVIEW> = {
     if (!agentPanel.edit()) cancel();
   },
   "search-prompts": () => agentPanel.searchPrompts(),
+  "stage-prompt": () => agentPanel.stagePrompt(),
+  "pop-staged-prompt": () => agentPanel.popStagedPrompt(),
   "complete-word": () => agentPanel.completeWord(),
   ...agentPanel.copilot,
   "insert-snippet": () => agentPanel.insertSnippet(),

@@ -168,6 +168,25 @@ export const SEARCH_PROMPTS = {
 } as const;
 
 /**
+ * The agent's stack of staged prompts, as Claude Code's stash, but with
+ * room for more than one: stage-prompt pushes the box's text and empties
+ * the box, and pop-staged-prompt takes the newest back. A send takes it back
+ * too. The panel of the overview and of the conversation page bind them.
+ */
+export const STAGING = [
+  {
+    name: "stage-prompt",
+    label: "Stage the prompt: put it aside, and send it after the next one",
+    keys: ["C-M-s"],
+  },
+  {
+    name: "pop-staged-prompt",
+    label: "Take the newest staged prompt back into the prompt box",
+    keys: ["C-M-p"],
+  },
+] as const;
+
+/**
  * The word completion in the prompt box (completion.ts): complete-word lists
  * the words of the conversation that fit the word at the cursor, as Emacs's
  * company does. The panel of the overview and of the conversation page bind
@@ -666,6 +685,7 @@ export const OVERVIEW = [
       },
       STOP,
       SEARCH_PROMPTS,
+      ...STAGING,
       COMPLETE_WORD,
       ...COPILOT,
       INSERT_SNIPPET,
@@ -839,6 +859,7 @@ export const CONVERSATION = [
         keys: ["C-c C-r"],
       },
       SEARCH_PROMPTS,
+      ...STAGING,
       COMPLETE_WORD,
       ...COPILOT,
       INSERT_SNIPPET,
