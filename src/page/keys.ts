@@ -502,7 +502,7 @@ export const OVERVIEW = [
       {
         name: "open",
         label: "Open the agent panel, or fold or unfold the group",
-        keys: ["RET"],
+        keys: ["C-RET"],
       },
       { name: "focus", label: "Focus the agent in Herdr", keys: ["f"] },
       {
@@ -566,7 +566,7 @@ export const OVERVIEW = [
       {
         name: "conversation",
         label: "Open the agent's conversation page",
-        keys: ["v"],
+        keys: ["RET"],
       },
       {
         name: "narrow",

@@ -1177,7 +1177,7 @@ test("on the overview, the panel lists the words of the agent's conversation, al
     await press("n");
   }
   expect(await selected()).toEqual([row(other)]);
-  await press("RET");
+  await press("C-RET");
   await waitFor(() => isFocused("#panel textarea"), "the focus in the box");
   // The words load after the box got the focus, so type until they are there.
   const listedAfter = (typed: string, word: string, what: string) =>

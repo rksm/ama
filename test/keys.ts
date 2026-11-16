@@ -296,11 +296,11 @@ test("the toolbar's Collapse all folds all groups, then says Expand all and unfo
   expect(await agentPanes()).toHaveLength(4);
 });
 
-test("RET opens the panel, M-n moves it to the next agent, and ESC closes it", async () => {
+test("C-RET opens the panel, M-n moves it to the next agent, and ESC closes it", async () => {
   const [first, second] = await agentPanes();
   if (!first || !second) throw new Error("too few agents");
   await select(agentKey(first));
-  await press("RET");
+  await press("C-RET");
   expect(await isOpen("panel")).toBe(true);
   expect(await text("#panel-title")).toEndWith(` · ${first}`);
   await press("M-n");
@@ -714,7 +714,7 @@ test("Back from the conversation page selects the row again, and scrolls to wher
     await js("scrollTo(0, document.documentElement.scrollHeight)");
     const bottom = await js<number>("scrollY");
     expect(bottom).toBeGreaterThan(0);
-    await press("v");
+    await press("RET");
     await until(`location.pathname !== "/"`);
     await js("history.back()");
     await until(`!!document.querySelector('${rowOf(pane.other)}.selected')`);
@@ -734,7 +734,7 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   expect(await prevented("C-c")).toBe(false);
 
   await select(agentKey(pane.idle));
-  await press("RET");
+  await press("C-RET");
   expect(await js<boolean>(`document.activeElement.matches("${PROMPT}")`)).toBe(
     true,
   );
@@ -1009,7 +1009,7 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
 
 test("RET in the keys field sends the keys of a blocked agent, C-g there closes the panel, and a focused panel button keeps RET", async () => {
   await select(agentKey(pane.blocked));
-  await press("RET");
+  await press("C-RET");
   expect(
     await js<boolean>(
       `document.activeElement.matches("#panel .keys-form input")`,
@@ -1032,7 +1032,7 @@ test("RET in the keys field sends the keys of a blocked agent, C-g there closes 
   await press("C-g");
   expect(await isOpen("panel")).toBe(false);
 
-  await press("RET");
+  await press("C-RET");
   await js(`document.getElementById("panel-close").focus()`);
   // RET presses the button, which closes the panel.
   expect(await prevented("RET")).toBe(false);
@@ -1042,7 +1042,7 @@ test("RET in the keys field sends the keys of a blocked agent, C-g there closes 
 test("C-g opens the prompt in the editor, and the box takes the edited text", async () => {
   const box = `document.querySelector("${PROMPT}")`;
   await select(agentKey(pane.idle));
-  await press("RET");
+  await press("C-RET");
   await type("Fix the draft");
   // The test dashboard's editor is a stand-in: sed -i s/draft/edited/.
   await press("C-g");
@@ -1066,7 +1066,7 @@ test("M-n on the last agent leaves the panel as it is", async () => {
     `document.querySelectorAll('#rows tr[data-key^="agent "]').length === 1`,
   );
   await select(agentKey(pane.idle));
-  await press("RET");
+  await press("C-RET");
   await type("third");
   await press("C-RET");
   await waitFor(sentMark, "the check on Send", 3_000);
@@ -1380,7 +1380,7 @@ test("config.yaml's emacs-selection gives the prompt box a mark: C-SPC sets it, 
     );
   const at = (i: number) => js(`${box}.setSelectionRange(${i}, ${i})`);
   await select(agentKey(pane.idle));
-  await press("RET");
+  await press("C-RET");
   await Bun.write(CONFIG_FILE, `${AGENT_COMMANDS}emacs-selection: true\n`);
   try {
     await waitFor(async () => (await setting()) === true, "emacs-selection");

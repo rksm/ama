@@ -330,7 +330,7 @@ In the list:
 | =TAB=                                | fold or unfold the selected group. On an agent row, fold its group and select the header                              |
 | =S-TAB=                              | fold all groups, or unfold all when all are folded                                                                    |
 | =←=, =→=                             | fold or unfold. On an agent row, =←= selects its group header                                                         |
-| =RET=                                | agent: open the agent panel, Prompt or Answer. Group header: fold or unfold                                           |
+| =C-RET=                              | agent: open the agent panel, Prompt or Answer. Group header: fold or unfold                                           |
 | =f=                                  | focus the agent in Herdr                                                                                              |
 | =r=                                  | refresh the agent's summary, or on a workspace header the workspace's                                                 |
 | =S= then =y= =i= =d= =s=             | set the status by hand: Needs you, In progress, Done, Silenced. On a workspace header, for all the workspace's agents |
@@ -345,7 +345,7 @@ In the list:
 | =C-c C-k=                            | stop the agent's turn in its agent panel, which opens                                                                 |
 | =w= then =p=, =s=, or =d=            | copy the pane ID, the session ID, or the working directory                                                            |
 | =o=                                  | open the summary's link or file, or the working directory (see [[*Files]]). With several, pick one in the palette         |
-| =v=                                  | open the agent's conversation page                                                                                    |
+| =RET=                                | open the agent's conversation page                                                                                    |
 | =C-x n s=                            | narrow: set the Workspace filter to the selected row's workspace                                                      |
 | =C-x n w=                            | widen: Machine and Workspace back to All, and no search                                                               |
 | =g=                                  | Refresh all                                                                                                           |
