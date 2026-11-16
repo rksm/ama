@@ -176,3 +176,48 @@ export function paths(text: string): string[] {
 export function inline(text: string): string {
   return replies.renderInline(text);
 }
+
+/** A part of a prompt or a reply that "w w" offers to copy alone. */
+export interface Section {
+  /** Such as "Code block · bash", "Quote", or "Table". */
+  label: string;
+  text: string;
+}
+
+/**
+ * The code blocks, quotes, and tables of a prompt or a reply, in order. A
+ * code block gives its code without the fences, a quote its text without
+ * the ">" marks, and a table its Markdown. A quote holds its inner quotes,
+ * but a code block in a quote counts on its own too.
+ */
+export function sections(text: string): Section[] {
+  const lines = text.split("\n");
+  const source = (map: [number, number] | null) =>
+    map ? lines.slice(map[0], map[1]).join("\n").trimEnd() : "";
+  const found: Section[] = [];
+  let quotes = 0;
+  for (const token of replies.parse(text, {})) {
+    if (token.type === "fence") {
+      const lang = token.info.trim().split(/\s+/)[0];
+      found.push({
+        label: lang ? `Code block · ${lang}` : "Code block",
+        // Without the line end that closes the block, as the copy button does.
+        text: token.content.replace(/\n$/, ""),
+      });
+    } else if (token.type === "blockquote_open") {
+      if (quotes++ === 0)
+        found.push({
+          label: "Quote",
+          text: source(token.map).replace(/^[ \t]*> ?/gm, ""),
+        });
+    } else if (token.type === "blockquote_close") {
+      quotes--;
+    } else if (token.type === "table_open" && quotes === 0) {
+      found.push({
+        label: "Table",
+        text: source(token.map).replace(/^[ \t]+/gm, ""),
+      });
+    }
+  }
+  return found;
+}

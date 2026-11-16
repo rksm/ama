@@ -1623,15 +1623,40 @@ async function selectedText(): Promise<string | null> {
   return text || null;
 }
 
+/**
+ * Copies the selected block's text. When its prompts or replies hold code
+ * blocks, quotes, or tables, it first lists the whole block and each of
+ * these, and copies the one Robert picks.
+ */
 async function copyBlock(): Promise<void> {
   const text = await selectedText();
   if (text === null) return;
+  const sections = (selectedEntries() ?? []).flatMap((entry) =>
+    entry.kind === "prompt" || entry.kind === "reply"
+      ? markdown.sections(entry.text)
+      : [],
+  );
+  if (!sections.length) return void copyLong(text, "block");
+  const entries = [{ label: "Whole block", text }, ...sections].map(
+    (section) => ({
+      label: section.label,
+      detail: firstLine(section.text),
+      run: () => void copyLong(section.text, "text"),
+    }),
+  );
+  openPalette(entries, "Copy the block or a part");
+}
+
+/** Copies a text and says how long it was, or why the copy failed. */
+async function copyLong(text: string, what: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
   } catch (err) {
-    return notice(`Could not copy the block: ${errorText(err)}`);
+    notice(`Could not copy the ${what}: ${errorText(err)}`);
+    return false;
   }
   echo(`Copied ${text.length.toLocaleString("en-US")} characters`);
+  return true;
 }
 
 /** Opens the selected block's text read-only with config.yaml's block-viewer, on the server's machine. */
@@ -1671,12 +1696,7 @@ async function copyCode(button: HTMLElement): Promise<void> {
   const code = (
     button.parentElement?.querySelector("pre")?.textContent ?? ""
   ).replace(/\n$/, "");
-  try {
-    await navigator.clipboard.writeText(code);
-  } catch (err) {
-    return notice(`Could not copy the code: ${errorText(err)}`);
-  }
-  echo(`Copied ${code.length.toLocaleString("en-US")} characters`);
+  if (!(await copyLong(code, "code"))) return;
   button.dataset.copied = "";
   setTimeout(() => delete button.dataset.copied, 1000);
 }

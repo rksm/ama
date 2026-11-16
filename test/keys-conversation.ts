@@ -1585,6 +1585,38 @@ test("w w copies the selected block's text, and loads a clipped text in full fir
   await untilClipboard(FIRST);
 });
 
+test("w w on a reply with a code block and a quote lists the whole block and each part", async () => {
+  const saved = await Bun.file(transcript).text();
+  const text = "Run this:\n\n```sh\nls -l\n```\n\n> Quoted line.";
+  try {
+    appendFileSync(transcript, reply(text));
+    await until(
+      `document.getElementById("entries").textContent.includes("Quoted line.")`,
+    );
+    for (const _ of await blocks()) await press("n");
+    await press("w w");
+    await until(`document.getElementById("palette").open`);
+    expect(
+      await js<(string | null | undefined)[][]>(
+        `[...document.querySelectorAll("#palette-list li")].map((li) => [li.querySelector(".label").firstChild.textContent, li.querySelector("small")?.textContent])`,
+      ),
+    ).toEqual([
+      ["Whole block", "Run this:"],
+      ["Code block · sh", "ls -l"],
+      ["Quote", "Quoted line."],
+    ]);
+    await press("RET");
+    await untilClipboard(text);
+    await press("w w");
+    await until(`document.getElementById("palette").open`);
+    await press("C-n");
+    await press("RET");
+    await untilClipboard("ls -l");
+  } finally {
+    await Bun.write(transcript, saved);
+  }
+});
+
 test("C-g opens the selected block's text read-only with block-viewer, and still closes the help", async () => {
   // An earlier check added entries after the reply.
   await selectBlock(LAST);

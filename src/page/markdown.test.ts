@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { links, paths, prompt, reply } from "./markdown.ts";
+import { links, paths, prompt, reply, sections } from "./markdown.ts";
 
 test("raw HTML stays text", () => {
   const html = reply('<script>alert(1)</script> <img src="https://x.test/a">');
@@ -88,4 +88,36 @@ test("each code block gets a copy button", () => {
     );
   }
   expect(reply("`inline`")).not.toContain("<button");
+});
+
+test("sections are the code blocks, quotes, and tables, without fences and quote marks", () => {
+  const text = [
+    "Intro.",
+    "",
+    "```ts",
+    "const a = 1;",
+    "```",
+    "",
+    "> A quote",
+    "> > nested",
+    "",
+    "- item",
+    "",
+    "  ```",
+    "  indented code",
+    "  ```",
+    "",
+    "| a | b |",
+    "|---|---|",
+    "| 1 | 2 |",
+    "",
+    "    four spaces stay text",
+  ].join("\n");
+  expect(sections(text)).toEqual([
+    { label: "Code block · ts", text: "const a = 1;" },
+    { label: "Quote", text: "A quote\n> nested" },
+    { label: "Code block", text: "indented code" },
+    { label: "Table", text: "| a | b |\n|---|---|\n| 1 | 2 |" },
+  ]);
+  expect(sections("Just text, with `code`.")).toEqual([]);
 });
