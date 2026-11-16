@@ -939,6 +939,11 @@ tr.group .error {
   background: color-mix(in srgb, var(--accent) 18%, transparent);
   outline: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
 }
+/* How many prompts the agent has staged (agent-panel.ts). */
+.agent-panel .staged {
+  margin: 2px 0 0;
+  font-size: 12px;
+}
 /*
  * The images of the prompt (agent-panel.ts): thumbnails above the box, each
  * with its remove button in the top-right corner.

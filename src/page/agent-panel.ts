@@ -11,6 +11,9 @@
 // insert a recommended reply at the cursor, as a paste does, and select it
 // (recommendReply()). C-r lists the prompts sent before in the palette, and
 // the picked one takes the place of the box's text (searchPrompts()).
+// C-M-s stages the box's text: it goes onto a stack per agent in
+// localStorage, and the box empties. C-M-p takes the newest back, and so
+// does a send that leaves the box empty. A line under the box counts them.
 // A "/" or "$" in the box completes the agent's commands, and an "@" the
 // files in its working directory. complete-word lists the words of the
 // conversation's newest prompts and replies (completion.ts). After a pause
@@ -150,6 +153,37 @@ function saveDraft(key: string, text: string): void {
     else localStorage.removeItem(draftItem(key));
   } catch {
     // Storage is unavailable: the draft lives only in the box.
+  }
+}
+
+/**
+ * The localStorage key of an agent's staged prompts: a stack of draft texts,
+ * newest last. stage-prompt pushes the box's text, and pop-staged-prompt and
+ * a send take the newest back. A staged prompt's attachments stay with the
+ * draft's under their numbers, so its placeholders find them again.
+ */
+const stagedItem = (key: string) => `herdr-dashboard-staged:${key}`;
+
+function loadStaged(key: string): string[] {
+  try {
+    const list: unknown = JSON.parse(
+      localStorage.getItem(stagedItem(key)) ?? "[]",
+    );
+    return Array.isArray(list)
+      ? list.filter((text) => typeof text === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveStaged(key: string, list: string[]): void {
+  try {
+    if (list.length)
+      localStorage.setItem(stagedItem(key), JSON.stringify(list));
+    else localStorage.removeItem(stagedItem(key));
+  } catch {
+    // Storage is unavailable: the staged prompts are lost with the page.
   }
 }
 
@@ -396,6 +430,13 @@ export interface AgentPanel {
   newSnippet(): void;
   /** Lists the words of the conversation that complete the word at the cursor in the prompt box. */
   completeWord(): void;
+  /** Pushes the box's text onto the agent's stack of staged prompts and empties the box. */
+  stagePrompt(): void;
+  /**
+   * Takes the newest staged prompt back into the box. Text in the box takes
+   * its place on the stack.
+   */
+  popStagedPrompt(): void;
   /**
    * What the copilot commands do in the prompt box (COPILOT in keys.ts). A
    * command that needs a suggestion returns PASS when none shows, so its
@@ -502,6 +543,7 @@ export function createAgentPanel(options: {
           <button type="submit" class="icon send" title="Send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.send}</svg></button>
         </div>
       </div>
+      <p class="staged muted" hidden></p>
     </form>
     <p class="result" role="status"></p>
     <p class="toast sent-notice" role="status"></p>`;
@@ -519,6 +561,7 @@ export function createAgentPanel(options: {
   const attachButton = part<HTMLButtonElement>("button.attach");
   const fileInput = part<HTMLInputElement>("input.attach-input");
   const stopButton = part<HTMLButtonElement>("button.stop");
+  const stagedNote = part("p.staged");
   const result = part("p.result");
   const sentNotice = part("p.sent-notice");
   let sentNoticeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -663,6 +706,7 @@ export function createAgentPanel(options: {
   window.addEventListener("storage", (e) => {
     if (agent && e.key === draftItem(agentKey()))
       editor.setValue(e.newValue ?? "");
+    if (agent && e.key === stagedItem(agentKey())) showStaged();
   });
   const attachmentsChannel = new BroadcastChannel(ATTACHMENTS_CHANNEL);
   attachmentsChannel.addEventListener("message", (e) => {
@@ -1518,6 +1562,39 @@ export function createAgentPanel(options: {
     document.execCommand("insertText", false, text);
   }
 
+  function showStaged(): void {
+    const count = agent ? loadStaged(agentKey()).length : 0;
+    stagedNote.hidden = count === 0;
+    stagedNote.textContent = `${count} staged`;
+  }
+
+  /**
+   * Puts an agent's newest staged prompt into its box, also when the panel
+   * shows another agent. Text in the box takes its place on the stack.
+   * Returns the text that the box held, or null without a staged prompt.
+   */
+  function popStaged(key: string): string | null {
+    const list = loadStaged(key);
+    const newest = list.pop();
+    if (newest === undefined) return null;
+    const held = loadDraft(key);
+    if (held.trim()) list.push(held);
+    saveStaged(key, list);
+    saveDraft(key, newest);
+    if (agentKey() === key) {
+      editor.setValue(newest);
+      showStaged();
+    }
+    return held;
+  }
+
+  /** Why the box takes no staging now, or null. */
+  function stagingWait(): string | null {
+    if (promptForm.hidden) return "The agent takes no prompt now";
+    if (editing === agentKey()) return EDITING;
+    return null;
+  }
+
   let sentTimer: ReturnType<typeof setTimeout> | undefined;
   /**
    * Shows a sent prompt as a check on the Send button for two seconds, so
@@ -1584,15 +1661,18 @@ export function createAgentPanel(options: {
     if (error) turn.failed(mark);
     else if (agentKey() === key) lastSent = mark;
     // Keep anything typed or added while the prompt was on its way, and the
-    // images that it names.
+    // attachments that it and the staged prompts name.
     if (!error && loadDraft(key) === typed) saveDraft(key, "");
     if (!error && agentKey() === key) {
       if (promptBox.value === typed) editor.setValue("");
       markSent(true);
     }
+    // The newest staged prompt comes next, unless Robert typed meanwhile.
+    if (!error && !loadDraft(key)) popStaged(key);
     if (!error)
       void updateAttachments(key, (list) => {
-        const named = new Set(placeholderNumbers(loadDraft(key)));
+        const texts = [loadDraft(key), ...loadStaged(key)];
+        const named = new Set(texts.flatMap(placeholderNumbers));
         const kept = list.filter((image) => named.has(image.n));
         return kept.length === list.length ? list : kept;
       });
@@ -1618,6 +1698,7 @@ export function createAgentPanel(options: {
       given = 0;
       showAttachments(promptBox.value);
       if (agent) void updateAttachments(agentKey());
+      showStaged();
       completion.reset();
       copilot.dismiss();
       fields.end();
@@ -1756,6 +1837,29 @@ export function createAgentPanel(options: {
       else completion.listWords();
       // The list takes the place of a suggestion.
       copilot.draw();
+    },
+    stagePrompt() {
+      const wait = stagingWait();
+      if (wait) return echo(wait, wait === EDITING);
+      const key = agentKey();
+      const text = promptBox.value;
+      if (!text.trim()) return echo("The prompt box is empty");
+      const list = [...loadStaged(key), text];
+      saveStaged(key, list);
+      editor.setValue("");
+      showStaged();
+      echo(`Staged the prompt. ${list.length} staged`);
+    },
+    popStagedPrompt() {
+      const wait = stagingWait();
+      if (wait) return echo(wait, wait === EDITING);
+      const key = agentKey();
+      const held = popStaged(key);
+      const left = loadStaged(key).length;
+      if (held === null) echo("No staged prompts");
+      else if (held.trim())
+        echo("Staged the box's text in place of the newest one");
+      else echo(`Took back the newest staged prompt. ${left} staged`);
     },
     copilot: {
       "copilot-accept-completion": () => whileShown(copilot.accept("all")),
