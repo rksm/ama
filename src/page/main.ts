@@ -257,6 +257,15 @@ try {
   // Storage is unavailable: use the defaults.
 }
 /**
+ * The saved view's fields as JSON, as this tab last read or wrote them. Every
+ * tab saves at each render, so save writes only the fields that the tab
+ * changed since: a tab that sat open undoes no other tab's theme or hidden
+ * warnings.
+ */
+const tabSaved = new Map(
+  Object.entries(view).map(([key, value]) => [key, JSON.stringify(value)]),
+);
+/**
  * The sessionStorage keys of the tab's last query and collapsed groups. With
  * filters-per-tab, each tab keeps its own filters and folds, so "/", as from
  * a conversation page's "All agents", shows the tab's view, not the one that
@@ -293,10 +302,22 @@ byId<HTMLInputElement>("q").value = view.search;
 /** Saves the settings, and puts the filters into the URL and the tab's storage. */
 function save(): void {
   // A new tab starts without a search. The tab's own query keeps it.
-  const { search: _, ...saved } = view;
+  const { search: _, ...fields } = view;
   const query = filtersQuery(view);
   try {
-    localStorage.setItem(SAVED_VIEW, JSON.stringify(saved));
+    const changed = Object.entries(fields).filter(
+      ([key, value]) => JSON.stringify(value) !== tabSaved.get(key),
+    );
+    if (changed.length) {
+      const saved = JSON.parse(localStorage.getItem(SAVED_VIEW) ?? "null");
+      localStorage.setItem(
+        SAVED_VIEW,
+        JSON.stringify({ ...saved, ...Object.fromEntries(changed) }),
+      );
+      for (const [key, value] of changed) {
+        tabSaved.set(key, JSON.stringify(value));
+      }
+    }
     sessionStorage.setItem(TAB_QUERY, query);
     sessionStorage.setItem(TAB_COLLAPSED, JSON.stringify(view.collapsed));
   } catch {

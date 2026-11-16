@@ -480,6 +480,31 @@ test("a tab keeps its own filters and folds at /, a new tab starts from those sa
   expect(await folds()).toEqual(["other"]);
 });
 
+test("a tab saves only the settings it changed, so an older tab keeps another tab's theme and hidden warnings", async () => {
+  const stored = () =>
+    js<{ sort: string; theme: string; hiddenWarnings: string[] }>(
+      `JSON.parse(localStorage.getItem("herdr-dashboard-view"))`,
+    );
+  const sortBy = (sort: string) =>
+    js(
+      `{ const s = document.getElementById("sort"); s.value = "${sort}"; s.dispatchEvent(new Event("change")); }`,
+    );
+  const before = await stored();
+  // Another tab changes the theme and hides a warning.
+  await js(
+    `localStorage.setItem("herdr-dashboard-view", JSON.stringify({ ...JSON.parse(localStorage.getItem("herdr-dashboard-view")), theme: "dark", hiddenWarnings: ["elsewhere"] }))`,
+  );
+  await sortBy("status");
+  const after = await stored();
+  expect(after.sort).toBe("status");
+  expect(after.theme).toBe("dark");
+  expect(after.hiddenWarnings).toEqual(["elsewhere"]);
+  await sortBy(before.sort);
+  await js(
+    `localStorage.setItem("herdr-dashboard-view", JSON.stringify({ ...JSON.parse(localStorage.getItem("herdr-dashboard-view")), theme: ${JSON.stringify(before.theme)}, hiddenWarnings: [] }))`,
+  );
+});
+
 test("C-x k closes the tab, also from a text field, and says so when the browser keeps it open", async () => {
   // A stand-in, since storm's Chrome lets the page close the test's tab.
   await js("window.closes = 0; window.close = () => { window.closes++; }");
