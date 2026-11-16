@@ -1487,11 +1487,6 @@ footer {
 body.compact thead {
   display: none;
 }
-body.compact .ws-line {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 tr.agent.compact > td {
   padding: 4px 10px;
 }
@@ -1552,5 +1547,55 @@ tr.compact .line .dot {
   }
   tr.agent.compact > td::before {
     content: none;
+  }
+}
+
+/* A compact group header: one line with the name, the counts, the buttons,
+   and the age, and the AI line under it. The name gives way first. */
+tr.group.compact > td {
+  padding: 6px 10px 6px 16px;
+}
+tr.group.compact .head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+tr.group.compact .group-toggle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+tr.group.compact .counts {
+  display: flex;
+  gap: 4px;
+}
+tr.group.compact .count {
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 999px;
+  padding: 0 6px;
+}
+tr.group.compact .head > :not(.group-toggle) {
+  flex: none;
+}
+tr.group.compact .age {
+  margin-left: auto;
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--muted);
+}
+tr.group.compact .counts .tag {
+  margin-left: 0;
+}
+tr.group.compact .ws-line {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (pointer: coarse) {
+  tr.group.compact .icon {
+    width: 32px;
+    height: 32px;
   }
 }

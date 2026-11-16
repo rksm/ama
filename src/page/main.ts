@@ -433,7 +433,7 @@ function rowHtml(row: Row, group: string): string {
     const ago =
       row.date === null
         ? ""
-        : `<span title="${esc(when(row.date))}">${age(row.date, Date.now()).replace(" ago", "").replace("just now", "now")}</span>`;
+        : `<span title="${esc(when(row.date))}">${shortAge(row.date)}</span>`;
     return `<tr class="${classes} compact${isUnread(row.agent) ? " unread" : ""}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}><td colspan="${columnCount()}"><div class="line"><button type="button" class="dot s-${row.status}" title="${label}. Set the status by hand, until the next summary." aria-label="${label}" popovertarget="status-menu" data-act="status" ${ids}></button>${workLink(conversationUrl(row), `<span class="who">${esc(name)}</span><span class="what">${work}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${ago}</span></div></td></tr>`;
   }
   return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}>
@@ -478,12 +478,49 @@ function groupHtml(
     ["working", inHerdr("working"), "runs a turn"],
     ["unread", countUnread(rows), "finished a turn that nobody has read since"],
   ] as const;
+  const herdrBadge = (
+    [state, count, what]: (typeof herdrStates)[number],
+    text: string,
+  ) =>
+    count
+      ? `<span class="tag ${state}" title="${count === 1 ? "An agent" : `${count} agents`} of this group ${what}">${text}</span>`
+      : "";
+  // The group's first status in the status order colors the bar on its left.
+  const first = rows.reduce(
+    (a, r) => (STATUS[r.status].order < STATUS[a].order ? r.status : a),
+    rows[0]?.status ?? "unsummarized",
+  );
+  const workspace = view.group === "workspace" ? rows[0] : undefined;
+  // A compact header leaves out the name of this machine.
+  const name =
+    view.compact && workspace?.target.id === "local"
+      ? workspace.workspaceLabel
+      : label;
+  const toggle = `<button type="button" class="group-toggle" data-act="toggle" data-id="${esc(key)}" aria-expanded="${open}" title="Collapse or expand. Alt-click: all groups.">${esc(name)}</button>`;
+  const { buttons, progress, line, failed } = workspaceParts(workspace);
+  const start = `<tr class="group${view.compact ? " compact" : ""}" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="${columnCount()}"><span class="mark s-${first}" aria-hidden="true"></span>`;
+
+  // The compact header: one line with the name, a count per status in the
+  // status's color, the unread count, the workspace's buttons, and the age,
+  // and under it the workspace's AI line, cut to one line.
+  if (view.compact) {
+    const counts = Object.entries(countStatuses(rows))
+      .filter(([, n]) => n)
+      .map(
+        ([s, n]) =>
+          `<span class="count s-${s}" title="${n} ${STATUS[s as Status].label.toLowerCase()}">${n}</span>`,
+      )
+      .join("");
+    const unread = herdrStates[2];
+    const last =
+      date === null
+        ? ""
+        : `<span class="age" title="last activity ${esc(when(date))}">${shortAge(date)}</span>`;
+    return `${start}<div class="head">${toggle}<span class="counts">${counts}${herdrBadge(unread, String(unread[1]))}</span>${progress}${buttons}${last}</div>${line}${failed}</td></tr>`;
+  }
+
   const badges = herdrStates
-    .map(([state, count, what]) =>
-      count
-        ? `<span class="tag ${state}" title="${count === 1 ? "An agent" : `${count} agents`} of this group ${what}">${count} ${state}</span>`
-        : "",
-    )
+    .map((state) => herdrBadge(state, `${state[1]} ${state[0]}`))
     .join("");
   const counts = Object.entries(countStatuses(rows))
     .filter(([s, n]) => n && s !== "blocked" && s !== "working")
@@ -494,32 +531,37 @@ function groupHtml(
       ? ""
       : `<span title="${esc(when(date))}">last activity ${age(date, Date.now())}</span>`;
   const meta = [counts, last].filter(Boolean).join(" · ");
-  // The group's first status in the status order colors the bar on its left.
-  const first = rows.reduce(
-    (a, r) => (STATUS[r.status].order < STATUS[a].order ? r.status : a),
-    rows[0]?.status ?? "unsummarized",
-  );
-  const toggle = `<button type="button" class="group-toggle" data-act="toggle" data-id="${esc(key)}" aria-expanded="${open}" title="Collapse or expand. Alt-click: all groups.">${esc(label)}</button>`;
-  const labels =
-    view.group === "workspace"
-      ? (rows[0]?.workspaceLabels ?? []).map((l) => ` ${labelChip(l)}`).join("")
-      : "";
-  return `<tr class="group" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="${columnCount()}"><span class="mark s-${first}" aria-hidden="true"></span>${toggle}${labels}${badges}<span class="meta">${meta}</span>${view.group === "workspace" ? workspaceHtml(rows[0]) : ""}</td></tr>`;
+  const labels = (workspace?.workspaceLabels ?? [])
+    .map((l) => ` ${labelChip(l)}`)
+    .join("");
+  return `${start}${toggle}${labels}${badges}<span class="meta">${meta}</span>${workspace ? ` ${buttons}${progress}${line}${failed}` : ""}</td></tr>`;
 }
 
-/** The workspace's buttons New agent and Silence, its progress mark, and its AI line, in its group header. */
-function workspaceHtml(row: Row | undefined): string {
-  if (!row) return "";
+/**
+ * The parts of a workspace's group header: the buttons New agent and
+ * Silence, the progress mark, the AI line, and a failed refresh. Empty
+ * without a workspace.
+ */
+function workspaceParts(row: Row | undefined) {
+  if (!row) return { buttons: "", progress: "", line: "", failed: "" };
   const id = row.agent.herdr.workspace_id;
   const { workspace } = row;
   const ids = `data-id="${esc(`${row.target.id}/${id}`)}" data-machine="${esc(row.target.id)}" data-workspace="${esc(id)}"`;
-  const line = workspace?.line
-    ? `<div class="ws-line">${fmt(workspace.line.line)}</div>`
-    : "";
-  const failed = workspace?.error
-    ? `<div class="error">Refresh failed: ${esc(workspace.error)}</div>`
-    : "";
-  return ` ${iconButton("plus", "Start an agent in a new tab of this workspace", `data-act="new-agent" ${ids}`)} ${iconButton("silence", "Silence this workspace's agents until they do something", `data-act="silence-workspace" ${ids}`)}${progressMark(workspace?.progress)}${line}${failed}`;
+  return {
+    buttons: `${iconButton("plus", "Start an agent in a new tab of this workspace", `data-act="new-agent" ${ids}`)} ${iconButton("silence", "Silence this workspace's agents until they do something", `data-act="silence-workspace" ${ids}`)}`,
+    progress: progressMark(workspace?.progress),
+    line: workspace?.line
+      ? `<div class="ws-line">${fmt(workspace.line.line)}</div>`
+      : "",
+    failed: workspace?.error
+      ? `<div class="error">Refresh failed: ${esc(workspace.error)}</div>`
+      : "",
+  };
+}
+
+/** An age without "ago", such as "3 h" or "now", for the compact view. */
+function shortAge(ms: number): string {
+  return age(ms, Date.now()).replace(" ago", "").replace("just now", "now");
 }
 
 function conversationUrl(row: Row): string {
