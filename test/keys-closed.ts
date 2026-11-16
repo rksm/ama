@@ -310,6 +310,39 @@ test("o opens the working directory of an entry without links, or lists the link
   await press("M-w");
   expect(await isOpen("palette")).toBe(false);
   await untilClipboard(LINKS[0]?.url ?? "");
+  // C-SPC marks the active entry and goes to the next, C-x h marks all,
+  // and C-g takes the marks off before it closes the palette.
+  await press("o");
+  const marked = () =>
+    js<number[]>(
+      `[...document.querySelectorAll("#palette-list li")].flatMap((li, i) => "marked" in li.dataset ? [i] : [])`,
+    );
+  await press("C-SPC");
+  expect(await marked()).toEqual([0]);
+  await press("C-x h");
+  expect(await marked()).toEqual(links.map((_, i) => i));
+  await press("C-g");
+  expect(await marked()).toEqual([]);
+  expect(await isOpen("palette")).toBe(true);
+  // TAB acts on the marked entries, and M-w copies them, one per line.
+  await press("M-<");
+  await press("C-SPC");
+  await press("C-SPC");
+  await press("TAB");
+  expect(
+    await js<string>(`document.getElementById("palette-input").placeholder`),
+  ).toBe("Actions on 2 marked entries");
+  await press("TAB");
+  expect(await marked()).toEqual([0, 1]);
+  await press("M-w");
+  await untilClipboard(
+    LINKS.slice(0, 2)
+      .map((l) => l.url)
+      .join("\n"),
+  );
+  await press("o");
+  await press("C-g");
+  expect(await isOpen("palette")).toBe(false);
 });
 
 test("keys act at once after C-g or ESC closes the palette, or RET runs an entry", async () => {

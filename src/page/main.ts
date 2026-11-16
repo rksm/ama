@@ -96,7 +96,7 @@ import {
 import { type KeyConfig, type KeySection, move, OVERVIEW } from "./keys.ts";
 import { editLabels, removeLabel, renameLabel } from "./labels.ts";
 import { moves } from "./motion.ts";
-import { openPalette, type PaletteEntry } from "./palette.ts";
+import { openActions, openPalette, type PaletteEntry } from "./palette.ts";
 import { openResume, resumeCommand } from "./resume.ts";
 import {
   DEFAULT_PROMPT_HEIGHT,
@@ -1432,29 +1432,37 @@ function filterByLabel(start = 0): void {
     ...labels.map(([l, n]): [string, string] => [l, `${l} · ${n}`]),
     [NO_LABEL, `No label · ${none}`],
   ];
-  const flip = (name: string, choice: LabelChoice, i: number) => () => {
-    setLabel(name, labelChoice(name) === choice ? "off" : choice);
-    filterByLabel(i);
-  };
-  const entries = chips.map(([name, label], i): PaletteEntry => {
+  const entries = chips.map(([name, label], i) => {
     const choice = labelChoice(name);
     return {
+      name,
+      i,
       label,
-      checked: choice === "exclude" ? "excluded" : choice !== "off",
-      actions: [
-        {
-          label: "Show only the agents with the label, or turn that off",
-          run: flip(name, "include", i),
-        },
-        {
-          label: "Hide the agents with the label, or turn that off",
-          command: "exclude-entry",
-          run: flip(name, "exclude", i),
-        },
-      ],
+      checked: choice === "exclude" ? ("excluded" as const) : choice !== "off",
     };
   });
-  openPalette(entries, "Filter by label", start);
+  // Each chosen label flips on its own. The list opens again where it was.
+  const flip = (choice: LabelChoice) => (chosen: typeof entries) => {
+    for (const { name } of chosen)
+      setLabel(name, labelChoice(name) === choice ? "off" : choice);
+    filterByLabel(chosen[0]?.i);
+  };
+  openActions(
+    entries,
+    "Filter by label",
+    [
+      {
+        label: "Show only the agents with the label, or turn that off",
+        run: flip("include"),
+      },
+      {
+        label: "Hide the agents with the label, or turn that off",
+        command: "exclude-entry",
+        run: flip("exclude"),
+      },
+    ],
+    start,
+  );
 }
 
 /** After a rename, or a removal with `to` null: the label filter follows. */

@@ -918,9 +918,8 @@ export const CLOSED = [
 ] as const satisfies Table;
 
 /**
- * The keys of the palette (palette.ts), the same on every page. The palette
- * keeps no pending keys, so each command takes single keys. They apply in
- * the palette's text field, as an "everywhere" section does, so none may
+ * The keys of the palette (palette.ts), the same on every page. They apply
+ * in the palette's text field, as an "everywhere" section does, so none may
  * type a character.
  */
 export const PALETTE = [
@@ -945,6 +944,17 @@ export const PALETTE = [
         keys: ["TAB"],
       },
       {
+        name: "mark-entry",
+        label:
+          "In the links and files of o and the filter by label: mark the entry, or take its mark off",
+        keys: ["C-SPC"],
+      },
+      {
+        name: "mark-all-entries",
+        label: "Mark all the entries that the list shows",
+        keys: ["C-x h"],
+      },
+      {
         name: "copy-entry",
         label: "In the links and files of o: copy the entry",
         keys: ["M-w"],
@@ -956,7 +966,7 @@ export const PALETTE = [
       },
       {
         name: "close-palette",
-        label: "Close the palette",
+        label: "Take the marks off, or close the palette",
         keys: ["C-g", "ESC"],
       },
       {
@@ -1018,13 +1028,8 @@ export function isKeySequence(sequence: string): boolean {
   return sequence.split(" ").every(isKeyName);
 }
 
-/** The commands that keyboard.ts, lookup, and the palette read as one key. */
-const ONE_KEY = [
-  "prefix-argument",
-  "help",
-  "cancel",
-  ...PALETTE.flatMap((s) => s.commands.map((c) => c.name)),
-];
+/** The commands that keyboard.ts and lookup read as one key. */
+const ONE_KEY = ["prefix-argument", "help", "cancel"];
 
 /**
  * Whether a key types a character in a text field: SPC or a printable
@@ -1045,9 +1050,8 @@ function typesText(key: string): boolean {
  * - a sequence bound twice in one context, or one that starts another
  *   where both apply. A list or panel binding may take the keys of an
  *   "everywhere" one: it wins there (see lookup);
- * - prefix-argument, help, cancel, or a palette command bound to more than
- *   one key, since the lookup, the help, and the palette read them as one
- *   key;
+ * - prefix-argument, help, or cancel bound to more than one key, since the
+ *   lookup and the help read them as one key;
  * - a cancel key after the first key of a sequence, where it cancels;
  * - a first key that types a character, such as x or SPC, in an
  *   "everywhere" or "panel" section, which apply in text fields.
