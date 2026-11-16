@@ -940,6 +940,16 @@ export const PALETTE = [
       { name: "last-entry", label: "Last entry", keys: ["M->"] },
       { name: "run-entry", label: "Run the entry", keys: ["RET"] },
       {
+        name: "show-actions",
+        label: "List the entry's actions, or go back to the entries",
+        keys: ["TAB"],
+      },
+      {
+        name: "copy-entry",
+        label: "In the links and files of o: copy the entry",
+        keys: ["M-w"],
+      },
+      {
         name: "exclude-entry",
         label: "In the filter by label: hide the agents with the entry's label",
         keys: ["M-RET"],

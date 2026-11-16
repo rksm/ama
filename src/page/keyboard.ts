@@ -29,6 +29,7 @@ import {
 import {
   bindPaletteKeys,
   openPalette,
+  type PaletteAction,
   type PaletteEntry,
   paletteDialog,
   paletteKey,
@@ -153,7 +154,8 @@ function renameTab(): void {
  * openLink), or a file of the agent's machine with config.yaml's file-opener,
  * or last the agent's working directory `cwd` with the same opener. A page
  * passes the files and `cwd` only while config.yaml's open-files is on. With
- * several, the palette picks one. `none` is the echo when there is none.
+ * several, the palette picks one, and its copy-entry (M-w) copies the link
+ * or the path instead. `none` is the echo when there is none.
  */
 export function openLinks(
   links: Link[],
@@ -162,27 +164,52 @@ export function openLinks(
   machine: string,
   none = "The summary has no link or file",
 ): void {
+  const entry = (label: string, text: string, open: () => void) => ({
+    label,
+    actions: [
+      { label: "Open", run: open },
+      {
+        label: "Copy",
+        command: "copy-entry" as const,
+        run: () => void copyText(text),
+      },
+    ] satisfies [PaletteAction, PaletteAction],
+  });
   const entries = [
-    ...webLinks(links).map((l) => ({
+    ...webLinks(links).map((l) =>
       // A bare address is its own label.
-      label: l.label === l.url ? l.url : `${l.label}: ${l.url}`,
-      run: () => openLink(l.url),
-    })),
-    ...[...files, ...(cwd ? [cwd] : [])].map((path) => ({
-      label: path,
-      run: () =>
-        void openOnServer(
-          "/api/files/open",
-          { machine, path },
-          path,
-          `Opened ${path}`,
-        ),
-    })),
+      entry(l.label === l.url ? l.url : `${l.label}: ${l.url}`, l.url, () =>
+        openLink(l.url),
+      ),
+    ),
+    ...[...files, ...(cwd ? [cwd] : [])].map((path) =>
+      entry(
+        path,
+        path,
+        () =>
+          void openOnServer(
+            "/api/files/open",
+            { machine, path },
+            path,
+            `Opened ${path}`,
+          ),
+      ),
+    ),
   ];
   const [first, ...more] = entries;
   if (!first) echo(none);
-  else if (!more.length) first.run();
+  else if (!more.length) first.actions[0].run();
   else openPalette(entries, "Open a link or a file");
+}
+
+/** Copies a link or a path, and says so in the echo area. */
+async function copyText(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+    echo(`Copied ${text}`);
+  } catch (err) {
+    echo(`Copying failed: ${err instanceof Error ? err.message : err}`);
+  }
 }
 
 /**

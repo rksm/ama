@@ -293,6 +293,23 @@ test("o opens the working directory of an entry without links, or lists the link
       `[...document.querySelectorAll("#palette-list li")].map((li) => li.textContent)`,
     ),
   ).toEqual([...LINKS.map((l) => `${l.label}: ${l.url}`), "/tmp"]);
+  // TAB lists the active entry's actions with their keys, and goes back.
+  const entries = () =>
+    js<[string, string | undefined][]>(
+      `[...document.querySelectorAll("#palette-list li")].map((li) => [li.querySelector(".label").textContent, li.querySelector("kbd")?.textContent])`,
+    );
+  const links = await entries();
+  await press("TAB");
+  expect(await entries()).toEqual([
+    ["Open", "RET"],
+    ["Copy", "M-w"],
+  ]);
+  await press("TAB");
+  expect(await entries()).toEqual(links);
+  // M-w copies the active entry, the first link.
+  await press("M-w");
+  expect(await isOpen("palette")).toBe(false);
+  await untilClipboard(LINKS[0]?.url ?? "");
 });
 
 test("keys act at once after C-g or ESC closes the palette, or RET runs an entry", async () => {

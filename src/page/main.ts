@@ -1436,13 +1436,22 @@ function filterByLabel(start = 0): void {
     setLabel(name, labelChoice(name) === choice ? "off" : choice);
     filterByLabel(i);
   };
-  const entries = chips.map(([name, label], i) => {
+  const entries = chips.map(([name, label], i): PaletteEntry => {
     const choice = labelChoice(name);
     return {
       label,
-      checked: choice === "exclude" ? ("excluded" as const) : choice !== "off",
-      run: flip(name, "include", i),
-      exclude: flip(name, "exclude", i),
+      checked: choice === "exclude" ? "excluded" : choice !== "off",
+      actions: [
+        {
+          label: "Show only the agents with the label, or turn that off",
+          run: flip(name, "include", i),
+        },
+        {
+          label: "Hide the agents with the label, or turn that off",
+          command: "exclude-entry",
+          run: flip(name, "exclude", i),
+        },
+      ],
     };
   });
   openPalette(entries, "Filter by label", start);

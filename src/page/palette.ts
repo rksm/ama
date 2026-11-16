@@ -6,7 +6,9 @@
 // with the prompts sent before and its insert-snippet with the snippets
 // (agent-panel.ts), and R on both pages
 // with the conversations to resume (resume.ts), and l with the labels
-// (labels.ts). This module adds
+// (labels.ts). An entry can have several actions, as in Emacs's Helm: RET
+// runs the first, TAB lists them all, and a palette command such as
+// copy-entry runs its own at once. This module adds
 // the dialog to the page, so no page holds its markup. Its keys are the
 // PALETTE table of keys.ts, with config.yaml's keys.
 
@@ -20,7 +22,17 @@ import {
   withKeys,
 } from "./keys.ts";
 
-export interface PaletteEntry {
+/** The palette commands that run an entry's action of the same command. */
+type ActionCommand = "copy-entry" | "exclude-entry";
+
+export interface PaletteAction {
+  label: string;
+  /** The palette command whose keys run this action on the active entry. */
+  command?: ActionCommand;
+  run: () => void;
+}
+
+export type PaletteEntry = {
   label: string;
   /** The keys of the same command, shown next to the label. */
   keys?: string;
@@ -36,10 +48,14 @@ export interface PaletteEntry {
   checked?: boolean | "excluded";
   /** What typed words match, in place of the label and the detail. */
   match?: string;
-  run: () => void;
-  /** Runs on exclude-entry, as RET runs `run`. */
-  exclude?: () => void;
-}
+} & (
+  | { run: () => void }
+  /** The entry's actions, which TAB lists. The first is the one that RET runs. */
+  | { actions: [PaletteAction, ...PaletteAction[]] }
+);
+
+const defaultAction = (entry: PaletteEntry): (() => void) =>
+  "run" in entry ? entry.run : entry.actions[0].run;
 
 export const paletteDialog = document.createElement("dialog");
 paletteDialog.id = "palette";
@@ -72,6 +88,18 @@ let toggle: (() => void) | undefined;
 /** Makes an entry from the typed text, such as "Create <name>". It goes after the matching entries. */
 let forTyped: ((typed: string) => PaletteEntry | undefined) | undefined;
 
+/** The list as it was before TAB: the entries, their placeholder, the typed text, and the active entry. */
+interface ShownList {
+  entries: PaletteEntry[];
+  placeholder: string;
+  typed: string;
+  active: number;
+  toggle: typeof toggle;
+  forTyped: typeof forTyped;
+}
+/** While the palette lists an entry's actions: the list that TAB goes back to. */
+let back: ShownList | undefined;
+
 /**
  * Opens the palette on `all`, with the entry at `start` active. On an open
  * palette, it keeps the typed words, as for the prompt search's `toggle`.
@@ -85,6 +113,7 @@ export function openPalette(
   typed?: (typed: string) => PaletteEntry | undefined,
 ): void {
   entries = all;
+  back = undefined;
   toggle = onToggle;
   forTyped = typed;
   if (!paletteDialog.open) input.value = "";
@@ -127,7 +156,7 @@ function showMatching(): void {
         kbd.textContent = entry.keys;
         li.append(kbd);
       }
-      li.addEventListener("click", () => run(entry.run));
+      li.addEventListener("click", () => run(defaultAction(entry)));
       return li;
     }),
   );
@@ -196,6 +225,63 @@ export function bindPaletteKeys(keys: KeyConfig): void {
 /** The palette's bound table, for the help. */
 export const paletteTable = (): Table => table;
 
+/** The keys of a palette command, as the list shows them. */
+function keysOf(command: Commands<typeof PALETTE>): string {
+  const found = table
+    .flatMap((section) => section.commands)
+    .find((c) => c.name === command);
+  return found?.keys.join(", ") ?? "";
+}
+
+/**
+ * TAB: lists the active entry's actions, with the keys that run each, or
+ * from that list goes back to the entries as they were.
+ */
+function toggleActions(): void {
+  if (back) {
+    ({ entries, toggle, forTyped } = back);
+    input.value = back.typed;
+    input.placeholder = back.placeholder;
+    const { active: was } = back;
+    back = undefined;
+    showMatching();
+    activate(was);
+    return;
+  }
+  const entry = matching[active];
+  if (!entry || !("actions" in entry)) return;
+  back = {
+    entries,
+    placeholder: input.placeholder,
+    typed: input.value,
+    active,
+    toggle,
+    forTyped,
+  };
+  // Each action shows the keys that run it from the entries.
+  entries = entry.actions.map((action, i) => ({
+    label: action.label,
+    keys:
+      i === 0 ? keysOf("run-entry") : action.command && keysOf(action.command),
+    run: action.run,
+  }));
+  toggle = undefined;
+  forTyped = undefined;
+  input.value = "";
+  input.placeholder = `Actions on ${entry.label}`;
+  showMatching();
+}
+
+/** Runs the active entry's action of `command`, if it has one. */
+function runAction(command: ActionCommand): void {
+  const entry = matching[active];
+  const action =
+    entry && "actions" in entry
+      ? entry.actions.find((a) => a.command === command)
+      : undefined;
+  if (action) run(action.run);
+}
+
 const RUN: Record<Commands<typeof PALETTE>, () => void> = {
   "next-entry": () => activate(active + 1),
   "previous-entry": () => activate(active - 1),
@@ -205,12 +291,11 @@ const RUN: Record<Commands<typeof PALETTE>, () => void> = {
   "last-entry": () => activate(matching.length - 1),
   "run-entry": () => {
     const entry = matching[active];
-    if (entry) run(entry.run);
+    if (entry) run(defaultAction(entry));
   },
-  "exclude-entry": () => {
-    const entry = matching[active];
-    if (entry?.exclude) run(entry.exclude);
-  },
+  "show-actions": toggleActions,
+  "copy-entry": () => runAction("copy-entry"),
+  "exclude-entry": () => runAction("exclude-entry"),
   "close-palette": closePalette,
   "toggle-all-folders": () => toggle?.(),
 };

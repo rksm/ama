@@ -418,6 +418,8 @@ keys:
     first-entry: [M-<]
     last-entry: [M->]
     run-entry: [RET]
+    show-actions: [TAB]
+    copy-entry: [M-w]
     exclude-entry: [M-RET]
     close-palette: [C-g, ESC]
     toggle-all-folders: [C-r]
