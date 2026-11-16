@@ -126,6 +126,13 @@ export interface DashboardOptions {
    * links, files, and blocks fail.
    */
   opener?: string[];
+  /**
+   * The desktop's default browser, for o's "Open in the browser": a command
+   * that takes a URL or a file as its last argument (see links.ts and
+   * files.ts). Tests pass a stand-in, so no browser opens. Without it, that
+   * action fails.
+   */
+  browser?: string[];
   /** Asks an agent's program for its models and commands. Tests pass a stand-in, so no agent program runs. */
   askProgram?: ProgramAsker;
   /** Writes a recommended reply with Claude. Tests pass a stand-in, so no Claude runs. */
@@ -185,6 +192,7 @@ export async function startDashboard(options: DashboardOptions) {
     editor: options.editor,
     snippetsDir: snippetsDir(options.configFile),
     opener: options.opener,
+    browser: options.browser,
     askProgram: options.askProgram,
     writeReply: options.writeReply,
     listSessions: options.listSessions,
@@ -232,6 +240,7 @@ export interface ServeOptions {
   /** The folder of the snippet files, where new-snippet makes one (snippets.ts). */
   snippetsDir?: string;
   opener?: string[];
+  browser?: string[];
   askProgram?: ProgramAsker;
   writeReply?: ReplyWriter;
   listSessions?: SessionLister;
@@ -257,6 +266,7 @@ export function serve(options: ServeOptions): Server<undefined> {
     closed,
     editor,
     opener,
+    browser,
   } = options;
   const waitMs = options.waitMs ?? WAIT_MS;
   const ask = options.askProgram ?? askProgram;
@@ -438,7 +448,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/files/open": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
-        openFile(req, store, targets, opener),
+        openFile(req, store, targets, opener, browser),
       "/api/blocks/open": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
@@ -446,7 +456,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/links/open": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
-        openLink(req, store, opener),
+        openLink(req, store, opener, browser),
       "/api/closed": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         listClosed(req, closed, store, targets),

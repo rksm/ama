@@ -302,6 +302,7 @@ test("o opens the working directory of an entry without links, or lists the link
   await press("TAB");
   expect(await entries()).toEqual([
     ["Open", "RET"],
+    ["Open in the browser", "C-RET"],
     ["Copy", "M-w"],
   ]);
   await press("TAB");
@@ -339,6 +340,22 @@ test("o opens the working directory of an entry without links, or lists the link
     LINKS.slice(0, 2)
       .map((l) => l.url)
       .join("\n"),
+  );
+  // C-RET opens the active entry, the first link, with the test
+  // dashboard's stand-in for the browser, and the working directory too.
+  await press("o");
+  await press("C-RET");
+  await until(
+    `document.getElementById("echo").textContent === "Opened ${LINKS[0]?.url} in the browser"`,
+  );
+  await press("o");
+  await press("M->");
+  await press("C-RET");
+  await until(
+    `document.getElementById("echo").textContent === "Opened /tmp in the browser"`,
+  );
+  expect(await Bun.file(join(session.dir, "browsed")).text()).toBe(
+    `${LINKS[0]?.url}\n/tmp\n`,
   );
   await press("o");
   await press("C-g");

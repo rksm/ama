@@ -35,6 +35,13 @@ export function startTestDashboard(session: ReturnType<typeof testSession>) {
       'printf "%s\\n" "$1" >>"$0"',
       join(session.dir, "opened"),
     ],
+    // A stand-in for the default browser, which writes down each URL or file.
+    browser: [
+      "sh",
+      "-c",
+      'printf "%s\\n" "$1" >>"$0"',
+      join(session.dir, "browsed"),
+    ],
     // A stand-in, so that no check runs Claude. It names what it got.
     writeReply: async ({ from, draft }) => `reply(${from}: ${draft})`,
     // A stand-in, so that no check runs Copilot. It says whether it got the

@@ -82,7 +82,7 @@ test("POST /api/files/open runs file-opener's command line on the file, and on a
   );
   const file = join(dir, "WIP.org");
   const open = (body: unknown) =>
-    openFile(request(body), store, targets, undefined);
+    openFile(request(body), store, targets, undefined, undefined);
   const opened = await open({ machine: "storm", path: file });
   expect(await opened.json()).toEqual({ file });
   const remoteOpened = await open({ machine: "agent-1", path: file });
@@ -134,6 +134,7 @@ test("POST /api/files/open opens a file of this machine with the desktop's opene
     store,
     targets,
     opener,
+    undefined,
   );
   expect(await opened.json()).toEqual({ file });
   expect(await readFile(log, "utf8")).toBe(`${file}\n`);
@@ -143,6 +144,7 @@ test("POST /api/files/open opens a file of this machine with the desktop's opene
     store,
     targets,
     opener,
+    undefined,
   );
   expect(remote.status).toBe(409);
   const noOpener = await openFile(
@@ -150,8 +152,29 @@ test("POST /api/files/open opens a file of this machine with the desktop's opene
     store,
     targets,
     undefined,
+    undefined,
   );
   expect(noOpener.status).toBe(409);
+});
+
+test("POST /api/files/open with browser: true opens a file of this machine with the browser, whatever file-opener says", async () => {
+  const log = join(dir, "browser.log");
+  const store = new Store(7, targets);
+  store.setConfig({ ...DEFAULT_CONFIG, fileOpener: "false" }, null);
+  // A stand-in for the browser that writes down the path it gets.
+  const browser = ["sh", "-c", 'printf "%s\\n" "$1" >>"$0"', log];
+  const file = join(dir, "WIP.org");
+  const open = (machine: string) =>
+    openFile(
+      request({ machine, path: file, browser: true }),
+      store,
+      targets,
+      ["false"],
+      browser,
+    );
+  expect(await (await open("storm")).json()).toEqual({ file });
+  expect(await readFile(log, "utf8")).toBe(`${file}\n`);
+  expect((await open("agent-1")).status).toBe(409);
 });
 
 test("POST /api/blocks/open writes the text to a read-only file, opens it with block-viewer, and deletes the files older than a day", async () => {

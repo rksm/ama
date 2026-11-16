@@ -76,6 +76,19 @@ const dashboard = await startDashboard({
   // The desktop's default for a URL or a file, for config.yaml's open-links
   // and file-opener.
   opener: process.platform === "darwin" ? ["open"] : ["xdg-open"],
+  // The desktop's default browser, for o's "Open in the browser". xdg-open
+  // would open a file with its type's default, such as an editor.
+  // lessismore: on macOS, open opens a file with its type's default too.
+  // Revisit when Robert opens files in the browser on a Mac.
+  browser:
+    process.platform === "darwin"
+      ? ["open"]
+      : [
+          "sh",
+          "-c",
+          'exec gtk-launch "$(xdg-settings get default-web-browser)" "$1"',
+          "browser",
+        ],
 });
 console.log(
   `herdr-dashboard: ${dashboard.url} (${targets.map((t) => t.label).join(", ")})`,

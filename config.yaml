@@ -421,6 +421,7 @@ keys:
     show-actions: [TAB]
     mark-entry: [C-SPC]
     mark-all-entries: [C-x h]
+    open-in-browser: [C-RET]
     copy-entry: [M-w]
     exclude-entry: [M-RET]
     close-palette: [C-g, ESC]

@@ -955,6 +955,12 @@ export const PALETTE = [
         keys: ["C-x h"],
       },
       {
+        name: "open-in-browser",
+        label:
+          "In the links and files of o: open the entry in the desktop's default browser",
+        keys: ["C-RET"],
+      },
+      {
         name: "copy-entry",
         label: "In the links and files of o: copy the entry",
         keys: ["M-w"],

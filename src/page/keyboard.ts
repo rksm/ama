@@ -154,8 +154,9 @@ function renameTab(): void {
  * openLink), or a file of the agent's machine with config.yaml's file-opener,
  * or last the agent's working directory `cwd` with the same opener. A page
  * passes the files and `cwd` only while config.yaml's open-files is on. With
- * several, the palette picks them, and its copy-entry (M-w) copies the links
- * or the paths instead. `none` is the echo when there is none.
+ * several, the palette picks them, its open-in-browser (C-RET) opens them
+ * with the desktop's default browser instead, and its copy-entry (M-w)
+ * copies the links or the paths. `none` is the echo when there is none.
  */
 export function openLinks(
   links: Link[],
@@ -170,6 +171,13 @@ export function openLinks(
       label: l.label === l.url ? l.url : `${l.label}: ${l.url}`,
       text: l.url,
       open: () => openLink(l.url),
+      browse: () =>
+        void openOnServer(
+          "/api/links/open",
+          { url: new URL(l.url, location.href).href, browser: true },
+          l.url,
+          `Opened ${l.url} in the browser`,
+        ),
     })),
     ...[...files, ...(cwd ? [cwd] : [])].map((path) => ({
       label: path,
@@ -180,6 +188,13 @@ export function openLinks(
           { machine, path },
           path,
           `Opened ${path}`,
+        ),
+      browse: () =>
+        void openOnServer(
+          "/api/files/open",
+          { machine, path, browser: true },
+          path,
+          `Opened ${path} in the browser`,
         ),
     })),
   ];
@@ -192,6 +207,13 @@ export function openLinks(
         label: "Open",
         run: (chosen) => {
           for (const entry of chosen) entry.open();
+        },
+      },
+      {
+        label: "Open in the browser",
+        command: "open-in-browser",
+        run: (chosen) => {
+          for (const entry of chosen) entry.browse();
         },
       },
       {

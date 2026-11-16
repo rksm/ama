@@ -48,7 +48,7 @@ export interface PaletteEntry extends ShownEntry {
 }
 
 /** The palette commands that run a list's action of the same command. */
-type ActionCommand = "copy-entry" | "exclude-entry";
+type ActionCommand = "open-in-browser" | "copy-entry" | "exclude-entry";
 
 /** An action of a list of openActions. */
 export interface PaletteAction<E> {
@@ -369,6 +369,8 @@ const RUN: Record<Commands<typeof PALETTE>, () => void> = {
   "show-actions": toggleActions,
   "mark-entry": markEntry,
   "mark-all-entries": markAllEntries,
+  "open-in-browser": () =>
+    runAction(shown.actions.find((a) => a.command === "open-in-browser")),
   "copy-entry": () =>
     runAction(shown.actions.find((a) => a.command === "copy-entry")),
   "exclude-entry": () =>

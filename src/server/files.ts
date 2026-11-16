@@ -69,16 +69,19 @@ export async function checkFiles(
 
 /**
  * POST /api/files/open `{machine, path}`: opens the file or folder at the
- * full path with config.yaml's file-opener. A folder is the agent's working
+ * full path with config.yaml's file-opener, or with `browser: true` with
+ * `browser`, the desktop's default browser. A folder is the agent's working
  * directory, which o offers last. A command line gets a remote machine's
  * file as /ssh:<SSH target>:<path>, which Emacs reads through TRAMP. The
- * desktop's opener, such as xdg-open, opens only this machine's files.
+ * desktop's opener, such as xdg-open, and its browser open only this
+ * machine's files.
  */
 export async function openFile(
   req: Request,
   store: Store,
   targets: Target[],
   opener: string[] | undefined,
+  browser: string[] | undefined,
 ): Promise<Response> {
   const { openFiles, fileOpener } = store.getConfig();
   if (!openFiles) return errorResponse(409, "config.yaml turns open-files off");
@@ -89,9 +92,14 @@ export async function openFile(
   if (typeof path !== "string" || !path.startsWith("/")) {
     return errorResponse(400, "send {machine, path} with a full path");
   }
-  const desktop = fileOpener === "desktop";
+  const inBrowser = body.browser === true;
+  const desktop = inBrowser || fileOpener === "desktop";
   // Each takes the file as its last argument.
-  const command = desktop ? opener : editorCommand(fileOpener);
+  const command = inBrowser
+    ? browser
+    : desktop
+      ? opener
+      : editorCommand(fileOpener);
   if (!command) return errorResponse(409, "the server has no opener for files");
   if (desktop && target.ssh)
     return errorResponse(
