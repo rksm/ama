@@ -114,10 +114,11 @@ block-viewer: desktop
 open-links: browser
 
 # Whether each browser tab keeps the overview's filters, sort, grouping,
-# search, and collapsed groups for itself: true or false. With true, the
-# overview without a query in its URL, as after "All agents" on a
-# conversation page, shows its tab's view, and a new tab starts from the view
-# that any tab saved last. With false, it always shows that, without a search.
+# search, collapsed groups, and compact switch for itself: true or false.
+# With true, the overview without a query in its URL, as after "All agents"
+# on a conversation page, shows its tab's view, and a new tab starts from the
+# view that any tab saved last. With false, it always shows that, without a
+# search.
 filters-per-tab: true
 
 # Whether the agent panel's text fields have Emacs's mark: true or false.

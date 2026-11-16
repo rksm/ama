@@ -452,7 +452,7 @@ test("C-x n s narrows to the selected row's workspace, and C-x n w widens", asyn
   expect(await agentPanes()).toHaveLength(4);
 });
 
-test("a tab keeps its own filters and folds at /, a new tab starts from those saved last, without their search, and filters-per-tab: false turns that off", async () => {
+test("a tab keeps its own filters, folds, and compact switch at /, a new tab starts from those saved last, without their search, and filters-per-tab: false turns that off", async () => {
   const goTo = (url: string) => cdp("Page.navigate", { url });
   /** Shows a view and waits until the tab saved it. */
   const show = async (query: string) => {
@@ -470,12 +470,14 @@ test("a tab keeps its own filters and folds at /, a new tab starts from those sa
   };
   const otherTabSaved = (more = "") =>
     `localStorage.setItem("herdr-dashboard-view", JSON.stringify({ statuses: ["working"], sort: "status", collapsed: ["other"]${more} }))`;
-  const tabFolds = `sessionStorage.setItem("herdr-dashboard-tab-collapsed", '["mine"]')`;
+  const tabFolds = `sessionStorage.setItem("herdr-dashboard-tab-collapsed", '["mine"]'); sessionStorage.setItem("herdr-dashboard-tab-compact", "true")`;
   /** The folds that the page shows, as it saved them. */
   const folds = () =>
     js<string[]>(
       `JSON.parse(localStorage.getItem("herdr-dashboard-view")).collapsed`,
     );
+  const compact = () =>
+    js<boolean>(`document.body.classList.contains("compact")`);
 
   await show("show=done&search=zzz");
   // "/", as from a conversation page's "All agents".
@@ -484,11 +486,13 @@ test("a tab keeps its own filters and folds at /, a new tab starts from those sa
   await until(`location.search === "?show=done&search=zzz"`);
   expect(await js<string>(`document.getElementById("q").value`)).toBe("zzz");
   expect(await folds()).toEqual(["mine"]);
+  expect(await compact()).toBe(true);
   // A new tab has no sessionStorage of its own.
   await away(`sessionStorage.clear(); ${otherTabSaved()}`);
   await goTo(base);
   await until(`location.search === "?status=working&sort=status"`);
   expect(await folds()).toEqual(["other"]);
+  expect(await compact()).toBe(false);
   // With filters-per-tab: false, as the page saw it last, "/" takes the
   // saved filters and folds in a tab with its own too.
   await show("show=done&search=zzz");
@@ -496,6 +500,7 @@ test("a tab keeps its own filters and folds at /, a new tab starts from those sa
   await goTo(base);
   await until(`location.search === "?status=working&sort=status"`);
   expect(await folds()).toEqual(["other"]);
+  expect(await compact()).toBe(false);
 });
 
 test("a tab saves only the settings it changed, so an older tab keeps another tab's theme and hidden warnings", async () => {
