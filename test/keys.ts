@@ -1554,6 +1554,24 @@ test("S u marks an agent unread, t r shows only the unread agents, and t c shows
       `document.querySelector('${rowOf(pane.blocked)} .line').getBoundingClientRect().height`,
     ),
   ).toBeLessThan(30);
+  // A compact workspace header: one line without this machine's name, and
+  // a count per status.
+  const header = `#rows tr.group.compact[data-group="${await js<string>(`document.querySelector('${rowOf(pane.blocked)}').dataset.group`)}"]`;
+  expect(
+    await js<string>(
+      `document.querySelector('${header} .group-toggle').textContent`,
+    ),
+  ).not.toContain(" · ");
+  expect(
+    await js<number>(
+      `document.querySelectorAll('${header} .counts .count').length`,
+    ),
+  ).toBeGreaterThan(0);
+  expect(
+    await js<number>(
+      `document.querySelector('${header} .head').getBoundingClientRect().height`,
+    ),
+  ).toBeLessThan(40);
   await press("t c");
   await until(`!document.querySelector("#rows tr.compact")`);
 });
