@@ -652,6 +652,57 @@ function paragraphStart(value: string, index: number): number {
 }
 
 /**
+ * One character on from the index, or back with a step of -1. The two code
+ * units of a character such as an emoji move as one.
+ */
+function charMove(value: string, index: number, step: 1 | -1): number {
+  let i = Math.min(Math.max(index + step, 0), value.length);
+  const low = value.charCodeAt(i);
+  if (low >= 0xdc00 && low <= 0xdfff) i += step;
+  return i;
+}
+
+/**
+ * Where sentences end in the text: after ".", "?", or "!" and any closing
+ * quotes or brackets, before a space or the text's end. One space after the
+ * period is enough, unlike Emacs's default.
+ */
+function sentenceEnds(text: string): number[] {
+  return [...text.matchAll(/[.?!][)\]"'”’]*(?=\s|$)/g)].map(
+    (found) => found.index + found[0].length,
+  );
+}
+
+/**
+ * The end of the sentence after the index, where Emacs's M-e stops. A
+ * paragraph's end ends its last sentence.
+ */
+function sentenceEnd(value: string, index: number): number {
+  let i = index;
+  while (i < value.length && /\s/.test(value[i] ?? "")) i++;
+  const end = paragraphEnd(value, i);
+  const [first] = sentenceEnds(value.slice(i, end));
+  return first === undefined ? end : i + first;
+}
+
+/**
+ * The start of the sentence before the index, where Emacs's M-a stops. A
+ * paragraph's start starts its first sentence.
+ */
+function sentenceStart(value: string, index: number): number {
+  let i = index;
+  while (i > 0 && /\s/.test(value[i - 1] ?? "")) i--;
+  const start = paragraphStart(value, i);
+  let to = start;
+  for (const end of sentenceEnds(value.slice(start, i))) {
+    let next = start + end;
+    while (next < i && /\s/.test(value[next] ?? "")) next++;
+    if (next < i) to = next;
+  }
+  return to;
+}
+
+/**
  * The last kill. Kills in a row add up, as in Emacs, so C-k C-k takes a
  * whole line. A kill adds to the last one when it starts where that one did
  * and the text is as that one left it.
@@ -736,8 +787,24 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
   "end-of-line": onMove((at) => lineEnd(at.value, at.end)),
   "next-line": onMove((at) => lineMove(at, "forward")),
   "previous-line": onMove((at) => lineMove(at, "backward")),
+  "forward-char": onMove((at) => charMove(at.value, at.end, 1)),
+  "backward-char": onMove((at) => charMove(at.value, at.start, -1)),
   "forward-word": onMove((at) => wordEnd(at.value, at.end)),
   "backward-word": onMove((at) => wordStart(at.value, at.start)),
+  "forward-sentence": onMove((at) => sentenceEnd(at.value, at.end)),
+  "backward-sentence": onMove((at) => sentenceStart(at.value, at.start)),
+  // At a paragraph's start or end, they go on to the previous or the next
+  // one, as in Emacs.
+  "forward-paragraph": onMove(({ value, end }) => {
+    const to = paragraphEnd(value, end);
+    return to === end && end < value.length ? paragraphEnd(value, end + 1) : to;
+  }),
+  "backward-paragraph": onMove(({ value, start }) => {
+    const to = paragraphStart(value, start);
+    return to === start && start > 0 ? paragraphStart(value, start - 1) : to;
+  }),
+  "beginning-of-buffer": onMove(() => 0),
+  "end-of-buffer": onMove((at) => at.value.length),
   // With selected text, it deletes that, as the Delete key does.
   "delete-char": onCursor(() => document.execCommand("forwardDelete")),
   // At the end of a line, it kills the line break.
@@ -1064,28 +1131,16 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
   // after the page's keys, so a key that the page took stays with it, as →
   // on Copilot's suggestion.
   const markMoves: Record<string, () => unknown> = {
-    "←": onMove((at) => Math.max(at.start - 1, 0)),
-    "→": onMove((at) => Math.min(at.end + 1, at.value.length)),
+    "←": editing["backward-char"],
+    "→": editing["forward-char"],
     "↑": editing["previous-line"],
     "↓": editing["next-line"],
     Home: editing["beginning-of-line"],
     End: editing["end-of-line"],
     "C-←": editing["backward-word"],
     "C-→": editing["forward-word"],
-    // By paragraphs, as Emacs's C-↑ and C-↓. At a paragraph's start or end,
-    // they go on to the previous or the next one.
-    "C-↑": onMove(({ value, start }) => {
-      const to = paragraphStart(value, start);
-      return to === start && start > 0 ? paragraphStart(value, start - 1) : to;
-    }),
-    "C-↓": onMove(({ value, start }) => {
-      const to = paragraphEnd(value, start);
-      return to === start && start < value.length
-        ? paragraphEnd(value, start + 1)
-        : to;
-    }),
-    "C-Home": onMove(() => 0),
-    "C-End": onMove((at) => at.value.length),
+    "C-Home": editing["beginning-of-buffer"],
+    "C-End": editing["end-of-buffer"],
   };
   document.addEventListener("keydown", (e) => {
     const move = markMoves[keyName(e, true) ?? ""];
