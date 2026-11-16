@@ -257,11 +257,13 @@ try {
   // Storage is unavailable: use the defaults.
 }
 /**
- * The sessionStorage key of the tab's last query. With filters-per-tab, each
- * tab keeps its own filters, so "/", as from a conversation page's "All
- * agents", shows the tab's view, not the one that another tab saved last.
+ * The sessionStorage keys of the tab's last query and collapsed groups. With
+ * filters-per-tab, each tab keeps its own filters and folds, so "/", as from
+ * a conversation page's "All agents", shows the tab's view, not the one that
+ * another tab saved last.
  */
 const TAB_QUERY = "herdr-dashboard-tab-query";
+const TAB_COLLAPSED = "herdr-dashboard-tab-collapsed";
 
 // A URL with a query names the whole view, so a bookmark shows what it
 // showed. A URL without one shows the filters that any tab saved last,
@@ -269,9 +271,15 @@ const TAB_QUERY = "herdr-dashboard-tab-query";
 // show its own last view.
 let query = location.search.slice(1);
 try {
-  if (view.filtersPerTab) query ||= sessionStorage.getItem(TAB_QUERY) ?? "";
+  if (view.filtersPerTab) {
+    query ||= sessionStorage.getItem(TAB_QUERY) ?? "";
+    const collapsed = JSON.parse(
+      sessionStorage.getItem(TAB_COLLAPSED) ?? "null",
+    );
+    if (Array.isArray(collapsed)) view.collapsed = collapsed;
+  }
 } catch {
-  // Storage is unavailable: the saved filters.
+  // Storage is unavailable: the saved filters and folds.
 }
 const urlParams = new URLSearchParams(query);
 if (urlParams.size) {
@@ -290,6 +298,7 @@ function save(): void {
   try {
     localStorage.setItem(SAVED_VIEW, JSON.stringify(saved));
     sessionStorage.setItem(TAB_QUERY, query);
+    sessionStorage.setItem(TAB_COLLAPSED, JSON.stringify(view.collapsed));
   } catch {
     // Storage is unavailable: the settings last until the page reloads.
   }

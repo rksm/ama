@@ -434,7 +434,7 @@ test("C-x n s narrows to the selected row's workspace, and C-x n w widens", asyn
   expect(await agentPanes()).toHaveLength(4);
 });
 
-test("a tab keeps its own filters at /, a new tab starts from the filters saved last, without their search, and filters-per-tab: false turns that off", async () => {
+test("a tab keeps its own filters and folds at /, a new tab starts from those saved last, without their search, and filters-per-tab: false turns that off", async () => {
   const goTo = (url: string) => cdp("Page.navigate", { url });
   /** Shows a view and waits until the tab saved it. */
   const show = async (query: string) => {
@@ -451,24 +451,33 @@ test("a tab keeps its own filters at /, a new tab starts from the filters saved 
     await js(script);
   };
   const otherTabSaved = (more = "") =>
-    `localStorage.setItem("herdr-dashboard-view", JSON.stringify({ statuses: ["working"], sort: "status"${more} }))`;
+    `localStorage.setItem("herdr-dashboard-view", JSON.stringify({ statuses: ["working"], sort: "status", collapsed: ["other"]${more} }))`;
+  const tabFolds = `sessionStorage.setItem("herdr-dashboard-tab-collapsed", '["mine"]')`;
+  /** The folds that the page shows, as it saved them. */
+  const folds = () =>
+    js<string[]>(
+      `JSON.parse(localStorage.getItem("herdr-dashboard-view")).collapsed`,
+    );
 
   await show("show=done&search=zzz");
   // "/", as from a conversation page's "All agents".
-  await away(otherTabSaved());
+  await away(`${tabFolds}; ${otherTabSaved()}`);
   await goTo(base);
   await until(`location.search === "?show=done&search=zzz"`);
   expect(await js<string>(`document.getElementById("q").value`)).toBe("zzz");
+  expect(await folds()).toEqual(["mine"]);
   // A new tab has no sessionStorage of its own.
   await away(`sessionStorage.clear(); ${otherTabSaved()}`);
   await goTo(base);
   await until(`location.search === "?status=working&sort=status"`);
+  expect(await folds()).toEqual(["other"]);
   // With filters-per-tab: false, as the page saw it last, "/" takes the
-  // saved filters in a tab with its own too.
+  // saved filters and folds in a tab with its own too.
   await show("show=done&search=zzz");
-  await away(otherTabSaved(", filtersPerTab: false"));
+  await away(`${tabFolds}; ${otherTabSaved(", filtersPerTab: false")}`);
   await goTo(base);
   await until(`location.search === "?status=working&sort=status"`);
+  expect(await folds()).toEqual(["other"]);
 });
 
 test("C-x k closes the tab, also from a text field, and says so when the browser keeps it open", async () => {
