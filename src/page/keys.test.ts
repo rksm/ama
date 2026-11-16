@@ -239,9 +239,12 @@ describe("lookup", () => {
     expect(lookup(OVERVIEW, [], "C-↑", LIST)).toMatchObject({
       command: "previous-group",
     });
-    // Text fields and the panel keep Ctrl+arrow's own moves.
+    // Text fields outside the panel keep Ctrl+arrow's own moves. In the
+    // panel, they move by paragraphs.
     expect(lookup(OVERVIEW, [], "C-↓", TEXT)).toEqual({ type: "unbound" });
-    expect(lookup(OVERVIEW, [], "C-↑", PANEL)).toEqual({ type: "unbound" });
+    expect(lookup(OVERVIEW, [], "C-↑", PANEL)).toMatchObject({
+      command: "backward-paragraph",
+    });
     expect(lookup(OVERVIEW, [], "n", TEXT)).toEqual({ type: "unbound" });
     // In the panel, → puts in Copilot's suggestion. Without one, the command
     // leaves → to the box, which moves the cursor (keyboard.ts).

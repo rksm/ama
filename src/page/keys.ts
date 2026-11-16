@@ -328,8 +328,48 @@ export const EDITING = {
       label: "Move to the previous line",
       keys: ["C-p"],
     },
+    {
+      name: "forward-char",
+      label: "Move forward one character",
+      keys: ["C-f"],
+    },
+    {
+      name: "backward-char",
+      label: "Move back one character",
+      keys: ["C-b"],
+    },
     { name: "forward-word", label: "Move forward one word", keys: ["M-f"] },
     { name: "backward-word", label: "Move back one word", keys: ["M-b"] },
+    {
+      name: "forward-sentence",
+      label: "Move to the end of the sentence",
+      keys: ["M-e"],
+    },
+    {
+      name: "backward-sentence",
+      label: "Move to the start of the sentence",
+      keys: ["M-a"],
+    },
+    {
+      name: "forward-paragraph",
+      label: "Move to the end of the paragraph",
+      keys: ["C-↓"],
+    },
+    {
+      name: "backward-paragraph",
+      label: "Move to the start of the paragraph",
+      keys: ["C-↑"],
+    },
+    {
+      name: "beginning-of-buffer",
+      label: "Move to the start of the text",
+      keys: ["M-<"],
+    },
+    {
+      name: "end-of-buffer",
+      label: "Move to the end of the text",
+      keys: ["M->"],
+    },
     { name: "delete-char", label: "Delete the next character", keys: ["C-d"] },
     { name: "kill-line", label: "Kill to the end of the line", keys: ["C-k"] },
     { name: "kill-word", label: "Kill to the end of the word", keys: ["M-d"] },

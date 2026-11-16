@@ -909,8 +909,43 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   ]);
   expect(await selections(14, "M-h", 1)).toEqual([[15, 24]]);
   expect(await selections(2, "M-h", 1)).toEqual([[0, 13]]);
+  // C-f and C-b move by characters, M-> and M-< to the end and the start
+  // of the text, and C-↓ and C-↑ by paragraphs.
+  const moves = async (start: number, keys: string[]) => {
+    await at(start);
+    const seen: number[][] = [];
+    for (const key of keys) {
+      await press(key);
+      seen.push(await selection());
+    }
+    return seen.map(([start, end]) => (start === end ? start : -1));
+  };
+  expect(await moves(0, ["C-f", "C-b", "C-b", "M->", "M-<"])).toEqual([
+    1, 0, 0, 29, 0,
+  ]);
+  expect(
+    await moves(0, ["C-<down>", "C-<down>", "C-<down>", "C-<down>"]),
+  ).toEqual([13, 24, 29, 29]);
+  expect(await moves(29, ["C-<up>", "C-<up>", "C-<up>", "C-<up>"])).toEqual([
+    26, 15, 0, 0,
+  ]);
   // With selected text, C-x would cut, so this selects all by script.
   await at(0, 29);
+  await press("C-d");
+  expect(await value()).toBe("");
+  // M-e and M-a move to the end and the start of a sentence, also across
+  // lines and paragraphs. C-f and C-b move over an emoji as one character.
+  await js(
+    `document.execCommand("insertText", false, ${JSON.stringify("One two. Three? Four\nfive.\n\nSix 😀.")})`,
+  );
+  expect(await moves(0, ["M-e", "M-e", "M-e", "M-e", "M-e"])).toEqual([
+    8, 15, 26, 35, 35,
+  ]);
+  expect(await moves(35, ["M-a", "M-a", "M-a", "M-a", "M-a"])).toEqual([
+    28, 16, 9, 0, 0,
+  ]);
+  expect(await moves(32, ["C-f", "C-b"])).toEqual([34, 32]);
+  await at(0, 35);
   await press("C-d");
   expect(await value()).toBe("");
   // C-w kills the selected text and M-w copies it, and C-y inserts it. A
