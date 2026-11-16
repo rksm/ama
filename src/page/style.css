@@ -1480,3 +1480,77 @@ footer {
     background-image: none;
   }
 }
+
+/* The compact view: one line per agent, in one cell over the whole row. A
+   dot shows the status. The name takes what it needs, up to half the line,
+   and the work the rest; each ends with an ellipsis. */
+body.compact thead {
+  display: none;
+}
+body.compact .ws-line {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+tr.agent.compact > td {
+  padding: 4px 10px;
+}
+tr.compact .line {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 10px;
+  white-space: nowrap;
+}
+tr.compact .line a.work {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+tr.compact .line .who {
+  flex: 0 1 auto;
+  max-width: 50%;
+  font-weight: 600;
+}
+tr.compact .line .what {
+  flex: 1 1 0;
+}
+tr.compact .line .who,
+tr.compact .line .what {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The dot shows the status, so an unread agent's mark is its name's color. */
+tr.compact.unread .line .who {
+  color: var(--accent);
+}
+tr.compact.unread .line .what {
+  font-weight: 600;
+}
+tr.compact .line .age {
+  color: var(--muted);
+  font-size: 12px;
+  text-align: right;
+}
+tr.compact .line .dot {
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: currentColor;
+  cursor: pointer;
+  align-self: center;
+}
+@media (max-width: 1050px) {
+  tr.agent.compact {
+    padding: 0;
+  }
+  tr.agent.compact > td {
+    padding: 8px 12px;
+  }
+  tr.agent.compact > td::before {
+    content: none;
+  }
+}

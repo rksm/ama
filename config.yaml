@@ -319,6 +319,7 @@ keys:
     chip-unsummarized: [t u]
     chip-silenced: [t s]
     unread-only: [t r]
+    compact: [t c]
     filter-label: [t l]
     search: [/, C-s]
     recently-closed: []

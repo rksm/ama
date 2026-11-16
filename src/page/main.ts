@@ -28,6 +28,7 @@ import {
   findMachine,
   findWorkspace,
   type Group,
+  isUnread,
   labelError,
   MANUAL_STATUSES,
   NO_LABEL,
@@ -231,6 +232,8 @@ interface View extends Filters {
   filtersPerTab: boolean;
   /** config.yaml's completion section, as the server last sent it. Kept here for the conversation page (see savedCompletion). */
   completion: CompletionSettings;
+  /** One line per agent row, for small screens and long lists. */
+  compact: boolean;
   /** config.yaml's emacs-selection, as the server last sent it. Kept here for every page with a panel (see savedEmacsSelection). */
   emacsSelection: boolean;
 }
@@ -247,6 +250,7 @@ const DEFAULTS: View = {
   openLinks: "browser",
   filtersPerTab: true,
   completion: DEFAULT_COMPLETION,
+  compact: false,
   emacsSelection: false,
 };
 let view: View = { ...DEFAULTS };
@@ -415,6 +419,19 @@ function rowHtml(row: Row, group: string): string {
   // N and P jump between the agents that wait for Robert: those of the preset "Needs you".
   const you: readonly Status[] = PRESETS.you;
   const waiting = you.includes(row.status) ? " data-waiting" : "";
+  // The compact row: a dot in the status's color, the name and the work in
+  // one link to the conversation, and the age.
+  if (view.compact) {
+    const name = byWorkspace
+      ? row.agent.tabLabel || herdr.pane_id
+      : `${row.workspaceLabel}${row.agent.tabLabel ? ` · ${row.agent.tabLabel}` : ""}`;
+    const label = STATUS[row.status].label;
+    const ago =
+      row.date === null
+        ? ""
+        : `<span title="${esc(when(row.date))}">${age(row.date, Date.now()).replace(" ago", "").replace("just now", "now")}</span>`;
+    return `<tr class="${classes} compact${isUnread(row.agent) ? " unread" : ""}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}><td colspan="${columnCount()}"><div class="line"><button type="button" class="dot s-${row.status}" title="${label}. Set the status by hand, until the next summary." aria-label="${label}" popovertarget="status-menu" data-act="status" ${ids}></button>${workLink(conversationUrl(row), `<span class="who">${esc(name)}</span><span class="what">${work}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${ago}</span></div></td></tr>`;
+  }
   return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}>
     <td data-label="Status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" popovertarget="status-menu" data-act="status" ${ids}>${STATUS[row.status].label}</button>${herdrTag(row.agent)}${row.agent.manualStatus && !row.agent.silenced ? setByHand("The next summary replaces it") : ""}${cleaning}${progressMark(progress)}${labels}</td>
     ${byWorkspace ? "" : `<td data-label="Workspace">${esc(row.workspaceLabel)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}${tab}${folder}</td>`}
@@ -747,6 +764,8 @@ function render(animate = false): void {
   byId<HTMLSelectElement>("theme").value = view.theme;
   byId<HTMLInputElement>("hideStale").checked = view.hideStale;
   byId<HTMLInputElement>("unreadOnly").checked = view.unreadOnly;
+  byId<HTMLInputElement>("compact").checked = view.compact;
+  document.body.classList.toggle("compact", view.compact);
   byId("unreadCount").textContent = String(countUnread(table.rows));
   byId<HTMLInputElement>("showSubAgents").checked = settings.showSubAgents;
   byId<HTMLInputElement>("autoSummaries").checked = settings.autoSummaries;
@@ -881,6 +900,10 @@ byId<HTMLSelectElement>("theme").addEventListener("change", (e) => {
 });
 byId<HTMLInputElement>("hideStale").addEventListener("change", (e) => {
   view.hideStale = (e.target as HTMLInputElement).checked;
+  render();
+});
+byId<HTMLInputElement>("compact").addEventListener("change", (e) => {
+  view.compact = (e.target as HTMLInputElement).checked;
   render();
 });
 byId<HTMLInputElement>("unreadOnly").addEventListener("change", (e) => {
@@ -1742,6 +1765,10 @@ const RUN: Run<typeof OVERVIEW> = {
   "chip-silenced": (solo) => toggleChip("silenced", solo),
   "unread-only": () => {
     view.unreadOnly = !view.unreadOnly;
+    render();
+  },
+  compact: () => {
+    view.compact = !view.compact;
     render();
   },
   "filter-label": () => filterByLabel(),

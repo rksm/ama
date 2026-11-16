@@ -1489,7 +1489,7 @@ test("a group header shows Herdr's blocked and working in badges, and its counts
   await until(`!document.querySelector('${backend} .tag.working')`);
 });
 
-test("S u marks an agent unread, and t r shows only the unread agents", async () => {
+test("S u marks an agent unread, t r shows only the unread agents, and t c shows them in one line each", async () => {
   const unread = `${rowOf(pane.idle)} .tag.unread`;
   // Earlier tests may leave an agent unread. f focuses it in Herdr, which marks it read.
   // S u must wait for that focus: a focus that lands after the mark marks the agent read again.
@@ -1527,6 +1527,30 @@ test("S u marks an agent unread, and t r shows only the unread agents", async ()
   await until(
     `document.querySelectorAll('#rows tr[data-key^="agent "]').length === 4`,
   );
+
+  // Compact rows keep their keys, links, and the unread mark.
+  await press("t c");
+  await until(
+    `document.querySelectorAll('#rows tr.agent.compact').length === 4`,
+  );
+  expect(
+    await js<boolean>(
+      `document.querySelector('${rowOf(pane.idle)}').matches(".unread") && !document.querySelector('${rowOf(pane.blocked)}').matches(".unread")`,
+    ),
+  ).toBe(true);
+  await press("n");
+  expect(
+    await js<boolean>(
+      `!!document.querySelector(".selected")?.matches("tr.compact")`,
+    ),
+  ).toBe(true);
+  expect(
+    await js<number>(
+      `document.querySelector('${rowOf(pane.blocked)} .line').getBoundingClientRect().height`,
+    ),
+  ).toBeLessThan(30);
+  await press("t c");
+  await until(`!document.querySelector("#rows tr.compact")`);
 });
 
 test("S d sets an agent's status, S s on a workspace header silences its agents, t s shows them, and Unsilence all brings them back", async () => {
