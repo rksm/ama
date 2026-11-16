@@ -137,7 +137,7 @@ export interface Config {
   };
   /** The word list and Copilot's suggestions in the prompt box of the agent panel (see src/page/completion.ts and copilot.ts). */
   completion: CompletionSettings;
-  /** The keys section: for each page and the palette, the commands that it rebinds. The others keep their keys. */
+  /** The keys section: for each page and the palette, the commands that it rebinds, with those of keys.general that it has. The others keep their keys. */
   keys: Record<KeySection, KeyConfig>;
   /** The command that runs after each focus (see actions.ts). Empty for none. */
   focusHook: string[];
@@ -598,58 +598,88 @@ function parseAgentCommands(
 
 /**
  * The keys section: per page and for the palette, each command's list of
- * key sequences. A command that the section leaves out keeps its keys, and
- * [] unbinds it. The section's table with these keys must pass keyProblems.
+ * key sequences. The general section binds a command on each page that has
+ * it, and the palette, and a page's own section overrides it there. A
+ * command that neither names keeps its keys, and [] unbinds it. Each page's
+ * table with its keys must pass keyProblems.
  */
 function parseKeys(value: unknown, problems: string[]): Config["keys"] {
   const keys = { ...DEFAULT_CONFIG.keys };
   if (value === null) return keys;
   if (typeof value !== "object" || Array.isArray(value)) {
     problems.push(
-      `keys must hold a section per page and one for the palette: ${Object.keys(TABLES).join(", ")}`,
+      `keys must hold a section for all pages, one per page, and one for the palette: general, ${Object.keys(TABLES).join(", ")}`,
     );
     return keys;
   }
-  for (const [section, commands] of Object.entries(value)) {
-    if (!Object.hasOwn(TABLES, section)) {
+  const sections = value as Record<string, unknown>;
+  for (const section of Object.keys(sections)) {
+    if (section !== "general" && !Object.hasOwn(TABLES, section))
       problems.push(`unknown section "keys.${section}"`);
-      continue;
-    }
-    const table: Table = TABLES[section as KeySection];
-    if (commands === null) continue;
-    if (typeof commands !== "object" || Array.isArray(commands)) {
-      problems.push(
-        `keys.${section} must map commands to keys, such as next-row: [n, C-n]`,
-      );
-      continue;
-    }
-    const names = table.flatMap((s) => s.commands.map((c) => c.name));
-    const bound: KeyConfig = {};
-    for (const [command, sequences] of Object.entries(commands)) {
-      const where = `keys.${section}.${command}`;
-      if (!names.includes(command)) {
-        problems.push(`unknown command "${where}"`);
-      } else if (
-        !Array.isArray(sequences) ||
-        !sequences.every((s) => typeof s === "string")
-      ) {
-        problems.push(
-          `${where} must be a list of keys, such as [n, C-n], or [] for none. Quote a key that YAML reads otherwise, such as "?" or "1"`,
-        );
-      } else {
-        const unknown = sequences.filter((s) => !isKeySequence(s));
-        if (unknown.length)
-          problems.push(
-            `${where}: no keydown is named ${unknown.map((s) => JSON.stringify(s)).join(", ")}`,
-          );
-        else bound[command] = sequences;
-      }
-    }
+  }
+  const namesOf = (table: Table) =>
+    table.flatMap((s) => s.commands.map((c) => c.name));
+  const general = parseCommands(
+    "general",
+    sections.general,
+    Object.values(TABLES).flatMap(namesOf),
+    problems,
+  );
+  for (const [section, table] of Object.entries(TABLES) as [
+    KeySection,
+    Table,
+  ][]) {
+    const names = namesOf(table);
+    const bound: KeyConfig = {
+      // A general command that the page lacks has no keys there.
+      ...Object.fromEntries(
+        Object.entries(general).filter(([command]) => names.includes(command)),
+      ),
+      ...parseCommands(section, sections[section], names, problems),
+    };
     for (const problem of keyProblems(withKeys(table, bound)))
       problems.push(`keys.${section}: ${problem}`);
-    keys[section as KeySection] = bound;
+    keys[section] = bound;
   }
   return keys;
+}
+
+/** The key sequences of the commands that one section of keys names. It may name only `names`. */
+function parseCommands(
+  section: string,
+  commands: unknown,
+  names: readonly string[],
+  problems: string[],
+): KeyConfig {
+  const bound: KeyConfig = {};
+  if (commands === null || commands === undefined) return bound;
+  if (typeof commands !== "object" || Array.isArray(commands)) {
+    problems.push(
+      `keys.${section} must map commands to keys, such as next-row: [n, C-n]`,
+    );
+    return bound;
+  }
+  for (const [command, sequences] of Object.entries(commands)) {
+    const where = `keys.${section}.${command}`;
+    if (!names.includes(command)) {
+      problems.push(`unknown command "${where}"`);
+    } else if (
+      !Array.isArray(sequences) ||
+      !sequences.every((s) => typeof s === "string")
+    ) {
+      problems.push(
+        `${where} must be a list of keys, such as [n, C-n], or [] for none. Quote a key that YAML reads otherwise, such as "?" or "1"`,
+      );
+    } else {
+      const unknown = sequences.filter((s) => !isKeySequence(s));
+      if (unknown.length)
+        problems.push(
+          `${where}: no keydown is named ${unknown.map((s) => JSON.stringify(s)).join(", ")}`,
+        );
+      else bound[command] = sequences;
+    }
+  }
+  return bound;
 }
 
 /**

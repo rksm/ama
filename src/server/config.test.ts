@@ -3,7 +3,7 @@ import { mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_SUMMARY_PROMPT } from "../ai/summary.ts";
-import { type KeySection, TABLES } from "../page/keys.ts";
+import { TABLES } from "../page/keys.ts";
 import {
   type Config,
   DEFAULT_CONFIG,
@@ -286,10 +286,32 @@ test("the keys section rebinds a page's commands and the palette's, and [] unbin
   });
 });
 
+test("keys.general binds a command on each page that has it, and a page's section overrides it", () => {
+  const text = [
+    "keys:",
+    "  general:",
+    "    help: [F1]",
+    "    next-row: [j]",
+    "    next-entry: [C-j]",
+    "  closed:",
+    "    help: [F2]",
+    "",
+  ].join("\n");
+  expect(parseConfig(text).keys).toEqual({
+    overview: { help: ["F1"], "next-row": ["j"] },
+    // The conversation page has no next-row.
+    conversation: { help: ["F1"] },
+    closed: { help: ["F2"], "next-row": ["j"] },
+    palette: { "next-entry": ["C-j"] },
+  });
+});
+
 test("a bad keys section is refused with each problem", () => {
   const text = [
     "keys:",
     "  sidebar: {}",
+    "  general:",
+    "    beam: [b]",
     "  constructor: {}",
     "  overview:",
     "    teleport: [j]",
@@ -316,6 +338,7 @@ test("a bad keys section is refused with each problem", () => {
     // A name that every object has is no page either.
     'unknown section "keys.constructor"',
     'unknown command "keys.overview.teleport"',
+    'unknown command "keys.general.beam"',
     "keys.overview.next-row must be a list of keys",
     // YAML reads an unquoted ? as a map.
     "keys.overview.help must be a list of keys",
@@ -336,13 +359,34 @@ test("the repo's config.yaml says the defaults, with every command of every page
   ).text();
   const config = parseConfig(text);
   expect({ ...config, keys: DEFAULT_CONFIG.keys }).toEqual(DEFAULT_CONFIG);
-  for (const [page, table] of Object.entries(TABLES)) {
-    // A command of the list and the panel, such as stop, is one entry.
-    const defaults = Object.fromEntries(
-      table.flatMap((s) => s.commands.map((c) => [c.name, c.keys])),
-    );
-    expect(config.keys[page as KeySection]).toEqual(defaults);
-  }
+  // Each section's default keys by command. A command of the list and the
+  // panel, such as stop, is one entry.
+  const defaults = Object.fromEntries(
+    Object.entries(TABLES).map(([section, table]) => [
+      section,
+      Object.fromEntries(
+        table.flatMap((s) => s.commands.map((c) => [c.name, c.keys])),
+      ),
+    ]),
+  );
+  expect<object>(config.keys).toEqual(defaults);
+  // keys.general lists each command that two or more sections have with the
+  // same keys, and the sections list only the others.
+  const keysOf = new Map<string, Set<string>>();
+  for (const commands of Object.values(defaults))
+    for (const [name, keys] of Object.entries(commands))
+      keysOf.set(name, (keysOf.get(name) ?? new Set()).add(String(keys)));
+  const shared = (name: string) =>
+    Object.values(defaults).filter((commands) => Object.hasOwn(commands, name))
+      .length > 1 && keysOf.get(name)?.size === 1;
+  const { general, ...sections } = (
+    Bun.YAML.parse(text) as { keys: Record<string, Record<string, unknown>> }
+  ).keys;
+  expect(Object.keys(general ?? {}).sort()).toEqual(
+    [...keysOf.keys()].filter(shared).sort(),
+  );
+  for (const commands of Object.values(sections))
+    expect(Object.keys(commands).filter(shared)).toEqual([]);
 });
 
 test("the watch applies each change, keeps the last good config on errors, and takes a missing file as the defaults until it shows up", async () => {
