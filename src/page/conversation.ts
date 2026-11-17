@@ -230,6 +230,7 @@ function receive(message: LiveMessage): void {
     }
     session = message.session;
     epoch++;
+    holdEditorFocus();
     entries.clear();
     opened.clear();
     container.replaceChildren();
@@ -684,6 +685,7 @@ let nodes = new Map<
 let runs = new Map<string, HTMLElement>();
 
 function render(): void {
+  holdEditorFocus();
   // A prompt shows the button for its image line, so that line's own
   // large block would be a second one.
   const imageLines = new Set(
@@ -1726,7 +1728,14 @@ function editRefusal(entry: { at: number; text: string }): string | null {
 function openEditor() {
   // A reconnect shows only the newest page, which may not hold the editor's
   // block: such an editor goes.
-  if (blockEditor && !blockEditor.box.isConnected) blockEditor = null;
+  // lessismore: its text goes too. Revisit when Robert edits entries that
+  // far up and loses an edit.
+  if (blockEditor && !blockEditor.box.isConnected) {
+    notice(
+      "The page loaded again without the edited entry, so its edit closed.",
+    );
+    blockEditor = null;
+  }
   if (blockEditor) {
     blockEditor.field.focus();
     return echo("The editor is open already");
@@ -1780,8 +1789,19 @@ function mountEditor(): void {
   const text = node.querySelector<HTMLElement>(":scope > .markdown");
   if (text) text.hidden = true;
   (text ?? node.lastElementChild)?.after(blockEditor.box);
-  // The old node took the focus along when it left the page.
-  if (document.activeElement === document.body) blockEditor.field.focus();
+  if (editorHadFocus) blockEditor.field.focus();
+  editorHadFocus = false;
+}
+
+/**
+ * Whether the editor's field had the focus before its block's node left
+ * the page, as on a reconnect: the old node takes the focus along, and the
+ * new one gives it back (mountEditor).
+ */
+let editorHadFocus = false;
+function holdEditorFocus(): void {
+  if (blockEditor && document.activeElement === blockEditor.field)
+    editorHadFocus = true;
 }
 
 /** Closes the block editor. Its block shows its text again and keeps the selection. */

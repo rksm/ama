@@ -130,6 +130,12 @@ describe("replaceText", () => {
     expect(replaceText('{"message":{"content":""}}', "", "Yo")).toBeNull();
   });
 
+  test("refuses a prompt whose system reminder holds its text more than once", () => {
+    const line =
+      '{"attachment":{"prompt":"use"},"rendered":[{"content":"The user sent: use"}]}';
+    expect(replaceText(line, "use", "NEW")).toBeNull();
+  });
+
   test("keeps a $ in the new text", () => {
     const line =
       '{"attachment":{"prompt":"old"},"rendered":[{"content":"<r>old</r>"}]}';
@@ -346,6 +352,7 @@ describe("writeEditedCopy", () => {
       model("t1", "user", "a1", "Run just test. Never skip just test."),
       model("t1", "user", "u1", "just test"),
       item("t1", "UserMessage", "i1", "just test"),
+      model("t1", "user", "u2", `Keep ${thread}`),
     ];
     const text = `${lines.join("\n")}\n`;
     await mkdir(join(home, ".codex/sessions/2026/11/15"), { recursive: true });
@@ -377,6 +384,40 @@ describe("writeEditedCopy", () => {
     );
     expect(copy[2].content[0].text).toBe("just check");
     expect(copy[3].item.content[0].text).toBe("just check");
+    // The thread ID changes in the ID fields, not in the text.
+    expect(copy[0].id).toBe(id);
+    expect(copy[4].content[0].text).toBe(`Keep ${thread}`);
+  });
+
+  test("Codex: refuses a prompt that the turn holds twice, as after a steer", async () => {
+    const thread = "01a1e91c-0000-7000-8000-000000000004";
+    const { meta, item, model } = codexLines(thread);
+    const lines = [
+      meta({}),
+      model("t1", "user", "u1", "go on"),
+      item("t1", "UserMessage", "i1", "go on"),
+      model("t1", "user", "u2", "go on"),
+      item("t1", "UserMessage", "i2", "go on"),
+    ];
+    const text = `${lines.join("\n")}\n`;
+    await mkdir(join(home, ".codex/sessions/2026/11/14"), { recursive: true });
+    await Bun.write(
+      join(
+        home,
+        `.codex/sessions/2026/11/14/rollout-2026-11-14T10-00-00-${thread}.jsonl`,
+      ),
+      text,
+    );
+    const agent: Agent = {
+      agent_session: { agent: "codex", kind: "id", value: thread },
+    };
+    await expect(
+      writeEditedCopy(agent, machine, {
+        at: offsets(text)[2] ?? 0,
+        n: 0,
+        text: "STOP",
+      }),
+    ).rejects.toBeInstanceOf(EditRefused);
   });
 
   test("a failed write leaves no copy and no part file behind", async () => {

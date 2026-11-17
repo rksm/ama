@@ -53,8 +53,8 @@ const screen = (name: string) =>
 function setup(
   patch: Partial<HerdrAgent>,
   screens: string[],
-  /** What Herdr says now, when the store is a poll behind. */
-  now: Partial<HerdrAgent> = {},
+  /** What Herdr says at each snapshot, and then at the last: the store can be a poll behind. */
+  now: Partial<HerdrAgent>[] = [],
 ) {
   const agent = {
     pane_id: "w1:p1",
@@ -82,6 +82,7 @@ function setup(
   let session: string | null = null;
   let asked: string | null = null;
   let read = 0;
+  let snapshots = 0;
   const client = {
     async readPane() {
       calls.push("read");
@@ -111,7 +112,10 @@ function setup(
     },
     async snapshot() {
       const reported = session && { ...agent.agent_session, value: session };
-      const current = { ...agent, ...now };
+      const current = {
+        ...agent,
+        ...now[Math.min(snapshots++, now.length - 1)],
+      };
       return {
         agents: [reported ? { ...current, agent_session: reported } : current],
       };
@@ -156,7 +160,7 @@ test("A Claude edit resumes the copy with /resume", async () => {
   expect(res.status).toBe(200);
   const { session } = await res.json();
   expect(session).not.toBe(CLAUDE);
-  expect(calls).toEqual(["read", `/resume ${session}`]);
+  expect(calls).toEqual(["read", "read", `/resume ${session}`]);
   const copy = await readFile(
     join(home, ".claude/projects/-work", `${session}.jsonl`),
     "utf8",
@@ -181,7 +185,13 @@ test("A Codex edit resumes the copy and reports it to Herdr", async () => {
   const res = await post({ at: await lineAt("codex", 3), n: 0, text: "Ok." });
   expect(res.status).toBe(200);
   const { session } = await res.json();
-  expect(calls).toEqual(["read", `/resume ${session}`, "read", "report codex"]);
+  expect(calls).toEqual([
+    "read",
+    "read",
+    `/resume ${session}`,
+    "read",
+    "report codex",
+  ]);
 });
 
 test("A Pi edit imports the copy and confirms Pi's question", async () => {
@@ -205,7 +215,13 @@ test("A Pi edit imports the copy and confirms Pi's question", async () => {
   expect(res.status).toBe(200);
   const { session } = await res.json();
   expect(dirname(session)).toBe(dirname(path));
-  expect(calls).toEqual(["read", `/import ${session}`, "read", "enter"]);
+  expect(calls).toEqual([
+    "read",
+    "read",
+    `/import ${session}`,
+    "read",
+    "enter",
+  ]);
 });
 
 test("An edit needs an idle agent, an empty prompt box, and an entry with text", async () => {
@@ -241,7 +257,7 @@ test("An edit needs an idle agent, an empty prompt box, and an entry with text",
 
 test("An edit asks Herdr whether the agent works, since the store can be a poll behind", async () => {
   const box = await screen("claude-box-cleared");
-  const { post, calls } = setup({}, [box], { agent_status: "working" });
+  const { post, calls } = setup({}, [box], [{ agent_status: "working" }]);
   const res = await post({ at: await lineAt("claude", 1), n: 0, text: "x" });
   expect(res.status).toBe(409);
   expect((await res.json()).error).toContain("the agent is working");
@@ -255,16 +271,31 @@ test("An edit names the session that the page showed, and Herdr must still repor
   const stale = await other.post({ session: "elsewhere", at, n: 0, text: "x" });
   expect(stale.status).toBe(409);
   // Robert resumed another conversation in the terminal since the last poll.
-  const moved = setup({}, [box], {
-    agent_session: {
-      agent: "claude",
-      kind: "id",
-      value: "2871addb-7e5a-406f-ba66-466cdae8c770",
-      source: "herdr:claude",
-    },
-  });
+  const moved = setup(
+    {},
+    [box],
+    [
+      {
+        agent_session: {
+          agent: "claude",
+          kind: "id",
+          value: "2871addb-7e5a-406f-ba66-466cdae8c770",
+          source: "herdr:claude",
+        },
+      },
+    ],
+  );
   const res = await moved.post({ at, n: 0, text: "x" });
   expect(res.status).toBe(409);
   expect((await res.json()).error).toContain("another conversation");
   expect([...other.calls, ...moved.calls]).toEqual([]);
+});
+
+test("An edit checks the agent again after the copy, since the agent can start a turn meanwhile", async () => {
+  const box = await screen("claude-box-cleared");
+  const { post, calls } = setup({}, [box], [{}, { agent_status: "working" }]);
+  const res = await post({ at: await lineAt("claude", 1), n: 0, text: "x" });
+  expect(res.status).toBe(409);
+  expect((await res.json()).error).toContain("the agent is working");
+  expect(calls).toEqual(["read"]);
 });

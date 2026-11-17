@@ -37,7 +37,7 @@ import type { Store } from "./state.ts";
 /** The longest text that an edit takes. */
 const MAX_TEXT = 1024 * 1024;
 
-/** Handles POST edit {at, n, text}. The caller has checked the request's Host and Origin. */
+/** Handles POST edit {session, at, n, text}. The caller has checked the request's Host and Origin. */
 export async function editConversation(
   req: Request,
   server: { timeout(req: Request, seconds: number): void },
@@ -80,19 +80,26 @@ export async function editConversation(
   server.timeout(req, 0);
   try {
     return await sendingTo(target, pane, async () => {
-      const now = await waitsForPrompt(
-        client,
-        target,
-        pane,
-        "edit its conversation",
-      );
-      // The page's entry names a place in the session that it showed.
-      if (now.agent_session?.value !== session)
-        throw new Changed(
-          "the agent runs another conversation now; edit it on its fresh page",
+      // The agent must wait for a prompt in the page's session, with an
+      // empty prompt box. The copy can take seconds, and the agent can start
+      // a turn by itself meanwhile, so the checks run again before the
+      // command. The screen of the last check tells Codex's notes apart.
+      const ready = async () => {
+        const now = await waitsForPrompt(
+          client,
+          target,
+          pane,
+          "edit its conversation",
         );
-      const before = await emptyBox(client, target, pane, program);
+        if (now.agent_session?.value !== session)
+          throw new Changed(
+            "the agent runs another conversation now; edit it on its fresh page",
+          );
+        return { now, screen: await emptyBox(client, target, pane, program) };
+      };
+      const { now } = await ready();
       const copy = await writeEditedCopy(now, target.ssh, { at, n, text });
+      const before = (await ready()).screen;
       if (program === "pi") {
         await client.promptAgent(target, pane, `/import ${quote(copy)}`);
         await confirmImport(client, target, pane, copy, timing);

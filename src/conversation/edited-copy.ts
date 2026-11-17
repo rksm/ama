@@ -50,7 +50,8 @@ export class EditRefused extends Error {}
  * its ends, which the parsers trim. So a text that the transcript keeps in a
  * wrapper, such as Claude's pasted content, cannot change. Claude keeps a
  * prompt that it got during a turn in attachment.prompt, and for the model
- * inside a system reminder in rendered[].content, which changes along. Pi
+ * inside a system reminder in rendered[].content, which changes along, and
+ * must hold the text once. Pi
  * signs a reply's text block: the signature goes, and Pi then sends the new
  * text without one.
  */
@@ -77,9 +78,15 @@ export function replaceText(
   const [holder, key] = found;
   holder[key] = text;
   delete holder.textSignature;
-  for (const rendered of json.rendered ?? [])
-    if (typeof rendered?.content === "string")
-      rendered.content = rendered.content.replaceAll(old, () => text);
+  // The reminder's own words can hold a short text too: each mirror must
+  // hold it once, at its place.
+  for (const rendered of json.rendered ?? []) {
+    const mirror = rendered?.content;
+    if (typeof mirror !== "string") continue;
+    const parts = mirror.split(old.trim());
+    if (parts.length !== 2) return null;
+    rendered.content = parts.join(text);
+  }
   return JSON.stringify(json);
 }
 
@@ -126,11 +133,12 @@ export async function writeEditedCopy(
   } else if (format === "codex") {
     target = `"$HOME/.codex/sessions/$(date +%Y/%m/%d/rollout-%Y-%m-%dT%H-%M-%S)-${id}.jsonl"`;
     // Each part's first line, its session_meta, names the part's thread.
-    // The copy keeps only the first one.
+    // The copy keeps only the first one. The thread IDs change in the ID
+    // fields only, such as id, session_id, and thread_id, not in the text.
     before = `set --
 for part in ${file.parts.map((p) => shellQuote(p.path)).join(" ")}; do
   thread=$(head -c ${ENTRY_BYTES} -- "$part" | head -n 1 | LC_ALL=C grep -o -E '"id":"[0-9a-f-]{36}"' | head -n 1 | cut -d '"' -f 4)
-  [ -z "$thread" ] || set -- "$@" -e "s/$thread/${id}/g"
+  [ -z "$thread" ] || set -- "$@" -e "s/\\"([a-z_]*id)\\":\\"$thread\\"/\\"\\1\\":\\"${id}\\"/g"
 done`;
     filter = `sed -E -e '1!{/^\\{"timestamp":"[^"]*",("ordinal":[0-9]+,)?"type":"session_meta"/d;}' "$@"`;
   } else {
@@ -237,6 +245,11 @@ async function codexTwins(
   if (!twins.length)
     throw new EditRefused(
       "Codex keeps no copy of this text for the model, so the edit would not reach it",
+    );
+  // A steer of the same text in the turn leaves no way to tell which is the prompt.
+  if (twins.length > 1)
+    throw new EditRefused(
+      "Codex's turn holds this prompt twice, so the dashboard cannot tell which to change",
     );
   return twins;
 }
