@@ -249,7 +249,7 @@ export async function load(url: string): Promise<void> {
 // ---------------------------------------------------------------------------
 // Keys
 
-const MODIFIER = { M: 1, C: 2, S: 8 }; // Alt, Ctrl, Shift
+const MODIFIER = { M: 1, C: 2, s: 4, S: 8 }; // Alt, Ctrl, Super, Shift
 
 /** Keys besides letters and digits, as [key, code, keyCode]. */
 const KEYS: Record<string, [string, string, number]> = {

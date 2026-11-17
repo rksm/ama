@@ -444,7 +444,7 @@ export const EDITING = {
     {
       name: "delete-backward-line",
       label: "Delete to the start of the line, or the line break before it",
-      keys: ["S-Backspace"],
+      keys: ["s-Backspace"],
     },
     { name: "kill-region", label: "Kill the selected text", keys: ["C-w"] },
     {
