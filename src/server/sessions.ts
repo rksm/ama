@@ -20,7 +20,7 @@ import { parseLines, runScript, type Ssh } from "../conversation/read.ts";
 import { errorMessage, shellQuote, type Target } from "../herdr/client.ts";
 import { type ActionClient, Changed, findAgent, sendingTo } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
-import { talk } from "./programs.ts";
+import { type Program, talk } from "./programs.ts";
 import { readScreen } from "./screen.ts";
 import type { AgentView, Store } from "./state.ts";
 
@@ -150,18 +150,7 @@ export async function resumeSession(
       return errorResponse(400, `${program} has no session ${id} in ${cwd}`);
     }
     return await sendingTo(target, pane, async () => {
-      // Herdr pastes a prompt after the text in the program's box, which
-      // would make the command a prompt to the model.
-      const before = await client.readPane(target, pane, "visible");
-      const screen = readScreen(program, before);
-      if (screen.kind !== "box") {
-        throw new Changed(`${program} shows no prompt box`);
-      }
-      if (screen.text) {
-        throw new Changed(
-          `the prompt box of ${program} holds text; send or clear it first`,
-        );
-      }
+      const before = await emptyBox(client, target, pane, program);
       await client.promptAgent(target, pane, `/resume ${id}`);
       if (program === "codex") {
         await codexResumed(client, target, pane, before, id, timing);
@@ -176,6 +165,27 @@ export async function resumeSession(
 }
 
 /**
+ * The program's screen, once it shows that its prompt box is empty. Herdr
+ * pastes a prompt after the text in the program's box, which would make a
+ * command such as /resume a prompt to the model.
+ */
+export async function emptyBox(
+  client: ActionClient,
+  target: Target,
+  pane: string,
+  program: Program,
+): Promise<string> {
+  const screen = await client.readPane(target, pane, "visible");
+  const box = readScreen(program, screen);
+  if (box.kind !== "box") throw new Changed(`${program} shows no prompt box`);
+  if (box.text)
+    throw new Changed(
+      `the prompt box of ${program} holds text; send or clear it first`,
+    );
+  return screen;
+}
+
+/**
  * Waits until Codex shows its prompt box after /resume, and throws when it
  * says that it found no such chat. Codex adds that note to its history, so
  * a note from an earlier try counts only when a new one shows.
@@ -184,7 +194,7 @@ export async function resumeSession(
  * makes that unlikely. Revisit when Herdr shows a session that the agent
  * does not run.
  */
-async function codexResumed(
+export async function codexResumed(
   client: ActionClient,
   target: Target,
   pane: string,
@@ -209,11 +219,11 @@ async function codexResumed(
 }
 
 /** Waits until Herdr reports the session as the agent's. */
-async function reported(
+export async function reported(
   client: ActionClient,
   target: Target,
   pane: string,
-  program: Resumer,
+  program: string,
   id: string,
   timing: Timing,
 ): Promise<void> {

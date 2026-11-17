@@ -1,0 +1,447 @@
+#+TITLE: Edit a past prompt or reply: design and live tests
+#+DATE: [2026-11-17 Tue]
+
+* The idea
+
+Transcripts only grow, so an edit never changes one: the agent goes on in a copy of its conversation that holds the new text.
+
+On the conversation page, =e= opens the selected prompt or reply in the block editor. =C-c C-c= saves: the server writes a copy of the agent's transcript under a new session ID, with the entry's text replaced, and the agent resumes the copy in its own tab. The model then reads the copy as its context, so it sees the new text. The old transcript stays as it was, and the program's own lists show it as another session. Where the page cannot edit, the editor is read-only, to copy from.
+
+* Decisions
+
+Robert decided on 2026-11-17:
+
+- Build the whole feature: the block editor on =e=, live tests for each harness, and the edit for each harness whose test passed. Rewind moves from =e= to =r=.
+- The agent goes on in the copy in its own tab, as Resume does, not in a new tab as Fork does.
+
+* How it works
+
+- The page :: =openEditor= in =src/page/conversation.ts= puts a text field in place of the block's text. The field's keys are those of the "editor" context: =save-edit= (=C-c C-c=) and =cancel-edit= (=ESC=, =C-c k=, =C-c C-k=), and the panel's Emacs keys, which now apply in the "text" context, the panel's and the editor's. The page refuses to save on a closed agent's or a subagent's page, for another program, on an entry that a rewind dropped, and on one before a compaction.
+- The route :: ~POST edit {at, n, text}~ (=src/server/edit-block.ts=) needs an idle agent with an empty prompt box, and holds the =sendingTo= lock while it writes the copy and types the resume.
+- The copy :: =writeEditedCopy= in =src/conversation/edited-copy.ts= runs one script on the agent's machine. It prints the transcript with the changed lines in place of the old ones, through a filter for each format, into the new file:
+  - Claude Code: =<new UUID>.jsonl= in the same project folder, and a copy of =~/.claude/file-history/<old ID>/= for "Restore code".
+  - Codex: one flat rollout of the whole chain, without the parts that a rewind dropped, under =~/.codex/sessions/<today>/=, with every thread ID of the chain replaced by a new UUIDv7. The =response_item= twin of the message changes too: for a reply the one with the item's ID, for a prompt the user message of the item's turn.
+  - Pi: =<time>_<new UUIDv7>.jsonl= next to the old file, with a new header that names the old file as =parentSession=.
+- The text :: the line's string fields =text=, =content=, and =prompt= that hold the entry's text, as the page shows it, get the new text in its place. So a wrapped text keeps its wrapper, such as Claude's system reminder around a prompt that came during a turn. A text that the transcript keeps in another form cannot change, and the route answers 409. A changed text block loses its =textSignature=, which only Pi writes.
+- The resume :: Claude Code and Codex get =/resume <id>=. The server reports a Codex session to Herdr itself. Pi gets =/import <path>=, and the server presses =RET= on Pi's question "Import session" once it names the copy and marks Yes. The route answers once Herdr reports the new session.
+
+* Limits
+
+- An edit of an entry before a compaction would change nothing that the model sees, so the page refuses it. So does an edit of an entry that a rewind dropped.
+- The old text stays in the copy's bookkeeping lines, such as Claude's =last-prompt= and =ai-title=, and in later replies that quote it. The copy takes the old conversation's title.
+- Claude's subagent transcripts and saved tool outputs stay in the old session's folder. The page of the copy lists no subagents from before the edit.
+- Only Codex rollouts of version 0.166 and later, whose prompts and replies are =item_completed= lines, can change.
+- Each edit copies the whole transcript, which can take a few seconds for one of hundreds of MB.
+
+* Live tests
+
+Three live tests on 2026-11-17 on storm, one for each harness, each in a throwaway Herdr session (Herdr 0.9.5), in a scratch git folder, with the program's config dir set to a copy. Each wrote copies by hand, changed a text in them, resumed a copy, and asked the model to quote the changed text. =src/conversation/fixtures/<harness>/edit.jsonl= hold some of their lines, and =src/server/fixtures/screens/pi-import.ansi= the screen of Pi's question.
+
+** Claude Code
+
+*** Summary
+
+Copy the transcript to =<new id>.jsonl= in the same project folder, change the text in the copy, and type =/resume <new id>= into the running agent. Claude Code loads the copy, Herdr's hook reports the new session at once, and the model sees the edited text. This worked for a typed prompt, a reply, a reply in a message that goes on to call a tool, the newest reply, a reply in a message with a signed thinking block, and a prompt absorbed during a turn. Nothing failed at the API.
+
+Two things need care beyond the text itself:
+- A prompt absorbed during a turn (a =queued_command= attachment) reaches the model through the line's =rendered= field, not =attachment.prompt=. Change both.
+- Claude keeps the backups for "Restore code" in =file-history/<session id>/=. Copy that folder to the new ID, or a later code rewind in the copy fails.
+
+*** Versions and setup
+
+- Claude Code 2.1.326 on Haiku 5.5 (=claude-haiku-5-5=), effort =medium=, with one turn at =max= to get a thinking block.
+- Herdr 0.9.5. Throwaway session =hd-editlive-claude-1056040=, one workspace, one pane of 119 by 40 cells.
+- Scratch git folder =/tmp/hd-editlive-claude/work=.
+- =CLAUDE_CONFIG_DIR=/tmp/hd-editlive-claude/config=, which held only:
+  - =.credentials.json=, copied from =~/.claude=
+  - =hooks/herdr-agent-state.sh=, copied from =~/.claude/hooks= (Herdr's hook, integration version 12)
+  - =settings.json= with the model and the hook on =SessionStart= (matcher =*=) and =UserPromptSubmit=, as in =~/.claude/settings.json=
+  - =.claude.json= with ~hasCompletedOnboarding~, a theme, and the trust flags of the scratch folder, so Claude asked nothing at start
+
+The commands, with =h= a wrapper that runs =herdr --session hd-editlive-claude-1056040= with all =HERDR_*= variables unset:
+
+#+begin_src sh
+h server &                                   # the throwaway Herdr server
+h workspace create --cwd /tmp/hd-editlive-claude/work
+h pane run w1:p1 "CLAUDE_CONFIG_DIR=/tmp/hd-editlive-claude/config claude --model haiku"
+h agent prompt w1:p1 "My favourite color is green. Reply with ..."
+h agent wait w1:p1 --until idle --until done --timeout 60000
+# ... write the edited copy (see below) ...
+h agent prompt w1:p1 "/resume <new id>"
+h agent list            # agent_session.value is now <new id>
+h agent prompt w1:p1 "Without using tools, quote verbatim ... my first message ..."
+h pane read w1:p1 --source visible
+#+end_src
+
+*** What the transcript holds
+
+Claude writes one line per content block. The lines that matter:
+
+| What                         | Line                                                                       | Where the text is                                                        |
+|------------------------------+----------------------------------------------------------------------------+--------------------------------------------------------------------------|
+| Typed prompt                 | ~type: "user"~, ~origin.kind: "human"~                                     | =message.content=, a string, or an array with ~{type: "text", text}~ blocks |
+| Reply or progress note       | ~type: "assistant"~, one text block                                        | =message.content[0].text=                                                |
+| Thinking                     | ~type: "assistant"~, same =message.id= as the reply line after it          | =message.content[0]=, ~thinking: ""~ and a =signature= of about 2,300 characters |
+| Tool call                    | ~type: "assistant"~, same =message.id= as the text line before it           | not edited                                                               |
+| Prompt absorbed during a turn | ~type: "attachment"~, ~attachment.type: "queued_command"~                  | =attachment.prompt= (the page) and =rendered[].content= (the model)      |
+
+The dashboard's entry =at= is the byte offset of such a line, and =n= is the index of the item within the line. Claude puts one block on each line, so =n= is 0 for a reply and a typed prompt. A fork's first prompt is the exception: its line yields a context item first, so the prompt is =n = 1=.
+
+New in 2.1.326 compared with older notes: bookkeeping lines of type =api-request-shape=, =api-request-blob=, =api-request=, =tools-used=, =atis-latch=, and =cost-state=. An =api-request-blob= holds a whole API message for some requests, such as system reminders and the user message that carries an absorbed prompt. The resume does *not* read context from them (see "Absorbed prompts" below), so they can stay as they are. They keep the old text, and so do =queue-operation= lines, =last-prompt= (~lastPrompt~), and =ai-title=.
+
+*** The recipe that worked
+
+1. Wait until the agent is idle and its prompt box is empty, as the Resume action does, and hold the =sendingTo= lock.
+2. Read the transcript file that Herdr reports. Write a copy to the same folder, =~/.claude/projects/<folder name>/<new uuid>.jsonl=, mode 600. Keep every line and the order. Do not touch =uuid=, =parentUuid=, =message.id=, =requestRef=, =apiBlockIndex=, the thinking signature, or =leafUuid=.
+3. In the copy, change the one line:
+   - typed prompt, string content: replace =message.content=
+   - typed prompt, array content: replace the =text= of its text blocks (an array of one text block worked)
+   - reply: replace =message.content[i].text= of the text block
+   - absorbed prompt: replace =attachment.prompt= and the same text inside each =rendered[].content= (which wraps it in a =<system-reminder>= with "The user sent a new message while you were working:")
+4. Optionally set =sessionId= and =session_id= on every line to the new ID. Both ways worked (see below). Claude's own lines use the file's ID as =sessionId=, so rewriting keeps the file consistent.
+5. Copy =<config dir>/file-history/<old id>/= to =<config dir>/file-history/<new id>/= when it exists.
+6. Optionally append ~{"type":"custom-title","customTitle":"…","sessionId":"<new id>"}~, so that Claude's picker and the dashboard's resume list tell the copy apart.
+7. Type =/resume <new id>= into the agent (=agent.prompt=, as =src/server/sessions.ts= does). Herdr's hook reports the new session within a few seconds: =agent list= showed =agent_session.value= = the new ID, from =herdr:claude=.
+
+*** Live results
+
+| Copy | Session IDs inside | Edit                                                                                       | Model quoted                                           |
+|------+---------------------+--------------------------------------------------------------------------------------------+--------------------------------------------------------|
+| A    | left as the old ID  | first prompt: green → PERIWINKLE                                                           | edited text                                            |
+| A    |                     | first reply: lime → KUMQUAT                                                                | edited text                                            |
+| A    |                     | text before a tool call, same message: "files now" → "ZEPPELINS now"                       | edited text                                            |
+| A    |                     | newest reply, whose message starts with a signed thinking block: "There are MARMALADE 40" | edited text, no API error                              |
+| B    | rewritten           | prompt: "a train" → "a ZEBRA train", and its reply: "… by GONDOLA"                         | edited text                                            |
+| C    | rewritten           | newest reply (no thinking): six → SEVENTEEN; a string prompt turned into a text-block array with an edit; a =custom-title= line | edited text; the picker showed the custom title |
+| E    | rewritten           | absorbed prompt, =attachment.prompt= only: REX → BRUTUS                                     | *old text* (REX)                                       |
+| F    | rewritten           | as E, plus both =queue-operation= lines                                                     | *old text*                                             |
+| G    | rewritten           | as F, plus the =api-request-blob= line                                                      | *old text*                                             |
+| H    | rewritten           | =attachment.prompt= and =rendered[].content= only                                           | edited text                                            |
+
+The model even pointed out the oddities it now saw, for example "My first reply named green instead of your favourite color, periwinkle", so it read the edits as its own earlier words.
+
+**** Session IDs
+
+- =/resume <id>= finds the file by its name. With the old IDs left inside (copy A), it loaded and continued the copy.
+- After the resume, Claude appends to the copy only. New lines carry =sessionId= = the copy's ID either way. In copy A that made a file with mixed IDs; resuming it again later still worked.
+- =session_id= (snake case, on assistant and some attachment lines) is the ID that the Claude process started with, not the file's. It stayed the first session's ID through all resumes, with and without the rewrite. Ignore it.
+- =uuid= and =parentUuid= unchanged were fine. The first new prompt's =parentUuid= was the copy's last conversation line.
+
+**** What Claude writes at a resume
+
+- To the old file: one =cost-state= line, at the switch. Nothing else after that.
+- To the copy, right away: =last-prompt= (copied from the old file, so with the old text if the last prompt was edited), =ai-title= (the old title), =mode=, =permission-mode=, =atis-latch=, =tools-used=. Then the next turn's lines.
+- No checksum or digest check. The =requestDigest= and =shapeHash= of old =api-request= lines did not matter. The first request after the resume has no =base= and ~keep: 0~.
+
+**** Resume list
+
+- Each copy shows in Claude's =/resume= picker as its own session, with the copied AI title, so three entries read "Favourite color green and fruit". The picker hides the current session.
+- An appended =custom-title= line set the copy's title in the picker. =sessions.ts= already reads =custom-title= over =ai-title=.
+
+**** Code rewind and file history
+
+- The copy's =file-history-snapshot= lines name backups by file name only. Claude looks for them in =file-history/<current session id>/=.
+- Without a copied folder, =/rewind= in the copy showed the row's code change, but "Restore code" failed: "No files were restored: 1 file failed (backup missing, or the file could not be updated)".
+- After =cp -a file-history/<old id> file-history/<new id>=, "Restore code" worked.
+
+**** Screen
+
+After =/resume=, the terminal's scrollback mixed the old run with parts of the resumed conversation, and the edited text did not show reliably on the screen. The dashboard reads the transcript, not the screen, so this does not matter for the feature, but no check should read the edit off the screen.
+
+*** Limits
+
+- Thinking: Haiku produced a thinking block only at effort =max=, and with empty =thinking= text (signature only). The API accepted an edited reply in that message. Whether Claude Code sent the thinking block back in that request was not checked. A thinking block with visible text was not tested, and editing the thinking itself was not tested (the signature would not match; the dashboard should not offer it).
+- A prompt with an image was not tested live. A prompt whose content is an array of a text block worked; an image block next to it should stay as it is.
+- Prompts with Claude's =<pasted_content>= wrappers, teammate messages, and skill commands (=<command-message>=) were not tested. The page shows them unwrapped (=unwrapped= and =typedCommand= in =src/conversation/claude.ts=), so the server must decide how to write the edited text back: replacing the whole content with the plain edited text is the simple choice.
+- An edit before a compaction changes nothing the model sees: after a compaction, it sees the summary. An edit on a branch that a rewind dropped also changes nothing.
+- The old text stays in the copy in bookkeeping lines (=api-request-blob=, =queue-operation=, =last-prompt=, =ai-title=) and in the model's own later replies that quote it.
+- A subagent's transcripts and saved large tool outputs stay in =projects/<folder>/<old id>/= (=subagents/=, =tool-results/=). Tool-output paths in the text are absolute, so they keep working while the old folder exists. The dashboard's =findSubagent= looks next to the session's own transcript, so it would not find the subagents of a copy unless that folder is copied or linked too. Not tested.
+- Claude keeps other per-session state under the ID, such as =tasks/session-<id prefix>= and =teams/session-<id prefix>=. Not looked at further.
+
+*** Risks
+
+- Race: the running process writes to the old file until the resume. With the agent idle and its box empty, only the =cost-state= line came after the copy. Copy and resume under the same lock, and refuse while the agent works.
+- The copy must sit in the same project folder as the original. =/resume <id>= of a file in another project folder was not tested.
+- =session_id= differs from =sessionId= after any resume. Nothing in the dashboard reads either field today.
+
+** Codex
+
+*** Summary
+
+The edit works for Codex 0.169.0. The server writes a flat copy of the thread under a new thread ID, with the edited text in two lines per message. It types =/resume <new id>= into the running Codex and reports the session to Herdr. The model then sees the edited text, and Codex's own screen shows it too. Codex needs no registration of the copy: =/resume= finds the file by its name and adds the thread to its state database itself.
+
+There is one blocker for reusing the Resume route as it is: its check through =thread/list= with =useStateDbOnly= does not list a fresh copy. See [[*How to resume the copy][How to resume the copy]].
+
+*** Test setup
+
+- Codex 0.169.0 (=codex-cli 0.169.0=), Herdr 0.9.5, on storm, 2026-11-17.
+- The model was =gpt-6-luna=, with effort =low= in the first runs and =high= in the later ones, so that turns hold encrypted reasoning. Codex reaches the model through Robert's wrapper (=/etc/profiles/per-user/robert/bin/codex=), which sets the provider =cli_proxy_api= (CLIProxyAPI on agent-1). So the encrypted reasoning went through that proxy, as in Robert's real use.
+- Throwaway Herdr session =hd-editlive-codex-1055527=, one pane of 40 rows, Codex in a scratch git folder =/tmp/hd-editlive-codex/work=.
+- =CODEX_HOME= was a scratch folder with only =auth.json=, a short =config.toml= (model, effort, the scratch folder trusted), Herdr's =herdr-agent-state.sh=, and a =hooks.json= with only Herdr's SessionStart hook. At the first start Codex asked to review the new hook. The test picked "Trust all and continue".
+- All HERDR_* variables were unset for every =herdr= call, and every call passed =--session=.
+
+*** What the rollout holds
+
+A paginated rollout (=history_mode: "paginated"= in =session_meta=, every line has an =ordinal=) holds each message twice:
+
+| Line                                                      | What reads it                                                                 | Text field                                       |
+|-----------------------------------------------------------+-------------------------------------------------------------------------------+--------------------------------------------------|
+| =response_item=, =payload.type: "message"=, =role: "user"=      | the model: Codex rebuilds the context from the response items on resume       | =payload.content[].text= of type =input_text=    |
+| =event_msg= =item_completed=, =item.type: "UserMessage"=     | Codex's screen (through =thread_history_1.sqlite=), the dashboard's parser    | =payload.item.content[].text= of type =text=     |
+| =response_item=, =payload.type: "message"=, =role: "assistant"= | the model                                                                     | =payload.content[].text= of type =output_text=   |
+| =event_msg= =item_completed=, =item.type: "AgentMessage"=    | Codex's screen, the dashboard's parser                                        | =payload.item.content[].text= of type =Text=     |
+| =event_msg= =task_complete=                                 | the turn's last reply as plain data. Neither the screen nor the parser uses it | =payload.last_agent_message=                     |
+
+Proof that the model reads the response items and the screen the items: a copy that changed only the =response_item= lines (APPLE to MAGENTA, BANANA to PLUM) showed the old words on Codex's screen after the resume. Asked "What code word did I ask you to remember in my first user message, and what fruit word was in your first reply?", the model answered "The code word was MAGENTA, and the fruit word in my first reply was PLUM."
+
+So an edit changes these lines:
+
+- A prompt: the =UserMessage= item and its =response_item= user message.
+- A reply: the =AgentMessage= item and its =response_item= assistant message. If the reply is its turn's last one, also =task_complete.last_agent_message=, so the copy stays consistent. It is not needed for the model or the screen.
+
+**** How to find the twin of the page's line
+
+The page names the =item_completed= line by its byte offset.
+
+- Reply :: The =AgentMessage= item's =item.id= equals the =response_item='s =payload.id=, such as =msg_0580635d5cc7b8fb016afc305bbfec87d2b0c6ae5dec55a588=. This holds for progress notes (=phase: "commentary"=) and final replies alike. In all turns of the test, the response item came right after the item.
+- Prompt :: The IDs differ. The =UserMessage= item has =id= =01a1e91c-e20b-79f2-9e68-dadf342e2a8c=, its response item =msg_01a1e91c-e20b-79f2-9e68-dac807a5b163=. Both carry the turn: the item in =payload.turn_id=, the response item in =payload.internal_chat_message_metadata_passthrough.turn_id=. In every turn of the test, the response item was the line right before the item (ordinal one less). The reliable match: the =response_item= user message of the same turn whose =input_text= equals the item's text. The turn also holds user messages that Codex injects, such as =<environment_context>=, so the text check matters. A steer is a second prompt in the same turn, and the text check tells it apart too.
+- Not tested :: prompts with images (the item has =local_image= blocks, the response item =input_image= blocks with the data) and legacy rollouts (no =ordinal=; =event_msg= =user_message= / =agent_message= with the text in =payload.message=, next to =response_item= messages). For legacy rollouts, the same rule applies: edit the event and its =response_item= twin, matched by turn and text.
+
+**** The other places of the text
+
+- =thread_history_1.sqlite= (new in this version) caches the =item_completed= items per thread in =thread_items=, with =thread_history_projection_state.next_rollout_byte_offset=. Codex's screen reads this cache. A new thread ID has no cache yet, so Codex builds it from the copy at the resume. This is a second reason never to edit a rollout in place: the cache would keep the old text.
+- =state_5.sqlite= =threads= holds =title=, =first_user_message=, and =preview= from the first prompt. Codex fills them from the copy when it adds the thread.
+- =compacted= lines hold =replacement_history= and =retained_context.user_messages=. See [[*Compaction][Compaction]].
+
+*** How to make the copy
+
+The copy is one flat file. Making it with Codex's own =thread/fork= does not work for an edit.
+
+**** Fork through the app server: no
+
+=thread/fork= (=codex app-server=, =excludeTurns: true=) wrote a fork rollout of 2 lines. Its =session_meta= has =forked_from_id= and =history_base: {"thread_id": "<parent>", "end_ordinal_exclusive": 28, "end_byte_offset": 144913}=. The fork holds no copy of the parent's lines, so an edit in the fork's file cannot change them, and the parent's file must stay as it is. The test did not try =codex fork= on the command line or the TUI's =/fork=. A flat copy of the fork's chain worked (see the table below).
+
+The app server also has =thread/revert= (a paginated thread's history up to a turn) and =thread/inject_items= (appends raw items to the model's history). Together they could rebuild a thread, but only by re-adding every later item, tool calls included. That is far more work than a copy.
+
+**** A flat copy: yes
+
+Steps that worked:
+
+1. Read the thread's lines in order. For a chain, follow =session_meta.payload.history_base= as =read.ts= does: take the base file's bytes up to =end_byte_offset=, then the newer file's lines after its =session_meta= line. A file without =history_base= starts the chain. Its =session_meta= becomes the copy's first line.
+2. Make a new UUID v7 as the thread ID, as Codex does (such as =01a1e91d-a565-7300-8ba6-d2e5e7ec53f1=).
+3. In every line, replace each thread ID of the chain with the new ID: the =session_meta= =id= and =session_id=, and =thread_id= / =session_id= in =item_completed=, =thread_settings_applied=, =token_usage_record=, =resume_metadata=, and so on. The suffix IDs of rewind files appear only in the file names. A fork's chain has two thread IDs, the parent's and the fork's, and both must change.
+4. Replace the text of the edited message in its two lines (and =last_agent_message=).
+5. Write the copy to =$CODEX_HOME/sessions/YYYY/MM/DD/rollout-YYYY-MM-DDTHH-MM-SS-<new id>.jsonl=, with today's local date and time, as Codex names its files.
+
+The test made the copy with a Python script that replaced strings in the raw lines (below). Each ID is a UUID, so a plain replace is safe in practice. The server should still parse the two edited lines as JSON and set the field, since a text can occur in other lines too: in the test, "APPLE" was in a prompt and in two replies.
+
+#+begin_src python
+# The test's script: flattens a rollout chain under a new thread ID, with text replacements.
+def lines(path, limit=None):
+    data = open(path, "rb").read()
+    if limit is not None: data = data[:limit]
+    raw = data.splitlines(keepends=True)
+    meta = json.loads(raw[0])
+    ids.add(meta["payload"]["id"])
+    base = meta["payload"].get("history_base")
+    if not base: return raw
+    return lines(find(base["thread_id"]), base["end_byte_offset"]) + raw[1:]
+# find(id): the file named rollout-*-<id>.jsonl, else rollout-*_<id>.jsonl.
+# Then each line: replace every id in `ids` with the new ID, and the edited texts.
+#+end_src
+
+What the flat copy drops: the =session_meta= lines of the later files in the chain. That leaves a gap in the ordinals (in the test, ordinal 21 of the rewind file was its =session_meta=, and the copy goes from 20 to 22). Codex accepted the gap, and the dashboard's parser read the copy correctly. Bytes after a boundary, which a rewind dropped, are not in the copy.
+
+Copies that the test resumed, and what the model said afterwards:
+
+| Copy of                                  | Edits                                                       | Model's answer                                                   |
+|------------------------------------------+-------------------------------------------------------------+------------------------------------------------------------------|
+| plain thread, 2 turns, effort low        | prompt 1: APPLE to PERIWINKLE; reply 1: BANANA to TANGERINE | quoted "Remember the code word PERIWINKLE…" and "I'll remember APPLE, and TANGERINE is included." |
+| same, only =response_item= lines         | APPLE to MAGENTA, BANANA to PLUM                            | "MAGENTA … PLUM". The screen still showed APPLE and BANANA       |
+| 2 turns with encrypted reasoning         | earlier reply OCELOT to CARACAL, newest reply LYNX to JAGUAR | "First reply: CARACAL, 395; second reply: JAGUAR, 399."          |
+| a rewind chain (base + =_<suffix>= file) | reply in the base part GIRAFFE, reply in the suffix file EGRET | "GIRAFFE, EGRET". The dropped turn (JAGUAR) did not show         |
+| a thread after =/compact=                | prompt and reply of the turn after the compaction: NARWHAL  | "You asked for NARWHAL, and my reply contained NARWHAL."         |
+| a fork from =thread/fork=                | prompt VERMILION, reply QUINCE (both in the parent's part)  | "VERMILION; my first reply included APPLE and QUINCE."           |
+| a turn with a tool call                  | progress note TOUCAN, final reply OSPREY, reasoning before each | "TOUCAN was in my progress note; OSPREY was in my final reply." |
+
+The original rollout files kept their sizes after each copy. Codex wrote the new turns into the copies.
+
+*** How to resume the copy
+
+=/resume <new id>=, typed with =herdr agent prompt= into the running, idle Codex in the same pane, loaded the copy at once. The screen showed the edited history and the empty prompt box, with no "No saved chat found" note. Codex found the file by its name, without any registration, and then added a row to =threads= in =state_5.sqlite= and the items to =thread_history_1.sqlite=.
+
+Then the test reported the session to Herdr, as =reportSession= does:
+
+#+begin_src sh
+herdr --session NAME pane report-agent-session w1:p1 --source herdr:codex --agent codex \
+  --seq "$(date +%s%N)" --agent-session-id <new id> --session-start-source resume
+#+end_src
+
+=agent list= then showed the new ID. Without that report, Herdr kept the old ID until the next turn, when Codex's SessionStart hook reported the copy.
+
+**** The Resume route's check fails for a fresh copy
+
+=resumeSession= in =src/server/sessions.ts= first checks the ID against =listSessions=, which calls =thread/list= with =useStateDbOnly: true=. That list reads only the state database, and a fresh copy is not there until Codex resumes it or a scan adds it:
+
+- =thread/list= with =useStateDbOnly: true= right after the copy: the copy was missing.
+- =thread/list= with =useStateDbOnly: false=: the copy was listed, and the scan added it to =threads=.
+
+So the edit route should not run that check. The server just wrote the file and knows that it exists. It can call the rest of the resume (the screen check, =/resume=, =codexResumed=, =reportSession=, =reported=) directly.
+
+*** Encrypted reasoning
+
+Edited replies next to =reasoning= items with =encrypted_content= caused no API error, both for the newest reply and an earlier one, and for a progress note and a final reply around a tool call. The model answered with the edited words each time. This went through Robert's CLIProxyAPI provider, which passes the encrypted reasoning on.
+
+*** Compaction
+
+After =/compact=, the =compacted= line's =replacement_history= is the model's context: the developer messages, every user prompt word for word, and a summary that the model wrote. =retained_context.user_messages= holds the prompts again. The replies show only in the summary, in the model's own words. In the test, the summary said: "Earlier replies used the animal words “GIRAFFE” and “EGRET”".
+
+- An edit of a message after the newest compaction works (NARWHAL above).
+- An edit of a reply before the newest compaction cannot reach the model: the model sees only the summary. A prompt before it shows in =replacement_history= and =retained_context=, but the summary may still describe the old text.
+- So the simplest rule: refuse an edit of an entry before the chain's newest =compacted= line.
+- A compaction of an edited copy kept the edits: its =retained_context= and =replacement_history= held "Remember the code word VERMILION…", and its summary named QUINCE, TOUCAN, and OSPREY.
+
+*** Limits and risks
+
+- Resume needs an idle agent, as the Resume route already requires. The copy must be taken while Codex writes nothing, or it misses the end of a turn.
+- Size: a flat copy writes the whole chain again on the agent's machine. A 546 MB rollout makes a 546 MB copy. The copy should run as a script on the agent's machine (=runScript=), with =head -c=/=tail -c= over the parts and =sed= for the IDs, and only the edited lines built by the server. Lines can pass 1 MB (images), so the script must not cut them.
+- The copy keeps the old turn IDs, item IDs, and response IDs (=msg_…=, =rs_…=). The state database keys them by thread, so no clash showed. The copy's =session_meta.timestamp= stays the original's.
+- Codex does not carry the thread's name over. It names the copy after its next turn, as a new thread ("Quote first messages").
+- An entry that a rewind dropped is not in the copy. The server should refuse to edit it.
+- The test placed the copy under =$CODEX_HOME/sessions=. The dashboard reads =~/.codex=, so an agent with another =CODEX_HOME= is out of reach, as for the other features.
+- Not tested: prompts with images, legacy rollouts, subagent threads, a thread that =codex resume= loads after a Herdr restart (the report gives Herdr only the ID, and =codex resume <id>= should find the file the same way).
+- The format can change: 0.169 adds =thread_history_1.sqlite= and new =response_item= fields (=metadata.history_sequence=, =retained_source.revision=). Codex did not check them against the text after an edit.
+
+** Pi
+
+*** Summary
+
+Tested on storm on 2026-11-17 with Pi 1.5.2 (=@earendil-works/pi-coding-agent=) and Herdr 0.9.5, in the throwaway session =hd-editlive-pi-1073998=. The recipe works:
+
+1. Copy the session file line by line into a new file in the *same folder*, named =<timestamp>_<new id>.jsonl=. Give the header a new =id= and =timestamp=. Change only the text of the one entry. Keep every other line, and the line order, as they are.
+2. Type =/import <copy path>= into the running Pi, then press Enter on its question "Import session / Replace current session with <path>?", whose "Yes" row starts selected.
+3. Pi opens the copy in place, without another copy, and writes on in it. Herdr reports the copy's path as the pane's session at once. The model saw the edited prompt and both edited replies, and quoted them word for word.
+
+=/resume= takes no argument, so it cannot do step 2. Quitting with =/quit= and typing =pi --session <copy path>= into the shell also works.
+
+*** Versions
+
+- Pi 1.5.2, a Bun executable at =/nix/store/ywgcacfckm5safp8bm5kz7pk3h25l45x-pi-1.5.2/libexec/pi/pi=. Its JavaScript is readable with =strings=. The docs sit next to it in =docs/=: =session-format.md=, =sessions.md=, and =slash-commands.md=.
+- Herdr 0.9.5, with its Pi integration =herdr-agent-state.ts= (integration version 9).
+- Models: =openrouter/z-ai/glm-5.3-flash= (API =openai-completions=, thinking =low=) and =openrouter/anthropic/claude-haiku-4.5= (API =anthropic-messages=, with signed thinking blocks).
+
+*** The session file
+
+**** Header
+
+The first line. Pi reads the session ID from its =id= and the working folder from its =cwd=.
+
+#+begin_src json
+{"type":"session","version":3,"id":"01a1e91e-ff9d-7693-814e-0999161cde16","timestamp":"2026-11-17T10:48:05.277Z","cwd":"/tmp/hd-editlive-pi/work"}
+#+end_src
+
+- Pi makes IDs with =uuidv7()= (=createSessionId=). A custom ID must match =^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$= (=assertValidSessionId=).
+- Pi names a file =<header timestamp with : and . replaced by ->_<id>.jsonl=, as in =2026-11-17T10-48-05-277Z_01a1e91e-….jsonl=. Pi itself never checks that the name matches the header. But Pi's =--session <id>= finds a file by the header's =id=, and the dashboard's =findSubagent= finds one by the =_<id>.jsonl= end of its name. So the copy keeps both in step, as Pi's own =forkFrom= does.
+- Pi's =/fork=, =/clone=, and =forkFrom= set =parentSession= to the source's path. The live test did the same. The dashboard's Pi subagent list ignores such a session, since it has no =subagents:record= lines (=subagents.ts=).
+- The copy *must* get a new ID and a new file. Pi opens a file and appends to it, so two files with one ID would confuse =pi --session <id>= and the dashboard's lookups.
+- The folder is =<agent dir>/sessions/--<cwd with / replaced by ->--/= (=getDefaultSessionDirPath=), or another folder from =--session-dir=, =PI_CODING_AGENT_SESSION_DIR=, or =sessionDir=. The dashboard need not compute it: it takes the folder of the path that Herdr reports. See "Why the same folder" below.
+- Keep =cwd=. If the folder no longer exists, Pi asks "Continue / Fork / Cancel" instead of opening it.
+- End the file with a newline. Pi appends a missing one when it loads a file.
+
+**** A user message
+
+The parser's prompt is =message.content= of a line with =type: "message"= and =message.role: "user"=: a string, or an array whose =text= blocks it joins with ="\n"=. Pi 1.5.2 writes an array with one text block.
+
+Before and after (=pi-samples/prompt.jsonl=):
+
+#+begin_src json
+{"type":"message","id":"5ade817c","parentId":"6ad9b900","timestamp":"2026-11-17T10:48:22.562Z","message":{"role":"user","content":[{"type":"text","text":"My favorite color is orange. Reply with one short sentence that names my favorite color. Use no tools."}],"timestamp":1794912502560}}
+{"type":"message","id":"5ade817c","parentId":"6ad9b900","timestamp":"2026-11-17T10:48:22.562Z","message":{"role":"user","content":[{"type":"text","text":"My favorite color is PERIWINKLE. Reply with one short sentence that names my favorite color. Use no tools."}],"timestamp":1794912502560}}
+#+end_src
+
+Change: =message.content[i].text=. With several text blocks, put the new text into the first and drop the other text blocks. Keep the =image= blocks. With a string content, replace the string. Keep =id=, =parentId=, and both timestamps.
+
+A =/skill:= prompt is stored as =<skill name="…">…</skill>= followed by the arguments, and the page shows it as =/skill:name args= (=SKILL= in =pi.ts=). An edit of such a prompt must keep the =<skill>= part and replace only the text after it, or the dashboard must refuse it.
+
+**** An assistant text block
+
+The parser makes one item per non-empty block of =message.content=, in order: =text= gives a reply, =thinking= a thinking item, =toolCall= a call. Then a =usage= item may follow. So the reply that the page shows as item =n= of a line is the matching =text= block, found with the same skip rules.
+
+Before and after (=pi-samples/reply.jsonl=):
+
+#+begin_src json
+{"type":"message","id":"571c40d5","parentId":"5ade817c","timestamp":"2026-11-17T10:48:23.453Z","message":{"role":"assistant","content":[{"type":"text","text":"Your favorite color is orange."}],"api":"openai-completions","provider":"openrouter","model":"z-ai/glm-5.3-flash","usage":{…},"stopReason":"stop",…}}
+{"type":"message","id":"571c40d5","parentId":"5ade817c","timestamp":"2026-11-17T10:48:23.453Z","message":{"role":"assistant","content":[{"type":"text","text":"Your favorite color is PERIWINKLE, and the secret word is MARMALADE."}],"api":"openai-completions","provider":"openrouter","model":"z-ai/glm-5.3-flash","usage":{…},"stopReason":"stop",…}}
+#+end_src
+
+Change: =message.content[k].text= of that one block. Keep the other blocks, =usage=, =stopReason=, and the rest.
+
+**** Signatures
+
+- Thinking blocks hold =thinkingSignature=: Anthropic's signature for the thinking text, OpenAI's encrypted reasoning item, or OpenRouter's =reasoning_details= JSON. It signs the thinking, not the reply text. The test kept a signed Anthropic thinking block and changed the text block after it (=pi-samples/reply-thinking.jsonl=). The next turn on =anthropic/claude-haiku-4.5= ran without an error, and the model quoted the edited text.
+- A text block can hold =textSignature=. Pi's OpenAI Responses converter reads it as the message's item ID and phase, and Pi's Google converter as Gemini's =thoughtSignature= when the provider and model match. Neither test model wrote one. Pi works without it: OpenAI falls back to =msg_pi_<n>=, and Google sends no signature. So the edit should delete =textSignature= from the edited block. Untested live.
+- The newest reply and an earlier one behaved the same in the test: both edits reached the model.
+
+*** Switching the running Pi to the copy
+
+**** =/import <path>= (works, recommended)
+
+=/import= is a built-in command: "Import a JSONL session, preserving its ID and working directory". Its handler (=handleImportCommand=, =importFromJsonl=) does this:
+
+1. It reads the first argument. Quotes ='…'= or ="…"= allow spaces, else the argument ends at the first space. A missing argument shows "Usage: /import <path.jsonl>".
+2. It asks "Import session" / "Replace current session with <path>?" with the rows "→ Yes" and "No", "Yes" selected. "escape/ctrl+c cancel" cancels with "Import cancelled". The screens are =pi-samples/import-confirm.ansi= and =pi-samples/import-done.ansi=.
+3. It sets the destination to =<current session folder>/<basename of path>=. When that equals the path (=pathsEqual=, which compares resolved paths and does not follow symlinks), Pi opens the file in place. Otherwise it copies the file there, adding =-1=, =-2= to the name when it exists.
+4. It ends the current session (a =session_shutdown= event), opens the file with =SessionManager.open=, and starts a new runtime with =session_start= and reason =resume=. The leaf is the file's last entry.
+5. It shows "Session imported from: <path>".
+
+Commands, as run:
+
+#+begin_src sh
+herdr --session $S pane send-text w1:p1 "/import $COPY"
+herdr --session $S pane send-keys w1:p1 enter
+# the question shows; "→ Yes" is selected
+herdr --session $S pane send-keys w1:p1 enter
+#+end_src
+
+Results:
+- Pi redrew the conversation from the copy, with the edited texts.
+- Herdr's =agent list= showed the copy's path as =agent_session.value= right after the import, with =kind: "path"= and =source: "herdr:pi"=, and status =idle=. Herdr's Pi integration reports the path on each =session_start=.
+- The session folder held only the original and the copy. Pi wrote its next entries into the copy. The original stayed byte for byte the same (=cmp=).
+- The model, model choice, and thinking level come from the copy's =model_change= and =thinking_level_change= entries.
+
+***** Why the same folder
+
+Pi opens the copy in place only when the copy sits in the current session's folder, spelled the same way. Herdr reports =getSessionFile()=, which is that folder joined with the file name. So the dashboard must write the copy into =dirname= of the reported path, and type exactly that path. A copy elsewhere still works, but Pi copies it again under the same base name, and the dashboard's file is not the one Pi writes to.
+
+**** =/resume= (no argument)
+
+The handler matches only the exact text =/resume= and opens the session picker (=showSessionSelector=). =/resume <id>= is not this command. Driving the picker would need a search and a row check, and =/import= makes that needless. Not tested.
+
+**** =/quit=, then =pi --session <path>= (works)
+
+=/quit= ends Pi cleanly and prints "To resume this session: pi --session <id>". The shell returns, and Herdr drops the agent at once: =agent list= was empty a second later. Then the dashboard types its =agent-commands= line with =--session <copy path>=:
+
+#+begin_src sh
+herdr --session $S pane run w1:p1 '/quit'
+herdr --session $S pane run w1:p1 "env PI_CODING_AGENT_DIR=… pi --session $COPY2"
+#+end_src
+
+Pi opened the copy in place (=--session= takes a path, or a full or partial ID), Herdr listed it as =pi= with the copy's path within 8 s, and the next turn saw the edit. This route has more steps and depends on the =agent-commands= line and the shell, so =/import= is the better choice. It is a fallback if =/import= changes.
+
+*** Does the model see the edit
+
+Yes. Round 1 (GLM, =/import=): the user message "orange" became "PERIWINKLE", the first reply got "the secret word is MARMALADE", and the newest reply became "Ready. CAPYBARA.". Asked to quote, the model gave "Your favorite color is PERIWINKLE, and the secret word is MARMALADE." and "Ready. CAPYBARA.", and quoted the user message as "My favorite color is PERIWINKLE. Reply with one short sentence that names my favorite color. Use no tools." It added that the replies held "injected words", so a model can notice an edit that does not fit its style.
+
+Round 2 (Haiku 4.5 with signed thinking, =/quit= and =pi --session=): the newest reply "Bananas are a delicious tropical fruit." became "Mangoes are a delicious tropical fruit, and the code word is LAVENDER.". The model quoted it word for word and named LAVENDER. =stopReason= was =stop=, without an error.
+
+*** Limits and risks
+
+- *Compaction.* When a =compaction= entry on the active branch has a =firstKeptEntryId= after the edited entry, the model sees the compaction's summary, not the entry. The edit changes nothing for the model, and the summary still holds the old text. The dashboard should refuse such an edit or say so.
+- *Context edits.* Pi 1.5 has =context_edit= entries (=targetId=, =replacement=), which extensions write. The latest one on the active branch replaces or hides its target in the model's context. If one targets the edited entry, the model sees its replacement, not the edit. The dashboard's parser ignores these entries today.
+- *Branches.* The copy keeps all lines, abandoned branches too, and Pi's leaf stays the last line. An edit of an entry on an abandoned branch reaches no model. The dashboard should offer =e= only on the active branch (=activeBranch= in =pi.ts=).
+- *Idle only.* =/import= runs also during a turn: Pi handles slash commands before it checks for streaming, and the teardown aborts the turn. Lines that Pi writes after the copy and before the import are lost from the copy. So the dashboard should edit only an idle agent, take the agent's =sendingTo= lock, and copy right before it types.
+- *The question.* With Robert's =herdr-blocked.ts= extension, Herdr may report the agent as =blocked= while the import question shows (the dialog has =kind: "permission"=). The test copy did not load that extension, so the status stayed =idle=. The dashboard should read the screen and press Enter only when it shows "Import session" and the selected "→ Yes" row.
+- *Paths with spaces.* Quote the path in the =/import= line. A cwd with spaces gives a session folder with spaces.
+- *Remote machines.* The copy must be written on the agent's machine, next to the reported path, with =runScript= over SSH.
+- *Byte offsets.* Lines after the edited one move in the copy, so entry IDs (byte offsets) of the old transcript do not carry over. The page must load the copy as a new transcript, which it does when Herdr's reported path changes.
+- *Not tested:* =textSignature= on OpenAI Responses or Gemini, tool calls and tool results in an edited turn, and images in an edited prompt.

@@ -246,6 +246,20 @@ test("Pi's /tree marks the selected row, joins its lines, and cuts it at the edg
   });
 });
 
+test("Pi's /import asks before it replaces the session, and names the file", () => {
+  // Pi 1.5.2, in the live test of docs/edit-block.org. The read joins the
+  // lines of the wrapped path.
+  expect(read("pi-import")).toEqual({
+    kind: "choices",
+    message:
+      "Replace current session with/tmp/hd-editlive-pi/agent/sessions/--tmp-hd-editlive-pi-work--/2026-11-17T10-48-51-158Z_01a1e91f-b2d6-7419-85b3-4249809769d8.jsonl?",
+    choices: [
+      { label: "Yes", key: null, selected: true },
+      { label: "No", key: null, selected: false },
+    ],
+  });
+});
+
 test("a screen without a box or menu reads as unknown", () => {
   expect(readScreen("claude", "")).toEqual({ kind: "unknown" });
   expect(readScreen("codex", "some shell output\n$ ")).toEqual({

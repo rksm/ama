@@ -59,6 +59,7 @@ import {
   suggest,
 } from "./copilot.ts";
 import { handleEditRequest } from "./edit.ts";
+import { editConversation } from "./edit-block.ts";
 import {
   checkFiles,
   listFiles,
@@ -337,7 +338,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/agents/:machine/:pane/subagents/:id/:action": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         handleSubagentRequest(req, req.params, store, targets, conversations),
-      // Bun picks these routes over the one above for /prompt, /answer, /reply, /stop, /rewind, /commands, /files, /words, /models, /model, /sessions, /resume, /fork, and /status.
+      // Bun picks these routes over the one above for /prompt, /answer, /reply, /stop, /rewind, /commands, /files, /words, /models, /model, /sessions, /resume, /edit, /fork, and /status.
       "/api/agents/:machine/:pane/prompt": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
@@ -381,6 +382,10 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         switchModel(req, server, req.params, store, targets, actions, ask),
+      "/api/agents/:machine/:pane/edit": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        editConversation(req, server, req.params, store, targets, actions),
       "/api/agents/:machine/:pane/fork": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??

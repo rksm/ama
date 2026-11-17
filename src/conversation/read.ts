@@ -90,10 +90,15 @@ const PAGE_BYTES = 8 * MB;
 export const LINE_BYTES = MB;
 // lessismore: a line above 64 MB never loads in full. Revisit when
 // transcripts hold such lines; the largest seen so far had 38 MB.
-const ENTRY_BYTES = 64 * MB;
+export const ENTRY_BYTES = 64 * MB;
 
-type Part = { path: string; start: number; size: number; after?: number };
-type Source = {
+export type Part = {
+  path: string;
+  start: number;
+  size: number;
+  after?: number;
+};
+export type Source = {
   /** Single files need no lookup round trip before the read itself. */
   find?: string;
   parts: Part[];
@@ -105,7 +110,7 @@ type Source = {
 };
 
 /** Resolve a Codex history chain before reading it. Old files keep all their bytes. */
-async function source(
+export async function source(
   agent: Agent,
   ssh: Ssh,
   signal?: AbortSignal,
@@ -202,7 +207,7 @@ done`,
 }
 
 /** Shell functions for a byte range of the virtual transcript, without copying its files. */
-function sourceScript(source: Source): string {
+export function sourceScript(source: Source): string {
   if (source.find)
     return `${source.find}
 size=$(wc -c < "$f")
@@ -1413,7 +1418,7 @@ export function shellQuote(s: string): string {
  * newline. `$(…)` drops a trailing newline, so it is empty when the byte
  * before is one.
  */
-function startsLine(offset: number | string): string {
+export function startsLine(offset: number | string): string {
   return `{ [ ${offset} -ge "$base" ] && [ ${offset} -le "$size" ] && { [ ${offset} -eq "$base" ] || [ -z "$(bytes $((${offset} - 1)) 1)" ]; }; }`;
 }
 

@@ -277,25 +277,34 @@ function readCodex(lines: Line[]): Screen | null {
  * Pi's prompt box sits between its last two lines of "─"; the upper one
  * reads "── Working ──" during a turn. /tree shows "Session Tree" and marks
  * the selected row with "›". After a pick, Pi asks "Summarize branch?" and
- * marks the selected answer with "→".
+ * marks the selected answer with "→". /import asks "Import session" so too.
  */
 function readPi(lines: Line[]): Screen | null {
   const texts = lines.map((l) => l.text.trim());
-  const question = texts.indexOf("Summarize branch?");
+  const question = texts.findIndex(
+    (t) => t === "Summarize branch?" || t === "Import session",
+  );
   if (question >= 0) {
-    // The answers end at the hint line "↑↓ navigate  enter select …".
+    // The answers end at the hint line "↑↓ navigate  enter select …", and
+    // start after the question's last line, which ends with "?". /import's
+    // question names the file: "Replace current session with <path>?".
     const hint = texts.findIndex(
       (t, i) => i > question && t.includes("navigate"),
     );
+    const end = hint < 0 ? texts.length : hint;
+    const asked = texts.findLastIndex(
+      (t, i) => i >= question && i < end && t.endsWith("?"),
+    );
+    const message = texts.slice(question + 1, asked + 1).join("") || null;
     const choices = texts
-      .slice(question + 1, hint < 0 ? undefined : hint)
+      .slice(asked + 1, end)
       .filter((t) => t)
       .map((t) => ({
         label: t.replace(/^→\s*/, ""),
         key: null,
         selected: t.startsWith("→"),
       }));
-    return { kind: "choices", message: null, choices };
+    return { kind: "choices", message, choices };
   }
   if (texts.includes("Session Tree")) {
     const index = lines.findIndex((l) => l.text.startsWith("›"));
