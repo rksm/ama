@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Deploys the pushed main branch to this machine, or to the NixOS hosts that
+# it names, through the flake in /etc/nixos. It checks each host's config.yaml
+# against the new code before the switch, and the service after it.
+# Usage: nix/deploy.sh [HOST...]
+set -euo pipefail
+
+nixos=/etc/nixos
+repo=$(git rev-parse --show-toplevel)
+here=$(hostname)
+hosts=("${@:-$here}")
+# The tilde expands on each host.
+# shellcheck disable=SC2088
+config='~/.config/herdr-dashboard/config.yaml'
+
+fail() {
+  echo "deploy: $*" >&2
+  exit 1
+}
+
+# Runs a shell command on HOST: here directly, elsewhere over SSH.
+# shellcheck disable=SC2029
+on() {
+  if [ "$1" = "$here" ]; then sh -c "$2"; else ssh "$1" "$2"; fi
+}
+
+lockedRev() {
+  bun -e 'console.log(require("/etc/nixos/flake.lock").nodes["herdr-dashboard"].locked.rev)'
+}
+
+[ "$(uname)" = Linux ] || fail "this recipe deploys to NixOS only"
+git -C "$nixos" diff --quiet -- flake.lock ||
+  fail "$nixos/flake.lock has uncommitted changes"
+
+# Until the switch starts, a failed check puts flake.lock back.
+tmp=$(mktemp -d)
+restoreLock=true
+cleanup() {
+  rm -rf "$tmp"
+  if $restoreLock; then git -C "$nixos" checkout -q -- flake.lock; fi
+}
+trap cleanup EXIT
+
+old=$(lockedRev)
+(cd "$nixos" && nix flake update herdr-dashboard)
+new=$(lockedRev)
+git -C "$repo" fetch -q origin main
+if [ "$old" = "$new" ]; then
+  echo "flake.lock already names ${new:0:7}; switching anyway"
+else
+  echo "Deploying ${old:0:7}..${new:0:7} to ${hosts[*]}:"
+  git -C "$repo" log --oneline "$old..$new"
+fi
+
+# The new code's own config check, run on each host's config.yaml. A file
+# that fails it makes the new server run on the defaults: no auto summaries
+# and no focus hook. A config.yaml that is no longer home-manager's link holds
+# an edit that the switch would move aside to config.yaml.hm-backup.
+git -C "$repo" archive "$new" src | tar -x -C "$tmp"
+ln -s "$repo/node_modules" "$tmp/node_modules"
+for host in "${hosts[@]}"; do
+  on "$host" true || fail "$host: cannot reach it"
+  on "$host" "[ ! -e $config ] || [ -L $config ]" ||
+    fail "$host: $config is no longer home-manager's link; move its edits into ~/configs/herdr-dashboard first"
+  on "$host" "[ ! -e $config ] || cat $config" |
+    bun -e "
+      import { parseConfig } from '$tmp/src/server/config.ts';
+      try { parseConfig(await Bun.stdin.text()); }
+      catch (err) { console.error(err.message); process.exit(1); }
+    " || fail "$host: $config fails the new code's check"
+done
+
+declare -A before
+for host in "${hosts[@]}"; do
+  before[$host]=$(on "$host" "systemctl --user show -p InvocationID --value herdr-dashboard")
+done
+
+restoreLock=false
+for host in "${hosts[@]}"; do
+  if [ "$host" = "$here" ]; then
+    (cd "$nixos" && just switch)
+  else
+    (cd "$nixos" && just switch-remote "$host")
+  fi
+done
+
+if [ "$old" != "$new" ]; then
+  names=$(IFS=,; echo "${hosts[*]}")
+  git -C "$nixos" commit -q \
+    -m "${names//,/, }: update the Herdr dashboard to ${new:0:7}" \
+    -m "$(git -C "$repo" log --format='- %s' "$old..$new")" \
+    -- flake.lock
+  echo "Committed flake.lock in $nixos (not pushed)"
+fi
+
+for host in "${hosts[@]}"; do
+  id=$(on "$host" "systemctl --user show -p InvocationID --value herdr-dashboard")
+  if [ "$old" != "$new" ] && [ "$id" = "${before[$host]}" ]; then
+    fail "$host: the service did not restart"
+  fi
+  on "$host" "curl -sf --retry 20 --retry-connrefused --retry-delay 1 -o /dev/null http://127.0.0.1:4780/api/state" ||
+    fail "$host: the service does not answer on port 4780"
+  errors=$(on "$host" "journalctl --user _SYSTEMD_INVOCATION_ID=$id -o cat --no-pager | grep -F 'config.yaml: '" || true)
+  [ -z "$errors" ] || fail "$host: the server runs on the defaults: $errors"
+  echo "$host: herdr-dashboard runs ${new:0:7}"
+done

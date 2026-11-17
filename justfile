@@ -44,6 +44,10 @@ summarize *args: install
 build: install
     bun build src/main.ts --compile --production --outfile dist/herdr-dashboard
 
+# Deploy the pushed main to this machine or the named NixOS hosts, after Robert says so.
+deploy *hosts: install
+    nix/deploy.sh {{ hosts }}
+
 # Build, then run the executable.
 serve *args: build
     dist/herdr-dashboard {{ args }}
