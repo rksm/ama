@@ -93,16 +93,26 @@ export const DEFAULT_COMPLETION: CompletionSettings = {
 /** The most entries that the list shows. More letters find the others. */
 const MAX_SHOWN = 200;
 
-/** The word to complete around the cursor: "/…", "$…", or "@…", at the start of the prompt or after a space. */
+/**
+ * The word to complete around the cursor: "/…", "$…", or "@…", at the start
+ * of the prompt or after a space. An "@" may also follow a backtick, as in
+ * "`@src", and then the word ends before the next backtick.
+ */
 export function completionWord(
   text: string,
   cursor: number,
 ): { start: number; end: number; word: string } | null {
   const before = text.slice(0, cursor);
-  const word = /(?:^|\s)([/$@]\S*)$/.exec(before)?.[1];
-  if (word === undefined) return null;
-  const rest = /^\S*/.exec(text.slice(cursor))?.[0] ?? "";
-  return { start: cursor - word.length, end: cursor + rest.length, word };
+  const found = /(?:^|\s)(`@[^\s`]*|[/$@]\S*)$/.exec(before)?.[1];
+  if (found === undefined) return null;
+  const quoted = found.startsWith("`");
+  const word = quoted ? found.slice(1) : found;
+  const rest = (quoted ? /^[^\s`]*/ : /^\S*/).exec(text.slice(cursor))?.[0];
+  return {
+    start: cursor - word.length,
+    end: cursor + (rest ?? "").length,
+    word,
+  };
 }
 
 /**
@@ -208,17 +218,22 @@ export function recentMessages(
  * file get a space after them, and a folder none, so that the list goes on
  * with what the folder holds. A word goes in as listed, with a capital first
  * letter where Robert typed one, as at the start of a sentence. A symbol gets
- * its closing backtick, unless `next`, the character after the word, is one.
- * A snippet field's value goes in as listed.
+ * its closing backtick, unless `next`, the character after the word, is one,
+ * and so does a file `quoted` in a backtick, as "`@src/main.ts`". A snippet
+ * field's value goes in as listed.
  */
 export function pickText(
   source: Spot["source"],
   typed: string,
   name: string,
   next: string | undefined,
+  quoted = false,
 ): string {
   if (source === "choices") return name;
-  if (source === "symbols") return next === "`" ? name : `${name}\``;
+  const closes =
+    source === "symbols" ||
+    (source === "files" && quoted && !name.endsWith("/"));
+  if (closes) return next === "`" ? name : `${name}\``;
   if (source === "words") {
     const first = typed.slice(0, 1);
     const capital = first !== first.toLowerCase();
@@ -531,7 +546,9 @@ export function createCompletion(options: {
       return;
     }
     const next = box.value[spot.end];
-    const text = pickText(spot.source, spot.word, entry.name, next);
+    // A file's "@" may follow a backtick (completionWord).
+    const quoted = box.value[spot.start - 1] === "`";
+    const text = pickText(spot.source, spot.word, entry.name, next, quoted);
     // The list of words closes after a pick, though the word goes on.
     wordsFrom = null;
     box.setSelectionRange(spot.start, spot.end);

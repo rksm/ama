@@ -690,6 +690,12 @@ test("an @ lists the files and folders in the agent's folder, and a folder goes 
     const list = await names();
     return list.length > 0 && list.every((n) => n.startsWith("@$HOME/"));
   }, "what $HOME holds");
+  // An "@" after a backtick completes too, and a file closes the backtick.
+  await js("document.execCommand('insertText', false, ' `@main')");
+  await listed(["@src/main.ts", "@src/page/main.ts"]);
+  await press("TAB");
+  expect((await prompt()).endsWith(" `@src/main.ts`")).toBe(true);
+  expect(await shown()).toBe(false);
 });
 
 test("C-M-i and M-/ list the words and the symbols of the conversation", async () => {

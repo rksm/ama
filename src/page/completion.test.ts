@@ -110,6 +110,18 @@ test("An @ starts a file word at the start of the prompt or after a space, not i
   });
   expect(completionWord("@", 1)).toEqual({ start: 0, end: 1, word: "@" });
   expect(completionWord("mail robert@example.com", 23)).toBeNull();
+  // After a backtick, the word ends before the closing one.
+  expect(completionWord("see `@src` now", 9)).toEqual({
+    start: 5,
+    end: 9,
+    word: "@src",
+  });
+  expect(completionWord("see `@sr`", 7)).toEqual({
+    start: 5,
+    end: 8,
+    word: "@s",
+  });
+  expect(completionWord("see `/comp", 10)).toBeNull();
 });
 
 test("Files match by their own name first, then by their folders, then those in fewer folders", () => {
@@ -233,4 +245,11 @@ test("A pick puts in a word as listed, with a typed capital at its start, and a 
     "/compact ",
   );
   expect(pickText("files", "@sr", "@src/", undefined)).toBe("@src/");
+  // A file in a backtick gets the closing one, a folder not yet.
+  expect(pickText("files", "@ma", "@main.ts", " ", true)).toBe("@main.ts`");
+  expect(pickText("files", "@ma", "@main.ts", "`", true)).toBe("@main.ts");
+  expect(pickText("files", "@sr", "@src/", undefined, true)).toBe("@src/");
+  expect(pickText("words", "brie", "BRIEF.org", undefined, true)).toBe(
+    "BRIEF.org",
+  );
 });
