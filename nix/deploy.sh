@@ -24,6 +24,12 @@ on() {
   if [ "$1" = "$here" ]; then sh -c "$2"; else ssh "$1" "$2"; fi
 }
 
+# Prints the service's invocation ID and the store path of its program.
+service() {
+  on "$1" "systemctl --user show -p InvocationID -p ExecStart --value herdr-dashboard" |
+    sed -n 's/.*path=\([^ ]*\).*/\1/p; /^[0-9a-f]\{32\}$/p' | paste -sd ' '
+}
+
 lockedRev() {
   bun -e 'console.log(require("/etc/nixos/flake.lock").nodes["herdr-dashboard"].locked.rev)'
 }
@@ -72,7 +78,7 @@ done
 
 declare -A before
 for host in "${hosts[@]}"; do
-  before[$host]=$(on "$host" "systemctl --user show -p InvocationID --value herdr-dashboard")
+  before[$host]=$(service "$host")
 done
 
 restoreLock=false
@@ -94,9 +100,12 @@ if [ "$old" != "$new" ]; then
 fi
 
 for host in "${hosts[@]}"; do
-  id=$(on "$host" "systemctl --user show -p InvocationID --value herdr-dashboard")
-  if [ "$old" != "$new" ] && [ "$id" = "${before[$host]}" ]; then
-    fail "$host: the service did not restart"
+  # A commit that leaves the package's files alone, such as one to the docs,
+  # keeps the program, and the service keeps running.
+  read -r oldId oldProgram <<<"${before[$host]}"
+  read -r id program <<<"$(service "$host")"
+  if [ "$program" != "$oldProgram" ] && [ "$id" = "$oldId" ]; then
+    fail "$host: the service did not restart with the new program"
   fi
   on "$host" "curl -sf --retry 20 --retry-connrefused --retry-delay 1 -o /dev/null http://127.0.0.1:4780/api/state" ||
     fail "$host: the service does not answer on port 4780"
