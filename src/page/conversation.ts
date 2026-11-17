@@ -1722,6 +1722,9 @@ let blockEditor: {
   busy: string | null;
 } | null = null;
 
+/** The room that the block editor leaves in the reading area, for its bar and its block's head, in pixels. */
+const EDITOR_MARGIN = 80;
+
 /** The echo area's text while the block editor's text is open in $EDITOR. */
 const IN_EDITOR =
   "The text is open in your editor. Close it there to bring it back.";
@@ -1792,7 +1795,12 @@ function openEditor() {
     agent: () => (closedId === null ? { machine, pane } : null),
     entries: loaded,
     completion: () => completionSettings,
-    maxHeight: () => innerHeight * 0.7,
+    // As tall as its text, up to the area between the bar and the panel,
+    // less room for the editor's bar and the block's head.
+    maxHeight: () => {
+      const { top, bottom } = readingArea();
+      return Math.max(100, bottom - top - EDITOR_MARGIN);
+    },
     acceptButton: part<HTMLButtonElement>("button.accept"),
     refusal: () =>
       blockEditor?.key === key
@@ -1816,6 +1824,8 @@ function mountEditor(): void {
   const text = node.querySelector<HTMLElement>(":scope > .markdown");
   if (text) text.hidden = true;
   (text ?? node.lastElementChild)?.after(blockEditor.box);
+  // The box can measure its text only on the page.
+  blockEditor.text.fit();
   if (editorHadFocus) blockEditor.text.box.focus();
   editorHadFocus = false;
 }
@@ -1842,7 +1852,7 @@ function closeEditor(): void {
   box.remove();
   // Ends Copilot's pending request, and OverType's hold on the element.
   text.reset();
-  text.editor.destroy();
+  text.destroy();
   select(key);
 }
 

@@ -1710,6 +1710,34 @@ test("e opens the selected prompt in the block editor, the prompt box's own edit
   expect(await js<number>(`${editor}.selectionStart`)).toBe(
     await js<number>(`${editor}.value.split("\\n")[0].length`),
   );
+  // The editor is as tall as its text, up to the visible area: a long text
+  // scrolls inside it.
+  const fits = () =>
+    js<boolean>(`${editor}.scrollHeight <= ${editor}.clientHeight`);
+  expect(await fits()).toBe(true);
+  const shortText = await js<string>(`${editor}.value`);
+  await js(`(() => {
+    const field = ${editor};
+    field.value = "line\\n".repeat(10);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  // Taller than OverType's default of 100 px. The headless window is short.
+  await until(`${editor}.clientHeight > 150`);
+  expect(await fits()).toBe(true);
+  await js(`(() => {
+    const field = ${editor};
+    field.value = "line\\n".repeat(300);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await until(`${editor}.scrollHeight > ${editor}.clientHeight`);
+  expect(
+    await js<boolean>(`${editor}.getBoundingClientRect().height < innerHeight`),
+  ).toBe(true);
+  await js(`(() => {
+    const field = ${editor};
+    field.value = ${JSON.stringify(shortText)};
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
   // It is the prompt box's editor: OverType's, with the block cursor of
   // emacs-selection, and the writing keys act on it, not on the prompt box.
   expect(

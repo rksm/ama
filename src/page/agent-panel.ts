@@ -494,6 +494,10 @@ export interface TextEditor {
   completion: Completion;
   /** Starts over for another text, such as another agent's draft: drops the lists, the suggestion, and the fields. */
   reset(): void;
+  /** Sets the box's height to fit its text, within its limits. */
+  fit(): void;
+  /** Ends the editor: its listeners and OverType's hold on its element. */
+  destroy(): void;
   /** Starts a new line, if the box has the focus. In a Markdown list, the next item. */
   newline(): void;
   /** Lists the snippets in the palette. The picked one goes in at the cursor, with its first field selected. */
@@ -528,7 +532,8 @@ export function createTextEditor(options: {
   entries: () => readonly Entry[];
   /** config.yaml's completion section. */
   completion: () => CompletionSettings;
-  /** The tallest that Copilot's suggestion lets the box grow, in pixels. */
+  /** The box's height limits, in pixels. It grows with its text from the lower to the upper one, and scrolls above it. By default one line high at least. */
+  minHeight?: () => number;
   maxHeight: () => number;
   /** The button that accepts Copilot's suggestion on a touch screen. */
   acceptButton: HTMLButtonElement;
@@ -573,6 +578,32 @@ export function createTextEditor(options: {
     if (!e.defaultPrevented && e.key !== "Tab") overtypeKeydown(e);
   };
   const box = editor.textarea;
+  /**
+   * OverType takes the box's limits in pixels, so they follow the window.
+   * Each call measures the text again.
+   */
+  function fit(): void {
+    const min = options.minHeight?.() ?? fontSize * LINE_HEIGHT + 2 * padding;
+    editor.reinit({
+      minHeight: `${min}px`,
+      maxHeight: `${options.maxHeight()}px`,
+    });
+  }
+  const ended = new AbortController();
+  addEventListener("resize", fit, { signal: ended.signal });
+  // The box measures its text only while it shows, and a page can set a
+  // text while it hides, as the conversation page does with a draft before
+  // the agent's status arrives, and with the block editor's text before it
+  // puts it in its block. So it measures again when it shows, which changes
+  // its width from 0, and when a new width wraps the text anew.
+  let width = 0;
+  const resized = new ResizeObserver(([entry]) => {
+    if (!entry || entry.contentRect.width === width) return;
+    width = entry.contentRect.width;
+    fit();
+  });
+  resized.observe(editor.container);
+  fit();
   /**
    * The texts of the other conversations' newest prompts and replies, as the
    * server orders them for the agent (words.ts), and when their load began.
@@ -707,6 +738,12 @@ export function createTextEditor(options: {
     editor,
     box,
     completion,
+    fit,
+    destroy() {
+      ended.abort();
+      resized.disconnect();
+      editor.destroy();
+    },
     reset() {
       completion.reset();
       copilot.dismiss();
@@ -1029,6 +1066,13 @@ export function createAgentPanel(options: {
     agent: () => agent,
     entries: () => options.entries?.() ?? pageEntries,
     completion: options.completion,
+    // The lines of prompt-min-height, or the two buttons on top of each
+    // other, 6 px from the box's edges and 4 px apart (style.css).
+    minHeight: () =>
+      Math.max(
+        height.min * fontSize * LINE_HEIGHT + 2 * padding,
+        recommendButton ? 2 * (touch ? 44 : 22) + 4 + 2 * 6 : 0,
+      ),
     maxHeight: () => (innerHeight * height.max) / 100,
     acceptButton: part<HTMLButtonElement>("button.accept"),
     refusal: () =>
@@ -1265,33 +1309,6 @@ export function createAgentPanel(options: {
     if (text) document.execCommand("insertText", false, text);
     else document.execCommand("delete");
   });
-
-  /**
-   * OverType takes the box's limits in pixels, so the upper one follows the
-   * window. The lower one is the lines of prompt-min-height, or the two
-   * buttons on top of each other, 6 px from the box's edges and 4 px apart
-   * (style.css). Each call measures the text again.
-   */
-  function fitHeight(): void {
-    const lines = height.min * fontSize * LINE_HEIGHT + 2 * padding;
-    const buttons = recommendButton ? 2 * (touch ? 44 : 22) + 4 + 2 * 6 : 0;
-    editor.reinit({
-      minHeight: `${Math.max(lines, buttons)}px`,
-      maxHeight: `${(innerHeight * height.max) / 100}px`,
-    });
-  }
-  fitHeight();
-  addEventListener("resize", fitHeight);
-  // The box measures its text only while it shows, and a page can set a
-  // draft while it hides, as the conversation page does before the agent's
-  // status arrives. So it measures again when it shows, which changes its
-  // width from 0, and when a new width wraps the text anew.
-  let width = 0;
-  new ResizeObserver(([entry]) => {
-    if (!entry || entry.contentRect.width === width) return;
-    width = entry.contentRect.width;
-    fitHeight();
-  }).observe(editor.container);
 
   async function loadScreen(): Promise<void> {
     if (!agent) return;
@@ -2019,7 +2036,7 @@ export function createAgentPanel(options: {
     copilot: text.copilotCommands,
     setHeight(next) {
       height = next;
-      fitHeight();
+      text.fit();
     },
   };
 }
