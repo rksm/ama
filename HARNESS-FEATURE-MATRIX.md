@@ -13,7 +13,7 @@ The screen readers, key sequences, and transcript parsers match these versions. 
 
 | Harness     | Kind     | Checked against                                                     | Date       |
 |-------------|----------|---------------------------------------------------------------------|------------|
-| Claude Code | `claude` | 2.1.318, 2.1.321 for `/resume`, and 2.1.323 for the fork            | 2026-11-13 |
+| Claude Code | `claude` | 2.1.318, 2.1.321 for `/resume`, 2.1.323 for the fork, and 2.1.326 for "Chat about this" | 2026-11-17 |
 | Codex       | `codex`  | 0.166.0, 0.167.0 for the dialogs, the async questions, and `/resume`, and 0.167.2 for the fork | 2026-11-13 |
 | Pi          | `pi`     | 1.5.0                                                               | 2026-11-07 |
 | Grok        | `grok`   | 1.0, transcripts only                                               | 2026-11-03 |
