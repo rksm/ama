@@ -157,7 +157,7 @@ function renameTab(): void {
  * ones, in $EDITOR on the server's machine.
  */
 async function editSnippets(): Promise<void> {
-  let snippets: { name: string; key: string | null }[];
+  let snippets: { name: string; file: string; key: string | null }[];
   try {
     const res = await fetch("/api/snippets");
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -174,17 +174,18 @@ async function editSnippets(): Promise<void> {
   const entries = snippets.map((s) => ({
     label: s.name,
     detail: s.key ?? undefined,
+    file: s.file,
   }));
   openActions(entries, "Edit a snippet", [
     {
       label: "Open in $EDITOR",
       run: (chosen) => {
-        const names = chosen.map((e) => e.label);
+        const names = chosen.map((e) => e.label).join(", ");
         void openOnServer(
           "/api/snippets/edit",
-          { names },
-          names.join(", "),
-          `Opened ${names.join(", ")} in the editor`,
+          { files: chosen.map((e) => e.file) },
+          names,
+          `Opened ${names} in the editor`,
         );
       },
     },

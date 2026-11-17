@@ -152,8 +152,9 @@ export async function handleNewSnippet(
 }
 
 /**
- * POST /api/snippets/edit `{names}`: opens the snippet files of these names
- * in the editor, as handleNewSnippet does. Answers `{files}`.
+ * POST /api/snippets/edit `{files}`: opens these files of the snippets'
+ * folder in the editor, as handleNewSnippet does. They are the snippets'
+ * file names (Snippet.file), not their names. Answers `{paths}`.
  */
 export async function handleEditSnippets(
   req: Request,
@@ -163,24 +164,24 @@ export async function handleEditSnippets(
   if (!dir) return errorResponse(409, "the server has no snippets folder");
   if (!editor) return errorResponse(409, "the server has no $EDITOR");
   const body = await req.json().catch(() => undefined);
-  const names: unknown = body?.names;
+  const files: unknown = body?.files;
   if (
-    !Array.isArray(names) ||
-    !names.length ||
-    !names.every((name) => typeof name === "string")
+    !Array.isArray(files) ||
+    !files.length ||
+    !files.every((file) => typeof file === "string")
   )
     return errorResponse(
       400,
-      "the body must be {names}, with one name or more",
+      "the body must be {files}, with one file or more",
     );
-  for (const name of names) {
-    const problem = snippetNameProblem(name);
+  for (const file of files) {
+    const problem = snippetNameProblem(file);
     if (problem) return errorResponse(400, problem);
-    if (!existsSync(join(dir, name)))
-      return errorResponse(404, `there is no snippet ${name}`);
+    if (!existsSync(join(dir, file)))
+      return errorResponse(404, `there is no snippet file ${file}`);
   }
-  const files = names.map((name) => join(dir, name));
-  const failed = await openInEditor(editor, files);
+  const paths = files.map((file) => join(dir, file));
+  const failed = await openInEditor(editor, paths);
   if (failed) return errorResponse(500, failed);
-  return Response.json({ files });
+  return Response.json({ paths });
 }

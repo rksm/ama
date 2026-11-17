@@ -32,6 +32,8 @@ export interface Place {
 
 export interface Snippet {
   name: string;
+  /** The name of its file in the snippets' folder, which edit-snippet opens. The name above can differ. */
+  file: string;
   /** What TAB expands in the prompt box, or null for a snippet of the list alone. */
   key: string | null;
   body: (string | Place)[];
@@ -77,7 +79,7 @@ export function parseSnippet(fileName: string, text: string): Snippet {
     .slice(rule + 1)
     .join("\n")
     .replace(/\n$/, "");
-  return { name, key, body: parseBody(body, rule + 2) };
+  return { name, file: fileName, key, body: parseBody(body, rule + 2) };
 }
 
 /**

@@ -29,6 +29,7 @@ test("a file's header gives the name and the key", () => {
   );
   expect(snippet).toEqual({
     name: "review and fix",
+    file: "rf",
     key: "rf",
     body: ["Run /review-and-fix."],
   });
@@ -37,6 +38,7 @@ test("a file's header gives the name and the key", () => {
 test("a file without a header is all body, named after the file", () => {
   expect(parseSnippet("ship", "Commit and push.\n\n")).toEqual({
     name: "ship",
+    file: "ship",
     key: null,
     body: ["Commit and push.\n"],
   });
@@ -53,6 +55,7 @@ test("a file with a byte order mark and CRLF line ends parses as one without", (
     parseSnippet("f", "\uFEFF# key: rv\r\n# --\r\nReview ${1:x}\r\nnow\r\n"),
   ).toEqual({
     name: "f",
+    file: "f",
     key: "rv",
     body: ["Review ", place(1, "x"), "\nnow"],
   });
@@ -216,6 +219,7 @@ test("a new snippet's file gives the text as it is, or the exit without text", (
   const text = "Pay $5 to `$USER`, ${1:not a field}, C:\\dir \\$ \\n";
   expect(parseSnippet("f", snippetTemplate("My name", text))).toEqual({
     name: "My name",
+    file: "f",
     key: null,
     body: [text],
   });

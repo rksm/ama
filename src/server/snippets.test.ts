@@ -93,7 +93,7 @@ test("the watch reads the folder at once and again after each change", async () 
     await chmod(join(dir, "one"), 0o644);
     await until(() => names()?.[0] === "one");
     expect(seen.at(-1)).toEqual({
-      snippets: [{ name: "one", key: null, body: ["locked"] }],
+      snippets: [{ name: "one", file: "one", key: null, body: ["locked"] }],
       problems: [],
     });
     await Bun.write(join(dir, "one"), "${1|a,|}");
@@ -136,7 +136,7 @@ test("a new snippet makes the folder and the file, keeps a file that exists, and
       "# -*- mode: snippet -*-\n# name: Review it\n# key: \n# --\nPay \\$5\n",
     );
     expect(readSnippets(dir).snippets).toEqual([
-      { name: "Review it", key: null, body: ["Pay $5"] },
+      { name: "Review it", file: "Review it", key: null, body: ["Pay $5"] },
     ]);
     // The file's text stays, and the editor opens it again.
     const again = await post({ name: "Review it", text: "other" }, editor);
@@ -160,7 +160,7 @@ test("a new snippet makes the folder and the file, keeps a file that exists, and
   }
 });
 
-test("edit-snippet opens the snippet files of the names, and only files of the folder", async () => {
+test("edit-snippet opens snippets by their file names, which can differ from their names, and only files of the folder", async () => {
   const root = await mkdtemp(join(tmpdir(), "herdr-dashboard-snippets-"));
   const dir = join(root, "snippets");
   const opened = join(root, "opened");
@@ -177,18 +177,21 @@ test("edit-snippet opens the snippet files of the names, and only files of the f
     );
   try {
     await mkdir(dir);
-    await writeFile(join(dir, "one"), "# name: one\n# --\nx\n");
-    await writeFile(join(dir, "two"), "# name: two\n# --\ny\n");
-    const ok = await post({ names: ["one", "two"] });
+    await writeFile(join(dir, "one"), "# name: One\n# --\nx\n");
+    await writeFile(join(dir, "two"), "# name: Two\n# --\ny\n");
+    const files = readSnippets(dir).snippets.map((s) => s.file);
+    expect(files).toEqual(["one", "two"]);
+    const ok = await post({ files });
     expect(await ok.json()).toEqual({
-      files: [join(dir, "one"), join(dir, "two")],
+      paths: [join(dir, "one"), join(dir, "two")],
     });
     expect(await Bun.file(opened).text()).toBe(
       `${join(dir, "one")} ${join(dir, "two")}\n`,
     );
-    expect((await post({ names: ["three"] })).status).toBe(404);
-    expect((await post({ names: ["../one"] })).status).toBe(400);
-    expect((await post({ names: [] })).status).toBe(400);
+    // The name is no file.
+    expect((await post({ files: ["One"] })).status).toBe(404);
+    expect((await post({ files: ["../one"] })).status).toBe(400);
+    expect((await post({ files: [] })).status).toBe(400);
   } finally {
     await rm(root, { recursive: true });
   }

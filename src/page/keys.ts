@@ -158,7 +158,7 @@ export const EVERYWHERE = {
     },
     {
       name: "edit-snippet",
-      label: "Open snippets in $EDITOR, on the server's machine",
+      label: "Edit snippet in $EDITOR",
       keys: [],
     },
   ],
