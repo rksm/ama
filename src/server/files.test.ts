@@ -309,7 +309,62 @@ test("GET files?folder= lists what an absolute folder holds, hidden files too", 
     [".hidden/", "a file.txt", "sub/"].map((name) => `${folder}/${name}`),
   );
   expect(await list(`${folder}/gone/`)).toEqual([200, []]);
-  expect((await list("relative/"))[0]).toBe(400);
+  for (const bad of ["relative/", "~", "$HOME", "$1/", "~/sub"])
+    expect((await list(bad))[0]).toBe(400);
+});
+
+test("GET files?folder= expands ~/ and environment variables, and $ lists the variables of files and folders", async () => {
+  const home = join(dir, "env-home");
+  await mkdir(join(home, "sub/deeper"), { recursive: true });
+  await writeFile(join(home, "notes.txt"), "");
+  // Stands in for SSH to a machine with just these variables.
+  const machine: Target = {
+    id: "m3",
+    label: "agent-3",
+    ssh: [
+      "env",
+      "-i",
+      `PATH=${process.env.PATH}`,
+      `HOME=${home}`,
+      `SUB=${home}/sub`,
+      `NOTES=${home}/notes.txt`,
+      `GONE=${home}/gone`,
+      "WORD=sub",
+    ],
+  };
+  const store = new Store(7, [machine]);
+  store.applySnapshot("m3", {
+    workspaces: [{ workspace_id: "w1", label: "alpha", number: 1 }],
+    tabs: [{ tab_id: "w1:t1", label: "1" }],
+    agents: [
+      {
+        pane_id: "w1:p1",
+        workspace_id: "w1",
+        tab_id: "w1:t1",
+        agent: "claude",
+        agent_status: "idle" as const,
+        state_change_seq: 1,
+        cwd: home,
+      },
+    ],
+  });
+  const list = async (path: string) => {
+    const url = `http://127.0.0.1/?folder=${encodeURIComponent(path)}`;
+    const res = await listFiles(
+      new Request(url),
+      { machine: "agent-3", pane: "w1:p1" },
+      store,
+      [machine],
+    );
+    return [res.status, [...(await res.json())].sort()];
+  };
+  expect(await list("~/")).toEqual([200, ["~/notes.txt", "~/sub/"]]);
+  expect(await list("~/sub/")).toEqual([200, ["~/sub/deeper/"]]);
+  expect(await list("$SUB/")).toEqual([200, ["$SUB/deeper/"]]);
+  expect(await list("$HOME/sub/")).toEqual([200, ["$HOME/sub/deeper/"]]);
+  // An unset variable must not list the root.
+  expect(await list("$UNSET/")).toEqual([200, []]);
+  expect(await list("$")).toEqual([200, ["$HOME/", "$NOTES", "$SUB/"]]);
 });
 
 test("GET /api/folders/<machine> lists 5 levels of folders under the home folder, without hidden ones, node_modules, and target", async () => {

@@ -19,8 +19,10 @@
 // can take a few seconds, so they load once the box has the focus, and stay.
 // The agent adds and deletes files as it works, so the files load each time
 // the list opens on an "@" (files.ts). An "@" word that starts with "/",
-// such as "@/et", lists what its folder holds, here "/", and loads again
-// for each folder that the word names.
+// "~/", or an environment variable, such as "@/et" or "@$HOME/pr", lists
+// what its folder holds, here "/" or "$HOME/", and loads again for each
+// folder that the word names. "@$" lists the variables that name files and
+// folders.
 //
 // The Start dialog's folder field shows the same list of the folders under
 // the home folder (completeFolders).
@@ -329,8 +331,9 @@ export interface Spot {
 /**
  * Adds the completion to a prompt box. `commands` fetches the commands of
  * the agent that the box is for, and `files` the paths in its working
- * directory, a folder's with a "/" at the end, or, given an absolute
- * folder, what that folder holds. Each returns null without an agent.
+ * directory, a folder's with a "/" at the end, or, given a folder such as
+ * "/etc/" or "~/", what that folder holds. Each returns null without an
+ * agent.
  * `messages` gives the texts of the conversation's newest prompts and
  * replies, oldest first, and
  * `others` those of the other conversations, the least fitting first.
@@ -359,7 +362,7 @@ export function createCompletion(options: {
     loading: null,
   });
   const commands = source("commands", options.commands);
-  /** The absolute folder that the loaded files are in, or "" for the working directory. */
+  /** The folder that the loaded files are in, such as "/etc/", "~/", or "$" for the variables, or "" for the working directory. */
   let filesFolder = "";
   const files = source(
     "files",
@@ -458,9 +461,11 @@ export function createCompletion(options: {
     if (spot.source === "commands" || spot.source === "files") {
       const from = spot.source === "files" ? files : commands;
       if (from === files) {
+        // A word such as "@/et", "@~/pr", or "@$HOME/pr" lists its folder,
+        // and "@$HO" the variables, as the folder "$".
         const path = spot.word.slice(1);
-        const folder = path.startsWith("/")
-          ? path.slice(0, path.lastIndexOf("/") + 1)
+        const folder = /^(?:\/|~\/|\$)/.test(path)
+          ? path.slice(0, path.lastIndexOf("/") + 1) || "$"
           : "";
         if (folder !== filesFolder) forget(files);
         filesFolder = folder;

@@ -677,6 +677,19 @@ test("an @ lists the files and folders in the agent's folder, and a folder goes 
     `@${folder}/src/new.ts`,
     `@${folder}/src/page/`,
   ]);
+  // "@$" lists the variables that name folders, and a pick lists what the
+  // variable's folder holds, with the variable kept. type cannot press "$".
+  await js(`document.execCommand("insertText", false, " @$HOM")`);
+  await waitFor(
+    async () => (await names())[0] === "@$HOME/",
+    "the variable $HOME",
+  );
+  await press("TAB");
+  expect((await prompt()).endsWith(" @$HOME/")).toBe(true);
+  await waitFor(async () => {
+    const list = await names();
+    return list.length > 0 && list.every((n) => n.startsWith("@$HOME/"));
+  }, "what $HOME holds");
 });
 
 test("C-M-i and M-/ list the words and the symbols of the conversation", async () => {

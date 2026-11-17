@@ -136,7 +136,10 @@ const MAX_LISTED = 50_000;
  * leaves out those that .gitignore names. Elsewhere, find lists them and
  * leaves out hidden ones. With `?folder=/…/`, an absolute path, it lists
  * only what that folder holds, hidden files too, as absolute paths, for an
- * "@" word that starts with "/".
+ * "@" word that starts with "/". The folder may also start with "~/" or with
+ * an environment variable, as "$HOME/", and its paths keep that start. With
+ * `?folder=$`, it lists the environment variables that name a file or a
+ * folder, as "$NAME" and "$NAME/".
  */
 export async function listFiles(
   req: Request,
@@ -149,8 +152,11 @@ export async function listFiles(
   if (!found) return errorResponse(404, "no such agent");
   const folder = new URL(req.url).searchParams.get("folder");
   if (folder !== null) {
-    if (!folder.startsWith("/") || !folder.endsWith("/"))
-      return errorResponse(400, "folder must be an absolute path ending in /");
+    if (folder !== "$" && !FOLDER.test(folder))
+      return errorResponse(
+        400,
+        'folder must be "$", or start with "/", "~/", or "$NAME/" and end in /',
+      );
     return listFolder(req, folder, found.target);
   }
   const { cwd } = found.agent.herdr;
@@ -187,24 +193,52 @@ fi | head -n ${MAX_LISTED}
   return Response.json([...paths]);
 }
 
+/** A folder for `?folder=`: its start, "/", "~/", or "$NAME/", and the rest. */
+const FOLDER = /^(\/|~\/|\$([A-Za-z_][A-Za-z0-9_]*)\/)(.*\/)?$/;
+
 /**
- * What one folder holds on a machine, as absolute paths, a folder's with a
- * "/" at the end. A folder that does not exist holds nothing.
+ * What one folder holds on a machine, as paths that start as the folder
+ * does, a folder's with a "/" at the end. A folder that does not exist
+ * holds nothing, and so does one under an unset variable. The folder "$"
+ * holds the variables whose values are absolute paths of files or folders.
  */
+// lessismore: the variables are those of the shell that the server starts
+// on the machine, here the server's own and over SSH a login's, not the
+// agent's. Revisit when Robert misses a variable that only an agent has.
 async function listFolder(
   req: Request,
   folder: string,
   target: Target,
 ): Promise<Response> {
+  const [, start, name, rest = ""] = FOLDER.exec(folder) ?? [];
+  // The shell expands "~" and the variable, and only these. An unset or
+  // empty variable would leave "/" and the rest, so it holds nothing.
+  let cd = shellQuote(folder);
+  if (start === "~/") cd = `~/${shellQuote(rest)}`;
+  if (name) cd = `"$${name}"/${shellQuote(rest)}`;
+  const unset = name ? `[ -n "$${name}" ] || exit 1\n` : "";
   // The pattern ".*" also gives "." and "..", and a pattern that matches
   // nothing stays as it is, so the loop skips names that name no file.
-  const script = `cd ${shellQuote(folder)} 2>/dev/null || exit 1
+  let script = `${unset}cd ${cd} 2>/dev/null || exit 1
 for name in * .*; do
   case $name in .|..) continue ;; esac
   if [ -d "$name" ]; then printf '%s/\\n' "$name"
   elif [ -e "$name" ] || [ -L "$name" ]; then printf '%s\\n' "$name"
   fi
 done | head -n ${MAX_LISTED}
+`;
+  // printenv reads a value that holds a newline whole. A line of such a
+  // value that looks like a variable names none, so it fails the tests.
+  // PWD, OLDPWD, and _ belong to the shell, not to the agent.
+  if (folder === "$")
+    script = `env | sed -n 's/^\\([A-Za-z_][A-Za-z0-9_]*\\)=\\/.*/\\1/p' | sort -u |
+while read -r name; do
+  case $name in PWD|OLDPWD|_) continue ;; esac
+  value=$(printenv "$name")
+  if [ -d "$value" ]; then printf '$%s/\\n' "$name"
+  elif [ -e "$value" ]; then printf '$%s\\n' "$name"
+  fi
+done
 `;
   let output: string | null;
   try {
@@ -218,6 +252,7 @@ done | head -n ${MAX_LISTED}
     return errorResponse(502, errorMessage(err));
   }
   const names = (output ?? "").split("\n").filter(Boolean);
+  if (folder === "$") return Response.json(names);
   return Response.json(names.map((name) => folder + name));
 }
 
