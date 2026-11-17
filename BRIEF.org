@@ -947,6 +947,7 @@ The executable that runs the server is also the CLI for agents. Without a comman
   2. Enable the module in storm's home configuration with ~session = "storm"~, and leave ~configFile~ at its default, Robert's =~/.config/herdr-dashboard/config.yaml=.
   3. Show Robert the diff.
   4. Deploy only after he confirms.
+- ~just deploy [HOST...]~ deploys a change to NixOS hosts, by default this machine. It deploys the pushed ~main~, which the flake input names, not the working tree. It updates the input in =/etc/nixos=, checks each host's =config.yaml= with the new code, switches, commits =flake.lock= there without pushing, and checks that the service restarted, answers, and took its config. Like any deploy, it runs only after Robert says so. The Macs deploy from =/etc/nixos/macos= by hand.
 - On macOS, =~/nixos/macos= enables the same module for both Macs, with the local Herdr session named after the machine. ~herdr-dashboard-app~ opens ~http://127.0.0.1:4780~ in a Chrome app window.
 
 ** Tailscale
