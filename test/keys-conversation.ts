@@ -344,14 +344,14 @@ test("a rewind fold starts closed, selects, toggles with TAB, and copies with w 
         'document.querySelector(".run.rewound button").getAttribute("aria-expanded")',
       ),
     ).toBe("true");
-    // A prompt that the rewind dropped has no Rewind button, and e refuses.
+    // A prompt that the rewind dropped has no Rewind button, and r refuses.
     await press("n");
     expect(
       await js<string>(
         'getComputedStyle(document.querySelector(".selected .rewind")).display',
       ),
     ).toBe("none");
-    await press("e");
+    await press("r");
     expect(await text("#echo")).toBe("A rewind dropped this prompt already");
     expect(await isOpen("rewind-dialog")).toBe(false);
     await press("p");
@@ -1659,7 +1659,57 @@ test("C-g opens the selected block's text read-only with block-viewer, and still
   expect(await isOpen("help")).toBe(false);
 });
 
-test("e asks before it rewinds to the selected prompt: ESC, C-g, and n cancel, y confirms, a failed rewind shows the server's error, and a rewind fills the prompt box and folds", async () => {
+test("e opens the selected prompt in the block editor with the panel's editing keys: C-c C-k, C-c k, and ESC leave it as it was, and C-c C-c saves the edit", async () => {
+  const PROMPT_BLOCK = 3;
+  const editor = `document.querySelector(".block-editor textarea")`;
+  const shownText = `document.querySelector("#entries .selected > .markdown")`;
+  await selectBlock(PROMPT_BLOCK);
+  for (const cancel of ["C-c C-k", "C-c k", "ESC"]) {
+    await press("e");
+    await until(`document.activeElement === ${editor}`);
+    expect(await js<string>(`${editor}.value`)).toStartWith("Second prompt.");
+    expect(await js<boolean>(`${shownText}.hidden`)).toBe(true);
+    await press(cancel);
+    await until(`${editor} === null`);
+    expect(await js<boolean>(`${shownText}.hidden`)).toBe(false);
+  }
+  // The panel's editing keys apply, and RET starts a new line.
+  await press("e");
+  await until(`document.activeElement === ${editor}`);
+  await press("C-e");
+  expect(await js<number>(`${editor}.selectionStart`)).toBe(
+    await js<number>(`${editor}.value.split("\\n")[0].length`),
+  );
+  await js(`(() => {
+    const field = ${editor};
+    field.value = "Edited prompt.";
+    window.editBody = undefined;
+    window.realFetch = window.fetch;
+    window.fetch = (url, init) => {
+      if (!String(url).endsWith("/edit")) return window.realFetch(url, init);
+      window.editBody = JSON.parse(init.body);
+      return Promise.resolve(Response.json({ session: "copy" }));
+    };
+  })()`);
+  try {
+    await press("C-c C-c");
+    await until(`window.editBody !== undefined`);
+    expect(
+      await js<{ text: string; n: number }>(`window.editBody`),
+    ).toMatchObject({
+      text: "Edited prompt.",
+      n: 0,
+    });
+    await until(`${editor} === null`);
+    expect(await text("#echo")).toBe(
+      "Edited. The agent goes on in a copy of its conversation.",
+    );
+  } finally {
+    await js(`window.fetch = window.realFetch`);
+  }
+});
+
+test("r asks before it rewinds to the selected prompt: ESC, C-g, and n cancel, y confirms, a failed rewind shows the server's error, and a rewind fills the prompt box and folds", async () => {
   const PROMPT_BLOCK = 3;
   const DIALOG = "rewind-dialog";
   const buttonShows = (index: number) =>
@@ -1675,12 +1725,12 @@ test("e asks before it rewinds to the selected prompt: ESC, C-g, and n cancel, y
   expect(await buttonShows(0)).toBe(false);
   // A reply is no prompt.
   await press("p");
-  await press("e");
+  await press("r");
   expect(await text("#echo")).toBe("Select a prompt to rewind to");
   expect(await isOpen(DIALOG)).toBe(false);
   await press("n");
 
-  await press("e");
+  await press("r");
   await until(`document.getElementById("${DIALOG}").open`);
   expect(await text("#rewind-prompt")).toStartWith('"Second prompt."');
   // Other checks add entries to the transcript, so the counts vary.
@@ -1702,12 +1752,12 @@ test("e asks before it rewinds to the selected prompt: ESC, C-g, and n cancel, y
   await press("ESC");
   await until(`!document.getElementById("${DIALOG}").open`);
 
-  await press("e");
+  await press("r");
   await until(`document.getElementById("${DIALOG}").open`);
   await press("C-g");
   await until(`!document.getElementById("${DIALOG}").open`);
 
-  await press("e");
+  await press("r");
   await until(`document.getElementById("${DIALOG}").open`);
   await press("n");
   await until(`!document.getElementById("${DIALOG}").open`);
@@ -1760,7 +1810,7 @@ test("e asks before it rewinds to the selected prompt: ESC, C-g, and n cancel, y
         : real(url, init);
   })()`);
   // y confirms, as in the overview's Close dialog.
-  await press("e");
+  await press("r");
   await until(`document.getElementById("${DIALOG}").open`);
   await press("y");
   await until(

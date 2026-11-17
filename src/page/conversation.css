@@ -681,3 +681,45 @@ body:not([data-rewind]) .prompt .rewind {
   display: block;
   margin-top: 4px;
 }
+
+/* The block editor of e, in place of a prompt's or a reply's text. */
+.block-editor textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 3em;
+  resize: vertical;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font:
+    13px / 1.45 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+}
+.block-editor textarea:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.block-editor textarea[readonly] {
+  color: var(--muted);
+}
+.editor-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 12px;
+}
+.editor-bar .muted {
+  flex: 1;
+}
+@media (pointer: coarse) {
+  .block-editor textarea {
+    font-size: 16px;
+  }
+}

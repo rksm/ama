@@ -63,6 +63,8 @@ export interface KeyPage<T extends Table> {
   items: string;
   /** The page's panel. While the focus is in it, the "panel" bindings apply. */
   panel?: HTMLElement;
+  /** The selector of the page's block editor. While the focus is in it, the "editor" bindings apply. */
+  editor?: string;
   /** The first step of cancel: closes the page's panel. Returns whether a panel was open. */
   closePanel?: () => boolean;
   /** The keys of the page's own modal dialog while it is open. Returns whether the dialog took the key. */
@@ -1160,7 +1162,9 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
   /** The contexts of the bindings that apply where the focus is (see Context). */
   function contexts(): Context[] {
     const focus = document.activeElement;
-    if (page.panel?.contains(focus)) return ["panel", "everywhere"];
+    if (page.panel?.contains(focus)) return ["panel", "text", "everywhere"];
+    if (page.editor && focus?.closest(page.editor))
+      return ["editor", "text", "everywhere"];
     if (isTextField(focus)) return ["everywhere"];
     return ["list", "everywhere"];
   }

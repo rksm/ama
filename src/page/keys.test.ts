@@ -210,7 +210,7 @@ describe("configured keys", () => {
 
 describe("lookup", () => {
   const LIST: Context[] = ["list", "everywhere"];
-  const PANEL: Context[] = ["panel", "everywhere"];
+  const PANEL: Context[] = ["panel", "text", "everywhere"];
   const TEXT: Context[] = ["everywhere"];
 
   test("a bound key runs its command", () => {
