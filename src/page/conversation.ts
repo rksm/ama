@@ -2454,6 +2454,7 @@ const RUN: Run<typeof CONVERSATION> = {
   close: () => closeAgent("close"),
   "close-and-cleanup": () => closeAgent("cleanup"),
   send: () => agentPanel.send(),
+  "answer-question": () => agentPanel.answerQuestion(),
   // The writing keys act on the block editor while it has the focus, and
   // else on the prompt box.
   newline: () => (focusedEditor()?.text ?? agentPanel).newline(),

@@ -389,6 +389,8 @@ export interface AgentPanel {
    * goes on to the next question or submits, or sends the typed keys.
    */
   send(): void;
+  /** Goes on to the question form's next question, or submits on the last. */
+  answerQuestion(): void;
   /** Starts a new line in the prompt box, if it has the focus. */
   newline(): void;
   /** Stops the agent's turn, as the Stop button does, or says why not. */
@@ -1961,6 +1963,7 @@ export function createAgentPanel(options: {
       else if (!questionForm.node.hidden) questionForm.node.requestSubmit();
       else if (!answer.hidden) keysForm.requestSubmit();
     },
+    answerQuestion: () => questionForm.node.requestSubmit(),
     newline: text.newline,
     stop() {
       void stopTurn();

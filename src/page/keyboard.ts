@@ -1478,6 +1478,10 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
   /** The contexts of the bindings that apply where the focus is (see Context). */
   function contexts(): Context[] {
     const focus = document.activeElement;
+    // A row of the question form: an option's pick or its "Other" field
+    // (question-form.ts).
+    if (page.panel?.contains(focus) && focus?.closest(".question-page"))
+      return ["question", "panel", "text", "everywhere"];
     if (page.panel?.contains(focus)) return ["panel", "text", "everywhere"];
     if (page.editor && focus?.closest(page.editor))
       return ["editor", "text", "everywhere"];
@@ -1591,10 +1595,12 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
       if (name === "C-x" && field && hasSelectedText() && !markActive()) return;
       // A focused button, link, or checkbox, in the list or the panel, keeps
       // these keys, so the keyboard can still press it and move on from it.
-      // A text field is no such control: in the panel, RET sends.
+      // A text field is no such control: in the panel, RET sends. Neither
+      // is a pick of the question form for the form's own keys.
       const control =
         document.activeElement !== document.body &&
-        !isTextField(document.activeElement);
+        !isTextField(document.activeElement) &&
+        !(where[0] === "question" && commandOf(["question"]));
       if (control && ["RET", "SPC", "TAB", "S-TAB"].includes(name)) return;
     }
     const found = lookup(table, pending, name, where);

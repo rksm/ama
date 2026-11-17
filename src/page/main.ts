@@ -1849,6 +1849,7 @@ const RUN: Run<typeof OVERVIEW> = {
   "recently-closed": () => location.assign("/closed"),
 
   send: () => agentPanel.send(),
+  "answer-question": () => agentPanel.answerQuestion(),
   newline: () => agentPanel.newline(),
   // C-g leaves the keys field of the answer view, as cancel does elsewhere.
   edit: () => {

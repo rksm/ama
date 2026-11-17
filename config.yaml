@@ -307,6 +307,7 @@ keys:
     edit-config: []
     edit-snippet: []
     send: [RET, C-RET, s-RET, C-c C-c]
+    answer-question: [RET]
     newline: [C-j, S-RET]
     edit: [C-g]
     search-prompts: [C-r]

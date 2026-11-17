@@ -259,6 +259,26 @@ describe("lookup", () => {
     expect(lookup(OVERVIEW, [], "M-n", PANEL)).toMatchObject({
       command: "next-agent",
     });
+    // RET answers in the question form and sends elsewhere in the panel,
+    // also where config.yaml takes it off send for a new line.
+    const question: Context[] = ["question", ...PANEL];
+    expect(lookup(OVERVIEW, [], "RET", question)).toMatchObject({
+      command: "answer-question",
+    });
+    expect(lookup(OVERVIEW, [], "RET", PANEL)).toMatchObject({
+      command: "send",
+    });
+    const own = withKeys(OVERVIEW, {
+      send: ["C-RET"],
+      newline: ["RET", "C-j"],
+    });
+    expect(keyProblems(own)).toEqual([]);
+    expect(lookup(own, [], "RET", question)).toMatchObject({
+      command: "answer-question",
+    });
+    expect(lookup(own, [], "RET", PANEL)).toMatchObject({
+      command: "newline",
+    });
     expect(lookup(OVERVIEW, [], "C-↓", LIST)).toMatchObject({
       command: "next-group",
     });

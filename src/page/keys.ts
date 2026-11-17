@@ -79,11 +79,18 @@ export function keyName(e: KeyPress, inTextField: boolean): string | undefined {
  * Where a binding applies. "list": the focus is neither in the page's panel,
  * such as the overview's agent panel, nor in a text field. "panel": the
  * focus is in the panel. "editor": the focus is in the conversation page's
- * block editor. "text": in the panel or the block editor, for the Emacs
- * editing keys. "everywhere": also in other text fields. Modal dialogs
- * handle their own keys.
+ * block editor. "question": the focus is on a row of the panel's question
+ * form, where "panel" applies too. "text": in the panel or the block
+ * editor, for the Emacs editing keys. "everywhere": also in other text
+ * fields. Modal dialogs handle their own keys.
  */
-export type Context = "list" | "panel" | "editor" | "text" | "everywhere";
+export type Context =
+  | "list"
+  | "panel"
+  | "question"
+  | "editor"
+  | "text"
+  | "everywhere";
 
 export interface Section {
   title: string;
@@ -367,6 +374,23 @@ export const CLOSE_AND_CLEANUP = {
   name: "close-and-cleanup",
   label: "Clean up the agent, then close it, or cancel that",
   keys: ["K"],
+} as const;
+
+/**
+ * The question form of the agent panel (question-form.ts). Its section comes
+ * before the panel's in a table, so its keys win over the panel's there,
+ * such as RET over send's (see lookup).
+ */
+export const QUESTION = {
+  title: "In the question form",
+  context: "question",
+  commands: [
+    {
+      name: "answer-question",
+      label: "Go on to the next question, or submit the answers on the last",
+      keys: ["RET"],
+    },
+  ],
 } as const;
 
 /**
@@ -759,6 +783,7 @@ export const OVERVIEW = [
     ],
   },
   EVERYWHERE,
+  QUESTION,
   {
     title: "In the agent panel",
     context: "panel",
@@ -926,6 +951,7 @@ export const CONVERSATION = [
   },
   { title: "Help", context: "list", commands: [HELP] },
   EVERYWHERE,
+  QUESTION,
   {
     title: "In the panel",
     context: "panel",
@@ -1218,7 +1244,7 @@ export function keyProblems(table: Table): string[] {
   // The contexts that apply together, as keyboard.ts picks them.
   const together: Context[][] = [
     ["list", "everywhere"],
-    ["panel", "text", "everywhere"],
+    ["question", "panel", "text", "everywhere"],
     ["editor", "text", "everywhere"],
   ];
   const found = new Set<string>();

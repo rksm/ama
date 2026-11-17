@@ -2735,9 +2735,13 @@ test("a blocked agent's question shows as a form, and its answer reaches the age
       if (!el.closest("#dock .current .option")) return "outside";
       return el.matches(".other-text") ? "other" : el.value;
     })()`);
+  // A single-select question starts with its first option picked.
+  expect(await tab()).toBe("Style");
+  expect(await isFocused('#dock .current input.pick[value="0"]:checked')).toBe(
+    true,
+  );
   // ↓ picks in a single-select question, as radio buttons do, and RET goes
   // on with the focus, also from a question with previews.
-  expect(await tab()).toBe("Style");
   await press("<down>");
   expect(await focusedRow()).toBe("1");
   await press("RET");

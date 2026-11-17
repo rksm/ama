@@ -13,9 +13,13 @@
 // Its own keys, like the palette's: 1 to 9 pick an option, and the number
 // after the last option goes to the "Other" field. Up and Down move between
 // the options, with the "Other" field as the last row, and Left and Right
-// between the questions. RET goes on through the panel's send, as
-// everywhere in the panel (keyboard.ts). Every move between questions takes
-// the focus along, so the keys stay in the form.
+// between the questions. RET goes on through the page's answer-question,
+// which config.yaml can bind apart from the panel's send (keys.ts,
+// QUESTION). Every move between questions takes the focus along, so the
+// keys stay in the form.
+//
+// A single-select question starts with its first option picked, the one
+// that the agent recommends most often, so RET after RET takes them.
 //
 // Claude's questions get a "Chat about this" button too, as Claude's dialog
 // has, which hands the question back to the agent without an answer.
@@ -34,7 +38,7 @@ export interface QuestionForm {
   node: HTMLFormElement;
   /** The call ID of the question that the form shows, or null. */
   callId(): string | null;
-  /** Shows a new question. Picks start empty. */
+  /** Shows a new question. Only single-select questions start with a pick. */
   show(question: PendingQuestion): void;
   /** Shows no question. */
   clear(): void;
@@ -207,8 +211,8 @@ export function createQuestionForm(options: {
     e.preventDefault();
   });
 
-  // RET, the panel's send, and the button: on to the next question, and on
-  // the last one, submit.
+  // answer-question, the panel's send, and the button: on to the next
+  // question, and on the last one, submit.
   node.addEventListener("submit", (e) => {
     e.preventDefault();
     if (!question || nextButton().disabled) return;
@@ -281,6 +285,11 @@ export function createQuestionForm(options: {
           ${offersChat(next) ? `<button type="button" class="chat">Chat about this</button>` : ""}
           <button type="submit" class="next"></button>
         </div>`;
+      for (const pick of node.querySelectorAll<HTMLInputElement>(
+        '.question-page input.pick[type=radio][value="0"]',
+      ))
+        pick.checked = true;
+      markAnswered();
       go(0);
     },
     clear() {
