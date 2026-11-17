@@ -1845,18 +1845,8 @@ const RUN: Run<typeof OVERVIEW> = {
     render();
   },
   "filter-label": () => filterByLabel(),
-  "group-by": () => {
-    const field = byId<HTMLSelectElement>("group");
-    const entries = [...field.options].map((option) => ({
-      label: option.text,
-      checked: option.value === view.group,
-      run: () => {
-        field.value = option.value;
-        field.dispatchEvent(new Event("change"));
-      },
-    }));
-    openPalette(entries, "Group by", field.selectedIndex);
-  },
+  "group-by": () => pickOption("group", "Group by"),
+  "sort-by": () => pickOption("sort", "Sort by"),
   search: () => byId<HTMLInputElement>("q").select(),
   "recently-closed": () => location.assign("/closed"),
 
@@ -1880,6 +1870,23 @@ const RUN: Run<typeof OVERVIEW> = {
   "next-agent": () => stepPanel("next-agent"),
   "previous-agent": () => stepPanel("previous-agent"),
 };
+
+/**
+ * Lists the options of the toolbar's select `id` in the palette, with the
+ * current one checked. A pick works as if Robert made it in the select.
+ */
+function pickOption(id: string, placeholder: string): void {
+  const field = byId<HTMLSelectElement>(id);
+  const entries = [...field.options].map((option) => ({
+    label: option.text,
+    checked: option.selected,
+    run: () => {
+      field.value = option.value;
+      field.dispatchEvent(new Event("change"));
+    },
+  }));
+  openPalette(entries, placeholder, field.selectedIndex);
+}
 
 /** The selected row's copy button, which then says "Copied". */
 const copyButtonOf = (act: "copy-pane" | "copy-session" | "copy-folder") =>

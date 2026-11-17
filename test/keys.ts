@@ -1784,7 +1784,7 @@ test("a group header shows Herdr's blocked and working in badges, and its counts
   await until(`!document.querySelector('${backend} .tag.working')`);
 });
 
-test("S u marks an agent unread, t r shows only the unread agents, t c shows them in one line each, and t g picks the grouping", async () => {
+test("S u marks an agent unread, t r shows only the unread agents, t c shows them in one line each, and t g and t o pick the grouping and the sort", async () => {
   const unread = `${rowOf(pane.idle)} .tag.unread`;
   // Earlier tests may leave an agent unread. f focuses it in Herdr, which marks it read.
   // S u must wait for that focus: a focus that lands after the mark marks the agent read again.
@@ -1880,6 +1880,18 @@ test("S u marks an agent unread, t r shows only the unread agents, t c shows the
   await type("work");
   await press("RET");
   await until(`!location.search.includes("group=")`);
+  // t o picks the sort order the same way.
+  await press("t o");
+  expect(await text("#palette-list li[aria-checked=true]")).toBe(
+    "Newest activity first",
+  );
+  await type("herdr");
+  await press("RET");
+  await until(`location.search.includes("sort=herdr")`);
+  await press("t o");
+  await type("newest");
+  await press("RET");
+  await until(`!location.search.includes("sort=")`);
 });
 
 test("S d sets an agent's status, S s on a workspace header silences its agents, t s shows them, and Unsilence all brings them back", async () => {

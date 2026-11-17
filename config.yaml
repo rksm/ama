@@ -401,6 +401,7 @@ keys:
     compact: [t c]
     filter-label: [t l]
     group-by: [t g]
+    sort-by: [t o]
     prefix-argument: [C-u]
     next-agent: [M-n]
     previous-agent: [M-p]
