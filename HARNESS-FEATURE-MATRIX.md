@@ -103,7 +103,7 @@ The column "Other" stands for any other agent kind that Herdr knows. It shows th
 | Plan approval as a card of its own             | no     | no      | n/a         | no          | no          | planned in `docs/questions.org`                               |
 | Keys field                                     | yes    | yes     | yes         | yes         | yes         | `src/page/agent-panel.ts`                                     |
 | Recommended reply (`C-c C-r`)                  | yes    | yes     | yes         | yes         | yes         | `src/server/reply.ts`; pane text for Other                    |
-| Prompt search (`C-r`) finds its prompts        | yes    | yes     | yes         | yes         | no          | `src/conversation/history.ts`                                 |
+| Prompt search (`M-r`) finds its prompts        | yes    | yes     | yes         | yes         | no          | `src/conversation/history.ts`                                 |
 | Start a new agent                              | yes    | yes     | yes         | no          | no          | `agent-commands` in `src/server/config.ts`, `actions.ts`, the Start dialog in `src/page/index.html` |
 | Focus and close                                | yes    | yes     | yes         | yes         | yes         | `actions.ts`                                                  |
 | Close and clean up                             | yes    | not checked | not checked | not checked | not checked | `handleAgentRequest` in `actions.ts`, `src/server/cleanup.ts` |

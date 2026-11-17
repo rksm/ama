@@ -2,7 +2,7 @@
 // Typed words narrow the list (see matchesWords), and keys pick the entry to
 // run. M-x fills it with the page's commands and settings (keyboard.ts), the
 // overview's "o" with the links of an agent's summary, the conversation
-// page's "m" with the agent's models and efforts, the prompt box's C-r
+// page's "m" with the agent's models and efforts, the prompt box's M-r
 // with the prompts sent before and its insert-snippet with the snippets
 // (agent-panel.ts), and R on both pages
 // with the conversations to resume (resume.ts), and l with the labels

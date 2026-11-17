@@ -72,6 +72,16 @@ export function keyName(e: KeyPress, inTextField: boolean): string | undefined {
   return `${e.ctrlKey ? "C-" : ""}${e.altKey ? "M-" : ""}${e.shiftKey && !printable ? "S-" : ""}${e.metaKey ? "s-" : ""}${named ?? key}`;
 }
 
+/**
+ * The character that a key types in a text field, such as "h", or " " for
+ * SPC. The arrows have one-character names but type nothing.
+ */
+export function typedChar(name: string): string | undefined {
+  if (name === "SPC") return " ";
+  const named = Object.values(NAMED).includes(name);
+  return !named && [...name].length === 1 ? name : undefined;
+}
+
 // ---------------------------------------------------------------------------
 // The binding tables
 
@@ -177,13 +187,14 @@ export const STOP = {
 
 /**
  * Lists the prompts sent before in the palette, and puts the picked one in
- * the prompt box, as a shell's C-r does. The panel of the overview and of
+ * the prompt box, as a shell's C-r does. Its key is M-r, as in Emacs's
+ * shell, since C-r is isearch-backward. The panel of the overview and of
  * the conversation page bind it.
  */
 export const SEARCH_PROMPTS = {
   name: "search-prompts",
   label: "Search the prompts sent before, in this folder or in all folders",
-  keys: ["C-r"],
+  keys: ["M-r"],
 } as const;
 
 /**
@@ -537,6 +548,16 @@ export const EDITING = {
       name: "iy-go-up-to-char-backward",
       label: "Go back to right after the character that you type",
       keys: ["<key-chord> m h"],
+    },
+    {
+      name: "isearch-forward",
+      label: "Search forward as you type, or go to the next match",
+      keys: ["C-s"],
+    },
+    {
+      name: "isearch-backward",
+      label: "Search backward as you type, or go to the previous match",
+      keys: ["C-r"],
     },
     {
       name: "er/expand-region",
@@ -1122,7 +1143,7 @@ export const PALETTE = [
       {
         name: "toggle-all-folders",
         label: "In the prompt search: the agent's folder, or all folders",
-        keys: ["C-r"],
+        keys: ["M-r"],
       },
     ],
   },

@@ -25,6 +25,7 @@ import {
   type SharedCommand,
   type ShownRow,
   type Table,
+  typedChar,
   withKeys,
 } from "./keys.ts";
 import {
@@ -702,8 +703,9 @@ document.addEventListener("input", (e) => {
   marks.active = false;
 });
 
-// A click puts the cursor elsewhere and turns the region off.
+// A click puts the cursor elsewhere, ends a search, and turns the region off.
 document.addEventListener("pointerdown", (e) => {
+  endSearch();
   const marks = fieldMarks.get(e.target as TextField);
   if (marks) marks.active = false;
 });
@@ -942,12 +944,6 @@ async function paste(field: TextField): Promise<void> {
     document.execCommand("insertText", false, data.getData("text/plain"));
 }
 
-/** The character that a key types in a text field, such as "h", or " " for SPC. */
-function typedChar(name: string): string | undefined {
-  if (name === "SPC") return " ";
-  return [...name].length === 1 ? name : undefined;
-}
-
 /**
  * Two keys of a chord, such as "<key-chord> h ,", count as one when the
  * second comes this soon after the first, as key-chord-two-keys-delay in
@@ -1088,6 +1084,195 @@ function goToKey(
   else if (savedEmacsSelection() && !marksOf(field)?.active)
     pushMark(field, start, false);
   return false;
+}
+
+// ---------------------------------------------------------------------------
+// Incremental search, as Emacs's isearch-forward (C-s) and isearch-backward
+// (C-r), for plain text only. Typed characters extend the search string,
+// and the field selects the match, with the cursor at its end, or searching
+// backward at its start. A string in lower case matches any case, as with
+// Emacs's search-upper-case. C-s and C-r go on to the next or the previous
+// match. In the other direction, they first only move the cursor to the
+// match's other end, as Emacs does, and after a failed search they search
+// that way. After a failed search in the same direction, they wrap around
+// the text. On an empty string, they search for the last string again.
+// Backspace takes back the last step. C-g first takes back the steps that
+// failed, then goes back to where the search started. RET ends the search,
+// a click ends it too, and every other key ends it and does what it does.
+// With emacs-selection, the end sets the mark where the search started, so
+// C-x C-x goes back.
+
+interface SearchStep {
+  text: string;
+  backward: boolean;
+  /** The match that the field shows: the last one found, if any. */
+  match: Region | undefined;
+  /** Whether the last search found nothing. */
+  failing: boolean;
+  /** Whether the search wrapped around the text. */
+  wrapped: boolean;
+}
+
+interface Isearch {
+  field: TextField;
+  /** The field's text, which the search counts on. */
+  value: string;
+  /** The cursor when it started. */
+  start: number;
+  step: SearchStep;
+  /** The steps before, newest last, which Backspace goes back to. */
+  before: SearchStep[];
+}
+
+/** The search that runs, if any. */
+let isearch: Isearch | undefined;
+/** The last search's string, which C-s or C-r searches again on an empty one. */
+let lastSearch = "";
+
+function startIsearch(at: Cursor, backward: boolean): void {
+  isearch = {
+    field: at.field,
+    value: at.value,
+    start: pointOf(at.field),
+    step: {
+      text: "",
+      backward,
+      match: undefined,
+      failing: false,
+      wrapped: false,
+    },
+    before: [],
+  };
+  showSearch(isearch);
+}
+
+/**
+ * Ends the search, if one runs, and keeps its string for the next one. The
+ * match's selection collapses at the cursor, also on a click that places no
+ * cursor, as on the box's scrollbar.
+ */
+function endSearch(): void {
+  if (!isearch) return;
+  const { field, value, step } = isearch;
+  if (step.text) lastSearch = step.text;
+  isearch = undefined;
+  echo("");
+  const point = pointOf(field);
+  if (field.value === value) field.setSelectionRange(point, point);
+}
+
+/** Selects the step's match, or puts the cursor back where the search started, and says the step in the echo area. */
+function showSearch({ field, start, step }: Isearch): void {
+  const { text, backward, match, failing, wrapped } = step;
+  if (match)
+    field.setSelectionRange(...match, backward ? "backward" : "forward");
+  else setPoint(field, start);
+  const words = [
+    failing ? "Failing" : "",
+    wrapped ? (failing ? "wrapped" : "Wrapped") : "",
+    backward ? "I-search backward:" : "I-search:",
+  ];
+  echo(`${words.filter(Boolean).join(" ")} ${text}`, true);
+}
+
+/**
+ * The match of `text` in `value` that starts nearest to `from`: at or after
+ * it, or with `backward` at or before it.
+ */
+function findText(
+  value: string,
+  text: string,
+  from: number,
+  backward: boolean,
+): Region | undefined {
+  const flags = text === text.toLowerCase() ? "iuy" : "uy";
+  const pattern = new RegExp(RegExp.escape(text), flags);
+  for (let i = from; i >= 0 && i <= value.length; i += backward ? -1 : 1) {
+    pattern.lastIndex = i;
+    const found = pattern.exec(value);
+    // From the middle of a surrogate pair, the match starts at the pair.
+    if (found) return [found.index, found.index + found[0].length];
+  }
+  return undefined;
+}
+
+/**
+ * The step after `step`: a typed `char` extends the string and searches
+ * from the match's start, and without one C-s or C-r goes on in the
+ * direction of `backward`.
+ */
+function nextStep(
+  value: string,
+  start: number,
+  step: SearchStep,
+  char: string | undefined,
+  backward: boolean,
+): SearchStep {
+  const { match } = step;
+  const again = char === undefined && step.text !== "";
+  const turns = again && backward !== step.backward;
+  if (turns && match && !step.failing) return { ...step, backward };
+  const text = char === undefined ? step.text || lastSearch : step.text + char;
+  const wraps = again && step.failing && backward === step.backward;
+  let from: number;
+  if (wraps) from = backward ? value.length : 0;
+  // Searching backward from the cursor, the first match ends before it.
+  else if (!match) from = backward ? start - text.length : start;
+  else if (!again) from = match[0];
+  // A failed search turns from the far end of its last match.
+  else if (turns) from = backward ? match[1] - text.length : match[0];
+  else from = backward ? match[0] - 1 : match[1];
+  const found = text ? findText(value, text, from, backward) : undefined;
+  return {
+    text,
+    backward,
+    match: found ?? match,
+    failing: text !== "" && !found,
+    wrapped: step.wrapped || wraps,
+  };
+}
+
+/**
+ * A key while a search runs, as goToKey. Returns whether the search took
+ * the key.
+ */
+function isearchKey(
+  name: string,
+  command: string | undefined,
+  quits: boolean,
+): boolean {
+  const state = isearch;
+  if (!state) return false;
+  const { field, start, step, before } = state;
+  const here = document.activeElement === field && field.value === state.value;
+  const char = typedChar(name);
+  const turn = command === "isearch-forward" || command === "isearch-backward";
+  if (here && (char !== undefined || turn)) {
+    const backward = turn ? command === "isearch-backward" : step.backward;
+    before.push(step);
+    state.step = nextStep(field.value, start, step, char, backward);
+    showSearch(state);
+    return true;
+  }
+  if (here && name === "Backspace") {
+    state.step = before.pop() ?? step;
+    showSearch(state);
+    return true;
+  }
+  // The first step never fails.
+  if (here && quits && step.failing) {
+    while (state.step.failing) state.step = before.pop() ?? state.step;
+    showSearch(state);
+    return true;
+  }
+  endSearch();
+  if (!here) return false;
+  if (quits) echo("Quit");
+  const point = quits ? start : pointOf(field);
+  setPoint(field, point);
+  if (!quits && point !== start && savedEmacsSelection() && !markActive())
+    pushMark(field, start, false);
+  return quits || name === "RET";
 }
 
 // ---------------------------------------------------------------------------
@@ -1300,6 +1485,8 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
   }),
   "iy-go-to-char": onCursor((at) => startGoTo(at, false)),
   "iy-go-up-to-char-backward": onCursor((at) => startGoTo(at, true)),
+  "isearch-forward": onCursor((at) => startIsearch(at, false)),
+  "isearch-backward": onCursor((at) => startIsearch(at, true)),
   "er/expand-region": onCursor((at) => {
     const region = expandRegion(at.value, at.start, at.end);
     if (region[0] === at.start && region[1] === at.end) return;
@@ -1490,21 +1677,49 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
     return ["list", "everywhere"];
   }
 
+  /** The command that a key runs alone, in the given contexts. */
+  function commandOf(name: string, contexts: Context[]): string | undefined {
+    const found = lookup(table, [], name, contexts);
+    return found.type === "run" ? found.command : undefined;
+  }
+
+  /**
+   * Whether a key is a cancel key, also where the focus binds it to another
+   * command, as the panel's C-g to edit.
+   */
+  function quits(name: string): boolean {
+    return commandOf(name, ["everywhere"]) === "cancel";
+  }
+
   /** The keys of the open modal dialog. Returns whether the dialog took the key. */
   function modalKey(dialog: Element, name: string): boolean {
     if (dialog === paletteDialog) return paletteKey(name);
     if (dialog !== help) return page.dialogKey?.(name) ?? false;
     // The keys of help and of cancel close the help, also a cancel key that
     // the list binds to a command of its own, as the conversation page's C-g.
-    const command = (context: Context) => {
-      const found = lookup(table, [], name, [context]);
-      return found.type === "run" ? found.command : undefined;
-    };
-    const closes =
-      command("list") === "help" || command("everywhere") === "cancel";
+    const closes = commandOf(name, ["list"]) === "help" || quits(name);
     if (closes) help.close();
     return closes;
   }
+
+  // A running go-to or search sees each key before the field's own
+  // listeners, such as the touch screen's RET, Copilot's ESC, and a
+  // snippet's TAB. A key that ends it goes on as usual.
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      const name = (goTo || isearch) && keyName(e, true);
+      if (!name) return;
+      const command = commandOf(name, contexts());
+      const took = goTo
+        ? goToKey(name, command, quits(name))
+        : isearchKey(name, command, quits(name));
+      if (!took) return;
+      e.preventDefault();
+      e.stopPropagation();
+    },
+    true,
+  );
 
   document.addEventListener("keydown", (e) => {
     // A key that a part of the page handled itself stays handled. It ends
@@ -1540,16 +1755,6 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
       return;
     }
     const where = contexts();
-    // The command that a key runs alone, in the given contexts.
-    const commandOf = (contexts: Context[]) => {
-      const found = lookup(table, [], name, contexts);
-      return found.type === "run" ? found.command : undefined;
-    };
-    const quits = () => commandOf(["everywhere"]) === "cancel";
-    if (goTo && goToKey(name, commandOf(where), quits())) {
-      e.preventDefault();
-      return;
-    }
     // The second key of a chord takes back the first one's character and
     // runs the chord's command. A held key that repeats starts no chord.
     const last = lastKey;
@@ -1587,7 +1792,7 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
       const field = isTextField(document.activeElement);
       // With an active mark, C-g drops the region first, as in Emacs, also
       // where the panel binds it to edit.
-      if (markActive() && quits()) {
+      if (markActive() && quits(name)) {
         e.preventDefault();
         shared.cancel(false);
         return;
@@ -1601,7 +1806,7 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
       const control =
         document.activeElement !== document.body &&
         !isTextField(document.activeElement) &&
-        !(where[0] === "question" && commandOf(["question"]));
+        !(where[0] === "question" && commandOf(name, ["question"]));
       if (control && ["RET", "SPC", "TAB", "S-TAB"].includes(name)) return;
     }
     const found = lookup(table, pending, name, where);
@@ -1671,7 +1876,7 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
   // key; only a Chrome app window passes it on (docs/keys.org). The page
   // still sees Control go down. So while Control is down where C-w kills,
   // the browser asks before the page goes away. Other Control keys that
-  // leave the page, such as C-r, then ask too.
+  // leave the page, such as C-S-r, then ask too.
   let control = false;
   const trackControl = (e: KeyboardEvent) => {
     if (e.key === "Control") control = e.type === "keydown";
