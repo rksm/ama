@@ -27,11 +27,9 @@ const local: Target = { id: "local", label: "storm", ssh: null };
 /** Agents in workspace w1 of this machine. Each ask waits for `hold`. */
 function setup(agents: Partial<HerdrAgent>[], hold?: Promise<void>) {
   const store = new Store(7, [local]);
-  store.applySnapshot("local", {
-    workspaces: [{ workspace_id: "w1", label: "alpha", number: 1 }],
-    tabs: [{ tab_id: "w1:t1", label: "1" }],
-    // Without a session, the transcript's model is unknown, and no read runs.
-    agents: agents.map((patch, i) => ({
+  // Without a session, the transcript's model is unknown, and no read runs.
+  const herdr = agents.map(
+    (patch, i): HerdrAgent => ({
       pane_id: `w1:p${i + 1}`,
       workspace_id: "w1",
       tab_id: "w1:t1",
@@ -40,7 +38,12 @@ function setup(agents: Partial<HerdrAgent>[], hold?: Promise<void>) {
       state_change_seq: 1,
       cwd: "/home/sample/project",
       ...patch,
-    })),
+    }),
+  );
+  store.applySnapshot("local", {
+    workspaces: [{ workspace_id: "w1", label: "alpha", number: 1 }],
+    tabs: [{ tab_id: "w1:t1", label: "1" }],
+    agents: herdr,
   });
   const models: ModelChoice[] = [
     {
@@ -62,7 +65,10 @@ function setup(agents: Partial<HerdrAgent>[], hold?: Promise<void>) {
     async promptAgent(_target: Target, pane: string, text: string) {
       prompts.push(`${pane} ${text}`);
     },
-  } as ActionClient;
+    async snapshot() {
+      return { agents: herdr };
+    },
+  } as unknown as ActionClient;
   const server = { timeout() {} };
   const get = (pane: string) =>
     answerModels(

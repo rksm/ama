@@ -16,7 +16,13 @@
 
 import { EditRefused, writeEditedCopy } from "../conversation/edited-copy.ts";
 import { errorMessage, type Target } from "../herdr/client.ts";
-import { type ActionClient, Changed, findAgent, sendingTo } from "./actions.ts";
+import {
+  type ActionClient,
+  Changed,
+  findAgent,
+  sendingTo,
+  waitsForPrompt,
+} from "./actions.ts";
 import { errorResponse } from "./checks.ts";
 import { readScreen } from "./screen.ts";
 import {
@@ -69,18 +75,11 @@ export async function editConversation(
       `at and n must name an entry, and text must hold up to ${MAX_TEXT} characters`,
     );
   }
-  // The program would take the command during a turn as a prompt.
-  const status = agent.herdr.agent_status;
-  if (status !== "idle" && status !== "done") {
-    return errorResponse(
-      409,
-      `the agent is ${status}: edit its conversation while it waits for a prompt`,
-    );
-  }
   // A long transcript takes a while to copy, over SSH too.
   server.timeout(req, 0);
   try {
     return await sendingTo(target, pane, async () => {
+      await waitsForPrompt(client, target, pane, "edit its conversation");
       const before = await emptyBox(client, target, pane, program);
       const session = await writeEditedCopy(agent.herdr, target.ssh, {
         at,

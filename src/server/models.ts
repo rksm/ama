@@ -13,7 +13,13 @@
 
 import { type ModelSetting, readModel } from "../conversation/model.ts";
 import { errorMessage, type Target } from "../herdr/client.ts";
-import { type ActionClient, findAgent, sendingTo } from "./actions.ts";
+import {
+  type ActionClient,
+  Changed,
+  findAgent,
+  sendingTo,
+  waitsForPrompt,
+} from "./actions.ts";
 import { errorResponse } from "./checks.ts";
 import {
   type ModelChoice,
@@ -99,14 +105,6 @@ export async function switchModel(
   }
   // Checked against the model's efforts below.
   const effort = body.effort ?? null;
-  // A program may take a slash command during a turn as a prompt.
-  const status = agent.herdr.agent_status;
-  if (status !== "idle" && status !== "done") {
-    return errorResponse(
-      409,
-      `the agent is ${status}: switch its model while it waits for a prompt`,
-    );
-  }
   server.timeout(req, 0);
   try {
     // The list holds only IDs and efforts that are one word each.
@@ -129,6 +127,12 @@ export async function switchModel(
     const commands = switchCommands(program, choice.id, effort);
     // Only the typing takes the lock: a first ask can take 20 s.
     return await sendingTo(target, agent.herdr.pane_id, async () => {
+      await waitsForPrompt(
+        client,
+        target,
+        agent.herdr.pane_id,
+        "switch its model",
+      );
       for (const [i, command] of commands.entries()) {
         if (i > 0) await Bun.sleep(COMMAND_PAUSE_MS);
         await client.promptAgent(target, agent.herdr.pane_id, command);
@@ -136,7 +140,7 @@ export async function switchModel(
       return Response.json({ commands });
     });
   } catch (err) {
-    return errorResponse(502, errorMessage(err));
+    return errorResponse(err instanceof Changed ? 409 : 502, errorMessage(err));
   }
 }
 

@@ -50,7 +50,12 @@ const screen = (name: string) =>
  * /resume or /import reached a Claude or Pi agent, as their hooks do, or
  * once the server reported a Codex session.
  */
-function setup(patch: Partial<HerdrAgent>, screens: string[]) {
+function setup(
+  patch: Partial<HerdrAgent>,
+  screens: string[],
+  /** What Herdr says now, when the store is a poll behind. */
+  now: Partial<HerdrAgent> = {},
+) {
   const agent = {
     pane_id: "w1:p1",
     workspace_id: "w1",
@@ -106,8 +111,9 @@ function setup(patch: Partial<HerdrAgent>, screens: string[]) {
     },
     async snapshot() {
       const reported = session && { ...agent.agent_session, value: session };
+      const current = { ...agent, ...now };
       return {
-        agents: [reported ? { ...agent, agent_session: reported } : agent],
+        agents: [reported ? { ...current, agent_session: reported } : current],
       };
     },
   } as unknown as ActionClient;
@@ -230,4 +236,13 @@ test("An edit needs an idle agent, an empty prompt box, and an entry with text",
   expect((await fresh.post({ at: at + 1, n: 0, text: "x" })).status).toBe(409);
   expect((await fresh.post({ at, n: 5, text: "x" })).status).toBe(409);
   expect(fresh.calls.filter((c) => c.startsWith("/"))).toEqual([]);
+});
+
+test("An edit asks Herdr whether the agent works, since the store can be a poll behind", async () => {
+  const box = await screen("claude-box-cleared");
+  const { post, calls } = setup({}, [box], { agent_status: "working" });
+  const res = await post({ at: await lineAt("claude", 1), n: 0, text: "x" });
+  expect(res.status).toBe(409);
+  expect((await res.json()).error).toContain("the agent is working");
+  expect(calls).toEqual([]);
 });

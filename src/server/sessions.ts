@@ -18,7 +18,13 @@
 
 import { parseLines, runScript, type Ssh } from "../conversation/read.ts";
 import { errorMessage, shellQuote, type Target } from "../herdr/client.ts";
-import { type ActionClient, Changed, findAgent, sendingTo } from "./actions.ts";
+import {
+  type ActionClient,
+  Changed,
+  findAgent,
+  sendingTo,
+  waitsForPrompt,
+} from "./actions.ts";
 import { errorResponse } from "./checks.ts";
 import { type Program, talk } from "./programs.ts";
 import { readScreen } from "./screen.ts";
@@ -136,20 +142,13 @@ export async function resumeSession(
   if (id === agent.herdr.agent_session?.value) {
     return errorResponse(409, "the agent runs this session already");
   }
-  // A program may take a slash command during a turn as a prompt.
-  const status = agent.herdr.agent_status;
-  if (status !== "idle" && status !== "done") {
-    return errorResponse(
-      409,
-      `the agent is ${status}: resume a session while it waits for a prompt`,
-    );
-  }
   server.timeout(req, 0);
   try {
     if (!(await list(program, target, cwd)).some((s) => s.id === id)) {
       return errorResponse(400, `${program} has no session ${id} in ${cwd}`);
     }
     return await sendingTo(target, pane, async () => {
+      await waitsForPrompt(client, target, pane, "resume a session");
       const before = await emptyBox(client, target, pane, program);
       await client.promptAgent(target, pane, `/resume ${id}`);
       if (program === "codex") {

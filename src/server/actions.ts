@@ -315,6 +315,27 @@ export async function sendingTo(
   }
 }
 
+/**
+ * Throws Changed unless Herdr says now that the agent waits for a prompt,
+ * idle or done. A program takes a command such as /resume during a turn as
+ * a prompt, or keeps it as a draft, and the store's status can be a poll
+ * behind: 10 s on a saved machine. `what` says what waits, such as "resume
+ * a session".
+ */
+export async function waitsForPrompt(
+  client: ActionClient,
+  target: Target,
+  pane: string,
+  what: string,
+): Promise<void> {
+  const { agents } = await client.snapshot(target);
+  const status = agents.find((a) => a.pane_id === pane)?.agent_status;
+  if (status !== "idle" && status !== "done")
+    throw new Changed(
+      `the agent is ${status ?? "gone"}: ${what} while it waits for a prompt`,
+    );
+}
+
 /** Answers with the call's result, 409 for a Changed error, and 502 for any other. */
 export async function callHerdr(call: () => Promise<unknown>) {
   try {
