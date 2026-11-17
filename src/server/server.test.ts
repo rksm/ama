@@ -614,8 +614,8 @@ test("a refresh with wait answers when its summaries are done", async () => {
     done: boolean;
     view: AgentsJson;
   };
-  expect([reply.queued, reply.done]).toEqual([2, true]);
-  // The view follows the query: only the blocked agent, with its new summary.
+  // The refresh and the view follow the query: only the blocked agent.
+  expect([reply.queued, reply.done]).toEqual([1, true]);
   expect(reply.view.query).toBe("show=you");
   const [only] = reply.view.groups.flatMap((g) => g.agents);
   expect(only?.work).toBe("work of w2:p1");

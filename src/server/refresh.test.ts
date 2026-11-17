@@ -6,6 +6,7 @@ import type {
 } from "../ai/summary.ts";
 import type { Transcript } from "../ai/transcript.ts";
 import type { HerdrAgent, Target } from "../herdr/client.ts";
+import { DEFAULT_FILTERS } from "../view/view.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
 import {
   type RefreshClient,
@@ -232,6 +233,22 @@ test("with the provider none, a refresh is refused, and waiting jobs make no Cod
   expect(() => refresher.refresh({ scope: "all", force: true })).toThrow(
     SummariesOff,
   );
+});
+
+test("refresh all with filters refreshes only the shown agents and their workspaces", async () => {
+  const { ai, refresher } = setup([
+    agent("w1:p1"),
+    agent("w2:p2", { workspace_id: "w2", tab_id: "w2:t1" }),
+  ]);
+  const filters = { ...DEFAULT_FILTERS, workspace: "storm:w2" };
+  expect(refresher.refresh({ scope: "all", filters, force: true }).queued).toBe(
+    1,
+  );
+  await settle(ai);
+  expect(ai.calls.filter((c) => !c.startsWith("transcript"))).toEqual([
+    "summarize w2:p2",
+    "line second (1)",
+  ]);
 });
 
 test("refresh all skips agents without new activity, unless forced", async () => {

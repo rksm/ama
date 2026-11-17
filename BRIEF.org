@@ -260,7 +260,7 @@ Port the one-off page and keep these parts:
 
 Add these parts:
 - A show preset "Your turn", between Not done and Done: Blocked, Needs you, and Done. It shows the agents that stopped for Robert, to answer them, or to review and close them.
-- A "Refresh all" button. Agents and workspaces have no Refresh button of their own: the auto summaries and the =r= key cover them.
+- A "Refresh all" button. It refreshes the agents that the filters show, and their workspaces' lines. Agents and workspaces have no Refresh button of their own: the auto summaries and the =r= key cover them.
 - A "force" toggle next to Refresh all.
 - An "auto" switch next to it for the automatic summaries (see [[*AI summaries]]).
 - A progress mark per agent and per workspace while its summary waits or runs: the Refresh icon, after the agent's status or after the workspace's Silence button. It is muted while the summary waits, and it spins in the progress color while the summary runs. Under reduced motion it stays still and only takes the progress color. It is not a button.
@@ -553,7 +553,7 @@ AI work runs on Robert's request: a refresh, from the page's "Refresh all" butto
 - With the activity of early November 2026, about 110 to 165 summaries on a busy weekday, this costs about 2 to 14 Codex credits a day, well under 1% of the weekly Codex allowance of the Pro plan.
 
 Scopes:
-- All agents :: on all targets.
+- All agents :: the agents that the filters show, on all targets, then the lines of their workspaces.
 - One workspace :: its agents, then the workspace line.
 - One agent :: always runs.
 
@@ -931,14 +931,14 @@ Filters, the same in the page's URL, in ~GET /api/agents~, in ~POST /api/refresh
 - ~workspaces~: the workspaces of the shown agents, with their AI lines and the labels that their headers show (~labels~).
 - ~groups~: the page's groups, each with its label, counts, the number of unread agents (~unread~), last activity (~lastActivity~), and agents. With ~group=none~, one group without a label holds all agents. Each agent has its name, its tab label (~tabLabel~), its session reference (~session~: ~agent~, ~kind~, and ~value~, or null), its working directory (~cwd~, or null), its labels (~labels~), the merged status, the status set by hand (~manualStatus~, or null), a pending close-and-cleanup (~cleanup~: ~{checking, error}~, or null), Herdr's state, the question that a blocked agent waits on (~question~, a ~PendingQuestion~ as in [[*Live state]], or null), how full its context is (~context~: ~{tokens, window}~, with ~window~ null when unknown, or null), whether it is unread (~unread~), work, next, links, the full paths of the summary's files (~files~), last activity, the stale and outdated marks, the progress, and the last refresh error.
 
-~POST /api/refresh~ without ~wait~ answers 202 at once with the number of queued agents. With ~wait: true~, it answers when the refresh is done: its agents and its workspace lines, also those it joined from an earlier refresh. It waits at most 5 minutes. The answer is ~{queued, done, view}~, with the view for the filters in the query. It is 200 when the refresh is done and 202 with ~done: false~ when the wait ran out. The refresh goes on after the wait ends or the client leaves.
+~POST /api/refresh~ without ~wait~ answers 202 at once with the number of queued agents. With ~wait: true~, it answers when the refresh is done: its agents and its workspace lines, also those it joined from an earlier refresh. It waits at most 5 minutes. The answer is ~{queued, done, view}~, with the view for the filters in the query. The scope ~all~ refreshes only the agents that these filters show. It is 200 when the refresh is done and 202 with ~done: false~ when the wait ran out. The refresh goes on after the wait ends or the client leaves.
 
 ** CLI
 
 The executable that runs the server is also the CLI for agents. Without a command, it runs the server, so the systemd unit stays as it is.
 
 - ~herdr-dashboard agents [filters] [--format md|json]~ prints the view. ~md~, the default, prints a Markdown table per group, like the page. A blocked agent's question starts its next-step cell, with every question and its options. The agent cell says how full the context is, as the page does, and lists the agent's labels, as =#herdr #urgent=. A workspace's heading lists the workspace's labels the same way.
-- ~herdr-dashboard refresh [--workspace W | --agent A] [--force] [--wait] [filters] [--format md|json]~ starts a refresh of all agents, of one workspace, or of one agent, then prints the view. Only ~--workspace~ and ~--agent~ narrow the refresh; the other filters narrow the output.
+- ~herdr-dashboard refresh [--workspace W | --agent A] [--force] [--wait] [filters] [--format md|json]~ starts a refresh of the agents that the filters show, of one workspace, or of one agent, then prints the view. With ~--workspace~ or ~--agent~, the other filters narrow only the output.
 - ~herdr-dashboard closed [--machine M] [--search TEXT] [--format md|json]~ prints the newest 100 closed agents that match, as ~GET /api/closed~ returns them. ~md~ prints a Markdown table per day, with each agent's labels as in ~agents~.
 - ~herdr-dashboard label add|remove (--agent A | --workspace W) NAME...~ adds labels to an agent or a workspace, or removes them, and prints the labels then stored on it. ~label rename OLD NEW~ and ~label delete NAME~ change a label on every agent, workspace, and closed agent, and print in how many places it was stored. The CLI makes the typed names lowercase.
 - ~--url~, or ~HERDR_DASHBOARD_URL~, names the server. The default is ~http://127.0.0.1:4780~.

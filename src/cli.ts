@@ -46,8 +46,8 @@ export const USAGE = `Usage:
       Asks for new AI summaries of all agents, of one workspace, or of one
       agent, then prints the agents. A refresh skips agents that did nothing
       since their last summary, unless --force. With --wait, it prints once
-      the summaries are done, or after 5 minutes. Only --workspace and
-      --agent narrow the refresh; the other filters narrow what it prints.
+      the summaries are done, or after 5 minutes. Without --workspace and
+      --agent, it refreshes the agents that the filters show.
 
   herdr-dashboard closed [--machine NAME] [--search TEXT] [--format md|json]
                          [--url URL]

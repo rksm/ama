@@ -534,6 +534,7 @@ function readFilters(req: Request, state: State): Filters | Response {
  * Without "wait", it answers at once with the number of queued agents; the
  * SSE stream shows the progress. With "wait", it answers when the refresh is
  * done, or after `waitMs`, with the view for the filters in the query. The
+ * scope "all" refreshes only the agents that pass these filters. The
  * refresh goes on when the wait ends or the client leaves.
  */
 async function startRefresh(
@@ -568,6 +569,7 @@ async function startRefresh(
         : (findMachine(targets, body.machine)?.id ?? body.machine),
     workspaceId: body.workspace_id,
     paneId: body.pane_id,
+    filters,
     force: body.force ?? false,
   };
   let started: ReturnType<Refresher["refresh"]>;

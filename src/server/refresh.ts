@@ -34,6 +34,7 @@ import {
   readRecentText,
   type Target,
 } from "../herdr/client.ts";
+import { buildView, DEFAULT_FILTERS, type Filters } from "../view/view.ts";
 import {
   type AgentView,
   lineKey,
@@ -47,6 +48,8 @@ export interface RefreshRequest {
   machine?: string;
   workspaceId?: string;
   paneId?: string;
+  /** For the scope "all": only the agents that pass these filters. Without them, every agent. */
+  filters?: Filters;
   force: boolean;
 }
 
@@ -234,12 +237,20 @@ export class Refresher {
     const agents: { target: Target; view: AgentView }[] = [];
     const workspaces: [Target, string][] = [];
     if (request.scope === "all") {
-      for (const t of this.targets) {
-        const ofTarget = views.find((v) => v.id === t.id)?.agents ?? [];
-        for (const view of ofTarget) agents.push({ target: t, view });
-        const ids = new Set(ofTarget.map((v) => v.herdr.workspace_id));
-        for (const id of ids) workspaces.push([t, id]);
+      const { rows, shown } = buildView(
+        this.store.state(),
+        request.filters ?? DEFAULT_FILTERS,
+        Date.now(),
+      );
+      const lines = new Map<string, [Target, string]>();
+      for (const row of request.filters ? shown : rows) {
+        const t = this.targets.find((t) => t.id === row.target.id);
+        if (!t) continue;
+        agents.push({ target: t, view: row.agent });
+        const id = row.agent.herdr.workspace_id;
+        lines.set(`${t.id} ${id}`, [t, id]);
       }
+      workspaces.push(...lines.values());
     } else if (request.scope === "workspace") {
       const info = views.find((v) => v.id === target?.id);
       const id = request.workspaceId;

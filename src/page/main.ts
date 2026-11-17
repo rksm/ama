@@ -1109,7 +1109,7 @@ async function copy(value: string, button?: HTMLElement | null): Promise<void> {
   render();
 }
 
-byId("refresh-all").addEventListener("click", () => refresh({ scope: "all" }));
+byId("refresh-all").addEventListener("click", () => refreshShown());
 byId("fold-all").addEventListener("click", foldAll);
 byId("new-workspace").addEventListener("click", () => askNewWorkspace());
 
@@ -1433,13 +1433,21 @@ function selectClosedIn(state: State, groups: RowGroup[]): void {
   if (group) select(`group ${group.key}`, true);
 }
 
+/** Asks the server for summaries of the agents that the filters show. */
+const refreshShown = (force = false) =>
+  refresh({ scope: "all" }, force, `?${filtersQuery(view)}`);
+
 /**
  * Asks the server for summaries. The SSE stream then shows their progress.
  * `force` forces this request also while the force switch is off.
  */
-async function refresh(request: object, force = false): Promise<void> {
+async function refresh(
+  request: object,
+  force = false,
+  query = "",
+): Promise<void> {
   try {
-    const res = await fetch("/api/refresh", {
+    const res = await fetch(`/api/refresh${query}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -1815,7 +1823,7 @@ const RUN: Run<typeof OVERVIEW> = {
     render();
   },
 
-  "refresh-all": (force) => refresh({ scope: "all" }, force),
+  "refresh-all": (force) => refreshShown(force),
   "show-all": () => showPreset("all"),
   "show-open": () => showPreset("open"),
   "show-turn": () => showPreset("turn"),
