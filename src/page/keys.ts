@@ -751,6 +751,11 @@ export const CONVERSATION = [
     context: "list",
     commands: [
       { name: "copy-block", label: "Copy the block's text", keys: ["w w"] },
+      {
+        name: "copy-block-part",
+        label: "Copy a code block, quote, or table of the block",
+        keys: ["w b"],
+      },
       { name: "copy-pane", label: "Copy the pane ID", keys: ["w p"] },
       { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
       {

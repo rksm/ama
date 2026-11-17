@@ -1585,7 +1585,12 @@ test("w w copies the selected block's text, and loads a clipped text in full fir
   await untilClipboard(FIRST);
 });
 
-test("w w on a reply with a code block and a quote lists the whole block and each part", async () => {
+test("w b lists a block's code blocks and quotes, and copies the one picked", async () => {
+  await selectBlock(LAST);
+  await press("w b");
+  await until(
+    `document.getElementById("echo").textContent === "The block has no code blocks, quotes, or tables"`,
+  );
   const saved = await Bun.file(transcript).text();
   const text = "Run this:\n\n```sh\nls -l\n```\n\n> Quoted line.";
   try {
@@ -1595,23 +1600,20 @@ test("w w on a reply with a code block and a quote lists the whole block and eac
     );
     for (const _ of await blocks()) await press("n");
     await press("w w");
+    await untilClipboard(text);
+    await press("w b");
     await until(`document.getElementById("palette").open`);
     expect(
       await js<(string | null | undefined)[][]>(
         `[...document.querySelectorAll("#palette-list li")].map((li) => [li.querySelector(".label").firstChild.textContent, li.querySelector("small")?.textContent])`,
       ),
     ).toEqual([
-      ["Whole block", "Run this:"],
       ["Code block · sh", "ls -l"],
       ["Quote", "Quoted line."],
     ]);
-    await press("RET");
-    await untilClipboard(text);
-    await press("w w");
-    await until(`document.getElementById("palette").open`);
     await press("C-n");
     await press("RET");
-    await untilClipboard("ls -l");
+    await untilClipboard("Quoted line.");
   } finally {
     await Bun.write(transcript, saved);
   }

@@ -1623,28 +1623,31 @@ async function selectedText(): Promise<string | null> {
   return text || null;
 }
 
-/**
- * Copies the selected block's text. When its prompts or replies hold code
- * blocks, quotes, or tables, it first lists the whole block and each of
- * these, and copies the one Robert picks.
- */
 async function copyBlock(): Promise<void> {
   const text = await selectedText();
-  if (text === null) return;
-  const sections = (selectedEntries() ?? []).flatMap((entry) =>
+  if (text !== null) await copyLong(text, "block");
+}
+
+/**
+ * Lists the code blocks, quotes, and tables of the selected block's prompts
+ * and replies, and copies the one Robert picks.
+ */
+async function copyBlockPart(): Promise<void> {
+  // selectedText loads a large line first, which may be a prompt.
+  if ((await selectedText()) === null) return;
+  const parts = (selectedEntries() ?? []).flatMap((entry) =>
     entry.kind === "prompt" || entry.kind === "reply"
       ? markdown.sections(entry.text)
       : [],
   );
-  if (!sections.length) return void copyLong(text, "block");
-  const entries = [{ label: "Whole block", text }, ...sections].map(
-    (section) => ({
-      label: section.label,
-      detail: firstLine(section.text),
-      run: () => void copyLong(section.text, "text"),
-    }),
-  );
-  openPalette(entries, "Copy the block or a part");
+  if (!parts.length)
+    return echo("The block has no code blocks, quotes, or tables");
+  const entries = parts.map((part) => ({
+    label: part.label,
+    detail: firstLine(part.text),
+    run: () => void copyLong(part.text, "text"),
+  }));
+  openPalette(entries, "Copy a part of the block");
 }
 
 /** Copies a text and says how long it was, or why the copy failed. */
@@ -2130,6 +2133,7 @@ const RUN: Run<typeof CONVERSATION> = {
   },
 
   "copy-block": () => void copyBlock(),
+  "copy-block-part": () => void copyBlockPart(),
   // A subagent's page copies its agent's pane, as f focuses it.
   "copy-pane": () => {
     if (closedId !== null) echo("A closed agent has no pane");

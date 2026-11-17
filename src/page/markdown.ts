@@ -177,7 +177,7 @@ export function inline(text: string): string {
   return replies.renderInline(text);
 }
 
-/** A part of a prompt or a reply that "w w" offers to copy alone. */
+/** A part of a prompt or a reply that "w b" offers to copy alone. */
 export interface Section {
   /** Such as "Code block · bash", "Quote", or "Table". */
   label: string;

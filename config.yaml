@@ -392,6 +392,7 @@ keys:
     first-block: [M-<, Home]
     last-block: [M->, End]
     copy-block: [w w]
+    copy-block-part: [w b]
     view-block: [C-g]
     show-context: [t c]
     show-terminal: [t t]
