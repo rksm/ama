@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { EditRefused, replaceText, writeEditedCopy } from "./edited-copy.ts";
@@ -46,34 +46,106 @@ function said(text: string, format: string): string[] {
   );
 }
 
+/** Codex rollout lines of a thread: its session_meta, an item_completed item, and a response_item message. */
+function codexLines(thread: string) {
+  const meta = (extra: object) =>
+    JSON.stringify({
+      timestamp: "2026-11-16T10:00:00.000Z",
+      type: "session_meta",
+      payload: { session_id: thread, id: thread, ...extra },
+    });
+  const item = (turn: string, kind: string, id: string, said: string) =>
+    JSON.stringify({
+      timestamp: "2026-11-16T10:00:01.000Z",
+      type: "event_msg",
+      payload: {
+        type: "item_completed",
+        thread_id: thread,
+        turn_id: turn,
+        item: { type: kind, id, content: [{ type: "text", text: said }] },
+      },
+    });
+  const model = (turn: string, role: string, id: string, said: string) =>
+    JSON.stringify({
+      timestamp: "2026-11-16T10:00:01.000Z",
+      type: "response_item",
+      payload: {
+        type: "message",
+        id,
+        role,
+        content: [
+          {
+            type: `${role === "user" ? "input" : "output"}_text`,
+            text: said,
+          },
+        ],
+        internal_chat_message_metadata_passthrough: { turn_id: turn },
+      },
+    });
+  return { meta, item, model };
+}
+
 describe("replaceText", () => {
-  test("replaces the text in a string or a block, at any depth", () => {
-    expect(replaceText('{"message":{"content":"Hi there"}}', "Hi", "Yo")).toBe(
-      '{"message":{"content":"Yo there"}}',
-    );
+  test("replaces the message's one text that equals the entry's, as a string or a block", () => {
+    expect(
+      replaceText('{"message":{"content":" Hi there\\n"}}', "Hi there", "Yo"),
+    ).toBe('{"message":{"content":"Yo"}}');
     expect(
       replaceText(
-        '{"content":[{"type":"text","text":"a b"},{"type":"image","source":"a"}]}',
+        '{"payload":{"content":[{"type":"input_text","text":"a b"},{"type":"input_image","image_url":"a b"}]}}',
         "a b",
         "c",
       ),
     ).toBe(
-      '{"content":[{"type":"text","text":"c"},{"type":"image","source":"a"}]}',
+      '{"payload":{"content":[{"type":"input_text","text":"c"},{"type":"input_image","image_url":"a b"}]}}',
+    );
+  });
+
+  test("leaves tool calls and the message's other texts alone", () => {
+    // A Pi line: two text blocks and a write call, as one message.
+    const line = JSON.stringify({
+      message: {
+        content: [
+          { type: "text", text: "OK" },
+          { type: "text", text: "OK later" },
+          { type: "toolCall", arguments: { path: "a", content: "OK" } },
+        ],
+      },
+    });
+    expect(JSON.parse(replaceText(line, "OK", "NEW") ?? "{}").message).toEqual({
+      content: [
+        { type: "text", text: "NEW" },
+        { type: "text", text: "OK later" },
+        { type: "toolCall", arguments: { path: "a", content: "OK" } },
+      ],
+    });
+  });
+
+  test("refuses a text that is only part of one, that two hold, or that is empty", () => {
+    const pasted = '{"message":{"content":"<pasted>Hi</pasted>"}}';
+    expect(replaceText(pasted, "Hi", "Yo")).toBeNull();
+    const twice =
+      '{"message":{"content":[{"type":"text","text":"Hi"},{"type":"text","text":"Hi"}]}}';
+    expect(replaceText(twice, "Hi", "Yo")).toBeNull();
+    expect(replaceText('{"message":{"content":""}}', "", "Yo")).toBeNull();
+  });
+
+  test("keeps a $ in the new text", () => {
+    const line =
+      '{"attachment":{"prompt":"old"},"rendered":[{"content":"<r>old</r>"}]}';
+    expect(replaceText(line, "old", "kill $$ $& $'")).toBe(
+      '{"attachment":{"prompt":"kill $$ $& $\'"},"rendered":[{"content":"<r>kill $$ $& $\'</r>"}]}',
     );
   });
 
   test("drops the signature of a changed text block", () => {
     expect(
       replaceText(
-        '{"content":[{"type":"text","text":"old","textSignature":"x"}]}',
+        '{"message":{"content":[{"type":"text","text":"old","textSignature":"x"}]}}',
         "old",
         "new",
       ),
-    ).toBe('{"content":[{"type":"text","text":"new"}]}');
-  });
-
-  test("leaves other fields alone, and finds no text there", () => {
-    expect(replaceText('{"id":"old","text":"other"}', "old", "new")).toBeNull();
+    ).toBe('{"message":{"content":[{"type":"text","text":"new"}]}}');
   });
 
   test("a prompt that Claude got during a turn changes for the page and the model", async () => {
@@ -165,40 +237,7 @@ describe("writeEditedCopy", () => {
     const thread = "01a1e91c-0000-7000-8000-000000000001";
     const day = join(home, ".codex/sessions/2026/11/16");
     await mkdir(day, { recursive: true });
-    const meta = (extra: object) =>
-      JSON.stringify({
-        timestamp: "2026-11-16T10:00:00.000Z",
-        type: "session_meta",
-        payload: { session_id: thread, id: thread, ...extra },
-      });
-    const item = (turn: string, kind: string, id: string, said: string) =>
-      JSON.stringify({
-        timestamp: "2026-11-16T10:00:01.000Z",
-        type: "event_msg",
-        payload: {
-          type: "item_completed",
-          thread_id: thread,
-          turn_id: turn,
-          item: { type: kind, id, content: [{ type: "text", text: said }] },
-        },
-      });
-    const model = (turn: string, role: string, id: string, said: string) =>
-      JSON.stringify({
-        timestamp: "2026-11-16T10:00:01.000Z",
-        type: "response_item",
-        payload: {
-          type: "message",
-          id,
-          role,
-          content: [
-            {
-              type: `${role === "user" ? "input" : "output"}_text`,
-              text: said,
-            },
-          ],
-          internal_chat_message_metadata_passthrough: { turn_id: turn },
-        },
-      });
+    const { meta, item, model } = codexLines(thread);
     const base = [
       meta({}),
       model("t1", "user", "u1", "First."),
@@ -297,5 +336,68 @@ describe("writeEditedCopy", () => {
     await expect(
       writeEditedCopy(agent, machine, { at: 0, n: 3, text: "x" }),
     ).rejects.toBeInstanceOf(EditRefused);
+  });
+
+  test("Codex: a prompt's edit leaves Codex's own user messages of the turn alone", async () => {
+    const thread = "01a1e91c-0000-7000-8000-000000000003";
+    const { meta, item, model } = codexLines(thread);
+    const lines = [
+      meta({}),
+      model("t1", "user", "a1", "Run just test. Never skip just test."),
+      model("t1", "user", "u1", "just test"),
+      item("t1", "UserMessage", "i1", "just test"),
+    ];
+    const text = `${lines.join("\n")}\n`;
+    await mkdir(join(home, ".codex/sessions/2026/11/15"), { recursive: true });
+    await Bun.write(
+      join(
+        home,
+        `.codex/sessions/2026/11/15/rollout-2026-11-15T10-00-00-${thread}.jsonl`,
+      ),
+      text,
+    );
+    const agent: Agent = {
+      agent_session: { agent: "codex", kind: "id", value: thread },
+    };
+    const id = await writeEditedCopy(agent, machine, {
+      at: offsets(text)[3] ?? 0,
+      n: 0,
+      text: "just check",
+    });
+    const folder = join(home, ".codex/sessions");
+    const [file = ""] = await Array.fromAsync(
+      new Bun.Glob(`**/rollout-*-${id}.jsonl`).scan(folder),
+    );
+    const copy = (await readFile(join(folder, file), "utf8"))
+      .trimEnd()
+      .split("\n")
+      .map((l) => JSON.parse(l).payload);
+    expect(copy[1].content[0].text).toBe(
+      "Run just test. Never skip just test.",
+    );
+    expect(copy[2].content[0].text).toBe("just check");
+    expect(copy[3].item.content[0].text).toBe("just check");
+  });
+
+  test("a failed write leaves no copy and no part file behind", async () => {
+    const old = "bfa9e999-fa57-4377-b535-8ea04c945b42";
+    const folder = join(home, ".claude/projects/-locked");
+    const text = await place("claude", `.claude/projects/-locked/${old}.jsonl`);
+    await chmod(folder, 0o555);
+    try {
+      const agent: Agent = {
+        agent_session: { agent: "claude", kind: "id", value: old },
+      };
+      await expect(
+        writeEditedCopy(agent, machine, {
+          at: offsets(text)[1] ?? 0,
+          n: 0,
+          text: "x",
+        }),
+      ).rejects.toThrow("copying the transcript failed");
+      expect(await readdir(folder)).toEqual([`${old}.jsonl`]);
+    } finally {
+      await chmod(folder, 0o755);
+    }
   });
 });

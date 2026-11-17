@@ -121,7 +121,8 @@ function setup(
     editConversation(
       new Request("http://127.0.0.1/", {
         method: "POST",
-        body: JSON.stringify(body),
+        // The page sends the session that it shows.
+        body: JSON.stringify({ session: agent.agent_session?.value, ...body }),
       }),
       { timeout() {} },
       { machine: "storm", pane: "w1:p1" },
@@ -245,4 +246,25 @@ test("An edit asks Herdr whether the agent works, since the store can be a poll 
   expect(res.status).toBe(409);
   expect((await res.json()).error).toContain("the agent is working");
   expect(calls).toEqual([]);
+});
+
+test("An edit names the session that the page showed, and Herdr must still report it", async () => {
+  const box = await screen("claude-box-cleared");
+  const at = await lineAt("claude", 1);
+  const other = setup({}, [box]);
+  const stale = await other.post({ session: "elsewhere", at, n: 0, text: "x" });
+  expect(stale.status).toBe(409);
+  // Robert resumed another conversation in the terminal since the last poll.
+  const moved = setup({}, [box], {
+    agent_session: {
+      agent: "claude",
+      kind: "id",
+      value: "2871addb-7e5a-406f-ba66-466cdae8c770",
+      source: "herdr:claude",
+    },
+  });
+  const res = await moved.post({ at, n: 0, text: "x" });
+  expect(res.status).toBe(409);
+  expect((await res.json()).error).toContain("another conversation");
+  expect([...other.calls, ...moved.calls]).toEqual([]);
 });

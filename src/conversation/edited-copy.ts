@@ -17,11 +17,8 @@
 // - Pi: the whole file next to the old one, as <time>_<new ID>.jsonl, with a
 //   new header that names the old file as its parent.
 //
-// The text changes where the line holds the entry's text: in its string
-// fields text, content, and prompt, at any depth. A prompt that Claude got
-// during a turn keeps its text in prompt and, for the model, inside a
-// system reminder in content, so a field changes also when it holds more
-// than the text.
+// The text changes only in the message's one text that equals the entry's
+// text (replaceText).
 
 import type { Entry } from "./entries.ts";
 import {
@@ -43,35 +40,47 @@ export const EDITS = ["claude", "codex", "pi"];
 /** Why an edit cannot happen, in words for the page. */
 export class EditRefused extends Error {}
 
-/** The string fields that hold a prompt's or a reply's text. */
-const TEXT_KEYS = new Set(["text", "content", "prompt"]);
-
 /**
- * The transcript line `line` with `old` replaced by `text` in its text
- * fields, or null when none holds `old`. Pi signs a reply's text block: the
- * signature goes, and Pi then sends the new text without one.
+ * The transcript line `line` with the text `old` of its prompt or reply
+ * changed to `text`, or null when the line's message does not hold `old` as
+ * exactly one of its texts. A message's texts are its string content and
+ * its text blocks: message.content for Claude and Pi, and payload.content
+ * or payload.item.content for Codex. Tool calls and the other fields stay as
+ * they are. The text must be the whole of one such text, but for spaces at
+ * its ends, which the parsers trim. So a text that the transcript keeps in a
+ * wrapper, such as Claude's pasted content, cannot change. Claude keeps a
+ * prompt that it got during a turn in attachment.prompt, and for the model
+ * inside a system reminder in rendered[].content, which changes along. Pi
+ * signs a reply's text block: the signature goes, and Pi then sends the new
+ * text without one.
  */
 export function replaceText(
   line: string,
   old: string,
   text: string,
 ): string | null {
-  let found = false;
-  const walk = (node: unknown): void => {
-    if (!node || typeof node !== "object") return;
-    for (const [key, value] of Object.entries(node)) {
-      if (typeof value === "string" && TEXT_KEYS.has(key)) {
-        if (!value.includes(old)) continue;
-        const fields = node as Record<string, unknown>;
-        fields[key] = value.replaceAll(old, text);
-        if (key === "text") delete fields.textSignature;
-        found = true;
-      } else walk(value);
-    }
-  };
+  if (!old.trim()) return null;
   const json = JSON.parse(line);
-  walk(json);
-  return found ? JSON.stringify(json) : null;
+  const message = json.message ?? json.payload?.item ?? json.payload ?? {};
+  const fields: [Record<string, unknown>, string][] = [];
+  if (typeof message.content === "string") fields.push([message, "content"]);
+  else if (Array.isArray(message.content))
+    for (const block of message.content)
+      if (typeof block?.text === "string") fields.push([block, "text"]);
+  if (typeof json.attachment?.prompt === "string")
+    fields.push([json.attachment, "prompt"]);
+  const same = fields.filter(
+    ([holder, key]) => String(holder[key]).trim() === old.trim(),
+  );
+  const [found] = same;
+  if (!found || same.length > 1) return null;
+  const [holder, key] = found;
+  holder[key] = text;
+  delete holder.textSignature;
+  for (const rendered of json.rendered ?? [])
+    if (typeof rendered?.content === "string")
+      rendered.content = rendered.content.replaceAll(old, () => text);
+  return JSON.stringify(json);
 }
 
 /** A line of the copy in place of the transcript's line at `at`, which is `bytes` long. */
@@ -107,7 +116,7 @@ export async function writeEditedCopy(
   let target: string;
   let before = "";
   let filter = "cat";
-  let after = "";
+  let after = "true";
   if (format === "claude") {
     target = `"$(dirname -- "$f")"/${id}.jsonl`;
     const old = agent.agent_session?.value ?? "";
@@ -123,7 +132,7 @@ for part in ${file.parts.map((p) => shellQuote(p.path)).join(" ")}; do
   thread=$(head -c ${ENTRY_BYTES} -- "$part" | head -n 1 | LC_ALL=C grep -o -E '"id":"[0-9a-f-]{36}"' | head -n 1 | cut -d '"' -f 4)
   [ -z "$thread" ] || set -- "$@" -e "s/$thread/${id}/g"
 done`;
-    filter = `sed -E -e '1!{/^\\{"timestamp":"[^"]*",("ordinal":[0-9]+,)?"type":"session_meta"/d}' "$@"`;
+    filter = `sed -E -e '1!{/^\\{"timestamp":"[^"]*",("ordinal":[0-9]+,)?"type":"session_meta"/d;}' "$@"`;
   } else {
     const now = new Date().toISOString();
     target = `"$(dirname -- "$f")"/${now.replace(/[:.]/g, "-")}_${id}.jsonl`;
@@ -147,10 +156,14 @@ umask 077
 ${before}
 new=${target}
 mkdir -p -- "$(dirname -- "$new")"
+# lessismore: the status of each bytes pipeline is head's, so a failing
+# tail goes unseen. Revisit when a copy comes out short.
 {
 ${copyLines(file, replacements)}
-} | ${filter} > "$new.part" && mv -- "$new.part" "$new"
-${after}
+} | ${filter} > "$new.part" && { ${after}; } && mv -- "$new.part" "$new" || {
+  rm -f -- "$new.part"
+  exit 3
+}
 printf '%s' "$new"`,
     ssh,
     undefined,
@@ -195,12 +208,25 @@ async function codexTwins(
     throw new EditRefused(
       "The dashboard edits only Codex rollouts of version 0.166 and later",
     );
-  const needle = reply ? `"id":"${key}"` : `"turn_id":"${key}"`;
-  const offsets = await grepOffsets(file, ssh, needle);
+  // Their byte ranges would point past the changed text.
+  if (
+    item.content?.some(
+      (c: { text_elements?: unknown[] }) => c.text_elements?.length,
+    )
+  )
+    throw new EditRefused(
+      "The dashboard does not edit a Codex prompt with images or other attachments",
+    );
+  const needles = reply
+    ? [`"id":"${key}"`]
+    : [`"turn_id":"${key}"`, '"role":"user"'];
+  const offsets = await grepOffsets(file, ssh, needles);
   const lines = await readLines(file, ssh, offsets);
   const twins = offsets.flatMap((at, i): Replacement[] => {
     const twin = lines[i] ?? "";
     const p = JSON.parse(twin).payload ?? {};
+    // A turn holds Codex's own user messages too, such as AGENTS.md:
+    // replaceText takes only the one whose text is the prompt's.
     const same = reply
       ? p.id === key
       : p.type === "message" && p.role === "user";
@@ -235,17 +261,19 @@ ${offsets.map((at) => `${startsLine(at)} || exit 1\nbytes ${at} ${ENTRY_BYTES} |
   return lines;
 }
 
-/** The offsets of the lines in the copied part of the conversation that hold `needle`. */
+/** The offsets of the lines in the copied part of the conversation that hold all `needles`. */
 async function grepOffsets(
   file: Source,
   ssh: Ssh,
-  needle: string,
+  needles: string[],
 ): Promise<number[]> {
+  const [first = "", ...rest] = needles.map(shellQuote);
+  const more = rest.map((n) => ` | LC_ALL=C grep -a -F -e ${n}`).join("");
   const output = await runScript(
     file.parts
       .map(
         (p) =>
-          `LC_ALL=C grep -a -b -F -e ${shellQuote(needle)} -- ${shellQuote(p.path)} | cut -d : -f 1 | sed 's/^/${p.start} /'`,
+          `LC_ALL=C grep -a -b -F -e ${first} -- ${shellQuote(p.path)}${more} | cut -d : -f 1 | sed 's/^/${p.start} /'`,
       )
       .join("\n"),
     ssh,

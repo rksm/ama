@@ -224,11 +224,12 @@ function receive(message: LiveMessage): void {
       subagentsMenu.togglePopover(false);
       subagentList = null;
       subagentByCall = new Map();
+      // The editor's entry goes with the old session. On a reconnect, the
+      // render puts the editor back once its block shows (mountEditor).
+      blockEditor = null;
     }
     session = message.session;
     epoch++;
-    // The editor's block goes with the old page.
-    blockEditor = null;
     entries.clear();
     opened.clear();
     container.replaceChildren();
@@ -1702,8 +1703,9 @@ let blockEditor: {
   field: HTMLTextAreaElement;
 } | null = null;
 
-/** Why the page cannot edit the entry at `at`, or null when it can. */
-function editRefusal(at: number): string | null {
+/** Why the page cannot edit the entry, or null when it can. */
+function editRefusal(entry: { at: number; text: string }): string | null {
+  const { at } = entry;
   if (readOnly) return "This conversation is read-only";
   const program = agentMessage?.agent?.herdr.agent ?? "";
   if (gone || herdrStatus() === null)
@@ -1716,11 +1718,15 @@ function editRefusal(at: number): string | null {
     (e) => e.kind === "divider" && e.label === "Compacted" && e.at > at,
   );
   if (compacted) return "A compaction after this entry hides it from the model";
+  if (!entry.text.trim()) return "This entry holds no text";
   return null;
 }
 
 /** Opens the selected prompt or reply in the block editor, or focuses the open editor. */
 function openEditor() {
+  // A reconnect shows only the newest page, which may not hold the editor's
+  // block: such an editor goes.
+  if (blockEditor && !blockEditor.box.isConnected) blockEditor = null;
   if (blockEditor) {
     blockEditor.field.focus();
     return echo("The editor is open already");
@@ -1729,7 +1735,7 @@ function openEditor() {
   const entry = shown?.length === 1 ? shown[0] : undefined;
   if (entry?.kind !== "prompt" && entry?.kind !== "reply")
     return echo("Select a prompt or a reply");
-  const refusal = editRefusal(entry.at);
+  const refusal = editRefusal(entry);
   const field = el("textarea");
   field.value = entry.text;
   field.readOnly = refusal !== null;
@@ -1774,6 +1780,8 @@ function mountEditor(): void {
   const text = node.querySelector<HTMLElement>(":scope > .markdown");
   if (text) text.hidden = true;
   (text ?? node.lastElementChild)?.after(blockEditor.box);
+  // The old node took the focus along when it left the page.
+  if (document.activeElement === document.body) blockEditor.field.focus();
 }
 
 /** Closes the block editor. Its block shows its text again and keeps the selection. */
@@ -1793,8 +1801,10 @@ async function saveEdit() {
   const editor = blockEditor;
   if (!editor) return;
   const { entry, field } = editor;
-  if (field.readOnly)
-    return echo(editRefusal(entry.at) ?? "The edit is on its way");
+  // The agent may have compacted or rewound since the editor opened.
+  const refusal = editRefusal(entry);
+  if (refusal) return echo(refusal);
+  if (field.readOnly) return echo("The edit is on its way");
   const text = field.value;
   if (text === entry.text) {
     closeEditor();
@@ -1804,7 +1814,7 @@ async function saveEdit() {
   field.readOnly = true;
   echo("Editing the conversation…", true);
   try {
-    await postJson(api("edit"), { at: entry.at, n: entry.n, text });
+    await postJson(api("edit"), { session, at: entry.at, n: entry.n, text });
     if (blockEditor === editor) closeEditor();
     echo("Edited. The agent goes on in a copy of its conversation.");
   } catch (err) {

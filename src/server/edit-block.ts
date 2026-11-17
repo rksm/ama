@@ -60,8 +60,9 @@ export async function editConversation(
     );
   }
   const body = await req.json().catch(() => undefined);
-  const { at, n, text } = body ?? {};
+  const { session, at, n, text } = body ?? {};
   if (
+    typeof session !== "string" ||
     !Number.isSafeInteger(at) ||
     at < 0 ||
     !Number.isSafeInteger(n) ||
@@ -72,38 +73,46 @@ export async function editConversation(
   ) {
     return errorResponse(
       400,
-      `at and n must name an entry, and text must hold up to ${MAX_TEXT} characters`,
+      `session, at, and n must name an entry, and text must hold up to ${MAX_TEXT} characters`,
     );
   }
   // A long transcript takes a while to copy, over SSH too.
   server.timeout(req, 0);
   try {
     return await sendingTo(target, pane, async () => {
-      await waitsForPrompt(client, target, pane, "edit its conversation");
+      const now = await waitsForPrompt(
+        client,
+        target,
+        pane,
+        "edit its conversation",
+      );
+      // The page's entry names a place in the session that it showed.
+      if (now.agent_session?.value !== session)
+        throw new Changed(
+          "the agent runs another conversation now; edit it on its fresh page",
+        );
       const before = await emptyBox(client, target, pane, program);
-      const session = await writeEditedCopy(agent.herdr, target.ssh, {
-        at,
-        n,
-        text,
-      });
+      const copy = await writeEditedCopy(now, target.ssh, { at, n, text });
       if (program === "pi") {
-        await client.promptAgent(target, pane, `/import ${quote(session)}`);
-        await confirmImport(client, target, pane, session, timing);
+        await client.promptAgent(target, pane, `/import ${quote(copy)}`);
+        await confirmImport(client, target, pane, copy, timing);
       } else {
-        await client.promptAgent(target, pane, `/resume ${session}`);
+        await client.promptAgent(target, pane, `/resume ${copy}`);
         if (program === "codex") {
-          await codexResumed(client, target, pane, before, session, timing);
-          await client.reportSession(target, pane, program, session);
+          await codexResumed(client, target, pane, before, copy, timing);
+          await client.reportSession(target, pane, program, copy);
         }
       }
-      await reported(client, target, pane, program, session, timing);
-      return Response.json({ session });
+      await reported(client, target, pane, program, copy, timing);
+      return Response.json({ session: copy });
     });
   } catch (err) {
     const known = err instanceof Changed || err instanceof EditRefused;
     return errorResponse(known ? 409 : 502, errorMessage(err));
   }
 }
+
+const squeeze = (text: string) => text.replace(/\s/g, "");
 
 /** Pi's /import splits its argument at spaces unless it is in quotes. */
 const quote = (path: string) => (path.includes(" ") ? `"${path}"` : path);
@@ -125,9 +134,14 @@ async function confirmImport(
       "pi",
       await client.readPane(target, pane, "visible"),
     );
-    // The screen wraps the path, and the read joins its lines.
-    if (screen.kind === "choices" && screen.message?.endsWith(`${path}?`)) {
-      if (screen.choices.find((c) => c.selected)?.label !== "Yes")
+    // The screen wraps the path, and the read joins its lines without the
+    // spaces at their ends.
+    const asks = (screen.kind === "choices" && screen.message) || "";
+    if (squeeze(asks).endsWith(squeeze(`${path}?`))) {
+      if (
+        screen.kind !== "choices" ||
+        screen.choices.find((c) => c.selected)?.label !== "Yes"
+      )
         throw new Changed("Pi's import question does not mark Yes");
       await client.sendKeys(target, pane, ["enter"]);
       return;
