@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   type Context,
+  chordCommand,
   isKeySequence,
   type KeyPress,
   keepSelection,
@@ -195,6 +196,31 @@ describe("configured keys", () => {
     expect(
       keyProblems(withKeys(OVERVIEW, { cancel: ["ESC"], send: ["RET"] })),
     ).toEqual([]);
+  });
+
+  test("a chord is two keys that type characters, works in either order, and only where text fields are", () => {
+    for (const ok of ["<key-chord> h ,", "<key-chord> SPC j"])
+      expect(isKeySequence(ok)).toBe(true);
+    for (const bad of [
+      "<key-chord> h",
+      "<key-chord> C-h ,",
+      "<key-chord> h RET",
+    ])
+      expect(isKeySequence(bad)).toBe(false);
+    const PANEL: Context[] = ["panel", "everywhere"];
+    const table = TABLES.overview;
+    expect(chordCommand(table, "h", ",", PANEL)).toBe("iy-go-to-char");
+    expect(chordCommand(table, ",", "h", PANEL)).toBe("iy-go-to-char");
+    expect(chordCommand(table, "h", "m", PANEL)).toBe(
+      "iy-go-up-to-char-backward",
+    );
+    expect(chordCommand(table, "h", ",", ["everywhere"])).toBeUndefined();
+    expect(chordCommand(table, "h", "j", PANEL)).toBeUndefined();
+    expect(
+      keyProblems(withKeys(OVERVIEW, { "next-row": ["n", "<key-chord> j k"] })),
+    ).toEqual([
+      '"<key-chord> j k" (next-row) is a chord, which works only in text fields',
+    ]);
   });
 
   test("a list binding may take the keys of an everywhere one, but not start its sequence", () => {
