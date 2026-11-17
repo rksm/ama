@@ -224,9 +224,13 @@ function receive(message: LiveMessage): void {
       subagentsMenu.togglePopover(false);
       subagentList = null;
       subagentByCall = new Map();
+      // The editor's entry goes with the old session. On a reconnect, the
+      // render puts the editor back once its block shows (mountEditor).
+      blockEditor = null;
     }
     session = message.session;
     epoch++;
+    holdEditorFocus();
     entries.clear();
     opened.clear();
     container.replaceChildren();
@@ -681,6 +685,7 @@ let nodes = new Map<
 let runs = new Map<string, HTMLElement>();
 
 function render(): void {
+  holdEditorFocus();
   // A prompt shows the button for its image line, so that line's own
   // large block would be a second one.
   const imageLines = new Set(
@@ -695,6 +700,8 @@ function render(): void {
   const order = new Set<HTMLElement>();
   const nextNodes: typeof nodes = new Map();
   const nextRuns: typeof runs = new Map();
+  /** The open editor's block got a new node. */
+  let mountLater = false;
   const place = (block: CallBlock | EntryBlock, run: HTMLElement | null) => {
     const shows = entriesOf(block);
     // A call's link comes when the list of subagents loads.
@@ -706,6 +713,7 @@ function render(): void {
         ? old.node
         : buildNode(block);
     nextNodes.set(block.key, { shows, link, node });
+    if (node !== old?.node && block.key === blockEditor?.key) mountLater = true;
     node.classList.toggle("in-run", run !== null);
     node.classList.toggle(
       "rewound",
@@ -762,6 +770,8 @@ function render(): void {
   }
   nodes = nextNodes;
   runs = nextRuns;
+  if (mountLater) mountEditor();
+  editorHadFocus = false;
   renderTop();
   updateSelection();
 }
@@ -1676,6 +1686,165 @@ async function viewBlock(): Promise<void> {
   }
 }
 
+// ---------------------------------------------------------------------------
+// The block editor
+//
+// e opens the selected prompt or reply in a text field in place of its
+// text, with the panel's editing keys. save-edit asks the server for a copy
+// of the conversation with the new text, and the agent goes on in that copy
+// (POST edit, src/server/edit-block.ts). The transcript itself never changes.
+// Where the page cannot edit, the field is read-only, to copy from.
+
+/** The programs whose conversations the server edits. */
+const EDITS = ["claude", "codex", "pi"];
+
+/** The open block editor: the entry that it edits, its node, and its field. */
+let blockEditor: {
+  key: string;
+  entry: Extract<Entry, { kind: "prompt" | "reply" }>;
+  box: HTMLElement;
+  field: HTMLTextAreaElement;
+} | null = null;
+
+/** Why the page cannot edit the entry, or null when it can. */
+function editRefusal(entry: { at: number; text: string }): string | null {
+  const { at } = entry;
+  if (readOnly) return "This conversation is read-only";
+  const program = agentMessage?.agent?.herdr.agent ?? "";
+  if (gone || herdrStatus() === null)
+    return "Only a live agent's conversation can change";
+  if (!EDITS.includes(program))
+    return "Only Claude, Codex, and Pi conversations can change";
+  if (dropped(loaded(), at)) return "A rewind dropped this entry";
+  // The model sees only the compaction's summary of what came before it.
+  const compacted = loaded().some(
+    (e) => e.kind === "divider" && e.label === "Compacted" && e.at > at,
+  );
+  if (compacted) return "A compaction after this entry hides it from the model";
+  if (!entry.text.trim()) return "This entry holds no text";
+  return null;
+}
+
+/** Opens the selected prompt or reply in the block editor, or focuses the open editor. */
+function openEditor() {
+  // A reconnect shows only the newest page, which may not hold the editor's
+  // block: such an editor goes.
+  // lessismore: its text goes too. Revisit when Robert edits entries that
+  // far up and loses an edit.
+  if (blockEditor && !blockEditor.box.isConnected) {
+    notice(
+      "The page loaded again without the edited entry, so its edit closed.",
+    );
+    blockEditor = null;
+  }
+  if (blockEditor) {
+    blockEditor.field.focus();
+    return echo("The editor is open already");
+  }
+  const shown = selectedEntries();
+  const entry = shown?.length === 1 ? shown[0] : undefined;
+  if (entry?.kind !== "prompt" && entry?.kind !== "reply")
+    return echo("Select a prompt or a reply");
+  const refusal = editRefusal(entry);
+  const field = el("textarea");
+  field.value = entry.text;
+  field.readOnly = refusal !== null;
+  field.spellcheck = true;
+  field.setAttribute("aria-label", `Edit the ${entry.kind}`);
+  const fit = () => {
+    field.style.height = "auto";
+    field.style.height = `${field.scrollHeight + 2}px`;
+  };
+  field.addEventListener("input", fit);
+  const button = (label: string, run: () => void) => {
+    const b = el("button", "", label);
+    b.type = "button";
+    b.addEventListener("click", run);
+    return b;
+  };
+  const bar = el("div", "editor-bar");
+  bar.append(
+    el(
+      "span",
+      "muted",
+      refusal
+        ? `${refusal}. Copy from the text, or close the editor.`
+        : "Save: the agent goes on in a copy of its conversation with this text. The transcript stays as it is.",
+    ),
+    ...(refusal ? [] : [button("Save", () => void saveEdit())]),
+    button(refusal ? "Close" : "Cancel", closeEditor),
+  );
+  const box = el("div", "block-editor");
+  box.append(field, bar);
+  blockEditor = { key: keyOf(entry), entry, box, field };
+  mountEditor();
+  fit();
+  field.focus();
+  field.setSelectionRange(0, 0);
+}
+
+/** Puts the open editor into its block's node, also after a render built the node again. */
+function mountEditor(): void {
+  const node = blockEditor && nodes.get(blockEditor.key)?.node;
+  if (!blockEditor || !node || node.contains(blockEditor.box)) return;
+  const text = node.querySelector<HTMLElement>(":scope > .markdown");
+  if (text) text.hidden = true;
+  (text ?? node.lastElementChild)?.after(blockEditor.box);
+  if (editorHadFocus) blockEditor.field.focus();
+  editorHadFocus = false;
+}
+
+/**
+ * Whether the editor's field had the focus before its block's node left
+ * the page, as on a reconnect: the old node takes the focus along, and the
+ * new one gives it back (mountEditor).
+ */
+let editorHadFocus = false;
+function holdEditorFocus(): void {
+  if (blockEditor && document.activeElement === blockEditor.field)
+    editorHadFocus = true;
+}
+
+/** Closes the block editor. Its block shows its text again and keeps the selection. */
+function closeEditor(): void {
+  if (!blockEditor) return;
+  const { key, box } = blockEditor;
+  blockEditor = null;
+  const text =
+    box.parentElement?.querySelector<HTMLElement>(":scope > .markdown");
+  if (text) text.hidden = false;
+  box.remove();
+  select(key);
+}
+
+/** Saves the edit: the server copies the conversation with the new text and resumes the copy. */
+async function saveEdit() {
+  const editor = blockEditor;
+  if (!editor) return;
+  const { entry, field } = editor;
+  // The agent may have compacted or rewound since the editor opened.
+  const refusal = editRefusal(entry);
+  if (refusal) return echo(refusal);
+  if (field.readOnly) return echo("The edit is on its way");
+  const text = field.value;
+  if (text === entry.text) {
+    closeEditor();
+    return echo("Nothing changed");
+  }
+  if (!text.trim()) return echo(`An empty ${entry.kind} cannot replace it`);
+  field.readOnly = true;
+  echo("Editing the conversation…", true);
+  try {
+    await postJson(api("edit"), { session, at: entry.at, n: entry.n, text });
+    if (blockEditor === editor) closeEditor();
+    echo("Edited. The agent goes on in a copy of its conversation.");
+  } catch (err) {
+    field.readOnly = false;
+    echo("");
+    notice(`Edit failed: ${errorText(err)}`);
+  }
+}
+
 /** The agent's working directory: the closed entry's, or the live agent's. */
 function agentCwd(): string | null {
   return closedEntry
@@ -2186,6 +2355,9 @@ const RUN: Run<typeof CONVERSATION> = {
     if (readOnly) echo("Only a live agent's page stops its agent");
     else agentPanel.stop();
   },
+  "edit-block": openEditor,
+  "save-edit": () => void saveEdit(),
+  "cancel-edit": closeEditor,
   rewind: () => {
     const shown = selectedEntries();
     const prompt = shown?.length === 1 ? shown[0] : undefined;
@@ -2236,6 +2408,7 @@ startKeys({
   run: RUN,
   items: BLOCKS,
   panel: byId("dock"),
+  editor: ".block-editor",
   // The Rewind dialog and the Close dialog: y confirms, n and C-g cancel,
   // as ESC does. The Fork dialog: C-g cancels.
   dialogKey: (name) => {

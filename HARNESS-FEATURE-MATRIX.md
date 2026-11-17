@@ -13,9 +13,9 @@ The screen readers, key sequences, and transcript parsers match these versions. 
 
 | Harness     | Kind     | Checked against                                                     | Date       |
 |-------------|----------|---------------------------------------------------------------------|------------|
-| Claude Code | `claude` | 2.1.318, 2.1.321 for `/resume`, 2.1.323 for the fork, and 2.1.326 for "Chat about this" | 2026-11-17 |
-| Codex       | `codex`  | 0.166.0, 0.167.0 for the dialogs, the async questions, and `/resume`, and 0.167.2 for the fork | 2026-11-13 |
-| Pi          | `pi`     | 1.5.0                                                               | 2026-11-07 |
+| Claude Code | `claude` | 2.1.318, 2.1.321 for `/resume`, 2.1.323 for the fork, and 2.1.326 for "Chat about this" and the edit | 2026-11-17 |
+| Codex       | `codex`  | 0.166.0, 0.167.0 for the dialogs, the async questions, and `/resume`, 0.167.2 for the fork, and 0.169.0 for the edit | 2026-11-17 |
+| Pi          | `pi`     | 1.5.0, and 1.5.2 for the edit and its `/import` question           | 2026-11-17 |
 | Grok        | `grok`   | 1.0, transcripts only                                               | 2026-11-03 |
 
 ## Legend
@@ -96,6 +96,7 @@ The column "Other" stands for any other agent kind that Herdr knows. It shows th
 | Stop a turn                                    | yes    | yes     | yes         | no          | no          | `stopAgent` in `src/server/rewind.ts`, `src/server/screen.ts` |
 | Rewind to a prompt                             | yes    | yes     | yes         | no          | no          | `MENUS` in `rewind.ts`, `screen.ts`                           |
 | Restore files on a rewind                      | yes    | n/a     | n/a         | no          | no          | `pick` in `rewind.ts`                                         |
+| Edit a prompt or a reply (`e`)                 | yes    | yes     | yes         | no          | no          | `src/conversation/edited-copy.ts`, `src/server/edit-block.ts`, `EDITS` in `edited-copy.ts` and in `src/page/conversation.ts` |
 | Answer a choice question in the form           | yes    | yes     | yes         | no          | no          | `TOOLS` in `src/conversation/question.ts`, `answerSteps` in `src/server/answer.ts` |
 | "Chat about this" in the question form         | yes    | n/a     | n/a         | n/a         | n/a         | `offersChat` in `src/conversation/question.ts`, `chatSteps` in `src/server/answer.ts` |
 | Answer a dialog on the screen                  | yes    | yes     | yes         | no          | no          | `DIALOGS` in `screen.ts`, `answerDialog` in `answer.ts`       |
@@ -118,6 +119,7 @@ The column "Other" stands for any other agent kind that Herdr knows. It shows th
 - Fork: the server starts the program's own fork from the command line in a new tab: `claude --resume <id> --fork-session`, `codex fork <id>`, or `pi --fork <path>`, after the `agent-commands` line. Grok has `--resume <id> --fork-session` too, but `agent-commands` has no grok line. Herdr learns a forked Codex agent's session only with its first prompt. Claude writes a fork's transcript only at its first prompt, so until then the dashboard reads the forked session's (`claudeFork` in `src/conversation/read.ts`).
 - Stop: one `Esc`. When the program's prompt box then shows text, a `C-c` empties it, and the text moves into the dashboard's box. Claude sends the prompts that came during the turn after a stop. Codex and Pi put them back into their box. For Grok and Other the page shows the Stop button, and the server answers 409.
 - Rewind: Claude's `/rewind`, Codex's `Esc Esc`, and Pi's `/tree` with `C-u`. Codex refuses a steer (`codexRefusal` in `screen.ts`), and Pi asks whether to summarize the branch. `docs/rewind.org` holds the details. The page's own list of harnesses with Rewind is `REWINDS` in `src/page/conversation.ts`.
+- Edit: the server writes a copy of the transcript under a new session ID with the changed text, and the agent resumes it in its own tab: Claude and Codex with `/resume <id>`, Pi with `/import <path>` and its question. Claude's copy sits next to the file, with the file history of its session. Codex's is one flat rollout of the whole chain under today's folder, with the chain's thread IDs replaced, and both lines of the message change: the `item_completed` line that the screen shows and the `response_item` line of the model's context. Pi's sits next to the file, with a new header, and loses the changed text block's signature. A text changes only where the line holds it as the page shows it. See `docs/edit-block.org`.
 - Choice questions: Claude's `AskUserQuestion`, with multi-select and previews. Codex's `request_user_input`, and its `request_user_input_async`, which does not wait and often has no options: the form then shows a text field alone. Pi's `questionnaire` extension. The overview's row shows the question too. See `docs/questions.org`.
 - Dialogs on the screen: Claude's folder trust check and permission prompts, Codex's folder access screen and approvals, and Pi's project trust prompt.
 - Plan approval: Claude's `ExitPlanMode` and Codex's "Implement this plan?" fall back to the keys field, unless the screen reader takes them for a dialog. Nobody checked that. Pi's plan mode extension is not installed. MCP forms (elicitation) also stay with the keys field, for all harnesses.

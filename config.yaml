@@ -412,10 +412,13 @@ keys:
     back: [q]
     subagents: [s]
     model: [m]
-    rewind: [e]
+    edit-block: [e]
+    rewind: [r]
     generate-recommended-reply: [C-c C-r]
     scroll-down: [PgDn]
     scroll-up: [PgUp]
+    save-edit: [C-c C-c]
+    cancel-edit: [ESC, C-c k, C-c C-k]
   # The Recently closed page at /closed.
   closed:
     copy-resume: [w r]

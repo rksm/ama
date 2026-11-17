@@ -207,7 +207,7 @@ describe("configured keys", () => {
       "<key-chord> h RET",
     ])
       expect(isKeySequence(bad)).toBe(false);
-    const PANEL: Context[] = ["panel", "everywhere"];
+    const PANEL: Context[] = ["panel", "text", "everywhere"];
     const table = TABLES.overview;
     expect(chordCommand(table, "h", ",", PANEL)).toBe("iy-go-to-char");
     expect(chordCommand(table, ",", "h", PANEL)).toBe("iy-go-to-char");
@@ -236,7 +236,7 @@ describe("configured keys", () => {
 
 describe("lookup", () => {
   const LIST: Context[] = ["list", "everywhere"];
-  const PANEL: Context[] = ["panel", "everywhere"];
+  const PANEL: Context[] = ["panel", "text", "everywhere"];
   const TEXT: Context[] = ["everywhere"];
 
   test("a bound key runs its command", () => {

@@ -31,6 +31,7 @@
 import { runScript } from "../conversation/read.ts";
 import {
   errorMessage,
+  type HerdrAgent,
   type LayoutSnapshot,
   shellQuote,
   type Target,
@@ -293,7 +294,8 @@ const sending = new Set<string>();
  * Runs `send` unless another route sends keys or text to the same agent,
  * and answers 409 then. An Enter from a prompt in the middle of a rewind
  * would pick a menu row, so every route that writes to an agent takes this
- * lock: prompt, keys, answer, model, stop, rewind, and the cleanup's prompt.
+ * lock: prompt, keys, answer, model, stop, rewind, resume, edit, and the
+ * cleanup's prompt.
  */
 export async function sendingTo(
   target: Target,
@@ -313,6 +315,29 @@ export async function sendingTo(
   } finally {
     sending.delete(key);
   }
+}
+
+/**
+ * The agent as Herdr lists it now, once Herdr says that it waits for a
+ * prompt, idle or done. Throws Changed otherwise. A program takes a command
+ * such as /resume during a turn as a prompt, or keeps it as a draft, and the
+ * store's view can be a poll behind: 10 s on a saved machine. `what` says
+ * what waits, such as "resume a session".
+ */
+export async function waitsForPrompt(
+  client: ActionClient,
+  target: Target,
+  pane: string,
+  what: string,
+): Promise<HerdrAgent> {
+  const { agents } = await client.snapshot(target);
+  const agent = agents.find((a) => a.pane_id === pane);
+  const status = agent?.agent_status;
+  if (!agent || (status !== "idle" && status !== "done"))
+    throw new Changed(
+      `the agent is ${status ?? "gone"}: ${what} while it waits for a prompt`,
+    );
+  return agent;
 }
 
 /** Answers with the call's result, 409 for a Changed error, and 502 for any other. */

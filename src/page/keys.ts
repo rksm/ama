@@ -78,10 +78,12 @@ export function keyName(e: KeyPress, inTextField: boolean): string | undefined {
 /**
  * Where a binding applies. "list": the focus is neither in the page's panel,
  * such as the overview's agent panel, nor in a text field. "panel": the
- * focus is in the panel. "everywhere": also in text fields and the panel.
- * Modal dialogs handle their own keys.
+ * focus is in the panel. "editor": the focus is in the conversation page's
+ * block editor. "text": in the panel or the block editor, for the Emacs
+ * editing keys. "everywhere": also in other text fields. Modal dialogs
+ * handle their own keys.
  */
-export type Context = "list" | "panel" | "everywhere";
+export type Context = "list" | "panel" | "editor" | "text" | "everywhere";
 
 export interface Section {
   title: string;
@@ -368,12 +370,13 @@ export const CLOSE_AND_CLEANUP = {
 } as const;
 
 /**
- * Emacs keys in the agent panel's text fields, on the pages with a panel.
- * Chrome ignores the GTK Emacs key theme (see docs/keys.org).
+ * Emacs keys in the agent panel's text fields, on the pages with a panel,
+ * and in the conversation page's block editor. Chrome ignores the GTK Emacs
+ * key theme (see docs/keys.org).
  */
 export const EDITING = {
   title: "Editing text in the panel",
-  context: "panel",
+  context: "text",
   commands: [
     {
       name: "beginning-of-line",
@@ -891,9 +894,15 @@ export const CONVERSATION = [
       },
       STOP,
       {
+        name: "edit-block",
+        label:
+          "Edit the selected prompt or reply, or open it read-only to copy from it",
+        keys: ["e"],
+      },
+      {
         name: "rewind",
         label: "Rewind the agent to the selected prompt",
-        keys: ["e"],
+        keys: ["r"],
       },
       RESUME,
       FORK,
@@ -946,6 +955,23 @@ export const CONVERSATION = [
         name: "scroll-up",
         label: "Scroll the conversation one screen up",
         keys: ["PgUp"],
+      },
+    ],
+  },
+  {
+    title: "In the block editor",
+    context: "editor",
+    commands: [
+      {
+        name: "save-edit",
+        label:
+          "Save the edit: the agent goes on in a copy of its conversation with the new text",
+        keys: ["C-c C-c"],
+      },
+      {
+        name: "cancel-edit",
+        label: "Close the block editor and keep the conversation as it is",
+        keys: ["ESC", "C-c k", "C-c C-k"],
       },
     ],
   },
@@ -1187,14 +1213,15 @@ function typesText(key: string): boolean {
  *   lookup and the help read them as one key;
  * - a cancel key after the first key of a sequence, where it cancels;
  * - a first key that types a character, such as x or SPC, in an
- *   "everywhere" or "panel" section, which apply in text fields;
+ *   section other than "list", which apply in text fields;
  * - a chord in a "list" section, which has no text field.
  */
 export function keyProblems(table: Table): string[] {
   // The contexts that apply together, as keyboard.ts picks them.
   const together: Context[][] = [
     ["list", "everywhere"],
-    ["panel", "everywhere"],
+    ["panel", "text", "everywhere"],
+    ["editor", "text", "everywhere"],
   ];
   const found = new Set<string>();
   for (const contexts of together) {
