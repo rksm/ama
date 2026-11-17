@@ -1,12 +1,17 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { PendingQuestion, Question } from "../conversation/question.ts";
+import {
+  offersChat,
+  type PendingQuestion,
+  type Question,
+} from "../conversation/question.ts";
 import type { Target } from "../herdr/client.ts";
 import {
   type Answer,
   answerDialog,
   answerSteps,
+  chatSteps,
   dialogQuestion,
   readAnswers,
 } from "./answer.ts";
@@ -158,6 +163,31 @@ test("in Claude's preview layout, a number moves the cursor and Enter picks", ()
     { keys: ["1"] },
     { keys: ["enter"] },
   ]);
+});
+
+test("Claude's chat row has the number after Other's, and in the preview layout comes after the last option", () => {
+  // Options 1 to 3, Other 4, chat 5.
+  expect(chatSteps(asked("claude", question(), question()))).toEqual([
+    { keys: ["5"] },
+  ]);
+  const previews = question({
+    options: [
+      { label: "A", description: "", preview: "a()" },
+      { label: "B", description: "", preview: "" },
+    ],
+    other: false,
+  });
+  expect(chatSteps(asked("claude", previews))).toEqual([
+    { keys: ["2"] },
+    { keys: ["down"] },
+    { keys: ["enter"] },
+  ]);
+  expect(offersChat(asked("claude", question()))).toBe(true);
+  for (const agent of ["codex", "pi"] as const) {
+    expect(offersChat(asked(agent, question()))).toBe(false);
+  }
+  const dialog: Dialog = { text: "Trust?", rows: ["Yes", "No"], selected: 0 };
+  expect(offersChat(dialogQuestion("claude", dialog, 1))).toBe(false);
 });
 
 test("Codex picks by number, and takes a text as a note on its last row", () => {

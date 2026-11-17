@@ -105,7 +105,7 @@ The choice-question rows are verified in the source on 2026-11-04 (step 2): Clau
 
 The dashboard never sends the keys that drop the question or do harm:
 - Esc, in all three.
-- In Claude Code, the digit after "Other", which picks "Chat about this", and =2= on the review tab, which picks Cancel.
+- In Claude Code, =2= on the review tab, which picks Cancel. The digit after "Other", which picks "Chat about this", goes out only when Robert presses the form's "Chat about this" button. See [[*Chat about this]].
 - In Codex, C-c, and Backspace on the options, which clears the pick. Also no RET after a digit: the dialog has moved on, and after the last question the RET reaches the prompt.
 
 How the keys arrive:
@@ -117,6 +117,17 @@ Keys have one weakness: they assume the dialog's state. If Robert moved the curs
 - After the keys, wait for the agent to stop waiting. If it still waits on the same call 12 s later, show the screen view and say so. The dashboard polls Herdr for status changes every 10 s on a saved machine, so it cannot tell sooner.
 
 A Claude hook answers without that weakness. It needs a hook program on each agent machine that reaches the dashboard and waits for the answer. That is more moving parts. It can come later, for Claude only.
+
+* Chat about this
+
+Claude Code's question dialog has a last row "Chat about this", under a rule. Picking it denies the ~AskUserQuestion~ call with feedback that starts "The user wants to clarify these questions", lists the questions and any answers so far, and tells Claude to ask what Robert wants to clarify. Claude then ends its turn, and Robert writes in the prompt box. Codex's and Pi's dialogs have no such row.
+
+Found on 2026-11-17 in Claude Code 2.1.326's bundled code (~Sxt~, the question view's key handler) and tested live in a throwaway Herdr session, with ~CLAUDE_CONFIG_DIR~ set to a copy of the config, on Haiku:
+- One single-select question with three options: the row shows as "5. Chat about this", after "4. Type something.", and =5= picks it.
+- One multi-select question with three options: the same, =5= picks it.
+- Two questions, the first with previews: the row has no number. =2=, the last option's number, moves the cursor, =↓= moves on to the row, and =RET= picks it.
+
+The number is the options' count plus 2, on the dialog's first question, which a fresh dialog shows. The form's button sends these keys (~chatSteps~ in =src/server/answer.ts=). The answers that Robert picked in the form do not go along: Claude's note says "(No answer provided)" for each question.
 
 * Dialogs on the screen
 

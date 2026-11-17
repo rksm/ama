@@ -586,7 +586,8 @@ export function createAgentPanel(options: {
   const showQuestion = part<HTMLButtonElement>("button.show-question");
   const answerNote = part("span.answer-note");
   const questionForm = createQuestionForm({
-    submit: (answers) => void sendAnswer(answers),
+    submit: (answers) => void sendAnswer({ answers }),
+    chat: () => void sendAnswer({ chat: true }),
     showTerminal: () => {
       terminal = true;
       openTerminal();
@@ -1404,11 +1405,13 @@ export function createAgentPanel(options: {
   stopButton.addEventListener("click", () => void stopTurn());
 
   /**
-   * Sends the answers. When the agent still waits on the same question a
-   * while later, its dialog did not take the keys, so the panel shows the
-   * terminal and says why.
+   * Sends the answers, or the pick of "Chat about this". When the agent
+   * still waits on the same question a while later, its dialog did not take
+   * the keys, so the panel shows the terminal and says why.
    */
-  async function sendAnswer(answers: Answer[]): Promise<void> {
+  async function sendAnswer(
+    body: { answers: Answer[] } | { chat: true },
+  ): Promise<void> {
     if (!agent || !asked) return;
     const key = agentKey();
     const { machine, pane } = agent;
@@ -1416,7 +1419,7 @@ export function createAgentPanel(options: {
     questionForm.setSent(true);
     result.textContent = "";
     showSent("Sending the answer…");
-    const error = await act(machine, pane, "answer", { callId, answers });
+    const error = await act(machine, pane, "answer", { callId, ...body });
     if (error && agentKey() === key) questionForm.setSent(false);
     showResult(key, pane, error, "Sent the answer.");
     if (error) return;

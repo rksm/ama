@@ -110,6 +110,15 @@ const TOOLS: Record<
 };
 
 /**
+ * Whether the question's dialog offers "Chat about this", which ends the
+ * question without an answer and tells the agent to talk it over first.
+ * Only Claude Code's AskUserQuestion has it.
+ */
+export function offersChat(question: PendingQuestion): boolean {
+  return question.tool === TOOLS.claude.name;
+}
+
+/**
  * Whether Claude Code shows a question in its preview layout: the options
  * beside the preview of the one under the cursor, and no "Other" row. A
  * single-select question with any preview gets it. A preview of only

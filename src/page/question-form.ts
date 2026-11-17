@@ -16,8 +16,11 @@
 // between the questions. RET goes on through the panel's send, as
 // everywhere in the panel (keyboard.ts). Every move between questions takes
 // the focus along, so the keys stay in the form.
+//
+// Claude's questions get a "Chat about this" button too, as Claude's dialog
+// has, which hands the question back to the agent without an answer.
 
-import type { PendingQuestion } from "../conversation/question.ts";
+import { offersChat, type PendingQuestion } from "../conversation/question.ts";
 import type { Answer } from "../server/answer.ts";
 import { esc, fmt } from "./html.ts";
 
@@ -44,6 +47,8 @@ export interface QuestionForm {
 export function createQuestionForm(options: {
   /** Gets the answers to all questions, once Robert submits them. */
   submit: (answers: Answer[]) => void;
+  /** Picks the dialog's "Chat about this" (offersChat). */
+  chat: () => void;
   /** The "Show terminal" button. */
   showTerminal: () => void;
   /** Shows a short reply in the panel's result line. */
@@ -151,6 +156,7 @@ export function createQuestionForm(options: {
     const tab = target.closest<HTMLElement>(".question-tab");
     if (tab) goTo(Number(tab.dataset.index));
     if (target.closest(".show-terminal")) options.showTerminal();
+    if (target.closest("button.chat")) options.chat();
   });
 
   // Typing in the "Other" field picks it. Picking it goes to the field.
@@ -272,6 +278,7 @@ export function createQuestionForm(options: {
         ${tabRow}
         <div class="question-pages">${pageHtml.join("")}</div>
         <div class="panel-row question-foot">
+          ${offersChat(next) ? `<button type="button" class="chat">Chat about this</button>` : ""}
           <button type="submit" class="next"></button>
         </div>`;
       go(0);
@@ -282,7 +289,10 @@ export function createQuestionForm(options: {
     },
     focus,
     setSent(sent) {
-      if (question) nextButton().disabled = sent;
+      for (const button of node.querySelectorAll<HTMLButtonElement>(
+        "button.next, button.chat",
+      ))
+        button.disabled = sent;
     },
   };
 }

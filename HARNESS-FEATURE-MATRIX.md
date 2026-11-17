@@ -97,6 +97,7 @@ The column "Other" stands for any other agent kind that Herdr knows. It shows th
 | Rewind to a prompt                             | yes    | yes     | yes         | no          | no          | `MENUS` in `rewind.ts`, `screen.ts`                           |
 | Restore files on a rewind                      | yes    | n/a     | n/a         | no          | no          | `pick` in `rewind.ts`                                         |
 | Answer a choice question in the form           | yes    | yes     | yes         | no          | no          | `TOOLS` in `src/conversation/question.ts`, `answerSteps` in `src/server/answer.ts` |
+| "Chat about this" in the question form         | yes    | n/a     | n/a         | n/a         | n/a         | `offersChat` in `src/conversation/question.ts`, `chatSteps` in `src/server/answer.ts` |
 | Answer a dialog on the screen                  | yes    | yes     | yes         | no          | no          | `DIALOGS` in `screen.ts`, `answerDialog` in `answer.ts`       |
 | Plan approval as a card of its own             | no     | no      | n/a         | no          | no          | planned in `docs/questions.org`                               |
 | Keys field                                     | yes    | yes     | yes         | yes         | yes         | `src/page/agent-panel.ts`                                     |

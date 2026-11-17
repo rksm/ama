@@ -2634,6 +2634,8 @@ test("a blocked agent's question shows as a form, and its answer reaches the age
   expect(await text("#dock .question-head strong")).toBe(
     "Claude asks · 3 questions",
   );
+  // Claude's dialog has a row "Chat about this", so the form has its button.
+  expect(await text("#dock button.chat")).toBe("Chat about this");
   // The focus is on the first option, so the form's keys apply.
   await waitFor(() => isFocused("#dock input.pick"), "the focus in the form");
   const block = await selected();
@@ -2793,6 +2795,8 @@ done'\n`,
   await load(new URL(`agents/local/${encodeURIComponent(pane)}`, base).href);
   await until(`!document.querySelector("#dock .question-form").hidden`);
   expect(await text("#dock .question-head strong")).toBe("Claude asks");
+  // A dialog on the screen has no such row.
+  expect(await count("#dock button.chat")).toBe(0);
   expect(await text("#dock .question-text")).toBe(
     "Bash command\n\ntouch notes.txt\n\nDo you want to proceed?",
   );

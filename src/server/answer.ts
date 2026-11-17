@@ -1,6 +1,8 @@
 // POST /api/agents/<machine>/<pane>/answer {callId, answers}: answers the
 // question that a blocked agent waits on (PendingQuestion in
 // src/conversation/question.ts) with the keys of the agent's dialog.
+// {callId, chat: true} picks the dialog's "Chat about this" instead, where
+// it has one (offersChat).
 //
 // The page sends the answers as data, and this module owns the rest: it
 // checks the body at this edge, refuses with 409 when the agent no longer
@@ -20,6 +22,7 @@
 
 import {
   claudePreviews,
+  offersChat,
   type PendingQuestion,
   type Question,
 } from "../conversation/question.ts";
@@ -139,21 +142,29 @@ export async function answerQuestion(
   if (!question || question.callId !== body.callId) {
     return errorResponse(409, "the agent no longer waits on this question");
   }
-  const answers = readAnswers(question, body.answers);
-  if (typeof answers === "string") return errorResponse(400, answers);
-
   // Over SSH, each step takes a round trip, and many can outlast Bun's
   // 10 s limit for a request without traffic.
   server.timeout(req, 0);
-  if (question.tool === DIALOG) {
-    const pick = answers[0]?.picks[0] ?? 0;
-    return sendingTo(found.target, path.pane, () =>
-      answerDialog(client, found.target, path.pane, question, pick),
-    );
+  let steps: Step[];
+  if (body.chat === true) {
+    if (!offersChat(question)) {
+      return errorResponse(400, "this question offers no chat");
+    }
+    steps = chatSteps(question);
+  } else {
+    const answers = readAnswers(question, body.answers);
+    if (typeof answers === "string") return errorResponse(400, answers);
+    if (question.tool === DIALOG) {
+      const pick = answers[0]?.picks[0] ?? 0;
+      return sendingTo(found.target, path.pane, () =>
+        answerDialog(client, found.target, path.pane, question, pick),
+      );
+    }
+    steps = answerSteps(question, answers);
   }
   return sendingTo(found.target, path.pane, async () => {
     try {
-      for (const [i, step] of answerSteps(question, answers).entries()) {
+      for (const [i, step] of steps.entries()) {
         if (i > 0) await Bun.sleep(STEP_PAUSE_MS);
         if ("text" in step)
           await client.pasteText(found.target, path.pane, step.text);
@@ -277,6 +288,24 @@ function answerError(q: Question, answer: unknown): string {
   if (given === 0) return "pick an option or give a text";
   if (!q.multiSelect && given > 1) return "pick one option or give a text";
   return "";
+}
+
+/**
+ * The keys of "Chat about this" in Claude Code's dialog of a question, for
+ * a fresh dialog: Claude Code 2.1.326 takes back the question, with no
+ * answers, and tells Claude to ask what Robert wants to clarify. The row
+ * comes after "Other" and has the number after its number, which picks it
+ * at once. In the preview layout, it has no number and comes after the last
+ * option: that option's number moves the cursor there, Down moves on to the
+ * row, and Enter picks it.
+ */
+export function chatSteps(question: PendingQuestion): Step[] {
+  const first = question.questions[0];
+  const count = first?.options.length ?? 0;
+  if (first && claudePreviews(first)) {
+    return [{ keys: [String(count)] }, { keys: ["down"] }, { keys: ["enter"] }];
+  }
+  return [{ keys: [String(count + 2)] }];
 }
 
 /**
