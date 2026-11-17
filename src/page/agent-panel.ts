@@ -21,7 +21,9 @@
 // and the copilot commands put it in (copilot.ts). TAB after a snippet's key expands the snippet, and
 // insert-snippet lists the snippets in the palette. TAB and S-TAB then move
 // through the snippet's fields (snippets.ts). Else TAB and S-TAB indent and
-// unindent the lines, and nest list items (indent.ts).
+// unindent the lines, and nest list items (indent.ts). createTextEditor
+// holds all that editing, and the conversation page's block editor is a
+// second instance of it.
 // A file pasted, dropped, or uploaded with the paperclip button goes into
 // the text as a placeholder at the cursor: "[Image #1]" for an image, as in
 // Claude Code and Codex, and "[File #2]" for any other file. It shows above
@@ -64,6 +66,7 @@ import {
 import { age } from "../view/view.ts";
 import { renderAnsi } from "./ansi.ts";
 import {
+  type Completion,
   type CompletionSettings,
   createCompletion,
   recentMessages,
@@ -116,6 +119,12 @@ const PAGE_THEME = {
   },
 };
 const LINE_HEIGHT = 1.45;
+// A touch screen gets 16 px text, since iOS Safari zooms into a text field
+// with smaller text, and a larger Send button. The text keeps clear of the
+// button on the right: style.css sizes it as an icon button, 22 or 44 px.
+const touch = matchMedia("(pointer: coarse)").matches;
+const fontSize = touch ? 16 : 13;
+const padding = touch ? 8 : 6;
 const RECOMMEND = "Insert a recommended reply";
 /** The echo area's text while the prompt is open in $EDITOR. A send repeats it. */
 const EDITING =
@@ -468,6 +477,350 @@ interface TurnCopy {
   last: Prompt | null;
 }
 
+/**
+ * The text editor of the prompt box, and of the conversation page's block
+ * editor, so both edit alike: OverType's editor in the page's theme, with a
+ * block cursor under emacs-selection (style.css), the completion of the
+ * agent's commands, its files, and the conversation's words (completion.ts),
+ * Copilot's suggestion (copilot.ts), the snippets and their fields
+ * (snippets.ts), and the editing aids that WRITING's keys run (keys.ts).
+ */
+export interface TextEditor {
+  editor: OverTypeInstance;
+  box: HTMLTextAreaElement;
+  /** The list of completions. The page puts it right above the box. */
+  completion: Completion;
+  /** Starts over for another text, such as another agent's draft: drops the lists, the suggestion, and the fields. */
+  reset(): void;
+  /** Starts a new line, if the box has the focus. In a Markdown list, the next item. */
+  newline(): void;
+  /** Lists the snippets in the palette. The picked one goes in at the cursor, with its first field selected. */
+  insertSnippet(): Promise<void>;
+  /** Asks for a name, and has the server make a snippet file with the box's text and open it in $EDITOR. */
+  newSnippet(): void;
+  /** Inserts today's date at the cursor, as YYYY-MM-DD, in place of selected text. */
+  insertDate(): void;
+  /** Moves the lines of the cursor or the selection in or out (indent.ts). PASS outside the box. */
+  shiftLines(direction: "in" | "out"): typeof PASS | undefined;
+  /** Lists the words of the conversation that complete the word at the cursor. */
+  completeWord(): void;
+  /** What the copilot commands do (COPILOT in keys.ts). Without a suggestion, a command that needs one returns PASS. */
+  copilotCommands: Record<
+    (typeof COPILOT)[number]["name"],
+    () => typeof PASS | undefined
+  >;
+}
+
+export function createTextEditor(options: {
+  /** The element that holds OverType's editor. */
+  parent: HTMLElement;
+  label: string;
+  placeholder: string;
+  /** The text's padding, by default the box's on every side. */
+  padding?: string;
+  /** Learns of each change, also of OverType's own edits, and once while the editor starts. */
+  onChange?: (value: string) => void;
+  /** The agent whose commands, files, and other conversations the completion offers. */
+  agent: () => { machine: string; pane: string } | null;
+  /** The entries whose newest prompts and replies supply the words and Copilot's context. */
+  entries: () => readonly Entry[];
+  /** config.yaml's completion section. */
+  completion: () => CompletionSettings;
+  /** The tallest that Copilot's suggestion lets the box grow, in pixels. */
+  maxHeight: () => number;
+  /** The button that accepts Copilot's suggestion on a touch screen. */
+  acceptButton: HTMLButtonElement;
+  /** Why the text cannot change now, such as while it is open in $EDITOR, or null. */
+  refusal: () => string | null;
+  /** Names what the box shows, such as the panel's agent: a snippet picked in the palette goes in only while it stays the same. */
+  owner: () => string;
+}): TextEditor {
+  /** Draws Copilot's suggestion and the marks of a snippet's fields again, once they exist. */
+  let drawLayers = () => {};
+  OverType.setTheme(PAGE_THEME);
+  const [editor] = new OverType(options.parent, {
+    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+    fontSize: `${fontSize}px`,
+    lineHeight: LINE_HEIGHT,
+    padding: options.padding ?? `${padding}px ${padding + 2}px`,
+    autoResize: true,
+    placeholder: options.placeholder,
+    // RET sends in the panel, so it does not continue a list. newline() does.
+    smartLists: false,
+    // OverType turns these off. The box keeps a plain textarea's.
+    spellcheck: true,
+    textareaProps: {
+      "aria-label": options.label,
+      autocorrect: "on",
+      autocapitalize: "sentences",
+    },
+    onChange: (value) => options.onChange?.(value),
+    // A redraw drops what the layers drew. The editor calls this while it starts too.
+    onRender: () => drawLayers(),
+  }) as [OverTypeInstance];
+  // OverType binds C-b, C-i, C-k, C-[, C-], C-S-7, and C-S-8 to Markdown
+  // edits and has no option to drop them. Without them, a text field's own
+  // keys work, such as the GTK Emacs theme's C-b and C-k.
+  editor.shortcuts.handleKeydown = () => false;
+  // OverType hears keys on the document, and on TAB it indents the lines of
+  // selected text. The page's indent and outdent do that (indent.ts), so no
+  // TAB reaches it. Its type does not declare the method.
+  const keys = editor as unknown as { handleKeydown(e: KeyboardEvent): void };
+  const overtypeKeydown = keys.handleKeydown.bind(editor);
+  keys.handleKeydown = (e) => {
+    if (!e.defaultPrevented && e.key !== "Tab") overtypeKeydown(e);
+  };
+  const box = editor.textarea;
+  /**
+   * The texts of the other conversations' newest prompts and replies, as the
+   * server orders them for the agent (words.ts), and when their load began.
+   * reset() starts over for another agent.
+   */
+  let others: { at: number; texts: readonly string[] } = { at: 0, texts: [] };
+  /**
+   * Loads them when the box gets the focus or shows another agent with the
+   * focus, unless the last load is newer than OTHERS_MS. The old ones stay
+   * until the new ones arrive, which can take a while when the server reads
+   * many transcripts.
+   */
+  function loadOthers(): void {
+    const agent = options.agent();
+    if (!agent || Date.now() - others.at < OTHERS_MS) return;
+    const load = { at: Date.now(), texts: others.texts };
+    others = load;
+    getJson<OtherMessages>(agentUrl(agent.machine, agent.pane, "words")).then(
+      ({ texts }) => {
+        // Another agent's load has replaced this one by then, and drops it.
+        load.texts = texts;
+      },
+      // Without them, the words come from the agent's own conversation.
+      () => {},
+    );
+  }
+  box.addEventListener("focus", loadOthers);
+  // The fields hear of an edit before the completion does, so its list
+  // sees a field's new end.
+  const fields = createSnippetFields({
+    box,
+    preview: editor.preview,
+    onMove: () => completion.update(),
+  });
+  const completion = createCompletion({
+    box,
+    commands: () => {
+      const agent = options.agent();
+      return agent && getJson(agentUrl(agent.machine, agent.pane, "commands"));
+    },
+    files: (folder) => {
+      const agent = options.agent();
+      return (
+        agent &&
+        getJson(
+          agentUrl(agent.machine, agent.pane, "files") +
+            (folder ? `?folder=${encodeURIComponent(folder)}` : ""),
+        )
+      );
+    },
+    messages: () =>
+      recentMessages(options.entries(), options.completion().messages),
+    others: () => others.texts,
+    fields,
+  });
+  const copilot = createCopilot({
+    box,
+    preview: editor.preview,
+    ask: async (draft, cursor, more, signal) => {
+      const before = documentBefore(
+        options.entries(),
+        options.completion().messages,
+        options.completion().copilotPrompt,
+      );
+      const body = { before, draft, after: DOCUMENT_AFTER, cursor, more };
+      return (await postJson<{ texts: string[] }>("/api/copilot", body, signal))
+        .texts;
+    },
+    on: () => options.completion().copilot,
+    delay: () => options.completion().copilotIdleDelay,
+    // The completion's list and a snippet's fields have the box's keys.
+    busy: () => !completion.node.hidden || fields.active(),
+    maxHeight: options.maxHeight,
+    echo,
+    mark: () => markInsertion(box),
+    acceptButton: options.acceptButton,
+  });
+  const whileShown = (showed: boolean) => (showed ? undefined : PASS);
+  drawLayers = () => {
+    copilot.draw();
+    fields.draw();
+  };
+  /**
+   * The snippets, as the server read them from the folder next to
+   * config.yaml. They load each time the box gets the focus, so TAB finds a
+   * key at once.
+   */
+  let snippets: Snippet[] = [];
+  const loadSnippets = async () => {
+    snippets = (await getJson<{ snippets: Snippet[] }>("/api/snippets"))
+      .snippets;
+  };
+  box.addEventListener("focus", () => void loadSnippets().catch(() => {}));
+  // After the completion's list, which keeps TAB while it shows: TAB moves
+  // on in a snippet's fields, or expands the snippet whose key is the text
+  // before the cursor, back to a space. Else TAB stays with the page's
+  // keys. Snippets with the same key show in the list.
+  box.addEventListener("keydown", (e) => {
+    fields.keydown(e);
+    const modified = e.ctrlKey || e.altKey || e.metaKey || e.shiftKey;
+    const cursor = box.selectionStart;
+    const typing = cursor === box.selectionEnd && !box.readOnly;
+    if (e.defaultPrevented || e.key !== "Tab" || modified || !typing) return;
+    const key = keyBefore(box.value, cursor);
+    const found = key ? snippets.filter((snippet) => snippet.key === key) : [];
+    const [first] = found;
+    if (!first) return;
+    e.preventDefault();
+    if (found.length === 1) fields.insert(first, cursor - key.length, cursor);
+    else listSnippets(found, cursor - key.length, cursor);
+  });
+
+  /** Lists snippets in the palette. The picked one takes the place of the box's text from `start` to `end`. */
+  function listSnippets(list: Snippet[], start: number, end: number): void {
+    const owner = options.owner();
+    openPalette(
+      list.map((snippet) => ({
+        label: snippet.name,
+        keys: snippet.key ?? undefined,
+        detail: expand(snippet, 0).text.trim().split("\n")[0],
+        match: `${snippet.name} ${snippet.key ?? ""}`,
+        run: () => {
+          if (options.owner() === owner && !options.refusal())
+            fields.insert(snippet, start, end);
+        },
+      })),
+      "Insert a snippet",
+    );
+  }
+
+  return {
+    editor,
+    box,
+    completion,
+    reset() {
+      completion.reset();
+      copilot.dismiss();
+      fields.end();
+      others = { at: 0, texts: [] };
+      if (document.activeElement === box) loadOthers();
+    },
+    newline() {
+      if (document.activeElement !== box) return;
+      // In a Markdown list, OverType starts the next item, or ends the list
+      // on an empty one. Its type does not declare the method.
+      const lists = editor as unknown as {
+        handleSmartListContinuation(): boolean;
+      };
+      if (lists.handleSmartListContinuation()) return;
+      // insertText keeps the box's undo history, which setting the value
+      // would lose. It also sends the input event that OverType redraws on.
+      document.execCommand("insertText", false, "\n");
+    },
+    async insertSnippet() {
+      const refusal = options.refusal();
+      if (refusal) return echo(refusal, true);
+      const owner = options.owner();
+      try {
+        await loadSnippets();
+      } catch (err) {
+        const why = err instanceof Error ? err.message : String(err);
+        return echo(`Reading the snippets failed: ${why}`);
+      }
+      if (options.owner() !== owner) return;
+      if (!snippets.length)
+        return echo(
+          "No snippets yet. They are files in the folder snippets next to config.yaml",
+        );
+      listSnippets(snippets, box.selectionStart, box.selectionEnd);
+    },
+    newSnippet() {
+      const text = box.value;
+      openPalette([], "Name of the new snippet", 0, undefined, (typed) => {
+        const name = typed.trim();
+        if (!name) return undefined;
+        const problem = snippetNameProblem(name);
+        return {
+          label: `Make the snippet ${name}`,
+          detail: problem ?? undefined,
+          run: async () => {
+            if (problem) return echo(problem);
+            try {
+              const { file, created } = await postJson<{
+                file: string;
+                created: boolean;
+              }>("/api/snippets", { name, text });
+              echo(
+                `${created ? "Made" : "The snippet exists:"} ${file}. It is open in the editor`,
+              );
+            } catch (err) {
+              const why = err instanceof Error ? err.message : String(err);
+              echo(`Making the snippet failed: ${why}`);
+            }
+          },
+        };
+      });
+    },
+    insertDate() {
+      const refusal = options.refusal();
+      if (refusal) return echo(refusal, true);
+      const now = new Date();
+      const pad = (n: number) => String(n).padStart(2, "0");
+      const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+      // insertText keeps the undo history and sends the input event that
+      // OverType redraws on.
+      box.focus();
+      document.execCommand("insertText", false, date);
+    },
+    shiftLines(direction) {
+      if (document.activeElement !== box || box.readOnly) return PASS;
+      const { value, selectionStart, selectionEnd } = box;
+      const shift = shiftLines(value, selectionStart, selectionEnd, direction);
+      // insertText keeps the undo history and sends the input event that
+      // OverType redraws on.
+      box.setSelectionRange(shift.from, shift.to);
+      document.execCommand("insertText", false, shift.text);
+      box.setSelectionRange(shift.start, shift.end);
+      return undefined;
+    },
+    completeWord() {
+      if (!options.completion().list)
+        echo("The word list is off in config.yaml's completion section");
+      else completion.listWords();
+      // The list takes the place of a suggestion.
+      copilot.draw();
+    },
+    copilotCommands: {
+      "copilot-accept-completion": () => whileShown(copilot.accept("all")),
+      "copilot-accept-completion-by-word": () =>
+        whileShown(copilot.accept("word")),
+      "copilot-accept-completion-by-line": () =>
+        whileShown(copilot.accept("line")),
+      "copilot-next-completion": () => whileShown(copilot.cycle(1)),
+      "copilot-previous-completion": () => whileShown(copilot.cycle(-1)),
+      "copilot-complete": () => void copilot.complete(),
+      "copilot-mode": () => void copilot.toggle(),
+      "copilot-restart": () => {
+        copilot.dismiss();
+        void post("/api/copilot/restart", {}).then((error) =>
+          echo(
+            error
+              ? `Copilot: ${error}`
+              : "Stopped Copilot's language server. The next suggestion starts it again",
+          ),
+        );
+      },
+    },
+  };
+}
+
 export function createAgentPanel(options: {
   /** Shows a failed send whose agent the panel no longer shows. */
   notice: (text: string) => void;
@@ -653,56 +1006,39 @@ export function createAgentPanel(options: {
 
   const agentKey = () => (agent ? `${agent.machine}/${agent.pane}` : "");
 
-  // A touch screen gets 16 px text, since iOS Safari zooms into a text field
-  // with smaller text, and a larger Send button. The text keeps clear of the
-  // button on the right: style.css sizes it as an icon button, 22 or 44 px.
-  const touch = matchMedia("(pointer: coarse)").matches;
-  const fontSize = touch ? 16 : 13;
-  const padding = touch ? 8 : 6;
-  /** The text's padding on the right, clear of the buttons: Send and the paperclip, and Stop between them while it shows. */
+  /** The prompt box's padding on the right, clear of the buttons: Send and the paperclip, and Stop between them while it shows. */
   const paddingFor = (stop: boolean) =>
     `${padding}px ${(touch ? 56 : 34) + (touch ? 48 : 26) * (stop ? 2 : 1)}px ${padding}px ${padding + 2}px`;
-  OverType.setTheme(PAGE_THEME);
-  /** Draws Copilot's suggestion and the marks of a snippet's fields again, once they exist. */
-  let drawLayers = () => {};
-  const [editor] = new OverType(part("div.prompt-editor"), {
-    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-    fontSize: `${fontSize}px`,
-    lineHeight: LINE_HEIGHT,
-    padding: paddingFor(false),
-    autoResize: true,
+  /** The newest page of the agent's conversation, on the overview, which loads none of its own. */
+  let pageEntries: readonly Entry[] = [];
+  /** The load of that page. Another agent's ends it, so stepping with M-n leaves no reads behind. */
+  let pageLoad = new AbortController();
+  const text = createTextEditor({
+    parent: part("div.prompt-editor"),
+    label: "Prompt",
     placeholder: "Prompt for this agent.",
-    // RET sends, so it does not continue a list. newline() does.
-    smartLists: false,
-    // OverType turns these off. The box keeps a plain textarea's.
-    spellcheck: true,
-    textareaProps: {
-      "aria-label": "Prompt",
-      autocorrect: "on",
-      autocapitalize: "sentences",
-    },
+    padding: paddingFor(false),
     // Also learns of OverType's own edits, such as a continued list.
     onChange: (value) => {
       if (agent) saveDraft(agentKey(), value);
       // The editor calls this once while it starts, before promptBox is set.
       showAttachments(value);
     },
-    // A redraw drops what the layers drew. The editor calls this while it starts too.
-    onRender: () => drawLayers(),
-  }) as [OverTypeInstance];
-  // OverType binds C-b, C-i, C-k, C-[, C-], C-S-7, and C-S-8 to Markdown
-  // edits and has no option to drop them. Without them, a text field's own
-  // keys work, such as the GTK Emacs theme's C-b and C-k.
-  editor.shortcuts.handleKeydown = () => false;
-  // OverType hears keys on the document, and on TAB it indents the lines of
-  // selected text. The page's indent and outdent do that (indent.ts), so no
-  // TAB reaches it. Its type does not declare the method.
-  const keys = editor as unknown as { handleKeydown(e: KeyboardEvent): void };
-  const overtypeKeydown = keys.handleKeydown.bind(editor);
-  keys.handleKeydown = (e) => {
-    if (!e.defaultPrevented && e.key !== "Tab") overtypeKeydown(e);
-  };
-  const promptBox = editor.textarea;
+    agent: () => agent,
+    entries: () => options.entries?.() ?? pageEntries,
+    completion: options.completion,
+    maxHeight: () => (innerHeight * height.max) / 100,
+    acceptButton: part<HTMLButtonElement>("button.accept"),
+    refusal: () =>
+      promptForm.hidden
+        ? "The agent takes no prompt now"
+        : editing === agentKey()
+          ? EDITING
+          : null,
+    owner: agentKey,
+  });
+  const { editor, box: promptBox } = text;
+  part("div.prompt-box").before(text.completion.node);
   // A click places the caret after this, so only a focus by key or by the
   // page selects the draft.
   promptBox.addEventListener("focus", () => {
@@ -722,10 +1058,6 @@ export function createAgentPanel(options: {
   attachmentsChannel.addEventListener("message", (e) => {
     if (agent && e.data === agentKey()) void updateAttachments(agentKey());
   });
-  /** The newest page of the agent's conversation, on the overview, which loads none of its own. */
-  let pageEntries: readonly Entry[] = [];
-  /** The load of that page. Another agent's ends it, so stepping with M-n leaves no reads behind. */
-  let pageLoad = new AbortController();
   /**
    * Loads that page, each time the prompt box gets the focus or shows
    * another agent with the focus, as on M-n.
@@ -747,152 +1079,6 @@ export function createAgentPanel(options: {
     );
   }
   promptBox.addEventListener("focus", loadPage);
-  /**
-   * The texts of the other conversations' newest prompts and replies, as the
-   * server orders them for the agent (words.ts), and when their load began.
-   * open() starts over for another agent.
-   */
-  let others: { at: number; texts: readonly string[] } = { at: 0, texts: [] };
-  /**
-   * Loads them when the prompt box gets the focus or shows another agent
-   * with the focus, unless the last load is newer than OTHERS_MS. The old
-   * ones stay until the new ones arrive, which can take a while when the
-   * server reads many transcripts.
-   */
-  function loadOthers(): void {
-    if (!agent || Date.now() - others.at < OTHERS_MS) return;
-    const load = { at: Date.now(), texts: others.texts };
-    others = load;
-    getJson<OtherMessages>(agentUrl(agent.machine, agent.pane, "words")).then(
-      ({ texts }) => {
-        // Another agent's load has replaced this one by then, and drops it.
-        load.texts = texts;
-      },
-      // Without them, the words come from the agent's own conversation.
-      () => {},
-    );
-  }
-  promptBox.addEventListener("focus", loadOthers);
-  // The fields hear of an edit before the completion does, so its list
-  // sees a field's new end.
-  const fields = createSnippetFields({
-    box: promptBox,
-    preview: editor.preview,
-    onMove: () => completion.update(),
-  });
-  const completion = createCompletion({
-    box: promptBox,
-    commands: () =>
-      agent && getJson(agentUrl(agent.machine, agent.pane, "commands")),
-    files: (folder) =>
-      agent &&
-      getJson(
-        agentUrl(agent.machine, agent.pane, "files") +
-          (folder ? `?folder=${encodeURIComponent(folder)}` : ""),
-      ),
-    messages: () =>
-      recentMessages(
-        options.entries?.() ?? pageEntries,
-        options.completion().messages,
-      ),
-    others: () => others.texts,
-    fields,
-  });
-  const copilot = createCopilot({
-    box: promptBox,
-    preview: editor.preview,
-    ask: async (draft, cursor, more, signal) => {
-      const before = documentBefore(
-        options.entries?.() ?? pageEntries,
-        options.completion().messages,
-        options.completion().copilotPrompt,
-      );
-      const body = { before, draft, after: DOCUMENT_AFTER, cursor, more };
-      return (await postJson<{ texts: string[] }>("/api/copilot", body, signal))
-        .texts;
-    },
-    on: () => options.completion().copilot,
-    delay: () => options.completion().copilotIdleDelay,
-    // The completion's list and a snippet's fields have the box's keys.
-    busy: () => !completion.node.hidden || fields.active(),
-    maxHeight: () => (innerHeight * height.max) / 100,
-    echo,
-    mark: () => markInsertion(promptBox),
-    acceptButton: part<HTMLButtonElement>("button.accept"),
-  });
-  const whileShown = (showed: boolean) => (showed ? undefined : PASS);
-  drawLayers = () => {
-    copilot.draw();
-    fields.draw();
-  };
-  part("div.prompt-box").before(completion.node);
-  /**
-   * The snippets, as the server read them from the folder next to
-   * config.yaml. They load each time the prompt box gets the focus, so TAB
-   * finds a key at once.
-   */
-  let snippets: Snippet[] = [];
-  const loadSnippets = async () => {
-    snippets = (await getJson<{ snippets: Snippet[] }>("/api/snippets"))
-      .snippets;
-  };
-  promptBox.addEventListener(
-    "focus",
-    () => void loadSnippets().catch(() => {}),
-  );
-  // After the completion's list, which keeps TAB while it shows: TAB moves
-  // on in a snippet's fields, or expands the snippet whose key is the text
-  // before the cursor, back to a space. Else TAB stays with the page's
-  // keys. Snippets with the same key show in the list.
-  promptBox.addEventListener("keydown", (e) => {
-    fields.keydown(e);
-    const modified = e.ctrlKey || e.altKey || e.metaKey || e.shiftKey;
-    const cursor = promptBox.selectionStart;
-    const typing = cursor === promptBox.selectionEnd && !promptBox.readOnly;
-    if (e.defaultPrevented || e.key !== "Tab" || modified || !typing) return;
-    const key = keyBefore(promptBox.value, cursor);
-    const found = key ? snippets.filter((snippet) => snippet.key === key) : [];
-    const [first] = found;
-    if (!first) return;
-    e.preventDefault();
-    if (found.length === 1) fields.insert(first, cursor - key.length, cursor);
-    else listSnippets(found, cursor - key.length, cursor);
-  });
-
-  /** Lists snippets in the palette. The picked one takes the place of the box's text from `start` to `end`. */
-  function listSnippets(list: Snippet[], start: number, end: number): void {
-    const key = agentKey();
-    openPalette(
-      list.map((snippet) => ({
-        label: snippet.name,
-        keys: snippet.key ?? undefined,
-        detail: expand(snippet, 0).text.trim().split("\n")[0],
-        match: `${snippet.name} ${snippet.key ?? ""}`,
-        run: () => {
-          if (agentKey() === key && !promptForm.hidden && editing !== key)
-            fields.insert(snippet, start, end);
-        },
-      })),
-      "Insert a snippet",
-    );
-  }
-
-  /** insert-snippet: lists the folder's snippets as they are now. */
-  async function insertSnippet(): Promise<void> {
-    const key = agentKey();
-    try {
-      await loadSnippets();
-    } catch (err) {
-      const why = err instanceof Error ? err.message : String(err);
-      return echo(`Reading the snippets failed: ${why}`);
-    }
-    if (agentKey() !== key) return;
-    if (!snippets.length)
-      return echo(
-        "No snippets yet. They are files in the folder snippets next to config.yaml",
-      );
-    listSnippets(snippets, promptBox.selectionStart, promptBox.selectionEnd);
-  }
   // The page's keys send on RET. On a touch screen, RET types a new line
   // instead, as in a phone's messaging apps, and the Send button sends: the
   // box keeps the key from the page's keys.
@@ -1712,16 +1898,10 @@ export function createAgentPanel(options: {
       showAttachments(promptBox.value);
       if (agent) void updateAttachments(agentKey());
       showStaged();
-      completion.reset();
-      copilot.dismiss();
-      fields.end();
       pageEntries = [];
       pageLoad.abort();
-      others = { at: 0, texts: [] };
-      if (document.activeElement === promptBox) {
-        loadPage();
-        loadOthers();
-      }
+      text.reset();
+      if (document.activeElement === promptBox) loadPage();
       promptBox.readOnly = editing === agentKey();
       keysInput.value = "";
       screen.textContent = "";
@@ -1781,18 +1961,7 @@ export function createAgentPanel(options: {
       else if (!questionForm.node.hidden) questionForm.node.requestSubmit();
       else if (!answer.hidden) keysForm.requestSubmit();
     },
-    newline() {
-      if (document.activeElement !== promptBox) return;
-      // In a Markdown list, OverType starts the next item, or ends the list
-      // on an empty one. Its type does not declare the method.
-      const lists = editor as unknown as {
-        handleSmartListContinuation(): boolean;
-      };
-      if (lists.handleSmartListContinuation()) return;
-      // insertText keeps the box's undo history, which setting the value
-      // would lose. It also sends the input event that OverType redraws on.
-      document.execCommand("insertText", false, "\n");
-    },
+    newline: text.newline,
     stop() {
       void stopTurn();
     },
@@ -1812,70 +1981,15 @@ export function createAgentPanel(options: {
       else if (editing === agentKey()) echo(EDITING, true);
       else void searchPrompts(false);
     },
-    insertSnippet() {
-      if (promptForm.hidden) echo("The agent takes no prompt now");
-      else if (editing === agentKey()) echo(EDITING, true);
-      else void insertSnippet();
-    },
+    insertSnippet: () => void text.insertSnippet(),
     insertDate() {
-      if (promptForm.hidden) return echo("The agent takes no prompt now");
-      if (editing === agentKey()) return echo(EDITING, true);
-      const now = new Date();
-      const pad = (n: number) => String(n).padStart(2, "0");
-      const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-      // As in recommendReply: a draft that open() loaded stays unselected,
-      // and insertText keeps the undo history and sends the input event that
-      // OverType redraws and saves the draft on.
+      // A draft that open() loaded stays unselected, as in recommendReply.
       selectDraft = false;
-      promptBox.focus();
-      document.execCommand("insertText", false, date);
+      text.insertDate();
     },
-    shiftLines(direction) {
-      if (document.activeElement !== promptBox || promptBox.readOnly)
-        return PASS;
-      const { value, selectionStart, selectionEnd } = promptBox;
-      const shift = shiftLines(value, selectionStart, selectionEnd, direction);
-      // insertText keeps the undo history and sends the input event that
-      // OverType redraws and saves the draft on.
-      promptBox.setSelectionRange(shift.from, shift.to);
-      document.execCommand("insertText", false, shift.text);
-      promptBox.setSelectionRange(shift.start, shift.end);
-      return undefined;
-    },
-    newSnippet() {
-      const text = promptBox.value;
-      openPalette([], "Name of the new snippet", 0, undefined, (typed) => {
-        const name = typed.trim();
-        if (!name) return undefined;
-        const problem = snippetNameProblem(name);
-        return {
-          label: `Make the snippet ${name}`,
-          detail: problem ?? undefined,
-          run: async () => {
-            if (problem) return echo(problem);
-            try {
-              const { file, created } = await postJson<{
-                file: string;
-                created: boolean;
-              }>("/api/snippets", { name, text });
-              echo(
-                `${created ? "Made" : "The snippet exists:"} ${file}. It is open in the editor`,
-              );
-            } catch (err) {
-              const why = err instanceof Error ? err.message : String(err);
-              echo(`Making the snippet failed: ${why}`);
-            }
-          },
-        };
-      });
-    },
-    completeWord() {
-      if (!options.completion().list)
-        echo("The word list is off in config.yaml's completion section");
-      else completion.listWords();
-      // The list takes the place of a suggestion.
-      copilot.draw();
-    },
+    shiftLines: text.shiftLines,
+    newSnippet: text.newSnippet,
+    completeWord: text.completeWord,
     stagePrompt() {
       const wait = stagingWait();
       if (wait) return echo(wait, wait === EDITING);
@@ -1899,27 +2013,7 @@ export function createAgentPanel(options: {
         echo("Staged the box's text in place of the newest one");
       else echo(`Took back the newest staged prompt. ${left} staged`);
     },
-    copilot: {
-      "copilot-accept-completion": () => whileShown(copilot.accept("all")),
-      "copilot-accept-completion-by-word": () =>
-        whileShown(copilot.accept("word")),
-      "copilot-accept-completion-by-line": () =>
-        whileShown(copilot.accept("line")),
-      "copilot-next-completion": () => whileShown(copilot.cycle(1)),
-      "copilot-previous-completion": () => whileShown(copilot.cycle(-1)),
-      "copilot-complete": () => void copilot.complete(),
-      "copilot-mode": () => void copilot.toggle(),
-      "copilot-restart": () => {
-        copilot.dismiss();
-        void post("/api/copilot/restart", {}).then((error) =>
-          echo(
-            error
-              ? `Copilot: ${error}`
-              : "Stopped Copilot's language server. The next suggestion starts it again",
-          ),
-        );
-      },
-    },
+    copilot: text.copilotCommands,
     setHeight(next) {
       height = next;
       fitHeight();

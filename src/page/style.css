@@ -843,13 +843,15 @@ tr.group .error {
  * bottom-right corner. agent-panel.ts keeps the text clear of the button. Its
  * background is the panel's, so code blocks stand out in --code-bg.
  */
-.agent-panel .prompt-box {
+.agent-panel .prompt-box,
+.block-editor .prompt-box {
   position: relative;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 6px;
 }
-.agent-panel .prompt-box:focus-within {
+.agent-panel .prompt-box:focus-within,
+.block-editor .prompt-box:focus-within {
   border-color: var(--accent);
 }
 /* With emacs-selection, the cursor is a block in the accent color that does
@@ -858,7 +860,8 @@ tr.group .error {
    transparent field, so a solid block would hide the character under it.
    OverType draws the caret in --cursor. */
 @supports (caret-shape: block) {
-  :root[data-emacs-selection] .agent-panel :is(input, textarea) {
+  :root[data-emacs-selection] .agent-panel :is(input, textarea),
+  :root[data-emacs-selection] .block-editor textarea {
     caret-shape: block;
     caret-animation: manual;
     --cursor: color-mix(in srgb, var(--accent) 70%, transparent);
@@ -872,6 +875,7 @@ tr.group .error {
  * conversation page's dock scroll and would cut off a list that floats.
  */
 .agent-panel .completion,
+.block-editor .completion,
 #start-dialog .completion {
   max-height: min(40vh, 300px);
   overflow: auto;
@@ -884,6 +888,7 @@ tr.group .error {
   font-size: 12px;
 }
 .agent-panel .completion [role="option"],
+.block-editor .completion [role="option"],
 #start-dialog .completion [role="option"] {
   display: flex;
   gap: 12px;
@@ -893,14 +898,17 @@ tr.group .error {
   white-space: nowrap;
 }
 .agent-panel .completion [aria-selected="true"],
+.block-editor .completion [aria-selected="true"],
 #start-dialog .completion [aria-selected="true"] {
   background: var(--selected-bg);
 }
 .agent-panel .completion .name,
+.block-editor .completion .name,
 #start-dialog .completion .name {
   flex: none;
 }
 .agent-panel .completion .description,
+.block-editor .completion .description,
 #start-dialog .completion .description {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -910,7 +918,8 @@ tr.group .error {
  * Copilot's suggestion (copilot.ts) sits in OverType's copy of the box's
  * text, at the cursor, and moves the copy's text after it aside.
  */
-.agent-panel .overtype-preview .copilot {
+.agent-panel .overtype-preview .copilot,
+.block-editor .overtype-preview .copilot {
   /* biome-ignore lint/complexity/noImportantStyles: OverType's theme colors the copy's elements with !important */
   color: var(--muted) !important;
   font-weight: normal;
@@ -922,7 +931,8 @@ tr.group .error {
  * so it moves no text of the copy, which must stay in line with the
  * textarea's. It takes the copy's padding.
  */
-.agent-panel .overtype-preview .snippet-layer {
+.agent-panel .overtype-preview .snippet-layer,
+.block-editor .overtype-preview .snippet-layer {
   position: absolute;
   top: 0;
   left: 0;
@@ -935,7 +945,8 @@ tr.group .error {
  * The fields and mirrors of a snippet (snippets.ts): marks in the layer,
  * which repeats the box's whole text unseen. An empty field shows as a thin line.
  */
-.agent-panel .overtype-preview .snippet-field {
+.agent-panel .overtype-preview .snippet-field,
+.block-editor .overtype-preview .snippet-field {
   border-radius: 2px;
   background: color-mix(in srgb, var(--accent) 18%, transparent);
   outline: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
@@ -1031,14 +1042,16 @@ tr.group .error {
 }
 /* .icon sets display, which would beat the hidden attribute. */
 .agent-panel .stop[hidden],
-.agent-panel .accept[hidden] {
+.agent-panel .accept[hidden],
+.block-editor .accept[hidden] {
   display: none;
 }
 /* Copilot's accept button (copilot.ts) is for a touch screen, whose keyboard
    has no →. While it shows, it takes the paperclip's place, so the text's
    margin stays as it is. */
 @media not (pointer: coarse) {
-  .agent-panel .accept {
+  .agent-panel .accept,
+  .block-editor .accept {
     display: none;
   }
 }

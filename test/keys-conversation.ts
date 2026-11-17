@@ -1689,7 +1689,7 @@ test("C-g opens the selected block's text read-only with block-viewer, and still
   expect(await isOpen("help")).toBe(false);
 });
 
-test("e opens the selected prompt in the block editor with the panel's editing keys: C-c C-k, C-c k, and ESC leave it as it was, and C-c C-c saves the edit", async () => {
+test("e opens the selected prompt in the block editor, the prompt box's own editor: C-c C-k, C-c k, and ESC leave it as it was, and C-c C-c saves the edit", async () => {
   const PROMPT_BLOCK = 3;
   const editor = `document.querySelector(".block-editor textarea")`;
   const shownText = `document.querySelector("#entries .selected > .markdown")`;
@@ -1710,6 +1710,44 @@ test("e opens the selected prompt in the block editor with the panel's editing k
   expect(await js<number>(`${editor}.selectionStart`)).toBe(
     await js<number>(`${editor}.value.split("\\n")[0].length`),
   );
+  // It is the prompt box's editor: OverType's, with the block cursor of
+  // emacs-selection, and the writing keys act on it, not on the prompt box.
+  expect(
+    await js<boolean>(`${editor}.classList.contains("overtype-input")`),
+  ).toBe(true);
+  await js(`document.documentElement.dataset.emacsSelection = ""`);
+  expect(await js<string>(`getComputedStyle(${editor}).caretShape`)).toBe(
+    "block",
+  );
+  await js(`delete document.documentElement.dataset.emacsSelection`);
+  const prompt = await js<string>(
+    `document.querySelector("#dock textarea").value`,
+  );
+  const before = await js<string>(`${editor}.value`);
+  await press("C-j");
+  expect(await js<string>(`${editor}.value`)).toBe(`${before}\n`);
+  // C-g opens the block's text in $EDITOR, and its answer comes back into
+  // the block editor. A stand-in answers for the editor.
+  await js(`(() => {
+    const field = ${editor};
+    field.value = "a draft";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    window.realFetch = window.fetch;
+    window.fetch = (url, init) => {
+      if (url !== "https://rp2.alfred511.top/huggingface/api/edit") return window.realFetch(url, init);
+      const { text } = JSON.parse(init.body);
+      return Promise.resolve(Response.json({ text: text.replace("draft", "edited") }));
+    };
+  })()`);
+  try {
+    await press("C-g");
+    await until(`${editor}.value === "a edited"`);
+  } finally {
+    await js(`window.fetch = window.realFetch`);
+  }
+  expect(
+    await js<string>(`document.querySelector("#dock textarea").value`),
+  ).toBe(prompt);
   await js(`(() => {
     const field = ${editor};
     field.value = "Edited prompt.";

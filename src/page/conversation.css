@@ -685,31 +685,8 @@ body:not([data-rewind]) .prompt .rewind {
   margin-top: 4px;
 }
 
-/* The block editor of e, in place of a prompt's or a reply's text. */
-.block-editor textarea {
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 3em;
-  resize: vertical;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--text);
-  font:
-    13px / 1.45 ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    monospace;
-}
-.block-editor textarea:focus {
-  outline: 2px solid var(--accent);
-  outline-offset: -1px;
-}
-.block-editor textarea[readonly] {
-  color: var(--muted);
-}
+/* The block editor of e, in place of a prompt's or a reply's text. Its text
+   editor is the prompt box's (createTextEditor), and style.css styles both. */
 .editor-bar {
   display: flex;
   flex-wrap: wrap;
@@ -720,9 +697,4 @@ body:not([data-rewind]) .prompt .rewind {
 }
 .editor-bar .muted {
   flex: 1;
-}
-@media (pointer: coarse) {
-  .block-editor textarea {
-    font-size: 16px;
-  }
 }

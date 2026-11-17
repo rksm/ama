@@ -370,12 +370,40 @@ export const CLOSE_AND_CLEANUP = {
 } as const;
 
 /**
+ * The aids for writing in the prompt box and in the conversation page's
+ * block editor, which share one text editor (createTextEditor in
+ * agent-panel.ts). The page runs them on the box that has the focus.
+ */
+export const WRITING = {
+  title: "Writing text",
+  context: "text",
+  commands: [
+    {
+      name: "newline",
+      label: "Start a new line, or the next item of a list",
+      keys: ["C-j", "S-RET"],
+    },
+    {
+      name: "edit",
+      label: "Edit the text in $EDITOR, on the server's machine",
+      keys: ["C-g"],
+    },
+    COMPLETE_WORD,
+    ...COPILOT,
+    INSERT_SNIPPET,
+    NEW_SNIPPET,
+    INSERT_DATE,
+    ...INDENT,
+  ],
+} as const;
+
+/**
  * Emacs keys in the agent panel's text fields, on the pages with a panel,
  * and in the conversation page's block editor. Chrome ignores the GTK Emacs
  * key theme (see docs/keys.org).
  */
 export const EDITING = {
-  title: "Editing text in the panel",
+  title: "Editing text",
   context: "text",
   commands: [
     {
@@ -740,29 +768,14 @@ export const OVERVIEW = [
         label: "Send the prompt, or the typed keys while the agent is blocked",
         keys: ["RET", "C-RET", "s-RET", "C-c C-c"],
       },
-      {
-        name: "newline",
-        label: "Start a new line in the prompt",
-        keys: ["C-j", "S-RET"],
-      },
-      {
-        name: "edit",
-        label: "Edit the prompt in $EDITOR, on the server's machine",
-        keys: ["C-g"],
-      },
       STOP,
       SEARCH_PROMPTS,
       ...STAGING,
-      COMPLETE_WORD,
-      ...COPILOT,
-      INSERT_SNIPPET,
-      NEW_SNIPPET,
-      INSERT_DATE,
-      ...INDENT,
       { name: "next-agent", label: "Next agent", keys: ["M-n"] },
       { name: "previous-agent", label: "Previous agent", keys: ["M-p"] },
     ],
   },
+  WRITING,
   EDITING,
 ] as const satisfies Table;
 
@@ -922,16 +935,6 @@ export const CONVERSATION = [
         label: "Send the prompt, or the typed keys while the agent is blocked",
         keys: ["RET", "C-RET", "s-RET", "C-c C-c"],
       },
-      {
-        name: "newline",
-        label: "Start a new line in the prompt",
-        keys: ["C-j", "S-RET"],
-      },
-      {
-        name: "edit",
-        label: "Edit the prompt in $EDITOR, on the server's machine",
-        keys: ["C-g"],
-      },
       STOP,
       {
         name: "generate-recommended-reply",
@@ -940,12 +943,6 @@ export const CONVERSATION = [
       },
       SEARCH_PROMPTS,
       ...STAGING,
-      COMPLETE_WORD,
-      ...COPILOT,
-      INSERT_SNIPPET,
-      NEW_SNIPPET,
-      INSERT_DATE,
-      ...INDENT,
       {
         name: "scroll-down",
         label: "Scroll the conversation one screen down",
@@ -975,6 +972,7 @@ export const CONVERSATION = [
       },
     ],
   },
+  WRITING,
   EDITING,
 ] as const satisfies Table;
 

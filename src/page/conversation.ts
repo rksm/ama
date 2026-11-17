@@ -57,8 +57,10 @@ import {
   act,
   agentUrl,
   createAgentPanel,
+  createTextEditor,
   type Prompt,
   postJson,
+  type TextEditor,
 } from "./agent-panel.ts";
 import { renderAnsi } from "./ansi.ts";
 import {
@@ -81,7 +83,13 @@ import {
   closeDialogKey,
 } from "./close-dialog.ts";
 import { askFork, forkDialogKey } from "./fork-dialog.ts";
-import { CLEANUP_TITLE, cleanupLabel, labelHue, UNREAD_TITLE } from "./html.ts";
+import {
+  CLEANUP_TITLE,
+  cleanupLabel,
+  ICONS,
+  labelHue,
+  UNREAD_TITLE,
+} from "./html.ts";
 import {
   bindKeys,
   cancel,
@@ -97,7 +105,7 @@ import {
   startKeys,
   updateSelection,
 } from "./keyboard.ts";
-import { CONVERSATION, keyName } from "./keys.ts";
+import { CONVERSATION, COPILOT, keyName } from "./keys.ts";
 import { editLabels } from "./labels.ts";
 import * as markdown from "./markdown.ts";
 import { openPalette } from "./palette.ts";
@@ -1700,13 +1708,23 @@ async function viewBlock(): Promise<void> {
 /** The programs whose conversations the server edits. */
 const EDITS = ["claude", "codex", "pi"];
 
-/** The open block editor: the entry that it edits, its node, and its field. */
+/**
+ * The open block editor: the entry that it edits, its element, its text
+ * editor, which is the prompt box's (createTextEditor), why the entry cannot
+ * change, and what the editor waits for, such as $EDITOR.
+ */
 let blockEditor: {
   key: string;
   entry: Extract<Entry, { kind: "prompt" | "reply" }>;
   box: HTMLElement;
-  field: HTMLTextAreaElement;
+  text: TextEditor;
+  refusal: string | null;
+  busy: string | null;
 } | null = null;
+
+/** The echo area's text while the block editor's text is open in $EDITOR. */
+const IN_EDITOR =
+  "The text is open in your editor. Close it there to bring it back.";
 
 /** Why the page cannot edit the entry, or null when it can. */
 function editRefusal(entry: { at: number; text: string }): string | null {
@@ -1740,7 +1758,7 @@ function openEditor() {
     blockEditor = null;
   }
   if (blockEditor) {
-    blockEditor.field.focus();
+    blockEditor.text.box.focus();
     return echo("The editor is open already");
   }
   const shown = selectedEntries();
@@ -1748,41 +1766,47 @@ function openEditor() {
   if (entry?.kind !== "prompt" && entry?.kind !== "reply")
     return echo("Select a prompt or a reply");
   const refusal = editRefusal(entry);
-  const field = el("textarea");
-  field.value = entry.text;
-  field.readOnly = refusal !== null;
-  field.spellcheck = true;
-  field.setAttribute("aria-label", `Edit the ${entry.kind}`);
-  const fit = () => {
-    field.style.height = "auto";
-    field.style.height = `${field.scrollHeight + 2}px`;
-  };
-  field.addEventListener("input", fit);
-  const button = (label: string, run: () => void) => {
-    const b = el("button", "", label);
-    b.type = "button";
-    b.addEventListener("click", run);
-    return b;
-  };
-  const bar = el("div", "editor-bar");
-  bar.append(
-    el(
-      "span",
-      "muted",
-      refusal
-        ? `${refusal}. Copy from the text, or close the editor.`
-        : "Save: the agent goes on in a copy of its conversation with this text. The transcript stays as it is.",
-    ),
-    ...(refusal ? [] : [button("Save", () => void saveEdit())]),
-    button(refusal ? "Close" : "Cancel", closeEditor),
-  );
   const box = el("div", "block-editor");
-  box.append(field, bar);
-  blockEditor = { key: keyOf(entry), entry, box, field };
+  // Static markup only: the entry's text goes into the editor as its value.
+  box.innerHTML = `
+    <div class="prompt-box"><div class="prompt-editor"></div></div>
+    <div class="editor-bar">
+      <span class="muted"></span>
+      <button type="button" class="icon accept" title="Accept the suggestion" aria-label="Accept the suggestion" hidden><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.accept}</svg></button>
+      ${refusal ? "" : `<button type="button" class="save">Save</button>`}
+      <button type="button" class="close">${refusal ? "Close" : "Cancel"}</button>
+    </div>`;
+  const part = <T extends HTMLElement>(selector: string) =>
+    box.querySelector(selector) as T;
+  part(".editor-bar .muted").textContent = refusal
+    ? `${refusal}. Copy from the text, or close the editor.`
+    : "Save: the agent goes on in a copy of its conversation with this text. The transcript stays as it is.";
+  part(".save")?.addEventListener("click", () => void saveEdit());
+  part(".close").addEventListener("click", closeEditor);
+  const key = keyOf(entry);
+  const text = createTextEditor({
+    parent: part(".prompt-editor"),
+    label: `Edit the ${entry.kind}`,
+    placeholder: "",
+    // A closed agent has no pane, and a subagent's commands are its agent's.
+    agent: () => (closedId === null ? { machine, pane } : null),
+    entries: loaded,
+    completion: () => completionSettings,
+    maxHeight: () => innerHeight * 0.7,
+    acceptButton: part<HTMLButtonElement>("button.accept"),
+    refusal: () =>
+      blockEditor?.key === key
+        ? (blockEditor.busy ?? blockEditor.refusal)
+        : "The block editor closed",
+    owner: () => (blockEditor?.key === key ? key : ""),
+  });
+  box.prepend(text.completion.node);
+  text.editor.setValue(entry.text);
+  text.box.readOnly = refusal !== null;
+  blockEditor = { key, entry, box, text, refusal, busy: null };
   mountEditor();
-  fit();
-  field.focus();
-  field.setSelectionRange(0, 0);
+  text.box.focus();
+  text.box.setSelectionRange(0, 0);
 }
 
 /** Puts the open editor into its block's node, also after a render built the node again. */
@@ -1792,7 +1816,7 @@ function mountEditor(): void {
   const text = node.querySelector<HTMLElement>(":scope > .markdown");
   if (text) text.hidden = true;
   (text ?? node.lastElementChild)?.after(blockEditor.box);
-  if (editorHadFocus) blockEditor.field.focus();
+  if (editorHadFocus) blockEditor.text.box.focus();
   editorHadFocus = false;
 }
 
@@ -1803,48 +1827,91 @@ function mountEditor(): void {
  */
 let editorHadFocus = false;
 function holdEditorFocus(): void {
-  if (blockEditor && document.activeElement === blockEditor.field)
+  if (blockEditor && document.activeElement === blockEditor.text.box)
     editorHadFocus = true;
 }
 
 /** Closes the block editor. Its block shows its text again and keeps the selection. */
 function closeEditor(): void {
   if (!blockEditor) return;
-  const { key, box } = blockEditor;
+  const { key, box, text } = blockEditor;
   blockEditor = null;
-  const text =
+  const shown =
     box.parentElement?.querySelector<HTMLElement>(":scope > .markdown");
-  if (text) text.hidden = false;
+  if (shown) shown.hidden = false;
   box.remove();
+  // Ends Copilot's pending request, and OverType's hold on the element.
+  text.reset();
+  text.editor.destroy();
   select(key);
+}
+
+/** The block editor while its text has the focus, so the writing keys act on it and not on the prompt box. */
+function focusedEditor(): NonNullable<typeof blockEditor> | null {
+  return blockEditor?.box.contains(document.activeElement) ? blockEditor : null;
 }
 
 /** Saves the edit: the server copies the conversation with the new text and resumes the copy. */
 async function saveEdit() {
   const editor = blockEditor;
   if (!editor) return;
-  const { entry, field } = editor;
+  const { entry, text } = editor;
   // The agent may have compacted or rewound since the editor opened.
   const refusal = editRefusal(entry);
   if (refusal) return echo(refusal);
-  if (field.readOnly) return echo("The edit is on its way");
-  const text = field.value;
-  if (text === entry.text) {
+  if (editor.busy) return echo(editor.busy, true);
+  const value = text.box.value;
+  if (value === entry.text) {
     closeEditor();
     return echo("Nothing changed");
   }
-  if (!text.trim()) return echo(`An empty ${entry.kind} cannot replace it`);
-  field.readOnly = true;
+  if (!value.trim()) return echo(`An empty ${entry.kind} cannot replace it`);
+  editor.busy = "The edit is on its way";
+  text.box.readOnly = true;
   echo("Editing the conversation…", true);
   try {
-    await postJson(api("edit"), { session, at: entry.at, n: entry.n, text });
+    await postJson(api("edit"), {
+      session,
+      at: entry.at,
+      n: entry.n,
+      text: value,
+    });
     if (blockEditor === editor) closeEditor();
     echo("Edited. The agent goes on in a copy of its conversation.");
   } catch (err) {
-    field.readOnly = false;
+    editor.busy = null;
+    text.box.readOnly = false;
     echo("");
     notice(`Edit failed: ${errorText(err)}`);
   }
+}
+
+/**
+ * C-g in the block editor: opens its text in $EDITOR on the server's
+ * machine, as the prompt box's C-g does. The text stays read-only until the
+ * editor exits, and then takes the edited text.
+ */
+async function editInEditor(editor: NonNullable<typeof blockEditor>) {
+  const refusal = editor.busy ?? editor.refusal;
+  if (refusal) return echo(refusal, true);
+  const { text } = editor;
+  editor.busy = IN_EDITOR;
+  text.box.readOnly = true;
+  echo(IN_EDITOR, true);
+  try {
+    const reply = await postJson<{ text?: string; error?: string }>(
+      "https://rp2.alfred511.top/huggingface/api/edit",
+      { text: text.box.value },
+    );
+    if (reply.text !== undefined) text.editor.setValue(reply.text);
+    if (reply.error) notice(`Editing in $EDITOR failed: ${reply.error}`);
+  } catch (err) {
+    notice(`Editing in $EDITOR failed: ${errorText(err)}`);
+  }
+  editor.busy = null;
+  text.box.readOnly = false;
+  echo("");
+  if (blockEditor === editor) text.box.focus();
 }
 
 /** The agent's working directory: the closed entry's, or the live agent's. */
@@ -2387,22 +2454,33 @@ const RUN: Run<typeof CONVERSATION> = {
   close: () => closeAgent("close"),
   "close-and-cleanup": () => closeAgent("cleanup"),
   send: () => agentPanel.send(),
-  newline: () => agentPanel.newline(),
+  // The writing keys act on the block editor while it has the focus, and
+  // else on the prompt box.
+  newline: () => (focusedEditor()?.text ?? agentPanel).newline(),
   // C-g leaves the keys field of the answer view, as cancel does elsewhere.
   edit: () => {
-    if (!agentPanel.edit()) cancel();
+    const editor = focusedEditor();
+    if (editor) void editInEditor(editor);
+    else if (!agentPanel.edit()) cancel();
   },
   "generate-recommended-reply": () => agentPanel.recommendReply(),
   "search-prompts": () => agentPanel.searchPrompts(),
   "stage-prompt": () => agentPanel.stagePrompt(),
   "pop-staged-prompt": () => agentPanel.popStagedPrompt(),
-  "complete-word": () => agentPanel.completeWord(),
-  ...agentPanel.copilot,
-  "insert-snippet": () => agentPanel.insertSnippet(),
-  "new-snippet": () => agentPanel.newSnippet(),
-  "insert-date": () => agentPanel.insertDate(),
-  indent: () => agentPanel.shiftLines("in"),
-  outdent: () => agentPanel.shiftLines("out"),
+  "complete-word": () => (focusedEditor()?.text ?? agentPanel).completeWord(),
+  ...(Object.fromEntries(
+    COPILOT.map(({ name }) => [
+      name,
+      () =>
+        (focusedEditor()?.text.copilotCommands ?? agentPanel.copilot)[name](),
+    ]),
+  ) as typeof agentPanel.copilot),
+  "insert-snippet": () =>
+    void (focusedEditor()?.text ?? agentPanel).insertSnippet(),
+  "new-snippet": () => (focusedEditor()?.text ?? agentPanel).newSnippet(),
+  "insert-date": () => (focusedEditor()?.text ?? agentPanel).insertDate(),
+  indent: () => (focusedEditor()?.text ?? agentPanel).shiftLines("in"),
+  outdent: () => (focusedEditor()?.text ?? agentPanel).shiftLines("out"),
 };
 
 startKeys({
