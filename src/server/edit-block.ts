@@ -101,7 +101,7 @@ export async function editConversation(
       const copy = await writeEditedCopy(now, target.ssh, { at, n, text });
       const before = (await ready()).screen;
       if (program === "pi") {
-        await client.promptAgent(target, pane, `/import ${quote(copy)}`);
+        await client.promptAgent(target, pane, importCommand(copy));
         await confirmImport(client, target, pane, copy, timing);
       } else {
         await client.promptAgent(target, pane, `/resume ${copy}`);
@@ -121,8 +121,20 @@ export async function editConversation(
 
 const squeeze = (text: string) => text.replace(/\s/g, "");
 
-/** Pi's /import splits its argument at spaces unless it is in quotes. */
-const quote = (path: string) => (path.includes(" ") ? `"${path}"` : path);
+/**
+ * Pi's /import of the file at `path`. Pi splits its argument at whitespace
+ * outside quotes, and ends a quoted one at the next quote of its kind, with
+ * no escape. A session folder keeps the working folder's name, so a path
+ * can hold both.
+ */
+export function importCommand(path: string): string {
+  if (!/[\s"']/.test(path)) return `/import ${path}`;
+  if (!path.includes('"')) return `/import "${path}"`;
+  if (!path.includes("'")) return `/import '${path}'`;
+  throw new EditRefused(
+    "Pi cannot import a path that holds both kinds of quotes",
+  );
+}
 
 /**
  * Waits for Pi's question "Import session" about the file at `path`, and

@@ -771,6 +771,7 @@ function render(): void {
   nodes = nextNodes;
   runs = nextRuns;
   if (mountLater) mountEditor();
+  editorHadFocus = false;
   renderTop();
   updateSelection();
 }

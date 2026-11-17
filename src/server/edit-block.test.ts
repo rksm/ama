@@ -2,9 +2,10 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { EditRefused } from "../conversation/edited-copy.ts";
 import type { HerdrAgent, Target } from "../herdr/client.ts";
 import type { ActionClient } from "./actions.ts";
-import { editConversation } from "./edit-block.ts";
+import { editConversation, importCommand } from "./edit-block.ts";
 import { Store } from "./state.ts";
 
 const FAST = { poll: 1, settle: 1, done: 50 };
@@ -298,4 +299,15 @@ test("An edit checks the agent again after the copy, since the agent can start a
   expect(res.status).toBe(409);
   expect((await res.json()).error).toContain("the agent is working");
   expect(calls).toEqual(["read"]);
+});
+
+test("Pi's /import quotes a path with whitespace or quotes in the other kind of quote", () => {
+  expect(importCommand("/s/a.jsonl")).toBe("/import /s/a.jsonl");
+  expect(importCommand("/s/my work/a.jsonl")).toBe(
+    '/import "/s/my work/a.jsonl"',
+  );
+  expect(importCommand('/s/my "draft"/a.jsonl')).toBe(
+    `/import '/s/my "draft"/a.jsonl'`,
+  );
+  expect(() => importCommand(`/s/"it's"/a.jsonl`)).toThrow(EditRefused);
 });
