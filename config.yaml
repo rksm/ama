@@ -347,6 +347,8 @@ keys:
     select-all: [C-x h]
     iy-go-to-char: ["<key-chord> h ,"]
     iy-go-up-to-char-backward: ["<key-chord> m h"]
+    er/expand-region: ["<key-chord> v m"]
+    er/contract-region: ["<key-chord> d h"]
     set-mark-command: [C-SPC, C-@]
     pop-to-mark-command: [C-u C-SPC, C-u C-@]
     exchange-point-and-mark: [C-x C-x]

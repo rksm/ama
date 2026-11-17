@@ -1480,6 +1480,13 @@ test("config.yaml's emacs-selection gives the prompt box a mark: C-SPC sets it, 
     expect((await selection()).slice(0, 2)).toEqual([8, 8]);
     await press("C-x C-x");
     expect(await selection()).toEqual([0, 8, "backward"]);
+    // A chord over the region keeps the text and the mark, v m selects the
+    // paragraph, and its mark at the end keeps C-f selecting.
+    await press("v m");
+    expect(await value()).toBe("Xone Z four\nfive");
+    expect(await selection()).toEqual([0, 16, "backward"]);
+    await press("C-f");
+    expect(await selection()).toEqual([1, 16, "backward"]);
   } finally {
     await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
   }
@@ -1546,6 +1553,59 @@ test("the chords h , and m h go to a typed character, as iy-go-to-char and iy-go
   await Bun.sleep(200);
   await type(",");
   expect(await value()).toBe("one, tXwo, threeh,");
+  await js(`${box}.select(); document.execCommand("delete")`);
+  await press("ESC");
+});
+
+test("the chords v m and d h expand and contract the selection by units of text, as er/expand-region and er/contract-region", async () => {
+  const box = `document.querySelector("${PROMPT}")`;
+  const selection = () =>
+    js<number[]>(`[${box}].flatMap((f) => [f.selectionStart, f.selectionEnd])`);
+  const at = (i: number) => js(`${box}.setSelectionRange(${i}, ${i})`);
+  await select(agentKey(pane.idle));
+  await press("C-RET");
+  const start =
+    'Fix "kill-region" in (src/page/keys.ts and more). Next one.\n\nSecond paragraph.';
+  await js(
+    `${box}.select(); document.execCommand("insertText", false, ${JSON.stringify(start)})`,
+  );
+  // From "page": the word, the path, inside the brackets, with them, the
+  // sentence, the paragraph, and all text.
+  await at(27);
+  const steps = [
+    [26, 30],
+    [22, 38],
+    [22, 47],
+    [21, 48],
+    [0, 49],
+    [0, 59],
+    [0, 78],
+  ];
+  for (const step of steps) {
+    await press("v m");
+    expect(await selection()).toEqual(step);
+  }
+  // At all text, it stays. d h goes back one step at a time, to the cursor.
+  await press("v m");
+  expect(await selection()).toEqual([0, 78]);
+  for (const step of [...steps.slice(0, -1).reverse(), [27, 27]]) {
+    await press("d h");
+    expect(await selection()).toEqual(step);
+  }
+  await press("d h");
+  expect(await selection()).toEqual([27, 27]);
+  // From "region": the word, the symbol, the quotes, and the sentence.
+  await at(12);
+  for (const step of [
+    [10, 16],
+    [5, 16],
+    [4, 17],
+    [0, 49],
+  ]) {
+    await press("v m");
+    expect(await selection()).toEqual(step);
+  }
+  expect(await js<string>(`${box}.value`)).toBe(start);
   await js(`${box}.select(); document.execCommand("delete")`);
   await press("ESC");
 });

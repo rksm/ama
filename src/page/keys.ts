@@ -464,6 +464,16 @@ export const EDITING = {
       label: "Go back to right after the character that you type",
       keys: ["<key-chord> m h"],
     },
+    {
+      name: "er/expand-region",
+      label: "Select the next larger unit of text",
+      keys: ["<key-chord> v m"],
+    },
+    {
+      name: "er/contract-region",
+      label: "Go back to the selection before the last expand",
+      keys: ["<key-chord> d h"],
+    },
     // The mark, only with config.yaml's emacs-selection (see keyboard.ts).
     {
       name: "set-mark-command",

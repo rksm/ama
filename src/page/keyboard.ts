@@ -927,17 +927,53 @@ function typedChar(name: string): string | undefined {
  */
 const CHORD_DELAY = 100;
 
+/** A key in a text field, which may start a chord, and the field before it. */
+interface FirstKey {
+  name: string;
+  field: TextField;
+  time: number;
+  value: string;
+  start: number;
+  end: number;
+  direction: TextField["selectionDirection"];
+  /** A copy of the field's marks, which the typed character moves. */
+  marks: Marks | undefined;
+}
+
+function firstKey(name: string, field: TextField, time: number): FirstKey {
+  const marks = fieldMarks.get(field);
+  return {
+    name,
+    field,
+    time,
+    value: field.value,
+    start: field.selectionStart ?? 0,
+    end: field.selectionEnd ?? 0,
+    direction: field.selectionDirection,
+    marks: marks && { ...marks, marks: [...marks.marks] },
+  };
+}
+
 /**
  * The second key of a chord takes back the character that the first one
- * typed. Returns false when the field no longer ends in that character
- * before the cursor, as when a part of the page took the first key.
+ * typed, and the selected text that it replaced, and puts the selection and
+ * the marks back. Returns false when the field is not as the first key
+ * left it, as when a part of the page took that key.
  */
-function takeBack(field: TextField, first: string): boolean {
-  const { value, selectionStart: at, selectionEnd } = field;
-  const char = typedChar(first);
-  if (!char || at === null || at !== selectionEnd) return false;
-  if (!value.slice(0, at).endsWith(char)) return false;
-  document.execCommand("delete");
+function takeBack(first: FirstKey): boolean {
+  const { field, value, start, end } = first;
+  const char = typedChar(first.name);
+  if (char === undefined) return false;
+  const typed = value.slice(0, start) + char + value.slice(end);
+  const cursor = start + char.length;
+  const { selectionStart, selectionEnd } = field;
+  if (field.value !== typed || selectionStart !== cursor) return false;
+  if (selectionEnd !== cursor) return false;
+  field.setSelectionRange(start, cursor);
+  if (start === end) document.execCommand("delete");
+  else document.execCommand("insertText", false, value.slice(start, end));
+  field.setSelectionRange(start, end, first.direction ?? "none");
+  if (first.marks) fieldMarks.set(field, first.marks);
   return true;
 }
 
@@ -1024,6 +1060,118 @@ function goToKey(
   else if (savedEmacsSelection() && !marksOf(field)?.active)
     pushMark(field, start, false);
   return false;
+}
+
+// ---------------------------------------------------------------------------
+// Expand and contract the selection by units of text, as expand-region does
+// in Robert's Emacs, with the units that fit a prompt: a word, a symbol such
+// as kill-region, a path or a link, the inside of quotes (" and `) and then
+// with them, the inside of brackets and then with them, a sentence, a
+// paragraph, and all text. er/expand-region selects the smallest unit that
+// holds the selection and is larger, and er/contract-region goes back one
+// step. Quotes pair up within a line, and brackets across the text.
+
+/** A part of a field's text, from its start to its end. */
+type Region = [start: number, end: number];
+
+/** The units of text around the selection, as expand-region's mark functions find them. */
+function units(value: string, start: number): Region[] {
+  const around = (test: RegExp): Region => {
+    let s = start;
+    let e = start;
+    while (s > 0 && test.test(value[s - 1] ?? "")) s--;
+    while (e < value.length && test.test(value[e] ?? "")) e++;
+    return [s, e];
+  };
+  const word = around(/[\p{L}\p{N}]/u);
+  const symbol = around(/[\p{L}\p{N}_-]/u);
+  // A path or a link, without punctuation at its end.
+  const path = around(/[^\s()[\]{}"`,;]/u);
+  while (path[1] > path[0] && /[.:?!']/.test(value[path[1] - 1] ?? ""))
+    path[1]--;
+  const found: Region[] = [word, symbol, path];
+  // Brackets: the inside without the white space at its ends, then the
+  // brackets with it.
+  const open: number[] = [];
+  const closers: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
+  // Quotes: the open quote of each kind on this line.
+  const quotes: Record<string, number | undefined> = {};
+  for (let i = 0; i < value.length; i++) {
+    const char = value[i] ?? "";
+    if (char === "\n") for (const q in quotes) quotes[q] = undefined;
+    if (char === '"' || char === "`") {
+      const o = quotes[char];
+      quotes[char] = o === undefined ? i : undefined;
+      if (o !== undefined) found.push([o + 1, i], [o, i + 1]);
+    } else if ("([{".includes(char)) open.push(i);
+    else if (closers[char] && value[open.at(-1) ?? -1] === closers[char]) {
+      const o = open.pop() ?? 0;
+      let s = o + 1;
+      let e = i;
+      while (s < e && /\s/.test(value[s] ?? "")) s++;
+      while (e > s && /\s/.test(value[e - 1] ?? "")) e--;
+      found.push([s, e], [o, i + 1]);
+    }
+  }
+  const sentence = sentenceEnd(value, start);
+  const paragraph = paragraphEnd(value, start);
+  found.push(
+    [sentenceStart(value, sentence), sentence],
+    [paragraphStart(value, paragraph), paragraph],
+  );
+  return found;
+}
+
+/**
+ * The region that er/expand-region selects next: of the units that hold the
+ * selection and are larger, the one that starts last, and of those the one
+ * that ends first. All text when no unit fits.
+ */
+function expandRegion(value: string, start: number, end: number): Region {
+  // From a cursor amid white space, it starts at the next text.
+  const blank = (char: string | undefined) => /^\s?$/.test(char ?? "");
+  if (start === end && blank(value[start - 1]) && blank(value[start])) {
+    while (end < value.length && /\s/.test(value[end] ?? "")) end++;
+    start = end;
+  }
+  let best: Region = [0, value.length];
+  for (const [s, e] of units(value, start)) {
+    const holds = s <= start && e >= end && e - s > end - start;
+    if (holds && (s > best[0] || (s === best[0] && e < best[1]))) best = [s, e];
+  }
+  return best;
+}
+
+/**
+ * The last expand: the field, its text, the region it selected, and the
+ * selections before, newest last. It counts only while the field shows that
+ * text and that selection, so an edit or a move starts afresh.
+ */
+let expanded:
+  | { field: TextField; value: string; region: Region; history: Region[] }
+  | undefined;
+
+/** The last expand's state, if the cursor is still as it left it. */
+function lastExpand(at: Cursor): typeof expanded {
+  const last = expanded;
+  const [start, end] = last?.region ?? [];
+  const same = last?.field === at.field && last.value === at.value;
+  return same && start === at.start && end === at.end ? last : undefined;
+}
+
+/**
+ * Selects a region with the cursor at its start, as expand-region leaves
+ * it. With emacs-selection, the mark goes to its end, so the moves after it
+ * go on selecting. An empty region is just the cursor, without a region.
+ */
+function selectRegion(field: TextField, [start, end]: Region): void {
+  field.setSelectionRange(start, end, "backward");
+  if (!savedEmacsSelection()) return;
+  const marks = marksOf(field);
+  if (start === end) {
+    if (marks) marks.active = false;
+  } else if (marks?.active) marks.marks[0] = end;
+  else pushMark(field, end);
 }
 
 /**
@@ -1124,6 +1272,23 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
   }),
   "iy-go-to-char": onCursor((at) => startGoTo(at, false)),
   "iy-go-up-to-char-backward": onCursor((at) => startGoTo(at, true)),
+  "er/expand-region": onCursor((at) => {
+    const region = expandRegion(at.value, at.start, at.end);
+    if (region[0] === at.start && region[1] === at.end) return;
+    const history = lastExpand(at)?.history ?? [];
+    history.push([at.start, at.end]);
+    expanded = { field: at.field, value: at.value, region, history };
+    selectRegion(at.field, region);
+  }),
+  // Back at an empty region, the history ends, as in Emacs.
+  "er/contract-region": onCursor((at) => {
+    const last = lastExpand(at);
+    const region = last?.history.pop();
+    if (!last || !region) return;
+    last.region = region;
+    if (region[0] === region[1]) expanded = undefined;
+    selectRegion(at.field, region);
+  }),
   // Pressed again where it set the mark, it turns the region off, as in
   // Emacs.
   "set-mark-command": onMark((at) => {
@@ -1186,7 +1351,7 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
   /** The keys so far of an unfinished sequence, such as ["C-x", "n"]. */
   let pending: string[] = [];
   /** The last key in a text field, which may start a chord. */
-  let lastKey: { name: string; field: Element; time: number } | undefined;
+  let lastKey: FirstKey | undefined;
 
   const shared: Record<SharedCommand, (arg: boolean) => void> = {
     help: () => showHelp([...table, ...paletteTable()], page.helpNote),
@@ -1362,12 +1527,12 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
         last?.field === field &&
         e.timeStamp - last.time < CHORD_DELAY &&
         chordCommand(table, last.name, name, where);
-      if (command && takeBack(field, last.name)) {
+      if (command && takeBack(last)) {
         e.preventDefault();
         run[command]?.(false);
         return;
       }
-      lastKey = { name, field, time: e.timeStamp };
+      lastKey = firstKey(name, field, e.timeStamp);
     }
     // A button that TAB reached in an item selects that item, so the keys
     // act where the focus ring is.
