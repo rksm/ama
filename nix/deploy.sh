@@ -31,7 +31,7 @@ service() {
 }
 
 lockedRev() {
-  bun -e 'console.log(require("/etc/nixos/flake.lock").nodes["herdr-dashboard"].locked.rev)'
+  bun -e 'console.log((await Bun.file("/etc/nixos/flake.lock").json()).nodes["herdr-dashboard"].locked.rev)'
 }
 
 [ "$(uname)" = Linux ] || fail "this recipe deploys to NixOS only"
