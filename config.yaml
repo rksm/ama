@@ -317,6 +317,8 @@ keys:
     insert-snippet: []
     new-snippet: []
     insert-date: []
+    indent: [TAB]
+    outdent: [S-TAB]
     beginning-of-line: [C-a]
     end-of-line: [C-e]
     next-line: [C-n]

@@ -292,6 +292,25 @@ export const INSERT_DATE = {
   keys: [],
 } as const;
 
+/**
+ * Moves the lines of the cursor or the selection in the prompt box in and
+ * out, as Markdown lists want (indent.ts). In the panel's other fields TAB
+ * and S-TAB move the focus. The panel of the overview and of the
+ * conversation page bind them.
+ */
+export const INDENT = [
+  {
+    name: "indent",
+    label: "Indent the line, or nest the list item",
+    keys: ["TAB"],
+  },
+  {
+    name: "outdent",
+    label: "Unindent the line, or move the list item out",
+    keys: ["S-TAB"],
+  },
+] as const;
+
 /** Closes the agent, after the Close dialog (close-dialog.ts). The overview and the conversation page bind it. */
 export const CLOSE = {
   name: "close",
@@ -716,6 +735,7 @@ export const OVERVIEW = [
       INSERT_SNIPPET,
       NEW_SNIPPET,
       INSERT_DATE,
+      ...INDENT,
       { name: "next-agent", label: "Next agent", keys: ["M-n"] },
       { name: "previous-agent", label: "Previous agent", keys: ["M-p"] },
     ],
@@ -896,6 +916,7 @@ export const CONVERSATION = [
       INSERT_SNIPPET,
       NEW_SNIPPET,
       INSERT_DATE,
+      ...INDENT,
       {
         name: "scroll-down",
         label: "Scroll the conversation one screen down",

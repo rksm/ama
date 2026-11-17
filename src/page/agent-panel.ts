@@ -20,7 +20,8 @@
 // in the typing, Copilot's suggestion shows at the cursor in a pale color,
 // and the copilot commands put it in (copilot.ts). TAB after a snippet's key expands the snippet, and
 // insert-snippet lists the snippets in the palette. TAB and S-TAB then move
-// through the snippet's fields (snippets.ts).
+// through the snippet's fields (snippets.ts). Else TAB and S-TAB indent and
+// unindent the lines, and nest list items (indent.ts).
 // A file pasted, dropped, or uploaded with the paperclip button goes into
 // the text as a placeholder at the cursor: "[Image #1]" for an image, as in
 // Claude Code and Codex, and "[File #2]" for any other file. It shows above
@@ -69,6 +70,7 @@ import {
 } from "./completion.ts";
 import { createCopilot, DOCUMENT_AFTER, documentBefore } from "./copilot.ts";
 import { ICONS, iconButton } from "./html.ts";
+import { shiftLines } from "./indent.ts";
 import { echo, PASS } from "./keyboard.ts";
 import type { COPILOT } from "./keys.ts";
 import { openPalette, paletteDialog } from "./palette.ts";
@@ -430,6 +432,12 @@ export interface AgentPanel {
   newSnippet(): void;
   /** Inserts today's date at the cursor of the prompt box, as YYYY-MM-DD, in place of selected text. */
   insertDate(): void;
+  /**
+   * Moves the lines of the cursor or the selection in the prompt box in or
+   * out (indent.ts). Returns PASS outside the box, so that TAB and S-TAB
+   * move the focus in the panel's other fields.
+   */
+  shiftLines(direction: "in" | "out"): typeof PASS | undefined;
   /** Lists the words of the conversation that complete the word at the cursor in the prompt box. */
   completeWord(): void;
   /** Pushes the box's text onto the agent's stack of staged prompts and empties the box. */
@@ -686,13 +694,12 @@ export function createAgentPanel(options: {
   // keys work, such as the GTK Emacs theme's C-b and C-k.
   editor.shortcuts.handleKeydown = () => false;
   // OverType hears keys on the document, and on TAB it indents the lines of
-  // selected text. A TAB that the box's own listeners took, such as one that
-  // selects a snippet's field, must not reach it. Its type does not declare
-  // the method.
+  // selected text. The page's indent and outdent do that (indent.ts), so no
+  // TAB reaches it. Its type does not declare the method.
   const keys = editor as unknown as { handleKeydown(e: KeyboardEvent): void };
   const overtypeKeydown = keys.handleKeydown.bind(editor);
   keys.handleKeydown = (e) => {
-    if (!e.defaultPrevented) overtypeKeydown(e);
+    if (!e.defaultPrevented && e.key !== "Tab") overtypeKeydown(e);
   };
   const promptBox = editor.textarea;
   // A click places the caret after this, so only a focus by key or by the
@@ -1818,6 +1825,18 @@ export function createAgentPanel(options: {
       selectDraft = false;
       promptBox.focus();
       document.execCommand("insertText", false, date);
+    },
+    shiftLines(direction) {
+      if (document.activeElement !== promptBox || promptBox.readOnly)
+        return PASS;
+      const { value, selectionStart, selectionEnd } = promptBox;
+      const shift = shiftLines(value, selectionStart, selectionEnd, direction);
+      // insertText keeps the undo history and sends the input event that
+      // OverType redraws and saves the draft on.
+      promptBox.setSelectionRange(shift.from, shift.to);
+      document.execCommand("insertText", false, shift.text);
+      promptBox.setSelectionRange(shift.start, shift.end);
+      return undefined;
     },
     newSnippet() {
       const text = promptBox.value;

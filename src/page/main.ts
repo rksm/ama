@@ -1852,6 +1852,8 @@ const RUN: Run<typeof OVERVIEW> = {
   "insert-snippet": () => agentPanel.insertSnippet(),
   "new-snippet": () => agentPanel.newSnippet(),
   "insert-date": () => agentPanel.insertDate(),
+  indent: () => agentPanel.shiftLines("in"),
+  outdent: () => agentPanel.shiftLines("out"),
   "next-agent": () => stepPanel("next-agent"),
   "previous-agent": () => stepPanel("previous-agent"),
 };

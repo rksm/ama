@@ -729,9 +729,9 @@ test("C-M-i and M-/ list the words and the symbols of the conversation", async (
   await listed(["test-changes"]);
   await press("TAB");
   expect(await prompt()).toBe("about words `test-changes`");
-  // Without the list, TAB stays with the browser.
-  await type(" ");
-  expect(await prevented("TAB")).toBe(false);
+  // Without the list, TAB indents the line.
+  await press("TAB");
+  expect(await prompt()).toBe("  about words `test-changes`");
 });
 
 test("Copilot's suggestion shows at the cursor after a pause, the accept commands and on a touch screen the accept button put it in, and ESC, C-g, and a move of the cursor drop it", async () => {

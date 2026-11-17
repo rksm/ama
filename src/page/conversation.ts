@@ -2227,6 +2227,8 @@ const RUN: Run<typeof CONVERSATION> = {
   "insert-snippet": () => agentPanel.insertSnippet(),
   "new-snippet": () => agentPanel.newSnippet(),
   "insert-date": () => agentPanel.insertDate(),
+  indent: () => agentPanel.shiftLines("in"),
+  outdent: () => agentPanel.shiftLines("out"),
 };
 
 startKeys({

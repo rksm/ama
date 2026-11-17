@@ -858,6 +858,19 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   expect(await value()).toBe("onethree");
   await press("C-y");
   await untilValue("onefourthree");
+  // TAB nests a numbered item under the one above it, as its first, and
+  // S-TAB moves it back out. The box keeps the focus.
+  await press("C-x h");
+  await js(`document.execCommand("insertText", false, "1. a\\n2. b")`);
+  await press("TAB");
+  expect(await value()).toBe("1. a\n   1. b");
+  await type("c");
+  expect(await value()).toBe("1. a\n   1. bc");
+  await press("S-TAB");
+  expect(await value()).toBe("1. a\n2. bc");
+  expect(await js<boolean>(`document.activeElement.matches("${PROMPT}")`)).toBe(
+    true,
+  );
   // C-n and C-p move by lines and keep the column, and at the last or the
   // first line go to the end or the start of the text.
   await press("C-x h");
