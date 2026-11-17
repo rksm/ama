@@ -422,6 +422,11 @@ export const EDITING = {
       label: "Kill to the start of the word",
       keys: ["M-Backspace"],
     },
+    {
+      name: "delete-backward-line",
+      label: "Delete to the start of the line, or the line break before it",
+      keys: ["S-Backspace"],
+    },
     { name: "kill-region", label: "Kill the selected text", keys: ["C-w"] },
     {
       name: "kill-ring-save",

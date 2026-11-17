@@ -844,6 +844,20 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   await js(`navigator.clipboard.writeText("four")`);
   await press("C-y");
   await untilValue("one two threefour");
+  // S-Backspace deletes to the start of the line, then the line break, and
+  // keeps no kill.
+  await press("C-x h");
+  await press("C-d");
+  await type("one");
+  await press("C-j");
+  await type("two three");
+  await press("M-b");
+  await press("S-Backspace");
+  expect(await value()).toBe("one\nthree");
+  await press("S-Backspace");
+  expect(await value()).toBe("onethree");
+  await press("C-y");
+  await untilValue("onefourthree");
   // C-n and C-p move by lines and keep the column, and at the last or the
   // first line go to the end or the start of the text.
   await press("C-x h");

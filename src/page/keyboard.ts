@@ -957,6 +957,15 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
   "backward-kill-word": onCursor((at) =>
     kill(at, wordStart(at.value, at.start), at.end),
   ),
+  // With selected text, it deletes that. At the start of a line, it deletes
+  // the line break before it, as the browser's Backspace does. It deletes
+  // and does not kill, as Robert's rk/delete-backward-line in Emacs.
+  "delete-backward-line": onCursor((at) => {
+    const start = lineStart(at.value, at.start);
+    if (at.start === at.end && start < at.start)
+      at.field.setSelectionRange(start, at.start);
+    document.execCommand("delete");
+  }),
   // The selected text is the region, as the page has no mark. A selection
   // comes between C-w and an earlier kill, so C-w starts a new kill, as in
   // Emacs.
