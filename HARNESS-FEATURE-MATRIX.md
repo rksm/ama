@@ -72,7 +72,7 @@ The column "Other" stands for any other agent kind that Herdr knows. It shows th
 | Subagents: list and read                       | yes    | yes     | yes | yes  | no    | `findSubagent`, `subagentBase` in `read.ts`, `subagents.ts`      |
 | Model and effort that the transcript names     | yes    | yes     | yes | no   | no    | `FORMATS` in `src/conversation/model.ts`, `activity.ts`          |
 
-- Terminal view: an agent without a transcript shows the pane's recent lines in place of the conversation. The others show the pane's visible text behind the "Show terminal" switch.
+- Terminal view: an agent without a transcript that the dashboard reads shows the pane's recent lines in place of the conversation. A Claude agent before its first prompt shows an empty conversation. The others show the pane's visible text behind the "Show terminal" switch.
 - Progress notes: Claude's text before a tool call, and Codex's commentary.
 - Absorbed prompts: Claude records a prompt that it got during its turn with a tool result, and kept working.
 - Images in prompts: Codex keeps a prompt's images in the line before the prompt, and that line often passes the 1 MB cut. The page then loads it on a click.

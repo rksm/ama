@@ -247,9 +247,11 @@ function receive(message: LiveMessage): void {
     watchTop();
     updateTerminal();
     // On a live agent's page, a page can hold calls that started subagents.
+    // An empty page, as of an agent that has written no transcript yet,
+    // comes again on each reconnect and has no subagents.
     if (!readOnly) {
       renderSubagents(null);
-      if (listsSubagents()) void loadSubagents();
+      if (listsSubagents() && entries.size > 0) void loadSubagents();
     }
   } else if (message.type === "entries") {
     for (const entry of message.entries) add(entry);
@@ -1179,10 +1181,9 @@ function renderTop(): void {
   if (transcript === undefined) top.replaceChildren(gone ? "" : "Loading…");
   else if (!transcript) {
     top.replaceChildren(
-      // A new Claude agent writes its transcript only at its first prompt,
-      // and the server reads again until then. The terminal block below
-      // shows the pane's recent lines in the meantime. A closed agent and a
-      // subagent have no pane.
+      // The dashboard does not read this agent's transcript, so the
+      // terminal block below shows the pane's recent lines. A closed agent
+      // and a subagent have no pane.
       readOnly
         ? "No transcript to show."
         : "No transcript to show. Below are the pane's recent lines.",

@@ -318,13 +318,17 @@ test("before a machine's first snapshot, or while it is offline, a missing agent
   expect(await (await get("d8f90e/w9:p9/live")).text()).toBe("retry: 5000\n");
 });
 
-test("a missing transcript ends the stream, and a reconnect reads again", async () => {
+test("a missing transcript sends an empty page and ends the stream, and a reconnect reads again", async () => {
   const { get, pages, followers } = setup();
   const next = events(await get("storm/w1:p3/live"));
   expect((await next())?.message.type).toBe("agent");
   expect(await next()).toEqual({
     id: "",
-    message: { type: "page", session: "s3", page: null },
+    message: {
+      type: "page",
+      session: "s3",
+      page: { entries: [], before: null },
+    },
   });
   expect(await next()).toBeNull();
 

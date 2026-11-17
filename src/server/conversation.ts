@@ -49,7 +49,8 @@ import type { AgentView, Store } from "./state.ts";
 export type LiveMessage =
   /**
    * First, and after the agent's session changed: the newest page, or null
-   * when the agent has no transcript that the dashboard reads, or none yet.
+   * when the agent has no transcript that the dashboard reads. An agent
+   * whose transcript has no file yet gets an empty page.
    * Its SSE ID is "<session> <end>", so a reconnect resumes after it.
    */
   | {
@@ -391,17 +392,23 @@ function liveStream(
               current.signal,
             );
             if (current.signal.aborted) return;
+            // The file may come later: until then the conversation is
+            // empty, and a reconnect reads again.
+            const later = !page && reader.readsTranscript(herdr);
             send(
               {
                 type: "page",
                 session: name,
-                page: page && { entries: page.entries, before: page.before },
+                page: page
+                  ? { entries: page.entries, before: page.before }
+                  : later
+                    ? { entries: [], before: null }
+                    : null,
               },
               page ? eventId(name, page.end) : "",
             );
             if (!page) {
-              // The file may come later, so a reconnect reads again.
-              if (reader.readsTranscript(herdr)) close();
+              if (later) close();
               return;
             }
             from = page.end;
