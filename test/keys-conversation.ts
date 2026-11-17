@@ -1203,6 +1203,17 @@ test("TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirr
   expect(await Bun.file(join(dir, "Push it")).text()).toBe(
     "# -*- mode: snippet -*-\n# name: Push it\n# key: \n# --\nCommit and push.\n",
   );
+
+  // insert-date puts today's date in place of the selected text.
+  await press("C-x h");
+  await press("M-x");
+  await type("insert today");
+  await press("RET");
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  expect(await prompt()).toBe(
+    `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
+  );
   await clear();
   rmSync(dir, { recursive: true });
 });

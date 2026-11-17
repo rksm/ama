@@ -314,6 +314,7 @@ keys:
     copilot-restart: []
     insert-snippet: []
     new-snippet: []
+    insert-date: []
     beginning-of-line: [C-a]
     end-of-line: [C-e]
     next-line: [C-n]

@@ -2226,6 +2226,7 @@ const RUN: Run<typeof CONVERSATION> = {
   ...agentPanel.copilot,
   "insert-snippet": () => agentPanel.insertSnippet(),
   "new-snippet": () => agentPanel.newSnippet(),
+  "insert-date": () => agentPanel.insertDate(),
 };
 
 startKeys({

@@ -1851,6 +1851,7 @@ const RUN: Run<typeof OVERVIEW> = {
   ...agentPanel.copilot,
   "insert-snippet": () => agentPanel.insertSnippet(),
   "new-snippet": () => agentPanel.newSnippet(),
+  "insert-date": () => agentPanel.insertDate(),
   "next-agent": () => stepPanel("next-agent"),
   "previous-agent": () => stepPanel("previous-agent"),
 };

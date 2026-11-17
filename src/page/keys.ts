@@ -272,6 +272,16 @@ export const NEW_SNIPPET = {
   keys: [],
 } as const;
 
+/**
+ * Inserts today's date at the cursor of the prompt box, as YYYY-MM-DD. The
+ * panel of the overview and of the conversation page bind it.
+ */
+export const INSERT_DATE = {
+  name: "insert-date",
+  label: "Insert today's date into the prompt",
+  keys: [],
+} as const;
+
 /** Closes the agent, after the Close dialog (close-dialog.ts). The overview and the conversation page bind it. */
 export const CLOSE = {
   name: "close",
@@ -690,6 +700,7 @@ export const OVERVIEW = [
       ...COPILOT,
       INSERT_SNIPPET,
       NEW_SNIPPET,
+      INSERT_DATE,
       { name: "next-agent", label: "Next agent", keys: ["M-n"] },
       { name: "previous-agent", label: "Previous agent", keys: ["M-p"] },
     ],
@@ -869,6 +880,7 @@ export const CONVERSATION = [
       ...COPILOT,
       INSERT_SNIPPET,
       NEW_SNIPPET,
+      INSERT_DATE,
       {
         name: "scroll-down",
         label: "Scroll the conversation one screen down",

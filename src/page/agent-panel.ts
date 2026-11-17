@@ -428,6 +428,8 @@ export interface AgentPanel {
    * $EDITOR on its machine.
    */
   newSnippet(): void;
+  /** Inserts today's date at the cursor of the prompt box, as YYYY-MM-DD, in place of selected text. */
+  insertDate(): void;
   /** Lists the words of the conversation that complete the word at the cursor in the prompt box. */
   completeWord(): void;
   /** Pushes the box's text onto the agent's stack of staged prompts and empties the box. */
@@ -1803,6 +1805,19 @@ export function createAgentPanel(options: {
       if (promptForm.hidden) echo("The agent takes no prompt now");
       else if (editing === agentKey()) echo(EDITING, true);
       else void insertSnippet();
+    },
+    insertDate() {
+      if (promptForm.hidden) return echo("The agent takes no prompt now");
+      if (editing === agentKey()) return echo(EDITING, true);
+      const now = new Date();
+      const pad = (n: number) => String(n).padStart(2, "0");
+      const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+      // As in recommendReply: a draft that open() loaded stays unselected,
+      // and insertText keeps the undo history and sends the input event that
+      // OverType redraws and saves the draft on.
+      selectDraft = false;
+      promptBox.focus();
+      document.execCommand("insertText", false, date);
     },
     newSnippet() {
       const text = promptBox.value;
