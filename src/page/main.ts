@@ -100,6 +100,7 @@ import { openActions, openPalette, type PaletteEntry } from "./palette.ts";
 import { openResume, resumeCommand } from "./resume.ts";
 import {
   DEFAULT_PROMPT_HEIGHT,
+  type MaxWidth,
   type PromptHeight,
   refuseFrame,
   SAVED_VIEW,
@@ -213,10 +214,11 @@ interface View extends Filters {
   /** Machines whose "unreachable" banner Robert hid. */
   hiddenWarnings: string[];
   /**
-   * config.yaml's max-width, as the server last sent it. Kept here, so the
-   * next load and the closed page start with it instead of jumping.
+   * config.yaml's max-width, as the server last sent it, or null before it
+   * did. Kept here, so the next load and the other pages start with it
+   * instead of jumping.
    */
-  maxWidth: number | null;
+  maxWidth: MaxWidth | null;
   /** config.yaml's prompt-min-height and prompt-max-height, as the server last sent them. Kept here for the next load and the conversation page. */
   promptHeight: PromptHeight;
   /**
@@ -817,7 +819,7 @@ function render(animate = false): void {
   byId<HTMLInputElement>("autoSummaries").checked = settings.autoSummaries;
   byId("staleDays").textContent = String(staleDays);
   showTheme(view.theme);
-  showMaxWidth(view.maxWidth);
+  showMaxWidth(view.maxWidth?.overview);
   showEmacsSelection(view.emacsSelection);
 
   const running = table.rows.filter(

@@ -40,7 +40,11 @@ import {
   type Table,
   withKeys,
 } from "../page/keys.ts";
-import { DEFAULT_PROMPT_HEIGHT, type PromptHeight } from "../page/start.ts";
+import {
+  DEFAULT_PROMPT_HEIGHT,
+  type MaxWidth,
+  type PromptHeight,
+} from "../page/start.ts";
 import { labelError, shortFolder } from "../view/view.ts";
 import { errorResponse } from "./checks.ts";
 import { openInEditor } from "./edit.ts";
@@ -99,8 +103,8 @@ export function ruleLabels(
 }
 
 export interface Config {
-  /** The widest the overview and the closed page get, in pixels. Null uses the full window. */
-  maxWidth: number | null;
+  /** The widest each page gets, in pixels. The closed page follows the overview's. */
+  maxWidth: MaxWidth;
   /** The height limits of the agent panel's prompt box: the lines of an empty box, and the tallest it grows, in percent of the window's height. */
   promptHeight: PromptHeight;
   /** The AI summaries: the provider, how Codex runs, and the instructions that lead an agent's summary prompt (see src/ai/summary.ts). */
@@ -161,7 +165,7 @@ export interface Config {
 
 /** The defaults. The repo's config.yaml says the same, and a unit test checks that. */
 export const DEFAULT_CONFIG: Config = {
-  maxWidth: 1600,
+  maxWidth: { overview: 1600, conversation: 1100 },
   promptHeight: DEFAULT_PROMPT_HEIGHT,
   summaries: {
     provider: "codex",
@@ -189,23 +193,13 @@ export function parseConfig(text: string): Config {
   // An empty file, or one with only comments, sets nothing.
   if (data === null) return DEFAULT_CONFIG;
   if (typeof data !== "object" || Array.isArray(data)) {
-    throw new Error("the file must hold keys, such as max-width: 1600");
+    throw new Error("the file must hold keys, such as prompt-min-height: 3");
   }
   const config = { ...DEFAULT_CONFIG };
   const problems: string[] = [];
   for (const [key, value] of Object.entries(data)) {
     if (key === "max-width") {
-      if (value === "none") config.maxWidth = null;
-      else if (
-        typeof value === "number" &&
-        Number.isInteger(value) &&
-        value > 0
-      )
-        config.maxWidth = value;
-      else
-        problems.push(
-          `max-width must be a whole number of pixels, such as 1600, or none, not ${JSON.stringify(value)}`,
-        );
+      config.maxWidth = parseMaxWidth(value, problems);
     } else if (key === "prompt-min-height") {
       if (
         typeof value === "number" &&
@@ -289,6 +283,29 @@ export function parseConfig(text: string): Config {
   }
   if (problems.length) throw new Error(problems.join("; "));
   return config;
+}
+
+/** The max-width section: for each page, a whole number of pixels or none. A missing key keeps its default. */
+function parseMaxWidth(value: unknown, problems: string[]): MaxWidth {
+  const maxWidth = { ...DEFAULT_CONFIG.maxWidth };
+  // "max-width:" with nothing under it sets nothing.
+  if (value === null) return maxWidth;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    problems.push("max-width must hold keys, such as overview: 1600");
+    return maxWidth;
+  }
+  for (const [key, v] of Object.entries(value)) {
+    if (key !== "overview" && key !== "conversation")
+      problems.push(`unknown key "max-width.${key}"`);
+    else if (v === "none") maxWidth[key] = null;
+    else if (typeof v === "number" && Number.isInteger(v) && v > 0)
+      maxWidth[key] = v;
+    else
+      problems.push(
+        `max-width.${key} must be a whole number of pixels, such as 1600, or none, not ${JSON.stringify(v)}`,
+      );
+  }
+  return maxWidth;
 }
 
 /** The summaries section. A missing key keeps its default. */
@@ -734,7 +751,8 @@ export const CONFIG_TEMPLATE = `# Your settings of the Herdr dashboard, in YAML.
 #
 # For example:
 #
-# max-width: none
+# max-width:
+#   overview: none
 # summaries:
 #   effort: medium
 # keys:

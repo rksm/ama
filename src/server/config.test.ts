@@ -14,14 +14,18 @@ import {
   watchConfig,
 } from "./config.ts";
 
-const width = (maxWidth: number | null): Config => ({
+const width = (overview: number | null): Config => ({
   ...DEFAULT_CONFIG,
-  maxWidth,
+  maxWidth: { ...DEFAULT_CONFIG.maxWidth, overview },
 });
 
-test("config.yaml sets max-width in pixels, or none for the full window", () => {
-  expect(parseConfig("max-width: 1800\n")).toEqual(width(1800));
-  expect(parseConfig("max-width: none\n")).toEqual(width(null));
+test("config.yaml sets each page's max-width in pixels, or none for the full window", () => {
+  expect(parseConfig("max-width:\n  overview: 1800\n")).toEqual(width(1800));
+  expect(parseConfig("max-width:\n  overview: none\n")).toEqual(width(null));
+  expect(
+    parseConfig("max-width:\n  overview: none\n  conversation: 1400\n")
+      .maxWidth,
+  ).toEqual({ overview: null, conversation: 1400 });
   // A missing key keeps its default, and a file of comments sets nothing.
   expect(parseConfig("# nothing yet\n")).toEqual(DEFAULT_CONFIG);
   expect(parseConfig("")).toEqual(DEFAULT_CONFIG);
@@ -87,12 +91,24 @@ test("open-links has the browser or the desktop open links to other sites, the b
 });
 
 test("a bad value, an unknown key, or a broken file is refused with each problem", () => {
-  expect(() => parseConfig("max-width: 0")).toThrow("max-width must be");
-  expect(() => parseConfig("max-width: wide")).toThrow('not "wide"');
-  expect(() => parseConfig("max-width: 12.5")).toThrow("max-width must be");
-  expect(() => parseConfig("max_width: 1600\nmax-width: -1")).toThrow(
-    /unknown key "max_width"; max-width must be/,
+  expect(() => parseConfig("max-width: 1600")).toThrow(
+    "max-width must hold keys",
   );
+  expect(() => parseConfig("max-width: {overview: 0}")).toThrow(
+    "max-width.overview must be",
+  );
+  expect(() => parseConfig("max-width: {conversation: wide}")).toThrow(
+    'not "wide"',
+  );
+  expect(() => parseConfig("max-width: {overview: 12.5}")).toThrow(
+    "max-width.overview must be",
+  );
+  expect(() => parseConfig("max-width: {closed: 900}")).toThrow(
+    'unknown key "max-width.closed"',
+  );
+  expect(() =>
+    parseConfig("max_width: 1600\nmax-width: {overview: -1}"),
+  ).toThrow(/unknown key "max_width"; max-width.overview must be/);
   expect(() => parseConfig("- 1600")).toThrow("must hold keys");
   expect(() => parseConfig("max-width: [1")).toThrow();
 });
@@ -399,7 +415,7 @@ test("the watch applies each change, keeps the last good config on errors, and t
   const until = async (check: () => boolean) => {
     for (let i = 0; i < 100 && !check(); i++) await Bun.sleep(10);
   };
-  await Bun.write(file, "max-width: 1800\n");
+  await Bun.write(file, "max-width: {overview: 1800}\n");
   const stop = watchConfig(
     file,
     (config, error) => seen.push([config, error]),
@@ -410,23 +426,23 @@ test("the watch applies each change, keeps the last good config on errors, and t
     expect(last()).toEqual([width(1800), null]);
 
     // Editors save by writing a new file and renaming it over the old one.
-    await Bun.write(`${file}.tmp`, "max-width: none\n");
+    await Bun.write(`${file}.tmp`, "max-width: {overview: none}\n");
     await rename(`${file}.tmp`, file);
-    await until(() => last()?.[0].maxWidth === null);
+    await until(() => last()?.[0].maxWidth.overview === null);
     expect(last()).toEqual([width(null), null]);
 
-    await Bun.write(file, "max-width: wide\n");
+    await Bun.write(file, "max-width: {overview: wide}\n");
     await until(() => last()?.[1] !== null);
     expect(last()?.[0]).toEqual(width(null));
-    expect(last()?.[1]).toStartWith(`${file}: max-width must be`);
+    expect(last()?.[1]).toStartWith(`${file}: max-width.overview must be`);
 
     await rm(file);
     await until(() => last()?.[1] === null);
     expect(last()).toEqual([DEFAULT_CONFIG, null]);
 
     // A file that shows up later applies too.
-    await Bun.write(file, "max-width: 1800\n");
-    await until(() => last()?.[0].maxWidth === 1800);
+    await Bun.write(file, "max-width: {overview: 1800}\n");
+    await until(() => last()?.[0].maxWidth.overview === 1800);
     expect(last()).toEqual([width(1800), null]);
   } finally {
     stop();

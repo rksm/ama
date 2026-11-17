@@ -111,6 +111,7 @@ import {
   savedOpenFiles,
   savedPromptHeight,
   showEmacsSelection,
+  showSavedMaxWidth,
   showSavedTheme,
 } from "./start.ts";
 import { subagentRows } from "./subagents.ts";
@@ -118,6 +119,7 @@ import { terminalBlock } from "./terminal.ts";
 
 refuseFrame();
 showSavedTheme();
+showSavedMaxWidth("conversation");
 showEmacsSelection(savedEmacsSelection());
 
 const [section, ...names] = location.pathname

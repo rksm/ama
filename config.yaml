@@ -9,9 +9,14 @@
 # left out keeps it. A list, such as a command's keys, replaces the whole
 # list. The server reloads that file within a second of a change.
 
-# The widest the overview and the closed page get, in pixels, or none for
-# the full window.
-max-width: 1600
+# The widest each page gets, in pixels, or none for the full window. The
+# conversation page takes the width that the overview last saw, at its next
+# load.
+max-width:
+  # The overview and the Recently closed page.
+  overview: 1600
+  # An agent's conversation page.
+  conversation: 1100
 
 # The height of the agent panel's empty prompt box, in lines, from 1 to 100.
 # The conversation page takes the height that the overview last saw, at its

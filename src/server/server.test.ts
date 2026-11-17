@@ -226,7 +226,10 @@ test("the SSE stream sends the state, then the config and the snippets' problems
     "config",
     "snippets",
   ]);
-  const config = { ...DEFAULT_CONFIG, maxWidth: null };
+  const config = {
+    ...DEFAULT_CONFIG,
+    maxWidth: { overview: null, conversation: 1400 },
+  };
   store.setConfig(config, "config.yaml: unknown key");
   expect((await messages(4))[3]).toEqual({
     type: "config",

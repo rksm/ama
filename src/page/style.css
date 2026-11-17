@@ -130,8 +130,9 @@ body {
     Roboto,
     sans-serif;
 }
-/* The overview and the closed page set max-width from config.yaml. */
+/* Each page sets --max-width from config.yaml (showMaxWidth in start.ts). */
 main {
+  max-width: var(--max-width, none);
   margin: 0 auto;
   padding: 24px 16px 48px;
 }

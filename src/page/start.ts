@@ -1,6 +1,6 @@
 // What every page does first: it refuses to run in a frame, and it shows the
-// theme that the overview saved. The overview and the closed page also share
-// config.yaml's width, the overview and the conversation page its prompt
+// theme that the overview saved. Every page also shares config.yaml's
+// max-width, the overview and the conversation page its prompt
 // height, its completion settings, and its emacs-selection, and every page
 // its keys, its open-files, and its open-links.
 
@@ -36,17 +36,29 @@ export function showSavedTheme(): void {
   showTheme(savedView().theme);
 }
 
-/** Sets config.yaml's max-width in pixels. Anything else uses the full window. */
-export function showMaxWidth(maxWidth: unknown): void {
-  const main = document.querySelector("main");
-  if (main)
-    main.style.maxWidth =
-      typeof maxWidth === "number" ? `${maxWidth}px` : "none";
+/** config.yaml's max-width section: the widest each page gets, in pixels, or null for the full window. */
+export interface MaxWidth {
+  overview: number | null;
+  conversation: number | null;
 }
 
-/** The closed page does not follow config.yaml live. It takes the width that the overview saw last. */
-export function showSavedMaxWidth(): void {
-  showMaxWidth(savedView().maxWidth);
+/**
+ * Sets a page's max-width as the CSS variable --max-width: pixels, or the
+ * full window for null. Anything else, such as a width that an older page
+ * saved in another form, keeps the page's CSS default.
+ */
+export function showMaxWidth(width: unknown): void {
+  if (typeof width === "number")
+    document.documentElement.style.setProperty("--max-width", `${width}px`);
+  else if (width === null)
+    document.documentElement.style.setProperty("--max-width", "100%");
+}
+
+/** The closed page and the conversation page do not follow config.yaml live. They take the width that the overview saw last. */
+export function showSavedMaxWidth(page: keyof MaxWidth): void {
+  const saved = savedView().maxWidth;
+  if (typeof saved === "object" && saved !== null)
+    showMaxWidth((saved as Partial<MaxWidth>)[page]);
 }
 
 /**
