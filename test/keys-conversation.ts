@@ -1585,12 +1585,17 @@ test("w w copies the selected block's text, and loads a clipped text in full fir
   await untilClipboard(FIRST);
 });
 
-test("w b lists a block's code blocks and quotes, and copies the one picked", async () => {
+test("w b lists the whole block and its code blocks and quotes, and RET copies the whole block", async () => {
+  const entries = () =>
+    js<(string | null | undefined)[][]>(
+      `[...document.querySelectorAll("#palette-list li")].map((li) => [li.querySelector(".label").firstChild.textContent, li.querySelector("small")?.textContent])`,
+    );
+  // A block without parts lists only itself.
   await selectBlock(LAST);
   await press("w b");
-  await until(
-    `document.getElementById("echo").textContent === "The block has no code blocks, quotes, or tables"`,
-  );
+  await until(`document.getElementById("palette").open`);
+  expect(await entries()).toEqual([["Whole block", SECOND_REPLY]]);
+  await press("C-g");
   const saved = await Bun.file(transcript).text();
   const text = "Run this:\n\n```sh\nls -l\n```\n\n> Quoted line.";
   try {
@@ -1599,18 +1604,18 @@ test("w b lists a block's code blocks and quotes, and copies the one picked", as
       `document.getElementById("entries").textContent.includes("Quoted line.")`,
     );
     for (const _ of await blocks()) await press("n");
-    await press("w w");
-    await untilClipboard(text);
     await press("w b");
     await until(`document.getElementById("palette").open`);
-    expect(
-      await js<(string | null | undefined)[][]>(
-        `[...document.querySelectorAll("#palette-list li")].map((li) => [li.querySelector(".label").firstChild.textContent, li.querySelector("small")?.textContent])`,
-      ),
-    ).toEqual([
+    expect(await entries()).toEqual([
+      ["Whole block", "Run this:"],
       ["Code block · sh", "ls -l"],
       ["Quote", "Quoted line."],
     ]);
+    await press("RET");
+    await untilClipboard(text);
+    await press("w b");
+    await until(`document.getElementById("palette").open`);
+    await press("C-n");
     await press("C-n");
     await press("RET");
     await untilClipboard("Quoted line.");

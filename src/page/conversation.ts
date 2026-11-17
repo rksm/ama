@@ -1630,25 +1630,24 @@ async function copyBlock(): Promise<void> {
 }
 
 /**
- * Lists the code blocks, quotes, and tables of the selected block's prompts
- * and replies, and copies the one Robert picks.
+ * Lists the selected block's whole text, and then the code blocks, quotes,
+ * and tables of its prompts and replies, and copies the one Robert picks.
+ * The list starts on the whole text, so RET copies it.
  */
 async function copyBlockPart(): Promise<void> {
-  // selectedText loads a large line first, which may be a prompt.
-  if ((await selectedText()) === null) return;
+  const text = await selectedText();
+  if (text === null) return;
   const parts = (selectedEntries() ?? []).flatMap((entry) =>
     entry.kind === "prompt" || entry.kind === "reply"
       ? markdown.sections(entry.text)
       : [],
   );
-  if (!parts.length)
-    return echo("The block has no code blocks, quotes, or tables");
-  const entries = parts.map((part) => ({
+  const entries = [{ label: "Whole block", text }, ...parts].map((part) => ({
     label: part.label,
     detail: firstLine(part.text),
     run: () => void copyLong(part.text, "text"),
   }));
-  openPalette(entries, "Copy a part of the block");
+  openPalette(entries, "Copy the block or a part of it");
 }
 
 /** Copies a text and says how long it was, or why the copy failed. */

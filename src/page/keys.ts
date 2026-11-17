@@ -753,7 +753,7 @@ export const CONVERSATION = [
       { name: "copy-block", label: "Copy the block's text", keys: ["w w"] },
       {
         name: "copy-block-part",
-        label: "Copy a code block, quote, or table of the block",
+        label: "Copy the block, or a code block, quote, or table of it",
         keys: ["w b"],
       },
       { name: "copy-pane", label: "Copy the pane ID", keys: ["w p"] },
