@@ -165,7 +165,8 @@ function copyLines(
  * config.yaml turns Copilot on, `delay` gives its pause in milliseconds,
  * `busy` says whether the box shows something else at the cursor, such as
  * the completion's list, `maxHeight` is the tallest the box grows, in
- * pixels, `echo` shows a message in the page's echo area, and
+ * pixels, `echo` shows a message in the page's echo area, `mark` sets the
+ * mark at the cursor before an accept puts text in, and
  * `acceptButton` shows while a suggestion does and puts all of it in.
  * style.css shows it only on a touch screen, whose keyboard has no →.
  */
@@ -183,9 +184,10 @@ export function createCopilot(options: {
   busy: () => boolean;
   maxHeight: () => number;
   echo: (text: string) => void;
+  mark: () => void;
   acceptButton: HTMLButtonElement;
 }): Copilot {
-  const { box, preview, echo, acceptButton } = options;
+  const { box, preview, echo, mark, acceptButton } = options;
   const wrapper = preview.parentElement as HTMLElement;
   let shown: Suggestion | null = null;
   /** The pause that runs since the last edit, and the request that is on its way. */
@@ -349,6 +351,7 @@ export function createCopilot(options: {
     if (text === undefined) return false;
     // insertText keeps the box's undo history and sends the input event
     // that OverType redraws on. The redraw then shows the rest (follow).
+    mark();
     document.execCommand("insertText", false, nextPart(text, part));
     return true;
   }

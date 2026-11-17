@@ -1500,6 +1500,16 @@ test("config.yaml's emacs-selection gives the prompt box a mark: C-SPC sets it, 
     expect(await selection()).toEqual([0, 16, "backward"]);
     await press("C-f");
     expect(await selection()).toEqual([1, 16, "backward"]);
+    // A paste sets the mark at its start, without the region, as a yank
+    // does, so C-x C-x selects the pasted text.
+    await press("C-g");
+    await js(`navigator.clipboard.writeText("YY")`);
+    await at(0);
+    await press("C-y");
+    await waitFor(async () => (await value()).startsWith("YY"), "the paste");
+    expect((await selection()).slice(0, 2)).toEqual([2, 2]);
+    await press("C-x C-x");
+    expect(await selection()).toEqual([0, 2, "backward"]);
   } finally {
     await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
   }

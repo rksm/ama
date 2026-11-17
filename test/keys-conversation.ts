@@ -743,7 +743,7 @@ test("C-M-i and M-/ list the words and the symbols of the conversation", async (
 test("Copilot's suggestion shows at the cursor after a pause, the accept commands and on a touch screen the accept button put it in, and ESC, C-g, and a move of the cursor drop it", async () => {
   // The conversation page takes the completion settings that the overview saved.
   await js(
-    `localStorage.setItem("herdr-dashboard-view", JSON.stringify({ completion: { copilot: true, copilotIdleDelay: 50 } }))`,
+    `localStorage.setItem("herdr-dashboard-view", JSON.stringify({ completion: { copilot: true, copilotIdleDelay: 50 }, emacsSelection: true }))`,
   );
   // The reload starts after the command returns, so a mark tells the old
   // page from the new one.
@@ -807,6 +807,17 @@ test("Copilot's suggestion shows at the cursor after a pause, the accept command
   expect(await prevented("ESC")).toBe(true);
   await shows(null);
   expect(await isFocused(box)).toBe(true);
+  // The accept set the mark where its text went in, without the region, so
+  // C-x C-x selects it. C-x C-x and C-g go back to the end.
+  const selection = () =>
+    js(
+      `[document.querySelector("${box}")].flatMap((f) => [f.selectionStart, f.selectionEnd, f.selectionDirection])`,
+    );
+  await press("C-x C-x");
+  expect(await selection()).toEqual([11, 19, "backward"]);
+  await press("C-x C-x");
+  await press("C-g");
+  expect(await selection()).toEqual([19, 19, "forward"]);
   // After a prefix, ESC drops the suggestion and the prefix.
   await type("w");
   await shows(" one two\nthree seen");

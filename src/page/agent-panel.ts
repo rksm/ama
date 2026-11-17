@@ -71,7 +71,7 @@ import {
 import { createCopilot, DOCUMENT_AFTER, documentBefore } from "./copilot.ts";
 import { ICONS, iconButton } from "./html.ts";
 import { shiftLines } from "./indent.ts";
-import { echo, PASS } from "./keyboard.ts";
+import { echo, markInsertion, PASS } from "./keyboard.ts";
 import type { COPILOT } from "./keys.ts";
 import { openPalette, paletteDialog } from "./palette.ts";
 import { createQuestionForm } from "./question-form.ts";
@@ -816,6 +816,7 @@ export function createAgentPanel(options: {
     busy: () => !completion.node.hidden || fields.active(),
     maxHeight: () => (innerHeight * height.max) / 100,
     echo,
+    mark: () => markInsertion(promptBox),
     acceptButton: part<HTMLButtonElement>("button.accept"),
   });
   const whileShown = (showed: boolean) => (showed ? undefined : PASS);

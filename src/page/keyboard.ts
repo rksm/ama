@@ -639,6 +639,31 @@ function pushMark(field: TextField, at: number, active = true): void {
   });
 }
 
+/**
+ * Sets the mark where text goes in, without the region, as Emacs's yank
+ * does, so C-x C-x and C-u C-SPC go back there. The input listener below
+ * keeps the mark at the start of the inserted text. For a paste and an
+ * accepted Copilot suggestion.
+ */
+export function markInsertion(field: TextField): void {
+  if (savedEmacsSelection()) pushMark(field, field.selectionStart ?? 0, false);
+}
+
+// Each paste reaches its field as a paste event first: C-v, the browser's
+// menu, and C-y (paste below).
+document.addEventListener(
+  "paste",
+  (e) => {
+    const field = e.target;
+    if (
+      field instanceof HTMLInputElement ||
+      field instanceof HTMLTextAreaElement
+    )
+      markInsertion(field);
+  },
+  true,
+);
+
 /** Puts the cursor at `to`, and with an active mark selects from the mark to there. */
 function setPoint(field: TextField, to: number): void {
   const marks = marksOf(field);
