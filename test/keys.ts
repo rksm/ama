@@ -1580,6 +1580,91 @@ test("the chords h , and m h go to a typed character, as iy-go-to-char and iy-go
   await press("ESC");
 });
 
+test("C-s and C-r search as you type, go on to the next or previous match, wrap after a failure, and C-g goes back", async () => {
+  const box = `document.querySelector("${PROMPT}")`;
+  const value = () => js<string>(`${box}.value`);
+  const selection = () =>
+    js<(number | string)[]>(
+      `[${box}].flatMap((f) => [f.selectionStart, f.selectionEnd, f.selectionDirection])`,
+    );
+  const echoed = () => text("#echo");
+  const at = (i: number) => js(`${box}.setSelectionRange(${i}, ${i})`);
+  await select(agentKey(pane.idle));
+  await press("C-RET");
+  // Offsets: "one" 0-3, "two" 4-7, "One" 8-11, "two" 12-15, "three" 16-21.
+  const start = "one two One two three";
+  await js(
+    `${box}.select(); document.execCommand("insertText", false, ${JSON.stringify(start)})`,
+  );
+  // Typed characters extend the string, and the field selects the match.
+  await at(0);
+  await press("C-s");
+  expect(await echoed()).toBe("I-search: ");
+  await type("tw");
+  expect(await selection()).toEqual([4, 6, "forward"]);
+  expect(await echoed()).toBe("I-search: tw");
+  await press("C-s");
+  expect(await selection()).toEqual([12, 14, "forward"]);
+  // A failed search keeps the last match, and C-s then wraps around.
+  await press("C-s");
+  expect(await echoed()).toBe("Failing I-search: tw");
+  expect(await selection()).toEqual([12, 14, "forward"]);
+  await press("C-s");
+  expect(await echoed()).toBe("Wrapped I-search: tw");
+  expect(await selection()).toEqual([4, 6, "forward"]);
+  // Backspace takes back a step.
+  await press("Backspace");
+  expect(await echoed()).toBe("Failing I-search: tw");
+  await press("Backspace");
+  expect(await selection()).toEqual([12, 14, "forward"]);
+  // C-r first turns to the match's start, then goes back.
+  await press("C-r");
+  expect(await echoed()).toBe("I-search backward: tw");
+  expect(await selection()).toEqual([12, 14, "backward"]);
+  await press("C-r");
+  expect(await selection()).toEqual([4, 6, "backward"]);
+  // RET ends the search at the match and sends nothing.
+  await press("RET");
+  expect(await selection()).toEqual([4, 4, "forward"]);
+  expect(await echoed()).toBe("");
+  expect(await value()).toBe(start);
+  // Lower case matches any case, and C-g goes back to where it started.
+  await at(0);
+  await press("C-s");
+  await type("one");
+  await press("C-s");
+  expect(await selection()).toEqual([8, 11, "forward"]);
+  await press("C-g");
+  expect(await echoed()).toBe("Quit");
+  expect(await selection()).toEqual([0, 0, "forward"]);
+  // An upper-case letter matches its case. C-g first takes back what failed.
+  await press("C-s");
+  await type("Ox");
+  expect(await echoed()).toBe("Failing I-search: Ox");
+  expect(await selection()).toEqual([8, 9, "forward"]);
+  await press("C-g");
+  expect(await echoed()).toBe("I-search: O");
+  await press("C-g");
+  expect(await selection()).toEqual([0, 0, "forward"]);
+  // C-s on an empty string searches for the last one again, and another
+  // key ends the search and does what it does.
+  await press("C-s C-s");
+  expect(await selection()).toEqual([8, 9, "forward"]);
+  await press("C-f");
+  expect(await selection()).toEqual([10, 10, "forward"]);
+  // Backward from the cursor, a match ends before it.
+  await press("M->");
+  await press("C-r");
+  await type("e");
+  expect(await selection()).toEqual([20, 21, "backward"]);
+  await type("e");
+  expect(await selection()).toEqual([19, 21, "backward"]);
+  await press("ESC");
+  expect(await value()).toBe(start);
+  await js(`${box}.select(); document.execCommand("delete")`);
+  await press("ESC");
+});
+
 test("the chords v m and d h expand and contract the selection by units of text, as er/expand-region and er/contract-region", async () => {
   const box = `document.querySelector("${PROMPT}")`;
   const selection = () =>

@@ -1,5 +1,5 @@
 // The prompts sent on one machine, in every harness, newest first, for the
-// prompt box's search (C-r). See BRIEF.org, "Agent actions". Each harness
+// prompt box's search (M-r). See BRIEF.org, "Agent actions". Each harness
 // keeps its own record, and one script on the machine prints them all, each
 // line as grep prints it: "<path>:<line>".
 //

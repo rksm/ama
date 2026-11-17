@@ -310,7 +310,7 @@ keys:
     answer-question: [RET]
     newline: [C-j, S-RET]
     edit: [C-g]
-    search-prompts: [C-r]
+    search-prompts: [M-r]
     stage-prompt: [C-M-s]
     pop-staged-prompt: [C-M-p]
     complete-word: [C-M-i, M-/]
@@ -355,6 +355,8 @@ keys:
     select-all: [C-x h]
     iy-go-to-char: ["<key-chord> h ,"]
     iy-go-up-to-char-backward: ["<key-chord> m h"]
+    isearch-forward: [C-s]
+    isearch-backward: [C-r]
     er/expand-region: ["<key-chord> v m"]
     er/contract-region: ["<key-chord> d h"]
     set-mark-command: [C-SPC, C-@]
@@ -432,7 +434,7 @@ keys:
     forget: [k y]
     reload: [g]
     overview: [q]
-  # The palette of M-x, o, m, and the prompt box's C-r, on every page. No
+  # The palette of M-x, o, m, and the prompt box's M-r, on every page. No
   # key may type a character, since the palette's field has the focus.
   palette:
     next-entry: [↓, C-n, M-n]
@@ -449,4 +451,4 @@ keys:
     copy-entry: [M-w]
     exclude-entry: [M-RET]
     close-palette: [C-g, ESC]
-    toggle-all-folders: [C-r]
+    toggle-all-folders: [M-r]

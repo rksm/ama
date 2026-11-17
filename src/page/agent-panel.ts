@@ -9,7 +9,7 @@
 // keyboard.ts), and C-g opens the prompt in $EDITOR on the server's machine
 // through edit(). On the conversation page, C-c C-r and a button above Send
 // insert a recommended reply at the cursor, as a paste does, and select it
-// (recommendReply()). C-r lists the prompts sent before in the palette, and
+// (recommendReply()). M-r lists the prompts sent before in the palette, and
 // the picked one takes the place of the box's text (searchPrompts()).
 // C-M-s stages the box's text: it goes onto a stack per agent in
 // localStorage, and the box empties. C-M-p takes the newest back, and so
@@ -1700,7 +1700,7 @@ export function createAgentPanel(options: {
   /**
    * The prompts sent in the agent's folder and below it, or with `all` in
    * every folder, on the agent's machine and in every harness, newest first
-   * (src/conversation/history.ts). In the palette, C-r switches between the
+   * (src/conversation/history.ts). In the palette, M-r switches between the
    * two lists and keeps the typed words.
    */
   async function searchPrompts(all: boolean): Promise<void> {
