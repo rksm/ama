@@ -29,7 +29,8 @@ export function unrecorded(sent: Prompt[], arrived: Entry[]): Prompt[] {
 /**
  * Whether an entry records a sent prompt. A prompt entry records it, and so
  * does the "command" context of a built-in command that the agent's program
- * runs itself, such as Claude Code's /fork. The agents mark a prompt's
+ * runs itself, such as Claude Code's /fork, and the call of the tool "!"
+ * for a shell command that the prompt typed after "!". The agents mark a prompt's
  * images in its text in their own way: Claude Code and Codex with their own
  * numbers, such as "[Image #4]", and Pi with the image's path, and every
  * agent records a file's path. So a prompt with attachments compares
@@ -39,6 +40,13 @@ function records(entry: Entry, prompt: Prompt): boolean {
   if (entry.kind === "context") {
     return (
       entry.label === "command" && spaced(entry.text) === spaced(prompt.text)
+    );
+  }
+  if (entry.kind === "call") {
+    return (
+      entry.tool === "!" &&
+      prompt.text.startsWith("!") &&
+      spaced(prompt.text.slice(1).trim()) === spaced(entry.input)
     );
   }
   if (entry.kind !== "prompt") return false;

@@ -34,6 +34,22 @@ test("a prompt with the same text takes a sent prompt away", () => {
   expect(unrecorded([sent("fix it")], [prompt("fix it")])).toEqual([]);
 });
 
+test("a shell command after ! takes its sent prompt away", () => {
+  const entries = claudeItems(
+    {
+      type: "user",
+      uuid: "u1",
+      message: { role: "user", content: "<bash-input> git pull</bash-input>" },
+    },
+    undefined,
+  )
+    .filter((item) => item.kind !== "usage")
+    .map((item, n) => clip({ ...item, at: 0, n }));
+  expect(unrecorded([sent("! git pull")], entries)).toEqual([]);
+  expect(unrecorded([sent("!git pull")], entries)).toEqual([]);
+  expect(unrecorded([sent("git pull")], entries)).toEqual([sent("git pull")]);
+});
+
 test("a long prompt with outer whitespace stays whole and takes its sent prompt away, from each parser through clip", () => {
   // The page sends what Robert typed, and keeps it trimmed as the mark.
   const typed = ` \n${"a".repeat(3_000)}${"b".repeat(3_000)}\n `;
