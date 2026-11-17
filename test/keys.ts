@@ -1662,6 +1662,13 @@ test("C-s and C-r search as you type, go on to the next or previous match, wrap 
   expect(await selection()).toEqual([8, 9, "forward"]);
   await press("C-f");
   expect(await selection()).toEqual([10, 10, "forward"]);
+  // An arrow ends it too, and moves.
+  await press("C-s");
+  await type("t");
+  expect(await selection()).toEqual([12, 13, "forward"]);
+  await press("<right>");
+  expect(await selection()).toEqual([14, 14, "forward"]);
+  expect(await echoed()).toBe("");
   // C-r after a failed C-s searches backward for the whole string, also
   // without a match so far.
   await at(0);

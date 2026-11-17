@@ -14,6 +14,7 @@ import {
   type ShownRow,
   TABLES,
   type Table,
+  typedChar,
   withKeys,
 } from "./keys.ts";
 
@@ -31,6 +32,13 @@ const press = (key: string, mods: Partial<KeyPress> = {}): KeyPress => ({
 /** The key name outside a text field. */
 const name = (key: string, mods: Partial<KeyPress> = {}) =>
   keyName(press(key, mods), false);
+
+test("typedChar gives the character that a key types, and none for an arrow", () => {
+  expect(typedChar("a")).toBe("a");
+  expect(typedChar("SPC")).toBe(" ");
+  for (const name of ["←", "→", "↑", "↓", "RET", "C-a"])
+    expect(typedChar(name)).toBeUndefined();
+});
 
 describe("keyName", () => {
   test("a printable key is its character, with Shift in it", () => {

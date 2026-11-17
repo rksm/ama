@@ -25,6 +25,7 @@ import {
   type SharedCommand,
   type ShownRow,
   type Table,
+  typedChar,
   withKeys,
 } from "./keys.ts";
 import {
@@ -943,12 +944,6 @@ async function paste(field: TextField): Promise<void> {
     document.execCommand("insertText", false, data.getData("text/plain"));
 }
 
-/** The character that a key types in a text field, such as "h", or " " for SPC. */
-function typedChar(name: string): string | undefined {
-  if (name === "SPC") return " ";
-  return [...name].length === 1 ? name : undefined;
-}
-
 /**
  * Two keys of a chord, such as "<key-chord> h ,", count as one when the
  * second comes this soon after the first, as key-chord-two-keys-delay in
@@ -1098,12 +1093,14 @@ function goToKey(
 // backward at its start. A string in lower case matches any case, as with
 // Emacs's search-upper-case. C-s and C-r go on to the next or the previous
 // match. In the other direction, they first only move the cursor to the
-// match's other end, as Emacs does. After a failed search, they wrap around
+// match's other end, as Emacs does, and after a failed search they search
+// that way. After a failed search in the same direction, they wrap around
 // the text. On an empty string, they search for the last string again.
 // Backspace takes back the last step. C-g first takes back the steps that
 // failed, then goes back to where the search started. RET ends the search,
-// and every other key ends it and does what it does. With emacs-selection,
-// the end sets the mark where the search started, so C-x C-x goes back.
+// a click ends it too, and every other key ends it and does what it does.
+// With emacs-selection, the end sets the mark where the search started, so
+// C-x C-x goes back.
 
 interface SearchStep {
   text: string;
@@ -1149,11 +1146,19 @@ function startIsearch(at: Cursor, backward: boolean): void {
   showSearch(isearch);
 }
 
-/** Ends the search, if one runs, and keeps its string for the next one. */
+/**
+ * Ends the search, if one runs, and keeps its string for the next one. The
+ * match's selection collapses at the cursor, also on a click that places no
+ * cursor, as on the box's scrollbar.
+ */
 function endSearch(): void {
-  if (isearch?.step.text) lastSearch = isearch.step.text;
-  if (isearch) echo("");
+  if (!isearch) return;
+  const { field, value, step } = isearch;
+  if (step.text) lastSearch = step.text;
   isearch = undefined;
+  echo("");
+  const point = pointOf(field);
+  if (field.value === value) field.setSelectionRange(point, point);
 }
 
 /** Selects the step's match, or puts the cursor back where the search started, and says the step in the echo area. */

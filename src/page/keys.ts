@@ -72,6 +72,16 @@ export function keyName(e: KeyPress, inTextField: boolean): string | undefined {
   return `${e.ctrlKey ? "C-" : ""}${e.altKey ? "M-" : ""}${e.shiftKey && !printable ? "S-" : ""}${e.metaKey ? "s-" : ""}${named ?? key}`;
 }
 
+/**
+ * The character that a key types in a text field, such as "h", or " " for
+ * SPC. The arrows have one-character names but type nothing.
+ */
+export function typedChar(name: string): string | undefined {
+  if (name === "SPC") return " ";
+  const named = Object.values(NAMED).includes(name);
+  return !named && [...name].length === 1 ? name : undefined;
+}
+
 // ---------------------------------------------------------------------------
 // The binding tables
 
