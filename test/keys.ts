@@ -1510,6 +1510,16 @@ test("config.yaml's emacs-selection gives the prompt box a mark: C-SPC sets it, 
     expect((await selection()).slice(0, 2)).toEqual([2, 2]);
     await press("C-x C-x");
     expect(await selection()).toEqual([0, 2, "backward"]);
+    // The end of a search sets the mark where it started, without the
+    // region, so C-x C-x selects from there.
+    await press("C-g");
+    await at(0);
+    await press("C-s");
+    await type("four");
+    await press("RET");
+    expect(await selection()).toEqual([13, 13, "forward"]);
+    await press("C-x C-x");
+    expect(await selection()).toEqual([0, 13, "backward"]);
   } finally {
     await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
   }
@@ -1652,7 +1662,32 @@ test("C-s and C-r search as you type, go on to the next or previous match, wrap 
   expect(await selection()).toEqual([8, 9, "forward"]);
   await press("C-f");
   expect(await selection()).toEqual([10, 10, "forward"]);
-  // Backward from the cursor, a match ends before it.
+  // C-r after a failed C-s searches backward for the whole string, also
+  // without a match so far.
+  await at(0);
+  await press("C-s");
+  await type("twx");
+  expect(await selection()).toEqual([4, 6, "forward"]);
+  await press("C-r");
+  expect(await echoed()).toBe("Failing I-search backward: twx");
+  await press("C-g C-g");
+  await at(16);
+  await press("C-s");
+  await type("on");
+  expect(await echoed()).toBe("Failing I-search: on");
+  await press("C-r");
+  expect(await echoed()).toBe("I-search backward: on");
+  expect(await selection()).toEqual([8, 10, "backward"]);
+  // A click ends the search, so typed text goes in.
+  await js(
+    `${box}.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))`,
+  );
+  expect(await echoed()).toBe("");
+  await at(21);
+  await type("x");
+  expect(await value()).toBe(`${start}x`);
+  await press("C-z");
+  // Backward from the cursor, the first match ends before it.
   await press("M->");
   await press("C-r");
   await type("e");
