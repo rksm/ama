@@ -1473,6 +1473,13 @@ test("config.yaml's emacs-selection gives the prompt box a mark: C-SPC sets it, 
     expect(await value()).toBe("Xone Z four\nfive");
     await press("<left>");
     expect((await selection()).slice(0, 2)).toEqual([5, 5]);
+    // A go-to sets the mark where it started, so C-x C-x goes back.
+    await at(0);
+    await press("h ,");
+    await type("f");
+    expect((await selection()).slice(0, 2)).toEqual([8, 8]);
+    await press("C-x C-x");
+    expect(await selection()).toEqual([0, 8, "backward"]);
   } finally {
     await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
   }
@@ -1480,6 +1487,65 @@ test("config.yaml's emacs-selection gives the prompt box a mark: C-SPC sets it, 
   await waitFor(async () => (await setting()) === false, "emacs-selection");
   expect(await js<string>(`getComputedStyle(${box}).caretShape`)).toBe("auto");
   expect(await prevented("C-SPC")).toBe(false);
+  await js(`${box}.select(); document.execCommand("delete")`);
+  await press("ESC");
+});
+
+test("the chords h , and m h go to a typed character, as iy-go-to-char and iy-go-up-to-char-backward, and h then , typed slowly stay text", async () => {
+  const box = `document.querySelector("${PROMPT}")`;
+  const value = () => js<string>(`${box}.value`);
+  const cursor = () =>
+    js<number[]>(`[${box}].flatMap((f) => [f.selectionStart, f.selectionEnd])`);
+  const at = (i: number) => js(`${box}.setSelectionRange(${i}, ${i})`);
+  await select(agentKey(pane.idle));
+  await press("C-RET");
+  // Offsets: "one," 0-3, " two," 4-8, " three" 9-14.
+  const start = "one, two, three";
+  await js(
+    `${box}.select(); document.execCommand("insertText", false, ${JSON.stringify(start)})`,
+  );
+  // h , goes after the next typed character, again when typed again, and
+  // C-g goes back to where it started. The chord leaves no text.
+  await at(0);
+  await press("h ,");
+  expect(await value()).toBe(start);
+  expect(await text("#echo")).toBe("Go to char: ");
+  await type(",");
+  expect(await cursor()).toEqual([4, 4]);
+  await type(",");
+  expect(await cursor()).toEqual([9, 9]);
+  await type(",");
+  expect(await text("#echo")).toBe('Search failed: ","');
+  expect(await cursor()).toEqual([9, 9]);
+  await press("C-g");
+  expect(await cursor()).toEqual([0, 0]);
+  expect(await value()).toBe(start);
+  // m h goes back to right after the typed character, and passes the one
+  // right before the cursor. C-w kills from where it started.
+  await at(15);
+  await press("m h");
+  expect(await text("#echo")).toBe("Go back up to char: ");
+  await type("o");
+  expect(await cursor()).toEqual([8, 8]);
+  await type("o");
+  expect(await cursor()).toEqual([1, 1]);
+  await press("C-w");
+  expect(await value()).toBe("o");
+  await press("C-y");
+  await until(`${box}.value === ${JSON.stringify(start)}`);
+  // Another key ends it and does what it does: X types.
+  await at(0);
+  await press("h ,");
+  await type("t");
+  expect(await cursor()).toEqual([6, 6]);
+  await type("X");
+  expect(await value()).toBe("one, tXwo, three");
+  // Typed slowly, h and , are text.
+  await press("M->");
+  await type("h");
+  await Bun.sleep(200);
+  await type(",");
+  expect(await value()).toBe("one, tXwo, threeh,");
   await js(`${box}.select(); document.execCommand("delete")`);
   await press("ESC");
 });

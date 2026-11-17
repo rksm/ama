@@ -270,6 +270,7 @@ const KEYS: Record<string, [string, string, number]> = {
   "-": ["-", "Minus", 189],
   "/": ["/", "Slash", 191],
   "?": ["?", "Slash", 191],
+  ",": [",", "Comma", 188],
   "<": ["<", "Comma", 188],
   ">": [">", "Period", 190],
   "@": ["@", "Digit2", 50],

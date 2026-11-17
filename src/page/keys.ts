@@ -454,6 +454,16 @@ export const EDITING = {
       keys: ["M-h"],
     },
     { name: "select-all", label: "Select all text", keys: ["C-x h"] },
+    {
+      name: "iy-go-to-char",
+      label: "Go to the next character that you type",
+      keys: ["<key-chord> h ,"],
+    },
+    {
+      name: "iy-go-up-to-char-backward",
+      label: "Go back to right after the character that you type",
+      keys: ["<key-chord> m h"],
+    },
     // The mark, only with config.yaml's emacs-selection (see keyboard.ts).
     {
       name: "set-mark-command",
@@ -1082,9 +1092,42 @@ function isKeyName(name: string): boolean {
   return !shift && [...key].length === 1;
 }
 
-/** Whether every key of a sequence, such as "C-x n s", is a name that keyName gives. */
+/**
+ * A chord, as Emacs's key-chord writes it: "<key-chord> h ," runs its
+ * command when h and , come right after each other, in either order. Both
+ * keys type characters, so a chord works only in text fields, and the first
+ * key types its character before the second one comes (see keyboard.ts).
+ */
+const CHORD = /^<key-chord> (\S+) (\S+)$/u;
+
+/**
+ * Whether every key of a sequence, such as "C-x n s", is a name that keyName
+ * gives, or the sequence is a chord of two keys that type characters.
+ */
 export function isKeySequence(sequence: string): boolean {
+  const [, ...chord] = CHORD.exec(sequence) ?? [];
+  if (chord.length)
+    return chord.every((key) => isKeyName(key) && typesText(key));
   return sequence.split(" ").every(isKeyName);
+}
+
+/** The command of the chord of two keys, among the bindings of the contexts. */
+export function chordCommand<T extends Table>(
+  table: T,
+  first: string,
+  second: string,
+  contexts: readonly Context[],
+): Commands<T> | undefined {
+  for (const { context, commands } of table) {
+    if (!contexts.includes(context)) continue;
+    for (const { name, keys } of commands)
+      for (const sequence of keys) {
+        const [, a, b] = CHORD.exec(sequence) ?? [];
+        if ((a === first && b === second) || (a === second && b === first))
+          return name as Commands<T>;
+      }
+  }
+  return undefined;
 }
 
 /** The commands that keyboard.ts and lookup read as one key. */
@@ -1113,7 +1156,8 @@ function typesText(key: string): boolean {
  *   lookup and the help read them as one key;
  * - a cancel key after the first key of a sequence, where it cancels;
  * - a first key that types a character, such as x or SPC, in an
- *   "everywhere" or "panel" section, which apply in text fields.
+ *   "everywhere" or "panel" section, which apply in text fields;
+ * - a chord in a "list" section, which has no text field.
  */
 export function keyProblems(table: Table): string[] {
   // The contexts that apply together, as keyboard.ts picks them.
@@ -1164,6 +1208,10 @@ export function keyProblems(table: Table): string[] {
         if (cancel)
           found.add(
             `"${sequence}" (${name}) holds ${cancel}, which cancels a sequence`,
+          );
+        if (context === "list" && CHORD.test(sequence))
+          found.add(
+            `"${sequence}" (${name}) is a chord, which works only in text fields`,
           );
         if (context !== "list" && typesText(first))
           found.add(

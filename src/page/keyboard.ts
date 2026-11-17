@@ -14,6 +14,7 @@ import { esc, iconButton } from "./html.ts";
 import {
   type Commands,
   type Context,
+  chordCommand,
   type EDITING,
   type KeyConfig,
   keepSelection,
@@ -628,12 +629,12 @@ function markActive(): boolean {
   return text && marksOf(field)?.active === true;
 }
 
-/** Sets the mark, pushes the old one onto the ring, and activates the region. */
-function pushMark(field: TextField, at: number): void {
+/** Sets the mark, pushes the old one onto the ring, and activates the region, or with `active` false leaves it off. */
+function pushMark(field: TextField, at: number, active = true): void {
   const old = marksOf(field)?.marks ?? [];
   fieldMarks.set(field, {
     marks: [at, ...old].slice(0, MARK_RING + 1),
-    active: true,
+    active,
     value: field.value,
   });
 }
@@ -913,6 +914,118 @@ async function paste(field: TextField): Promise<void> {
     document.execCommand("insertText", false, data.getData("text/plain"));
 }
 
+/** The character that a key types in a text field, such as "h", or " " for SPC. */
+function typedChar(name: string): string | undefined {
+  if (name === "SPC") return " ";
+  return [...name].length === 1 ? name : undefined;
+}
+
+/**
+ * Two keys of a chord, such as "<key-chord> h ,", count as one when the
+ * second comes this soon after the first, as key-chord-two-keys-delay in
+ * Emacs.
+ */
+const CHORD_DELAY = 100;
+
+/**
+ * The second key of a chord takes back the character that the first one
+ * typed. Returns false when the field no longer ends in that character
+ * before the cursor, as when a part of the page took the first key.
+ */
+function takeBack(field: TextField, first: string): boolean {
+  const { value, selectionStart: at, selectionEnd } = field;
+  const char = typedChar(first);
+  if (!char || at === null || at !== selectionEnd) return false;
+  if (!value.slice(0, at).endsWith(char)) return false;
+  document.execCommand("delete");
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Go to a character, as iy-go-to-char does in Robert's Emacs, with its
+// settings there: case matters, and only the character itself goes on.
+// iy-go-to-char reads a character and puts the cursor after its next one.
+// iy-go-up-to-char-backward puts it right after the one before, and passes
+// the one right before the cursor, so that pressed again it goes on. Typed
+// again, the character goes on to the next one. cancel (C-g) goes back to
+// where it started, kill-region (C-w) and kill-ring-save (M-w) take the text
+// from there to the cursor, and every other key ends it and does what it
+// does. With emacs-selection, the end sets the mark where it started, so
+// C-x C-x goes back there. A count, such as C-u 3, is left out.
+
+interface GoTo {
+  field: TextField;
+  /** iy-go-up-to-char-backward, else iy-go-to-char. */
+  backward: boolean;
+  /** The cursor when it started. */
+  start: number;
+  /** The character, once it was typed. */
+  char?: string;
+}
+
+/** The go-to that runs, if any. */
+let goTo: GoTo | undefined;
+
+function startGoTo(at: Cursor, backward: boolean): void {
+  goTo = { field: at.field, backward, start: pointOf(at.field) };
+  echo(backward ? "Go back up to char: " : "Go to char: ", true);
+}
+
+/** Moves the cursor to the go-to's character, or says that there is none. */
+function jump({ field, backward, char = "" }: GoTo): void {
+  const { value } = field;
+  const point = pointOf(field);
+  const before = charMove(value, point, -1) - char.length;
+  const found = !backward
+    ? value.indexOf(char, point)
+    : before < 0
+      ? -1
+      : value.lastIndexOf(char, before);
+  if (found < 0) echo(`Search failed: "${char}"`);
+  else setPoint(field, found + char.length);
+}
+
+/**
+ * A key while a go-to runs. `command` is the command that the key runs
+ * otherwise, and `quits` says whether it is a cancel key, also where the
+ * panel binds it to another command, as C-g to edit. Returns whether the
+ * go-to took the key.
+ */
+function goToKey(
+  name: string,
+  command: string | undefined,
+  quits: boolean,
+): boolean {
+  const state = goTo;
+  if (!state) return false;
+  const { field, start } = state;
+  const char = typedChar(name);
+  const here = document.activeElement === field;
+  if (here && char !== undefined && (state.char ?? char) === char) {
+    if (!state.char) echo("");
+    state.char = char;
+    jump(state);
+    return true;
+  }
+  goTo = undefined;
+  if (!here) return false;
+  if (quits) {
+    setPoint(field, start);
+    echo("Quit");
+    return true;
+  }
+  if (!state.char) {
+    echo("");
+    return false;
+  }
+  const point = pointOf(field);
+  if (command === "kill-region" || command === "kill-ring-save")
+    field.setSelectionRange(Math.min(start, point), Math.max(start, point));
+  else if (savedEmacsSelection() && !marksOf(field)?.active)
+    pushMark(field, start, false);
+  return false;
+}
+
 /**
  * The commands of EDITING, as in Emacs. Lines are the text's lines, not the
  * wrapped ones on screen, except for C-n and C-p in Chrome. The edits go
@@ -1009,6 +1122,8 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
     at.field.select();
     markSelection(at.field);
   }),
+  "iy-go-to-char": onCursor((at) => startGoTo(at, false)),
+  "iy-go-up-to-char-backward": onCursor((at) => startGoTo(at, true)),
   // Pressed again where it set the mark, it turns the region off, as in
   // Emacs.
   "set-mark-command": onMark((at) => {
@@ -1070,6 +1185,8 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
   showTitle();
   /** The keys so far of an unfinished sequence, such as ["C-x", "n"]. */
   let pending: string[] = [];
+  /** The last key in a text field, which may start a chord. */
+  let lastKey: { name: string; field: Element; time: number } | undefined;
 
   const shared: Record<SharedCommand, (arg: boolean) => void> = {
     help: () => showHelp([...table, ...paletteTable()], page.helpNote),
@@ -1224,6 +1341,34 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
       return;
     }
     const where = contexts();
+    // The command that a key runs alone, in the given contexts.
+    const commandOf = (contexts: Context[]) => {
+      const found = lookup(table, [], name, contexts);
+      return found.type === "run" ? found.command : undefined;
+    };
+    const quits = () => commandOf(["everywhere"]) === "cancel";
+    if (goTo && goToKey(name, commandOf(where), quits())) {
+      e.preventDefault();
+      return;
+    }
+    // The second key of a chord takes back the first one's character and
+    // runs the chord's command. A held key that repeats starts no chord.
+    const last = lastKey;
+    lastKey = undefined;
+    const text =
+      field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement;
+    if (text && !pending.length && !e.repeat) {
+      const command =
+        last?.field === field &&
+        e.timeStamp - last.time < CHORD_DELAY &&
+        chordCommand(table, last.name, name, where);
+      if (command && takeBack(field, last.name)) {
+        e.preventDefault();
+        run[command]?.(false);
+        return;
+      }
+      lastKey = { name, field, time: e.timeStamp };
+    }
     // A button that TAB reached in an item selects that item, so the keys
     // act where the focus ring is.
     const item = document.activeElement?.closest<HTMLElement>(itemSelector);
@@ -1243,10 +1388,6 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
       const field = isTextField(document.activeElement);
       // With an active mark, C-g drops the region first, as in Emacs, also
       // where the panel binds it to edit.
-      const quits = () => {
-        const found = lookup(table, [], name, ["everywhere"]);
-        return found.type === "run" && found.command === "cancel";
-      };
       if (markActive() && quits()) {
         e.preventDefault();
         shared.cancel(false);

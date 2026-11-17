@@ -258,13 +258,15 @@ labels:
 # The keyboard shortcuts of each page and of the palette: each command's
 # list of key sequences, in the notation of BRIEF.org's "Keyboard" section.
 # C- is Ctrl, M- is Alt, s- is Cmd or Super, and a space separates the keys
-# of a sequence, as in C-x n s. [] unbinds a command, and a command left out
-# keeps its default keys. The general section binds a command on each page
-# that has it, and in the palette. A page's own section overrides it there.
-# Quote a key that YAML reads as something else, such as "?" or "1". The
-# overview applies a change at once. The other pages take the keys that the
-# overview last saw, at their next load. The y and n of the Close and Rewind
-# dialogs stay fixed.
+# of a sequence, as in C-x n s. A chord, as in "<key-chord> h ,", is two
+# keys that type characters, pressed within 100 ms of each other, in either
+# order, in a text field of the panel. [] unbinds a command, and a command
+# left out keeps its default keys. The general section binds a command on
+# each page that has it, and in the palette. A page's own section overrides
+# it there. Quote a key that YAML reads as something else, such as "?" or
+# "1", and a chord. The overview applies a change at once. The other pages
+# take the keys that the overview last saw, at their next load. The y and n
+# of the Close and Rewind dialogs stay fixed.
 keys:
   # The commands that more than one page has, with the same default keys.
   general:
@@ -343,6 +345,8 @@ keys:
     select-line: [M-l]
     select-paragraph: [M-h]
     select-all: [C-x h]
+    iy-go-to-char: ["<key-chord> h ,"]
+    iy-go-up-to-char-backward: ["<key-chord> m h"]
     set-mark-command: [C-SPC, C-@]
     pop-to-mark-command: [C-u C-SPC, C-u C-@]
     exchange-point-and-mark: [C-x C-x]
