@@ -1,10 +1,19 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: a snippet writes its fields as ${1:default}
 
 import { expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, rename, rm, symlink } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  handleEditSnippets,
   handleNewSnippet,
   readSnippets,
   type Snippets,
@@ -146,6 +155,40 @@ test("a new snippet makes the folder and the file, keeps a file that exists, and
     );
     expect(failed.status).toBe(500);
     expect((await failed.json()).error).toBe("the editor failed: no");
+  } finally {
+    await rm(root, { recursive: true });
+  }
+});
+
+test("edit-snippet opens the snippet files of the names, and only files of the folder", async () => {
+  const root = await mkdtemp(join(tmpdir(), "herdr-dashboard-snippets-"));
+  const dir = join(root, "snippets");
+  const opened = join(root, "opened");
+  // A stand-in editor that writes down the files it got.
+  const editor = `echo >>${opened}`;
+  const post = (body: unknown) =>
+    handleEditSnippets(
+      new Request("http://x/api/snippets/edit", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+      dir,
+      editor,
+    );
+  try {
+    await mkdir(dir);
+    await writeFile(join(dir, "one"), "# name: one\n# --\nx\n");
+    await writeFile(join(dir, "two"), "# name: two\n# --\ny\n");
+    const ok = await post({ names: ["one", "two"] });
+    expect(await ok.json()).toEqual({
+      files: [join(dir, "one"), join(dir, "two")],
+    });
+    expect(await Bun.file(opened).text()).toBe(
+      `${join(dir, "one")} ${join(dir, "two")}\n`,
+    );
+    expect((await post({ names: ["three"] })).status).toBe(404);
+    expect((await post({ names: ["../one"] })).status).toBe(400);
+    expect((await post({ names: [] })).status).toBe(400);
   } finally {
     await rm(root, { recursive: true });
   }

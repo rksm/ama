@@ -11,12 +11,35 @@ import { errorMessage } from "../herdr/client.ts";
 import { errorResponse } from "./checks.ts";
 
 /**
- * The command that runs the editor, without the file, which comes as its
- * last argument. The editor is a command line, as $EDITOR is: the shell
+ * The command that runs the editor, without the files, which come as its
+ * last arguments. The editor is a command line, as $EDITOR is: the shell
  * splits it into words. config.yaml's file-opener is one too.
  */
 export function editorCommand(editor: string): string[] {
-  return ["sh", "-c", `${editor} "$1"`, "editor"];
+  return ["sh", "-c", `${editor} "$@"`, "editor"];
+}
+
+/** How long the editor has to fail, in milliseconds, before openInEditor says that the files are open. */
+const EDITOR_WAIT_MS = 1000;
+
+/**
+ * Opens files in the editor without waiting for it to exit: Robert's
+ * emacsclient waits for C-x #. Returns the error of an editor that fails at
+ * once, or null.
+ */
+export async function openInEditor(
+  editor: string,
+  files: string[],
+): Promise<string | null> {
+  const proc = Bun.spawn([...editorCommand(editor), ...files], {
+    stdin: "ignore",
+    stdout: "ignore",
+    stderr: "pipe",
+  });
+  const code = await Promise.race([proc.exited, Bun.sleep(EDITOR_WAIT_MS)]);
+  if (typeof code !== "number" || code === 0) return null;
+  const error = (await new Response(proc.stderr).text()).trim();
+  return `the editor failed: ${error || `it exited with ${code}`}`;
 }
 
 /**

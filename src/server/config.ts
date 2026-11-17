@@ -7,8 +7,12 @@
 // recommended reply reads the reply section. BRIEF.org's
 // "Config file" section lists the keys. The keys section rebinds the pages'
 // commands, which src/page/keys.ts holds with the rules of their keys.
+// edit-config opens the file in Robert's $EDITOR, and first makes it from a
+// template when it is missing.
 
 import { readFileSync, unwatchFile, watchFile } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import {
   DEFAULT_REPLY,
   HARNESSES,
@@ -38,6 +42,8 @@ import {
 } from "../page/keys.ts";
 import { DEFAULT_PROMPT_HEIGHT, type PromptHeight } from "../page/start.ts";
 import { labelError, shortFolder } from "../view/view.ts";
+import { errorResponse } from "./checks.ts";
+import { openInEditor } from "./edit.ts";
 
 /** Who writes the AI summaries. "none" turns them off. More providers will come. */
 export const PROVIDERS = ["codex", "none"] as const;
@@ -715,4 +721,52 @@ export function watchConfig(
   load();
   watchFile(file, { interval: intervalMs }, load);
   return () => unwatchFile(file, load);
+}
+
+/** What edit-config writes into a missing config file: comments alone, so it keeps the defaults. */
+export const CONFIG_TEMPLATE = `# Your settings of the Herdr dashboard, in YAML. Each key here replaces its
+# default, also inside a section such as summaries or keys.overview, and a
+# key left out keeps it. A list, such as a command's keys, replaces the
+# whole list. The server reloads this file within a second of a change.
+#
+# The defaults, with a comment for each key:
+# https://github.com/rksm/herdr-dashboard/blob/main/config.yaml
+#
+# For example:
+#
+# max-width: none
+# summaries:
+#   effort: medium
+# keys:
+#   general:
+#     edit-config: [C-c e]
+`;
+
+/**
+ * POST /api/config/edit: opens the config file in the editor, as a new
+ * snippet opens (snippets.ts). A missing file is first made, with its
+ * folders, from CONFIG_TEMPLATE. Answers `{file, created}`.
+ */
+export async function handleEditConfig(
+  file: string | undefined,
+  editor: string | undefined,
+): Promise<Response> {
+  if (!file) return errorResponse(409, "the server has no config file");
+  if (!editor) return errorResponse(409, "the server has no $EDITOR");
+  let created = true;
+  try {
+    await mkdir(dirname(file), { recursive: true });
+    // "wx" fails for a file that exists, so its text stays.
+    await writeFile(file, CONFIG_TEMPLATE, { flag: "wx" });
+  } catch (err) {
+    if ((err as { code?: string }).code !== "EEXIST")
+      return errorResponse(
+        500,
+        `${file}: ${err instanceof Error ? err.message : err}`,
+      );
+    created = false;
+  }
+  const failed = await openInEditor(editor, [file]);
+  if (failed) return errorResponse(500, failed);
+  return Response.json({ file, created });
 }

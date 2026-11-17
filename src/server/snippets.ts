@@ -3,9 +3,10 @@
 // src/view/snippets.ts reads. The server reads the folder at start and again
 // whenever a file in it changes. A file that does not parse is skipped, and
 // the overview shows its problem in a banner. new-snippet makes a file from a
-// template and opens it in Robert's $EDITOR.
+// template and opens it in Robert's $EDITOR, and edit-snippet opens files
+// that exist.
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { errorMessage } from "../herdr/client.ts";
@@ -16,7 +17,7 @@ import {
   snippetTemplate,
 } from "../view/snippets.ts";
 import { errorResponse } from "./checks.ts";
-import { editorCommand } from "./edit.ts";
+import { openInEditor } from "./edit.ts";
 
 /** The folder's snippets, by name, and the problem of each file that was skipped, as a sentence without its period. */
 export interface Snippets {
@@ -114,9 +115,6 @@ export function watchSnippets(
   return () => clearInterval(timer);
 }
 
-/** How long the editor has to fail, in milliseconds, before the answer says that the file is open. */
-const EDITOR_WAIT_MS = 1000;
-
 /**
  * POST /api/snippets `{name, text}`: makes the folder and the file `name`
  * in it from the template, with `text` as the body, and opens the file in
@@ -148,18 +146,41 @@ export async function handleNewSnippet(
       return errorResponse(500, `${file}: ${errorMessage(err)}`);
     created = false;
   }
-  const proc = Bun.spawn([...editorCommand(editor), file], {
-    stdin: "ignore",
-    stdout: "ignore",
-    stderr: "pipe",
-  });
-  const code = await Promise.race([proc.exited, Bun.sleep(EDITOR_WAIT_MS)]);
-  if (typeof code === "number" && code !== 0) {
-    const error = (await new Response(proc.stderr).text()).trim();
-    return errorResponse(
-      500,
-      `the editor failed: ${error || `it exited with ${code}`}`,
-    );
-  }
+  const failed = await openInEditor(editor, [file]);
+  if (failed) return errorResponse(500, failed);
   return Response.json({ file, created });
+}
+
+/**
+ * POST /api/snippets/edit `{names}`: opens the snippet files of these names
+ * in the editor, as handleNewSnippet does. Answers `{files}`.
+ */
+export async function handleEditSnippets(
+  req: Request,
+  dir: string | undefined,
+  editor: string | undefined,
+): Promise<Response> {
+  if (!dir) return errorResponse(409, "the server has no snippets folder");
+  if (!editor) return errorResponse(409, "the server has no $EDITOR");
+  const body = await req.json().catch(() => undefined);
+  const names: unknown = body?.names;
+  if (
+    !Array.isArray(names) ||
+    !names.length ||
+    !names.every((name) => typeof name === "string")
+  )
+    return errorResponse(
+      400,
+      "the body must be {names}, with one name or more",
+    );
+  for (const name of names) {
+    const problem = snippetNameProblem(name);
+    if (problem) return errorResponse(400, problem);
+    if (!existsSync(join(dir, name)))
+      return errorResponse(404, `there is no snippet ${name}`);
+  }
+  const files = names.map((name) => join(dir, name));
+  const failed = await openInEditor(editor, files);
+  if (failed) return errorResponse(500, failed);
+  return Response.json({ files });
 }

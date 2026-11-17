@@ -297,6 +297,8 @@ keys:
     new-tab: [s-t]
     close-window: [C-x k]
     rename-tab: []
+    edit-config: []
+    edit-snippet: []
     send: [RET, C-RET, s-RET, C-c C-c]
     newline: [C-j, S-RET]
     edit: [C-g]

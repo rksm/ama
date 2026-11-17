@@ -44,7 +44,7 @@ import {
   refreshClosed,
   resumeClosed,
 } from "./closed.ts";
-import { watchConfig } from "./config.ts";
+import { handleEditConfig, watchConfig } from "./config.ts";
 import {
   CONVERSATION_ACTIONS,
   type ConversationReader,
@@ -88,7 +88,12 @@ import {
   resumeSession,
   type SessionLister,
 } from "./sessions.ts";
-import { handleNewSnippet, snippetsDir, watchSnippets } from "./snippets.ts";
+import {
+  handleEditSnippets,
+  handleNewSnippet,
+  snippetsDir,
+  watchSnippets,
+} from "./snippets.ts";
 import {
   type Change,
   lineKey,
@@ -190,6 +195,7 @@ export async function startDashboard(options: DashboardOptions) {
     save,
     closed,
     editor: options.editor,
+    configFile: options.configFile,
     snippetsDir: snippetsDir(options.configFile),
     opener: options.opener,
     browser: options.browser,
@@ -237,6 +243,8 @@ export interface ServeOptions {
   closed: ClosedList;
   waitMs?: number;
   editor?: string;
+  /** config.yaml, which edit-config opens (config.ts). */
+  configFile?: string;
   /** The folder of the snippet files, where new-snippet makes one (snippets.ts). */
   snippetsDir?: string;
   opener?: string[];
@@ -426,6 +434,14 @@ export function serve(options: ServeOptions): Server<undefined> {
           ? (checkAction(req) ??
             handleNewSnippet(req, options.snippetsDir, editor))
           : Response.json({ snippets: store.getSnippets() })),
+      "/api/snippets/edit": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        handleEditSnippets(req, options.snippetsDir, editor),
+      "/api/config/edit": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        handleEditConfig(options.configFile, editor),
       "/api/copilot/restart": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??

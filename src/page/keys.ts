@@ -142,6 +142,16 @@ export const EVERYWHERE = {
       label: "Name the browser tab, or empty: the page's own title",
       keys: [],
     },
+    {
+      name: "edit-config",
+      label: "Open config.yaml in $EDITOR, on the server's machine",
+      keys: [],
+    },
+    {
+      name: "edit-snippet",
+      label: "Open snippets in $EDITOR, on the server's machine",
+      keys: [],
+    },
   ],
 } as const satisfies Section;
 

@@ -150,6 +150,45 @@ function renameTab(): void {
 }
 
 /**
+ * Lists the snippets in the palette, and opens the picked one, or the marked
+ * ones, in $EDITOR on the server's machine.
+ */
+async function editSnippets(): Promise<void> {
+  let snippets: { name: string; key: string | null }[];
+  try {
+    const res = await fetch("/api/snippets");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    ({ snippets } = await res.json());
+  } catch (err) {
+    return echo(
+      `Reading the snippets failed: ${err instanceof Error ? err.message : err}`,
+    );
+  }
+  if (!snippets.length)
+    return echo(
+      "No snippets yet. They are files in the folder snippets next to config.yaml",
+    );
+  const entries = snippets.map((s) => ({
+    label: s.name,
+    detail: s.key ?? undefined,
+  }));
+  openActions(entries, "Edit a snippet", [
+    {
+      label: "Open in $EDITOR",
+      run: (chosen) => {
+        const names = chosen.map((e) => e.label);
+        void openOnServer(
+          "/api/snippets/edit",
+          { names },
+          names.join(", "),
+          `Opened ${names.join(", ")} in the editor`,
+        );
+      },
+    },
+  ]);
+}
+
+/**
  * The key "o" on every page: opens a web link, such as a summary's (see
  * openLink), or a file of the agent's machine with config.yaml's file-opener,
  * or last the agent's working directory `cwd` with the same opener. A page
@@ -1070,6 +1109,14 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
       if (!window.closed) echo("The browser keeps this tab open");
     },
     "rename-tab": renameTab,
+    "edit-config": () =>
+      void openOnServer(
+        "/api/config/edit",
+        {},
+        "config.yaml",
+        "Opened config.yaml in the editor",
+      ),
+    "edit-snippet": () => void editSnippets(),
     // The lookup keeps C-u pending for the command after it, so it never runs.
     "prefix-argument": () => {},
     ...editing,

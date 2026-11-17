@@ -1,12 +1,14 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rename, rm } from "node:fs/promises";
+import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_SUMMARY_PROMPT } from "../ai/summary.ts";
 import { TABLES } from "../page/keys.ts";
 import {
+  CONFIG_TEMPLATE,
   type Config,
   DEFAULT_CONFIG,
+  handleEditConfig,
   parseConfig,
   ruleLabels,
   watchConfig,
@@ -515,4 +517,26 @@ test("labels.ai turns the AI's labels off, and labels.ai-exclude names labels th
     expect(() => parseConfig(`labels: {ai-exclude: ${bad}}`)).toThrow(
       "labels.ai-exclude: ",
     );
+});
+
+test("edit-config makes a missing config file from the template, keeps one that exists, and opens it", async () => {
+  const root = await mkdtemp(join(tmpdir(), "herdr-dashboard-config-"));
+  const file = join(root, "herdr-dashboard", "config.yaml");
+  const opened = join(root, "opened");
+  const editor = `echo >>${opened}`;
+  try {
+    // The template holds comments alone, so it keeps the defaults.
+    expect(parseConfig(CONFIG_TEMPLATE)).toEqual(DEFAULT_CONFIG);
+    const made = await handleEditConfig(file, editor);
+    expect(await made.json()).toEqual({ file, created: true });
+    expect(await Bun.file(file).text()).toBe(CONFIG_TEMPLATE);
+    await writeFile(file, "max-width: none\n");
+    const again = await handleEditConfig(file, editor);
+    expect(await again.json()).toEqual({ file, created: false });
+    expect(await Bun.file(file).text()).toBe("max-width: none\n");
+    expect(await Bun.file(opened).text()).toBe(`${file}\n${file}\n`);
+    expect((await handleEditConfig(file, undefined)).status).toBe(409);
+  } finally {
+    await rm(root, { recursive: true });
+  }
 });
