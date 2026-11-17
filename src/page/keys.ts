@@ -787,6 +787,7 @@ export const OVERVIEW = [
       { name: "unread-only", label: "Toggle Unread only", keys: ["t r"] },
       { name: "compact", label: "Toggle Compact rows", keys: ["t c"] },
       { name: "filter-label", label: "Filter by label", keys: ["t l"] },
+      { name: "group-by", label: "Group by", keys: ["t g"] },
       { name: "search", label: "Go to the search field", keys: ["/", "C-s"] },
       RECENTLY_CLOSED,
     ],

@@ -400,6 +400,7 @@ keys:
     unread-only: [t r]
     compact: [t c]
     filter-label: [t l]
+    group-by: [t g]
     prefix-argument: [C-u]
     next-agent: [M-n]
     previous-agent: [M-p]

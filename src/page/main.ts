@@ -1845,6 +1845,18 @@ const RUN: Run<typeof OVERVIEW> = {
     render();
   },
   "filter-label": () => filterByLabel(),
+  "group-by": () => {
+    const field = byId<HTMLSelectElement>("group");
+    const entries = [...field.options].map((option) => ({
+      label: option.text,
+      checked: option.value === view.group,
+      run: () => {
+        field.value = option.value;
+        field.dispatchEvent(new Event("change"));
+      },
+    }));
+    openPalette(entries, "Group by", field.selectedIndex);
+  },
   search: () => byId<HTMLInputElement>("q").select(),
   "recently-closed": () => location.assign("/closed"),
 

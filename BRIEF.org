@@ -357,6 +357,7 @@ In the list:
 | =t= then =r=                         | Unread only on or off                                                                                                 |
 | =t= then =c=                         | Compact on or off                                                                                                     |
 | =t= then =l=                         | filter by label: the label chips in the palette (see [[*Labels]])                                                     |
+| =t= then =g=                         | group by: pick Workspace, Status, Machine, or None in the palette, with the current one checked                       |
 | =/=, =C-s=                           | go to the search field and select its text                                                                            |
 | =?=                                  | show the keys                                                                                                         |
 | =C-u=                                | prefix argument: the next =g= or =r= forces, and the next =t= selects only that chip                                  |
