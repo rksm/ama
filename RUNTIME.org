@@ -297,6 +297,7 @@ From the typings of =@anthropic-ai/claude-agent-sdk= 0.3.327 and the docs under 
   - The first prompt has no parent, so ~resumeSessionAt~ cannot go back to it.
   - ~rewindFiles(<prompt uuid>)~ needs ~enableFileCheckpointing~ and restores the files as they were before that prompt's turn, also from a new query. Claude keeps the versions in =<config folder>/file-history/<session ID>/=.
   - Claude Code 2.1.327 refuses a long foreground ~sleep~ in its Bash tool.
+- Found by a live check on 2026-11-18: Claude 2.1.327 lists =/config=, =/mcp=, =/model=, =/agents=, and =/color= to an SDK host. Whether they work through the runner is not checked.
 - Found by a live check on 2026-11-18: Claude resumes and forks the branch that the transcript's newest ~last-prompt~ line names, and a running Claude writes that line only with its next prompt or at its exit. ~resumeSessionAt~ looks only inside that branch. Claude writes a fork's transcript only with its first prompt.
 - Found by a live check on 2026-11-18: under the SDK, Claude writes no transcript before the first prompt, and a resume of such a conversation fails with "No conversation found". So the adapter resumes only when the transcript is there, and else starts again under the same ID.
 - Found by the adapter's live pass on 2026-11-18: Claude refuses ~resumeDropsTurn~ when a turn from a task notification followed the prompt. A rewind writes nothing into the transcript until the next prompt. A prompt typed in the terminal also carries a human origin. Without a permission mode, an agent runs in ~default~, which asks. A question with several picks works.
@@ -371,6 +372,7 @@ From Pi 1.5.2's docs in its package (=docs/rpc.md=, =rpc-commands.md=, =json.md=
   - ~-e <file>~ loads an extension also with ~--no-extensions~.
   - Skills in =~/.agents/skills/= load whatever ~PI_CODING_AGENT_DIR~ says.
   - Without extensions and MCP, Pi answered its first request after about 0.3 s on storm.
+- Found by a live check on 2026-11-18: Pi's ~get_commands~ lists =/llama= and =/mcp= also without packages, so the completion offers them. Whether they work over RPC is not checked.
 - Found by the adapter's live runs on 2026-11-18: ~--session-id <id>~ starts a new session under that ID, and both session flags together fail. An extension that fails to load under ~-e~ ends Pi with code 1 before its first answer.
 - Found by the adapter's live runs on 2026-11-18: ~followUp~ or ~steer~ on an idle Pi starts a run. ~set_model~ resets the thinking level. A command of an extension that fails gives an ~extension_error~ before the ~prompt~'s answer.
 - ~pi~ on PATH is a Nix wrapper that sets ~NPM_CONFIG_PREFIX~ and ~PI_CODING_AGENT_DIR~. Pi took 2 to 10 s to start on agent-1.
@@ -754,7 +756,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
 - New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
 
-* Steps [51/70]
+* Steps [53/70]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -1221,7 +1223,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] Each feature once with a real Pi in a scratch folder.
 - [X] Pi's column of the new matrix, with the version.
 
-** Phase 6: the rest of the features [4/10]
+** Phase 6: the rest of the features [6/10]
 
 *** DONE S6.1 Fork, resume, rewind, and edit on the page [6/6]
 - Needs: S3.4, S2.6, S4.5, S5.4
@@ -1235,21 +1237,21 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] Edit writes its copy as today and sends ~switch~.
 - [X] A switch onto a conversation that another agent holds shows that agent's name. A start by a conversation's ID alone knows no config folder yet, so the check must compare the ID when the folder is missing.
 
-*** TODO S6.2 Model, effort, and permission mode on the page [0/2]
+*** DONE S6.2 Model, effort, and permission mode on the page [2/2]
 - Needs: S3.4, S2.6, S4.5, S5.4
-- Who:
-- Result:
+- Who: Claude worker cl-s62, 2026-11-18
+- Result: f21655e. The model switch sends the runner's ~set~. A palette command switches the permission mode of a Claude or Codex agent, and a row shows a tag for a mode that may ask. With this, no route calls Herdr for a runner agent. Each ran once live.
 - Features: F50, F51
-- [ ] The model switch sends ~set~.
-- [ ] A palette command switches the permission mode, and the row shows a mode that asks.
+- [X] The model switch sends ~set~.
+- [X] A palette command switches the permission mode, and the row shows a mode that asks.
 
-*** TODO S6.3 Commands in the prompt box [0/2]
+*** DONE S6.3 Commands in the prompt box [2/2]
 - Needs: S3.4, S2.6, S4.5, S5.4
-- Who:
-- Result:
+- Who: Claude worker cl-s62, 2026-11-18
+- Result: e034738. The tables of built-in commands mark each one as terminal-only, apart from Codex's =/compact=, and the completion leaves those out for a runner agent. A completed skill ran live through the dashboard for each harness.
 - Features: F37
-- [ ] The completion lists only commands that work without the terminal.
-- [ ] The tables of built-in commands in =src/server/programs.ts= name the others as terminal-only.
+- [X] The completion lists only commands that work without the terminal.
+- [X] The tables of built-in commands in =src/server/programs.ts= name the others as terminal-only.
 
 *** TODO S6.4 MCP forms [0/3]
 - Needs: S3.5, S2.6, S4.5
@@ -1466,6 +1468,7 @@ This phase runs with the fake harness, so it needs no adapter.
 
 * Log
 
+- [2026-11-18 Wed] :: The model and mode switch and the command completion are done. No route calls Herdr for a runner agent anymore.
 - [2026-11-18 Wed] :: Phase 3 is done. ~just smoke~ and ~just keys~ run on fake agents: 100 key checks pass, and 16 are skipped, 12 of them as gaps that S6.2, S6.3, and the new S6.10 close.
 - [2026-11-18 Wed] :: The import command is done and ran on a copy of storm's state.
 - [2026-11-18 Wed] :: Fork, the resume list, rewind, and edit go through the runner. Only the model switch still calls Herdr for a runner agent.
