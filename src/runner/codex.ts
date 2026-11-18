@@ -4,7 +4,7 @@
 // harness adapters", part "Codex", is the spec, and docs/runtime/E6.org holds
 // the protocol as Codex 0.169.1 speaks it.
 
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { Adapter, AdapterOptions, Prompt } from "./adapter.ts";
 import { lines } from "./fake.ts";
 import type { ToolCall } from "./record.ts";
@@ -43,6 +43,13 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
   let threadId = from?.conversation.value ?? "";
   /** The running turn, or null. */
   let turnId: string | null = null;
+  /**
+   * A compaction runs as a turn of its own, which is no turn of the agent:
+   * "asked" until it starts, then its turn's ID.
+   */
+  let compaction: string | null = null;
+  /** The model and effort of the next turn. */
+  let { model, effort } = options;
   /** Resolves the wait of stop() for the interrupted turn's end. */
   let turnEnded = () => {};
 
@@ -93,6 +100,7 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
         return;
       case "turn/started":
         turnId = params.turn.id;
+        if (compaction === "asked") compaction = turnId;
         onEvent({ type: "activity", activity: "working" });
         return;
       case "turn/completed": {
@@ -105,7 +113,12 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
             text: `the turn failed: ${turn.error?.message ?? "no reason given"}`,
           });
         }
-        onEvent({ type: "turn-end" });
+        if (turn.id === compaction) {
+          compaction = null;
+          onEvent({ type: "activity", activity: "idle" });
+        } else {
+          onEvent({ type: "turn-end" });
+        }
         return;
       }
       case "item/started": {
@@ -118,6 +131,17 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
           onEvent({ type: "call-end", harnessId: params.item.id });
         }
         return;
+      case "thread/tokenUsage/updated": {
+        const usage = params.tokenUsage;
+        if (typeof usage.modelContextWindow === "number") {
+          onEvent({
+            type: "context",
+            tokens: usage.last.totalTokens,
+            window: usage.modelContextWindow,
+          });
+        }
+        return;
+      }
       case "error":
       case "warning":
       case "configWarning":
@@ -179,17 +203,16 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
       capabilities: { experimentalApi: true },
     });
     send({ method: "initialized" });
-    // undefined leaves a field out of the JSON.
-    const model = options.model ?? undefined;
-    // The page reads the rollout itself, so a resume and a fork load no turns.
+    // The page reads the rollout itself, so a resume and a fork load no
+    // turns. An undefined model leaves the field out: Codex keeps its own.
     const opened = from
       ? await request(from.fork ? "thread/fork" : "thread/resume", {
           threadId: from.conversation.value,
           cwd,
-          model,
+          model: model ?? undefined,
           excludeTurns: true,
         })
-      : await request("thread/start", { cwd, model });
+      : await request("thread/start", { cwd, model: model ?? undefined });
     threadId = opened.thread.id;
   } catch (err) {
     child.kill("SIGKILL");
@@ -210,10 +233,41 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
   });
   onEvent({ type: "activity", activity: "idle" });
 
+  /**
+   * The input items of a prompt: its text, its images, and the skill that it
+   * names at its start with "$", as Codex's own prompt box takes it.
+   */
+  async function input(prompt: Prompt): Promise<object[]> {
+    const items: object[] = [{ type: "text", text: prompt.text }];
+    for (const path of prompt.images) {
+      items.push({ type: "localImage", path: resolve(cwd, path) });
+    }
+    const name = /^\$(\S+)/.exec(prompt.text)?.[1];
+    if (name) {
+      const { data } = await request("skills/list", { cwds: [cwd] });
+      const skill = data
+        .flatMap((entry: { skills: unknown[] }) => entry.skills)
+        .find(
+          (s: { name: string; enabled: boolean }) =>
+            s.name === name && s.enabled,
+        );
+      if (skill) items.push({ type: "skill", name, path: skill.path });
+    }
+    return items;
+  }
+
   async function startTurn(prompt: Prompt): Promise<void> {
+    const command = COMMANDS.get(prompt.text.trim());
+    if (command) {
+      compaction = "asked";
+      await request(command, { threadId });
+      return;
+    }
     const result = await request("turn/start", {
       threadId,
-      input: [{ type: "text", text: prompt.text }],
+      input: await input(prompt),
+      model: model ?? undefined,
+      effort: effort ?? undefined,
     });
     // Before turn/started, so that a steer right after finds the turn.
     turnId = result.turn.id;
@@ -221,16 +275,36 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
 
   return {
     prompt: startTurn,
-    steer: async () => {
-      throw new Error("the Codex adapter cannot steer yet");
+    async steer(prompt) {
+      if (turnId) {
+        try {
+          await request("turn/steer", {
+            threadId,
+            expectedTurnId: turnId,
+            input: await input(prompt),
+          });
+          return;
+        } catch (err) {
+          // The turn ended before the steer came.
+          if (!String(err).includes("no active turn to steer")) throw err;
+        }
+      }
+      // A steer that finds no turn starts one. Working before the turn's end
+      // comes in, so that the runner sends no queued prompt in between.
+      onEvent({ type: "activity", activity: "working" });
+      await startTurn(prompt);
     },
-    interrupt: async () => {
-      throw new Error("the Codex adapter cannot interrupt yet");
+    async interrupt() {
+      if (turnId) await request("turn/interrupt", { threadId, turnId });
     },
     answer: async () => {
       throw new Error("the Codex adapter answers no requests yet");
     },
-    set: async () => {},
+    async set(settings) {
+      // Codex takes both with each turn. The permission mode comes in S4.3.
+      if (settings.model !== undefined) model = settings.model;
+      if (settings.effort !== undefined) effort = settings.effort;
+    },
     rewind: async () => {
       throw new Error("the Codex adapter cannot rewind yet");
     },
@@ -255,6 +329,12 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
     },
   };
 }
+
+/**
+ * The commands that the adapter takes at the start of a prompt, with the
+ * app-server's call for each. Codex's protocol has no slash commands.
+ */
+const COMMANDS = new Map([["/compact", "thread/compact/start"]]);
 
 /** The tool call that an item of the thread runs, or null for other items. */
 // biome-ignore lint/suspicious/noExplicitAny: a ThreadItem of the app-server

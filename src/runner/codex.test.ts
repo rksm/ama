@@ -3,6 +3,7 @@
 
 import { expect, test } from "bun:test";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AdapterEvent, AdapterOptions } from "./adapter.ts";
 import { startCodex } from "./codex.ts";
 
@@ -38,10 +39,10 @@ async function replay(
     logs
       .filter((line) => line.startsWith("codex: in "))
       .map((line) => JSON.parse(line.slice("codex: in ".length)));
-  /** Waits for an event that fits. */
-  async function until(fits: (event: AdapterEvent) => boolean) {
+  /** Waits for the count-th event that fits, and returns it. */
+  async function until(fits: (event: AdapterEvent) => boolean, count = 1) {
     for (let i = 0; i < 200; i++) {
-      const event = events.find(fits);
+      const event = events.filter(fits)[count - 1];
       if (event) return event;
       await Bun.sleep(10);
     }
@@ -88,6 +89,7 @@ test("a new thread is named before the first prompt, and a turn ends", async () 
   expect(events.slice(2).map((e) => e.type)).toEqual([
     "activity",
     "activity",
+    "context",
     "turn-end",
   ]);
   expect(events[2]).toEqual({ type: "activity", activity: "working" });
@@ -181,5 +183,102 @@ test("a request of the app-server is declined with a note", async () => {
     id: 0,
     error: { message: "all-my-agents declines this request" },
   });
+  await adapter.stop();
+});
+
+test("a turn takes the images, the model, and the effort, and the context follows", async () => {
+  const { adapter, events, sent, until } = await replay("turn-inputs", {
+    model: "gpt-6-luna",
+    effort: "low",
+  });
+  expect(sent()[2].params).toMatchObject({ model: "gpt-6-luna" });
+  await adapter.prompt({ text: "What color?", images: ["blue.png"] });
+  await until((e) => e.type === "turn-end");
+  expect(sent()[3].params).toMatchObject({
+    input: [
+      { type: "text", text: "What color?" },
+      { type: "localImage", path: join(tmpdir(), "blue.png") },
+    ],
+    model: "gpt-6-luna",
+    effort: "low",
+  });
+  expect(events).toContainEqual({
+    type: "context",
+    tokens: 13700,
+    window: 258400,
+  });
+
+  // A changed setting goes with the next turn.
+  await adapter.set({ effort: "medium" });
+  await adapter.prompt({ text: "$say-word", images: [] });
+  await until((e) => e.type === "turn-end", 2);
+  expect(sent()[4].method).toBe("skills/list");
+  expect(sent()[5].params).toMatchObject({
+    input: [
+      { type: "text", text: "$say-word" },
+      {
+        type: "skill",
+        name: "say-word",
+        path: "/tmp/ama-exp/codex/codex-home/skills/say-word/SKILL.md",
+      },
+    ],
+    effort: "medium",
+  });
+});
+
+test("/compact compacts, and its turn is no turn of the agent", async () => {
+  const { adapter, events, sent, until } = await replay("turn-inputs");
+  await adapter.prompt({ text: "What color?", images: [] });
+  await until((e) => e.type === "turn-end");
+  await adapter.prompt({ text: "$say-word", images: [] });
+  await until((e) => e.type === "turn-end", 2);
+  const before = events.length;
+  await adapter.prompt({ text: "/compact", images: [] });
+  // The first idle is the start's.
+  await until((e) => e.type === "activity" && e.activity === "idle", 2);
+  expect(sent().at(-1).method).toBe("thread/compact/start");
+  expect(events.slice(before).map((e) => e.type)).not.toContain("turn-end");
+  await adapter.stop();
+});
+
+test("a steer goes into the running turn, and an interrupt ends it", async () => {
+  const { adapter, sent, until } = await replay("steer-interrupt");
+  await adapter.prompt({ text: "Run `sleep 6`.", images: [] });
+  await until((e) => e.type === "call-start");
+  await adapter.steer({ text: "Also add the word beta.", images: [] });
+  const turn = sent().find((m) => m.method === "turn/start");
+  expect(sent().at(-1)).toMatchObject({
+    method: "turn/steer",
+    params: {
+      threadId: turn.params.threadId,
+      expectedTurnId: "01a1ef03-06a0-7d01-83e6-0b7eaf20dce1",
+    },
+  });
+  await until((e) => e.type === "turn-end");
+
+  await adapter.prompt({ text: "Run `sleep 30`.", images: [] });
+  await until((e) => e.type === "call-start", 2);
+  await adapter.interrupt();
+  expect(sent().at(-1).method).toBe("turn/interrupt");
+  await until((e) => e.type === "turn-end", 2);
+  await adapter.stop();
+});
+
+// steer-after-end.jsonl joins two recorded turns with the refusal that Codex
+// gave a late steer in docs/runtime/E6/steer.jsonl: the turn ended just
+// before the steer came.
+test("a steer that finds no running turn starts one", async () => {
+  const { adapter, events, sent, until } = await replay("steer-after-end");
+  await adapter.prompt({ text: "Reply with the word one.", images: [] });
+  await until((e) => e.type === "context");
+  await adapter.steer({ text: "Reply with the word two.", images: [] });
+  expect(
+    sent()
+      .map((m) => m.method)
+      .slice(-2),
+  ).toEqual(["turn/steer", "turn/start"]);
+  const end = events.findIndex((e) => e.type === "turn-end");
+  expect(events[end + 1]).toEqual({ type: "activity", activity: "working" });
+  await until((e) => e.type === "turn-end", 2);
   await adapter.stop();
 });
