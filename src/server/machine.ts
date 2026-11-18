@@ -41,6 +41,16 @@ export interface MachineClient {
 /** SSH could not reach the machine, so no runner got the request. */
 export class Unreachable extends Error {}
 
+/** A machine command that failed, with what it printed before, such as the agents that a resume after a boot resumed. */
+export class CommandFailed extends Error {
+  constructor(
+    message: string,
+    readonly output: string,
+  ) {
+    super(message);
+  }
+}
+
 export interface MachineOptions {
   /** The first wait before the watch connects again. It doubles with each failure, up to MAX_RETRY_MS. */
   retryMs: number;
@@ -195,8 +205,9 @@ export function connectMachine(
         RUN_TIMEOUT_MS,
       );
       if (code !== 0) {
-        throw new Error(
+        throw new CommandFailed(
           stderr.trim() || `ama ${args.join(" ")} ended with the code ${code}`,
+          stdout,
         );
       }
       return stdout;

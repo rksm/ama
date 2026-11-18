@@ -24,6 +24,7 @@ import {
   type MachineEvent,
   Unreachable,
 } from "./machine.ts";
+import { resumeAfterBoot } from "./reboot.ts";
 
 const MAIN = new URL("../main.ts", import.meta.url).pathname;
 
@@ -268,4 +269,16 @@ test("run returns a command's output, and throws with its error", async () => {
   await expect(client.run(["agent", "wait", "nope"])).rejects.toThrow(
     "no agent nope",
   );
+});
+
+test("a resume after a boot that fails for one agent still names those that it resumed", async () => {
+  const line = JSON.stringify({ id: "a1" });
+  const target = await machine(
+    `echo '${line}'; echo "the agent a2 did not resume: gone" >&2; exit 1`,
+  );
+  const { client } = follow(target);
+  expect(await resumeAfterBoot(client, true)).toEqual({
+    resumed: ["a1"],
+    error: "the agent a2 did not resume: gone",
+  });
 });

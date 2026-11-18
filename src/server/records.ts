@@ -144,8 +144,11 @@ export function followMachine(
           void syncClosed();
           if (store.getConfig().resumeAfterRestart) {
             // The machine's marker lets one run per boot resume anything.
-            resumeAfterBoot(client, false).catch((err) =>
-              console.error(`resume-after-boot on ${target.label}: ${err}`),
+            const failed = (why: unknown) =>
+              console.error(`resume-after-boot on ${target.label}: ${why}`);
+            resumeAfterBoot(client, false).then(
+              ({ error }) => error && failed(error),
+              failed,
             );
           }
           return;

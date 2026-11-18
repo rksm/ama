@@ -11,22 +11,34 @@
 
 import type { Target } from "../herdr/client.ts";
 import type { AgentRecord } from "../runner/record.ts";
-import type { MachineClient } from "./machine.ts";
+import { CommandFailed, type MachineClient } from "./machine.ts";
 
-/** Runs the resume on the machine, and returns the IDs of the agents that it resumed. */
+/**
+ * Runs the resume on the machine, and returns the IDs of the agents that it
+ * resumed, and why some did not. The command fails when any agent did not
+ * resume, and still prints the others.
+ */
 export async function resumeAfterBoot(
   machine: MachineClient,
   force: boolean,
-): Promise<string[]> {
-  const output = await machine.run([
-    "agent",
-    "resume-after-boot",
-    ...(force ? ["--force"] : []),
-  ]);
-  return output
+): Promise<{ resumed: string[]; error: string | null }> {
+  let output: string;
+  let error: string | null = null;
+  try {
+    output = await machine.run([
+      "agent",
+      "resume-after-boot",
+      ...(force ? ["--force"] : []),
+    ]);
+  } catch (err) {
+    if (!(err instanceof CommandFailed)) throw err;
+    ({ output, message: error } = err);
+  }
+  const resumed = output
     .split("\n")
     .filter(Boolean)
     .map((line) => (JSON.parse(line) as AgentRecord).id);
+  return { resumed, error };
 }
 
 /** The palette's resume on every machine of runners at once. The caller has checked the request. */
@@ -41,7 +53,7 @@ export async function resumeAllRoute(
   const results = [];
   for (const { target, run } of runs) {
     try {
-      results.push({ label: target.label, resumed: await run, error: null });
+      results.push({ label: target.label, ...(await run) });
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err);
       results.push({ label: target.label, resumed: [], error });
