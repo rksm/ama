@@ -87,6 +87,7 @@ async function start(
     // The second stands for a profile's own argument.
     args: [FAKE_CLAUDE, "--profile-arg"],
     cwd: root,
+    dir: root,
     env: fakeEnv(file),
     from,
     model: "claude-haiku-5-5",

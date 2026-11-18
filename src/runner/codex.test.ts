@@ -20,6 +20,7 @@ async function replay(
   const logs: string[] = [];
   const adapter = await startCodex({
     command: process.execPath,
+    dir: tmpdir(),
     args: [
       REPLAY,
       new URL(`fixtures/codex/${recording}.jsonl`, import.meta.url).pathname,
