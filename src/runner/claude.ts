@@ -503,6 +503,8 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     // "next" reaches the model in the running turn, after its tool calls (E3).
     steer: (prompt) => live.send(prompt, "next"),
     interrupt: async () => {
+      // A stop also ends what a deny's reason would have gone on with.
+      reason = null;
       await live.q.interrupt();
     },
     answer: async (harnessId, answers) => {

@@ -622,6 +622,23 @@ test("a deny with a reason stops the turn, and the reason goes on in the same tu
   expect(count(events, "turn-end")).toBe(1);
 });
 
+test("a stop after a deny with a reason drops the reason", async () => {
+  const { adapter, events } = await start(
+    await recorded("permissions", [
+      [1, 1],
+      [29, 51],
+    ]),
+  );
+  await adapter.prompt(text("Run python3 -c 'print(7*8)'"));
+  const request = await until(() => lastRequest(events));
+  await adapter.answer(request.harnessId, [{ picks: [], text: "Stop." }]);
+  // Before the stopped turn's result comes.
+  void adapter.interrupt();
+  // The reason would have gone on in the turn, which then ended only after it.
+  await until(() => count(events, "turn-end") === 1);
+  expect(await prompts()).toHaveLength(1);
+});
+
 test("an interrupt takes a waiting request back, and a late answer finds it gone", async () => {
   const { adapter, events } = await start(
     await recorded("permissions", [
