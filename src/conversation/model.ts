@@ -5,7 +5,9 @@
 //
 // - Claude Code (2.1.316 and later): an `api-request` line for each request
 //   to the model, with the model and the effort it sent. So a switch shows
-//   only with the next request.
+//   only with the next request. A terminal's main thread marks its requests
+//   `repl_main_thread`, and an Agent SDK conversation's, such as a runner's,
+//   `sdk`.
 // - Codex (0.166): a `thread_settings_applied` event at the start of each
 //   turn and at each switch.
 // - Pi: `model_change` and `thinking_level_change` entries at the session's
@@ -42,7 +44,10 @@ const FORMATS: Record<
     lines: ['"type":"api-request"'],
     read(e) {
       // Requests from elsewhere, such as a subagent's, can use other models.
-      if (e.type !== "api-request" || e.querySource !== "repl_main_thread") {
+      if (
+        e.type !== "api-request" ||
+        (e.querySource !== "repl_main_thread" && e.querySource !== "sdk")
+      ) {
         return {};
       }
       const params = object(e.params);

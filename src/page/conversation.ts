@@ -327,7 +327,15 @@ async function markRead(needsFocus: boolean): Promise<void> {
   if (document.visibilityState !== "visible") return;
   if (needsFocus && !document.hasFocus()) return;
   marking = true;
-  const error = await act(machine, pane, "read");
+  // A runner's agent takes the turns that the page shows, so the mark never
+  // covers a turn that ended after them.
+  const runner = agent.herdr.runner;
+  const error = await act(
+    machine,
+    pane,
+    "read",
+    runner ? { turns: runner.turns } : {},
+  );
   marking = false;
   if (error) notice(`Marking the agent read failed: ${error}`);
 }

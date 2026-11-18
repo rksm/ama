@@ -115,6 +115,16 @@ async function get<T>(path: string): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+async function post(path: string, body: unknown): Promise<Response> {
+  if (!dashboard) throw new Error("no dashboard");
+  const url = new URL(path, dashboard.url);
+  return fetch(url, {
+    method: "POST",
+    headers: { origin: url.origin, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
 test("the dashboard shows a session's fake agents with their statuses, workspaces, and order", async () => {
   for (const [id, name] of [
     ["w1", "first"],
@@ -196,6 +206,22 @@ test("the dashboard shows a session's fake agents with their statuses, workspace
     ["box:working", "working", false, "first"],
     ["box:idle", "unsummarized", false, "second"],
   ]);
+
+  // The form's question comes from the record.
+  expect(target?.agents[1]?.question).toEqual(
+    blocked?.runner?.requests[0]?.question as never,
+  );
+
+  // The conversation page marks the turn that it shows read, and the
+  // overview marks it unread again, through the runner.
+  const status = async (id: string) =>
+    (await agents()).find((a) => a.herdr.pane_id === id)?.herdr.agent_status;
+  expect((await post("api/agents/box/unread/read", { turns: 1 })).status).toBe(
+    200,
+  );
+  await waitFor(async () => (await status("unread")) === "idle", "read");
+  expect((await post("api/agents/box/unread/unread", {})).status).toBe(200);
+  await waitFor(async () => (await status("unread")) === "done", "unread");
 
   // A closed agent leaves the open agents, and its workspace with it.
   await ama(["agent", "close", "idle"]);

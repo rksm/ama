@@ -37,6 +37,11 @@ export interface RunnerFields {
   notes: AgentRecord["notes"];
   /** What closed the agent, or null while it is open. */
   closed: AgentRecord["closed"];
+  /** The settings that the runner gave the harness. They win over the transcript's. */
+  model: string | null;
+  effort: string | null;
+  /** How full the context is, from the harness's own count. */
+  context: AgentRecord["context"];
 }
 
 /** Starts following the target's machine, and returns its client for the actions. */
@@ -134,6 +139,9 @@ export function agentOf(record: AgentRecord): HerdrAgent {
       profile: record.profile.name,
       notes: record.notes,
       closed: record.closed,
+      model: record.model,
+      effort: record.effort,
+      context: record.context,
     },
   };
 }

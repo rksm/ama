@@ -471,6 +471,38 @@ test("an agent without a transcript is summarized from its pane", async () => {
   expect(ai.inputs[0]).toMatchObject({ text: "screen of w1:p1", from: "pane" });
 });
 
+test("a runner's agent without a transcript gets no summary, and no pane read", async () => {
+  const runner = {
+    requests: [],
+    queue: [],
+    turns: 0,
+    readTurns: 0,
+    parent: null,
+    profile: "fake",
+    notes: [],
+    closed: null,
+    model: null,
+    effort: null,
+    context: null,
+  };
+  const { ai, refresher, store } = setup([agent("w1:p1", { runner })]);
+  ai.transcripts.set("w1:p1", {
+    lastActivity: null,
+    excerpt: null,
+    firstPrompt: null,
+    context: null,
+  });
+  refresher.refresh({
+    scope: "agent",
+    machine: "local",
+    paneId: "w1:p1",
+    force: true,
+  });
+  await settle(ai);
+  expect(ai.calls).toEqual(["transcript w1:p1"]);
+  expect(store.agent("local", "w1:p1")?.summary).toBeNull();
+});
+
 test("the summary gets the first prompt and the agent's terminal title", async () => {
   const { ai, refresher } = setup([
     agent("w1:p1", { terminal_title_stripped: "GmbH seat move" }),

@@ -21,6 +21,11 @@
 // whole turn, while the agent works through its tasks, so the tracker also
 // reads the tasks of each working Claude agent every TASKS_POLL_MS.
 //
+// A runner's agent has no screen and no Herdr status: its seq counts the
+// changes of its activity and requests, and its record names the requests,
+// the context, and the model and effort, which win over the transcript's
+// (state.ts). So the tracker reads only the transcript for it.
+//
 // It works from the store's changes, so it never sees hidden sub-agents.
 
 import { readTranscript, type Transcript } from "../ai/transcript.ts";
@@ -121,7 +126,8 @@ export function trackActivity(
       const time = lastActivity ? Date.parse(lastActivity) : changedAt;
       if (time !== null) store.addActivity(target.id, agent, time);
       store.setModelUse(target.id, agent, context, setting);
-      if (agent.agent_status === "blocked") {
+      // A runner's record holds its requests, so its screen stays unread.
+      if (agent.agent_status === "blocked" && !agent.runner) {
         const question = await ask(agent, target);
         store.setQuestion(target.id, agent, question);
         if (!question) askAgain(agent, target);

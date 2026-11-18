@@ -16,6 +16,7 @@ import type { Snippet } from "../view/snippets.ts";
 import { labelsOf } from "../view/view.ts";
 import type { ClosedList } from "./closed.ts";
 import { type Config, DEFAULT_CONFIG, ruleLabels } from "./config.ts";
+import type { RunnerFields } from "./records.ts";
 import type { Snippets } from "./snippets.ts";
 
 /**
@@ -138,9 +139,9 @@ export interface AgentView {
   ruleLabels: string[];
   /** The labels that the agent's summary gave it and that Robert did not take off. */
   aiLabels: string[];
-  /** The question that the blocked agent waits on, from its transcript or its screen. */
+  /** The question that the blocked agent waits on, from its transcript or its screen, or a runner's oldest request. */
   question: PendingQuestion | null;
-  /** How full the model's context was after its newest call, from its transcript. */
+  /** How full the model's context was after its newest call, from its transcript or a runner's record. */
   context: ContextUse | null;
   /** The model and effort that the agent's transcript names last, or null when it names neither. */
   model: ModelSetting | null;
@@ -916,9 +917,13 @@ export class Store {
       aiLabels: (summary?.summary.labels ?? []).filter(
         (l) => !this.removedLabels.get(key)?.includes(l),
       ),
-      question: this.questions.get(key)?.question ?? null,
-      context: this.contexts.get(key) ?? null,
-      model: this.models.get(key) ?? null,
+      ...(herdr.runner
+        ? runnerUse(herdr.runner, this.models.get(key))
+        : {
+            question: this.questions.get(key)?.question ?? null,
+            context: this.contexts.get(key) ?? null,
+            model: this.models.get(key) ?? null,
+          }),
       tasks: this.tasks.get(key) ?? null,
       cleanup: this.cleanups.get(key) ?? null,
       outdated: isOutdated(summary, lastActivity, herdr.state_change_seq),
@@ -1009,6 +1014,24 @@ function setOrDelete(
  * Copies the fields the dashboard uses. Leaving out fields that change often
  * but do not show, such as `revision` and `focused`, keeps quiet agents quiet.
  */
+/**
+ * A runner's agent: its oldest request, its context, and its model and
+ * effort come from the record. The transcript's model and effort fill in
+ * only what the record does not name.
+ */
+function runnerUse(
+  runner: RunnerFields,
+  transcript: ModelSetting | undefined,
+): Pick<AgentView, "question" | "context" | "model"> {
+  const model = runner.model ?? transcript?.model ?? null;
+  const effort = runner.effort ?? transcript?.effort ?? null;
+  return {
+    question: (runner.requests[0]?.question as PendingQuestion) ?? null,
+    context: runner.context,
+    model: model || effort ? { model, effort } : null,
+  };
+}
+
 function pickAgent(a: HerdrAgent): HerdrAgent {
   return {
     pane_id: a.pane_id,

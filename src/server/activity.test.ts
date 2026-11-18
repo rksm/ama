@@ -274,3 +274,39 @@ test("the tasks of a working Claude agent are read again while it works", async 
   expect(polls.filter((p) => p === "w1:p1").length).toBeGreaterThan(2);
   expect(store.agent("local", "w1:p1")?.tasks?.list[0]?.subject).toBe("Build");
 });
+
+test("a runner's agent takes its request, context, and model from its record, and its screen stays unread", async () => {
+  const { store, reads, asks, stop, snapshot } = setup();
+  const runner = (seq: number, requests: unknown[]) =>
+    agent("a1", {
+      agent_status: requests.length ? "blocked" : "idle",
+      state_change_seq: seq,
+      runner: {
+        requests: requests as never,
+        queue: [],
+        turns: 1,
+        readTurns: 1,
+        parent: null,
+        profile: "claude",
+        notes: [],
+        closed: null,
+        model: "claude-haiku-5-5",
+        effort: null,
+        context: { tokens: 1_000, window: 200_000 },
+      },
+    });
+  snapshot([runner(1, [{ id: "r1", question }])]);
+  await Bun.sleep(5);
+  stop();
+  expect(reads).toEqual(["a1"]);
+  expect(asks).toEqual([]);
+  const view = store.agent("local", "a1");
+  expect(view?.question).toEqual(question);
+  expect(view?.context).toEqual({ tokens: 1_000, window: 200_000 });
+  // The record's model wins, and the transcript names the effort.
+  expect(view?.model).toEqual({ model: "claude-haiku-5-5", effort: "high" });
+
+  // The question goes with the request.
+  snapshot([runner(2, [])]);
+  expect(store.agent("local", "a1")?.question).toBeNull();
+});

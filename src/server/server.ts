@@ -70,6 +70,7 @@ import {
 } from "./files.ts";
 import { forkAgent } from "./fork.ts";
 import { openLink } from "./links.ts";
+import type { MachineClient } from "./machine.ts";
 import { answerModels, switchModel } from "./models.ts";
 import { answerCommands, askProgram, type ProgramAsker } from "./programs.ts";
 import { sendPrompt } from "./prompt.ts";
@@ -82,6 +83,7 @@ import {
   UnknownTarget,
 } from "./refresh.ts";
 import { type ReplyWriter, recommendReply } from "./reply.ts";
+import { runnerRoute } from "./requests.ts";
 import { rewindAgent, stopAgent } from "./rewind.ts";
 import { loadSaved, savedFile, saver } from "./saved.ts";
 import {
@@ -179,10 +181,13 @@ export async function startDashboard(options: DashboardOptions) {
   // Listens before the first snapshot too, so it knows each agent's status.
   const stopAuto = startAutoSummaries(store, refresher);
   const cleaner = new Cleaner(store, herdr);
-  // The action routes still call Herdr, until S3.4 to S3.10 of RUNTIME.org
-  // move them onto these clients.
-  const machines = targets.map((target) =>
-    followMachine(target, store, { retryMs: 1_000 }),
+  // Most action routes still call Herdr, until the steps S3.4 to S3.10 of
+  // RUNTIME.org move them onto these clients (requests.ts).
+  const machines = new Map(
+    targets.map((target) => [
+      target.id,
+      followMachine(target, store, { retryMs: 1_000 }),
+    ]),
   );
   const server = serve({
     port,
@@ -191,6 +196,7 @@ export async function startDashboard(options: DashboardOptions) {
     refresher,
     targets,
     actions: herdr,
+    machines,
     cleaner,
     conversations: {
       ...transcripts,
@@ -215,7 +221,7 @@ export async function startDashboard(options: DashboardOptions) {
     url: server.url,
     /** Stops everything and waits for the files that are being saved. */
     async stop() {
-      for (const machine of machines) machine.stop();
+      for (const machine of machines.values()) machine.stop();
       stopAuto();
       refresher.stop();
       stopCopilot();
@@ -240,6 +246,8 @@ export interface ServeOptions {
   targets: herdr.Target[];
   /** The Herdr calls of the agent actions. */
   actions: ActionClient;
+  /** The machine clients by target ID, for the requests to runners (requests.ts). */
+  machines?: Map<string, MachineClient>;
   /** The pending close-and-cleanups. */
   cleaner: Cleaner;
   /** The transcript reads of the conversation routes. */
@@ -288,6 +296,7 @@ export function serve(options: ServeOptions): Server<undefined> {
   const list = options.listSessions ?? listSessions;
   const copilot = options.askCopilot ?? askSuggestions;
   const words = otherWords(store, targets, closed, conversations);
+  const machines = options.machines ?? new Map();
   const closedEntry = (
     req: Request & { params: { id: string; action?: string } },
     server: Server<undefined>,
@@ -321,7 +330,7 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         updateSettings(req, store),
-      "/api/agents/:machine/:pane/:action": (req, server) =>
+      "/api/agents/:machine/:pane/:action": async (req, server) =>
         checkHost(req, server.port, tailnet) ??
         (CONVERSATION_ACTIONS.has(req.params.action)
           ? handleConversationRequest(
@@ -332,14 +341,15 @@ export function serve(options: ServeOptions): Server<undefined> {
               targets,
               conversations,
             )
-          : handleAgentRequest(
+          : ((await runnerRoute(req, req.params, store, targets, machines)) ??
+            handleAgentRequest(
               req,
               req.params,
               store,
               targets,
               actions,
               cleaner,
-            )),
+            ))),
       "/api/agents/:machine/:pane/subagents/:id/:action": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         handleSubagentRequest(req, req.params, store, targets, conversations),

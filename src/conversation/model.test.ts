@@ -23,6 +23,26 @@ test("Claude's last request of the main thread names the model and effort", () =
   });
 });
 
+test("An Agent SDK conversation's requests name the model and effort too", () => {
+  // As in docs/runtime/E9/transcript-switches.jsonl.
+  const text = lines(
+    {
+      type: "api-request",
+      querySource: "sdk",
+      params: { model: "claude-haiku-5-5", output_config: { effort: "low" } },
+    },
+    {
+      type: "api-request",
+      querySource: "agent:builtin:general-purpose",
+      params: { model: "claude-opus-5-5" },
+    },
+  );
+  expect(modelSetting("claude", text)).toEqual({
+    model: "claude-haiku-5-5",
+    effort: "low",
+  });
+});
+
 test("A Claude request without an effort keeps the one before", () => {
   const text = lines(
     {

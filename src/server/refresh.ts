@@ -307,6 +307,8 @@ export class Refresher {
       const checked = current(first.herdr);
       if (!checked) return;
       if (!job.force && checked.summary && !checked.outdated) return;
+      // A runner's agent has no pane: without a transcript, it gets no summary.
+      if (!transcript.excerpt && checked.herdr.runner) return;
       const text =
         transcript.excerpt ?? (await client.readRecent(target, paneId));
       const view = current(first.herdr);

@@ -46,6 +46,10 @@ export async function recommendReply(
       target.ssh,
       req.signal,
     );
+    // A runner's agent has no pane to read instead.
+    if (!transcript.excerpt && agent.herdr.runner) {
+      return errorResponse(409, "the agent has no transcript yet");
+    }
     const text =
       transcript.excerpt ?? (await readRecentText(target, agent.herdr.pane_id));
     const summary = agent.summary?.summary;

@@ -166,6 +166,10 @@ export class Cleaner {
       p.target.ssh,
       signal,
     );
+    // A runner's agent has no pane to read instead.
+    if (!transcript.excerpt && view.herdr.runner) {
+      throw new Error("the agent has no transcript yet");
+    }
     const text =
       transcript.excerpt ?? (await this.client.readRecent(p.target, p.pane));
     const state = await this.client.classifyCleanup(
