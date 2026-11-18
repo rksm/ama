@@ -751,7 +751,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
 - New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
 
-* Steps [49/69]
+* Steps [50/69]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -1304,7 +1304,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] The watch says which record it could not read, and the page shows it, instead of leaving the agent out without a word.
 - [X] The row and the machine show what is too old.
 
-** Phase 7: the cutover [1/9]
+** Phase 7: the cutover [2/9]
 
 *** TODO S7.1 Port what main added [0/2]
 - Needs: phases 2 to 6
@@ -1322,16 +1322,16 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] Rewrite ~herdr-overview~ and ~cleanup~. Retire the ~herdr~ skill or mark it as old.
 - [X] Run each delegation skill once in a test session.
 
-*** TODO S7.3 The import and the config [0/5]
+*** DONE S7.3 The import and the config [5/5]
 - Needs: S3.9
-- Who:
-- Result:
+- Who: Claude worker cl-s73, 2026-11-18
+- Result: On ~runtime-p7a~, merged. ~ama import-herdr~ reads a Herdr session and the dashboard's state folder, keeps a backup, and writes closed records, workspace files, and the moved state. ~ama import-herdr config~ prints the converted =config.yaml=. On a copy of storm's state with storm's live snapshot it wrote 93 agents and 31 workspaces and moved 69 summaries, the labels, and 9 silences. A dry run wrote nothing, and a second run changed nothing. Only 3 of 25 sub-agent tabs got a parent, since the others sit in workspaces with several main agents. No imported agent was resumed, since each needs a real harness.
 - Features: F93
-- [ ] A one-time command reads a Herdr session and the dashboard's state folder, and keeps a backup of that folder.
-- [ ] It writes a closed record for each Herdr agent with a conversation, with its name, folder, workspace, and parent. It moves the agent's summary, labels, silence, and status to the new ID, and the workspace's labels and summary line to the new workspace.
-- [ ] It converts =config.yaml=: ~agent-commands~ becomes ~profiles~, and Herdr's machine list becomes ~machines~. Robert's file lives in his dotfiles, so show him the diff.
-- [ ] A dry run prints what it would write. A second run changes nothing.
-- [ ] Test it on a copy of storm's state. The closed list from before the cutover stays in each dashboard.
+- [X] A one-time command reads a Herdr session and the dashboard's state folder, and keeps a backup of that folder.
+- [X] It writes a closed record for each Herdr agent with a conversation, with its name, folder, workspace, and parent. It moves the agent's summary, labels, silence, and status to the new ID, and the workspace's labels and summary line to the new workspace.
+- [X] It converts =config.yaml=: ~agent-commands~ becomes ~profiles~, and Herdr's machine list becomes ~machines~. Robert's file lives in his dotfiles, so show him the diff.
+- [X] A dry run prints what it would write. A second run changes nothing.
+- [X] Test it on a copy of storm's state. The closed list from before the cutover stays in each dashboard.
 
 *** TODO S7.4 The full live pass [0/2]
 - Needs: S7.1
@@ -1376,7 +1376,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - [ ] The change in =/etc/nixos= for storm, agent-1, and tuxedo. Show Robert the diff.
 - [ ] Take Herdr's hooks out of the harness configs, and the Pi extension =herdr-blocked.ts=.
 
-*** TODO S7.9 The cutover day [0/7]
+*** TODO S7.9 The cutover day [0/9]
 - Needs: S7.2, S7.3, S7.7, S7.8
 - Who:
 - Result:
@@ -1384,7 +1384,9 @@ This phase runs with the fake harness, so it needs no adapter.
 - [ ] Merge ~main~ one last time, and run every check.
 - [ ] Robert says to merge. Merge ~runtime~ into ~main~.
 - [ ] Put ~ama~ on the PATH of every machine. Then Robert merges the branch ~ama~ of the skills repo, which makes the new skills live at once.
-- [ ] Run the import on each machine. Robert closes the agents in Herdr.
+- [ ] Stop the old dashboard on each machine first. It would save its own state over the import's moves, and it would add a second closed entry for each agent that Robert then closes in Herdr.
+- [ ] Run ~ama import-herdr --dry-run~ and then the import on each machine, with the session of that machine and the state folder of each dashboard. Put the output of ~ama import-herdr config~ into Robert's config file in his dotfiles.
+- [ ] Robert closes the agents in Herdr.
 - [ ] Robert says to deploy. Deploy storm, agent-1, and tuxedo.
 - [ ] Resume the agents that Robert wants, and watch a day of real use.
 
@@ -1439,6 +1441,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - How long a closed agent's folder stays. Today's closed list keeps 365 days.
 - Whether the GitHub repo gets the new name (S7.5).
 - Whether "close" should also close an agent's sub-agents, now that the parent is a field.
+- The import gives a sub-agent a parent only when its workspace has one main agent: 3 of 25 on storm. The others show as closed agents of their own.
 - Which session a shell outside any agent uses. Without ~AMA_SESSION~ it is ~default~, while a dashboard follows the session that its ~--session~ names, such as ~storm~. So Robert's shells need ~AMA_SESSION~, or the dashboards follow ~default~.
 - Flags for one start only, such as Codex's ~--search~. Today a flag needs a profile of its own in =config.yaml=.
 - Whether a worker on another machine should get its caller as parent. The variables do not cross machines, so today it has none, and the "Show sub-agents" switch does not hide it.
@@ -1450,6 +1453,7 @@ This phase runs with the fake harness, so it needs no adapter.
 
 * Log
 
+- [2026-11-18 Wed] :: The import command is done and ran on a copy of storm's state.
 - [2026-11-18 Wed] :: Fork, the resume list, rewind, and edit go through the runner. Only the model switch still calls Herdr for a runner agent.
 - [2026-11-18 Wed] :: The reboot handling and the version checks are done.
 - [2026-11-18 Wed] :: A fresh worker reviewed =src/runner/= and found two high and six medium bugs. All but one small finding are fixed, each with a test. The review is =docs/runtime/review-runner.org=.
