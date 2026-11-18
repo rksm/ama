@@ -826,7 +826,7 @@ Storage:
 The page:
 - Entries show newest first, grouped by the day they closed: "Today", "Yesterday", then dates such as "Fri 30 Oct".
 - Each entry shows the close time and how the agent left, the machine, the workspace, the tab, the agent program and name, the terminal title, the cwd, its labels, and the session reference. Its summary shows as on the overview: work, status, next, and links, with the summary's age and the outdated mark. The entry also shows the last activity.
-- A search box and a machine select filter the list. They use the overview's parameter names, ~search~ and ~machine~, also in the page's URL. The search ignores case and matches the work, the next step, the terminal title, the name, the workspace, the tab, the cwd, and the labels.
+- A search box and a machine select filter the list. They use the overview's parameter names, ~search~ and ~machine~, also in the page's URL. The search ignores case and matches the work, the next step, the terminal title, the name, the workspace, the tab, the cwd, the session ID or file, and the labels.
 - The server sends the newest 100 matches. A "Load older" button fetches the next 100.
 - The page does not update live. New entries show after a reload.
 - Each entry has four actions:

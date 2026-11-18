@@ -205,6 +205,7 @@ function searchText(e: ClosedEntry): string {
     e.workspaceLabel,
     e.tabLabel,
     e.herdr.cwd,
+    e.herdr.agent_session?.value,
     ...e.labels,
   ]
     .join(" ")

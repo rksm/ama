@@ -174,7 +174,10 @@ test("the query filters by machine and by search text, newest first", () => {
   );
   const plain = entry(
     { workspaceLabel: null, labels: ["in-review"] },
-    { cwd: undefined },
+    {
+      cwd: undefined,
+      agent_session: session("claude", "d46944e9-b154-49c0-bfb1-83d9cbc3f998"),
+    },
   );
   const list = new ClosedList([plain, remote, work]);
   const ids = (target: string | null, search: string) =>
@@ -190,11 +193,13 @@ test("the query filters by machine and by search text, newest first", () => {
     "[review]",
     "projects/demo",
     "in-rev",
+    "d46944e9-b154-49c0-bfb1-83d9cbc3f998",
   ]) {
     expect([search, ids(null, search).length > 0]).toEqual([search, true]);
   }
   expect(ids(null, "  merge  ")).toEqual([work.id]);
   expect(ids("local", "blake")).toEqual([]);
+  expect(ids(null, "D46944E9")).toEqual([plain.id]);
 });
 
 test("a rename and a remove change the labels of the entries that have the label", () => {
