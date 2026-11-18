@@ -7,10 +7,14 @@ import { parseArgs } from "node:util";
 import { COMMANDS, runCli, USAGE } from "./cli.ts";
 import { errorMessage } from "./herdr/client.ts";
 import { localTarget, savedMachineTargets } from "./herdr/targets.ts";
+import { runCommand } from "./runner/runner.ts";
 import type { Tailnet } from "./server/checks.ts";
 import { startDashboard } from "./server/server.ts";
 
 const args = process.argv.slice(2);
+if (args[0] === "run") {
+  process.exit(await runCommand(args.slice(1), process.env));
+}
 if (COMMANDS.some((command) => command === args[0])) {
   process.exit(await runCli(args, process.env));
 }

@@ -20,9 +20,7 @@ export interface SessionPaths {
 
 export function sessionPaths(session: string, env: Env): SessionPaths {
   checkName("session name", session);
-  const state =
-    env.AMA_STATE_DIR || join(homedir(), ".local", "state", "all-my-agents");
-  const dir = join(state, "sessions", session);
+  const dir = join(sessionsDir(env), session);
   return {
     agents: join(dir, "agents"),
     workspaces: join(dir, "workspaces"),
@@ -38,6 +36,13 @@ export function agentDir(paths: SessionPaths, id: string): string {
 export function socketFile(paths: SessionPaths, id: string): string {
   checkName("agent ID", id);
   return join(paths.sockets, `${id}.sock`);
+}
+
+/** The folder of all sessions on this machine, one folder per session. */
+export function sessionsDir(env: Env): string {
+  const state =
+    env.AMA_STATE_DIR || join(homedir(), ".local", "state", "all-my-agents");
+  return join(state, "sessions");
 }
 
 function runtimeDir(env: Env): string {

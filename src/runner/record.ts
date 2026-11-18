@@ -93,6 +93,14 @@ export interface Conversation extends AgentSession {
   configDir: string;
 }
 
+/**
+ * A request's question, which the page's form shows. The fake harness of the
+ * tests asks too, so its agent can be "fake" besides the three harnesses.
+ */
+export type RequestQuestion = Omit<PendingQuestion, "agent"> & {
+  agent: PendingQuestion["agent"] | "fake";
+};
+
 const REQUEST_KINDS = ["choice", "permission", "plan", "form"] as const;
 
 export interface AgentRequest {
@@ -100,7 +108,7 @@ export interface AgentRequest {
   kind: (typeof REQUEST_KINDS)[number];
   /** The harness's own ID of the request. */
   harnessId: string;
-  question: PendingQuestion;
+  question: RequestQuestion;
   /** When the harness ends the request by itself, or null. */
   endsAt: number | null;
 }
@@ -141,6 +149,23 @@ export interface Closed {
   at: number;
   by: (typeof CLOSED_BY)[number];
   reason: string;
+  /** Whether a turn ran when the harness ended. */
+  turn: boolean;
+  /**
+   * The tool call that ran then, or null, also when the turn waited on
+   * Robert. Only the record can name it: Claude's transcript can miss it,
+   * and Codex's page does not show it (docs/runtime/E4.org).
+   */
+  call: ToolCall | null;
+}
+
+/** A tool call of the harness, from the adapter's events. */
+export interface ToolCall {
+  tool: string;
+  /** A short title, such as the command that runs. */
+  title: string;
+  /** The harness's own ID of the call. */
+  harnessId: string;
 }
 
 const RECORD = "agent.json";
@@ -208,6 +233,7 @@ const isText: Check = (v) => typeof v === "string";
 const isCount: Check = (v) => Number.isInteger(v) && (v as number) >= 0;
 // A time in ms since the epoch.
 const isTime: Check = (v) => Number.isInteger(v);
+const isFlag: Check = (v) => typeof v === "boolean";
 const isNumber: Check = (v) => typeof v === "number" && Number.isFinite(v);
 const orNull =
   (check: Check): Check =>
@@ -290,6 +316,10 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
       at: isTime,
       by: isOneOf(CLOSED_BY),
       reason: isText,
+      turn: isFlag,
+      call: orNull(
+        hasFields({ tool: isText, title: isText, harnessId: isText }),
+      ),
     }),
   ),
 };
