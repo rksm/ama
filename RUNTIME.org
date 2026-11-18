@@ -485,7 +485,7 @@ The runner is a mode of the same executable. So one package brings the dashboard
 - ~requests~: the pending requests. Each has an ID, its kind, the harness's own ID, the question in the shape of ~PendingQuestion~ (=src/conversation/question.ts=), and the time it ends, if it has one.
 - ~turns~ and ~readTurns~: how many turns ended, and up to which one somebody saw them.
 - ~seq~: a counter that grows with each change of activity or requests. It takes the place of Herdr's ~state_change_seq~ and survives a restart.
-- ~queue~: the prompts that wait for the turn's end.
+- ~queue~: the prompts that wait for the turn's end. A prompt that an earlier runner left there is held: no runner sends it, and the page offers it for the prompt box.
 - ~handled~: the IDs and answers of the newest requests that changed something, with their times.
 - ~context~: the tokens in use and the window.
 - ~notes~: what Robert should know, such as a request that the runner declined.
@@ -548,6 +548,8 @@ Rules for all of them:
 - A request that changes something carries an ID and the time it was made. The page makes the ID for a send and keeps it for its retry. The runner keeps the newest IDs with their answers in the record. A request that comes again gets the first answer and runs once, also after a restart of the runner. The runner refuses a request older than ten minutes.
 - ~switch~ and ~rewind~ name the conversation that they were made for. The runner refuses them when the agent has another conversation by then, when a turn runs, or when the queue holds a prompt.
 - The runner refuses a request with a field or a name that it does not know, with ~unknown_request~. The dashboard then offers Restart.
+- The other refusals are ~bad_request~, ~too_old~, ~busy~ for a turn that runs, ~queued~ for a queue that holds a prompt, ~conversation_changed~, ~held~, ~prompt_gone~, and ~request_gone~.
+- A rewind writes its answer after the harness has rewound. If the runner dies in between, a repeat rewinds again to the same prompt, which changes nothing.
 
 ** The harness adapters
 
