@@ -157,7 +157,7 @@ const RESTART_WAIT_MS = 5_000;
 const LOG_LINES = 100;
 /** The folder in an agent's folder for the files of its prompts, which go with the agent. */
 const FILES = "files";
-const FILE_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$/;
+const FILE_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
 
 /** Bad arguments, which exit with 2. */
 class UsageError extends Error {}
@@ -285,7 +285,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
     noPositionals(extra);
     if (!FILE_NAME.test(name)) {
       throw new UsageError(
-        "a file's name has up to 100 letters, digits, dots, dashes, and underscores, and starts with no dot",
+        "a file's name has up to 100 letters, digits, dots, dashes, and underscores, and starts with no dot or dash",
       );
     }
     const dir = agentDir(paths, id);

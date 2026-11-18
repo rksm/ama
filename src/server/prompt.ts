@@ -257,15 +257,16 @@ function dataBytes(url: unknown): Buffer | null {
 /**
  * A file's name that is safe in a path and in a shell word: its last part,
  * with each character other than a letter, a digit, a dot, a dash, or an
- * underscore as an underscore, without leading dots, and at most 100
- * characters. The agent sees it in the file's path.
+ * underscore as an underscore, at most 100 characters, and without
+ * leading dots or dashes, which a shell word would read as an option. The
+ * agent sees it in the file's path.
  */
 export function fileName(name: string): string {
   const last = name.split(/[\\/]/).pop() ?? "";
   const safe = last
     .replace(/[^A-Za-z0-9._-]/g, "_")
-    .replace(/^\.+/, "")
-    .slice(-100);
+    .slice(-100)
+    .replace(/^[.-]+/, "");
   return safe || "file";
 }
 

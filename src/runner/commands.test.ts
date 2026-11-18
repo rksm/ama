@@ -326,6 +326,7 @@ test("save keeps a file in the agent's folder, and a prompt takes it as an image
   const prompt = await ama(["agent", "prompt", id, "--image", file, "look"]);
   expect(prompt.json()).toEqual({ ok: true });
   expect((await ama(["agent", "save", id, ".profile"])).code).toBe(2);
+  expect((await ama(["agent", "save", id, "--", "-notes.txt"])).code).toBe(2);
   expect((await ama(["agent", "save", id, "a/b"])).code).toBe(2);
   expect((await ama(["agent", "save", "a2", "a.txt"])).stderr).toContain(
     "no agent a2",

@@ -220,6 +220,9 @@ test("a file's name keeps its last part, with safe characters only", () => {
   expect(fileName("..")).toBe("file");
   expect(fileName("")).toBe("file");
   expect(fileName(`${"x".repeat(200)}.csv`)).toHaveLength(100);
+  // ama agent save would read a leading dash as an option.
+  expect(fileName("-notes.txt")).toBe("notes.txt");
+  expect(fileName(`${"x".repeat(50)}-.${"y".repeat(98)}`)).toBe("y".repeat(98));
 });
 
 test("a blocked agent gets no images: the paths would go into its dialog", async () => {
