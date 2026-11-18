@@ -28,6 +28,7 @@ import {
   type Effort,
 } from "../ai/summary.ts";
 import type { ModelSetting } from "../conversation/model.ts";
+import { CONFIG_VARIABLES } from "../conversation/read.ts";
 import {
   type CompletionSettings,
   DEFAULT_COMPLETION,
@@ -795,13 +796,26 @@ function parseProfiles(value: unknown, problems: string[]): Config["profiles"] {
             `${where}.args must be a list of words, such as [--verbose], or []`,
           );
       } else if (key === "env") {
-        const vars = v !== null && typeof v === "object" && !Array.isArray(v);
-        if (vars && Object.values(v).every((text) => typeof text === "string"))
-          profile.env = v as Record<string, string>;
-        else
+        const env =
+          v !== null &&
+          typeof v === "object" &&
+          !Array.isArray(v) &&
+          Object.values(v).every((text) => typeof text === "string")
+            ? (v as Record<string, string>)
+            : null;
+        // Every reader takes the config folder as it is, and no shell
+        // expands a "~" in it.
+        const variable = CONFIG_VARIABLES[profile.harness] ?? "";
+        const folder = env?.[variable];
+        if (!env)
           problems.push(
-            `${where}.env must map variables to text, such as {CLAUDE_CONFIG_DIR: ~/.claude-work}, or {}`,
+            `${where}.env must map variables to text, such as {CLAUDE_CONFIG_DIR: /home/me/.claude-work}, or {}`,
           );
+        else if (folder !== undefined && !folder.startsWith("/"))
+          problems.push(
+            `${where}.env.${variable} must be an absolute path, such as /home/me/.claude-work`,
+          );
+        else profile.env = env;
       } else if (key === "permission-mode") {
         if (v === null || (typeof v === "string" && /^\S+$/.test(v)))
           profile.permissionMode = v;

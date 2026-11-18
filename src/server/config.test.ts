@@ -478,6 +478,10 @@ test("profiles replace the defaults of their names, and take the rest from their
     ["claude: {args: --x}", "profiles.claude.args must be a list of words"],
     ["claude: {env: {A: 1}}", "profiles.claude.env must map variables to text"],
     [
+      "claude: {env: {CLAUDE_CONFIG_DIR: ~/.claude-work}}",
+      "profiles.claude.env.CLAUDE_CONFIG_DIR must be an absolute path",
+    ],
+    [
       "claude: {permission-mode: [x]}",
       "profiles.claude.permission-mode must be one word",
     ],
