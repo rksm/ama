@@ -365,6 +365,28 @@ test("a stop during a turn interrupts the turn, then ends Claude's input", async
   expect(events.at(-1)).toEqual({ type: "exit", code: 0, signal: null });
 });
 
+test("a task notification starts a turn without a prompt", async () => {
+  const { adapter, events } = await start(
+    await recorded("notification", [[1, 35]]),
+  );
+  await adapter.prompt(text("Remember the word ALPHA. Reply with ok only."));
+  await until(() => count(events, "turn-end") === 1);
+  await adapter.prompt(text("Run `sleep 3; echo hi` in the background …"));
+  // The prompt's turn, and the turn of the task's notification.
+  await until(() => count(events, "turn-end") === 3);
+  expect(
+    events
+      .filter((e) => e.type === "activity" || e.type === "turn-end")
+      .slice(-4),
+  ).toEqual([
+    { type: "activity", activity: "working" },
+    { type: "turn-end" },
+    { type: "activity", activity: "working" },
+    { type: "turn-end" },
+  ]);
+  expect(await prompts()).toHaveLength(2);
+});
+
 test("a Claude that dies reports its signal after its last message, and takes no prompt", async () => {
   const { adapter, events } = await start(
     await lines([[1, 7]], { type: "fake_exit", signal: "SIGKILL" }),
