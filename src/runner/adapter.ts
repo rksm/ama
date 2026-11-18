@@ -21,6 +21,8 @@ export interface AdapterOptions {
   args: string[];
   cwd: string;
   env: Record<string, string>;
+  /** The agent's folder on the machine, for the adapter's files, such as Pi's extension. */
+  dir: string;
   /**
    * The conversation to continue, or to fork into a new one, or null for a
    * new conversation. The adapter names a new one, when its harness lets it,

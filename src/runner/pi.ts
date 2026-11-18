@@ -4,16 +4,48 @@
 // holds the protocol's facts.
 
 import { existsSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import type { Adapter, AdapterOptions, Prompt } from "./adapter.ts";
+import type { Answer } from "../server/answer.ts";
+import type {
+  Adapter,
+  AdapterOptions,
+  HarnessRequest,
+  Prompt,
+  Settings,
+} from "./adapter.ts";
 
 type Line = Record<string, unknown>;
 
+/**
+ * The package's own Pi extension. The runner writes it into the agent's
+ * folder at each start and loads it with -e, which works also with
+ * --no-extensions (E7), from a compiled executable as from `bun run`. Its
+ * command goes back to before a prompt in the same session file: Pi moves
+ * the session's leaf to the prompt's parent, and the label line keeps that
+ * across a restart (E7).
+ */
+const EXTENSION = `export default function (pi) {
+  pi.registerCommand("ama-rewind", {
+    description: "Go back to before a prompt, given by its entry ID (all-my-agents)",
+    handler: async (args, ctx) => {
+      const result = await ctx.navigateTree(args.trim(), { summarize: false, label: "ama-rewind" });
+      if (result.cancelled) throw new Error("an extension cancelled the rewind");
+    },
+  });
+}
+`;
+
+/** The dialogs of an extension that wait for an answer (rpc-extension-ui.md). */
+const DIALOGS = ["select", "confirm", "input", "editor"];
+
 export async function startPi(options: AdapterOptions): Promise<Adapter> {
   const { onEvent, log } = options;
+  const extension = join(options.dir, "pi-extension.ts");
+  await writeFile(extension, EXTENSION);
   const child = Bun.spawn(
-    [options.command, ...options.args, ...piArgs(options)],
+    [options.command, ...options.args, ...piArgs(options, extension)],
     {
       cwd: options.cwd,
       env: options.env,
@@ -35,6 +67,14 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
   let exited = false;
   /** Between agent_start and agent_settled. */
   let running = false;
+  let thinking = options.effort;
+  /** The dialogs that wait for an answer, by Pi's ID. */
+  const dialogs = new Map<
+    string,
+    { method: string; options: string[]; timer?: Timer }
+  >();
+  /** The error of the newest /ama-rewind. */
+  let rewindError: string | null = null;
 
   async function write(line: Line): Promise<void> {
     if (exited) throw new Error("pi has ended");
@@ -80,8 +120,114 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
     if (!line.success) {
       onEvent({ type: "note", text: `Pi refused a prompt: ${line.error}` });
     }
-    // No run started, so the runner must not wait for its end.
-    if (!running) onEvent({ type: "activity", activity: "idle" });
+    // No run started, so the runner must not wait for its end. Pi does not
+    // say when a dialog goes away, but the command that asked has ended.
+    if (!running) {
+      dropDialogs();
+      onEvent({ type: "activity", activity: "idle" });
+    }
+  }
+
+  /** A dialog of an extension becomes a request, with the time it ends. */
+  function onDialog(line: Line) {
+    const id = String(line.id);
+    const method = String(line.method);
+    if (method === "notify") return log(`pi notes: ${line.message}`);
+    // setStatus, setWidget, setTitle, and set_editor_text have no place here.
+    if (!DIALOGS.includes(method)) return;
+    const choices =
+      method === "select"
+        ? (line.options as string[])
+        : method === "confirm"
+          ? ["Yes", "No"]
+          : [];
+    const timeout = typeof line.timeout === "number" ? line.timeout : null;
+    dialogs.set(id, {
+      method,
+      options: choices,
+      // Pi answers by itself then, and says nothing (E7).
+      timer: timeout === null ? undefined : setTimeout(dropDialog, timeout, id),
+    });
+    const text = [line.title, line.message, line.prefill]
+      .filter((part) => typeof part === "string" && part)
+      .join("\n\n");
+    const request: HarnessRequest = {
+      kind: choices.length > 0 ? "choice" : "form",
+      harnessId: id,
+      question: {
+        agent: "pi",
+        tool: method,
+        callId: id,
+        questions: [
+          {
+            id,
+            header: "",
+            question: text,
+            options: choices.map((label) => ({
+              label,
+              description: "",
+              preview: "",
+            })),
+            multiSelect: false,
+            other: choices.length === 0,
+          },
+        ],
+      },
+      endsAt: timeout === null ? null : Date.now() + timeout,
+    };
+    onEvent({ type: "request", request });
+  }
+
+  function dropDialog(id: string) {
+    const dialog = dialogs.get(id);
+    if (!dialog) return;
+    clearTimeout(dialog.timer);
+    dialogs.delete(id);
+    onEvent({ type: "request-gone", harnessId: id });
+  }
+
+  function dropDialogs() {
+    for (const id of [...dialogs.keys()]) dropDialog(id);
+  }
+
+  async function answer(id: string, answers: Answer[]) {
+    const dialog = dialogs.get(id);
+    if (!dialog) return;
+    clearTimeout(dialog.timer);
+    dialogs.delete(id);
+    const pick = answers[0]?.picks[0];
+    let response: Line;
+    if (dialog.method === "confirm") {
+      response =
+        pick === undefined ? { cancelled: true } : { confirmed: pick === 0 };
+    } else if (dialog.options.length === 0) {
+      response = { value: answers[0]?.text ?? "" };
+    } else {
+      const option = pick === undefined ? undefined : dialog.options[pick];
+      response = option === undefined ? { cancelled: true } : { value: option };
+    }
+    await write({ type: "extension_ui_response", id, ...response });
+  }
+
+  /** Asks Pi how full the context is. */
+  async function readContext() {
+    try {
+      const stats = await call("get_session_stats");
+      const usage = stats.contextUsage as Line | undefined;
+      // The tokens are null right after a compaction.
+      if (
+        typeof usage?.tokens === "number" &&
+        typeof usage.contextWindow === "number"
+      ) {
+        onEvent({
+          type: "context",
+          tokens: usage.tokens,
+          window: usage.contextWindow,
+        });
+      }
+    } catch (err) {
+      log(`cannot read Pi's context: ${message(err)}`);
+    }
   }
 
   function onLine(line: Line) {
@@ -102,7 +248,14 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
       // agent_end can be followed by retries, steers, and follow-ups.
       case "agent_settled":
         running = false;
-        return onEvent({ type: "turn-end" });
+        dropDialogs();
+        onEvent({ type: "turn-end" });
+        return void readContext();
+      case "extension_ui_request":
+        return onDialog(line);
+      case "thinking_level_changed":
+        thinking = String(line.level);
+        return onEvent({ type: "settings", settings: { effort: thinking } });
       case "tool_execution_start":
         return onEvent({
           type: "call-start",
@@ -118,6 +271,9 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
           harnessId: String(line.toolCallId),
         });
       case "extension_error":
+        if (line.extensionPath === "command:ama-rewind") {
+          rewindError = String(line.error);
+        }
         return log(`pi: ${line.extensionPath}: ${line.error}`);
     }
   }
@@ -166,7 +322,18 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
       configDir,
     },
   });
+  // What Pi runs with, such as "low" for "off" on a model without "off".
+  const model = state.model as Line | undefined;
+  thinking = String(state.thinkingLevel);
+  onEvent({
+    type: "settings",
+    settings: {
+      ...(model && { model: `${model.provider}/${model.id}` }),
+      effort: thinking,
+    },
+  });
   onEvent({ type: "activity", activity: "idle" });
+  void readContext();
   // The exit comes after the last event.
   void ended.then(() =>
     onEvent({
@@ -196,10 +363,33 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
     prompt: (prompt) => sendPrompt(prompt, "followUp"),
     steer: (prompt) => sendPrompt(prompt, "steer"),
     interrupt,
-    answer: async () => {},
-    set: async () => {},
-    rewind: async () => {
-      throw new Error("Pi cannot rewind yet");
+    answer,
+    set: async ({ model, effort, permissionMode }: Settings) => {
+      if (permissionMode) throw new Error("Pi has no permission modes");
+      // A new model resets the thinking level, so it goes in again.
+      const level = effort ?? (model ? thinking : null);
+      if (model) {
+        const slash = model.indexOf("/");
+        if (slash < 1) throw new Error(`a Pi model is provider/ID: ${model}`);
+        await call("set_model", {
+          provider: model.slice(0, slash),
+          modelId: model.slice(slash + 1),
+        });
+      }
+      if (level) await call("set_thinking_level", { level });
+    },
+    rewind: async (promptId, files) => {
+      if (files) throw new Error("Pi cannot restore files");
+      rewindError = null;
+      const result = await call("prompt", {
+        message: `/ama-rewind ${promptId}`,
+      });
+      if (rewindError) throw new Error(`Pi refused the rewind: ${rewindError}`);
+      // lessismore: without the extension, Pi has sent the command's text to the model as a prompt by now. Revisit when a Pi update breaks the extension.
+      if (result.disposition !== "handled") {
+        throw new Error("Pi has no /ama-rewind: its extension did not load");
+      }
+      await readContext();
     },
     stop: async () => {
       const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
@@ -214,8 +404,11 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
 }
 
 /** The arguments of the conversation, the model, and the thinking level. */
-function piArgs({ from, model, effort }: AdapterOptions): string[] {
-  const args = ["--mode", "rpc", "--approve"];
+function piArgs(
+  { from, model, effort }: AdapterOptions,
+  extension: string,
+): string[] {
+  const args = ["--mode", "rpc", "--approve", "-e", extension];
   // Without the flags, a resumed session gets the settings' default (E7).
   if (model) args.push("--model", model);
   if (effort) args.push("--thinking", effort);

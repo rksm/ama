@@ -321,6 +321,7 @@ export async function startRunner(
       args: record.profile.args,
       cwd: record.cwd,
       env: setup.env,
+      dir,
       from,
       model: record.model,
       effort: record.effort,

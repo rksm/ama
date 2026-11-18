@@ -12,9 +12,9 @@ const REPLAY = new URL("replay-harness.ts", import.meta.url).pathname;
 const fixture = (name: string) =>
   new URL(`fixtures/pi/${name}.jsonl`, import.meta.url).pathname;
 
-/** The session file of the recorded new session, as Pi named it. */
-const RECORDED =
-  "/tmp/ama-exp/pi/agent/sessions/--tmp-ama-exp-pi-proj--/2026-11-18T14-13-11-179Z_20124c7f-eabf-4160-9ace-4382c398cdb3.jsonl";
+/** The folder of the recorded sessions, and the new session's file. */
+const SESSIONS = "/tmp/ama-exp/pi/agent/sessions/--tmp-ama-exp-pi-proj--";
+const RECORDED = `${SESSIONS}/2026-11-18T14-23-23-710Z_23dce0be-38ab-4b2f-ba15-272327057fa3.jsonl`;
 
 let root: string;
 beforeEach(async () => {
@@ -46,6 +46,7 @@ async function start(
     command: process.execPath,
     args: [REPLAY, recording],
     cwd: root,
+    dir: root,
     env: { PATH: process.env.PATH ?? "", PI_CODING_AGENT_DIR: "/pi" },
     from: null,
     model: "openrouter/z-ai/glm-5.3-flash",
@@ -86,17 +87,22 @@ test("a new session: image, steer, skill, interrupt, and a stop in a turn", asyn
   const pi = await start(fixture("new-session"));
 
   const own = args(pi.logs);
-  expect(own.slice(0, 7)).toEqual([
+  expect(own.slice(0, 9)).toEqual([
     "--mode",
     "rpc",
     "--approve",
+    "-e",
+    join(root, "pi-extension.ts"),
     "--model",
     "openrouter/z-ai/glm-5.3-flash",
     "--thinking",
     "low",
   ]);
-  expect(own[7]).toBe("--session-id");
-  expect(own[8]).toMatch(/^[0-9a-f-]{36}$/);
+  expect(own[9]).toBe("--session-id");
+  expect(own[10]).toMatch(/^[0-9a-f-]{36}$/);
+  expect(await Bun.file(join(root, "pi-extension.ts")).text()).toContain(
+    'registerCommand("ama-rewind"',
+  );
   expect(await pi.next("conversation")).toEqual({
     type: "conversation",
     conversation: {
@@ -150,10 +156,14 @@ test("a new session: image, steer, skill, interrupt, and a stop in a turn", asyn
   await pi.next("turn-end");
   expect(sent(pi.logs).map((l) => l.type)).toEqual([
     "get_state",
+    "get_session_stats",
+    "prompt",
+    "get_session_stats",
     "prompt",
     "prompt",
+    "get_session_stats",
     "prompt",
-    "prompt",
+    "get_session_stats",
     "prompt",
     "clear_queue",
     "abort",
@@ -170,9 +180,9 @@ test("a new session: image, steer, skill, interrupt, and a stop in a turn", asyn
   });
   expect(
     sent(pi.logs)
-      .slice(-2)
+      .slice(-3)
       .map((l) => l.type),
-  ).toEqual(["clear_queue", "abort"]);
+  ).toEqual(["clear_queue", "abort", "get_session_stats"]);
 });
 
 test("a session to continue opens its file", async () => {
@@ -183,6 +193,16 @@ test("a session to continue opens its file", async () => {
   });
   expect(args(pi.logs).slice(-2)).toEqual(["--session", file]);
   expect((await pi.next("conversation")).conversation.value).toBe(RECORDED);
+  // Pi names what it runs with, and how full the context is.
+  expect((await pi.next("settings")).settings).toEqual({
+    model: "openrouter/z-ai/glm-5.3-flash",
+    effort: "low",
+  });
+  expect(await pi.next("context")).toEqual({
+    type: "context",
+    tokens: 6250,
+    window: 1048576,
+  });
   await pi.adapter.stop();
   expect((await pi.next("exit")).code).toBe(0);
 });
@@ -195,7 +215,7 @@ test("a fork copies the session into a new file", async () => {
   });
   expect(args(pi.logs).slice(-2)).toEqual(["--fork", file]);
   expect((await pi.next("conversation")).conversation.value).toBe(
-    "/tmp/ama-exp/pi/agent/sessions/--tmp-ama-exp-pi-proj--/2026-11-18T14-13-21-634Z_01a1ef01-4a62-7104-872c-db0bc932c4ac.jsonl",
+    `${SESSIONS}/2026-11-18T14-23-30-582Z_01a1ef0a-9516-72c2-b20c-eff5078c0e97.jsonl`,
   );
   await pi.adapter.stop();
 });
@@ -222,6 +242,8 @@ test("a refused prompt leaves a note and the agent idle", async () => {
     [
       { dir: "in", msg: { id: "1", type: "get_state" } },
       out({ id: "1", command: "get_state", data: { sessionFile: "/s.jsonl" } }),
+      { dir: "in", msg: { id: "2", type: "get_session_stats" } },
+      out({ id: "2", command: "get_session_stats", data: {} }),
       { dir: "in", msg: { id: "p", type: "prompt" } },
       {
         dir: "out",
@@ -246,6 +268,174 @@ test("a refused prompt leaves a note and the agent idle", async () => {
   });
   expect((await pi.next("activity")).activity).toBe("idle");
   await pi.adapter.stop();
+});
+
+test("dialogs become requests, and their answers go back", async () => {
+  const pi = await start(fixture("requests"));
+  await pi.next("activity");
+
+  // A command's dialogs: each method, answered.
+  await pi.adapter.prompt({ text: "/asktest", images: [] });
+  const select = (await pi.next("request")).request;
+  expect(select).toMatchObject({
+    kind: "choice",
+    endsAt: null,
+    question: {
+      agent: "pi",
+      tool: "select",
+      questions: [
+        {
+          question: "Pick one",
+          options: [{ label: "Alpha" }, { label: "Beta" }, { label: "Gamma" }],
+          multiSelect: false,
+          other: false,
+        },
+      ],
+    },
+  });
+  await pi.adapter.answer(select.harnessId, [{ picks: [1], text: "" }]);
+  const input = (await pi.next("request")).request;
+  expect(input).toMatchObject({ kind: "form", question: { tool: "input" } });
+  expect(input.question.questions[0]).toMatchObject({
+    question: "Your name",
+    options: [],
+    other: true,
+  });
+  await pi.adapter.answer(input.harnessId, [{ picks: [], text: "Ann" }]);
+  const confirm = (await pi.next("request")).request;
+  expect(confirm.question.questions[0]).toMatchObject({
+    question: "Proceed?\n\nSay yes or no",
+    options: [{ label: "Yes" }, { label: "No" }],
+  });
+  await pi.adapter.answer(confirm.harnessId, [{ picks: [0], text: "" }]);
+  const editor = (await pi.next("request")).request;
+  expect(editor.question.questions[0]?.question).toBe(
+    "Edit text\n\nline 1\nline 2",
+  );
+  await pi.adapter.answer(editor.harnessId, [{ picks: [], text: "edited" }]);
+  await pi.next("activity");
+  expect(
+    sent(pi.logs)
+      .filter((l) => l.type === "extension_ui_response")
+      .map(({ type, id, ...rest }) => rest),
+  ).toEqual([
+    { value: "Beta" },
+    { value: "Ann" },
+    { confirmed: true },
+    { value: "edited" },
+  ]);
+  expect(pi.logs).toContain(
+    'pi notes: asktest result {"select":"Beta","input":"Ann","confirm":true,"editor":"edited"}',
+  );
+
+  // Dialogs with a timeout carry their end. Pi says nothing when they end,
+  // but the command's answer drops them.
+  const before = Date.now();
+  await pi.adapter.prompt({ text: "/asktest timed", images: [] });
+  const timed = (await pi.next("request")).request;
+  expect(timed.endsAt).toBeGreaterThanOrEqual(before + 1500);
+  const timedConfirm = (await pi.next("request")).request;
+  expect((await pi.next("request-gone")).harnessId).toBe(timed.harnessId);
+  expect((await pi.next("request-gone")).harnessId).toBe(
+    timedConfirm.harnessId,
+  );
+  expect((await pi.next("activity")).activity).toBe("idle");
+
+  // A tool's dialog in a turn, answered, and one that an interrupt ends.
+  await pi.adapter.prompt({ text: "Call ask_test", images: [] });
+  const color = (await pi.next("request")).request;
+  await pi.adapter.answer(color.harnessId, [{ picks: [1], text: "" }]);
+  await pi.next("turn-end");
+  await pi.adapter.prompt({ text: "Call ask_test", images: [] });
+  const cut = (await pi.next("request")).request;
+  await pi.adapter.interrupt();
+  expect((await pi.next("request-gone")).harnessId).toBe(cut.harnessId);
+  await pi.next("turn-end");
+
+  // A new model resets Pi's thinking level, so the adapter sets it again.
+  await pi.adapter.set({ model: "openrouter/qwen/qwen3.8-flash" });
+  await pi.adapter.set({ effort: "medium" });
+  await expect(pi.adapter.set({ permissionMode: "plan" })).rejects.toThrow(
+    "Pi has no permission modes",
+  );
+  await expect(pi.adapter.set({ model: "qwen" })).rejects.toThrow(
+    "a Pi model is provider/ID: qwen",
+  );
+  const settings = sent(pi.logs).filter((l) => l.type.startsWith("set_"));
+  expect(settings.map(({ id, ...rest }) => rest)).toEqual([
+    {
+      type: "set_model",
+      provider: "openrouter",
+      modelId: "qwen/qwen3.8-flash",
+    },
+    { type: "set_thinking_level", level: "low" },
+    { type: "set_thinking_level", level: "medium" },
+  ]);
+  expect(
+    pi.events.flatMap((e) => (e.type === "settings" ? [e.settings] : [])),
+  ).toEqual([
+    { model: "openrouter/z-ai/glm-5.3-flash", effort: "low" },
+    { effort: "off" },
+    { effort: "low" },
+    { effort: "medium" },
+  ]);
+
+  // The rewind runs the package's extension command.
+  for (let i = 0; i < 3; i++) {
+    await pi.adapter.prompt({ text: "Reply", images: [] });
+    await pi.next("turn-end");
+  }
+  await pi.adapter.rewind("131b8991", false);
+  expect(sent(pi.logs).at(-2)).toMatchObject({
+    type: "prompt",
+    message: "/ama-rewind 131b8991",
+  });
+  await expect(pi.adapter.rewind("nosuchid", false)).rejects.toThrow(
+    "Pi refused the rewind: Entry nosuchid not found",
+  );
+  await expect(pi.adapter.rewind("131b8991", true)).rejects.toThrow(
+    "Pi cannot restore files",
+  );
+  await pi.adapter.prompt({ text: "Reply", images: [] });
+  await pi.next("turn-end");
+  await pi.adapter.stop();
+  expect((await pi.next("exit")).code).toBe(0);
+});
+
+test("a dialog goes away when its time has passed", async () => {
+  const recording = join(root, "timeout.jsonl");
+  await writeFile(
+    recording,
+    [
+      { dir: "in", msg: { id: "1", type: "get_state" } },
+      out({ id: "1", command: "get_state", data: { sessionFile: "/s.jsonl" } }),
+      { dir: "in", msg: { id: "2", type: "get_session_stats" } },
+      out({ id: "2", command: "get_session_stats", data: {} }),
+      {
+        dir: "out",
+        msg: {
+          type: "extension_ui_request",
+          id: "d1",
+          method: "select",
+          title: "Pick",
+          options: ["A", "B"],
+          timeout: 50,
+        },
+      },
+    ]
+      .map((line) => JSON.stringify(line))
+      .join("\n"),
+  );
+  const pi = await start(recording);
+  const request = (await pi.next("request")).request;
+  expect(await pi.next("request-gone")).toEqual({
+    type: "request-gone",
+    harnessId: request.harnessId,
+  });
+  // A late answer goes nowhere.
+  await pi.adapter.answer(request.harnessId, [{ picks: [0], text: "" }]);
+  await pi.adapter.stop();
+  expect((await pi.next("exit")).code).toBe(0);
 });
 
 function conversation(value: string) {
