@@ -10,6 +10,8 @@ import { join } from "node:path";
 import {
   type CanUseTool,
   type EffortLevel,
+  type ElicitationResult,
+  type OnElicitation,
   type Options,
   type PermissionMode,
   type PermissionResult,
@@ -30,6 +32,7 @@ import type {
   Prompt,
   Settings,
 } from "./adapter.ts";
+import { formQuestions } from "./mcp-form.ts";
 import type { Conversation, RequestQuestion } from "./record.ts";
 
 /** The permission modes of a Claude agent, which are the SDK's. */
@@ -76,43 +79,90 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
    * Claude ignores an instruction in a deny's message (E2).
    */
   let reason: string | null = null;
-  const canUseTool: CanUseTool = (tool, input, context) =>
-    new Promise((resolve) => {
-      const id = context.toolUseID;
-      const asked = askOf(tool, input, context);
-      if (!asked) {
-        onEvent({
-          type: "note",
-          text: `declined Claude's ${tool} call, whose input no form shows`,
-        });
-        resolve({ behavior: "deny", message: "The user cannot see this." });
-        return;
-      }
-      // An interrupt aborts the signal, and Claude can take a request back
-      // too. A late answer then does nothing (E2).
+  /**
+   * Asks Robert, and resolves with what his answer gives Claude, or with
+   * `stopped` when the signal aborts first: an interrupt aborts it, and
+   * Claude can take a request back too. A late answer then does nothing (E2).
+   */
+  const ask = <T>(
+    id: string,
+    signal: AbortSignal,
+    kind: HarnessRequest["kind"],
+    question: RequestQuestion,
+    reply: (answers: Answer[] | "chat") => T,
+    stopped: T,
+  ) =>
+    new Promise<T>((resolve) => {
       const gone = () => {
         if (!waiting.delete(id)) return;
         onEvent({ type: "request-gone", harnessId: id });
-        resolve(STOP);
+        resolve(stopped);
       };
-      if (context.signal.aborted) return resolve(STOP);
-      context.signal.addEventListener("abort", gone, { once: true });
-      waiting.set(id, (answers) => {
-        const reply = asked.reply(answers);
-        reason = reply.next ?? null;
-        resolve(reply.result);
-      });
+      if (signal.aborted) return resolve(stopped);
+      signal.addEventListener("abort", gone, { once: true });
+      waiting.set(id, (answers) => resolve(reply(answers)));
       onEvent({
         type: "request",
         request: {
-          kind: asked.kind,
+          kind,
           harnessId: id,
-          question: asked.question,
+          question,
           endsAt: null,
           endsWithPrompt: false,
         },
       });
     });
+  const canUseTool: CanUseTool = async (tool, input, context) => {
+    const asked = askOf(tool, input, context);
+    if (!asked) {
+      onEvent({
+        type: "note",
+        text: `declined Claude's ${tool} call, whose input no form shows`,
+      });
+      return { behavior: "deny", message: "The user cannot see this." };
+    }
+    const id = context.toolUseID;
+    return ask(
+      id,
+      context.signal,
+      asked.kind,
+      asked.question,
+      (answers) => {
+        const reply = asked.reply(answers);
+        reason = reply.next ?? null;
+        return reply.result;
+      },
+      STOP,
+    );
+  };
+  const onElicitation: OnElicitation = async (
+    request,
+    { signal, requestId },
+  ) => {
+    const asked = formQuestions(request);
+    if (typeof asked === "string") {
+      onEvent({
+        type: "note",
+        text: `declined a form of the MCP server ${request.serverName}: ${asked}`,
+      });
+      return { action: "decline" };
+    }
+    const question: RequestQuestion = {
+      agent: "claude",
+      tool: request.serverName,
+      callId: requestId,
+      questions: asked.questions,
+    };
+    // A form offers no "Chat about this", so the runner sends no "chat".
+    return ask<ElicitationResult>(
+      requestId,
+      signal,
+      "form",
+      question,
+      (answers) => asked.reply(answers === "chat" ? [] : answers),
+      { action: "cancel" },
+    );
+  };
 
   /** The settings as Claude last named them, so that only a change goes to the record. */
   const known: Settings = {
@@ -289,16 +339,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
         enableFileCheckpointing: true,
         // Without it Claude has no AskUserQuestion and no plan mode (E2).
         canUseTool,
-        // lessismore: no form shows an MCP form yet, so the adapter
-        // declines it, with a note as the Codex adapter writes. Revisit in
-        // S6.4, which makes the forms.
-        onElicitation: async (request) => {
-          onEvent({
-            type: "note",
-            text: `declined a form of the MCP server ${request.serverName}, which the runner does not show yet`,
-          });
-          return { action: "decline" };
-        },
+        onElicitation,
         ...where,
       },
     });

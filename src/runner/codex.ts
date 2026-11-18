@@ -14,6 +14,7 @@ import type {
   Prompt,
 } from "./adapter.ts";
 import { lines } from "./lines.ts";
+import { formQuestions } from "./mcp-form.ts";
 import type { ToolCall } from "./record.ts";
 
 /**
@@ -381,14 +382,26 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
         );
         return;
       }
-      case "mcpServer/elicitation/request":
-        // lessismore: no form shows an MCP form yet. Revisit in S6.4.
-        reply({ action: "decline", content: null });
-        onEvent({
-          type: "note",
-          text: `declined a form of the MCP server ${p.serverName}, which the runner does not show yet`,
-        });
+      case "mcpServer/elicitation/request": {
+        const asked = formQuestions(p);
+        if (typeof asked === "string") {
+          reply({ action: "decline", content: null });
+          onEvent({
+            type: "note",
+            text: `declined a form of the MCP server ${p.serverName}: ${asked}`,
+          });
+          return;
+        }
+        ask(
+          "form",
+          harnessId,
+          p.serverName,
+          harnessId,
+          asked.questions,
+          async (answers) => reply({ content: null, ...asked.reply(answers) }),
+        );
         return;
+      }
       default:
         decline({ id, method });
     }
