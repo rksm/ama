@@ -754,7 +754,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
 - New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
 
-* Steps [51/69]
+* Steps [51/70]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -1221,7 +1221,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] Each feature once with a real Pi in a scratch folder.
 - [X] Pi's column of the new matrix, with the version.
 
-** Phase 6: the rest of the features [4/9]
+** Phase 6: the rest of the features [4/10]
 
 *** DONE S6.1 Fork, resume, rewind, and edit on the page [6/6]
 - Needs: S3.4, S2.6, S4.5, S5.4
@@ -1306,6 +1306,16 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] A test with a newer record under an older ~ama~: the watch goes on.
 - [X] The watch says which record it could not read, and the page shows it, instead of leaving the agent out without a word.
 - [X] The row and the machine show what is too old.
+
+*** TODO S6.10 The fake harness for the remaining checks [0/4]
+- Needs: S3.14, S6.1, S6.2, S6.3
+- Who:
+- Result:
+- Features: F94
+- [ ] The fake harness can rewind, fork, and switch, and it answers the server's ask for its models and commands. The page and the server offer these to a fake agent as to Claude, Codex, and Pi.
+- [ ] The checks of ~just keys~ that S3.14 skipped as gaps run again: the four rewind checks, the conversation error as a toast, the block editor on ~e~, the resume list on ~R~, the fork on ~F~, the model switch on ~m~, and the two checks of the prompt box's commands.
+- [ ] The Recently closed page's "R resumes" check runs with an entry of a fake agent.
+- [ ] =test/skipped.ts= then lists only checks that a runner agent cannot have, for the cutover to delete.
 
 ** Phase 7: the cutover [2/9]
 
@@ -1456,6 +1466,7 @@ This phase runs with the fake harness, so it needs no adapter.
 
 * Log
 
+- [2026-11-18 Wed] :: Phase 3 is done. ~just smoke~ and ~just keys~ run on fake agents: 100 key checks pass, and 16 are skipped, 12 of them as gaps that S6.2, S6.3, and the new S6.10 close.
 - [2026-11-18 Wed] :: The import command is done and ran on a copy of storm's state.
 - [2026-11-18 Wed] :: Fork, the resume list, rewind, and edit go through the runner. Only the model switch still calls Herdr for a runner agent.
 - [2026-11-18 Wed] :: The reboot handling and the version checks are done.
