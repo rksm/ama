@@ -59,6 +59,9 @@ const ADAPTERS: { [H in Harness]?: StartAdapter } = {
 /** How long the runner takes a request, and keeps its answer for a repeat. */
 const MAX_AGE_MS = 10 * 60_000;
 
+/** How many notes the record keeps. */
+const MAX_NOTES = 50;
+
 /**
  * How long the runner waits for the harness to stop or to end a turn, so that
  * a harness that hangs cannot hold the requests behind it, a close too.
@@ -358,10 +361,16 @@ export async function startRunner(
     return null;
   }
 
-  /** Puts a note into the record and the log. The caller saves the record. */
+  /**
+   * Puts a note into the record and the log. The record keeps the newest
+   * notes only, since every write and every watch line carries them all. The
+   * caller saves the record.
+   */
   function note(text: string): void {
     log(`note: ${text}`);
-    record.notes.push({ at: Date.now(), text });
+    record.notes = [...record.notes, { at: Date.now(), text }].slice(
+      -MAX_NOTES,
+    );
   }
 
   /** Starts the harness through its adapter, on a new or another conversation. */

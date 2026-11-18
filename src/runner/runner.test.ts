@@ -441,6 +441,15 @@ test("a request of an unknown kind is declined with a note", async () => {
   ]);
 });
 
+test("the record keeps the newest 50 notes", async () => {
+  const { agent } = await idleAgent();
+  const asks = Array.from({ length: 55 }, (_, i) => `ask kind${i}`);
+  await call(agent, { type: "prompt", text: asks.join("; ") });
+  const record = await until(agent, (r) => r.turns === 1);
+  expect(record.notes).toHaveLength(50);
+  expect(record.notes.at(-1)?.text).toContain("kind54");
+});
+
 test("the agent closes when its harness ends, with the code or signal", async () => {
   const { agent, runner } = await idleAgent();
   await call(agent, { type: "prompt", text: "exit 3" });
