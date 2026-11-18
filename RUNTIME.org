@@ -441,6 +441,8 @@ Found while S3.9 was built, on 2026-11-18.
 - A runner stopped with ~SIGSTOP~ accepts the connection, and ~ama agent call~ waits until the machine client's 30 s timeout. The route then answered 502.
 - An agent that continues a conversation names it first as the start had it: under the profile's harness, without a config folder. The adapter names the folder once the harness runs, under the same ID. So a reader that compares the ID alone misses the folder (S3.14, 2026-11-18).
 - A runner's agent always has a name, the folder's name by default, so the overview's panel title ends with it (S3.14, 2026-11-18).
+- The key checks of the conversation page select blocks by their place in a transcript that the check writes. A fake harness that wrote its prompts and replies into that transcript would move those places, so the fake writes none (S6.10, 2026-11-18).
+- Under a load average near 30 on storm, ~just test~ timed out two checks at Bun's 5 s limit, a read of Claude's tasks and the short forms of ~ama~. Both passed when run again (S6.10, 2026-11-18).
 
 ** Not checked yet
 
@@ -756,7 +758,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
 - New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
 
-* Steps [53/70]
+* Steps [54/70]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -1223,7 +1225,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] Each feature once with a real Pi in a scratch folder.
 - [X] Pi's column of the new matrix, with the version.
 
-** Phase 6: the rest of the features [6/10]
+** Phase 6: the rest of the features [7/10]
 
 *** DONE S6.1 Fork, resume, rewind, and edit on the page [6/6]
 - Needs: S3.4, S2.6, S4.5, S5.4
@@ -1309,15 +1311,15 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] The watch says which record it could not read, and the page shows it, instead of leaving the agent out without a word.
 - [X] The row and the machine show what is too old.
 
-*** TODO S6.10 The fake harness for the remaining checks [0/4]
+*** DONE S6.10 The fake harness for the remaining checks [4/4]
 - Needs: S3.14, S6.1, S6.2, S6.3
-- Who:
-- Result:
+- Who: Claude worker cl-s610, 2026-11-18
+- Result: 5a1cf1d, 5c323a4. The fake takes a rewind and logs it, refuses one that restores files as Codex and Pi do, and answers "info" with its models and commands. A fork and a switch worked already. The fake writes no transcript: the checks write theirs and the fake names them, and a fake that wrote into them would move the blocks that the checks count. So it lists no conversations, and the checks' stand-in lists them. The page's and the server's lists of what each harness can do name the fake too, and ~Program~ still names only the three programs in Herdr's terminals. The model switch, resume list, and fork checks start fake agents and read the record. The Rewind dialog of a fake shows the note that the files stay, so no key check covers Claude's file restore any more. ~just keys~: 112 pass, 4 skip. ~just smoke~: 9 pass, 4 skip.
 - Features: F94
-- [ ] The fake harness can rewind, fork, and switch, and it answers the server's ask for its models and commands. The page and the server offer these to a fake agent as to Claude, Codex, and Pi.
-- [ ] The checks of ~just keys~ that S3.14 skipped as gaps run again: the four rewind checks, the conversation error as a toast, the block editor on ~e~, the resume list on ~R~, the fork on ~F~, the model switch on ~m~, and the two checks of the prompt box's commands.
-- [ ] The Recently closed page's "R resumes" check runs with an entry of a fake agent.
-- [ ] =test/skipped.ts= then lists only checks that a runner agent cannot have, for the cutover to delete.
+- [X] The fake harness can rewind, fork, and switch, and it answers the server's ask for its models and commands. The page and the server offer these to a fake agent as to Claude, Codex, and Pi.
+- [X] The checks of ~just keys~ that S3.14 skipped as gaps run again: the four rewind checks, the conversation error as a toast, the block editor on ~e~, the resume list on ~R~, the fork on ~F~, the model switch on ~m~, and the two checks of the prompt box's commands.
+- [X] The Recently closed page's "R resumes" check runs with an entry of a fake agent.
+- [X] =test/skipped.ts= then lists only checks that a runner agent cannot have, for the cutover to delete.
 
 ** Phase 7: the cutover [2/9]
 
