@@ -883,14 +883,26 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   await press("C-n");
   await press("RET");
   await untilValue("b b a");
+  // As in Emacs, M-y after a pick lists the kills again, and so does M-y
+  // after another command.
+  await press("M-y");
+  await until(`document.getElementById("palette").open`);
+  await press("C-g");
   await press("C-y");
   await untilValue("b b aa");
+  await press("C-e");
+  await press("M-y");
+  await until(`document.getElementById("palette").open`);
+  await press("C-g");
+  expect(await value()).toBe("b b aa");
+  await press("C-y");
+  await untilValue("b b aaa");
   // Text copied elsewhere goes to the front of the ring.
   await js(`navigator.clipboard.writeText("x")`);
   await press("C-y");
-  await untilValue("b b aax");
+  await untilValue("b b aaax");
   await press("M-y");
-  expect(await value()).toBe("b b aac");
+  expect(await value()).toBe("b b aaac");
   // s-Backspace deletes to the start of the line, then the line break, and
   // keeps no kill.
   await press("C-x h");

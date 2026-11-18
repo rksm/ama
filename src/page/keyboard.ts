@@ -893,7 +893,12 @@ interface KillRing {
 const KILL_RING = "kill-ring";
 /** Emacs's kill-ring-max. */
 const KILL_RING_MAX = 120;
-/** The most characters that the ring keeps, so that the drafts in localStorage keep room. */
+/**
+ * The most characters that the ring keeps, so that the drafts in
+ * localStorage keep room. lessismore: the newest kill stays even when it
+ * alone is longer, so C-y can insert it. Revisit when a kill that large
+ * crowds out a draft.
+ */
 const KILL_RING_CHARS = 500_000;
 let ring: KillRing = { kills: [], at: 0 };
 /** Whether the ring is in localStorage. After a failed write, the page keeps it to itself. */
@@ -966,7 +971,9 @@ function keepKill(kill: typeof killed, append: boolean): void {
 function kill(at: Cursor, start: number, end: number): void {
   if (start === end) return;
   const text = at.value.slice(start, end);
-  const same = at.value === killed.value;
+  // Another tab's kill, or text from the clipboard, at the front of the
+  // ring starts a new kill.
+  const same = at.value === killed.value && killRing().kills[0] === killed.text;
   const after = same && start === killed.start;
   const before = same && end === killed.start;
   at.field.setSelectionRange(start, end);
@@ -1005,71 +1012,91 @@ async function readClipboard(): Promise<File[]> {
 }
 
 /**
- * The last yank: its field, where its text starts and ends, and the field's
- * text as it left it. M-y replaces that text only while the field is so and
- * the cursor sits at the end of it.
+ * Counts the commands that keys ran, so that M-y knows whether a yank came
+ * right before it, as Emacs's last-command does.
  */
-let yanked:
-  | { field: TextField; start: number; end: number; value: string }
-  | undefined;
+let commandCount = 0;
+
+/**
+ * The last yank: its field, the text that it inserted before the cursor,
+ * and its command's count. M-y right after it replaces that text, while the
+ * text still sits before the cursor.
+ */
+let yanked: { field: TextField; text: string; count: number } | undefined;
+
+/** The C-y that waits for the clipboard. M-y waits for it in turn. */
+let yanking = Promise.resolve();
 
 /**
  * Inserts a kill as C-v does: it sends the field a paste event with the
  * text and the images, so that the prompt box takes an image as an
- * attachment, and inserts the text if no listener took the event.
+ * attachment, and inserts the text if no listener took the event. Returns
+ * whether the text went in.
  */
-function insertKill(field: TextField, text: string, images: File[]): void {
+function insertKill(field: TextField, text: string, images: File[]): boolean {
   const data = new DataTransfer();
   data.setData("text/plain", text);
   for (const image of images) data.items.add(image);
-  const start = field.selectionStart ?? 0;
   const event = new ClipboardEvent("paste", {
     clipboardData: data,
     cancelable: true,
   });
-  yanked = undefined;
-  if (!field.dispatchEvent(event)) return;
+  if (!field.dispatchEvent(event)) return false;
   document.execCommand("insertText", false, text);
-  yanked = { field, start, end: field.selectionEnd ?? 0, value: field.value };
+  return true;
 }
 
-/** C-y: inserts the kill at the ring's `at`, with the clipboard's images. */
+/**
+ * C-y: inserts the kill at the ring's `at`, with the clipboard's images.
+ * Without the clipboard, it inserts the kill alone.
+ */
 async function yank(field: TextField): Promise<void> {
-  let images: File[];
+  const count = commandCount;
+  let images: File[] = [];
+  let failed: unknown;
   try {
     images = await readClipboard();
   } catch (err) {
-    return echo(`Could not read the clipboard: ${err}`);
+    failed = err;
   }
   if (document.activeElement !== field) return;
   const { kills, at } = killRing();
   const text = kills[at] ?? "";
-  if (!text && !images.length) return echo("Kill ring is empty");
-  insertKill(field, text, images);
+  if (!text && !images.length)
+    return echo(
+      failed ? `Could not read the clipboard: ${failed}` : "Kill ring is empty",
+    );
+  if (insertKill(field, text, images)) yanked = { field, text, count };
 }
 
 /**
- * M-y: right after a C-y, puts the next older kill in place of the
- * inserted text, and after the oldest the newest, and moves the ring's `at`
- * there. Else it lists the kills in the palette, with the clipboard's new
- * text, and inserts the picked one and moves `at` to it, as Emacs's
- * yank-from-kill-ring does.
+ * M-y: right after a C-y or an M-y, puts the next older kill in place of
+ * the inserted text, and after the oldest the newest, and moves the ring's
+ * `at` there. Else it lists the kills in the palette, with the clipboard's
+ * new text, and inserts the picked one and moves `at` to it, as Emacs's
+ * yank-from-kill-ring does. As there, M-y after that pick lists again.
  */
-async function yankPop(at: Cursor): Promise<void> {
-  const { field } = at;
+async function yankPop(field: TextField): Promise<void> {
+  const count = commandCount;
+  await yanking;
+  if (document.activeElement !== field) return;
   const last = yanked;
+  const end = field.selectionEnd ?? 0;
+  const start = end - (last?.text.length ?? 0);
+  const { kills, at } = killRing();
   const afterYank =
     last?.field === field &&
-    last.value === at.value &&
-    at.start === last.end &&
-    at.end === last.end;
+    last.count === count - 1 &&
+    field.selectionStart === end &&
+    field.value.slice(start, end) === last.text &&
+    kills[at] === last.text;
   if (afterYank) {
-    const { kills, at: current } = killRing();
-    const next = (current + 1) % Math.max(kills.length, 1);
+    const next = (at + 1) % kills.length;
+    const text = kills[next] ?? "";
     saveKillRing(kills, next);
-    field.setSelectionRange(last.start, last.end);
-    document.execCommand("insertText", false, kills[next] ?? "");
-    yanked = { ...last, end: field.selectionEnd ?? 0, value: field.value };
+    field.setSelectionRange(start, end);
+    document.execCommand("insertText", false, text);
+    yanked = { field, text, count };
     return;
   }
   try {
@@ -1078,19 +1105,23 @@ async function yankPop(at: Cursor): Promise<void> {
     // The list shows the ring without the clipboard.
   }
   if (document.activeElement !== field) return;
-  const { kills, at: current } = killRing();
-  if (!kills.length) return echo("Kill ring is empty");
+  const ring = killRing();
+  if (!ring.kills.length) return echo("Kill ring is empty");
   openPalette(
-    kills.map((text, i) => ({
+    ring.kills.map((text) => ({
       label: text,
       run: () => {
         if (document.activeElement !== field) return;
-        saveKillRing(kills, i);
+        // Another tab may have changed the ring while the list was open.
+        const { kills } = killRing();
+        const i = kills.indexOf(text);
+        if (i < 0) saveKillRing([text, ...kills], 0);
+        else saveKillRing(kills, i);
         insertKill(field, text, []);
       },
     })),
     "Yank from the kill ring",
-    current,
+    ring.at,
   );
 }
 
@@ -1606,8 +1637,10 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
     keepKill({ text, value: "", start: -1 }, false);
     dropSelection(at.field);
   }),
-  yank: onCursor((at) => yank(at.field)),
-  "yank-pop": onCursor(yankPop),
+  yank: onCursor((at) => {
+    yanking = yank(at.field);
+  }),
+  "yank-pop": onCursor((at) => yankPop(at.field)),
   // With selected text, the select commands keep its start and add one
   // more word, line, or paragraph after its end, as Emacs's M-@ and M-h do
   // when pressed again.
@@ -1967,6 +2000,7 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
     pending = found.type === "prefix" ? keys : [];
     if (found.type === "run") {
       echo("");
+      commandCount++;
       const passed = run[found.command]?.(found.arg) === PASS;
       // The keys before the last of a sequence went to the page, so only a
       // single key passes.
