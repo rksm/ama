@@ -12,6 +12,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE_HARNESS } from "../src/runner/fake.ts";
+import { PROTO } from "../src/runner/record.ts";
 import { unitName } from "../src/runner/units.ts";
 import type { ClosePlan } from "../src/server/actions.ts";
 import { startDashboard } from "../src/server/server.ts";
@@ -20,6 +21,7 @@ import type { ClosedAgentsJson } from "../src/view/closed.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 
 const MAIN = new URL("../src/main.ts", import.meta.url).pathname;
+const OLD_RUNNER = new URL("old-runner.ts", import.meta.url).pathname;
 
 const root = await mkdtemp(join(tmpdir(), "ama-dashboard-"));
 const folder = join(root, "folder");
@@ -677,4 +679,77 @@ test("the palette and resume-after-restart resume the agents that a reboot close
     delete env.AMA_BOOT_ID;
     delete process.env.AMA_BOOT_ID;
   }
+}, 60_000);
+
+test("an older runner's agent shows, offers Restart, and moves to the current code; a record that the watch cannot read shows on the machine", async () => {
+  await start("old", "w1");
+  await ama(["agent", "close", "old"]);
+  await waitFor(async () => !(await agentView("old")), "the close");
+  // An older runner opens the agent again, as its unit.
+  const unit = Bun.spawn(
+    [
+      "systemd-run",
+      "--user",
+      "--collect",
+      "--quiet",
+      `--unit=${unitName(session, "old")}`,
+      `--setenv=AMA_STATE_DIR=${env.AMA_STATE_DIR}`,
+      `--setenv=AMA_RUNTIME_DIR=${env.AMA_RUNTIME_DIR}`,
+      process.execPath,
+      OLD_RUNNER,
+      "old",
+      session,
+    ],
+    { env },
+  );
+  expect(await unit.exited).toBe(0);
+
+  // Reads work, and the row says that the runner is older.
+  await waitFor(async () => (await status("old")) === "idle", "the old runner");
+  expect((await agentView("old"))?.restart).toContain(
+    "older than the dashboard",
+  );
+  // A request that the runner does not know offers Restart.
+  const sent = await post("api/agents/box/old/prompt", {
+    id: "old1",
+    at: Date.now(),
+    text: "hello",
+  });
+  expect(sent.status).toBe(409);
+  expect((await sent.json()).error).toContain("older than this action");
+  expect((await agentView("old"))?.restart).toBe(
+    "Its runner is too old for an action.",
+  );
+  // Restart does not need the old runner's requests.
+  expect((await post("api/agents/box/old/restart", {})).status).toBe(200);
+  await waitFor(
+    async () => (await agentView("old"))?.herdr.runner?.proto === PROTO,
+    "the current runner",
+  );
+  expect((await agentView("old"))?.restart).toBeNull();
+
+  // A record that this ama cannot read shows on the machine until it goes.
+  const broken = join(
+    env.AMA_STATE_DIR as string,
+    "sessions",
+    session,
+    "agents",
+    "broken",
+  );
+  await mkdir(broken);
+  await writeFile(
+    join(broken, "agent.json"),
+    JSON.stringify({ proto: PROTO + 1 }),
+  );
+  const machineError = async () =>
+    (await get<State>("api/state")).targets[0]?.error ?? null;
+  await waitFor(
+    async () =>
+      (await machineError())?.includes(
+        "cannot read the record of the agent broken",
+      ) ?? false,
+    "the unreadable record",
+  );
+  await rm(broken, { recursive: true });
+  await waitFor(async () => (await machineError()) === null, "its end");
 }, 60_000);

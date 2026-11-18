@@ -217,6 +217,7 @@ function parseLine(text: string): WatchLine | null {
 const WATCH_TYPES = [
   "snapshot",
   "agent",
+  "unreadable",
   "agent-gone",
   "workspace",
   "workspace-gone",

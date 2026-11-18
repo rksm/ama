@@ -12,7 +12,7 @@ import type { ModelSetting } from "../conversation/model.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { Tasks } from "../conversation/tasks.ts";
 import type { HerdrAgent, HerdrWorkspace, Snapshot } from "../herdr/client.ts";
-import type { RequestView } from "../runner/record.ts";
+import { PROTO, type RequestView } from "../runner/record.ts";
 import type { Snippet } from "../view/snippets.ts";
 import { labelsOf } from "../view/view.ts";
 import type { ClosedList } from "./closed.ts";
@@ -150,7 +150,7 @@ export interface AgentView {
   tasks: Tasks | null;
   /** A pending close-and-cleanup. */
   cleanup: Cleanup | null;
-  /** Why the row offers Restart: the agent's runner was too old for an action, or did not answer. */
+  /** Why the row offers Restart: the agent's runner is too old, or did not answer. */
   restart: string | null;
   /**
    * The agent runs in a terminal of Herdr: it has a screen to read, keys to
@@ -523,9 +523,17 @@ export class Store {
     this.rebuild(key);
   }
 
+  /**
+   * Why the row offers Restart: the refusal of the runner of now, or a
+   * runner that is older than the dashboard, which may lack an action.
+   */
   private restartOffer(key: string, herdr: HerdrAgent): string | null {
     const offer = this.restarts.get(key);
-    return offer && offer.pid === herdr.runner?.run?.pid ? offer.reason : null;
+    if (offer && offer.pid === herdr.runner?.run?.pid) return offer.reason;
+    const proto = herdr.runner?.proto ?? PROTO;
+    return proto < PROTO
+      ? `Its runner is older than the dashboard: protocol ${proto}, not ${PROTO}.`
+      : null;
   }
 
   /**
