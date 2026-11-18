@@ -17,6 +17,7 @@ import type {
   StartAdapter,
 } from "./adapter.ts";
 import { harnessSetup } from "./environment.ts";
+import { startFake } from "./fake.ts";
 import {
   agentDir,
   type Env,
@@ -39,7 +40,7 @@ import {
   writeRecord,
 } from "./record.ts";
 
-const ADAPTERS: { [H in Harness]?: StartAdapter } = {};
+const ADAPTERS: { [H in Harness]?: StartAdapter } = { fake: startFake };
 
 /** The file start.json in a new agent's folder, from `ama agent start`. */
 export interface StartParams {
@@ -144,7 +145,9 @@ export async function startRunner(
   let lastRequest: Promise<unknown> = Promise.resolve();
   /** The connections that have not sent a whole request yet. */
   const idle = new Set<Socket>();
-  const server = createServer((conn) => {
+  // Half-open: a client may end its side after the request, as socat does,
+  // and still waits for the answer.
+  const server = createServer({ allowHalfOpen: true }, (conn) => {
     let text = "";
     idle.add(conn);
     conn.setEncoding("utf8");

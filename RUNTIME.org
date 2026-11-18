@@ -408,6 +408,13 @@ Checked on 2026-11-18 on storm (E10, =docs/runtime/E10.org=).
 - A variable that is set before direnv runs loses to the =.envrc=. So the profile's variables must go on after it.
 - A dev shell puts its folders first on ~PATH~, so it can shadow ~claude~, ~codex~, or ~node~.
 
+** Bun
+
+Checked on 2026-11-18 with Bun 1.4.2 while S1.3 was built.
+
+- A server of =node:net= ends a connection as soon as the client ends its side, before the answer, unless it starts with ~allowHalfOpen: true~. A client such as ~socat~, or a CLI that ends its stdin, then gets no answer.
+- ~for await (const line of console)~ can give an empty line when stdin ends.
+
 ** Not checked yet
 
 Phase 0 settles these. Each line names its step.
@@ -713,7 +720,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
 - New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
 
-* Steps [11/69]
+* Steps [13/69]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -816,7 +823,7 @@ Each experiment runs in a scratch folder with copied configs and its own session
 - [X] See what it does with an =.envrc= that is not allowed, and how the runner can tell.
 - [X] Check that a variable of the profile wins over the same one of the =.envrc=.
 
-** Phase 1: the machine layer, with the fake harness [2/8]
+** Phase 1: the machine layer, with the fake harness [4/8]
 
 After this phase, ~ama agent~ runs fake agents that survive everything an agent must survive.
 
@@ -839,26 +846,26 @@ After this phase, ~ama agent~ runs fake agents that survive everything an agent 
 - [X] A read that ignores unknown fields and reports a record that it cannot use.
 - [X] Unit tests, among them a record from a newer version.
 
-*** TODO S1.3 The runner [0/6]
+*** DONE S1.3 The runner [6/6]
 - Needs: S1.2
-- Who:
-- Result:
+- Who: Claude worker cl-s13, 2026-11-18
+- Result: 5b90cad. =src/runner/runner.ts= is ~ama run~, =adapter.ts= the interface, and =environment.ts= the harness's environment. The socket takes a table of handlers, so S1.5 adds its requests there. A close names the turn and the newest running tool call, unless a request waited. A resume reads the closed record, so it cannot take a newer profile yet, and it keeps the old queue. The tests put stand-ins for ~direnv~ and ~systemctl~ on the runner's ~PATH~, which needs no other seam.
 - Features: F2, F12, F16, F24, F26, F27, F55
-- [ ] The adapter interface.
-- [ ] ~ama run~: the socket first, then the record, from the start parameters or from a closed record.
-- [ ] The record follows the adapter's events: activity, conversation, requests, turn counters, ~seq~.
-- [ ] ~get~, ~set~, ~read~, ~unread~, ~close~, the exit of the harness with the turn and the tool call that ran then, and ~SIGTERM~ with ~shutdown~ or ~signal~.
-- [ ] The refusal of a conversation that another open agent holds, and the log.
-- [ ] The environment of the harness: direnv by its status, the profile's variables after it, and the command from the unit's ~PATH~. An =.envrc= that is not allowed fails the start with that reason.
+- [X] The adapter interface.
+- [X] ~ama run~: the socket first, then the record, from the start parameters or from a closed record.
+- [X] The record follows the adapter's events: activity, conversation, requests, turn counters, ~seq~.
+- [X] ~get~, ~set~, ~read~, ~unread~, ~close~, the exit of the harness with the turn and the tool call that ran then, and ~SIGTERM~ with ~shutdown~ or ~signal~.
+- [X] The refusal of a conversation that another open agent holds, and the log.
+- [X] The environment of the harness: direnv by its status, the profile's variables after it, and the command from the unit's ~PATH~. An =.envrc= that is not allowed fails the start with that reason.
 
-*** TODO S1.4 The fake harness [0/3]
+*** DONE S1.4 The fake harness [3/3]
 - Needs: S1.3
-- Who:
-- Result:
+- Who: Claude worker cl-s13, 2026-11-18
+- Result: the commit "Add the fake harness and test the runner with it". =src/runner/fake-harness.ts= runs under Bun and takes each prompt as a script of steps (~work~, ~ask~, ~exit~ with a code or a signal). =fake.ts= is its adapter. Its questions say ~agent: "fake"~ through ~RequestQuestion~ in =record.ts=, so =question.ts= stays as on ~main~. A real unit cannot run the fake from the compiled executable yet: S1.8 needs Bun's path or a mode of ~ama~.
 - Features: F94
-- [ ] A stand-in program that takes prompts, works for a set time, and exits on demand.
-- [ ] It asks each kind of request: a choice question, a permission, a plan approval, a form, and one of an unknown kind. It can take a request back.
-- [ ] Its adapter, and unit tests of the runner with it.
+- [X] A stand-in program that takes prompts, works for a set time, and exits on demand.
+- [X] It asks each kind of request: a choice question, a permission, a plan approval, a form, and one of an unknown kind. It can take a request back.
+- [X] Its adapter, and unit tests of the runner with it.
 
 *** TODO S1.5 The queue and the order of requests [0/5]
 - Needs: S1.4

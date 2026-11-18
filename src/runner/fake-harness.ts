@@ -1,0 +1,109 @@
+// The fake harness: a stand-in program for the tests, so that no test starts
+// a real harness. It speaks JSON lines over stdio, as Pi's RPC mode does, and
+// its adapter is fake.ts. Run it with Bun:
+//
+//   bun fake-harness.ts [--conversation <id> | --fork <id>]
+//
+// A prompt's text is its script, one step per line or per ";":
+//
+//   work <ms>          a tool call that runs for that long
+//   ask <kind> [<ms>]  asks a request of the kind choice, permission, plan,
+//                      form, or any other, and waits for its answer; with
+//                      <ms>, takes it back when no answer came by then
+//   exit <code>        ends the process with the code, or by a signal such
+//                      as KILL
+//
+// Other text does nothing, so a plain prompt ends its turn at once. The
+// program ends when its stdin closes.
+
+import { parseArgs } from "node:util";
+
+const { values } = parseArgs({
+  options: {
+    conversation: { type: "string" },
+    fork: { type: "string" },
+  },
+});
+
+// Typed by a cast: TypeScript narrows a plain null to it for good.
+let turn = null as { steps: string[]; stop: AbortController } | null;
+/** The open requests, with what ends their wait. */
+const waiting = new Map<string, () => void>();
+let next = 0;
+let turns = 0;
+
+function send(line: object): void {
+  process.stdout.write(`${JSON.stringify(line)}\n`);
+}
+
+send({
+  type: "ready",
+  conversation: values.conversation ?? crypto.randomUUID(),
+});
+
+async function runTurn(steps: string[]): Promise<void> {
+  const current = { steps, stop: new AbortController() };
+  turn = current;
+  send({ type: "working" });
+  for (let step = steps.shift(); step !== undefined; step = steps.shift()) {
+    if (current.stop.signal.aborted) break;
+    await runStep(step.trim().split(/\s+/), current.stop.signal);
+  }
+  turn = null;
+  turns += 1;
+  send({ type: "context", tokens: 1000 * turns, window: 200000 });
+  send({ type: "turn-end" });
+}
+
+async function runStep(words: string[], stop: AbortSignal): Promise<void> {
+  const [verb, arg, ms] = words;
+  const id = `fake-${++next}`;
+  if (verb === "work") {
+    send({ type: "call-start", id, tool: "Bash", title: `sleep ${arg}` });
+    await wait(Number(arg), stop);
+    send({ type: "call-end", id });
+  } else if (verb === "ask") {
+    send({ type: "ask", id, kind: arg });
+    const answered = new Promise<void>((resolve) => waiting.set(id, resolve));
+    await Promise.race([
+      answered,
+      wait(ms === undefined ? Number.POSITIVE_INFINITY : Number(ms), stop),
+    ]);
+    waiting.delete(id);
+    send({ type: "gone", id });
+  } else if (verb === "exit") {
+    if (/^\d+$/.test(arg ?? "")) process.exit(Number(arg));
+    process.kill(process.pid, `SIG${arg}`);
+  }
+}
+
+/** Waits ms, or until stop aborts. */
+function wait(ms: number, stop: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = Number.isFinite(ms) ? setTimeout(resolve, ms) : undefined;
+    stop.addEventListener("abort", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
+const stepsOf = (text: string) =>
+  text.split(/[\n;]/).filter((step) => step.trim());
+
+for await (const line of console) {
+  if (!line.trim()) continue;
+  const message = JSON.parse(line);
+  if (message.type === "prompt") {
+    void runTurn(stepsOf(message.text));
+  } else if (message.type === "steer") {
+    if (turn) turn.steps.push(...stepsOf(message.text));
+    else void runTurn(stepsOf(message.text));
+  } else if (message.type === "interrupt") {
+    turn?.stop.abort();
+  } else if (message.type === "answer" || message.type === "decline") {
+    waiting.get(message.id)?.();
+  }
+}
+// A closed stdin ends a running turn too, as it does for Pi.
+process.exit(0);
