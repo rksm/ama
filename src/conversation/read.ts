@@ -784,10 +784,12 @@ const OUTPUT_BYTES = 64 * 1024;
  * The end of a Claude background task's output, or null when its file is
  * gone. Claude names the file in the transcript (BackgroundTask.output),
  * but names a monitor's only at its end. Until then, the read looks for the
- * task's ID under the temp folders that Claude uses: the default one, and
- * those of nix shells, whose TMPDIR the agents in them inherit. The folder
- * below names the session that ran the task, which can differ from the
- * transcript's, as after a /clear.
+ * task's ID under the temp folders that Claude uses: the reading shell's
+ * and the default one, which a runner's agent has, since its unit sets no
+ * TMPDIR. The folder below names the session that ran the task, which can
+ * differ from the transcript's, as after a /clear. It looks in no nix
+ * shell's TMPDIR: a glob over /tmp/nix-shell.* reads every such folder,
+ * which nix leaves behind by the ten thousand, and took 7 s.
  */
 // lessismore: a running monitor's output shows only from these temp folders.
 // Revisit when an agent runs Claude with another TMPDIR.
@@ -804,7 +806,7 @@ export async function readTaskOutput(
       : "";
   const found = `claude-$(id -u)/*/*/tasks/${id}.output`;
   const text = await runScript(
-    `for f in ${named} "\${CLAUDE_CODE_TMPDIR:-\${TMPDIR:-/tmp}}"/${found} /tmp/${found} /tmp/nix-shell.*/${found}; do
+    `for f in ${named} "\${CLAUDE_CODE_TMPDIR:-\${TMPDIR:-/tmp}}"/${found} /tmp/${found}; do
   [ -f "$f" ] && exec tail -c ${OUTPUT_BYTES} "$f"
 done
 exit 1`,

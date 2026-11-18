@@ -49,7 +49,7 @@ The column "Other" stands for any other agent kind that Herdr knows. It shows th
 - Context: Claude's window is always 1M tokens (`CONTEXT_WINDOW` in `claude.ts`). Codex records its window in each `token_count` event. Pi's window comes from Pi's model catalog, `models-store.json`.
 - AI summary: the excerpt reads only the message lines of Codex and Grok (`MESSAGE_LINES` in `codex.ts` and `grok.ts`). An agent without a transcript gets a summary from its pane's text.
 - Task list: Claude's `TaskCreate` and `TaskUpdate`, or `TodoWrite` in older versions. The overview's row shows how many tasks are done and the current one, and the conversation page the whole list. The server greps the whole transcript at each status change, and every 10 s while the agent works (`src/server/activity.ts`). Codex's `update_plan` would be its counterpart.
-- Background tasks: Claude's `Bash` with `run_in_background` and its `Monitor` watches, until a `<task-notification>` or `TaskStop` ends them, or a monitor's timeout passes. The page shows each one's output from the file that Claude keeps under its temp folder. The transcript names a shell's file, but a running monitor's file only turns up under `/tmp/claude-<uid>` or a nix shell's temp folder.
+- Background tasks: Claude's `Bash` with `run_in_background` and its `Monitor` watches, until a `<task-notification>` or `TaskStop` ends them, or a monitor's timeout passes. The page shows each one's output from the file that Claude keeps under its temp folder. The transcript names a shell's file, but a running monitor's file only turns up under `/tmp/claude-<uid>`.
 
 ### Conversation page
 
