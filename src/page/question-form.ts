@@ -30,8 +30,18 @@
 // free text is the reason of a deny, or what a plan should change. A request
 // that ends by itself, as Pi's dialogs can, shows the time that is left. It
 // has no terminal to fall back to.
+//
+// An MCP server's form comes as one question per field (mcp-form.ts in
+// src/runner/): a text or a number to type, or options for a yes or no and
+// a choice. Such a question starts without a pick, and an optional one may
+// stay empty. A form that names a link shows it. To decline a form, Robert
+// stops the turn.
 
-import { offersChat, type PendingQuestion } from "../conversation/question.ts";
+import {
+  fieldError,
+  offersChat,
+  type PendingQuestion,
+} from "../conversation/question.ts";
 import type { RequestView } from "../runner/record.ts";
 import type { Answer } from "../server/answer.ts";
 import { esc, fmt } from "./html.ts";
@@ -51,6 +61,9 @@ const REASON: Partial<Record<RequestView["kind"], [string, string]>> = {
   permission: ["Reason", "Deny, and type why"],
   plan: ["Changes", "Keep planning: type what to change"],
 };
+
+/** The answer to a field that stays empty. */
+const NONE: Answer = { picks: [], text: "" };
 
 export interface QuestionForm {
   node: HTMLFormElement;
@@ -231,21 +244,29 @@ export function createQuestionForm(options: {
     e.preventDefault();
   });
 
+  /** Why the answer to question `index` cannot go yet, or null. */
+  function problem(index: number): string | null {
+    const field = question?.questions[index]?.field;
+    const answer = answerAt(index);
+    if (field) return fieldError(field, answer ?? NONE);
+    return answer ? null : "Pick an answer, or type one.";
+  }
+
   // answer-question, the panel's send, and the button: on to the next
   // question, and on the last one, submit.
   node.addEventListener("submit", (e) => {
     e.preventDefault();
     if (!question || nextButton().disabled) return;
-    if (!answerAt(current)) return options.say("Pick an answer, or type one.");
+    const now = problem(current);
+    if (now) return options.say(now);
     const count = question.questions.length;
     if (current < count - 1) return goTo(current + 1);
-    const answers = question.questions.map((_, i) => answerAt(i));
-    const missing = answers.indexOf(null);
+    const missing = question.questions.findIndex((_, i) => problem(i));
     if (missing >= 0) {
       goTo(missing);
       return options.say("Answer every question first.");
     }
-    options.submit(answers as Answer[]);
+    options.submit(question.questions.map((_, i) => answerAt(i) ?? NONE));
   });
 
   return {
@@ -262,7 +283,9 @@ export function createQuestionForm(options: {
           ? "asks for permission"
           : kind === "plan"
             ? "asks to approve its plan"
-            : "asks";
+            : questions.some((q) => q.field || q.url)
+              ? `passes on a form of the MCP server ${next.tool}`
+              : "asks";
       const title = `${AGENT_NAMES[next.agent] ?? next.agent} ${asks}${count > 1 ? ` · ${count} questions` : ""}`;
       // One tab per question, only when there are several.
       const tabRow =
@@ -290,23 +313,31 @@ export function createQuestionForm(options: {
           // Codex asks many async questions without options.
           const [label, hint] =
             (kind && REASON[kind]) ??
-            (q.options.length
-              ? ["Other answer", "Other: type an answer"]
-              : ["Answer", "Type an answer"]);
+            (q.field?.type === "number"
+              ? ["Number", "Type a number"]
+              : q.options.length
+                ? ["Other answer", "Other: type an answer"]
+                : ["Answer", "Type an answer"]);
+          const mode = q.field?.type === "number" ? ' inputmode="decimal"' : "";
           cards.push(
             option(
               "other",
               q.options.length + 1,
-              `<input class="other-text" type="${q.secret ? "password" : "text"}" autocomplete="off" aria-label="${label}" placeholder="${hint}" />`,
+              `<input class="other-text" type="${q.secret ? "password" : "text"}"${mode} autocomplete="off" aria-label="${label}" placeholder="${hint}" />`,
             ),
           );
         }
         // A plan is long Markdown, which scrolls in a box of its own.
+        const optional = q.field && !q.field.required ? " (optional)" : "";
         const text =
           kind === "plan"
             ? `<div class="question-plan markdown">${markdown.reply(q.question)}</div>`
-            : `<p class="question-text">${fmt(q.question)}</p>`;
-        return `<div class="question-page" role="group" aria-label="${esc(q.header || `Question ${i + 1}`)}">${text}${cards.join("")}</div>`;
+            : `<p class="question-text">${fmt(q.question)}${optional}</p>`;
+        // The link opens in a tab of its own, away from the dashboard.
+        const link = q.url
+          ? `<p class="question-link"><a href="${esc(q.url)}" target="_blank" rel="noopener noreferrer">${esc(q.url)}</a></p>`
+          : "";
+        return `<div class="question-page" role="group" aria-label="${esc(q.header || `Question ${i + 1}`)}">${text}${link}${cards.join("")}</div>`;
       });
       node.innerHTML = `
         <div class="panel-row question-head">
@@ -320,10 +351,13 @@ export function createQuestionForm(options: {
           ${offersChat(next) ? `<button type="button" class="chat">Chat about this</button>` : ""}
           <button type="submit" class="next"></button>
         </div>`;
-      for (const pick of node.querySelectorAll<HTMLInputElement>(
-        '.question-page input.pick[type=radio][value="0"]',
-      ))
-        pick.checked = true;
+      pages().forEach((page, i) => {
+        if (questions[i]?.field) return;
+        const first = page.querySelector<HTMLInputElement>(
+          'input.pick[type=radio][value="0"]',
+        );
+        if (first) first.checked = true;
+      });
       markAnswered();
       go(0);
       clearInterval(countdown);

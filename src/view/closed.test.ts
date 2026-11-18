@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { cursorText, dayGroups, parseClosedQuery } from "./closed.ts";
+import {
+  cursorText,
+  cutOffText,
+  dayGroups,
+  parseClosedQuery,
+} from "./closed.ts";
 
 const machines = [
   { id: "local", label: "storm" },
@@ -66,4 +71,26 @@ test("entries group by the day they closed", () => {
     ["Fri 30 Oct", 2],
     ["Mon 3 Nov", 1],
   ]);
+});
+
+test("a turn that a close cut off says what the call may have done, and what each harness tells its model", () => {
+  const call = { tool: "Bash", title: "make deploy", harnessId: "toolu_1" };
+  expect(cutOffText("codex", null, false)).toBe(
+    "The agent's process ended during this turn. A reply that it was writing then is lost.",
+  );
+  const ran =
+    "The agent's process ended during this turn. Bash ran then: make deploy\nIt may have run in part or in full, so check before you go on.";
+  expect(cutOffText("claude", call, true)).toBe(
+    `${ran} At a resume, Claude tells its model that the outcome of the call is unknown, and that it should check.`,
+  );
+  expect(cutOffText("claude", call, false)).toContain(
+    "Claude's transcript does not hold the call",
+  );
+  expect(cutOffText("codex", call, false)).toContain(
+    "Codex tells its model only that the call was aborted",
+  );
+  expect(cutOffText("pi", call, true)).toContain(
+    "Pi tells its model only that the call had no result",
+  );
+  expect(cutOffText("fake", call, false)).toBe(ran);
 });

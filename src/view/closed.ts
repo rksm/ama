@@ -6,6 +6,7 @@
 // and page-safe code, and uses no server APIs.
 
 import type { Link } from "../ai/summary.ts";
+import type { ToolCall } from "../runner/record.ts";
 import type { ManualStatus } from "../server/state.ts";
 import { paramErrors, type SessionJson, unknownMachine } from "./view.ts";
 
@@ -120,6 +121,38 @@ export interface ClosedAgentJson {
   conversation: string | null;
   /** The transcript is gone, so there is nothing to resume or read. */
   transcriptDeleted: boolean;
+  /**
+   * The turn that ran when a runner's agent closed, with the tool call that
+   * ran then, from its record. Null when no turn ran, and for an agent of
+   * Herdr.
+   */
+  cutOff: { call: ToolCall | null } | null;
+}
+
+/**
+ * What the conversation page says at its end about a turn that the agent's
+ * close cut off: what may have happened, and what the harness tells its
+ * model about the call at a resume (docs/runtime/E4.org). `shown` says
+ * whether the transcript holds the call: Claude writes it about 0.1 s late.
+ */
+export function cutOffText(
+  harness: string | null,
+  call: ToolCall | null,
+  shown: boolean,
+): string {
+  const ended = "The agent's process ended during this turn.";
+  if (!call) return `${ended} A reply that it was writing then is lost.`;
+  const ran = `${ended} ${call.tool} ran then: ${call.title}\nIt may have run in part or in full, so check before you go on.`;
+  const resume: Record<string, string> = {
+    claude: shown
+      ? "At a resume, Claude tells its model that the outcome of the call is unknown, and that it should check."
+      : "Claude's transcript does not hold the call, so at a resume its model does not know that it ran, and may run it again.",
+    codex:
+      "At a resume, Codex tells its model only that the call was aborted, so it may run it again.",
+    pi: "At a resume, Pi tells its model only that the call had no result, so it may run it again.",
+  };
+  const note = resume[harness ?? ""];
+  return note ? `${ran} ${note}` : ran;
 }
 
 /** The entries, newest first, by the day they closed: "Today", "Yesterday", then dates such as "Fri 30 Oct". */

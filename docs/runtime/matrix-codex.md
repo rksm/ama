@@ -31,7 +31,7 @@ Checked against Codex 0.169.1 on 2026-11-18. The adapter is `src/runner/codex.ts
 | Async questions                           | yes     | `askAsync`: the answer as a steer, or as a prompt after the turn         |
 | Choice questions with "Chat about this"   | n/a     | `answer` ignores a chat, and the runner refuses one                      |
 | Plan approvals                            | yes     | `askPlan`: Yes, No, or a text                                            |
-| MCP forms                                 | no      | `serverRequest` declines them with a note                                |
+| MCP forms                                 | yes     | `serverRequest`: a question per field (`src/runner/mcp-form.ts`)         |
 | Requests of a sub-agent's thread          | no      | `onMessage` declines them with a note                                    |
 | A request of an unknown kind              | yes     | `decline`: an error to Codex and a note                                  |
 | A failed turn                             | yes     | `onMessage`: a note with Codex's reason                                  |
@@ -55,7 +55,8 @@ Checked against Codex 0.169.1 on 2026-11-18. The adapter is `src/runner/codex.ts
 - Secret questions: a unit test only. `gpt-6-luna` refused to ask for a passphrase, so no live run produced `isSecret: true`. The page does not show runner requests yet (phase 6).
 - Async questions: the answer steered the turn that asked it, and the reply used it. A prompt that is no answer ends the question.
 - Plan approvals: Codex has no request for them. The adapter asks at the end of a turn in plan mode with a `plan` item. "Yes" goes back to the mode from before and sends "Implement the plan." in the mode `default`. A text goes in as a prompt in plan mode, and "No" sends nothing.
-- MCP forms and sub-agents' requests: declined until the form shows MCP forms (S6.4). A sub-agent's request waits for an answer that no form gives.
+- MCP forms: Codex sorts a form's fields by name. It asks before an MCP tool runs with a form without fields, in the mode `auto`, which the form shows as Accept or Decline. In `full-access`, Codex declines a form itself and never asks (S6.4, live).
+- Sub-agents' requests: declined. A sub-agent's request waits for an answer that no form gives.
 - Model: an unknown model is taken by `set`, and the next turn fails with a note, such as "the turn failed: unknown provider for model gpt-6-nonexistent". A switch to `gpt-6-astra` worked.
 - Permission modes: each turn carries the mode's `approvalPolicy` and `sandboxPolicy`. In `auto`, a file in the agent's folder needed no approval, and a command outside it asked. An agent started without a mode keeps the thread's own policy from `config.toml`.
 - How full the context is: from each turn's last token count. After `/compact`, the record shows the count of the compaction's own request until the next turn, since Codex sends no count after it.

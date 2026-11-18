@@ -789,3 +789,24 @@ test("an older runner's agent shows, offers Restart, and moves to the current co
   await rm(broken, { recursive: true });
   await waitFor(async () => (await machineError()) === null, "its end");
 }, 60_000);
+
+test("an agent whose harness died in a turn names the turn and the call in the closed list", async () => {
+  await start("cut-reply", "w1");
+  await start("cut-call", "w1");
+  await ama(["agent", "prompt", "cut-reply", "exit KILL"]);
+  await ama(["agent", "prompt", "cut-call", "exit KILL make deploy"]);
+  const cutOff = async (name: string) =>
+    (await get<ClosedAgentsJson>("api/closed")).entries.find(
+      (e) => e.name === name,
+    )?.cutOff;
+  await waitFor(
+    async () =>
+      (await cutOff("agent cut-reply")) !== undefined &&
+      (await cutOff("agent cut-call")) !== undefined,
+    "the deaths in the closed list",
+  );
+  expect(await cutOff("agent cut-reply")).toEqual({ call: null });
+  expect(await cutOff("agent cut-call")).toEqual({
+    call: { tool: "Bash", title: "make deploy", harnessId: "fake-1" },
+  });
+}, 60_000);

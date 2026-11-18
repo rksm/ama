@@ -155,6 +155,24 @@ test("a result shows alone until its call loads, then with its call", () => {
   expect(shape(blocks([first, second]))).toEqual(["a"]);
 });
 
+test("a call that other items repeat shows only without a result, or with images", () => {
+  const script = (id: string) =>
+    Object.assign(call(id, "exec"), { repeated: true }) as Entry;
+  const output = (id: string, images = false) =>
+    Object.assign(result(id), {
+      repeated: true,
+      images: images ? [{ mime: "image/png", bytes: 1, data: null }] : [],
+    }) as Entry;
+  // A command that the script ran is an item of its own.
+  const ran = [prompt(), script("s1"), call("c1"), result("c1"), output("s1")];
+  expect(shape(blocks(ran))).toEqual(["prompt", "c1"]);
+  // A script that runs, or that a death cut off, has no output.
+  expect(shape(blocks([prompt(), script("s2")]))).toEqual(["prompt", "s2…"]);
+  // An output on an older page than its script shows neither.
+  expect(shape(blocks([output("s3"), reply()]))).toEqual(["reply"]);
+  expect(shape(blocks([script("s4"), output("s4", true)]))).toEqual(["s4"]);
+});
+
 test("a run's label counts the calls by tool, most used first, and the failures", () => {
   const entries = [
     call("1", "Read"),

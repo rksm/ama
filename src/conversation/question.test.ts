@@ -2,7 +2,11 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Item } from "./entries.ts";
-import { type PendingQuestion, pendingQuestion } from "./question.ts";
+import {
+  fieldError,
+  type PendingQuestion,
+  pendingQuestion,
+} from "./question.ts";
 import { parseLines } from "./read.ts";
 
 // Each invented transcript holds a waiting question, then its answer, then a
@@ -240,4 +244,15 @@ test("other calls and their results may follow a waiting question; its result, a
   // Another agent's tool asks nothing, and Grok has no question tool here.
   expect(pendingQuestion("codex", [ask])).toBeNull();
   expect(pendingQuestion("grok", [ask])).toBeNull();
+});
+
+test("a field's answer fits its type, and only an optional field may stay empty", () => {
+  const empty = { picks: [], text: " " };
+  expect(fieldError({ type: "text", required: true }, empty)).toBe(
+    "This field needs an answer.",
+  );
+  expect(fieldError({ type: "choice", required: false }, empty)).toBeNull();
+  const number = { type: "number", required: true } as const;
+  expect(fieldError(number, { picks: [], text: "2.5" })).toBeNull();
+  expect(fieldError(number, { picks: [], text: "two" })).toBe("Type a number.");
 });

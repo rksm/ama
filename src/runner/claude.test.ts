@@ -630,7 +630,62 @@ test("a deny with a reason stops the turn, and the reason goes on in the same tu
   expect(count(events, "turn-end")).toBe(1);
 });
 
-test("an MCP form is declined with a note", async () => {
+test("an MCP form asks one question per field, and the answers go back as its content", async () => {
+  const { adapter, events } = await start(
+    await recorded("mcp-form", [[1, 19]]),
+  );
+  await adapter.prompt(
+    text("Call the tool order_cake of the MCP server cakes."),
+  );
+  const request = await until(() => lastRequest(events));
+  expect(request).toMatchObject({
+    kind: "form",
+    question: { agent: "claude", tool: "cakes" },
+  });
+  expect(
+    request.question.questions.map((q) => [q.id, q.field, q.options.length]),
+  ).toEqual([
+    ["name", { type: "text", required: true }, 0],
+    ["count", { type: "number", required: true }, 0],
+    ["candles", { type: "boolean", required: false }, 2],
+    ["flavor", { type: "choice", required: false }, 2],
+    ["toppings", { type: "choice", required: false }, 2],
+  ]);
+  const none = { picks: [], text: "" };
+  await adapter.answer(request.harnessId, [
+    { picks: [], text: "Robert" },
+    { picks: [], text: "2" },
+    { picks: [0], text: "" },
+    { picks: [1], text: "" },
+    none,
+  ]);
+  await until(() => count(events, "turn-end") === 1);
+  expect(await answered()).toEqual([
+    {
+      action: "accept",
+      content: { name: "Robert", count: 2, candles: true, flavor: "lemon" },
+    },
+  ]);
+  expect(events.some((e) => e.type === "note")).toBe(false);
+});
+
+test("an MCP form that names a link shows it, and Accept goes on", async () => {
+  const { adapter, events } = await start(await recorded("mcp-url", [[1, 19]]));
+  await adapter.prompt(text("Call the tool sign_in of the MCP server cakes."));
+  const request = await until(() => lastRequest(events));
+  expect(request.question.questions).toMatchObject([
+    {
+      question: "Sign in to the cake shop.",
+      url: "https://example.org/cake-login",
+      options: [{ label: "Accept" }, { label: "Decline" }],
+    },
+  ]);
+  await adapter.answer(request.harnessId, [{ picks: [0], text: "" }]);
+  await until(() => count(events, "turn-end") === 1);
+  expect(await answered()).toEqual([{ action: "accept" }]);
+});
+
+test("an MCP form that no question can show is declined with a note", async () => {
   const form = {
     type: "control_request",
     request_id: "form-1",
@@ -639,7 +694,10 @@ test("an MCP form is declined with a note", async () => {
       mcp_server_name: "tickets",
       message: "Which ticket?",
       mode: "form",
-      requested_schema: { type: "object", properties: {} },
+      requested_schema: {
+        type: "object",
+        properties: { where: { type: "object" } },
+      },
     },
   };
   const { adapter, events } = await start(await lines([[1, 6]], form));
@@ -647,10 +705,10 @@ test("an MCP form is declined with a note", async () => {
   const note = await until(() => events.find((e) => e.type === "note"));
   expect(note).toEqual({
     type: "note",
-    text: "declined a form of the MCP server tickets, which the runner does not show yet",
+    text: "declined a form of the MCP server tickets: no form shows its field where",
   });
   await until(async () => (await answered()).length > 0);
-  expect((await answered())[0]).toMatchObject({ action: "decline" });
+  expect((await answered()).at(-1)).toMatchObject({ action: "decline" });
 });
 
 test("a stop after a deny with a reason drops the reason", async () => {

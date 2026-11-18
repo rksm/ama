@@ -737,6 +737,7 @@ test("GET /api/closed lists the entries with their actions", async () => {
     log: null,
     conversation: `/closed/${kept.id}`,
     transcriptDeleted: false,
+    cutOff: null,
   } satisfies ClosedAgentJson);
   const actions = answer.entries.map((e) => [
     e.id,
@@ -901,6 +902,7 @@ test("a runner's closed agent resumes under its ID, shows its log, and forget de
     tabLabel: "1",
     resumable: true,
     log: `/api/closed/${runner.id}/log`,
+    cutOff: null,
   });
   // A close by the shutdown shows as the restart's, whatever its reason.
   expect(
@@ -946,6 +948,34 @@ test("a runner's closed agent resumes under its ID, shows its log, and forget de
     ["agent", "forget", "a2"],
   ]);
   expect((await get(`/api/closed/${other.id}`)).status).toBe(404);
+});
+
+test("a runner's agent that closed in a turn names the turn and the call that ran", async () => {
+  const call = { tool: "Bash", title: "make deploy", harnessId: "toolu_1" };
+  const closed = (id: string, turn: boolean, c: typeof call | null) =>
+    entry({
+      herdr: agentOf(
+        record({
+          id,
+          activity: "closed",
+          closed: { at: NOW, by: "exit", reason: "", turn, call: c },
+        }),
+      ),
+    });
+  const entries = [
+    closed("a1", true, call),
+    closed("a2", true, null),
+    closed("a3", false, null),
+  ];
+  const { get } = setup(entries, [machine]);
+  const cutOffs = await Promise.all(
+    entries.map(
+      async (e) =>
+        ((await (await get(`/api/closed/${e.id}`)).json()) as ClosedAgentJson)
+          .cutOff,
+    ),
+  );
+  expect(cutOffs).toEqual([{ call }, { call: null }, null]);
 });
 
 test("an agent from before the cutover resumes as a new runner agent on its conversation, in the workspace of its name", async () => {

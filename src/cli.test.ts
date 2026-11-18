@@ -601,6 +601,7 @@ const closedJson = (patch: Partial<ClosedAgentJson>): ClosedAgentJson => ({
   resumable: true,
   conversation: "/closed/c1",
   transcriptDeleted: false,
+  cutOff: null,
   ...patch,
 });
 

@@ -10,7 +10,11 @@ import { chmod, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { isAbsolute, join } from "node:path";
 import { parseArgs } from "node:util";
-import { offersChat, type Question } from "../conversation/question.ts";
+import {
+  fieldError,
+  offersChat,
+  type Question,
+} from "../conversation/question.ts";
 import type { Answer as QuestionAnswer } from "../server/answer.ts";
 import type {
   Adapter,
@@ -948,12 +952,17 @@ function isAnswers(v: unknown): v is QuestionAnswer[] {
   );
 }
 
-/** Whether the answer picks only the question's options, and gives one. */
+/**
+ * Whether the answer picks only the question's options, and gives one, or
+ * fits the question's field.
+ */
 function answerFits(answer: QuestionAnswer, question: Question): boolean {
   return (
     answer.picks.every((p) => p >= 0 && p < question.options.length) &&
     (answer.text === "" || question.other) &&
-    answer.picks.length + (answer.text ? 1 : 0) > 0
+    (question.field
+      ? fieldError(question.field, answer) === null
+      : answer.picks.length + (answer.text ? 1 : 0) > 0)
   );
 }
 

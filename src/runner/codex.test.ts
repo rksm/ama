@@ -226,19 +226,78 @@ for (const [recording, method] of [
   });
 }
 
-test("an MCP form is declined with a note", async () => {
-  // mcp-form.jsonl is a recorded approval, renamed by hand.
-  const { adapter, events, sent, until } = await replay("mcp-form");
-  await adapter.prompt({ text: "Run `touch x.txt`.", images: [] });
+test("an MCP tool's approval and its form come as requests, and the answers go back as its content", async () => {
+  const { adapter, sent, until } = await replay("mcp-form", {
+    permissionMode: "auto",
+  });
+  await adapter.prompt({ text: "Call order_cake.", images: [] });
+  // Codex asks before an MCP tool runs, through a form without fields.
+  const approval = await until((e) => e.type === "request");
+  if (approval.type !== "request") throw new Error("no request");
+  expect(approval.request.question.questions).toMatchObject([
+    {
+      question: 'Allow the cakes MCP server to run tool "order_cake"?',
+      options: [{ label: "Accept" }, { label: "Decline" }],
+    },
+  ]);
+  await adapter.answer("0", [{ picks: [0], text: "" }]);
+  const form = await until((e) => e.type === "request", 2);
+  if (form.type !== "request") throw new Error("no request");
+  // Codex sorts the fields by name.
+  expect(form.request).toMatchObject({ kind: "form", harnessId: "1" });
+  expect(form.request.question.questions.map((q) => q.id)).toEqual([
+    "candles",
+    "count",
+    "flavor",
+    "name",
+    "toppings",
+  ]);
+  await adapter.answer("1", [
+    { picks: [0], text: "" },
+    { picks: [], text: "2" },
+    { picks: [1], text: "" },
+    { picks: [], text: "Robert" },
+    { picks: [0, 1], text: "" },
+  ]);
   await until((e) => e.type === "turn-end");
-  expect(sent().find((m) => m.method === undefined)).toEqual({
-    id: 0,
-    result: { action: "decline", content: null },
+  expect(sent().filter((m) => m.method === undefined && m.id < 2)).toEqual([
+    { id: 0, result: { content: {}, action: "accept" } },
+    {
+      id: 1,
+      result: {
+        action: "accept",
+        content: {
+          candles: true,
+          count: 2,
+          flavor: "lemon",
+          name: "Robert",
+          toppings: ["nuts", "cream"],
+        },
+      },
+    },
+  ]);
+  await adapter.stop();
+});
+
+test("an MCP form that names a link shows it, and Accept goes on", async () => {
+  const { adapter, events, sent, until } = await replay("mcp-url", {
+    permissionMode: "auto",
   });
-  expect(events).toContainEqual({
-    type: "note",
-    text: "declined a form of the MCP server files, which the runner does not show yet",
+  await adapter.prompt({ text: "Call sign_in.", images: [] });
+  await until((e) => e.type === "request");
+  await adapter.answer("0", [{ picks: [0], text: "" }]);
+  const link = await until((e) => e.type === "request", 2);
+  if (link.type !== "request") throw new Error("no request");
+  expect(link.request.question.questions[0]).toMatchObject({
+    url: "https://example.org/cake-login",
   });
+  await adapter.answer("1", [{ picks: [0], text: "" }]);
+  await until((e) => e.type === "turn-end");
+  expect(sent().find((m) => m.method === undefined && m.id === 1)).toEqual({
+    id: 1,
+    result: { content: null, action: "accept" },
+  });
+  expect(events.some((e) => e.type === "note")).toBe(false);
   await adapter.stop();
 });
 

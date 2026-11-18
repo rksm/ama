@@ -33,7 +33,15 @@ export type Item = { time: string | null } & (
    * command or the file path. `input` is the readable input: a command, a
    * path, or pretty JSON.
    */
-  | { kind: "call"; id: string; tool: string; title: string; input: string }
+  | {
+      kind: "call";
+      id: string;
+      tool: string;
+      title: string;
+      input: string;
+      /** See the result's `repeated`. */
+      repeated?: true;
+    }
   /** A tool's result, matched to its call by `id`. `diff` is a unified diff of a file edit. */
   | {
       kind: "result";
@@ -42,6 +50,13 @@ export type Item = { time: string | null } & (
       error: boolean;
       diff: string | null;
       images: Image[];
+      /**
+       * Other items repeat what the call did, as a Codex script's commands
+       * do (codex.ts). So the page shows a call that has such a result
+       * only when the result holds images, which no other item has. A call
+       * without a result shows: it runs, or a death cut it off.
+       */
+      repeated?: true;
     }
   /** Entries after this byte offset and before this item left the context. */
   | { kind: "rewind"; after: number }
