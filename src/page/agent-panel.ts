@@ -1084,7 +1084,7 @@ export function createAgentPanel(options: {
    * By agent: the ID and time of a prompt whose send got no answer, and its
    * text. It may have reached the runner, so a send of the same text goes
    * under them again, and the runner runs it once. A refusal ran nothing,
-   * and a new text is a new prompt: both drop it.
+   * and any change of the box makes the next send a new prompt: both drop it.
    * lessismore: kept in the page alone, so a reload sends anew. Revisit when
    * a reload after a lost answer sends a prompt twice.
    */
@@ -1130,6 +1130,9 @@ export function createAgentPanel(options: {
     // Also learns of OverType's own edits, such as a continued list.
     onChange: (value) => {
       if (agent) saveDraft(agentKey(), value);
+      // Only a Send of the unchanged box tries the lost send again.
+      if (agent && retries.get(agentKey())?.typed !== value)
+        retries.delete(agentKey());
       // The editor calls this once while it starts, before promptBox is set.
       showAttachments(value);
     },

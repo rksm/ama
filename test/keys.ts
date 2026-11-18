@@ -730,6 +730,37 @@ test("while an agent works, its status menu offers Stop, and C-c C-k stops it in
   await until(`!document.querySelector('${rowOf(pi)}')`);
 });
 
+test("a send whose answer got lost goes again under its ID only while the box keeps its text", async () => {
+  await select(agentKey(pane.other));
+  await press("C-RET");
+  const got = async () =>
+    (await screen(pane.other))
+      .split("\n")
+      .filter((l) => l.endsWith(" got: go on")).length;
+  // The runner takes the prompt, but its answer gets lost on the way back.
+  await js(`{
+    const real = window.fetch;
+    window.fetch = async (url, init) => {
+      const answer = await real(url, init);
+      if (String(url).endsWith("/prompt")) {
+        window.fetch = real;
+        throw new TypeError("the connection broke");
+      }
+      return answer;
+    };
+  }`);
+  await type("go on");
+  await press("RET");
+  await waitFor(async () => (await got()) === 1, "the first send");
+  await until(`document.querySelector("#panel .result").textContent !== ""`);
+  // Robert clears the box, and later sends the same words as a new prompt.
+  await press("C-x h");
+  await press("C-d");
+  await type("go on");
+  await press("RET");
+  await waitFor(async () => (await got()) === 2, "the second send", 5_000);
+});
+
 test("Back from the conversation page selects the row again, and scrolls to where it was", async () => {
   // A short window, so the page scrolls.
   await cdp("Emulation.setDeviceMetricsOverride", {

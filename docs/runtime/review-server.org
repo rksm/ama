@@ -1,0 +1,121 @@
+#+TITLE: Review of the server, view, pages, and readers on the branch runtime
+#+DATE: 2026-11-18
+
+The checkout =herdr-dashboard.runtime-codex= at 157a87f, branch ~runtime-review2~. I read the branch's own changes with ~git diff 4347fa9..HEAD~, where 4347fa9 is the last commit of ~main~ that came in by a merge. So hunks from ~main~ stay out. The spec is =RUNTIME.org=. I did not repeat what =docs/runtime/review-runner.org= found. All 785 tests of =src/server=, =src/view=, =src/conversation=, =src/import-herdr=, and =src/page= pass. The scripts for the runs are in =/tmp/ama-exp/review2/=. No unit, harness, or Herdr was started. The one ~ama~ run used its own state folder in a session named ~ama-test-<pid>-1~, which I removed afterward.
+
+Severity: medium loses work, leaks a secret, or shows a wrong state that leads Robert to a wrong action. Low is rare, cosmetic, or a matter of the code rules.
+
+* Medium
+
+** A prompt that a later send repeats word for word can get lost without a word
+
+- Where: =src/page/agent-panel.ts:2041-2066= (the ~retries~ map in the prompt form's submit handler).
+- What goes wrong: the page keeps a send's ID while the send has no answer. It drops the ID only on success or on a 4xx answer. The entry stays for good otherwise, and any later send of the same text reuses the ID. The runner answers a repeated ID with its first answer and runs nothing.
+  1. Robert sends "go on". The runner takes it, but the answer gets lost: the SSH call times out, the connection breaks, or the server restarts for a deploy. The page shows the error, and the text stays in the box.
+  2. Robert sees the agent work on "go on", so he clears the box.
+  3. The turn ends. Within ten minutes, Robert types "go on" again and sends it.
+  4. The page sends the old ID. The runner answers ~ok~ from its ~handled~ list, and the page clears the box and marks the prompt as sent. The agent stays idle.
+  After ten minutes, the same send gets ~too_old~, and Robert must send a third time.
+- How sure: read from the code. The runner tests and =review-runner.org= show that a repeated ID gets the first answer.
+- Smallest fix: drop ~retries~' entry for the agent at each change of the box, so only a Send of the unchanged box counts as a retry. Dropping it also when the page's text leaves the box, by a clear or a stop, comes for free with that.
+
+** A profile's environment values go into a process's arguments when the server asks a program
+
+- Where: =src/server/programs.ts:126-135= (~runWords~), =:651-658= (~talk~), used by ~askProgram~ (models, commands) and the Codex resume list in =sessions.ts=.
+- What goes wrong: ~programRun~ puts the profile's ~env~ into the command line as ~env 'NAME=value'~, and ~talk~ starts it as ~sh -c LINE~ here or as an argument of ~ssh~ for another machine. A profile with an API key, such as ~ANTHROPIC_API_KEY~ for a second account, then shows in ~ps~ and ~/proc/*/cmdline~. It shows on this machine for the whole probe (up to 20 s, in ~ssh~'s or ~sh~'s arguments) and on the agent's machine in the remote shell's arguments. RUNTIME.org, "Security", and the review's brief say that these values never reach a process's arguments. The start and the resume keep the rule: they send the profile on stdin.
+- How sure: shown by a run. =exp-offer-and-env.ts= prints ~env 'ANTHROPIC_API_KEY=sk-secret' 'claude'~ as the probe's words for a profile with that variable.
+- Smallest fix: pass only the config folder's variable on the command line, which is a path and no secret, and leave the profile's other variables out of the probe. A probe needs no key for ~initialize~ or for Codex's model list. If one does, run the probe through ~ama~ on the machine with the profile on stdin, as ~ama agent start --json~ does.
+
+** One failed or slow call offers Restart on the row for the rest of the runner's life
+
+- Where: =src/server/requests.ts:454-470= (~callRunner~), =src/server/state.ts:518-537= (~offerRestart~, ~restartOffer~), =src/server/machine.ts:48= (~CALL_TIMEOUT_MS~).
+- What goes wrong: ~callRunner~ calls ~offerRestart("Its runner did not answer.")~ for every error of ~machine.call~. This covers an SSH failure of a machine that is offline, a broken connection, and a call that takes longer than 30 s. The offer then holds while the runner's PID stays the same. No later answer ends it.
+  1. agent-1's network drops for a minute. Robert sends a prompt there and gets a 502.
+  2. The row now says "Its runner did not answer." with a Restart button.
+  3. The network comes back. The agent works and answers every request, but the row keeps the offer until the agent restarts.
+  4. Robert trusts the row and clicks Restart. Restart signals the runner and kills the unit, which ends the running turn and its background shells, though nothing was wrong.
+  A ~switch~ (resume list, edit) or a Claude ~rewind~ that stops and starts the harness can also take more than 30 s on a slow folder. Then the page reports a failure for a change that worked, and offers Restart too.
+- How sure: shown by a run for the sticky offer. =exp-offer-and-env.ts= calls ~offerRestart~ and then applies three newer snapshots of the same runner, and the view still has ~restart: "Its runner did not answer."~. The timeout case is read from the code.
+- Smallest fix: offer Restart only when the machine answered and the runner did not, which ~ama agent call~ can tell apart from an SSH failure (exit 255, no stdout). Clear the offer at the next ~ok~ answer from the same runner. Give ~switch~ and ~rewind~ a longer timeout than ~CALL_TIMEOUT_MS~.
+
+* Low
+
+** A dashboard restart drops the silences of all closed runner agents, so a Resume carries none
+
+- Where: =src/server/state.ts:869= (~recordClosedRunner~ builds a view with ~agentView~), =src/server/state.ts:1009= (~agentView~ deletes a silence that no longer holds), =src/server/records.ts:103-127= (~syncClosed~ at each connect).
+- What goes wrong: a close raises the record's ~seq~ above the silence's. At each connect, ~syncClosed~ calls ~recordClosedRunner~ for every closed record. For an agent that the store no longer lists, it builds a view with ~agentView~, and that call deletes the silence as a side effect, also when ~closed.add~ then changes nothing. So after any dashboard restart, a closed agent has no silence, and ~reopenRunner~ has none to carry, though the design moves a silence to the resumed record.
+- How sure: shown by a run. In =exp-silence.ts=, the silence is there after a restart of the store, and gone after ~recordClosedRunner~ with the closed record.
+- Smallest fix: let ~recordClosedRunner~ read the labels, summary, and status from the saved maps without ~agentView~, or give ~agentView~ a flag that skips the silence's end for a closed record.
+
+** A Resume from before the cutover adds its labels after the start, so a quiet machine loses them
+
+- Where: =src/server/resume.ts:117-133= (~continueClosed~).
+- What goes wrong: this is the bug that S3.14 fixed in =start.ts=. ~labelStarted~ runs after ~ama agent start~ answers. The watch may have listed the new agent before. ~movePaneLabels~ moves a start's labels only at the next snapshot of the machine, and drops them after 60 s. If no agent of the machine changes within that minute, the resumed agent loses the labels of its old entry.
+- How sure: read from the code.
+- Smallest fix: call ~store.labelStarted(target.id, id, entry.labels)~ before ~machine.run~, as ~startRoute~ does.
+
+** "Resume all that the restart closed" reports 0 resumed when one agent of a machine fails
+
+- Where: =src/server/reboot.ts:17-30=, =src/server/machine.ts:187-191=.
+- What goes wrong: ~ama agent resume-after-boot~ prints each resumed record, and exits with 1 when any agent failed. ~machine.run~ throws on a nonzero exit and drops stdout. So with nine resumed agents and one failure, the palette says "Resumed 0 agents" and shows only the error, while nine agents come back on the overview.
+- How sure: read from the code.
+- Smallest fix: let ~resumeAfterBoot~ use the client's ~exec~ result and parse stdout whatever the exit code, with stderr as the error.
+
+** An attached file whose name starts with "-" fails the whole prompt
+
+- Where: =src/server/prompt.ts:263-270= (~fileName~), =src/server/requests.ts:190-193= (~agent save~), =src/runner/commands.ts:160= (~FILE_NAME~).
+- What goes wrong: ~fileName~ and ~FILE_NAME~ allow a leading "-". ~ama agent save ID -notes.txt~ then reads the name as options and exits with 2, so the prompt with the file answers 502 and nothing is sent.
+- How sure: shown by a run: ~ama agent save a1 -notes.txt~ answered "Unknown option 'n'", and ~notes.txt~ worked.
+- Smallest fix: drop leading dashes in ~fileName~, as it drops leading dots, and refuse them in ~FILE_NAME~.
+
+** A forget by another dashboard can come back, and then no Forget removes it
+
+- Where: =src/server/records.ts:103-127= (~syncClosed~), =src/server/closed.ts:644-664= (the forget route).
+- What goes wrong: ~syncClosed~ handles the output of ~ama agent closed~ after an ~await~. If another dashboard forgets an agent while that listing runs, the watch's ~agent-gone~ line drops the entry. Then the listing's line for that agent adds it again. The entry stays until the next connect. Its Resume fails, and its Forget answers 502 "no agent", since ~ama agent forget~ fails for a folder that is gone, and the route keeps the entry.
+- How sure: read from the code. The window is the length of one ~ama agent closed~ run.
+- Smallest fix: in the forget route, drop the entry also when ~ama agent forget~ fails with "no agent". In ~syncClosed~, skip a record whose ID the watch reported gone since the listing began.
+
+** config.ts suggests a "~" path for a profile's config folder, which nothing expands
+
+- Where: =src/server/config.ts:803= (the message of ~profiles.<name>.env~), =src/conversation/read.ts= (~configFolder~), =src/runner/claude.ts:51=.
+- What goes wrong: the error text gives ~{CLAUDE_CONFIG_DIR: ~/.claude-work}~ as the example. YAML passes the "~" as it is, and the runner puts it into the harness's environment and the record's ~configDir~. ~configFolder~ takes only an absolute path, so every reader then looks in =~/.claude=. The conversation page and the summaries of such an agent find no transcript. =config.yaml='s own comment uses an absolute path.
+- How sure: read from the code.
+- Smallest fix: use an absolute path in the message, and refuse a profile variable that ends in ~_DIR~ or ~_HOME~ and does not start with "/". Or expand "~" in ~parseProfiles~.
+
+** The page keeps every prompt that it sent, with its images, until it reloads
+
+- Where: =src/page/agent-panel.ts:1097= (~sentById~).
+- What goes wrong: each send adds its prompt with the images as data URLs, and nothing removes one. An overview that stays open for days with image prompts keeps growing.
+- How sure: read from the code.
+- Smallest fix: drop the entry when the prompt leaves the agent's queue, or keep only the prompts that the last ~update~ named in the queue.
+
+** Tests that depend on timing or prove less than they say
+
+- =src/server/closed.test.ts= (the resume of a runner entry, about line 690 of the test diff): the test sleeps 50 ms and then applies the snapshot. If the resume reached ~listed~ first, the wait is tested. If not, ~listed~ finds the agent at once. The test passes either way, so it does not show that the answer waits for the watch.
+- =src/server/requests.test.ts=, the cleanup that closes: ~await Bun.sleep(1)~ expects the Codex stand-in, the transcript read, and the close call to finish within one timer tick.
+- =src/server/activity.test.ts=, the runner's question: ~await Bun.sleep(5)~ before it checks the reads.
+- Smallest fix: wait for the effect with a short poll and a deadline, as the ~until~ helper of =machine.test.ts= does. For the resume, apply the snapshot only after the stand-in machine got the ~resume~ call.
+
+** Code that Robert's rules would cut
+
+- Harness lists in several places: ~CONTINUED~ in =resume.ts:34= equals ~HARNESSES~ of =src/runner/record.ts=. ~EDITS~ and ~REWINDS~ in =src/page/conversation.ts= repeat it once more, and ~EDITS~ in =src/conversation/edited-copy.ts= differs from the page's by "fake". ~HARNESSES~ in =src/import-herdr/import.ts= is the same list without "fake". Each could import ~HARNESSES~, or one list of "real" harnesses.
+- Five new copies of ~message(err)~ (=machine.ts=, =requests.ts=, =start.ts=, =resume.ts=, =runner-actions.ts=), next to ~errorMessage~ in =src/herdr/client.ts=, which =closed.ts= already uses.
+- ~newId~ in =resume.ts:250= and in =src/page/main.ts=: the same rule for an ID in two places.
+- Three rules for the environment of a child: ~callerEnv~ in =machine.ts= drops ~AMA_*~, ~talk~ in =programs.ts= drops ~HERDR_*~, and the runner drops ~HERDR_*~, ~CLAUDECODE~, and ~CLAUDE_CODE_*~. One function would give one place for the rule.
+- ~runnerRoute~ takes eleven positional parameters. An options object, as ~ServeOptions~ is, would read better.
+
+* What I checked and found sound
+
+- ~checkHost~ and ~checkAction~: every new route calls ~checkHost~ first. Every route that changes something reaches ~checkAction~: the agent routes in ~runnerRoute~ after the three GET answers (close plan, workspaces, modes), the workspace rename and move, the start, ~/api/resume-after-restart~, and the closed list's forget and resume. GET log reads only.
+- No Herdr call reaches a runner's agent. Every target now has a machine client. The screen, keys, and focus routes answer 409. The activity tracker, the summaries, the reply, and the cleanup read no pane for a runner's agent. The Herdr branches of the start and of the closed list's Resume run only without a machine client, which no target lacks.
+- Words on the SSH command line: agent IDs come from records or ~isName~, workspace IDs pass ~isName~, sessions pass ~checkName~, and file names pass ~fileName~. Names, folders, and profiles go on stdin as JSON. ~configFolder~ quotes the record's config folder in every reader script.
+- The profile's values do not reach the pages or the API: ~configChange~ blanks them, ~agentOf~ keeps only the profile's name, and closed entries hold ~agentOf~'s agent.
+- An answer goes to the request that the form shows: the call ID is the request's ID, and the runner checks it. The first answer of two dashboards wins, and the other gets "the request is gone".
+- Close, restart, rename, move, mode, rewind, edit, and the resume list's pick name the agent by its stable ID from the URL. The closed list's Resume and Forget use the entry's own agent ID and machine.
+- The read mark: the conversation page sends the turn count of the state it shows, so it never marks a newer turn.
+- Summaries name their conversation, and ~sameConversation~ drops reads that end after a switch, in the store and in the refresh.
+- The closed list: one entry per runner agent, replaced by a later close, dropped by the watch's open line, its ~agent-gone~ line, and its absence from ~ama agent closed~.
+- The start: the page makes the agent's and the new workspace's IDs when the dialog opens, and a failed start closes the dialog, so a new try gets new IDs.
+- The import: IDs come from the conversation and Herdr's workspace ID, so the machines and the dashboards agree. A second run finds the records and moves no key. The backup comes before the write of =summaries.json=. Moved summaries name their conversation, and their ~seq~ fits a record that starts at 0. Pi's model keeps its ~<provider>/<id>~ form.
+- The machine client: SSH keeps ~ServerAliveInterval~, so a dead connection ends the watch, and a ~not_open~ answer starts a fresh snapshot without an offline flash.
+- The views of the queue, the requests, and the notes come from the record at each rebuild, so a request that went away leaves the page with the next watch line.
