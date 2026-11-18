@@ -1,0 +1,74 @@
+// What `ama agent read` prints: the replies of an agent's newest turns, whole
+// and as plain text, and the requests that the agent waits on, so that a
+// person or a skill can use them in a shell. It reads the transcript through
+// src/conversation/, as the summaries do, on this machine: with --machine,
+// the whole command runs on the agent's machine.
+
+import { rewindRanges } from "../conversation/entries.ts";
+import { summaryItems } from "../conversation/read.ts";
+import type { AgentRecord, AgentRequest } from "./record.ts";
+
+/**
+ * The final replies of the newest `turns` turns, oldest first: the replies
+ * of a turn joined by a blank line, and the turns by a line "---". A turn
+ * starts with a prompt that the agent did not take in during a running turn.
+ * Progress notes, such as Claude's text before a tool call, show only for a
+ * turn without a final reply, such as one that still runs. Null while the
+ * agent has no transcript that the readers know.
+ * lessismore: reads the transcript's last 8 MB, as the summaries do, so a
+ * turn that started before them shows only the replies within them. Revisit
+ * when a skill misses a reply.
+ */
+export async function newestReplies(
+  record: AgentRecord,
+  turns: number,
+): Promise<string | null> {
+  const items = await summaryItems(
+    { agent_session: record.conversation },
+    null,
+  );
+  if (!items) return null;
+  // The entries that a rewind dropped are no longer part of the conversation.
+  const ranges = rewindRanges(items.recent);
+  const kept = items.recent.filter(
+    (i) => !ranges.some((r) => r.after < i.at && i.at < r.at),
+  );
+  const replies: { final: string[]; notes: string[] }[] = [];
+  for (const item of kept) {
+    if (item.kind === "prompt" && !item.absorbed) {
+      replies.push({ final: [], notes: [] });
+    }
+    if (item.kind === "reply") {
+      replies.at(-1)?.[item.final ? "final" : "notes"].push(item.text);
+    }
+  }
+  return replies
+    .slice(-turns)
+    .map(({ final, notes }) => (final.length > 0 ? final : notes).join("\n\n"))
+    .join("\n\n---\n\n");
+}
+
+/**
+ * A request as text, with its options numbered from 1, as
+ * `ama agent answer` takes them.
+ */
+export function requestText(agent: string, request: AgentRequest): string {
+  const { questions } = request.question;
+  const lines = [
+    `The agent waits on a ${request.kind} request (${request.id}). Answer it with`,
+    `ama agent answer ${agent} ANSWER..., one answer per question.`,
+  ];
+  questions.forEach((q, i) => {
+    lines.push("", `Question ${i + 1}${q.header ? `, ${q.header}` : ""}:`);
+    lines.push(q.question);
+    q.options.forEach((option, n) => {
+      const about = option.description ? `: ${option.description}` : "";
+      lines.push(`  ${n + 1}. ${option.label}${about}`);
+    });
+    if (q.multiSelect) lines.push(`  Pick one or more, as "1,3".`);
+    if (q.other || q.options.length === 0) {
+      lines.push(q.options.length > 0 ? "  Or a text." : "  A text.");
+    }
+  });
+  return lines.join("\n");
+}

@@ -3,7 +3,15 @@
 // test/units.ts runs them with real units.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE_HARNESS } from "./fake.ts";
@@ -245,6 +253,94 @@ test("the short forms reach the runner", async () => {
   expect((await ama(["agent", "forget", id])).code).toBe(0);
   expect((await ama(["agent", "wait", id])).stderr).toContain("no agent a1");
 });
+
+test("get, a wait that runs out, and read with a request", async () => {
+  const id = "a1";
+  await startAgent(id);
+  expect((await ama(["agent", "get", id])).json()).toMatchObject({
+    id,
+    activity: "idle",
+  });
+  await ama(["agent", "prompt", id, "work 20000"]);
+  const waited = await ama(["agent", "wait", id, "--timeout", "0.3"]);
+  expect(waited.code).toBe(3);
+  expect(waited.json().activity).toBe("working");
+  await ama(["agent", "stop", id]);
+  await until(id, (r) => r.activity === "idle");
+
+  await ama(["agent", "prompt", id, "ask choice"]);
+  expect((await ama(["agent", "wait", id])).json().requests).toHaveLength(1);
+  // The fake harness writes no transcript, so only the request shows.
+  const read = await ama(["agent", "read", id]);
+  expect(read.code).toBe(0);
+  expect(read.stderr).toContain("has no transcript");
+  expect(read.stdout).toContain(`ama agent answer ${id} ANSWER...`);
+  expect((await ama(["agent", "read", id, "--turns", "1.5"])).code).toBe(2);
+  expect((await ama(["agent", "get", "a2"])).stderr).toContain("no agent a2");
+});
+
+test("--machine runs a command on a machine of config.yaml, over SSH", async () => {
+  await startAgent("a1");
+  const bin = env.PATH as string;
+  // Stands in for ssh: it drops the options and the target, and hands the
+  // rest to the login shell as one line, as ssh does.
+  await writeScript(
+    join(bin, "ssh"),
+    `while [ "$1" = -T ] || [ "$1" = -o ]; do [ "$1" = -o ] && shift; shift; done
+shift
+exec "$LOGIN_SHELL" -c "$*"`,
+  );
+  await writeScript(join(bin, "ama"), `exec ${process.execPath} ${MAIN} "$@"`);
+  const config = join(root, "config.yaml");
+  await writeFile(
+    config,
+    `machines:\n  - label: m1\n    ssh: m1\n    session: ${env.AMA_SESSION}\n`,
+  );
+  // The machine's session comes from config.yaml, not from this one's.
+  const here = { HERDR_DASHBOARD_CONFIG: config, AMA_SESSION: "elsewhere" };
+
+  // The input reaches the runner there.
+  const get = await ama(
+    ["agent", "call", "a1", "--machine", "m1"],
+    `{"type":"get"}`,
+    {
+      ...here,
+      LOGIN_SHELL: "/bin/sh",
+    },
+  );
+  expect(get.json().record.id).toBe("a1");
+
+  // Every word arrives as it was, in sh and in fish.
+  const shells = ["/bin/sh", Bun.which("fish")].filter((s) => s !== null);
+  for (const [i, shell] of shells.entries()) {
+    const name = `it's a \\ "$HOME" \`x\` *\nin ${shell}`;
+    const created = await ama(
+      [
+        "workspace",
+        "create",
+        "--machine=m1",
+        "--id",
+        `w${i + 2}`,
+        "--name",
+        name,
+        "--folder",
+        folder,
+      ],
+      "",
+      { ...here, LOGIN_SHELL: shell },
+    );
+    expect(created.json().name).toBe(name);
+  }
+
+  const unknown = await ama(["agent", "list", "--machine", "m2"], "", here);
+  expect(unknown.code).toBe(2);
+  expect(unknown.stderr).toContain(`no machine m2 in ${config}`);
+});
+
+async function writeScript(file: string, body: string): Promise<void> {
+  await writeFile(file, `#!/bin/sh\n${body}\n`);
+  await chmod(file, 0o755);
+}
 
 /** Runs `ama agent watch`, and reads its lines. */
 function startWatch() {
