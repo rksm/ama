@@ -380,6 +380,15 @@ test("the Start routes start a profile's agent, also in a new workspace after th
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ workspace: "w3", pane: "s1" });
   }
+  // The route starts only in a workspace that the dashboard lists, and the
+  // watch can bring the new one after the start answered, as the page sees.
+  await waitFor(
+    async () =>
+      (await get<State>("api/state")).targets[0]?.workspaces.some(
+        (w) => w.id === "w3",
+      ) ?? false,
+    "the new workspace",
+  );
   const second = await post("api/workspaces/box/w3/agents", {
     profile: "fake",
     id: "s2",
