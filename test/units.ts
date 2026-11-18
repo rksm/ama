@@ -241,6 +241,21 @@ test("a resume ends an old unit that still stops, and takes a new profile", asyn
   expect(await recordOf(agent.id)).toBeNull();
 });
 
+test("of two resumes at once, the second kills no runner of the first", async () => {
+  const agent = await start();
+  await ama(["agent", "close", agent.id]);
+  const both = await Promise.all([
+    ama(["agent", "resume", agent.id]),
+    ama(["agent", "resume", agent.id]),
+  ]);
+  const pids = both.flatMap((r) => (r.code === 0 ? [r.json().run.pid] : []));
+  expect(pids.length).toBeGreaterThan(0);
+  // One runner started, and both resumes that succeeded name it.
+  const log = (await ama(["agent", "log", agent.id])).stdout;
+  expect(log.match(/resumes the agent/g)?.length).toBe(1);
+  expect(new Set(pids).size).toBe(1);
+});
+
 test("a restart moves a running agent and one whose runner hangs", async () => {
   const agent = await start();
   const restarted = await ama(["agent", "restart", agent.id]);

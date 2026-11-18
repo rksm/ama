@@ -96,7 +96,7 @@ export async function unitRuns(
  * deactivating, inactive, or failed. "inactive" also for a unit that is gone,
  * and on a machine without systemctl, which runs no units.
  */
-async function unitState(
+export async function unitState(
   session: string,
   id: string,
   env: Env,

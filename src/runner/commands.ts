@@ -52,6 +52,7 @@ import {
   startUnit,
   terminateRunner,
   unitRuns,
+  unitState,
 } from "./units.ts";
 import { closedAgents, watch } from "./watch.ts";
 
@@ -421,6 +422,11 @@ const AGENT_COMMANDS: Record<string, Command> = {
         `the agent ${id} runs: ama agent restart starts it again`,
       );
     }
+    // An old unit that still stops the processes its harness left goes
+    // (E5). A unit that runs now is the runner of another resume.
+    if ((await unitState(session, id, env)) === "deactivating") {
+      await killUnit(session, id, env);
+    }
     return resumeAgent(paths, session, id, values.profile, env);
   },
 
@@ -438,6 +444,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
     while ((await unitRuns(session, id, env)) && Date.now() < deadline) {
       await Bun.sleep(50);
     }
+    await killUnit(session, id, env);
     return resumeAgent(paths, session, id, values.profile, env);
   },
 
@@ -680,8 +687,7 @@ function conversationOf(harness: Harness, value: string): Conversation {
 }
 
 /**
- * Starts the runner of an agent that has one no more: ends an old unit that
- * still stops the processes its harness left (E5), hands the runner the
+ * Starts the runner of an agent whose unit is gone: hands the runner the
  * profile, when one is given, and waits for the first state.
  */
 async function resumeAgent(
@@ -691,7 +697,6 @@ async function resumeAgent(
   profileValue: string | undefined,
   env: Env,
 ): Promise<number> {
-  await killUnit(session, id, env);
   const record = await recordOf(paths, id);
   if (profileValue !== undefined) {
     const { harness, profile } = await readProfile(profileValue, env);
