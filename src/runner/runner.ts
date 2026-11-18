@@ -753,7 +753,7 @@ async function conversationHolder(
       if (theirs?.value !== own.value || theirs.configDir !== own.configDir) {
         continue;
       }
-      if (await runnerLives(socketFile(paths, id), id, env)) return other;
+      if (await runnerLives(session, id, env)) return other;
     }
   }
   return null;

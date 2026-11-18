@@ -53,9 +53,9 @@ export const USAGE = `Usage:
                   [--workspace ID] [--parent ID] [--model M] [--effort E]
                   [--permission-mode MODE]
                   [--continue CONVERSATION | --fork CONVERSATION]
-      Starts an agent as the systemd user unit ama-agent-ID, waits until its
-      harness runs, and prints its record. A start with the ID of an agent
-      that exists starts nothing and prints that agent. --profile NAME takes
+      Starts an agent as the systemd user unit ama-agent-SESSION_ID, waits
+      until its harness runs, and prints its record. A start with the ID of
+      an agent that exists starts nothing and prints that agent. --profile NAME takes
       the default profile of claude, codex, or pi; --profile - reads the
       profile from stdin as JSON with harness, name, command, args, and env.
       The workspace defaults to $AMA_WORKSPACE and the parent to $AMA_AGENT,
@@ -168,9 +168,9 @@ const AGENT_COMMANDS: Record<string, Command> = {
         await writeWhole(startFile, params);
       }
       const params: StartParams = JSON.parse(await readFile(startFile, "utf8"));
-      await startUnit(id, session, params.cwd, env);
+      await startUnit(session, id, params.cwd, env);
     }
-    return printStarted(await firstState(paths, id, 0, env));
+    return printStarted(await firstState(session, id, 0, env));
   },
 
   async call(args, env) {
@@ -243,7 +243,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
 
   async wait(args, env) {
     const { values, positionals } = parse(args, {});
-    const { paths } = sessionOf(values, env);
+    const { session, paths } = sessionOf(values, env);
     const id = oneId(positionals);
     for (let i = 1; ; i++) {
       const record = await recordOf(paths, id);
@@ -257,7 +257,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
         return 0;
       }
       // Each second, since a runner that died writes nothing.
-      if (i % 5 === 0 && !(await runnerLives(socketFile(paths, id), id, env))) {
+      if (i % 5 === 0 && !(await runnerLives(session, id, env))) {
         printRecord(record);
         throw new Error(`the runner of the agent ${id} died`);
       }
@@ -281,7 +281,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
     });
     const { session, paths } = sessionOf(values, env);
     const id = oneId(positionals);
-    if (await runnerLives(socketFile(paths, id), id, env)) {
+    if (await runnerLives(session, id, env)) {
       throw new Error(
         `the agent ${id} runs: ama agent restart starts it again`,
       );
@@ -298,9 +298,9 @@ const AGENT_COMMANDS: Record<string, Command> = {
     await recordOf(paths, id);
     // A signal, not a request, so that a runner that hangs cannot stop the
     // restart. One that closes the agent in time writes why.
-    await terminateRunner(id, env);
+    await terminateRunner(session, id, env);
     const deadline = Date.now() + RESTART_WAIT_MS;
-    while ((await unitRuns(id, env)) && Date.now() < deadline) {
+    while ((await unitRuns(session, id, env)) && Date.now() < deadline) {
       await Bun.sleep(50);
     }
     return resumeAgent(paths, session, id, values.profile, env);
@@ -308,17 +308,16 @@ const AGENT_COMMANDS: Record<string, Command> = {
 
   async forget(args, env) {
     const { values, positionals } = parse(args, {});
-    const { paths } = sessionOf(values, env);
+    const { session, paths } = sessionOf(values, env);
     const id = oneId(positionals);
     const dir = agentDir(paths, id);
     if (!(await exists(dir))) throw new Error(`no agent ${id}`);
-    const socket = socketFile(paths, id);
-    if (await runnerLives(socket, id, env)) {
+    if (await runnerLives(session, id, env)) {
       throw new Error(`the agent ${id} is open: close it first`);
     }
     await rm(dir, { recursive: true, force: true });
     // A runner that died leaves its socket file.
-    await rm(socket, { force: true });
+    await rm(socketFile(paths, id), { force: true });
     return 0;
   },
 };
@@ -500,7 +499,7 @@ async function resumeAgent(
   profileValue: string | undefined,
   env: Env,
 ): Promise<number> {
-  await killUnit(id, env);
+  await killUnit(session, id, env);
   const record = await recordOf(paths, id);
   if (profileValue !== undefined) {
     const { harness, profile } = await readProfile(profileValue);
@@ -513,8 +512,8 @@ async function resumeAgent(
     await writeWhole(join(agentDir(paths, id), RESUME), params);
   }
   await checkFolder(record.cwd);
-  await startUnit(id, session, record.cwd, env);
-  return printStarted(await firstState(paths, id, record.rev, env));
+  await startUnit(session, id, record.cwd, env);
+  return printStarted(await firstState(session, id, record.rev, env));
 }
 
 /**
@@ -523,12 +522,12 @@ async function resumeAgent(
  * runner ended or the wait ran out.
  */
 async function firstState(
-  paths: SessionPaths,
+  session: string,
   id: string,
   after: number,
   env: Env,
 ): Promise<AgentRecord> {
-  const dir = agentDir(paths, id);
+  const dir = agentDir(sessionPaths(session, env), id);
   const deadline = Date.now() + START_WAIT_MS;
   for (let i = 1; ; i++) {
     const record = await readRecord(dir);
@@ -536,11 +535,14 @@ async function firstState(
     if (fresh && fresh.activity !== "starting") return fresh;
     // Each second: a runner that ended before its first record says why in
     // the journal.
-    if ((i % 10 === 0 && !(await unitRuns(id, env))) || Date.now() > deadline) {
+    if (
+      (i % 10 === 0 && !(await unitRuns(session, id, env))) ||
+      Date.now() > deadline
+    ) {
       const last = await readRecord(dir);
       if (last && last.rev > after) return last;
       throw new Error(
-        `the runner wrote no record. The end of its journal:\n${await journal(id, env)}`,
+        `the runner wrote no record. The end of its journal:\n${await journal(session, id, env)}`,
       );
     }
     await Bun.sleep(100);

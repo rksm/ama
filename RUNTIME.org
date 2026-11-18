@@ -454,7 +454,7 @@ machine    ~/.local/state/all-my-agents/sessions/<session>/
            ama agent call <id>          one request to the runner's socket
                  │
                  v
-           runner: ama run <id>         systemd user unit ama-agent-<id>
+           runner: ama run <id>         systemd user unit ama-agent-<session>_<id>
                  │ stdio
                  v
            claude  |  codex app-server  |  pi --mode rpc
@@ -525,7 +525,7 @@ These rules say who lives and who writes:
 - A busy runner with more than 512 waiting connections refuses too. So a reader that gets a refusal counts the runner as dead only when its unit is not active either.
 - An open record whose socket refuses connections and whose unit is not active belongs to a runner that died. Readers show it as closed, with the record's last write as the time. They never write that into the record, so no reader can overwrite a runner that was just resumed.
 - When the boot ID of such a record's ~run~ is not the machine's, the reboot closed the agent.
-- One agent never has two runners: the unit ~ama-agent-<id>~ exists once in the user's systemd. A start or a resume that finds the old unit still stopping its leftover processes kills that unit and then starts the new one.
+- One agent never has two runners: the unit ~ama-agent-<session>_<id>~ exists once in the user's systemd. An ID is unique only in its session, so the name holds both, and "_" between them, which neither can hold. A start or a resume that finds the old unit still stopping its leftover processes kills that unit and then starts the new one.
 
 The runner starts as a transient systemd user unit, with ~systemd-run --user --collect~. So it is a sibling of every other unit, and no child of the dashboard, of an SSH session, or of the agent that asked for it. When the runner exits, systemd ends what is left in its group: background shells, MCP servers, and monitors. The unit runs the executable by its full store path, so it keeps the code it started with, and Nix keeps that path while the runner lives. The unit gets its folder and its variables from ~systemd-run~'s options, since it inherits nothing from its caller.
 
