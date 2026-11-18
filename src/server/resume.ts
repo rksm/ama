@@ -114,6 +114,8 @@ export async function continueClosed(
     );
     // config.yaml's agent-models are for new agents only, as for Resume in Herdr.
     const { model, effort } = await reader.readModel(herdr, target.ssh);
+    // Before the start: the watch can list the agent before it answers.
+    if (entry.labels.length) store.labelStarted(target.id, id, entry.labels);
     await machine.run(
       ["agent", "start", "--json"],
       JSON.stringify({
@@ -130,7 +132,6 @@ export async function continueClosed(
         }),
       }),
     );
-    if (entry.labels.length) store.labelStarted(target.id, id, entry.labels);
     return started(store, target, workspace, id);
   } catch (err) {
     return failedStart(machine, id, err);

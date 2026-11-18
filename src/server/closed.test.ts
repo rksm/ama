@@ -1030,6 +1030,47 @@ test("an agent from before the cutover resumes as a new runner agent on its conv
   await rm(folder, { recursive: true });
 });
 
+test("an agent from before the cutover keeps its labels when the watch lists it before the start answers", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "herdr-dashboard-test-"));
+  const old = entry({ labels: ["mine"] }, { cwd: folder });
+  let store: Store | undefined;
+  let id = "";
+  const client: MachineClient = {
+    call: async () => ({ ok: true }),
+    async run(args, stdin) {
+      if (args[1] === "list") {
+        return JSON.stringify({
+          workspaces: [{ id: "w7", name: "demo", folder, order: 1 }],
+        });
+      }
+      id = JSON.parse(String(stdin)).id;
+      const started = record({
+        id,
+        workspace: { id: "w7", name: "demo", folder },
+      });
+      // A quiet machine brings no later snapshot.
+      store?.applySnapshot("local", {
+        workspaces: [{ workspace_id: "w7", label: "demo", number: 1 }],
+        tabs: [],
+        agents: [agentOf(started)],
+      });
+      return JSON.stringify(started);
+    },
+    stop() {},
+  };
+  const set = setup(
+    [old],
+    [machine],
+    {} as ActionClient,
+    {} as RefreshClient,
+    new Map([["local", client]]),
+  );
+  store = set.store;
+  expect((await set.post(`/api/closed/${old.id}/resume`)).status).toBe(200);
+  expect(store.agent("local", id)?.labels).toEqual(["mine"]);
+  await rm(folder, { recursive: true });
+});
+
 test("refresh summarizes a closed agent from its transcript and saves the summary in its entry", async () => {
   const kept = entry({ outdated: true, workspaceLabel: "demo" });
   const pi = entry({}, { agent: "pi", agent_session: undefined });
