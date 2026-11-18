@@ -122,18 +122,6 @@ export function programRun(
   };
 }
 
-/** The shell words that run `run`, with its variables through env(1). */
-export function runWords({ command, args, env }: ProgramRun): string {
-  const variables = Object.entries(env).map(([name, value]) =>
-    shellQuote(`${name}=${value}`),
-  );
-  return [
-    ...(variables.length ? ["env", ...variables] : []),
-    shellQuote(command),
-    ...args.map(shellQuote),
-  ].join(" ");
-}
-
 const CACHE_MS = 5 * 60_000;
 /** The longest a program may take to answer. Pi takes about 3 s here, and 10 s on agent-1 the first time. */
 const PROBE_MS = 20_000;
@@ -208,7 +196,18 @@ export async function answerCommands(
 // Claude Code
 
 /** Claude Code's flags for a run that only answers `initialize`: no hooks, MCP servers, or saved session. */
-const CLAUDE = `-p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --strict-mcp-config --settings '{"disableAllHooks":true}'`;
+const CLAUDE = [
+  "-p",
+  "--input-format",
+  "stream-json",
+  "--output-format",
+  "stream-json",
+  "--verbose",
+  "--no-session-persistence",
+  "--strict-mcp-config",
+  "--settings",
+  '{"disableAllHooks":true}',
+];
 
 async function askClaude(
   ssh: Ssh,
@@ -221,7 +220,7 @@ async function askClaude(
     request_id: "info",
     request: { subtype: "initialize" },
   };
-  const command = `${runWords({ ...run, env })} ${CLAUDE}`;
+  const command = { ...run, env, args: [...run.args, ...CLAUDE] };
   const reply = await talk("claude", ssh, cwd, command, [request], (line) =>
     line.type === "control_response" &&
     (line.response as { request_id?: string })?.request_id === "info"
@@ -304,7 +303,7 @@ async function askCodex(
     "codex",
     ssh,
     cwd,
-    `${runWords(run)} app-server`,
+    { ...run, args: [...run.args, "app-server"] },
     [
       {
         id: 1,
@@ -449,7 +448,7 @@ async function askPi(
       "pi",
       ssh,
       cwd,
-      `${runWords(run)} --mode rpc --no-session`,
+      { ...run, args: [...run.args, "--mode", "rpc", "--no-session"] },
       [
         { id: "models", type: "get_available_models" },
         { id: "commands", type: "get_commands" },
@@ -578,7 +577,7 @@ function askFake(
   cwd: string | undefined,
   run: ProgramRun,
 ): Promise<ProgramInfo> {
-  return talk("fake", ssh, cwd, runWords(run), [{ type: "info" }], (line) =>
+  return talk("fake", ssh, cwd, run, [{ type: "info" }], (line) =>
     line.type === "info" ? (line as unknown as ProgramInfo) : undefined,
   );
 }
@@ -623,16 +622,16 @@ export function commandsOf(list: unknown, sigil: "/" | "$"): AgentCommand[] {
 // Running a program
 
 /**
- * Runs `command` with sh in `cwd`, here or over SSH, writes `input` to it
- * as JSON lines, and reads its output until `answer` returns a value for a
- * line. Then it stops the command. The input stays open until then, since
+ * Runs `run` with sh in `cwd`, here or over SSH, writes `input` to it as
+ * JSON lines, and reads its output until `answer` returns a value for a
+ * line. Then it stops the program. The input stays open until then, since
  * Codex's app-server ends at the end of its input before it answers.
  */
 export async function talk<T>(
   program: string,
   ssh: Ssh,
   cwd: string | undefined,
-  command: string,
+  run: ProgramRun,
   input: object[],
   answer: (line: Record<string, unknown>) => T | undefined,
 ): Promise<T> {
@@ -647,15 +646,27 @@ export async function talk<T>(
       ),
     ),
   );
-  // A folder that is gone leaves the program in the home folder.
-  const into = cwd ? `cd -- ${shellQuote(cwd)} 2>/dev/null || cd` : "cd";
-  const line = `${into}; exec ${command}`;
+  // A profile's variables can hold a key, which must never stand in a
+  // process's arguments, where ps shows it. So sh reads its script from
+  // stdin, and the program takes the rest of it: sh reads no further than
+  // the line it runs. Here the variables go into the environment, and to
+  // another machine as lines of the script.
   // Without HERDR_* variables, Herdr's hooks and extensions cannot report
   // this run as an agent of the pane the server runs in.
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([name]) => !name.startsWith("HERDR_")),
   );
-  const proc = Bun.spawn(ssh ? [...ssh, line] : ["sh", "-c", line], {
+  if (!ssh) Object.assign(env, run.env);
+  const exports = ssh
+    ? Object.entries(run.env).map(
+        ([name, value]) => `export ${shellQuote(`${name}=${value}`)}\n`,
+      )
+    : [];
+  // A folder that is gone leaves the program in the home folder.
+  const into = cwd ? `cd -- ${shellQuote(cwd)} 2>/dev/null || cd` : "cd";
+  const words = [run.command, ...run.args].map(shellQuote).join(" ");
+  const script = `${exports.join("")}${into}\nexec ${words}\n`;
+  const proc = Bun.spawn([...(ssh ?? []), "sh", "-s"], {
     env,
     stdin: "pipe",
     stdout: "pipe",
@@ -665,7 +676,9 @@ export async function talk<T>(
   // The write sits in read(): a write that fails before the race starts
   // would leave the deadline's rejection unhandled.
   const read = async (): Promise<T> => {
-    proc.stdin.write(input.map((l) => `${JSON.stringify(l)}\n`).join(""));
+    proc.stdin.write(
+      script + input.map((l) => `${JSON.stringify(l)}\n`).join(""),
+    );
     proc.stdin.flush();
     const decoder = new TextDecoder();
     let rest = "";

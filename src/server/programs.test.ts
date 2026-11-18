@@ -160,12 +160,40 @@ test("talk runs the program in the folder, keeps its input open, and stops it af
     "stand-in",
     null,
     dir,
-    `sh -c 'read -r line; printf "{\\"pwd\\":\\"%s\\"}\\n" "$PWD"; sleep 30'`,
+    {
+      command: "sh",
+      args: ["-c", `read -r line; printf '{"pwd":"%s"}\\n' "$PWD"; sleep 30`],
+      env: {},
+    },
     [{ type: "ask" }],
     (line) => (typeof line.pwd === "string" ? line.pwd : undefined),
   );
   expect(folder).toBe(dir);
   expect(Date.now() - started).toBeLessThan(10_000);
+});
+
+test("talk gives the program its profile's variables, but never in a process's arguments, here or over SSH", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "programs-")));
+  const seen = join(dir, "ssh-args");
+  // Stands in for ssh: notes its arguments, and runs them as a remote shell.
+  const ssh = [
+    "sh",
+    "-c",
+    `printf '%s ' "$@" > ${seen}; exec sh -c "$*"`,
+    "ssh",
+  ];
+  const run = {
+    command: "sh",
+    args: ["-c", `read -r line; printf '{"key":"%s"}\n' "$SECRET_KEY"`],
+    env: { SECRET_KEY: "sk-secret" },
+  };
+  for (const via of [null, ssh]) {
+    const key = await talk("stand-in", via, dir, run, [{}], (line) =>
+      typeof line.key === "string" ? line.key : undefined,
+    );
+    expect(key).toBe("sk-secret");
+  }
+  expect(readFileSync(seen, "utf8")).not.toContain("sk-secret");
 });
 
 test("A runner's agent asks its profile's command, with its arguments and variables, in its config folder", () => {

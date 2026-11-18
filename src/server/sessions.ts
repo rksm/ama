@@ -31,13 +31,7 @@ import {
   waitsForPrompt,
 } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
-import {
-  type Program,
-  type ProgramRun,
-  programRun,
-  runWords,
-  talk,
-} from "./programs.ts";
+import { type Program, type ProgramRun, programRun, talk } from "./programs.ts";
 import { readScreen } from "./screen.ts";
 import type { AgentView, Store } from "./state.ts";
 
@@ -410,7 +404,7 @@ async function listCodex(
     "codex",
     ssh,
     cwd,
-    `${runWords(run)} app-server`,
+    { ...run, args: [...run.args, "app-server"] },
     [
       {
         id: 1,
