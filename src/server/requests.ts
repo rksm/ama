@@ -1,28 +1,33 @@
 // The agent routes of a runner's agent. Each sends one request to the
 // agent's runner through its machine's client (machine.ts), in place of the
-// Herdr calls of actions.ts. RUNTIME.org, "The dashboard server" and "The
-// runner's requests", is the design.
+// Herdr calls of actions.ts, prompt.ts, and rewind.ts. RUNTIME.org, "The
+// dashboard server" and "The runner's requests", is the design.
 //
 // A request that changes something carries an ID and the time it was made,
-// and the runner runs it once per ID. The server makes them for read and
-// unread, whose repeat changes nothing more.
+// and the runner runs it once per ID. The page makes them for a prompt and
+// a stop and keeps them for its retry, so a retry after a broken connection
+// gets the first answer. The server makes them for the rest, whose repeat
+// changes nothing more.
 
 import type { Target } from "../herdr/client.ts";
+import { placeholder } from "../view/attachments.ts";
 import { canMarkUnread, isUnread } from "../view/view.ts";
 import { type AgentPath, findAgent } from "./actions.ts";
 import { checkAction, errorResponse } from "./checks.ts";
 import type { MachineClient, RunnerAnswer } from "./machine.ts";
+import { promptParts, readPrompt } from "./prompt.ts";
 import type { Store } from "./state.ts";
 
-const ACTIONS = new Set(["read", "unread"]);
+const ACTIONS = new Set(["prompt", "stop", "dequeue", "read", "unread"]);
 
 /**
  * Answers the route for a runner's agent, or returns null for an action
  * that no runner takes and for an agent of Herdr, which the Herdr routes
- * handle. The caller has checked the request's Host and Origin.
+ * handle. The caller has checked the request's Host.
  */
 export async function runnerRoute(
   req: Request,
+  server: { timeout(req: Request, seconds: number): void },
   path: AgentPath,
   store: Store,
   targets: Target[],
@@ -35,19 +40,70 @@ export async function runnerRoute(
   if (rejected) return rejected;
   const machine = machines.get(found.target.id);
   if (!machine) return errorResponse(502, "the machine has no client");
+  const { pane } = path;
   const call = (request: Record<string, unknown>) =>
-    callRunner(machine, path.pane, request);
+    callRunner(machine, pane, request);
   const body = await req.json().catch(() => ({}));
+  // The page's ID and time of a prompt or a stop, unless it sent none.
+  const made = {
+    ...(body?.id !== undefined && { id: body.id }),
+    ...(body?.at !== undefined && { at: body.at }),
+  };
 
-  if (path.action === "read") {
-    // The page names the turns that it showed, so it never marks a newer one.
-    if (!Number.isInteger(body?.turns)) {
-      return errorResponse(
-        400,
-        "read needs the turn count that the page shows",
-      );
+  switch (path.action) {
+    case "prompt": {
+      const prompt = readPrompt(body);
+      if (typeof prompt === "string") return errorResponse(400, prompt);
+      const attachments = [...prompt.images, ...prompt.files];
+      // Each file goes to the machine before the prompt, also over SSH,
+      // which can outlast Bun's 10 s limit for a request without traffic.
+      if (attachments.length) server.timeout(req, 0);
+      let saved: string[];
+      try {
+        saved = await Promise.all(
+          attachments.map(async ({ name, bytes }) =>
+            (await machine.run(["agent", "save", pane, name], bytes)).trim(),
+          ),
+        );
+      } catch (err) {
+        return errorResponse(502, message(err));
+      }
+      // The harness takes the images apart from the text, which keeps
+      // their placeholders. A file's path takes its placeholder's place.
+      const images = saved.slice(0, prompt.images.length);
+      const text = promptParts(
+        prompt.text,
+        images.length,
+        saved.slice(images.length),
+      )
+        .map((part) =>
+          "text" in part
+            ? part.text
+            : placeholder({ kind: "Image", n: part.image + 1 }),
+        )
+        .join("");
+      return call({
+        type: "prompt",
+        ...made,
+        text,
+        images,
+        mode: body.mode ?? "queue",
+      });
     }
-    return call({ type: "read", turns: body.turns });
+    case "stop":
+      // The answer holds the prompts that the queue held, for the box.
+      return call({ type: "interrupt", ...made });
+    case "dequeue":
+      return call({ type: "dequeue", prompt: body?.prompt });
+    case "read":
+      // The page names the turns that it showed, so it never marks a newer one.
+      if (!Number.isInteger(body?.turns)) {
+        return errorResponse(
+          400,
+          "read needs the turn count that the page shows",
+        );
+      }
+      return call({ type: "read", turns: body.turns });
   }
   // unread
   if (isUnread(found.agent)) return Response.json({ ok: true });
@@ -61,7 +117,7 @@ export async function runnerRoute(
 }
 
 /**
- * Sends the request with an ID and its time, unless it has them, and
+ * Sends the request, with an ID and its time unless it has them, and
  * answers with the runner's answer: 400 for a bad request, 409 for another
  * refusal, and 502 when the machine did not answer.
  */
@@ -78,9 +134,13 @@ async function callRunner(
       ...request,
     });
   } catch (err) {
-    return errorResponse(502, err instanceof Error ? err.message : String(err));
+    return errorResponse(502, message(err));
   }
   if (answer.ok) return Response.json(answer);
   const text = `${answer.message ?? answer.error}`;
   return errorResponse(answer.error === "bad_request" ? 400 : 409, text);
+}
+
+function message(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }

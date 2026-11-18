@@ -112,20 +112,24 @@ export function stopText(
   newest: Prompt | null,
 ): Prompt | null {
   if (box === null) return null;
-  if (unrecorded.length)
-    return {
-      text: unrecorded
-        .map((p) => p.text)
-        .filter((t) => t.trim())
-        .join("\n\n"),
-      images: unrecorded.flatMap((p) => p.images),
-      files: unrecorded.flatMap((p) => p.files),
-    };
+  if (unrecorded.length) return joinPrompts(unrecorded);
   // The agents show a prompt's images with their own marks.
   const shown = withoutMarks(box);
   const start = !!newest?.text && withoutMarks(newest.text).startsWith(shown);
   if (newest?.text && (PLACEHOLDER.test(box) || start)) return newest;
   return { text: box, images: [], files: [] };
+}
+
+/** The prompts as one, for the prompt box: their texts with blank lines between. */
+export function joinPrompts(prompts: Prompt[]): Prompt {
+  return {
+    text: prompts
+      .map((p) => p.text)
+      .filter((t) => t.trim())
+      .join("\n\n"),
+    images: prompts.flatMap((p) => p.images),
+    files: prompts.flatMap((p) => p.files),
+  };
 }
 
 /** The draft with the text after it, with a blank line between. */

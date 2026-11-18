@@ -192,6 +192,17 @@ export const EVERYWHERE = {
  * the conversation page bind it in the list and in the panel, so the help
  * shows it in both sections and the palette lists it once.
  */
+/**
+ * Sends the prompt into the running turn of a runner's agent, where send
+ * queues it for the turn's end (RUNTIME.org, "Decisions": mid-turn send).
+ * The panel of the overview and of the conversation page bind it.
+ */
+export const STEER = {
+  name: "steer",
+  label: "Send the prompt into the agent's running turn, not after it",
+  keys: ["M-RET"],
+} as const;
+
 export const STOP = {
   name: "stop",
   label: "Stop the agent's turn",
@@ -866,6 +877,7 @@ export const OVERVIEW = [
         label: "Send the prompt, or the typed keys while the agent is blocked",
         keys: ["RET", "C-RET", "s-RET", "C-c C-c"],
       },
+      STEER,
       STOP,
       SEARCH_PROMPTS,
       ...STAGING,
@@ -1055,6 +1067,7 @@ export const CONVERSATION = [
         label: "Send the prompt, or the typed keys while the agent is blocked",
         keys: ["RET", "C-RET", "s-RET", "C-c C-c"],
       },
+      STEER,
       STOP,
       {
         name: "generate-recommended-reply",

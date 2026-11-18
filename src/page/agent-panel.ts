@@ -44,6 +44,7 @@ import OverType, { type OverTypeInstance } from "overtype";
 import { type Entry, IMAGE_TYPES } from "../conversation/entries.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { AgentStatus } from "../herdr/client.ts";
+import type { QueuedPrompt } from "../runner/record.ts";
 import type { Answer } from "../server/answer.ts";
 import type { OlderPage, PromptHistory } from "../server/conversation.ts";
 import type { OtherMessages } from "../server/words.ts";
@@ -78,7 +79,7 @@ import { echo, markInsertion, PASS } from "./keyboard.ts";
 import { type COPILOT, type IMMEDIATE_SEND, keyName } from "./keys.ts";
 import { openPalette, paletteDialog } from "./palette.ts";
 import { createQuestionForm } from "./question-form.ts";
-import { addText, createTurn, stopText } from "./sent.ts";
+import { addText, createTurn, joinPrompts, stopText } from "./sent.ts";
 import { createSnippetFields } from "./snippets.ts";
 import type { PromptHeight } from "./start.ts";
 
@@ -336,7 +337,11 @@ export async function postJson<T>(
   });
   const reply = await res.json().catch(() => undefined);
   if (!res.ok)
-    throw new AnswerError(reply?.error ?? `HTTP ${res.status}`, reply);
+    throw new AnswerError(
+      reply?.error ?? `HTTP ${res.status}`,
+      reply,
+      res.status,
+    );
   return reply;
 }
 
@@ -349,6 +354,7 @@ export class AnswerError extends Error {
   constructor(
     message: string,
     readonly reply: Record<string, unknown> | undefined,
+    readonly status: number,
   ) {
     super(message);
   }
@@ -396,11 +402,14 @@ export interface AgentPanel {
    * question form or the answer view while it is blocked, the prompt form
    * while it lives otherwise, and neither when it is gone (null). The
    * program, such as "claude", says what a stop does with queued prompts.
+   * `queue` holds the prompts that a runner's agent queued, and is empty for
+   * an agent of Herdr.
    */
   update(
     status: AgentStatus | null,
     question: PendingQuestion | null,
     program: string | undefined,
+    queue: QueuedPrompt[],
   ): void;
   /** Puts the focus in the question form or the keys field while the agent is blocked, else in the prompt box. */
   focus(): void;
@@ -409,6 +418,11 @@ export interface AgentPanel {
    * goes on to the next question or submits, or sends the typed keys.
    */
   send(): void;
+  /**
+   * Sends the prompt into the running turn of a runner's agent, where Send
+   * queues it for the turn's end. An agent of Herdr takes it as Send.
+   */
+  steer(): void;
   /** Goes on to the question form's next question, or submits on the last. */
   answerQuestion(): void;
   /** Starts a new line in the prompt box, if it has the focus. */
@@ -976,6 +990,7 @@ export function createAgentPanel(options: {
           <button type="submit" class="icon send" title="Send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.send}</svg></button>
         </div>
       </div>
+      <ul class="queue" aria-label="Queued prompts" hidden></ul>
       <p class="staged muted" hidden></p>
     </form>
     <p class="result" role="status"></p>
@@ -995,6 +1010,7 @@ export function createAgentPanel(options: {
   const fileInput = part<HTMLInputElement>("input.attach-input");
   const stopButton = part<HTMLButtonElement>("button.stop");
   const stagedNote = part("p.staged");
+  const queueList = part("ul.queue");
   const result = part("p.result");
   const sentNotice = part("p.sent-notice");
   let sentNoticeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1060,6 +1076,25 @@ export function createAgentPanel(options: {
   const stopping = new Map<string, ReturnType<typeof setTimeout>>();
   /** Agents whose rewind runs. Send and Stop wait meanwhile. */
   const rewinding = new Set<string>();
+  /**
+   * By agent: the ID and time of a prompt whose send got no answer, and its
+   * text. It may have reached the runner, so a send of the same text goes
+   * under them again, and the runner runs it once. A refusal ran nothing,
+   * and a new text is a new prompt: both drop it.
+   * lessismore: kept in the page alone, so a reload sends anew. Revisit when
+   * a reload after a lost answer sends a prompt twice.
+   */
+  const retries = new Map<string, { typed: string; id: string; at: number }>();
+  /**
+   * The prompts that the panel sent to runners, by their IDs, with their
+   * images and files, which a runner's queue holds only as paths on its
+   * machine. A stop or a take-out puts such a prompt back into the box.
+   */
+  const sentById = new Map<string, Prompt>();
+  /** The send that runs now steers (steer). */
+  let steering = false;
+  /** The prompts that the runner's agent queued, as the last update named them. */
+  let queue: QueuedPrompt[] = [];
   /** The prompts the panel sent to its agent during its turn (see createTurn). */
   const turn = createTurn();
   /** The last prompt that reached the agent, the newest prompt where no transcript says. */
@@ -1534,20 +1569,29 @@ export function createAgentPanel(options: {
     let reply: Record<string, unknown> | undefined;
     let error: string | undefined;
     try {
-      reply = await postJson(agentUrl(machine, pane, "stop"), {});
+      reply = await postJson(agentUrl(machine, pane, "stop"), {
+        id: crypto.randomUUID(),
+        at: Date.now(),
+      });
     } catch (err) {
       if (stopping.get(key) === timer) endStop(key);
       error = err instanceof Error ? err.message : String(err);
       if (err instanceof AnswerError) reply = err.reply;
     }
-    // Also an error answer holds the text that the server took out of the
-    // program's box.
-    const moved = boxText(stringField(reply, "box"), copy);
+    // A runner's agent answers the prompts that its queue held. Of an agent
+    // of Herdr, also an error answer holds the text that the server took
+    // out of the program's box.
+    const runner = Array.isArray(reply?.prompts);
+    const moved = runner
+      ? queuedPrompt(reply?.prompts as unknown[])
+      : boxText(stringField(reply, "box"), copy);
     if (moved) await putPrompt(key, moved);
     const kept = moved ? " The text of its prompt box is in this box now." : "";
     if (error === undefined) {
       if (!late && agentKey() === key)
-        result.textContent = stopMessage(program, copy.prompts, moved !== null);
+        result.textContent = runner
+          ? `Stopped.${moved ? " The queued prompts are in this box now." : ""}`
+          : stopMessage(program, copy.prompts, moved !== null);
     } else if (agentKey() !== key) {
       options.notice(`Stopping ${pane} failed: ${sentence(error)}${kept}`);
     } else {
@@ -1558,6 +1602,64 @@ export function createAgentPanel(options: {
         terminalButton(),
       );
     }
+  }
+
+  /**
+   * The prompts that a runner's queue held, as one prompt for the box, or
+   * null for none. A prompt that this panel sent keeps its images and files.
+   */
+  function queuedPrompt(list: unknown[]): Prompt | null {
+    const prompts = list.flatMap((item): Prompt[] => {
+      const { id, text } = (item ?? {}) as Partial<QueuedPrompt>;
+      if (typeof text !== "string") return [];
+      const own = typeof id === "string" ? sentById.get(id) : undefined;
+      return [own ?? { text, images: [], files: [] }];
+    });
+    return prompts.length ? joinPrompts(prompts) : null;
+  }
+
+  /** Takes a prompt out of the runner's queue, into the box. */
+  async function takeOut(queued: QueuedPrompt): Promise<void> {
+    if (!agent) return;
+    const key = agentKey();
+    const { machine, pane } = agent;
+    const error = await post(agentUrl(machine, pane, "dequeue"), {
+      prompt: queued.id,
+    });
+    if (error) {
+      result.textContent = `Taking the prompt out failed: ${sentence(error)}`;
+      return;
+    }
+    const back = queuedPrompt([queued]);
+    if (back) await putPrompt(key, back);
+    if (agentKey() === key)
+      result.textContent = "The prompt left the queue. It is in this box now.";
+  }
+
+  /** Shows the runner's queue below the box, each prompt with its take-out button. */
+  function showQueue(next: QueuedPrompt[]): void {
+    const same = (a: QueuedPrompt, b: QueuedPrompt | undefined) =>
+      a.id === b?.id && a.held === b.held;
+    if (next.length === queue.length && next.every((p, i) => same(p, queue[i])))
+      return;
+    queue = next;
+    queueList.hidden = queue.length === 0;
+    queueList.replaceChildren(
+      ...queue.map((queued) => {
+        const item = document.createElement("li");
+        const text = document.createElement("span");
+        text.className = "queued-text";
+        // A held prompt waits for no turn: an earlier runner queued it.
+        text.textContent = `${queued.held ? "Held: " : "Queued: "}${queued.text || "(images)"}`;
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = "Take out";
+        button.title = "Take the prompt out of the queue, into the prompt box";
+        button.addEventListener("click", () => void takeOut(queued));
+        item.append(text, button);
+        return item;
+      }),
+    );
   }
 
   function rewindWait(): string | null {
@@ -1888,6 +1990,7 @@ export function createAgentPanel(options: {
 
   promptForm.addEventListener("submit", async (e) => {
     e.preventDefault();
+    const mode = steering ? "steer" : "queue";
     const key = agentKey();
     if (editing === key) return echo(EDITING, true);
     if (!agent || sending.has(key) || stopping.has(key) || rewinding.has(key))
@@ -1929,7 +2032,29 @@ export function createAgentPanel(options: {
     // trims prompts. A failed send takes this one away.
     const mark = { ...prompt, text: prompt.text.trim() };
     turn.sent(mark);
-    const sent = act(machine, pane, "prompt", prompt);
+    const retry = retries.get(key);
+    const made =
+      retry?.typed === typed
+        ? retry
+        : { typed, id: crypto.randomUUID(), at: Date.now() };
+    retries.set(key, made);
+    sentById.set(made.id, prompt);
+    const { id, at } = made;
+    const sent = postJson(agentUrl(machine, pane, "prompt"), {
+      ...prompt,
+      id,
+      at,
+      mode,
+    }).then(
+      () => {
+        retries.delete(key);
+        return undefined;
+      },
+      (err) => {
+        if (err instanceof AnswerError && err.status < 500) retries.delete(key);
+        return err instanceof Error ? err.message : String(err);
+      },
+    );
     options.onPrompt?.(mark, sent);
     const error = await sent;
     sending.delete(key);
@@ -1955,6 +2080,15 @@ export function createAgentPanel(options: {
     showResult(key, pane, error, "");
   });
 
+  function send(): void {
+    // The terminal can show above the prompt form while the agent works.
+    if (!answer.hidden && answer.contains(document.activeElement))
+      keysForm.requestSubmit();
+    else if (!promptForm.hidden) promptForm.requestSubmit();
+    else if (!questionForm.node.hidden) questionForm.node.requestSubmit();
+    else if (!answer.hidden) keysForm.requestSubmit();
+  }
+
   return {
     node,
     open(next) {
@@ -1962,6 +2096,7 @@ export function createAgentPanel(options: {
       turn.status(null);
       lastSent = null;
       asked = null;
+      showQueue([]);
       terminal = false;
       stopTerminal = false;
       refocus = null;
@@ -1987,8 +2122,9 @@ export function createAgentPanel(options: {
       markSent(false);
       showStop();
     },
-    update(status, question, program) {
+    update(status, question, program, queued) {
       if (!agent) return;
+      showQueue(queued);
       const blocked = status === "blocked";
       const next = blocked ? question : null;
       // A new question gets a fresh form. The same one keeps its picks.
@@ -2030,13 +2166,15 @@ export function createAgentPanel(options: {
       else if (!questionForm.node.hidden) questionForm.focus();
       else keysInput.focus();
     },
-    send() {
-      // The terminal can show above the prompt form while the agent works.
-      if (!answer.hidden && answer.contains(document.activeElement))
-        keysForm.requestSubmit();
-      else if (!promptForm.hidden) promptForm.requestSubmit();
-      else if (!questionForm.node.hidden) questionForm.node.requestSubmit();
-      else if (!answer.hidden) keysForm.requestSubmit();
+    send,
+    steer() {
+      // The submit's handler reads the mode before its first await.
+      steering = true;
+      try {
+        send();
+      } finally {
+        steering = false;
+      }
     },
     answerQuestion: () => questionForm.node.requestSubmit(),
     newline: text.newline,

@@ -1367,7 +1367,12 @@ function renderPanel(): void {
   const status = herdrStatus();
   byId("dock").hidden = status === null;
   const agent = agentMessage?.agent;
-  agentPanel.update(status, agent?.question ?? null, agent?.herdr.agent);
+  agentPanel.update(
+    status,
+    agent?.question ?? null,
+    agent?.herdr.agent,
+    agent?.herdr.runner?.queue ?? [],
+  );
   document.body.toggleAttribute("data-rewind", canRewind());
   if (status !== null && focusPanel) {
     focusPanel = false;
@@ -2522,6 +2527,7 @@ const RUN: Run<typeof CONVERSATION> = {
   close: () => closeAgent("close"),
   "close-and-cleanup": () => closeAgent("cleanup"),
   send: () => agentPanel.send(),
+  steer: () => agentPanel.steer(),
   "answer-question": () => agentPanel.answerQuestion(),
   // The writing keys act on the block editor while it has the focus, and
   // else on the prompt box.

@@ -7,6 +7,7 @@ import { runnerRoute } from "./requests.ts";
 import { Store } from "./state.ts";
 
 const local: Target = { id: "local", label: "box", ssh: null, session: "s1" };
+const server = { timeout() {} };
 
 function record(fields: Partial<AgentRecord>): AgentRecord {
   return {
@@ -52,12 +53,18 @@ function setup(
     agents: [agentOf(record(fields))],
   });
   const calls: { id: string; request: Record<string, unknown> }[] = [];
+  /** The files that `ama agent save` got, by their paths. */
+  const saved = new Map<string, { args: string[]; bytes: unknown }>();
   const machine: MachineClient = {
     async call(id, request) {
       calls.push({ id, request });
       return answer;
     },
-    run: async () => "",
+    async run(args, bytes) {
+      const path = `/state/a1/files/${saved.size}/${args[3]}`;
+      saved.set(path, { args, bytes });
+      return `${path}\n`;
+    },
     stop() {},
   };
   const route = (action: string, body: unknown = {}) =>
@@ -71,12 +78,13 @@ function setup(
         },
         body: JSON.stringify(body),
       }),
+      server,
       { machine: "box", pane: "a1", action },
       store,
       [local],
       new Map([["local", machine]]),
     );
-  return { calls, route };
+  return { calls, saved, route };
 }
 
 test("read sends the page's turn count with an ID and its time", async () => {
@@ -136,10 +144,55 @@ test("other actions, and agents of Herdr, go to the Herdr routes", async () => {
   });
   const herdr = await runnerRoute(
     new Request("http://127.0.0.1/", { method: "POST" }),
+    server,
     { machine: "box", pane: "a1", action: "read" },
     store,
     [local],
     new Map(),
   );
   expect(herdr).toBeNull();
+});
+
+test("a prompt saves its files on the machine, and sends their paths with the page's ID", async () => {
+  const { calls, saved, route } = setup({});
+  const png = Buffer.from("\x89PNG\r\n\x1a\n....", "latin1");
+  const res = await route("prompt", {
+    id: "p1",
+    at: 1234,
+    mode: "steer",
+    text: "see [Image #1] and [File #1]",
+    images: [`data:image/png;base64,${png.toString("base64")}`],
+    files: [{ name: "notes.txt", url: "data:text/plain;base64,aGk=" }],
+  });
+  expect(res?.status).toBe(200);
+  expect([...saved.values()].map((s) => s.args)).toEqual([
+    ["agent", "save", "a1", "image.png"],
+    ["agent", "save", "a1", "notes.txt"],
+  ]);
+  expect(
+    Buffer.from(saved.get("/state/a1/files/0/image.png")?.bytes as Uint8Array),
+  ).toEqual(png);
+  expect(calls).toEqual([
+    {
+      id: "a1",
+      request: {
+        type: "prompt",
+        id: "p1",
+        at: 1234,
+        text: "see [Image #1] and  /state/a1/files/1/notes.txt ",
+        images: ["/state/a1/files/0/image.png"],
+        mode: "steer",
+      },
+    },
+  ]);
+});
+
+test("stop sends interrupt with the page's ID, and dequeue names the prompt", async () => {
+  const { calls, route } = setup({ activity: "working" });
+  expect((await route("stop", { id: "s1", at: 5 }))?.status).toBe(200);
+  expect((await route("dequeue", { prompt: "p1" }))?.status).toBe(200);
+  expect(calls.map((c) => c.request)).toMatchObject([
+    { type: "interrupt", id: "s1", at: 5 },
+    { type: "dequeue", prompt: "p1" },
+  ]);
 });

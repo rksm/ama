@@ -297,6 +297,20 @@ export function serve(options: ServeOptions): Server<undefined> {
   const copilot = options.askCopilot ?? askSuggestions;
   const words = otherWords(store, targets, closed, conversations);
   const machines = options.machines ?? new Map();
+  /** The route of a runner's agent, or null for the Herdr route (requests.ts). */
+  const runner = (
+    req: Request & { params: { machine: string; pane: string } },
+    server: Server<undefined>,
+    action: string,
+  ) =>
+    runnerRoute(
+      req,
+      server,
+      { ...req.params, action },
+      store,
+      targets,
+      machines,
+    );
   const closedEntry = (
     req: Request & { params: { id: string; action?: string } },
     server: Server<undefined>,
@@ -341,7 +355,7 @@ export function serve(options: ServeOptions): Server<undefined> {
               targets,
               conversations,
             )
-          : ((await runnerRoute(req, req.params, store, targets, machines)) ??
+          : ((await runner(req, server, req.params.action)) ??
             handleAgentRequest(
               req,
               req.params,
@@ -354,9 +368,10 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         handleSubagentRequest(req, req.params, store, targets, conversations),
       // Bun picks these routes over the one above for /prompt, /answer, /reply, /stop, /rewind, /commands, /files, /words, /models, /model, /sessions, /resume, /edit, /fork, and /status.
-      "/api/agents/:machine/:pane/prompt": (req, server) =>
+      "/api/agents/:machine/:pane/prompt": async (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
+        (await runner(req, server, "prompt")) ??
         sendPrompt(req, server, req.params, store, targets, actions),
       "/api/agents/:machine/:pane/answer": (req, server) =>
         checkHost(req, server.port, tailnet) ??
@@ -366,9 +381,10 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         recommendReply(req, server, req.params, store, targets, write),
-      "/api/agents/:machine/:pane/stop": (req, server) =>
+      "/api/agents/:machine/:pane/stop": async (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
+        (await runner(req, server, "stop")) ??
         stopAgent(req, server, req.params, store, targets, actions),
       "/api/agents/:machine/:pane/rewind": (req, server) =>
         checkHost(req, server.port, tailnet) ??

@@ -223,6 +223,26 @@ test("the dashboard shows a session's fake agents with their statuses, workspace
   expect((await post("api/agents/box/unread/unread", {})).status).toBe(200);
   await waitFor(async () => (await status("unread")) === "done", "unread");
 
+  // A prompt during the turn waits in the queue, and its retry under the
+  // same ID runs once. A stop returns it.
+  const queued = { id: "p1", at: Date.now(), text: "later" };
+  for (const _ of [1, 2]) {
+    expect((await post("api/agents/box/working/prompt", queued)).status).toBe(
+      200,
+    );
+  }
+  await waitFor(
+    async () =>
+      (await agents()).find((a) => a.herdr.pane_id === "working")?.herdr.runner
+        ?.queue.length === 1,
+    "the queued prompt",
+  );
+  const stop = await post("api/agents/box/working/stop", {});
+  expect((await stop.json()).prompts.map((p: { id: string }) => p.id)).toEqual([
+    "p1",
+  ]);
+  await waitFor(async () => (await status("working")) === "done", "the stop");
+
   // A closed agent leaves the open agents, and its workspace with it.
   await ama(["agent", "close", "idle"]);
   await waitFor(

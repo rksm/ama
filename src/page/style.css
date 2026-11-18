@@ -951,6 +951,25 @@ tr.group .error {
   background: color-mix(in srgb, var(--accent) 18%, transparent);
   outline: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
 }
+/* The prompts that a runner's agent queued, one line each (agent-panel.ts). */
+.agent-panel .queue {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+.agent-panel .queue li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.agent-panel .queued-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* How many prompts the agent has staged (agent-panel.ts). */
 .agent-panel .staged {
   margin: 2px 0 0;

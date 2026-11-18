@@ -1046,6 +1046,7 @@ function updatePanel(): void {
     agent?.herdr.agent_status ?? null,
     agent?.question ?? null,
     agent?.herdr.agent,
+    agent?.herdr.runner?.queue ?? [],
   );
 }
 
@@ -1877,6 +1878,7 @@ const RUN: Run<typeof OVERVIEW> = {
   "recently-closed": () => location.assign("/closed"),
 
   send: () => agentPanel.send(),
+  steer: () => agentPanel.steer(),
   "answer-question": () => agentPanel.answerQuestion(),
   newline: () => agentPanel.newline(),
   ...agentPanel.immediateSend,

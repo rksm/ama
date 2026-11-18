@@ -381,6 +381,7 @@ keys:
     edit-config: []
     edit-snippet: []
     send: [RET, C-RET, s-RET, C-c C-c]
+    steer: [M-RET]
     answer-question: [RET]
     newline: [C-j, S-RET]
     edit: [C-g]
