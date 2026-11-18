@@ -217,7 +217,8 @@ beforeAll(async () => {
     return view.groups.flatMap((g) => g.agents).find((a) => a.pane === pane);
   };
   await waitFor(
-    async () => (await agent())?.session?.value === sessionId,
+    // Until the harness runs, the record names the session as the start had it.
+    async () => (await agent())?.session?.agent === "claude",
     "the session",
   );
 
@@ -2515,10 +2516,13 @@ test("M-r lists the prompts of the agent's folder, M-r again those of all folder
     continue: join(PI_DIR, "a.jsonl"),
     transcript,
   });
+  // Until the harness runs, the record names the session as the start had it.
   await waitFor(async () => {
     const res = await fetch(new URL("api/agents", base));
     const view = (await res.json()) as AgentsJson;
-    return view.groups.some((g) => g.agents.some((a) => a.pane === searcher));
+    return view.groups.some((g) =>
+      g.agents.some((a) => a.pane === searcher && a.session?.agent === "pi"),
+    );
   }, "the agent");
 
   await load(
