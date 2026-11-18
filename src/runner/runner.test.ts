@@ -441,6 +441,23 @@ test("a request of an unknown kind is declined with a note", async () => {
   ]);
 });
 
+test("a request that the harness fails gets the same answer when it comes again", async () => {
+  const { agent, record } = await idleAgent();
+  const rewind = {
+    type: "rewind",
+    id: "r1",
+    conversation: record.conversation?.value,
+    prompt: "p1",
+    files: false,
+  };
+  const first = await call(agent, rewind);
+  expect(first).toMatchObject({ ok: false, error: "failed" });
+  expect((await readRecord(agent.dir))?.handled.map((h) => h.id)).toContain(
+    "r1",
+  );
+  expect(await call(agent, rewind)).toEqual(first);
+});
+
 test("the record keeps the newest 50 notes", async () => {
   const { agent } = await idleAgent();
   const asks = Array.from({ length: 55 }, (_, i) => `ask kind${i}`);

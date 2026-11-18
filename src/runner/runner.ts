@@ -756,7 +756,11 @@ export async function startRunner(
     const first = record.handled.find((h) => h.id === id);
     if (first) return first.answer as Answer;
     if (closing) return refuse("closed", "the agent closed");
-    return handler.run(request);
+    // A harness that fails a request, such as a rewind, fails its repeat
+    // with the same answer, without a second try.
+    return handler
+      .run(request)
+      .catch((err) => accept(request, refuse("failed", message(err))));
   }
 
   // The rest of the start runs while the socket answers.
