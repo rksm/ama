@@ -239,9 +239,9 @@ test("the short forms reach the runner", async () => {
   expect((await ama(["agent", "close", id])).json()).toEqual({ ok: true });
   expect((await ama(["agent", "wait", id])).json().closed.by).toBe("request");
   expect((await ama(["agent", "log", id])).code).toBe(0);
-  expect((await ama(["agent", "prompt", id, "hi"])).stderr).toContain(
-    "is not open",
-  );
+  const notOpen = await ama(["agent", "prompt", id, "hi"]);
+  expect(notOpen.code).toBe(1);
+  expect(notOpen.json()).toMatchObject({ ok: false, error: "not_open" });
   expect((await ama(["agent", "forget", id])).code).toBe(0);
   expect((await ama(["agent", "wait", id])).stderr).toContain("no agent a1");
 });

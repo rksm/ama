@@ -1,0 +1,257 @@
+// The machine client runs the real `ama` behind a stand-in for the SSH
+// prefix: `env` with a PATH that holds an `ama` script, and the state and
+// runtime folders of this test. A runner is a stand-in socket that echoes
+// each request, so no harness and no unit runs.
+
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer, type Server } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Target } from "../herdr/client.ts";
+import { agentDir, sessionPaths, socketFile } from "../runner/paths.ts";
+import {
+  type AgentRecord,
+  PROTO,
+  writeRecord,
+  writeWorkspace,
+} from "../runner/record.ts";
+import { SELF } from "../runner/units.ts";
+import {
+  amaCommand,
+  connectMachine,
+  type MachineClient,
+  type MachineEvent,
+} from "./machine.ts";
+
+const MAIN = new URL("../main.ts", import.meta.url).pathname;
+
+let root: string;
+let bin: string;
+let count = 0;
+const clients: MachineClient[] = [];
+const servers: Server[] = [];
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "ama-machine-"));
+  bin = join(root, "bin");
+  await mkdir(bin);
+});
+afterEach(async () => {
+  for (const client of clients.splice(0)) client.stop();
+  for (const server of servers.splice(0)) server.close();
+  await rm(root, { recursive: true });
+});
+
+const env = () => ({
+  AMA_STATE_DIR: join(root, "state"),
+  AMA_RUNTIME_DIR: join(root, "run"),
+});
+
+/** A machine whose `ama` is the script `body`, as the real one or a stand-in. */
+async function machine(
+  body = `exec ${process.execPath} ${MAIN} "$@"`,
+): Promise<Target> {
+  await writeFile(join(bin, "ama"), `#!/bin/sh\n${body}\n`);
+  await chmod(join(bin, "ama"), 0o755);
+  return {
+    id: "m1",
+    label: "m1",
+    session: `ama-test-${process.pid}-${++count}`,
+    ssh: [
+      "env",
+      `PATH=${bin}`,
+      `HOME=${root}`,
+      ...Object.entries(env()).map(([key, value]) => `${key}=${value}`),
+    ],
+  };
+}
+
+/** Follows the target, and keeps its events. */
+function follow(target: Target) {
+  const events: MachineEvent[] = [];
+  const client = connectMachine(target, (e) => events.push(e), {
+    retryMs: 50,
+  });
+  clients.push(client);
+  /** Waits for the first event from `from` on that fits, and returns its index. */
+  async function until(
+    fits: (event: MachineEvent) => boolean,
+    from = 0,
+  ): Promise<number> {
+    for (let i = 0; i < 500; i++) {
+      const at = events.findIndex((e, j) => j >= from && fits(e));
+      if (at >= 0) return at;
+      await Bun.sleep(20);
+    }
+    throw new Error(`no fitting event in ${JSON.stringify(events)}`);
+  }
+  return { client, events, until };
+}
+
+/** An open agent's record, and a socket that lives and echoes each request. */
+async function openAgent(target: Target, id: string): Promise<Server> {
+  const paths = sessionPaths(target.session as string, env());
+  const dir = agentDir(paths, id);
+  await mkdir(dir, { recursive: true });
+  await mkdir(paths.sockets, { recursive: true });
+  const record: AgentRecord = {
+    proto: PROTO,
+    rev: 1,
+    id,
+    session: target.session as string,
+    harness: "fake",
+    profile: { name: "fake", command: "fake", args: [], env: {} },
+    cwd: root,
+    name: id,
+    workspace: { id: "w1", name: "tests", folder: root },
+    parent: null,
+    createdAt: Date.now(),
+    model: null,
+    effort: null,
+    permissionMode: null,
+    conversation: null,
+    activity: "idle",
+    requests: [],
+    turns: 0,
+    readTurns: 0,
+    seq: 0,
+    queue: [],
+    handled: [],
+    context: null,
+    notes: [],
+    run: null,
+    closed: null,
+  };
+  await writeRecord(dir, record);
+  const server = createServer({ allowHalfOpen: true }, (conn) => {
+    let text = "";
+    conn.setEncoding("utf8");
+    // A check whether the runner lives sends nothing and ends its side.
+    conn.on("end", () => conn.end());
+    conn.on("data", (chunk) => {
+      text += chunk;
+      if (text.includes("\n")) {
+        conn.end(`${JSON.stringify({ ok: true, got: JSON.parse(text) })}\n`);
+      }
+    });
+  });
+  servers.push(server);
+  await new Promise<void>((resolve) =>
+    server.listen(socketFile(paths, id), resolve),
+  );
+  return server;
+}
+
+test("ama runs as this code here, and from the PATH on another machine", () => {
+  const here: Target = { id: "local", label: "here", session: "s1", ssh: null };
+  expect(amaCommand(here, ["agent", "watch"])).toEqual([
+    ...SELF,
+    "agent",
+    "watch",
+    "--session",
+    "s1",
+  ]);
+  const there = { ...here, ssh: ["ssh", "-T", "box"] };
+  expect(amaCommand(there, ["agent", "list"])).toEqual([
+    "ssh",
+    "-T",
+    "box",
+    "ama",
+    "agent",
+    "list",
+    "--session",
+    "s1",
+  ]);
+  expect(() => amaCommand({ ...here, session: undefined }, [])).toThrow(
+    "the machine here has no session",
+  );
+});
+
+test("the watch gives a snapshot and then each change", async () => {
+  const target = await machine();
+  const paths = sessionPaths(target.session as string, env());
+  await mkdir(paths.workspaces, { recursive: true });
+  await writeWorkspace(paths.workspaces, {
+    id: "w1",
+    name: "tests",
+    folder: root,
+    order: 1,
+  });
+  await openAgent(target, "a1");
+  const { events, until } = follow(target);
+  const at = await until((e) => e.type === "snapshot");
+  expect(events[at]).toMatchObject({
+    type: "snapshot",
+    proto: PROTO,
+    problem: null,
+    agents: [{ id: "a1", activity: "idle" }],
+    workspaces: [{ id: "w1", name: "tests" }],
+  });
+  await writeWorkspace(paths.workspaces, {
+    id: "w2",
+    name: "more",
+    folder: root,
+    order: 2,
+  });
+  await until((e) => e.type === "workspace" && e.workspace.id === "w2", at);
+});
+
+test("a call passes the page's request on, and a refusing socket brings a fresh snapshot", async () => {
+  const target = await machine();
+  const server = await openAgent(target, "a1");
+  const { client, events, until } = follow(target);
+  const first = await until((e) => e.type === "snapshot");
+
+  const request = { type: "read", id: "page-1", at: 1234, turns: 0 };
+  expect(await client.call("a1", request)).toEqual({ ok: true, got: request });
+
+  // The runner dies, which the watch would see only at its next check.
+  await new Promise((resolve) => server.close(resolve));
+  const answer = await client.call("a1", { type: "read", turns: 0 });
+  expect(answer).toMatchObject({ ok: false, error: "not_open" });
+  const fresh = await until((e) => e.type === "snapshot", first + 1);
+  expect(events[fresh]).toMatchObject({ agents: [] });
+  // A refresh is no break.
+  expect(events.some((e) => e.type === "offline")).toBe(false);
+});
+
+test("a machine that cannot run the watch shows why, and the client tries again", async () => {
+  const target = await machine('echo "ama: no such command" >&2; exit 2');
+  const { events, until } = follow(target);
+  const at = await until((e) => e.type === "offline");
+  expect(events[at]).toMatchObject({ reason: "ama: no such command" });
+  await until((e) => e.type === "offline", at + 1);
+
+  // The machine gets its ama, and the next try connects.
+  await machine(`exec ${process.execPath} ${MAIN} "$@"`);
+  await until((e) => e.type === "snapshot");
+});
+
+test("a machine whose ama is too old shows that it needs a deploy", async () => {
+  const old = JSON.stringify({
+    type: "snapshot",
+    proto: PROTO - 1,
+    session: "s",
+    agents: [],
+    workspaces: [],
+  });
+  const target = await machine(`echo '${old}'; cat >/dev/null`);
+  const { events, until } = follow(target);
+  const at = await until((e) => e.type === "snapshot");
+  expect(events[at]).toMatchObject({
+    problem: expect.stringContaining("needs a deploy"),
+  });
+});
+
+test("run returns a command's output, and throws with its error", async () => {
+  const target = await machine();
+  const { client } = follow(target);
+  const created = JSON.parse(
+    await client.run(["workspace", "create", "--name", "w", "--folder", root]),
+  );
+  expect(created).toMatchObject({ name: "w", folder: root });
+  await expect(client.run(["agent", "wait", "nope"])).rejects.toThrow(
+    "no agent nope",
+  );
+});

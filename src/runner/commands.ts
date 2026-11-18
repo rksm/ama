@@ -611,7 +611,9 @@ function printAnswer(answer: RunnerAnswer): number {
 
 /**
  * Sends one request to the agent's runner and returns its answer. A request
- * without an ID or a time gets new ones, so it runs once.
+ * without an ID or a time gets new ones, so it runs once. A socket that
+ * refuses, or that is gone, answers not_open: the runner ended, or a busy
+ * one has too many connections waiting.
  */
 async function send(
   paths: SessionPaths,
@@ -632,9 +634,15 @@ async function send(
       text += chunk;
     });
     conn.on("end", () => resolve(text));
-    conn.on("error", (err) =>
-      reject(new Error(`the agent ${id} is not open: ${err.message}`)),
-    );
+    conn.on("error", reject);
+  }).catch((err) => {
+    const code = (err as { code?: string }).code;
+    if (code !== "ECONNREFUSED" && code !== "ENOENT") throw err;
+    return JSON.stringify({
+      ok: false,
+      error: "not_open",
+      message: `the agent ${id} is not open: ${err.message}`,
+    });
   });
   if (!text) throw new Error(`the agent ${id} closed without an answer`);
   return JSON.parse(text);

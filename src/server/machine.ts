@@ -1,0 +1,263 @@
+// The machine client: the server's only way to a machine's agents. It runs
+// `ama` on the machine, here or behind the target's SSH prefix: one
+// `ama agent watch` per target for the live state, and one machine command
+// per action, such as `ama agent call` with the page's request. RUNTIME.org,
+// "The dashboard server", is the design.
+//
+// The watch prints a snapshot at each connect and then a line per change. It
+// looks twice a second, but asks whether the runners live only every 30 s.
+// So a call that finds a runner's socket refusing starts a new watch, whose
+// snapshot shows that runner's agent as closed at once.
+
+import type { Target } from "../herdr/client.ts";
+import { lines } from "../runner/fake.ts";
+import { PROTO } from "../runner/record.ts";
+import { SELF } from "../runner/units.ts";
+import type { WatchLine } from "../runner/watch.ts";
+
+/** What the client reports of a machine, in order. */
+export type MachineEvent =
+  /** A snapshot, at each connect. `problem` says why the machine's ama is too old, or is null. */
+  | (Extract<WatchLine, { type: "snapshot" }> & { problem: string | null })
+  | Exclude<WatchLine, { type: "snapshot" }>
+  /** The watch ended or did not start. The client tries again at `retryAt`. */
+  | { type: "offline"; reason: string; retryAt: number };
+
+/** A runner's answer: ok, or a refusal with its error and message. */
+export type RunnerAnswer = { ok: boolean } & Record<string, unknown>;
+
+export interface MachineClient {
+  /**
+   * Sends one request to the agent's runner and returns its answer. The
+   * request keeps the ID and the time that the page made, so a retry runs
+   * once. A runner that is not there answers not_open.
+   */
+  call(id: string, request: Record<string, unknown>): Promise<RunnerAnswer>;
+  /** Runs another machine command, such as `agent start`, and returns its output. Throws with its error. */
+  run(args: string[], stdin?: string): Promise<string>;
+  stop(): void;
+}
+
+export interface MachineOptions {
+  /** The first wait before the watch connects again. It doubles with each failure, up to MAX_RETRY_MS. */
+  retryMs: number;
+}
+
+const MAX_RETRY_MS = 60_000;
+/** A runner answers when it took the request, so a call that takes longer hangs. */
+const CALL_TIMEOUT_MS = 30_000;
+/** `ama agent start` waits up to 120 s for direnv and the harness (commands.ts). */
+const RUN_TIMEOUT_MS = 150_000;
+
+/**
+ * The command line of `ama <args>` on the target, for its session. Here it
+ * is this running code, and on another machine the `ama` of its PATH. Each
+ * word is a plain name or flag, since SSH joins the words for the remote
+ * shell, so everything else goes on stdin.
+ */
+export function amaCommand(target: Target, args: string[]): string[] {
+  if (!target.session) {
+    throw new Error(`the machine ${target.label} has no session`);
+  }
+  const words = [...args, "--session", target.session];
+  return target.ssh === null
+    ? [...SELF, ...words]
+    : [...target.ssh, "ama", ...words];
+}
+
+/** Starts following the target's machine. `onEvent` gets each event, in order. */
+export function connectMachine(
+  target: Target,
+  onEvent: (event: MachineEvent) => void,
+  options: MachineOptions,
+): MachineClient {
+  let stopped = false;
+  let watch: Bun.Subprocess<"pipe", "pipe", "pipe"> | null = null;
+  /** The next end of the watch is a refresh, not a break. */
+  let refreshing = false;
+  let wake = () => {};
+
+  async function follow(): Promise<void> {
+    let failures = 0;
+    while (!stopped) {
+      const { reason, online } = await watchOnce();
+      if (stopped) return;
+      if (refreshing) {
+        refreshing = false;
+        failures = 0;
+        continue;
+      }
+      // A watch that got its snapshot starts the backoff over.
+      failures = online ? 1 : failures + 1;
+      const delay = Math.min(
+        options.retryMs * 2 ** (failures - 1),
+        MAX_RETRY_MS,
+      );
+      onEvent({ type: "offline", reason, retryAt: Date.now() + delay });
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, delay);
+        wake = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+    }
+  }
+
+  /** Runs one watch until it ends. Returns why, and whether it got its snapshot. */
+  async function watchOnce(): Promise<{ reason: string; online: boolean }> {
+    let child: Bun.Subprocess<"pipe", "pipe", "pipe">;
+    try {
+      // stdin stays open: its end ends the watch on the machine.
+      child = Bun.spawn(amaCommand(target, ["agent", "watch"]), {
+        env: callerEnv(),
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+    } catch (err) {
+      return { reason: message(err), online: false };
+    }
+    watch = child;
+    const stderr = new Response(child.stderr).text();
+    let online = false;
+    try {
+      for await (const line of lines(child.stdout)) {
+        const parsed = parseLine(line);
+        if (!parsed) continue;
+        if (parsed.type === "snapshot") {
+          online = true;
+          onEvent({ ...parsed, problem: protoProblem(parsed.proto) });
+        } else if (online) {
+          onEvent(parsed);
+        }
+      }
+    } catch (err) {
+      child.kill();
+      return { reason: message(err), online };
+    } finally {
+      watch = null;
+    }
+    const code = await child.exited;
+    const text = (await stderr).trim();
+    return {
+      reason: text || `the watch ended with the code ${code}`,
+      online,
+    };
+  }
+
+  /** Ends the watch, or the wait for the next, so that a new one takes a fresh snapshot at once. */
+  function refresh(): void {
+    if (watch) {
+      refreshing = true;
+      watch.kill();
+    } else {
+      wake();
+    }
+  }
+
+  void follow();
+  return {
+    async call(id, request) {
+      const { code, stdout, stderr } = await exec(
+        target,
+        ["agent", "call", id],
+        JSON.stringify(request),
+        CALL_TIMEOUT_MS,
+      );
+      let answer: unknown;
+      try {
+        answer = JSON.parse(stdout);
+      } catch {
+        throw new Error(
+          stderr.trim() || `ama agent call ended with the code ${code}`,
+        );
+      }
+      const runnerAnswer = answer as RunnerAnswer;
+      if (runnerAnswer.error === "not_open") refresh();
+      return runnerAnswer;
+    },
+    async run(args, stdin = "") {
+      const { code, stdout, stderr } = await exec(
+        target,
+        args,
+        stdin,
+        RUN_TIMEOUT_MS,
+      );
+      if (code !== 0) {
+        throw new Error(
+          stderr.trim() || `ama ${args.join(" ")} ended with the code ${code}`,
+        );
+      }
+      return stdout;
+    },
+    stop() {
+      stopped = true;
+      watch?.kill();
+      wake();
+    },
+  };
+}
+
+/** Why a machine's ama is too old for this dashboard, or null. */
+function protoProblem(proto: number): string | null {
+  return proto < PROTO
+    ? `needs a deploy: its ama speaks the protocol ${proto}, and the dashboard needs ${PROTO}`
+    : null;
+}
+
+/** A watch line, or null for a line of a kind that this dashboard does not know, as from a newer ama. */
+function parseLine(text: string): WatchLine | null {
+  const line: unknown = JSON.parse(text);
+  if (typeof line !== "object" || line === null) return null;
+  const type = (line as { type?: unknown }).type;
+  return WATCH_TYPES.includes(type as string) ? (line as WatchLine) : null;
+}
+
+const WATCH_TYPES = [
+  "snapshot",
+  "agent",
+  "agent-gone",
+  "workspace",
+  "workspace-gone",
+];
+
+async function exec(
+  target: Target,
+  args: string[],
+  stdin: string,
+  timeout: number,
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  const child = Bun.spawn(amaCommand(target, args), {
+    env: callerEnv(),
+    stdin: new TextEncoder().encode(stdin),
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout,
+  });
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  return { code, stdout, stderr };
+}
+
+/**
+ * The server's environment without an agent's variables. A server that an
+ * agent started would otherwise make every new agent its sub-agent (see
+ * `ama agent start`). The state and runtime folders stay, for tests.
+ */
+function callerEnv(): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key, value]) =>
+        value !== undefined &&
+        !["AMA_AGENT", "AMA_SESSION", "AMA_WORKSPACE"].includes(key),
+    ),
+  ) as Record<string, string>;
+}
+
+function message(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
