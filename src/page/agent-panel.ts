@@ -1090,11 +1090,14 @@ export function createAgentPanel(options: {
    */
   const retries = new Map<string, { typed: string; id: string; at: number }>();
   /**
-   * The prompts that the panel sent to runners, by their IDs, with their
-   * images and files, which a runner's queue holds only as paths on its
-   * machine. A stop or a take-out puts such a prompt back into the box.
+   * The newest prompts that the panel sent to runners, by their IDs, with
+   * their images and files, which a runner's queue holds only as paths on
+   * its machine. A stop or a take-out puts such a prompt back into the box.
+   * lessismore: a queued prompt older than the newest SENT_KEPT sends comes
+   * back without its images. Revisit when a queue holds that many prompts.
    */
   const sentById = new Map<string, Prompt>();
+  const SENT_KEPT = 20;
   /** The send that runs now steers (steer). */
   let steering = false;
   /** The prompts that the runner's agent queued, as the last update named them. */
@@ -2051,6 +2054,8 @@ export function createAgentPanel(options: {
         : { typed, id: crypto.randomUUID(), at: Date.now() };
     retries.set(key, made);
     sentById.set(made.id, prompt);
+    for (const id of [...sentById.keys()].slice(0, -SENT_KEPT))
+      sentById.delete(id);
     const { id, at } = made;
     const sent = postJson(agentUrl(machine, pane, "prompt"), {
       ...prompt,
