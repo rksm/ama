@@ -154,12 +154,16 @@ export async function watch(
   let checked = Date.now();
   while (!ended) {
     await Bun.sleep(LOOK_MS);
-    const { changed, gone } = await lookAtAgents();
+    // The check of the runners first: a runner writes its close before it
+    // removes its socket, so the look after it reads that close, and the
+    // agent shows closed with its true reason, not as a runner that died.
+    let died: string[] = [];
     if (Date.now() - checked >= LIVES_MS) {
-      changed.push(...(await checkLives()));
+      died = await checkLives();
       checked = Date.now();
     }
-    for (const id of new Set(changed)) {
+    const { changed, gone } = await lookAtAgents();
+    for (const id of new Set([...died, ...changed])) {
       const seen = agents.get(id);
       if (seen) print({ type: "agent", agent: shown(seen) });
     }
