@@ -9,9 +9,11 @@
 // (labels.ts). A list of openActions has several actions, as in Emacs's
 // Helm: RET runs the first, TAB lists them all, and a palette command such
 // as copy-entry runs its own at once. Robert can mark entries of such a
-// list, and an action then runs on the marked entries. This module adds
-// the dialog to the page, so no page holds its markup. Its keys are the
-// PALETTE table of keys.ts, with config.yaml's keys.
+// list, and an action then runs on the marked entries. resume-list (s-R)
+// opens a list again as Robert left it, as Helm's helm-resume does, when its
+// opener passed `resume`. This module adds the dialog to the page, so no
+// page holds its markup. Its keys are the PALETTE table of keys.ts, with
+// config.yaml's keys.
 
 import {
   type Commands,
@@ -62,19 +64,39 @@ export interface PaletteAction<E> {
   run(chosen: E[]): void;
 }
 
+/** The optional parts of a list that openPalette shows. */
+interface ListOptions {
+  /** The index of the entry that starts active. */
+  start?: number;
+  /** Runs on toggle-all-folders: the prompt search's switch between the agent's folder and all folders. */
+  toggle?: () => void;
+  /** Makes an entry from the typed text, such as "Create <name>". It goes after the matching entries. */
+  forTyped?: (typed: string) => PaletteEntry | undefined;
+  /**
+   * Opens the list again, as the call that opened it did, for resume-list.
+   * Only a list with it can be resumed.
+   */
+  resume?: () => void;
+}
+
 /** A list that the palette shows. */
-interface List {
+interface List extends Omit<ListOptions, "start"> {
   entries: ShownEntry[];
   /** The first runs on RET. A list of openPalette has one, which runs the entry. */
   actions: PaletteAction<ShownEntry>[];
   /** Whether TAB lists the actions and Robert can mark entries: a list of openActions. */
   acting: boolean;
   marked: Set<ShownEntry>;
+  /** What the empty field shows. It also names the list, for closePalette and resume-list. */
   placeholder: string;
-  /** Runs on toggle-all-folders: the prompt search's switch between the agent's folder and all folders. */
-  toggle?: () => void;
-  /** Makes an entry from the typed text, such as "Create <name>". It goes after the matching entries. */
-  forTyped?: (typed: string) => PaletteEntry | undefined;
+}
+
+/** A list that resume-list opens again, and where Robert left it. */
+interface Resumable {
+  placeholder: string;
+  resume: () => void;
+  typed: string;
+  active?: ShownEntry;
 }
 
 export const paletteDialog = document.createElement("dialog");
@@ -113,18 +135,23 @@ let active = 0;
 let back: { list: List; typed: string; active: number } | undefined;
 /** The keys of a sequence so far, such as C-x of C-x h. */
 let pending: string[] = [];
+/** The lists that resume-list can open again, the latest first, one per placeholder. */
+let resumable: Resumable[] = [];
+/** How many lists resume-list keeps for C-u. */
+const RESUMABLE = 10;
+/** The open list's record, while it is a resumable list. It follows the typed words and the active entry. */
+let current: Resumable | undefined;
+/** The record that resume-list opens again, until the next list opens. */
+let resuming: Resumable | undefined;
 
 /**
- * Opens the palette on `all`, with the entry at `start` active. On an open
- * palette, it keeps the typed words, as for the prompt search's `toggle`.
- * `typed` adds an entry made from the typed text.
+ * Opens the palette on `all`. On an open palette, it keeps the typed words,
+ * as for the prompt search's `toggle`.
  */
 export function openPalette(
   all: PaletteEntry[],
   placeholder: string,
-  start = 0,
-  toggle?: () => void,
-  forTyped?: (typed: string) => PaletteEntry | undefined,
+  { start = 0, ...options }: ListOptions = {},
 ): void {
   const runEntry: PaletteAction<PaletteEntry> = {
     label: "Run",
@@ -137,8 +164,7 @@ export function openPalette(
       acting: false,
       marked: new Set(),
       placeholder,
-      toggle,
-      forTyped,
+      ...options,
     },
     start,
   );
@@ -152,10 +178,17 @@ export function openActions<E extends ShownEntry>(
   all: E[],
   placeholder: string,
   actions: [PaletteAction<E>, ...PaletteAction<E>[]],
-  start = 0,
+  { start = 0, resume }: Pick<ListOptions, "start" | "resume"> = {},
 ): void {
   open(
-    { entries: all, actions, acting: true, marked: new Set(), placeholder },
+    {
+      entries: all,
+      actions,
+      acting: true,
+      marked: new Set(),
+      placeholder,
+      resume,
+    },
     start,
   );
 }
@@ -164,11 +197,76 @@ function open(next: List, start: number): void {
   shown = next;
   back = undefined;
   pending = [];
-  if (!paletteDialog.open) input.value = "";
+  // A copy, since the record follows the palette from here on.
+  const was =
+    resuming?.placeholder === next.placeholder ? { ...resuming } : undefined;
+  resuming = undefined;
+  current = next.resume ? remember(next.placeholder, next.resume) : undefined;
+  if (!paletteDialog.open) input.value = was?.typed ?? "";
   input.placeholder = next.placeholder;
   showMatching();
   if (!paletteDialog.open) paletteDialog.showModal();
-  activate(start);
+  activate(was ? indexOf(was.active) : start);
+}
+
+/** Makes the record of a resumable list the latest one. */
+function remember(placeholder: string, resume: () => void): Resumable {
+  const record = resumable.find((r) => r.placeholder === placeholder) ?? {
+    placeholder,
+    resume,
+    typed: "",
+  };
+  record.resume = resume;
+  resumable = [record, ...resumable.filter((r) => r !== record)].slice(
+    0,
+    RESUMABLE,
+  );
+  return record;
+}
+
+/**
+ * The index of the listed entry that shows as `entry` did: with the same
+ * label and detail, or else the same label, as a prompt whose age changed.
+ * Without one, the first entry.
+ */
+function indexOf(entry: ShownEntry | undefined): number {
+  const same = matching.findIndex(
+    (e) => e.label === entry?.label && e.detail === entry?.detail,
+  );
+  if (same >= 0) return same;
+  return Math.max(
+    0,
+    matching.findIndex((e) => e.label === entry?.label),
+  );
+}
+
+/**
+ * resume-list: opens the latest resumable list again, with the words typed
+ * in it and its active entry, as Helm's helm-resume does. With `pick` (C-u),
+ * it lists the lists first. Returns false when there is none.
+ */
+export function resumeList(pick: boolean): boolean {
+  const [latest] = resumable;
+  if (!latest) return false;
+  if (!pick) resume(latest);
+  else
+    openPalette(
+      resumable.map((r) => ({
+        label: r.placeholder,
+        detail: [r.typed && `"${r.typed}"`, r.active?.label]
+          .filter(Boolean)
+          .join(" · "),
+        run: () => resume(r),
+      })),
+      "Resume a list",
+    );
+  return true;
+}
+
+/** Opens the list of `record` again. Its opener may first wait for the server, as the prompt search does. */
+function resume(record: Resumable): void {
+  resuming = record;
+  record.resume();
 }
 
 function showMatching(): void {
@@ -212,6 +310,7 @@ function showMatching(): void {
     }),
   );
   showMarks();
+  if (current) current.typed = input.value;
   activate(0);
 }
 input.addEventListener("input", showMatching);
@@ -225,6 +324,7 @@ function showMarks(): void {
 /** Makes the entry at `index` the active one. It stops at the ends of the list. */
 function activate(index: number): void {
   active = Math.max(0, Math.min(matching.length - 1, index));
+  if (current) current.active = matching[active];
   for (const [i, li] of [...list.children].entries())
     li.setAttribute("aria-selected", String(i === active));
   const li = list.children[active];

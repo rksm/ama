@@ -738,7 +738,11 @@ export function createTextEditor(options: {
     else listSnippets(found, cursor - key.length, cursor);
   });
 
-  /** Lists snippets in the palette. The picked one takes the place of the box's text from `start` to `end`. */
+  /**
+   * Lists snippets in the palette. The picked one takes the place of the
+   * box's text from `start` to `end`. Resumed, the list shows all snippets
+   * for the cursor then, since the text may have changed.
+   */
   function listSnippets(list: Snippet[], start: number, end: number): void {
     const owner = options.owner();
     openPalette(
@@ -753,7 +757,26 @@ export function createTextEditor(options: {
         },
       })),
       "Insert a snippet",
+      { resume: () => void insertSnippet() },
     );
+  }
+
+  async function insertSnippet(): Promise<void> {
+    const refusal = options.refusal();
+    if (refusal) return echo(refusal, true);
+    const owner = options.owner();
+    try {
+      await loadSnippets();
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err);
+      return echo(`Reading the snippets failed: ${why}`);
+    }
+    if (options.owner() !== owner) return;
+    if (!snippets.length)
+      return echo(
+        "No snippets yet. They are files in the folder snippets next to config.yaml",
+      );
+    listSnippets(snippets, box.selectionStart, box.selectionEnd);
   }
 
   return {
@@ -785,48 +808,34 @@ export function createTextEditor(options: {
       // would lose. It also sends the input event that OverType redraws on.
       document.execCommand("insertText", false, "\n");
     },
-    async insertSnippet() {
-      const refusal = options.refusal();
-      if (refusal) return echo(refusal, true);
-      const owner = options.owner();
-      try {
-        await loadSnippets();
-      } catch (err) {
-        const why = err instanceof Error ? err.message : String(err);
-        return echo(`Reading the snippets failed: ${why}`);
-      }
-      if (options.owner() !== owner) return;
-      if (!snippets.length)
-        return echo(
-          "No snippets yet. They are files in the folder snippets next to config.yaml",
-        );
-      listSnippets(snippets, box.selectionStart, box.selectionEnd);
-    },
+    insertSnippet,
     newSnippet() {
       const text = box.value;
-      openPalette([], "Name of the new snippet", 0, undefined, (typed) => {
-        const name = typed.trim();
-        if (!name) return undefined;
-        const problem = snippetNameProblem(name);
-        return {
-          label: `Make the snippet ${name}`,
-          detail: problem ?? undefined,
-          run: async () => {
-            if (problem) return echo(problem);
-            try {
-              const { file, created } = await postJson<{
-                file: string;
-                created: boolean;
-              }>("/api/snippets", { name, text });
-              echo(
-                `${created ? "Made" : "The snippet exists:"} ${file}. It is open in the editor`,
-              );
-            } catch (err) {
-              const why = err instanceof Error ? err.message : String(err);
-              echo(`Making the snippet failed: ${why}`);
-            }
-          },
-        };
+      openPalette([], "Name of the new snippet", {
+        forTyped: (typed) => {
+          const name = typed.trim();
+          if (!name) return undefined;
+          const problem = snippetNameProblem(name);
+          return {
+            label: `Make the snippet ${name}`,
+            detail: problem ?? undefined,
+            run: async () => {
+              if (problem) return echo(problem);
+              try {
+                const { file, created } = await postJson<{
+                  file: string;
+                  created: boolean;
+                }>("/api/snippets", { name, text });
+                echo(
+                  `${created ? "Made" : "The snippet exists:"} ${file}. It is open in the editor`,
+                );
+              } catch (err) {
+                const why = err instanceof Error ? err.message : String(err);
+                echo(`Making the snippet failed: ${why}`);
+              }
+            },
+          };
+        },
       });
     },
     insertDate() {
@@ -1807,8 +1816,11 @@ export function createAgentPanel(options: {
         run: () => replaceText(p.text),
       })),
       folder ? `Prompts sent in ${folder}` : "Prompts sent in all folders",
-      0,
-      () => void searchPrompts(folder !== null),
+      {
+        toggle: () => void searchPrompts(folder !== null),
+        // Resumed, it reads the prompts again, for the panel's agent then.
+        resume: () => void searchPrompts(all),
+      },
     );
   }
 

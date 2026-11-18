@@ -1535,7 +1535,7 @@ function filterByLabel(start = 0): void {
         run: flip("exclude"),
       },
     ],
-    start,
+    { start },
   );
 }
 
@@ -1695,7 +1695,10 @@ function jump(): void {
     },
   }));
   const start = targets.findIndex((t) => t.key === selectedItem()?.key);
-  openPalette(entries, "Jump to a workspace or an agent", Math.max(0, start));
+  openPalette(entries, "Jump to a workspace or an agent", {
+    start: Math.max(0, start),
+    resume: jump,
+  });
 }
 
 /** What each of the overview's commands does. `arg` is the prefix argument C-u. */
@@ -1909,7 +1912,7 @@ function pickOption(id: string, placeholder: string): void {
       field.dispatchEvent(new Event("change"));
     },
   }));
-  openPalette(entries, placeholder, field.selectedIndex);
+  openPalette(entries, placeholder, { start: field.selectedIndex });
 }
 
 /** The selected row's copy button, which then says "Copied". */

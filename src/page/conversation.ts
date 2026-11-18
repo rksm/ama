@@ -1675,7 +1675,10 @@ async function copyBlockPart(): Promise<void> {
     detail: firstLine(part.text),
     run: () => void copyLong(part.text, "text"),
   }));
-  openPalette(entries, "Copy the block or a part of it");
+  // Resumed, it lists the same block's parts, also after the selection moved.
+  const show = () =>
+    openPalette(entries, "Copy the block or a part of it", { resume: show });
+  show();
 }
 
 /** Copies a text and says how long it was, or why the copy failed. */
@@ -2122,7 +2125,9 @@ async function pickModel(): Promise<void> {
       run: () => pickEffort(m, current.effort),
     };
   });
-  openPalette(entries, `Switch ${program} to a model`, Math.max(0, now));
+  openPalette(entries, `Switch ${program} to a model`, {
+    start: Math.max(0, now),
+  });
 }
 
 /** Picks an effort of the model, starting on the agent's effort now, or else on the model's default. */
@@ -2141,7 +2146,7 @@ function pickEffort(model: ModelChoice, effort: string | null): void {
           : e,
     run: () => void switchModel(model, e),
   }));
-  openPalette(entries, `Effort for ${model.id}`, start ?? 0);
+  openPalette(entries, `Effort for ${model.id}`, { start });
 }
 
 async function switchModel(
