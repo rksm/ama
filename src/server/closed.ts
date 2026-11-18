@@ -2,6 +2,13 @@
 // file closed.json in --state-dir, the search and the pages of GET
 // /api/closed, the resume command and the Resume action, the refresh of a
 // summary, the transcript check, and the routes under /api/closed/<id>. See BRIEF.org, "Recently closed agents".
+//
+// A runner's agent keeps its record on its machine after it closes, and
+// that record is the truth (RUNTIME.org, "Closed agents, Resume, Restart,
+// and a reboot"). For such agents, closed.json is the dashboard's index for
+// the search: one entry per agent, with its final record as `herdr` and what
+// the dashboard knew about it. records.ts feeds it from the watch and from
+// `ama agent closed` at each connect. Forget deletes the agent's folder.
 
 import { join } from "node:path";
 import type { Server } from "bun";
@@ -36,6 +43,7 @@ import {
 import { checkAction, errorResponse } from "./checks.ts";
 import type { Config } from "./config.ts";
 import { type ConversationReader, serveTranscript } from "./conversation.ts";
+import type { MachineClient } from "./machine.ts";
 import { type Refresher, SummariesOff } from "./refresh.ts";
 import { isManualStatus, isStoredSummary, isTime, loadJson } from "./saved.ts";
 import type { ManualStatus, Store, StoredSummary } from "./state.ts";
@@ -65,7 +73,7 @@ export interface ClosedEntry {
   outdated: boolean;
 }
 
-const KEEP_MS = 365 * 86_400_000;
+export const KEEP_MS = 365 * 86_400_000;
 const PAGE_SIZE = 100;
 /**
  * How long an answer waits for the transcript check. Bun closes a request
@@ -88,23 +96,52 @@ export class ClosedList {
     return this.entries;
   }
 
+  /**
+   * Adds the entry. A runner's agent has one entry: a later close of it
+   * replaces the entry, and the same close again changes nothing.
+   */
   add(entry: Omit<ClosedEntry, "id">): void {
     this.prune();
+    if (entry.herdr.runner) {
+      const same = (e: ClosedEntry) =>
+        e.target === entry.target &&
+        e.herdr.runner !== undefined &&
+        e.herdr.pane_id === entry.herdr.pane_id;
+      if (this.entries.some((e) => same(e) && e.closedAt === entry.closedAt))
+        return;
+      this.entries = this.entries.filter((e) => !same(e));
+    }
     this.entries.push({ id: crypto.randomUUID(), ...entry });
     this.save();
   }
 
-  /** Drops the entries of sessions that Herdr lists again on the machine, as after a Herdr restart. */
-  reopened(target: string, sessions: ReadonlySet<string>): void {
+  /**
+   * Drops the entries of the agents that the machine lists open again: a
+   * runner's agent by its ID, as after a resume, and an agent of Herdr by
+   * its session, as after a Herdr restart.
+   */
+  reopened(target: string, agents: HerdrAgent[]): void {
+    const sessions = new Set(agents.map((a) => a.agent_session?.value));
+    const runners = new Set(
+      agents.filter((a) => a.runner).map((a) => a.pane_id),
+    );
     const kept = this.entries.filter((e) => {
       const session = e.herdr.agent_session?.value;
       return (
-        e.target !== target || session === undefined || !sessions.has(session)
+        e.target !== target ||
+        (e.herdr.runner
+          ? !runners.has(e.herdr.pane_id)
+          : session === undefined || !sessions.has(session))
       );
     });
     if (kept.length === this.entries.length) return;
     this.entries = kept;
     this.save();
+  }
+
+  /** The entries of the agents of the machine's runners. */
+  runners(target: string): ClosedEntry[] {
+    return this.entries.filter((e) => e.target === target && e.herdr.runner);
   }
 
   find(id: string): ClosedEntry | undefined {
@@ -401,6 +438,9 @@ export async function resumeClosed(
   const target = targets.find((t) => t.id === entry.target);
   if (!target)
     return errorResponse(404, `the dashboard no longer lists ${entry.machine}`);
+  // lessismore: Herdr cannot resume a runner's agent. Revisit with S3.9 of RUNTIME.org.
+  if (entry.herdr.runner)
+    return errorResponse(409, "the dashboard cannot resume this agent yet");
   const { herdr, workspaceLabel, tabLabel } = entry;
   const line = sessionLine(herdr, store.getConfig().agentCommands, "resume");
   if (!line || !herdr.cwd)
@@ -570,7 +610,8 @@ export async function listClosed(
  * The routes under /api/closed/<id>:
  *
  * - GET: the entry
- * - POST forget: removes it
+ * - POST forget: removes it, and a runner's agent's folder on its machine,
+ *   so that no dashboard lists it again
  * - GET conversation?before=<offset> and GET entry?at=<offset>: its
  *   transcript, as for a listed agent. Without `before`, the newest page.
  */
@@ -581,12 +622,28 @@ export async function handleClosedRequest(
   store: Store,
   targets: Target[],
   reader: ConversationReader,
+  machines: Map<string, MachineClient>,
 ): Promise<Response> {
   const { id, action } = path;
   if (action === "forget") {
     const rejected = checkAction(req);
     if (rejected) return rejected;
-    if (!closed.forget(id)) return errorResponse(404, "no such closed agent");
+    const entry = closed.find(id);
+    if (!entry) return errorResponse(404, "no such closed agent");
+    if (entry.herdr.runner) {
+      const machine = machines.get(entry.target);
+      if (!machine)
+        return errorResponse(
+          404,
+          `the dashboard no longer lists ${entry.machine}`,
+        );
+      try {
+        await machine.run(["agent", "forget", entry.herdr.pane_id]);
+      } catch (err) {
+        return errorResponse(502, errorMessage(err));
+      }
+    }
+    closed.forget(id);
     return Response.json({ ok: true });
   }
   if (action !== undefined && action !== "conversation" && action !== "entry")
@@ -632,6 +689,7 @@ async function entriesJson(
       id: e.id,
       closedAt: new Date(e.closedAt).toISOString(),
       closedBy: e.closedBy,
+      reason: herdr.runner?.closed?.reason ?? null,
       machine: target?.label ?? e.machine,
       workspaceLabel: e.workspaceLabel,
       tabLabel: e.tabLabel,
@@ -654,6 +712,7 @@ async function entriesJson(
       resumable:
         !gone &&
         target !== undefined &&
+        !herdr.runner &&
         sessionLine(herdr, store.getConfig().agentCommands, "resume") !== null,
       // The conversation routes read only on a machine the dashboard lists.
       conversation:

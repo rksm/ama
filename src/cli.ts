@@ -547,7 +547,11 @@ export function closedMarkdown(
       for (const file of e.files) next.push(`\`${file}\``);
       if (e.outdated) next.push("(outdated)");
       const row = [
-        e.closedBy === "dashboard" ? `${time}, by the dashboard` : time,
+        e.reason !== null
+          ? `${time}, ${e.reason}`
+          : e.closedBy === "dashboard"
+            ? `${time}, by the dashboard`
+            : time,
         [e.machine, e.workspaceLabel, e.tabLabel].filter(Boolean).join(" · "),
         `${[e.agent, e.name].filter(Boolean).join(", ") || "—"}${hashtags(e.labels)}`,
         e.work ?? (e.title ? `_${e.title}_` : "—"),

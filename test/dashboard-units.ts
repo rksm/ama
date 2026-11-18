@@ -16,6 +16,7 @@ import { unitName } from "../src/runner/units.ts";
 import type { ClosePlan } from "../src/server/actions.ts";
 import { startDashboard } from "../src/server/server.ts";
 import type { State } from "../src/server/state.ts";
+import type { ClosedAgentsJson } from "../src/view/closed.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 
 const MAIN = new URL("../src/main.ts", import.meta.url).pathname;
@@ -103,6 +104,37 @@ async function start(id: string, workspace: string, more: string[] = []) {
   );
 }
 
+/**
+ * A dashboard that follows the session, with its state folder in `root`, so
+ * that a second one finds what the first saved. A stand-in answers the
+ * cleanup's check, so no Codex runs.
+ */
+function openDashboard() {
+  return startDashboard({
+    targets: [{ id: "local", label: "box", session, ssh: null }],
+    port: 0,
+    staleDays: 7,
+    concurrency: 1,
+    stateDir: join(root, "dashboard"),
+    configFile: join(root, "config.yaml"),
+    cleanup: {
+      readTranscript: async () => ({
+        lastActivity: null,
+        excerpt: "User:\n/cleanup",
+        firstPrompt: null,
+        context: null,
+      }),
+      readRecent: async () => {
+        throw new Error("a runner's agent has no pane");
+      },
+      async classifyCleanup({ agent }) {
+        cleanupChecks.push(agent.pane_id);
+        return "CLEANUP_DONE";
+      },
+    },
+  });
+}
+
 async function waitFor(check: () => Promise<boolean>, what: string) {
   for (const deadline = Date.now() + 15_000; Date.now() < deadline; ) {
     if (await check()) return;
@@ -180,29 +212,7 @@ profiles:
     command: no-such-program-${process.pid}
 `,
   );
-  dashboard = await startDashboard({
-    targets: [{ id: "local", label: "box", session, ssh: null }],
-    port: 0,
-    staleDays: 7,
-    concurrency: 1,
-    stateDir: join(root, "dashboard"),
-    configFile: config,
-    cleanup: {
-      readTranscript: async () => ({
-        lastActivity: null,
-        excerpt: "User:\n/cleanup",
-        firstPrompt: null,
-        context: null,
-      }),
-      readRecent: async () => {
-        throw new Error("a runner's agent has no pane");
-      },
-      async classifyCleanup({ agent }) {
-        cleanupChecks.push(agent.pane_id);
-        return "CLEANUP_DONE";
-      },
-    },
-  });
+  dashboard = await openDashboard();
 
   await waitFor(
     async () =>
@@ -423,4 +433,77 @@ test("Close closes an agent through its runner, and close-and-cleanup once its c
   expect(cleanupChecks).toEqual(["s1"]);
   const s1 = JSON.parse(await ama(["agent", "get", "s1"]));
   expect(s1).toMatchObject({ turns: 1, closed: { by: "request" } });
+}, 60_000);
+
+test("the closed list holds the closed agents, also those that closed or went while the dashboard was down", async () => {
+  const listed = async (search = "") =>
+    (
+      await get<ClosedAgentsJson>(
+        `api/closed?search=${encodeURIComponent(search)}`,
+      )
+    ).entries;
+  const nameOf = async (id: string) =>
+    JSON.parse(await ama(["agent", "get", id])).name as string;
+  const [s2, bad] = [await nameOf("s2"), await nameOf("bad")];
+  // The watch brought each close with its final record, newest first.
+  await waitFor(async () => (await listed()).length === 4, "the closed list");
+  expect((await listed()).map((e) => [e.name, e.reason])).toEqual([
+    ["started one", "closed on request"],
+    [s2, "closed on request"],
+    [bad, expect.stringContaining(`no-such-program-${process.pid}`)],
+    ["agent idle", "closed on request"],
+  ]);
+  // The labels of the start stay with the entry, and the search finds it.
+  expect((await listed("started")).map((e) => [e.name, e.labels])).toEqual([
+    ["started one", ["mine"]],
+  ]);
+
+  // Forget deletes the agent's folder too. s2 and the failed start have
+  // the folder's name, so the reason tells them apart.
+  const forgotten = (await listed()).find(
+    (e) => e.name === s2 && e.reason === "closed on request",
+  );
+  expect((await post(`api/closed/${forgotten?.id}/forget`, {})).status).toBe(
+    200,
+  );
+  await expect(ama(["agent", "get", "s2"])).rejects.toThrow("no agent s2");
+  expect((await listed()).map((e) => e.reason)).toEqual([
+    "closed on request",
+    expect.stringContaining(`no-such-program-${process.pid}`),
+    "closed on request",
+  ]);
+
+  // While no dashboard runs, an agent closes, another dashboard forgets
+  // one, and a runner dies, which writes nothing.
+  await dashboard?.stop();
+  dashboard = null;
+  await ama(["agent", "close", "unread"]);
+  await ama(["agent", "forget", "idle"]);
+  const kill = Bun.spawn([
+    "systemctl",
+    "--user",
+    "kill",
+    "--signal=KILL",
+    unitName(session, "blocked"),
+  ]);
+  expect(await kill.exited).toBe(0);
+  await waitFor(
+    async () => JSON.parse(await ama(["agent", "get", "blocked"])).closed,
+    "the runner's death",
+  );
+
+  // The next dashboard finds all of it at its connect, and keeps what the
+  // first one knew.
+  dashboard = await openDashboard();
+  await waitFor(
+    async () => (await listed()).some((e) => e.name === "agent unread"),
+    "the closes from while the dashboard was down",
+  );
+  expect((await listed()).map((e) => [e.name, e.reason])).toEqual([
+    ["agent unread", "closed on request"],
+    ["started one", "closed on request"],
+    [bad, expect.stringContaining(`no-such-program-${process.pid}`)],
+    ["agent blocked", "the runner died"],
+  ]);
+  expect((await listed("started"))[0]?.labels).toEqual(["mine"]);
 }, 60_000);

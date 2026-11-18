@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import type { Target } from "../herdr/client.ts";
-import { type AgentRecord, PROTO } from "../runner/record.ts";
+import type { AgentRecord } from "../runner/record.ts";
 import type { ActionClient } from "./actions.ts";
 import { Cleaner, type CleanupClient } from "./cleanup.ts";
+import { record } from "./fixtures/record.ts";
 import type { MachineClient, RunnerAnswer } from "./machine.ts";
 import { agentOf } from "./records.ts";
 import { runnerRoute } from "./requests.ts";
@@ -10,38 +11,6 @@ import { Store } from "./state.ts";
 
 const local: Target = { id: "local", label: "box", ssh: null, session: "s1" };
 const server = { timeout() {} };
-
-function record(fields: Partial<AgentRecord>): AgentRecord {
-  return {
-    proto: PROTO,
-    rev: 1,
-    id: "a1",
-    session: "s1",
-    harness: "fake",
-    profile: { name: "fake", command: "fake", args: [], env: {} },
-    cwd: "/work",
-    name: "agent a1",
-    workspace: { id: "w1", name: "one", folder: "/work" },
-    parent: null,
-    createdAt: 1000,
-    model: null,
-    effort: null,
-    permissionMode: null,
-    conversation: null,
-    activity: "idle",
-    requests: [],
-    turns: 0,
-    readTurns: 0,
-    seq: 1,
-    queue: [],
-    handled: [],
-    context: null,
-    notes: [],
-    run: null,
-    closed: null,
-    ...fields,
-  };
-}
 
 /** The machine as a watch shows it, with the agent of `fields`. */
 const snapshot = (fields: Partial<AgentRecord>) => ({

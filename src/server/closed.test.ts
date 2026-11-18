@@ -28,6 +28,9 @@ import {
 } from "./closed.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
 import type { ConversationReader } from "./conversation.ts";
+import { record } from "./fixtures/record.ts";
+import type { MachineClient } from "./machine.ts";
+import { agentOf } from "./records.ts";
 import { type RefreshClient, Refresher } from "./refresh.ts";
 import { saver } from "./saved.ts";
 import { serve } from "./server.ts";
@@ -139,6 +142,92 @@ test("entries older than 365 days leave before each add, query, and find", () =>
       setSystemTime();
     }
   }
+});
+
+/** A runner's agent that closed at `at`, by `by`. */
+const closedRunner = (
+  at: number,
+  by: "request" | "error" = "request",
+  id = "a1",
+) =>
+  agentOf(
+    record({
+      id,
+      name: `agent ${id}`,
+      activity: "closed",
+      closed: { at, by, reason: `reason ${at}`, turn: false, call: null },
+    }),
+  );
+
+test("a runner's agent has one entry: a later close replaces it, and it leaves when it is open again", () => {
+  const list = new ClosedList([]);
+  const add = (at: number) => {
+    const { id: _, ...fresh } = entry({
+      closedAt: at,
+      herdr: closedRunner(at),
+    });
+    list.add(fresh);
+  };
+  add(NOW - 2_000);
+  const [first] = list.saved();
+  // The same close again, as from the watch and then ama agent closed.
+  add(NOW - 2_000);
+  expect(list.saved()).toEqual([first as ClosedEntry]);
+  add(NOW - 1_000);
+  expect(list.saved().map((e) => e.closedAt)).toEqual([NOW - 1_000]);
+  expect(list.runners("local")).toHaveLength(1);
+  expect(list.runners("m1")).toEqual([]);
+
+  // An agent of Herdr in the same pane stays. Its session holds another agent.
+  const herdr = entry({}, { pane_id: "a1", agent_session: session("x", "y") });
+  list.add(herdr);
+  list.reopened("local", [agentOf(record({ id: "a1" }))]);
+  expect(list.saved()).toEqual([herdr]);
+});
+
+test("the store records a runner's close with its view, or else with its saved state, and no sub-agent", () => {
+  const closed = new ClosedList([]);
+  const store = new Store(7, [machine], undefined, closed);
+  const open = agentOf(record({ id: "a1", name: "agent a1" }));
+  store.applySnapshot("local", {
+    workspaces: [{ workspace_id: "w1", label: "one", number: 1 }],
+    tabs: [{ tab_id: "a1", label: "agent a1" }],
+    agents: [open],
+  });
+  store.changeLabels("local a1", ["mine"], []);
+  store.setManualStatus("local a1", "done");
+  // The agent leaves the open agents. Only its final record makes an entry.
+  store.applySnapshot("local", { workspaces: [], tabs: [], agents: [] });
+  expect(closed.saved()).toEqual([]);
+
+  store.recordClosedRunner("local", closedRunner(NOW - 1_000), "one");
+  expect(closed.saved()).toEqual([
+    {
+      id: expect.any(String),
+      closedAt: NOW - 1_000,
+      closedBy: "dashboard",
+      target: "local",
+      machine: "storm",
+      herdr: closedRunner(NOW - 1_000),
+      workspaceLabel: "one",
+      tabLabel: "agent a1",
+      labels: ["mine"],
+      summary: null,
+      manualStatus: "done",
+      lastActivity: null,
+      outdated: false,
+    },
+  ]);
+
+  const sub = agentOf(
+    record({
+      id: "s1",
+      parent: "a1",
+      closed: { at: NOW, by: "exit", reason: "", turn: false, call: null },
+    }),
+  );
+  store.recordClosedRunner("local", sub, "one");
+  expect(closed.saved()).toHaveLength(1);
 });
 
 test("forget removes one entry for good", () => {
@@ -488,6 +577,7 @@ function setup(
   targets = [machine, remote],
   actions = {} as ActionClient,
   client = {} as RefreshClient,
+  machines = new Map<string, MachineClient>(),
 ) {
   const closed = new ClosedList(entries);
   const store = new Store(7, targets, undefined, closed);
@@ -508,6 +598,7 @@ function setup(
     conversations: reader,
     save: () => {},
     closed,
+    machines,
   });
   stop = () => {
     refresher.stop();
@@ -572,6 +663,7 @@ test("GET /api/closed lists the entries with their actions", async () => {
     id: kept.id,
     closedAt: new Date(kept.closedAt).toISOString(),
     closedBy: "dashboard",
+    reason: null,
     machine: "storm",
     workspaceLabel: "demo",
     tabLabel: "1",
@@ -720,6 +812,57 @@ test("one entry, and forget with the checks of an action", async () => {
   expect((await post(`/api/closed/${a.id}/forget`)).status).toBe(404);
   const list = (await (await get("/api/closed")).json()) as ClosedAgentsJson;
   expect(list.entries.map((e) => e.id)).toEqual([b.id]);
+});
+
+test("forget deletes a runner's agent on its machine, and Resume waits for its own step", async () => {
+  const runner = entry({
+    closedAt: NOW - 1_000,
+    herdr: closedRunner(NOW - 1_000),
+  });
+  const runs: string[][] = [];
+  let fails = false;
+  const client: MachineClient = {
+    call: async () => ({ ok: true }),
+    async run(args) {
+      runs.push(args);
+      if (fails) throw new Error("ssh: no route");
+      return "";
+    },
+    stop() {},
+  };
+  const { get, post } = setup(
+    [runner],
+    [machine, remote],
+    {} as ActionClient,
+    {} as RefreshClient,
+    new Map([["local", client]]),
+  );
+  const json = (await (
+    await get(`/api/closed/${runner.id}`)
+  ).json()) as ClosedAgentJson;
+  expect(json).toMatchObject({
+    reason: `reason ${NOW - 1_000}`,
+    tabLabel: "1",
+    resumable: false,
+  });
+  expect(await error(await post(`/api/closed/${runner.id}/resume`))).toEqual([
+    409,
+    "the dashboard cannot resume this agent yet",
+  ]);
+
+  // A machine that fails keeps the entry, so that a later try can delete the folder.
+  fails = true;
+  expect(await error(await post(`/api/closed/${runner.id}/forget`))).toEqual([
+    502,
+    "ssh: no route",
+  ]);
+  fails = false;
+  expect((await post(`/api/closed/${runner.id}/forget`)).status).toBe(200);
+  expect(runs).toEqual([
+    ["agent", "forget", "a1"],
+    ["agent", "forget", "a1"],
+  ]);
+  expect((await get(`/api/closed/${runner.id}`)).status).toBe(404);
 });
 
 test("refresh summarizes a closed agent from its transcript and saves the summary in its entry", async () => {

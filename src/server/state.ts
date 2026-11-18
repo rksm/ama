@@ -758,15 +758,16 @@ export class Store {
    * Records the agents that the store shows and whose pane holds no agent in
    * Herdr's list any more: closed, or exited to a shell. Sub-agents never
    * count, nor do agents in a tab that no snapshot has named, since it may be
-   * a sub-agent's. Then drops the entries of the sessions that the list holds
-   * again. Pane IDs can repeat, so entries without a session stay.
+   * a sub-agent's. A runner's agent comes with its final record instead
+   * (recordClosedRunner). Then drops the entries of the agents that the list
+   * holds again. Pane IDs can repeat, so entries without a session stay.
    */
   private recordClosed(id: string, agents: HerdrAgent[], now: number): void {
     const target = this.entry(id);
     const panes = new Set(agents.map((a) => a.pane_id));
     for (const view of target.agents.values()) {
       const pane = view.herdr.pane_id;
-      if (panes.has(pane)) continue;
+      if (panes.has(pane) || view.herdr.runner) continue;
       const labels = this.labels(id, view.herdr);
       if (labels.tab === null || isSubAgentTab(labels.tab)) continue;
       this.closed?.add({
@@ -789,10 +790,41 @@ export class Store {
     for (const pane of target.closing) {
       if (!panes.has(pane)) target.closing.delete(pane);
     }
-    const sessions = agents.flatMap((a) =>
-      a.agent_session ? [a.agent_session.value] : [],
-    );
-    this.closed?.reopened(id, new Set(sessions));
+    this.closed?.reopened(id, agents);
+  }
+
+  /**
+   * Records a runner's agent that closed, from its final record, with what
+   * the store knows about it: its view while the store shows it, or else
+   * its saved state, as for a close that the dashboard did not see. Then
+   * its last activity is unknown. Sub-agents never count, as with Herdr.
+   */
+  recordClosedRunner(
+    targetId: string,
+    herdr: HerdrAgent,
+    workspaceLabel: string,
+  ): void {
+    const runner = herdr.runner;
+    if (!runner?.closed || runner.parent !== null) return;
+    const target = this.entry(targetId);
+    const view =
+      target.agents.get(herdr.pane_id) ??
+      this.agentView(targetId, herdr, 0, null);
+    this.closed?.add({
+      closedAt: runner.closed.at,
+      // A close request comes from a dashboard or from ama agent close.
+      closedBy: runner.closed.by === "request" ? "dashboard" : "herdr",
+      target: targetId,
+      machine: target.info.label,
+      herdr,
+      workspaceLabel,
+      tabLabel: herdr.name ?? herdr.pane_id,
+      labels: this.agentLabels(targetId, view),
+      summary: view.summary,
+      manualStatus: view.manualStatus,
+      lastActivity: view.lastActivity,
+      outdated: view.outdated,
+    });
   }
 
   /** Replaces the target's agents and pushes only those that changed. */

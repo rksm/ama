@@ -188,7 +188,7 @@ export async function startDashboard(options: DashboardOptions) {
   const machines = new Map(
     targets.map((target) => [
       target.id,
-      followMachine(target, store, { retryMs: 1_000 }),
+      followMachine(target, store, closed, { retryMs: 1_000 }),
     ]),
   );
   const cleaner = new Cleaner(store, herdr, options.cleanup, machines);
@@ -325,7 +325,15 @@ export function serve(options: ServeOptions): Server<undefined> {
     server: Server<undefined>,
   ) =>
     checkHost(req, server.port, tailnet) ??
-    handleClosedRequest(req, req.params, closed, store, targets, conversations);
+    handleClosedRequest(
+      req,
+      req.params,
+      closed,
+      store,
+      targets,
+      conversations,
+      machines,
+    );
   return Bun.serve({
     hostname: "127.0.0.1",
     port: options.port,

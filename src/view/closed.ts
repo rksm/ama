@@ -77,6 +77,8 @@ export interface ClosedAgentJson {
   closedAt: string;
   /** "dashboard" when the dashboard's Close action closed it. */
   closedBy: "dashboard" | "herdr";
+  /** Why a runner's agent closed, from its record, such as "the runner died". Null for an agent of Herdr. */
+  reason: string | null;
   /** The machine's label. */
   machine: string;
   workspaceLabel: string | null;

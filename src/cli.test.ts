@@ -577,6 +577,7 @@ const closedJson = (patch: Partial<ClosedAgentJson>): ClosedAgentJson => ({
   id: "c1",
   closedAt: new Date(2026, 10, 2, 9, 5).toISOString(),
   closedBy: "herdr",
+  reason: null,
   machine: "storm",
   workspaceLabel: "alpha",
   tabLabel: "review",

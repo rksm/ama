@@ -7,6 +7,14 @@
 //
 // The store takes the whole machine as a snapshot after each change: a
 // change of one agent pushes only that agent to the pages (state.ts).
+//
+// The closed agents go into the closed list (closed.ts) with their final
+// record: from the watch's line when one closes, and at each connect from
+// `ama agent closed`, which brings the closes that the dashboard missed
+// while it was down or the watch was broken, also of runners that died.
+// An agent whose folder went, after a forget by any dashboard, leaves the
+// list: at once by the watch's line, and at the next connect by its
+// absence from `ama agent closed`.
 
 import type {
   AgentStatus,
@@ -16,6 +24,7 @@ import type {
   Target,
 } from "../herdr/client.ts";
 import type { AgentRecord, Workspace } from "../runner/record.ts";
+import { type ClosedList, KEEP_MS } from "./closed.ts";
 import {
   connectMachine,
   type MachineClient,
@@ -48,13 +57,44 @@ export interface RunnerFields {
 export function followMachine(
   target: Target,
   store: Store,
+  closed: ClosedList,
   options: MachineOptions,
 ): MachineClient {
   const records = new Map<string, AgentRecord>();
   const workspaces = new Map<string, Workspace>();
   const apply = () =>
     store.applySnapshot(target.id, machineSnapshot(records, workspaces));
-  return connectMachine(
+  const recordClosed = (record: AgentRecord) =>
+    store.recordClosedRunner(target.id, agentOf(record), record.workspace.name);
+
+  /** The machine's closed agents within the closed list's time are its entries. */
+  async function syncClosed(): Promise<void> {
+    const since = String(Date.now() - KEEP_MS);
+    // An entry that a close or a resume replaces or drops meanwhile is
+    // newer than the listing, so only these can go.
+    const known = closed.runners(target.id);
+    let output: string;
+    try {
+      output = await client.run(["agent", "closed", "--since", since]);
+    } catch (err) {
+      // The next connect tries again.
+      console.error(`ama agent closed on ${target.label}: ${err}`);
+      return;
+    }
+    const listed = new Set<string>();
+    for (const line of output.split("\n")) {
+      const record: AgentRecord | null = line ? JSON.parse(line) : null;
+      if (!record) continue;
+      listed.add(record.id);
+      // An agent that the watch shows open by now was resumed meanwhile.
+      if (!records.has(record.id)) recordClosed(record);
+    }
+    for (const entry of known) {
+      if (!listed.has(entry.herdr.pane_id)) closed.forget(entry.id);
+    }
+  }
+
+  const client = connectMachine(
     target,
     (event) => {
       switch (event.type) {
@@ -65,15 +105,22 @@ export function followMachine(
           for (const w of event.workspaces) workspaces.set(w.id, w);
           apply();
           store.setStatus(target.id, "online", event.problem);
+          void syncClosed();
           return;
         case "agent":
-          // A closed agent leaves the open agents. The watch shows an agent
-          // whose runner died as closed too.
-          if (event.agent.closed) records.delete(event.agent.id);
-          else records.set(event.agent.id, event.agent);
+          // A closed agent leaves the open agents, before the store drops its
+          // view. The watch shows an agent whose runner died as closed too.
+          if (event.agent.closed) {
+            recordClosed(event.agent);
+            records.delete(event.agent.id);
+          } else records.set(event.agent.id, event.agent);
           return apply();
         case "agent-gone":
+          // A forget, also by another dashboard.
           records.delete(event.id);
+          for (const entry of closed.runners(target.id)) {
+            if (entry.herdr.pane_id === event.id) closed.forget(entry.id);
+          }
           return apply();
         case "workspace":
           workspaces.set(event.workspace.id, event.workspace);
@@ -87,6 +134,7 @@ export function followMachine(
     },
     options,
   );
+  return client;
 }
 
 /**

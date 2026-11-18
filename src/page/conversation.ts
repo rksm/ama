@@ -417,7 +417,8 @@ function renderHeader(): void {
   const state: (Node | string)[] = [];
   if (closedEntry) {
     const how =
-      closedEntry.closedBy === "dashboard" ? "by the dashboard" : "in Herdr";
+      closedEntry.reason ??
+      (closedEntry.closedBy === "dashboard" ? "by the dashboard" : "in Herdr");
     state.push(el("span", "badge s-unsummarized", "Closed"));
     state.push(
       tag(
