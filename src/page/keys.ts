@@ -536,6 +536,11 @@ export const EDITING = {
       label: "Delete to the start of the line, or the line break before it",
       keys: ["s-Backspace"],
     },
+    {
+      name: "duplicate-line",
+      label: "Copy the line below it, or the selected text before it",
+      keys: ["s-D"],
+    },
     { name: "kill-region", label: "Kill the selected text", keys: ["C-w"] },
     {
       name: "kill-ring-save",

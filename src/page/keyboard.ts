@@ -1623,6 +1623,24 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
       at.field.setSelectionRange(start, at.start);
     document.execCommand("delete");
   }),
+  // As Robert's duplicate-line in Emacs: the copy of a line goes below it,
+  // with the cursor at the same column, and the copy of selected text goes
+  // before it, with the cursor between the two.
+  "duplicate-line": onCursor((at) => {
+    const selected = at.value.slice(at.start, at.end);
+    at.field.setSelectionRange(at.start, at.start);
+    if (selected) return document.execCommand("insertText", false, selected);
+    const start = lineStart(at.value, at.start);
+    const end = lineEnd(at.value, at.start);
+    at.field.setSelectionRange(end, end);
+    document.execCommand(
+      "insertText",
+      false,
+      `\n${at.value.slice(start, end)}`,
+    );
+    const point = end + 1 + at.start - start;
+    at.field.setSelectionRange(point, point);
+  }),
   // The selected text is the region, as the page has no mark. A selection
   // comes between C-w and an earlier kill, so C-w starts a new kill, as in
   // Emacs.
