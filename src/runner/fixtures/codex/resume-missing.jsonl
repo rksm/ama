@@ -1,0 +1,7 @@
+{"t":1795010972224,"dir":"in","msg":{"id":1,"method":"initialize","params":{"clientInfo":{"name":"all-my-agents","version":"1"},"capabilities":{"experimentalApi":true}}}}
+{"t":1795010972241,"dir":"out","msg":{"id":1,"result":{"userAgent":"all-my-agents/0.169.1 (NixOS 26.5.0; x86_64) unknown (all-my-agents; 1)","codexHome":"/tmp/ama-exp/codex/codex-home","platformFamily":"unix","platformOs":"linux"}}}
+{"t":1795010972250,"dir":"out","msg":{"method":"configWarning","params":{"summary":"Codex could not find bubblewrap on PATH. Install bubblewrap with your OS package manager. See the sandbox prerequisites: https://developers.openai.com/codex/concepts/sandboxing#prerequisites. Codex will use the bundled bubblewrap in the meantime.","details":null},"emittedAtMs":1795010972241}}
+{"t":1795010972250,"dir":"out","msg":{"method":"remoteControl/status/changed","params":{"status":"disabled","serverName":"storm","installationId":"REDACTED","environmentId":null},"emittedAtMs":1795010972241}}
+{"t":1795010972250,"dir":"in","msg":{"method":"initialized"}}
+{"t":1795010972250,"dir":"in","msg":{"id":2,"method":"thread/resume","params":{"threadId":"01a1eeee-0000-7000-8000-000000000000","cwd":"/tmp/ama-exp/codex/proj","excludeTurns":true}}}
+{"t":1795010972273,"dir":"out","msg":{"error":{"code":-32600,"message":"no rollout found for thread id 01a1eeee-0000-7000-8000-000000000000"},"id":2}}
