@@ -108,6 +108,15 @@ export async function startRoute(
     return errorResponse(400, `${target.label} has no folder ${folder}`);
   }
   const workspace: string = newWorkspace ? workspaceId : path.workspace;
+  // The labels go on before the start: the watch can list the new agent,
+  // and with it its workspace, before the start answers, and a quiet agent
+  // brings no later snapshot that would take an agent's labels.
+  if (labels.length > 0 && newWorkspace) {
+    store.changeLabels(lineKey(target.id, workspace), labels, []);
+    save();
+  } else if (labels.length > 0) {
+    store.labelStarted(target.id, id, labels);
+  }
   // Words with any text go on stdin, which the machine client passes as it is.
   const json = (options: object) => JSON.stringify(options);
   try {
@@ -142,12 +151,6 @@ export async function startRoute(
     );
   } catch (err) {
     return failedStart(machine, id, err);
-  }
-  if (labels.length > 0) {
-    if (newWorkspace) {
-      store.changeLabels(lineKey(target.id, workspace), labels, []);
-      save();
-    } else store.labelStarted(target.id, id, labels);
   }
   return Response.json({ workspace, pane: id });
 }
