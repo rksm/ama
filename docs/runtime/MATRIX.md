@@ -39,6 +39,8 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 | Resume a closed agent                      | yes     | yes         | yes     | Claude's `resume`, Codex's `thread/resume`, Pi's `--session`             |
 | Resume an agent that never got a prompt    | not checked | not checked | yes | Pi: `piArgs` with `--session-id`                                         |
 | Start on an existing conversation          | yes     | yes         | not checked | `ama agent start --continue`                                             |
+| The folder's direnv environment            | yes     | not checked | not checked | `harnessSetup` in `src/runner/environment.ts`                            |
+| A sub-agent names its parent               | yes     | not checked | not checked | `AMA_AGENT` in the harness's environment, `--parent` of `ama agent start` |
 | Fork into a new agent                      | yes     | yes         | yes     | Claude's `forkSession`, Codex's `thread/fork`, Pi's `--fork`             |
 | Prompt with text                           | yes     | yes         | yes     | Claude's `send`, Codex's `turn/start`, `sendPrompt` in `pi.ts`           |
 | Images in a prompt                         | yes     | yes         | yes     | image blocks; a `localImage` item per image; `readImage` in `pi.ts`      |
@@ -68,7 +70,9 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 - Permission modes: Claude's `default`, `acceptEdits`, `plan`, `auto`, `dontAsk`, and `bypassPermissions`. Codex's `full-access`, `auto`, `read-only`, and `plan`, each as the turn's `approvalPolicy` and `sandboxPolicy`. A new agent takes its profile's mode, which asks nothing by default.
 - Context: Codex's count comes from each turn's last token count. After `/compact`, the record shows the count of the compaction's own request until the next turn.
 - Rewind: Claude resumes at the prompt's parent in a new query, with `resumeDropsTurn` when no prompt of Robert's follows it. A close or a restart before the next prompt loses the rewind. Codex writes a new rollout `<thread>_<suffix>.jsonl`, and rewinds only threads that Codex 0.147 or later wrote. Pi's rewind moves the session's leaf with a label line, through a small extension that the runner writes into the agent's folder and loads with `-e`.
-- Switch: a conversation that another open agent holds is refused with that agent's name (F27). Codex refuses a thread that another app-server holds by itself too.
+- Switch: a conversation that another open agent holds is refused with that agent's name (F27). Codex refuses a thread that another app-server holds by itself too. A start with `--continue` and a resume of a closed agent are refused the same way: through `ama agent start`, `ama agent resume`, and the Recently closed page's Resume, which ran live for Claude in the second pass (`docs/runtime/live-pass.org`).
+- direnv: an allowed `.envrc` gives the harness its dev shell's variables and `PATH`, one that is not allowed fails the start with the reason, and a denied one starts without it (E10). A Claude agent ran a tool of the dev shell live.
+- Sub-agent: an `ama agent start` in the agent's shell names the agent as its parent without an argument, and the start goes into the agent's workspace. Closing the parent leaves the sub-agent open.
 - Hand-off: only Claude's ran in a terminal and back (S2.6). The closed agent's resume command names the profile's config folder through the harness's variable: `CLAUDE_CONFIG_DIR=… claude --resume <id>`, `CODEX_HOME=… codex resume <id>`, and `PI_CODING_AGENT_DIR=… pi --session <path>`. Claude's own `/resume` list does not show a runner's conversation.
 
 ## Requests
@@ -94,7 +98,7 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 | A request of an unknown kind               | n/a     | yes         | n/a     | `decline` in `codex.ts`: an error to Codex and a note                    |
 | A request survives a dashboard restart     | yes     | yes         | yes     | the record's `requests`                                                  |
 
-- Every request shows in the agent panel's question form (`src/page/question-form.ts`), on the overview and on the conversation page. A request that comes while the conversation page is open does not take the focus: a click or a reload gives it to the form.
+- Every request shows in the agent panel's question form (`src/page/question-form.ts`), on the overview and on the conversation page. A request that comes while Robert types in the prompt box takes the focus, so the form's keys apply at once. Elsewhere the focus stays where it is.
 - Choice questions: Claude's `AskUserQuestion`, with several picks and previews. Codex's `request_user_input`, with options, "Other", and a text. Pi's questionnaire extension asks one `select` per question, and its "Type something." row with an `input`, only with the change in `docs/runtime/S5.3/`. Until Robert deploys that change, the tool answers "UI not available" in a runner's agent.
 - "Chat about this": Claude ends the turn without an answer. Its reply says that the question went unanswered.
 - Allow and remember: Claude's suggestions, with the destination `session`, since the others write into Robert's settings. For a command that makes a file, such as `touch`, Claude suggests the mode `acceptEdits`, and the option then names that mode. Codex names its decisions, such as `acceptWithExecpolicyAmendment`, which writes a `prefix_rule` into `$CODEX_HOME/rules/default.rules`. A file approval of Codex covers only the files of that change.
@@ -186,7 +190,7 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 - The overview and the CLI show the agent kind next to the agent's ID only when it is not `claude` (`src/page/main.ts`, `src/cli.ts`). The Close dialog names the agent for the same reason (`src/page/close-dialog.ts`).
 - The question form names each harness by its display name (`AGENT_NAMES` in `src/page/question-form.ts`).
 - The session line shows a Pi session by the ID at the end of its file name (`shortSession` in `src/view/view.ts`).
-- The runner's log keeps Codex's colored stderr as raw ANSI escape codes.
+- The runner's log keeps Codex's colored stderr with its ANSI escape codes. `ama agent log` prints it without them, so the pages show plain text.
 
 ## Harnesses that the dashboard runs itself
 

@@ -176,19 +176,15 @@ These ran once, on agents of one or more harnesses, as the notes say.
 
 ** Not run
 
-These rows did not run for any harness:
+These rows did not run for any harness. F21, F22, F24, and F45 ran in the [[*Second pass]].
 
-| Feature                                   | Why not                                                                                                                                  |
-|-------------------------------------------+------------------------------------------------------------------------------------------------------------------------------------------|
-| F15 Close and clean up                    | Its check runs Codex on Robert's account, and the step allowed one summary only. The fake harness checks it in ~just dashboard-units~.   |
-| F21 Start on an existing conversation     | The pages start it only for an agent from before the cutover, which needs Herdr's closed list. ~ama agent start --continue~ ran in S4.5. |
-| F22 Sub-agents and their parent           | No agent started another.                                                                                                                |
-| F24 The folder's direnv environment       | The scratch folders had no =.envrc=.                                                                                                     |
-| F36 A send that is tried again sends once | It needs a broken connection in the middle of a send. The unit tests and ~just dashboard-units~ check it.                                |
-| F38 A command or a skill in a prompt      | Only Claude's ~/clear~ ran. S6.3 ran a skill of each harness live through the dashboard.                                                 |
-| F45 Several dashboards on one session     | One dashboard ran.                                                                                                                       |
-| F46 A request of an unknown kind          | No real harness makes one.                                                                                                               |
-| F92 Reboot                                | No reboot.                                                                                                                               |
+| Feature                                   | Why not                                                                                                                                |
+|-------------------------------------------+----------------------------------------------------------------------------------------------------------------------------------------|
+| F15 Close and clean up                    | Its check runs Codex on Robert's account, and the step allowed one summary only. The fake harness checks it in ~just dashboard-units~. |
+| F36 A send that is tried again sends once | It needs a broken connection in the middle of a send. The unit tests and ~just dashboard-units~ check it.                              |
+| F38 A command or a skill in a prompt      | Only Claude's ~/clear~ ran. S6.3 ran a skill of each harness live through the dashboard.                                               |
+| F46 A request of an unknown kind          | No real harness makes one.                                                                                                             |
+| F92 Reboot                                | No reboot.                                                                                                                             |
 
 And these rows of one harness:
 
@@ -213,10 +209,10 @@ No failure stayed open.
 
 * Other findings
 
-- A question that comes while the conversation page is open shows in the form, but the focus stays where it was, so the form's keys need a click or a reload first. After a reload the first option has the focus.
+- A question that comes while the conversation page is open shows in the form, but the focus stays where it was, so the form's keys need a click or a reload first. After a reload the first option has the focus. Fixed in the second pass.
 - Claude Code 2.1.327 refuses a bare ~sleep 30~ in a shell call, and Haiku then refused a Python sleep too, as a way around that block. A long call in a check needs something else, such as ~timeout 30 tail -f /dev/null~.
 - Claude's completion list is the SDK's own list, which names ~/config~ and ~/context~ too.
-- The runner's log keeps Codex's colored stderr as raw ANSI escape codes, which the Recently closed page shows as text.
+- The runner's log keeps Codex's colored stderr as raw ANSI escape codes, which the Recently closed page shows as text. Fixed in the second pass.
 - Codex in the mode ~auto~ asks first whether an MCP tool may run, as an Accept-or-Decline form, and then shows the tool's form.
 - An optional field of an MCP form starts without a pick, also a yes or no, so ~RET~ on it leaves the field out of the answer.
 - The pages and the CLI still say "Herdr" in places, such as the overview's title, the Recently closed page's intro, and the closed page's "Resume the agent in Herdr". S7.5 renames them.
@@ -227,3 +223,70 @@ No failure stayed open.
 - The units: none. Every agent closed, and its unit is gone. The dashboard's unit and the Chrome driver stopped.
 - Pi's copied agent folder, which held credentials, is deleted. The other copied configs held none.
 - =/tmp/ama-exp/live/= keeps the scratch configs, the projects, the records, the results (=results.tsv=), and the screenshots, about 25 MB.
+
+* Second pass
+
+On the same day, a second pass ran the rows that the first left out, of which Robert had asked for three himself, and the two findings on the pages.
+
+** What ran
+
+One build of the branch, at 7c31d4a, ran as two test dashboards, the user units =ama-exp-second-dash-a= on port 4796 (A) and =ama-exp-second-dash-b= on port 4797 (B). Each had its own =config.yaml= and state folder. Both followed the session =ama-test-2166689-1=, with one ~AMA_STATE_DIR~ and ~AMA_RUNTIME_DIR~ of the pass. Stand-ins took the place of ~$EDITOR~, ~xdg-open~, ~gtk-launch~, and ~emacsclient~. A script drove both dashboards through the HTTP API and ~ama~, and headless Chrome (=test/browser.ts=) opened the conversation pages.
+
+Fake agents ran as real units for most rows. Real Claude agents ran for the others: Claude Code 2.1.327 through the Agent SDK, Haiku 5.5 with effort ~low~, a scratch ~CLAUDE_CONFIG_DIR~, and tiny prompts. One AI summary ran, in A. No Codex or Pi agent ran.
+
+Some rows ran a second or third time, because my script had bugs: the browser helper cannot type an apostrophe or a period, it read the wrong record field for the conversation, it counted turns that did not happen, and it reused an agent ID. The table gives each row's last run. None of these reruns hid a failure of the dashboard.
+
+** Results
+
+| Feature                                                                       | Agents | Result         | What I saw                                                                                                                                |
+|-------------------------------------------------------------------------------+--------+----------------+-------------------------------------------------------------------------------------------------------------------------------------------|
+| F6 Both show the same agents and statuses                                     | fake   | pass           | idle, working, unread, and idle, with the same ~seq~, turns, and read turns                                                               |
+| F6 Both show the same request                                                 | fake   | pass           | the same call ID in both                                                                                                                  |
+| F45 An answer in A, the request goes in B, B's late answer                    | fake   | pass           | B got 409 "The request is gone: another dashboard answered it, or the agent took it back."                                                |
+| F6 A prompt that B queued shows in A's queue                                  | fake   | pass           |                                                                                                                                           |
+| F35 A stop in A, queue back, B sees the turn end                              | fake   | pass           | the stop answered with the queued prompt                                                                                                  |
+| F30 A prompt in A shows in B                                                  | fake   | pass           | unread in both                                                                                                                            |
+| F55 The conversation page in A marks the turn read in both                    | fake   | pass           | and B's unread mark showed in A                                                                                                           |
+| F23 Rename an agent in A                                                      | fake   | pass           |                                                                                                                                           |
+| F61 Rename a workspace in B                                                   | fake   | pass           |                                                                                                                                           |
+| F14 Close in B                                                                | fake   | pass           | gone in A, in both closed lists                                                                                                           |
+| F75 Forget in A                                                               | fake   | pass           | gone from B's closed list                                                                                                                 |
+| F17 Resume in B of an agent that A closed                                     | fake   | pass           | open in A, off A's closed list                                                                                                            |
+| F18 Restart in A                                                              | fake   | pass           | B showed the new runner's PID                                                                                                             |
+| F70 Labels and silences stay each dashboard's own                             | fake   | pass           | A: silenced, label only-a; B: neither                                                                                                     |
+| F10 A start from each at the same moment                                      | fake   | pass           | two agents in one workspace, and two new workspaces after the same one; both dashboards show all four in the same order                   |
+| F4 B stops, A acts, B starts again                                            | fake   | pass           | B came back with A's answer, prompt, rename, and close                                                                                    |
+| F10 Start a Claude agent from A                                               | Claude | pass           | haiku, effort low, mode bypassPermissions                                                                                                 |
+| F6 A prompt from B, unread in both                                            | Claude | pass           | PEAR                                                                                                                                      |
+| F55, F40, F45 Page in B: read in A, the question takes the focus, answer in B | Claude | pass after fix | read in A at the page's load; the question took the focus; RET answered Red; the request went in A, and A's late answer got 409 (7c31d4a) |
+| F70 Summaries stay each dashboard's own                                       | Claude | pass           | A summarized the agent; B shows it unsummarized                                                                                           |
+| F22 A sub-agent names its parent                                              | Claude | pass           | the agent ran ~ama agent start~ with a fake profile in its shell; the new agent has ~parent~ c1 and c1's workspace                        |
+| F22 "Show sub-agents" hides and shows it                                      | Claude | pass           | hidden in both; shown in A with A's switch on, while B kept it hidden: the switch is each dashboard's own                                 |
+| F22 The row links to its parent                                               | Claude | no             | the overview has no such link                                                                                                             |
+| F22 Close the parent                                                          | Claude | noted          | the sub-agent stays open and idle                                                                                                         |
+| F21 ~ama agent start --continue~ on a closed agent's conversation             | Claude | pass           | the new agent c4 holds the same conversation and knew PEAR                                                                                |
+| F27 A start with ~--continue~ while c4 holds it                               | Claude | pass           | refused: the agent "c-four" (…:c4) holds the conversation …                                                                               |
+| F27 ~ama agent resume~ of the closed agent while c4 holds it                  | Claude | pass           | the same refusal                                                                                                                          |
+| F27 Resume on the Recently closed page while c4 holds it                      | Claude | pass           | 502 with the same refusal and the end of the runner's log                                                                                 |
+| F24 An allowed =.envrc=                                                       | fake   | pass           | the harness had the =.envrc='s variable, the dev shell's variable, and its tool on ~PATH~                                                 |
+| F24 A tool of the dev shell that the unit's ~PATH~ lacks                      | Claude | pass           | Claude ran it and replied with its output                                                                                                 |
+| F24 An =.envrc= that is not allowed                                           | fake   | pass           | 502: "the folder's .envrc is not allowed: run direnv allow in …"; the closed list names the same reason                                   |
+| F24 A denied =.envrc=                                                         | fake   | pass           | started without the variables; the log says "… is denied, so the harness runs without it"                                                 |
+| F24 A folder without an =.envrc=                                              | fake   | pass           | no direnv variables                                                                                                                       |
+| F26 The runner's log without Codex's colour codes                             | none   | pass after fix | unit test only: no Codex ran (4287542)                                                                                                    |
+
+The dashboard used an =.envrc= in a scratch flake with nixpkgs of the dashboard's =flake.lock= and a small shell script as the dev shell's tool. It was allowed with ~direnv allow~ and denied again at the end, as in E10.
+
+** Fixes
+
+1. A question that came while Robert typed in the prompt box left the focus on the page, since the prompt box hides for it. A load puts the focus in the form, so now a new question takes it from the prompt box too. Herdr's page had no such step either: its question came a moment after the status, when the focus had already fallen to the page. Fixed in 7c31d4a (=src/page/agent-panel.ts=), with a check in =test/keys-conversation.ts=.
+2. The runner's log holds Codex's colored stderr, and the Recently closed page and a failed start's error showed its escape codes as text. ~ama agent log~ now strips them with Node's ~stripVTControlCharacters~. Fixed in 4287542 (=src/runner/commands.ts=), with a unit test.
+
+** Other findings
+
+- A closed parent leaves its sub-agent open. The plan leaves this open.
+- No row of the overview links a sub-agent to its parent.
+- A start that F27 refuses leaves a closed agent with the reason in the closed list, under the ID of the start.
+- ~ama agent start --continue~ takes any text. Claude ends at once on an ID that is not a UUID, and the record's reason says only "Claude Code process exited with code 1". The runner's log names Claude's error, "Invalid session ID. Must be a valid UUID."
+- A second ~ama agent start~ under an ID that a closed agent has answers with that agent's old result, as a start that is sent twice should.
+- The boxes of S6.6 with agent-1 did not run. They wait for Robert.
