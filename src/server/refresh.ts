@@ -40,6 +40,7 @@ import {
   lineKey,
   type Store,
   type StoredSummary,
+  sameConversation,
   summaryKey,
 } from "./state.ts";
 
@@ -215,6 +216,7 @@ export class Refresher {
           summary,
           ranAt: Date.now(),
           lastActivity,
+          conversation: agent.agent_session?.value ?? null,
           stateChangeSeq: agent.state_change_seq,
           effort: codex.effort,
           runMs: Math.round(performance.now() - start),
@@ -279,14 +281,17 @@ export class Refresher {
     const { client } = this.options;
     const signal = this.abort.signal;
     // The agent may be gone, hidden, or another session since the refresh
-    // began or since the last read.
-    const current = () => {
+    // began, or in another conversation than at the first read.
+    const current = (first: HerdrAgent | null) => {
       const view = store.agent(target.id, paneId);
-      return view && summaryKey(target.id, view.herdr) === key ? view : null;
+      if (!view || summaryKey(target.id, view.herdr) !== key) return null;
+      return !first || sameConversation(target.id, view.herdr, first)
+        ? view
+        : null;
     };
     const free = await this.slot();
     try {
-      const first = current();
+      const first = current(null);
       if (signal.aborted || !first) return;
       store.setProgress(key, "running");
       const start = performance.now();
@@ -299,12 +304,12 @@ export class Refresher {
         const time = Date.parse(transcript.lastActivity);
         store.addActivity(target.id, first.herdr, time);
       }
-      const checked = current();
+      const checked = current(first.herdr);
       if (!checked) return;
       if (!job.force && checked.summary && !checked.outdated) return;
       const text =
         transcript.excerpt ?? (await client.readRecent(target, paneId));
-      const view = current();
+      const view = current(first.herdr);
       const codex = this.codex();
       if (!view || !codex) return;
       const agent = view.herdr;
@@ -333,6 +338,7 @@ export class Refresher {
         ranAt: Date.now(),
         // What the agent had done when the summary ran.
         lastActivity: view.lastActivity,
+        conversation: agent.agent_session?.value ?? null,
         // The status count from before the read: the text may predate a
         // change during the read, so such a change leaves the summary outdated.
         stateChangeSeq: first.herdr.state_change_seq,

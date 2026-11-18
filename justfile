@@ -32,6 +32,11 @@ units: install
 smoke-machine: install
     bun test ./test/smoke-machine.ts
 
+# Run a dashboard on a session of fake agents as real units, and read its state.
+# Like units, it uses a session and folders of its own, and kills only its own units.
+dashboard-units: install
+    bun test ./test/dashboard-units.ts
+
 # Press the pages' keys in headless Chrome, against throwaway Herdr sessions.
 # It runs every check in test/keys*.ts. Like smoke, it runs without any HERDR_* variable.
 keys: install

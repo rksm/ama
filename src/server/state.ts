@@ -36,6 +36,12 @@ export interface StoredSummary {
   ranAt: number;
   /** The agent's last activity when the summary ran. */
   lastActivity: number | null;
+  /**
+   * The conversation that the summary was made from. A summary of another
+   * conversation than the agent's counts as none. Summaries from before the
+   * runners have none.
+   */
+  conversation?: string | null;
   stateChangeSeq: number;
   effort: string;
   runMs: number;
@@ -152,13 +158,30 @@ export interface AgentView {
 /**
  * Stored summaries and runs belong to an agent session, so they follow a
  * session that Herdr restores into another pane. An agent without a session
- * reference has only its pane.
+ * reference has only its pane. A runner's agent keeps its ID for life, so
+ * its saved state hangs on that.
  */
 export function summaryKey(targetId: string, agent: HerdrAgent): string {
+  if (agent.runner) return `${targetId} ${agent.pane_id}`;
   const session = agent.agent_session?.value;
   return session
     ? `${targetId} session ${session}`
     : `${targetId} pane ${agent.pane_id}`;
+}
+
+/**
+ * Whether two reports of an agent hold the same conversation, so that a read
+ * of one still fits the other.
+ */
+export function sameConversation(
+  targetId: string,
+  a: HerdrAgent,
+  b: HerdrAgent,
+): boolean {
+  return (
+    summaryKey(targetId, a) === summaryKey(targetId, b) &&
+    a.agent_session?.value === b.agent_session?.value
+  );
 }
 
 export function lineKey(targetId: string, workspaceId: string): string {
@@ -384,12 +407,7 @@ export class Store {
   addActivity(targetId: string, agent: HerdrAgent, time: number): void {
     const target = this.entry(targetId);
     const view = target.agents.get(agent.pane_id);
-    if (
-      !view ||
-      summaryKey(targetId, view.herdr) !== summaryKey(targetId, agent)
-    ) {
-      return;
-    }
+    if (!view || !sameConversation(targetId, view.herdr, agent)) return;
     if (view.lastActivity !== null && view.lastActivity >= time) return;
     const updated = this.agentView(targetId, view.herdr, view.order, time);
     target.agents.set(agent.pane_id, updated);
@@ -414,7 +432,7 @@ export class Store {
     const view = this.entry(targetId).agents.get(agent.pane_id);
     if (
       !view ||
-      summaryKey(targetId, view.herdr) !== key ||
+      !sameConversation(targetId, view.herdr, agent) ||
       view.herdr.state_change_seq !== agent.state_change_seq ||
       view.herdr.agent_status !== "blocked"
     ) {
@@ -441,7 +459,7 @@ export class Store {
   ): void {
     const key = summaryKey(targetId, agent);
     const view = this.entry(targetId).agents.get(agent.pane_id);
-    if (!view || summaryKey(targetId, view.herdr) !== key) return;
+    if (!view || !sameConversation(targetId, view.herdr, agent)) return;
     if (context) this.contexts.set(key, context);
     else this.contexts.delete(key);
     if (model.model || model.effort) this.models.set(key, model);
@@ -453,7 +471,7 @@ export class Store {
   setTasks(targetId: string, agent: HerdrAgent, tasks: Tasks | null): void {
     const key = summaryKey(targetId, agent);
     const view = this.entry(targetId).agents.get(agent.pane_id);
-    if (!view || summaryKey(targetId, view.herdr) !== key) return;
+    if (!view || !sameConversation(targetId, view.herdr, agent)) return;
     if (tasks) this.tasks.set(key, tasks);
     else this.tasks.delete(key);
     this.rebuild(key);
@@ -769,6 +787,7 @@ export class Store {
     const shown = this.settings.showSubAgents
       ? agents
       : agents.filter((a) => {
+          if (a.runner) return a.runner.parent === null;
           const label = target.tabs.get(a.tab_id);
           return label !== undefined && !isSubAgentTab(label);
         });
@@ -792,9 +811,7 @@ export class Store {
       // Another agent session in the same pane starts without a last activity.
       // A status change alone sets none: the activity tracker reads the
       // transcript after it (activity.ts).
-      const same =
-        old !== undefined &&
-        summaryKey(id, old.herdr) === summaryKey(id, herdr);
+      const same = old !== undefined && sameConversation(id, old.herdr, herdr);
       const lastActivity = same ? old.lastActivity : null;
       const view = this.agentView(id, herdr, order, lastActivity);
       next.set(herdr.pane_id, view);
@@ -861,7 +878,13 @@ export class Store {
     lastActivity: number | null,
   ): AgentView {
     const key = summaryKey(targetId, herdr);
-    const summary = this.summaries.get(key) ?? null;
+    const stored = this.summaries.get(key);
+    const summary =
+      stored &&
+      (stored.conversation === undefined ||
+        stored.conversation === (herdr.agent_session?.value ?? null))
+        ? stored
+        : null;
     // Every change of the last activity or the status count builds a new
     // view, so a silence ends here. Once over, it stays over.
     const silence = this.silences.get(key);
@@ -998,5 +1021,6 @@ function pickAgent(a: HerdrAgent): HerdrAgent {
     cwd: a.cwd,
     terminal_title_stripped: a.terminal_title_stripped,
     state_change_seq: a.state_change_seq,
+    ...(a.runner && { runner: a.runner }),
   };
 }

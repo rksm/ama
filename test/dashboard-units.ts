@@ -1,0 +1,208 @@
+// The dashboard on the machine layer: fake agents as real systemd user
+// units, and a dashboard that follows their session. Run it with
+// `just dashboard-units`. Its name keeps it out of `just test`, since it
+// needs systemd.
+//
+// The session is ama-test-<pid>-1, and the state and runtime folders are
+// this check's own, so the check never sees Robert's agents. It kills
+// exactly the units that it started, also when it fails.
+
+import { afterAll, expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FAKE_HARNESS } from "../src/runner/fake.ts";
+import { unitName } from "../src/runner/units.ts";
+import { startDashboard } from "../src/server/server.ts";
+import type { State } from "../src/server/state.ts";
+import type { AgentsJson } from "../src/view/view.ts";
+
+const MAIN = new URL("../src/main.ts", import.meta.url).pathname;
+
+const root = await mkdtemp(join(tmpdir(), "ama-dashboard-"));
+const folder = join(root, "folder");
+await mkdir(folder);
+const session = `ama-test-${process.pid}-1`;
+// The dashboard's machine client runs ama with the server's environment.
+process.env.AMA_STATE_DIR = join(root, "state");
+process.env.AMA_RUNTIME_DIR = join(root, "run");
+// The caller's own agent variables would make a parent or pick a session.
+const env = Object.fromEntries(
+  Object.entries(process.env).filter(
+    ([key]) => !/^(AMA_AGENT|AMA_SESSION|AMA_WORKSPACE|HERDR_)/.test(key),
+  ),
+) as Record<string, string>;
+/** The agents that this check started, whose units it kills. */
+const started: string[] = [];
+let dashboard: Awaited<ReturnType<typeof startDashboard>> | null = null;
+
+afterAll(async () => {
+  await dashboard?.stop();
+  for (const id of started) {
+    // A unit that ended is gone already, since it ran with --collect.
+    const child = Bun.spawn(
+      ["systemctl", "--user", "kill", "--signal=KILL", unitName(session, id)],
+      { stderr: "ignore" },
+    );
+    await child.exited;
+  }
+  await rm(root, { recursive: true });
+});
+
+async function ama(args: string[], stdin = "") {
+  const child = Bun.spawn(
+    [process.execPath, MAIN, ...args, "--session", session],
+    {
+      env,
+      stdin: new TextEncoder().encode(stdin),
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  if (code !== 0) {
+    throw new Error(`ama ${args.join(" ")} failed (${code}): ${stderr}`);
+  }
+  return stdout;
+}
+
+const fake = JSON.stringify({
+  harness: "fake",
+  name: "fake",
+  command: process.execPath,
+  args: [FAKE_HARNESS],
+  env: {},
+});
+
+async function start(id: string, workspace: string, more: string[] = []) {
+  started.push(id);
+  await ama(
+    [
+      "agent",
+      "start",
+      "--id",
+      id,
+      "--name",
+      `agent ${id}`,
+      "--profile",
+      "-",
+      "--folder",
+      folder,
+      "--workspace",
+      workspace,
+      ...more,
+    ],
+    fake,
+  );
+}
+
+async function waitFor(check: () => Promise<boolean>, what: string) {
+  for (const deadline = Date.now() + 15_000; Date.now() < deadline; ) {
+    if (await check()) return;
+    await Bun.sleep(100);
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+async function get<T>(path: string): Promise<T> {
+  if (!dashboard) throw new Error("no dashboard");
+  const res = await fetch(new URL(path, dashboard.url));
+  if (!res.ok) throw new Error(`${path}: ${res.status} ${await res.text()}`);
+  return res.json() as Promise<T>;
+}
+
+test("the dashboard shows a session's fake agents with their statuses, workspaces, and order", async () => {
+  for (const [id, name] of [
+    ["w1", "first"],
+    ["w2", "second"],
+  ]) {
+    await ama([
+      "workspace",
+      "create",
+      "--id",
+      id as string,
+      "--name",
+      name as string,
+      "--folder",
+      folder,
+    ]);
+  }
+  // The start order differs from the workspaces' order.
+  await start("idle", "w2");
+  await start("unread", "w1");
+  await start("blocked", "w1");
+  await start("working", "w1");
+  await start("sub", "w1", ["--parent", "unread"]);
+  await ama(["agent", "prompt", "unread", "hello"]);
+  await ama(["agent", "prompt", "blocked", "ask choice"]);
+  await ama(["agent", "prompt", "working", "work 60000"]);
+
+  const config = join(root, "config.yaml");
+  await writeFile(config, "summaries:\n  provider: none\n");
+  dashboard = await startDashboard({
+    targets: [{ id: "local", label: "box", session, ssh: null }],
+    port: 0,
+    staleDays: 7,
+    concurrency: 1,
+    stateDir: join(root, "dashboard"),
+    configFile: config,
+  });
+
+  const agents = async () =>
+    (await get<State>("api/state")).targets[0]?.agents ?? [];
+  await waitFor(
+    async () =>
+      (await agents()).find((a) => a.herdr.pane_id === "blocked")?.herdr
+        .agent_status === "blocked",
+    "the blocked agent",
+  );
+  const state = await get<State>("api/state");
+  const [target] = state.targets;
+  expect(target).toMatchObject({ status: "online", error: null });
+  expect(target?.workspaces.map((w) => [w.id, w.label, w.number])).toEqual([
+    ["w1", "first", 1],
+    ["w2", "second", 2],
+  ]);
+  // The sub-agent stays hidden, and the others come in the workspaces' order.
+  expect(
+    target?.agents.map((a) => [a.herdr.pane_id, a.herdr.agent_status, a.order]),
+  ).toEqual([
+    ["unread", "done", 0],
+    ["blocked", "blocked", 1],
+    ["working", "working", 2],
+    ["idle", "idle", 3],
+  ]);
+  const blocked = target?.agents[1]?.herdr;
+  expect(blocked?.runner?.requests).toHaveLength(1);
+  expect(blocked?.agent_session?.agent).toBe("fake");
+
+  const view = await get<AgentsJson>(
+    "api/agents?show=all&sort=herdr&group=none",
+  );
+  expect(
+    view.groups[0]?.agents.map((a) => [
+      a.id,
+      a.status,
+      a.unread,
+      a.workspaceLabel,
+    ]),
+  ).toEqual([
+    ["box:unread", "unsummarized", true, "first"],
+    ["box:blocked", "blocked", false, "first"],
+    ["box:working", "working", false, "first"],
+    ["box:idle", "unsummarized", false, "second"],
+  ]);
+
+  // A closed agent leaves the open agents, and its workspace with it.
+  await ama(["agent", "close", "idle"]);
+  await waitFor(
+    async () => !(await agents()).some((a) => a.herdr.pane_id === "idle"),
+    "the closed agent to go",
+  );
+  const after = (await get<State>("api/state")).targets[0];
+  expect(after?.workspaces.map((w) => w.id)).toEqual(["w1"]);
+}, 60_000);

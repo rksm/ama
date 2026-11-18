@@ -1,0 +1,207 @@
+import { expect, test } from "bun:test";
+import {
+  type AgentRecord,
+  type AgentRequest,
+  PROTO,
+  type Workspace,
+} from "../runner/record.ts";
+import { agentOf, machineSnapshot } from "./records.ts";
+import { Store, type StoredSummary, summaryKey } from "./state.ts";
+
+function record(id: string, fields: Partial<AgentRecord> = {}): AgentRecord {
+  return {
+    proto: PROTO,
+    rev: 1,
+    id,
+    session: "s1",
+    harness: "fake",
+    profile: { name: "test", command: "fake", args: [], env: {} },
+    cwd: "/work",
+    name: `agent ${id}`,
+    workspace: { id: "w1", name: "one", folder: "/work" },
+    parent: null,
+    createdAt: 1000,
+    model: null,
+    effort: null,
+    permissionMode: null,
+    conversation: null,
+    activity: "idle",
+    requests: [],
+    turns: 0,
+    readTurns: 0,
+    seq: 3,
+    queue: [],
+    handled: [],
+    context: null,
+    notes: [],
+    run: null,
+    closed: null,
+    ...fields,
+  };
+}
+
+const conversation = (value: string) => ({
+  source: "ama:fake",
+  agent: "fake",
+  kind: "id" as const,
+  value,
+  configDir: "",
+});
+
+const request = { id: "r1" } as AgentRequest;
+
+const workspace = (id: string, order: number): Workspace => ({
+  id,
+  name: `space ${id}`,
+  folder: "/work",
+  order,
+});
+
+const byId = <T extends { id: string }>(list: T[]) =>
+  new Map(list.map((item) => [item.id, item]));
+
+test("a record's status follows RUNTIME.org's Status and unread", () => {
+  const status = (fields: Partial<AgentRecord>) =>
+    agentOf(record("a1", fields)).agent_status;
+  expect(status({ activity: "working", requests: [request] })).toBe("blocked");
+  expect(status({ activity: "idle", requests: [request] })).toBe("blocked");
+  expect(status({ activity: "starting" })).toBe("working");
+  expect(status({ activity: "working", turns: 2 })).toBe("working");
+  expect(status({ activity: "idle", turns: 2, readTurns: 1 })).toBe("done");
+  expect(status({ activity: "idle", turns: 2, readTurns: 2 })).toBe("idle");
+});
+
+test("a record becomes the agent that the view knows, under Herdr's names", () => {
+  const agent = agentOf(
+    record("a1", {
+      seq: 7,
+      parent: "a0",
+      conversation: conversation("c1"),
+      requests: [request],
+      turns: 2,
+      readTurns: 1,
+      notes: [{ at: 5, text: "declined" }],
+    }),
+  );
+  expect(agent).toMatchObject({
+    pane_id: "a1",
+    workspace_id: "w1",
+    agent: "fake",
+    name: "agent a1",
+    cwd: "/work",
+    state_change_seq: 7,
+    agent_session: { agent: "fake", value: "c1" },
+    runner: {
+      requests: [request],
+      queue: [],
+      turns: 2,
+      readTurns: 1,
+      parent: "a0",
+      profile: "test",
+      notes: [{ at: 5, text: "declined" }],
+      closed: null,
+    },
+  });
+  expect(agentOf(record("a2")).agent_session).toBeUndefined();
+});
+
+test("the snapshot orders agents by workspace and start, and lists the workspaces in use", () => {
+  const snapshot = machineSnapshot(
+    byId([
+      record("late", { createdAt: 3000 }),
+      record("early", { createdAt: 2000 }),
+      record("first", {
+        workspace: { id: "w2", name: "two", folder: "/" },
+      }),
+      record("gone", {
+        workspace: { id: "w3", name: "three", folder: "/" },
+        closed: { at: 1, by: "request", reason: "", turn: false, call: null },
+      }),
+    ]),
+    byId([workspace("w1", 2), workspace("w2", 1), workspace("w3", 0)]),
+  );
+  expect(snapshot.agents.map((a) => a.pane_id)).toEqual([
+    "first",
+    "early",
+    "late",
+  ]);
+  // w3 has no open agent.
+  expect(snapshot.workspaces).toEqual([
+    { workspace_id: "w2", label: "space w2", number: 1 },
+    { workspace_id: "w1", label: "space w1", number: 2 },
+  ]);
+  expect(snapshot.tabs).toContainEqual({ tab_id: "late", label: "agent late" });
+});
+
+function storeWith(records: AgentRecord[]): Store {
+  const store = new Store(7, [{ id: "box", label: "box" }]);
+  store.applySnapshot(
+    "box",
+    machineSnapshot(byId(records), byId([workspace("w1", 1)])),
+  );
+  return store;
+}
+
+const shown = (store: Store) =>
+  store.state().targets[0]?.agents.map((a) => a.herdr.pane_id);
+
+test("an agent with a parent is a sub-agent, which shows only with the switch", () => {
+  const store = storeWith([record("a1"), record("a2", { parent: "a1" })]);
+  expect(shown(store)).toEqual(["a1"]);
+  store.setSettings({ showSubAgents: true });
+  expect(shown(store)).toEqual(["a1", "a2"]);
+});
+
+test("labels, silences, and statuses hang on the agent's ID, also in another conversation", () => {
+  const store = storeWith([record("a1", { conversation: conversation("c1") })]);
+  const view = store.agent("box", "a1");
+  if (!view) throw new Error("no agent");
+  const key = summaryKey("box", view.herdr);
+  expect(key).toBe("box a1");
+  store.changeLabels(key, ["mine"], []);
+  store.setManualStatus(key, "done");
+  store.applySnapshot(
+    "box",
+    machineSnapshot(
+      byId([record("a1", { conversation: conversation("c2") })]),
+      byId([workspace("w1", 1)]),
+    ),
+  );
+  expect(store.agent("box", "a1")).toMatchObject({
+    labels: ["mine"],
+    manualStatus: "done",
+  });
+});
+
+test("a summary of another conversation than the agent's counts as none", () => {
+  const records = (value: string) =>
+    machineSnapshot(
+      byId([record("a1", { conversation: conversation(value) })]),
+      byId([workspace("w1", 1)]),
+    );
+  const store = new Store(7, [{ id: "box", label: "box" }]);
+  store.applySnapshot("box", records("c1"));
+  const summary: StoredSummary = {
+    summary: { work: "w", status: "done", next: "n", links: [], files: [] },
+    ranAt: 1,
+    lastActivity: null,
+    conversation: "c1",
+    stateChangeSeq: 3,
+    effort: "low",
+    runMs: 1,
+  };
+  store.setSummary("box a1", summary);
+  expect(store.agent("box", "a1")?.summary).toEqual(summary);
+  store.applySnapshot("box", records("c2"));
+  expect(store.agent("box", "a1")?.summary).toBeNull();
+});
+
+test("a read of another conversation than the agent's is dropped", () => {
+  const store = storeWith([record("a1", { conversation: conversation("c2") })]);
+  const old = agentOf(record("a1", { conversation: conversation("c1") }));
+  store.addActivity("box", old, 5000);
+  expect(store.agent("box", "a1")?.lastActivity).toBeNull();
+  const now = agentOf(record("a1", { conversation: conversation("c2") }));
+  store.addActivity("box", now, 5000);
+  expect(store.agent("box", "a1")?.lastActivity).toBe(5000);
+});

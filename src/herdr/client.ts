@@ -12,6 +12,8 @@
 // after it checked the request and its input. Their input travels as JSON on
 // the bridge's stdin, never on a command line.
 
+import type { RunnerFields } from "../server/records.ts";
+
 export type AgentStatus = "idle" | "working" | "blocked" | "done" | "unknown";
 
 export interface AgentSession {
@@ -33,6 +35,8 @@ export interface HerdrAgent {
   cwd?: string;
   terminal_title_stripped?: string;
   state_change_seq: number;
+  /** An agent of a runner's record has its fields here (src/server/records.ts). */
+  runner?: RunnerFields;
 }
 
 export interface HerdrWorkspace {

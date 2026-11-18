@@ -70,10 +70,10 @@ import {
 } from "./files.ts";
 import { forkAgent } from "./fork.ts";
 import { openLink } from "./links.ts";
-import { follow } from "./live.ts";
 import { answerModels, switchModel } from "./models.ts";
 import { answerCommands, askProgram, type ProgramAsker } from "./programs.ts";
 import { sendPrompt } from "./prompt.ts";
+import { followMachine } from "./records.ts";
 import {
   Refresher,
   type RefreshRequest,
@@ -179,11 +179,10 @@ export async function startDashboard(options: DashboardOptions) {
   // Listens before the first snapshot too, so it knows each agent's status.
   const stopAuto = startAutoSummaries(store, refresher);
   const cleaner = new Cleaner(store, herdr);
-  const followers = targets.map((target) =>
-    follow(target, store, herdr, {
-      pollMs: target.ssh ? 10_000 : 2_000,
-      retryMs: 1_000,
-    }),
+  // The action routes still call Herdr, until S3.4 to S3.10 of RUNTIME.org
+  // move them onto these clients.
+  const machines = targets.map((target) =>
+    followMachine(target, store, { retryMs: 1_000 }),
   );
   const server = serve({
     port,
@@ -216,7 +215,7 @@ export async function startDashboard(options: DashboardOptions) {
     url: server.url,
     /** Stops everything and waits for the files that are being saved. */
     async stop() {
-      for (const follower of followers) follower.stop();
+      for (const machine of machines) machine.stop();
       stopAuto();
       refresher.stop();
       stopCopilot();
