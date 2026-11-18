@@ -12,6 +12,7 @@
 // Bun runs the check files one after another, so they share this module's
 // one Chrome in turn: each file starts it and stops it.
 
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { startDashboard } from "../src/server/server.ts";
 import type { FakeSession } from "./fake-session.ts";
@@ -95,6 +96,8 @@ export function startTestDashboard(session: FakeSession) {
 // Chrome and the DevTools protocol, over Bun's WebSocket
 
 let chrome: Bun.Subprocess | undefined;
+/** Chrome's profile and temp folder, which stopChrome removes. */
+let chromeDir: string | undefined;
 let socket: WebSocket | undefined;
 let lastId = 0;
 const replies = new Map<
@@ -107,8 +110,10 @@ let page: string | undefined;
 export const refreshes: unknown[] = [];
 
 /**
- * Starts headless Chrome with its profile in `dir`, and opens one page,
- * which may use the clipboard on `origin`.
+ * Starts headless Chrome with its profile and its temp folder in `dir`, and
+ * opens one page, which may use the clipboard on `origin`. Chrome leaves
+ * folders of 150 to 600 MB in its temp folder when it is killed, so it gets
+ * one of its own, which stopChrome removes with the profile.
  */
 export async function startChrome(dir: string, origin: string): Promise<void> {
   // Bun's dev server bundles a page at its first request, and then reloads
@@ -116,6 +121,9 @@ export async function startChrome(dir: string, origin: string): Promise<void> {
   // one: Chrome asks for "/" by itself, for the web app manifest.
   for (const path of ["/", "/closed", "/agents/local/none"])
     await fetch(new URL(path, origin));
+  chromeDir = dir;
+  const temp = join(dir, "tmp");
+  mkdirSync(temp, { recursive: true });
   // With port 0, Chrome picks a free port and writes it to this file.
   // The back-forward cache would keep each page of an earlier test with its
   // SSE stream open, and the seventh page would wait for a free connection.
@@ -128,7 +136,11 @@ export async function startChrome(dir: string, origin: string): Promise<void> {
       "--disable-features=BackForwardCache",
       "about:blank",
     ],
-    { stdout: "ignore", stderr: "ignore" },
+    {
+      env: { ...process.env, TMPDIR: temp },
+      stdout: "ignore",
+      stderr: "ignore",
+    },
   );
   const portFile = Bun.file(join(dir, "DevToolsActivePort"));
   await waitFor(
@@ -158,6 +170,9 @@ export async function stopChrome(): Promise<void> {
   socket?.close();
   chrome?.kill();
   await chrome?.exited;
+  if (chromeDir) rmSync(chromeDir, { recursive: true, force: true });
+  chrome = undefined;
+  chromeDir = undefined;
   socket = undefined;
   page = undefined;
   replies.clear();
