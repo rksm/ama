@@ -501,6 +501,19 @@ test("a prompt queued during a turn leaves its sent mark when Take out or a stop
   expect(await marks()).toEqual(["work 20000"]);
 });
 
+test("a question that comes while Robert types in the prompt box takes the focus", async () => {
+  await press("RET");
+  await type("ask choice");
+  await press("C-c C-c");
+  await until(`!document.querySelector("#dock .question-form").hidden`);
+  await waitFor(
+    () => isFocused('#dock .current input.pick[value="0"]'),
+    "the focus in the form",
+  );
+  await press("RET");
+  await until(`document.querySelector("#dock .question-form").hidden`);
+});
+
 test("with immediate-send off, RET starts a new line, C-RET sends, and the Send button is an outline", async () => {
   const box = "#dock textarea";
   const prompt = () => js<string>(`document.querySelector("${box}").value`);

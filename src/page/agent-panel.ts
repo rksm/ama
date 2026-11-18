@@ -2160,7 +2160,11 @@ export function createAgentPanel(options: {
       const next = blocked ? question : null;
       // A new question gets a fresh form. The same one keeps its picks.
       const focused = questionForm.node.contains(document.activeElement);
+      // A new question takes the focus from the prompt box, which hides
+      // for it, so the form's keys apply at once, as after a page load.
+      let typing = false;
       if (next && next.callId !== questionForm.callId()) {
+        typing = document.activeElement === promptBox;
         questionForm.show(next);
         terminal = false;
       }
@@ -2189,7 +2193,7 @@ export function createAgentPanel(options: {
         const away = !form.contains(document.activeElement);
         const onPage = document.activeElement === document.body;
         const back = refocus === questionForm.callId() && onPage;
-        if (away && (focused || back)) questionForm.focus();
+        if (away && (focused || back || typing)) questionForm.focus();
         refocus = null;
       }
     },
