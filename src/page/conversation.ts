@@ -2015,42 +2015,6 @@ function scrollFromPanel(direction: 1 | -1): void {
  * within 40 px of the bottom. One S-↑ scrolls more, so it stops that.
  */
 const LINES = 60;
-/** How fast that scroll eases out, in ms: each such time covers 63% of the rest. */
-const EASE = 50;
-/** The pixels that S-↓ and S-↑ have yet to scroll, down if positive, or null while no such scroll runs. */
-let linesLeft: number | null = null;
-
-/**
- * S-↓ and S-↑: scrolls a few lines as the wheel does, so the focus and the
- * selection stay. The scroll is smooth, like an arrow key's on a page
- * without key bindings. A page cannot ask the browser for that scroll, so
- * each frame covers a part of the rest here, and a held key adds to the
- * rest. The steps are relative, since the page moves the scroll position
- * itself when older entries load. They are whole pixels, since a browser
- * can drop a fraction.
- */
-function scrollLines(direction: 1 | -1): void {
-  if (reducedMotion.matches) {
-    root.scrollTop += direction * LINES;
-    return;
-  }
-  const running = linesLeft !== null;
-  linesLeft = (linesLeft ?? 0) + direction * LINES;
-  if (running) return;
-  let last = performance.now();
-  const frame = (now: number) => {
-    const left = linesLeft ?? 0;
-    const part = 1 - Math.exp((last - now) / EASE);
-    const step =
-      Math.sign(left) *
-      Math.min(Math.abs(left), Math.max(1, Math.round(Math.abs(left) * part)));
-    root.scrollTop += step;
-    last = now;
-    linesLeft = left === step ? null : left - step;
-    if (linesLeft !== null) requestAnimationFrame(frame);
-  };
-  requestAnimationFrame(frame);
-}
 
 /**
  * C-v and M-v: scrolls one screen, less the bar and the panel, and selects
@@ -2424,8 +2388,13 @@ const RUN: Run<typeof CONVERSATION> = {
   recenter: () => hold(recenter),
   "scroll-down": () => scrollFromPanel(1),
   "scroll-up": () => scrollFromPanel(-1),
-  "scroll-line-down": () => scrollLines(1),
-  "scroll-line-up": () => scrollLines(-1),
+  // As the wheel does, wherever the focus is: it and the selection stay.
+  "scroll-line-down": () => {
+    root.scrollTop += LINES;
+  },
+  "scroll-line-up": () => {
+    root.scrollTop -= LINES;
+  },
 
   // TAB clicks what a click would: the block's summary, or its run's toggle.
   "toggle-fold": () =>

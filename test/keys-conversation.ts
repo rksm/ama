@@ -1392,29 +1392,16 @@ test("PgUp and PgDn in the prompt box scroll the conversation, and the focus and
   expect(await isFocused("#dock textarea")).toBe(true);
 });
 
-test("S-<up> and S-<down> scroll the conversation a few lines, smoothly, in the list and in the prompt box, and the focus and the selection stay", async () => {
+test("S-<up> and S-<down> scroll the conversation a few lines, in the list and in the prompt box, and the focus and the selection stay", async () => {
   const keys = await blocks();
   const bottom = await js<number>("scrollY");
-  /** Waits until the page is that far above the bottom. */
-  const scrolled = (px: number) =>
-    waitFor(
-      async () => Math.abs(bottom - (await js<number>("scrollY")) - px) <= 1,
-      `the scroll to ${px} px above the bottom`,
-    );
-  await js(`{
-    window.scrolls = 0;
-    addEventListener("scroll", () => window.scrolls++);
-  }`);
+  const scrolled = async () => bottom - (await js<number>("scrollY"));
   await press("S-<up>");
-  await scrolled(60);
-  // Smooth: the page got there in several steps.
-  expect(await js<number>("window.scrolls")).toBeGreaterThan(2);
+  expect(Math.abs((await scrolled()) - 60)).toBeLessThanOrEqual(1);
   await press("RET");
   await type("abc");
-  // Presses before the scroll ends add up, as those of a held key do.
   await press("S-<up>");
-  await press("S-<up>");
-  await scrolled(180);
+  expect(Math.abs((await scrolled()) - 120)).toBeLessThanOrEqual(1);
   expect(await isFocused("#dock textarea")).toBe(true);
   // The key selects no text in the box.
   expect(
@@ -1425,8 +1412,9 @@ test("S-<up> and S-<down> scroll the conversation a few lines, smoothly, in the 
     box.value = "";
     box.dispatchEvent(new Event("input", { bubbles: true }));
   }`);
-  for (let i = 0; i < 3; i++) await press("S-<down>");
-  await scrolled(0);
+  await press("S-<down>");
+  await press("S-<down>");
+  expect(await scrolled()).toBe(0);
   expect(await selected()).toEqual([keys[LAST]]);
 });
 
