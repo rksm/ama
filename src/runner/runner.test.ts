@@ -15,7 +15,12 @@ import {
   sessionPaths,
   socketFile,
 } from "./paths.ts";
-import { type AgentRecord, type QueuedPrompt, readRecord } from "./record.ts";
+import {
+  type AgentRecord,
+  PROTO,
+  type QueuedPrompt,
+  readRecord,
+} from "./record.ts";
 import { type Runner, type StartParams, startRunner } from "./runner.ts";
 
 let root: string;
@@ -493,12 +498,17 @@ test("a resume reopens the record on the same conversation", async () => {
   await until(agent, (r) => r.turns === 1);
   await call(agent, { type: "close" });
   await runner.done;
+  // As if an older runner had written it.
+  const file = join(agent.dir, "agent.json");
+  const closed = JSON.parse(await readFile(file, "utf8"));
+  await writeFile(file, JSON.stringify({ ...closed, proto: 0 }));
 
   const resumed = await run(agent);
   const reopened = await until(
     agent,
     (r) => r.activity === "idle" && r.closed === null,
   );
+  expect(reopened.proto).toBe(PROTO);
   expect(reopened.conversation).toEqual(record.conversation);
   expect(reopened.turns).toBe(1);
   expect(reopened.createdAt).toBe(record.createdAt);

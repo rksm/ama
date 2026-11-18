@@ -145,6 +145,8 @@ export async function startRunner(
   const record: AgentRecord = old
     ? {
         ...old,
+        // This runner's protocol, which a reader checks for Restart.
+        proto: PROTO,
         profile: resume?.profile ?? old.profile,
         activity: "starting",
         requests: [],
