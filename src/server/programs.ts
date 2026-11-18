@@ -13,7 +13,10 @@
 //
 // The programs leave out some of their own commands: Codex and Pi all their
 // built-in ones, and Claude Code those that work only in its terminal UI. So
-// a table per program adds them. See BRIEF.org, "Agent actions".
+// a table per program adds them. See BRIEF.org, "Agent actions". The tables
+// mark what needs the program's terminal UI, which a runner's agent does not
+// have, so its prompt box leaves those out (RUNTIME.org, "The harness
+// adapters").
 
 import {
   type AgentSession,
@@ -28,6 +31,7 @@ import {
   shellQuote,
   type Target,
 } from "../herdr/client.ts";
+import { CODEX_COMMANDS } from "../runner/codex.ts";
 import type { ProfileConfig } from "../runner/profiles.ts";
 import { findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
@@ -51,6 +55,8 @@ export interface AgentCommand {
   /** What the prompt holds for it, with its "/" or "$", such as "/compact" or "$handoff". */
   name: string;
   description: string;
+  /** Only the program's terminal UI takes it, so a runner's agent cannot. */
+  terminal?: true;
 }
 
 /** What a program says about itself. */
@@ -176,7 +182,11 @@ export async function answerCommands(
       agent.herdr.cwd,
       programRun(agent.herdr, store.getConfig().profiles),
     );
-    return Response.json(info.commands);
+    return Response.json(
+      agent.herdr.runner
+        ? info.commands.filter((c) => !c.terminal)
+        : info.commands,
+    );
   } catch (err) {
     return errorResponse(502, errorMessage(err));
   }
@@ -243,7 +253,7 @@ export function claudeInfo(answer: ClaudeInitialized): ProgramInfo {
 /**
  * Claude Code 2.1.318's commands that work only in its terminal UI
  * (`supportsNonInteractive: false`), a choice of the useful ones. Its
- * answer to `initialize` lists the others.
+ * answer to `initialize` lists the others, which the SDK takes.
  */
 const CLAUDE_BUILT_IN = table([
   ["add-dir", "Add a new working directory"],
@@ -337,7 +347,9 @@ export function codexInfo(models: CodexModel[], skills: unknown): ProgramInfo {
 
 /**
  * Codex 0.166's slash commands as its TUI lists them on Linux
- * (codex-rs/tui/src/slash_command.rs), without its debug commands.
+ * (codex-rs/tui/src/slash_command.rs), without its debug commands. The
+ * app-server has no slash commands: a runner's adapter takes only those of
+ * its own table.
  */
 const CODEX_BUILT_IN = table([
   ["model", "choose what model and reasoning effort to use"],
@@ -403,7 +415,12 @@ const CODEX_BUILT_IN = table([
   ["stop", "stop all background terminals"],
   ["clear", "clear the terminal and start a new chat"],
   ["subagents", "switch between this session's subagents"],
-]);
+]).map(({ name, description, terminal }) =>
+  // The adapter's own commands work without the terminal UI.
+  CODEX_COMMANDS.has(name)
+    ? { name, description }
+    : { name, description, terminal },
+);
 
 // ---------------------------------------------------------------------------
 // Pi
@@ -504,7 +521,10 @@ function piLevels(m: PiModel): string[] {
   });
 }
 
-/** Pi 1.5.0's built-in commands (docs/slash-commands.md). */
+/**
+ * Pi 1.5.0's built-in commands (docs/slash-commands.md). Its RPC mode takes
+ * none of them: it sends an unknown slash command to the model as text.
+ */
 const PI_BUILT_IN = table([
   ["settings", "Open settings"],
   ["model", "Select a model"],
@@ -540,9 +560,13 @@ const PI_BUILT_IN = table([
 // ---------------------------------------------------------------------------
 // Commands
 
-/** Commands from a table of names and descriptions. */
+/** Commands of the terminal UI, from a table of names and descriptions. */
 function table(rows: [string, string][]): AgentCommand[] {
-  return rows.map(([name, description]) => ({ name: `/${name}`, description }));
+  return rows.map(([name, description]) => ({
+    name: `/${name}`,
+    description,
+    terminal: true,
+  }));
 }
 
 /** The listed commands, then the built-in ones that the list does not name. */
