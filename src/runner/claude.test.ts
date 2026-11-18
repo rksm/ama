@@ -4,6 +4,7 @@
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import {
+  appendFile,
   mkdir,
   mkdtemp,
   readFile,
@@ -942,6 +943,8 @@ test("a resume after a rewind that no turn followed starts at the rewind", async
   await transcript(42);
   const file = join(root, "config/projects/-tmp-project", `${REWOUND}.jsonl`);
   const rewind = { prompt: CHARLIE, bytes: (await stat(file)).size };
+  // Claude writes its costs when a query ends, which is no turn.
+  await appendFile(file, '{"type":"cost-state","costUSD":0}\n');
   const { events } = await start(await recorded("rewind", [[1, 1]]), {
     conversation: { ...claudeConversation(REWOUND), rewind },
     fork: false,
@@ -960,12 +963,15 @@ test("a resume after a rewind that no turn followed starts at the rewind", async
 });
 
 test("a resume after a rewind resumes at the end once the conversation went on elsewhere", async () => {
+  await transcript(42);
+  const file = join(root, "config/projects/-tmp-project", `${REWOUND}.jsonl`);
+  const bytes = (await stat(file)).size;
   // As after a hand-off to a terminal, which added a turn.
   await transcript(52);
   const { events } = await start(await recorded("rewind", [[1, 1]]), {
     conversation: {
       ...claudeConversation(REWOUND),
-      rewind: { prompt: CHARLIE, bytes: 1 },
+      rewind: { prompt: CHARLIE, bytes },
     },
     fork: false,
   });

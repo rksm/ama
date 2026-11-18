@@ -450,7 +450,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
   const file = await transcriptFile(configDir, current);
   // A rewind holds only while the conversation did not go on elsewhere, as
   // in a terminal after a hand-off.
-  if (rewound && (!file || Bun.file(file).size !== rewound.bytes)) {
+  if (rewound && (!file || (await wentOn(file, rewound.bytes)))) {
     log("the conversation went on after the rewind, so it resumes at its end");
     rewound = null;
   }
@@ -462,6 +462,12 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
             resume: from.conversation.value,
             forkSession: true,
             sessionId: current,
+            // lessismore: Claude forks the branch that the transcript's
+            // newest last-prompt line names, and a running Claude writes
+            // that line only with its next prompt or at its exit. So a fork
+            // right after a turn that followed a rewind copies the branch
+            // that the rewind dropped, and resumeSessionAt cannot pick
+            // another branch (S6.1). Revisit when that bites in use.
           }
         : rewound
           ? await rewindAt(rewound.prompt)
@@ -599,6 +605,23 @@ async function transcriptFile(
     if (await Bun.file(file).exists()) return file;
   }
   return null;
+}
+
+/**
+ * Whether the transcript holds a prompt or a reply after its first `bytes`.
+ * Claude also writes bookkeeping lines, such as its costs when a query
+ * ends, which do not count.
+ */
+async function wentOn(file: string, bytes: number): Promise<boolean> {
+  const text = await Bun.file(file).slice(bytes).text();
+  return text.split("\n").some((line) => {
+    try {
+      const { type } = JSON.parse(line);
+      return type === "user" || type === "assistant";
+    } catch {
+      return false;
+    }
+  });
 }
 
 /**

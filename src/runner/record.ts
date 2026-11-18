@@ -102,8 +102,9 @@ export interface Conversation extends AgentSession {
   /**
    * A Claude rewind that no turn followed yet: the prompt that it went back
    * to before, and the transcript's size then. Claude writes nothing for a
-   * rewind until the next turn, so the record keeps it for a resume, and
-   * the page folds from that prompt on.
+   * rewind until the next turn, so the record keeps it for a resume while
+   * no prompt or reply follows that size, and the page folds from that
+   * prompt on.
    */
   rewind?: { prompt: string; bytes: number };
 }
