@@ -66,7 +66,9 @@ export const USAGE = `Usage:
       NAME takes a profile of this machine's config.yaml, or the default
       profile of claude, codex, or pi, whose permission mode asks nothing;
       --profile - reads the profile from stdin as JSON with harness, name,
-      command, args, and env.
+      command, args, and env. With --json, the options come from stdin as
+      one JSON object, keyed as the flags, and its profile can be such a
+      profile.
       The workspace defaults to $AMA_WORKSPACE and the parent to $AMA_AGENT,
       which an agent's runner sets. CONVERSATION is the conversation's ID, or
       the path of a Pi session file.
@@ -118,6 +120,8 @@ export const USAGE = `Usage:
   ama workspace create --name NAME --folder DIR [--id ID] [--after ID]
       Creates a workspace after the workspace ID, or after the last one, and
       prints it. A create with the ID of a workspace that exists prints it.
+      With --json, the options come from stdin as one JSON object, keyed as
+      the flags.
   ama workspace rename ID NAME
   ama workspace move ID --after ID | --first
 
@@ -179,7 +183,7 @@ export async function machineCommand(
 
 const AGENT_COMMANDS: Record<string, Command> = {
   async start(args, env) {
-    const { values, positionals } = parse(args, {
+    const options = {
       profile: { type: "string" },
       folder: { type: "string" },
       id: { type: "string" },
@@ -191,8 +195,11 @@ const AGENT_COMMANDS: Record<string, Command> = {
       "permission-mode": { type: "string" },
       continue: { type: "string" },
       fork: { type: "string" },
-    });
-    noPositionals(positionals);
+      json: { type: "boolean" },
+    } as const;
+    const flags = parse(args, options);
+    noPositionals(flags.positionals);
+    const { values, profile } = await jsonOptions(flags.values, options);
     const { session, paths } = sessionOf(values, env);
     const id = values.id ?? newId();
     const dir = agentDir(paths, id);
@@ -201,7 +208,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
     if (!(await readRecord(dir))) {
       const startFile = join(dir, START);
       if (!(await exists(startFile))) {
-        const params = await startParams(values, paths, env);
+        const params = await startParams(values, profile, paths, env);
         await mkdir(dir, { recursive: true, mode: 0o700 });
         await writeWhole(startFile, params);
       }
@@ -452,13 +459,16 @@ const AGENT_COMMANDS: Record<string, Command> = {
 
 const WORKSPACE_COMMANDS: Record<string, Command> = {
   async create(args, env) {
-    const { values, positionals } = parse(args, {
+    const options = {
       name: { type: "string" },
       folder: { type: "string" },
       id: { type: "string" },
       after: { type: "string" },
-    });
-    noPositionals(positionals);
+      json: { type: "boolean" },
+    } as const;
+    const flags = parse(args, options);
+    noPositionals(flags.positionals);
+    const { values } = await jsonOptions(flags.values, options);
     const { paths } = sessionOf(values, env);
     if (!values.name) throw new UsageError("create needs --name");
     if (!values.folder) throw new UsageError("create needs --folder");
@@ -519,19 +529,56 @@ const WORKSPACE_COMMANDS: Record<string, Command> = {
   },
 };
 
+/**
+ * The command's options: its flags, or with --json the object on stdin,
+ * keyed as the flags, over them. The dashboard's machine client takes this
+ * form, since it passes only plain words through SSH, and a name or a
+ * folder can hold any text. The profile of a start can be the whole
+ * profile there, as --profile - takes it.
+ */
+async function jsonOptions(
+  flags: Record<string, string | boolean | undefined>,
+  options: Record<string, { type: "string" | "boolean" }>,
+): Promise<{ values: Record<string, string | undefined>; profile: unknown }> {
+  const { json, ...given } = flags;
+  const values = given as Record<string, string | undefined>;
+  if (!json) return { values, profile: values.profile };
+  let data: unknown;
+  try {
+    data = JSON.parse(await Bun.stdin.text());
+  } catch {
+    throw new UsageError("the options on stdin are no JSON");
+  }
+  if (!isObject(data)) throw new UsageError("the options are no object");
+  for (const [key, value] of Object.entries(data)) {
+    if (options[key]?.type !== "string") {
+      throw new UsageError(`no option ${key}`);
+    }
+    if (typeof value !== "string" && !(key === "profile" && isObject(value))) {
+      throw new UsageError(`the option ${key} is no text`);
+    }
+  }
+  const { profile, ...texts } = data as Record<string, string>;
+  return {
+    values: { ...values, ...texts },
+    profile: profile ?? values.profile,
+  };
+}
+
 /** The start parameters of a new agent, from the flags. */
 async function startParams(
   values: Record<string, string | undefined>,
+  profileValue: unknown,
   paths: SessionPaths,
   env: Env,
 ): Promise<StartParams> {
-  if (!values.profile) throw new UsageError("start needs --profile");
+  if (!profileValue) throw new UsageError("start needs --profile");
   if (!values.folder) throw new UsageError("start needs --folder");
   if (values.continue !== undefined && values.fork !== undefined) {
     throw new UsageError("give --continue or --fork, not both");
   }
   const { harness, profile, permissionMode } = await readProfile(
-    values.profile,
+    profileValue,
     env,
   );
   const cwd = resolve(values.folder);
@@ -568,18 +615,18 @@ async function startParams(
 
 /**
  * A profile of this machine's config.yaml by its name, with its permission
- * mode, or the whole profile as JSON on stdin for "-", which leaves the mode
- * to the harness. config.yaml's profiles go over the default ones.
+ * mode, or the whole profile, as JSON on stdin for "-" or as the object of
+ * --json, which leaves the mode to the harness. config.yaml's profiles go over the default ones.
  */
 async function readProfile(
-  value: string,
+  value: unknown,
   environment: Env,
 ): Promise<{
   harness: Harness;
   profile: Profile;
   permissionMode: string | null;
 }> {
-  if (value !== "-") {
+  if (typeof value === "string" && value !== "-") {
     const { profiles } = machineConfig(environment);
     const given = Object.hasOwn(profiles, value) ? profiles[value] : undefined;
     if (!given) {
@@ -591,11 +638,13 @@ async function readProfile(
     const profile = { name: value, command, args, env };
     return { harness, profile, permissionMode };
   }
-  let data: unknown;
-  try {
-    data = JSON.parse(await Bun.stdin.text());
-  } catch {
-    throw new UsageError("the profile on stdin is no JSON");
+  let data: unknown = value;
+  if (value === "-") {
+    try {
+      data = JSON.parse(await Bun.stdin.text());
+    } catch {
+      throw new UsageError("the profile on stdin is no JSON");
+    }
   }
   if (
     !isObject(data) ||

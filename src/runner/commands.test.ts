@@ -213,6 +213,49 @@ test("a start writes the parameters, and a second start finds the agent", async 
   expect(again.json().profile.env).toEqual({ KEY: "" });
 });
 
+test("--json takes the options of a start and a create from stdin, with any text", async () => {
+  const name = "a 'name' with $(spaces)";
+  const created = await ama(
+    ["workspace", "create", "--json"],
+    JSON.stringify({ id: "w1", name, folder }),
+  );
+  expect(created.json()).toMatchObject({ id: "w1", name, folder });
+  const start = await ama(
+    ["agent", "start", "--json"],
+    JSON.stringify({
+      id: "a1",
+      profile: JSON.parse(fakeProfile),
+      folder,
+      name,
+      workspace: "w1",
+      model: "m1",
+      "permission-mode": "plan",
+    }),
+  );
+  expect(start.stderr).toContain("systemd-run is not in the PATH");
+  const params: StartParams = JSON.parse(
+    await readFile(
+      join(agentDir(sessionPaths(env.AMA_SESSION as string, env), "a1"), START),
+      "utf8",
+    ),
+  );
+  expect(params).toMatchObject({
+    harness: "fake",
+    profile: { name: "fake", env: { KEY: "secret" } },
+    name,
+    model: "m1",
+    permissionMode: "plan",
+  });
+  // An option that the command does not take, and one that is no text.
+  for (const options of [{ after: "w1" }, { name: 1 }]) {
+    const bad = await ama(
+      ["agent", "start", "--json"],
+      JSON.stringify(options),
+    );
+    expect(bad.code).toBe(2);
+  }
+});
+
 test("the short forms reach the runner", async () => {
   const id = "a1";
   await startAgent(id);
