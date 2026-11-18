@@ -356,8 +356,11 @@ test("each kind of request reaches the record and leaves it", async () => {
   }
 });
 
-/** The start parameters of an agent on a recorded Codex connection. */
-function codexReplay(recording: string): Partial<StartParams> {
+/**
+ * The start parameters of an agent on recorded Codex connections, one for
+ * each start of Codex.
+ */
+function codexReplay(...recordings: string[]): Partial<StartParams> {
   return {
     harness: "codex",
     profile: {
@@ -365,7 +368,10 @@ function codexReplay(recording: string): Partial<StartParams> {
       command: process.execPath,
       args: [
         new URL("codex-replay.ts", import.meta.url).pathname,
-        new URL(`fixtures/codex/${recording}.jsonl`, import.meta.url).pathname,
+        ...recordings.map(
+          (name) =>
+            new URL(`fixtures/codex/${name}.jsonl`, import.meta.url).pathname,
+        ),
       ],
       env: {},
     },
@@ -389,6 +395,25 @@ test("a prompt that is no answer ends a Codex plan, and does not wait for it", a
   const next = await until(agent, (r) => r.turns === 2);
   expect(next.queue).toEqual([]);
   expect(next.requests.map((r) => r.id)).not.toContain(planned.requests[0]?.id);
+});
+
+test("a switch drops the requests of the harness that it stops", async () => {
+  const { agent } = await idleAgent(codexReplay("plan-mode", "resume-thread"));
+  await call(agent, { type: "prompt", text: "Plan how to create plan.txt" });
+  const planned = await until(
+    agent,
+    (r) => r.turns === 1 && r.requests.length === 1,
+  );
+  const conversation = planned.conversation;
+  expect(
+    await call(agent, {
+      type: "switch",
+      conversation: conversation?.value,
+      to: conversation,
+    }),
+  ).toEqual({ ok: true });
+  const switched = await until(agent, (r) => r.activity === "idle");
+  expect(switched.requests).toEqual([]);
 });
 
 test("a request of an unknown kind is declined with a note", async () => {

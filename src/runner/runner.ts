@@ -671,6 +671,8 @@ export async function startRunner(
         adapter = null;
         generation += 1;
         record.conversation = to;
+        // The harness that asked them is gone.
+        record.requests = [];
         setActivity("starting");
         const answer = await accept(r);
         void old
