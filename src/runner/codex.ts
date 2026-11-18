@@ -360,6 +360,7 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
               multiSelect: false,
               // A question without options takes only text.
               other: q.isOther === true || options.length === 0,
+              secret: q.isSecret === true,
             };
           },
         );

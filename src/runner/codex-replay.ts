@@ -4,15 +4,29 @@
 // recording's next "in" line, with the same method. The stand-in writes it to
 // stderr, which the adapter logs, and then writes the "out" lines up to the
 // next "in" line. A different line ends it with code 1. An "exit" line kills
-// it with its signal, as a death of Codex in a turn.
+// it with its signal, as a death of Codex in a turn. With several recordings,
+// the n-th start in one working folder plays the n-th one, as when a switch
+// starts Codex again. It counts its starts in the file codex-replay.starts
+// there.
 //
-// Run: bun codex-replay.ts <recording> [app-server]
+// Run: bun codex-replay.ts <recording>... [app-server]
 
+const files = Bun.argv.slice(2).filter((arg) => arg.endsWith(".jsonl"));
+let file = files[0] as string;
+if (files.length > 1) {
+  const starts = Number(
+    await Bun.file("codex-replay.starts")
+      .text()
+      .catch(() => "0"),
+  );
+  await Bun.write("codex-replay.starts", String(starts + 1));
+  file = files[starts] as string;
+}
 const recording: {
   dir: "in" | "out" | "exit";
   msg: Record<string, unknown>;
   signal?: NodeJS.Signals;
-}[] = (await Bun.file(Bun.argv[2] as string).text())
+}[] = (await Bun.file(file).text())
   .trim()
   .split("\n")
   .map((line) => JSON.parse(line));

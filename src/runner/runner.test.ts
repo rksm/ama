@@ -785,3 +785,58 @@ test("a runner that dies loses no accepted prompt and runs none twice", async ()
   expect(await runner.exited).toBe(0);
   expect((await readRecord(agent.dir))?.closed?.by).toBe("shutdown");
 });
+
+test("a switch starts Codex again on the other thread", async () => {
+  // The replay plays fork-thread at the start and resume-thread at the
+  // switch, each a thread of Codex 0.169.1.
+  const fixture = (name: string) =>
+    new URL(`fixtures/codex/${name}.jsonl`, import.meta.url).pathname;
+  const thread = "01a1eefd-94cb-74a2-aa66-9ab4023ca743";
+  const conversation = {
+    source: "ama:codex",
+    agent: "codex",
+    kind: "id" as const,
+    value: thread,
+    configDir: "/codex-home",
+  };
+  const agent = await newAgent({
+    harness: "codex",
+    profile: {
+      name: "codex",
+      command: process.execPath,
+      args: [
+        new URL("codex-replay.ts", import.meta.url).pathname,
+        fixture("fork-thread"),
+        fixture("resume-thread"),
+      ],
+      env: { CODEX_HOME: "/codex-home" },
+    },
+    model: null,
+    effort: null,
+    permissionMode: null,
+    from: { conversation, fork: true },
+  });
+  await run(agent);
+  const forked = await until(agent, (r) => r.activity === "idle");
+  const fork = "01a1eefd-bf48-7402-bbce-b975cd5134e3";
+  expect(forked.conversation?.value).toBe(fork);
+  await call(agent, { type: "prompt", text: "Reply with the word three." });
+  await until(agent, (r) => r.turns === 1 && r.activity === "idle");
+
+  expect(
+    await call(agent, { type: "switch", conversation: fork, to: conversation }),
+  ).toEqual({ ok: true });
+  await until(
+    agent,
+    (r) => r.conversation?.value === thread && r.activity === "idle",
+  );
+  // The old app-server's exit closed nothing, and the new one takes prompts.
+  await call(agent, { type: "prompt", text: "Reply with the word two." });
+  const after = await until(
+    agent,
+    (r) => r.turns === 2 && r.activity === "idle",
+  );
+  expect(after.closed).toBeNull();
+  const log = await readFile(join(agent.dir, "runner.log"), "utf8");
+  expect(log).toContain('"method":"thread/resume"');
+});

@@ -179,22 +179,28 @@ test("a death in a turn reports the signal", async () => {
   );
 });
 
-test("an unknown request of the app-server is declined with a note", async () => {
-  // unknown-request.jsonl is a recorded approval, renamed by hand.
-  const { adapter, events, sent, until } = await replay("unknown-request");
-  await adapter.prompt({ text: "Run `touch x.txt`.", images: [] });
-  await until((e) => e.type === "turn-end");
-  expect(events).toContainEqual({
-    type: "note",
-    text: "declined the Codex request item/tool/call, which the runner does not answer",
+// unknown-request.jsonl is a recorded approval, renamed by hand, and
+// subagent-request.jsonl the same approval from another thread.
+for (const [recording, method] of [
+  ["unknown-request", "item/tool/call"],
+  ["subagent-request", "item/commandExecution/requestApproval"],
+]) {
+  test(`${recording}: the request is declined with a note`, async () => {
+    const { adapter, events, sent, until } = await replay(recording as string);
+    await adapter.prompt({ text: "Run `touch x.txt`.", images: [] });
+    await until((e) => e.type === "turn-end");
+    expect(events).toContainEqual({
+      type: "note",
+      text: `declined the Codex request ${method}, which the runner does not answer`,
+    });
+    expect(sent().find((m) => m.method === undefined)).toMatchObject({
+      id: 0,
+      error: { message: "all-my-agents declines this request" },
+    });
+    expect(events.map((e) => e.type)).not.toContain("request");
+    await adapter.stop();
   });
-  expect(sent().find((m) => m.method === undefined)).toMatchObject({
-    id: 0,
-    error: { message: "all-my-agents declines this request" },
-  });
-  expect(events.map((e) => e.type)).not.toContain("request");
-  await adapter.stop();
-});
+}
 
 test("an MCP form is declined with a note", async () => {
   // mcp-form.jsonl is a recorded approval, renamed by hand.
@@ -369,6 +375,7 @@ test("requestUserInput keeps its questions, and its answer names the option", as
           ],
           multiSelect: false,
           other: true,
+          secret: false,
         },
       ],
     },
@@ -378,6 +385,23 @@ test("requestUserInput keeps its questions, and its answer names the option", as
   await adapter.answer("0", [{ picks: [1], text: "" }]);
   expect(await sentAfter(before)).toEqual([
     { id: 0, result: { answers: { color: { answers: ["Green"] } } } },
+  ]);
+  await until((e) => e.type === "turn-end");
+  await adapter.stop();
+});
+
+// secret-question.jsonl is request-user-input.jsonl with isSecret set by
+// hand: Codex's model would not mark a question as secret.
+test("a secret question says so, and a text answers it", async () => {
+  const { adapter, events, sent, sentAfter, until } =
+    await replay("secret-question");
+  await adapter.prompt({ text: "Ask me for a color.", images: [] });
+  await until((e) => e.type === "request");
+  expect(requestsOf(events)[0]?.question.questions[0]?.secret).toBe(true);
+  const before = sent().length;
+  await adapter.answer("0", [{ picks: [], text: "teal" }]);
+  expect(await sentAfter(before)).toEqual([
+    { id: 0, result: { answers: { color: { answers: ["teal"] } } } },
   ]);
   await until((e) => e.type === "turn-end");
   await adapter.stop();
@@ -501,6 +525,48 @@ test("a plan asks at the turn's end, and its Yes goes back to the mode before", 
     collaborationMode: { mode: "default" },
   });
   await until((e) => e.type === "turn-end", 2);
+  await adapter.stop();
+});
+
+test("a text to a plan goes in as a prompt in plan mode, and No sends nothing", async () => {
+  const { adapter, events, sent, sentAfter, until } = await replay(
+    "plan-text",
+    { permissionMode: "plan" },
+  );
+  await adapter.prompt({ text: "Plan plan.txt.", images: [] });
+  await until((e) => e.type === "request");
+  let before = sent().length;
+  const first = requestsOf(events)[0]?.harnessId as string;
+  await adapter.answer(first, [{ picks: [], text: "Make it farewell." }]);
+  expect(await sentAfter(before)).toMatchObject([
+    {
+      method: "turn/start",
+      params: {
+        input: [{ type: "text", text: "Make it farewell." }],
+        collaborationMode: { mode: "plan" },
+      },
+    },
+  ]);
+  await until((e) => e.type === "request", 2);
+  before = sent().length;
+  await adapter.answer(requestsOf(events)[1]?.harnessId as string, [
+    { picks: [1], text: "" },
+  ]);
+  await Bun.sleep(50);
+  expect(sent().length).toBe(before);
+  expect(events.map((e) => e.type)).not.toContain("settings");
+  await adapter.stop();
+});
+
+// failed-turn.jsonl is a live turn with a model that the proxy does not know.
+test("a failed turn leaves a note with Codex's reason", async () => {
+  const { adapter, events, until } = await replay("failed-turn");
+  await adapter.prompt({ text: "Reply with the word three.", images: [] });
+  await until((e) => e.type === "turn-end");
+  expect(events).toContainEqual({
+    type: "note",
+    text: "the turn failed: unknown provider for model gpt-6-nonexistent",
+  });
   await adapter.stop();
 });
 

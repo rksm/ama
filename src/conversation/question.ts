@@ -42,6 +42,8 @@ export interface Question {
   multiSelect: boolean;
   /** The dialog offers a free-text answer ("Other"). */
   other: boolean;
+  /** Codex only: the free-text answer is a secret, which the form hides. */
+  secret?: boolean;
 }
 
 type Fields = Record<string, unknown>;
