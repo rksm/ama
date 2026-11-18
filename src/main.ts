@@ -8,6 +8,7 @@ import { COMMANDS, runCli, USAGE } from "./cli.ts";
 import { errorMessage, type Target } from "./herdr/client.ts";
 import { localTarget, sshPrefix } from "./herdr/targets.ts";
 import { machineCommand } from "./runner/commands.ts";
+import { sessionName } from "./runner/paths.ts";
 import { runCommand } from "./runner/runner.ts";
 import type { Tailnet } from "./server/checks.ts";
 import { readConfig } from "./server/config.ts";
@@ -30,8 +31,8 @@ if (values.help) {
 }
 
 const env = process.env;
-// Without a session, the local herdr resolves it from HERDR_SOCKET_PATH, HERDR_SESSION, or its default.
-const session = values.session ?? env.HERDR_DASHBOARD_SESSION;
+// This machine's session, by the rule of the machine commands.
+const session = sessionName(values.session ?? env.HERDR_DASHBOARD_SESSION, env);
 const port = positiveInteger(
   "--port",
   values.port ?? env.HERDR_DASHBOARD_PORT ?? "4780",

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { homedir } from "node:os";
-import { agentDir, sessionPaths, socketFile } from "./paths.ts";
+import { agentDir, sessionName, sessionPaths, socketFile } from "./paths.ts";
 
 test("AMA_STATE_DIR and AMA_RUNTIME_DIR move both folders", () => {
   const paths = sessionPaths("ama-test-1-1", {
@@ -37,4 +37,11 @@ test("a bad session name or agent ID never becomes a path", () => {
   expect(() => agentDir(paths, "../x")).toThrow("bad agent ID");
   expect(() => socketFile(paths, "a.b")).toThrow("bad agent ID");
   expect(agentDir(paths, "a".repeat(32))).toEndWith("a".repeat(32));
+});
+
+test("a session is the one given, or AMA_SESSION, or else default", () => {
+  expect(sessionName("s1", { AMA_SESSION: "s2" })).toBe("s1");
+  expect(sessionName(undefined, { AMA_SESSION: "s2" })).toBe("s2");
+  expect(sessionName(undefined, {})).toBe("default");
+  expect(() => sessionName("Bad", {})).toThrow("bad session name");
 });

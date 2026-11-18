@@ -15,6 +15,7 @@ import {
   checkName,
   type Env,
   type SessionPaths,
+  sessionName,
   sessionPaths,
   socketFile,
 } from "./paths.ts";
@@ -106,7 +107,8 @@ export const USAGE = `Usage:
   ama workspace rename ID NAME
   ama workspace move ID --after ID | --first
 
-Each command acts on the session of --session, or else of $AMA_SESSION.
+Each command acts on the session of --session, or else of $AMA_SESSION, or
+else on the session "default".
 Exit codes: 0 done; 1 refused or failed; 2 bad arguments.`;
 
 /** How long a start waits for the harness's first state. direnv can take half a minute (E10). */
@@ -718,9 +720,8 @@ function sessionOf(
   values: { session?: string | boolean | (string | boolean)[] },
   env: Env,
 ): { session: string; paths: SessionPaths } {
-  const session =
-    typeof values.session === "string" ? values.session : env.AMA_SESSION;
-  if (!session) throw new UsageError("give the session with --session");
+  const given = typeof values.session === "string" ? values.session : "";
+  const session = sessionName(given, env);
   return { session, paths: sessionPaths(session, env) };
 }
 

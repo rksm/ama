@@ -18,6 +18,13 @@ export interface SessionPaths {
   sockets: string;
 }
 
+/** A machine's session: the one given, or $AMA_SESSION, or else "default". */
+export function sessionName(given: string | undefined, env: Env): string {
+  const session = given || env.AMA_SESSION || "default";
+  checkName("session name", session);
+  return session;
+}
+
 export function sessionPaths(session: string, env: Env): SessionPaths {
   checkName("session name", session);
   const dir = join(sessionsDir(env), session);
