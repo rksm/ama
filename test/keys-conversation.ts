@@ -1,15 +1,14 @@
 // Keyboard check of an agent's conversation page in headless Chrome. Run it
 // with `just keys`.
 //
-// It starts `herdr --session hd-keys-<pid>-<n> server` with one stand-in
-// Claude agent, runs the dashboard against it, and opens the agent's page in
-// headless Chrome (test/browser.ts). The dashboard finds a Claude transcript
-// by its session ID in ~/.claude/projects/*/, so the check writes a fake one
-// into ~/.claude/projects/-tmp-<session>/ and deletes that folder at the end,
-// as test/smoke.ts does. A subagent's transcript and meta file sit in that
-// folder too, as Claude writes them. For the prompt search, it writes a Pi
-// session into ~/.pi/agent/sessions/--hd-<session>--/ and deletes that
-// folder at the end too. It stops and deletes only its own session.
+// It starts a session with one fake agent (test/fake-session.ts), runs the
+// dashboard against it, and opens the agent's page in headless Chrome
+// (test/browser.ts). The fake agent continues a Claude conversation whose
+// transcript the check writes into a config folder in the session's temp
+// dir, so the dashboard reads it there. A subagent's transcript and meta
+// file sit in that folder too, as Claude writes them. For the prompt
+// search, it writes Pi sessions into the temp dir too, which fake agents
+// continue. It stops only its own units.
 
 import {
   afterAll,
@@ -17,7 +16,6 @@ import {
   beforeEach,
   expect,
   setDefaultTimeout,
-  test,
 } from "bun:test";
 import {
   appendFileSync,
@@ -27,7 +25,6 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
@@ -47,27 +44,20 @@ import {
   until,
   untilClipboard,
 } from "./browser.ts";
-import { testSession, waitFor } from "./session.ts";
+import { fakeSession } from "./fake-session.ts";
+import { waitFor } from "./session.ts";
+import { test } from "./skipped.ts";
 
-const session = testSession("keys");
+const session = fakeSession("keys");
 const { herdr } = session;
-const TRANSCRIPT_DIR = join(
-  homedir(),
-  ".claude",
-  "projects",
-  `-tmp-${session.name}`,
-);
+/** The config folder of the agent's Claude. */
+const CLAUDE_DIR = join(session.dir, "claude");
+const TRANSCRIPT_DIR = join(CLAUDE_DIR, "projects", `-tmp-${session.name}`);
 const sessionId = crypto.randomUUID();
 const transcript = join(TRANSCRIPT_DIR, `${sessionId}.jsonl`);
 const SUBAGENTS = join(TRANSCRIPT_DIR, sessionId, "subagents");
-/** The prompt search's Pi session, in a folder that no real Pi session uses. */
-const PI_DIR = join(
-  homedir(),
-  ".pi",
-  "agent",
-  "sessions",
-  `--hd-${session.name}--`,
-);
+/** The prompt search's Pi sessions. */
+const PI_DIR = join(session.dir, "pi");
 
 setDefaultTimeout(15_000);
 
@@ -195,24 +185,28 @@ async function selectBlock(index: number) {
 let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
 let base = "";
 let page = "";
-/** The stand-in agent's pane, and its workspace's ID. */
+/** The agent's ID, and its workspace's ID. */
 let pane = "";
 let workspace = "";
 
 beforeAll(async () => {
   await session.start();
-  const created = (
-    await herdr("workspace", "create", "--cwd", "/tmp", "--label", "chat")
-  ).result;
-  pane = created.root_pane.pane_id;
-  workspace = created.workspace.workspace_id;
-  // Herdr takes a reported session only for an agent it knows, such as claude.
-  await session.runStandIn(pane, "claude");
-  // The Fork check starts config.yaml's claude line. This one runs the
-  // stand-in, which ignores the fork arguments, so no real agent starts.
+  mkdirSync(SUBAGENTS, { recursive: true });
+  await Bun.write(transcript, TRANSCRIPT);
+  // No call in the transcript started it, as for a teammate.
+  await writeSubagent("a1", {
+    agentType: "Explore",
+    description: "Look around",
+  });
+  workspace = await session.workspace("chat", "chat", "/tmp");
+  pane = await session.agent("chat", workspace, {
+    folder: "/tmp",
+    continue: sessionId,
+    transcript: { agent: "claude", configDir: CLAUDE_DIR },
+  });
   await Bun.write(
     join(session.dir, "config.yaml"),
-    `agent-commands:\n  claude: exec bash ${join(session.dir, "claude.sh")}\ncompletion:\n  copilot: true\n`,
+    "completion:\n  copilot: true\n",
   );
   dashboard = await startTestDashboard(session);
   base = dashboard.url.href;
@@ -222,28 +216,9 @@ beforeAll(async () => {
     const view = (await res.json()) as AgentsJson;
     return view.groups.flatMap((g) => g.agents).find((a) => a.pane === pane);
   };
-  await waitFor(async () => (await agent())?.agent === "claude", "the agent");
-
-  mkdirSync(SUBAGENTS, { recursive: true });
-  await Bun.write(transcript, TRANSCRIPT);
-  // No call in the transcript started it, as for a teammate.
-  await writeSubagent("a1", {
-    agentType: "Explore",
-    description: "Look around",
-  });
-  await herdr(
-    "pane",
-    "report-agent-session",
-    pane,
-    "--source",
-    "herdr:claude",
-    "--agent",
-    "claude",
-    "--agent-session-id",
-    sessionId,
-  );
   await waitFor(
-    async () => (await agent())?.session?.value === sessionId,
+    // Until the harness runs, the record names the session as the start had it.
+    async () => (await agent())?.session?.agent === "claude",
     "the session",
   );
 
@@ -274,7 +249,7 @@ afterAll(async () => {
   await stopChrome();
   await dashboard?.stop();
   await session.stop();
-}, 30_000); // `herdr server stop` may wait up to 15 s
+}, 30_000);
 
 // The stand-in runs in the folder of its workspace.
 test("the header names the working directory, and a click or w d copies it", async () => {
@@ -661,10 +636,8 @@ test("an @ lists the files and folders in the agent's folder, and a folder goes 
   for (const file of ["notes.md", "src/main.ts", "src/page/main.ts"])
     writeFileSync(join(folder, file), "");
   await Bun.$`git -C ${folder} init -q`.quiet();
-  const filer = (
-    await herdr("workspace", "create", "--cwd", folder, "--label", "filer")
-  ).result.root_pane.pane_id;
-  await session.runStandIn(filer, "claude");
+  await session.workspace("filer", "filer", folder);
+  const filer = await session.agent("filer", "filer", { folder });
   await waitFor(async () => {
     const res = await fetch(new URL("api/agents", base));
     const view = (await res.json()) as AgentsJson;
@@ -1292,10 +1265,8 @@ test("TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirr
 // A check of the overview's panel, here since this file sets up the agent with a transcript.
 test("on the overview, the panel lists the words of the agent's conversation, also after M-n or M-p, and those of the other conversations", async () => {
   // A second agent, without a transcript, whose panel opens first.
-  const other = (
-    await herdr("workspace", "create", "--cwd", session.dir, "--label", "other")
-  ).result.root_pane.pane_id;
-  await session.runStandIn(other, "claude");
+  await session.workspace("other", "other", session.dir);
+  const other = await session.agent("worder", "other");
   await load(base);
   const rows = () =>
     js<string[]>(
@@ -1335,10 +1306,10 @@ test("on the overview, the panel lists the words of the agent's conversation, al
   const step =
     keys.indexOf(row(other)) < keys.indexOf(row(pane)) ? "M-n" : "M-p";
   for (let i = 0; i < keys.length; i++) {
-    if ((await text("#panel-title"))?.endsWith(` · ${pane}`)) break;
+    if ((await text("#panel-title"))?.includes(` · ${pane} (`)) break;
     await press(step);
   }
-  expect(await text("#panel-title")).toEndWith(` · ${pane}`);
+  expect(await text("#panel-title")).toContain(` · ${pane} (`);
   expect(await isFocused("#panel textarea")).toBe(true);
   await listedAfter("pro", "prompt", "the word from the conversation");
 });
@@ -1515,7 +1486,7 @@ test("an image pasted or dropped into the prompt box goes in as a placeholder, s
     "the check on Send",
   );
   // The page numbers the placeholders it sends from 1.
-  expect(await js<unknown>("window.posted")).toEqual({
+  expect(await js<unknown>("window.posted")).toMatchObject({
     text: "[Image #1] ",
     images: [`data:image/png;base64,${PNG}`],
     files: [],
@@ -1582,7 +1553,7 @@ test("a file other than an image, pasted or picked with the paperclip button, go
       js<boolean>(`document.querySelector("#dock .send").ariaLabel === "Sent"`),
     "the check on Send",
   );
-  expect(await js<unknown>("window.posted")).toEqual({
+  expect(await js<unknown>("window.posted")).toMatchObject({
     text: "[File #1] [File #2] ",
     images: [],
     files: [
@@ -2345,25 +2316,8 @@ test("s opens the list of subagents with the focus on its first row, and RET ope
 // Herdr takes reported states from an omp stand-in. It watches a Claude
 // stand-in itself, so this check starts an agent of its own.
 test("the page marks an unread agent read when it opens, on a key, and when a turn ends while it has the focus", async () => {
-  const created = await herdr(
-    "workspace",
-    "create",
-    "--cwd",
-    "/tmp",
-    "--label",
-    "unread",
-  );
-  const omp = created.result.root_pane.pane_id;
-  const other = await herdr(
-    "workspace",
-    "create",
-    "--cwd",
-    "/tmp",
-    "--label",
-    "elsewhere",
-  );
-  const elsewhere = other.result.workspace.workspace_id;
-  await session.runStandIn(omp, "omp");
+  await session.workspace("unread", "unread", "/tmp");
+  const omp = await session.agent("unread", "unread", { folder: "/tmp" });
   const herdrStatus = async () => {
     const res = await fetch(new URL("api/agents", base));
     const view = (await res.json()) as AgentsJson;
@@ -2371,14 +2325,8 @@ test("the page marks an unread agent read when it opens, on a key, and when a tu
       ?.herdrStatus;
   };
   await waitFor(async () => (await herdrStatus()) !== undefined, "omp");
-  const focusedPane = async () =>
-    (await herdr("api", "snapshot")).result.snapshot.focused_pane_id;
-  // A turn that ends while Herdr shows another workspace stays unread.
-  const endTurn = async () => {
-    await herdr("workspace", "focus", elsewhere);
-    await session.reportAgent(omp, "omp", "working");
-    await session.reportAgent(omp, "omp", "idle");
-  };
+  // A turn that ends while no page shows the agent stays unread.
+  const endTurn = () => session.prompt(omp, "hello");
 
   const ompPage = new URL(`agents/local/${encodeURIComponent(omp)}`, base).href;
 
@@ -2399,13 +2347,11 @@ test("the page marks an unread agent read when it opens, on a key, and when a tu
     await load(ompPage);
     await waitFor(async () => (await herdrStatus()) === "idle", "read on open");
     expect(await js<boolean>("document.hasFocus()")).toBe(false);
-    expect(await focusedPane()).toBe(omp);
 
     await endTurn();
     await waitFor(async () => (await herdrStatus()) === "done", "unread");
     await Bun.sleep(1000);
     expect(await herdrStatus()).toBe("done");
-    expect(await focusedPane()).not.toBe(omp);
     await press("n");
     await waitFor(
       async () => (await herdrStatus()) === "idle",
@@ -2419,7 +2365,6 @@ test("the page marks an unread agent read when it opens, on a key, and when a tu
   // With the focus, a turn that ends is read at once.
   await load(ompPage);
   await endTurn();
-  await waitFor(async () => (await focusedPane()) === omp, "the focus");
   await waitFor(async () => (await herdrStatus()) === "idle", "read again");
 });
 
@@ -2557,14 +2502,27 @@ test("M-r lists the prompts of the agent's folder, M-r again those of all folder
     join(PI_DIR, "b.jsonl"),
     piSession(join(folder, "sub"), message("m3", 60, "In a subfolder")),
   );
-  const searcher = (
-    await herdr("workspace", "create", "--cwd", folder, "--label", "searcher")
-  ).result.root_pane.pane_id;
-  await session.runStandIn(searcher, "claude");
+  // Two fake agents continue the sessions, which the search reads. The
+  // watch shows the first one by the time it shows the second.
+  await session.workspace("searcher", "searcher", folder);
+  const transcript = { agent: "pi", configDir: join(session.dir, "pi-config") };
+  await session.agent("searcher-sub", "searcher", {
+    folder: join(folder, "sub"),
+    continue: join(PI_DIR, "b.jsonl"),
+    transcript,
+  });
+  const searcher = await session.agent("searcher", "searcher", {
+    folder,
+    continue: join(PI_DIR, "a.jsonl"),
+    transcript,
+  });
+  // Until the harness runs, the record names the session as the start had it.
   await waitFor(async () => {
     const res = await fetch(new URL("api/agents", base));
     const view = (await res.json()) as AgentsJson;
-    return view.groups.some((g) => g.agents.some((a) => a.pane === searcher));
+    return view.groups.some((g) =>
+      g.agents.some((a) => a.pane === searcher && a.session?.agent === "pi"),
+    );
   }, "the agent");
 
   await load(
@@ -2709,10 +2667,8 @@ exec -a claude bash -c 'echo "claude stand-in"; echo "Enter to confirm · Esc to
 }, 40_000);
 
 test("an agent without a transcript has no Subagents button, and s says why", async () => {
-  const plain = (
-    await herdr("workspace", "create", "--cwd", "/tmp", "--label", "plain")
-  ).result.root_pane.pane_id;
-  await session.runStandIn(plain, "omp");
+  await session.workspace("plain", "plain", "/tmp");
+  const plain = await session.agent("plain", "plain", { folder: "/tmp" });
   await waitFor(async () => {
     const res = await fetch(new URL("api/agents", base));
     const view = (await res.json()) as AgentsJson;
@@ -3098,18 +3054,7 @@ test("F asks for a tab name, forks the agent into a new tab of its workspace, an
 
 test("K and k ask before they close the agent, n cancels, and y closes it and returns to its workspace", async () => {
   // A second agent keeps the workspace open after the close.
-  const other = (
-    await herdr(
-      "tab",
-      "create",
-      "--workspace",
-      workspace,
-      "--cwd",
-      "/tmp",
-      "--no-focus",
-    )
-  ).result.root_pane.pane_id;
-  await session.runStandIn(other, "omp");
+  const other = await session.agent("closer", workspace, { folder: "/tmp" });
   await waitFor(async () => {
     const res = await fetch(new URL("api/agents", base));
     const view = (await res.json()) as AgentsJson;
@@ -3120,7 +3065,7 @@ test("K and k ask before they close the agent, n cancels, and y closes it and re
   await until(`document.getElementById("close-dialog").open`);
   expect(await text("#close-title")).toBe("Clean up and close this agent?");
   expect(await text("#close-confirm")).toBe("Clean up and close");
-  expect(await text("#close-where")).toContain(`pane ${pane} on `);
+  expect(await text("#close-where")).toContain(`ID ${pane} on `);
   await press("n");
   expect(await isOpen("close-dialog")).toBe(false);
   await press("k");

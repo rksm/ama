@@ -3,8 +3,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HerdrAgent, Target } from "../herdr/client.ts";
 import type { ActionClient } from "./actions.ts";
+import { record } from "./fixtures/record.ts";
 import { answerModels, switchCommands, switchModel } from "./models.ts";
 import type { ModelChoice, ProgramAsker } from "./programs.ts";
+import { agentOf } from "./records.ts";
 import { Store } from "./state.ts";
 
 test("Each program gets its own slash commands", () => {
@@ -131,6 +133,15 @@ test("GET models answers the program's models and the transcript's setting", asy
     "plain",
   ]);
   expect(listed).toEqual(["local claude /home/sample/project"]);
+});
+
+test("GET models names a runner's settings from its record", async () => {
+  const runner = agentOf(
+    record({ harness: "claude", model: "opus", effort: "high" }),
+  );
+  const { get } = setup([{ ...runner, pane_id: "w1:p1" }]);
+  const answer = await (await get("w1:p1")).json();
+  expect(answer.current).toEqual({ model: "opus", effort: "high" });
 });
 
 test("Only Claude, Codex, and Pi have a model switch", async () => {

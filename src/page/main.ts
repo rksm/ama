@@ -106,6 +106,7 @@ import {
   renameWorkspace,
   restartAgent,
   resumeAfterRestart,
+  switchMode,
 } from "./runner-actions.ts";
 import {
   DEFAULT_PROMPT_HEIGHT,
@@ -398,6 +399,13 @@ function rowHtml(row: Row, group: string): string {
   const runnerNote = told
     ? `<div class="muted">Note, ${esc(age(told.at, Date.now()))}: ${esc(told.text)}</div>`
     : "";
+  // A runner's agent whose permission mode may stop it for a permission.
+  const mode = herdr.runner?.asks
+    ? (herdr.runner.permissionMode ?? "default")
+    : null;
+  const modeTag = mode
+    ? `<span class="tag" title="The permission mode ${esc(mode)} may stop the agent to ask for a permission">${esc(mode)} mode</span>`
+    : "";
   const open = tasksLine(row.agent.tasks);
   const tasks = open ? `<div class="tasks">${esc(open)}</div>` : "";
   const failed = `${error ? `<div class="error">Refresh failed: ${esc(error)}</div>` : ""}${cleanup?.error ? `<div class="error">Cleanup check failed: ${esc(cleanup.error)}</div>` : ""}`;
@@ -461,7 +469,7 @@ function rowHtml(row: Row, group: string): string {
     return `<tr class="${classes} compact${isUnread(row.agent) ? " unread" : ""}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}><td colspan="${columnCount()}"><div class="line"><button type="button" class="dot s-${row.status}" title="${label}. Set the status by hand, until the next summary." aria-label="${label}" popovertarget="status-menu" data-act="status" ${ids}></button>${workLink(conversationUrl(row), `<span class="who">${esc(name)}</span><span class="what">${work}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${ago}</span></div></td></tr>`;
   }
   return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}>
-    <td data-label="Status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" popovertarget="status-menu" data-act="status" ${ids}>${STATUS[row.status].label}</button>${herdrTag(row.agent)}${row.agent.manualStatus && !row.agent.silenced ? setByHand("The next summary replaces it") : ""}${cleaning}${progressMark(progress)}${labels}</td>
+    <td data-label="Status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" popovertarget="status-menu" data-act="status" ${ids}>${STATUS[row.status].label}</button>${herdrTag(row.agent)}${modeTag}${row.agent.manualStatus && !row.agent.silenced ? setByHand("The next summary replaces it") : ""}${cleaning}${progressMark(progress)}${labels}</td>
     ${byWorkspace ? "" : `<td data-label="Workspace">${esc(row.workspaceLabel)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}${tab}${folder}</td>`}
     <td data-label="Pane" class="pane">${byWorkspace ? tab : ""}${copyButton("copy-pane", id, "Copy pane ID", herdr.pane_id, `<code>${esc(herdr.pane_id)}</code>`)} ${sessionRef}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}${byWorkspace ? folder : ""}</td>
     <td data-label="What it works on">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}</td>
@@ -1897,6 +1905,7 @@ const RUN: Run<typeof OVERVIEW> = {
   restart: () => withAgent((r) => restartAgent(r.target.id, r.agent)),
   "rename-agent": () => withAgent((r) => renameAgent(r.target.id, r.agent)),
   "move-agent": () => withAgent((r) => moveAgent(r.target.id, r.agent)),
+  "permission-mode": () => withAgent((r) => switchMode(r.target.id, r.agent)),
   "rename-workspace": () =>
     withWorkspace((machine, w) => renameWorkspace(machine, w)),
   "move-workspace": () =>

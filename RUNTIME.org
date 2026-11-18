@@ -297,6 +297,7 @@ From the typings of =@anthropic-ai/claude-agent-sdk= 0.3.327 and the docs under 
   - The first prompt has no parent, so ~resumeSessionAt~ cannot go back to it.
   - ~rewindFiles(<prompt uuid>)~ needs ~enableFileCheckpointing~ and restores the files as they were before that prompt's turn, also from a new query. Claude keeps the versions in =<config folder>/file-history/<session ID>/=.
   - Claude Code 2.1.327 refuses a long foreground ~sleep~ in its Bash tool.
+- Found by a live check on 2026-11-18: Claude 2.1.327 lists =/config=, =/mcp=, =/model=, =/agents=, and =/color= to an SDK host. Whether they work through the runner is not checked.
 - Found by a live check on 2026-11-18: Claude resumes and forks the branch that the transcript's newest ~last-prompt~ line names, and a running Claude writes that line only with its next prompt or at its exit. ~resumeSessionAt~ looks only inside that branch. Claude writes a fork's transcript only with its first prompt.
 - Found by a live check on 2026-11-18: under the SDK, Claude writes no transcript before the first prompt, and a resume of such a conversation fails with "No conversation found". So the adapter resumes only when the transcript is there, and else starts again under the same ID.
 - Found by the adapter's live pass on 2026-11-18: Claude refuses ~resumeDropsTurn~ when a turn from a task notification followed the prompt. A rewind writes nothing into the transcript until the next prompt. A prompt typed in the terminal also carries a human origin. Without a permission mode, an agent runs in ~default~, which asks. A question with several picks works.
@@ -371,6 +372,7 @@ From Pi 1.5.2's docs in its package (=docs/rpc.md=, =rpc-commands.md=, =json.md=
   - ~-e <file>~ loads an extension also with ~--no-extensions~.
   - Skills in =~/.agents/skills/= load whatever ~PI_CODING_AGENT_DIR~ says.
   - Without extensions and MCP, Pi answered its first request after about 0.3 s on storm.
+- Found by a live check on 2026-11-18: Pi's ~get_commands~ lists =/llama= and =/mcp= also without packages, so the completion offers them. Whether they work over RPC is not checked.
 - Found by the adapter's live runs on 2026-11-18: ~--session-id <id>~ starts a new session under that ID, and both session flags together fail. An extension that fails to load under ~-e~ ends Pi with code 1 before its first answer.
 - Found by the adapter's live runs on 2026-11-18: ~followUp~ or ~steer~ on an idle Pi starts a run. ~set_model~ resets the thinking level. A command of an extension that fails gives an ~extension_error~ before the ~prompt~'s answer.
 - ~pi~ on PATH is a Nix wrapper that sets ~NPM_CONFIG_PREFIX~ and ~PI_CODING_AGENT_DIR~. Pi took 2 to 10 s to start on agent-1.
@@ -427,6 +429,7 @@ Checked on 2026-11-18 with Bun 1.4.2 while S1.3 was built.
 - A server of =node:net= ends a connection as soon as the client ends its side, before the answer, unless it starts with ~allowHalfOpen: true~. A client such as ~socat~, or a CLI that ends its stdin, then gets no answer.
 - ~for await (const line of console)~ can give an empty line when stdin ends.
 - A server of =node:net= with ~allowHalfOpen: true~ keeps a connection whose client ended its side until the server ends it. A client that connects and ends without a request, as a check whether a runner lives does, left one connection open in the runner per check (S1.7, 2026-11-18).
+- ~bun test~ runs a check's body on after the check timed out. A key check that times out so presses keys and reads the page during the next check's ~beforeEach~, which then times out too (S3.14, 2026-11-18).
 - In a compiled executable, ~import.meta.path~ starts with =/$bunfs/=, and ~process.execPath~ is the executable's own path. Under ~bun main.ts~, ~process.execPath~ is Bun. So a unit runs the compiled ~ama~ alone, and a checkout's code as Bun with =main.ts= (S1.6, 2026-11-18).
 
 ** The dashboard on the machine layer
@@ -436,6 +439,8 @@ Found while S3.9 was built, on 2026-11-18.
 - A resume or a restart raises the record's ~seq~ for its start and again for each change of activity. Without a transcript, as for the fake harness, the activity tracker takes each status change that the watch shows as activity, so a test cannot see a silence survive a restart of a fake agent.
 - ~ama agent resume~ answers once the harness left ~starting~, but the watch looks only twice a second and can show the ~starting~ record after that answer. A check waits for the status it wants.
 - A runner stopped with ~SIGSTOP~ accepts the connection, and ~ama agent call~ waits until the machine client's 30 s timeout. The route then answered 502.
+- An agent that continues a conversation names it first as the start had it: under the profile's harness, without a config folder. The adapter names the folder once the harness runs, under the same ID. So a reader that compares the ID alone misses the folder (S3.14, 2026-11-18).
+- A runner's agent always has a name, the folder's name by default, so the overview's panel title ends with it (S3.14, 2026-11-18).
 
 ** Not checked yet
 
@@ -751,7 +756,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
 - New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
 
-* Steps [49/69]
+* Steps [53/70]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -1002,7 +1007,7 @@ After this phase, ~ama agent start --profile claude~ runs a real Claude agent fr
 - [X] Run each feature once with a real Claude in a scratch folder.
 - [X] Write Claude's column of the new matrix, with the version.
 
-** Phase 3: the dashboard on the machine layer [13/14]
+** Phase 3: the dashboard on the machine layer [14/14]
 
 This phase runs with the fake harness, so it needs no adapter.
 
@@ -1125,13 +1130,13 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] A flag in the agent's view hides the terminal view, the keys field, and Focus. Nothing gets deleted yet.
 - [X] The overview's open key opens the conversation page.
 
-*** TODO S3.14 The checks on the fake harness [0/2]
+*** DONE S3.14 The checks on the fake harness [2/2]
 - Needs: S3.4, S3.5, S3.6, S3.9
-- Who:
-- Result:
+- Who: Claude worker (Herdr pane w6P:p16), 2026-11-18
+- Result: e9742c0, ee2eed7, f4adf09, with the fixes 01969cc, 2ffa6d0, 0fcb424, 5877210, and 159dd80. =test/fake-session.ts= starts a session of fake agents as units for a check file, with folders of its own, and kills each agent's unit by name, also those that the dashboard started. A fake agent can name a transcript that the check writes into its own config folder, so no check writes into =~/.claude= or =~/.pi= any more, and it logs each prompt and image as "got:". =test/skipped.ts= skips checks by name with the reason, so the check files keep main's checks: 8 of what a runner agent lacks, 12 gaps. ~just smoke~: 9 pass, 4 skip. ~just keys~: 100 pass, 16 skip. Bugs found and fixed: a closed agent's page threw, a start's labels could get lost when the watch was quicker than the start's answer, and the live stream did not read again when the harness named its config folder. The page checks of rewind, edit, fork, and the resume list still skip after S6.1: the page offers rewind and edit only to Claude, Codex, and Pi agents, and the fake harness can neither rewind nor fork.
 - Features: F94
-- [ ] ~just smoke~ runs the dashboard and the CLI against fake agents.
-- [ ] ~just keys~ runs each page's check against fake agents.
+- [X] ~just smoke~ runs the dashboard and the CLI against fake agents.
+- [X] ~just keys~ runs each page's check against fake agents.
 
 ** Phase 4: the Codex adapter [5/5]
 
@@ -1218,7 +1223,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] Each feature once with a real Pi in a scratch folder.
 - [X] Pi's column of the new matrix, with the version.
 
-** Phase 6: the rest of the features [4/9]
+** Phase 6: the rest of the features [6/10]
 
 *** DONE S6.1 Fork, resume, rewind, and edit on the page [6/6]
 - Needs: S3.4, S2.6, S4.5, S5.4
@@ -1232,21 +1237,21 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] Edit writes its copy as today and sends ~switch~.
 - [X] A switch onto a conversation that another agent holds shows that agent's name. A start by a conversation's ID alone knows no config folder yet, so the check must compare the ID when the folder is missing.
 
-*** TODO S6.2 Model, effort, and permission mode on the page [0/2]
+*** DONE S6.2 Model, effort, and permission mode on the page [2/2]
 - Needs: S3.4, S2.6, S4.5, S5.4
-- Who:
-- Result:
+- Who: Claude worker cl-s62, 2026-11-18
+- Result: f21655e. The model switch sends the runner's ~set~. A palette command switches the permission mode of a Claude or Codex agent, and a row shows a tag for a mode that may ask. With this, no route calls Herdr for a runner agent. Each ran once live.
 - Features: F50, F51
-- [ ] The model switch sends ~set~.
-- [ ] A palette command switches the permission mode, and the row shows a mode that asks.
+- [X] The model switch sends ~set~.
+- [X] A palette command switches the permission mode, and the row shows a mode that asks.
 
-*** TODO S6.3 Commands in the prompt box [0/2]
+*** DONE S6.3 Commands in the prompt box [2/2]
 - Needs: S3.4, S2.6, S4.5, S5.4
-- Who:
-- Result:
+- Who: Claude worker cl-s62, 2026-11-18
+- Result: e034738. The tables of built-in commands mark each one as terminal-only, apart from Codex's =/compact=, and the completion leaves those out for a runner agent. A completed skill ran live through the dashboard for each harness.
 - Features: F37
-- [ ] The completion lists only commands that work without the terminal.
-- [ ] The tables of built-in commands in =src/server/programs.ts= name the others as terminal-only.
+- [X] The completion lists only commands that work without the terminal.
+- [X] The tables of built-in commands in =src/server/programs.ts= name the others as terminal-only.
 
 *** TODO S6.4 MCP forms [0/3]
 - Needs: S3.5, S2.6, S4.5
@@ -1304,7 +1309,17 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] The watch says which record it could not read, and the page shows it, instead of leaving the agent out without a word.
 - [X] The row and the machine show what is too old.
 
-** Phase 7: the cutover [1/9]
+*** TODO S6.10 The fake harness for the remaining checks [0/4]
+- Needs: S3.14, S6.1, S6.2, S6.3
+- Who:
+- Result:
+- Features: F94
+- [ ] The fake harness can rewind, fork, and switch, and it answers the server's ask for its models and commands. The page and the server offer these to a fake agent as to Claude, Codex, and Pi.
+- [ ] The checks of ~just keys~ that S3.14 skipped as gaps run again: the four rewind checks, the conversation error as a toast, the block editor on ~e~, the resume list on ~R~, the fork on ~F~, the model switch on ~m~, and the two checks of the prompt box's commands.
+- [ ] The Recently closed page's "R resumes" check runs with an entry of a fake agent.
+- [ ] =test/skipped.ts= then lists only checks that a runner agent cannot have, for the cutover to delete.
+
+** Phase 7: the cutover [2/9]
 
 *** TODO S7.1 Port what main added [0/2]
 - Needs: phases 2 to 6
@@ -1322,16 +1337,16 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] Rewrite ~herdr-overview~ and ~cleanup~. Retire the ~herdr~ skill or mark it as old.
 - [X] Run each delegation skill once in a test session.
 
-*** TODO S7.3 The import and the config [0/5]
+*** DONE S7.3 The import and the config [5/5]
 - Needs: S3.9
-- Who:
-- Result:
+- Who: Claude worker cl-s73, 2026-11-18
+- Result: On ~runtime-p7a~, merged. ~ama import-herdr~ reads a Herdr session and the dashboard's state folder, keeps a backup, and writes closed records, workspace files, and the moved state. ~ama import-herdr config~ prints the converted =config.yaml=. On a copy of storm's state with storm's live snapshot it wrote 93 agents and 31 workspaces and moved 69 summaries, the labels, and 9 silences. A dry run wrote nothing, and a second run changed nothing. Only 3 of 25 sub-agent tabs got a parent, since the others sit in workspaces with several main agents. No imported agent was resumed, since each needs a real harness.
 - Features: F93
-- [ ] A one-time command reads a Herdr session and the dashboard's state folder, and keeps a backup of that folder.
-- [ ] It writes a closed record for each Herdr agent with a conversation, with its name, folder, workspace, and parent. It moves the agent's summary, labels, silence, and status to the new ID, and the workspace's labels and summary line to the new workspace.
-- [ ] It converts =config.yaml=: ~agent-commands~ becomes ~profiles~, and Herdr's machine list becomes ~machines~. Robert's file lives in his dotfiles, so show him the diff.
-- [ ] A dry run prints what it would write. A second run changes nothing.
-- [ ] Test it on a copy of storm's state. The closed list from before the cutover stays in each dashboard.
+- [X] A one-time command reads a Herdr session and the dashboard's state folder, and keeps a backup of that folder.
+- [X] It writes a closed record for each Herdr agent with a conversation, with its name, folder, workspace, and parent. It moves the agent's summary, labels, silence, and status to the new ID, and the workspace's labels and summary line to the new workspace.
+- [X] It converts =config.yaml=: ~agent-commands~ becomes ~profiles~, and Herdr's machine list becomes ~machines~. Robert's file lives in his dotfiles, so show him the diff.
+- [X] A dry run prints what it would write. A second run changes nothing.
+- [X] Test it on a copy of storm's state. The closed list from before the cutover stays in each dashboard.
 
 *** TODO S7.4 The full live pass [0/2]
 - Needs: S7.1
@@ -1376,7 +1391,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - [ ] The change in =/etc/nixos= for storm, agent-1, and tuxedo. Show Robert the diff.
 - [ ] Take Herdr's hooks out of the harness configs, and the Pi extension =herdr-blocked.ts=.
 
-*** TODO S7.9 The cutover day [0/7]
+*** TODO S7.9 The cutover day [0/9]
 - Needs: S7.2, S7.3, S7.7, S7.8
 - Who:
 - Result:
@@ -1384,7 +1399,9 @@ This phase runs with the fake harness, so it needs no adapter.
 - [ ] Merge ~main~ one last time, and run every check.
 - [ ] Robert says to merge. Merge ~runtime~ into ~main~.
 - [ ] Put ~ama~ on the PATH of every machine. Then Robert merges the branch ~ama~ of the skills repo, which makes the new skills live at once.
-- [ ] Run the import on each machine. Robert closes the agents in Herdr.
+- [ ] Stop the old dashboard on each machine first. It would save its own state over the import's moves, and it would add a second closed entry for each agent that Robert then closes in Herdr.
+- [ ] Run ~ama import-herdr --dry-run~ and then the import on each machine, with the session of that machine and the state folder of each dashboard. Put the output of ~ama import-herdr config~ into Robert's config file in his dotfiles.
+- [ ] Robert closes the agents in Herdr.
 - [ ] Robert says to deploy. Deploy storm, agent-1, and tuxedo.
 - [ ] Resume the agents that Robert wants, and watch a day of real use.
 
@@ -1439,6 +1456,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - How long a closed agent's folder stays. Today's closed list keeps 365 days.
 - Whether the GitHub repo gets the new name (S7.5).
 - Whether "close" should also close an agent's sub-agents, now that the parent is a field.
+- The import gives a sub-agent a parent only when its workspace has one main agent: 3 of 25 on storm. The others show as closed agents of their own.
 - Which session a shell outside any agent uses. Without ~AMA_SESSION~ it is ~default~, while a dashboard follows the session that its ~--session~ names, such as ~storm~. So Robert's shells need ~AMA_SESSION~, or the dashboards follow ~default~.
 - Flags for one start only, such as Codex's ~--search~. Today a flag needs a profile of its own in =config.yaml=.
 - Whether a worker on another machine should get its caller as parent. The variables do not cross machines, so today it has none, and the "Show sub-agents" switch does not hide it.
@@ -1450,6 +1468,9 @@ This phase runs with the fake harness, so it needs no adapter.
 
 * Log
 
+- [2026-11-18 Wed] :: The model and mode switch and the command completion are done. No route calls Herdr for a runner agent anymore.
+- [2026-11-18 Wed] :: Phase 3 is done. ~just smoke~ and ~just keys~ run on fake agents: 100 key checks pass, and 16 are skipped, 12 of them as gaps that S6.2, S6.3, and the new S6.10 close.
+- [2026-11-18 Wed] :: The import command is done and ran on a copy of storm's state.
 - [2026-11-18 Wed] :: Fork, the resume list, rewind, and edit go through the runner. Only the model switch still calls Herdr for a runner agent.
 - [2026-11-18 Wed] :: The reboot handling and the version checks are done.
 - [2026-11-18 Wed] :: A fresh worker reviewed =src/runner/= and found two high and six medium bugs. All but one small finding are fixed, each with a test. The review is =docs/runtime/review-runner.org=.

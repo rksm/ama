@@ -5,9 +5,8 @@
 // the dashboard starts. It holds a Pi agent whose session file is a test
 // fixture, so the entry has a resume command and a conversation; an omp
 // agent without a session, which has neither; and older omp agents, enough
-// for a second page. The dashboard runs against the check's own throwaway
-// Herdr session, which holds no agents. The check stops and deletes only
-// that session.
+// for a second page. The dashboard follows the check's own session of fake
+// agents (test/fake-session.ts), which holds no agents.
 
 import {
   afterAll,
@@ -15,7 +14,6 @@ import {
   beforeEach,
   expect,
   setDefaultTimeout,
-  test,
 } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -39,9 +37,11 @@ import {
   until,
   untilClipboard,
 } from "./browser.ts";
-import { standInScript, testSession, waitFor } from "./session.ts";
+import { fakeConfigProfile, fakeSession } from "./fake-session.ts";
+import { waitFor } from "./session.ts";
+import { test } from "./skipped.ts";
 
-const session = testSession("keys");
+const session = fakeSession("keys");
 
 setDefaultTimeout(15_000);
 
@@ -140,18 +140,12 @@ let base = "";
 const closedJson = async () =>
   (await (await fetch(new URL("api/closed", base))).json()) as ClosedAgentsJson;
 
-/**
- * config.yaml's agent-commands: pi runs a stand-in agent that ignores the
- * resume arguments, so Resume starts no real agent.
- */
-const PI_STAND_IN = join(session.dir, "pi.sh");
-
 beforeAll(async () => {
   await session.start();
-  await Bun.write(PI_STAND_IN, standInScript("pi"));
+  // config.yaml's profile pi runs the fake harness, so Resume starts no real agent.
   await Bun.write(
     join(session.dir, "config.yaml"),
-    `agent-commands:\n  pi: exec bash ${PI_STAND_IN}\n`,
+    `profiles:\n  pi: ${fakeConfigProfile()}\n`,
   );
   mkdirSync(join(session.dir, "state"));
   await Bun.write(
@@ -173,7 +167,7 @@ afterAll(async () => {
   await stopChrome();
   await dashboard?.stop();
   await session.stop();
-}, 30_000); // `herdr server stop` may wait up to 15 s
+}, 30_000);
 
 // ---------------------------------------------------------------------------
 // The keys

@@ -16,7 +16,7 @@ dev *args: install
 test *args: install
     bun test {{ args }}
 
-# Run the smoke test against a throwaway Herdr session.
+# Run the smoke test against fake agents as real units (test/fake-session.ts).
 # It runs without any HERDR_* variable, so nothing in it can reach Robert's session.
 smoke: install
     for v in $(env | grep -o '^HERDR_[A-Za-z0-9_]*'); do unset "$v"; done; bun test ./test/smoke.ts
@@ -37,8 +37,9 @@ smoke-machine: install
 dashboard-units: install
     bun test ./test/dashboard-units.ts
 
-# Press the pages' keys in headless Chrome, against throwaway Herdr sessions.
-# It runs every check in test/keys*.ts. Like smoke, it runs without any HERDR_* variable.
+# Press the pages' keys in headless Chrome, against fake agents as real units
+# (test/fake-session.ts), each file in a session and folders of its own. It runs
+# every check in test/keys*.ts. Like smoke, it runs without any HERDR_* variable.
 keys: install
     for v in $(env | grep -o '^HERDR_[A-Za-z0-9_]*'); do unset "$v"; done; bun test ./test/keys*.ts
 

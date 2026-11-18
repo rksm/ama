@@ -351,6 +351,7 @@ function liveStream(
       let closed = false;
       let agent = first;
       let session = sessionOf(first);
+      let place = transcriptPlace(first);
       let labels = store.labels(target.id, first.herdr);
       let agentLabels = store.agentLabels(target.id, first);
       // Ends what reading the current session started: the page read and the follower.
@@ -474,8 +475,9 @@ function liveStream(
         if (!updated) return;
         agent = updated;
         sendAgent(updated);
-        if (sessionOf(updated) !== session) {
+        if (transcriptPlace(updated) !== place) {
           session = sessionOf(updated);
+          place = transcriptPlace(updated);
           cursor = null;
           void read(null);
         }
@@ -514,6 +516,15 @@ function event(message: LiveMessage, id?: string): string {
 
 function sessionOf(agent: AgentView): string | null {
   return agent.herdr.agent_session?.value ?? null;
+}
+
+/**
+ * What finds the agent's transcript: its whole session, with the harness and
+ * the config folder. A runner's agent that continues a conversation names
+ * the folder of its profile only once its harness runs, under the same ID.
+ */
+function transcriptPlace(agent: AgentView): string {
+  return JSON.stringify(agent.herdr.agent_session ?? null);
 }
 
 /** The SSE ID after the entries that end at byte `end`. See liveStream. */

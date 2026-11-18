@@ -456,6 +456,29 @@ test("a new session stops the follower and starts over with its newest page", as
   ]);
 });
 
+test("a runner's agent that names its config folder later starts over with the page from there", async () => {
+  const { get, followers, store } = setup();
+  const next = events(await get("storm/w1:p1/live"));
+  await next();
+  await next();
+  // The same session, which the harness now names in its profile's folder.
+  const named = agent("w1:p1", "s1");
+  named.agent_session = {
+    ...named.agent_session,
+    configDir: "/profile",
+  } as HerdrAgent["agent_session"];
+  store.applySnapshot("local", snapshot([named]));
+  expect((await next())?.message.type).toBe("agent");
+  expect((await next())?.message).toMatchObject({
+    type: "page",
+    session: "s1",
+  });
+  expect(followers.map((f) => [f.session, f.stopped])).toEqual([
+    ["s1", true],
+    ["s1", false],
+  ]);
+});
+
 test("rollout changes resume the stream, and a replaced chain sends a fresh page", async () => {
   const { get, followers, store, pages } = setup();
   const codex: HerdrAgent = {

@@ -110,7 +110,12 @@ import { editLabels } from "./labels.ts";
 import * as markdown from "./markdown.ts";
 import { openPalette } from "./palette.ts";
 import { openResume, resumeCommand } from "./resume.ts";
-import { moveAgent, renameAgent, restartAgent } from "./runner-actions.ts";
+import {
+  moveAgent,
+  renameAgent,
+  restartAgent,
+  switchMode,
+} from "./runner-actions.ts";
 import { unrecorded } from "./sent.ts";
 import {
   refuseFrame,
@@ -701,8 +706,6 @@ const terminal = terminalBlock(
   async (source) =>
     (await getJson<{ text: string }>(api(`screen?source=${source}`))).text,
 );
-/** The switch's label, also after a read-only page removed it (openReadOnly). */
-const terminalSwitch = byId("show-terminal").closest("label");
 
 function updateTerminal(): void {
   terminal.update({
@@ -712,9 +715,9 @@ function updateTerminal(): void {
     pane: hasTerminal(),
   });
   // The label sets its own display, which would beat the hidden attribute.
-  if (terminalSwitch) {
-    terminalSwitch.style.display = hasTerminal() ? "" : "none";
-  }
+  // A read-only page has no switch (see openReadOnly).
+  const label = document.getElementById("show-terminal")?.closest("label");
+  if (label) label.style.display = hasTerminal() ? "" : "none";
 }
 
 /** The agent runs in a terminal of Herdr, as far as the page knows. A runner's agent does not. */
@@ -2149,7 +2152,10 @@ async function pickModel(): Promise<void> {
   }
   const { program, current, models } = answer;
   if (!models.length) return echo(`${program} lists no models`);
-  const now = models.findIndex((m) => m.model === current.model);
+  // A runner's record names the ID that its switch took.
+  const now = models.findIndex(
+    (m) => m.model === current.model || m.id === current.model,
+  );
   const entries = models.map((m, i) => {
     const name = m.id === m.model ? m.id : `${m.id} (${m.model})`;
     return {
@@ -2186,11 +2192,16 @@ async function switchModel(
   effort: string | null,
 ): Promise<void> {
   try {
-    const { commands } = await postJson<{ commands: string[] }>(api("model"), {
+    // A runner's agent switches through its runner, without commands.
+    const { commands } = await postJson<{ commands?: string[] }>(api("model"), {
       model: model.id,
       effort,
     });
-    echo(`Sent ${commands.join(" and ")}`);
+    echo(
+      commands
+        ? `Sent ${commands.join(" and ")}`
+        : `Switched to ${model.id}${effort ? ` with ${effort}` : ""}`,
+    );
   } catch (err) {
     notice(`Switching the model failed: ${errorText(err)}`);
   }
@@ -2571,6 +2582,10 @@ const RUN: Run<typeof CONVERSATION> = {
   "rename-agent": () =>
     withLiveAgent("renames", (a) => renameAgent(machine, a)),
   "move-agent": () => withLiveAgent("moves", (a) => moveAgent(machine, a)),
+  "permission-mode": () =>
+    withLiveAgent("switches the permission mode of", (a) =>
+      switchMode(machine, a),
+    ),
   close: () => closeAgent("close"),
   "close-and-cleanup": () => closeAgent("cleanup"),
   send: () => agentPanel.send(),

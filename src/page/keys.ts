@@ -436,6 +436,13 @@ export const MOVE_AGENT = {
   keys: [],
 } as const;
 
+/** Switch a runner's agent to another permission mode, in the palette. */
+export const PERMISSION_MODE = {
+  name: "permission-mode",
+  label: "Switch the agent's permission mode",
+  keys: [],
+} as const;
+
 /**
  * Opens the Recently closed page. The overview and the conversation page
  * bind it, without default keys: config.yaml's keys section can give it some.
@@ -800,6 +807,7 @@ export const OVERVIEW = [
       RESTART,
       RENAME_AGENT,
       MOVE_AGENT,
+      PERMISSION_MODE,
       { name: "rename-workspace", label: "Rename the workspace", keys: [] },
       {
         name: "move-workspace",
@@ -1091,6 +1099,7 @@ export const CONVERSATION = [
       RESTART,
       RENAME_AGENT,
       MOVE_AGENT,
+      PERMISSION_MODE,
       EDIT_LABELS,
       CLOSE,
       CLOSE_AND_CLEANUP,

@@ -623,7 +623,7 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
   }
 
   async function startTurn(prompt: Prompt): Promise<void> {
-    const command = COMMANDS.get(prompt.text.trim());
+    const command = CODEX_COMMANDS.get(prompt.text.trim());
     if (command) {
       compaction = "asked";
       await request(command, { threadId });
@@ -816,10 +816,11 @@ function answerText(question: Question, answer: Answer | undefined): string {
 }
 
 /**
- * The commands that the adapter takes at the start of a prompt, with the
- * app-server's call for each. Codex's protocol has no slash commands.
+ * The commands that the adapter takes as a prompt, with the app-server's
+ * call for each. Codex's protocol has no slash commands. The prompt box
+ * completes these alone of Codex's commands (programs.ts).
  */
-const COMMANDS = new Map([["/compact", "thread/compact/start"]]);
+export const CODEX_COMMANDS = new Map([["/compact", "thread/compact/start"]]);
 
 /** The tool call that an item of the thread runs, or null for other items. */
 // biome-ignore lint/suspicious/noExplicitAny: a ThreadItem of the app-server

@@ -3,6 +3,13 @@
 // its adapter is fake.ts. Run it with Bun:
 //
 //   bun fake-harness.ts [--conversation <id> | --fork <id>]
+//                       [--agent <harness> --config-dir <dir>]
+//
+// With --agent and --config-dir, its conversation names that harness and
+// config folder, so a check can give a fake agent a transcript that it wrote.
+// It writes each prompt that it gets to stderr as "got: <text>", and each
+// of its images as "got image: <path>", which the runner's log keeps, as a
+// Herdr stand-in echoed it on its screen.
 //
 // A prompt's text is its script, one step per line or per ";":
 //
@@ -23,6 +30,8 @@ const { values } = parseArgs({
   options: {
     conversation: { type: "string" },
     fork: { type: "string" },
+    agent: { type: "string" },
+    "config-dir": { type: "string" },
   },
 });
 
@@ -40,6 +49,8 @@ function send(line: object): void {
 send({
   type: "ready",
   conversation: values.conversation ?? crypto.randomUUID(),
+  agent: values.agent ?? "fake",
+  configDir: values["config-dir"] ?? "",
 });
 
 async function runTurn(steps: string[]): Promise<void> {
@@ -106,6 +117,11 @@ const stepsOf = (text: string) =>
 for await (const line of console) {
   if (!line.trim()) continue;
   const message = JSON.parse(line);
+  if (message.type === "prompt" || message.type === "steer") {
+    console.error(`got: ${message.text}`);
+    for (const image of message.images ?? [])
+      console.error(`got image: ${image}`);
+  }
   if (message.type === "prompt") {
     void runTurn(stepsOf(message.text));
   } else if (message.type === "steer") {

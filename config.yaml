@@ -367,6 +367,7 @@ keys:
     restart: []
     rename-agent: []
     move-agent: []
+    permission-mode: []
     copy-pane: [w p]
     copy-session: [w s]
     copy-folder: [w d]
