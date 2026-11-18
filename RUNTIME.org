@@ -477,6 +477,8 @@ Only the runner writes the record. It writes to a temporary file and renames it,
 
 A closed agent's record does not change until a runner opens it again. The import of [[*Phase 7: the cutover]] writes records for agents that never had a runner.
 
+An agent's ID and a session's name are at most 32 lowercase letters, digits, and hyphens, and start with a letter or a digit. So they work as file names on macOS, and a socket's path stays short. The state folder is =~/.local/state/all-my-agents=, or ~AMA_STATE_DIR~. The socket folder is =$XDG_RUNTIME_DIR/ama=, or ~AMA_RUNTIME_DIR~. Times in a record are milliseconds since 1970.
+
 The folder also holds the runner's log and the files of the agent's prompts. A workspace is =workspaces/<id>.json= with its name, its folder, and a number for its place in the order. A move gives a workspace a number between its new neighbors, so each change writes one file, and no lock is needed.
 
 ** The runner
@@ -699,7 +701,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
 - New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
 
-* Steps [8/68]
+* Steps [10/68]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -802,28 +804,28 @@ Each experiment runs in a scratch folder with copied configs and its own session
 - [X] See what it does with an =.envrc= that is not allowed, and how the runner can tell.
 - [X] Check that a variable of the profile wins over the same one of the =.envrc=.
 
-** Phase 1: the machine layer, with the fake harness [0/8]
+** Phase 1: the machine layer, with the fake harness [2/8]
 
 After this phase, ~ama agent~ runs fake agents that survive everything an agent must survive.
 
-*** TODO S1.1 Names and paths [0/3]
+*** DONE S1.1 Names and paths [3/3]
 - Needs: E5
-- Who:
-- Result:
+- Who: Claude worker cl-s11, 2026-11-18
+- Result: bbde3e4. ~ama~ is a link to ~herdr-dashboard~ in =dist/= and in the Nix package, and ~nix flake check~ runs it. =src/runner/paths.ts= holds the session's folders and the name checks.
 - Features: F94
-- [ ] The build makes the executable ~ama~ next to ~herdr-dashboard~ (=nix/package.nix=, =justfile=).
-- [ ] One module holds the session folder under the state folder, the socket folder under the runtime folder, and the checks of a session name and of an agent ID.
-- [ ] ~AMA_STATE_DIR~ and ~AMA_RUNTIME_DIR~ move both folders, for tests.
+- [X] The build makes the executable ~ama~ next to ~herdr-dashboard~ (=nix/package.nix=, =justfile=).
+- [X] One module holds the session folder under the state folder, the socket folder under the runtime folder, and the checks of a session name and of an agent ID.
+- [X] ~AMA_STATE_DIR~ and ~AMA_RUNTIME_DIR~ move both folders, for tests.
 
-*** TODO S1.2 The record [0/4]
+*** DONE S1.2 The record [4/4]
 - Needs: S1.1
-- Who:
-- Result:
+- Who: Claude worker cl-s11, 2026-11-18
+- Result: e436487. =src/runner/record.ts= holds the record's types, a synced write through a temporary file and a rename, and a read that checks the known fields and leaves the others unread.
 - Features: F11, F13
-- [ ] The types of the record and of a workspace, with ~proto~, ~rev~, and ~seq~.
-- [ ] A write through a temporary file and a rename.
-- [ ] A read that ignores unknown fields and reports a record that it cannot use.
-- [ ] Unit tests, among them a record from a newer version.
+- [X] The types of the record and of a workspace, with ~proto~, ~rev~, and ~seq~.
+- [X] A write through a temporary file and a rename.
+- [X] A read that ignores unknown fields and reports a record that it cannot use.
+- [X] Unit tests, among them a record from a newer version.
 
 *** TODO S1.3 The runner [0/6]
 - Needs: S1.2
@@ -874,7 +876,7 @@ After this phase, ~ama agent~ runs fake agents that survive everything an agent 
 - Who:
 - Result:
 - Features: F4, F16
-- [ ] ~ama agent watch~ prints the snapshot and then each change of an agent or a workspace, without the profile's environment values. ~--once~ and ~ama agent list~.
+- [ ] ~ama agent watch~ prints the snapshot and then each change of an agent or a workspace, without the profile's environment values. A workspace file has no ~rev~, so the watch compares its content. ~--once~ and ~ama agent list~.
 - [ ] It shows an open record whose socket refuses and whose unit is not active as closed, and writes nothing.
 - [ ] It ends when its input closes, so none stays behind after an SSH connection.
 - [ ] ~ama agent closed~.
@@ -1371,7 +1373,7 @@ This phase runs with the fake harness, so it needs no adapter.
 
 * Open points
 
-- The default session name for a machine without ~--session~.
+- The default session name for a machine without ~--session~. The worker of S1.1 suggests ~default~.
 - How long a closed agent's folder stays. Today's closed list keeps 365 days.
 - Whether the GitHub repo gets the new name (S7.5).
 - Whether "close" should also close an agent's sub-agents, now that the parent is a field.
@@ -1381,6 +1383,7 @@ This phase runs with the fake harness, so it needs no adapter.
 
 * Log
 
+- [2026-11-18 Wed] :: S1.1 and S1.2 are done: the ~ama~ executable, the folders, and the record.
 - [2026-11-18 Wed] :: E2 is done. Claude's questions and plan approvals reach the runner in the mode that asks nothing.
 - [2026-11-18 Wed] :: E9 is done. Phase 1 started with S1.1 and S1.2.
 - [2026-11-18 Wed] :: E3 and E8 are done. The parsers read SDK conversations, and forty runners need about 0.8 GB.
