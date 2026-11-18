@@ -224,3 +224,19 @@ test("the row of an agent whose runner is older than the dashboard offers Restar
     "Its runner is too old for an action.",
   );
 });
+
+test("a dashboard that learns of a close after its restart keeps the agent's silence for a resume", () => {
+  const store = storeWith([record("a1", { seq: 3 })]);
+  const view = store.agent("box", "a1");
+  if (!view) throw new Error("no agent");
+  store.silence("box a1", view);
+  const restarted = new Store(7, [{ id: "box", label: "box" }], store.saved());
+  // The close raised the record's count, as each close does.
+  const closed = record("a1", {
+    seq: 4,
+    activity: "closed",
+    closed: { at: 5, by: "request", reason: "", turn: false, call: null },
+  });
+  restarted.recordClosedRunner("box", agentOf(closed), "one");
+  expect(restarted.silenceOf("box a1")).toBeDefined();
+});

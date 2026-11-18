@@ -1009,9 +1009,14 @@ export class Store {
         ? stored
         : null;
     // Every change of the last activity or the status count builds a new
-    // view, so a silence ends here. Once over, it stays over.
+    // view, so a silence ends here. Once over, it stays over. A close also
+    // raises the count, but a resume carries the silence on (resume.ts).
     const silence = this.silences.get(key);
-    if (silence && !silenceHolds(silence, lastActivity, herdr)) {
+    if (
+      silence &&
+      !herdr.runner?.closed &&
+      !silenceHolds(silence, lastActivity, herdr)
+    ) {
       this.silences.delete(key);
     }
     // A question ends when the agent stops waiting.
