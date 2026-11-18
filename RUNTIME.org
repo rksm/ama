@@ -1471,6 +1471,7 @@ This phase runs with the fake harness, so it needs no adapter.
 
 * Log
 
+- [2026-11-18 Wed] :: The flaky tests have causes and fixes: a shared fake Codex log, parallel bun installs, a new-workspace race in dashboard-units, a glob over all nix shells, and Chrome temp folders that filled the disk. The reboot check's failure stays unproven.
 - [2026-11-18 Wed] :: A fresh worker reviewed the server, the pages, and the import, and found three medium and seven low bugs. All are fixed, each with a test but the page's list of sent prompts. The review is =docs/runtime/review-server.org=.
 - [2026-11-18 Wed] :: Phase 6 is done apart from S6.6, the test on agent-1, which waits for Robert. MCP forms and the divider for a cut-off turn are in.
 - [2026-11-18 Wed] :: The model and mode switch and the command completion are done. No route calls Herdr for a runner agent anymore.
