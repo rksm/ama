@@ -140,7 +140,9 @@ export function addText(draft: string, text: string): string {
 /**
  * The text without the marks of its attachments: placeholders, and words
  * that are absolute paths of images or of files in the attachments' folder,
- * as Pi records images and every agent records files.
+ * as Pi records images and every agent records files. A runner agent's
+ * files lie in its own folder instead, under files/<UUID>/ (`ama agent
+ * save`).
  */
 function withoutMarks(text: string): string {
   const words = splitPlaceholders(text)
@@ -151,7 +153,8 @@ function withoutMarks(text: string): string {
     .filter(
       (word) =>
         !/^\/\S*\.(png|jpe?g|gif|webp)$/i.test(word) &&
-        !(word.startsWith("/") && word.includes(`/${FOLDER}-`)),
+        !(word.startsWith("/") && word.includes(`/${FOLDER}-`)) &&
+        !/^\/\S*\/agents\/[^/]+\/files\/[0-9a-f-]{36}\//.test(word),
     )
     .join(" ")
     .trim();

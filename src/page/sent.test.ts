@@ -290,6 +290,10 @@ test("a prompt with files takes away its sent prompt, with the files' paths in t
   const recorded =
     "Read /tmp/herdr-dashboard-files-1000/0a1b2c3d4e5f6a7b/report.pdf and [Image #6]";
   expect(unrecorded([mine], [prompt(recorded)])).toEqual([]);
+  // A runner agent keeps the files in its own folder.
+  const runner =
+    "Read /home/sample/.local/state/all-my-agents/sessions/main/agents/3ec298e5d25a/files/dcd39b67-a868-4c8f-aa2e-e37a9caa137f/report.pdf and [Image #6]";
+  expect(unrecorded([mine], [prompt(runner)])).toEqual([]);
   // A path elsewhere is a word of the prompt.
   const other = "Read /home/sample/report.pdf and [Image #6]";
   expect(unrecorded([mine], [prompt(other)])).toEqual([mine]);
