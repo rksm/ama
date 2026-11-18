@@ -884,13 +884,14 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   await press("RET");
   await untilValue("b b a");
   // As in Emacs, M-y after a pick lists the kills again, and so does M-y
-  // after another command.
+  // after other keys.
   await press("M-y");
   await until(`document.getElementById("palette").open`);
   await press("C-g");
   await press("C-y");
   await untilValue("b b aa");
-  await press("C-e");
+  await type("x");
+  await press("Backspace");
   await press("M-y");
   await until(`document.getElementById("palette").open`);
   await press("C-g");

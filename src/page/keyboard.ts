@@ -1012,10 +1012,12 @@ async function readClipboard(): Promise<File[]> {
 }
 
 /**
- * Counts the commands that keys ran, so that M-y knows whether a yank came
- * right before it, as Emacs's last-command does.
+ * Counts the commands: the keys, also typed characters, but not a key that
+ * starts a sequence, and the clicks. So M-y knows whether a yank came right
+ * before it, as Emacs's last-command does.
  */
 let commandCount = 0;
+document.addEventListener("pointerdown", () => commandCount++, true);
 
 /**
  * The last yank: its field, the text that it inserted before the cursor,
@@ -1953,6 +1955,7 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
         chordCommand(table, last.name, name, where);
       if (command && takeBack(last)) {
         e.preventDefault();
+        commandCount++;
         run[command]?.(false);
         return;
       }
@@ -1995,12 +1998,12 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
       if (control && ["RET", "SPC", "TAB", "S-TAB"].includes(name)) return;
     }
     const found = lookup(table, pending, name, where);
+    if (found.type !== "prefix") commandCount++;
     if (found.type === "unbound") return;
     const keys = [...pending, name];
     pending = found.type === "prefix" ? keys : [];
     if (found.type === "run") {
       echo("");
-      commandCount++;
       const passed = run[found.command]?.(found.arg) === PASS;
       // The keys before the last of a sequence went to the page, so only a
       // single key passes.
