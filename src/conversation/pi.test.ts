@@ -43,6 +43,7 @@ test("a prompt with an image", () => {
         },
       ],
       time: time(7),
+      id: "a0000007",
     },
   ]);
 });
@@ -135,6 +136,7 @@ test("a skill call shows as /skill:, with the skill text as context", () => {
       absorbed: false,
       images: [],
       time: time(15),
+      id: "a0000015",
     },
     {
       kind: "context",
@@ -218,6 +220,7 @@ test("a prompt on another branch keeps its text", () => {
     absorbed: false,
     images: [],
     time: time(22),
+    id: "a0000022",
   };
   expect(piItems(lines[21], undefined)).toEqual([prompt]);
 });
@@ -239,6 +242,7 @@ test("a branch summary keeps its text after the rewind", () => {
       absorbed: false,
       images: [],
       time: time(24),
+      id: "a0000024",
     },
   ]);
 });

@@ -1302,6 +1302,45 @@ test("Codex reads and follows a three-file chain with stable offsets", async () 
   }
 }, 15_000);
 
+test("a Codex fork reads its source thread up to the fork, without a rewind or the source's later turns", async () => {
+  const source = "44444444-4444-4444-8444-444444444444";
+  const forked = "55555555-5555-4555-8555-555555555555";
+  const dir = join(home, ".codex/sessions/2026/11/06");
+  await mkdir(dir, { recursive: true });
+  const message = (message: string) =>
+    json({ type: "event_msg", payload: { type: "user_message", message } });
+  const old = await transcript(
+    join(dir, `rollout-2026-11-06T00-00-00-${source}.jsonl`),
+    [
+      json({ type: "session_meta", payload: { id: source } }),
+      message("Before the fork"),
+      message("The source's later turn"),
+    ],
+  );
+  const fork = await transcript(
+    join(dir, `rollout-2026-11-06T00-01-00-${forked}.jsonl`),
+    [
+      json({
+        type: "session_meta",
+        payload: {
+          id: forked,
+          history_base: { thread_id: source, end_byte_offset: old.offsets[2] },
+        },
+      }),
+      message("In the fork"),
+    ],
+  );
+  const agent: Agent = {
+    agent_session: { agent: "codex", kind: "id", value: forked },
+  };
+  const page = await newestPage(agent, machine);
+  expect(page?.end).toBe((old.offsets[2] ?? 0) + fork.end);
+  expect(page?.entries.filter((e) => e.kind === "rewind")).toEqual([]);
+  expect(
+    page?.entries.filter((e) => e.kind === "prompt").map((e) => e.text),
+  ).toEqual(["Before the fork", "In the fork"]);
+});
+
 test("a Pi model's window comes from the catalog in Pi's agent folder", async () => {
   const agentDir = join(home, "pi-agent");
   await mkdir(join(agentDir, "sessions", "--tmp--"), { recursive: true });

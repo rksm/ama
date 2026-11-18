@@ -126,7 +126,7 @@ function messageItems(m: Message, id: string, time: string | null): Item[] {
         text = `/skill:${skill[1]} ${text.slice(skill[0].length)}`.trim();
       const items: Item[] = [];
       if (text.trim() || images.length > 0) {
-        items.push({ kind: "prompt", text, absorbed: false, images, time });
+        items.push({ kind: "prompt", text, absorbed: false, images, time, id });
       }
       if (skill) {
         items.push({

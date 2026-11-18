@@ -18,6 +18,11 @@ export type Item = { time: string | null } & (
       absorbed: boolean;
       images: Image[];
       imageLine?: ImageLine;
+      /**
+       * The harness's own ID of the prompt, which a runner's rewind names:
+       * Claude's line uuid, Codex's turn ID, or Pi's entry ID.
+       */
+      id?: string;
     }
   /** Markdown. `final` is false for a progress note, such as Codex's commentary. */
   | { kind: "reply"; text: string; final: boolean }

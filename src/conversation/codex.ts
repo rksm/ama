@@ -54,6 +54,8 @@ type Line = {
 /** The payload fields that the parser reads, of all line types. */
 type Payload = {
   type?: string;
+  /** The turn of an item_completed line. */
+  turn_id?: string;
   /** A user_message, agent_message, or compacted line's text. */
   message?: string;
   /** A user_message's images, as data URLs. */
@@ -211,8 +213,14 @@ function eventItems(
   time: Time,
 ): Item[] {
   switch (p.type) {
-    case "item_completed":
-      return p.item ? turnItems(p.item, previous, time) : [];
+    case "item_completed": {
+      const items = p.item ? turnItems(p.item, previous, time) : [];
+      // A runner's rewind names a prompt by its turn (src/runner/codex.ts).
+      for (const item of items) {
+        if (item.kind === "prompt" && p.turn_id) item.id = p.turn_id;
+      }
+      return items;
+    }
     // The legacy events of prompts, replies, and reasoning. The response
     // items next to them carry injected context too.
     case "user_message": {
