@@ -95,23 +95,26 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
   }
 
   /**
-   * Sends a prompt without waiting for its response: the prompt that runs an
+   * Sends a prompt. Pi answers a plain prompt at once, so its refusal fails
+   * the call, and the runner keeps the prompt. The prompt that runs an
    * extension command answers only when the command ends, also after its
    * dialogs, and the runner answers a dialog only after this call returns.
-   * The response comes to onPromptResponse.
+   * So the call does not wait for that response, which comes to
+   * onPromptResponse.
    */
   async function sendPrompt(prompt: Prompt, behavior: "followUp" | "steer") {
-    const images = await Promise.all(prompt.images.map(readImage));
-    const id = `prompt-${++count}`;
-    await write({
-      id,
-      type: "prompt",
+    const fields = {
       message: prompt.text,
-      images,
+      images: await Promise.all(prompt.images.map(readImage)),
       // During a run Pi refuses a prompt without it. On an idle Pi either
       // one starts a run.
       streamingBehavior: behavior,
-    });
+    };
+    if (prompt.text.startsWith("/")) {
+      await write({ id: `prompt-${++count}`, type: "prompt", ...fields });
+    } else {
+      await call("prompt", fields);
+    }
   }
 
   function onPromptResponse(line: Line) {

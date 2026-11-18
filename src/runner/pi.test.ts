@@ -250,8 +250,18 @@ test("a Pi that ends before it answers fails the start", async () => {
   ).rejects.toThrow("pi did not start (exit code 1");
 });
 
-test("a refused prompt leaves a note and the agent idle", async () => {
+test("a refused prompt fails, and a refused command leaves a note and the agent idle", async () => {
   const recording = join(root, "refused.jsonl");
+  const refused = (id: string) => ({
+    dir: "out",
+    msg: {
+      id,
+      type: "response",
+      command: "prompt",
+      success: false,
+      error: "no model",
+    },
+  });
   await writeFile(
     recording,
     [
@@ -259,24 +269,22 @@ test("a refused prompt leaves a note and the agent idle", async () => {
       out({ id: "1", command: "get_state", data: { sessionFile: "/s.jsonl" } }),
       { dir: "in", msg: { id: "2", type: "get_session_stats" } },
       out({ id: "2", command: "get_session_stats", data: {} }),
-      { dir: "in", msg: { id: "p", type: "prompt" } },
-      {
-        dir: "out",
-        msg: {
-          id: "p",
-          type: "response",
-          command: "prompt",
-          success: false,
-          error: "no model",
-        },
-      },
+      { dir: "in", msg: { id: "p1", type: "prompt" } },
+      refused("p1"),
+      { dir: "in", msg: { id: "p2", type: "prompt" } },
+      refused("p2"),
     ]
       .map((line) => JSON.stringify(line))
       .join("\n"),
   );
   const pi = await start(recording);
   await pi.next("activity");
-  await pi.adapter.prompt({ text: "hi", images: [] });
+  // A plain prompt's answer comes at once, so the runner keeps the prompt.
+  await expect(pi.adapter.prompt({ text: "hi", images: [] })).rejects.toThrow(
+    "pi: no model",
+  );
+  // An extension command's answer comes only when the command ends.
+  await pi.adapter.prompt({ text: "/command", images: [] });
   expect(await pi.next("note")).toEqual({
     type: "note",
     text: "Pi refused a prompt: no model",
@@ -470,8 +478,10 @@ test("a dialog without a pick, Pi's queue at an interrupt, and a rewind that Pi 
       dialog("d2", "confirm"),
       { dir: "in", msg: { type: "extension_ui_response" } },
       { dir: "in", msg: { id: "p", type: "prompt" } },
+      out({ id: "p", command: "prompt" }),
       { dir: "out", msg: { type: "agent_start" } },
       { dir: "in", msg: { id: "p2", type: "prompt" } },
+      out({ id: "p2", command: "prompt" }),
       { dir: "in", msg: { id: "3", type: "clear_queue" } },
       out({ id: "3", command: "clear_queue", data: { steering: ["also"] } }),
       { dir: "in", msg: { id: "4", type: "abort" } },
