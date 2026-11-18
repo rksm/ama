@@ -780,6 +780,8 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
 
   await type("second");
   await press("C-RET");
+  // The runner can get the prompt before the page empties the box.
+  await until(`document.querySelector("${PROMPT}").value === ""`);
   await waitFor(
     async () => (await screen(pane.idle)).includes("got: second"),
     "the second prompt",
