@@ -9,6 +9,11 @@
 // cleanup sends "/cleanup" as a prompt, and cleanup.ts closes the agent
 // once Codex finds the cleanup done.
 //
+// Restart stops the runner, also one that hangs, and resumes the agent with
+// the current code (resume.ts). The row offers it once the runner refused a
+// request as unknown, since it is older than the dashboard, or did not
+// answer (RUNTIME.org, "Versions").
+//
 // A request that changes something carries an ID and the time it was made,
 // and the runner runs it once per ID. The page makes them for a prompt and
 // a stop and keeps them for its retry, so a retry after a broken connection
@@ -24,6 +29,7 @@ import type { Cleaner } from "./cleanup.ts";
 import type { MachineClient, RunnerAnswer } from "./machine.ts";
 import { promptParts, readPrompt } from "./prompt.ts";
 import { codexOptions, SUMMARIES_OFF } from "./refresh.ts";
+import { reopenRunner } from "./resume.ts";
 import type { Store } from "./state.ts";
 
 const ACTIONS = new Set([
@@ -35,6 +41,7 @@ const ACTIONS = new Set([
   "unread",
   "close",
   "cleanup",
+  "restart",
 ]);
 
 /**
@@ -50,6 +57,7 @@ export async function runnerRoute(
   targets: Target[],
   machines: Map<string, MachineClient>,
   cleaner: Cleaner,
+  save: () => void,
 ): Promise<Response | null> {
   const found = findAgent(path, store, targets);
   const runner = found?.agent.herdr.runner;
@@ -77,7 +85,9 @@ export async function runnerRoute(
   if (!machine) return errorResponse(502, "the machine has no client");
   const { pane } = path;
   const call = (request: Record<string, unknown>) =>
-    callRunner(machine, pane, request);
+    callRunner(machine, pane, request, (reason) =>
+      store.offerRestart(found.target.id, found.agent.herdr, reason),
+    );
   const body = await req.json().catch(() => ({}));
   // The page's ID and time of a prompt or a stop, unless it sent none.
   const made = {
@@ -149,6 +159,17 @@ export async function runnerRoute(
       return call({ type: "read", turns: body.turns });
     case "close":
       return call({ type: "close" });
+    case "restart":
+      // The stop waits up to 5 s, and the harness's start longer.
+      server.timeout(req, 0);
+      return reopenRunner(
+        "restart",
+        found.agent.herdr,
+        found.target,
+        machine,
+        store,
+        save,
+      );
     case "cleanup": {
       if (!codexOptions(store)) return errorResponse(409, SUMMARIES_OFF);
       if (!cleaner.watch(found.target, found.agent)) {
@@ -179,12 +200,14 @@ export async function runnerRoute(
 /**
  * Sends the request, with an ID and its time unless it has them, and
  * answers with the runner's answer: 400 for a bad request, 409 for another
- * refusal, and 502 when the machine did not answer.
+ * refusal, and 502 when the machine did not answer. A runner that is too
+ * old for the request, or that did not answer, gets `offerRestart`'s offer.
  */
 async function callRunner(
   machine: MachineClient,
   id: string,
   request: Record<string, unknown>,
+  offerRestart: (reason: string) => void,
 ): Promise<Response> {
   let answer: RunnerAnswer;
   try {
@@ -194,9 +217,17 @@ async function callRunner(
       ...request,
     });
   } catch (err) {
-    return errorResponse(502, message(err));
+    offerRestart("Its runner did not answer.");
+    return errorResponse(502, `${message(err)}\n\n${RESTART_HINT}`);
   }
   if (answer.ok) return Response.json(answer);
+  if (answer.error === "unknown_request") {
+    offerRestart("Its runner is too old for an action.");
+    return errorResponse(
+      409,
+      `The agent's runner is older than this action. ${RESTART_HINT}`,
+    );
+  }
   // The first answer of any dashboard wins, and the harness can take a
   // request back.
   const text =
@@ -205,6 +236,9 @@ async function callRunner(
       : `${answer.message ?? answer.error}`;
   return errorResponse(answer.error === "bad_request" ? 400 : 409, text);
 }
+
+const RESTART_HINT =
+  "Restart the agent, with restart in the palette, to run it with the current code.";
 
 function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);

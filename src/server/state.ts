@@ -150,6 +150,8 @@ export interface AgentView {
   tasks: Tasks | null;
   /** A pending close-and-cleanup. */
   cleanup: Cleanup | null;
+  /** Why the row offers Restart: the agent's runner was too old for an action, or did not answer. */
+  restart: string | null;
   /** The agent did something after its summary ran. */
   outdated: boolean;
   progress: Progress | null;
@@ -210,15 +212,20 @@ export function isOutdated(
 
 /**
  * BRIEF.org: a silence holds until the agent does something after it: a
- * newer last activity or, as for isOutdated, a different status count.
+ * newer last activity or, as for isOutdated, a different status count. A
+ * runner's count only grows, so a lower one is an older state, such as the
+ * record before a resume that carried the silence (carrySilence).
  */
 function silenceHolds(
   silence: Silence,
   lastActivity: number | null,
-  stateChangeSeq: number,
+  agent: HerdrAgent,
 ): boolean {
+  const seq = agent.state_change_seq;
   return (
-    stateChangeSeq === silence.stateChangeSeq &&
+    (agent.runner
+      ? seq <= silence.stateChangeSeq
+      : seq === silence.stateChangeSeq) &&
     (lastActivity === null || lastActivity <= silence.at)
   );
 }
@@ -314,6 +321,11 @@ export class Store {
   /** Runs and failures, by summary key or line key. */
   private readonly progress = new Map<string, Progress>();
   private readonly errors = new Map<string, string>();
+  /** Why a runner's agent needs a restart, by summary key, for the runner of the process `pid`. requests.ts sets them. */
+  private readonly restarts = new Map<
+    string,
+    { reason: string; pid: number }
+  >();
 
   constructor(
     readonly staleDays: number,
@@ -490,6 +502,37 @@ export class Store {
   setManualStatus(key: string, status: ManualStatus): void {
     this.manualStatuses.set(key, status);
     this.silences.delete(key);
+    this.rebuild(key);
+  }
+
+  /**
+   * Offers Restart on the row of the runner's agent, for its runner of now.
+   * A runner of another process, as after any restart, has no offer.
+   */
+  offerRestart(targetId: string, agent: HerdrAgent, reason: string): void {
+    const pid = agent.runner?.run?.pid;
+    if (pid === undefined) return;
+    const key = summaryKey(targetId, agent);
+    this.restarts.set(key, { reason, pid });
+    this.rebuild(key);
+  }
+
+  private restartOffer(key: string, herdr: HerdrAgent): string | null {
+    const offer = this.restarts.get(key);
+    return offer && offer.pid === herdr.runner?.run?.pid ? offer.reason : null;
+  }
+
+  /**
+   * The agent's silence, which a resume carries over (resume.ts): the
+   * runner's new status count would end it.
+   */
+  silenceOf(key: string): Silence | undefined {
+    return this.silences.get(key);
+  }
+
+  /** Puts back a silence that a resume carried, at the resumed agent's status count. */
+  carrySilence(key: string, silence: Silence, stateChangeSeq: number): void {
+    this.silences.set(key, { ...silence, stateChangeSeq });
     this.rebuild(key);
   }
 
@@ -937,10 +980,7 @@ export class Store {
     // Every change of the last activity or the status count builds a new
     // view, so a silence ends here. Once over, it stays over.
     const silence = this.silences.get(key);
-    if (
-      silence &&
-      !silenceHolds(silence, lastActivity, herdr.state_change_seq)
-    ) {
+    if (silence && !silenceHolds(silence, lastActivity, herdr)) {
       this.silences.delete(key);
     }
     // A question ends when the agent stops waiting.
@@ -974,6 +1014,7 @@ export class Store {
           }),
       tasks: this.tasks.get(key) ?? null,
       cleanup: this.cleanups.get(key) ?? null,
+      restart: this.restartOffer(key, herdr),
       outdated: isOutdated(summary, lastActivity, herdr.state_change_seq),
       progress: this.progress.get(key) ?? null,
       error: this.errors.get(key) ?? null,

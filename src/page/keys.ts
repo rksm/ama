@@ -409,6 +409,17 @@ export const FORK = {
 } as const;
 
 /**
+ * Restarts the runner of a runner's agent with the current code, also one
+ * that hangs (runner-actions.ts). The overview and the conversation page
+ * bind it, without default keys.
+ */
+export const RESTART = {
+  name: "restart",
+  label: "Restart the agent's runner with the current code",
+  keys: [],
+} as const;
+
+/**
  * Opens the Recently closed page. The overview and the conversation page
  * bind it, without default keys: config.yaml's keys section can give it some.
  */
@@ -769,6 +780,7 @@ export const OVERVIEW = [
       STOP,
       RESUME,
       FORK,
+      RESTART,
       { name: "copy-pane", label: "Copy the pane ID", keys: ["w p"] },
       { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
       {
@@ -1046,6 +1058,7 @@ export const CONVERSATION = [
       },
       RESUME,
       FORK,
+      RESTART,
       EDIT_LABELS,
       CLOSE,
       CLOSE_AND_CLEANUP,
@@ -1138,6 +1151,11 @@ export const CLOSED = [
       { name: "refresh", label: "Refresh the agent's summary", keys: ["r"] },
       { name: "resume", label: "Resume the agent in Herdr", keys: ["R"] },
       { name: "copy-resume", label: "Copy the resume command", keys: ["w r"] },
+      {
+        name: "show-log",
+        label: "Show the end of the runner's log",
+        keys: [],
+      },
       {
         name: "copy-folder",
         label: "Copy the working directory",

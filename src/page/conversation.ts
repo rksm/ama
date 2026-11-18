@@ -110,6 +110,7 @@ import { editLabels } from "./labels.ts";
 import * as markdown from "./markdown.ts";
 import { openPalette } from "./palette.ts";
 import { openResume, resumeCommand } from "./resume.ts";
+import { restartAgent } from "./runner-actions.ts";
 import { unrecorded } from "./sent.ts";
 import {
   refuseFrame,
@@ -2493,6 +2494,11 @@ const RUN: Run<typeof CONVERSATION> = {
         message.tab,
         `In workspace "${message.workspace}" on ${message.machine}.`,
       );
+  },
+  restart: () => {
+    const agent = gone ? null : agentMessage?.agent;
+    if (readOnly || !agent) echo("Only a live agent's page restarts its agent");
+    else void restartAgent(machine, agent);
   },
   close: () => closeAgent("close"),
   "close-and-cleanup": () => closeAgent("cleanup"),

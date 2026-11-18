@@ -314,6 +314,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       targets,
       machines,
       cleaner,
+      save,
     );
   /** A start on a machine of runners, or null for the Herdr route (start.ts). */
   const start = (
@@ -539,7 +540,7 @@ export function serve(options: ServeOptions): Server<undefined> {
         openLink(req, store, opener, browser),
       "/api/closed": (req, server) =>
         checkHost(req, server.port, tailnet) ??
-        listClosed(req, closed, store, targets),
+        listClosed(req, closed, store, targets, machines),
       "/api/closed/:id": closedEntry,
       "/api/closed/:id/resume": (req, server) =>
         checkHost(req, server.port, tailnet) ??
@@ -553,6 +554,8 @@ export function serve(options: ServeOptions): Server<undefined> {
           targets,
           actions,
           conversations,
+          machines,
+          save,
         ),
       "/api/closed/:id/refresh": (req, server) =>
         checkHost(req, server.port, tailnet) ??
@@ -565,6 +568,7 @@ export function serve(options: ServeOptions): Server<undefined> {
           store,
           targets,
           refresher,
+          machines,
         ),
       "/api/closed/:id/:action": closedEntry,
     },

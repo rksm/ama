@@ -169,11 +169,7 @@ function rowHtml(e: ClosedAgentJson, now: number): string {
     : status;
   const id = `data-id="${esc(e.id)}"`;
   const resume = e.resumable
-    ? iconButton(
-        "resume",
-        "Resume the agent in Herdr",
-        `data-act="resume" ${id}`,
-      )
+    ? iconButton("resume", "Resume the agent", `data-act="resume" ${id}`)
     : "";
   const reopen = e.transcriptDeleted
     ? `<span class="muted">transcript deleted</span>`
@@ -286,13 +282,33 @@ async function resume(
     );
     const reply = await res.json().catch(() => undefined);
     if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
-    location.assign(reply.conversation);
+    // A runner's agent that closed again at once has no page.
+    if (reply.conversation) return location.assign(reply.conversation);
+    button.disabled = false;
+    echo("");
+    byId("notice").textContent =
+      "The agent closed again at once. Its runner's log says why.";
+    load(false);
   } catch (err) {
     button.disabled = false;
     echo("");
     byId("notice").textContent =
       `Could not resume the agent: ${err instanceof Error ? err.message : err}`;
   }
+}
+
+/** Shows the end of the log of the entry's runner above the list. */
+async function showLog(entry: ClosedAgentJson): Promise<void> {
+  const shown = byId("log");
+  try {
+    const res = await fetch(entry.log ?? "");
+    const reply = await res.json().catch(() => undefined);
+    if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
+    shown.textContent = `The end of the runner's log of ${entry.name ?? entry.tabLabel}:\n${reply.log}`;
+  } catch (err) {
+    shown.textContent = `Could not read the runner's log: ${err instanceof Error ? err.message : err}`;
+  }
+  shown.hidden = false;
 }
 
 /** The entries whose summary runs, so a second r waits for the first. */
@@ -478,6 +494,11 @@ const RUN: Run<typeof CLOSED> = {
       const button = buttonOf(e.id, "copy");
       if (button && e.resume) copy(e.resume, "resume command", button);
       else sayMissing(e, "resume command");
+    }),
+  "show-log": () =>
+    withEntry((e) => {
+      if (e.log) void showLog(e);
+      else echo("Only an agent of a runner has a log");
     }),
   "copy-folder": () =>
     withEntry((e) => {

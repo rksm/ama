@@ -364,6 +364,7 @@ keys:
     stop: [C-c C-k]
     resume: [R]
     fork: [F]
+    restart: []
     copy-pane: [w p]
     copy-session: [w s]
     copy-folder: [w d]
@@ -514,6 +515,7 @@ keys:
   # The Recently closed page at /closed.
   closed:
     copy-resume: [w r]
+    show-log: []
     conversation: [v, RET]
     forget: [k y]
     reload: [g]

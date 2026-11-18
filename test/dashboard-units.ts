@@ -507,3 +507,67 @@ test("the closed list holds the closed agents, also those that closed or went wh
   ]);
   expect((await listed("started"))[0]?.labels).toEqual(["mine"]);
 }, 60_000);
+
+test("Resume brings a closed agent back under its ID, with its labels and held prompts, and Restart starts a new runner", async () => {
+  const listed = async () =>
+    (await get<ClosedAgentsJson>("api/closed")).entries;
+  // A turn runs and a prompt waits behind it when the agent closes.
+  await start("again", "w1");
+  await ama(["agent", "prompt", "again", "work 60000"]);
+  await waitFor(
+    async () => (await status("again")) === "working",
+    "the working agent",
+  );
+  expect(
+    (
+      await post("api/agents/box/again/prompt", {
+        id: "held1",
+        at: Date.now(),
+        text: "after the turn",
+      })
+    ).status,
+  ).toBe(200);
+  expect(
+    (await post("api/agents/box/again/labels", { add: ["keep"] })).status,
+  ).toBe(200);
+  await ama(["agent", "close", "again"]);
+  await waitFor(
+    async () => (await listed()).some((e) => e.name === "agent again"),
+    "the closed entry",
+  );
+  const entry = (await listed()).find((e) => e.name === "agent again");
+  expect(entry).toMatchObject({ resumable: true, labels: ["keep"] });
+  const { log } = await get<{ log: string }>(entry?.log ?? "");
+  expect(log).toContain("starts the agent");
+
+  // Resume answers once the watch lists the agent again.
+  const resumed = await post(`api/closed/${entry?.id}/resume`, {});
+  expect(resumed.status).toBe(200);
+  expect(await resumed.json()).toEqual({
+    workspace: "w1",
+    pane: "again",
+    conversation: "/agents/box/again",
+  });
+  // The silence comes back too, but the fake writes no transcript, so the
+  // tracker takes a status change that the watch sees as activity, which
+  // ends it: requests.test.ts checks that a resume carries it.
+  const back = await agentView("again");
+  expect(back?.labels).toEqual(["keep"]);
+  // The old queue does not run: it is held, and Take out moves it.
+  expect(back?.herdr.runner?.queue).toMatchObject([
+    { id: "held1", text: "after the turn", held: true },
+  ]);
+  expect(back?.herdr.agent_status).toBe("idle");
+  expect((await listed()).some((e) => e.name === "agent again")).toBe(false);
+
+  // Restart runs the agent with a new runner.
+  const pid = back?.herdr.runner?.run?.pid;
+  expect((await post("api/agents/box/again/restart", {})).status).toBe(200);
+  await waitFor(
+    async () => (await agentView("again"))?.herdr.runner?.run?.pid !== pid,
+    "the new runner",
+  );
+  expect((await agentView("again"))?.labels).toEqual(["keep"]);
+  const taken = await post("api/agents/box/again/dequeue", { prompt: "held1" });
+  expect((await taken.json()).prompt).toMatchObject({ text: "after the turn" });
+}, 60_000);

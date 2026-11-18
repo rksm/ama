@@ -484,6 +484,7 @@ test("a runner's agent without a transcript gets no summary, and no pane read", 
     model: null,
     effort: null,
     context: null,
+    run: null,
   };
   const { ai, refresher, store } = setup([agent("w1:p1", { runner })]);
   ai.transcripts.set("w1:p1", {

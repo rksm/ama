@@ -98,6 +98,7 @@ import { editLabels, removeLabel, renameLabel } from "./labels.ts";
 import { moves } from "./motion.ts";
 import { openActions, openPalette, type PaletteEntry } from "./palette.ts";
 import { openResume, resumeCommand } from "./resume.ts";
+import { restartAgent } from "./runner-actions.ts";
 import {
   DEFAULT_PROMPT_HEIGHT,
   type MaxWidth,
@@ -400,6 +401,10 @@ function rowHtml(row: Row, group: string): string {
       ? `<span class="muted">—</span>`
       : `${when(row.date)}<br><span class="age">${age(row.date, Date.now())}</span>`;
   const ids = `data-id="${esc(`${row.target.id}/${herdr.pane_id}`)}" data-machine="${esc(row.target.id)}" data-pane="${esc(herdr.pane_id)}"`;
+  // A runner that was too old for an action, or did not answer.
+  const restart = row.agent.restart
+    ? `<div class="error">${esc(row.agent.restart)} <button type="button" class="button" data-act="restart" ${ids}>Restart</button></div>`
+    : "";
   const answerOrPrompt =
     herdr.agent_status === "blocked"
       ? "Answer this agent's question"
@@ -453,7 +458,7 @@ function rowHtml(row: Row, group: string): string {
     <td data-label="Pane" class="pane">${byWorkspace ? tab : ""}${copyButton("copy-pane", id, "Copy pane ID", herdr.pane_id, `<code>${esc(herdr.pane_id)}</code>`)} ${sessionRef}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}${byWorkspace ? folder : ""}</td>
     <td data-label="What it works on">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}</td>
     <td data-label="Last activity" class="when">${date}${stale ? `<span class="tag">stale</span>` : ""}</td>
-    <td data-label="State and next step" class="note">${asked}${runnerNote}${tasks}${note}${failed}</td>
+    <td data-label="State and next step" class="note">${asked}${runnerNote}${restart}${tasks}${note}${failed}</td>
     <td data-label="Actions" class="actions">${iconButton("focus", "Focus this agent in Herdr", `data-act="focus" ${ids}`)} ${iconButton("prompt", answerOrPrompt, `data-act="open" ${ids}`)} ${iconButton("silence", "Silence this agent until it does something", `data-act="silence" ${ids}`)} ${iconButton("power", "Close this agent", `data-act="close" ${ids}`)}</td>
   </tr>`;
 }
@@ -1091,6 +1096,10 @@ byId("rows").addEventListener("click", (e) => {
     return setStatus(agentUrl(machine, pane, "status"), "silenced");
   }
   if (action === "status") return aimStatusMenu(machine, pane);
+  if (action === "restart") {
+    const agent = targets.get(machine)?.agents.get(pane);
+    return agent && restartAgent(machine, agent);
+  }
   return focusAgent(machine, pane);
 });
 
@@ -1845,6 +1854,7 @@ const RUN: Run<typeof OVERVIEW> = {
     withAgent((r) =>
       resumeCommand(r.target.id, r.agent.herdr.pane_id, r.agent.herdr.agent),
     ),
+  restart: () => withAgent((r) => restartAgent(r.target.id, r.agent)),
   "close-and-cleanup": () =>
     withAgent((r) =>
       r.agent.cleanup

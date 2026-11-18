@@ -45,6 +45,7 @@ import type { Config } from "./config.ts";
 import { type ConversationReader, serveTranscript } from "./conversation.ts";
 import type { MachineClient } from "./machine.ts";
 import { type Refresher, SummariesOff } from "./refresh.ts";
+import { CONTINUED, continueClosed, listed, reopenRunner } from "./resume.ts";
 import { isManualStatus, isStoredSummary, isTime, loadJson } from "./saved.ts";
 import type { ManualStatus, Store, StoredSummary } from "./state.ts";
 
@@ -336,12 +337,31 @@ function sessionArgs(
   return { agent: session.agent, args: args[how](shellQuote(session.value)) };
 }
 
-/** A shell command that changes to the agent's directory and resumes its session, or null. */
+/** The variable that names each program's config folder, for a profile's own folder. */
+const CONFIG_VARIABLES: Record<string, string> = {
+  claude: "CLAUDE_CONFIG_DIR",
+  codex: "CODEX_HOME",
+  pi: "PI_CODING_AGENT_DIR",
+};
+
+/**
+ * A shell command that changes to the agent's directory and resumes its
+ * session, or null. A runner's agent names the config folder of its
+ * profile, where its conversation lives, as the terminal hand-off needs.
+ */
 export function resumeCommand(herdr: HerdrAgent): string | null {
   const resume = sessionArgs(herdr, "resume");
   if (!resume) return null;
-  const command = `${resume.agent} ${resume.args}`;
+  const configDir = herdr.runner && runnerConfigDir(herdr);
+  const variable = CONFIG_VARIABLES[resume.agent];
+  const command = `${configDir && variable ? `${variable}=${shellQuote(configDir)} ` : ""}${resume.agent} ${resume.args}`;
   return herdr.cwd ? `cd ${shellQuote(herdr.cwd)} && ${command}` : command;
+}
+
+/** The config folder that a runner's record names with its conversation, or "". */
+function runnerConfigDir(herdr: HerdrAgent): string {
+  const session = herdr.agent_session as { configDir?: unknown } | undefined;
+  return typeof session?.configDir === "string" ? session.configDir : "";
 }
 
 /**
@@ -421,7 +441,8 @@ export async function startListed(
  * The answer waits until Herdr lists the new agent, so that its conversation
  * page finds it: {workspace, pane, conversation}, with the page's path. The
  * entry stays; it leaves the list once Herdr reports the session again
- * (reopened). The caller has checked the request.
+ * (reopened). On a machine of runners, resume.ts resumes the agent, and
+ * the watch drops the entry. The caller has checked the request.
  */
 export async function resumeClosed(
   req: Request,
@@ -432,15 +453,22 @@ export async function resumeClosed(
   targets: Target[],
   client: ActionClient,
   reader: Pick<ConversationReader, "readModel">,
+  machines: Map<string, MachineClient>,
+  save: () => void,
 ): Promise<Response> {
   const entry = closed.find(id);
   if (!entry) return errorResponse(404, "no such closed agent");
   const target = targets.find((t) => t.id === entry.target);
   if (!target)
     return errorResponse(404, `the dashboard no longer lists ${entry.machine}`);
-  // lessismore: Herdr cannot resume a runner's agent. Revisit with S3.9 of RUNTIME.org.
-  if (entry.herdr.runner)
-    return errorResponse(409, "the dashboard cannot resume this agent yet");
+  const machine = machines.get(target.id);
+  if (machine) {
+    // ama agent start waits for direnv and the harness.
+    server.timeout(req, 0);
+    return entry.herdr.runner
+      ? reopenRunner("resume", entry.herdr, target, machine, store, save)
+      : continueClosed(entry, target, machine, store, reader);
+  }
   const { herdr, workspaceLabel, tabLabel } = entry;
   const line = sessionLine(herdr, store.getConfig().agentCommands, "resume");
   if (!line || !herdr.cwd)
@@ -487,6 +515,7 @@ export async function refreshClosed(
   store: Store,
   targets: Target[],
   refresher: Refresher,
+  machines: Map<string, MachineClient>,
 ): Promise<Response> {
   const entry = closed.find(id);
   if (!entry) return errorResponse(404, "no such closed agent");
@@ -515,29 +544,14 @@ export async function refreshClosed(
       errorMessage(err),
     );
   }
-  const [json] = await entriesJson([entry], store, targets, req.signal);
+  const [json] = await entriesJson(
+    [entry],
+    store,
+    targets,
+    req.signal,
+    machines,
+  );
   return Response.json(json);
-}
-
-/** Whether the store lists an agent in the pane within `ms`. */
-function listed(
-  store: Store,
-  targetId: string,
-  pane: string,
-  ms: number,
-): Promise<boolean> {
-  if (store.agent(targetId, pane)) return Promise.resolve(true);
-  return new Promise((resolve) => {
-    const done = (found: boolean) => {
-      clearTimeout(timer);
-      stop();
-      resolve(found);
-    };
-    const timer = setTimeout(() => done(false), ms);
-    const stop = store.listen(() => {
-      if (store.agent(targetId, pane)) done(true);
-    });
-  });
 }
 
 /**
@@ -588,6 +602,7 @@ export async function listClosed(
   closed: ClosedList,
   store: Store,
   targets: Target[],
+  machines: Map<string, MachineClient>,
 ): Promise<Response> {
   if (req.method !== "GET") return errorResponse(405, "use GET");
   const params = new URL(req.url).searchParams;
@@ -600,7 +615,13 @@ export async function listClosed(
   const page = closed.query(target, query.search, query.before);
   const answer: ClosedAgentsJson = {
     machines: targets.map((t) => t.label),
-    entries: await entriesJson(page.entries, store, targets, req.signal),
+    entries: await entriesJson(
+      page.entries,
+      store,
+      targets,
+      req.signal,
+      machines,
+    ),
     before: page.before && cursorText(page.before),
   };
   return Response.json(answer);
@@ -614,6 +635,7 @@ export async function listClosed(
  *   so that no dashboard lists it again
  * - GET conversation?before=<offset> and GET entry?at=<offset>: its
  *   transcript, as for a listed agent. Without `before`, the newest page.
+ * - GET log: the end of a runner's log, as {log}
  */
 export async function handleClosedRequest(
   req: Request,
@@ -646,19 +668,48 @@ export async function handleClosedRequest(
     closed.forget(id);
     return Response.json({ ok: true });
   }
+  if (action === "log") return runnerLog(req, id, closed, machines);
   if (action !== undefined && action !== "conversation" && action !== "entry")
     return errorResponse(404, "no such action");
   if (req.method !== "GET") return errorResponse(405, "use GET");
   const entry = closed.find(id);
   if (!entry) return errorResponse(404, "no such closed agent");
   if (action === undefined) {
-    const [json] = await entriesJson([entry], store, targets, req.signal);
+    const [json] = await entriesJson(
+      [entry],
+      store,
+      targets,
+      req.signal,
+      machines,
+    );
     return Response.json(json);
   }
   const target = targets.find((t) => t.id === entry.target);
   if (!target)
     return errorResponse(404, `the dashboard no longer lists ${entry.machine}`);
   return serveTranscript(req, action, entry.herdr, target.ssh, reader);
+}
+
+/** GET /api/closed/<id>/log: the end of the log of the agent's runner. */
+async function runnerLog(
+  req: Request,
+  id: string,
+  closed: ClosedList,
+  machines: Map<string, MachineClient>,
+): Promise<Response> {
+  if (req.method !== "GET") return errorResponse(405, "use GET");
+  const entry = closed.find(id);
+  if (!entry) return errorResponse(404, "no such closed agent");
+  const machine = machines.get(entry.target);
+  if (!entry.herdr.runner || !machine)
+    return errorResponse(409, "only an agent of a runner has a log");
+  try {
+    return Response.json({
+      log: await machine.run(["agent", "log", entry.herdr.pane_id]),
+    });
+  } catch (err) {
+    return errorResponse(502, errorMessage(err));
+  }
 }
 
 /**
@@ -671,6 +722,7 @@ async function entriesJson(
   store: Store,
   targets: Target[],
   request: AbortSignal,
+  machines: Map<string, MachineClient>,
 ): Promise<ClosedAgentJson[]> {
   const online = store
     .state()
@@ -712,8 +764,15 @@ async function entriesJson(
       resumable:
         !gone &&
         target !== undefined &&
-        !herdr.runner &&
-        sessionLine(herdr, store.getConfig().agentCommands, "resume") !== null,
+        (machines.has(target.id)
+          ? herdr.runner !== undefined ||
+            CONTINUED.includes(herdr.agent_session?.agent ?? "")
+          : sessionLine(herdr, store.getConfig().agentCommands, "resume") !==
+            null),
+      log:
+        herdr.runner && target && machines.has(target.id)
+          ? `/api/closed/${encodeURIComponent(e.id)}/log`
+          : null,
       // The conversation routes read only on a machine the dashboard lists.
       conversation:
         !gone && target && readsTranscript(herdr)
