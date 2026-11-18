@@ -44,9 +44,16 @@ export interface AgentRecord {
   readTurns: number;
   /** Grows with each change of the activity or the requests. */
   seq: number;
-  /** The prompts that wait for the turn's end. */
+  /**
+   * The prompts that wait for the turn's end, oldest first. A prompt enters
+   * the queue before the harness gets it, and leaves it once the harness took
+   * it, so a runner that dies in between loses no prompt.
+   */
   queue: QueuedPrompt[];
-  /** The newest requests that changed something, with their answers. */
+  /**
+   * The requests of the last ten minutes that changed something, with their
+   * answers, so that a repeat gets the first answer, also from a new runner.
+   */
   handled: HandledRequest[];
   context: { tokens: number; window: number } | null;
   /** What Robert should know, such as a request that the runner declined. */
@@ -119,10 +126,16 @@ export interface QueuedPrompt {
   text: string;
   /** The images' files in the agent's folder. */
   images: string[];
+  /**
+   * The prompt was queued before this runner started. The runner never sends
+   * it, and the page offers it for the prompt box.
+   */
+  held: boolean;
 }
 
 export interface HandledRequest {
   id: string;
+  /** When the request was made, by its maker's clock. */
   at: number;
   /** What the runner answered, so that a repeat gets the same answer. */
   answer: unknown;
@@ -252,6 +265,14 @@ const hasFields =
   (v) =>
     isObject(v) && Object.entries(checks).every(([k, check]) => check(v[k]));
 
+export const isConversation: (v: unknown) => v is Conversation = hasFields({
+  source: isText,
+  agent: isText,
+  kind: isOneOf(["id", "path"]),
+  value: isText,
+  configDir: isText,
+}) as (v: unknown) => v is Conversation;
+
 // One check per field, so that a new field cannot go without one.
 const CHECKS: Record<keyof AgentRecord, Check> = {
   proto: isCount,
@@ -273,15 +294,7 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
   model: orNull(isText),
   effort: orNull(isText),
   permissionMode: orNull(isText),
-  conversation: orNull(
-    hasFields({
-      source: isText,
-      agent: isText,
-      kind: isOneOf(["id", "path"]),
-      value: isText,
-      configDir: isText,
-    }),
-  ),
+  conversation: orNull(isConversation),
   activity: isOneOf(ACTIVITIES),
   requests: isList(
     hasFields({
@@ -298,7 +311,12 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
   readTurns: isCount,
   seq: isCount,
   queue: isList(
-    hasFields({ id: isText, text: isText, images: isList(isText) }),
+    hasFields({
+      id: isText,
+      text: isText,
+      images: isList(isText),
+      held: isFlag,
+    }),
   ),
   handled: isList(hasFields({ id: isText, at: isTime })),
   context: orNull(hasFields({ tokens: isNumber, window: isNumber })),

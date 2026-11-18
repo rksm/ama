@@ -720,7 +720,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
 - New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
 
-* Steps [13/69]
+* Steps [14/69]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -823,7 +823,7 @@ Each experiment runs in a scratch folder with copied configs and its own session
 - [X] See what it does with an =.envrc= that is not allowed, and how the runner can tell.
 - [X] Check that a variable of the profile wins over the same one of the =.envrc=.
 
-** Phase 1: the machine layer, with the fake harness [4/8]
+** Phase 1: the machine layer, with the fake harness [5/8]
 
 After this phase, ~ama agent~ runs fake agents that survive everything an agent must survive.
 
@@ -867,16 +867,16 @@ After this phase, ~ama agent~ runs fake agents that survive everything an agent 
 - [X] It asks each kind of request: a choice question, a permission, a plan approval, a form, and one of an unknown kind. It can take a request back.
 - [X] Its adapter, and unit tests of the runner with it.
 
-*** TODO S1.5 The queue and the order of requests [0/5]
+*** DONE S1.5 The queue and the order of requests [5/5]
 - Needs: S1.4
-- Who:
-- Result:
+- Who: Claude worker cl-s15, 2026-11-18
+- Result: the commit "Add the queue and the order of the runner's requests". Every request but ~get~ needs an ID and its time, and each takes only its own fields. A request's change and its answer go into one write of the record, so a repeat gets the first answer, also from a new runner. ~handled~ keeps the requests of the last ten minutes. A prompt enters the queue before the harness gets it and leaves it after, so a dead runner loses no prompt it accepted. A queued prompt from before the runner started gets the new field ~held~: the runner never sends it, and the page can offer it. The requests and the sends of the queue run in one order, so an interrupt's emptied queue cannot be sent by the turn's end. ~switch~ and ~rewind~ are in the table with their refusals. A switch restarts the harness, and the fake still cannot rewind. The kill tests run ~ama run~ as a process and kill it, after ~SIGSTOP~ for a death before it read the request. A death between the harness's take and the queue's next write leaves the same record as a death before the take.
 - Features: F33, F35, F36, F44, F45, F46
-- [ ] ~prompt~ with ~queue~ and ~steer~, ~dequeue~, and the next prompt at a turn's end.
-- [ ] ~interrupt~ empties the queue before it stops the turn.
-- [ ] ~answer~, with two clients that answer one request, and an answer after the harness took the request back.
-- [ ] Request IDs in the record: a repeat after a runner's restart, and the refusal of an old request and of an unknown field.
-- [ ] Tests that kill the runner before and after it took a prompt, and before and after the harness took it.
+- [X] ~prompt~ with ~queue~ and ~steer~, ~dequeue~, and the next prompt at a turn's end.
+- [X] ~interrupt~ empties the queue before it stops the turn.
+- [X] ~answer~, with two clients that answer one request, and an answer after the harness took the request back.
+- [X] Request IDs in the record: a repeat after a runner's restart, and the refusal of an old request and of an unknown field.
+- [X] Tests that kill the runner before and after it took a prompt, and before and after the harness took it.
 
 *** TODO S1.6 The machine commands [0/6]
 - Needs: S1.5

@@ -10,6 +10,7 @@ import { chmod, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { createConnection, createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import type { Answer as QuestionAnswer } from "../server/answer.ts";
 import type {
   Adapter,
   AdapterEvent,
@@ -31,8 +32,10 @@ import {
   type Closed,
   type Conversation,
   type Harness,
+  isConversation,
   PROTO,
   type Profile,
+  type QueuedPrompt,
   type RunnerInfo,
   readRecord,
   type ToolCall,
@@ -41,6 +44,9 @@ import {
 } from "./record.ts";
 
 const ADAPTERS: { [H in Harness]?: StartAdapter } = { fake: startFake };
+
+/** How long the runner takes a request, and keeps its answer for a repeat. */
+const MAX_AGE_MS = 10 * 60_000;
 
 /** The file start.json in a new agent's folder, from `ama agent start`. */
 export interface StartParams {
@@ -116,6 +122,8 @@ export async function startRunner(
         ...old,
         activity: "starting",
         requests: [],
+        // A resumed agent does not send its old queue: the page offers it.
+        queue: old.queue.map((prompt) => ({ ...prompt, held: true })),
         seq: old.seq + 1,
         run,
         closed: null,
@@ -126,6 +134,11 @@ export async function startRunner(
     appendFileSync(logFile, `${new Date().toISOString()} ${line}\n`);
 
   let adapter: Adapter | null = null;
+  /**
+   * Counts the harness's starts. The events of an older harness, such as the
+   * exit of the one that a switch stopped, go nowhere.
+   */
+  let generation = 0;
   /** The tool calls that run, oldest first. */
   const calls: ToolCall[] = [];
   let closing: Promise<Closed> | null = null;
@@ -142,7 +155,16 @@ export async function startRunner(
   await mkdir(paths.sockets, { recursive: true, mode: 0o700 });
   await chmod(paths.sockets, 0o700);
   await rm(socket, { force: true });
-  let lastRequest: Promise<unknown> = Promise.resolve();
+  let order: Promise<unknown> = Promise.resolve();
+  /**
+   * Runs fn after all that came before: the requests, in the order they came,
+   * and the sends of the queue. So a request sees the queue as it is.
+   */
+  function inOrder<T>(fn: () => Promise<T>): Promise<T> {
+    const result = order.then(fn);
+    order = result.catch(() => {});
+    return result;
+  }
   /** The connections that have not sent a whole request yet. */
   const idle = new Set<Socket>();
   // Half-open: a client may end its side after the request, as socat does,
@@ -159,10 +181,7 @@ export async function startRunner(
       if (end < 0) return;
       idle.delete(conn);
       conn.removeAllListeners("data");
-      // One request at a time, in the order they came.
-      const answer = lastRequest.then(() => answerLine(text.slice(0, end)));
-      lastRequest = answer.catch(() => {});
-      answer
+      inOrder(() => answerLine(text.slice(0, end)))
         .catch((err) => refuse("failed", message(err)))
         .then((a) => conn.end(`${JSON.stringify(a)}\n`));
     });
@@ -241,6 +260,75 @@ export async function startRunner(
         return;
     }
     void saveAndLog();
+    pump();
+  }
+
+  /**
+   * Sends the next prompt of the queue when the agent is idle and nothing
+   * waits on Robert. A prompt from before this runner stays.
+   */
+  function pump(): void {
+    void inOrder(async () => {
+      if (!adapter || closing) return;
+      if (record.activity !== "idle" || record.requests.length > 0) return;
+      const next = record.queue.find((prompt) => !prompt.held);
+      if (next) await send(next, "prompt");
+    });
+  }
+
+  /** Hands a queued prompt to the harness, and then takes it out of the queue. */
+  async function send(prompt: QueuedPrompt, how: "prompt" | "steer") {
+    const harness = adapter;
+    if (!harness) return;
+    // Before the call, since the turn's end can come before the call returns.
+    if (how === "prompt") setActivity("working");
+    try {
+      await harness[how]({ text: prompt.text, images: prompt.images });
+    } catch (err) {
+      // The harness is gone. Its exit closes the agent, with the prompt queued.
+      log(`cannot send the prompt ${prompt.id}: ${message(err)}`);
+      return;
+    }
+    record.queue = record.queue.filter((p) => p !== prompt);
+    await saveAndLog();
+  }
+
+  /** Starts the harness through its adapter, on a new or another conversation. */
+  async function startHarness(from: StartParams["from"]): Promise<void> {
+    const own = ++generation;
+    const setup = await harnessSetup({
+      cwd: record.cwd,
+      unitEnv: env,
+      profile: record.profile,
+      agentEnv: {
+        AMA_AGENT: record.id,
+        AMA_SESSION: record.session,
+        AMA_WORKSPACE: record.workspace.id,
+      },
+      log,
+    });
+    const startAdapter = ADAPTERS[record.harness];
+    if (!startAdapter) {
+      throw new Error(`no adapter for the harness ${record.harness}`);
+    }
+    log(`starting ${setup.command} ${record.profile.args.join(" ")}`);
+    const started = await startAdapter({
+      command: setup.command,
+      args: record.profile.args,
+      cwd: record.cwd,
+      env: setup.env,
+      from,
+      model: record.model,
+      effort: record.effort,
+      permissionMode: record.permissionMode,
+      onEvent: (event) => {
+        if (own === generation) onEvent(event);
+      },
+      log,
+    });
+    // A close or a switch during the start found no adapter to stop.
+    if (closing || own !== generation) await started.stop();
+    else adapter = started;
   }
 
   /** Closes the agent once: ends the harness, writes closed, and stops listening. */
@@ -275,6 +363,11 @@ export async function startRunner(
   type Request = Record<string, unknown>;
   type Answer = { ok: true } & Record<string, unknown>;
   type Refusal = { ok: false; error: string; message: string };
+  type Handler = {
+    /** The fields that the request takes besides type, id, and at. */
+    fields: string[];
+    run: (r: Request) => Promise<Answer | Refusal>;
+  };
   const ok = (fields: Record<string, unknown> = {}): Answer => ({
     ok: true,
     ...fields,
@@ -283,66 +376,227 @@ export async function startRunner(
     return { ok: false, error, message: text };
   }
 
+  /** Keeps a request's answer for a repeat, with the next write of the record. */
+  function remember(r: Request, answer: Answer): void {
+    const since = Date.now() - MAX_AGE_MS;
+    record.handled = record.handled.filter((h) => h.at >= since);
+    record.handled.push({ id: r.id as string, at: r.at as number, answer });
+  }
+
+  /**
+   * Writes the request's change and its answer in one write. A runner that
+   * dies before it ran nothing, and a repeat after it gets the answer.
+   */
+  async function accept(r: Request, answer: Answer = ok()): Promise<Answer> {
+    remember(r, answer);
+    await save();
+    return answer;
+  }
+
+  /**
+   * Why a switch or a rewind cannot run now, or null. Each needs the
+   * conversation that it was made for, an idle agent, and an empty queue.
+   */
+  function refuseChange(r: Request): Refusal | null {
+    if (typeof r.conversation !== "string") {
+      return refuse("bad_request", `${r.type} needs its conversation`);
+    }
+    const now = record.conversation?.value;
+    if (r.conversation !== now) {
+      return refuse("conversation_changed", `the conversation is ${now} now`);
+    }
+    if (!adapter || record.activity !== "idle") {
+      return refuse("busy", `the agent is ${record.activity}`);
+    }
+    if (record.queue.length > 0) {
+      return refuse("queued", "the queue holds a prompt");
+    }
+    return null;
+  }
+
   // One handler per request. RUNTIME.org, "The runner's requests".
-  const REQUESTS: Record<string, (r: Request) => Promise<Answer | Refusal>> = {
-    get: async () => ok({ record }),
-    prompt: async (r) => {
-      if (typeof r.text !== "string") return refuse("bad_request", "no text");
-      // lessismore: no queue yet, so only an idle agent takes a prompt. Revisit in S1.5.
-      if (!adapter || record.activity !== "idle") {
-        return refuse("busy", `the agent is ${record.activity}`);
-      }
-      await adapter.prompt({ text: r.text, images: [] });
-      setActivity("working");
-      await save();
-      return ok();
-    },
-    set: async (r) => {
-      const harness: Settings = {};
-      for (const [key, value] of Object.entries(r)) {
-        if (key === "type") continue;
-        if (key === "name" && typeof value === "string" && value) continue;
-        if (key === "workspace" && isWorkspace(value)) continue;
+  const REQUESTS: Record<string, Handler> = {
+    get: { fields: [], run: async () => ok({ record }) },
+    prompt: {
+      fields: ["text", "mode", "images"],
+      run: async (r) => {
+        const mode = r.mode ?? "queue";
+        const images = r.images ?? [];
         if (
-          (key === "model" || key === "effort" || key === "permissionMode") &&
-          (value === null || typeof value === "string")
+          typeof r.text !== "string" ||
+          (mode !== "queue" && mode !== "steer") ||
+          !isTextList(images)
         ) {
-          harness[key] = value;
-          continue;
+          return refuse(
+            "bad_request",
+            "a prompt takes a text, the mode queue or steer, and image files",
+          );
         }
-        return refuse("unknown_request", `set cannot take ${key}`);
-      }
-      if (Object.keys(harness).length > 0) {
-        if (!adapter) return refuse("busy", "the harness is starting");
-        await adapter.set(harness);
-      }
-      Object.assign(record, harness);
-      if (typeof r.name === "string") record.name = r.name;
-      if (isWorkspace(r.workspace)) record.workspace = r.workspace;
-      await save();
-      return ok();
+        const prompt = {
+          id: r.id as string,
+          text: r.text,
+          images,
+          held: false,
+        };
+        record.queue.push(prompt);
+        const answer = await accept(r);
+        if (mode === "steer" && record.activity === "working") {
+          await send(prompt, "steer");
+        }
+        pump();
+        return answer;
+      },
     },
-    read: async (r) => {
-      if (!Number.isInteger(r.turns)) {
-        return refuse("bad_request", "read needs the turn count");
-      }
-      // Never back: an old page must not unmark a turn that a newer one saw.
-      const turns = Math.min(r.turns as number, record.turns);
-      record.readTurns = Math.max(record.readTurns, turns);
-      await save();
-      return ok();
+    dequeue: {
+      fields: ["prompt"],
+      run: async (r) => {
+        const prompt = record.queue.find((p) => p.id === r.prompt);
+        if (!prompt)
+          return refuse("prompt_gone", "no such prompt in the queue");
+        record.queue = record.queue.filter((p) => p !== prompt);
+        return accept(r, ok({ prompt }));
+      },
     },
-    unread: async () => {
-      record.readTurns = Math.min(
-        record.readTurns,
-        Math.max(0, record.turns - 1),
-      );
-      await save();
-      return ok();
+    interrupt: {
+      fields: [],
+      run: async (r) => {
+        // The queue first, so that the turn's end sends none of its prompts.
+        const prompts = record.queue;
+        record.queue = [];
+        const answer = await accept(r, ok({ prompts }));
+        if (adapter && record.activity === "working") {
+          await adapter
+            .interrupt()
+            .catch((err) => log(`cannot interrupt: ${message(err)}`));
+        }
+        return answer;
+      },
     },
-    close: async () => {
-      await close("request", "closed on request");
-      return ok();
+    answer: {
+      fields: ["request", "answers"],
+      run: async (r) => {
+        const request = record.requests.find((q) => q.id === r.request);
+        if (!request) return refuse("request_gone", "the request is gone");
+        const answers = r.answers;
+        if (
+          !isAnswers(answers) ||
+          answers.length !== request.question.questions.length
+        ) {
+          return refuse("bad_request", "one answer per question");
+        }
+        // Out of the record first, so that a second answer finds it gone.
+        record.requests = record.requests.filter((q) => q !== request);
+        record.seq += 1;
+        const answer = await accept(r);
+        await adapter
+          ?.answer(request.harnessId, answers)
+          .catch((err) => log(`cannot answer: ${message(err)}`));
+        pump();
+        return answer;
+      },
+    },
+    set: {
+      fields: ["model", "effort", "permissionMode", "name", "workspace"],
+      run: async (r) => {
+        const harness: Settings = {};
+        for (const key of ["model", "effort", "permissionMode"] as const) {
+          if (!(key in r)) continue;
+          const value = r[key];
+          if (value !== null && typeof value !== "string") {
+            return refuse("bad_request", `${key} is no text`);
+          }
+          harness[key] = value;
+        }
+        if ("name" in r && (typeof r.name !== "string" || !r.name)) {
+          return refuse("bad_request", "the name is empty");
+        }
+        if ("workspace" in r && !isWorkspace(r.workspace)) {
+          return refuse(
+            "bad_request",
+            "the workspace needs an ID, a name, and a folder",
+          );
+        }
+        if (Object.keys(harness).length > 0) {
+          if (!adapter) return refuse("busy", "the harness is starting");
+          await adapter.set(harness);
+        }
+        Object.assign(record, harness);
+        if (typeof r.name === "string") record.name = r.name;
+        if (isWorkspace(r.workspace)) record.workspace = r.workspace;
+        return accept(r);
+      },
+    },
+    read: {
+      fields: ["turns"],
+      run: async (r) => {
+        if (!Number.isInteger(r.turns)) {
+          return refuse("bad_request", "read needs the turn count");
+        }
+        // Never back: an old page must not unmark a turn that a newer one saw.
+        const turns = Math.min(r.turns as number, record.turns);
+        record.readTurns = Math.max(record.readTurns, turns);
+        return accept(r);
+      },
+    },
+    unread: {
+      fields: [],
+      run: async (r) => {
+        record.readTurns = Math.min(
+          record.readTurns,
+          Math.max(0, record.turns - 1),
+        );
+        return accept(r);
+      },
+    },
+    switch: {
+      fields: ["conversation", "to"],
+      run: async (r) => {
+        const to = r.to;
+        if (!isConversation(to)) {
+          return refuse(
+            "bad_request",
+            "switch needs the conversation to go to",
+          );
+        }
+        const refusal = refuseChange(r);
+        if (refusal) return refusal;
+        const holder = await conversationHolder(record, to, env);
+        if (holder) return refuse("held", heldBy(holder));
+        // The harness stops and starts again on the other conversation.
+        const old = adapter as Adapter;
+        adapter = null;
+        generation += 1;
+        record.conversation = to;
+        setActivity("starting");
+        const answer = await accept(r);
+        void old
+          .stop()
+          .then(() => startHarness({ conversation: to, fork: false }))
+          .catch((err) => close("error", message(err)));
+        return answer;
+      },
+    },
+    rewind: {
+      fields: ["conversation", "prompt", "files"],
+      run: async (r) => {
+        if (typeof r.prompt !== "string" || typeof r.files !== "boolean") {
+          return refuse("bad_request", "rewind needs a prompt and files");
+        }
+        const refusal = refuseChange(r);
+        if (refusal) return refusal;
+        // The harness may refuse, so the answer waits for it.
+        await (adapter as Adapter).rewind(r.prompt, r.files);
+        return accept(r);
+      },
+    },
+    close: {
+      fields: [],
+      run: async (r) => {
+        // The close's write keeps it.
+        remember(r, ok());
+        await close("request", "closed on request");
+        return ok();
+      },
     },
   };
 
@@ -353,7 +607,8 @@ export async function startRunner(
     } catch {
       return refuse("bad_request", "the request is no JSON");
     }
-    const type = isObject(request) ? request.type : undefined;
+    if (!isObject(request)) return refuse("bad_request", "no request object");
+    const type = request.type;
     const handler =
       typeof type === "string" && Object.hasOwn(REQUESTS, type)
         ? REQUESTS[type]
@@ -361,54 +616,35 @@ export async function startRunner(
     if (!handler) {
       return refuse("unknown_request", `no request ${JSON.stringify(type)}`);
     }
-    if (closing && type !== "get") return refuse("closed", "the agent closed");
-    return handler(request as Request);
+    const unknown = Object.keys(request).find(
+      (key) => !["type", "id", "at", ...handler.fields].includes(key),
+    );
+    if (unknown !== undefined) {
+      return refuse("unknown_request", `${type} takes no field ${unknown}`);
+    }
+    if (type === "get") return handler.run(request);
+    // Every other request changes something, so it runs once per ID.
+    const { id, at } = request;
+    if (typeof id !== "string" || !id || !Number.isInteger(at)) {
+      return refuse("bad_request", `${type} needs an ID and its time`);
+    }
+    if (Date.now() - (at as number) > MAX_AGE_MS) {
+      return refuse("too_old", "the request is older than ten minutes");
+    }
+    const first = record.handled.find((h) => h.id === id);
+    if (first) return first.answer as Answer;
+    if (closing) return refuse("closed", "the agent closed");
+    return handler.run(request);
   }
 
   // The rest of the start runs while the socket answers.
   void (async () => {
-    const holder = await conversationHolder(record, env);
-    if (holder) {
-      throw new Error(
-        `the agent "${holder.name}" (${holder.session}:${holder.id}) holds the conversation ${holder.conversation?.value}`,
-      );
-    }
-    const setup = await harnessSetup({
-      cwd: record.cwd,
-      unitEnv: env,
-      profile: record.profile,
-      agentEnv: {
-        AMA_AGENT: record.id,
-        AMA_SESSION: record.session,
-        AMA_WORKSPACE: record.workspace.id,
-      },
-      log,
-    });
-    const startAdapter = ADAPTERS[record.harness];
-    if (!startAdapter)
-      throw new Error(`no adapter for the harness ${record.harness}`);
-    const from = old
-      ? record.conversation && {
-          conversation: record.conversation,
-          fork: false,
-        }
-      : (params?.from ?? null);
-    log(`starting ${setup.command} ${record.profile.args.join(" ")}`);
-    const started = await startAdapter({
-      command: setup.command,
-      args: record.profile.args,
-      cwd: record.cwd,
-      env: setup.env,
-      from,
-      model: record.model,
-      effort: record.effort,
-      permissionMode: record.permissionMode,
-      onEvent,
-      log,
-    });
-    // A close during the start found no adapter to stop.
-    if (closing) await started.stop();
-    else adapter = started;
+    const own = record.conversation;
+    const holder = own && (await conversationHolder(record, own, env));
+    if (holder) throw new Error(heldBy(holder));
+    await startHarness(
+      old ? own && { conversation: own, fork: false } : (params?.from ?? null),
+    );
   })().catch((err) => close("error", message(err)));
 
   return {
@@ -471,15 +707,14 @@ async function readStart(dir: string): Promise<StartParams> {
 }
 
 /**
- * The open agent of this machine, in any session, whose runner lives and
- * holds the record's conversation, or null.
+ * The other open agent of this machine, in any session, whose runner lives
+ * and holds the conversation, or null.
  */
 async function conversationHolder(
   record: AgentRecord,
+  own: Conversation,
   env: Env,
 ): Promise<AgentRecord | null> {
-  const own = record.conversation;
-  if (!own) return null;
   const root = sessionsDir(env);
   for (const session of await readdir(root).catch(() => [])) {
     const paths = sessionPaths(session, env);
@@ -498,6 +733,9 @@ async function conversationHolder(
   }
   return null;
 }
+
+const heldBy = (holder: AgentRecord) =>
+  `the agent "${holder.name}" (${holder.session}:${holder.id}) holds the conversation ${holder.conversation?.value}`;
 
 function accepts(socket: string): Promise<boolean> {
   return new Promise((resolve) => {
@@ -542,6 +780,22 @@ function bootId(): string {
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
+
+const isTextList = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every((item) => typeof item === "string");
+
+function isAnswers(v: unknown): v is QuestionAnswer[] {
+  return (
+    Array.isArray(v) &&
+    v.every(
+      (a) =>
+        isObject(a) &&
+        typeof a.text === "string" &&
+        Array.isArray(a.picks) &&
+        a.picks.every(Number.isInteger),
+    )
+  );
+}
 
 function isWorkspace(v: unknown): v is WorkspaceRef {
   return (

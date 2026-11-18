@@ -34,7 +34,7 @@ function newRecord(): AgentRecord {
     turns: 0,
     readTurns: 0,
     seq: 0,
-    queue: [{ id: "p1", text: "hi", images: [] }],
+    queue: [{ id: "p1", text: "hi", images: [], held: false }],
     handled: [],
     context: null,
     notes: [],
