@@ -9,7 +9,9 @@
 // The program lists its own models (programs.ts). A switch types the
 // program's own slash commands, as Robert would. Claude Code saves the model
 // and the effort as its default for new sessions, as its own picker does.
-// Codex and Pi switch the session only. See BRIEF.org, "Agent actions".
+// Codex and Pi switch the session only. Claude Code asks "Switch model?"
+// after /model in a conversation that it has cached for the current model,
+// and the server confirms (confirmSwitch). See BRIEF.org, "Agent actions".
 
 import { type ModelSetting, readModel } from "../conversation/model.ts";
 import { errorMessage, type Target } from "../herdr/client.ts";
@@ -27,6 +29,7 @@ import {
   type ProgramAsker,
   programOf,
 } from "./programs.ts";
+import { readDialog } from "./screen.ts";
 import type { AgentView, Store } from "./state.ts";
 
 /** The answer of GET models. */
@@ -36,11 +39,18 @@ export interface ModelsAnswer {
   models: ModelChoice[];
 }
 
-/**
- * Herdr answers a prompt once it pressed Enter. The program may still be
- * busy with the command then, so the next one waits a little.
- */
-const COMMAND_PAUSE_MS = 500;
+/** The waits of a switch. Tests shorten them. */
+export const TIMING = {
+  /**
+   * Herdr answers a prompt once it pressed Enter. The program may still be
+   * busy with the command then, so the next one waits a little.
+   */
+  command: 500,
+  /** How long the server looks for Claude Code's "Switch model?" after /model. It showed after about 150 ms. */
+  dialog: 1_000,
+  /** Between two reads of the screen. */
+  poll: 100,
+};
 
 /** The slash commands that switch a program to a model and an effort. */
 export function switchCommands(
@@ -95,6 +105,7 @@ export async function switchModel(
   targets: Target[],
   client: ActionClient,
   ask: ProgramAsker,
+  timing = TIMING,
 ): Promise<Response> {
   const found = switchable(path, store, targets);
   if (found instanceof Response) return found;
@@ -134,13 +145,50 @@ export async function switchModel(
         "switch its model",
       );
       for (const [i, command] of commands.entries()) {
-        if (i > 0) await Bun.sleep(COMMAND_PAUSE_MS);
+        if (i > 0) await Bun.sleep(timing.command);
         await client.promptAgent(target, agent.herdr.pane_id, command);
+        // Claude Code's first command is /model.
+        if (program === "claude" && i === 0)
+          await confirmSwitch(client, target, agent.herdr.pane_id, timing);
       }
       return Response.json({ commands });
     });
   } catch (err) {
     return errorResponse(err instanceof Changed ? 409 : 502, errorMessage(err));
+  }
+}
+
+/**
+ * Confirms Claude Code's "Switch model?". It asks so after /model when it
+ * has cached the conversation for the current model, since the next request
+ * then reads the whole history again. Robert picked the model already. The
+ * dialog marks "Yes, switch to …", and Enter picks that. It shows a moment
+ * after the command, and only for such a conversation, so the server looks
+ * for it for `timing.dialog` and then goes on. With another dialog, or
+ * another marked row, it sends nothing more.
+ */
+async function confirmSwitch(
+  client: Pick<ActionClient, "readPane" | "sendKeys">,
+  target: Target,
+  pane: string,
+  timing: typeof TIMING,
+): Promise<void> {
+  const end = Date.now() + timing.dialog;
+  for (;;) {
+    const ansi = await client.readPane(target, pane, "visible");
+    const dialog = readDialog("claude", ansi);
+    if (dialog) {
+      const asks = dialog.text.startsWith("Switch model?");
+      if (!asks || !dialog.rows[dialog.selected]?.startsWith("Yes")) {
+        throw new Changed(
+          "after /model, the agent shows a dialog that the dashboard does not answer; answer it in the terminal",
+        );
+      }
+      await client.sendKeys(target, pane, ["enter"]);
+      return;
+    }
+    if (Date.now() >= end) return;
+    await Bun.sleep(timing.poll);
   }
 }
 

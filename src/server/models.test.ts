@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { HerdrAgent, Target } from "../herdr/client.ts";
 import type { ActionClient } from "./actions.ts";
 import { answerModels, switchCommands, switchModel } from "./models.ts";
@@ -24,8 +26,23 @@ test("Each program gets its own slash commands", () => {
 
 const local: Target = { id: "local", label: "storm", ssh: null };
 
-/** Agents in workspace w1 of this machine. Each ask waits for `hold`. */
-function setup(agents: Partial<HerdrAgent>[], hold?: Promise<void>) {
+/** A screen of the live tests, as an ANSI read. */
+const screen = (name: string) =>
+  readFileSync(
+    join(import.meta.dir, "fixtures/screens", `${name}.ansi`),
+    "utf8",
+  );
+
+/**
+ * Agents in workspace w1 of this machine. Each ask waits for `hold`. The
+ * reads of a pane's screen answer `screens` in turn, and then a screen
+ * without a dialog.
+ */
+function setup(
+  agents: Partial<HerdrAgent>[],
+  hold?: Promise<void>,
+  screens: string[] = [],
+) {
   const store = new Store(7, [local]);
   // Without a session, the transcript's model is unknown, and no read runs.
   const herdr = agents.map(
@@ -65,6 +82,12 @@ function setup(agents: Partial<HerdrAgent>[], hold?: Promise<void>) {
     async promptAgent(_target: Target, pane: string, text: string) {
       prompts.push(`${pane} ${text}`);
     },
+    async readPane() {
+      return screens.shift() ?? "";
+    },
+    async sendKeys(_target: Target, pane: string, keys: string[]) {
+      prompts.push(`${pane} keys ${keys.join(" ")}`);
+    },
     async snapshot() {
       return { agents: herdr };
     },
@@ -91,6 +114,7 @@ function setup(agents: Partial<HerdrAgent>[], hold?: Promise<void>) {
       [local],
       client,
       ask,
+      { command: 1, dialog: 20, poll: 5 },
     );
   return { get, post, listed, prompts };
 }
@@ -125,6 +149,29 @@ test("A switch types the commands of a model and effort from the list", async ()
   // A model without efforts takes none.
   expect((await post("w1:p2", { model: "plain" })).status).toBe(200);
   expect(prompts.at(-1)).toBe("w1:p2 /model plain");
+});
+
+test("A switch confirms Claude Code's question after /model, and stops at another dialog", async () => {
+  const switched = { model: "opus", effort: "high" };
+  // The question shows a moment after the command.
+  const asked = setup([{}], undefined, ["", screen("claude-switch-model")]);
+  expect((await asked.post("w1:p1", switched)).status).toBe(200);
+  expect(asked.prompts).toEqual([
+    "w1:p1 /model opus",
+    "w1:p1 keys enter",
+    "w1:p1 /effort high",
+  ]);
+
+  const other = setup([{}], undefined, [screen("claude-permission-bash")]);
+  expect((await other.post("w1:p1", switched)).status).toBe(409);
+  expect(other.prompts).toEqual(["w1:p1 /model opus"]);
+
+  // Codex and Pi ask nothing, so no read looks for a dialog.
+  const codex = setup([{ agent: "codex" }], undefined, [
+    screen("claude-switch-model"),
+  ]);
+  expect((await codex.post("w1:p1", switched)).status).toBe(200);
+  expect(codex.prompts).toEqual(["w1:p1 /model opus --reasoning=high"]);
 });
 
 test("A switch refuses what the list does not hold, and a busy agent", async () => {

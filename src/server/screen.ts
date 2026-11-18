@@ -98,10 +98,12 @@ export interface Dialog {
 const DIALOGS: Record<Program, { keys: RegExp; row: RegExp; more: RegExp }> = {
   // "Enter to confirm · Esc to cancel" under "❯ No, exit", and
   // "Esc to cancel · Tab to amend" under "❯ 1. Yes". Its question,
-  // such as "Do you want to proceed?", sits right above the rows.
+  // such as "Do you want to proceed?", sits right above the rows. The
+  // "Switch model?" of Claude Code 2.1.327's /model indents all its lines
+  // by one more column.
   claude: {
     keys: /^(Enter to confirm · )?Esc to cancel\b/,
-    row: /^ ([❯ ]) (?:\d+\. )?(\S.*)$/,
+    row: /^ {1,2}([❯ ]) (?:\d+\. )?(\S.*)$/,
     more: /^ {4,}\S/,
   },
   // "Press enter to confirm or esc to cancel" under "› 1. Yes, proceed

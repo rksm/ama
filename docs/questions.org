@@ -148,6 +148,7 @@ Each dialog draws some text, then rows with one of them marked, then a line of k
 - A long row or path wraps at the pane's edge, also in the middle of a word. A wrapped line ends at the edge in Claude's rows, one column short in Claude's and Pi's paths, and two columns short in Codex's. Sentences wrap at the same widths. So the width of a line does not tell a wrapped path from a wrapped sentence, and the form keeps the screen's line breaks.
 - Some Claude prompts count down: "Claude Code will automatically block this request in 1:21, to avoid holding up an unattended session". So the check that the screen still shows the same dialog leaves out digits, and spaces and line breaks too, which change with the pane's width.
 - The form shows such a dialog as one question with its rows as options. It does not show the approval card of [[*Approval]].
+- Claude Code 2.1.327 asks "Switch model?" after ~/model~ in a conversation that it has cached for the current model, with the rows "1. Yes, switch to …" and "2. No, go back" above "Enter to confirm · Esc to cancel". All its lines sit one column further right than those of the other Claude dialogs, so the row pattern takes one or two columns before the mark. The dashboard's own model switch confirms this dialog itself (~confirmSwitch~ in =src/server/models.ts=). Found on 2026-11-18 in a throwaway Herdr session. Its screen is =src/server/fixtures/screens/claude-switch-model.ansi=.
 
 ** Pi's trust prompt and Herdr
 

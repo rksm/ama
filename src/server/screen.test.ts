@@ -327,6 +327,17 @@ Do you want to proceed?`,
     selected: 0,
   });
 
+  // The question of /model in a conversation with turns, one column further
+  // right.
+  expect(dialog("claude-switch-model")).toEqual({
+    text: `Switch model?
+Your next response will be slower and use more tokens
+
+This conversation is cached for the current model. Switching to Sonnet 5.5 means the full history gets re-read.`,
+    rows: ["Yes, switch to Sonnet 5.5", "No, go back"],
+    selected: 0,
+  });
+
   // Codex's approval below its history, and its folder access screen.
   const approval = {
     text: `Would you like to run the following command?
@@ -367,7 +378,7 @@ $ touch made-by-test`,
 });
 
 test("prompt boxes, rewind menus, and Claude's rewind options read as no dialog", () => {
-  const dialogs = /trust|permission|approval/;
+  const dialogs = /trust|permission|approval|switch-model/;
   const others = readdirSync(join(import.meta.dir, "fixtures/screens"))
     .map((file) => file.replace(/\.ansi$/, ""))
     .filter((name) => !dialogs.test(name));
