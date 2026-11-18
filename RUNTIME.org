@@ -681,7 +681,7 @@ An open conversation page sends ~read~ with the turn count of the state that it 
 
 ** Profiles and the environment
 
-=config.yaml='s ~profiles~ lists each profile with a harness, a command, arguments, environment variables, and a default permission mode. The defaults are one profile per harness under the harness's name, each with the mode that asks nothing. ~default-agent~ names a profile, and ~agent-models~ stays, by harness. ~agent-commands~ loses its use and goes at the cutover.
+=config.yaml='s ~profiles~ lists each profile with a harness, a command, arguments, environment variables, and a default permission mode. The defaults are one profile per harness under the harness's name, each with the mode that asks nothing. A profile of Robert's file replaces the default of its name, and a key that it leaves out comes from the default profile of its harness. ~default-agent~ names a profile, and ~agent-models~ stays, by harness. ~agent-commands~ loses its use and goes at the cutover.
 
 The dashboard sends the whole profile with a start and with a resume, and the record keeps it. So a resume takes the profile as =config.yaml= has it now, and a resume from the machine's own CLI works without a dashboard. A machine without a =config.yaml= knows the default profiles.
 
@@ -734,7 +734,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
 - New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
 
-* Steps [23/69]
+* Steps [27/69]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -924,7 +924,7 @@ After this phase, ~ama agent~ runs fake agents that survive everything an agent 
 - [X] It runs every command through a fake SSH prefix, as the transcript tests do.
 - [X] It stops every unit that it started, by name, also after a failure.
 
-** Phase 2: the Claude adapter [2/6]
+** Phase 2: the Claude adapter [4/6]
 
 After this phase, ~ama agent start --profile claude~ runs a real Claude agent from a terminal. That is the first result that is useful on its own.
 
@@ -948,7 +948,7 @@ After this phase, ~ama agent start --profile claude~ runs a real Claude agent fr
 - [X] Steer with the SDK's priority, and interrupt.
 - [X] A command and a skill in a prompt, such as =/cleanup= and =/compact=.
 
-*** DONE S2.3 Requests [0/5]
+*** DONE S2.3 Requests [5/5]
 - Needs: S2.1
 - Who: Claude worker cl-s23, 2026-11-18
 - Result: The commit before 222d02c on ~runtime-claude~. Permissions, ~AskUserQuestion~ with multi-select, previews, and "Chat about this", and plan approvals come as requests, and each kind ran live. A request leaves the record when the SDK aborts its signal. The adapter leaves ~onElicitation~ out until S6.4.
@@ -959,7 +959,7 @@ After this phase, ~ama agent start --profile claude~ runs a real Claude agent fr
 - [X] A request that the harness takes back leaves the record.
 - [X] A request ends when its ~signal~ aborts, as after an interrupt.
 
-*** DONE S2.4 Settings and context [0/3]
+*** DONE S2.4 Settings and context [3/3]
 - Needs: S2.1, E9
 - Who: Claude worker cl-s23, 2026-11-18
 - Result: 222d02c. ~set~ switches the model, the effort, and the mode live. The mode comes from each ~init~ and ~status~ message, and the effort and the context from the SDK after every turn. The adapter exports the names of Claude's modes and the one that asks nothing.
@@ -985,18 +985,18 @@ After this phase, ~ama agent start --profile claude~ runs a real Claude agent fr
 - [ ] Run each feature once with a real Claude in a scratch folder.
 - [ ] Write Claude's column of the new matrix, with the version.
 
-** Phase 3: the dashboard on the machine layer [0/14]
+** Phase 3: the dashboard on the machine layer [1/14]
 
 This phase runs with the fake harness, so it needs no adapter.
 
-*** TODO S3.1 Config: machines and profiles [0/3]
+*** DONE S3.1 Config: machines and profiles [3/3]
 - Needs: S1.8
-- Who:
-- Result:
+- Who: Claude worker cl-s3, 2026-11-18
+- Result: 29dfd2a. A machine has a ~label~, an ~ssh~ target, and a ~session~. A profile has a ~harness~, which can be ~fake~ for tests, a ~command~, ~args~, ~env~, and a ~permission-mode~. Profiles merge by name over the defaults, and a key that a profile leaves out comes from the default profile of its harness. Claude's default mode is ~bypassPermissions~, and Codex's stays null until S4.3. =main.ts= reads the machines once through ~readConfig~ and builds the targets with ~sshPrefix~, with the label as the machine's ID. ~ama agent start --profile claude~ still knows its own default profiles in =src/runner/commands.ts=, without a mode.
 - Features: F1, F25
-- [ ] ~machines~, ~profiles~, and ~resume-after-restart~ in =src/server/config.ts= and =config.yaml=. ~default-agent~ names a profile.
-- [ ] The targets come from the config at the server's start, not from ~herdr machine list~.
-- [ ] Unit tests of the checks.
+- [X] ~machines~, ~profiles~, and ~resume-after-restart~ in =src/server/config.ts= and =config.yaml=. ~default-agent~ names a profile.
+- [X] The targets come from the config at the server's start, not from ~herdr machine list~.
+- [X] Unit tests of the checks.
 
 *** TODO S3.2 The machine client [0/3]
 - Needs: S3.1
@@ -1163,7 +1163,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - [ ] Each feature once with a real Codex in a scratch folder.
 - [ ] Codex's column of the new matrix, with the version.
 
-** Phase 5: the Pi adapter [2/4]
+** Phase 5: the Pi adapter [3/4]
 
 *** DONE S5.1 Process and prompts [4/4]
 - Needs: S1.5, E7
@@ -1185,7 +1185,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] The package's Pi extension with the rewind command, loaded with ~-e~, and ~rewind~ through it.
 - [X] ~switch~ through the runner's restart of the harness.
 
-*** DOING S5.3 The questionnaire outside this repo [0/2]
+*** DOING S5.3 The questionnaire outside this repo [1/2]
 - Needs: E7
 - Who: Claude worker cl-s53, 2026-11-18
 - Result: 9d71973. The new questionnaire is =docs/runtime/S5.3/questionnaire.ts.txt=, with its diff and a note next to it. It asks through ~select~ and ~input~ when Pi has no terminal, and behaves as before in the terminal. It ran on a copy in the terminal, in RPC mode, and through the runner. Robert has not seen the diff yet, and nothing is installed.
@@ -1193,7 +1193,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] A questionnaire extension that asks through ~select~ and ~input~ when Pi has no terminal. It lives in =docs/runtime/S5.3/= until Robert puts it into =/etc/nixos/shared/home/=.
 - [ ] Show Robert the diff. Deploy only after he confirms.
 
-*** DONE S5.4 Fixtures and the live pass [0/3]
+*** DONE S5.4 Fixtures and the live pass [3/3]
 - Needs: S5.2, S5.3
 - Who: Claude worker cl-s53, 2026-11-18
 - Result: 1d88842. Each case has a fixture and a test. Every Pi feature ran once with a real Pi 1.5.2 as a unit. A resume of an agent that never got a prompt now starts a new session under the same ID. The column is =docs/runtime/matrix-pi.md=.
