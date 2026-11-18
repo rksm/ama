@@ -75,7 +75,7 @@ import { createCopilot, DOCUMENT_AFTER, documentBefore } from "./copilot.ts";
 import { ICONS, iconButton } from "./html.ts";
 import { shiftLines } from "./indent.ts";
 import { echo, markInsertion, PASS } from "./keyboard.ts";
-import type { COPILOT } from "./keys.ts";
+import { type COPILOT, type IMMEDIATE_SEND, keyName } from "./keys.ts";
 import { openPalette, paletteDialog } from "./palette.ts";
 import { createQuestionForm } from "./question-form.ts";
 import { addText, createTurn, stopText } from "./sent.ts";
@@ -126,6 +126,26 @@ const touch = matchMedia("(pointer: coarse)").matches;
 const fontSize = touch ? 16 : 13;
 const padding = touch ? 8 : 6;
 const RECOMMEND = "Insert a recommended reply";
+/**
+ * The localStorage key of immediate-send: "on" or "off", as its commands
+ * set it for this browser, so all tabs share it.
+ */
+const IMMEDIATE_SEND_MODE = "herdr-dashboard-immediate-send";
+/**
+ * Whether RET in the prompt box sends (immediate-send). It does by default,
+ * but not on a touch screen. While the mode is off, RET starts a new line
+ * there, as in a phone's messaging apps, and send's other keys and the Send
+ * button send.
+ */
+function immediateSend(): boolean {
+  try {
+    const saved = localStorage.getItem(IMMEDIATE_SEND_MODE);
+    if (saved) return saved === "on";
+  } catch {
+    // Storage is unavailable: the default holds.
+  }
+  return !touch;
+}
 /** The echo area's text while the prompt is open in $EDITOR. A send repeats it. */
 const EDITING =
   "The prompt is open in your editor. Close it there to bring it back.";
@@ -393,6 +413,8 @@ export interface AgentPanel {
   answerQuestion(): void;
   /** Starts a new line in the prompt box, if it has the focus. */
   newline(): void;
+  /** What the immediate-send commands do (IMMEDIATE_SEND in keys.ts): they turn the mode on, off, or to its other state. */
+  immediateSend: Record<(typeof IMMEDIATE_SEND)[number]["name"], () => void>;
   /** Stops the agent's turn, as the Stop button does, or says why not. */
   stop(): void;
   /** Why a rewind must wait now, such as for a prompt on its way, or null. */
@@ -1099,6 +1121,7 @@ export function createAgentPanel(options: {
     if (agent && e.key === draftItem(agentKey()))
       editor.setValue(e.newValue ?? "");
     if (agent && e.key === stagedItem(agentKey())) showStaged();
+    if (e.key === IMMEDIATE_SEND_MODE) showImmediateSend();
   });
   const attachmentsChannel = new BroadcastChannel(ATTACHMENTS_CHANNEL);
   attachmentsChannel.addEventListener("message", (e) => {
@@ -1125,13 +1148,36 @@ export function createAgentPanel(options: {
     );
   }
   promptBox.addEventListener("focus", loadPage);
-  // The page's keys send on RET. On a touch screen, RET types a new line
-  // instead, as in a phone's messaging apps, and the Send button sends: the
-  // box keeps the key from the page's keys.
-  if (touch)
-    promptBox.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) e.stopPropagation();
-    });
+  // The page's keys send on RET. With immediate-send off, RET types a new
+  // line instead: the box keeps the key from the page's keys.
+  promptBox.addEventListener("keydown", (e) => {
+    if (keyName(e, true) === "RET" && !immediateSend()) e.stopPropagation();
+  });
+  const sendTitle = () =>
+    immediateSend() ? "Send (RET)" : "Send (RET starts a new line)";
+  /**
+   * The Send button is filled while RET presses it, and only an outline
+   * while immediate-send is off (style.css). Its title says what RET does.
+   */
+  function showImmediateSend(): void {
+    sendButton.classList.toggle("outline", !immediateSend());
+    if (!sendButton.classList.contains("sent")) sendButton.title = sendTitle();
+  }
+  showImmediateSend();
+  function setImmediateSend(on: boolean): void {
+    try {
+      localStorage.setItem(IMMEDIATE_SEND_MODE, on ? "on" : "off");
+    } catch {
+      echo("immediate-send needs the browser's storage");
+      return;
+    }
+    showImmediateSend();
+    echo(
+      on
+        ? "immediate-send is on: RET sends the prompt"
+        : "immediate-send is off: RET starts a new line",
+    );
+  }
 
   // A file pasted, dropped, or uploaded goes in as a placeholder at the
   // cursor, and waits in the draft's attachments under the placeholder's
@@ -1821,7 +1867,7 @@ export function createAgentPanel(options: {
   function markSent(sent: boolean): void {
     const label = sent ? "Sent" : "Send";
     sendButton.classList.toggle("sent", sent);
-    sendButton.title = label;
+    sendButton.title = sent ? label : sendTitle();
     sendButton.setAttribute("aria-label", label);
     part("button.send svg").innerHTML = sent ? ICONS.check : ICONS.send;
     clearTimeout(sentTimer);
@@ -1982,6 +2028,11 @@ export function createAgentPanel(options: {
     },
     answerQuestion: () => questionForm.node.requestSubmit(),
     newline: text.newline,
+    immediateSend: {
+      "immediate-send": () => setImmediateSend(!immediateSend()),
+      "immediate-send-on": () => setImmediateSend(true),
+      "immediate-send-off": () => setImmediateSend(false),
+    },
     stop() {
       void stopTurn();
     },

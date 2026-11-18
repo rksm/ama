@@ -149,7 +149,8 @@ export async function startChrome(dir: string, origin: string): Promise<void> {
   ));
   // A headless page has no focus, and the clipboard works only with it.
   await cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
-  await cdp("Fetch.enable", { patterns: [{ urlPattern: "*/api/refresh" }] });
+  // Refresh all sends the filters as a query, so the pattern ends in "*".
+  await cdp("Fetch.enable", { patterns: [{ urlPattern: "*/api/refresh*" }] });
 }
 
 export async function stopChrome(): Promise<void> {

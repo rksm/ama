@@ -217,6 +217,30 @@ export const STAGING = [
 ] as const;
 
 /**
+ * immediate-send, the mode of the prompt box in which RET sends
+ * (agent-panel.ts). While it is off, RET starts a new line there, and
+ * send's other keys send. The panel of the overview and of the conversation
+ * page bind them.
+ */
+export const IMMEDIATE_SEND = [
+  {
+    name: "immediate-send",
+    label: "Toggle immediate-send: whether RET sends the prompt",
+    keys: [],
+  },
+  {
+    name: "immediate-send-on",
+    label: "Turn immediate-send on: RET sends the prompt",
+    keys: [],
+  },
+  {
+    name: "immediate-send-off",
+    label: "Turn immediate-send off: RET starts a new line in the prompt",
+    keys: [],
+  },
+] as const;
+
+/**
  * The word completion in the prompt box (completion.ts): complete-word lists
  * the words of the conversation that fit the word at the cursor, as Emacs's
  * company does. The panel of the overview and of the conversation page bind
@@ -826,6 +850,7 @@ export const OVERVIEW = [
       STOP,
       SEARCH_PROMPTS,
       ...STAGING,
+      ...IMMEDIATE_SEND,
       { name: "next-agent", label: "Next agent", keys: ["M-n"] },
       { name: "previous-agent", label: "Previous agent", keys: ["M-p"] },
     ],
@@ -864,6 +889,22 @@ export const CONVERSATION = [
         name: "recenter",
         label: "Scroll the block to the center, top, or bottom, in turn",
         keys: ["C-l"],
+      },
+    ],
+  },
+  {
+    title: "Scrolling, also in text fields",
+    context: "everywhere",
+    commands: [
+      {
+        name: "scroll-line-down",
+        label: "Scroll the conversation a few lines down",
+        keys: ["S-↓"],
+      },
+      {
+        name: "scroll-line-up",
+        label: "Scroll the conversation a few lines up",
+        keys: ["S-↑"],
       },
     ],
   },
@@ -999,6 +1040,7 @@ export const CONVERSATION = [
       },
       SEARCH_PROMPTS,
       ...STAGING,
+      ...IMMEDIATE_SEND,
       {
         name: "scroll-down",
         label: "Scroll the conversation one screen down",

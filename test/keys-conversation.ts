@@ -475,6 +475,47 @@ test("RET goes to the prompt box, C-c C-c sends, and ESC leaves the box", async 
   expect(await selected()).toEqual([(await blocks())[LAST - 1]]);
 });
 
+test("with immediate-send off, RET starts a new line, C-RET sends, and the Send button is an outline", async () => {
+  const box = "#dock textarea";
+  const prompt = () => js<string>(`document.querySelector("${box}").value`);
+  const outline = () =>
+    js<boolean>(
+      `document.querySelector("#dock .send").classList.contains("outline")`,
+    );
+  /** Runs the command that the words find in the palette, and goes back to the box. */
+  const run = async (words: string, echo: string) => {
+    await press("M-x");
+    await type(words);
+    await press("RET");
+    await waitFor(async () => (await text("#echo")) === echo, echo);
+    await js(`document.querySelector("${box}").focus()`);
+  };
+  await press("RET");
+  await type("one");
+  expect(await outline()).toBe(false);
+  await run(
+    "immediate-send off",
+    "immediate-send is off: RET starts a new line",
+  );
+  expect(await outline()).toBe(true);
+  await press("RET");
+  await type("two");
+  expect(await prompt()).toBe("one\ntwo");
+  // The other keys of send still send.
+  await press("C-RET");
+  await waitFor(async () => (await prompt()) === "", "the sent prompt");
+  // The toggle turns the mode on again, and immediate-send-on keeps it on.
+  await run(
+    "toggle immediate-send",
+    "immediate-send is on: RET sends the prompt",
+  );
+  await run("immediate-send on", "immediate-send is on: RET sends the prompt");
+  expect(await outline()).toBe(false);
+  await type("three");
+  await press("RET");
+  await waitFor(async () => (await prompt()) === "", "the sent prompt");
+});
+
 /** Reloads the page with its drafts: load() clears them. */
 async function reload(): Promise<void> {
   await js("window.before = true");
@@ -1349,6 +1390,44 @@ test("PgUp and PgDn in the prompt box scroll the conversation, and the focus and
   await press("PgDn");
   expect(await js<number>("scrollY")).toBe(bottom);
   expect(await isFocused("#dock textarea")).toBe(true);
+});
+
+test("S-<up> and S-<down> scroll the conversation a few lines, smoothly, in the list and in the prompt box, and the focus and the selection stay", async () => {
+  const keys = await blocks();
+  const bottom = await js<number>("scrollY");
+  /** Waits until the page is that far above the bottom. */
+  const scrolled = (px: number) =>
+    waitFor(
+      async () => Math.abs(bottom - (await js<number>("scrollY")) - px) <= 1,
+      `the scroll to ${px} px above the bottom`,
+    );
+  await js(`{
+    window.scrolls = 0;
+    addEventListener("scroll", () => window.scrolls++);
+  }`);
+  await press("S-<up>");
+  await scrolled(60);
+  // Smooth: the page got there in several steps.
+  expect(await js<number>("window.scrolls")).toBeGreaterThan(2);
+  await press("RET");
+  await type("abc");
+  // Presses before the scroll ends add up, as those of a held key do.
+  await press("S-<up>");
+  await press("S-<up>");
+  await scrolled(180);
+  expect(await isFocused("#dock textarea")).toBe(true);
+  // The key selects no text in the box.
+  expect(
+    await js<number>(`document.querySelector("#dock textarea").selectionStart`),
+  ).toBe(3);
+  await js(`{
+    const box = document.querySelector("#dock textarea");
+    box.value = "";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  }`);
+  for (let i = 0; i < 3; i++) await press("S-<down>");
+  await scrolled(0);
+  expect(await selected()).toEqual([keys[LAST]]);
 });
 
 test("the prompt box grows with its text up to half the window, keeps its height over a reload, and shrinks when it empties", async () => {
