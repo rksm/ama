@@ -10,7 +10,7 @@
 // snapshot shows that runner's agent as closed at once.
 
 import type { Target } from "../herdr/client.ts";
-import { lines } from "../runner/fake.ts";
+import { lines } from "../runner/lines.ts";
 import { PROTO } from "../runner/record.ts";
 import { SELF } from "../runner/units.ts";
 import type { WatchLine } from "../runner/watch.ts";

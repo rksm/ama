@@ -15,6 +15,7 @@ import type {
   Prompt,
   Settings,
 } from "./adapter.ts";
+import { lines } from "./lines.ts";
 
 type Line = Record<string, unknown>;
 
@@ -454,22 +455,6 @@ function callTitle(line: Line): string {
         ? args.path
         : String(line.toolName);
   return title.slice(0, 200);
-}
-
-/** Splits on LF only, as Pi's framing asks: JSON strings may hold U+2028. */
-async function* lines(stream: ReadableStream<Uint8Array>) {
-  const decoder = new TextDecoder();
-  let text = "";
-  for await (const chunk of stream) {
-    text += decoder.decode(chunk, { stream: true });
-    let end = text.indexOf("\n");
-    while (end >= 0) {
-      yield text.slice(0, end).replace(/\r$/, "");
-      text = text.slice(end + 1);
-      end = text.indexOf("\n");
-    }
-  }
-  if (text) yield text;
 }
 
 function message(err: unknown): string {

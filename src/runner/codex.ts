@@ -13,7 +13,7 @@ import type {
   HarnessRequest,
   Prompt,
 } from "./adapter.ts";
-import { lines } from "./fake.ts";
+import { lines } from "./lines.ts";
 import type { ToolCall } from "./record.ts";
 
 /**

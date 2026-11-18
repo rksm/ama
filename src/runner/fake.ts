@@ -9,6 +9,7 @@ import type {
   HarnessRequest,
   Prompt,
 } from "./adapter.ts";
+import { lines } from "./lines.ts";
 
 /** The path of the fake harness, for a profile that runs it with Bun. */
 export const FAKE_HARNESS = new URL("fake-harness.ts", import.meta.url)
@@ -145,21 +146,6 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
       clearTimeout(timer);
     },
   };
-}
-
-export async function* lines(stream: ReadableStream<Uint8Array>) {
-  const decoder = new TextDecoder();
-  let text = "";
-  for await (const chunk of stream) {
-    text += decoder.decode(chunk, { stream: true });
-    let end = text.indexOf("\n");
-    while (end >= 0) {
-      yield text.slice(0, end);
-      text = text.slice(end + 1);
-      end = text.indexOf("\n");
-    }
-  }
-  if (text) yield text;
 }
 
 const option = (label: string) => ({ label, description: "", preview: "" });

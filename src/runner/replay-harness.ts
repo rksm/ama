@@ -13,6 +13,8 @@
 // code 1 and the reason on stderr. It prints its arguments and each line it
 // reads on stderr, so a test can check them in the adapter's log.
 
+import { lines } from "./lines.ts";
+
 const [file, ...args] = process.argv.slice(2);
 if (!file) throw new Error("usage: bun replay-harness.ts <recording.jsonl>");
 console.error(`args: ${JSON.stringify(args)}`);
@@ -51,18 +53,4 @@ for await (const text of input) fail(`no more lines expected, got ${text}`);
 function fail(reason: string): never {
   console.error(`replay: ${reason}`);
   process.exit(1);
-}
-
-async function* lines(stream: ReadableStream<Uint8Array>) {
-  const decoder = new TextDecoder();
-  let text = "";
-  for await (const chunk of stream) {
-    text += decoder.decode(chunk, { stream: true });
-    let end = text.indexOf("\n");
-    while (end >= 0) {
-      yield text.slice(0, end);
-      text = text.slice(end + 1);
-      end = text.indexOf("\n");
-    }
-  }
 }
