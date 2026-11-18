@@ -171,15 +171,19 @@ function rowHtml(e: ClosedAgentJson, now: number): string {
   const resume = e.resumable
     ? iconButton("resume", "Resume the agent", `data-act="resume" ${id}`)
     : "";
+  // A runner's agent resumes also without a command for a terminal, as
+  // before its first prompt.
   const reopen = e.transcriptDeleted
     ? `<span class="muted">transcript deleted</span>`
-    : e.resume
-      ? `${resume} ${iconButton(
-          "copy",
-          `Copy the resume command\n${e.resume}`,
-          `data-act="copy" ${id}`,
-        )}`
-      : "";
+    : `${resume}${
+        e.resume
+          ? ` ${iconButton(
+              "copy",
+              `Copy the resume command\n${e.resume}`,
+              `data-act="copy" ${id}`,
+            )}`
+          : ""
+      }`;
   return `<tr class="agent" data-key="${esc(e.id)}">
     <td data-label="Closed" class="when">${time} ${how}<br><span class="age">${age(closedAt, now)}</span></td>
     <td data-label="Workspace">${esc(e.workspaceLabel ?? "—")}<span class="tag">${esc(e.machine)}</span><span class="detail">tab ${esc(e.tabLabel)}</span></td>
