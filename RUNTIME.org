@@ -297,6 +297,7 @@ From the typings of =@anthropic-ai/claude-agent-sdk= 0.3.327 and the docs under 
   - The first prompt has no parent, so ~resumeSessionAt~ cannot go back to it.
   - ~rewindFiles(<prompt uuid>)~ needs ~enableFileCheckpointing~ and restores the files as they were before that prompt's turn, also from a new query. Claude keeps the versions in =<config folder>/file-history/<session ID>/=.
   - Claude Code 2.1.327 refuses a long foreground ~sleep~ in its Bash tool.
+- Found by the adapter's live runs on 2026-11-18: Claude ignores a closed input during a turn, so a stop interrupts first. A refused resume exits with code 1 before it answers ~initialize~. After ~/clear~, the next ~init~ message names the new conversation. Claude was ready 0.4 s after its start.
 - Checked on 2026-11-18 (E8, =docs/runtime/E8.org=):
   - A compiled Bun runner that holds the SDK and one idle Claude conversation uses about 53 MB, of which 20 MB are its own. The other 34 MB are the executable and its libraries, which all runners of one executable file share. Its heap did not grow in 16 idle minutes.
   - The SDK's import costs a runner about 16 MB. The dashboard's whole server code adds 1 to 2 MB, so a runner as a mode of the one executable costs about the same as a small one.
@@ -334,6 +335,7 @@ From the CLI's help, the schema that ~codex app-server generate-json-schema --ex
   - A skill goes in as a ~skill~ item. ~thread/compact/start~ runs as a turn of its own, with ~turn/started~ and ~turn/completed~.
   - A thread that ~codex app-server~ starts has the source ~vscode~, and the default ~thread/list~ lists it. The app-server writes no =history.jsonl=.
   - An idle app-server held 149 MB, and 187 to 234 MB after some turns. Of that, 25 to 79 MB were its own, and the rest is shared between app-servers.
+- Found by the adapter's live runs on 2026-11-18: a JSON-RPC error as the answer to an approval works as a decline. The app-server exits about 10 ms after its input closes. An interrupt before that makes Codex write the turn's end into the rollout.
 - ~@openai/codex-sdk~ wraps ~codex exec~: one process per turn, without steering and without approvals. It does not fit.
 - Codex's managed daemon (~codex app-server daemon~) copies the CLI into =$CODEX_HOME/packages/= and runs an updater loop. That would put a second owner next to Nix.
 - The edit tests of 2026-11-17 (=docs/edit-block.org=) resumed copied rollouts without registering them. Codex rebuilt its index.
@@ -363,6 +365,7 @@ From Pi 1.5.2's docs in its package (=docs/rpc.md=, =rpc-commands.md=, =json.md=
   - ~-e <file>~ loads an extension also with ~--no-extensions~.
   - Skills in =~/.agents/skills/= load whatever ~PI_CODING_AGENT_DIR~ says.
   - Without extensions and MCP, Pi answered its first request after about 0.3 s on storm.
+- Found by the adapter's live runs on 2026-11-18: ~followUp~ or ~steer~ on an idle Pi starts a run. ~set_model~ resets the thinking level. A command of an extension that fails gives an ~extension_error~ before the ~prompt~'s answer.
 - ~pi~ on PATH is a Nix wrapper that sets ~NPM_CONFIG_PREFIX~ and ~PI_CODING_AGENT_DIR~. Pi took 2 to 10 s to start on agent-1.
 
 ** systemd and the machines
@@ -428,6 +431,7 @@ Phase 0 settles these. Each line names its step.
 - Whether a running Pi keeps its package in the Nix store, since Pi runs as scripts under Node.
 - Codex: ~item/permissions/requestApproval~, MCP forms, the answers ~decline~ and ~acceptForSession~, and an async question answered by a steer.
 - Pi: the start time with Robert's extensions and MCP servers, the real questionnaire under RPC, and images in a steer.
+- What the runner does when a send fails while the harness lives, such as for an image that the harness refuses.
 - Claude: whether ~rewindFiles()~ deletes a file that Claude made and follows changes made through Bash, and a rewind over a turn that took a steered prompt.
 - Whether ~SessionStart~ hooks run again at a resume, and what a resume does to the prompt cache.
 - The memory of a runner over a long, busy conversation.
@@ -611,7 +615,8 @@ An adapter also turns a command or a skill at the start of a prompt into what it
 - ~prompt~ with ~steer~ steers. An interrupt calls ~clear_queue~ and then ~abort~. ~set_model~ and ~set_thinking_level~ change the settings. ~get_session_stats~ gives the context.
 - Pi has no permission modes, so its agents have none.
 - The package brings a small Pi extension of its own, which the runner loads with ~-e~. Its command rewinds with ~navigateTree~ and a label, in the same session file.
-- A fork calls ~fork~.
+- A fork starts Pi with ~--fork <path>~, which writes the whole session into a new file. The RPC ~fork~ needs an entry and drops that prompt.
+- A model in a Pi agent's record is ~<provider>/<ID>~.
 
 *** Fake
 
@@ -726,7 +731,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
 - New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
 
-* Steps [17/69]
+* Steps [23/69]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -916,29 +921,29 @@ After this phase, ~ama agent~ runs fake agents that survive everything an agent 
 - [X] It runs every command through a fake SSH prefix, as the transcript tests do.
 - [X] It stops every unit that it started, by name, also after a failure.
 
-** Phase 2: the Claude adapter [0/6]
+** Phase 2: the Claude adapter [2/6]
 
 After this phase, ~ama agent start --profile claude~ runs a real Claude agent from a terminal. That is the first result that is useful on its own.
 
-*** TODO S2.1 Start, resume, and fork [0/5]
+*** DONE S2.1 Start, resume, and fork [5/5]
 - Needs: S1.5, E1, E2, E3, E10
-- Who:
-- Result:
+- Who: Claude worker cl-s21, 2026-11-18
+- Result: 118a740. =src/runner/claude.ts= starts Claude through the SDK with the profile's command, the record's model, effort, and mode, and a terminal's setting sources. New, continued, and forked conversations get the right IDs, and a new ID after ~/clear~ reaches the record. A stop during a turn interrupts first.
 - Features: F10, F13, F17, F20, F21, F24
-- [ ] Add the SDK to =package.json=. Give the ~bun install~ of =nix/package.nix= and of the =justfile= ~--omit optional~, so no ~claude~ binary comes along. Put the new hash into =nix/package.nix=.
-- [ ] Start the profile's command through the SDK, in the folder, with the model and effort of the record.
-- [ ] A new conversation with the runner's ID, a conversation to continue, and a fork.
-- [ ] Activity from the SDK's messages, with a turn's end at each ~result~. A new conversation ID after ~/clear~ reaches the record.
-- [ ] Stop ends the query in order.
+- [X] Add the SDK to =package.json=. Give the ~bun install~ of =nix/package.nix= and of the =justfile= ~--omit optional~, so no ~claude~ binary comes along. Put the new hash into =nix/package.nix=.
+- [X] Start the profile's command through the SDK, in the folder, with the model and effort of the record.
+- [X] A new conversation with the runner's ID, a conversation to continue, and a fork.
+- [X] Activity from the SDK's messages, with a turn's end at each ~result~. A new conversation ID after ~/clear~ reaches the record.
+- [X] Stop ends the query in order.
 
-*** TODO S2.2 Prompts and commands [0/3]
+*** DONE S2.2 Prompts and commands [3/3]
 - Needs: S2.1
-- Who:
-- Result:
+- Who: Claude worker cl-s21, 2026-11-18
+- Result: fee9c38. Images go in as image blocks, a steer with the priority ~next~, and every message with a human origin and an ID. Commands and skills go in as text, and Claude ran them in live runs.
 - Features: F30, F31, F32, F34, F35, F38
-- [ ] Text, images as image blocks, and files as saved paths, each with a human origin.
-- [ ] Steer with the SDK's priority, and interrupt.
-- [ ] A command and a skill in a prompt, such as =/cleanup= and =/compact=.
+- [X] Text, images as image blocks, and files as saved paths, each with a human origin.
+- [X] Steer with the SDK's priority, and interrupt.
+- [X] A command and a skill in a prompt, such as =/cleanup= and =/compact=.
 
 *** TODO S2.3 Requests [0/5]
 - Needs: S2.1
@@ -1108,26 +1113,26 @@ This phase runs with the fake harness, so it needs no adapter.
 - [ ] ~just smoke~ runs the dashboard and the CLI against fake agents.
 - [ ] ~just keys~ runs each page's check against fake agents.
 
-** Phase 4: the Codex adapter [0/5]
+** Phase 4: the Codex adapter [2/5]
 
-*** TODO S4.1 Process and thread [0/3]
+*** DONE S4.1 Process and thread [3/3]
 - Needs: S1.5, E6
-- Who:
-- Result:
+- Who: Claude worker cl-s41, 2026-11-18
+- Result: 935c464. =src/runner/codex.ts= starts the app-server and a thread: new, continued, or forked. Only ~turn/completed~ makes the agent idle, since Codex reports idle just before it. Until S4.3 each server request is declined with a note.
 - Features: F10, F13, F17, F20, F21
-- [ ] Start ~codex app-server~ with the profile, and a new thread, a thread to continue, and a fork.
-- [ ] Activity from the thread's and the turn's events.
-- [ ] Stop in order.
+- [X] Start ~codex app-server~ with the profile, and a new thread, a thread to continue, and a fork.
+- [X] Activity from the thread's and the turn's events.
+- [X] Stop in order.
 
-*** TODO S4.2 Turns and commands [0/4]
+*** DONE S4.2 Turns and commands [4/4]
 - Needs: S4.1
-- Who:
-- Result:
+- Who: Claude worker cl-s41, 2026-11-18
+- Result: 77f5795. Turns carry text, images, the model, and the effort. A steer that finds no turn starts one. ~$name~ carries a skill, and =/compact= runs without counting a turn. The context comes from the token events.
 - Features: F30, F31, F32, F34, F35, F38, F50, F56
-- [ ] ~turn/start~ with text, images, files, the model, and the effort.
-- [ ] ~turn/steer~, which starts a turn when none runs, and ~turn/interrupt~.
-- [ ] A skill and the commands of the adapter's table. A compaction does not count as a turn.
-- [ ] The context from the token events.
+- [X] ~turn/start~ with text, images, files, the model, and the effort.
+- [X] ~turn/steer~, which starts a turn when none runs, and ~turn/interrupt~.
+- [X] A skill and the commands of the adapter's table. A compaction does not count as a turn.
+- [X] The context from the token events.
 
 *** TODO S4.3 Requests [0/4]
 - Needs: S4.1
@@ -1155,27 +1160,27 @@ This phase runs with the fake harness, so it needs no adapter.
 - [ ] Each feature once with a real Codex in a scratch folder.
 - [ ] Codex's column of the new matrix, with the version.
 
-** Phase 5: the Pi adapter [0/4]
+** Phase 5: the Pi adapter [2/4]
 
-*** TODO S5.1 Process and prompts [0/4]
+*** DONE S5.1 Process and prompts [4/4]
 - Needs: S1.5, E7
-- Who:
-- Result:
+- Who: Claude worker cl-s51, 2026-11-18
+- Result: daddcfa. =src/runner/pi.ts= starts Pi in RPC mode with a new, continued, or forked session, and takes the session file from ~get_state~. A fork uses ~--fork <path>~, since the RPC ~fork~ needs an entry and drops that prompt. An interrupt clears Pi's queue and aborts.
 - Features: F10, F13, F17, F20, F30, F31, F32, F34, F35, F38
-- [ ] Start ~pi --mode rpc --approve~ with the profile, a new session, a session to continue, and a fork.
-- [ ] Activity from ~agent_start~ and ~agent_settled~. The session file's path in the record.
-- [ ] ~prompt~ with images, ~steer~, ~abort~, and a skill command.
-- [ ] Stop: Pi ends a running turn at once, so a close during a turn interrupts first.
+- [X] Start ~pi --mode rpc --approve~ with the profile, a new session, a session to continue, and a fork.
+- [X] Activity from ~agent_start~ and ~agent_settled~. The session file's path in the record.
+- [X] ~prompt~ with images, ~steer~, ~abort~, and a skill command.
+- [X] Stop: Pi ends a running turn at once, so a close during a turn interrupts first.
 
-*** TODO S5.2 Requests, settings, and rewind [0/4]
+*** DONE S5.2 Requests, settings, and rewind [4/4]
 - Needs: S5.1
-- Who:
-- Result:
+- Who: Claude worker cl-s51, 2026-11-18
+- Result: fa99e78. Dialogs become requests, with the time they end. Each start writes the package's Pi extension into the agent's folder, and the rewind runs its command. ~set_model~ resets the thinking level, so the adapter sets it again. A rewind that asks for the files is refused.
 - Features: F40, F50, F52, F53, F56
-- [ ] ~extension_ui_request~ as requests, with the time they end.
-- [ ] ~set_model~ and ~set_thinking_level~. The context from ~get_session_stats~.
-- [ ] The package's Pi extension with the rewind command, loaded with ~-e~, and ~rewind~ through it.
-- [ ] ~switch~ through the runner's restart of the harness.
+- [X] ~extension_ui_request~ as requests, with the time they end.
+- [X] ~set_model~ and ~set_thinking_level~. The context from ~get_session_stats~.
+- [X] The package's Pi extension with the rewind command, loaded with ~-e~, and ~rewind~ through it.
+- [X] ~switch~ through the runner's restart of the harness.
 
 *** TODO S5.3 The questionnaire outside this repo [0/2]
 - Needs: E7
@@ -1418,6 +1423,7 @@ This phase runs with the fake harness, so it needs no adapter.
 
 * Log
 
+- [2026-11-18 Wed] :: Phase 1 is done. The first two steps of each adapter are merged into ~runtime~: Claude, Codex, and Pi start, take prompts, and stop. Pi also has its requests and its rewind.
 - [2026-11-18 Wed] :: E4 is done. Phase 0 is complete apart from E5's logout and NixOS switch, which wait for Robert.
 - [2026-11-18 Wed] :: S1.1 and S1.2 are done: the ~ama~ executable, the folders, and the record.
 - [2026-11-18 Wed] :: E2 is done. Claude's questions and plan approvals reach the runner in the mode that asks nothing.
