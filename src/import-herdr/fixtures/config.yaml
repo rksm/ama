@@ -1,0 +1,13 @@
+# My settings.
+open-links: desktop
+
+# Two shells' aliases and one program.
+agent-commands:
+  claude: cl
+  codex: codex --search
+  pi: pi
+
+labels:
+  rules:
+  - label: herdr
+    folder: ~/projects/ai/herdr*

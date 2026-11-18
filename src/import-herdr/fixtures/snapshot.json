@@ -1,0 +1,249 @@
+{
+  "workspaces": [
+    {
+      "workspace_id": "w2",
+      "label": "infra",
+      "number": 2
+    },
+    {
+      "workspace_id": "w1",
+      "label": "main",
+      "number": 1
+    },
+    {
+      "workspace_id": "w3",
+      "label": "empty",
+      "number": 3
+    }
+  ],
+  "tabs": [
+    {
+      "tab_id": "w1:t1",
+      "workspace_id": "w1",
+      "label": "lead"
+    },
+    {
+      "tab_id": "w1:t2",
+      "workspace_id": "w1",
+      "label": "[sub cl] review"
+    },
+    {
+      "tab_id": "w1:t3",
+      "workspace_id": "w1",
+      "label": "shell"
+    },
+    {
+      "tab_id": "w1:t4",
+      "workspace_id": "w1",
+      "label": "copy"
+    },
+    {
+      "tab_id": "w2:t1",
+      "workspace_id": "w2",
+      "label": "two"
+    },
+    {
+      "tab_id": "w2:t2",
+      "workspace_id": "w2",
+      "label": "three"
+    },
+    {
+      "tab_id": "w2:t3",
+      "workspace_id": "w2",
+      "label": "[sub] x"
+    },
+    {
+      "tab_id": "w2:t4",
+      "workspace_id": "w2",
+      "label": "grok"
+    },
+    {
+      "tab_id": "w2:t5",
+      "workspace_id": "w2",
+      "label": "bare"
+    },
+    {
+      "tab_id": "w3:t1",
+      "workspace_id": "w3",
+      "label": "shell"
+    }
+  ],
+  "panes": [
+    {
+      "pane_id": "w1:p1",
+      "tab_id": "w1:t1",
+      "workspace_id": "w1",
+      "cwd": "/work/a"
+    },
+    {
+      "pane_id": "w1:p2",
+      "tab_id": "w1:t2",
+      "workspace_id": "w1",
+      "cwd": "/work/a"
+    },
+    {
+      "pane_id": "w1:p3",
+      "tab_id": "w1:t3",
+      "workspace_id": "w1",
+      "cwd": "/work/a"
+    },
+    {
+      "pane_id": "w1:p4",
+      "tab_id": "w1:t4",
+      "workspace_id": "w1",
+      "cwd": "/work/a"
+    },
+    {
+      "pane_id": "w2:p1",
+      "tab_id": "w2:t1",
+      "workspace_id": "w2",
+      "cwd": "/work/c"
+    },
+    {
+      "pane_id": "w2:p2",
+      "tab_id": "w2:t2",
+      "workspace_id": "w2",
+      "cwd": "/work/c"
+    },
+    {
+      "pane_id": "w2:p3",
+      "tab_id": "w2:t3",
+      "workspace_id": "w2",
+      "cwd": "/work/c"
+    },
+    {
+      "pane_id": "w2:p4",
+      "tab_id": "w2:t4",
+      "workspace_id": "w2",
+      "cwd": "/work/c"
+    },
+    {
+      "pane_id": "w2:p5",
+      "tab_id": "w2:t5",
+      "workspace_id": "w2",
+      "cwd": "/work/c"
+    },
+    {
+      "pane_id": "w3:p1",
+      "tab_id": "w3:t1",
+      "workspace_id": "w3",
+      "cwd": "/work/e"
+    }
+  ],
+  "agents": [
+    {
+      "pane_id": "w1:p1",
+      "workspace_id": "w1",
+      "tab_id": "w1:t1",
+      "agent": "claude",
+      "agent_status": "idle",
+      "cwd": "/work/a",
+      "state_change_seq": 50,
+      "agent_session": {
+        "source": "herdr:claude",
+        "agent": "claude",
+        "kind": "id",
+        "value": "sess-a"
+      }
+    },
+    {
+      "pane_id": "w1:p2",
+      "workspace_id": "w1",
+      "tab_id": "w1:t2",
+      "agent": "claude",
+      "agent_status": "idle",
+      "cwd": "/work/a",
+      "state_change_seq": 7,
+      "agent_session": {
+        "source": "herdr:claude",
+        "agent": "claude",
+        "kind": "id",
+        "value": "sess-b"
+      }
+    },
+    {
+      "pane_id": "w1:p4",
+      "workspace_id": "w1",
+      "tab_id": "w1:t4",
+      "agent": "claude",
+      "agent_status": "idle",
+      "cwd": "/work/a",
+      "state_change_seq": 7,
+      "agent_session": {
+        "source": "herdr:claude",
+        "agent": "claude",
+        "kind": "id",
+        "value": "sess-a"
+      }
+    },
+    {
+      "pane_id": "w2:p1",
+      "workspace_id": "w2",
+      "tab_id": "w2:t1",
+      "agent": "codex",
+      "agent_status": "idle",
+      "cwd": "/work/c",
+      "state_change_seq": 7,
+      "agent_session": {
+        "source": "herdr:codex",
+        "agent": "codex",
+        "kind": "id",
+        "value": "thread-c"
+      }
+    },
+    {
+      "pane_id": "w2:p2",
+      "workspace_id": "w2",
+      "tab_id": "w2:t2",
+      "agent": "claude",
+      "agent_status": "idle",
+      "cwd": "/work/c",
+      "state_change_seq": 7,
+      "agent_session": {
+        "source": "herdr:claude",
+        "agent": "claude",
+        "kind": "id",
+        "value": "sess-d"
+      }
+    },
+    {
+      "pane_id": "w2:p3",
+      "workspace_id": "w2",
+      "tab_id": "w2:t3",
+      "agent": "claude",
+      "agent_status": "idle",
+      "cwd": "/work/c",
+      "state_change_seq": 7,
+      "agent_session": {
+        "source": "herdr:claude",
+        "agent": "claude",
+        "kind": "id",
+        "value": "sess-e"
+      }
+    },
+    {
+      "pane_id": "w2:p4",
+      "workspace_id": "w2",
+      "tab_id": "w2:t4",
+      "agent": "grok",
+      "agent_status": "idle",
+      "cwd": "/work/c",
+      "state_change_seq": 7,
+      "agent_session": {
+        "source": "herdr:grok",
+        "agent": "grok",
+        "kind": "id",
+        "value": "g-1"
+      }
+    },
+    {
+      "pane_id": "w2:p5",
+      "workspace_id": "w2",
+      "tab_id": "w2:t5",
+      "agent": "claude",
+      "agent_status": "idle",
+      "cwd": "/work/c",
+      "state_change_seq": 7
+    }
+  ]
+}
