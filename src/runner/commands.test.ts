@@ -47,10 +47,14 @@ afterEach(async () => {
 });
 
 /** Runs `ama` with the args, and stdin. */
-async function ama(args: string[], stdin = "", extra: Env = {}) {
+async function ama(
+  args: string[],
+  stdin: string | Uint8Array = "",
+  extra: Env = {},
+) {
   const child = Bun.spawn([process.execPath, MAIN, ...args], {
     env: { ...env, ...extra } as Record<string, string>,
-    stdin: new TextEncoder().encode(stdin),
+    stdin: typeof stdin === "string" ? new TextEncoder().encode(stdin) : stdin,
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -244,6 +248,25 @@ test("the short forms reach the runner", async () => {
   expect(notOpen.json()).toMatchObject({ ok: false, error: "not_open" });
   expect((await ama(["agent", "forget", id])).code).toBe(0);
   expect((await ama(["agent", "wait", id])).stderr).toContain("no agent a1");
+});
+
+test("save keeps a file in the agent's folder, and a prompt takes it as an image", async () => {
+  const id = "a1";
+  await startAgent(id);
+  const png = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
+  const saved = await ama(["agent", "save", id, "shot.png"], png);
+  expect(saved.code).toBe(0);
+  const file = saved.stdout.trim();
+  const dir = agentDir(sessionPaths(env.AMA_SESSION as string, env), id);
+  expect(file.startsWith(join(dir, "files"))).toBe(true);
+  expect(await Bun.file(file).bytes()).toEqual(png);
+  const prompt = await ama(["agent", "prompt", id, "--image", file, "look"]);
+  expect(prompt.json()).toEqual({ ok: true });
+  expect((await ama(["agent", "save", id, ".profile"])).code).toBe(2);
+  expect((await ama(["agent", "save", id, "a/b"])).code).toBe(2);
+  expect((await ama(["agent", "save", "a2", "a.txt"])).stderr).toContain(
+    "no agent a2",
+  );
 });
 
 /** Runs `ama agent watch`, and reads its lines. */

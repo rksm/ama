@@ -74,6 +74,9 @@ export const USAGE = `Usage:
       end, or with --steer goes into the running turn.
   ama agent stop ID
       Ends the turn, and prints the queued prompts that it took out.
+  ama agent save ID NAME
+      Saves stdin as the file NAME in a new folder of the agent's folder,
+      for a prompt that names it, and prints the file's path.
   ama agent answer ID [--request REQUEST] ANSWER...
       Answers the oldest request, or REQUEST, with one ANSWER per question:
       the numbers of options, counted from 1, as "2" or "1,3", or a text.
@@ -116,6 +119,9 @@ const START_WAIT_MS = 120_000;
 /** How long a restart lets the runner close the agent before it kills the unit. */
 const RESTART_WAIT_MS = 5_000;
 const LOG_LINES = 100;
+/** The folder in an agent's folder for the files of its prompts, which go with the agent. */
+const FILES = "files";
+const FILE_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$/;
 
 /** Bad arguments, which exit with 2. */
 class UsageError extends Error {}
@@ -224,6 +230,30 @@ const AGENT_COMMANDS: Record<string, Command> = {
     return printAnswer(
       await send(paths, oneId(positionals), { type: "interrupt" }),
     );
+  },
+
+  async save(args, env) {
+    const { values, positionals } = parse(args, {});
+    const { paths } = sessionOf(values, env);
+    const [id, name, ...extra] = positionals;
+    if (id === undefined || name === undefined) {
+      throw new UsageError("give the agent's ID and the file's name");
+    }
+    noPositionals(extra);
+    if (!FILE_NAME.test(name)) {
+      throw new UsageError(
+        "a file's name has up to 100 letters, digits, dots, dashes, and underscores, and starts with no dot",
+      );
+    }
+    const dir = agentDir(paths, id);
+    if (!(await exists(dir))) throw new Error(`no agent ${id}`);
+    // A folder of its own, so that files of the same name never meet.
+    const folder = join(dir, FILES, crypto.randomUUID());
+    await mkdir(folder, { recursive: true, mode: 0o700 });
+    const file = join(folder, name);
+    await Bun.write(file, await Bun.stdin.bytes());
+    console.log(file);
+    return 0;
   },
 
   async answer(args, env) {

@@ -34,7 +34,7 @@ export interface MachineClient {
    */
   call(id: string, request: Record<string, unknown>): Promise<RunnerAnswer>;
   /** Runs another machine command, such as `agent start`, and returns its output. Throws with its error. */
-  run(args: string[], stdin?: string): Promise<string>;
+  run(args: string[], stdin?: string | Uint8Array): Promise<string>;
   stop(): void;
 }
 
@@ -225,12 +225,12 @@ const WATCH_TYPES = [
 async function exec(
   target: Target,
   args: string[],
-  stdin: string,
+  stdin: string | Uint8Array,
   timeout: number,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const child = Bun.spawn(amaCommand(target, args), {
     env: callerEnv(),
-    stdin: new TextEncoder().encode(stdin),
+    stdin: typeof stdin === "string" ? new TextEncoder().encode(stdin) : stdin,
     stdout: "pipe",
     stderr: "pipe",
     timeout,
