@@ -10,6 +10,7 @@ import { open, readdir, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { AgentSession } from "../herdr/client.ts";
+import type { HarnessRequest } from "./adapter.ts";
 
 /** The version of the record's format and of the runner's requests. */
 export const PROTO = 1;
@@ -109,16 +110,10 @@ export type RequestQuestion = Omit<PendingQuestion, "agent"> & {
 };
 
 const REQUEST_KINDS = ["choice", "permission", "plan", "form"] as const;
+export type RequestKind = (typeof REQUEST_KINDS)[number];
 
-export interface AgentRequest {
-  id: string;
-  kind: (typeof REQUEST_KINDS)[number];
-  /** The harness's own ID of the request. */
-  harnessId: string;
-  question: RequestQuestion;
-  /** When the harness ends the request by itself, or null. */
-  endsAt: number | null;
-}
+/** A request of the harness, under the ID that the answer names. */
+export type AgentRequest = HarnessRequest & { id: string };
 
 /**
  * A runner's request as the view hands it to the page's form: its question

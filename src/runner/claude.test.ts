@@ -489,6 +489,7 @@ test("a permission is a request, and allow for the session keeps the rule for th
     kind: "permission",
     harnessId: "toolu_01HGhzj86xFwkGFwsUW8VL1d",
     endsAt: null,
+    endsWithPrompt: false,
     question: {
       agent: "claude",
       tool: "Bash",

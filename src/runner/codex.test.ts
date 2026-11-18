@@ -380,6 +380,7 @@ test("requestUserInput keeps its questions, and its answer names the option", as
       ],
     },
     endsAt: null,
+    endsWithPrompt: false,
   });
   const before = sent().length;
   await adapter.answer("0", [{ picks: [1], text: "" }]);
@@ -503,6 +504,7 @@ test("a plan asks at the turn's end, and its Yes goes back to the mode before", 
   expect(request).toMatchObject({
     kind: "plan",
     harnessId: "01a1ef18-4845-75a3-8b8d-d67803b3d83a-plan",
+    endsWithPrompt: true,
     question: { tool: "plan" },
   });
   const [question] = request?.question.questions ?? [];

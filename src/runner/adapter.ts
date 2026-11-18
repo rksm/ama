@@ -10,6 +10,7 @@ import type { Answer } from "../server/answer.ts";
 import type {
   Activity,
   Conversation,
+  RequestKind,
   RequestQuestion,
   ToolCall,
 } from "./record.ts";
@@ -60,12 +61,17 @@ export type AdapterEvent =
   | { type: "exit"; code: number | null; signal: string | null };
 
 export interface HarnessRequest {
-  kind: "choice" | "permission" | "plan" | "form";
+  kind: RequestKind;
   /** The harness's own ID, which the answer names. */
   harnessId: string;
   question: RequestQuestion;
   /** When the harness ends the request by itself, or null. */
   endsAt: number | null;
+  /**
+   * The next prompt that is no answer ends the request, as for Codex's plan
+   * approval and async question, so the queue does not wait for it.
+   */
+  endsWithPrompt: boolean;
 }
 
 export interface Settings {

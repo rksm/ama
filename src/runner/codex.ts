@@ -243,10 +243,8 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
     answer: (answers: Answer[]) => Promise<void>,
     endsAt: number | null = null,
   ): void {
-    requests.set(harnessId, {
-      answer,
-      fromItem: kind === "plan" || tool === ASYNC_TOOL,
-    });
+    const fromItem = kind === "plan" || tool === ASYNC_TOOL;
+    requests.set(harnessId, { answer, fromItem });
     onEvent({
       type: "request",
       request: {
@@ -254,6 +252,7 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
         harnessId,
         question: { agent: "codex", tool, callId, questions },
         endsAt,
+        endsWithPrompt: fromItem,
       },
     });
   }

@@ -106,6 +106,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
           harnessId: id,
           question: asked.question,
           endsAt: null,
+          endsWithPrompt: false,
         },
       });
     });

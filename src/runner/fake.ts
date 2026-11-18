@@ -91,6 +91,7 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
             },
             // The fake ends a request with a time by itself, as Pi does.
             endsAt: typeof line.ms === "number" ? Date.now() + line.ms : null,
+            endsWithPrompt: false,
           },
         });
       }

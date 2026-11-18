@@ -174,6 +174,7 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
         ],
       },
       endsAt: timeout === null ? null : Date.now() + timeout,
+      endsWithPrompt: false,
     };
     onEvent({ type: "request", request });
   }

@@ -356,6 +356,41 @@ test("each kind of request reaches the record and leaves it", async () => {
   }
 });
 
+/** The start parameters of an agent on a recorded Codex connection. */
+function codexReplay(recording: string): Partial<StartParams> {
+  return {
+    harness: "codex",
+    profile: {
+      name: "codex",
+      command: process.execPath,
+      args: [
+        new URL("codex-replay.ts", import.meta.url).pathname,
+        new URL(`fixtures/codex/${recording}.jsonl`, import.meta.url).pathname,
+      ],
+      env: {},
+    },
+    model: null,
+    effort: null,
+    permissionMode: "plan",
+  };
+}
+
+test("a prompt that is no answer ends a Codex plan, and does not wait for it", async () => {
+  const { agent } = await idleAgent(codexReplay("plan-text"));
+  await call(agent, { type: "prompt", text: "Plan how to create plan.txt" });
+  const planned = await until(
+    agent,
+    (r) => r.turns === 1 && r.requests.length === 1,
+  );
+  expect(planned.activity).toBe("idle");
+  expect(planned.requests[0]?.kind).toBe("plan");
+  // A steer on an idle agent starts a turn too, and the plan goes.
+  await call(agent, { type: "prompt", mode: "steer", text: "Never mind" });
+  const next = await until(agent, (r) => r.turns === 2);
+  expect(next.queue).toEqual([]);
+  expect(next.requests.map((r) => r.id)).not.toContain(planned.requests[0]?.id);
+});
+
 test("a request of an unknown kind is declined with a note", async () => {
   const { agent } = await idleAgent();
   await call(agent, { type: "prompt", text: "ask telepathy" });

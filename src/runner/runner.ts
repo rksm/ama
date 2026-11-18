@@ -292,11 +292,12 @@ export async function startRunner(
 
   /**
    * The prompt of the queue to send now, when the agent is idle and nothing
-   * waits on Robert. A prompt from before this runner stays.
+   * waits on Robert. A request that the next prompt ends waits on nothing.
+   * A prompt from before this runner stays.
    */
   function nextPrompt(): QueuedPrompt | undefined {
-    if (!adapter || closing) return undefined;
-    if (record.activity !== "idle" || record.requests.length > 0) return;
+    if (!adapter || closing || record.activity !== "idle") return undefined;
+    if (record.requests.some((r) => !r.endsWithPrompt)) return undefined;
     return record.queue.find((prompt) => !prompt.held);
   }
 

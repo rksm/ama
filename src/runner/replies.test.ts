@@ -40,6 +40,7 @@ test("a request lists its questions with the numbers that answer takes", () => {
     kind: "choice",
     harnessId: "h1",
     endsAt: null,
+    endsWithPrompt: false,
     question: {
       agent: "claude",
       tool: "AskUserQuestion",

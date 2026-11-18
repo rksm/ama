@@ -1,0 +1,178 @@
+#+TITLE: Review of src/runner/ on the branch runtime
+#+DATE: 2026-11-18
+
+The checkout =herdr-dashboard.runtime-pi= at 183a175, branch ~runtime-review~. The spec is =RUNTIME.org=, "Decisions" and "Design". The runs used a copy of the checkout in =/tmp/ama-exp/review/repo/= with the fake harness and the replayed Codex of =fixtures/codex/=, in sessions named ~ama-test-<pid>-1~ with their own state and runtime folders. No unit, real harness, or Herdr was touched. All 118 tests of =bun test src/runner= pass there.
+
+Severity: high loses or blocks work, or leaves an agent that cannot close. Medium gives a wrong state or breaks a design rule in a way a user meets. Low is rare, cosmetic, or a code-rule matter.
+
+* High
+
+** Codex's plan approval and async question block the queue, so the next prompt never reaches Codex
+
+- Where: =src/runner/runner.ts:297= (~nextPrompt~), =src/runner/runner.ts:513= (the prompt handler), =src/runner/codex.ts:168= (~askPlan~ before the turn's end), =src/runner/codex.ts:669= (~dropItemRequests~ in ~prompt~).
+- What goes wrong: the design says that an async question ends "with its answer or with the next prompt that is no answer", and the adapter drops the item requests in ~prompt()~ and ~steer()~. But the runner sends a prompt only when ~record.requests~ is empty, and a steer only while the activity is ~working~. A plan request comes at the turn's end, and an async question stays after its turn ends. Then the agent is idle with a pending request:
+  1. The plan turn ends. The record holds ~requests: [plan]~, ~activity: idle~.
+  2. Robert sends "Never mind, do X". It goes into the queue, and ~nextPrompt()~ returns nothing, since a request is pending.
+  3. A steer of the same text is queued too, since the agent is not working.
+  4. Nothing changes until someone answers the request. The status stays blocked, and ~ama agent wait~ returns at once each time.
+- How sure: shown by a run. =/tmp/ama-exp/review/repo/src/runner/exp-plan-blocks-queue.ts= replays =plan-mode.jsonl=. After 1.5 s the record still holds ~requests: ["plan"]~ and ~queue: ["Never mind, do X", "Really, do X"]~.
+- Smallest fix: let a request say that a prompt ends it. ~HarnessRequest~ gets a field such as ~endsWithPrompt~ (true for the Codex plan and async question), and ~nextPrompt()~ counts only the requests without it. The adapter's ~dropItemRequests()~ then ends them when the prompt goes in. Pi's dialogs and Claude's requests keep blocking the queue.
+
+** A close hangs when the Codex app-server stops answering, and the record never says closed
+
+- Where: =src/runner/codex.ts:717-733= (~stop()~), =src/runner/runner.ts:393-403= (~close()~), =src/runner/runner.ts:548= (the interrupt handler).
+- What goes wrong: ~stop()~ awaits the answer to ~turn/interrupt~ before it starts the 5 s kill timer. ~nextTurnEnd()~ gives up after 2 s, but the ~await request(...)~ before it has no limit. ~close()~ awaits ~adapter.stop()~ before it writes ~closed~. So:
+  1. A turn runs, and the app-server hangs.
+  2. Robert clicks Close. The ~close~ request waits in ~stop()~ for good.
+  3. The record keeps ~closed: null~, the socket answers nothing, and every later request waits behind the close in ~inOrder~.
+  ~ama agent stop~ hangs in the same way, since the interrupt handler awaits ~turn/interrupt~ inside the order. Only ~ama agent restart~, which kills the unit, gets out. The Claude adapter's ~stop()~ also awaits ~q.interrupt()~ without a limit.
+- How sure: shown by a run. =exp-close-hung.ts= runs the runner on a stand-in app-server (=exp-hung-codex.ts=) that never answers ~turn/interrupt~. The close got no answer in 20 s, and the record had ~closed: null~.
+- Smallest fix, at the shared cause: give ~close()~ one limit for ~adapter.stop()~, such as 10 s, and write ~closed~ after it in any case. The runner then exits, and systemd ends the harness. In the Codex adapter, set the kill timer before the interrupt, as the Pi adapter does, and race the interrupt request with ~nextTurnEnd()~.
+
+* Medium
+
+** A switch or a rewind leaves a request that the new harness does not know
+
+- Where: =src/runner/runner.ts:466-481= (~refuseChange~), =src/runner/runner.ts:646-673= (~switch~).
+- What goes wrong: ~refuseChange~ checks the activity and the queue, but not the pending requests. An idle Codex agent with a plan request, as above, takes a switch. The new adapter has an empty ~requests~ map, but the record keeps the old request. The agent shows as blocked, and the queue stays blocked. An answer removes the request from the record and goes nowhere: Codex's ~answer()~ returns without a word, so "Yes, implement this plan" does nothing.
+- How sure: shown by a run, the second half of =exp-plan-blocks-queue.ts=: after the switch, the record had a new conversation and still ~requests: ["plan"]~.
+- Smallest fix: the switch clears ~record.requests~ with the change of the conversation, since the harness that asked is gone. Or ~refuseChange~ refuses while a request is pending.
+
+** A resume keeps the old proto, so Restart can never clear "needs a restart"
+
+- Where: =src/runner/runner.ts:139-151=.
+- What goes wrong: the resumed record is ~{...old, ...}~ and does not set ~proto~. The design says that each runner reports its protocol version, and an agent on an older runner offers Restart. After a PROTO bump, Restart starts a runner of the new code, but the record still says the old ~proto~. The dashboard keeps offering Restart.
+- How sure: read from the code. With PROTO 1 everywhere, no one can see it yet.
+- Smallest fix: add ~proto: PROTO~ to the resumed record.
+
+** ~ama agent start --continue~ skips the check that another agent holds the conversation
+
+- Where: =src/runner/commands.ts:673-681= (~conversationOf~ sets ~configDir: ""~), =src/runner/runner.ts:835= (the holder check compares ~configDir~).
+- What goes wrong: an agent A holds Claude conversation X. Its record names X with ~configDir: "/home/sample/.claude"~. A skill runs ~ama agent start --profile claude --continue X~. The new record names X with ~configDir: ""~. The holder check finds no match and starts a second Claude on X. Two processes then write one transcript. The ~lessismore~ note says to revisit at S2.1, which is done. S6.1 has an open box for it.
+- How sure: read from the code. The fake harness cannot show it, since it names ~configDir: ""~ itself.
+- Smallest fix: in ~conversationHolder~, compare only the IDs when either config folder is empty, as S6.1's box says. Update the stale ~lessismore~ note.
+
+** A Claude agent that closes before its first prompt probably cannot be resumed
+
+- Where: =src/runner/claude.ts:420-432=, =src/runner/runner.ts:740-742=.
+- What goes wrong: a new Claude agent gets its session ID from the adapter, and the record names it at once. Claude writes the transcript only with the first prompt, as far as I know. If the agent closes first, by a reboot, a Close, or a Restart onto new code, its resume opens ~{resume: current}~. Claude then answers "No conversation found with session ID" (=fixtures/claude/refused.jsonl=), and the start closes the agent with an error. Each later Resume fails the same way. The Pi adapter got this fix in S5.4. Codex may have the same problem, if ~thread/start~ writes no rollout before the first turn.
+- How sure: not shown. It needs one live check with a real Claude in a scratch config: start, close, and resume without a prompt.
+- Smallest fix: when the transcript file is missing (=rewindPoint= already knows where to look), open with ~sessionId: current~ instead of ~resume~.
+
+** Pi's refusal of a prompt comes after the runner took the prompt out of the queue
+
+- Where: =src/runner/pi.ts:103-129=, =src/runner/runner.ts:333-344=.
+- What goes wrong: ~sendPrompt~ resolves when the line is written. The runner then takes the prompt out of the queue and answers ~ok~. If Pi answers ~success: false~ later, the adapter adds only a note and sets the agent idle. The design says that a refused prompt answers ~not_sent~ when it was sent at once, and stays in the queue as held when a turn's end sent it. Neither happens. The prompt is gone, and the page shows it as sent.
+- How sure: read from the code. The comment says why the adapter does not wait: an extension command's prompt answers only when the command ends. The refusals that Pi gives were not listed in E7.
+- Smallest fix: wait for the prompt's response unless the text starts with "/". Or record this limit in RUNTIME.org's Pi section, so that the design does not promise what the adapter cannot keep.
+
+** An unexpected message from Codex kills the runner without a closed record
+
+- Where: =src/runner/codex.ts:507-530= and the unguarded field reads in ~onMessage~ (=codex.ts:158=, =:163=, =:185=, =:205-209=, =:345=). The same holds for the Claude adapter's loop and the Pi adapter's ~onLine~, to a lesser degree.
+- What goes wrong: ~onMessage~ reads nested fields, such as ~params.turn.id~ or ~usage.last.totalTokens~, without a check. A message of a newer Codex without such a field throws in the reader loop. Bun ends the process on the unhandled rejection with code 1. The runner writes no ~closed~. Readers show "the runner died", and the reason is only in the journal, not in the runner's log. The design wants readers that "take what they know and ignore the rest".
+- How sure: the exit on an unhandled rejection is shown (=/tmp/ama-exp/review/unhandled.ts= exits with 1 under Bun 1.4.2). The unguarded reads are read from the code.
+- Smallest fix: wrap the ~onMessage(message)~ call in each adapter's reader loop in a try/catch that logs the line and the error, and goes on.
+
+* Low
+
+** Two resumes at once: the second kills the runner that the first just started
+
+- Where: =src/runner/commands.ts:413-425=, =:695=.
+- What goes wrong: ~resume~ checks ~runnerLives~, and then ~resumeAgent~ always runs ~killUnit~. Two resumes start together: Robert's click and ~resume-after-boot~, or two dashboards. Both see no runner. The first starts its unit. The second's ~killUnit~ then kills that new runner with SIGKILL, mid-start, and starts another. It ends with one runner, but the first harness is killed during its start.
+- How sure: read from the code.
+- Smallest fix: in ~resumeAgent~, kill the unit only when it is not in a live state (~deactivating~ or ~failed~), and treat an active unit as "already resumed".
+
+** ~ama run~ removes a live runner's socket without a check
+
+- Where: =src/runner/runner.ts:177=.
+- What goes wrong: the design says to remove "a socket file that an earlier runner left". The code removes it in any case. An ~ama run~ outside a unit, by hand or in a test, for an agent whose runner lives takes over the socket. Then two runners write one record and run two harnesses. The unit name prevents this only inside systemd.
+- How sure: read from the code.
+- Smallest fix: before the ~rm~, refuse when the socket accepts a connection (~accepts~ in =units.ts=).
+
+** Concurrent writes of one workspace file share one temporary name
+
+- Where: =src/runner/record.ts:243-255=.
+- What goes wrong: ~writeWhole~ always writes ~<file>.tmp~. The runner is the only writer of its record, but workspace files have several writers: the dashboard and a skill can rename or move one workspace at the same time. Both open the same ~.tmp~. One ~rename~ then fails, or a mixed file is renamed into place. ~readWorkspaces~ then skips it, and the workspace is gone from the overview. ~start.json~ has the same risk for two starts with the same ID.
+- How sure: read from the code.
+- Smallest fix: a unique temporary name, such as ~<file>.<pid>.<random>.tmp~.
+
+** The watch, ~list~, and ~closed~ leave out a record that they cannot read, without a word
+
+- Where: =src/runner/watch.ts:89-90=, =src/runner/watch.ts:186=.
+- What goes wrong: RUNTIME.org, "Versions", says that "a record that a reader cannot use shows as unreadable and stops nothing else". The watch skips such a record, so the agent just disappears.
+- How sure: shown by a run. A session with only =agents/bad/agent.json= = ~{"proto":1}~ gave a snapshot with ~"agents":[]~, and ~ama agent closed~ printed nothing.
+- Smallest fix: print a line such as ~{"type":"agent-unreadable","id":…,"error":…}~, or change the design sentence.
+
+** The watch can show a closed agent with the wrong reason for one look
+
+- Where: =src/runner/watch.ts:155-165=.
+- What goes wrong: in one loop, ~lookAtAgents~ reads the record while it is still open. The runner then writes ~closed~, removes its socket, and exits. Then ~checkLives~ runs in the same loop, finds the socket gone, and prints the agent as closed by ~error~, "the runner died". The next look prints the true close. A dashboard that keeps the first close line in its closed index keeps the wrong reason. This happens only when the 30 s check meets a close, a window of under 500 ms.
+- How sure: read from the code.
+- Smallest fix: in ~checkLives~, read the record again before marking an agent dead, as ~shownRecord~ does.
+
+** ~ama agent read~ ignores the profile's config folder
+
+- Where: =src/runner/replies.ts:26-29=.
+- What goes wrong: it reads the transcript through ~summaryItems~ with the conversation only. A Claude or Codex agent on a profile with its own ~CLAUDE_CONFIG_DIR~ or ~CODEX_HOME~ has its transcript elsewhere, so the command prints "has no transcript yet". The skills use this command. S3.12 covers the readers in general.
+- How sure: read from the code. =src/conversation/read.ts= does not use ~configDir~.
+- Smallest fix: part of S3.12. Pass ~record.conversation.configDir~ into the lookup.
+
+** A text answer to a Claude request goes in even after a Stop
+
+- Where: =src/runner/claude.ts:99=, =:367-376=.
+- What goes wrong: Robert denies a permission with a reason. The adapter keeps the text in ~reason~ and ends the turn. If he presses Stop before the turn's ~result~ comes, the ~result~ still sends the reason as a prompt, and the agent works on.
+- How sure: read from the code.
+- Smallest fix: clear ~reason~ in the adapter's ~interrupt()~.
+
+** Claude's MCP forms are declined without a note
+
+- Where: =src/runner/claude.ts:288-290=.
+- What goes wrong: the design says "Anything else gets declined, with a note in the record". Without ~onElicitation~, the SDK declines a form by itself, and the record says nothing. The Codex adapter writes a note for the same case. The ~lessismore~ comment names S6.4.
+- How sure: read from the code.
+- Smallest fix: an ~onElicitation~ that declines and sends a ~note~ event, until S6.4.
+
+** The record's notes grow without a limit
+
+- Where: =src/runner/runner.ts:348-351=.
+- What goes wrong: each declined request and each prompt that was not sent adds a note, and nothing removes one. The runner writes and syncs the whole record at most events, and the watch prints it at each change. A long-lived agent's record keeps growing.
+- How sure: read from the code.
+- Smallest fix: keep the newest 50 notes, as ~handled~ keeps only the newest requests.
+
+** Refusals outside the spec's list, and adapter errors that a repeat runs again
+
+- Where: =src/runner/runner.ts:211=, =:731=.
+- What goes wrong: the runner also answers ~failed~, when a handler throws, and ~closed~. Neither is in "The runner's requests". A ~set~ or a ~rewind~ that the harness refuses ends as ~failed~ without a ~remember~, so a repeat with the same ID runs again. That is harmless for these two, but it breaks the rule that "a request that comes again gets the first answer".
+- How sure: read from the code.
+- Smallest fix: add both codes to the spec. The handlers of ~set~ and ~rewind~ catch the adapter's error and answer it through ~accept~.
+
+** Tests that depend on timing
+
+- Where: =src/runner/runner.test.ts:388-397=, and the "nothing more happened" checks after ~Bun.sleep(100)~ or ~Bun.sleep(200)~ at =:486=, =:509=, =:576=, =:638=, =:731=, =:811=, =:828=.
+- What goes wrong: "a close names the turn and the tool call that ran" sleeps 100 ms and expects the fake's first ~work~ step to run by then. On a loaded machine the close can come first, and ~call~ is null. The "nothing happened" checks pass also when the unwanted effect comes after the sleep.
+- How sure: read from the code. All tests passed in my run.
+- Smallest fix: wait with ~until~ for the call to start (the fake could write ~call-start~ into the log, or the record could show it). For the negative checks, wait for a marker turn after them, such as a plain prompt whose turn must be the next one.
+
+** Code that Robert's rules would cut
+
+- Three copies of the line splitter: =fake.ts:147=, =pi.ts:456= (with a ~\r~ strip), and =replay-harness.ts:56=. The Codex adapter imports it from =fake.ts= (=codex.ts:16=), so production code depends on the test harness's module. One ~lines()~ in its own small module would serve all.
+- Two replay stand-ins with two recording formats, =replay-harness.ts= and =codex-replay.ts=, plus =fixtures/claude/fake-claude.ts=.
+- ~isObject~ in =record.ts=, =runner.ts=, and =commands.ts=; ~message~ or ~errorText~ in four files; ~isWorkspace~ in =runner.ts:915= next to the check in =record.ts:330=; ~isTextList~ next to ~isList(isText)~.
+- ~systemState~ in =runner.ts:851= runs ~systemctl~ by itself, next to ~systemctl()~ in =units.ts:213=.
+- ~AgentRequest~ (=record.ts:113=) repeats ~HarnessRequest~ (=adapter.ts:62=) plus an ID: ~HarnessRequest & {id: string}~ says it once.
+- The ~lessismore~ note of ~conversationOf~ (=commands.ts:668-672=) names a trigger that has passed.
+
+* What I checked and found sound
+
+- Names and paths: the name rule, the unit name ~ama-agent-<session>_<id>~ (no two agents can share it), the socket and agent folders, the file names of ~ama agent save~, and the socket path's length.
+- The record: the whole-file write with sync and rename, one writer, the check of each field, and ~shareable~.
+- Secrets: the profile's values never reach ~get~, the watch, ~list~, ~closed~, ~start~'s output, the unit's arguments (they go through =start.json= and =resume.json= in a 0700 folder), or the log. The direnv log lines carry names only.
+- The order of requests and sends: one ~inOrder~ chain, so an interrupt's emptied queue cannot be sent by the turn's end. Each change is on disk before its answer. Repeats get the first answer, also from a new runner (the kill tests).
+- The generation counter: the events of a harness that a switch stopped go nowhere.
+- Close: the turn and the call are taken before the stop, the requests in flight get their answers, and connections without a request are cut.
+- ~asDead~ and ~runnerLives~ follow the design: socket first, then the unit, and the boot ID for a reboot.
+- Restart signals the runner and then kills the unit, so a hung runner cannot stop it. The SIGSTOP case in =test/units.ts= covers it.
+- The Claude adapter against "Claude": origin, uuid, checkpointing, ~sessionId~, ~canUseTool~ with the signal, chat, plan modes, session-only rules, the deny with a reason, and the rewind with its fallback.
+- The Codex adapter against "Codex": ~excludeTurns~, the per-turn settings, approvals, ~serverRequest/resolved~, sub-agent requests declined, a steer that starts a turn, ~/compact~ not counted as a turn, and the revert check.
+- The Pi adapter against "Pi": ~--approve~, ~--session-id~, ~agent_settled~, dialogs with their timeouts and drops, ~clear_queue~ before ~abort~, the kill timer set before the stop's interrupt, and the resume of a session without a file.
+- The tests leave no processes: the fake and the replays end when their stdin closes, and =test/units.ts= kills each unit that it started, by its name.
+- No process stayed after my runs: =pgrep= found no ~fake-harness~, ~codex-replay~, or ~exp-~ process.
