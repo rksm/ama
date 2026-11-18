@@ -49,17 +49,20 @@ export const CLAUDE_MODE_ASKS_NOTHING =
 export async function startClaude(options: AdapterOptions): Promise<Adapter> {
   const { from, env, log } = options;
   const configDir = env.CLAUDE_CONFIG_DIR || join(env.HOME ?? "", ".claude");
+  // A new conversation and a fork get their ID from here, so that the record
+  // names it before the first prompt.
+  let current =
+    from && !from.fork ? from.conversation.value : crypto.randomUUID();
+  /** The rewind that no turn followed yet, which the record keeps for a resume. */
+  let rewound = (from && !from.fork && from.conversation.rewind) || null;
   const conversation = (id: string): Conversation => ({
     source: "ama:claude",
     agent: "claude",
     kind: "id",
     value: id,
     configDir,
+    ...(rewound && { rewind: rewound }),
   });
-  // A new conversation and a fork get their ID from here, so that the record
-  // names it before the first prompt.
-  let current =
-    from && !from.fork ? from.conversation.value : crypto.randomUUID();
   let started = false;
   const onEvent = (event: AdapterEvent) => {
     if (started) options.onEvent(event);
@@ -332,6 +335,15 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
           if (message.subtype === "init") {
             working = true;
             onEvent({ type: "activity", activity: "working" });
+            // The turn hangs off the rewind's point, so the transcript
+            // shows the rewind from now on.
+            if (rewound) {
+              rewound = null;
+              onEvent({
+                type: "conversation",
+                conversation: conversation(current),
+              });
+            }
             report({
               model: message.model,
               permissionMode: message.permissionMode,
@@ -435,6 +447,13 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     return run;
   }
 
+  const file = await transcriptFile(configDir, current);
+  // A rewind holds only while the conversation did not go on elsewhere, as
+  // in a terminal after a hand-off.
+  if (rewound && (!file || Bun.file(file).size !== rewound.bytes)) {
+    log("the conversation went on after the rewind, so it resumes at its end");
+    rewound = null;
+  }
   let live = open(
     from === null
       ? { sessionId: current }
@@ -444,15 +463,24 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
             forkSession: true,
             sessionId: current,
           }
-        : // Claude writes the transcript only with the first prompt, and
-          // refuses to resume a conversation without one. So an agent that
-          // closed before its first prompt starts again under its ID.
-          (await transcriptFile(configDir, current))
-          ? { resume: current }
-          : { sessionId: current },
+        : rewound
+          ? await rewindAt(rewound.prompt)
+          : // Claude writes the transcript only with the first prompt, and
+            // refuses to resume a conversation without one. So an agent
+            // that closed before its first prompt starts again under its ID.
+            file
+            ? { resume: current }
+            : { sessionId: current },
   );
   owner = live;
-  await live.ready;
+  await live.ready.catch(async (err) => {
+    if (!rewound) throw err;
+    // The agent goes on where the conversation ends, as after a refused rewind.
+    log(`Claude refused to resume at the rewind: ${errorText(err)}`);
+    rewound = null;
+    live = owner = open({ resume: current });
+    await live.ready;
+  });
   started = true;
   onEvent({ type: "conversation", conversation: conversation(current) });
   onEvent({ type: "activity", activity: "idle" });
@@ -460,14 +488,11 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
   /**
    * Goes back to before a prompt: restores the files first, if asked, then
    * resumes the conversation at the prompt's parent in a new query (E9).
-   *
-   * lessismore: the transcript shows the rewind only once the next prompt
-   * hangs off the prompt's parent. A close or a restart before that resumes
-   * at the transcript's end, and the rewind is lost (S2.5). Revisit when the
-   * record can keep a rewind point for the next resume.
+   * The transcript shows the rewind only once the next turn hangs off the
+   * prompt's parent, so until then the record keeps it (`rewound`).
    */
   async function rewind(promptId: string, files: boolean) {
-    const { at, last } = await rewindPoint(configDir, current, promptId);
+    const { at } = await rewindPoint(configDir, current, promptId);
     if (files) {
       const result = await live.q.rewindFiles(promptId);
       if (!result.canRewind) {
@@ -480,21 +505,19 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       // The first prompt has no parent to resume at (E9), so the agent
       // starts a new conversation.
       current = crypto.randomUUID();
+      rewound = null;
       live = owner = open({ sessionId: current });
       await live.ready;
       onEvent({ type: "conversation", conversation: conversation(current) });
       return;
     }
-    const attempt = open({
-      resume: current,
-      resumeSessionAt: at,
-      // The guard takes exactly one turn, and refuses when that turn took
-      // in more than its prompt, such as a task notification (E9).
-      ...(last && { resumeDropsTurn: promptId }),
-    });
+    const attempt = open(await rewindAt(promptId));
     try {
       await attempt.ready;
       live = owner = attempt;
+      const file = await transcriptFile(configDir, current);
+      rewound = { prompt: promptId, bytes: file ? Bun.file(file).size : 0 };
+      onEvent({ type: "conversation", conversation: conversation(current) });
     } catch (err) {
       // Claude refuses the same rewind for good, so the agent goes on
       // where it was (the SDK's typings of resumeDropsTurn).
@@ -504,6 +527,18 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     }
   }
   let rewinding: Promise<void> = Promise.resolve();
+
+  /** Where a query resumes to go back to before the prompt. */
+  async function rewindAt(promptId: string): Promise<Partial<Options>> {
+    const { at, last } = await rewindPoint(configDir, current, promptId);
+    return {
+      resume: current,
+      ...(at !== null && { resumeSessionAt: at }),
+      // The guard takes exactly one turn, and refuses when that turn took
+      // in more than its prompt, such as a task notification (E9).
+      ...(last && { resumeDropsTurn: promptId }),
+    };
+  }
 
   return {
     prompt: (prompt) => live.send(prompt),

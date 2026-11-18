@@ -53,6 +53,11 @@ export interface RunnerFields {
   context: AgentRecord["context"];
   /** The newest runner, which a restart replaces. */
   run: AgentRecord["run"];
+  /**
+   * The prompt that a Claude rewind went back to before, until the next turn
+   * (Conversation's rewind). The conversation page folds from it on.
+   */
+  rewind: string | null;
 }
 
 /** Starts following the target's machine, and returns its client for the actions. */
@@ -193,6 +198,7 @@ export function agentOf(record: AgentRecord): HerdrAgent {
       effort: record.effort,
       context: record.context,
       run: record.run,
+      rewind: record.conversation?.rewind?.prompt ?? null,
     },
   };
 }

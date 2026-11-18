@@ -3,7 +3,14 @@
 // starts a real Claude.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -908,11 +915,67 @@ test("a rewind resumes at the prompt's parent, and names the prompt when its tur
       "--profile-arg",
     ]),
   );
+  // The record keeps the rewind until the next turn, which the transcript
+  // then shows hanging off the prompt's parent.
+  const bytes = (
+    await stat(join(root, "config/projects/-tmp-project", `${REWOUND}.jsonl`))
+  ).size;
+  expect(events.at(-1)).toEqual({
+    type: "conversation",
+    conversation: {
+      ...claudeConversation(REWOUND),
+      rewind: { prompt: CHARLIE, bytes },
+    },
+  });
   // The stopped Claude's exit does not close the agent, and the new one
   // takes the next prompt.
   await adapter.prompt(text("Which words did I ask you to remember?"));
   await until(() => count(events, "turn-end") === 1);
   expect(count(events, "exit")).toBe(0);
+  expect(events.findLast((e) => e.type === "conversation")).toEqual({
+    type: "conversation",
+    conversation: claudeConversation(REWOUND),
+  });
+});
+
+test("a resume after a rewind that no turn followed starts at the rewind", async () => {
+  await transcript(42);
+  const file = join(root, "config/projects/-tmp-project", `${REWOUND}.jsonl`);
+  const rewind = { prompt: CHARLIE, bytes: (await stat(file)).size };
+  const { events } = await start(await recorded("rewind", [[1, 1]]), {
+    conversation: { ...claudeConversation(REWOUND), rewind },
+    fork: false,
+  });
+  expect(await args()).toEqual(
+    expect.arrayContaining([
+      `--resume=${REWOUND}`,
+      `--resume-session-at=${BRAVO_END}`,
+      `--resume-drops-turn=${CHARLIE}`,
+    ]),
+  );
+  expect(events[0]).toEqual({
+    type: "conversation",
+    conversation: { ...claudeConversation(REWOUND), rewind },
+  });
+});
+
+test("a resume after a rewind resumes at the end once the conversation went on elsewhere", async () => {
+  // As after a hand-off to a terminal, which added a turn.
+  await transcript(52);
+  const { events } = await start(await recorded("rewind", [[1, 1]]), {
+    conversation: {
+      ...claudeConversation(REWOUND),
+      rewind: { prompt: CHARLIE, bytes: 1 },
+    },
+    fork: false,
+  });
+  const started = await args();
+  expect(started).toContain(`--resume=${REWOUND}`);
+  expect(started.some((a) => a.startsWith("--resume-session-at"))).toBe(false);
+  expect(events[0]).toEqual({
+    type: "conversation",
+    conversation: claudeConversation(REWOUND),
+  });
 });
 
 test("a rewind over later turns resumes without naming the prompt", async () => {

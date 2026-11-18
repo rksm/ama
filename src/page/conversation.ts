@@ -182,8 +182,22 @@ let local: {
   picked: number;
 } | null = null;
 
-/** Drops the page's own rewind once the transcript's entries alone drop the picked prompt. */
+/**
+ * Takes the rewind that a runner's record keeps until the next turn, as a
+ * rewind of the page's own, so that every page shows it. Drops the page's
+ * own rewind once the transcript's entries alone drop the picked prompt.
+ */
 function settleLocal(): void {
+  const kept = agentMessage?.agent?.herdr.runner?.rewind;
+  const prompt = [...entries.values()].find(
+    (e) => e.kind === "prompt" && e.id === kept,
+  );
+  if (kept && prompt && !local) {
+    local = {
+      rewind: localRewind([...entries.values()], prompt.at),
+      picked: prompt.at,
+    };
+  }
   if (local && dropped([...entries.values()], local.picked)) local = null;
 }
 /** The loaded entries, with the page's own rewind. */
@@ -288,6 +302,9 @@ function receive(message: LiveMessage): void {
     renderTasks();
     updateTerminal();
     renderPanel();
+    const shown = local;
+    settleLocal();
+    if (local !== shown) scheduleRender();
     void markRead(pageOpened);
     pageOpened = true;
   } else {
@@ -1270,6 +1287,7 @@ async function loadOlder(): Promise<void> {
     for (const entry of page.entries) add(entry);
     before = page.before;
     loadingOlder = false;
+    settleLocal();
     render();
     root.scrollTop = root.scrollHeight - fromBottom;
     watchTop();
