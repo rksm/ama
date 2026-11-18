@@ -560,13 +560,13 @@ export async function startRunner(
         const request = record.requests.find((q) => q.id === r.request);
         if (!request) return refuse("request_gone", "the request is gone");
         const answers = r.chat === true ? "chat" : r.answers;
+        const questions = request.question.questions;
         if (answers === "chat" ? "answers" in r : "chat" in r) {
           return refuse("bad_request", "answers or chat, not both");
         }
         if (answers === "chat" && !offersChat(request.question)) {
           return refuse("bad_request", "this question offers no chat");
         }
-        const questions = request.question.questions;
         if (
           answers !== "chat" &&
           (!isAnswers(answers) ||

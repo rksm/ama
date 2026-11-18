@@ -268,7 +268,7 @@ export function createQuestionForm(options: {
             option(
               "other",
               q.options.length + 1,
-              `<input class="other-text" type="text" autocomplete="off" aria-label="${label}" placeholder="${hint}" />`,
+              `<input class="other-text" type="${q.secret ? "password" : "text"}" autocomplete="off" aria-label="${label}" placeholder="${hint}" />`,
             ),
           );
         }
