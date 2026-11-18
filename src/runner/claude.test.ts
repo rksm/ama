@@ -604,6 +604,28 @@ test("a permission is a request, and allow for the session keeps the rule for th
   expect(count(events, "request")).toBe(1);
 });
 
+test("allow for the session names the mode that Claude suggests to switch to", async () => {
+  const file = await recorded("permissions", [[1, 28]]);
+  // As Claude suggested live for "touch remember1.txt" (S7.4).
+  const lines = (await readFile(file, "utf8")).split("\n").map((line) => {
+    const message = JSON.parse(line);
+    if (message.request?.subtype !== "can_use_tool") return line;
+    message.request.permission_suggestions = [
+      { type: "setMode", mode: "acceptEdits", destination: "session" },
+    ];
+    return JSON.stringify(message);
+  });
+  await writeFile(file, lines.join("\n"));
+  const { adapter, events } = await start(file);
+  await adapter.prompt(text("Run python3 -c 'print(6*7)'"));
+  const request = await until(() => lastRequest(events));
+  expect(request.question.questions[0]?.options[1]).toEqual({
+    label: "Allow for this session",
+    description: "Switch the agent to the mode acceptEdits.",
+    preview: "",
+  });
+});
+
 test("a deny with a reason stops the turn, and the reason goes on in the same turn", async () => {
   const { adapter, events } = await start(
     await recorded("permissions", [

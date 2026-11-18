@@ -862,6 +862,9 @@ function askOf(
     ...s,
     destination: "session",
   }));
+  // For a command that makes a file, such as touch, Claude suggests the
+  // mode acceptEdits, which then also runs rm without asking (S7.4).
+  const mode = remember.flatMap((s) => (s.type === "setMode" ? [s.mode] : []));
   const what =
     context.title ?? context.description ?? `Claude wants to use ${tool}.`;
   const detail =
@@ -880,7 +883,9 @@ function askOf(
         ? [
             {
               label: "Allow for this session",
-              description: "Ask no more for such calls while the agent runs.",
+              description: mode.length
+                ? `Switch the agent to the mode ${mode[0]}.`
+                : "Ask no more for such calls while the agent runs.",
               result: allow({ updatedPermissions: remember }),
             },
           ]
