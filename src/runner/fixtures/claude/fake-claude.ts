@@ -1,10 +1,16 @@
 // Stands in for `claude` in the tests of the Claude adapter. It replays the
 // stdout lines that a real Claude wrote in a live run (FAKE_CLAUDE_LINES), in
-// their order: it stops before each control_response until the SDK sends a
-// control request, which that response answers, and after each result until
-// the SDK sends the next prompt. A line {"type":"fake_exit"} ends it with its
-// code or signal. It writes its arguments and every line that it reads to
-// FAKE_CLAUDE_LOG, so that a test sees what the adapter sent.
+// their order. It stops at three kinds of line:
+//
+// - before a control_response, until the SDK sends a control request, which
+//   that response answers;
+// - after a control_request of Claude's own, such as can_use_tool, until the
+//   SDK answers it, or until an interrupt makes Claude take it back;
+// - before a turn's init, until the SDK sends a prompt.
+//
+// A line {"type":"fake_exit"} ends it with its code or signal. It writes its
+// arguments and every line that it reads to FAKE_CLAUDE_LOG, so that a test
+// sees what the adapter sent.
 
 import { appendFileSync, readFileSync } from "node:fs";
 
@@ -35,7 +41,10 @@ const write = (line: Line) => {
 };
 
 let next = 0;
-let running = false;
+/** The prompts that no turn has started on yet. */
+let prompts = 0;
+/** The ID of Claude's own request that waits for the SDK's answer. */
+let waiting: string | null = null;
 
 function exit(line: Line): never {
   if (typeof line.signal === "string") {
@@ -44,35 +53,66 @@ function exit(line: Line): never {
   process.exit(Number(line.code ?? 0));
 }
 
+// Each turn starts with an init. A state "running" comes also after a request.
+const turnStart = (line: Line) =>
+  line.type === "system" && line.subtype === "init";
+
 /** Writes the lines up to the next stop. */
 function go(): void {
-  running = true;
-  while (next < lines.length) {
+  while (next < lines.length && !waiting) {
     const line = lines[next] as Line;
     if (line.type === "fake_exit") exit(line);
     if (line.type === "control_response") return;
+    if (turnStart(line)) {
+      if (prompts === 0) return;
+      prompts -= 1;
+    }
     next += 1;
     write(line);
-    if (line.type === "result") {
-      running = false;
-      if (lines[next]?.type === "fake_exit") exit(lines[next] as Line);
-      return;
-    }
+    if (line.type === "control_request") waiting = line.request_id as string;
   }
 }
 
+/**
+ * Whether a recorded answer fits the SDK's request. The reads of the context
+ * and of the settings after a turn take only an answer of their kind, so
+ * that a late read cannot take the answer of an interrupt.
+ */
+function fits(subtype: string, response: Record<string, unknown>): boolean {
+  const reads: Record<string, string> = {
+    get_context_usage: "totalTokens",
+    get_settings: "applied",
+  };
+  const own = reads[subtype];
+  const inner = (response.response ?? {}) as Record<string, unknown>;
+  return own
+    ? own in inner
+    : !Object.values(reads).some((field) => field in inner);
+}
+
 function answer(request: Line): void {
+  // An interrupt makes Claude take back its own request first.
+  if (lines[next]?.type === "control_cancel_request") {
+    write(lines[next] as Line);
+    next += 1;
+    waiting = null;
+  }
   const recorded = lines[next];
+  const subtype = (request.request as { subtype: string }).subtype;
   const response =
-    recorded?.type === "control_response"
+    recorded?.type === "control_response" &&
+    fits(subtype, recorded.response as Record<string, unknown>)
       ? (recorded.response as Record<string, unknown>)
-      : { subtype: "success", response: {} };
-  if (recorded?.type === "control_response") next += 1;
+      : null;
+  if (response) next += 1;
   write({
     type: "control_response",
-    response: { ...response, request_id: request.request_id },
+    response: {
+      ...(response ?? { subtype: "success", response: {} }),
+      request_id: request.request_id,
+    },
   });
-  if (running) go();
+  go();
 }
 
 // A Claude that refuses to start writes its lines before any answer.
@@ -88,7 +128,17 @@ for await (const chunk of process.stdin) {
     end = text.indexOf("\n");
     appendFileSync(logFile, `${JSON.stringify(line)}\n`);
     if (line.type === "control_request") answer(line);
+    else if (
+      line.type === "control_response" &&
+      (line.response as { request_id: string }).request_id === waiting
+    ) {
+      waiting = null;
+      go();
+    }
     // A message with a priority goes into the running turn.
-    else if (line.type === "user" && !line.priority) go();
+    else if (line.type === "user" && !line.priority) {
+      prompts += 1;
+      go();
+    }
   }
 }

@@ -114,7 +114,7 @@ const TOOLS: Record<
  * question without an answer and tells the agent to talk it over first.
  * Only Claude Code's AskUserQuestion has it.
  */
-export function offersChat(question: PendingQuestion): boolean {
+export function offersChat(question: Pick<PendingQuestion, "tool">): boolean {
   return question.tool === TOOLS.claude.name;
 }
 

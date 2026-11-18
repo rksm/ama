@@ -45,11 +45,17 @@ afterEach(async () => {
  * The lines of the live run in fixtures/claude/turns.jsonl, by their line
  * numbers from 1, and any extra lines.
  */
-async function lines(
+function lines(ranges: [number, number][], ...extra: object[]) {
+  return recorded("turns", ranges, ...extra);
+}
+
+/** The lines of a live run in fixtures/claude/<name>.jsonl, as for lines(). */
+async function recorded(
+  name: string,
   ranges: [number, number][],
   ...extra: object[]
 ): Promise<string> {
-  const all = (await readFile(join(FIXTURES, "turns.jsonl"), "utf8")).split(
+  const all = (await readFile(join(FIXTURES, `${name}.jsonl`), "utf8")).split(
     "\n",
   );
   const picked = ranges.flatMap(([from, to]) => all.slice(from - 1, to));
@@ -113,6 +119,18 @@ async function args(): Promise<string[]> {
 }
 
 const prompts = async () => (await sent()).filter((l) => l.type === "user");
+
+/** The adapter's answers to Claude's requests, in order. */
+const answered = async () =>
+  (await sent())
+    .filter((l) => l.type === "control_response")
+    .map((l) => (l.response as { response: unknown }).response);
+
+/** The request that the events name last. */
+function lastRequest(events: AdapterEvent[]) {
+  const event = events.findLast((e) => e.type === "request");
+  return event?.type === "request" ? event.request : undefined;
+}
 
 async function until<T>(
   get: () => T | undefined | Promise<T | undefined>,
@@ -410,5 +428,224 @@ test("the runner keeps a Claude agent's conversation and turns in its record", a
   await until(async () => {
     const record = await readRecord(dir);
     return record?.turns === 1 && record.activity === "idle";
+  });
+});
+
+test("a permission is a request, and allow for the session keeps the rule for the process only", async () => {
+  const { adapter, events } = await start(
+    await recorded("permissions", [[1, 24]]),
+  );
+  await adapter.prompt(text("Run python3 -c 'print(6*7)'"));
+  const request = await until(() => lastRequest(events));
+  expect(request).toEqual({
+    kind: "permission",
+    harnessId: "toolu_01HGhzj86xFwkGFwsUW8VL1d",
+    endsAt: null,
+    question: {
+      agent: "claude",
+      tool: "Bash",
+      callId: "toolu_01HGhzj86xFwkGFwsUW8VL1d",
+      questions: [
+        {
+          id: "Bash",
+          header: "Bash",
+          question: "Print 6 times 7 with Python\n\npython3 -c 'print(6*7)'",
+          options: [
+            { label: "Allow", description: "", preview: "" },
+            {
+              label: "Allow for this session",
+              description: "Ask no more for such calls while the agent runs.",
+              preview: "",
+            },
+            { label: "Deny", description: "A text says why.", preview: "" },
+          ],
+          multiSelect: false,
+          // The text is the reason of a deny.
+          other: true,
+        },
+      ],
+    },
+  });
+  await adapter.answer(request.harnessId, [{ picks: [1], text: "" }]);
+  await until(() => count(events, "turn-end") === 1);
+  expect((await answered())[0]).toMatchObject({
+    behavior: "allow",
+    updatedInput: { command: "python3 -c 'print(6*7)'" },
+    updatedPermissions: [
+      {
+        type: "addRules",
+        rules: [{ toolName: "Bash", ruleContent: "python3 -c 'print(6*7)'" }],
+        behavior: "allow",
+        destination: "session",
+      },
+    ],
+  });
+  // The same command again asks nothing.
+  await adapter.prompt(text("Run that exact command once more"));
+  await until(() => count(events, "turn-end") === 2);
+  expect(count(events, "request")).toBe(1);
+});
+
+test("a deny with a reason stops the turn, and the reason goes on in the same turn", async () => {
+  const { adapter, events } = await start(
+    await recorded("permissions", [
+      [1, 1],
+      [25, 45],
+    ]),
+  );
+  await adapter.prompt(text("Run python3 -c 'print(7*8)'"));
+  const request = await until(() => lastRequest(events));
+  const reason = "Do not run any command. Reply with the word ZEBRA only.";
+  await adapter.answer(request.harnessId, [{ picks: [], text: reason }]);
+  // The range has the result of the stopped turn and of the reason's.
+  await until(async () => (await prompts()).length === 2);
+  await until(() => count(events, "turn-end") === 1);
+  expect((await answered())[0]).toMatchObject({
+    behavior: "deny",
+    interrupt: true,
+  });
+  expect((await prompts())[1]).toMatchObject({
+    origin: { kind: "human" },
+    message: { content: [{ type: "text", text: reason }] },
+  });
+  await Bun.sleep(100);
+  expect(count(events, "turn-end")).toBe(1);
+});
+
+test("an interrupt takes a waiting request back, and a late answer finds it gone", async () => {
+  const { adapter, events } = await start(
+    await recorded("permissions", [
+      [1, 1],
+      [46, 60],
+    ]),
+  );
+  await adapter.prompt(text("Run python3 -c 'print(8*9)'"));
+  const request = await until(() => lastRequest(events));
+  await adapter.interrupt();
+  await until(() => count(events, "turn-end") === 1);
+  expect(events).toContainEqual({
+    type: "request-gone",
+    harnessId: request.harnessId,
+  });
+  expect(
+    adapter.answer(request.harnessId, [{ picks: [0], text: "" }]),
+  ).rejects.toThrow("Claude no longer waits on");
+});
+
+test("AskUserQuestion keeps its questions, and the answers go back by the question's text", async () => {
+  const { adapter, events } = await start(
+    await recorded("questions", [[1, 14]]),
+  );
+  await adapter.prompt(text("Ask me two questions"));
+  const request = await until(() => lastRequest(events));
+  expect(request.kind).toBe("choice");
+  // The shape of src/conversation/question.ts, so the page's form shows it.
+  expect(request.question).toMatchObject({
+    agent: "claude",
+    tool: "AskUserQuestion",
+    callId: "toolu_01GZMxXNJiEXprRYPnNhtjzs",
+    questions: [
+      {
+        id: "Which fruits?",
+        header: "Fruits",
+        multiSelect: true,
+        other: true,
+        options: [
+          { label: "Apple", description: "Apple", preview: "" },
+          { label: "Banana" },
+          { label: "Cherry" },
+        ],
+      },
+      {
+        id: "Which layout?",
+        multiSelect: false,
+        // Claude's preview layout has no "Other".
+        other: false,
+        options: [
+          { label: "Wide", preview: expect.stringContaining("full width") },
+          { label: "Narrow", preview: expect.stringContaining("narrow") },
+        ],
+      },
+    ],
+  });
+  await adapter.answer(request.harnessId, [
+    { picks: [0, 2], text: "" },
+    { picks: [1], text: "" },
+  ]);
+  await until(() => count(events, "turn-end") === 1);
+  expect((await answered())[0]).toMatchObject({
+    behavior: "allow",
+    updatedInput: {
+      questions: [{ question: "Which fruits?" }, { question: "Which layout?" }],
+      answers: { "Which fruits?": "Apple, Cherry", "Which layout?": "Narrow" },
+    },
+  });
+});
+
+test("Chat about this answers no question, so Claude asks in its reply", async () => {
+  const { adapter, events } = await start(
+    await recorded("questions", [
+      [1, 1],
+      [15, 27],
+    ]),
+  );
+  await adapter.prompt(text("Ask me which color"));
+  const request = await until(() => lastRequest(events));
+  await adapter.answer(request.harnessId, "chat");
+  await until(() => count(events, "turn-end") === 1);
+  expect((await answered())[0]).toMatchObject({
+    behavior: "allow",
+    updatedInput: {
+      answers: {},
+      annotations: { "Which color?": { unanswered: "replied_in_chat" } },
+    },
+  });
+});
+
+test("a question that no form shows is declined with a note", async () => {
+  const all = (await readFile(join(FIXTURES, "questions.jsonl"), "utf8")).split(
+    "\n",
+  );
+  const asking = JSON.parse(all[7] as string);
+  asking.request.input = { questions: "Which color?" };
+  const file = join(root, "declined.jsonl");
+  await writeFile(
+    file,
+    [...all.slice(0, 7), JSON.stringify(asking), ...all.slice(8, 14)].join(
+      "\n",
+    ),
+  );
+  const { adapter, events } = await start(file);
+  await adapter.prompt(text("Ask me"));
+  await until(() => count(events, "turn-end") === 1);
+  expect(count(events, "request")).toBe(0);
+  expect(events).toContainEqual({
+    type: "note",
+    text: "declined Claude's AskUserQuestion call, whose input no form shows",
+  });
+  expect((await answered())[0]).toMatchObject({ behavior: "deny" });
+});
+
+test("ExitPlanMode asks with the plan, and a yes names the mode to go on in", async () => {
+  const { adapter, events } = await start(await recorded("plan", [[1, 28]]));
+  await adapter.prompt(text("Make a plan"));
+  const request = await until(() => lastRequest(events));
+  expect(request.kind).toBe("plan");
+  const [question] = request.question.questions;
+  expect(question?.question).toStartWith("# Plan: create hello.txt\n");
+  expect(question?.options.map((o) => o.label)).toEqual([
+    "Yes",
+    "Yes, and bypass permissions",
+    "Yes, and auto-accept edits",
+    "Yes, and approve each edit",
+    "No, keep planning",
+  ]);
+  await adapter.answer(request.harnessId, [{ picks: [2], text: "" }]);
+  await until(() => count(events, "turn-end") === 1);
+  expect((await answered())[0]).toMatchObject({
+    behavior: "allow",
+    updatedPermissions: [
+      { type: "setMode", mode: "acceptEdits", destination: "session" },
+    ],
   });
 });
