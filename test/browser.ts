@@ -1,6 +1,6 @@
 // Headless Chrome for the key checks, test/keys*.ts, which `just keys` runs.
 //
-// A check starts its throwaway Herdr session (test/session.ts), the dashboard
+// A check starts its session of fake agents (test/fake-session.ts), the dashboard
 // (startTestDashboard), and Chrome (startChrome). Then it loads a page with
 // load(), presses keys in Emacs notation over the DevTools protocol, and
 // reads the DOM with js(). Every POST /api/refresh stops in the browser,
@@ -14,10 +14,11 @@
 
 import { join } from "node:path";
 import { startDashboard } from "../src/server/server.ts";
-import { type testSession, waitFor } from "./session.ts";
+import type { FakeSession } from "./fake-session.ts";
+import { waitFor } from "./session.ts";
 
 /** The dashboard for a check, on a free port, with its state in the session's temp dir. */
-export function startTestDashboard(session: ReturnType<typeof testSession>) {
+export function startTestDashboard(session: FakeSession) {
   return startDashboard({
     targets: [session.target],
     port: 0,

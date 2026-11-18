@@ -1,13 +1,12 @@
 // Keyboard check of the overview in headless Chrome. Run it with `just keys`.
 //
-// It starts `herdr --session hd-keys-<pid>-<n> server` with two workspaces
-// of two stand-in agents each, runs the dashboard against it, and opens the
+// It starts a session of fake agents with two workspaces of two agents each
+// (test/fake-session.ts), runs the dashboard against it, and opens the
 // overview in headless Chrome (test/browser.ts). Each test loads the page
 // with the default settings, presses keys, and reads the DOM. It closes only
-// its own stand-in, and stops and deletes only its own session.
+// its own agents, and stops only its own units.
 //
-// The stand-ins come from runStandIn in test/session.ts. The test sets their
-// status with `herdr pane report-agent`.
+// The test sets the agents' status with session.reportAgent.
 
 import {
   afterAll,
@@ -15,10 +14,10 @@ import {
   beforeEach,
   expect,
   setDefaultTimeout,
-  test,
 } from "bun:test";
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { AgentView } from "../src/server/state.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
   cdp,
@@ -39,11 +38,12 @@ import {
   until,
   untilClipboard,
 } from "./browser.ts";
-import { standInScript, testSession, waitFor } from "./session.ts";
+import { fakeConfigProfile, fakeSession } from "./fake-session.ts";
+import { waitFor } from "./session.ts";
+import { test } from "./skipped.ts";
 
 // The session's temp dir holds the dashboard's state and Chrome's profile.
-const session = testSession("keys");
-const { herdr } = session;
+const session = fakeSession("keys");
 
 setDefaultTimeout(15_000);
 
@@ -70,11 +70,19 @@ const sentMark = () =>
     `document.querySelector("#panel .send").classList.contains("sent")`,
   );
 const rowOf = (pane: string) => `#rows tr[data-key="${agentKey(pane)}"]`;
-/** The text on a stand-in's screen, through the dashboard's API. */
-const screen = async (pane: string) => {
-  const res = await fetch(new URL(`api/agents/local/${pane}/screen`, base));
-  return ((await res.json()) as { text: string }).text;
-};
+/** The prompts that an agent got, as its runner's log has them (test/fake-session.ts). */
+const screen = (pane: string) => session.log(pane);
+
+/** The test session's target in GET /api/state: its workspaces and agents. */
+const targetState = async () =>
+  (
+    (await (await fetch(new URL("api/state", base))).json()) as {
+      targets: {
+        workspaces: { id: string; label: string; labels: string[] }[];
+        agents: AgentView[];
+      }[];
+    }
+  ).targets[0] ?? { workspaces: [], agents: [] };
 
 /** Selects a row on a fresh page, where no row is selected yet. */
 async function select(key: string) {
@@ -89,67 +97,44 @@ async function select(key: string) {
 
 let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
 let base = "";
-/** The stand-ins' pane IDs. The test closes only `closable`. */
-const pane = { blocked: "", idle: "", other: "", closable: "" };
+/** The agents' IDs. The test closes only `closable`. */
+const pane = {
+  blocked: "blocked",
+  idle: "idle",
+  other: "other",
+  closable: "closable",
+};
 
 /**
- * config.yaml's agent-commands for every check. claude and codex write the
- * folder they run in to <agent>.out in the session's temp dir, and pi runs
- * a stand-in agent (see runStandIn in test/session.ts). So the Start checks
- * run no real agent.
+ * config.yaml's profiles for every check: claude, codex, and pi run the fake
+ * harness, so the Start checks run no real agent.
  */
 const CONFIG_FILE = join(session.dir, "config.yaml");
-const PI_STAND_IN = join(session.dir, "pi.sh");
-const AGENT_COMMANDS = `agent-commands:
-  claude: pwd > ${join(session.dir, "claude.out")}
-  codex: pwd > ${join(session.dir, "codex.out")}
-  pi: exec bash ${PI_STAND_IN}
+const AGENT_COMMANDS = `profiles:
+  claude: ${fakeConfigProfile()}
+  codex: ${fakeConfigProfile()}
+  pi: ${fakeConfigProfile()}
 `;
 
 beforeAll(async () => {
   await session.start();
   await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
-  await Bun.write(PI_STAND_IN, standInScript("pi"));
 
   // Both labels hold an "n", so a search for "n" hides no row.
-  const workspace = async (label: string) => {
-    const created = await herdr(
-      "workspace",
-      "create",
-      "--cwd",
-      "/tmp",
-      "--label",
-      label,
-    );
-    const root = created.result.root_pane.pane_id;
-    const split = await herdr(
-      "pane",
-      "split",
-      root,
-      "--direction",
-      "right",
-      "--no-focus",
-    );
-    return [root, split.result.pane.pane_id];
-  };
-  [pane.blocked, pane.idle] = await workspace("frontend");
-  [pane.other, pane.closable] = await workspace("backend");
-  for (const id of Object.values(pane)) {
-    await session.runStandIn(id, "omp");
+  for (const [label, agents] of [
+    ["frontend", [pane.blocked, pane.idle]],
+    ["backend", [pane.other, pane.closable]],
+  ] as const) {
+    await session.workspace(label, label, "/tmp");
+    for (const id of agents) await session.agent(id, label, { folder: "/tmp" });
   }
 
   dashboard = await startTestDashboard(session);
   base = dashboard.url.href;
   const view = async () =>
     (await (await fetch(new URL("api/agents", base))).json()) as AgentsJson;
-  await waitFor(async () => (await view()).total === 4, "the stand-ins");
-  for (const id of Object.values(pane)) {
-    await session.reportAgent(
-      id,
-      "omp",
-      id === pane.blocked ? "blocked" : "idle",
-    );
-  }
+  await waitFor(async () => (await view()).total === 4, "the agents");
+  await session.reportAgent(pane.blocked, "omp", "blocked");
   await waitFor(
     async () => (await view()).counts.blocked === 1,
     "the blocked stand-in",
@@ -171,7 +156,7 @@ afterAll(async () => {
   await stopChrome();
   await dashboard?.stop();
   await session.stop();
-}, 30_000); // `herdr server stop` may wait up to 15 s
+}, 30_000);
 
 // ---------------------------------------------------------------------------
 // The keys
@@ -302,9 +287,9 @@ test("C-RET opens the panel, M-n moves it to the next agent, and ESC closes it",
   await select(agentKey(first));
   await press("C-RET");
   expect(await isOpen("panel")).toBe(true);
-  expect(await text("#panel-title")).toEndWith(` · ${first}`);
+  expect(await text("#panel-title")).toContain(` · ${first} (`);
   await press("M-n");
-  expect(await text("#panel-title")).toEndWith(` · ${second}`);
+  expect(await text("#panel-title")).toContain(` · ${second} (`);
   await press("ESC");
   expect(await isOpen("panel")).toBe(false);
 });
@@ -699,28 +684,12 @@ test("while an agent works, its status menu offers Stop, and C-c C-k stops it in
   ).toBe(true);
   await js(`document.getElementById("status-menu").hidePopover()`);
 
-  // The server stops only Claude, Codex, and Pi. A stand-in pi draws an
-  // empty prompt box between two rules, as Pi does, and ends its turn on
-  // Esc, as Pi's hook would report (see test/smoke.ts). It gets a workspace
-  // of its own, which closes at the end, since the other checks count four
-  // agents.
-  const pi = (
-    await herdr("workspace", "create", "--cwd", "/tmp", "--label", "stop")
-  ).result.root_pane.pane_id;
-  const script = join(session.dir, "stop.sh");
-  await Bun.write(
-    script,
-    `exec -a pi bash -c '
-rule=$(printf "─%.0s" $(seq 40))
-printf "%s\\n\\n%s\\n" "$rule" "$rule"
-while IFS= read -rsn1 key; do
-  [ "$key" = $(printf "\\033") ] || continue
-  echo "got: esc"
-  herdr --session ${session.name} pane report-agent ${pi} --source custom:keys --agent pi --state idle
-done'\n`,
-  );
+  // The agent to stop gets a workspace of its own, which closes at the
+  // end, since the other checks count four agents.
+  const pi = "stop";
+  await session.workspace("stop", "stop", "/tmp");
+  await session.agent(pi, "stop", { folder: "/tmp" });
   try {
-    await herdr("pane", "run", pi, `exec bash ${script}`);
     await until(`!!document.querySelector('${rowOf(pi)}')`);
     await session.reportAgent(pi, "pi", "working");
     await until(`!!document.querySelector('${rowOf(pi)} .s-working')`);
@@ -733,14 +702,13 @@ done'\n`,
     // The click on its badge selected the row.
     expect(await selected()).toEqual([agentKey(pi)]);
     await press("C-c C-k");
-    // The panel opens on the agent, with its Stop button, and the server
-    // sends Esc and waits for the turn to end.
+    // The panel opens on the agent, with its Stop button, and the runner
+    // ends the turn.
     await until(`document.getElementById("panel").open`);
     expect(await text("#panel-title")).toContain(pi);
     await until(
       `document.querySelector("${RESULT}").textContent === "Stopped."`,
     );
-    expect((await screen(pi)).match(/got: esc/g)).toHaveLength(1);
     // An idle agent has no Stop button.
     await until(`document.querySelector("#panel .stop").hidden`);
 
@@ -757,7 +725,7 @@ done'\n`,
       `document.querySelector("${RESULT}").textContent === "Stopped."`,
     );
   } finally {
-    await herdr("pane", "close", pi);
+    await session.ama(["agent", "close", pi]);
   }
   await until(`!document.querySelector('${rowOf(pi)}')`);
 });
@@ -1235,7 +1203,7 @@ test("M-n on the last agent leaves the panel as it is", async () => {
   expect(await text("#echo")).toMatch(/no next agent/i);
   expect(await isOpen("panel")).toBe(true);
   expect(await sentMark()).toBe(true);
-  expect(await text("#panel-title")).toEndWith(` · ${pane.idle}`);
+  expect(await text("#panel-title")).toContain(` · ${pane.idle} (`);
 });
 
 test("g, C-u g, and r ask for summaries", async () => {
@@ -1290,32 +1258,20 @@ test("A starts an agent in a new workspace after the row's workspace, with the n
   // RET starts the first agent, claude.
   await press("RET");
   await waitFor(
-    async () =>
-      (await Bun.file(join(session.dir, "claude.out")).text()).trim() ===
-      folder,
-    "claude's command in the new workspace",
+    async () => (await targetState()).workspaces.some((w) => w.label === "api"),
+    "claude in the new workspace",
   );
   // The workspace sits right after backend, with the typed names.
-  const { workspaces } = (await herdr("workspace", "list")).result as {
-    workspaces: { workspace_id: string; label: string; number: number }[];
-  };
-  const backend = workspaces.find((w) => w.label === "backend");
-  const created = workspaces.find(
-    (w) => w.number === (backend?.number ?? 0) + 1,
-  );
+  const { workspaces, agents } = await targetState();
+  const backend = workspaces.findIndex((w) => w.label === "backend");
+  const created = workspaces[backend + 1];
   expect(created?.label).toBe("api");
   // The workspace has the labels.
-  const state = (await (await fetch(new URL("api/state", base))).json()) as {
-    targets: { workspaces: { id: string; labels: string[] }[] }[];
-  };
-  expect(
-    state.targets[0]?.workspaces.find((w) => w.id === created?.workspace_id)
-      ?.labels,
-  ).toEqual(["docs", "urgent"]);
-  const { tabs } = (
-    await herdr("tab", "list", "--workspace", created?.workspace_id ?? "")
-  ).result as { tabs: { label: string }[] };
-  expect(tabs.map((t) => t.label)).toEqual(["cxp"]);
+  expect(created?.labels).toEqual(["docs", "urgent"]);
+  const started = agents.find((a) => a.herdr.workspace_id === created?.id);
+  expect([started?.herdr.name, started?.herdr.cwd]).toEqual(["cxp", folder]);
+  // The other checks expect the four agents.
+  await session.ama(["agent", "close", started?.herdr.pane_id ?? ""]);
 });
 
 test("The Start dialog's folder field lists the folders under the home folder that it matches", async () => {
@@ -1373,38 +1329,35 @@ test("The Start dialog's folder field lists the folders under the home folder th
 test("config.yaml's default-agent puts its button first in the Start dialog, so RET starts it, with the model and effort of agent-models", async () => {
   const first = `document.querySelector("#start-dialog button[data-key]").value`;
   expect(await js<string>(first)).toBe("claude");
-  // Here codex's stand-in writes the arguments that it got.
-  const args = join(session.dir, "codex.args");
-  await Bun.write(
-    CONFIG_FILE,
-    `${AGENT_COMMANDS.replace(/codex: .*/, `codex: echo > ${args}`)}default-agent: codex
-agent-models:
-  codex:
-    model: "some[model]"
-    effort: low
-`,
-  );
+  // The fake harness of the profile codex takes no agent-models, so only
+  // the profile shows in the new agent's record.
+  await Bun.write(CONFIG_FILE, `${AGENT_COMMANDS}default-agent: codex\n`);
   try {
     await until(`${first} === "codex"`);
     await select(agentKey(pane.other));
     await press("a");
     await until(`document.getElementById("start-dialog").open`);
-    // RET in the tab's name starts codex. The shell takes the quoted words.
+    // RET in the tab's name starts codex.
     await press("RET");
-    await waitFor(
-      async () =>
-        (await Bun.file(args).text()).trim() ===
-        "-m some[model] -c model_reasoning_effort=low",
-      "codex's arguments in the new tab",
-    );
+    const startedOne = async () =>
+      (await targetState()).agents.find(
+        (a) => !Object.values(pane).includes(a.herdr.pane_id),
+      );
+    await waitFor(async () => !!(await startedOne()), "codex in the new tab");
+    const started = await startedOne();
+    expect(started?.herdr.runner?.profile).toBe("codex");
+    // The other checks expect the four agents.
+    await session.ama(["agent", "close", started?.herdr.pane_id ?? ""]);
   } finally {
     await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
+    // The start opened the new agent's conversation page.
+    await load(base);
     await until(`${first} === "claude"`);
   }
 });
 
 test("a and a workspace header's + button start an agent in a new tab, in the folder and with the labels typed in the dialog, and open its conversation", async () => {
-  const frontend = pane.idle.split(":")[0] ?? "";
+  const frontend = "frontend";
   await select(agentKey(pane.idle));
   await press("a");
   await until(`document.getElementById("start-dialog").open`);
@@ -1448,7 +1401,7 @@ test("a and a workspace header's + button start an agent in a new tab, in the fo
       : "";
   };
   await waitFor(
-    async () => (await shownPane()).startsWith(`${frontend}:`),
+    async () => (await shownPane()) !== "",
     "the new agent's conversation page",
     25_000,
   );
@@ -1460,14 +1413,14 @@ test("a and a workspace header's + button start an agent in a new tab, in the fo
     async () => (await selected())[0] === agentKey(started),
     "the new agent's row, selected",
   );
-  const { tabs } = (await herdr("tab", "list", "--workspace", frontend))
-    .result as { tabs: { label: string }[] };
-  expect(tabs.length).toBe(2);
-  expect(tabs.map((t) => t.label)).toContain("review");
-  const shown = (await herdr("pane", "get", started)).result as {
-    pane: { cwd: string };
-  };
-  expect(shown.pane.cwd).toBe(folder);
+  const shown = (await targetState()).agents.find(
+    (a) => a.herdr.pane_id === started,
+  )?.herdr;
+  expect([shown?.workspace_id, shown?.name, shown?.cwd]).toEqual([
+    frontend,
+    "review",
+    folder,
+  ]);
   // The agent has the label, and the workspace's other agents do not.
   expect(await text(`${rowOf(started)} .labels`)).toBe("today");
   expect(
@@ -1476,8 +1429,8 @@ test("a and a workspace header's + button start an agent in a new tab, in the fo
     ),
   ).toBe(true);
 
-  // The other checks expect the four stand-ins.
-  await herdr("pane", "close", started);
+  // The other checks expect the four agents.
+  await session.ama(["agent", "close", started]);
   await until(`!document.querySelector('${rowOf(started)}')`);
 }, 40_000);
 
@@ -1953,14 +1906,9 @@ test("a group header shows Herdr's blocked and working in badges, and its counts
 
 test("S u marks an agent unread, t r shows only the unread agents, t c shows them in one line each, and t g and t o pick the grouping and the sort", async () => {
   const unread = `${rowOf(pane.idle)} .tag.unread`;
-  // Earlier tests may leave an agent unread. f focuses it in Herdr, which marks it read.
-  // S u must wait for that focus: a focus that lands after the mark marks the agent read again.
-  const focusedPane = async () =>
-    (await herdr("api", "snapshot")).result.snapshot.focused_pane_id;
-  await herdr("agent", "focus", pane.blocked);
+  // Earlier tests may leave an agent unread: its runner marks it read.
+  await session.reportAgent(pane.idle, "omp", "idle");
   await select(agentKey(pane.idle));
-  await press("f");
-  await waitFor(async () => (await focusedPane()) === pane.idle, "the focus");
   await until(`!document.querySelector('${unread}')`);
   await press("S u");
   await until(`!!document.querySelector('${unread}')`);

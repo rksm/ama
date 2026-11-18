@@ -38,13 +38,14 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
       case "ready":
         onEvent({
           type: "conversation",
-          // The fake writes no transcript, so it has no config folder.
+          // The fake writes no transcript, but a check can name one.
           conversation: {
             source: "ama:fake",
-            agent: "fake",
-            kind: "id",
+            agent: String(line.agent),
+            // A Pi conversation is its session file, as pi.ts reports it.
+            kind: String(line.conversation).startsWith("/") ? "path" : "id",
             value: String(line.conversation),
-            configDir: "",
+            configDir: String(line.configDir),
           },
         });
         onEvent({ type: "activity", activity: "idle" });
