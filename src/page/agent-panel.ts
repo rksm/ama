@@ -917,6 +917,11 @@ export function createAgentPanel(options: {
    */
   onPrompt?: (prompt: Prompt, error: Promise<string | undefined>) => void;
   /**
+   * Learns of the prompts of onPrompt that left a runner's queue for the
+   * box, by a take-out or a stop, so that no transcript will record them.
+   */
+  onTakenBack?: (prompts: Prompt[]) => void;
+  /**
    * What the transcript says after a stop or a rewind (stopText): which of
    * the turn's prompts it has not recorded, and the newest prompt, given the
    * last prompt that the panel sent. The conversation page reads them from
@@ -1620,12 +1625,15 @@ export function createAgentPanel(options: {
    * null for none. A prompt that this panel sent keeps its images and files.
    */
   function queuedPrompt(list: unknown[]): Prompt | null {
+    const own: Prompt[] = [];
     const prompts = list.flatMap((item): Prompt[] => {
       const { id, text } = (item ?? {}) as Partial<QueuedPrompt>;
       if (typeof text !== "string") return [];
-      const own = typeof id === "string" ? sentById.get(id) : undefined;
-      return [own ?? { text, images: [], files: [] }];
+      const sent = typeof id === "string" ? sentById.get(id) : undefined;
+      if (sent) own.push(sent);
+      return [sent ?? { text, images: [], files: [] }];
     });
+    if (own.length) options.onTakenBack?.(own);
     return prompts.length ? joinPrompts(prompts) : null;
   }
 
@@ -2053,7 +2061,7 @@ export function createAgentPanel(options: {
         ? retry
         : { typed, id: crypto.randomUUID(), at: Date.now() };
     retries.set(key, made);
-    sentById.set(made.id, prompt);
+    sentById.set(made.id, mark);
     for (const id of [...sentById.keys()].slice(0, -SENT_KEPT))
       sentById.delete(id);
     const { id, at } = made;

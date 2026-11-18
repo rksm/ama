@@ -1378,6 +1378,10 @@ const agentPanel = createAgentPanel({
       renderSent();
     }
   },
+  onTakenBack: (prompts) => {
+    sent = sent.filter((p) => !prompts.includes(p));
+    renderSent();
+  },
   // After a stop or a rewind, the program's box may hold the turn's prompts
   // that the transcript has not recorded, or the newest prompt (stopText in
   // sent.ts). Only entries after a send can record its prompt: an older

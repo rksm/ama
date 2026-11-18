@@ -451,6 +451,56 @@ test("RET goes to the prompt box, C-c C-c sends, and ESC leaves the box", async 
   expect(await selected()).toEqual([(await blocks())[LAST - 1]]);
 });
 
+test("a prompt queued during a turn leaves its sent mark when Take out or a stop moves it into the box", async () => {
+  const box = "#dock textarea";
+  const queued = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#dock ul.queue li")].map((li) => li.firstChild.textContent)`,
+    );
+  const marks = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#sent .prompt.sent .markdown")].map((m) => m.textContent.trim())`,
+    );
+  await press("RET");
+  await type("work 20000");
+  await press("C-c C-c");
+  await waitFor(
+    () =>
+      js<boolean>(`document.querySelector("#dock .send").ariaLabel === "Sent"`),
+    "the check on Send",
+  );
+  for (const prompt of ["later one", "later two"]) {
+    await type(prompt);
+    await press("C-c C-c");
+    await waitFor(
+      async () => (await queued()).includes(`Queued: ${prompt}`),
+      `${prompt} in the queue`,
+    );
+  }
+  expect(await marks()).toEqual(["work 20000", "later one", "later two"]);
+  await js(
+    `[...document.querySelectorAll("#dock ul.queue li")].find((li) => li.textContent.includes("later two")).querySelector("button").click()`,
+  );
+  await waitFor(
+    async () => (await queued()).length === 1,
+    "the queue without later two",
+  );
+  expect(await js<string>(`document.querySelector("${box}").value`)).toBe(
+    "later two",
+  );
+  expect(await marks()).toEqual(["work 20000", "later one"]);
+  await press("C-x h");
+  await press("C-w");
+  await press("C-c C-k");
+  await waitFor(
+    async () =>
+      (await js<string>(`document.querySelector("${box}").value`)) ===
+      "later one",
+    "the queued prompt in the box",
+  );
+  expect(await marks()).toEqual(["work 20000"]);
+});
+
 test("with immediate-send off, RET starts a new line, C-RET sends, and the Send button is an outline", async () => {
   const box = "#dock textarea";
   const prompt = () => js<string>(`document.querySelector("${box}").value`);
