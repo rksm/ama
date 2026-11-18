@@ -438,6 +438,7 @@ Phase 0 settles these. Each line names its step.
 - Pi: the start time with Robert's extensions and MCP servers, the real questionnaire under RPC, and images in a steer.
 - Claude: whether ~rewindFiles()~ deletes a file that Claude made and follows changes made through Bash, and a rewind over a turn that took a steered prompt.
 - Whether ~SessionStart~ hooks run again at a resume, and what a resume does to the prompt cache.
+- ~ama agent --machine~ against a real remote machine. fish reads a backslash inside single quotes unlike sh, and SSH runs a command through the remote login shell, so the CLI quotes each word for both (S6.7).
 - The memory of a runner over a long, busy conversation.
 - Claude: Robert's own hooks next to the SDK's ~canUseTool~, such as his ~PermissionRequest~ hook.
 - Claude's task list with ~CLAUDE_CODE_ENABLE_TODO_TOOLS=1~ on Opus and Sonnet.
@@ -647,7 +648,7 @@ A stand-in program for the tests. It speaks a few JSON lines: it takes a prompt,
 | ~ama agent resume-after-boot~ | Resumes each agent that the last reboot closed. A marker file for the boot makes the automatic run happen once. |
 | ~ama workspace create~, ~rename~, ~move~ | Write a workspace file. |
 
-Each command takes ~--session~, or reads ~AMA_SESSION~, which a runner gives its agent. ~--machine <label>~ runs the command on another machine of this machine's =config.yaml=. An agent that starts another passes its own ~AMA_AGENT~ on as the parent, without an argument.
+Each command takes ~--session~, or reads ~AMA_SESSION~, which a runner gives its agent. Without either, the session is ~default~. ~--machine <label>~ runs the command on another machine of this machine's =config.yaml=. An agent that starts another passes its own ~AMA_AGENT~ on as the parent, without an argument. The variables do not cross to another machine, so a start with ~--machine~ names its workspace and has no parent.
 
 The watch reads the folder twice a second and compares each open record's ~rev~. It needs no file notifications, and so it cannot miss a change between its snapshot and its first look. It checks each open record's socket when it starts and every 30 s. It prints a record without the values of the profile's environment, since a profile can hold a key.
 
@@ -736,7 +737,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
 - New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
 
-* Steps [35/69]
+* Steps [36/69]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -1203,7 +1204,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] Each feature once with a real Pi in a scratch folder.
 - [X] Pi's column of the new matrix, with the version.
 
-** Phase 6: the rest of the features [0/9]
+** Phase 6: the rest of the features [1/9]
 
 *** TODO S6.1 Fork, resume, rewind, and edit on the page [0/6]
 - Needs: S3.4, S2.6, S4.5, S5.4
@@ -1261,14 +1262,14 @@ This phase runs with the fake harness, so it needs no adapter.
 - [ ] A test dashboard on storm follows a test session on agent-1: start, prompt, answer, close, with a break of the SSH connection in between.
 - [ ] Two test dashboards follow the same session and agree.
 
-*** TODO S6.7 The CLI for skills [0/3]
+*** DONE S6.7 The CLI for skills [3/3]
 - Needs: S1.6, S2.6
-- Who:
-- Result:
+- Who: Claude worker cl-s67, 2026-11-18
+- Result: 754f5e4, 72bf873. ~ama agent read~ prints the newest turns' final replies whole, with the pending requests. ~--machine~ runs any command on a machine of =config.yaml= through the SSH prefix, quoted so that sh and fish read it alike. Skills also got ~get~, ~wait --timeout~, and the profiles of =config.yaml= in a start. The guide is =docs/ama-agent.org=. No live run with a real harness or a real remote machine.
 - Features: F80, F81
-- [ ] ~ama agent read~ through the parsers.
-- [ ] ~--machine~ for each command.
-- [ ] The usage text and a short guide in =docs/=.
+- [X] ~ama agent read~ through the parsers.
+- [X] ~--machine~ for each command.
+- [X] The usage text and a short guide in =docs/=.
 
 *** TODO S6.9 A turn that a death cut off [0/3]
 - Needs: S3.9, S2.6, S4.5, S5.4
@@ -1418,7 +1419,7 @@ This phase runs with the fake harness, so it needs no adapter.
 
 * Open points
 
-- The default session name for a machine without ~--session~. The worker of S1.1 suggests ~default~.
+- The default session name for a machine without ~--session~ is ~default~ for now. Robert's machines can name another.
 - How long a closed agent's folder stays. Today's closed list keeps 365 days.
 - Whether the GitHub repo gets the new name (S7.5).
 - Whether "close" should also close an agent's sub-agents, now that the parent is a field.
