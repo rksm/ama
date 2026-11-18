@@ -20,6 +20,7 @@ Checked against Claude Code 2.1.327 and the Agent SDK `@anthropic-ai/claude-agen
 | Stop a turn                               | yes     | `interrupt()`                                                          |
 | Close during a turn                       | yes     | `stop`: an interrupt, then `close()`                                   |
 | A command or a skill in a prompt          | yes     | the prompt's text, which the SDK runs                                  |
+| Complete commands in the prompt box       | yes     | `claudeInfo` in `src/server/programs.ts`: the `initialize` list alone  |
 | Choice questions, with several picks      | yes     | `askOf`: `AskUserQuestion`, answers keyed by the question's text       |
 | "Chat about this"                         | yes     | `askOf`: `replied_in_chat` for each question                           |
 | Permission prompts: allow                 | yes     | `askOf` and `canUseTool`                                               |

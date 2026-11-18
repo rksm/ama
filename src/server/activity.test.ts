@@ -292,6 +292,8 @@ test("a runner's agent takes its request, context, and model from its record, an
         closed: null,
         model: "claude-haiku-5-5",
         effort: null,
+        permissionMode: null,
+        asks: false,
         context: { tokens: 1_000, window: 200_000 },
         run: null,
         rewind: null,

@@ -12,6 +12,9 @@
 // Codex and Pi switch the session only. Claude Code asks "Switch model?"
 // after /model in a conversation that it has cached for the current model,
 // and the server confirms (confirmSwitch). See BRIEF.org, "Agent actions".
+//
+// A runner's agent takes the same list, and its switch sends the runner's
+// set request (requests.ts). Its record's model and effort are current.
 
 import { type ModelSetting, readModel } from "../conversation/model.ts";
 import { errorMessage, type Target } from "../herdr/client.ts";
@@ -94,7 +97,10 @@ export async function answerModels(
         agent.herdr.cwd,
         programRun(agent.herdr, store.getConfig().profiles),
       ),
-      readModel(agent.herdr, target.ssh),
+      // A runner's record names what its harness runs, which wins.
+      agent.herdr.runner
+        ? (agent.model ?? { model: null, effort: null })
+        : readModel(agent.herdr, target.ssh),
     ]);
     return Response.json({ program, current, models } satisfies ModelsAnswer);
   } catch (err) {
@@ -117,36 +123,11 @@ export async function switchModel(
   if (found instanceof Response) return found;
   const { target, agent, program } = found;
   const body = await req.json().catch(() => undefined);
-  if (typeof body?.model !== "string") {
-    return errorResponse(400, "model must be the ID of a model");
-  }
-  // Checked against the model's efforts below.
-  const effort = body.effort ?? null;
   server.timeout(req, 0);
   try {
-    // The list holds only IDs and efforts that are one word each.
-    const { models } = await ask(
-      program,
-      target,
-      agent.herdr.cwd,
-      programRun(agent.herdr, store.getConfig().profiles),
-    );
-    const choice = models.find((m) => m.id === body.model);
-    if (!choice) {
-      return errorResponse(400, `${program} offers no model ${body.model}`);
-    }
-    const fits = choice.efforts.length
-      ? choice.efforts.includes(effort)
-      : effort === null;
-    if (!fits) {
-      return errorResponse(
-        400,
-        choice.efforts.length === 0
-          ? `${choice.id} takes no effort`
-          : `the effort of ${choice.id} must be one of ${choice.efforts.join(", ")}`,
-      );
-    }
-    const commands = switchCommands(program, choice.id, effort);
+    const picked = await pickedModel(body, program, target, agent, store, ask);
+    if (picked instanceof Response) return picked;
+    const commands = switchCommands(program, picked.model, picked.effort);
     // Only the typing takes the lock: a first ask can take 20 s.
     return await sendingTo(target, agent.herdr.pane_id, async () => {
       await waitsForPrompt(
@@ -167,6 +148,47 @@ export async function switchModel(
   } catch (err) {
     return errorResponse(err instanceof Changed ? 409 : 502, errorMessage(err));
   }
+}
+
+/**
+ * The model and effort that a switch's body names, when the program's list
+ * offers them, or the error answer. The list holds only IDs and efforts that
+ * are one word each.
+ */
+export async function pickedModel(
+  body: { model?: unknown; effort?: unknown } | undefined,
+  program: Program,
+  target: Target,
+  agent: AgentView,
+  store: Store,
+  ask: ProgramAsker,
+): Promise<{ model: string; effort: string | null } | Response> {
+  if (typeof body?.model !== "string") {
+    return errorResponse(400, "model must be the ID of a model");
+  }
+  const effort = body.effort ?? null;
+  const { models } = await ask(
+    program,
+    target,
+    agent.herdr.cwd,
+    programRun(agent.herdr, store.getConfig().profiles),
+  );
+  const choice = models.find((m) => m.id === body.model);
+  if (!choice) {
+    return errorResponse(400, `${program} offers no model ${body.model}`);
+  }
+  const fits = choice.efforts.length
+    ? choice.efforts.includes(effort as string)
+    : effort === null;
+  if (!fits) {
+    return errorResponse(
+      400,
+      choice.efforts.length === 0
+        ? `${choice.id} takes no effort`
+        : `the effort of ${choice.id} must be one of ${choice.efforts.join(", ")}`,
+    );
+  }
+  return { model: choice.id, effort: effort as string | null };
 }
 
 /**
@@ -204,7 +226,7 @@ async function confirmSwitch(
 }
 
 /** The listed agent at `path` and its program, or the error answer. */
-function switchable(
+export function switchable(
   path: { machine: string; pane: string },
   store: Store,
   targets: Target[],

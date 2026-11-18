@@ -13,6 +13,10 @@
 // or its new workspace, with that workspace's name and folder. GET move
 // lists the machine's workspaces for the page's pick.
 //
+// The model switch sends set with a model and effort from the program's own
+// list (models.ts). GET mode lists the permission modes of the agent's
+// harness, and POST mode sends set with the picked one.
+//
 // A runner's agent has no terminal: the screen, keys, and focus routes
 // answer it with a refusal and call no Herdr.
 //
@@ -39,8 +43,10 @@
 
 import { EditRefused, writeEditedCopy } from "../conversation/edited-copy.ts";
 import type { Target } from "../herdr/client.ts";
+import { PERMISSION_MODES } from "../runner/profiles.ts";
 import type {
   Conversation,
+  Harness,
   QueuedPrompt,
   Workspace,
 } from "../runner/record.ts";
@@ -58,6 +64,8 @@ import type { Cleaner } from "./cleanup.ts";
 import type { ConversationReader } from "./conversation.ts";
 import { readEdit } from "./edit-block.ts";
 import type { MachineClient, RunnerAnswer } from "./machine.ts";
+import { pickedModel, switchable } from "./models.ts";
+import type { ProgramAsker } from "./programs.ts";
 import { promptParts, readPrompt } from "./prompt.ts";
 import { codexOptions, SUMMARIES_OFF } from "./refresh.ts";
 import { forkRunner, reopenRunner } from "./resume.ts";
@@ -81,6 +89,8 @@ const ACTIONS = new Set([
   "resume",
   "edit",
   "fork",
+  "model",
+  "mode",
 ]);
 
 /** How long a rewind waits for a working agent to end its turn. */
@@ -105,6 +115,7 @@ export async function runnerRoute(
   save: () => void,
   reader: Pick<ConversationReader, "lineEntries">,
   list: SessionLister,
+  ask: ProgramAsker,
 ): Promise<Response | null> {
   const found = findAgent(path, store, targets);
   const runner = found?.agent.herdr.runner;
@@ -143,6 +154,14 @@ export async function runnerRoute(
     } catch (err) {
       return errorResponse(502, message(err));
     }
+  }
+  const harness = found.agent.herdr.agent as Harness;
+  const modes = PERMISSION_MODES[harness];
+  if (path.action === "mode" && req.method === "GET") {
+    if (!modes) {
+      return errorResponse(409, `${harness} has no permission modes`);
+    }
+    return Response.json({ current: runner.permissionMode, ...modes });
   }
   const rejected = checkAction(req);
   if (rejected) return rejected;
@@ -239,6 +258,33 @@ export async function runnerRoute(
       if (!workspace) return errorResponse(404, "no such workspace");
       const { id, name, folder } = workspace;
       return call({ type: "set", workspace: { id, name, folder } });
+    }
+    case "model": {
+      const found = switchable(path, store, targets);
+      if (found instanceof Response) return found;
+      const { program, target, agent } = found;
+      // A first list over SSH can outlast Bun's 10 s limit for a request without traffic.
+      server.timeout(req, 0);
+      let picked: Awaited<ReturnType<typeof pickedModel>>;
+      try {
+        picked = await pickedModel(body, program, target, agent, store, ask);
+      } catch (err) {
+        return errorResponse(502, message(err));
+      }
+      if (picked instanceof Response) return picked;
+      return call({ type: "set", ...picked });
+    }
+    case "mode": {
+      const mode = body?.mode;
+      if (!modes?.modes.includes(mode)) {
+        return errorResponse(
+          400,
+          modes
+            ? `mode must be one of ${modes.modes.join(", ")}`
+            : `${harness} has no permission modes`,
+        );
+      }
+      return call({ type: "set", permissionMode: mode });
     }
     case "rewind": {
       const { at, files } = body ?? {};

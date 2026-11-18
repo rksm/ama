@@ -19,6 +19,7 @@ Checked against Pi 1.5.2 on 2026-11-18. The adapter is `src/runner/pi.ts`. Its t
 | Stop a turn                               | yes     | `interrupt`: `clear_queue`, then `abort`                               |
 | Close during a turn                       | yes     | `stop`: an interrupt, then a closed stdin                              |
 | A command or a skill in a prompt          | yes     | Pi's `prompt` expands `/skill:<name>` and extension commands           |
+| Complete commands in the prompt box       | yes     | `piInfo` in `src/server/programs.ts`: the `get_commands` list alone    |
 | Extension dialogs as requests             | yes     | `onDialog` and `answer`: `select`, `confirm`, `input`, `editor`        |
 | A dialog with a timeout                   | yes     | `onDialog`: the request's `endsAt`, and a timer that drops it          |
 | The questionnaire                         | partial | Robert's extension with the change of S5.3, not deployed yet           |

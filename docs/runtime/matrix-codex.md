@@ -19,7 +19,8 @@ Checked against Codex 0.169.1 on 2026-11-18. The adapter is `src/runner/codex.ts
 | Stop a turn                               | yes     | `interrupt`: `turn/interrupt`                                            |
 | Close during a turn                       | yes     | `stop`: an interrupt, then a closed stdin                                |
 | A skill in a prompt                       | yes     | `input`: `$name` at the start adds a `skill` item from `skills/list`     |
-| A command in a prompt                     | partial | `COMMANDS`: `/compact` alone, as `thread/compact/start`                  |
+| A command in a prompt                     | partial | `CODEX_COMMANDS`: `/compact` alone, as `thread/compact/start`            |
+| Complete commands in the prompt box       | yes     | `codexInfo` in `src/server/programs.ts`: skills and `CODEX_COMMANDS`     |
 | Command approvals                         | yes     | `serverRequest`: the decisions that Codex names                          |
 | File approvals                            | yes     | `serverRequest`: `accept`, `acceptForSession`, `decline`, `cancel`       |
 | Deny an approval with a reason            | yes     | `approval`: a decline and a steer, or a cancel and a new turn            |

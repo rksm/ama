@@ -1,5 +1,6 @@
 // The commands of a runner's agent that the overview and the conversation
-// page share: Restart, and the agent's name and workspace. The overview
+// page share: Restart, the agent's name and workspace, and its permission
+// mode. The overview
 // also renames and moves a workspace, and resumes the agents that a reboot
 // closed. Each asks in the palette and sends one request; the live state
 // then shows the change. RUNTIME.org, "Closed agents, Resume, Restart, and a
@@ -100,6 +101,40 @@ export async function moveAgent(
         ),
     })),
     "Move the agent to the workspace",
+  );
+}
+
+/**
+ * Lists the permission modes of the agent's harness in the palette, and
+ * switches the agent to the picked one.
+ */
+export async function switchMode(
+  machine: string,
+  agent: AgentView,
+): Promise<void> {
+  if (!agent.herdr.runner) {
+    return echo("Only an agent of a runner switches its permission mode");
+  }
+  const pane = agent.herdr.pane_id;
+  let modes: { current: string | null; modes: string[]; asksNothing: string };
+  try {
+    const res = await fetch(agentUrl(machine, pane, "mode"));
+    const reply = await res.json().catch(() => undefined);
+    if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
+    modes = reply;
+  } catch (err) {
+    return echo(`Listing the permission modes failed: ${message(err)}`);
+  }
+  const { current, asksNothing } = modes;
+  openPalette(
+    modes.modes.map((mode) => ({
+      label: mode === current ? `${mode} · current` : mode,
+      detail: mode === asksNothing ? "asks nothing" : "may ask",
+      run: () =>
+        send(agentUrl(machine, pane, "mode"), { mode }, `Switch to ${mode}`),
+    })),
+    "Switch the agent's permission mode",
+    { start: Math.max(0, modes.modes.indexOf(current ?? "")) },
   );
 }
 

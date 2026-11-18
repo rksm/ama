@@ -319,6 +319,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       save,
       conversations,
       list,
+      ask,
     );
   /** A start on a machine of runners, or null for the Herdr route (start.ts). */
   const start = (
@@ -433,9 +434,10 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/agents/:machine/:pane/models": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         answerModels(req, server, req.params, store, targets, ask),
-      "/api/agents/:machine/:pane/model": (req, server) =>
+      "/api/agents/:machine/:pane/model": async (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
+        (await runner(req, server, "model")) ??
         switchModel(req, server, req.params, store, targets, actions, ask),
       "/api/agents/:machine/:pane/edit": async (req, server) =>
         checkHost(req, server.port, tailnet) ??

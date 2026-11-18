@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HerdrAgent, Target } from "../herdr/client.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
+import { record } from "./fixtures/record.ts";
 import {
   type AgentCommand,
   answerCommands,
@@ -22,6 +23,7 @@ import {
   talk,
   withBuiltIn,
 } from "./programs.ts";
+import { agentOf } from "./records.ts";
 import { Store } from "./state.ts";
 
 // The fixtures are the programs' real answers, cut down to a few models,
@@ -261,7 +263,10 @@ function setup(agents: Partial<HerdrAgent>[]) {
     asked.push(`${target.id} ${program} ${cwd}`);
     return {
       models: [],
-      commands: [{ name: "/compact", description: "Compact" }],
+      commands: [
+        { name: "/compact", description: "Compact" },
+        { name: "/status", description: "Status", terminal: true },
+      ],
     };
   };
   const get = (pane: string) =>
@@ -280,10 +285,39 @@ test("GET commands answers the commands of the agent's program in its folder", a
   const { get, asked } = setup([{}]);
   const res = await get("w1:p1");
   expect(res.status).toBe(200);
-  expect(await res.json()).toEqual([
-    { name: "/compact", description: "Compact" },
-  ]);
+  expect(names(await res.json())).toEqual(["/compact", "/status"]);
   expect(asked).toEqual(["local claude /home/sample/project"]);
+});
+
+test("A runner's agent gets only the commands that work without the terminal UI", async () => {
+  const { get } = setup([agentOf(record({ id: "w1:p1", harness: "claude" }))]);
+  expect(names(await (await get("w1:p1")).json())).toEqual(["/compact"]);
+});
+
+test("The tables mark the commands of the terminal UI, all but what a runner's adapter takes", () => {
+  const terminal = (commands: AgentCommand[]) =>
+    commands.filter((c) => c.terminal).map((c) => c.name);
+  // Claude's own list holds what the SDK takes.
+  const claude = claudeInfo(fixture("claude.json")).commands;
+  expect(names(claude.filter((c) => !c.terminal))).toContain("/compact");
+  expect(terminal(claude)).toContain("/rewind");
+  // Codex takes its skills and the commands of the adapter's table.
+  const codex = codexInfo(
+    [],
+    fixture("codex-skills.json").data[0].skills,
+  ).commands;
+  expect(names(codex.filter((c) => !c.terminal))).toEqual([
+    "$handoff",
+    "/compact",
+  ]);
+  // Pi takes its extension commands, prompt templates, and skills.
+  const pi = piInfo([], null, fixture("pi-commands.json")).commands;
+  expect(names(pi.filter((c) => !c.terminal))).toEqual([
+    "/ponytail",
+    "/mcp",
+    "/skill:handoff",
+  ]);
+  expect(terminal(pi)).toContain("/compact");
 });
 
 test("An agent of another program has no commands", async () => {
