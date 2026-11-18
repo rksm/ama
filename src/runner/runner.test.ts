@@ -222,7 +222,9 @@ test("a conversation that another live agent holds refuses the start", async () 
       id: holder.id,
       session: holder.session,
       createdAt: 0,
-      conversation,
+      // The holder's adapter named the config folder. A start by the ID
+      // alone, as `ama agent start --continue` makes it, knows none.
+      conversation: { ...conversation, configDir: "/config" },
       activity: "idle",
       requests: [],
       turns: 0,

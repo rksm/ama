@@ -664,11 +664,10 @@ async function readProfile(
 }
 
 /**
- * The conversation to continue or to fork, as the CLI knows it.
- * lessismore: the CLI knows only the conversation's ID, or a Pi session
- * file's path, so the config folder stays empty until the adapter names the
- * conversation. Revisit when the adapters of phase 2 continue a conversation
- * (S2.1).
+ * The conversation to continue or to fork, as the CLI knows it: its ID, or a
+ * Pi session file's path. The config folder stays empty until the adapter
+ * names the conversation, and the runner's check of who holds a conversation
+ * compares the IDs alone then.
  */
 function conversationOf(harness: Harness, value: string): Conversation {
   return {

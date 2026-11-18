@@ -830,7 +830,8 @@ async function readStart(dir: string): Promise<StartParams> {
 
 /**
  * The other open agent of this machine, in any session, whose runner lives
- * and holds the conversation, or null.
+ * and holds the conversation, or null. A conversation that a start names by
+ * its ID alone has no config folder yet, so then the IDs alone count.
  */
 async function conversationHolder(
   record: AgentRecord,
@@ -845,7 +846,12 @@ async function conversationHolder(
       const other = await readRecord(join(paths.agents, id)).catch(() => null);
       const theirs = other?.conversation;
       if (!other || other.closed || other.harness !== record.harness) continue;
-      if (theirs?.value !== own.value || theirs.configDir !== own.configDir) {
+      if (theirs?.value !== own.value) continue;
+      if (
+        theirs.configDir &&
+        own.configDir &&
+        theirs.configDir !== own.configDir
+      ) {
         continue;
       }
       if (await runnerLives(session, id, env)) return other;
