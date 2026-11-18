@@ -4,9 +4,10 @@
 // No agent has to close: the check writes the dashboard's closed.json before
 // the dashboard starts. It holds a Pi agent whose session file is a test
 // fixture, so the entry has a resume command and a conversation; an omp
-// agent without a session, which has neither; and older omp agents, enough
-// for a second page. The dashboard follows the check's own session of fake
-// agents (test/fake-session.ts), which holds no agents.
+// agent without a session, which has neither; a fake agent, which Resume
+// starts again; and older omp agents, enough for a second page. The
+// dashboard follows the check's own session of fake agents
+// (test/fake-session.ts), which holds no agents.
 
 import {
   afterAll,
@@ -21,6 +22,7 @@ import type { HerdrAgent } from "../src/herdr/client.ts";
 import type { ClosedEntry } from "../src/server/closed.ts";
 import type { StoredSummary } from "../src/server/state.ts";
 import type { ClosedAgentsJson } from "../src/view/closed.ts";
+import type { AgentsJson } from "../src/view/view.ts";
 import {
   focused,
   isOpen,
@@ -96,7 +98,7 @@ const LINKS = [
   { label: "First", url: "https://example.com/1" },
   { label: "Second", url: "https://example.com/2" },
 ];
-/** Newest first. The first page holds the newest 100, so older-98 is on the second. */
+/** Newest first. The first page holds the newest 100, so older-97 is on the second. */
 const ENTRIES = [
   entry(
     "resumable",
@@ -125,7 +127,16 @@ const ENTRIES = [
     },
   ),
   entry("plain", 2),
-  ...Array.from({ length: 99 }, (_, i) => entry(`older-${i}`, 10 + i)),
+  entry("fake", 3, {
+    agent: "fake",
+    agent_session: {
+      source: "ama:fake",
+      agent: "fake",
+      kind: "id",
+      value: "4c1f0e7a-5b2d-4e8a-9f3c-6d7e8f9a0b1c",
+    },
+  }),
+  ...Array.from({ length: 98 }, (_, i) => entry(`older-${i}`, 10 + i)),
 ];
 
 const rows = () => keysOf("#rows tr[data-key]");
@@ -142,10 +153,10 @@ const closedJson = async () =>
 
 beforeAll(async () => {
   await session.start();
-  // config.yaml's profile pi runs the fake harness, so Resume starts no real agent.
+  // config.yaml's profile pi runs the fake harness too, so no Resume starts a real agent.
   await Bun.write(
     join(session.dir, "config.yaml"),
-    `profiles:\n  pi: ${fakeConfigProfile()}\n`,
+    `profiles:\n  pi: ${fakeConfigProfile()}\n  fake: ${fakeConfigProfile()}\n`,
   );
   mkdirSync(join(session.dir, "state"));
   await Bun.write(
@@ -190,13 +201,13 @@ test("n, p, and the arrows move the selection", async () => {
 
 test("n on the last loaded entry loads older entries, and the next n goes on", async () => {
   expect(await rows()).toHaveLength(100);
-  await js(`document.querySelector('#rows tr[data-key="older-97"]').click()`);
-  expect(await selected()).toEqual(["older-97"]);
+  await js(`document.querySelector('#rows tr[data-key="older-96"]').click()`);
+  expect(await selected()).toEqual(["older-96"]);
   await press("n");
   await until(`document.querySelectorAll("#rows tr[data-key]").length === 101`);
-  expect(await selected()).toEqual(["older-97"]);
+  expect(await selected()).toEqual(["older-96"]);
   await press("n");
-  expect(await selected()).toEqual(["older-98"]);
+  expect(await selected()).toEqual(["older-97"]);
 });
 
 test("/ goes to the search field and selects its text, RET leaves it, ESC empties it, and ESC leaves it", async () => {
@@ -249,7 +260,7 @@ test("R resumes the agent in a new workspace of its old name and opens its conve
   await press("n n");
   await press("R");
   expect(await text("#echo")).toBe("This agent has no resume command");
-  await press("p");
+  await press("n");
   await press("R");
   // The session has no workspace "keys" yet, so Resume makes one.
   await waitFor(
@@ -260,17 +271,13 @@ test("R resumes the agent in a new workspace of its old name and opens its conve
   const pane = decodeURIComponent(
     (await js<string>("location.pathname")).split("/")[3] ?? "",
   );
-  const workspaces = (await session.herdr("workspace", "list")).result
-    .workspaces as { workspace_id: string; label: string }[];
-  const tabs = (await session.herdr("tab", "list")).result.tabs as {
-    tab_id: string;
-    label: string;
-  }[];
-  expect(workspaces.map((w) => w.label)).toContain("keys");
-  expect(tabs.map((t) => t.label)).toContain("resumable");
-  expect(pane).toStartWith(
-    workspaces.find((w) => w.label === "keys")?.workspace_id ?? "none",
+  const res = await fetch(new URL("api/agents", base));
+  const agents = ((await res.json()) as AgentsJson).groups.flatMap(
+    (g) => g.agents,
   );
+  const resumed = agents.find((a) => a.pane === pane);
+  expect([resumed?.workspaceLabel, resumed?.name]).toEqual(["keys", "fake"]);
+  expect(resumed?.session?.value).toBe("4c1f0e7a-5b2d-4e8a-9f3c-6d7e8f9a0b1c");
 }, 45_000);
 
 test("o opens the working directory of an entry without links, or lists the links and then the working directory in the palette", async () => {

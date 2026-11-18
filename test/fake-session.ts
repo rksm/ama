@@ -10,8 +10,8 @@
 // stop() kills the unit of each agent in the session's folder by its name:
 // the agents that the check started, and those that its dashboard started.
 //
-// The checks of what a runner agent does not have, and of what a later step
-// brings, stay in their files and skip by test/skipped.ts.
+// The checks of what a runner agent does not have stay in their files and
+// skip by test/skipped.ts.
 
 import { mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";

@@ -5,10 +5,7 @@
 //
 // NOT_FOR_RUNNER lists the checks of what a runner agent does not have: the
 // terminal view, the keys field, Focus, a dialog on the screen, and Herdr's
-// own stand-in tricks. The cutover deletes them with the Herdr code. GAPS
-// lists the checks that fail on runner agents for another reason, by the
-// step of RUNTIME.org that closes the gap, or "no step" when none does yet:
-// most of those need a fake harness that does more.
+// own stand-in tricks. The cutover deletes them with the Herdr code.
 
 import { test as bunTest } from "bun:test";
 
@@ -33,77 +30,14 @@ const NOT_FOR_RUNNER: Record<string, string> = {
     "a dialog on the screen",
 };
 
-const GAPS: Record<string, [step: string, reason: string]> = {
-  // test/keys-conversation.ts
-  "a rewind fold starts closed, selects, toggles with TAB, and copies with w w":
-    [
-      "no step",
-      "the page rewinds only for Claude, Codex, and Pi agents, and the fake harness cannot rewind",
-    ],
-  "r asks before it rewinds to the selected prompt: ESC, C-g, and n cancel, y confirms, a failed rewind shows the server's error, and a rewind fills the prompt box and folds":
-    [
-      "no step",
-      "the page rewinds only for Claude, Codex, and Pi agents, and the fake harness cannot rewind",
-    ],
-  "a rewind to a prompt with an image gives back the image, with its mark as the draft's placeholder":
-    [
-      "no step",
-      "the page rewinds only for Claude, Codex, and Pi agents, and the fake harness cannot rewind",
-    ],
-  "a rewind to a prompt after a cut one keeps the page's own fold until the transcript records it":
-    [
-      "no step",
-      "the page rewinds only for Claude, Codex, and Pi agents, and the fake harness cannot rewind",
-    ],
-  "e opens the selected prompt in the block editor, the prompt box's own editor: C-c C-k, C-c k, and ESC leave it as it was, and C-c C-c saves the edit":
-    [
-      "no step",
-      "the page edits only for Claude, Codex, and Pi agents, and the fake harness cannot switch to the copy as they do",
-    ],
-  "/resume and R list the conversations to resume, and a pick sends /resume with the session":
-    [
-      "no step",
-      "the check drives a Herdr stand-in, and the fake harness lists no conversations to resume",
-    ],
-  "F asks for a tab name, forks the agent into a new tab of its workspace, and opens the new agent's conversation":
-    [
-      "no step",
-      "the check reads Herdr's tabs, and the fake harness cannot fork as Claude does",
-    ],
-  "m picks a model and then its effort in the palette, and the agent gets its commands":
-    ["S6.2", "the model switch"],
-  "a slash at the start of the prompt or after a space lists the agent's commands, and the list keeps its keys":
-    [
-      "S6.3",
-      "commands in the prompt box: the server asks no program of a fake agent",
-    ],
-  "TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirror follows its field, a field lists its values, and insert-snippet lists the snippets":
-    [
-      "S6.3",
-      "commands in the prompt box: the server asks no program of a fake agent",
-    ],
-  "a conversation error appears as a toast and clears after its timeout": [
-    "no step",
-    "it shows a rewind's error, and the page rewinds only for Claude, Codex, and Pi agents",
-  ],
-  // test/keys-closed.ts
-  "R resumes the agent in a new workspace of its old name and opens its conversation, or says why it cannot":
-    [
-      "no step",
-      "it resumes a Pi conversation from before the cutover, which runs a real Pi",
-    ],
-};
-
 /** bun:test's test, which skips the checks above and names the reason. */
 export function test(
   name: string,
   check: Parameters<typeof bunTest>[1],
   timeout?: number,
 ): void {
-  const gap = GAPS[name];
-  const reason = gap
-    ? `gap, ${gap[0]}: ${gap[1]}`
-    : NOT_FOR_RUNNER[name] && `not for a runner agent: ${NOT_FOR_RUNNER[name]}`;
-  if (reason) bunTest.skip(`${name} [${reason}]`, check, timeout);
+  const reason = NOT_FOR_RUNNER[name];
+  if (reason)
+    bunTest.skip(`${name} [not for a runner agent: ${reason}]`, check, timeout);
   else bunTest(name, check, timeout);
 }

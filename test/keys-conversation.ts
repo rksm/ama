@@ -44,7 +44,7 @@ import {
   until,
   untilClipboard,
 } from "./browser.ts";
-import { fakeSession } from "./fake-session.ts";
+import { fakeConfigProfile, fakeSession } from "./fake-session.ts";
 import { waitFor } from "./session.ts";
 import { test } from "./skipped.ts";
 
@@ -204,9 +204,10 @@ beforeAll(async () => {
     continue: sessionId,
     transcript: { agent: "claude", configDir: CLAUDE_DIR },
   });
+  // The fork runs the agent's profile as config.yaml names it.
   await Bun.write(
     join(session.dir, "config.yaml"),
-    "completion:\n  copilot: true\n",
+    `completion:\n  copilot: true\nprofiles:\n  fake: ${fakeConfigProfile({ agent: "claude", configDir: CLAUDE_DIR })}\n`,
   );
   dashboard = await startTestDashboard(session);
   base = dashboard.url.href;
@@ -1871,13 +1872,14 @@ test("r asks before it rewinds to the selected prompt: ESC, C-g, and n cancel, y
   expect(await text("#rewind-drops")).toMatch(
     /forgets this prompt and everything after it: 1 prompt, \d+ repl(y|ies), \d+ tool calls?\./,
   );
-  // A Claude agent's dialog offers to restore the files, and keeps them.
+  // Only a Claude agent's dialog offers to restore the files. The fake's
+  // says, as a Codex or Pi agent's, that they stay.
   expect(
     await js<boolean>(`document.getElementById("rewind-files").hidden`),
-  ).toBe(false);
-  expect(
-    await js<boolean>(`document.querySelector("input[value=keep]").checked`),
   ).toBe(true);
+  expect(
+    await js<boolean>(`document.getElementById("rewind-files-note").hidden`),
+  ).toBe(false);
   // The stand-in does not work, so no stop comes first.
   expect(
     await js<boolean>(`document.getElementById("rewind-stop").hidden`),
@@ -1902,8 +1904,9 @@ test("r asks before it rewinds to the selected prompt: ESC, C-g, and n cancel, y
   // The button opens the dialog too.
   await js(`document.querySelectorAll("#entries .rewind")[1].click()`);
   await until(`document.getElementById("${DIALOG}").open`);
-  // The stand-in shows no rewind menu, so the server's rewind fails, and
-  // the page shows its error. Nothing folds, and the box stays empty.
+  // The prompt's line names no ID that a harness goes back to, so the
+  // server's rewind fails, and the page shows its error. Nothing folds, and
+  // the box stays empty.
   await js(`document.querySelector("#${DIALOG} button[value=rewind]").click()`);
   // The route answers in about 0.3 s, but asks Herdr, which can be slow
   // while other tests run. A timeout here once left nothing to go on, so its
@@ -2369,26 +2372,16 @@ test("the page marks an unread agent read when it opens, on a key, and when a tu
 });
 
 test("m picks a model and then its effort in the palette, and the agent gets its commands", async () => {
-  const switcher = (
-    await herdr("workspace", "create", "--cwd", "/tmp", "--label", "switcher")
-  ).result.root_pane.pane_id;
-  await session.runStandIn(switcher, "claude");
+  await session.workspace("switcher", "switcher", "/tmp");
+  const switcher = await session.agent("switcher", "switcher", {
+    folder: "/tmp",
+  });
   const herdrStatus = async () => {
     const res = await fetch(new URL("api/agents", base));
     const view = (await res.json()) as AgentsJson;
     return view.groups.flatMap((g) => g.agents).find((a) => a.pane === switcher)
       ?.herdrStatus;
   };
-  await waitFor(async () => (await herdrStatus()) !== undefined, "claude");
-  // A model switch waits for an idle agent. Herdr reads a Claude stand-in's
-  // screen: a dialog's footer, and then a rule line, leave it idle.
-  await herdr(
-    "pane",
-    "send-text",
-    switcher,
-    "Enter to confirm · Esc to cancel\n",
-  );
-  await herdr("pane", "send-text", switcher, "────────\n");
   await waitFor(async () => (await herdrStatus()) === "idle", "an idle agent");
 
   await load(
@@ -2403,7 +2396,7 @@ test("m picks a model and then its effort in the palette, and the agent gets its
     js<string | null>(
       `document.querySelector('#palette-list li[aria-selected="true"]')?.textContent ?? null`,
     );
-  // The stand-in's transcript names no model, so the list starts at its top.
+  // The agent's record names no model yet, so the list starts at its top.
   await press("m");
   await until(`document.getElementById("palette").open`);
   expect(await entries()).toEqual([
@@ -2420,19 +2413,13 @@ test("m picks a model and then its effort in the palette, and the agent gets its
   expect(await active()).toBe("high · default");
   await press("RET");
   await until(
-    `document.getElementById("echo").textContent === "Sent /model opus and /effort high"`,
+    `document.getElementById("echo").textContent === "Switched to opus with high"`,
   );
-  // The stand-in echoes each line it gets.
-  await waitFor(async () => {
-    const res = await fetch(
-      new URL(
-        `api/agents/local/${encodeURIComponent(switcher)}/screen?source=recent`,
-        base,
-      ),
-    );
-    const { text } = (await res.json()) as { text: string };
-    return /got: \/model opus[\s\S]*got: \/effort high/.test(text);
-  }, "the commands");
+  // The runner sets them, and its record names them.
+  const record = JSON.parse(
+    await session.ama(["agent", "call", switcher], '{"type":"get"}'),
+  ).record;
+  expect([record.model, record.effort]).toEqual(["opus", "high"]);
 });
 
 test("l labels the agent in the palette, and the header shows its labels", async () => {
@@ -2585,20 +2572,8 @@ test("M-r lists the prompts of the agent's folder, M-r again those of all folder
 });
 
 test("/resume and R list the conversations to resume, and a pick sends /resume with the session", async () => {
-  const resumer = (
-    await herdr("workspace", "create", "--cwd", "/tmp", "--label", "resumer")
-  ).result.root_pane.pane_id;
-  // A Claude stand-in that draws an empty prompt box, as the server checks
-  // before /resume, without echoing what it gets. Herdr reads its screen:
-  // the dialog's footer, and then a rule line, leave it idle.
-  const rule = "─".repeat(30);
-  const script = join(session.dir, "resumer.sh");
-  await Bun.write(
-    script,
-    `stty -echo
-exec -a claude bash -c 'echo "claude stand-in"; echo "Enter to confirm · Esc to cancel"; sleep 1; printf "%s\\n" "${rule}" "❯ " "${rule}"; while IFS= read -r line; do echo "got: $line"; done'\n`,
-  );
-  await herdr("pane", "run", resumer, `exec bash ${script}`);
+  await session.workspace("resumer", "resumer", "/tmp");
+  const resumer = await session.agent("resumer", "resumer", { folder: "/tmp" });
   const agent = async () => {
     const res = await fetch(new URL("api/agents", base));
     const view = (await res.json()) as AgentsJson;
@@ -2606,7 +2581,7 @@ exec -a claude bash -c 'echo "claude stand-in"; echo "Enter to confirm · Esc to
   };
   await waitFor(
     async () => (await agent())?.herdrStatus === "idle",
-    "an idle claude",
+    "an idle agent",
   );
   await load(new URL(`agents/local/${encodeURIComponent(resumer)}`, base).href);
   const entries = () =>
@@ -2634,36 +2609,18 @@ exec -a claude bash -c 'echo "claude stand-in"; echo "Enter to confirm · Esc to
   await type("2871 tests");
   expect(await entries()).toEqual(["Write the tests · 5 min ago2871addb"]);
   await press("RET");
+  // The runner switches the agent to the conversation.
   await until(
-    `document.getElementById("echo").textContent === 'Resuming "Write the tests"…'`,
+    `document.getElementById("echo").textContent === 'Resumed "Write the tests"'`,
   );
-  const screen = async () => {
-    const res = await fetch(
-      new URL(
-        `api/agents/local/${encodeURIComponent(resumer)}/screen?source=recent`,
-        base,
-      ),
-    );
-    return ((await res.json()) as { text: string }).text;
-  };
   await waitFor(
     async () =>
-      (await screen()).includes(
-        "got: /resume 2871addb-7e5a-406f-ba66-466cdae8c770",
-      ),
-    "the /resume command",
+      (await agent())?.session?.value ===
+      "2871addb-7e5a-406f-ba66-466cdae8c770",
+    "the agent on the conversation",
   );
-  // The stand-in reports no session to Herdr, so the server gives up.
-  await waitFor(
-    () =>
-      js<boolean>(
-        `document.getElementById("notice").textContent.includes("did not report session 2871addb")`,
-      ),
-    "the server's answer",
-    20_000,
-  );
-  // The agent got no /resume as a prompt of its own.
-  expect((await screen()).match(/got: \/resume/g)?.length).toBe(1);
+  // The agent got no /resume as a prompt.
+  expect(await session.log(resumer)).not.toContain("got: /resume");
 }, 40_000);
 
 test("an agent without a transcript has no Subagents button, and s says why", async () => {
@@ -3008,27 +2965,28 @@ test("↓, ↑, C-n, and C-p move the focus over the list of subagents, and the 
 
 // K only asks: a confirmed cleanup would prompt the stand-in and call Codex.
 test("F asks for a tab name, forks the agent into a new tab of its workspace, and opens the new agent's conversation", async () => {
-  type Tab = { tab_id: string; label: string };
-  const tabs = async () =>
-    (await herdr("tab", "list", "--workspace", workspace)).result.tabs as Tab[];
-  const [own] = await tabs();
+  const agents = async () => {
+    const res = await fetch(new URL("api/agents", base));
+    const view = (await res.json()) as AgentsJson;
+    return view.groups.flatMap((g) => g.agents);
+  };
+  const before = (await agents()).length;
   await press("F");
   await until(`document.getElementById("fork-dialog").open`);
   expect(await text("#fork-where")).toContain(`"chat"`);
   // The name is selected, so typing replaces it.
   expect(await js<string>(`document.getElementById("fork-tab").value`)).toBe(
-    `${own?.label} fork`,
+    "chat fork",
   );
   expect(await js<string>("document.activeElement.id")).toBe("fork-tab");
   await press("C-g");
   expect(await isOpen("fork-dialog")).toBe(false);
-  expect((await tabs()).length).toBe(1);
+  expect(await agents()).toHaveLength(before);
 
   await press("F");
   await until(`document.getElementById("fork-dialog").open`);
   await type("branch");
   await press("RET");
-  // Herdr may take several seconds to see the stand-in.
   await waitFor(
     () => js<boolean>(`location.href !== ${JSON.stringify(page)}`),
     "the conversation page of the fork",
@@ -3037,19 +2995,16 @@ test("F asks for a tab name, forks the agent into a new tab of its workspace, an
   const fork = decodeURIComponent(
     (await js<string>("location.pathname")).split("/")[3] ?? "",
   );
-  expect(fork).toStartWith(`${workspace}:`);
   expect(fork).not.toBe(pane);
-  const branch = (await tabs()).find((t) => t.label === "branch");
-  expect(branch).toBeDefined();
-  // Herdr's view moved to the fork's tab.
-  const shown = (await herdr("pane", "get", fork)).result.pane as {
-    tab_id: string;
-    focused: boolean;
-  };
-  expect([shown.tab_id, shown.focused]).toEqual([branch?.tab_id ?? "", true]);
+  // A new agent of the workspace, named as typed.
+  const forked = (await agents()).find((a) => a.pane === fork);
+  expect([forked?.workspace, forked?.name]).toEqual([
+    `local:${workspace}`,
+    "branch",
+  ]);
 
-  // The other checks expect the one stand-in.
-  await herdr("pane", "close", fork);
+  // The other checks expect the one agent.
+  await session.ama(["agent", "close", fork]);
 }, 45_000);
 
 test("K and k ask before they close the agent, n cancels, and y closes it and returns to its workspace", async () => {
