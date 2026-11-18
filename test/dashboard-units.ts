@@ -683,6 +683,12 @@ test("the palette and resume-after-restart resume the agents that a reboot close
       unitName(session, id),
     ]);
     expect(await child.exited).toBe(0);
+    // As after the kill above: a resume after a boot takes only the agents
+    // that read as closed, and systemctl returns before the runner is gone.
+    await waitFor(
+      async () => JSON.parse(await ama(["agent", "get", id])).closed,
+      "the runner's death",
+    );
   };
   try {
     reboot(1);
