@@ -475,6 +475,47 @@ test("RET goes to the prompt box, C-c C-c sends, and ESC leaves the box", async 
   expect(await selected()).toEqual([(await blocks())[LAST - 1]]);
 });
 
+test("with immediate-send off, RET starts a new line, C-RET sends, and the Send button is an outline", async () => {
+  const box = "#dock textarea";
+  const prompt = () => js<string>(`document.querySelector("${box}").value`);
+  const outline = () =>
+    js<boolean>(
+      `document.querySelector("#dock .send").classList.contains("outline")`,
+    );
+  /** Runs the command that the words find in the palette, and goes back to the box. */
+  const run = async (words: string, echo: string) => {
+    await press("M-x");
+    await type(words);
+    await press("RET");
+    await waitFor(async () => (await text("#echo")) === echo, echo);
+    await js(`document.querySelector("${box}").focus()`);
+  };
+  await press("RET");
+  await type("one");
+  expect(await outline()).toBe(false);
+  await run(
+    "immediate-send off",
+    "immediate-send is off: RET starts a new line",
+  );
+  expect(await outline()).toBe(true);
+  await press("RET");
+  await type("two");
+  expect(await prompt()).toBe("one\ntwo");
+  // The other keys of send still send.
+  await press("C-RET");
+  await waitFor(async () => (await prompt()) === "", "the sent prompt");
+  // The toggle turns the mode on again, and immediate-send-on keeps it on.
+  await run(
+    "toggle immediate-send",
+    "immediate-send is on: RET sends the prompt",
+  );
+  await run("immediate-send on", "immediate-send is on: RET sends the prompt");
+  expect(await outline()).toBe(false);
+  await type("three");
+  await press("RET");
+  await waitFor(async () => (await prompt()) === "", "the sent prompt");
+});
+
 /** Reloads the page with its drafts: load() clears them. */
 async function reload(): Promise<void> {
   await js("window.before = true");

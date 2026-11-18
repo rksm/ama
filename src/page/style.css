@@ -1065,6 +1065,11 @@ tr.group .error {
   background: var(--accent);
   border-color: var(--accent);
 }
+/* With immediate-send off, RET does not press Send, so the button is only an outline (agent-panel.ts). */
+.agent-panel .send.outline:not(.sent) {
+  color: var(--accent);
+  background: none;
+}
 /* Above Send on the conversation page: inserts a recommended reply (agent-panel.ts). */
 .agent-panel .recommend {
   position: absolute;

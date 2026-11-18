@@ -2513,6 +2513,7 @@ const RUN: Run<typeof CONVERSATION> = {
   // The writing keys act on the block editor while it has the focus, and
   // else on the prompt box.
   newline: () => (focusedEditor()?.text ?? agentPanel).newline(),
+  ...agentPanel.immediateSend,
   // C-g leaves the keys field of the answer view, as cancel does elsewhere.
   edit: () => {
     const editor = focusedEditor();
