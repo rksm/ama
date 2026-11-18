@@ -310,6 +310,7 @@ From the typings of =@anthropic-ai/claude-agent-sdk= 0.3.327 and the docs under 
   - A Claude under the SDK, idle after one short turn, held 204 to 225 MB, of which 102 to 127 MB were its own. Robert's 92 to 97 terminal Claudes held 203 to 455 MB each.
 - The transcript of an SDK conversation is the same kind of file as a terminal's: =<config folder>/projects/<folder name>/<id>.jsonl=. The docs say that a conversation moves to another machine as that file plus its =<id>/= folder.
 - Claude's own background sessions (~claude --bg~, ~claude agents --json~, ~claude attach~) run under a daemon with an undocumented protocol. No call answers a background session's permission prompt, and an idle one stops after about an hour. Remote Control and the SDK's ~bridge~ need a claude.ai login. So none of them is a base for the runner.
+- Found by the live pass on 2026-11-18 (S7.4, =docs/runtime/live-pass.org=): for a shell command that makes a file, such as ~touch~, Claude 2.1.327 suggests the mode ~acceptEdits~ as the permission to remember, not a rule for the command. That mode then also runs ~rm~ in the agent's folder without a question. After it refused a bare ~sleep 30~, Haiku 5.5 also refused a Python sleep as a way around the block.
 - A live test on 2026-11-10 (=docs/hooks.org=) found that Claude does not follow the ~message~ of a ~PermissionRequest~ hook's ~deny~: it said the text "isn't from you". A ~deny~ with ~interrupt~ ended the turn as "No" does in the terminal. E2 found the same for ~canUseTool~.
 
 ** Codex
@@ -759,7 +760,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
 - New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
 
-* Steps [56/70]
+* Steps [57/70]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -1322,7 +1323,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] The Recently closed page's "R resumes" check runs with an entry of a fake agent.
 - [X] =test/skipped.ts= then lists only checks that a runner agent cannot have, for the cutover to delete.
 
-** Phase 7: the cutover [2/9]
+** Phase 7: the cutover [3/9]
 
 *** TODO S7.1 Port what main added [0/2]
 - Needs: phases 2 to 6
@@ -1351,12 +1352,12 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] A dry run prints what it would write. A second run changes nothing.
 - [X] Test it on a copy of storm's state. The closed list from before the cutover stays in each dashboard.
 
-*** TODO S7.4 The full live pass [0/2]
+*** DONE S7.4 The full live pass [2/2]
 - Needs: S7.1
-- Who:
-- Result:
-- [ ] Run every row of the matrix for each harness with real programs, in scratch folders.
-- [ ] Rewrite =HARNESS-FEATURE-MATRIX.md= for the runner.
+- Who: Claude worker, 2026-11-18
+- Result: 8013375, 7c350c3, 3809ff9, 7f87c44, and the commit of =docs/runtime/live-pass.org=. One built dashboard on its own session drove real Claude, Codex, and Pi agents through the pages in headless Chrome, the HTTP API, and the CLI. Claude passed 36 rows, Codex 35, and Pi 24, with 8 rows n/a or not offered for Pi and none failed. Four failures got a fix with a test: the "sent" mark of a file prompt, and of a queued prompt that went back into the box, stayed until a reload; Claude's "Allow for this session" switched the agent to ~acceptEdits~ without saying so; and a closed agent showed its workspace's old name. Nine rows did not run for any harness, such as close and clean up, which runs Codex, two dashboards on one session, and a reboot; the report names them and why. S7.1 is still open, so the pass ran on the branch without the port of what ~main~ added. The second box holds only in this sense: =docs/runtime/MATRIX.md= is the rewritten matrix, ready to take the place of =HARNESS-FEATURE-MATRIX.md= at the cutover, which this step did not edit since ~main~ still changes it.
+- [X] Run every row of the matrix for each harness with real programs, in scratch folders.
+- [X] Rewrite =HARNESS-FEATURE-MATRIX.md= for the runner.
 
 *** TODO S7.5 The rename [0/4]
 - Needs: S7.4

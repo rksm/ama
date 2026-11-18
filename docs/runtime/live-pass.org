@@ -1,0 +1,229 @@
+#+TITLE: S7.4: the full live pass
+#+DATE: [2026-11-18 Wed]
+
+* What ran
+
+One test dashboard, built from the branch ~runtime~ with ~just build~, ran as the user unit =ama-exp-live-dashboard= on port 4795. It had its own =config.yaml=, its own state folder, and the session =ama-test-598278-1= with its own ~AMA_STATE_DIR~ and ~AMA_RUNTIME_DIR~. Stand-ins took the place of ~$EDITOR~, ~xdg-open~, ~gtk-launch~, and ~emacsclient~, so nothing opened on Robert's desktop. Headless Chrome, driven through =test/browser.ts=, pressed the pages' keys. The HTTP API and the CLI did the rest.
+
+The programs, on storm, 2026-11-18:
+
+| Harness     | Version                                | Model at the start                              |
+|-------------+----------------------------------------+-------------------------------------------------|
+| Claude Code | 2.1.327, through the Agent SDK 0.3.327 | Haiku 5.5, effort ~low~                         |
+| Codex       | 0.169.1 (~codex app-server~)           | ~gpt-6-luna~, effort ~low~                      |
+| Pi          | 1.5.2 (~pi --mode rpc~)                | ~openrouter/qwen/qwen3.8-flash~, thinking ~low~ |
+
+Each profile had a scratch config folder under =/tmp/ama-exp/live/=: ~CLAUDE_CONFIG_DIR~ with =settings.json= and =.claude.json=, ~CODEX_HOME~ with a short =config.toml=, and ~PI_CODING_AGENT_DIR~, a copy of Pi's agent folder without Robert's packages, hooks, and sessions, with the questionnaire extension of S5.3 (=docs/runtime/S5.3/=). A small MCP server of my own, =mcp/form.mjs=, asked for a form with four fields; Claude's and Codex's scratch configs named it. Each agent worked in a scratch git folder under =/tmp/ama-exp/live/work/=.
+
+Three agents started in new workspaces, and three more in the existing ones. Forks, a new workspace, and resumes followed, as the rows say. Every turn was tiny. One AI summary ran, for one agent.
+
+* Results
+
+Each table has a row per feature, and each result is one of:
+
+- pass :: it worked as =RUNTIME.org= and the matrix say.
+- pass after fix :: it failed, and I fixed it in a commit of its own with a test.
+- n/a :: the harness has no such feature.
+- no :: the dashboard does not offer it for the harness, as today's matrix says.
+- not run :: the reason is in the row.
+
+| Harness                     | Passed | Of them after a fix | Failed | n/a or no | Not run |
+|-----------------------------+--------+---------------------+--------+-----------+---------|
+| Claude                      |     36 |                   4 |      0 |         0 |      11 |
+| Codex                       |     35 |                   3 |      0 |         3 |      12 |
+| Pi                          |     24 |                   3 |      0 |         8 |      10 |
+| Rows of the whole dashboard |      9 |                   1 |      0 |         0 |       0 |
+
+The "not run" rows of each harness are the ones in [[*Not run]] plus those in its table.
+
+** Claude
+
+| Feature                                                                  | Result         | What I saw                                                                                                                                                                                                  |
+|--------------------------------------------------------------------------+----------------+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| F10 Start in a new workspace with labels, page opens                     | pass           | Start dialog, workspace labels live claude                                                                                                                                                                  |
+| F10 Start in an existing workspace with labels                           | pass           | a on the row; agent labels "second" plus the workspace's                                                                                                                                                    |
+| F11/F13 /clear keeps the ID, the record names the new conversation       | pass           |                                                                                                                                                                                                             |
+| F14 Close (k)                                                            | pass           | unit gone, record closed "closed on request"                                                                                                                                                                |
+| F16 Kill the harness during a tool call: closed with the reason, divider | pass           | the harness ended by the signal SIGKILL; the closed page shows CUT OFF and names the Bash call; the tool's tail ended with the unit                                                                         |
+| F17 Resume (R) on the closed page                                        | pass           | same ID, mode acceptEdits kept                                                                                                                                                                              |
+| F17 Resume after the kill                                                | pass           | Claude said the outcome of the command is unknown                                                                                                                                                           |
+| F18 Restart an open agent                                                | pass           |                                                                                                                                                                                                             |
+| F19 Resume command for a terminal                                        | pass           | CLAUDE_CONFIG_DIR=… claude --resume <id> (from /api/closed)                                                                                                                                                 |
+| F20 Fork (F)                                                             | pass           | new agent "c-main fork" with the model and effort of the conversation; it knew KIWI                                                                                                                         |
+| F27 Switch onto a held conversation fails with the agent's name          | pass           | the agent c-main" (…:3ec298e5d25a) holds the conversation …"; the list marks it "another agent runs it"                                                                                                     |
+| F30 Prompt with text, live reply                                         | pass           | PEAR shown without reload                                                                                                                                                                                   |
+| F31 Prompt with an image                                                 | pass           | Red                                                                                                                                                                                                         |
+| F32 Prompt with a file                                                   | pass after fix | KIWI; the sent mark stayed under the reply until a reload; fixed in the sent-mark commit                                                                                                                    |
+| F33 Prompt during a turn waits in the queue, runs after                  | pass           | page lists the queue; ONE ran after the turn. Haiku refused a bare sleep, so the turn waits with timeout+tail                                                                                               |
+| F33 Take a prompt out of the queue                                       | pass after fix | prompt goes into the box; its sent mark stayed until a reload, fixed in 7c350c3                                                                                                                             |
+| F34 Steer with M-RET                                                     | pass           | absorbed prompt; reply "finished STEER"                                                                                                                                                                     |
+| F35 Stop a turn, queued prompts back in the box                          | pass after fix | Stopped. The queued prompts are in this box now.; same stale marks, fixed in 7c350c3                                                                                                                        |
+| F37 Command completion in the prompt box                                 | pass           | /co lists the SDK's list (it names /config and /context too)                                                                                                                                                |
+| F40 Choice question, one pick                                            | pass           | form takes keys after a reload; a question that arrives while the page is open does not take the focus                                                                                                      |
+| F40 Choice question, several picks                                       | pass           | SPC on Red and Blue: "Red, Blue"                                                                                                                                                                            |
+| F40 Chat about this                                                      | pass           | Claude ends the turn without an answer, as matrix-claude.md says                                                                                                                                            |
+| F41 Permission: allow                                                    | pass           | Write of allow1.txt                                                                                                                                                                                         |
+| F41 Permission: allow and remember                                       | pass after fix | the second touch asked nothing. Claude's suggestion for touch was the mode acceptEdits, so a later rm ran unasked while the form said "Ask no more for such calls"; the option now names the mode (3809ff9) |
+| F41 Permission: deny                                                     | pass           | README.md kept, turn interrupted                                                                                                                                                                            |
+| F41 Permission: deny with a reason                                       | pass           | ZEBRA in the same turn                                                                                                                                                                                      |
+| F42 Plan approval                                                        | pass           | plan text in the form; "Yes, and auto-accept edits" implemented it and the mode became acceptEdits                                                                                                          |
+| F43 MCP form                                                             | pass           | tiny stdio MCP server; four fields; an optional yes-or-no left unpicked is left out, by design                                                                                                              |
+| F50 Switch model and effort (m)                                          | pass           | haiku/low to sonnet/medium; the next turn ran on claude-sonnet-5-5                                                                                                                                          |
+| F51 Permission mode switch in the palette, row tag                       | pass           | bypassPermissions to default; the row shows "default mode"                                                                                                                                                  |
+| F51 Mode tag on the row                                                  | pass           | acceptEdits mode on c-second; none on the bypassPermissions row                                                                                                                                             |
+| F52 Resume list (R) with a switch                                        | pass           | back to the fork's conversation after /clear; the page shows it                                                                                                                                             |
+| F53 Rewind with the files restored                                       | pass           | allow1.txt back to "hi"; prompt back in the box; fold "Rewound · …"                                                                                                                                         |
+| F53 Rewind keeping the files                                             | pass           | file stayed HELLO                                                                                                                                                                                           |
+| F54 Edit a past prompt (e)                                               | pass           | edited the image prompt; new conversation 2a823a11; the agent knew the edited text                                                                                                                          |
+| F56 Context and model tags                                               | pass           | conversation page: "context 2%", "claude-sonnet-5-5 · effort medium"; /api/agents has context                                                                                                               |
+| F72 Task list                                                            | not run        | Claude 2.1.327 under the SDK offered no TaskCreate or TodoWrite to Haiku 5.5: a Claude 5 model gets them only with CLAUDE_CODE_ENABLE_TODO_TOOLS=1 (RUNTIME.org, Facts, E3)                                 |
+
+** Codex
+
+| Feature                                                 | Result         | What I saw                                                                                         |
+|---------------------------------------------------------+----------------+----------------------------------------------------------------------------------------------------|
+| F10 Start in a new workspace with labels, page opens    | pass           |                                                                                                    |
+| F10 Start in an existing workspace with labels          | pass           |                                                                                                    |
+| F14 Close (k)                                           | pass           |                                                                                                    |
+| F17 Resume (R) on the closed page                       | pass           | same ID, model, effort, mode auto, labels; knew "Banana"                                           |
+| F18 Restart an open agent (palette)                     | pass           | new runner PID, same ID, model, and conversation                                                   |
+| F19 Resume command for a terminal (w r)                 | pass           | cd … && CODEX_HOME=… codex resume <thread>                                                         |
+| F20 Fork (F)                                            | pass           | knew KIWI                                                                                          |
+| F23 Rename the agent                                    | pass           | palette rename-agent on the overview row                                                           |
+| F23 Move the agent to another workspace                 | pass           | to live-pi                                                                                         |
+| F26 Runner's log on the closed page (show-log)          | pass           | Codex's stderr keeps raw ANSI color codes in the log                                               |
+| F30 Prompt with text, live reply                        | pass           | PLUM                                                                                               |
+| F31 Prompt with an image                                | pass           | Red                                                                                                |
+| F32 Prompt with a file                                  | pass after fix | same                                                                                               |
+| F33 Prompt during a turn waits in the queue, runs after | pass           |                                                                                                    |
+| F33 Take a prompt out of the queue                      | pass after fix | same                                                                                               |
+| F34 Steer with M-RET                                    | pass           | finished STEER                                                                                     |
+| F35 Stop a turn, queued prompts back in the box         | pass after fix | same                                                                                               |
+| F37 Command completion in the prompt box                | pass           | /co lists /compact                                                                                 |
+| F40 Choice question, one pick                           | pass           | request_user_input                                                                                 |
+| F40 Choice question, several picks                      | n/a            | request_user_input has no multi-select                                                             |
+| F40 Chat about this                                     | n/a            |                                                                                                    |
+| F41 Permission: allow                                   | pass           | touch outside the folder                                                                           |
+| F41 Permission: allow and remember                      | pass           | prefix_rule written into rules/default.rules                                                       |
+| F41 Permission: deny                                    | pass           | turn interrupted, no file                                                                          |
+| F41 Permission: deny with a reason                      | pass           | ZEBRA                                                                                              |
+| F42 Plan approval                                       | pass           | Yes, implement this plan went back to auto and appended gamma                                      |
+| F43 MCP form                                            | pass           | in auto: first Accept for the tool run, then the form with its fields sorted by name               |
+| F50 Switch model and effort (m)                         | pass           | gpt-6-luna/low to gpt-5.6-luna/medium                                                              |
+| F51 Permission mode switch in the palette               | pass           | full-access to auto                                                                                |
+| F51 Mode tag on the row                                 | pass           | auto mode on x-second; none on full-access                                                         |
+| F52 Resume list (R) with a switch                       | pass           | the fork switched onto the thread that the edit freed; held threads marked "another agent runs it" |
+| F53 Rewind                                              | pass           | the dialog says the files stay; the resent prompt ran                                              |
+| F53 Restore files on a rewind                           | n/a            |                                                                                                    |
+| F54 Edit a past prompt (e)                              | pass           | new thread 01a1f04b                                                                                |
+| F55 Mark unread (S u) and read (open the page)          | pass           | readTurns 5 of 6, then 6 of 6 after the page opened                                                |
+| F56 Context and model tags                              | pass           | context 8%, "gpt-5.6-luna · effort medium"                                                         |
+| F70 Silence (S s)                                       | pass           | status silenced; the row leaves the default list                                                   |
+| F70 Label (l)                                           | pass           | tagged on x-second, the row that the selection moved to after the silence                          |
+
+** Pi
+
+| Feature                                                 | Result         | What I saw                                                                                                                                                               |
+|---------------------------------------------------------+----------------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| F10 Start in a new workspace with labels, page opens    | pass           |                                                                                                                                                                          |
+| F10 Start in an existing workspace with labels          | pass           |                                                                                                                                                                          |
+| F14 Close (k)                                           | pass           |                                                                                                                                                                          |
+| F18 Restart an open agent                               | pass           |                                                                                                                                                                          |
+| F19 Resume command for a terminal                       | pass           | PI_CODING_AGENT_DIR=… pi --session <path> (from /api/closed)                                                                                                             |
+| F20 Fork (F)                                            | pass           | knew KIWI                                                                                                                                                                |
+| F30 Prompt with text, live reply                        | pass           | FIG, thinking block shown                                                                                                                                                |
+| F31 Prompt with an image                                | pass           | Red                                                                                                                                                                      |
+| F32 Prompt with a file                                  | pass after fix | same                                                                                                                                                                     |
+| F33 Prompt during a turn waits in the queue, runs after | pass           |                                                                                                                                                                          |
+| F33 Take a prompt out of the queue                      | pass after fix | same                                                                                                                                                                     |
+| F34 Steer with M-RET                                    | pass           |                                                                                                                                                                          |
+| F35 Stop a turn, queued prompts back in the box         | pass after fix | same                                                                                                                                                                     |
+| F37 Command completion in the prompt box                | pass           | /sk lists the skills                                                                                                                                                     |
+| F40 Choice question, one pick                           | pass           | questionnaire with the S5.3 change in the scratch copy of Pi's folder                                                                                                    |
+| F40 Choice question, several picks                      | n/a            | the questionnaire asks one select per question                                                                                                                           |
+| F40 Chat about this                                     | n/a            |                                                                                                                                                                          |
+| F41 Permission prompts                                  | n/a            | Pi asks none                                                                                                                                                             |
+| F42 Plan approval                                       | n/a            |                                                                                                                                                                          |
+| F43 MCP form                                            | n/a            |                                                                                                                                                                          |
+| F50 Switch model and effort (m)                         | pass           | qwen3.8-flash/low to glm-flash-latest/high                                                                                                                               |
+| F51 Permission modes                                    | n/a            |                                                                                                                                                                          |
+| F52 Resume list (R)                                     | no             | as in today's matrix, the list is for Claude and Codex ("the dashboard resumes sessions of claude and codex, not of pi"); the runner's switch works, which the edit uses |
+| F53 Rewind                                              | pass           | same                                                                                                                                                                     |
+| F53 Restore files on a rewind                           | n/a            |                                                                                                                                                                          |
+| F54 Edit a past prompt (e)                              | pass           | new session file                                                                                                                                                         |
+| F56 Context and model tags                              | pass           | context 1%                                                                                                                                                               |
+| F60 New workspace right after the selected one (A)      | pass           | live-after between live-claude and live-pi-renamed                                                                                                                       |
+| F61 Rename a workspace                                  | pass           | live-pi to live-pi-renamed                                                                                                                                               |
+| F61 Move a workspace in the order                       | pass           | After live-claude: order 0.5, Herdr's order sort follows                                                                                                                 |
+| F62 Silence a workspace (S s on its header)             | pass           | its agent shows as silenced                                                                                                                                              |
+| F75 Forget (k y)                                        | pass           | the agent's folder is gone, the entry leaves the list                                                                                                                    |
+
+** Rows of the whole dashboard
+
+These ran once, on agents of one or more harnesses, as the notes say.
+
+| Feature                                                                 | Result         | What I saw                                                                                                                                              |
+|-------------------------------------------------------------------------+----------------+---------------------------------------------------------------------------------------------------------------------------------------------------------|
+| F44 Dashboard restart while one agent works and one waits on a question | pass           | x-second kept working; c-main's question came back and took its answer (Winter); the restart also loaded the build with the fixes, which then held live |
+| F70 One AI summary refresh (r on the row)                               | pass           | Codex wrote work, status done, next for x-second; run once                                                                                              |
+| F73 Recently closed page with search                                    | pass           | tagged found x-second                                                                                                                                   |
+| F73 Closed agent's workspace name                                       | pass after fix | p-second closed after its workspace's rename showed the old name; fixed in 7f87c44                                                                      |
+| F74 CLI ama agents                                                      | pass           | Markdown table per workspace, via --url                                                                                                                 |
+| F74 CLI ama closed                                                      | pass           | No closed agents match at that moment: all closed agents had been resumed or forgotten; the page's list was checked before                              |
+| F74 CLI ama label                                                       | pass           | cli-label on x-main; --label cli-label --status silenced lists it                                                                                       |
+| F76 Prompt search (M-r)                                                 | pass           | the agent's folder, then all folders: prompts of Claude, Codex, and Pi agents of the profiles' config folders                                           |
+| F80 ama agent list, read, wait                                          | pass           | list prints the snapshot; prompt, wait (returned at the turn's end), read printed WAITED                                                                |
+
+** Not run
+
+These rows did not run for any harness:
+
+| Feature                                   | Why not                                                                                                                                  |
+|-------------------------------------------+------------------------------------------------------------------------------------------------------------------------------------------|
+| F15 Close and clean up                    | Its check runs Codex on Robert's account, and the step allowed one summary only. The fake harness checks it in ~just dashboard-units~.   |
+| F21 Start on an existing conversation     | The pages start it only for an agent from before the cutover, which needs Herdr's closed list. ~ama agent start --continue~ ran in S4.5. |
+| F22 Sub-agents and their parent           | No agent started another.                                                                                                                |
+| F24 The folder's direnv environment       | The scratch folders had no =.envrc=.                                                                                                     |
+| F36 A send that is tried again sends once | It needs a broken connection in the middle of a send. The unit tests and ~just dashboard-units~ check it.                                |
+| F38 A command or a skill in a prompt      | Only Claude's ~/clear~ ran. S6.3 ran a skill of each harness live through the dashboard.                                                 |
+| F45 Several dashboards on one session     | One dashboard ran.                                                                                                                       |
+| F46 A request of an unknown kind          | No real harness makes one.                                                                                                               |
+| F92 Reboot                                | No reboot.                                                                                                                               |
+
+And these rows of one harness:
+
+| Harness | Feature                     | Why not                                                 |
+|---------+-----------------------------+---------------------------------------------------------|
+| Claude  | F72 Background tasks        | No turn ran a background shell or a monitor.            |
+| Codex   | F40 Async questions         | Not asked for in this step. S4.5 ran them live.         |
+| Codex   | F41 Network approvals       | No run made Codex ask for the network, here or in S4.5. |
+| Codex   | F40 Secret questions        | ~gpt-6-luna~ refuses to ask for a secret (S4.5).        |
+| Pi      | F40 A dialog with a timeout | No extension of the scratch folder asks one.            |
+
+* Failures
+
+Four failures showed. Each had a small and clear cause, so I fixed it with a test, in a commit of its own. After the fixes, I rebuilt the dashboard for the restart row, and checked the first two again live. The third and the fourth have unit tests only.
+
+1. A prompt with a file kept its "sent" mark below the reply until a reload, for all three harnesses. The page drops a mark when the transcript records the prompt, and it compares the texts without the files' paths. It knew only the attachments' folder in ~TMPDIR~, and a runner keeps the files in the agent's own folder, under =files/<UUID>/=. Fixed in 8013375 (=src/page/sent.ts=).
+2. A queued prompt that Take out or a stop moved back into the box kept its "sent" mark until a reload, for all three. No transcript ever records such a prompt. The panel now tells the conversation page which of its prompts went back. Fixed in 7c350c3, with a new check in =test/keys-conversation.ts=.
+3. Claude's "Allow for this session" on ~touch remember1.txt~ applied Claude's suggestion, which was the mode ~acceptEdits~, not a rule for the command. The form said "Ask no more for such calls while the agent runs", and a later ~rm notes.txt~ ran without a question. The option now says "Switch the agent to the mode acceptEdits." when Claude suggests a mode. Fixed in 3809ff9 (=src/runner/claude.ts=).
+4. An agent that closed after its workspace's rename showed the workspace's old name on the Recently closed page. A rename writes only the workspace's file, so the record keeps the name from the agent's start. The closed entry now takes the name of the workspace that the watch knows. Fixed in 7f87c44 (=src/server/records.ts=).
+
+No failure stayed open.
+
+* Other findings
+
+- A question that comes while the conversation page is open shows in the form, but the focus stays where it was, so the form's keys need a click or a reload first. After a reload the first option has the focus.
+- Claude Code 2.1.327 refuses a bare ~sleep 30~ in a shell call, and Haiku then refused a Python sleep too, as a way around that block. A long call in a check needs something else, such as ~timeout 30 tail -f /dev/null~.
+- Claude's completion list is the SDK's own list, which names ~/config~ and ~/context~ too.
+- The runner's log keeps Codex's colored stderr as raw ANSI escape codes, which the Recently closed page shows as text.
+- Codex in the mode ~auto~ asks first whether an MCP tool may run, as an Accept-or-Decline form, and then shows the tool's form.
+- An optional field of an MCP form starts without a pick, also a yes or no, so ~RET~ on it leaves the field out of the answer.
+- The pages and the CLI still say "Herdr" in places, such as the overview's title, the Recently closed page's intro, and the closed page's "Resume the agent in Herdr". S7.5 renames them.
+- The plan says S7.4 needs S7.1, whose port of what ~main~ added is still open. This pass ran on the branch as it is.
+
+* What the pass left
+
+- The units: none. Every agent closed, and its unit is gone. The dashboard's unit and the Chrome driver stopped.
+- Pi's copied agent folder, which held credentials, is deleted. The other copied configs held none.
+- =/tmp/ama-exp/live/= keeps the scratch configs, the projects, the records, the results (=results.tsv=), and the screenshots, about 25 MB.
