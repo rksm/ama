@@ -204,6 +204,53 @@ describe("writeEditedCopy", () => {
     ]);
   });
 
+  test("a runner's agent: the copy and its file history stay in the profile's config folder", async () => {
+    const old = "bfa9e999-fa57-4377-b535-8ea04c945b41";
+    const thread = "01a1e91c-c376-7311-be13-8e6fd840d589";
+    await place("claude", `claude-work/projects/-work/${old}.jsonl`);
+    await mkdir(join(home, "claude-work/file-history", old), {
+      recursive: true,
+    });
+    await Bun.write(join(home, "claude-work/file-history", old, "b@v1"), "b");
+    const claude = await writeEditedCopy(
+      {
+        agent_session: {
+          agent: "claude",
+          kind: "id",
+          value: old,
+          configDir: join(home, "claude-work"),
+        },
+      },
+      machine,
+      { at: 0, n: 0, text: "My favourite color is red." },
+    );
+    expect(
+      await readdir(join(home, "claude-work/file-history", claude)),
+    ).toEqual(["b@v1"]);
+    const codexText = await place(
+      "codex",
+      `codex-work/sessions/2026/11/17/rollout-2026-11-17T10-45-37-${thread}.jsonl`,
+    );
+    const codex = await writeEditedCopy(
+      {
+        agent_session: {
+          agent: "codex",
+          kind: "id",
+          value: thread,
+          configDir: join(home, "codex-work"),
+        },
+      },
+      machine,
+      { at: offsets(codexText)[2] ?? 0, n: 0, text: "Say PEAR." },
+    );
+    const copies = await Array.fromAsync(
+      new Bun.Glob(`**/rollout-*-${codex}.jsonl`).scan(
+        join(home, "codex-work/sessions"),
+      ),
+    );
+    expect(copies).toHaveLength(1);
+  });
+
   test("Codex: both lines of a prompt change, and the copy is a thread of its own", async () => {
     const thread = "01a1e91c-c376-7311-be13-8e6fd840d588";
     const text = await place(

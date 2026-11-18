@@ -96,11 +96,26 @@ test("The list reads Claude's sessions folder of the agent's folder, newest firs
     label: "m",
     ssh: ["env", `HOME=${home}`],
   };
-  expect(await listSessions("claude", machine, "/work/app")).toEqual([
+  const terminal = { command: "claude", args: [], env: {} };
+  expect(await listSessions("claude", machine, "/work/app", terminal)).toEqual([
     { id: B, title: null, prompt: "Newer work", updatedAt: 1794100000_000 },
     { id: A, title: "Older", prompt: "Older work", updatedAt: 1794000000_000 },
   ]);
-  expect(await listSessions("claude", machine, "/work/other")).toEqual([]);
+  expect(
+    await listSessions("claude", machine, "/work/other", terminal),
+  ).toEqual([]);
+  // A profile with its own config folder lists the sessions there.
+  const work = join(home, ".claude-work/projects/-work-app");
+  mkdirSync(work, { recursive: true });
+  writeFileSync(join(work, `${C}.jsonl`), `${prompt("Work account")}\n`);
+  utimesSync(join(work, `${C}.jsonl`), 1794300000, 1794300000);
+  const profile = {
+    ...terminal,
+    env: { CLAUDE_CONFIG_DIR: join(home, ".claude-work") },
+  };
+  expect(await listSessions("claude", machine, "/work/app", profile)).toEqual([
+    { id: C, title: null, prompt: "Work account", updatedAt: 1794300000_000 },
+  ]);
 });
 
 test("Codex's threads become sessions, without subagents' threads", () => {

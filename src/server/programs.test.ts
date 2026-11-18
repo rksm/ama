@@ -1,15 +1,24 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HerdrAgent, Target } from "../herdr/client.ts";
+import { DEFAULT_CONFIG } from "./config.ts";
 import {
   type AgentCommand,
   answerCommands,
+  askProgram,
   claudeInfo,
   codexInfo,
   type ProgramAsker,
   piInfo,
+  programRun,
   talk,
   withBuiltIn,
 } from "./programs.ts";
@@ -154,6 +163,77 @@ test("talk runs the program in the folder, keeps its input open, and stops it af
   );
   expect(folder).toBe(dir);
   expect(Date.now() - started).toBeLessThan(10_000);
+});
+
+test("A runner's agent asks its profile's command, with its arguments and variables, in its config folder", () => {
+  const profiles = {
+    ...DEFAULT_CONFIG.profiles,
+    work: {
+      harness: "claude" as const,
+      command: "claude-work",
+      args: ["--flag"],
+      env: { KEY: "value" },
+      permissionMode: null,
+    },
+  };
+  const agent = (patch: Partial<HerdrAgent>): HerdrAgent => ({
+    pane_id: "a1",
+    workspace_id: "w1",
+    tab_id: "a1",
+    agent_status: "idle",
+    state_change_seq: 1,
+    ...patch,
+  });
+  const runner = (profile: string): HerdrAgent =>
+    agent({
+      agent: "claude",
+      agent_session: {
+        source: "ama:claude",
+        agent: "claude",
+        kind: "id",
+        value: "s1",
+        configDir: "/home/r/.claude-work",
+      } as HerdrAgent["agent_session"],
+      runner: { profile, parent: null } as HerdrAgent["runner"],
+    });
+  expect(programRun(runner("work"), profiles)).toEqual({
+    command: "claude-work",
+    args: ["--flag"],
+    env: { CLAUDE_CONFIG_DIR: "/home/r/.claude-work", KEY: "value" },
+  });
+  // A profile that config.yaml no longer names runs the program by its name.
+  expect(programRun(runner("gone"), profiles)).toEqual({
+    command: "claude",
+    args: [],
+    env: { CLAUDE_CONFIG_DIR: "/home/r/.claude-work" },
+  });
+  // A terminal's agent runs the program as before.
+  expect(programRun(agent({ agent: "codex" }), profiles)).toEqual({
+    command: "codex",
+    args: [],
+    env: {},
+  });
+});
+
+test("askProgram runs the command with the arguments and variables of the run", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "programs-")));
+  const command = join(dir, "fake claude");
+  // Answers initialize with one model, named after its variable and its first argument.
+  writeFileSync(
+    command,
+    `#!/bin/sh
+read -r line
+printf '{"type":"control_response","response":{"request_id":"info","subtype":"success","response":{"models":[{"value":"%s:%s"}]}}}\n' "$CLAUDE_CONFIG_DIR" "$1"
+`,
+  );
+  chmodSync(command, 0o755);
+  const info = await askProgram(
+    "claude",
+    { id: "run-test", label: "run-test", ssh: null },
+    dir,
+    { command, args: ["--flag"], env: { CLAUDE_CONFIG_DIR: "/c/work's" } },
+  );
+  expect(info.models.map((m) => m.id)).toEqual(["/c/work's:--flag"]);
 });
 
 // The commands route

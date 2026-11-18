@@ -15,15 +15,23 @@
 // built-in ones, and Claude Code those that work only in its terminal UI. So
 // a table per program adds them. See BRIEF.org, "Agent actions".
 
-import { runScript, type Ssh } from "../conversation/read.ts";
+import {
+  type AgentSession,
+  CONFIG_VARIABLES,
+  configFolder,
+  runScript,
+  type Ssh,
+} from "../conversation/read.ts";
 import {
   errorMessage,
   type HerdrAgent,
   shellQuote,
   type Target,
 } from "../herdr/client.ts";
+import type { ProfileConfig } from "../runner/profiles.ts";
 import { findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
+import { currentProfile } from "./start.ts";
 import type { Store } from "./state.ts";
 
 /** A model that an agent's program offers. */
@@ -51,12 +59,16 @@ export interface ProgramInfo {
   commands: AgentCommand[];
 }
 
-/** Asks a program in a folder on a machine. Tests pass a fake. */
+/** Asks a program in a folder on a machine, run as `run` says. Tests pass a fake. */
 export type ProgramAsker = (
   program: Program,
   target: Target,
   cwd: string | undefined,
+  run: ProgramRun,
 ) => Promise<ProgramInfo>;
+
+/** How the server runs an agent's program: the command, its arguments, and its variables. */
+export type ProgramRun = Pick<ProfileConfig, "command" | "args" | "env">;
 
 /** The programs that the server asks, with how to ask each. */
 const PROBES = { claude: askClaude, codex: askCodex, pi: askPi };
@@ -66,6 +78,42 @@ export type Program = keyof typeof PROBES;
 export function programOf(agent: HerdrAgent): Program | null {
   const program = agent.agent ?? "";
   return Object.hasOwn(PROBES, program) ? (program as Program) : null;
+}
+
+/**
+ * How to run the agent's program. A runner's agent runs its profile as
+ * config.yaml has it, and any agent runs with the config folder that its
+ * conversation names, so the program reads the agent's own files. Else the
+ * program runs by its name, as in a terminal.
+ */
+export function programRun(
+  agent: HerdrAgent,
+  profiles: Record<string, ProfileConfig>,
+): ProgramRun {
+  const program = agent.agent ?? "";
+  const profile = agent.runner && currentProfile(agent, profiles);
+  const { configDir } = (agent.agent_session ?? {}) as Partial<AgentSession>;
+  const variable = CONFIG_VARIABLES[program];
+  return {
+    command: profile?.command ?? program,
+    args: profile?.args ?? [],
+    env: {
+      ...(configDir && variable && { [variable]: configDir }),
+      ...profile?.env,
+    },
+  };
+}
+
+/** The shell words that run `run`, with its variables through env(1). */
+export function runWords({ command, args, env }: ProgramRun): string {
+  const variables = Object.entries(env).map(([name, value]) =>
+    shellQuote(`${name}=${value}`),
+  );
+  return [
+    ...(variables.length ? ["env", ...variables] : []),
+    shellQuote(command),
+    ...args.map(shellQuote),
+  ].join(" ");
 }
 
 const CACHE_MS = 5 * 60_000;
@@ -81,11 +129,12 @@ export function askProgram(
   program: Program,
   target: Target,
   cwd: string | undefined,
+  run: ProgramRun,
 ): Promise<ProgramInfo> {
-  const key = `${target.id} ${program} ${cwd ?? ""}`;
+  const key = `${target.id} ${program} ${cwd ?? ""} ${JSON.stringify(run)}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.info;
-  const info = PROBES[program](target.ssh, cwd).then(
+  const info = PROBES[program](target.ssh, cwd, run).then(
     ({ models, commands }) => ({
       models: models.filter(
         (m) => WORD.test(m.id) && m.efforts.every((e) => WORD.test(e)),
@@ -121,7 +170,12 @@ export async function answerCommands(
   // A first answer over SSH can outlast Bun's 10 s limit for a request without traffic.
   server.timeout(req, 0);
   try {
-    const info = await ask(program, target, agent.herdr.cwd);
+    const info = await ask(
+      program,
+      target,
+      agent.herdr.cwd,
+      programRun(agent.herdr, store.getConfig().profiles),
+    );
     return Response.json(info.commands);
   } catch (err) {
     return errorResponse(502, errorMessage(err));
@@ -132,15 +186,21 @@ export async function answerCommands(
 // Claude Code
 
 /** Claude Code's flags for a run that only answers `initialize`: no hooks, MCP servers, or saved session. */
-const CLAUDE = `env ENABLE_CLAUDEAI_MCP_SERVERS=false claude -p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --strict-mcp-config --settings '{"disableAllHooks":true}'`;
+const CLAUDE = `-p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --strict-mcp-config --settings '{"disableAllHooks":true}'`;
 
-async function askClaude(ssh: Ssh, cwd?: string): Promise<ProgramInfo> {
+async function askClaude(
+  ssh: Ssh,
+  cwd: string | undefined,
+  run: ProgramRun,
+): Promise<ProgramInfo> {
+  const env = { ENABLE_CLAUDEAI_MCP_SERVERS: "false", ...run.env };
   const request = {
     type: "control_request",
     request_id: "info",
     request: { subtype: "initialize" },
   };
-  const reply = await talk("claude", ssh, cwd, CLAUDE, [request], (line) =>
+  const command = `${runWords({ ...run, env })} ${CLAUDE}`;
+  const reply = await talk("claude", ssh, cwd, command, [request], (line) =>
     line.type === "control_response" &&
     (line.response as { request_id?: string })?.request_id === "info"
       ? (line.response as {
@@ -211,14 +271,18 @@ const CLAUDE_BUILT_IN = table([
 // ---------------------------------------------------------------------------
 // Codex
 
-async function askCodex(ssh: Ssh, cwd?: string): Promise<ProgramInfo> {
+async function askCodex(
+  ssh: Ssh,
+  cwd: string | undefined,
+  run: ProgramRun,
+): Promise<ProgramInfo> {
   let models: CodexModel[] | undefined;
   let skills: unknown;
   await talk(
     "codex",
     ssh,
     cwd,
-    "codex app-server",
+    `${runWords(run)} app-server`,
     [
       {
         id: 1,
@@ -344,7 +408,11 @@ const CODEX_BUILT_IN = table([
 // ---------------------------------------------------------------------------
 // Pi
 
-async function askPi(ssh: Ssh, cwd?: string): Promise<ProgramInfo> {
+async function askPi(
+  ssh: Ssh,
+  cwd: string | undefined,
+  run: ProgramRun,
+): Promise<ProgramInfo> {
   let models: PiModel[] | undefined;
   let commands: unknown;
   const [, settings] = await Promise.all([
@@ -352,7 +420,7 @@ async function askPi(ssh: Ssh, cwd?: string): Promise<ProgramInfo> {
       "pi",
       ssh,
       cwd,
-      "pi --mode rpc --no-session",
+      `${runWords(run)} --mode rpc --no-session`,
       [
         { id: "models", type: "get_available_models" },
         { id: "commands", type: "get_commands" },
@@ -369,7 +437,7 @@ async function askPi(ssh: Ssh, cwd?: string): Promise<ProgramInfo> {
     ),
     // Exits with 1 when the file is missing.
     runScript(
-      `cat "\${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/settings.json"`,
+      `cat ${configFolder({ agent: "pi", configDir: run.env.PI_CODING_AGENT_DIR })}/settings.json`,
       ssh,
       undefined,
       "reading Pi's settings",

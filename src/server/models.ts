@@ -28,6 +28,7 @@ import {
   type Program,
   type ProgramAsker,
   programOf,
+  programRun,
 } from "./programs.ts";
 import { readDialog } from "./screen.ts";
 import type { AgentView, Store } from "./state.ts";
@@ -87,7 +88,12 @@ export async function answerModels(
   server.timeout(req, 0);
   try {
     const [{ models }, current] = await Promise.all([
-      ask(program, target, agent.herdr.cwd),
+      ask(
+        program,
+        target,
+        agent.herdr.cwd,
+        programRun(agent.herdr, store.getConfig().profiles),
+      ),
       readModel(agent.herdr, target.ssh),
     ]);
     return Response.json({ program, current, models } satisfies ModelsAnswer);
@@ -119,7 +125,12 @@ export async function switchModel(
   server.timeout(req, 0);
   try {
     // The list holds only IDs and efforts that are one word each.
-    const { models } = await ask(program, target, agent.herdr.cwd);
+    const { models } = await ask(
+      program,
+      target,
+      agent.herdr.cwd,
+      programRun(agent.herdr, store.getConfig().profiles),
+    );
     const choice = models.find((m) => m.id === body.model);
     if (!choice) {
       return errorResponse(400, `${program} offers no model ${body.model}`);

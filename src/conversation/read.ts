@@ -62,7 +62,16 @@ export interface Follower {
  */
 export type Agent = { agent_session?: AgentSession | null; subagent?: string };
 
-export type AgentSession = { agent: string; kind: string; value: string };
+/**
+ * The agent's conversation. A runner's agent also names the config folder of
+ * its profile, in which the harness keeps its files (configFolder).
+ */
+export type AgentSession = {
+  agent: string;
+  kind: string;
+  value: string;
+  configDir?: string;
+};
 
 /** The SSH command prefix for a remote machine, or null for this machine. */
 export type Ssh = readonly string[] | null;
@@ -116,8 +125,9 @@ export async function source(
   signal?: AbortSignal,
 ): Promise<Source | null> {
   const file = transcript(agent);
-  if (!file) return null;
-  const format = agent.agent_session?.agent ?? "";
+  const session = agent.agent_session;
+  if (!file || !session) return null;
+  const format = session.agent;
   if (format !== "codex")
     return { ...file, format, parts: [], base: 0, size: 0 };
   const parts: Part[] = [];
@@ -142,12 +152,14 @@ while :; do
     boundary=$(printf '%s' "$history" | sed -nE 's/.*"end_byte_offset"[[:space:]]*:[[:space:]]*([0-9]+)[[:space:]]*[,}].*/\\1/p')
     if [ -z "$id" ] || [ -z "$boundary" ]; then echo 'Invalid Codex history base' >&2; exit 3; fi
     printf '%s\\t%s\\t%s\\t%s\\n' "$f" "$base" "$size" "$boundary"
-    f=$(${newest([
-      '~/.codex/sessions/*/*/*/rollout-*-"$id".jsonl',
-      '~/.codex/sessions/*/*/*/rollout-*_"$id".jsonl',
-      '~/.codex/archived_sessions/rollout-*-"$id".jsonl',
-      '~/.codex/archived_sessions/rollout-*_"$id".jsonl',
-    ])}
+    f=$(${newest(
+      [
+        "sessions/*/*/*/rollout-*-",
+        "sessions/*/*/*/rollout-*_",
+        "archived_sessions/rollout-*-",
+        "archived_sessions/rollout-*_",
+      ].map((glob) => `${configFolder(session)}/${glob}"$id".jsonl`),
+    )}
       printf '%s' "$f") || { echo 'Codex history base is missing' >&2; exit 3; }
   else
     if printf '%s' "$header" | grep -qE '"history_base"[[:space:]]*:[[:space:]]*[^[:space:]n]'; then
@@ -158,7 +170,7 @@ while :; do
         printf '%s\\t%s\\t%s\\treset\\n' "$f" "$base" "$size"
         thread=$(printf '%s' "$name" | sed -nE 's/^rollout-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}-([A-Za-z0-9-]+)_[A-Za-z0-9-]+\\.jsonl$/\\1/p')
         [ -n "$thread" ] || { echo 'Invalid Codex rollout name' >&2; exit 3; }
-        f=$(for candidate in ${idPaths("codex", '"$thread"').join(" ")}; do
+        f=$(for candidate in ${idPaths(session, '"$thread"').join(" ")}; do
           [ ! -f "$candidate" ] || [ ! "\${candidate##*/}" \\< "$name" ] || printf '%s\\t%s\\n' "\${candidate##*/}" "$candidate"
         done | sort -r | head -n 1 | cut -f 2-)
         [ -n "$f" ] && [ -r "$f" ] || { echo 'Codex history base is missing' >&2; exit 3; }
@@ -937,7 +949,7 @@ export function follow(
       // Base files no longer grow. Send their remaining bytes, then let tail
       // follow the newest file. Check for rotations on the same machine. A
       // Claude terminal can attach to a background session and return, which
-      // moves the lookup to another file (CLAUDE_ATTACH).
+      // moves the lookup to another file (claudeAttach).
       const watched = last !== undefined || file.format === "claude";
       const liveFile = last ? shellQuote(last.path) : '"$f"';
       const liveFrom = last ? String(last.size + 1) : "$((size + 1))";
@@ -1125,22 +1137,31 @@ export const SUBAGENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
  * its updates.jsonl.
  */
 export function findTranscript(session: AgentSession): string | null {
-  // Agents report their own session reference to Herdr, so check it: a path
-  // must be an absolute transcript path, and an ID must not leave its folder.
-  const { agent, kind, value } = session;
-  let paths: string[] = [];
-  if (kind === "path") {
-    if (value.startsWith("/") && value.endsWith(".jsonl")) {
-      paths = [shellQuote(value)];
-    }
-  } else if (!value.includes("/")) {
-    // Pi reports a path instead of an ID.
-    paths = idPaths(agent, shellQuote(value));
-  }
+  const paths = transcriptPaths(session);
+  const { agent, value } = session;
   if (!paths.length) return null;
   if (agent !== "claude") return newest(paths, agent === "codex");
-  const fork = /^[0-9a-f-]{36}$/.test(value) ? claudeFork(value) : "";
-  return `${newest(paths, false, fork)}\n${CLAUDE_ATTACH}`;
+  const folder = configFolder(session);
+  const fork = /^[0-9a-f-]{36}$/.test(value) ? claudeFork(value, folder) : "";
+  return `${newest(paths, false, fork)}\n${claudeAttach(folder)}`;
+}
+
+/**
+ * The paths or globs of the session's transcript files, as shell words.
+ * None when the session reference fails the check, or when an ID names no
+ * place the dashboard knows.
+ */
+export function transcriptPaths(session: AgentSession): string[] {
+  // Agents report their own session reference to Herdr, so check it: a path
+  // must be an absolute transcript path, and an ID must not leave its folder.
+  const { kind, value } = session;
+  if (kind === "path") {
+    return value.startsWith("/") && value.endsWith(".jsonl")
+      ? [shellQuote(value)]
+      : [];
+  }
+  // Pi reports a path instead of an ID.
+  return value.includes("/") ? [] : idPaths(session, shellQuote(value));
 }
 
 /**
@@ -1155,15 +1176,15 @@ export function findTranscript(session: AgentSession): string | null {
  * fork show too. Revisit when Robert forks working agents and their pages
  * mislead him.
  */
-function claudeFork(id: string): string {
+function claudeFork(id: string, folder: string): string {
   return `[ -n "$f" ] || {
-  fork_pid=$(LC_ALL=C grep -l -E '"sessionId": *"${id}"' ~/.claude/sessions/*.json 2>/dev/null | head -n 1)
+  fork_pid=$(LC_ALL=C grep -l -E '"sessionId": *"${id}"' ${folder}/sessions/*.json 2>/dev/null | head -n 1)
   fork_pid=\${fork_pid##*/}
   fork_args=$(ps -ww -o args= -p "\${fork_pid%.json}" 2>/dev/null)
   case " $fork_args " in
     *" --fork-session "*)
       fork_parent=$(printf '%s\\n' "$fork_args" | LC_ALL=C sed -n -E 's/.*(--resume|-r)[ =]([0-9a-f-]{36}).*/\\2/p')
-      [ -z "$fork_parent" ] || f=$(ls -t ~/.claude/projects/*/"$fork_parent".jsonl 2>/dev/null | head -n 1)
+      [ -z "$fork_parent" ] || f=$(ls -t ${folder}/projects/*/"$fork_parent".jsonl 2>/dev/null | head -n 1)
       ;;
   esac
 }`;
@@ -1190,19 +1211,21 @@ function claudeFork(id: string): string {
  * a session from inside another, a Claude update moves the job state, or a
  * page or a summary shows the wrong session.
  */
-const CLAUDE_ATTACH = `attach_line=$(tail -c ${64 * 1024} "$f" | LC_ALL=C grep -a -E '"type":"(user|assistant|system)"' | tail -n 1)
+function claudeAttach(folder: string): string {
+  return `attach_line=$(tail -c ${64 * 1024} "$f" | LC_ALL=C grep -a -E '"type":"(user|assistant|system)"' | tail -n 1)
 case $attach_line in
   *'"subtype":"local_command"'*)
     attach_job=$(printf '%s\\n' "$attach_line" | LC_ALL=C sed -n -E 's#.*<local-command-stdout>Opening .*, running in the background \\(([0-9a-f]{8})\\)</local-command-stdout>.*#\\1#p')
     if [ -n "$attach_job" ]; then
-      attach_session=$(LC_ALL=C grep -o -E '"resumeSessionId": *"[0-9a-f-]{36}"' ~/.claude/jobs/"$attach_job"/state.json 2>/dev/null | LC_ALL=C grep -o -E '[0-9a-f-]{36}' | head -n 1)
+      attach_session=$(LC_ALL=C grep -o -E '"resumeSessionId": *"[0-9a-f-]{36}"' ${folder}/jobs/"$attach_job"/state.json 2>/dev/null | LC_ALL=C grep -o -E '[0-9a-f-]{36}' | head -n 1)
       if [ -n "$attach_session" ]; then
-        attach_file=$(ls -t ~/.claude/projects/*/"$attach_session".jsonl 2>/dev/null | head -n 1)
+        attach_file=$(ls -t ${folder}/projects/*/"$attach_session".jsonl 2>/dev/null | head -n 1)
         [ -z "$attach_file" ] || [ ! -r "$attach_file" ] || f=$attach_file
       fi
     fi
     ;;
 esac`;
+}
 
 /**
  * The script lines that set $f to the transcript of the agent's subagent
@@ -1223,7 +1246,7 @@ export function findSubagent(session: AgentSession): string | null {
     case "codex":
       // lessismore: Codex reports a thread ID. With a path, no child passes
       // the check. Revisit when Codex reports a path.
-      return `${newest(idPaths("codex", '"$id"'), true)}
+      return `${newest(idPaths(session, '"$id"'), true)}
 head -c 2048 "$f" | grep -q -F ${names("parent_thread_id")} || exit 1`;
     case "pi":
       // A child's file name ends in its ID.
@@ -1231,7 +1254,7 @@ head -c 2048 "$f" | grep -q -F ${names("parent_thread_id")} || exit 1`;
 head -n 1 "$f" | grep -q -F ${names("parentSession")} || exit 1`;
     case "grok":
       return `[ -f "\${f%/*}/subagents/$id/meta.json" ] || exit 1
-${newest(idPaths("grok", '"$id"'))}`;
+${newest(idPaths(session, '"$id"'))}`;
     default:
       return null;
   }
@@ -1319,25 +1342,60 @@ base=\${base:-0}`;
 }
 
 /**
- * The globs of the transcript of the session whose ID is the shell word
- * `id`, from the home folder. None for a format without IDs.
+ * The globs of the transcript of a session of the harness `session.agent`
+ * whose ID is the shell word `id`, in its config folder. None for a format
+ * without IDs.
  */
-function idPaths(agent: string, id: string): string[] {
-  switch (agent) {
+function idPaths(session: AgentSession, id: string): string[] {
+  const folder = configFolder(session);
+  switch (session.agent) {
     case "claude":
-      return [`~/.claude/projects/*/${id}.jsonl`];
+      return [`${folder}/projects/*/${id}.jsonl`];
     case "codex":
       return [
-        `~/.codex/sessions/*/*/*/rollout-*-${id}.jsonl`,
-        `~/.codex/sessions/*/*/*/rollout-*-${id}_*.jsonl`,
-        `~/.codex/archived_sessions/rollout-*-${id}.jsonl`,
-        `~/.codex/archived_sessions/rollout-*-${id}_*.jsonl`,
+        `${folder}/sessions/*/*/*/rollout-*-${id}.jsonl`,
+        `${folder}/sessions/*/*/*/rollout-*-${id}_*.jsonl`,
+        `${folder}/archived_sessions/rollout-*-${id}.jsonl`,
+        `${folder}/archived_sessions/rollout-*-${id}_*.jsonl`,
       ];
     case "grok":
-      return [`~/.grok/sessions/*/${id}/updates.jsonl`];
+      return [`${folder}/sessions/*/${id}/updates.jsonl`];
     default:
       return [];
   }
+}
+
+/** The variable that moves each harness's config folder, which a profile can set. */
+export const CONFIG_VARIABLES: Record<string, string> = {
+  claude: "CLAUDE_CONFIG_DIR",
+  codex: "CODEX_HOME",
+  pi: "PI_CODING_AGENT_DIR",
+};
+
+/** Each harness's config folder in the home folder, where a terminal's agent keeps its files. */
+const DEFAULT_FOLDERS: Record<string, string> = {
+  claude: "~/.claude",
+  codex: "~/.codex",
+  pi: "~/.pi/agent",
+  grok: "~/.grok",
+};
+
+/**
+ * The folder in which the session's harness keeps its files on the agent's
+ * machine, as a shell word for a script there: the config folder that a
+ * runner's agent names with its conversation, or else the harness's default.
+ * Every reader of a harness's files starts from here.
+ * lessismore: a terminal's agent always gets the default, also when its
+ * program ran with CLAUDE_CONFIG_DIR, CODEX_HOME, or GROK_HOME. Revisit when
+ * Herdr reports a config folder.
+ */
+export function configFolder(session: {
+  agent: string;
+  configDir?: string;
+}): string {
+  const { agent, configDir } = session;
+  if (configDir?.startsWith("/")) return shellQuote(configDir);
+  return DEFAULT_FOLDERS[agent] ?? "~";
 }
 
 /**

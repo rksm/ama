@@ -870,6 +870,17 @@ export class Store {
     });
   }
 
+  /**
+   * The agents of the target's runners, open and closed, without sub-agents.
+   * The prompt search reads their prompts from their transcripts.
+   */
+  runnerAgents(targetId: string): HerdrAgent[] {
+    const closed = this.closed?.runners(targetId).map((e) => e.herdr) ?? [];
+    return [...this.entry(targetId).polled, ...closed].filter(
+      (a) => a.runner?.parent === null,
+    );
+  }
+
   /** Replaces the target's agents and pushes only those that changed. */
   private replaceAgents(id: string, agents: HerdrAgent[]): void {
     const target = this.entry(id);

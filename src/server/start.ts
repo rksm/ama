@@ -18,7 +18,7 @@
 // the runner's log.
 
 import { basename } from "node:path";
-import type { Target } from "../herdr/client.ts";
+import type { HerdrAgent, Target } from "../herdr/client.ts";
 import { isName } from "../runner/paths.ts";
 import type { ProfileConfig } from "../runner/profiles.ts";
 import { findMachine, labelError } from "../view/view.ts";
@@ -150,6 +150,20 @@ export async function startRoute(
     } else store.labelStarted(target.id, id, labels);
   }
   return Response.json({ workspace, pane: id });
+}
+
+/**
+ * The profile of a runner's agent as config.yaml has it now, or undefined
+ * when config.yaml no longer names it for the agent's harness: a profile of
+ * another harness cannot go on with the conversation.
+ */
+export function currentProfile(
+  agent: HerdrAgent,
+  profiles: Record<string, ProfileConfig>,
+): ProfileConfig | undefined {
+  const name = agent.runner?.profile ?? "";
+  const profile = Object.hasOwn(profiles, name) ? profiles[name] : undefined;
+  return profile?.harness === agent.agent ? profile : undefined;
 }
 
 /** The whole profile, as `ama agent start --json` and `--profile -` take it. */

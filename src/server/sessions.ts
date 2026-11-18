@@ -7,7 +7,7 @@
 // - POST /api/agents/<machine>/<pane>/resume {session}: resumes one of them
 //   in the idle agent. Answers {session} once Herdr reports it.
 //
-// Claude Code keeps a folder's sessions in ~/.claude/projects/<folder name>/,
+// Claude Code keeps a folder's sessions in <config folder>/projects/<folder name>/,
 // and the server reads their titles and first prompts there. Codex's
 // app-server lists a folder's threads (thread/list), as Codex's own picker
 // does. Both programs take /resume <id>, so the server types that and never
@@ -16,7 +16,12 @@
 // a Codex resume the server reports the session to Herdr itself, as Herdr's
 // hook would. See BRIEF.org, "Facts about the agents' programs".
 
-import { parseLines, runScript, type Ssh } from "../conversation/read.ts";
+import {
+  configFolder,
+  parseLines,
+  runScript,
+  type Ssh,
+} from "../conversation/read.ts";
 import { errorMessage, shellQuote, type Target } from "../herdr/client.ts";
 import {
   type ActionClient,
@@ -26,7 +31,13 @@ import {
   waitsForPrompt,
 } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
-import { type Program, talk } from "./programs.ts";
+import {
+  type Program,
+  type ProgramRun,
+  programRun,
+  runWords,
+  talk,
+} from "./programs.ts";
 import { readScreen } from "./screen.ts";
 import type { AgentView, Store } from "./state.ts";
 
@@ -55,11 +66,12 @@ export interface SessionsAnswer {
   })[];
 }
 
-/** Lists a program's sessions in a folder on a machine. Tests pass a fake, so no program runs. */
+/** Lists a program's sessions in a folder on a machine, run as `run` says. Tests pass a fake, so no program runs. */
 export type SessionLister = (
   program: Resumer,
   target: Target,
   cwd: string,
+  run: ProgramRun,
 ) => Promise<Session[]>;
 
 /** The waits of a resume. Tests shorten them. */
@@ -95,7 +107,7 @@ export async function answerSessions(
   if (req.method !== "GET") return errorResponse(405, "use GET");
   const found = resumable(path, store, targets);
   if (found instanceof Response) return found;
-  const { target, agent, program, cwd } = found;
+  const { target, agent, program, cwd, run } = found;
   // A first list over SSH can outlast Bun's 10 s limit for a request without traffic.
   server.timeout(req, 0);
   try {
@@ -110,7 +122,7 @@ export async function answerSessions(
             : [],
         ),
     );
-    const sessions = (await list(program, target, cwd))
+    const sessions = (await list(program, target, cwd, run))
       .filter((s) => s.id !== own)
       .map((s) => ({ ...s, running: running.has(s.id) }));
     return Response.json({ program, sessions } satisfies SessionsAnswer);
@@ -132,7 +144,7 @@ export async function resumeSession(
 ): Promise<Response> {
   const found = resumable(path, store, targets);
   if (found instanceof Response) return found;
-  const { target, agent, program, cwd } = found;
+  const { target, agent, program, cwd, run } = found;
   const pane = agent.herdr.pane_id;
   const body = await req.json().catch(() => undefined);
   const id = body?.session;
@@ -144,7 +156,7 @@ export async function resumeSession(
   }
   server.timeout(req, 0);
   try {
-    if (!(await list(program, target, cwd)).some((s) => s.id === id)) {
+    if (!(await list(program, target, cwd, run)).some((s) => s.id === id)) {
       return errorResponse(400, `${program} has no session ${id} in ${cwd}`);
     }
     return await sendingTo(target, pane, async () => {
@@ -238,13 +250,19 @@ export async function reported(
   );
 }
 
-/** The listed agent at `path`, its program, and its folder, or the error answer. */
+/** The listed agent at `path`, its program, its folder, and how to run the program, or the error answer. */
 function resumable(
   path: { machine: string; pane: string },
   store: Store,
   targets: Target[],
 ):
-  | { target: Target; agent: AgentView; program: Resumer; cwd: string }
+  | {
+      target: Target;
+      agent: AgentView;
+      program: Resumer;
+      cwd: string;
+      run: ProgramRun;
+    }
   | Response {
   const found = findAgent(path, store, targets);
   if (!found) return errorResponse(404, "no such agent");
@@ -257,7 +275,8 @@ function resumable(
   }
   const cwd = found.agent.herdr.cwd;
   if (!cwd) return errorResponse(409, "Herdr names no folder for the agent");
-  return { ...found, program, cwd };
+  const run = programRun(found.agent.herdr, store.getConfig().profiles);
+  return { ...found, program, cwd, run };
 }
 
 /** Lists the sessions of the program in `cwd` on the target's machine. */
@@ -265,10 +284,11 @@ export function listSessions(
   program: Resumer,
   target: Target,
   cwd: string,
+  run: ProgramRun,
 ): Promise<Session[]> {
   return program === "claude"
-    ? listClaude(target.ssh, cwd)
-    : listCodex(target.ssh, cwd);
+    ? listClaude(target.ssh, cwd, run)
+    : listCodex(target.ssh, cwd, run);
 }
 
 // ---------------------------------------------------------------------------
@@ -291,13 +311,21 @@ export function claudeProject(cwd: string): string | null {
   return name.length <= 200 ? name : null;
 }
 
-async function listClaude(ssh: Ssh, cwd: string): Promise<Session[]> {
+async function listClaude(
+  ssh: Ssh,
+  cwd: string,
+  run: ProgramRun,
+): Promise<Session[]> {
   const project = claudeProject(cwd);
   if (!project) return [];
+  const folder = configFolder({
+    agent: "claude",
+    configDir: run.env.CLAUDE_CONFIG_DIR,
+  });
   // Each session prints its ID and time, the user lines at its start, and
   // the title lines at its end. Claude writes its titles again near the end.
   const text = await runScript(
-    `cd ~/.claude/projects/${shellQuote(project)} 2>/dev/null || exit 0
+    `cd ${folder}/projects/${shellQuote(project)} 2>/dev/null || exit 0
 ls -t -- *.jsonl 2>/dev/null | head -n ${LIMIT} | while IFS= read -r f; do
   echo "session \${f%.jsonl} $(date -r "$f" +%s)"
   head -c ${ENDS} "$f" | LC_ALL=C grep -a -m 3 -F '"type":"user"' | LC_ALL=C awk 'length($0) <= ${LINE_BYTES} { print "head " $0 }'
@@ -369,12 +397,16 @@ type Title = { customTitle?: string; aiTitle?: string };
 // ---------------------------------------------------------------------------
 // Codex
 
-async function listCodex(ssh: Ssh, cwd: string): Promise<Session[]> {
+async function listCodex(
+  ssh: Ssh,
+  cwd: string,
+  run: ProgramRun,
+): Promise<Session[]> {
   const threads = await talk(
     "codex",
     ssh,
     cwd,
-    "codex app-server",
+    `${runWords(run)} app-server`,
     [
       {
         id: 1,

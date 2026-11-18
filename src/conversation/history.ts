@@ -11,14 +11,28 @@
 // - Pi and Grok keep no such file. The script greps the user messages out of
 //   their session files, and their transcript parsers read them. Pi names
 //   the folder in each file's first line, Grok in its session folder's name.
+// - A runner's agent writes no history file either: neither Claude's SDK nor
+//   Codex's app-server does. So the script greps the prompt lines out of the
+//   transcripts of the machine's runner agents, in the config folder of each
+//   agent's profile, and the record names the folder.
 //
-// As the transcript lookup, the read ignores CLAUDE_CONFIG_DIR, CODEX_HOME,
-// PI_CODING_AGENT_DIR, and GROK_HOME.
+// These files sit in the default config folders: the read ignores
+// CLAUDE_CONFIG_DIR, CODEX_HOME, PI_CODING_AGENT_DIR, and GROK_HOME of a
+// terminal's agent. A prompt that several files hold lists once.
 
+import { claudeItems } from "./claude.ts";
+import { codexItems } from "./codex.ts";
 import type { Item } from "./entries.ts";
 import { grokItems } from "./grok.ts";
 import { piItems } from "./pi.ts";
-import { LINE_BYTES, runScript, type Ssh } from "./read.ts";
+import {
+  type AgentSession,
+  LINE_BYTES,
+  runScript,
+  type Ssh,
+  shellQuote,
+  transcriptPaths,
+} from "./read.ts";
 
 /** A prompt that the search lists. The page imports this type. */
 export interface PastPrompt {
@@ -30,26 +44,69 @@ export interface PastPrompt {
   folder: string | null;
 }
 
+/** A runner's agent: its conversation, with its config folder, and its working folder. */
+export interface RunnerConversation {
+  agent_session?: AgentSession | null;
+  cwd?: string;
+}
+
+/**
+ * The lines of each harness's transcript that can hold a prompt, and its
+ * parser. Claude's tool results are user lines too, which the script drops
+ * by their "tool_use_id".
+ */
+const RUNNER_PROMPTS: Record<
+  string,
+  { lines: string[]; items: (line: unknown, previous: unknown) => Item[] }
+> = {
+  claude: { lines: ['"type":"user"'], items: claudeItems },
+  codex: {
+    lines: ['"type":"user_message"', '"type":"UserMessage"'],
+    items: codexItems,
+  },
+  pi: { lines: ['"role":"user"'], items: piItems },
+};
+
+/**
+ * The script lines that print the prompt lines of each runner's agent's
+ * transcripts, each as "runner <index>:<line>". A Codex ID names all files
+ * of the thread, so a rewound thread keeps its older prompts.
+ */
+function runnerScript(runners: RunnerConversation[]): string {
+  return runners
+    .flatMap(({ agent_session: session }, i) => {
+      const prompts = session && RUNNER_PROMPTS[session.agent];
+      const paths = prompts ? transcriptPaths(session) : [];
+      if (!prompts || !paths.length) return [];
+      const patterns = prompts.lines.map((p) => `-e ${shellQuote(p)}`);
+      return [
+        `LC_ALL=C grep -a -h -F ${patterns.join(" ")} -- ${paths.join(" ")} 2>/dev/null | LC_ALL=C grep -a -v -F '"tool_use_id"' | LC_ALL=C cut -b 1-${LINE_BYTES} | sed 's/^/runner ${i}:/'`,
+      ];
+    })
+    .join("\n");
+}
+
 // A session file of Pi or Grok can hold images in its user messages, so
 // those lines leave the machine cut, and a cut line does not parse.
 const SCRIPT = `cd || exit 1
 grep -a -H '' .claude/history.jsonl .claude/paste-cache/*.txt .codex/history.jsonl 2>/dev/null
 grep -a -H -r -m 1 -o --include='rollout-*.jsonl' '"cwd":"[^"]*"' .codex/sessions .codex/archived_sessions 2>/dev/null
 grep -a -H -e '"type":"session"' -e '"role":"user"' .pi/agent/sessions/*/*.jsonl 2>/dev/null | LC_ALL=C cut -b 1-${LINE_BYTES}
-grep -a -H -F '"sessionUpdate":"user_message_chunk"' .grok/sessions/*/*/updates.jsonl 2>/dev/null | LC_ALL=C cut -b 1-${LINE_BYTES}
-true`;
+grep -a -H -F '"sessionUpdate":"user_message_chunk"' .grok/sessions/*/*/updates.jsonl 2>/dev/null | LC_ALL=C cut -b 1-${LINE_BYTES}`;
 
 /**
  * The prompts sent in `folder` or below it, or with `folder` null in any
- * folder, newest first. A text sent again lists once, at its newest time.
+ * folder, newest first, also those of the machine's `runners`. A text sent
+ * again lists once, at its newest time.
  */
 export async function readPromptHistory(
   folder: string | null,
   ssh: Ssh,
   signal?: AbortSignal,
+  runners: RunnerConversation[] = [],
 ): Promise<PastPrompt[]> {
   const output = await runScript(
-    SCRIPT,
+    `${SCRIPT}\n${runnerScript(runners)}\ntrue`,
     ssh,
     signal,
     "reading the prompt history",
@@ -60,7 +117,7 @@ export async function readPromptHistory(
     p.folder === folder ||
     !!p.folder?.startsWith(folder.endsWith("/") ? folder : `${folder}/`);
   const seen = new Set<string>();
-  return parseHistory(output ?? "")
+  return parseHistory(output ?? "", runners)
     .filter(inFolder)
     .sort((a, b) => b.time - a.time)
     .filter((p) => !seen.has(p.text) && !!seen.add(p.text));
@@ -82,7 +139,10 @@ const PASTE = /\[Pasted text #(\d+)(?: \+\d+ lines)?\]/g;
 /** A Codex rollout's file name starts with its time and its thread's ID. */
 const ROLLOUT = /\/rollout-[\dT-]{19}-([0-9a-f-]{36})/;
 
-function parseHistory(output: string): PastPrompt[] {
+function parseHistory(
+  output: string,
+  runners: RunnerConversation[],
+): PastPrompt[] {
   // The lines of each file, in the script's order.
   const files = new Map<string, string[]>();
   for (const row of output.split("\n")) {
@@ -126,7 +186,7 @@ function parseHistory(output: string): PastPrompt[] {
       folder: folder ?? null,
     });
   };
-  // The prompts of a Pi or Grok session line, as its parser reads it.
+  // The prompts of a transcript line, as its parser reads it.
   const promptsOf = (
     harness: PastPrompt["harness"],
     items: (line: unknown, previous: unknown) => Item[],
@@ -170,6 +230,18 @@ function parseHistory(output: string): PastPrompt[] {
         if (l?.type === "session") folder = l.cwd ?? null;
         else promptsOf("pi", piItems, l, folder);
       }
+    } else if (path.startsWith("runner ")) {
+      const runner = runners[Number(path.slice("runner ".length))];
+      const harness = runner?.agent_session?.agent ?? "";
+      const prompts = RUNNER_PROMPTS[harness];
+      if (!prompts) continue;
+      for (const line of lines)
+        promptsOf(
+          harness as PastPrompt["harness"],
+          prompts.items,
+          json(line),
+          runner?.cwd ?? null,
+        );
     } else if (path.startsWith(".grok/")) {
       const name = path.split("/")[2] ?? "";
       let folder: string | null = null;
