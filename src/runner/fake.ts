@@ -136,8 +136,10 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
       write({ type: "answer", id: harnessId, answers }),
     // The fake has no settings: the record keeps them.
     set: async () => {},
-    rewind: async () => {
-      throw new Error("the fake harness cannot rewind");
+    rewind: async (promptId, files) => {
+      // As Codex and Pi, the fake keeps no files to restore.
+      if (files) throw new Error("the fake harness restores no files");
+      await write({ type: "rewind", prompt: promptId });
     },
     stop: async () => {
       // A closed stdin ends the fake, as it ends Pi.

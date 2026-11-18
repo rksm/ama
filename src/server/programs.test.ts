@@ -9,6 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HerdrAgent, Target } from "../herdr/client.ts";
+import { FAKE_HARNESS } from "../runner/fake.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
 import { record } from "./fixtures/record.ts";
 import {
@@ -236,6 +237,17 @@ printf '{"type":"control_response","response":{"request_id":"info","subtype":"su
     { command, args: ["--flag"], env: { CLAUDE_CONFIG_DIR: "/c/work's" } },
   );
   expect(info.models.map((m) => m.id)).toEqual(["/c/work's:--flag"]);
+});
+
+test("askProgram asks the fake harness of the checks, which answers with its models and commands", async () => {
+  const info = await askProgram(
+    "fake",
+    { id: "fake-test", label: "fake-test", ssh: null },
+    tmpdir(),
+    { command: process.execPath, args: [FAKE_HARNESS], env: {} },
+  );
+  expect(info.models.map((m) => m.id)).toEqual(["quick", "slow"]);
+  expect(names(info.commands)).toEqual(["/compact"]);
 });
 
 // The commands route

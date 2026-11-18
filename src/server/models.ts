@@ -18,6 +18,7 @@
 
 import { type ModelSetting, readModel } from "../conversation/model.ts";
 import { errorMessage, type Target } from "../herdr/client.ts";
+import type { Harness } from "../runner/record.ts";
 import {
   type ActionClient,
   Changed,
@@ -38,7 +39,7 @@ import type { AgentView, Store } from "./state.ts";
 
 /** The answer of GET models. */
 export interface ModelsAnswer {
-  program: Program;
+  program: Harness;
   current: ModelSetting;
   models: ModelChoice[];
 }
@@ -122,6 +123,9 @@ export async function switchModel(
   const found = switchable(path, store, targets);
   if (found instanceof Response) return found;
   const { target, agent, program } = found;
+  // The fake harness runs only as a runner's agent, whose switch is the runner's.
+  if (program === "fake")
+    return errorResponse(409, "a fake agent has no terminal");
   const body = await req.json().catch(() => undefined);
   server.timeout(req, 0);
   try {
@@ -157,7 +161,7 @@ export async function switchModel(
  */
 export async function pickedModel(
   body: { model?: unknown; effort?: unknown } | undefined,
-  program: Program,
+  program: Harness,
   target: Target,
   agent: AgentView,
   store: Store,
@@ -230,7 +234,7 @@ export function switchable(
   path: { machine: string; pane: string },
   store: Store,
   targets: Target[],
-): { target: Target; agent: AgentView; program: Program } | Response {
+): { target: Target; agent: AgentView; program: Harness } | Response {
   const found = findAgent(path, store, targets);
   if (!found) return errorResponse(404, "no such agent");
   const program = programOf(found.agent.herdr);

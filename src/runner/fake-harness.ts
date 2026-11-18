@@ -22,6 +22,11 @@
 //
 // Other text does nothing, so a plain prompt ends its turn at once. The
 // program ends when its stdin closes.
+//
+// It writes no transcript: a check writes one and names it. So a rewind
+// only writes "rewound to: <prompt ID>" to stderr, and a fork starts a new
+// conversation. Asked for "info", it answers with its models and commands,
+// as the server asks the real harnesses (src/server/programs.ts).
 
 import { parseArgs } from "node:util";
 
@@ -104,6 +109,20 @@ function wait(ms: number, stop: AbortSignal): Promise<void> {
   });
 }
 
+/** The fake's models and commands, in the server's shapes (ProgramInfo). */
+const INFO = {
+  models: [
+    {
+      id: "quick",
+      model: "fake-quick",
+      efforts: ["low", "high"],
+      defaultEffort: "high",
+    },
+    { id: "slow", model: "fake-slow", efforts: [], defaultEffort: null },
+  ],
+  commands: [{ name: "/compact", description: "Compact the conversation" }],
+};
+
 const stepsOf = (text: string) =>
   text.split(/[\n;]/).filter((step) => step.trim());
 
@@ -124,6 +143,10 @@ for await (const line of console) {
     turn?.stop.abort();
   } else if (message.type === "answer" || message.type === "decline") {
     waiting.get(message.id)?.();
+  } else if (message.type === "rewind") {
+    console.error(`rewound to: ${message.prompt}`);
+  } else if (message.type === "info") {
+    send({ type: "info", ...INFO });
   }
 }
 // A closed stdin ends a running turn too, as it does for Pi.

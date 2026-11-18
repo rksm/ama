@@ -249,7 +249,8 @@ function startRun(
   const found = findAgent(path, store, targets);
   if (!found) return errorResponse(404, "no such agent");
   const program = programOf(found.agent.herdr);
-  if (!program) {
+  // The fake harness runs only as a runner's agent, whose routes are others.
+  if (!program || program === "fake") {
     return errorResponse(
       409,
       `the dashboard stops and rewinds claude, codex, and pi, not ${found.agent.herdr.agent || "this agent"}`,

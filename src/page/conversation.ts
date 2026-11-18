@@ -1757,8 +1757,8 @@ async function viewBlock(): Promise<void> {
 // (POST edit, src/server/edit-block.ts). The transcript itself never changes.
 // Where the page cannot edit, the field is read-only, to copy from.
 
-/** The programs whose conversations the server edits. */
-const EDITS = ["claude", "codex", "pi"];
+/** The programs whose conversations the server edits, and the fake harness of the checks. */
+const EDITS = ["claude", "codex", "pi", "fake"];
 
 /**
  * The open block editor: the entry that it edits, its element, its text
@@ -2184,8 +2184,8 @@ byId("model-button").addEventListener("click", () => void pickModel());
 // forgets, and the server drives the program's own rewind menu. The prompt's
 // text then comes into the prompt box. See docs/rewind.org.
 
-/** The programs whose rewind the server drives. */
-const REWINDS = ["claude", "codex", "pi"];
+/** The programs whose rewind the server drives, and the fake harness of the checks. */
+const REWINDS = ["claude", "codex", "pi", "fake"];
 
 /** Whether the page offers Rewind: on a live agent's page, for Claude, Codex, and Pi. */
 function canRewind(): boolean {

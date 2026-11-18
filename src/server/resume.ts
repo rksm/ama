@@ -30,8 +30,8 @@ import { machineWorkspaces } from "./workspaces.ts";
 
 /** How long a resume waits for the watch to list the agent. */
 const LISTED_WAIT_MS = 10_000;
-/** The harnesses that a closed agent from before the cutover can continue in. */
-export const CONTINUED = ["claude", "codex", "pi"];
+/** The harnesses that a closed agent from before the cutover can continue in, and the fake of the checks. */
+export const CONTINUED = ["claude", "codex", "pi", "fake"];
 
 /**
  * Starts the runner of the agent again: `resume` for a closed agent, and

@@ -56,7 +56,8 @@ export async function waitingQuestion(
 ): Promise<PendingQuestion | null> {
   const asked = await readQuestion(agent, target.ssh);
   const program = programOf(agent);
-  if (asked || !program) return asked;
+  // The fake harness runs only as a runner's agent, which has no screen.
+  if (asked || !program || program === "fake") return asked;
   const dialog = readDialog(
     program,
     await readPane(target, agent.pane_id, "visible"),

@@ -23,7 +23,8 @@ export function openResume(
   pane: string,
   program: string | undefined,
 ): boolean {
-  if (program !== "claude" && program !== "codex") return false;
+  if (program !== "claude" && program !== "codex" && program !== "fake")
+    return false;
   void pickSession(machine, pane);
   return true;
 }

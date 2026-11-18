@@ -436,8 +436,6 @@ test("the model switch sends set with a model and effort of the program's list",
     (await route("model", { model: "haiku", effort: "low" }))?.status,
   ).toBe(400);
   expect(calls).toHaveLength(2);
-  // The fake harness has no program to ask.
-  expect((await setup({}).route("model", { model: "opus" }))?.status).toBe(409);
 });
 
 test("GET mode lists the harness's permission modes, and POST mode sends set", async () => {

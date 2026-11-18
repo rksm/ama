@@ -41,8 +41,8 @@ import {
 import { readScreen } from "./screen.ts";
 import type { AgentView, Store } from "./state.ts";
 
-/** The programs whose sessions the server resumes. */
-export type Resumer = "claude" | "codex";
+/** The programs whose sessions the server resumes. The fake harness of the checks keeps none. */
+export type Resumer = "claude" | "codex" | "fake";
 
 /** A conversation that the agent's program can resume. */
 export interface Session {
@@ -145,6 +145,9 @@ export async function resumeSession(
   const found = resumable(path, store, targets);
   if (found instanceof Response) return found;
   const { target, agent, program, cwd, run } = found;
+  // The fake harness runs only as a runner's agent, whose switch is the runner's.
+  if (program === "fake")
+    return errorResponse(409, "a fake agent has no terminal");
   const pane = agent.herdr.pane_id;
   const body = await req.json().catch(() => undefined);
   const id = body?.session;
@@ -267,7 +270,7 @@ export function resumable(
   const found = findAgent(path, store, targets);
   if (!found) return errorResponse(404, "no such agent");
   const program = found.agent.herdr.agent;
-  if (program !== "claude" && program !== "codex") {
+  if (program !== "claude" && program !== "codex" && program !== "fake") {
     return errorResponse(
       409,
       `the dashboard resumes sessions of claude and codex, not of ${program || "this agent"}`,
@@ -286,6 +289,7 @@ export function listSessions(
   cwd: string,
   run: ProgramRun,
 ): Promise<Session[]> {
+  if (program === "fake") return Promise.resolve([]);
   return program === "claude"
     ? listClaude(target.ssh, cwd, run)
     : listCodex(target.ssh, cwd, run);

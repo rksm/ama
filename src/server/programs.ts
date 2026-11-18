@@ -33,6 +33,7 @@ import {
 } from "../herdr/client.ts";
 import { CODEX_COMMANDS } from "../runner/codex.ts";
 import type { ProfileConfig } from "../runner/profiles.ts";
+import type { Harness } from "../runner/record.ts";
 import { findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
 import { currentProfile } from "./start.ts";
@@ -67,7 +68,7 @@ export interface ProgramInfo {
 
 /** Asks a program in a folder on a machine, run as `run` says. Tests pass a fake. */
 export type ProgramAsker = (
-  program: Program,
+  program: Harness,
   target: Target,
   cwd: string | undefined,
   run: ProgramRun,
@@ -76,14 +77,25 @@ export type ProgramAsker = (
 /** How the server runs an agent's program: the command, its arguments, and its variables. */
 export type ProgramRun = Pick<ProfileConfig, "command" | "args" | "env">;
 
-/** The programs that the server asks, with how to ask each. */
-const PROBES = { claude: askClaude, codex: askCodex, pi: askPi };
-export type Program = keyof typeof PROBES;
+/** The programs that the server asks, with how to ask each: every harness, also the fake of the checks. */
+const PROBES: Record<Harness, Probe> = {
+  claude: askClaude,
+  codex: askCodex,
+  pi: askPi,
+  fake: askFake,
+};
+type Probe = (
+  ssh: Ssh,
+  cwd: string | undefined,
+  run: ProgramRun,
+) => Promise<ProgramInfo>;
+/** A program that runs in a terminal of Herdr, whose screen the server reads. The fake never does. */
+export type Program = Exclude<Harness, "fake">;
 
 /** The agent's program, if the server knows how to ask it. */
-export function programOf(agent: HerdrAgent): Program | null {
+export function programOf(agent: HerdrAgent): Harness | null {
   const program = agent.agent ?? "";
-  return Object.hasOwn(PROBES, program) ? (program as Program) : null;
+  return Object.hasOwn(PROBES, program) ? (program as Harness) : null;
 }
 
 /**
@@ -132,7 +144,7 @@ const cache = new Map<string, { at: number; info: Promise<ProgramInfo> }>();
 
 /** Asks a program in a folder on the target's machine, or answers from up to CACHE_MS ago. */
 export function askProgram(
-  program: Program,
+  program: Harness,
   target: Target,
   cwd: string | undefined,
   run: ProgramRun,
@@ -556,6 +568,20 @@ const PI_BUILT_IN = table([
   ["changelog", "Show changelog entries"],
   ["quit", "Quit Pi"],
 ]);
+
+// ---------------------------------------------------------------------------
+// The fake harness (src/runner/fake-harness.ts)
+
+/** The fake answers "info" with both lists, in the server's shapes. */
+function askFake(
+  ssh: Ssh,
+  cwd: string | undefined,
+  run: ProgramRun,
+): Promise<ProgramInfo> {
+  return talk("fake", ssh, cwd, runWords(run), [{ type: "info" }], (line) =>
+    line.type === "info" ? (line as unknown as ProgramInfo) : undefined,
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Commands

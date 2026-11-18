@@ -470,10 +470,14 @@ test("a request that the harness fails gets the same answer when it comes again"
     id: "r1",
     conversation: record.conversation?.value,
     prompt: "p1",
-    files: false,
+    files: true,
   };
   const first = await call(agent, rewind);
-  expect(first).toMatchObject({ ok: false, error: "failed" });
+  expect(first).toMatchObject({
+    ok: false,
+    error: "failed",
+    message: "the fake harness restores no files",
+  });
   expect((await readRecord(agent.dir))?.handled.map((h) => h.id)).toContain(
     "r1",
   );
@@ -820,12 +824,12 @@ test("switch and rewind wait for an idle agent on their conversation", async () 
   expect(await call(agent, { ...rewind, conversation: "other" })).toMatchObject(
     { ok: false, error: "conversation_changed" },
   );
-  // It reaches the harness, which cannot rewind.
-  expect(await call(agent, rewind)).toMatchObject({
-    ok: false,
-    error: "failed",
-    message: "the fake harness cannot rewind",
-  });
+  // It reaches the harness, which says so in the log.
+  expect(await call(agent, rewind)).toEqual({ ok: true });
+  const log = join(agent.dir, "runner.log");
+  while (!(await readFile(log, "utf8")).includes("fake: rewound to: x")) {
+    await Bun.sleep(20);
+  }
 
   expect(await call(agent, { type: "switch", conversation, to })).toEqual({
     ok: true,
