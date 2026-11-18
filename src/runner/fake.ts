@@ -130,7 +130,7 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
   };
 }
 
-async function* lines(stream: ReadableStream<Uint8Array>) {
+export async function* lines(stream: ReadableStream<Uint8Array>) {
   const decoder = new TextDecoder();
   let text = "";
   for await (const chunk of stream) {

@@ -1,0 +1,45 @@
+// A stand-in for `codex app-server` in the tests of the Codex adapter. It
+// replays a recorded connection, a file of fixtures/codex/ with one line
+// {t, dir, msg} per message. Each line that the adapter sends must be the
+// recording's next "in" line, with the same method. The stand-in writes it to
+// stderr, which the adapter logs, and then writes the "out" lines up to the
+// next "in" line. A different line ends it with code 1. An "exit" line kills
+// it with its signal, as a death of Codex in a turn.
+//
+// Run: bun codex-replay.ts <recording> [app-server]
+
+const recording: {
+  dir: "in" | "out" | "exit";
+  msg: Record<string, unknown>;
+  signal?: NodeJS.Signals;
+}[] = (await Bun.file(Bun.argv[2] as string).text())
+  .trim()
+  .split("\n")
+  .map((line) => JSON.parse(line));
+
+let at = 0;
+for await (const line of console) {
+  if (!line) continue;
+  const got = JSON.parse(line);
+  const want = recording[at];
+  if (want?.dir !== "in" || want.msg.method !== got.method) {
+    console.error(
+      `replay: expected ${JSON.stringify(want?.msg ?? "the end")}, got ${line}`,
+    );
+    process.exit(1);
+  }
+  console.error(`in ${line}`);
+  at += 1;
+  let out = "";
+  while (recording[at]?.dir === "out") {
+    const msg = (recording[at] as (typeof recording)[number]).msg;
+    // The answer to the adapter's request takes the ID that the adapter gave.
+    const answer = msg.method === undefined && msg.id === want.msg.id;
+    out += `${JSON.stringify(answer ? { ...msg, id: got.id } : msg)}\n`;
+    at += 1;
+  }
+  // Written in full before a kill.
+  await Bun.write(Bun.stdout, out);
+  const signal = recording[at]?.signal;
+  if (signal) process.kill(process.pid, signal);
+}

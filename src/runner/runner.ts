@@ -17,6 +17,7 @@ import type {
   Settings,
   StartAdapter,
 } from "./adapter.ts";
+import { startCodex } from "./codex.ts";
 import { harnessSetup } from "./environment.ts";
 import { startFake } from "./fake.ts";
 import {
@@ -43,7 +44,10 @@ import {
   writeRecord,
 } from "./record.ts";
 
-const ADAPTERS: { [H in Harness]?: StartAdapter } = { fake: startFake };
+const ADAPTERS: { [H in Harness]?: StartAdapter } = {
+  codex: startCodex,
+  fake: startFake,
+};
 
 /** How long the runner takes a request, and keeps its answer for a repeat. */
 const MAX_AGE_MS = 10 * 60_000;
