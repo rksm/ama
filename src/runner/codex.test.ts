@@ -610,3 +610,44 @@ test("a steer that finds no running turn starts one", async () => {
   await until((e) => e.type === "turn-end", 2);
   await adapter.stop();
 });
+
+test("a rewind reverts the thread before the prompt's turn", async () => {
+  const { adapter, sent, sentAfter, until } = await replay("revert");
+  await adapter.prompt({ text: "Reply with the word one.", images: [] });
+  await until((e) => e.type === "turn-end");
+  await adapter.prompt({ text: "Reply with the word two.", images: [] });
+  await until((e) => e.type === "turn-end", 2);
+  const turn = "01a1ef1c-c01b-7480-aa21-78e18fe17997";
+  await expect(adapter.rewind(turn, true)).rejects.toThrow(
+    "Codex cannot put the files back",
+  );
+  const before = sent().length;
+  await adapter.rewind(turn, false);
+  expect(await sentAfter(before)).toEqual([
+    {
+      id: 5,
+      method: "thread/revert",
+      params: {
+        threadId: "01a1ef1c-b81d-7a11-9212-78cbd8fd88b9",
+        beforeTurnId: turn,
+      },
+    },
+  ]);
+  await adapter.prompt({ text: "Did you reply with two?", images: [] });
+  await until((e) => e.type === "turn-end", 3);
+  await adapter.stop();
+});
+
+// legacy-revert.jsonl resumes a copy of a rollout of Codex 0.140, with its
+// preview taken out by hand.
+test("a rewind of a thread from before Codex 0.147 is refused with a note", async () => {
+  const { adapter, events, sent } = await replay("legacy-revert", {
+    from: from(false),
+  });
+  const text =
+    "cannot rewind: Codex rewinds only threads that Codex 0.147 or later wrote";
+  await expect(adapter.rewind("any-turn", false)).rejects.toThrow(text);
+  expect(events).toContainEqual({ type: "note", text });
+  expect(sent().map((m) => m.method)).not.toContain("thread/revert");
+  await adapter.stop();
+});

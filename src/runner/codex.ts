@@ -541,6 +541,8 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
     approvalPolicy: unknown;
     sandboxPolicy: unknown;
   } = { model: "", effort: null, approvalPolicy: null, sandboxPolicy: null };
+  /** thread/revert takes only the threads that Codex writes since 0.147. */
+  let paginated = false;
   try {
     await request("initialize", {
       clientInfo: { name: "all-my-agents", version: "1" },
@@ -565,6 +567,7 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
       approvalPolicy: opened.approvalPolicy,
       sandboxPolicy: opened.sandbox,
     };
+    paginated = opened.thread.historyMode === "paginated";
   } catch (err) {
     child.kill("SIGKILL");
     await child.exited;
@@ -692,8 +695,22 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
         permissionMode = settings.permissionMode;
       }
     },
-    rewind: async () => {
-      throw new Error("the Codex adapter cannot rewind yet");
+    /**
+     * Drops the prompt's turn and every later one. A prompt's ID is the ID
+     * of its turn, which the rollout names in the prompt's line, so a steered
+     * prompt goes back to the start of the turn that it steered.
+     */
+    async rewind(promptId, files) {
+      if (files) throw new Error("Codex cannot put the files back");
+      if (!paginated) {
+        const text =
+          "cannot rewind: Codex rewinds only threads that Codex 0.147 or later wrote";
+        onEvent({ type: "note", text });
+        throw new Error(text);
+      }
+      await request("thread/revert", { threadId, beforeTurnId: promptId });
+      // The turns that asked them are gone.
+      dropItemRequests();
     },
     async stop() {
       // An interrupt first, so that Codex ends the turn in its rollout.
