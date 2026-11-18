@@ -269,8 +269,8 @@ profiles:
     command: codex
     args: []
     env: {}
-    # The Codex adapter names its modes in RUNTIME.org's step S4.3.
-    permission-mode: null
+    # The mode that asks nothing.
+    permission-mode: full-access
   pi:
     harness: pi
     command: pi

@@ -47,6 +47,7 @@ import {
   type PromptHeight,
 } from "../page/start.ts";
 import { checkName } from "../runner/paths.ts";
+import { DEFAULT_PROFILES, type ProfileConfig } from "../runner/profiles.ts";
 import {
   HARNESSES as AGENT_HARNESSES,
   type Harness as AgentHarness,
@@ -117,17 +118,6 @@ export interface MachineConfig {
   /** The SSH target, such as a host name of Robert's SSH config. */
   ssh: string;
   session: string;
-}
-
-/** A setup of a harness, which a new agent starts with. Its name is its key in the profiles section. */
-export interface ProfileConfig {
-  harness: AgentHarness;
-  /** The program, which the runner finds in its unit's PATH. */
-  command: string;
-  args: string[];
-  env: Record<string, string>;
-  /** The permission mode of a new agent, or null for the harness's own. */
-  permissionMode: string | null;
 }
 
 export interface Config {
@@ -234,33 +224,7 @@ export const DEFAULT_CONFIG: Config = {
   },
   labels: { rules: [], ai: true, aiExclude: [] },
   machines: [],
-  // One profile per harness, under its name, with the mode that asks nothing.
-  profiles: {
-    claude: {
-      harness: "claude",
-      command: "claude",
-      args: [],
-      env: {},
-      permissionMode: "bypassPermissions",
-    },
-    // lessismore: no mode until the Codex adapter names its modes. Revisit
-    // with S4.3 of RUNTIME.org.
-    codex: {
-      harness: "codex",
-      command: "codex",
-      args: [],
-      env: {},
-      permissionMode: null,
-    },
-    // Pi has no permission modes.
-    pi: {
-      harness: "pi",
-      command: "pi",
-      args: [],
-      env: {},
-      permissionMode: null,
-    },
-  },
+  profiles: DEFAULT_PROFILES,
   resumeAfterRestart: false,
 };
 

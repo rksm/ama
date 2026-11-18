@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_SUMMARY_PROMPT } from "../ai/summary.ts";
 import { TABLES } from "../page/keys.ts";
+import type { ProfileConfig } from "../runner/profiles.ts";
 import {
   CONFIG_TEMPLATE,
   type Config,
   DEFAULT_CONFIG,
   handleEditConfig,
-  type ProfileConfig,
   parseConfig,
   readConfig,
   ruleLabels,

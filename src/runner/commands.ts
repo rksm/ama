@@ -18,6 +18,7 @@ import {
   sessionPaths,
   socketFile,
 } from "./paths.ts";
+import { DEFAULT_PROFILES } from "./profiles.ts";
 import {
   type AgentRecord,
   type Conversation,
@@ -58,8 +59,9 @@ export const USAGE = `Usage:
       Starts an agent as the systemd user unit ama-agent-SESSION_ID, waits
       until its harness runs, and prints its record. A start with the ID of
       an agent that exists starts nothing and prints that agent. --profile NAME takes
-      the default profile of claude, codex, or pi; --profile - reads the
-      profile from stdin as JSON with harness, name, command, args, and env.
+      the default profile of claude, codex, or pi, whose permission mode asks
+      nothing; --profile - reads the profile from stdin as JSON with harness,
+      name, command, args, and env.
       The workspace defaults to $AMA_WORKSPACE and the parent to $AMA_AGENT,
       which an agent's runner sets. CONVERSATION is the conversation's ID, or
       the path of a Pi session file.
@@ -112,8 +114,6 @@ const START_WAIT_MS = 120_000;
 /** How long a restart lets the runner close the agent before it kills the unit. */
 const RESTART_WAIT_MS = 5_000;
 const LOG_LINES = 100;
-/** The harnesses with a default profile: the program of that name, without arguments. */
-const DEFAULT_PROFILES = ["claude", "codex", "pi"];
 
 /** Bad arguments, which exit with 2. */
 class UsageError extends Error {}
@@ -438,7 +438,9 @@ async function startParams(
   if (values.continue !== undefined && values.fork !== undefined) {
     throw new UsageError("give --continue or --fork, not both");
   }
-  const { harness, profile } = await readProfile(values.profile);
+  const { harness, profile, permissionMode } = await readProfile(
+    values.profile,
+  );
   const cwd = resolve(values.folder);
   await checkFolder(cwd);
   const workspaceId = values.workspace || env.AMA_WORKSPACE;
@@ -460,7 +462,7 @@ async function startParams(
     parent: values.parent || env.AMA_AGENT || null,
     model: values.model ?? null,
     effort: values.effort ?? null,
-    permissionMode: values["permission-mode"] ?? null,
+    permissionMode: values["permission-mode"] ?? permissionMode,
     from:
       from === undefined
         ? null
@@ -471,18 +473,27 @@ async function startParams(
   };
 }
 
-/** A default profile by its name, or the whole profile as JSON on stdin for "-". */
-async function readProfile(
-  value: string,
-): Promise<{ harness: Harness; profile: Profile }> {
+/**
+ * A default profile by its name, with its permission mode, or the whole
+ * profile as JSON on stdin for "-", which leaves the mode to the harness.
+ */
+async function readProfile(value: string): Promise<{
+  harness: Harness;
+  profile: Profile;
+  permissionMode: string | null;
+}> {
   if (value !== "-") {
-    if (!DEFAULT_PROFILES.includes(value)) {
+    const given = Object.hasOwn(DEFAULT_PROFILES, value)
+      ? DEFAULT_PROFILES[value]
+      : undefined;
+    if (!given) {
       throw new UsageError(
-        `no default profile ${value}: use ${DEFAULT_PROFILES.join(", ")}, or give the profile on stdin with --profile -`,
+        `no default profile ${value}: use ${Object.keys(DEFAULT_PROFILES).join(", ")}, or give the profile on stdin with --profile -`,
       );
     }
-    const profile = { name: value, command: value, args: [], env: {} };
-    return { harness: value as Harness, profile };
+    const { harness, command, args, env, permissionMode } = given;
+    const profile = { name: value, command, args, env };
+    return { harness, profile, permissionMode };
   }
   let data: unknown;
   try {
@@ -503,6 +514,7 @@ async function readProfile(
   return {
     harness: data.harness as Harness,
     profile: { name, command, args, env },
+    permissionMode: null,
   };
 }
 
