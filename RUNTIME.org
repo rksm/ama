@@ -385,6 +385,18 @@ Checked on 2026-11-18 on storm, and by SSH on agent-1.
   - During an exit of a scratch user manager, ~systemctl --user is-system-running~ printed ~stopping~. During a plain stop of one unit, it printed ~running~.
 - ~main~ got 144 commits in the week before 2026-11-18. 29 of them changed the server files that this branch replaces.
 
+** A harness that dies in a turn
+
+Checked on 2026-11-18 with ~SIGKILL~ on each harness (E4, =docs/runtime/E4.org=).
+
+- A reply that was cut off is lost in all three harnesses: the transcript ends with the prompt.
+- A tool call that was cut off stays in Codex's rollout and in Pi's session file, without a result. Claude writes the call about 0.1 s after the model asks for it, so an earlier death loses the call too. No harness writes an end for the dead turn.
+- At a resume, each harness makes up a result for the call. Claude tells its model that the outcome is unknown and that it should check. Codex and Pi say only that the call was aborted or had no result, and their models may run it again.
+- A ~SIGKILL~ of ~claude~ or ~pi~ leaves the running command's processes alive. Codex's commands die with it, but a ~git fetch~ that the app-server started lived on.
+- When the ~claude~ child dies, the SDK's message loop throws at once, with the signal's name.
+- Pi's ~--session~ with a path that does not exist starts a new, empty session there without an error.
+- Codex's ~thread/resume~ of a paginated thread asks for ~excludeTurns: true~.
+
 ** direnv
 
 Checked on 2026-11-18 on storm (E10, =docs/runtime/E10.org=).
@@ -400,7 +412,7 @@ Checked on 2026-11-18 on storm (E10, =docs/runtime/E10.org=).
 
 Phase 0 settles these. Each line names its step.
 
-- What each harness does with a conversation whose process died in a tool call (E4).
+- A death while a request waits, during a file edit, and in a sub-agent. ~SIGTERM~ for Claude and Codex in a turn.
 - Whether a runner's unit survives a logout and a NixOS switch that changes systemd, and what a real reboot tells a runner (E5, not run: it needs a machine that Robert names).
 - Whether a running Pi keeps its package in the Nix store, since Pi runs as scripts under Node.
 - Codex: ~item/permissions/requestApproval~, MCP forms, the answers ~decline~ and ~acceptForSession~, and an async question answered by a steer.
@@ -471,7 +483,7 @@ The runner is a mode of the same executable. So one package brings the dashboard
 - ~context~: the tokens in use and the window.
 - ~notes~: what Robert should know, such as a request that the runner declined.
 - ~run~: the newest runner's process ID, version, start time, and the machine's boot ID. It stays after the runner ends.
-- ~closed~: when, by what (~request~, ~exit~, ~error~, ~signal~, ~shutdown~, ~import~), and the reason. Null while the agent is open.
+- ~closed~: when, by what (~request~, ~exit~, ~error~, ~signal~, ~shutdown~, ~import~), and the reason. Also whether a turn ran then, and the tool call that ran then, since a transcript can miss both. Null while the agent is open.
 
 Only the runner writes the record. It writes to a temporary file and renames it, so a reader never sees half a record. A reader ignores a field that it does not know, and skips a record that it cannot read without stopping.
 
@@ -495,7 +507,7 @@ The folder also holds the runner's log and the files of the agent's prompts. A w
 6. Turn the adapter's events into the record: activity, conversation, requests, turn counters, context.
 7. Answer requests on the socket, one at a time.
 8. When a turn ends and no request waits, send the next prompt of the queue.
-9. When the harness ends, or on a ~close~, write ~closed~ with the reason, stop listening, and exit. On ~SIGTERM~ the runner asks ~systemctl --user is-system-running~: ~stopping~, or no answer, gives the reason ~shutdown~, and anything else ~signal~.
+9. When the harness ends, or on a ~close~, write ~closed~ with the reason, stop listening, and exit, so that systemd ends what the harness left in the unit. On ~SIGTERM~ the runner asks ~systemctl --user is-system-running~: ~stopping~, or no answer, gives the reason ~shutdown~, and anything else ~signal~.
 
 These rules say who lives and who writes:
 
@@ -532,7 +544,7 @@ Rules for all of them:
 
 ** The harness adapters
 
-An adapter starts one harness process and speaks its protocol. All adapters offer the same calls to the runner: start (new, on a conversation, or as a fork), prompt, steer, interrupt, answer, set, rewind, stop. All report the same events: activity, conversation, a new request, a request that went away, a turn's end, the context, and the exit. The three harnesses and the fake harness of the tests share this one interface.
+An adapter starts one harness process and speaks its protocol. All adapters offer the same calls to the runner: start (new, on a conversation, or as a fork), prompt, steer, interrupt, answer, set, rewind, stop. All report the same events: activity, conversation, a new request, a request that went away, the tool call that runs, a turn's end, the context, and the exit with its code or signal. The three harnesses and the fake harness of the tests share this one interface.
 
 A switch stops the harness process and starts a new one on the other conversation, for every harness. So no adapter needs a call of its own for it.
 
@@ -568,7 +580,7 @@ An adapter also turns a command or a skill at the start of a prompt into what it
 
 *** Codex
 
-- The runner starts ~codex app-server~ with the profile's arguments, turns the experimental API on, and holds one thread.
+- The runner starts ~codex app-server~ with the profile's arguments, turns the experimental API on, and holds one thread. It resumes a thread with ~excludeTurns~, since the page reads the rollout itself.
 - ~turn/start~ carries the model and the effort of each turn. ~turn/steer~ steers, and ~turn/interrupt~ stops.
 - The server's requests become requests in the record: the approvals with their decisions, ~requestUserInput~, and MCP forms. A request ends with ~serverRequest/resolved~, and the adapter then answers ~request_gone~ itself.
 - Two kinds of request come from items, not from the server's requests. An async question comes from an ~agentMessage~ item with ~delivery: "async"~. Its answer goes in as a prompt, and it ends with its answer or with the next prompt that is no answer, as =src/conversation/question.ts= has it today. A plan approval comes from a ~plan~ item at a turn's end. "Yes" sends "Implement the plan." in the mode ~default~, and a text answer goes in as a prompt in plan mode.
@@ -579,7 +591,7 @@ An adapter also turns a command or a skill at the start of a prompt into what it
 
 *** Pi
 
-- The runner starts ~pi --mode rpc --approve~ with the session to open, with ~--model~ and ~--thinking~ from the record, also for a resume. It reads Pi's stdout without a pause.
+- The runner starts ~pi --mode rpc --approve~ with the session to open, with ~--model~ and ~--thinking~ from the record, also for a resume. It passes the session file's full path and checks first that the file is there. It reads Pi's stdout without a pause.
 - A new session gets its ID from the runner (~--session-id~). The file's path comes from ~get_state~.
 - ~agent_settled~ ends a turn, not ~agent_end~.
 - ~extension_ui_request~ with ~select~, ~confirm~, ~input~, or ~editor~ makes a request, with the time it ends when the dialog has a timeout. Pi does not say when a dialog goes away, so the runner drops the request when its time has passed, when the run settles, and when the ~prompt~ that ran its extension command answers.
@@ -701,7 +713,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
 - New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
 
-* Steps [10/68]
+* Steps [11/69]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -710,7 +722,7 @@ Phase 0 comes first, then phase 1. After that, the phases 2, 3, 4, and 5 can run
 
 Each step has the lines "Needs", "Who", and "Result", and its boxes. "Features" names what it delivers.
 
-** Phase 0: experiments [8/10]
+** Phase 0: experiments [9/10]
 
 Each experiment runs in a scratch folder with copied configs and its own session, and records its result under [[*Facts]]. An experiment that fails changes the design before any code builds on it.
 
@@ -742,13 +754,13 @@ Each experiment runs in a scratch folder with copied configs and its own session
 - [X] Continue the terminal's conversation through the SDK again.
 - [X] See whether the SDK writes the prompts to Claude's =history.jsonl=.
 
-*** TODO E4 A process that dies in a turn [0/3]
+*** DONE E4 A process that dies in a turn [3/3]
 - Needs: E1
-- Who:
-- Result:
-- [ ] For Claude, Codex, and Pi: start a tool call that appends a token to a file and then sleeps, and kill the harness with ~SIGKILL~ after the append.
-- [ ] Resume each conversation and send "continue". Note what the transcript holds, whether the harness takes the cut-off call, and whether the tool runs twice.
-- [ ] Write down what the page should tell Robert after such a death.
+- Who: Claude worker cl-e4, 2026-11-18
+- Result: every box answered. Each harness resumes after a death. A cut-off reply is lost. Codex and Pi may run a cut-off tool call again, and only Claude tells its model that the outcome is unknown. So the record names the turn and the call at the death, and the page says it. Details: =docs/runtime/E4.org=.
+- [X] For Claude, Codex, and Pi: start a tool call that appends a token to a file and then sleeps, and kill the harness with ~SIGKILL~ after the append.
+- [X] Resume each conversation and send "continue". Note what the transcript holds, whether the harness takes the cut-off call, and whether the tool runs twice.
+- [X] Write down what the page should tell Robert after such a death.
 
 *** DOING E5 A runner as a systemd unit [5/6]
 - Needs: nothing
@@ -835,7 +847,7 @@ After this phase, ~ama agent~ runs fake agents that survive everything an agent 
 - [ ] The adapter interface.
 - [ ] ~ama run~: the socket first, then the record, from the start parameters or from a closed record.
 - [ ] The record follows the adapter's events: activity, conversation, requests, turn counters, ~seq~.
-- [ ] ~get~, ~set~, ~read~, ~unread~, ~close~, the exit of the harness, and ~SIGTERM~ with ~shutdown~ or ~signal~.
+- [ ] ~get~, ~set~, ~read~, ~unread~, ~close~, the exit of the harness with the turn and the tool call that ran then, and ~SIGTERM~ with ~shutdown~ or ~signal~.
 - [ ] The refusal of a conversation that another open agent holds, and the log.
 - [ ] The environment of the harness: direnv by its status, the profile's variables after it, and the command from the unit's ~PATH~. An =.envrc= that is not allowed fails the start with that reason.
 
@@ -1168,7 +1180,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - [ ] Each feature once with a real Pi in a scratch folder.
 - [ ] Pi's column of the new matrix, with the version.
 
-** Phase 6: the rest of the features [0/8]
+** Phase 6: the rest of the features [0/9]
 
 *** TODO S6.1 Fork, resume, rewind, and edit on the page [0/5]
 - Needs: S3.4, S2.6, S4.5, S5.4
@@ -1233,6 +1245,15 @@ This phase runs with the fake harness, so it needs no adapter.
 - [ ] ~ama agent read~ through the parsers.
 - [ ] ~--machine~ for each command.
 - [ ] The usage text and a short guide in =docs/=.
+
+*** TODO S6.9 A turn that a death cut off [0/3]
+- Needs: S3.9, S2.6, S4.5, S5.4
+- Who:
+- Result:
+- Features: F16
+- [ ] For a closed agent whose record names a turn, the conversation page ends with a divider: the process ended during the turn, and the tool call that ran then may have run in part or in full.
+- [ ] The divider says what the harness will tell its model at a resume: Claude that the outcome is unknown, Codex and Pi only that the call had no result.
+- [ ] =src/conversation/codex.ts= shows a tool call without a result in a paginated rollout, as the Pi parser does.
 
 *** TODO S6.8 Versions [0/3]
 - Needs: S3.2
@@ -1361,7 +1382,7 @@ This phase runs with the fake harness, so it needs no adapter.
 * Risks
 
 - A headless Claude may behave unlike the terminal's :: E1, E2, E3, and E9 found the questions, the permissions, the settings, the hooks, the transcripts, and the switches to work as the design needs. Commands that only the terminal has stay out, and Robert's own hooks next to the runner's requests are not checked.
-- A resume after a death may repeat a side effect :: A transcript cannot say whether a cut-off tool call already changed a file. E4 finds what each harness does. The page must say that the turn was cut off.
+- A resume after a death may repeat a side effect :: Codex and Pi may run a cut-off tool call again, and Claude too when the death came in the call's first 0.1 s (E4). The record names the call, and the page says so (S6.9). Nothing stops the model from running it again.
 - A runner per agent costs memory :: Forty runners need about 0.8 GB, about a tenth of what their Claudes need (E8). Nobody measured a runner over a long, busy conversation.
 - The branch runs next to a fast main :: Each merge can break the branch, and the old backend keeps growing. The rules in [[*The branch and main]] and step S7.1 limit this. A cutover that takes months makes S7.1 large.
 - The protocols change :: An SDK update or a Codex release can change a message. The adapters' fixtures and the matrix's version table catch it, as the screen fixtures do today. A message changes less often than a screen.
@@ -1377,12 +1398,14 @@ This phase runs with the fake harness, so it needs no adapter.
 - How long a closed agent's folder stays. Today's closed list keeps 365 days.
 - Whether the GitHub repo gets the new name (S7.5).
 - Whether "close" should also close an agent's sub-agents, now that the parent is a field.
+- Whether the dashboard should put a line before Robert's next prompt after a resume from a death in a tool call, such as "the process died while this call ran, check before you run it again". It made Claude's model check first, but it changes the conversation.
 - What a rewind to a Claude agent's first prompt should do. The plan starts a new conversation, since Claude cannot resume before the first prompt.
 - Whether runner agents get Claude's task list. Claude 2.1.327 gives a Claude 5 model its task tools only with ~CLAUDE_CODE_ENABLE_TODO_TOOLS=1~, so Robert's terminal agents have none today either. A profile can set the variable.
 - Whether MCP forms (S6.4) must be in the cutover. Both reviewers would move them after it, since both harnesses can decline a form. Robert confirmed them as part of it.
 
 * Log
 
+- [2026-11-18 Wed] :: E4 is done. Phase 0 is complete apart from E5's logout and NixOS switch, which wait for Robert.
 - [2026-11-18 Wed] :: S1.1 and S1.2 are done: the ~ama~ executable, the folders, and the record.
 - [2026-11-18 Wed] :: E2 is done. Claude's questions and plan approvals reach the runner in the mode that asks nothing.
 - [2026-11-18 Wed] :: E9 is done. Phase 1 started with S1.1 and S1.2.
