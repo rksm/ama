@@ -1012,8 +1012,8 @@ async function readClipboard(): Promise<File[]> {
 }
 
 /**
- * Counts the commands: the keys, also typed characters, but not a key that
- * starts a sequence, and the clicks. So M-y knows whether a yank came right
+ * Counts the commands: the keys, also typed characters and so a chord's
+ * first key, but not a key that starts a sequence, and the clicks. So M-y knows whether a yank came right
  * before it, as Emacs's last-command does.
  */
 let commandCount = 0;
@@ -1955,7 +1955,6 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
         chordCommand(table, last.name, name, where);
       if (command && takeBack(last)) {
         e.preventDefault();
-        commandCount++;
         run[command]?.(false);
         return;
       }
