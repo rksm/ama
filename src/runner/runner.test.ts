@@ -609,14 +609,20 @@ test("queued prompts run one per turn, in order, and a steer joins the turn", as
   const agent = await newAgent();
   await run(agent);
   // Sent while the harness may still start: it waits, and runs once idle.
-  await call(agent, { type: "prompt", text: "work 300" });
-  await until(agent, (r) => r.activity === "working");
+  // Its turn waits on a request, so it runs until the answer.
+  await call(agent, { type: "prompt", text: "ask choice" });
+  const asking = await until(agent, (r) => r.requests.length === 1);
   await call(agent, { type: "prompt", text: "work 10" });
   await call(agent, { type: "prompt", mode: "queue", text: "hi" });
   expect(await queueOf(agent)).toEqual(["work 10", "hi"]);
   // The steer goes into the running turn at once, past the queue.
   await call(agent, { type: "prompt", mode: "steer", text: "work 10" });
   expect(await queueOf(agent)).toEqual(["work 10", "hi"]);
+  await call(agent, {
+    type: "answer",
+    request: asking.requests[0]?.id,
+    answers: [{ picks: [0], text: "" }],
+  });
   const done = await until(agent, (r) => r.turns === 3);
   expect(done.queue).toEqual([]);
   await nextTurnIsOurs(agent, 3);
