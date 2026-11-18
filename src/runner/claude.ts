@@ -26,8 +26,23 @@ import type {
   AdapterOptions,
   HarnessRequest,
   Prompt,
+  Settings,
 } from "./adapter.ts";
 import type { Conversation, RequestQuestion } from "./record.ts";
+
+/** The permission modes of a Claude agent, which are the SDK's. */
+export const CLAUDE_MODES = [
+  "default",
+  "acceptEdits",
+  "plan",
+  "auto",
+  "dontAsk",
+  "bypassPermissions",
+] as const satisfies readonly PermissionMode[];
+
+/** The mode that asks nothing, which a new agent gets by default. */
+export const CLAUDE_MODE_ASKS_NOTHING =
+  "bypassPermissions" satisfies PermissionMode;
 
 export async function startClaude(options: AdapterOptions): Promise<Adapter> {
   const { from, env, log } = options;
@@ -182,6 +197,48 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       });
     });
 
+  /** The settings as Claude last named them, so that only a change goes to the record. */
+  const known: Settings = {
+    model: options.model,
+    effort: options.effort,
+    permissionMode: options.permissionMode,
+  };
+  function report(settings: Settings) {
+    const changed = Object.fromEntries(
+      Object.entries(settings).filter(
+        ([key, value]) => value && value !== known[key as keyof Settings],
+      ),
+    );
+    if (Object.keys(changed).length === 0) return;
+    Object.assign(known, changed);
+    onEvent({ type: "settings", settings: changed });
+  }
+  /**
+   * Reads the context and the effort after a turn. Claude names neither in
+   * a message, and a prompt such as /effort changes the effort (E9).
+   */
+  async function readState() {
+    try {
+      const [usage, settings] = await Promise.all([
+        q.getContextUsage({ detail: "summary" }),
+        // Not in the SDK's typings (E1).
+        (
+          q as unknown as { getSettings(): Promise<{ applied?: Settings }> }
+        ).getSettings(),
+      ]);
+      if (Number.isFinite(usage.totalTokens + usage.maxTokens)) {
+        onEvent({
+          type: "context",
+          tokens: usage.totalTokens,
+          window: usage.maxTokens,
+        });
+      }
+      report({ effort: settings.applied?.effort });
+    } catch (err) {
+      log(`cannot read Claude's state: ${errorText(err)}`);
+    }
+  }
+
   const q = query({
     prompt: prompts(),
     options: {
@@ -237,10 +294,19 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     switch (message.type) {
       case "system":
         // Each turn starts with an init, also one that a task notification
-        // starts without a prompt (E3).
+        // starts without a prompt (E3). It names the model and the mode.
         if (message.subtype === "init") {
           working = true;
           onEvent({ type: "activity", activity: "working" });
+          report({
+            model: message.model,
+            permissionMode: message.permissionMode,
+          });
+        }
+        // A status names the mode after each change, also one that Claude
+        // makes itself, as after a plan (E2, E9).
+        if (message.subtype === "status") {
+          report({ permissionMode: message.permissionMode });
         }
         return;
       case "assistant":
@@ -281,6 +347,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
         }
         working = false;
         onEvent({ type: "turn-end" });
+        void readState();
         return;
     }
   }
@@ -322,9 +389,25 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       waiting.delete(harnessId);
       reply(answers);
     },
-    // lessismore: the switches come with S2.4.
-    set: async () => {
-      throw new Error("the Claude adapter switches no setting yet");
+    // Each takes effect at Claude's next model request, also in a turn (E9).
+    set: async (settings) => {
+      const { model, effort, permissionMode } = settings;
+      if (
+        permissionMode !== undefined &&
+        !CLAUDE_MODES.some((mode) => mode === permissionMode)
+      ) {
+        throw new Error(`Claude has no permission mode ${permissionMode}`);
+      }
+      if (model !== undefined) await q.setModel(model ?? undefined);
+      if (effort !== undefined) {
+        await q.applyFlagSettings({
+          effortLevel: effort as EffortLevel | null,
+        });
+      }
+      if (permissionMode !== undefined) {
+        await q.setPermissionMode(permissionMode as PermissionMode);
+      }
+      Object.assign(known, settings);
     },
     // lessismore: the rewind comes with S2.5.
     rewind: async () => {

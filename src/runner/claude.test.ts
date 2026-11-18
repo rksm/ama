@@ -86,6 +86,7 @@ interface Started {
 async function start(
   file: string,
   from: AdapterOptions["from"] = null,
+  permissionMode = "bypassPermissions",
 ): Promise<Started> {
   const events: AdapterEvent[] = [];
   const adapter = await startClaude({
@@ -97,7 +98,7 @@ async function start(
     from,
     model: "claude-haiku-5-5",
     effort: "low",
-    permissionMode: "bypassPermissions",
+    permissionMode,
     onEvent: (event) => events.push(event),
     log: () => {},
   });
@@ -348,10 +349,12 @@ test("a stop during a turn interrupts the turn, then ends Claude's input", async
   await adapter.prompt(text("three"));
   await until(() => count(events, "call-start") === 2);
   await adapter.stop();
-  const requests = (await sent()).filter((l) => l.type === "control_request");
-  expect(
-    requests.map((r) => (r.request as { subtype: string }).subtype),
-  ).toEqual(["initialize", "interrupt"]);
+  // Besides the reads of the context and the settings after each turn.
+  const requests = (await sent())
+    .filter((l) => l.type === "control_request")
+    .map((r) => (r.request as { subtype: string }).subtype)
+    .filter((s) => s !== "get_context_usage" && s !== "get_settings");
+  expect(requests).toEqual(["initialize", "interrupt"]);
   // The SDK passes on no message after the stop, so the turn's end goes
   // unseen: the runner has closed the agent by then.
   expect(events.at(-1)).toEqual({ type: "exit", code: 0, signal: null });
@@ -433,7 +436,7 @@ test("the runner keeps a Claude agent's conversation and turns in its record", a
 
 test("a permission is a request, and allow for the session keeps the rule for the process only", async () => {
   const { adapter, events } = await start(
-    await recorded("permissions", [[1, 24]]),
+    await recorded("permissions", [[1, 28]]),
   );
   await adapter.prompt(text("Run python3 -c 'print(6*7)'"));
   const request = await until(() => lastRequest(events));
@@ -490,7 +493,7 @@ test("a deny with a reason stops the turn, and the reason goes on in the same tu
   const { adapter, events } = await start(
     await recorded("permissions", [
       [1, 1],
-      [25, 45],
+      [29, 51],
     ]),
   );
   await adapter.prompt(text("Run python3 -c 'print(7*8)'"));
@@ -516,7 +519,7 @@ test("an interrupt takes a waiting request back, and a late answer finds it gone
   const { adapter, events } = await start(
     await recorded("permissions", [
       [1, 1],
-      [46, 60],
+      [52, 68],
     ]),
   );
   await adapter.prompt(text("Run python3 -c 'print(8*9)'"));
@@ -534,7 +537,7 @@ test("an interrupt takes a waiting request back, and a late answer finds it gone
 
 test("AskUserQuestion keeps its questions, and the answers go back by the question's text", async () => {
   const { adapter, events } = await start(
-    await recorded("questions", [[1, 14]]),
+    await recorded("questions", [[1, 16]]),
   );
   await adapter.prompt(text("Ask me two questions"));
   const request = await until(() => lastRequest(events));
@@ -586,7 +589,7 @@ test("Chat about this answers no question, so Claude asks in its reply", async (
   const { adapter, events } = await start(
     await recorded("questions", [
       [1, 1],
-      [15, 27],
+      [17, 31],
     ]),
   );
   await adapter.prompt(text("Ask me which color"));
@@ -611,7 +614,7 @@ test("a question that no form shows is declined with a note", async () => {
   const file = join(root, "declined.jsonl");
   await writeFile(
     file,
-    [...all.slice(0, 7), JSON.stringify(asking), ...all.slice(8, 14)].join(
+    [...all.slice(0, 7), JSON.stringify(asking), ...all.slice(8, 16)].join(
       "\n",
     ),
   );
@@ -627,7 +630,7 @@ test("a question that no form shows is declined with a note", async () => {
 });
 
 test("ExitPlanMode asks with the plan, and a yes names the mode to go on in", async () => {
-  const { adapter, events } = await start(await recorded("plan", [[1, 28]]));
+  const { adapter, events } = await start(await recorded("plan", [[1, 30]]));
   await adapter.prompt(text("Make a plan"));
   const request = await until(() => lastRequest(events));
   expect(request.kind).toBe("plan");
@@ -648,4 +651,62 @@ test("ExitPlanMode asks with the plan, and a yes names the mode to go on in", as
       { type: "setMode", mode: "acceptEdits", destination: "session" },
     ],
   });
+});
+
+test("set switches the model, the effort, and the mode, and refuses a mode that Claude lacks", async () => {
+  const { adapter } = await start(await lines([[1, 7]]));
+  expect(adapter.set({ permissionMode: "yolo" })).rejects.toThrow(
+    "Claude has no permission mode yolo",
+  );
+  await adapter.set({
+    model: "claude-sonnet-5-5",
+    effort: "high",
+    permissionMode: "default",
+  });
+  // A null goes back to Claude's default.
+  await adapter.set({ model: null, effort: null });
+  const requests = (await sent())
+    .filter((l) => l.type === "control_request")
+    .map((l) => l.request);
+  expect(requests.slice(1)).toEqual([
+    { subtype: "set_model", model: "claude-sonnet-5-5" },
+    { subtype: "apply_flag_settings", settings: { effortLevel: "high" } },
+    { subtype: "set_permission_mode", mode: "default" },
+    { subtype: "set_model" },
+    { subtype: "apply_flag_settings", settings: { effortLevel: null } },
+  ]);
+});
+
+test("the mode that Claude changes, the effort after a turn, and the context reach the events", async () => {
+  const { adapter, events } = await start(
+    await recorded("plan", [[1, 55]]),
+    null,
+    "plan",
+  );
+  await adapter.prompt(text("Make a plan"));
+  const request = await until(() => lastRequest(events));
+  await adapter.answer(request.harnessId, [{ picks: [2], text: "" }]);
+  // The reads after the turn come before the switches, as in the live run.
+  await until(() => count(events, "context") === 1);
+  await adapter.set({
+    model: "claude-sonnet-5-5",
+    effort: "high",
+    permissionMode: "default",
+  });
+  await adapter.prompt(text("Reply with the word ok."));
+  await until(() => count(events, "context") === 2);
+  await adapter.prompt(text("/effort medium"));
+  await until(() => count(events, "context") === 3);
+  await until(() => count(events, "settings") === 2);
+  // The plan's yes changed the mode. A switch of the adapter's own, and
+  // the init that names it, give no event: the runner keeps those itself.
+  expect(events.filter((e) => e.type === "settings")).toEqual([
+    { type: "settings", settings: { permissionMode: "acceptEdits" } },
+    { type: "settings", settings: { effort: "medium" } },
+  ]);
+  expect(events.filter((e) => e.type === "context")).toEqual([
+    { type: "context", tokens: 23058, window: 1000000 },
+    { type: "context", tokens: 22928, window: 1000000 },
+    { type: "context", tokens: 23097, window: 1000000 },
+  ]);
 });
