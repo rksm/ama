@@ -349,6 +349,7 @@ keys:
     kill-region: [C-w]
     kill-ring-save: [M-w]
     yank: [C-y]
+    yank-pop: [M-y]
     select-word: [M-@]
     select-line: [M-l]
     select-paragraph: [M-h]
