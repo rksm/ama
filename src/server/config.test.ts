@@ -293,6 +293,45 @@ test("agent-commands sets the line that starts each agent, and a missing agent k
     );
 });
 
+test("default-agent names the agent that RET starts, and agent-models each new agent's model and effort", () => {
+  expect(DEFAULT_CONFIG.defaultAgent).toBe("claude");
+  expect(parseConfig("default-agent: codex\n").defaultAgent).toBe("codex");
+  for (const bad of ["grok", "[pi]", '""'])
+    expect(() => parseConfig(`default-agent: ${bad}\n`)).toThrow(
+      "default-agent must be claude, codex, pi",
+    );
+
+  // A missing agent or key keeps the program's own.
+  const text =
+    "agent-models:\n  claude:\n    model: opus\n    effort: high\n  codex:\n    model: gpt-6-luna\n";
+  expect(parseConfig(text).agentModels).toEqual({
+    claude: { model: "opus", effort: "high" },
+    codex: { model: "gpt-6-luna", effort: null },
+    pi: { model: null, effort: null },
+  });
+  expect(parseConfig("agent-models:\n").agentModels).toEqual(
+    DEFAULT_CONFIG.agentModels,
+  );
+  expect(DEFAULT_CONFIG.agentModels.claude).toEqual({
+    model: null,
+    effort: null,
+  });
+  expect(() => parseConfig("agent-models:\n  grok: {model: x}\n")).toThrow(
+    'unknown agent "agent-models.grok": the agents are claude, codex, pi',
+  );
+  expect(() => parseConfig("agent-models:\n  pi: {fast: true}\n")).toThrow(
+    'unknown key "agent-models.pi.fast"',
+  );
+  expect(() => parseConfig("agent-models:\n  pi: opus\n")).toThrow(
+    "agent-models.pi must hold keys",
+  );
+  // The server types each into a command line.
+  for (const bad of ['"opus high"', '""', "7", "[opus]"])
+    expect(() => parseConfig(`agent-models:\n  pi: {model: ${bad}}\n`)).toThrow(
+      "agent-models.pi.model must be one word",
+    );
+});
+
 test("the keys section rebinds a page's commands and the palette's, and [] unbinds one", () => {
   const text =
     'keys:\n  overview:\n    next-row: [j, ↓]\n    help: ["?", F1]\n    refresh: []\n  closed:\n  palette:\n    next-entry: [C-j]\n';

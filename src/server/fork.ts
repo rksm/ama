@@ -8,7 +8,8 @@
 //
 // Each program forks a session from its command line (sessionLine in
 // closed.ts), so the server only starts that line in a new shell, as Resume
-// on the Recently closed page does. It never types into the forked agent,
+// on the Recently closed page does. The fork goes on with the agent's model
+// and effort (sessionModelArgs). It never types into the forked agent,
 // which may work or wait at a dialog meanwhile. The fork holds what the
 // program has saved of the session by then.
 //
@@ -27,7 +28,8 @@ import {
   MAX_LABEL_LENGTH,
 } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
-import { sessionLine, startListed } from "./closed.ts";
+import { sessionLine, sessionModelArgs, startListed } from "./closed.ts";
+import type { ConversationReader } from "./conversation.ts";
 import type { Store } from "./state.ts";
 
 /** Handles POST fork {tabLabel}. The caller has checked the request's Host and Origin. */
@@ -38,6 +40,7 @@ export async function forkAgent(
   store: Store,
   targets: Target[],
   client: ActionClient,
+  reader: Pick<ConversationReader, "readModel">,
 ): Promise<Response> {
   if (req.method !== "POST") return errorResponse(405, "use POST");
   const found = findAgent(path, store, targets);
@@ -82,7 +85,7 @@ export async function forkAgent(
       { workspace: herdr.workspace_id },
       cwd,
       tabLabel?.trim() || null,
-      line,
+      line + (await sessionModelArgs(herdr, target.ssh, reader)),
     );
     await client.revealAgent(target, started.pane);
     return started;

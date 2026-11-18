@@ -13,9 +13,9 @@ The screen readers, key sequences, and transcript parsers match these versions. 
 
 | Harness     | Kind     | Checked against                                                     | Date       |
 |-------------|----------|---------------------------------------------------------------------|------------|
-| Claude Code | `claude` | 2.1.318, 2.1.321 for `/resume`, 2.1.323 for the fork, and 2.1.326 for "Chat about this" and the edit | 2026-11-17 |
-| Codex       | `codex`  | 0.166.0, 0.167.0 for the dialogs, the async questions, and `/resume`, 0.167.2 for the fork, and 0.169.0 for the edit | 2026-11-17 |
-| Pi          | `pi`     | 1.5.0, and 1.5.2 for the edit and its `/import` question           | 2026-11-17 |
+| Claude Code | `claude` | 2.1.318, 2.1.321 for `/resume`, 2.1.323 for the fork, 2.1.326 for "Chat about this" and the edit, and 2.1.327 for the model at a start, a resume, and a fork | 2026-11-18 |
+| Codex       | `codex`  | 0.166.0, 0.167.0 for the dialogs, the async questions, and `/resume`, 0.167.2 for the fork, 0.169.0 for the edit, and 0.169.1 for the model at a start, a resume, and a fork | 2026-11-18 |
+| Pi          | `pi`     | 1.5.0, and 1.5.2 for the edit, its `/import` question, and the model at a start | 2026-11-18 |
 | Grok        | `grok`   | 1.0, transcripts only                                               | 2026-11-03 |
 
 ## Legend
@@ -105,6 +105,8 @@ The column "Other" stands for any other agent kind that Herdr knows. It shows th
 | Recommended reply (`C-c C-r`)                  | yes    | yes     | yes         | yes         | yes         | `src/server/reply.ts`; pane text for Other                    |
 | Prompt search (`M-r`) finds its prompts        | yes    | yes     | yes         | yes         | no          | `src/conversation/history.ts`                                 |
 | Start a new agent                              | yes    | yes     | yes         | no          | no          | `agent-commands` in `src/server/config.ts`, `actions.ts`, the Start dialog in `src/page/index.html` |
+| Model and effort of a new agent                | yes    | yes     | yes         | no          | no          | `agent-models` in `config.ts`, `MODEL_FLAGS` in `actions.ts`  |
+| A fork or a resumed closed agent keeps its model and effort | yes | yes | not checked | no     | no          | `sessionModelArgs` in `closed.ts`, `MODEL_FLAGS` in `actions.ts` |
 | Focus and close                                | yes    | yes     | yes         | yes         | yes         | `actions.ts`                                                  |
 | Close and clean up                             | yes    | not checked | not checked | not checked | not checked | `handleAgentRequest` in `actions.ts`, `src/server/cleanup.ts` |
 | Resume command of a closed agent               | yes    | yes     | yes         | yes         | no          | `SESSION_ARGS` in `src/server/closed.ts`                      |
@@ -125,7 +127,9 @@ The column "Other" stands for any other agent kind that Herdr knows. It shows th
 - Plan approval: Claude's `ExitPlanMode` and Codex's "Implement this plan?" fall back to the keys field, unless the screen reader takes them for a dialog. Nobody checked that. Pi's plan mode extension is not installed. MCP forms (elicitation) also stay with the keys field, for all harnesses.
 - Close and clean up: the server types `/cleanup` for every harness, which runs Claude's skill. Codex takes a skill after `$`, and Pi as `/skill:<name>`, so the cleanup may not run there.
 - Prompt search: the search lists the prompts of every harness for any agent, from the records on the agent's machine. Claude and Codex write each prompt to their `history.jsonl`. Claude names the folder there, and keeps a long paste's text in the line or in `paste-cache/`, which it empties of old pastes. Codex names the thread, whose rollout names the folder. Pi and Grok keep no such file, so the search greps the user messages out of their session files and reads them with their parsers. Pi names the folder in a session file's first line, and Grok in its session folder's name. The search reads the default folders, as the transcript lookup does.
-- Start: `config.yaml`'s `agent-commands` names one command line for each of `claude`, `codex`, and `pi`. The Start dialog has a button for each, with the keys `c`, `x`, and `p`.
+- Start: `config.yaml`'s `agent-commands` names one command line for each of `claude`, `codex`, and `pi`. The Start dialog has a button for each, with the keys `c`, `x`, and `p`. The button of `default-agent` comes first, and `RET` starts it.
+- Model of a new agent: `config.yaml`'s `agent-models` names a model and an effort for each of `claude`, `codex`, and `pi`. The start line ends with the program's arguments for them: `--model` and `--effort` for Claude, `-m` and `-c model_reasoning_effort=` for Codex, and `--model` and `--thinking` for Pi.
+- Model of a fork or a resumed closed agent: the line of Claude and Codex ends with the same arguments, for the model and effort that the transcript names last. Without them, Claude takes its default effort and not always the session's last model, and Codex takes the model and effort of its `config.toml`. Pi restores both by itself, so its line gets none. Nobody ran a Pi fork or resume to see it. The resume command that `w r` copies has no such arguments.
 
 ### Small differences
 
@@ -170,5 +174,5 @@ The rows above are the features that a new harness can get. Add them in this ord
 4. Add the model and effort lines to `FORMATS` in `src/conversation/model.ts`.
 5. Add an ask to `PROBES` in `src/server/programs.ts`. That adds the harness to the `Program` type, and `just check` then names the tables that need an entry: the screen readers and `DIALOGS` in `src/server/screen.ts`, `MENUS` in `src/server/rewind.ts`, and `switchCommands` in `src/server/models.ts`. Record the screens as fixtures in `src/server/fixtures/screens/`. Add the harness to `REWINDS` in `src/page/conversation.ts` by hand.
 6. Add the question tool to `TOOLS` in `src/conversation/question.ts`, its keys to `answerSteps` in `src/server/answer.ts`, and its name to `AGENT_NAMES` in `src/page/question-form.ts`. `answerSteps` gives any harness that it does not name Pi's keys.
-7. Add the start command to `agent-commands` in `src/server/config.ts`, `config.yaml`, and BRIEF.org's "Config file", and a button to the Start dialog in `src/page/index.html`.
+7. Add the start command to `agent-commands` in `src/server/config.ts`, `config.yaml`, and BRIEF.org's "Config file", and a button to the Start dialog in `src/page/index.html`. Add its arguments for a model and an effort to `MODEL_FLAGS` in `src/server/actions.ts`, and to `sessionModelArgs` in `src/server/closed.ts` unless it restores them on a resume and a fork by itself.
 8. Check each feature live, in a throwaway Herdr session, as `AGENTS.md` describes. Then add the harness's column to this file and its row to "Versions last checked".

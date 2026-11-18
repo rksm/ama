@@ -30,6 +30,7 @@ import {
   type ActionClient,
   callHerdr,
   findFolder,
+  modelArgs,
   startAgent,
 } from "./actions.ts";
 import { checkAction, errorResponse } from "./checks.ts";
@@ -310,7 +311,7 @@ export function resumeCommand(herdr: HerdrAgent): string | null {
  * shell in the agent's directory: config.yaml's agent-commands line for its
  * program, so Robert's own flags apply, with the session arguments. Null
  * without a directory, or for a program that agent-commands lacks, such as
- * grok.
+ * grok. The start adds sessionModelArgs.
  */
 export function sessionLine(
   herdr: HerdrAgent,
@@ -321,6 +322,28 @@ export function sessionLine(
   if (!session || !herdr.cwd || !Object.hasOwn(commands, session.agent))
     return null;
   return `${commands[session.agent as keyof typeof commands]} ${session.args}`;
+}
+
+/**
+ * The arguments that make a resume or a fork go on with the model and the
+ * effort that the session's transcript names last, to go at the end of
+ * sessionLine. Without them, Claude Code takes its default effort and not
+ * always the session's last model, and Codex takes its default model and
+ * effort. Pi restores both by itself, for the branch that it opens, so its
+ * line gets none. config.yaml's agent-models are for new agents only.
+ *
+ * lessismore: the model goes in as the transcript names it. Claude Code's
+ * transcript leaves out the "[1m]" of a model such as claude-fable-5-1[1m],
+ * so such a session goes on without it. Revisit when Robert runs one.
+ */
+export async function sessionModelArgs(
+  herdr: HerdrAgent,
+  ssh: Target["ssh"],
+  reader: Pick<ConversationReader, "readModel">,
+): Promise<string> {
+  const agent = herdr.agent_session?.agent;
+  if (agent !== "claude" && agent !== "codex") return "";
+  return modelArgs(agent, await reader.readModel(herdr, ssh));
 }
 
 /** How long a start waits for Herdr to list the agent that it started. */
@@ -354,13 +377,13 @@ export async function startListed(
 
 /**
  * POST /api/closed/<id>/resume: starts the closed agent again, in its
- * directory, with sessionLine. It goes into a new tab of the tab's old name,
- * in the first workspace of the old name on its machine, or in a new
- * workspace of that name at the end of Herdr's sidebar. The answer waits
- * until Herdr lists the new agent, so that its conversation page finds it:
- * {workspace, pane, conversation}, with the page's path. The entry stays;
- * it leaves the list once Herdr reports the session again (reopened). The
- * caller has checked the request.
+ * directory, with sessionLine and sessionModelArgs. It goes into a new tab
+ * of the tab's old name, in the first workspace of the old name on its
+ * machine, or in a new workspace of that name at the end of Herdr's sidebar.
+ * The answer waits until Herdr lists the new agent, so that its conversation
+ * page finds it: {workspace, pane, conversation}, with the page's path. The
+ * entry stays; it leaves the list once Herdr reports the session again
+ * (reopened). The caller has checked the request.
  */
 export async function resumeClosed(
   req: Request,
@@ -370,6 +393,7 @@ export async function resumeClosed(
   store: Store,
   targets: Target[],
   client: ActionClient,
+  reader: Pick<ConversationReader, "readModel">,
 ): Promise<Response> {
   const entry = closed.find(id);
   if (!entry) return errorResponse(404, "no such closed agent");
@@ -404,7 +428,7 @@ export async function resumeClosed(
         : { after: null, label: workspaceLabel },
       cwd,
       tabLabel,
-      line,
+      line + (await sessionModelArgs(herdr, target.ssh, reader)),
     );
   });
 }

@@ -27,6 +27,7 @@ import {
   EFFORTS,
   type Effort,
 } from "../ai/summary.ts";
+import type { ModelSetting } from "../conversation/model.ts";
 import {
   type CompletionSettings,
   DEFAULT_COMPLETION,
@@ -102,6 +103,9 @@ export function ruleLabels(
   return [...new Set(rules.filter(matches).map((r) => r.label))].sort();
 }
 
+/** An agent that the overview can start. */
+export type StartAgent = keyof Config["agentCommands"];
+
 export interface Config {
   /** The widest each page gets, in pixels. The closed page follows the overview's. */
   maxWidth: MaxWidth;
@@ -156,6 +160,14 @@ export interface Config {
    * server types into a new shell to start it (see actions.ts).
    */
   agentCommands: { claude: string; codex: string; pi: string };
+  /** The agent that RET starts in a text field of the Start dialog (see src/page/main.ts). */
+  defaultAgent: StartAgent;
+  /**
+   * The model and the effort that each new agent starts with. Null leaves
+   * the program's own. A resume and a fork start with those of their
+   * conversation instead (see actions.ts and closed.ts).
+   */
+  agentModels: Record<StartAgent, ModelSetting>;
   /**
    * The labels section: the rules that give agents labels, whether an
    * agent's summary picks labels for it, and the labels that it never picks.
@@ -184,6 +196,12 @@ export const DEFAULT_CONFIG: Config = {
   keys: { overview: {}, conversation: {}, closed: {}, palette: {} },
   focusHook: [],
   agentCommands: { claude: "claude", codex: "codex", pi: "pi" },
+  defaultAgent: "claude",
+  agentModels: {
+    claude: { model: null, effort: null },
+    codex: { model: null, effort: null },
+    pi: { model: null, effort: null },
+  },
   labels: { rules: [], ai: true, aiExclude: [] },
 };
 
@@ -275,6 +293,14 @@ export function parseConfig(text: string): Config {
         );
     } else if (key === "agent-commands") {
       config.agentCommands = parseAgentCommands(value, problems);
+    } else if (key === "default-agent") {
+      if (isStartAgent(value)) config.defaultAgent = value;
+      else
+        problems.push(
+          `default-agent must be ${START_AGENTS.join(", ")}, not ${JSON.stringify(value)}`,
+        );
+    } else if (key === "agent-models") {
+      config.agentModels = parseAgentModels(value, problems);
     } else if (key === "labels") {
       config.labels = parseLabels(value, problems);
     } else {
@@ -617,6 +643,60 @@ function parseAgentCommands(
     }
   }
   return commands;
+}
+
+const START_AGENTS = Object.keys(DEFAULT_CONFIG.agentCommands);
+
+function isStartAgent(value: unknown): value is StartAgent {
+  return typeof value === "string" && START_AGENTS.includes(value);
+}
+
+/**
+ * The agent-models section: per agent, a model and an effort. The server
+ * types each into a command line, so each is one word. A missing agent or
+ * key keeps the program's own.
+ */
+function parseAgentModels(
+  value: unknown,
+  problems: string[],
+): Config["agentModels"] {
+  const models = { ...DEFAULT_CONFIG.agentModels };
+  if (value === null) return models;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    problems.push(
+      "agent-models must map agents to a model and an effort, such as claude: {model: opus, effort: high}",
+    );
+    return models;
+  }
+  for (const [agent, setting] of Object.entries(value)) {
+    if (!isStartAgent(agent)) {
+      problems.push(
+        `unknown agent "agent-models.${agent}": the agents are ${START_AGENTS.join(", ")}`,
+      );
+    } else if (
+      setting === null ||
+      typeof setting !== "object" ||
+      Array.isArray(setting)
+    ) {
+      problems.push(
+        `agent-models.${agent} must hold keys, such as model: opus`,
+      );
+    } else {
+      const own = { ...models[agent] };
+      for (const [key, word] of Object.entries(setting)) {
+        if (key !== "model" && key !== "effort")
+          problems.push(`unknown key "agent-models.${agent}.${key}"`);
+        else if (typeof word === "string" && /^\S+$/.test(word))
+          own[key] = word;
+        else
+          problems.push(
+            `agent-models.${agent}.${key} must be one word, such as ${key === "model" ? "opus" : "high"}, not ${JSON.stringify(word)}`,
+          );
+      }
+      models[agent] = own;
+    }
+  }
+  return models;
 }
 
 /**

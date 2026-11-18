@@ -5,6 +5,7 @@
 import type { Server } from "bun";
 import { writeReply } from "../ai/reply.ts";
 import { readPromptHistory } from "../conversation/history.ts";
+import { readModel } from "../conversation/model.ts";
 import * as transcripts from "../conversation/read.ts";
 import { listSubagents } from "../conversation/subagents.ts";
 import * as herdr from "../herdr/client.ts";
@@ -192,7 +193,12 @@ export async function startDashboard(options: DashboardOptions) {
     targets,
     actions: herdr,
     cleaner,
-    conversations: { ...transcripts, listSubagents, readPromptHistory },
+    conversations: {
+      ...transcripts,
+      readModel,
+      listSubagents,
+      readPromptHistory,
+    },
     save,
     closed,
     editor: options.editor,
@@ -389,7 +395,15 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/agents/:machine/:pane/fork": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
-        forkAgent(req, server, req.params, store, targets, actions),
+        forkAgent(
+          req,
+          server,
+          req.params,
+          store,
+          targets,
+          actions,
+          conversations,
+        ),
       "/api/agents/:machine/:pane/sessions": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         answerSessions(req, server, req.params, store, targets, list),
@@ -493,6 +507,7 @@ export function serve(options: ServeOptions): Server<undefined> {
           store,
           targets,
           actions,
+          conversations,
         ),
       "/api/closed/:id/refresh": (req, server) =>
         checkHost(req, server.port, tailnet) ??

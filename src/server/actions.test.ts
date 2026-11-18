@@ -14,6 +14,7 @@ import {
   closePlan,
   handleAgentRequest,
   handleStartRequest,
+  modelArgs,
 } from "./actions.ts";
 import { Cleaner } from "./cleanup.ts";
 import { ClosedList } from "./closed.ts";
@@ -314,12 +315,30 @@ test("only agents that the page lists can be reached", async () => {
   expect(calls).toEqual([]);
 });
 
-test("an agent starts in a new tab of a listed workspace, in its folder, with config.yaml's command line", async () => {
+test("a start line ends with each program's own arguments for a model and an effort", () => {
+  const both = { model: "opus[1m]", effort: "high" };
+  expect(modelArgs("claude", both)).toBe(" --model 'opus[1m]' --effort 'high'");
+  expect(modelArgs("codex", both)).toBe(
+    " -m 'opus[1m]' -c model_reasoning_effort='high'",
+  );
+  expect(modelArgs("pi", both)).toBe(" --model 'opus[1m]' --thinking 'high'");
+  expect(modelArgs("codex", { model: null, effort: "low" })).toBe(
+    " -c model_reasoning_effort='low'",
+  );
+  expect(modelArgs("claude", { model: null, effort: null })).toBe("");
+});
+
+test("an agent starts in a new tab of a listed workspace, in its folder, with config.yaml's command line and its model and effort", async () => {
   const { calls, start, store } = setup();
   store.setConfig(
     {
       ...DEFAULT_CONFIG,
       agentCommands: { claude: "cl", codex: "cx", pi: "pi" },
+      // codex keeps its own model and effort.
+      agentModels: {
+        ...DEFAULT_CONFIG.agentModels,
+        claude: { model: "opus", effort: "high" },
+      },
     },
     null,
   );
@@ -344,7 +363,7 @@ test("an agent starts in a new tab of a listed workspace, in its folder, with co
   }
   expect(calls).toEqual([
     ["tab", "local", "w1", dir, "review"],
-    ["type", "local", "w1:p9", "cl"],
+    ["type", "local", "w1:p9", "cl --model 'opus' --effort 'high'"],
     ["tab", "local", "w1", homedir(), null],
     ["type", "local", "w1:p9", "cx"],
     ["tab", "local", "w1", homedir(), null],

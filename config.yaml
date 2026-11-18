@@ -236,6 +236,24 @@ agent-commands:
   codex: codex
   pi: pi
 
+# The agent that RET starts in a text field of the Start dialog: claude,
+# codex, or pi. Its button comes first there.
+default-agent: claude
+
+# The model and the effort that each new agent starts with. Each goes by the
+# name that the agent's program takes on its command line: claude's --model
+# and --effort, codex's -m and model_reasoning_effort, and pi's --model and
+# --thinking. An agent or a key left out keeps the program's own. Resume and
+# Fork do not use these: they go on with the model and effort of their
+# conversation. For example:
+#   agent-models:
+#     claude:
+#       model: opus
+#       effort: high
+#     codex:
+#       model: gpt-6-luna
+agent-models: {}
+
 # Labels (see BRIEF.org, "Labels"). Each rule gives its label to the agents
 # that it matches, on top of the labels set by hand. A rule's label cannot be
 # removed by hand: change the rule.
@@ -402,6 +420,7 @@ keys:
     filter-label: [t l]
     group-by: [t g]
     sort-by: [t o]
+    reset-filters: []
     prefix-argument: [C-u]
     next-agent: [M-n]
     previous-agent: [M-p]

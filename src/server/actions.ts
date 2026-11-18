@@ -28,6 +28,7 @@
 // The routes that start an agent, in a new tab or in a new workspace, are at
 // the end of this file (handleStartRequest).
 
+import type { ModelSetting } from "../conversation/model.ts";
 import { runScript } from "../conversation/read.ts";
 import {
   errorMessage,
@@ -45,6 +46,7 @@ import {
 } from "../view/view.ts";
 import { checkAction, errorResponse } from "./checks.ts";
 import type { Cleaner } from "./cleanup.ts";
+import type { StartAgent } from "./config.ts";
 import { codexOptions, SUMMARIES_OFF } from "./refresh.ts";
 import { type AgentView, lineKey, type Store } from "./state.ts";
 
@@ -474,8 +476,10 @@ function isKey(key: string): boolean {
 /**
  * Starts an agent of config.yaml's agent-commands, without focusing it in
  * Herdr: the server makes a fresh shell and types the agent's command line
- * into it, as Robert would. So the line may be an alias of his shell. Herdr
- * recognizes the agent once its process runs.
+ * into it, as Robert would. So the line may be an alias of his shell. The
+ * line ends with the arguments for the agent's model and effort in
+ * config.yaml's agent-models. Herdr recognizes the agent once its process
+ * runs.
  *
  * - POST /api/workspaces/<machine>/<workspace>/agents {agent, folder,
  *   tabLabel, labels}: in a new tab of the workspace
@@ -500,15 +504,17 @@ export async function handleStartRequest(
   const target = findMachine(targets, path.machine);
   if (!target) return errorResponse(404, "no such machine");
   const body = await req.json().catch(() => undefined);
-  const commands = store.getConfig().agentCommands;
+  const { agentCommands, agentModels } = store.getConfig();
   const agent = body?.agent;
-  if (typeof agent !== "string" || !Object.hasOwn(commands, agent)) {
+  if (typeof agent !== "string" || !Object.hasOwn(agentCommands, agent)) {
     return errorResponse(
       400,
-      `agent must be ${Object.keys(commands).join(", ")}`,
+      `agent must be ${Object.keys(agentCommands).join(", ")}`,
     );
   }
-  const command = commands[agent as keyof typeof commands];
+  const program = agent as StartAgent;
+  const line =
+    agentCommands[program] + modelArgs(program, agentModels[program]);
   const { tabLabel, workspaceLabel } = body;
   if (!isLabel(tabLabel) || !isLabel(workspaceLabel)) {
     return errorResponse(
@@ -560,7 +566,7 @@ export async function handleStartRequest(
         : { after, label: workspaceLabel?.trim() || null },
       cwd,
       tab,
-      command,
+      line,
     );
     if (labels.length === 0) return started;
     if (workspace !== undefined) {
@@ -607,6 +613,29 @@ export async function startAgent(
   if (tabLabel) await client.renameTab(target, created.tab, tabLabel);
   await client.typeLine(target, created.pane, line);
   return { workspace: created.workspace, pane: created.pane };
+}
+
+/** What each program takes on its command line before a model, and before an effort. */
+const MODEL_FLAGS: Record<StartAgent, { model: string; effort: string }> = {
+  claude: { model: "--model ", effort: "--effort " },
+  codex: { model: "-m ", effort: "-c model_reasoning_effort=" },
+  pi: { model: "--model ", effort: "--thinking " },
+};
+
+/**
+ * The arguments that start an agent's program with a model and an effort,
+ * each after a space, to go at the end of the program's command line. A
+ * null one gets no argument, so the program picks its own.
+ */
+export function modelArgs(agent: StartAgent, setting: ModelSetting): string {
+  const flags = MODEL_FLAGS[agent];
+  const model = setting.model
+    ? ` ${flags.model}${shellQuote(setting.model)}`
+    : "";
+  const effort = setting.effort
+    ? ` ${flags.effort}${shellQuote(setting.effort)}`
+    : "";
+  return model + effort;
 }
 
 /** A name from a dialog's field, such as a new tab's, or none. */

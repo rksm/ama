@@ -463,6 +463,11 @@ const reader: ConversationReader = {
     throw new Error("closed agents are not followed");
   },
   readsTranscript: () => true,
+  // The transcript of "kept" names a model and an effort.
+  readModel: async (agent) =>
+    agent.agent_session?.value === "kept"
+      ? { model: "claude-opus-5-5", effort: "high" }
+      : { model: null, effort: null },
   listSubagents: async () => [],
   readPromptHistory: async () => [],
   readTaskOutput: async () => null,
@@ -820,7 +825,7 @@ test("a closed agent's conversation reads as a listed agent's", async () => {
   expect((await get(path(kept, "live"))).status).toBe(404);
 });
 
-test("resume starts the agent in a new tab of its workspace, or in a new workspace, and waits until Herdr lists it", async () => {
+test("resume starts the agent in a new tab of its workspace, or in a new workspace, with its transcript's model and effort, and waits until Herdr lists it", async () => {
   const kept = entry({ tabLabel: "fix" }, { cwd: "/tmp" });
   const moved = entry(
     { workspaceLabel: "gone" },
@@ -883,7 +888,15 @@ test("resume starts the agent in a new tab of its workspace, or in a new workspa
     client as ActionClient,
   );
   const commands = { ...DEFAULT_CONFIG.agentCommands, claude: "cl" };
-  store.setConfig({ ...DEFAULT_CONFIG, agentCommands: commands }, null);
+  // agent-models are for new agents: a resume leaves them out.
+  const agentModels = {
+    ...DEFAULT_CONFIG.agentModels,
+    claude: { model: "haiku", effort: "low" },
+  };
+  store.setConfig(
+    { ...DEFAULT_CONFIG, agentCommands: commands, agentModels },
+    null,
+  );
 
   const res = await post(`/api/closed/${kept.id}/resume`);
   expect([res.status, await res.json()]).toEqual([
@@ -899,7 +912,11 @@ test("resume starts the agent in a new tab of its workspace, or in a new workspa
   });
   expect(calls).toEqual([
     ["tab", "w1", "/tmp", "fix"],
-    ["type", "w1:p9", "cl --resume 'kept'"],
+    [
+      "type",
+      "w1:p9",
+      "cl --resume 'kept' --model 'claude-opus-5-5' --effort 'high'",
+    ],
     ["workspace", "/tmp", "gone"],
     ["move", "w2", 1],
     ["rename tab", "w2:t1", "1"],

@@ -789,6 +789,7 @@ export const OVERVIEW = [
       { name: "filter-label", label: "Filter by label", keys: ["t l"] },
       { name: "group-by", label: "Group by", keys: ["t g"] },
       { name: "sort-by", label: "Sort by", keys: ["t o"] },
+      { name: "reset-filters", label: "Reset the filters", keys: [] },
       { name: "search", label: "Go to the search field", keys: ["/", "C-s"] },
       RECENTLY_CLOSED,
     ],

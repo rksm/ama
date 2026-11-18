@@ -129,6 +129,7 @@ function fakeReader() {
       };
     },
     readsTranscript: (agent) => agent.agent_session !== undefined,
+    readModel: async () => ({ model: null, effort: null }),
     async listSubagents(agent) {
       return agent.agent_session?.value === "s1" ? [subagent] : [];
     },

@@ -438,7 +438,7 @@ test("? opens the help, and ESC closes it", async () => {
   expect(await isOpen("help")).toBe(false);
 });
 
-test("C-x n s narrows to the selected row's workspace, and C-x n w widens", async () => {
+test("C-x n s narrows to the selected row's workspace, C-x n w widens, and reset-filters resets every filter", async () => {
   await select(agentKey(pane.idle));
   await press("C-x");
   expect(await text("#echo")).toContain("C-x");
@@ -449,6 +449,18 @@ test("C-x n s narrows to the selected row's workspace, and C-x n w widens", asyn
   expect((await agentPanes()).sort()).toEqual([pane.blocked, pane.idle].sort());
   await press("C-x n w");
   expect(await js<string>("location.search")).not.toContain("workspace=");
+  expect(await agentPanes()).toHaveLength(4);
+  // reset-filters has no default keys, so the palette runs it. It also
+  // resets what widen keeps, such as the preset.
+  await press("C-x n s");
+  await press("4");
+  expect(await js<string>("location.search")).toContain("show=done");
+  await press("M-x");
+  await type("reset the filters");
+  await press("RET");
+  await until(
+    `location.search.includes("show=all") && !location.search.includes("workspace=")`,
+  );
   expect(await agentPanes()).toHaveLength(4);
 });
 
@@ -1234,6 +1246,39 @@ test("The Start dialog's folder field lists the folders under the home folder th
   expect(await js<boolean>(`${list}.hidden`)).toBe(true);
   await press("C-g");
   expect(await isOpen("start-dialog")).toBe(false);
+});
+
+test("config.yaml's default-agent puts its button first in the Start dialog, so RET starts it, with the model and effort of agent-models", async () => {
+  const first = `document.querySelector("#start-dialog button[data-key]").value`;
+  expect(await js<string>(first)).toBe("claude");
+  // Here codex's stand-in writes the arguments that it got.
+  const args = join(session.dir, "codex.args");
+  await Bun.write(
+    CONFIG_FILE,
+    `${AGENT_COMMANDS.replace(/codex: .*/, `codex: echo > ${args}`)}default-agent: codex
+agent-models:
+  codex:
+    model: "some[model]"
+    effort: low
+`,
+  );
+  try {
+    await until(`${first} === "codex"`);
+    await select(agentKey(pane.other));
+    await press("a");
+    await until(`document.getElementById("start-dialog").open`);
+    // RET in the tab's name starts codex. The shell takes the quoted words.
+    await press("RET");
+    await waitFor(
+      async () =>
+        (await Bun.file(args).text()).trim() ===
+        "-m some[model] -c model_reasoning_effort=low",
+      "codex's arguments in the new tab",
+    );
+  } finally {
+    await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
+    await until(`${first} === "claude"`);
+  }
 });
 
 test("a and a workspace header's + button start an agent in a new tab, in the folder and with the labels typed in the dialog, and open its conversation", async () => {

@@ -157,6 +157,7 @@ function apply(change: Change): void {
     view.filtersPerTab = change.config.filtersPerTab;
     view.completion = change.config.completion;
     view.emacsSelection = change.config.emacsSelection;
+    showDefaultAgent(change.config.defaultAgent);
     configError = change.error;
   } else if (change.type === "snippets") {
     snippetProblems = change.problems;
@@ -1268,6 +1269,22 @@ labelsField.addEventListener("input", () => {
     .find((e) => e !== null);
   labelsField.setCustomValidity(error ?? "");
 });
+/** The agents' buttons, in the page's order. */
+const agentButtons = [
+  ...startDialog.querySelectorAll<HTMLButtonElement>("button[data-key]"),
+];
+
+/**
+ * Puts the button of config.yaml's default-agent first, and the others
+ * after it in the page's order. The first submit button is the form's
+ * default, so RET in a text field starts that agent.
+ */
+function showDefaultAgent(agent: string): void {
+  const first = agentButtons.find((b) => b.value === agent);
+  const others = agentButtons.filter((b) => b !== first);
+  first?.parentElement?.prepend(first, ...others);
+}
+
 /** The data-key of the agent that the last start began, until its conversation opens, for a minute at most. */
 let started: { key: string; until: number } | null = null;
 /** Where the open Start dialog starts its agent: in a workspace's new tab, or in a new workspace after `after`. */
@@ -1336,8 +1353,9 @@ function askNewWorkspace(): void {
 }
 
 // An agent's button submits the form, and so does RET in a text field, with
-// the first agent. The submit comes at once. The dialog's close event
-// comes later, possibly after a quick key opened the dialog again.
+// the first agent, config.yaml's default-agent. The submit comes at once.
+// The dialog's close event comes later, possibly after a quick key opened
+// the dialog again.
 startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
   const agent = (e.submitter as HTMLButtonElement | null)?.value;
   const start = starting;
@@ -1822,6 +1840,11 @@ const RUN: Run<typeof OVERVIEW> = {
     byId<HTMLInputElement>("q").value = "";
     render();
   },
+  "reset-filters": () => {
+    view = { ...view, ...DEFAULT_FILTERS };
+    byId<HTMLInputElement>("q").value = "";
+    render();
+  },
 
   "refresh-all": (force) => refreshShown(force),
   "show-all": () => showPreset("all"),
@@ -1960,14 +1983,6 @@ function paletteEntries(): PaletteEntry[] {
       label: "Remove a label everywhere",
       run: () => removeLabel(labelsInUse(), (l) => fixLabelFilter(l, null)),
     },
-    {
-      label: "Reset the filters",
-      run: () => {
-        view = { ...view, ...DEFAULT_FILTERS };
-        byId<HTMLInputElement>("q").value = "";
-        render();
-      },
-    },
     { label: "Copy the view link", run: () => copy(location.href) },
   );
   return entries;
@@ -2003,7 +2018,7 @@ startKeys({
   },
   paletteEntries,
   helpNote:
-    "In the Close dialog, y confirms and n cancels. In the Start dialog, c, x, and p start claude, codex, and pi outside the text fields, and RET in a text field starts claude.",
+    "In the Close dialog, y confirms and n cancels. In the Start dialog, c, x, and p start claude, codex, and pi outside the text fields, and RET in a text field starts the first one, config.yaml's default-agent.",
 });
 // The keys of the last load, until the server sends config.yaml's.
 bindKeys(savedKeys("overview"), savedKeys("palette"));

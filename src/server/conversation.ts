@@ -26,6 +26,7 @@
 import type { Server } from "bun";
 import type { Entry } from "../conversation/entries.ts";
 import type { PastPrompt, readPromptHistory } from "../conversation/history.ts";
+import type { readModel } from "../conversation/model.ts";
 import {
   type Agent,
   type follow,
@@ -112,8 +113,9 @@ export interface TaskOutput {
   output: string | null;
 }
 
-/** The transcript reads of src/conversation/read.ts, subagents.ts, and history.ts. Tests pass a fake. */
+/** The transcript reads of src/conversation/read.ts, model.ts, subagents.ts, and history.ts. Tests pass a fake. */
 export interface ConversationReader {
+  readModel: typeof readModel;
   newestPage: typeof newestPage;
   olderPage: typeof olderPage;
   lineEntries: typeof lineEntries;
