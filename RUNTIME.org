@@ -726,7 +726,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
 - New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
 
-* Steps [16/69]
+* Steps [17/69]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -829,7 +829,7 @@ Each experiment runs in a scratch folder with copied configs and its own session
 - [X] See what it does with an =.envrc= that is not allowed, and how the runner can tell.
 - [X] Check that a variable of the profile wins over the same one of the =.envrc=.
 
-** Phase 1: the machine layer, with the fake harness [7/8]
+** Phase 1: the machine layer, with the fake harness [8/8]
 
 After this phase, ~ama agent~ runs fake agents that survive everything an agent must survive.
 
@@ -906,15 +906,15 @@ After this phase, ~ama agent~ runs fake agents that survive everything an agent 
 - [X] It ends when its input closes, so none stays behind after an SSH connection.
 - [X] ~ama agent closed~.
 
-*** TODO S1.8 The smoke check of the machine layer [0/4]
+*** DONE S1.8 The smoke check of the machine layer [4/4]
 - Needs: S1.7
-- Who:
-- Result:
+- Who: Claude worker cl-s17, 2026-11-18
+- Result: the commit "Add the smoke check of the machine layer". =test/smoke-machine.ts= runs ~ama~ and the watch behind the prefix ~env HOME=… AMA_STATE_DIR=… AMA_RUNTIME_DIR=…~ with ~--session~ on each command, as a command over SSH must. It kills a runner with ~SIGKILL~, waits for the watch's next check of the runners, which comes every 30 s, and checks that the record still says open. After the resume and the restart it waits past the next check and sees no closed line. So a run takes about a minute. ~afterAll~ kills both units by name: a run with a failure right after the starts left no unit.
 - Features: F2, F3, F94
-- [ ] ~just smoke-machine~ starts fake agents as units in a session of its own, prompts, answers, and closes them, and reads the watch.
-- [ ] It kills a runner and sees the agent close, then resumes and restarts it. A resume during a running watch stays open.
-- [ ] It runs every command through a fake SSH prefix, as the transcript tests do.
-- [ ] It stops every unit that it started, by name, also after a failure.
+- [X] ~just smoke-machine~ starts fake agents as units in a session of its own, prompts, answers, and closes them, and reads the watch.
+- [X] It kills a runner and sees the agent close, then resumes and restarts it. A resume during a running watch stays open.
+- [X] It runs every command through a fake SSH prefix, as the transcript tests do.
+- [X] It stops every unit that it started, by name, also after a failure.
 
 ** Phase 2: the Claude adapter [0/6]
 

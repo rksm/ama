@@ -26,6 +26,12 @@ smoke: install
 units: install
     bun test ./test/units.ts
 
+# Run the smoke check of the machine layer: fake agents as real units, prompted,
+# answered, killed, resumed, and watched through a stand-in for SSH. Like units,
+# it uses a session and folders of its own, and kills only its own units.
+smoke-machine: install
+    bun test ./test/smoke-machine.ts
+
 # Press the pages' keys in headless Chrome, against throwaway Herdr sessions.
 # It runs every check in test/keys*.ts. Like smoke, it runs without any HERDR_* variable.
 keys: install
