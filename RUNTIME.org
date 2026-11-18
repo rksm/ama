@@ -297,6 +297,7 @@ From the typings of =@anthropic-ai/claude-agent-sdk= 0.3.327 and the docs under 
   - The first prompt has no parent, so ~resumeSessionAt~ cannot go back to it.
   - ~rewindFiles(<prompt uuid>)~ needs ~enableFileCheckpointing~ and restores the files as they were before that prompt's turn, also from a new query. Claude keeps the versions in =<config folder>/file-history/<session ID>/=.
   - Claude Code 2.1.327 refuses a long foreground ~sleep~ in its Bash tool.
+- Found by the adapter's live pass on 2026-11-18: Claude refuses ~resumeDropsTurn~ when a turn from a task notification followed the prompt. A rewind writes nothing into the transcript until the next prompt. A prompt typed in the terminal also carries a human origin. Without a permission mode, an agent runs in ~default~, which asks. A question with several picks works.
 - Found by the adapter's live runs on 2026-11-18: an interrupt makes Claude cancel its pending request. Claude writes ~session_state_changed~ also after an answered request, so only ~init~ marks a new turn. Haiku 5.5 reports a window of 1,000,000 tokens.
 - Found by the adapter's live runs on 2026-11-18: Claude ignores a closed input during a turn, so a stop interrupts first. A refused resume exits with code 1 before it answers ~initialize~. After ~/clear~, the next ~init~ message names the new conversation. Claude was ready 0.4 s after its start.
 - Checked on 2026-11-18 (E8, =docs/runtime/E8.org=):
@@ -438,7 +439,7 @@ Phase 0 settles these. Each line names its step.
 - Claude: whether ~rewindFiles()~ deletes a file that Claude made and follows changes made through Bash, and a rewind over a turn that took a steered prompt.
 - Whether ~SessionStart~ hooks run again at a resume, and what a resume does to the prompt cache.
 - The memory of a runner over a long, busy conversation.
-- Claude: a question with several picks, with previews, and several questions in one call. Robert's own hooks next to the SDK's ~canUseTool~, such as his ~PermissionRequest~ hook.
+- Claude: Robert's own hooks next to the SDK's ~canUseTool~, such as his ~PermissionRequest~ hook.
 - Claude's task list with ~CLAUDE_CODE_ENABLE_TODO_TOOLS=1~ on Opus and Sonnet.
 
 * Design
@@ -735,7 +736,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
 - New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
 
-* Steps [32/69]
+* Steps [34/69]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -925,7 +926,7 @@ After this phase, ~ama agent~ runs fake agents that survive everything an agent 
 - [X] It runs every command through a fake SSH prefix, as the transcript tests do.
 - [X] It stops every unit that it started, by name, also after a failure.
 
-** Phase 2: the Claude adapter [4/6]
+** Phase 2: the Claude adapter [6/6]
 
 After this phase, ~ama agent start --profile claude~ runs a real Claude agent from a terminal. That is the first result that is useful on its own.
 
@@ -969,22 +970,22 @@ After this phase, ~ama agent start --profile claude~ runs a real Claude agent fr
 - [X] The context from the SDK's count.
 - [X] The mode that Claude changes by itself, such as after a plan, reaches the record.
 
-*** TODO S2.5 Rewind [0/3]
+*** DONE S2.5 Rewind [3/3]
 - Needs: S2.1, E9
-- Who:
-- Result:
+- Who: Claude worker cl-s25, 2026-11-18
+- Result: 893bc83. A rewind resumes at the prompt's parent in a new query, and restores the files first when asked. It names the prompt with ~resumeDropsTurn~ only when no human prompt follows it. When Claude refuses, the agent resumes plainly and the request fails with Claude's reason. A rewind to the first prompt starts a new conversation. Claude writes nothing for a rewind until the next prompt, so a close right after it loses the rewind.
 - Features: F52, F53
-- [ ] ~rewind~ to a prompt, with and without the files, after a finished and after a cut turn, and when Claude refuses the resume. =docs/runtime/E9/= holds both kinds of transcript.
-- [ ] A rewind to the first prompt starts a new conversation.
-- [ ] ~switch~ through the runner's restart of the harness.
+- [X] ~rewind~ to a prompt, with and without the files, after a finished and after a cut turn, and when Claude refuses the resume. =docs/runtime/E9/= holds both kinds of transcript.
+- [X] A rewind to the first prompt starts a new conversation.
+- [X] ~switch~ through the runner's restart of the harness.
 
-*** TODO S2.6 Fixtures and the live pass [0/3]
+*** DONE S2.6 Fixtures and the live pass [3/3]
 - Needs: S2.2, S2.3, S2.4, S2.5
-- Who:
-- Result:
-- [ ] Record the protocol lines of each case as fixtures, and test the adapter against them.
-- [ ] Run each feature once with a real Claude in a scratch folder.
-- [ ] Write Claude's column of the new matrix, with the version.
+- Who: Claude worker cl-s25, 2026-11-18
+- Result: 4cb8b56, 191f707. Each case has a fixture and a test. Every Claude feature ran once live as a unit, also the hand-off to a terminal and back. The column is =docs/runtime/matrix-claude.md=. MCP forms stay open until S6.4.
+- [X] Record the protocol lines of each case as fixtures, and test the adapter against them.
+- [X] Run each feature once with a real Claude in a scratch folder.
+- [X] Write Claude's column of the new matrix, with the version.
 
 ** Phase 3: the dashboard on the machine layer [3/14]
 
@@ -1204,13 +1205,14 @@ This phase runs with the fake harness, so it needs no adapter.
 
 ** Phase 6: the rest of the features [0/9]
 
-*** TODO S6.1 Fork, resume, rewind, and edit on the page [0/5]
+*** TODO S6.1 Fork, resume, rewind, and edit on the page [0/6]
 - Needs: S3.4, S2.6, S4.5, S5.4
 - Who:
 - Result:
 - Features: F20, F27, F52, F53, F54
 - [ ] Fork starts a new agent with the conversation to fork. The page shows no rewind fold at the start of a Codex fork, and none of the turns that the old thread got after the fork.
 - [ ] The resume list also lists the conversations that runners started, and its pick sends ~switch~.
+- [ ] The record keeps the point of a Claude rewind until the next prompt, so that a resume before it starts there, and the page shows the fold at once.
 - [ ] The Rewind dialog sends ~rewind~. For a Codex prompt it names the prompt's turn ID, which =src/conversation/codex.ts= must give the page.
 - [ ] Edit writes its copy as today and sends ~switch~.
 - [ ] A switch onto a conversation that another agent holds shows that agent's name. A start by a conversation's ID alone knows no config folder yet, so the check must compare the ID when the folder is missing.
@@ -1428,6 +1430,7 @@ This phase runs with the fake harness, so it needs no adapter.
 
 * Log
 
+- [2026-11-18 Wed] :: The Claude adapter is done. All three adapters passed a live pass as real units.
 - [2026-11-18 Wed] :: The Codex adapter is done: every feature ran once live as a unit.
 - [2026-11-18 Wed] :: The Pi adapter is done apart from installing the new questionnaire, which waits for Robert. Claude's requests and settings are done.
 - [2026-11-18 Wed] :: Phase 1 is done. The first two steps of each adapter are merged into ~runtime~: Claude, Codex, and Pi start, take prompts, and stop. Pi also has its requests and its rewind.
