@@ -4,9 +4,11 @@
 default:
     @just --list
 
-# Install the dependencies from bun.lock.
+# Install the dependencies from bun.lock. Recipes that start at the same time
+# would each install into node_modules, and two installs at once fail with
+# EEXIST, so each waits for its turn on a lock of bun.lock.
 install:
-    bun install --frozen-lockfile --omit optional
+    flock bun.lock bun install --frozen-lockfile --omit optional
 
 # Run the server and restart it on changes.
 dev *args: install

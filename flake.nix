@@ -40,6 +40,8 @@
               pkgs.just
               pkgs.typescript
               pkgs.biome
+              # For just install. macOS has no flock of its own.
+              pkgs.flock
             ];
           };
         }
