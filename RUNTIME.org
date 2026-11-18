@@ -735,7 +735,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
 - New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
 
-* Steps [30/69]
+* Steps [32/69]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -986,7 +986,7 @@ After this phase, ~ama agent start --profile claude~ runs a real Claude agent fr
 - [ ] Run each feature once with a real Claude in a scratch folder.
 - [ ] Write Claude's column of the new matrix, with the version.
 
-** Phase 3: the dashboard on the machine layer [2/14]
+** Phase 3: the dashboard on the machine layer [3/14]
 
 This phase runs with the fake harness, so it needs no adapter.
 
@@ -1008,17 +1008,17 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] One call per action, which passes the page's request ID on.
 - [X] The machine's ~proto~ at each connect. A machine that is too old shows why.
 
-*** TODO S3.3 The store on records [0/6]
+*** DONE S3.3 The store on records [6/6]
 - Needs: S3.2
-- Who:
-- Result:
+- Who: Claude worker (Herdr pane w6P:pW), 2026-11-18
+- Result: aad3cfd, after b6b7434, which gives the default profiles one home in =src/runner/profiles.ts= with the mode that asks nothing, and 9c571ab, which makes a machine's session its ~--session~, or ~AMA_SESSION~, or else ~default~, for the server's local target too. =src/server/records.ts= follows each machine's watch and hands the store the open records as a Herdr snapshot, so =state.ts= changed in a few lines: each record becomes Herdr's agent, with one tab per agent named as the agent, and the record's own fields under ~runner~. Agents come in the order of their workspace files, then by their start, and a workspace shows while it has an open agent. A runner's agent keeps its saved state under ~<machine> <agent ID>~. A summary names its conversation in ~conversation~, and ~sameConversation~ drops the reads of the store and of a refresh that end after a switch. The view's ~question~ still comes from the activity tracker, which reads no screen for the fake harness: S3.5 and S3.11 take the requests from the record. An agent that leaves still lands in the old =closed.json= until S3.8. ~just dashboard-units~ runs a dashboard on fake agents as real units.
 - Features: F6, F12, F22, F62, F70, F74
-- [ ] Each record becomes the view's agent, under Herdr's field names, with the list of its requests.
-- [ ] The statuses of [[*Status and unread]].
-- [ ] Workspaces and their order from the workspace files.
-- [ ] Labels, silences, and statuses set by hand hang on the agent's ID.
-- [ ] A summary names its conversation. A read for another conversation than the agent's is dropped.
-- [ ] Sub-agents by the parent field.
+- [X] Each record becomes the view's agent, under Herdr's field names, with the list of its requests.
+- [X] The statuses of [[*Status and unread]].
+- [X] Workspaces and their order from the workspace files.
+- [X] Labels, silences, and statuses set by hand hang on the agent's ID.
+- [X] A summary names its conversation. A read for another conversation than the agent's is dropped.
+- [X] Sub-agents by the parent field.
 
 *** TODO S3.4 Prompt, queue, and stop [0/4]
 - Needs: S3.3
@@ -1117,7 +1117,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - [ ] ~just smoke~ runs the dashboard and the CLI against fake agents.
 - [ ] ~just keys~ runs each page's check against fake agents.
 
-** Phase 4: the Codex adapter [4/5]
+** Phase 4: the Codex adapter [5/5]
 
 *** DONE S4.1 Process and thread [3/3]
 - Needs: S1.5, E6
@@ -1156,7 +1156,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] ~rewind~ with ~thread/revert~, and the refusal of a thread from before Codex 0.147.
 - [X] ~switch~ through the runner's restart of the harness.
 
-*** DONE S4.5 Fixtures and the live pass [0/3]
+*** DONE S4.5 Fixtures and the live pass [3/3]
 - Needs: S4.3, S4.4
 - Who: Claude worker cl-s45, 2026-11-18
 - Result: fe4ac81, 316464c. Each case of the adapter has a fixture and a test, also a switch at the runner's level. Every Codex feature ran once live as a unit. A secret question now reaches the form as a password field. The column is =docs/runtime/matrix-codex.md=, and its notes name what did not run live: network approvals and a secret question.
