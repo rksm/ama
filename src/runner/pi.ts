@@ -284,14 +284,14 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
 
   const ended = (async () => {
     for await (const text of lines(child.stdout)) {
-      let line: unknown;
+      // A line of another shape, as from a newer Pi, must not end the
+      // runner: it takes what it knows and skips the rest.
       try {
-        line = JSON.parse(text);
-      } catch {
-        log(`pi wrote no JSON: ${text.slice(0, 200)}`);
-        continue;
+        const line = JSON.parse(text);
+        if (line && typeof line === "object") onLine(line);
+      } catch (err) {
+        log(`pi: cannot read the line ${text.slice(0, 200)}: ${message(err)}`);
       }
-      if (line && typeof line === "object") onLine(line as Line);
     }
     await child.exited;
     exited = true;

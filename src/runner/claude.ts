@@ -398,7 +398,17 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     // The exit comes after the last message, so that no event follows it.
     const loop = (async () => {
       try {
-        for await (const message of q) onMessage(message);
+        for await (const message of q) {
+          // A message of another shape, as from a newer Claude, must not
+          // end the agent: it takes what it knows and skips the rest.
+          try {
+            onMessage(message);
+          } catch (err) {
+            log(
+              `claude: cannot read ${JSON.stringify(message).slice(0, 500)}: ${errorText(err)}`,
+            );
+          }
+        }
       } catch (err) {
         log(`claude: ${errorText(err)}`);
       }

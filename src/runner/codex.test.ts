@@ -107,6 +107,15 @@ test("a new thread is named before the first prompt, and a turn ends", async () 
   expect(events.at(-1)).toEqual({ type: "exit", code: 0, signal: null });
 });
 
+// odd-message.jsonl is new-thread.jsonl with a turn/started that lacks its
+// turn, as a newer Codex might send.
+test("a message that the adapter cannot read is logged and skipped", async () => {
+  const { adapter, until } = await replay("odd-message");
+  await adapter.prompt({ text: "Reply with the word one.", images: [] });
+  await until((e) => e.type === "turn-end");
+  await adapter.stop();
+});
+
 test("a resume continues the thread without loading its turns", async () => {
   const { adapter, events, sent } = await replay("resume-thread", {
     from: from(false),

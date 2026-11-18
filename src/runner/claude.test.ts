@@ -248,6 +248,44 @@ test("a resume that Claude refuses fails the start with Claude's reason", async 
   );
 });
 
+test("a message that the adapter cannot read is logged and skipped", async () => {
+  const all = (await readFile(join(FIXTURES, "turns.jsonl"), "utf8")).split(
+    "\n",
+  );
+  // An assistant message without its content, after the turn's init.
+  const odd = {
+    type: "assistant",
+    message: { role: "assistant" },
+    parent_tool_use_id: null,
+    session_id: RECORDED,
+  };
+  const file = join(root, "odd.jsonl");
+  await writeFile(
+    file,
+    [...all.slice(0, 5), JSON.stringify(odd), ...all.slice(5, 7)].join("\n"),
+  );
+  const logs: string[] = [];
+  const events: AdapterEvent[] = [];
+  const adapter = await startClaude({
+    command: process.execPath,
+    args: [FAKE_CLAUDE],
+    cwd: root,
+    dir: root,
+    env: fakeEnv(file),
+    from: null,
+    model: "claude-haiku-5-5",
+    effort: "low",
+    permissionMode: "bypassPermissions",
+    onEvent: (event) => events.push(event),
+    log: (line) => logs.push(line),
+  });
+  adapters.push(adapter);
+  await adapter.prompt(text("What color is this image? Answer in one word."));
+  await until(() => count(events, "turn-end") === 1);
+  expect(count(events, "exit")).toBe(0);
+  expect(logs.some((l) => l.startsWith("claude: cannot read"))).toBe(true);
+});
+
 test("each turn works from its init to its result, with the main thread's tool calls", async () => {
   const { adapter, events } = await start(await lines([[1, 22]]));
   await adapter.prompt(text("What color is this image? Answer in one word."));

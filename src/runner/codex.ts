@@ -505,14 +505,13 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
   // The exit comes after the last line, so that no event follows it.
   void (async () => {
     for await (const line of lines(child.stdout)) {
-      let message: Message;
+      // A line of another shape, as from a newer Codex, must not end the
+      // runner: it takes what it knows and skips the rest.
       try {
-        message = JSON.parse(line);
-      } catch {
-        log(`codex: a line that is no JSON: ${line}`);
-        continue;
+        onMessage(JSON.parse(line));
+      } catch (err) {
+        log(`codex: cannot read the line ${line.slice(0, 500)}: ${err}`);
       }
-      onMessage(message);
     }
     await child.exited;
     ended = child.signalCode

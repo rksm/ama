@@ -521,6 +521,36 @@ test("a dialog without a pick, Pi's queue at an interrupt, and a rewind that Pi 
   ).toEqual([true, true]);
 });
 
+test("a line that the adapter cannot read is logged and skipped", async () => {
+  const recording = join(root, "odd.jsonl");
+  await writeFile(
+    recording,
+    [
+      { dir: "in", msg: { id: "1", type: "get_state" } },
+      out({ id: "1", command: "get_state", data: { sessionFile: "/s.jsonl" } }),
+      { dir: "in", msg: { id: "2", type: "get_session_stats" } },
+      out({ id: "2", command: "get_session_stats", data: {} }),
+      // A select without its options.
+      {
+        dir: "out",
+        msg: { type: "extension_ui_request", id: "d1", method: "select" },
+      },
+      {
+        dir: "out",
+        msg: { type: "extension_ui_request", id: "d2", method: "confirm" },
+      },
+    ]
+      .map((line) => JSON.stringify(line))
+      .join("\n"),
+  );
+  const pi = await start(recording);
+  expect((await pi.next("request")).request.harnessId).toBe("d2");
+  expect(pi.logs.some((l) => l.startsWith("pi: cannot read the line"))).toBe(
+    true,
+  );
+  await pi.adapter.stop();
+});
+
 test("a dialog goes away when its time has passed", async () => {
   const recording = join(root, "timeout.jsonl");
   await writeFile(
