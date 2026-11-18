@@ -5,6 +5,7 @@
 // hold the facts behind it.
 
 import { spawn } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type EffortLevel,
@@ -80,17 +81,18 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     }
     handing = null;
   }
-  async function send(prompt: Prompt) {
+  async function send(prompt: Prompt, priority?: "next") {
     if (ended) throw new Error("Claude has ended");
     const message: SDKUserMessage = {
       type: "user",
-      message: { role: "user", content: prompt.text },
+      message: { role: "user", content: await content(prompt) },
       parent_tool_use_id: null,
       // Without it, the transcript counts the prompt as no prompt of
       // Robert's, and a message during a turn shows as context (E3).
       origin: { kind: "human" },
       // The rewind of S2.5 names a prompt by this ID (E9).
       uuid: crypto.randomUUID(),
+      ...(priority && { priority }),
     };
     await new Promise<void>((taken, failed) => {
       inbox.push({ message, taken, failed });
@@ -250,12 +252,10 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
 
   return {
     prompt: (prompt) => send(prompt),
-    // lessismore: steer and interrupt come with S2.2.
-    steer: async () => {
-      throw new Error("the Claude adapter cannot steer yet");
-    },
+    // "next" reaches the model in the running turn, after its tool calls (E3).
+    steer: (prompt) => send(prompt, "next"),
     interrupt: async () => {
-      throw new Error("the Claude adapter cannot interrupt yet");
+      await q.interrupt();
     },
     // lessismore: no request reaches the record before S2.3.
     answer: async () => {
@@ -278,6 +278,38 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       await loop;
     },
   };
+}
+
+/** The prompt as content blocks: its images, then its text. */
+async function content(prompt: Prompt) {
+  const images = await Promise.all(
+    prompt.images.map(async (file) => ({
+      type: "image" as const,
+      source: {
+        type: "base64" as const,
+        media_type: imageType(file),
+        data: (await readFile(file)).toString("base64"),
+      },
+    })),
+  );
+  return [...images, { type: "text" as const, text: prompt.text }];
+}
+
+const IMAGE_TYPES = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+} as const;
+
+/** The image's type by its file name. Claude takes these four. */
+function imageType(file: string) {
+  const extension = file.split(".").pop()?.toLowerCase() ?? "";
+  if (!Object.hasOwn(IMAGE_TYPES, extension)) {
+    throw new Error(`Claude takes no image of the type .${extension}: ${file}`);
+  }
+  return IMAGE_TYPES[extension as keyof typeof IMAGE_TYPES];
 }
 
 /** A short title of a tool call, such as the command that runs. */

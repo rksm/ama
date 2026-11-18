@@ -252,6 +252,76 @@ test("after /clear the conversation has the new session ID", async () => {
   expect(count(events, "conversation")).toBe(2);
 });
 
+test("a prompt carries its images as base64 blocks before its text", async () => {
+  const { adapter, events } = await start(await lines([[1, 7]]));
+  const image = join(root, "red.png");
+  await writeFile(image, new Uint8Array([1, 2, 3]));
+  await adapter.prompt({ text: "What color?", images: [image] });
+  await until(() => count(events, "turn-end") === 1);
+  const [prompt] = await prompts();
+  expect(prompt?.message).toEqual({
+    role: "user",
+    content: [
+      {
+        type: "image",
+        source: { type: "base64", media_type: "image/png", data: "AQID" },
+      },
+      { type: "text", text: "What color?" },
+    ],
+  });
+  // An image that Claude cannot take fails the prompt, and sends nothing.
+  const other = join(root, "red.bmp");
+  await writeFile(other, new Uint8Array([1]));
+  expect(
+    adapter.prompt({ text: "And this?", images: [other] }),
+  ).rejects.toThrow("Claude takes no image of the type .bmp");
+  expect(await prompts()).toHaveLength(1);
+});
+
+test("a steer goes into the running turn, and an interrupt ends the turn", async () => {
+  const { adapter, events } = await start(await lines([[1, 35]]));
+  await adapter.prompt(text("one"));
+  await until(() => count(events, "turn-end") === 1);
+  await adapter.prompt(text("Run the shell command `sleep 8` …"));
+  await adapter.steer(text("Also say the word kiwi."));
+  await until(() => count(events, "turn-end") === 2);
+  await adapter.prompt(text("Run the shell command `sleep 8` …"));
+  await until(() => count(events, "call-start") === 2);
+  await adapter.interrupt();
+  await until(() => count(events, "turn-end") === 3);
+  const all = await sent();
+  const steer = all.find((line) => line.priority);
+  expect(steer).toMatchObject({
+    priority: "next",
+    origin: { kind: "human" },
+    message: { content: [{ type: "text", text: "Also say the word kiwi." }] },
+  });
+  expect(
+    all.some(
+      (line) =>
+        line.type === "control_request" &&
+        (line.request as { subtype: string }).subtype === "interrupt",
+    ),
+  ).toBe(true);
+});
+
+test("a command and a skill go in as the prompt's text", async () => {
+  const { adapter, events } = await start(
+    await lines([
+      [1, 1],
+      [36, 55],
+    ]),
+  );
+  await adapter.prompt(text("/say-ok"));
+  await until(() => count(events, "turn-end") === 1);
+  await adapter.prompt(text("/compact"));
+  await until(() => count(events, "turn-end") === 2);
+  expect((await prompts()).map((p) => p.message)).toEqual([
+    { role: "user", content: [{ type: "text", text: "/say-ok" }] },
+    { role: "user", content: [{ type: "text", text: "/compact" }] },
+  ]);
+});
+
 test("a stop during a turn interrupts the turn, then ends Claude's input", async () => {
   const { adapter, events } = await start(await lines([[1, 35]]));
   await adapter.prompt(text("one"));
