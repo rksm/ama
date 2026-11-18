@@ -735,7 +735,12 @@ async function entriesJson(
       id: e.id,
       closedAt: new Date(e.closedAt).toISOString(),
       closedBy: e.closedBy,
-      reason: herdr.runner?.closed?.reason ?? null,
+      // A runner that wrote shutdown, or that died before the machine's
+      // last boot (units.ts), closed for the restart.
+      reason:
+        herdr.runner?.closed?.by === "shutdown"
+          ? "closed by the restart"
+          : (herdr.runner?.closed?.reason ?? null),
       machine: target?.label ?? e.machine,
       workspaceLabel: e.workspaceLabel,
       tabLabel: e.tabLabel,

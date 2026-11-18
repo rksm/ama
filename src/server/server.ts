@@ -74,6 +74,7 @@ import type { MachineClient } from "./machine.ts";
 import { answerModels, switchModel } from "./models.ts";
 import { answerCommands, askProgram, type ProgramAsker } from "./programs.ts";
 import { sendPrompt } from "./prompt.ts";
+import { resumeAllRoute } from "./reboot.ts";
 import { followMachine } from "./records.ts";
 import {
   Refresher,
@@ -494,6 +495,14 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkAction(req) ??
         (await start(req, server)) ??
         handleStartRequest(req, req.params, store, targets, actions, save),
+      "/api/resume-after-restart": (req, server) => {
+        const rejected =
+          checkHost(req, server.port, tailnet) ?? checkAction(req);
+        if (rejected) return rejected;
+        // Each machine waits for its agents' harnesses.
+        server.timeout(req, 0);
+        return resumeAllRoute(targets, machines);
+      },
       "/api/unsilence": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??

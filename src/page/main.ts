@@ -105,6 +105,7 @@ import {
   renameAgent,
   renameWorkspace,
   restartAgent,
+  resumeAfterRestart,
 } from "./runner-actions.ts";
 import {
   DEFAULT_PROMPT_HEIGHT,
@@ -1894,6 +1895,7 @@ const RUN: Run<typeof OVERVIEW> = {
     withWorkspace((machine, w) => renameWorkspace(machine, w)),
   "move-workspace": () =>
     withWorkspace((machine, w, all) => moveWorkspace(machine, w, all)),
+  "resume-after-restart": resumeAfterRestart,
   "close-and-cleanup": () =>
     withAgent((r) =>
       r.agent.cleanup

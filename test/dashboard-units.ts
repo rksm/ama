@@ -619,3 +619,62 @@ test("an open agent gets a new name and workspace through its runner, and a work
     (await post("api/agents/box/unread/rename", { name: "x" })).status,
   ).toBe(404);
 }, 60_000);
+
+test("the palette and resume-after-restart resume the agents that a reboot closed", async () => {
+  // A faked boot ID, for the checks and for the dashboard's machine client,
+  // which runs ama with the server's environment.
+  const reboot = (n: number) => {
+    env.AMA_BOOT_ID = `ama-test-${process.pid}-boot${n}`;
+    process.env.AMA_BOOT_ID = env.AMA_BOOT_ID;
+  };
+  const kill = async (id: string) => {
+    const child = Bun.spawn([
+      "systemctl",
+      "--user",
+      "kill",
+      "--signal=KILL",
+      unitName(session, id),
+    ]);
+    expect(await child.exited).toBe(0);
+  };
+  try {
+    reboot(1);
+    await start("rebooted", "w1");
+    await kill("rebooted");
+
+    // The palette's resume, after the reboot. The agent that died before
+    // (the closed list's check) died before this boot too.
+    reboot(2);
+    const answer = await post("api/resume-after-restart", {});
+    expect(answer.status).toBe(200);
+    const { machines } = (await answer.json()) as {
+      machines: { label: string; resumed: string[]; error: string | null }[];
+    };
+    expect(machines).toMatchObject([{ label: "box", error: null }]);
+    expect(machines[0]?.resumed).toContain("rebooted");
+    await waitFor(
+      async () => (await status("rebooted")) === "idle",
+      "the resumed agent",
+    );
+
+    // With resume-after-restart on, the next dashboard resumes by itself.
+    await kill("rebooted");
+    reboot(3);
+    await dashboard?.stop();
+    const config = join(root, "config.yaml");
+    await writeFile(
+      config,
+      `${await Bun.file(config).text()}resume-after-restart: true\n`,
+    );
+    dashboard = await openDashboard();
+    await waitFor(
+      async () => (await status("rebooted")) === "idle",
+      "the automatic resume",
+    );
+    const record = JSON.parse(await ama(["agent", "get", "rebooted"]));
+    expect(record.run.bootId).toBe(env.AMA_BOOT_ID);
+  } finally {
+    delete env.AMA_BOOT_ID;
+    delete process.env.AMA_BOOT_ID;
+  }
+}, 60_000);

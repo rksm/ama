@@ -30,6 +30,7 @@ import {
   type MachineClient,
   type MachineOptions,
 } from "./machine.ts";
+import { resumeAfterBoot } from "./reboot.ts";
 import type { Store } from "./state.ts";
 
 /** The fields of a runner's record that Herdr's agent has no name for. */
@@ -108,6 +109,12 @@ export function followMachine(
           apply();
           store.setStatus(target.id, "online", event.problem);
           void syncClosed();
+          if (store.getConfig().resumeAfterRestart) {
+            // The machine's marker lets one run per boot resume anything.
+            resumeAfterBoot(client, false).catch((err) =>
+              console.error(`resume-after-boot on ${target.label}: ${err}`),
+            );
+          }
           return;
         case "agent":
           // A closed agent leaves the open agents, before the store drops its

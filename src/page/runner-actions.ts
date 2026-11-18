@@ -1,12 +1,12 @@
 // The commands of a runner's agent that the overview and the conversation
 // page share: Restart, and the agent's name and workspace. The overview
-// also renames and moves a workspace. Each asks in the palette and sends
-// one request; the live state then shows the change. RUNTIME.org, "Closed
-// agents, Resume, Restart, and a reboot" and "The machine commands", is the
-// design.
+// also renames and moves a workspace, and resumes the agents that a reboot
+// closed. Each asks in the palette and sends one request; the live state
+// then shows the change. RUNTIME.org, "Closed agents, Resume, Restart, and a
+// reboot" and "The machine commands", is the design.
 
 import type { AgentView, WorkspaceView } from "../server/state.ts";
-import { agentUrl, post } from "./agent-panel.ts";
+import { agentUrl, post, postJson } from "./agent-panel.ts";
 import { echo } from "./keyboard.ts";
 import { openPalette } from "./palette.ts";
 
@@ -31,6 +31,31 @@ export async function restartAgent(
   restarting.delete(key);
   echo(error ? "" : "Restarted");
   if (error) notice(`Restart failed: ${error}`);
+}
+
+/**
+ * Resumes on every machine the agents that its last reboot closed and that
+ * are still closed. The overview then lists them again.
+ */
+export async function resumeAfterRestart(): Promise<void> {
+  echo("Resuming the agents that the restart closed…", true);
+  type Result = { label: string; resumed: string[]; error: string | null };
+  let machines: Result[];
+  try {
+    ({ machines } = await postJson<{ machines: Result[] }>(
+      "/api/resume-after-restart",
+      {},
+    ));
+  } catch (err) {
+    echo("");
+    return notice(`Resume failed: ${message(err)}`);
+  }
+  const resumed = machines.reduce((n, m) => n + m.resumed.length, 0);
+  echo(`Resumed ${resumed} ${resumed === 1 ? "agent" : "agents"}`);
+  const failed = machines.filter((m) => m.error);
+  if (failed.length) {
+    notice(failed.map((m) => `${m.label}: ${m.error}`).join("; "));
+  }
 }
 
 /** Asks for the agent's new name in the palette, and sends it. */
