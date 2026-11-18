@@ -236,9 +236,63 @@ agent-commands:
   codex: codex
   pi: pi
 
-# The agent that RET starts in a text field of the Start dialog: claude,
-# codex, or pi. Its button comes first there.
+# The profile that RET starts in a text field of the Start dialog, one of
+# the profiles below. Its button comes first there.
 default-agent: claude
+
+# The profiles that new agents start with. Each has a name, its key here,
+# and these keys:
+# - harness: claude, codex, pi, or fake, the stand-in of the tests.
+# - command: the program, which the agent's runner finds in its PATH. It
+#   may be a wrapper script.
+# - args: the arguments that the program gets before the runner's own.
+# - env: variables for the program, which win over the folder's direnv.
+# - permission-mode: the mode of a new agent, or null for the program's own.
+# A profile here replaces the default of its name, and the others stay. A
+# key that a profile leaves out takes the value of the default profile of
+# its harness. For example, a second Claude account:
+#   profiles:
+#     claude-work:
+#       harness: claude
+#       env:
+#         CLAUDE_CONFIG_DIR: /home/sample/.claude-work
+profiles:
+  claude:
+    harness: claude
+    command: claude
+    args: []
+    env: {}
+    # The mode that asks nothing.
+    permission-mode: bypassPermissions
+  codex:
+    harness: codex
+    command: codex
+    args: []
+    env: {}
+    # The Codex adapter names its modes in RUNTIME.org's step S4.3.
+    permission-mode: null
+  pi:
+    harness: pi
+    command: pi
+    args: []
+    env: {}
+    # Pi has no permission modes.
+    permission-mode: null
+
+# The machines that run agents besides this one, each with a label, an SSH
+# target, and the session that the dashboard follows there. This machine is
+# always one, with the server's --session. The server reads this list at
+# its start. For example:
+#   machines:
+#     - label: agent-1
+#       ssh: agent-1
+#       session: main
+machines: []
+
+# Whether the dashboard resumes the agents that a reboot closed, by itself
+# and once per boot. Without it, the palette's "Resume all that the restart
+# closed" does that.
+resume-after-restart: false
 
 # The model and the effort that each new agent starts with. Each goes by the
 # name that the agent's program takes on its command line: claude's --model

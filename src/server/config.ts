@@ -46,6 +46,11 @@ import {
   type MaxWidth,
   type PromptHeight,
 } from "../page/start.ts";
+import { checkName } from "../runner/paths.ts";
+import {
+  HARNESSES as AGENT_HARNESSES,
+  type Harness as AgentHarness,
+} from "../runner/record.ts";
 import { labelError, shortFolder } from "../view/view.ts";
 import { errorResponse } from "./checks.ts";
 import { openInEditor } from "./edit.ts";
@@ -106,6 +111,25 @@ export function ruleLabels(
 /** An agent that the overview can start. */
 export type StartAgent = keyof Config["agentCommands"];
 
+/** A machine that runs agents besides this one, and the session that the dashboard follows there. */
+export interface MachineConfig {
+  label: string;
+  /** The SSH target, such as a host name of Robert's SSH config. */
+  ssh: string;
+  session: string;
+}
+
+/** A setup of a harness, which a new agent starts with. Its name is its key in the profiles section. */
+export interface ProfileConfig {
+  harness: AgentHarness;
+  /** The program, which the runner finds in its unit's PATH. */
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  /** The permission mode of a new agent, or null for the harness's own. */
+  permissionMode: string | null;
+}
+
 export interface Config {
   /** The widest each page gets, in pixels. The closed page follows the overview's. */
   maxWidth: MaxWidth;
@@ -160,8 +184,8 @@ export interface Config {
    * server types into a new shell to start it (see actions.ts).
    */
   agentCommands: { claude: string; codex: string; pi: string };
-  /** The agent that RET starts in a text field of the Start dialog (see src/page/main.ts). */
-  defaultAgent: StartAgent;
+  /** The profile that RET starts in a text field of the Start dialog (see src/page/main.ts). */
+  defaultAgent: string;
   /**
    * The model and the effort that each new agent starts with. Null leaves
    * the program's own. A resume and a fork start with those of their
@@ -173,6 +197,12 @@ export interface Config {
    * agent's summary picks labels for it, and the labels that it never picks.
    */
   labels: { rules: LabelRule[]; ai: boolean; aiExclude: string[] };
+  /** The machines besides this one. The server reads them at its start. */
+  machines: MachineConfig[];
+  /** The profiles by name. */
+  profiles: Record<string, ProfileConfig>;
+  /** Whether the dashboard resumes the agents that a reboot closed, once per boot. */
+  resumeAfterRestart: boolean;
 }
 
 /** The defaults. The repo's config.yaml says the same, and a unit test checks that. */
@@ -203,6 +233,35 @@ export const DEFAULT_CONFIG: Config = {
     pi: { model: null, effort: null },
   },
   labels: { rules: [], ai: true, aiExclude: [] },
+  machines: [],
+  // One profile per harness, under its name, with the mode that asks nothing.
+  profiles: {
+    claude: {
+      harness: "claude",
+      command: "claude",
+      args: [],
+      env: {},
+      permissionMode: "bypassPermissions",
+    },
+    // lessismore: no mode until the Codex adapter names its modes. Revisit
+    // with S4.3 of RUNTIME.org.
+    codex: {
+      harness: "codex",
+      command: "codex",
+      args: [],
+      env: {},
+      permissionMode: null,
+    },
+    // Pi has no permission modes.
+    pi: {
+      harness: "pi",
+      command: "pi",
+      args: [],
+      env: {},
+      permissionMode: null,
+    },
+  },
+  resumeAfterRestart: false,
 };
 
 /** Reads the text of config.yaml over the defaults. Throws an error that names each problem. */
@@ -294,19 +353,31 @@ export function parseConfig(text: string): Config {
     } else if (key === "agent-commands") {
       config.agentCommands = parseAgentCommands(value, problems);
     } else if (key === "default-agent") {
-      if (isStartAgent(value)) config.defaultAgent = value;
-      else
-        problems.push(
-          `default-agent must be ${START_AGENTS.join(", ")}, not ${JSON.stringify(value)}`,
-        );
+      // Checked against the profiles below, which may come later in the file.
+      config.defaultAgent = value;
     } else if (key === "agent-models") {
       config.agentModels = parseAgentModels(value, problems);
     } else if (key === "labels") {
       config.labels = parseLabels(value, problems);
+    } else if (key === "machines") {
+      config.machines = parseMachines(value, problems);
+    } else if (key === "profiles") {
+      config.profiles = parseProfiles(value, problems);
+    } else if (key === "resume-after-restart") {
+      if (typeof value === "boolean") config.resumeAfterRestart = value;
+      else problems.push("resume-after-restart must be true or false");
     } else {
       problems.push(`unknown key ${JSON.stringify(key)}`);
     }
   }
+  const defaultAgent: unknown = config.defaultAgent;
+  if (
+    typeof defaultAgent !== "string" ||
+    !Object.hasOwn(config.profiles, defaultAgent)
+  )
+    problems.push(
+      `default-agent must name a profile: ${Object.keys(config.profiles).join(", ")}, not ${JSON.stringify(config.defaultAgent)}`,
+    );
   if (problems.length) throw new Error(problems.join("; "));
   return config;
 }
@@ -645,6 +716,145 @@ function parseAgentCommands(
   return commands;
 }
 
+/**
+ * The machines section: a list that replaces the default's. Each machine has
+ * a label, an SSH target, and a session. The label names the machine in the
+ * pages and the API, as `<label>:<agent ID>`, so it is one plain word.
+ */
+function parseMachines(value: unknown, problems: string[]): MachineConfig[] {
+  if (value === null) return [];
+  if (!Array.isArray(value)) {
+    problems.push(
+      "machines must be a list, such as [{label: agent-1, ssh: agent-1, session: main}], or []",
+    );
+    return [];
+  }
+  const machines: MachineConfig[] = [];
+  value.forEach((machine, i) => {
+    const where = `machines[${i}]`;
+    if (
+      machine === null ||
+      typeof machine !== "object" ||
+      Array.isArray(machine)
+    ) {
+      problems.push(`${where} must hold label, ssh, and session`);
+      return;
+    }
+    const { label, ssh, session, ...rest } = machine as Record<string, unknown>;
+    const unknown = Object.keys(rest)[0];
+    if (unknown !== undefined) {
+      problems.push(`unknown key "${where}.${unknown}"`);
+    } else if (
+      typeof label !== "string" ||
+      !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(label) ||
+      label === "local"
+    ) {
+      problems.push(
+        `${where}.label must be one word of letters, digits, ".", "_", and "-", but not local, such as agent-1`,
+      );
+    } else if (machines.some((m) => m.label === label)) {
+      problems.push(`${where}.label ${label} names two machines`);
+    } else if (typeof ssh !== "string" || !/^[^-\s]\S*$/.test(ssh)) {
+      // A target that starts with "-" would be an option of ssh.
+      problems.push(`${where}.ssh must be an SSH target, such as agent-1`);
+    } else if (typeof session !== "string") {
+      problems.push(`${where}.session must be a session name, such as main`);
+    } else {
+      try {
+        checkName("session name", session);
+        machines.push({ label, ssh, session });
+      } catch (err) {
+        problems.push(`${where}.session: ${(err as Error).message}`);
+      }
+    }
+  });
+  return machines;
+}
+
+/**
+ * The profiles section. A profile replaces the default of its name, and the
+ * others stay. A key that a profile leaves out takes the value of the
+ * default profile of its harness, which a new profile must name.
+ */
+function parseProfiles(value: unknown, problems: string[]): Config["profiles"] {
+  const profiles = { ...DEFAULT_CONFIG.profiles };
+  if (value === null) return profiles;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    problems.push(
+      "profiles must map names to profiles, such as claude-work: {harness: claude}",
+    );
+    return profiles;
+  }
+  for (const [name, fields] of Object.entries(value)) {
+    const where = `profiles.${name}`;
+    if (!/^\S+$/.test(name)) {
+      problems.push(
+        `the profile name ${JSON.stringify(name)} must be one word`,
+      );
+      continue;
+    }
+    if (
+      fields === null ||
+      typeof fields !== "object" ||
+      Array.isArray(fields)
+    ) {
+      problems.push(`${where} must hold keys, such as harness: claude`);
+      continue;
+    }
+    const given = fields as Record<string, unknown>;
+    const harness = given.harness ?? profiles[name]?.harness;
+    if (!AGENT_HARNESSES.includes(harness as AgentHarness)) {
+      problems.push(
+        `${where}.harness must be ${AGENT_HARNESSES.join(", ")}, not ${JSON.stringify(harness)}`,
+      );
+      continue;
+    }
+    // The fake harness of the tests has no default profile.
+    const profile: ProfileConfig = {
+      command: "",
+      args: [],
+      env: {},
+      permissionMode: null,
+      ...DEFAULT_CONFIG.profiles[harness as string],
+      harness: harness as AgentHarness,
+    };
+    for (const [key, v] of Object.entries(given)) {
+      if (key === "harness") continue;
+      if (key === "command") {
+        if (typeof v === "string" && /^\S+$/.test(v)) profile.command = v;
+        else problems.push(`${where}.command must be one word, such as claude`);
+      } else if (key === "args") {
+        if (Array.isArray(v) && v.every((word) => typeof word === "string"))
+          profile.args = v;
+        else
+          problems.push(
+            `${where}.args must be a list of words, such as [--verbose], or []`,
+          );
+      } else if (key === "env") {
+        const vars = v !== null && typeof v === "object" && !Array.isArray(v);
+        if (vars && Object.values(v).every((text) => typeof text === "string"))
+          profile.env = v as Record<string, string>;
+        else
+          problems.push(
+            `${where}.env must map variables to text, such as {CLAUDE_CONFIG_DIR: ~/.claude-work}, or {}`,
+          );
+      } else if (key === "permission-mode") {
+        if (v === null || (typeof v === "string" && /^\S+$/.test(v)))
+          profile.permissionMode = v;
+        else
+          problems.push(
+            `${where}.permission-mode must be one word, such as bypassPermissions, or null`,
+          );
+      } else {
+        problems.push(`unknown key "${where}.${key}"`);
+      }
+    }
+    if (!profile.command) problems.push(`${where} needs a command`);
+    profiles[name] = profile;
+  }
+  return profiles;
+}
+
 const START_AGENTS = Object.keys(DEFAULT_CONFIG.agentCommands);
 
 function isStartAgent(value: unknown): value is StartAgent {
@@ -786,6 +996,19 @@ function parseCommands(
 }
 
 /**
+ * The file's config. A missing file means the defaults. Throws for a file
+ * that cannot be read or fails the checks.
+ */
+export function readConfig(file: string): Config {
+  try {
+    return parseConfig(readFileSync(file, "utf8"));
+  } catch (err) {
+    if ((err as { code?: string }).code === "ENOENT") return DEFAULT_CONFIG;
+    throw err;
+  }
+}
+
+/**
  * Calls `apply` with the file's config now and after each change. A missing
  * file means the defaults. A file that cannot be read or fails the checks
  * keeps the last good config, and `apply` gets the error too. Returns a
@@ -802,14 +1025,9 @@ export function watchConfig(
   let last = DEFAULT_CONFIG;
   const load = () => {
     try {
-      last = parseConfig(readFileSync(file, "utf8"));
+      last = readConfig(file);
       apply(last, null);
     } catch (err) {
-      if ((err as { code?: string }).code === "ENOENT") {
-        last = DEFAULT_CONFIG;
-        apply(last, null);
-        return;
-      }
       const error = `${file}: ${err instanceof Error ? err.message : err}`;
       console.error(error);
       apply(last, error);

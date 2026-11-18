@@ -5,11 +5,12 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { COMMANDS, runCli, USAGE } from "./cli.ts";
-import { errorMessage } from "./herdr/client.ts";
-import { localTarget, savedMachineTargets } from "./herdr/targets.ts";
+import { errorMessage, type Target } from "./herdr/client.ts";
+import { localTarget, sshPrefix } from "./herdr/targets.ts";
 import { machineCommand } from "./runner/commands.ts";
 import { runCommand } from "./runner/runner.ts";
 import type { Tailnet } from "./server/checks.ts";
+import { readConfig } from "./server/config.ts";
 import { startDashboard } from "./server/server.ts";
 
 const args = process.argv.slice(2);
@@ -66,11 +67,21 @@ if (tailnetHost || tailnetUser) {
   tailnet = { host: tailnetHost, user: tailnetUser };
 }
 
-// A broken machine list must not take this machine's agents down with it.
-const machines = await savedMachineTargets().catch((err) => {
-  console.error(`following only this machine: ${errorMessage(err)}`);
-  return [];
-});
+// The machines of config.yaml, read once: a change needs a restart. A broken
+// config must not take this machine's agents down with it.
+let machines: Target[] = [];
+try {
+  machines = readConfig(configFile).machines.map((m) => ({
+    id: m.label,
+    label: m.label,
+    session: m.session,
+    ssh: sshPrefix(m.ssh),
+  }));
+} catch (err) {
+  console.error(
+    `${configFile}: ${errorMessage(err)}; following only this machine`,
+  );
+}
 const targets = [localTarget(session), ...machines];
 const dashboard = await startDashboard({
   targets,
