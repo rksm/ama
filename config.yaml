@@ -317,7 +317,9 @@ keys:
     search: [/, C-s]
     recently-closed: []
     help: ["?"]
+    prefix-argument: [C-u]
     palette: [M-x]
+    resume-list: [s-R]
     cancel: [C-g, ESC]
     new-tab: [s-t]
     close-window: [C-x k]
@@ -426,7 +428,6 @@ keys:
     group-by: [t g]
     sort-by: [t o]
     reset-filters: []
-    prefix-argument: [C-u]
     next-agent: [M-n]
     previous-agent: [M-p]
   # An agent's conversation page, also a closed agent's at /closed/<id> and a subagent's.

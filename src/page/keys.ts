@@ -121,7 +121,7 @@ export type Commands<T extends Table> = T[number]["commands"][number]["name"];
 /**
  * The commands that keyboard.ts runs on every page. A table binds their keys
  * by holding HELP and EVERYWHERE. A table that holds a "prefix-argument"
- * command, as the overview's does, has C-u.
+ * command, as each page's does in its list, has C-u.
  */
 export type SharedCommand =
   | "help"
@@ -135,11 +135,24 @@ export const HELP = {
   keys: ["?"],
 } as const;
 
+/** C-u on a page where only resume-list takes it: the next resume-list picks a list. */
+const PREFIX_ARGUMENT = {
+  name: "prefix-argument",
+  label: "Prefix argument: the next resume-list picks a list",
+  keys: ["C-u"],
+} as const;
+
 export const EVERYWHERE = {
   title: "Everywhere, also in text fields",
   context: "everywhere",
   commands: [
     { name: "palette", label: "Command palette", keys: ["M-x"] },
+    {
+      name: "resume-list",
+      label:
+        "Open the palette's last list again, with its typed words and entry, or after C-u pick a recent list",
+      keys: ["s-R"],
+    },
     {
       name: "cancel",
       label:
@@ -836,7 +849,8 @@ export const OVERVIEW = [
       HELP,
       {
         name: "prefix-argument",
-        label: "Prefix argument: the next refresh forces, the next chip solos",
+        label:
+          "Prefix argument: the next refresh forces, the next chip solos, the next resume-list picks a list",
         keys: ["C-u"],
       },
     ],
@@ -1025,7 +1039,11 @@ export const CONVERSATION = [
       CLOSE_AND_CLEANUP,
     ],
   },
-  { title: "Help", context: "list", commands: [HELP] },
+  {
+    title: "Help and control",
+    context: "list",
+    commands: [HELP, PREFIX_ARGUMENT],
+  },
   EVERYWHERE,
   QUESTION,
   {
@@ -1133,6 +1151,7 @@ export const CLOSED = [
       { name: "search", label: "Go to the search field", keys: ["/", "C-s"] },
       { name: "overview", label: "Back to the overview", keys: ["q"] },
       HELP,
+      PREFIX_ARGUMENT,
     ],
   },
   EVERYWHERE,

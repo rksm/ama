@@ -103,7 +103,7 @@ export function editLabels(
         show(i);
       },
     }));
-    openPalette(entries, title, start, undefined, create);
+    openPalette(entries, title, { start, forTyped: create });
   };
   const create = (typed: string): PaletteEntry | undefined => {
     const { name, error } = typedLabel(typed);
@@ -148,7 +148,7 @@ export function renameLabel(
         },
       };
     };
-    openPalette([], `New name for ${from}`, 0, undefined, rename);
+    openPalette([], `New name for ${from}`, { forTyped: rename });
   });
 }
 

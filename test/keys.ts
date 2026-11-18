@@ -396,6 +396,55 @@ test("M-x opens the palette, words filter it, RET runs an entry, PgDn and PgUp p
   expect(await isOpen("palette")).toBe(false);
 });
 
+test("s-R opens the last list of M-x or M-j again with its typed words and entry, and C-u s-R picks one of them", async () => {
+  const labels = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#palette-list .label")].map((l) => l.firstChild.textContent)`,
+    );
+  const activeLabel = () =>
+    js<string | null>(
+      `document.querySelector('#palette-list li[aria-selected="true"] .label')?.firstChild.textContent ?? null`,
+    );
+  const field = () =>
+    js<string[]>(
+      `[document.getElementById("palette-input").value, document.getElementById("palette-input").placeholder]`,
+    );
+  await press("s-R");
+  expect(await isOpen("palette")).toBe(false);
+  expect(await text("#echo")).toBe("No list to resume");
+
+  await press("M-x");
+  await type("group");
+  const at = (await labels()).indexOf("Group by status");
+  expect(at).toBeGreaterThan(0);
+  for (let i = 0; i < at; i++) await press("C-n");
+  await press("RET");
+  expect(await isOpen("palette")).toBe(false);
+  await press("s-R");
+  expect(await isOpen("palette")).toBe(true);
+  expect(await field()).toEqual(["group", "M-x"]);
+  expect(await activeLabel()).toBe("Group by status");
+  await press("C-g");
+
+  await press("M-j");
+  await press("M->");
+  const last = await activeLabel();
+  await press("RET");
+  await press("s-R");
+  expect(await field()).toEqual(["", "Jump to a workspace or an agent"]);
+  expect(await activeLabel()).toBe(last);
+  await press("C-g");
+
+  // The latest list first.
+  await press("C-u s-R");
+  expect(await labels()).toEqual(["Jump to a workspace or an agent", "M-x"]);
+  await press("C-n");
+  await press("RET");
+  expect(await field()).toEqual(["group", "M-x"]);
+  expect(await activeLabel()).toBe("Group by status");
+  await press("C-g");
+});
+
 test("on a touch screen, a button opens the palette, and fields have 16 px text, so iOS does not zoom into them", async () => {
   const shown = () =>
     js<boolean>(

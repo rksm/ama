@@ -36,6 +36,7 @@ import {
   paletteDialog,
   paletteKey,
   paletteTable,
+  resumeList,
 } from "./palette.ts";
 import { savedEmacsSelection, savedLinksOnDesktop } from "./start.ts";
 
@@ -150,7 +151,7 @@ function renameTab(): void {
   const placeholder = current
     ? `Name the tab (now ${current})`
     : "Name the tab";
-  openPalette([], placeholder, 0, undefined, named);
+  openPalette([], placeholder, { forTyped: named });
 }
 
 /**
@@ -177,20 +178,25 @@ async function editSnippets(): Promise<void> {
     detail: s.key ?? undefined,
     file: s.file,
   }));
-  openActions(entries, "Edit a snippet", [
-    {
-      label: "Open in $EDITOR",
-      run: (chosen) => {
-        const names = chosen.map((e) => e.label).join(", ");
-        void openOnServer(
-          "/api/snippets/edit",
-          { files: chosen.map((e) => e.file) },
-          names,
-          `Opened ${names} in the editor`,
-        );
+  openActions(
+    entries,
+    "Edit a snippet",
+    [
+      {
+        label: "Open in $EDITOR",
+        run: (chosen) => {
+          const names = chosen.map((e) => e.label).join(", ");
+          void openOnServer(
+            "/api/snippets/edit",
+            { files: chosen.map((e) => e.file) },
+            names,
+            `Opened ${names} in the editor`,
+          );
+        },
       },
-    },
-  ]);
+    ],
+    { resume: () => void editSnippets() },
+  );
 }
 
 /**
@@ -246,26 +252,32 @@ export function openLinks(
   if (!first) echo(none);
   else if (!more.length) first.open();
   else
-    openActions(entries, "Open a link or a file", [
-      {
-        label: "Open",
-        run: (chosen) => {
-          for (const entry of chosen) entry.open();
+    openActions(
+      entries,
+      "Open a link or a file",
+      [
+        {
+          label: "Open",
+          run: (chosen) => {
+            for (const entry of chosen) entry.open();
+          },
         },
-      },
-      {
-        label: "Open in the browser",
-        command: "open-in-browser",
-        run: (chosen) => {
-          for (const entry of chosen) entry.browse();
+        {
+          label: "Open in the browser",
+          command: "open-in-browser",
+          run: (chosen) => {
+            for (const entry of chosen) entry.browse();
+          },
         },
-      },
-      {
-        label: "Copy",
-        command: "copy-entry",
-        run: (chosen) => void copyText(chosen.map((e) => e.text).join("\n")),
-      },
-    ]);
+        {
+          label: "Copy",
+          command: "copy-entry",
+          run: (chosen) => void copyText(chosen.map((e) => e.text).join("\n")),
+        },
+      ],
+      // The same links and files, also after the selection moved, as Helm resumes.
+      { resume: () => openLinks(links, files, cwd, machine, none) },
+    );
 }
 
 /** Copies links or paths, one per line, and says so in the echo area. */
@@ -1123,7 +1135,7 @@ async function yankPop(field: TextField): Promise<void> {
       },
     })),
     "Yank from the kill ring",
-    ring.at,
+    { start: ring.at },
   );
 }
 
@@ -1773,9 +1785,15 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
   /** The last key in a text field, which may start a chord. */
   let lastKey: FirstKey | undefined;
 
+  // Resumed, M-x lists the commands and settings anew, with their state now.
+  const commandPalette = (): void =>
+    openPalette(paletteEntries(), "M-x", { resume: commandPalette });
   const shared: Record<SharedCommand, (arg: boolean) => void> = {
     help: () => showHelp([...table, ...paletteTable()], page.helpNote),
-    palette: () => openPalette(paletteEntries(), "M-x"),
+    palette: commandPalette,
+    "resume-list": (pick) => {
+      if (!resumeList(pick)) echo("No list to resume");
+    },
     cancel: () => {
       // A search field with text empties first and keeps the focus. The
       // delete goes through execCommand, as the editing commands do, so it
