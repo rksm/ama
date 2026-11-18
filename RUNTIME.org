@@ -383,6 +383,8 @@ Checked on 2026-11-18 on storm, and by SSH on agent-1.
   - Nix counts a process's executable and mapped files as roots. So it refuses to delete a running compiled runner's store path, and a garbage collection keeps it. A script that an interpreter loaded from the store has no such root.
   - The real user manager re-executed three times that day, twice for a NixOS switch. Transient units from before kept running.
   - During an exit of a scratch user manager, ~systemctl --user is-system-running~ printed ~stopping~. During a plain stop of one unit, it printed ~running~.
+- ~systemctl --user is-active~ prints ~inactive~, with exit code 4, for a unit that does not exist (S1.6, 2026-11-18).
+- ~systemctl --user kill --kill-whom=main --signal=TERM~ reaches the runner alone. A runner stopped with ~SIGSTOP~ took no ~SIGTERM~, and its restart went on after 5 s with a kill of the unit (S1.6, 2026-11-18).
 - ~main~ got 144 commits in the week before 2026-11-18. 29 of them changed the server files that this branch replaces.
 
 ** A harness that dies in a turn
@@ -414,6 +416,7 @@ Checked on 2026-11-18 with Bun 1.4.2 while S1.3 was built.
 
 - A server of =node:net= ends a connection as soon as the client ends its side, before the answer, unless it starts with ~allowHalfOpen: true~. A client such as ~socat~, or a CLI that ends its stdin, then gets no answer.
 - ~for await (const line of console)~ can give an empty line when stdin ends.
+- In a compiled executable, ~import.meta.path~ starts with =/$bunfs/=, and ~process.execPath~ is the executable's own path. Under ~bun main.ts~, ~process.execPath~ is Bun. So a unit runs the compiled ~ama~ alone, and a checkout's code as Bun with =main.ts= (S1.6, 2026-11-18).
 
 ** Not checked yet
 
@@ -722,7 +725,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
 - New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
 
-* Steps [14/69]
+* Steps [15/69]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -825,7 +828,7 @@ Each experiment runs in a scratch folder with copied configs and its own session
 - [X] See what it does with an =.envrc= that is not allowed, and how the runner can tell.
 - [X] Check that a variable of the profile wins over the same one of the =.envrc=.
 
-** Phase 1: the machine layer, with the fake harness [5/8]
+** Phase 1: the machine layer, with the fake harness [6/8]
 
 After this phase, ~ama agent~ runs fake agents that survive everything an agent must survive.
 
@@ -880,17 +883,17 @@ After this phase, ~ama agent~ runs fake agents that survive everything an agent 
 - [X] Request IDs in the record: a repeat after a runner's restart, and the refusal of an old request and of an unknown field.
 - [X] Tests that kill the runner before and after it took a prompt, and before and after the harness took it.
 
-*** TODO S1.6 The machine commands [0/6]
+*** DONE S1.6 The machine commands [6/6]
 - Needs: S1.5
-- Who:
-- Result:
+- Who: Claude worker cl-s16, 2026-11-18
+- Result: the commit "Add the machine commands ama agent and ama workspace". =src/runner/commands.ts= holds the commands, and =units.ts= the unit and the rule of who lives, which the runner's check of a held conversation now uses too. A start writes =start.json=, runs ~systemd-run --user --collect~ with the folder and ~AMA_STATE_DIR~ and ~AMA_RUNTIME_DIR~, and waits until the harness leaves ~starting~. ~--profile claude|codex|pi~ takes a default profile, and ~--profile -~ the whole profile as JSON on stdin, so no key shows in ~ps~. A resume hands its profile to the runner in =resume.json=, which the runner takes into the record and deletes. A restart sends ~SIGTERM~ to the runner alone and kills the unit after 5 s. A printed record, and the runner's ~get~, keep the names of the profile's variables but not their values. ~just units~ (=test/units.ts=) runs the commands with real units. ~--continue~ and ~--fork~ know only the conversation's ID, so its config folder stays empty until an adapter names it. The default profiles have no permission mode, since a machine without =config.yaml= knows none.
 - Features: F10, F14, F17, F18, F22, F26, F60, F61, F75, F80
-- [ ] ~ama agent start~ through ~systemd-run --user --collect~, with the folder and the variables as options, an ID from the caller, and a second start of the same ID.
-- [ ] ~ama agent call~, ~prompt~, ~stop~, ~answer~, ~close~, ~wait~, ~log~.
-- [ ] ~ama agent resume~, which kills an old unit that still stops, and ~restart~, which also ends a runner that hangs.
-- [ ] ~ama agent forget~.
-- [ ] ~ama workspace create~, ~rename~, ~move~.
-- [ ] ~AMA_AGENT~, ~AMA_SESSION~, and ~AMA_WORKSPACE~ in the agent's environment, and the parent from ~AMA_AGENT~.
+- [X] ~ama agent start~ through ~systemd-run --user --collect~, with the folder and the variables as options, an ID from the caller, and a second start of the same ID.
+- [X] ~ama agent call~, ~prompt~, ~stop~, ~answer~, ~close~, ~wait~, ~log~.
+- [X] ~ama agent resume~, which kills an old unit that still stops, and ~restart~, which also ends a runner that hangs.
+- [X] ~ama agent forget~.
+- [X] ~ama workspace create~, ~rename~, ~move~.
+- [X] ~AMA_AGENT~, ~AMA_SESSION~, and ~AMA_WORKSPACE~ in the agent's environment, and the parent from ~AMA_AGENT~.
 
 *** TODO S1.7 The watch [0/4]
 - Needs: S1.6

@@ -1,0 +1,286 @@
+// The machine commands with real systemd user units and the fake harness.
+// Run it with `just units`. Its name keeps it out of `just test`, since
+// `nix flake check` runs without systemd.
+//
+// Each test has its own session, state folder, and runtime folder. Each
+// agent's ID is ama-test-<pid>-<n>, so its unit's name is unique to this run,
+// and the test kills exactly the units that it started, also when it fails.
+
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FAKE_HARNESS } from "../src/runner/fake.ts";
+import { agentDir, sessionPaths, socketFile } from "../src/runner/paths.ts";
+import { type AgentRecord, readRecord } from "../src/runner/record.ts";
+
+const MAIN = new URL("../src/main.ts", import.meta.url).pathname;
+
+type Env = Record<string, string>;
+
+let root: string;
+let folder: string;
+let env: Env;
+let count = 0;
+/** The IDs of the agents that this run started, whose units it kills. */
+const started: string[] = [];
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "ama-units-"));
+  folder = join(root, "folder");
+  await mkdir(folder);
+  // The caller's own agent variables would make a parent or pick a session.
+  const own = Object.entries(process.env).filter(
+    ([key]) => !/^(AMA_|HERDR_)/.test(key),
+  );
+  env = {
+    ...(Object.fromEntries(own) as Env),
+    AMA_STATE_DIR: join(root, "state"),
+    AMA_RUNTIME_DIR: join(root, "run"),
+    AMA_SESSION: name(),
+  };
+  await ama([
+    "workspace",
+    "create",
+    "--id",
+    "w1",
+    "--name",
+    "w",
+    "--folder",
+    folder,
+  ]);
+});
+afterEach(async () => {
+  for (const id of started.splice(0)) {
+    await systemctl(["kill", "--signal=KILL", unit(id)]);
+  }
+  await rm(root, { recursive: true });
+});
+
+const name = () => `ama-test-${process.pid}-${++count}`;
+const unit = (id: string) => `ama-agent-${id}.service`;
+
+async function systemctl(args: string[]): Promise<string> {
+  const child = Bun.spawn(["systemctl", "--user", ...args], {
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+  return (await new Response(child.stdout).text()).trim();
+}
+
+async function ama(args: string[], stdin = "", extra: Env = {}) {
+  const child = Bun.spawn([process.execPath, MAIN, ...args], {
+    env: { ...env, ...extra },
+    stdin: new TextEncoder().encode(stdin),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  return { code, stdout, stderr, json: () => JSON.parse(stdout) };
+}
+
+const fake = (vars: Env = {}) => ({
+  harness: "fake",
+  name: "fake",
+  command: process.execPath,
+  args: [FAKE_HARNESS],
+  env: vars,
+});
+
+/**
+ * A fake that leaves a process behind which ignores SIGTERM, so that its
+ * unit stops for 90 s after the runner ends (E5).
+ */
+const leaving = {
+  ...fake(),
+  command: "sh",
+  args: [
+    "-c",
+    `(trap "" TERM; exec sleep 600 </dev/null >/dev/null 2>&1) & exec "$0" "$@"`,
+    process.execPath,
+    FAKE_HARNESS,
+  ],
+};
+
+/** Starts a fake agent as a unit and returns its record. */
+async function start(
+  options: { profile?: object; args?: string[]; extra?: Env } = {},
+): Promise<AgentRecord> {
+  const id = name();
+  started.push(id);
+  const result = await ama(
+    [
+      "agent",
+      "start",
+      "--id",
+      id,
+      "--profile",
+      "-",
+      "--folder",
+      folder,
+      "--workspace",
+      "w1",
+      ...(options.args ?? []),
+    ],
+    JSON.stringify(options.profile ?? fake()),
+    options.extra,
+  );
+  if (result.code !== 0) throw new Error(`start failed: ${result.stderr}`);
+  return result.json();
+}
+
+const recordOf = async (id: string) =>
+  readRecord(agentDir(sessionPaths(env.AMA_SESSION as string, env), id));
+
+/** The variables of the agent's fake harness, from the processes of its unit. */
+async function harnessEnv(id: string): Promise<Env> {
+  const group = await systemctl([
+    "show",
+    "-p",
+    "ControlGroup",
+    "--value",
+    unit(id),
+  ]);
+  const pids = (
+    await readFile(`/sys/fs/cgroup${group}/cgroup.procs`, "utf8")
+  ).split("\n");
+  for (const pid of pids.filter(Boolean)) {
+    const cmdline = await readFile(`/proc/${pid}/cmdline`, "utf8");
+    if (!cmdline.includes(FAKE_HARNESS)) continue;
+    const environ = await readFile(`/proc/${pid}/environ`, "utf8");
+    return Object.fromEntries(
+      environ
+        .split("\0")
+        .filter(Boolean)
+        .map((line) => {
+          const i = line.indexOf("=");
+          return [line.slice(0, i), line.slice(i + 1)];
+        }),
+    );
+  }
+  throw new Error(`no fake harness in ${unit(id)}`);
+}
+
+test("an agent runs in its own unit, with its variables and its parent", async () => {
+  const first = await start();
+  expect(first).toMatchObject({ activity: "idle", parent: null, closed: null });
+  expect(await systemctl(["is-active", unit(first.id)])).toBe("active");
+  expect(await harnessEnv(first.id)).toMatchObject({
+    AMA_AGENT: first.id,
+    AMA_SESSION: env.AMA_SESSION,
+    AMA_WORKSPACE: "w1",
+  });
+
+  // A start that is tried again finds the agent and starts no second runner.
+  const again = await ama([
+    "agent",
+    "start",
+    "--id",
+    first.id,
+    "--profile",
+    "claude",
+    "--folder",
+    folder,
+  ]);
+  expect(again.json().run.pid).toBe(first.run?.pid);
+
+  // An agent's own start, as its variables give it, names it as the parent.
+  const child = await start({
+    args: ["--workspace", ""],
+    extra: { AMA_AGENT: first.id, AMA_WORKSPACE: "w1" },
+  });
+  expect(child.parent).toBe(first.id);
+
+  expect((await ama(["agent", "prompt", first.id, "work 300"])).code).toBe(0);
+  expect((await ama(["agent", "wait", first.id])).json().turns).toBe(1);
+  expect((await ama(["agent", "close", first.id])).code).toBe(0);
+  expect((await ama(["agent", "wait", first.id])).json().closed.by).toBe(
+    "request",
+  );
+});
+
+test("a resume ends an old unit that still stops, and takes a new profile", async () => {
+  const agent = await start({ profile: leaving });
+  await ama(["agent", "close", agent.id]);
+  for (
+    let i = 0;
+    (await systemctl(["is-active", unit(agent.id)])) !== "deactivating";
+    i++
+  ) {
+    if (i > 100) throw new Error("the unit did not stay to stop its leftover");
+    await Bun.sleep(20);
+  }
+
+  const before = Date.now();
+  const resumed = await ama(
+    ["agent", "resume", agent.id, "--profile", "-"],
+    JSON.stringify(fake({ NEW: "1" })),
+  );
+  expect(resumed.code).toBe(0);
+  expect(Date.now() - before).toBeLessThan(20_000);
+  expect(resumed.json()).toMatchObject({
+    activity: "idle",
+    closed: null,
+    profile: { env: { NEW: "" } },
+  });
+  expect(resumed.json().run.pid).not.toBe(agent.run?.pid);
+  expect((await recordOf(agent.id))?.profile.env).toEqual({ NEW: "1" });
+
+  // An open agent resumes no second time.
+  expect((await ama(["agent", "resume", agent.id])).stderr).toContain("runs");
+  // A profile of another harness cannot resume it.
+  await ama(["agent", "close", agent.id]);
+  expect(
+    (await ama(["agent", "resume", agent.id, "--profile", "claude"])).code,
+  ).toBe(2);
+  expect((await ama(["agent", "forget", agent.id])).code).toBe(0);
+  expect(await recordOf(agent.id)).toBeNull();
+});
+
+test("a restart moves a running agent and one whose runner hangs", async () => {
+  const agent = await start();
+  const restarted = await ama(["agent", "restart", agent.id]);
+  expect(restarted.json()).toMatchObject({ activity: "idle", closed: null });
+  const pid = restarted.json().run.pid;
+  expect(pid).not.toBe(agent.run?.pid);
+  expect((await ama(["agent", "log", agent.id])).stdout).toContain(
+    "closed by signal",
+  );
+
+  process.kill(pid, "SIGSTOP");
+  const hung = await ama(["agent", "restart", agent.id]);
+  expect(hung.json()).toMatchObject({ activity: "idle", closed: null });
+  expect(hung.json().run.pid).not.toBe(pid);
+}, 30_000);
+
+test("a conversation stays held while the holder's unit runs, also without its socket", async () => {
+  const holder = await start();
+  const conversation = holder.conversation?.value as string;
+  // A busy runner with a full backlog refuses connections as a missing socket does.
+  await rm(socketFile(sessionPaths(env.AMA_SESSION as string, env), holder.id));
+  const other = name();
+  started.push(other);
+  const result = await ama(
+    [
+      "agent",
+      "start",
+      "--id",
+      other,
+      "--profile",
+      "-",
+      "--folder",
+      folder,
+      "--workspace",
+      "w1",
+      "--continue",
+      conversation,
+    ],
+    JSON.stringify(fake()),
+  );
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain(`holds the conversation ${conversation}`);
+});
