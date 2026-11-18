@@ -930,6 +930,19 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   expect(await value()).toBe("onethree");
   await press("C-y");
   await untilValue("onecthree");
+  // s-D puts a copy of the line below it, with the cursor at the same
+  // column, and a copy of the selected text before that text, with the
+  // cursor between the two.
+  await press("C-x h");
+  await js(`document.execCommand("insertText", false, "ab\\ncd\\nef")`);
+  await js(`document.querySelector("${PROMPT}").setSelectionRange(4, 4)`);
+  await press("s-D");
+  expect(await value()).toBe("ab\ncd\ncd\nef");
+  expect(await selection()).toEqual([7, 7]);
+  await js(`document.querySelector("${PROMPT}").setSelectionRange(0, 2)`);
+  await press("s-D");
+  expect(await value()).toBe("abab\ncd\ncd\nef");
+  expect(await selection()).toEqual([2, 2]);
   // TAB nests a numbered item under the one above it, as its first, and
   // S-TAB moves it back out. The box keeps the focus.
   await press("C-x h");
