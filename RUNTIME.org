@@ -711,6 +711,7 @@ The harness process gets no ~HERDR_*~, ~CLAUDECODE~, or ~CLAUDE_CODE_*~ variable
 - A workspace file stays when its last agent closes. The overview lists a workspace while it has an open agent. A resumed agent comes back into its workspace.
 - A resumed agent does not send its old queue. The page offers those prompts for the prompt box.
 - A reboot closes an agent in one of two ways: its runner wrote ~shutdown~, or it died and its ~run~ names an older boot. The palette's "Resume all that the restart closed" runs ~ama agent resume-after-boot~ on each machine. With =config.yaml='s ~resume-after-restart~ on, the dashboard runs it by itself, and the marker file lets only the first run of a boot resume anything.
+- The marker file of a boot names the boot whose agents it resumes: the newest one among the records that a reboot closed. Every run of the boot resumes only those. So an agent of an older reboot that Robert left closed stays closed.
 
 ** Versions
 
@@ -748,7 +749,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
 - New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
 
-* Steps [46/69]
+* Steps [48/69]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -1215,7 +1216,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] Each feature once with a real Pi in a scratch folder.
 - [X] Pi's column of the new matrix, with the version.
 
-** Phase 6: the rest of the features [1/9]
+** Phase 6: the rest of the features [3/9]
 
 *** TODO S6.1 Fork, resume, rewind, and edit on the page [0/6]
 - Needs: S3.4, S2.6, S4.5, S5.4
@@ -1254,15 +1255,15 @@ This phase runs with the fake harness, so it needs no adapter.
 - [ ] The adapters of Claude and Codex make such requests, and the form shows and checks the fields.
 - [ ] Until this step is done, both adapters decline a form, with a note.
 
-*** TODO S6.5 A reboot [0/4]
+*** DONE S6.5 A reboot [4/4]
 - Needs: S3.9
-- Who:
-- Result:
+- Who: Claude worker cl-s65, 2026-11-18
+- Result: 780d1f0, 172e0d6, 14360f1. ~ama agent resume-after-boot~ resumes the agents that the last reboot closed and that are still closed, each with the profile in its record. The first run of a boot makes the marker =boots/<boot ID>= and writes into it the boot whose agents this boot resumes, so an agent that Robert left closed after an earlier reboot stays closed. The palette's command runs it with ~--force~ on every machine, and ~resume-after-restart~ runs it at each connect. ~AMA_BOOT_ID~ fakes the boot for the tests.
 - Features: F92
-- [ ] The view shows "closed by the restart" for a record with ~shutdown~, or one that died in an older boot.
-- [ ] ~ama agent resume-after-boot~ with its marker file. Two runs at once resume each agent once.
-- [ ] The palette's "Resume all that the restart closed", and ~resume-after-restart~.
-- [ ] A test of an orderly stop and of a kill, with a faked boot ID.
+- [X] The view shows "closed by the restart" for a record with ~shutdown~, or one that died in an older boot.
+- [X] ~ama agent resume-after-boot~ with its marker file. Two runs at once resume each agent once.
+- [X] The palette's "Resume all that the restart closed", and ~resume-after-restart~.
+- [X] A test of an orderly stop and of a kill, with a faked boot ID.
 
 *** TODO S6.6 Other machines for real [0/3]
 - Needs: S3.2
@@ -1291,15 +1292,15 @@ This phase runs with the fake harness, so it needs no adapter.
 - [ ] The divider says what the harness will tell its model at a resume: Claude that the outcome is unknown, Codex and Pi only that the call had no result.
 - [ ] =src/conversation/codex.ts= shows a tool call without a result in a paginated rollout, as the Pi parser does.
 
-*** TODO S6.8 Versions [0/4]
+*** DONE S6.8 Versions [4/4]
 - Needs: S3.2
-- Who:
-- Result:
+- Who: Claude worker cl-s65, 2026-11-18
+- Result: 3970e77, 5937d9c. The watch names a record that it cannot read and goes on. The overview shows a machine's problems as a banner: "needs a deploy", and each such record. A row offers Restart when its record's ~proto~ is older than the dashboard's, not only after a failed request. =test/old-runner.ts= is an older runner for the tests.
 - Features: F91
-- [ ] A test with an older runner under a newer dashboard: reads work, an unknown request offers Restart, and Restart works.
-- [ ] A test with a newer record under an older ~ama~: the watch goes on.
-- [ ] The watch says which record it could not read, and the page shows it, instead of leaving the agent out without a word.
-- [ ] The row and the machine show what is too old.
+- [X] A test with an older runner under a newer dashboard: reads work, an unknown request offers Restart, and Restart works.
+- [X] A test with a newer record under an older ~ama~: the watch goes on.
+- [X] The watch says which record it could not read, and the page shows it, instead of leaving the agent out without a word.
+- [X] The row and the machine show what is too old.
 
 ** Phase 7: the cutover [1/9]
 
@@ -1447,6 +1448,7 @@ This phase runs with the fake harness, so it needs no adapter.
 
 * Log
 
+- [2026-11-18 Wed] :: The reboot handling and the version checks are done.
 - [2026-11-18 Wed] :: A fresh worker reviewed =src/runner/= and found two high and six medium bugs. All but one small finding are fixed, each with a test. The review is =docs/runtime/review-runner.org=.
 - [2026-11-18 Wed] :: The skills are rewritten on a branch of the skills repo, and the CLI for them is in.
 - [2026-11-18 Wed] :: The Claude adapter is done. All three adapters passed a live pass as real units.
