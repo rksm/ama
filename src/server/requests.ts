@@ -13,6 +13,9 @@
 // or its new workspace, with that workspace's name and folder. GET move
 // lists the machine's workspaces for the page's pick.
 //
+// A runner's agent has no terminal: the screen, keys, and focus routes
+// answer it with a refusal and call no Herdr.
+//
 // Restart stops the runner, also one that hangs, and resumes the agent with
 // the current code (resume.ts). The row offers it once the runner refused a
 // request as unknown, since it is older than the dashboard, or did not
@@ -52,6 +55,9 @@ const ACTIONS = new Set([
   "move",
 ]);
 
+/** The actions of an agent in a terminal of Herdr, which a runner's agent refuses. */
+const TERMINAL_ACTIONS = new Set(["screen", "keys", "focus"]);
+
 /**
  * Answers the route for a runner's agent, or returns null for an action
  * that no runner takes and for an agent of Herdr, which the Herdr routes
@@ -69,6 +75,12 @@ export async function runnerRoute(
 ): Promise<Response | null> {
   const found = findAgent(path, store, targets);
   const runner = found?.agent.herdr.runner;
+  if (found && runner && TERMINAL_ACTIONS.has(path.action)) {
+    return errorResponse(
+      409,
+      `a runner's agent has no terminal, so it has no ${path.action === "keys" ? "keys to send" : path.action === "focus" ? "tab to focus" : "screen to read"}`,
+    );
+  }
   if (!found || !runner || !ACTIONS.has(path.action)) return null;
   if (path.action === "close" && req.method === "GET") {
     const { herdr, summary } = found.agent;

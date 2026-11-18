@@ -1,7 +1,7 @@
 // The terminal block on the conversation page: the pane's text with its
 // colors. For an agent without a transcript to show, it holds the pane's
 // recent lines. For the others, the "Show terminal" switch shows the pane's
-// visible text.
+// visible text. A runner's agent has no pane, so the block stays empty.
 //
 // The block reads the pane again after each change of Herdr's state, and
 // polls while the agent works. Reads go one at a time, and none go while the
@@ -20,6 +20,8 @@ export interface TerminalState {
   status: string | null;
   /** The agent's machine is reached over SSH, so it polls less often. */
   remote: boolean;
+  /** The agent has a pane to read. A runner's agent has none. */
+  pane: boolean;
 }
 
 /** The switch's state, the same for all conversation pages. */
@@ -44,6 +46,7 @@ export function terminalBlock(
     transcript: undefined,
     status: null,
     remote: false,
+    pane: true,
   };
   /** What the block shows, or null when it shows nothing. */
   let source: Source | null = null;
@@ -57,8 +60,9 @@ export function terminalBlock(
   function update(next: TerminalState): void {
     const before = { source, status: state.status };
     state = next;
-    source =
-      state.transcript === false
+    source = !state.pane
+      ? null
+      : state.transcript === false
         ? "recent"
         : state.transcript && toggle.checked
           ? "visible"

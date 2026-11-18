@@ -690,7 +690,16 @@ function updateTerminal(): void {
     transcript,
     status: herdrStatus(),
     remote: agentMessage?.remote ?? false,
+    pane: hasTerminal(),
   });
+  // The label sets its own display, which would beat the hidden attribute.
+  const label = byId("show-terminal").closest("label");
+  if (label) label.style.display = hasTerminal() ? "" : "none";
+}
+
+/** The agent runs in a terminal of Herdr, as far as the page knows. A runner's agent does not. */
+function hasTerminal(): boolean {
+  return agentMessage?.agent?.terminal !== false;
 }
 
 // ---------------------------------------------------------------------------
@@ -1214,7 +1223,7 @@ function renderTop(): void {
       // The dashboard does not read this agent's transcript, so the
       // terminal block below shows the pane's recent lines. A closed agent
       // and a subagent have no pane.
-      readOnly
+      readOnly || !hasTerminal()
         ? "No transcript to show."
         : "No transcript to show. Below are the pane's recent lines.",
     );
@@ -1374,6 +1383,7 @@ function renderPanel(): void {
     agent?.question ?? null,
     agent?.herdr.agent,
     agent?.herdr.runner?.queue ?? [],
+    agent?.terminal ?? true,
   );
   document.body.toggleAttribute("data-rewind", canRewind());
   if (status !== null && focusPanel) {
@@ -2443,6 +2453,7 @@ const RUN: Run<typeof CONVERSATION> = {
     // A read-only page removes the switch (see openReadOnly).
     if (closedId !== null) echo("A closed agent has no terminal");
     else if (subagentId !== null) echo("A subagent has no terminal");
+    else if (!hasTerminal()) echo("A runner's agent has no terminal");
     else byId("show-terminal").click();
   },
 
@@ -2451,6 +2462,8 @@ const RUN: Run<typeof CONVERSATION> = {
   // As the overview's f does. A success leaves the notice alone.
   focus: async () => {
     if (closedId !== null) return echo("A closed agent has no pane");
+    if (!hasTerminal())
+      return echo("A runner's agent has no terminal to focus");
     const error = await act(machine, pane, "focus");
     if (error) notice(`Focus failed: ${error}`);
   },
