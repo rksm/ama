@@ -254,8 +254,7 @@ From the typings of =@anthropic-ai/claude-agent-sdk= 0.3.327 and the docs under 
 
 - The SDK starts a ~claude~ child with ~-p --input-format stream-json --output-format stream-json~ and talks JSON lines over stdio. =src/server/programs.ts= already speaks this mode to ask for the models.
 - ~query({prompt, options})~ with an async generator as ~prompt~ keeps one conversation open over many turns. The generator waits for the host's next message.
-- Options: ~cwd~, ~resume~, ~sessionId~ (the host picks the ID of a new conversation), ~forkSession~, ~resumeSessionAt~ with ~resumeDropsTurn~, ~model~, ~effort~, ~permissionMode~, ~allowDangerouslySkipPermissions~, which the mode ~bypassPermissions~ needs, ~canUseTool~, ~hooks~, ~onElicitation~, ~env~, ~pathToClaudeCodeExecutable~, ~spawnClaudeCodeProcess~ (the host starts the process itself), ~settingSources~, ~enableFileCheckpointing~, ~includePartialMessages~, ~promptSuggestions~, ~forwardSubagentText~.
-- The typings name ~dialogExpiry~, five minutes by default, and ~askUserQuestionTimeout~. Whether they end a request that an SDK host holds is not checked.
+- Options: ~cwd~, ~resume~, ~sessionId~ (the host picks the ID of a new conversation), ~forkSession~, ~resumeSessionAt~ with ~resumeDropsTurn~, ~model~, ~effort~, ~permissionMode~, ~allowDangerouslySkipPermissions~, ~canUseTool~, ~hooks~, ~onElicitation~, ~env~, ~pathToClaudeCodeExecutable~, ~spawnClaudeCodeProcess~ (the host starts the process itself), ~settingSources~, ~enableFileCheckpointing~, ~includePartialMessages~, ~promptSuggestions~, ~forwardSubagentText~.
 - A message sent during a turn carries ~priority~: ~next~ comes after the running tool calls, ~later~ after the turn, and ~now~ with ~origin: {kind: 'human'}~ in the same turn.
 - Methods on the running query: ~interrupt()~, ~setModel()~, ~setPermissionMode()~, ~applyFlagSettings({effortLevel})~, which changes the effort live, ~supportedModels()~, ~supportedCommands()~, ~rewindFiles(userMessageId)~, ~getContextUsage()~, ~backgroundTasks()~, ~stopTask()~, ~close()~.
 - Messages: ~assistant~, ~user~, ~result~ with ~usage~ and ~modelUsage~, ~system~ with ~init~ and the ~task_*~ kinds, ~stream_event~, ~rate_limit_event~, ~prompt_suggestion~. A sub-agent's messages name their ~parent_tool_use_id~.
@@ -279,6 +278,25 @@ From the typings of =@anthropic-ai/claude-agent-sdk= 0.3.327 and the docs under 
   - A task notification starts a turn by itself, with a ~result~ at its end. A message with ~priority: 'next'~ reaches the model in the running turn, after its tool calls.
   - ~claude --resume <id>~ in a terminal continues an SDK conversation under the same ID and file, and the SDK's ~resume~ then continues the terminal's. Claude's own ~/resume~ list hides a conversation whose lines say ~sdk-ts~.
   - Claude 2.1.327 offers its task tools to a Claude 5 model only with ~CLAUDE_CODE_ENABLE_TODO_TOOLS=1~, in the SDK and in the terminal alike. Robert's transcripts hold no ~TaskCreate~ since 2.1.318.
+- Checked on 2026-11-18 (E2, =docs/runtime/E2.org=, with the shapes of each request and answer in =docs/runtime/E2/=):
+  - ~AskUserQuestion~ and ~ExitPlanMode~ come through ~canUseTool~, also in the mode ~bypassPermissions~. Without ~canUseTool~, the session has neither tool and no plan mode at all.
+  - ~ExitPlanMode~ reaches the host only in plan mode, with the plan's text and its file. Its ~allow~ returns to the mode from before, or to the mode of a ~setMode~ in ~updatedPermissions~.
+  - "Chat about this" is an ~allow~ with empty answers and ~unanswered: 'replied_in_chat'~ for each question. Claude then asks in its reply and ends the turn.
+  - In the mode ~default~, allow, deny, deny with ~interrupt~, and a remembered suggestion all work. Claude gets a deny's message but ignores an instruction in it, as =docs/hooks.org= found for hooks. A deny with ~interrupt~ ends the turn, and the query stays open for the next prompt.
+  - A remembered rule with ~destination: localSettings~ goes into =.claude/settings.local.json= at the git root of the agent's folder. With ~destination: session~ it writes no file and lasts until the process ends.
+  - A permission and a question each took their answer after 15 minutes. ~dialogExpiry~, ~askUserQuestionTimeout~, and ~CLAUDE_CODE_USER_DIALOG_TIMEOUT_MS~ end no request of an SDK host, also at 60 s.
+  - ~interrupt()~ aborts a pending request's ~signal~, and a late answer then does nothing.
+  - A query that starts in ~bypassPermissions~ runs in it without ~allowDangerouslySkipPermissions~. The option is needed to switch into that mode later.
+  - A ~PreToolUse~ hook in the SDK's options sees each call before ~canUseTool~. Its ~allow~ with ~updatedInput~ can carry the answers and then skips ~canUseTool~.
+- Checked on 2026-11-18 (E9, =docs/runtime/E9.org=, with the message shapes in =docs/runtime/E9/=):
+  - ~setModel()~, ~applyFlagSettings({effortLevel})~, and ~setPermissionMode()~ take effect at the next model request, also during a turn, and change no settings file.
+  - Every turn starts with an ~init~ message that names the model and the permission mode. ~setPermissionMode()~ gives a ~status~ message with the mode. No message names the effort: ~getSettings().applied.effort~ does.
+  - The ~uuid~ that a host sets on a prompt becomes the prompt line's ~uuid~ in the transcript. ~rewindFiles()~ and ~resumeDropsTurn~ take that ID.
+  - A resume with ~resumeSessionAt~ appends to the same transcript under the same ID, and the next prompt's parent is that entry. The page's reader shows the rewind fold. ~resumeDropsTurn~ takes exactly one turn.
+  - A refused resume, or an unknown ~resumeSessionAt~, ends the query before it reads a prompt, and the transcript stays as it was.
+  - The first prompt has no parent, so ~resumeSessionAt~ cannot go back to it.
+  - ~rewindFiles(<prompt uuid>)~ needs ~enableFileCheckpointing~ and restores the files as they were before that prompt's turn, also from a new query. Claude keeps the versions in =<config folder>/file-history/<session ID>/=.
+  - Claude Code 2.1.327 refuses a long foreground ~sleep~ in its Bash tool.
 - Checked on 2026-11-18 (E8, =docs/runtime/E8.org=):
   - A compiled Bun runner that holds the SDK and one idle Claude conversation uses about 53 MB, of which 20 MB are its own. The other 34 MB are the executable and its libraries, which all runners of one executable file share. Its heap did not grow in 16 idle minutes.
   - The SDK's import costs a runner about 16 MB. The dashboard's whole server code adds 1 to 2 MB, so a runner as a mode of the one executable costs about the same as a small one.
@@ -286,7 +304,7 @@ From the typings of =@anthropic-ai/claude-agent-sdk= 0.3.327 and the docs under 
   - A Claude under the SDK, idle after one short turn, held 204 to 225 MB, of which 102 to 127 MB were its own. Robert's 92 to 97 terminal Claudes held 203 to 455 MB each.
 - The transcript of an SDK conversation is the same kind of file as a terminal's: =<config folder>/projects/<folder name>/<id>.jsonl=. The docs say that a conversation moves to another machine as that file plus its =<id>/= folder.
 - Claude's own background sessions (~claude --bg~, ~claude agents --json~, ~claude attach~) run under a daemon with an undocumented protocol. No call answers a background session's permission prompt, and an idle one stops after about an hour. Remote Control and the SDK's ~bridge~ need a claude.ai login. So none of them is a base for the runner.
-- A live test on 2026-11-10 (=docs/hooks.org=) found that Claude does not follow the ~message~ of a ~PermissionRequest~ hook's ~deny~: it said the text "isn't from you". A ~deny~ with ~interrupt~ ended the turn as "No" does in the terminal. Whether ~canUseTool~ behaves the same is not checked.
+- A live test on 2026-11-10 (=docs/hooks.org=) found that Claude does not follow the ~message~ of a ~PermissionRequest~ hook's ~deny~: it said the text "isn't from you". A ~deny~ with ~interrupt~ ended the turn as "No" does in the terminal. E2 found the same for ~canUseTool~.
 
 ** Codex
 
@@ -382,16 +400,15 @@ Checked on 2026-11-18 on storm (E10, =docs/runtime/E10.org=).
 
 Phase 0 settles these. Each line names its step.
 
-- Whether ~AskUserQuestion~ and ~ExitPlanMode~ reach ~canUseTool~ in the mode ~bypassPermissions~, which Robert's agents use (E2).
-- Whether a request that waits longer than five minutes stays open, and what a ~deny~ with a message does through ~canUseTool~ (E2).
 - What each harness does with a conversation whose process died in a tool call (E4).
 - Whether a runner's unit survives a logout and a NixOS switch that changes systemd, and what a real reboot tells a runner (E5, not run: it needs a machine that Robert names).
 - Whether a running Pi keeps its package in the Nix store, since Pi runs as scripts under Node.
 - Codex: ~item/permissions/requestApproval~, MCP forms, the answers ~decline~ and ~acceptForSession~, and an async question answered by a steer.
 - Pi: the start time with Robert's extensions and MCP servers, the real questionnaire under RPC, and images in a steer.
-- Claude: a live switch of model, effort, and permission mode, and a rewind with ~resumeSessionAt~, ~resumeDropsTurn~, and ~rewindFiles~ (E9).
+- Claude: whether ~rewindFiles()~ deletes a file that Claude made and follows changes made through Bash, and a rewind over a turn that took a steered prompt.
 - Whether ~SessionStart~ hooks run again at a resume, and what a resume does to the prompt cache.
 - The memory of a runner over a long, busy conversation.
+- Claude: a question with several picks, with previews, and several questions in one call. Robert's own hooks next to the SDK's ~canUseTool~, such as his ~PermissionRequest~ hook.
 - Claude's task list with ~CLAUDE_CODE_ENABLE_TODO_TOOLS=1~ on Opus and Sonnet.
 
 * Design
@@ -534,12 +551,17 @@ An adapter also turns a command or a skill at the start of a prompt into what it
 - Every prompt and every message during a turn goes in with ~origin: {kind: 'human'}~, so the transcript counts it as Robert's prompt.
 - A turn ends with each ~result~ message. A turn can start without a prompt, from a task notification, so the runner does not count prompts.
 - A new conversation gets its ID from the runner (~sessionId~), so the record names it before the first prompt.
-- ~canUseTool~ makes the requests. If E2 finds that the mode ~bypassPermissions~ hides ~AskUserQuestion~ or ~ExitPlanMode~ from it, a ~PreToolUse~ hook in the SDK's options takes them.
-- "Chat about this" answers ~replied_in_chat~.
+- ~canUseTool~ makes the requests, in every mode. The runner always passes it, since without it Claude has no ~AskUserQuestion~ and no plan mode. A request ends when the callback's ~signal~ aborts.
+- "Chat about this" answers ~allow~ with empty answers and ~replied_in_chat~ for each question.
+- A plan approval offers the modes to go on in, as the terminal does, through a ~setMode~ in ~updatedPermissions~.
+- "Allow and remember" keeps the rule for the session only. The other choice would write into the settings of Robert's project.
+- The runner always passes ~allowDangerouslySkipPermissions~, so that an agent can switch into the mode that asks nothing.
 - ~onElicitation~ makes the MCP forms.
-- ~interrupt()~ stops. ~setModel()~, ~applyFlagSettings()~, and ~setPermissionMode()~ change the settings.
-- A rewind stops the query and starts a new one with ~resume~ and ~resumeSessionAt~, after ~rewindFiles()~ when the files go back too.
-- "Deny with a reason" is open until E2. The fallback is a deny with ~interrupt~ and then the reason as a prompt.
+- ~interrupt()~ stops. ~setModel()~, ~applyFlagSettings()~, and ~setPermissionMode()~ change the settings, also during a turn. The record takes the mode from the ~init~ and ~status~ messages, which also report a mode that Claude changes itself, and the effort from ~getSettings().applied~.
+- Each prompt carries a ~uuid~ that the adapter makes. Every query turns file checkpointing on.
+- A rewind to a prompt calls ~rewindFiles()~ with the prompt's ID when the files go back too. Then it stops the query and starts a new one with ~resume~ and with ~resumeSessionAt~ set to the prompt's parent in the transcript. ~resumeDropsTurn~ names the prompt when its turn is the last one. When Claude refuses that resume, the adapter resumes without the rewind and reports the failure.
+- A rewind to the first prompt starts a new conversation, since the first prompt has no parent to resume at.
+- "Deny with a reason" is a deny with ~interrupt~ and then the reason as the next prompt. A deny's message is not used for it, since Claude ignores an instruction there.
 - A command goes in as the prompt's text. The SDK runs the commands that work without the terminal.
 
 *** Codex
@@ -677,7 +699,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
 - New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
 
-* Steps [6/68]
+* Steps [8/68]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -686,7 +708,7 @@ Phase 0 comes first, then phase 1. After that, the phases 2, 3, 4, and 5 can run
 
 Each step has the lines "Needs", "Who", and "Result", and its boxes. "Features" names what it delivers.
 
-** Phase 0: experiments [6/10]
+** Phase 0: experiments [8/10]
 
 Each experiment runs in a scratch folder with copied configs and its own session, and records its result under [[*Facts]]. An experiment that fails changes the design before any code builds on it.
 
@@ -700,14 +722,14 @@ Each experiment runs in a scratch folder with copied configs and its own session
 - [X] Check that =CLAUDE.md=, skills, hooks, and MCP servers load with the setting sources of a terminal.
 - [X] Check that ~sessionId~ sets the conversation's ID.
 
-*** TODO E2 Claude's questions and permissions [0/4]
+*** DONE E2 Claude's questions and permissions [4/4]
 - Needs: E1
-- Who:
-- Result:
-- [ ] In the mode ~bypassPermissions~ with ~allowDangerouslySkipPermissions~, make Claude call ~AskUserQuestion~ and ~ExitPlanMode~. See whether ~canUseTool~, a ~PreToolUse~ hook, or neither gets each call, and that the answer reaches the model.
-- [ ] Answer a question with ~replied_in_chat~.
-- [ ] In the mode ~default~, with a command that needs a permission: allow, deny, deny with a message, deny with ~interrupt~, and a suggestion that Claude remembers.
-- [ ] Let a permission and a question wait for 15 minutes before the answer.
+- Who: Claude worker cl-e2, 2026-11-18
+- Result: every box passed. Questions and plan approvals reach ~canUseTool~ in the mode that asks nothing, so the riskiest open fact is settled. A request waits without a deadline. "Deny with a reason" is a deny with ~interrupt~ and then a prompt. The runner must always pass ~canUseTool~. Details and shapes: =docs/runtime/E2.org=, =docs/runtime/E2/=.
+- [X] In the mode ~bypassPermissions~ with ~allowDangerouslySkipPermissions~, make Claude call ~AskUserQuestion~ and ~ExitPlanMode~. See whether ~canUseTool~, a ~PreToolUse~ hook, or neither gets each call, and that the answer reaches the model.
+- [X] Answer a question with ~replied_in_chat~.
+- [X] In the mode ~default~, with a command that needs a permission: allow, deny, deny with a message, deny with ~interrupt~, and a suggestion that Claude remembers.
+- [X] Let a permission and a question wait for 15 minutes before the answer.
 
 *** DONE E3 The SDK's transcripts, the terminal hand-off, and the history [4/4]
 - Needs: E1
@@ -764,13 +786,13 @@ Each experiment runs in a scratch folder with copied configs and its own session
 - [X] Measure a compiled Bun process that holds the SDK and an idle Claude, next to the Claude process itself.
 - [X] Multiply by 40 agents. If the runners alone pass 3 GB, name what to change before phase 1.
 
-*** TODO E9 Claude's switches and rewind [0/3]
+*** DONE E9 Claude's switches and rewind [3/3]
 - Needs: E1
-- Who:
-- Result:
-- [ ] Switch the model with ~setModel()~, the effort with ~applyFlagSettings()~, and the mode with ~setPermissionMode()~ between turns and during one. Read what the next request used.
-- [ ] Rewind with ~resumeSessionAt~ and ~resumeDropsTurn~ to an earlier prompt, also after a turn that an interrupt cut. Check the transcript and the page's rewind fold.
-- [ ] With ~enableFileCheckpointing~, restore the files with ~rewindFiles()~.
+- Who: Claude worker cl-e9, 2026-11-18
+- Result: every box passed. The three switches work live, also during a turn. A rewind is a resume at the prompt's parent, in the same transcript, and the page shows its fold. File restore works with checkpointing on. A rewind to the first prompt has no way through ~resumeSessionAt~. Details and message shapes: =docs/runtime/E9.org=, =docs/runtime/E9/=.
+- [X] Switch the model with ~setModel()~, the effort with ~applyFlagSettings()~, and the mode with ~setPermissionMode()~ between turns and during one. Read what the next request used.
+- [X] Rewind with ~resumeSessionAt~ and ~resumeDropsTurn~ to an earlier prompt, also after a turn that an interrupt cut. Check the transcript and the page's rewind fold.
+- [X] With ~enableFileCheckpointing~, restore the files with ~rewindFiles()~.
 
 *** DONE E10 The folder's direnv environment [3/3]
 - Needs: nothing
@@ -896,11 +918,11 @@ After this phase, ~ama agent start --profile claude~ runs a real Claude agent fr
 - Who:
 - Result:
 - Features: F40, F41, F42, F46
-- [ ] Permissions with their suggestions, and "deny with a reason" as E2 found it.
+- [ ] Permissions with their suggestions, kept for the session, and "deny with a reason" as a deny with ~interrupt~ and then a prompt.
 - [ ] ~AskUserQuestion~, with multi-select, previews, and "Chat about this".
-- [ ] ~ExitPlanMode~, with the plan's text.
+- [ ] ~ExitPlanMode~, with the plan's text and the mode to go on in.
 - [ ] A request that the harness takes back leaves the record.
-- [ ] No request ends by a timeout of the SDK.
+- [ ] A request ends when its ~signal~ aborts, as after an interrupt.
 
 *** TODO S2.4 Settings and context [0/3]
 - Needs: S2.1, E9
@@ -911,12 +933,13 @@ After this phase, ~ama agent start --profile claude~ runs a real Claude agent fr
 - [ ] The context from the SDK's count.
 - [ ] The mode that Claude changes by itself, such as after a plan, reaches the record.
 
-*** TODO S2.5 Rewind [0/2]
+*** TODO S2.5 Rewind [0/3]
 - Needs: S2.1, E9
 - Who:
 - Result:
 - Features: F52, F53
-- [ ] ~rewind~ to a prompt, with and without the files.
+- [ ] ~rewind~ to a prompt, with and without the files, after a finished and after a cut turn, and when Claude refuses the resume. =docs/runtime/E9/= holds both kinds of transcript.
+- [ ] A rewind to the first prompt starts a new conversation.
 - [ ] ~switch~ through the runner's restart of the harness.
 
 *** TODO S2.6 Fixtures and the live pass [0/3]
@@ -1335,7 +1358,7 @@ This phase runs with the fake harness, so it needs no adapter.
 
 * Risks
 
-- A headless Claude may behave unlike the terminal's :: Questions in the mode that asks nothing, timeouts of requests, settings, hooks, and commands may differ. E1, E2, and E3 come before any code for that reason.
+- A headless Claude may behave unlike the terminal's :: E1, E2, E3, and E9 found the questions, the permissions, the settings, the hooks, the transcripts, and the switches to work as the design needs. Commands that only the terminal has stay out, and Robert's own hooks next to the runner's requests are not checked.
 - A resume after a death may repeat a side effect :: A transcript cannot say whether a cut-off tool call already changed a file. E4 finds what each harness does. The page must say that the turn was cut off.
 - A runner per agent costs memory :: Forty runners need about 0.8 GB, about a tenth of what their Claudes need (E8). Nobody measured a runner over a long, busy conversation.
 - The branch runs next to a fast main :: Each merge can break the branch, and the old backend keeps growing. The rules in [[*The branch and main]] and step S7.1 limit this. A cutover that takes months makes S7.1 large.
@@ -1352,11 +1375,14 @@ This phase runs with the fake harness, so it needs no adapter.
 - How long a closed agent's folder stays. Today's closed list keeps 365 days.
 - Whether the GitHub repo gets the new name (S7.5).
 - Whether "close" should also close an agent's sub-agents, now that the parent is a field.
+- What a rewind to a Claude agent's first prompt should do. The plan starts a new conversation, since Claude cannot resume before the first prompt.
 - Whether runner agents get Claude's task list. Claude 2.1.327 gives a Claude 5 model its task tools only with ~CLAUDE_CODE_ENABLE_TODO_TOOLS=1~, so Robert's terminal agents have none today either. A profile can set the variable.
 - Whether MCP forms (S6.4) must be in the cutover. Both reviewers would move them after it, since both harnesses can decline a form. Robert confirmed them as part of it.
 
 * Log
 
+- [2026-11-18 Wed] :: E2 is done. Claude's questions and plan approvals reach the runner in the mode that asks nothing.
+- [2026-11-18 Wed] :: E9 is done. Phase 1 started with S1.1 and S1.2.
 - [2026-11-18 Wed] :: E3 and E8 are done. The parsers read SDK conversations, and forty runners need about 0.8 GB.
 - [2026-11-18 Wed] :: E6 is done. Codex's plan approval and async question come from items, not from requests.
 - [2026-11-18 Wed] :: E5 is done apart from the logout and the NixOS switch, which wait for Robert.
