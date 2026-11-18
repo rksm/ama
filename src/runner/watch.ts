@@ -30,6 +30,20 @@ import {
 } from "./record.ts";
 import { asDead, runnerLives, shownRecord } from "./units.ts";
 
+/** The lines that the watch prints. */
+export type WatchLine =
+  | {
+      type: "snapshot";
+      proto: number;
+      session: string;
+      agents: AgentRecord[];
+      workspaces: Workspace[];
+    }
+  | { type: "agent"; agent: AgentRecord }
+  | { type: "agent-gone"; id: string }
+  | { type: "workspace"; workspace: Workspace }
+  | { type: "workspace-gone"; id: string };
+
 const LOOK_MS = 500;
 const LIVES_MS = 30_000;
 
@@ -177,6 +191,6 @@ export async function closedAgents(
   return closed.sort((a, b) => (b.closed?.at ?? 0) - (a.closed?.at ?? 0));
 }
 
-function print(line: object): void {
+function print(line: WatchLine): void {
   process.stdout.write(`${JSON.stringify(line)}\n`);
 }

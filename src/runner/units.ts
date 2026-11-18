@@ -201,10 +201,11 @@ export async function journal(
 }
 
 /**
- * How a unit runs this code: the compiled executable by its full store path,
- * which it keeps while it runs, or Bun with main.ts in a checkout.
+ * How a unit, or the dashboard, runs this code: the compiled executable by
+ * its full store path, which a unit keeps while it runs, or Bun with main.ts
+ * in a checkout.
  */
-const SELF = import.meta.path.startsWith("/$bunfs/")
+export const SELF = import.meta.path.startsWith("/$bunfs/")
   ? [process.execPath]
   : [process.execPath, new URL("../main.ts", import.meta.url).pathname];
 
