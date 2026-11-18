@@ -650,7 +650,7 @@ export function isLabel(label: unknown): label is string | undefined {
 }
 
 /** An absolute path, or one in the home folder: ~ or ~/<path>. */
-function isFolder(folder: unknown): folder is string {
+export function isFolder(folder: unknown): folder is string {
   return (
     typeof folder === "string" &&
     folder.length <= 4096 &&

@@ -98,6 +98,7 @@ import {
   snippetsDir,
   watchSnippets,
 } from "./snippets.ts";
+import { startRoute } from "./start.ts";
 import {
   type Change,
   lineKey,
@@ -311,6 +312,11 @@ export function serve(options: ServeOptions): Server<undefined> {
       targets,
       machines,
     );
+  /** A start on a machine of runners, or null for the Herdr route (start.ts). */
+  const start = (
+    req: Request & { params: { machine: string; workspace?: string } },
+    server: Server<undefined>,
+  ) => startRoute(req, server, req.params, store, targets, machines, save);
   const closedEntry = (
     req: Request & { params: { id: string; action?: string } },
     server: Server<undefined>,
@@ -457,13 +463,15 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         renameLabel(req, req.params.action, store, closed, save),
-      "/api/workspaces/:machine": (req, server) =>
+      "/api/workspaces/:machine": async (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
+        (await start(req, server)) ??
         handleStartRequest(req, req.params, store, targets, actions, save),
-      "/api/workspaces/:machine/:workspace/agents": (req, server) =>
+      "/api/workspaces/:machine/:workspace/agents": async (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
+        (await start(req, server)) ??
         handleStartRequest(req, req.params, store, targets, actions, save),
       "/api/unsilence": (req, server) =>
         checkHost(req, server.port, tailnet) ??

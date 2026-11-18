@@ -1,0 +1,166 @@
+// The Start dialog's routes for a machine of runners: they start an agent
+// with `ama agent start` through the machine's client (machine.ts), in place
+// of the Herdr calls of handleStartRequest in actions.ts, which documents
+// the routes. RUNTIME.org, "Profiles and the environment", is the design.
+//
+// - POST /api/workspaces/<machine>/<workspace>/agents {profile, id, folder,
+//   tabLabel, labels}: in the workspace
+// - POST /api/workspaces/<machine> {profile, id, workspaceId, folder, after,
+//   workspaceLabel, tabLabel, labels}: in a new workspace, right after the
+//   workspace `after`, or at the end when `after` is null or gone
+//
+// The page names the agent's ID and a new workspace's ID, so a start that is
+// tried again starts no second agent and makes no second workspace.
+// `tabLabel` names the agent, which has a tab of its own in the view. The
+// start sends the whole profile of config.yaml, with its permission mode
+// and the model and effort of config.yaml's agent-models. Both routes
+// answer {workspace, pane}, or the reason of a failed start with the end of
+// the runner's log.
+
+import { basename } from "node:path";
+import type { Target } from "../herdr/client.ts";
+import { isName } from "../runner/paths.ts";
+import { findMachine, labelError } from "../view/view.ts";
+import { findFolder, isFolder, isLabel, MAX_LABEL_LENGTH } from "./actions.ts";
+import { errorResponse } from "./checks.ts";
+import type { MachineClient } from "./machine.ts";
+import { lineKey, type Store } from "./state.ts";
+
+/**
+ * Answers a start on a machine of runners, or returns null for a machine
+ * without a client, which the Herdr route handles. The caller has checked
+ * the request.
+ */
+export async function startRoute(
+  req: Request,
+  server: { timeout(req: Request, seconds: number): void },
+  path: { machine: string; workspace?: string },
+  store: Store,
+  targets: Target[],
+  machines: Map<string, MachineClient>,
+  save: () => void,
+): Promise<Response | null> {
+  const target = findMachine(targets, path.machine);
+  const machine = target && machines.get(target.id);
+  if (!target || !machine) return null;
+  const body = await req.json().catch(() => undefined);
+  const { profiles, agentModels } = store.getConfig();
+  const name = body?.profile;
+  const profile =
+    typeof name === "string" && Object.hasOwn(profiles, name)
+      ? profiles[name]
+      : undefined;
+  if (!profile) {
+    return errorResponse(
+      400,
+      `profile must be ${Object.keys(profiles).join(", ")}`,
+    );
+  }
+  const { id, workspaceId, tabLabel, workspaceLabel, folder, after } = body;
+  const newWorkspace = path.workspace === undefined;
+  const badId = [id, ...(newWorkspace ? [workspaceId] : [])].find(
+    (v) => typeof v !== "string" || !isName(v),
+  );
+  if (badId !== undefined) {
+    return errorResponse(
+      400,
+      "id and workspaceId must be 1 to 32 lowercase letters, digits, and -",
+    );
+  }
+  if (!isLabel(tabLabel) || !isLabel(workspaceLabel)) {
+    return errorResponse(
+      400,
+      `tabLabel and workspaceLabel must be at most ${MAX_LABEL_LENGTH} characters, without control characters`,
+    );
+  }
+  const labels: unknown = body.labels ?? [];
+  if (!Array.isArray(labels)) {
+    return errorResponse(400, "labels must be a list of labels");
+  }
+  const labelProblem = labels.map(labelError).find((e) => e !== null);
+  if (labelProblem) return errorResponse(400, labelProblem);
+  if (!isFolder(folder)) {
+    return errorResponse(
+      400,
+      "folder must be an absolute path, or ~ or a path that starts with ~/",
+    );
+  }
+  const listed =
+    store.state().targets.find((t) => t.id === target.id)?.workspaces ?? [];
+  if (!newWorkspace && !listed.some((w) => w.id === path.workspace)) {
+    return errorResponse(404, "no such workspace");
+  }
+  if (newWorkspace && after !== null && typeof after !== "string") {
+    return errorResponse(400, "after must be a workspace ID or null");
+  }
+
+  // The folder check, the start, and the runner's first state can take
+  // longer than Bun's 10 s limit for a request without traffic.
+  server.timeout(req, 0);
+  let cwd: string | null;
+  try {
+    cwd = await findFolder(target, folder);
+  } catch (err) {
+    return errorResponse(502, message(err));
+  }
+  if (cwd === null) {
+    return errorResponse(400, `${target.label} has no folder ${folder}`);
+  }
+  const workspace: string = newWorkspace ? workspaceId : path.workspace;
+  // Words with any text go on stdin, which the machine client passes as it is.
+  const json = (options: object) => JSON.stringify(options);
+  try {
+    if (newWorkspace) {
+      await machine.run(
+        ["workspace", "create", "--json"],
+        json({
+          id: workspace,
+          name: workspaceLabel?.trim() || basename(cwd) || cwd,
+          folder: cwd,
+          // A workspace that went in the meantime leaves the new one last.
+          ...(listed.some((w) => w.id === after) && { after }),
+        }),
+      );
+    }
+    const models =
+      profile.harness === "fake" ? null : agentModels[profile.harness];
+    await machine.run(
+      ["agent", "start", "--json"],
+      json({
+        id,
+        profile: {
+          harness: profile.harness,
+          name,
+          command: profile.command,
+          args: profile.args,
+          env: profile.env,
+        },
+        folder: cwd,
+        workspace,
+        ...(tabLabel?.trim() && { name: tabLabel.trim() }),
+        ...(models?.model && { model: models.model }),
+        ...(models?.effort && { effort: models.effort }),
+        ...(profile.permissionMode && {
+          "permission-mode": profile.permissionMode,
+        }),
+      }),
+    );
+  } catch (err) {
+    // A start fails with the record's closed reason or the runner's
+    // journal. The runner's log says what the harness did.
+    const log = await machine.run(["agent", "log", id]).catch(() => "");
+    const tail = log.trim() ? `\n\nThe end of the runner's log:\n${log}` : "";
+    return errorResponse(502, `${message(err)}${tail}`);
+  }
+  if (labels.length > 0) {
+    if (newWorkspace) {
+      store.changeLabels(lineKey(target.id, workspace), labels, []);
+      save();
+    } else store.labelStarted(target.id, id, labels);
+  }
+  return Response.json({ workspace, pane: id });
+}
+
+function message(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}

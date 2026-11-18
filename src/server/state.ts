@@ -654,7 +654,22 @@ export class Store {
   }
 
   configChange(): Change {
-    return { type: "config", config: this.config, error: this.configError };
+    // A profile's environment can hold a key, so the pages get only the
+    // names of its variables.
+    const profiles = Object.fromEntries(
+      Object.entries(this.config.profiles).map(([name, profile]) => [
+        name,
+        {
+          ...profile,
+          env: Object.fromEntries(Object.keys(profile.env).map((k) => [k, ""])),
+        },
+      ]),
+    );
+    return {
+      type: "config",
+      config: { ...this.config, profiles },
+      error: this.configError,
+    };
   }
 
   setConfig(config: Config, error: string | null): void {

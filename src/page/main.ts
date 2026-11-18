@@ -157,7 +157,7 @@ function apply(change: Change): void {
     view.filtersPerTab = change.config.filtersPerTab;
     view.completion = change.config.completion;
     view.emacsSelection = change.config.emacsSelection;
-    showDefaultAgent(change.config.defaultAgent);
+    showProfiles(change.config.profiles, change.config.defaultAgent);
     configError = change.error;
   } else if (change.type === "snippets") {
     snippetProblems = change.problems;
@@ -1250,12 +1250,11 @@ byId("banners").addEventListener("click", (e) => {
 // ---------------------------------------------------------------------------
 // Starting an agent: in a new tab of a workspace (a workspace header's +
 // button, or a on its rows), or in a new workspace (the toolbar's New
-// workspace button, or A). The dialog asks for the tab's name and which
-// agent, and for a new workspace its name and folder. It also asks for
+// workspace button, or A). The dialog asks for the agent's name and its
+// profile, and for a new workspace its name and folder. It also asks for
 // labels: a new workspace gets them, and in a new tab the agent. The server
-// types config.yaml's command line for that agent into the new shell.
-// Herdr's view stays where it is, and the page opens the agent's
-// conversation once Herdr sees the agent.
+// starts the agent with that profile of config.yaml (start.ts), and the
+// page opens the agent's conversation once its row shows.
 
 const startDialog = byId<HTMLDialogElement>("start-dialog");
 const workspaceField = byId<HTMLInputElement>("start-workspace");
@@ -1278,29 +1277,56 @@ labelsField.addEventListener("input", () => {
     .find((e) => e !== null);
   labelsField.setCustomValidity(error ?? "");
 });
-/** The agents' buttons, in the page's order. */
-const agentButtons = [
-  ...startDialog.querySelectorAll<HTMLButtonElement>("button[data-key]"),
-];
+/** The keys that the dialog's buttons had before profiles: a profile under a harness's name keeps its harness's key. */
+const HARNESS_KEYS: Record<string, string> = {
+  claude: "c",
+  codex: "x",
+  pi: "p",
+};
 
 /**
- * Puts the button of config.yaml's default-agent first, and the others
- * after it in the page's order. The first submit button is the form's
- * default, so RET in a text field starts that agent.
+ * Makes one button per profile of config.yaml, with config.yaml's
+ * default-agent first. The first submit button is the form's default, so
+ * RET in a text field starts that profile. A button's key is the first
+ * letter of its profile's name that no profile before it in config.yaml
+ * took, so a key does not change with the default.
  */
-function showDefaultAgent(agent: string): void {
-  const first = agentButtons.find((b) => b.value === agent);
-  const others = agentButtons.filter((b) => b !== first);
-  first?.parentElement?.prepend(first, ...others);
+function showProfiles(
+  profiles: Record<string, { harness: string }>,
+  defaultAgent: string,
+): void {
+  const taken = new Set<string>();
+  const buttons = Object.entries(profiles).map(([name, { harness }]) => {
+    const key = [HARNESS_KEYS[name], ...name.toLowerCase()].find(
+      (k) => k !== undefined && /^[a-z]$/.test(k) && !taken.has(k),
+    );
+    if (key) taken.add(key);
+    const keyHtml = key ? ` <kbd>${key}</kbd>` : "";
+    return {
+      name,
+      html: `<button type="submit" value="${esc(name)}" title="${esc(`A ${harness} agent`)}"${key ? ` data-key="${key}"` : ""}>${esc(name)}${keyHtml}</button>`,
+    };
+  });
+  buttons.sort(
+    (a, b) => Number(b.name === defaultAgent) - Number(a.name === defaultAgent),
+  );
+  byId("start-profiles").innerHTML = buttons.map((b) => b.html).join("");
 }
 
 /** The data-key of the agent that the last start began, until its conversation opens, for a minute at most. */
 let started: { key: string; until: number } | null = null;
-/** Where the open Start dialog starts its agent: in a workspace's new tab, or in a new workspace after `after`. */
+/**
+ * Where the open Start dialog starts its agent: in a workspace, or in a new
+ * workspace after `after`. The IDs of the agent and of a new workspace come
+ * with the dialog, so a start that is sent twice starts one agent.
+ */
 let starting:
-  | { machine: string; workspace: string }
-  | { machine: string; after: string | null }
+  | { machine: string; workspace: string; id: string }
+  | { machine: string; after: string | null; id: string; workspaceId: string }
   | null = null;
+
+/** A new ID for an agent or a workspace, of the kind that ama makes. */
+const newId = () => crypto.randomUUID().replaceAll("-", "").slice(0, 12);
 
 /**
  * Opens the Start dialog with empty names, no labels, and the given folder.
@@ -1308,12 +1334,17 @@ let starting:
  * field has the focus: the workspace's name, or for a new tab the tab's.
  */
 function askStart(
-  start: NonNullable<typeof starting>,
+  start:
+    | { machine: string; workspace: string }
+    | { machine: string; after: string | null },
   title: string,
   where: string,
   folder: string,
 ): void {
-  starting = start;
+  starting =
+    "workspace" in start
+      ? { ...start, id: newId() }
+      : { ...start, id: newId(), workspaceId: newId() };
   byId("start-title").textContent = title;
   byId("start-where").textContent = where;
   byId("start-workspace-field").hidden = "workspace" in start;
@@ -1376,12 +1407,20 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
     "workspace" in start
       ? [
           `/api/workspaces/${machine}/${encodeURIComponent(start.workspace)}/agents`,
-          { agent, folder, tabLabel: tabField.value, labels },
+          {
+            profile: agent,
+            id: start.id,
+            folder,
+            tabLabel: tabField.value,
+            labels,
+          },
         ]
       : [
           `/api/workspaces/${machine}`,
           {
-            agent,
+            profile: agent,
+            id: start.id,
+            workspaceId: start.workspaceId,
             folder,
             after: start.after,
             workspaceLabel: workspaceField.value,
@@ -1396,7 +1435,7 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
       key: `agent ${start.machine}/${pane}`,
       until: Date.now() + 60_000,
     };
-    echo(`Started ${agent}. Its conversation opens once Herdr sees it.`);
+    echo(`Started ${agent}. Its conversation opens once its row shows.`);
     // The row may have come before the answer.
     scheduleRender();
   } catch (err) {
@@ -2032,7 +2071,7 @@ startKeys({
   },
   paletteEntries,
   helpNote:
-    "In the Close dialog, y confirms and n cancels. In the Start dialog, c, x, and p start claude, codex, and pi outside the text fields, and RET in a text field starts the first one, config.yaml's default-agent.",
+    "In the Close dialog, y confirms and n cancels. In the Start dialog, each profile's key starts it outside the text fields, and RET in a text field starts the first one, config.yaml's default-agent.",
 });
 // The keys of the last load, until the server sends config.yaml's.
 bindKeys(savedKeys("overview"), savedKeys("palette"));

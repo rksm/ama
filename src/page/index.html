@@ -114,9 +114,9 @@
 
     <!-- The dialog that starts an agent: in a new tab of a workspace, or in a new workspace, which also asks
          for its name and folder. Empty names leave Herdr's. The labels go on the new workspace, or on the new
-         tab's agent. The first agent's button is the form's default, so RET in a text field starts it, and
-         main.ts puts the button of config.yaml's default-agent first. Each agent button's data-key starts it
-         too, outside the text fields. -->
+         tab's agent. main.ts makes a button for each profile of config.yaml, the default-agent's first. The
+         first button is the form's default, so RET in a text field starts it. Each profile button's data-key
+         starts it too, outside the text fields. -->
     <dialog id="start-dialog" class="modal" aria-labelledby="start-title">
       <form method="dialog">
         <strong id="start-title">Start an agent</strong>
@@ -138,9 +138,7 @@
           <input type="text" id="start-labels" placeholder="optional, such as: herdr urgent" spellcheck="false" autocomplete="off" autocapitalize="off" />
         </label>
         <div class="panel-row">
-          <button type="submit" value="claude" data-key="c">claude <kbd>c</kbd></button>
-          <button type="submit" value="codex" data-key="x">codex <kbd>x</kbd></button>
-          <button type="submit" value="pi" data-key="p">pi <kbd>p</kbd></button>
+          <span id="start-profiles"></span>
           <button type="submit" value="cancel" formnovalidate>Cancel</button>
         </div>
       </form>

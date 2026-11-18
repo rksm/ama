@@ -158,7 +158,22 @@ test("the dashboard shows a session's fake agents with their statuses, workspace
   await ama(["agent", "prompt", "working", "work 60000"]);
 
   const config = join(root, "config.yaml");
-  await writeFile(config, "summaries:\n  provider: none\n");
+  // The Start dialog's profiles: the fake harness, and a program that is not there.
+  await writeFile(
+    config,
+    `summaries:
+  provider: none
+default-agent: fake
+profiles:
+  fake:
+    harness: fake
+    command: ${JSON.stringify(process.execPath)}
+    args: [${JSON.stringify(FAKE_HARNESS)}]
+  broken:
+    harness: fake
+    command: no-such-program-${process.pid}
+`,
+  );
   dashboard = await startDashboard({
     targets: [{ id: "local", label: "box", session, ssh: null }],
     port: 0,
@@ -310,4 +325,55 @@ test("the form answers the oldest request, and another dashboard's answer wins",
   expect((await agentView("working"))?.herdr.runner?.notes.at(-1)?.text).toBe(
     "declined a request of the kind survey, which no form shows",
   );
+}, 60_000);
+
+test("the Start routes start a profile's agent, also in a new workspace after the selected one", async () => {
+  started.push("s1", "s2", "bad");
+  const first = {
+    profile: "fake",
+    id: "s1",
+    workspaceId: "w3",
+    folder,
+    after: "w1",
+    workspaceLabel: "third",
+    tabLabel: "started one",
+    labels: ["mine"],
+  };
+  // A start that is sent twice starts one agent.
+  for (const _ of [1, 2]) {
+    const res = await post("api/workspaces/box", first);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ workspace: "w3", pane: "s1" });
+  }
+  const second = await post("api/workspaces/box/w3/agents", {
+    profile: "fake",
+    id: "s2",
+    folder,
+  });
+  expect(second.status).toBe(200);
+  await waitFor(async () => !!(await agentView("s2")), "the started agents");
+  const target = (await get<State>("api/state")).targets[0];
+  // w2 has no open agent, and the new workspace sits between w1 and w2.
+  expect(target?.workspaces.map((w) => w.id)).toEqual(["w1", "w3"]);
+  const records = JSON.parse(await ama(["agent", "list"]));
+  expect(
+    records.agents.filter((a: { id: string }) => a.id === "s1"),
+  ).toHaveLength(1);
+  expect(
+    records.workspaces.find((w: { id: string }) => w.id === "w3"),
+  ).toMatchObject({ name: "third", order: 0.5 });
+  const view = await get<AgentsJson>("api/agents?show=all&group=none");
+  const s1 = view.groups[0]?.agents.find((a) => a.id === "box:s1");
+  expect(s1).toMatchObject({ name: "started one", labels: ["mine"] });
+
+  // A start that fails says why, with the runner's log.
+  const bad = await post("api/workspaces/box/w3/agents", {
+    profile: "broken",
+    id: "bad",
+    folder,
+  });
+  expect(bad.status).toBe(502);
+  const { error } = await bad.json();
+  expect(error).toContain(`no-such-program-${process.pid}`);
+  expect(error).toContain("The end of the runner's log:");
 }, 60_000);

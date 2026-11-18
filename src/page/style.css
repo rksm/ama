@@ -765,12 +765,18 @@ a.work:focus-visible {
 tr.group .error {
   margin-left: 14px;
 }
+/* The Start dialog's profile buttons sit in its row of buttons, before Cancel. */
+#start-profiles {
+  display: contents;
+}
 .notice:empty {
   display: none;
 }
 .notice {
   color: var(--blocked);
   margin: 0 0 12px;
+  /* A failed start ends with lines of the runner's log. */
+  white-space: pre-wrap;
 }
 .toast {
   position: fixed;

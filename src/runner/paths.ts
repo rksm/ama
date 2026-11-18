@@ -79,8 +79,11 @@ function runtimeDir(env: Env): string {
 // socket's path below the 104 bytes that macOS allows.
 const NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
+/** Whether the name works as a session's name or an agent's ID. */
+export const isName = (name: string): boolean => NAME.test(name);
+
 export function checkName(what: string, name: string): void {
-  if (!NAME.test(name)) {
+  if (!isName(name)) {
     throw new Error(
       `bad ${what} ${JSON.stringify(name)}: use 1 to 32 lowercase letters, digits, and "-", not "-" first`,
     );
