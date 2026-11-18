@@ -360,6 +360,7 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
               multiSelect: false,
               // A question without options takes only text.
               other: q.isOther === true || options.length === 0,
+              secret: q.isSecret === true,
             };
           },
         );
@@ -677,11 +678,10 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
       if (turnId) await request("turn/interrupt", { threadId, turnId });
     },
     async answer(harnessId, answers) {
-      // Only Claude's question offers a chat, and the runner refuses it for the others.
-      if (answers === "chat") return;
       const request = requests.get(harnessId);
-      // Gone: Codex ended it, and told the runner so.
-      if (!request) return;
+      // Gone: Codex ended it, and told the runner so. No Codex question
+      // offers a chat, so the runner refuses one.
+      if (!request || answers === "chat") return;
       requests.delete(harnessId);
       await request.answer(answers);
     },

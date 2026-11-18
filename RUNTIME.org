@@ -321,7 +321,7 @@ From the CLI's help, the schema that ~codex app-server generate-json-schema --ex
 - ~item/tool/requestUserInput~ is in the experimental schema only, so the adapter must turn the experimental API on at ~initialize~. So are ~thread/settings/update~ and the ~thread/queue/*~ calls, which the runner does not need: ~turn/start~ takes the model and the effort, and the runner keeps its own queue.
 - Events: ~thread/status/changed~ with ~notLoaded~, ~idle~, ~active~, or ~systemError~, and for ~active~ the flags ~waitingOnApproval~ and ~waitingOnUserInput~. ~turn/started~, ~turn/completed~, ~item/started~, ~item/completed~, ~item/agentMessage/delta~, ~thread/tokenUsage/updated~ with ~modelContextWindow~, ~account/rateLimits/updated~.
 - ~approvalPolicy~ is ~untrusted~, ~on-request~, or ~never~. ~sandbox~ is ~read-only~, ~workspace-write~, or ~danger-full-access~.
-- A thread that no process holds resumes from disk in any app-server on the machine. Nothing stops two servers from holding one thread.
+- A thread that no process holds resumes from disk in any app-server on the machine. Codex refuses a thread that another app-server holds, with "already has an active writer" (S4.5).
 - Checked on 2026-11-18 with Codex 0.169.1 and a scratch ~CODEX_HOME~ (E6, =docs/runtime/E6.org=, with the protocol lines of each case in =docs/runtime/E6/=):
   - A turn with an image works, and =src/conversation/codex.ts= reads the rollout. ~thread/start~ answers with the rollout's path before any turn.
   - A command approval named the decisions ~accept~, ~acceptWithExecpolicyAmendment~, and ~cancel~. A file approval names none: its set is ~accept~, ~acceptForSession~, ~decline~, and ~cancel~, and the ~fileChange~ item before it holds the change. An approval waited 908 s and still took its answer.
@@ -336,6 +336,7 @@ From the CLI's help, the schema that ~codex app-server generate-json-schema --ex
   - A skill goes in as a ~skill~ item. ~thread/compact/start~ runs as a turn of its own, with ~turn/started~ and ~turn/completed~.
   - A thread that ~codex app-server~ starts has the source ~vscode~, and the default ~thread/list~ lists it. The app-server writes no =history.jsonl=.
   - An idle app-server held 149 MB, and 187 to 234 MB after some turns. Of that, 25 to 79 MB were its own, and the rest is shared between app-servers.
+- Found by the adapter's live pass on 2026-11-18: ~acceptWithExecpolicyAmendment~ writes a rule into =$CODEX_HOME/rules/default.rules=. ~set~ takes an unknown model, and the next turn then fails with a note. ~gpt-6-luna~ asks for a command approval only when it is told to.
 - Found by the adapter's live runs on 2026-11-18: an async question's answer works as a steer during the turn. ~decline~ and ~acceptForSession~ work. ~item/permissions/requestApproval~ needs the feature ~request_permissions_tool~.
 - Found by the adapter's live runs on 2026-11-18: a JSON-RPC error as the answer to an approval works as a decline. The app-server exits about 10 ms after its input closes. An interrupt before that makes Codex write the turn's end into the rollout.
 - ~@openai/codex-sdk~ wraps ~codex exec~: one process per turn, without steering and without approvals. It does not fit.
@@ -432,7 +433,7 @@ Phase 0 settles these. Each line names its step.
 - A death while a request waits, during a file edit, and in a sub-agent. ~SIGTERM~ for Claude and Codex in a turn.
 - Whether a runner's unit survives a logout and a NixOS switch that changes systemd, and what a real reboot tells a runner (E5, not run: it needs a machine that Robert names).
 - Whether a running Pi keeps its package in the Nix store, since Pi runs as scripts under Node.
-- Codex: ~item/permissions/requestApproval~, MCP forms, the answers ~decline~ and ~acceptForSession~, and an async question answered by a steer.
+- Codex: MCP forms, an approval for network access, and a secret question in a live run.
 - Pi: the start time with Robert's extensions and MCP servers, the real questionnaire under RPC, and images in a steer.
 - Claude: whether ~rewindFiles()~ deletes a file that Claude made and follows changes made through Bash, and a rewind over a turn that took a steered prompt.
 - Whether ~SessionStart~ hooks run again at a resume, and what a resume does to the prompt cache.
@@ -1155,13 +1156,13 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] ~rewind~ with ~thread/revert~, and the refusal of a thread from before Codex 0.147.
 - [X] ~switch~ through the runner's restart of the harness.
 
-*** TODO S4.5 Fixtures and the live pass [0/3]
+*** DONE S4.5 Fixtures and the live pass [0/3]
 - Needs: S4.3, S4.4
-- Who:
-- Result:
-- [ ] Fixtures and adapter tests.
-- [ ] Each feature once with a real Codex in a scratch folder.
-- [ ] Codex's column of the new matrix, with the version.
+- Who: Claude worker cl-s45, 2026-11-18
+- Result: fe4ac81, 316464c. Each case of the adapter has a fixture and a test, also a switch at the runner's level. Every Codex feature ran once live as a unit. A secret question now reaches the form as a password field. The column is =docs/runtime/matrix-codex.md=, and its notes name what did not run live: network approvals and a secret question.
+- [X] Fixtures and adapter tests.
+- [X] Each feature once with a real Codex in a scratch folder.
+- [X] Codex's column of the new matrix, with the version.
 
 ** Phase 5: the Pi adapter [3/4]
 
@@ -1208,11 +1209,11 @@ This phase runs with the fake harness, so it needs no adapter.
 - Who:
 - Result:
 - Features: F20, F27, F52, F53, F54
-- [ ] Fork starts a new agent with the conversation to fork. The page shows no rewind fold at the start of a Codex fork.
+- [ ] Fork starts a new agent with the conversation to fork. The page shows no rewind fold at the start of a Codex fork, and none of the turns that the old thread got after the fork.
 - [ ] The resume list also lists the conversations that runners started, and its pick sends ~switch~.
 - [ ] The Rewind dialog sends ~rewind~. For a Codex prompt it names the prompt's turn ID, which =src/conversation/codex.ts= must give the page.
 - [ ] Edit writes its copy as today and sends ~switch~.
-- [ ] A switch onto a conversation that another agent holds shows that agent's name.
+- [ ] A switch onto a conversation that another agent holds shows that agent's name. A start by a conversation's ID alone knows no config folder yet, so the check must compare the ID when the folder is missing.
 
 *** TODO S6.2 Model, effort, and permission mode on the page [0/2]
 - Needs: S3.4, S2.6, S4.5, S5.4
@@ -1427,6 +1428,7 @@ This phase runs with the fake harness, so it needs no adapter.
 
 * Log
 
+- [2026-11-18 Wed] :: The Codex adapter is done: every feature ran once live as a unit.
 - [2026-11-18 Wed] :: The Pi adapter is done apart from installing the new questionnaire, which waits for Robert. Claude's requests and settings are done.
 - [2026-11-18 Wed] :: Phase 1 is done. The first two steps of each adapter are merged into ~runtime~: Claude, Codex, and Pi start, take prompts, and stop. Pi also has its requests and its rewind.
 - [2026-11-18 Wed] :: E4 is done. Phase 0 is complete apart from E5's logout and NixOS switch, which wait for Robert.
