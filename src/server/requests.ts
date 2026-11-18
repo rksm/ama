@@ -1,6 +1,6 @@
 // The agent routes of a runner's agent. Each sends one request to the
 // agent's runner through its machine's client (machine.ts), in place of the
-// Herdr calls of actions.ts, prompt.ts, and rewind.ts. RUNTIME.org, "The
+// Herdr calls of actions.ts, prompt.ts, answer.ts, and rewind.ts. RUNTIME.org, "The
 // dashboard server" and "The runner's requests", is the design.
 //
 // A request that changes something carries an ID and the time it was made,
@@ -18,7 +18,14 @@ import type { MachineClient, RunnerAnswer } from "./machine.ts";
 import { promptParts, readPrompt } from "./prompt.ts";
 import type { Store } from "./state.ts";
 
-const ACTIONS = new Set(["prompt", "stop", "dequeue", "read", "unread"]);
+const ACTIONS = new Set([
+  "prompt",
+  "stop",
+  "dequeue",
+  "answer",
+  "read",
+  "unread",
+]);
 
 /**
  * Answers the route for a runner's agent, or returns null for an action
@@ -95,6 +102,14 @@ export async function runnerRoute(
       return call({ type: "interrupt", ...made });
     case "dequeue":
       return call({ type: "dequeue", prompt: body?.prompt });
+    case "answer":
+      // The form names the request by its ID, as the view's call ID. The
+      // runner checks the answers against the request's questions.
+      return call({
+        type: "answer",
+        request: body?.callId,
+        ...(body?.chat === true ? { chat: true } : { answers: body?.answers }),
+      });
     case "read":
       // The page names the turns that it showed, so it never marks a newer one.
       if (!Number.isInteger(body?.turns)) {
@@ -137,7 +152,12 @@ async function callRunner(
     return errorResponse(502, message(err));
   }
   if (answer.ok) return Response.json(answer);
-  const text = `${answer.message ?? answer.error}`;
+  // The first answer of any dashboard wins, and the harness can take a
+  // request back.
+  const text =
+    answer.error === "request_gone"
+      ? "The request is gone: another dashboard answered it, or the agent took it back."
+      : `${answer.message ?? answer.error}`;
   return errorResponse(answer.error === "bad_request" ? 400 : 409, text);
 }
 

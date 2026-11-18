@@ -12,6 +12,7 @@ import type { ModelSetting } from "../conversation/model.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { Tasks } from "../conversation/tasks.ts";
 import type { HerdrAgent, HerdrWorkspace, Snapshot } from "../herdr/client.ts";
+import type { RequestView } from "../runner/record.ts";
 import type { Snippet } from "../view/snippets.ts";
 import { labelsOf } from "../view/view.ts";
 import type { ClosedList } from "./closed.ts";
@@ -140,7 +141,7 @@ export interface AgentView {
   /** The labels that the agent's summary gave it and that Robert did not take off. */
   aiLabels: string[];
   /** The question that the blocked agent waits on, from its transcript or its screen, or a runner's oldest request. */
-  question: PendingQuestion | null;
+  question: PendingQuestion | RequestView | null;
   /** How full the model's context was after its newest call, from its transcript or a runner's record. */
   context: ContextUse | null;
   /** The model and effort that the agent's transcript names last, or null when it names neither. */
@@ -918,7 +919,7 @@ export class Store {
         (l) => !this.removedLabels.get(key)?.includes(l),
       ),
       ...(herdr.runner
-        ? runnerUse(herdr.runner, this.models.get(key))
+        ? runnerUse(herdr, herdr.runner, this.models.get(key))
         : {
             question: this.questions.get(key)?.question ?? null,
             context: this.contexts.get(key) ?? null,
@@ -1020,13 +1021,24 @@ function setOrDelete(
  * only what the record does not name.
  */
 function runnerUse(
+  herdr: HerdrAgent,
   runner: RunnerFields,
   transcript: ModelSetting | undefined,
 ): Pick<AgentView, "question" | "context" | "model"> {
   const model = runner.model ?? transcript?.model ?? null;
   const effort = runner.effort ?? transcript?.effort ?? null;
+  const request = runner.requests[0];
   return {
-    question: (runner.requests[0]?.question as PendingQuestion) ?? null,
+    // The record names the harness that asks, also the fake one of the tests.
+    question: request
+      ? {
+          ...request.question,
+          agent: herdr.agent as RequestView["agent"],
+          callId: request.id,
+          kind: request.kind,
+          endsAt: request.endsAt,
+        }
+      : null,
     context: runner.context,
     model: model || effort ? { model, effort } : null,
   };

@@ -196,3 +196,30 @@ test("stop sends interrupt with the page's ID, and dequeue names the prompt", as
     { type: "dequeue", prompt: "p1" },
   ]);
 });
+
+test("answer names the request by the form's call ID, with the answers or chat", async () => {
+  const { calls, route } = setup({});
+  const answers = [{ picks: [1], text: "" }];
+  expect((await route("answer", { callId: "r1", answers }))?.status).toBe(200);
+  expect((await route("answer", { callId: "r1", chat: true }))?.status).toBe(
+    200,
+  );
+  expect(calls.map((c) => c.request)).toMatchObject([
+    { type: "answer", request: "r1", answers },
+    { type: "answer", request: "r1", chat: true },
+  ]);
+  expect(calls[1]?.request).not.toHaveProperty("answers");
+});
+
+test("an answer that comes too late says that the request is gone", async () => {
+  const late = setup(
+    {},
+    { ok: false, error: "request_gone", message: "the request is gone" },
+  );
+  const res = await late.route("answer", { callId: "r1", chat: true });
+  expect(res?.status).toBe(409);
+  expect(await res?.json()).toEqual({
+    error:
+      "The request is gone: another dashboard answered it, or the agent took it back.",
+  });
+});

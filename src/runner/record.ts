@@ -120,6 +120,14 @@ export interface AgentRequest {
   endsAt: number | null;
 }
 
+/**
+ * A runner's request as the view hands it to the page's form: its question
+ * under the request's ID as the call ID, since the answer names that ID,
+ * with the request's kind and the time it ends.
+ */
+export type RequestView = RequestQuestion &
+  Pick<AgentRequest, "kind" | "endsAt">;
+
 export interface QueuedPrompt {
   /** The ID of the prompt request. */
   id: string;

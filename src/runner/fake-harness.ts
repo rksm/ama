@@ -63,7 +63,12 @@ async function runStep(words: string[], stop: AbortSignal): Promise<void> {
     await wait(Number(arg), stop);
     send({ type: "call-end", id });
   } else if (verb === "ask") {
-    send({ type: "ask", id, kind: arg });
+    send({
+      type: "ask",
+      id,
+      kind: arg,
+      ...(ms !== undefined && { ms: Number(ms) }),
+    });
     const answered = new Promise<void>((resolve) => waiting.set(id, resolve));
     await Promise.race([
       answered,

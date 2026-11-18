@@ -138,8 +138,9 @@ export async function answerQuestion(
   if (typeof body?.callId !== "string") {
     return errorResponse(400, "callId must be the question's call ID");
   }
-  // The store holds a question only while the agent is blocked on it.
-  if (!question || question.callId !== body.callId) {
+  // The store holds a question only while the agent is blocked on it. A
+  // runner's request goes to its runner (requests.ts).
+  if (!question || "kind" in question || question.callId !== body.callId) {
     return errorResponse(409, "the agent no longer waits on this question");
   }
   // Over SSH, each step takes a round trip, and many can outlast Bun's

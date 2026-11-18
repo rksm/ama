@@ -1189,6 +1189,36 @@ tr.group .error {
   margin: 6px 0 8px;
   font-weight: 600;
 }
+/* A runner's plan approval: the plan's Markdown, framed. The overview has no conversation.css, so it gets the few rules that a plan needs here. */
+.question-plan {
+  margin: 6px 0 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.question-plan :is(h1, h2, h3, h4) {
+  font-size: 15px;
+  margin: 10px 0 6px;
+}
+.question-plan :is(p, ul, ol, pre) {
+  margin: 0 0 8px;
+}
+.question-plan > :first-child {
+  margin-top: 0;
+}
+.question-plan > :last-child {
+  margin-bottom: 0;
+}
+.question-plan pre {
+  padding: 6px 8px;
+  overflow: auto;
+  background: var(--code-bg);
+  border-radius: 4px;
+}
+/* The conversation page copies code from its entries only. */
+.question-plan [data-copy-code] {
+  display: none;
+}
 .option {
   display: flex;
   align-items: flex-start;

@@ -295,13 +295,20 @@ test("a runner's agent takes its request, context, and model from its record, an
         context: { tokens: 1_000, window: 200_000 },
       },
     });
-  snapshot([runner(1, [{ id: "r1", question }])]);
+  snapshot([runner(1, [{ id: "r1", kind: "choice", question, endsAt: null }])]);
   await Bun.sleep(5);
   stop();
   expect(reads).toEqual(["a1"]);
   expect(asks).toEqual([]);
   const view = store.agent("local", "a1");
-  expect(view?.question).toEqual(question);
+  // The form names the request by its ID, and the record names the harness.
+  expect(view?.question).toEqual({
+    ...question,
+    agent: "claude",
+    callId: "r1",
+    kind: "choice",
+    endsAt: null,
+  });
   expect(view?.context).toEqual({ tokens: 1_000, window: 200_000 });
   // The record's model wins, and the transcript names the effort.
   expect(view?.model).toEqual({ model: "claude-haiku-5-5", effort: "high" });

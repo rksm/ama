@@ -11,6 +11,7 @@ import type { ContextUse } from "../conversation/entries.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { Tasks } from "../conversation/tasks.ts";
 import type { AgentSession } from "../herdr/client.ts";
+import type { RequestView } from "../runner/record.ts";
 import type {
   AgentView,
   Cleanup,
@@ -760,8 +761,8 @@ export interface AgentJson {
   /** A close-and-cleanup that waits for the agent's cleanup. */
   cleanup: Cleanup | null;
   herdrStatus: string;
-  /** The question that the blocked agent waits on, from its transcript or its screen. */
-  question: PendingQuestion | null;
+  /** The question that the blocked agent waits on, from its transcript or its screen, or a runner's oldest request. */
+  question: PendingQuestion | RequestView | null;
   /** How full the model's context was after its newest call, from its transcript. */
   context: ContextUse | null;
   /** Claude's task list and background tasks, from its transcript. Null for other agents. */

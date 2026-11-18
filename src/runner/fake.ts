@@ -89,7 +89,8 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
               callId: id,
               questions: QUESTIONS[kind as HarnessRequest["kind"]],
             },
-            endsAt: null,
+            // The fake ends a request with a time by itself, as Pi does.
+            endsAt: typeof line.ms === "number" ? Date.now() + line.ms : null,
           },
         });
       }
@@ -179,6 +180,13 @@ const QUESTIONS: Record<HarnessRequest["kind"], Question[]> = {
       "Deny",
     ]),
   ],
-  plan: [question("Plan", "1. Read the code.\n2. Fix the bug.", ["Yes", "No"])],
+  // A plan is Markdown, as Claude's is.
+  plan: [
+    question(
+      "Plan",
+      "## Fix the bug\n\n1. Read the code.\n2. Fix the bug.\n3. Run `make test`.",
+      ["Yes", "No"],
+    ),
+  ],
   form: [question("name", "Your name", []), question("count", "How many?", [])],
 };

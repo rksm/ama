@@ -23,15 +23,33 @@
 //
 // Claude's questions get a "Chat about this" button too, as Claude's dialog
 // has, which hands the question back to the agent without an answer.
+//
+// A runner's agent asks through its record (RUNTIME.org, "The harness
+// adapters"): a choice question, a permission whose options are the
+// harness's decisions, or a plan approval with the plan as Markdown. Its
+// free text is the reason of a deny, or what a plan should change. A request
+// that ends by itself, as Pi's dialogs can, shows the time that is left. It
+// has no terminal to fall back to.
 
 import { offersChat, type PendingQuestion } from "../conversation/question.ts";
+import type { RequestView } from "../runner/record.ts";
 import type { Answer } from "../server/answer.ts";
 import { esc, fmt } from "./html.ts";
+import * as markdown from "./markdown.ts";
 
-const AGENT_NAMES: Record<PendingQuestion["agent"], string> = {
+type Asked = PendingQuestion | RequestView;
+
+const AGENT_NAMES: Record<Asked["agent"], string> = {
   claude: "Claude",
   codex: "Codex",
   pi: "Pi",
+  fake: "The fake harness",
+};
+
+/** The free-text field of a request whose text answers no, by its kind. */
+const REASON: Partial<Record<RequestView["kind"], [string, string]>> = {
+  permission: ["Reason", "Deny, and type why"],
+  plan: ["Changes", "Keep planning: type what to change"],
 };
 
 export interface QuestionForm {
@@ -39,7 +57,7 @@ export interface QuestionForm {
   /** The call ID of the question that the form shows, or null. */
   callId(): string | null;
   /** Shows a new question. Only single-select questions start with a pick. */
-  show(question: PendingQuestion): void;
+  show(question: Asked): void;
   /** Shows no question. */
   clear(): void;
   /** Puts the focus on the current question's pick, or its first row. */
@@ -62,9 +80,11 @@ export function createQuestionForm(options: {
   node.className = "question-form";
   // The panel shows it.
   node.hidden = true;
-  let question: PendingQuestion | null = null;
+  let question: Asked | null = null;
   /** The index of the question that shows. */
   let current = 0;
+  /** Counts down the time that a request has left. */
+  let countdown: ReturnType<typeof setInterval> | undefined;
 
   const pages = () => [...node.querySelectorAll<HTMLElement>(".question-page")];
   const tabs = () => [...node.querySelectorAll<HTMLElement>(".question-tab")];
@@ -236,7 +256,14 @@ export function createQuestionForm(options: {
       current = 0;
       const { questions } = next;
       const count = questions.length;
-      const title = `${AGENT_NAMES[next.agent]} asks${count > 1 ? ` · ${count} questions` : ""}`;
+      const kind = "kind" in next ? next.kind : null;
+      const asks =
+        kind === "permission"
+          ? "asks for permission"
+          : kind === "plan"
+            ? "asks to approve its plan"
+            : "asks";
+      const title = `${AGENT_NAMES[next.agent] ?? next.agent} ${asks}${count > 1 ? ` · ${count} questions` : ""}`;
       // One tab per question, only when there are several.
       const tabRow =
         count > 1
@@ -261,9 +288,11 @@ export function createQuestionForm(options: {
         );
         if (q.other) {
           // Codex asks many async questions without options.
-          const [label, hint] = q.options.length
-            ? ["Other answer", "Other: type an answer"]
-            : ["Answer", "Type an answer"];
+          const [label, hint] =
+            (kind && REASON[kind]) ??
+            (q.options.length
+              ? ["Other answer", "Other: type an answer"]
+              : ["Answer", "Type an answer"]);
           cards.push(
             option(
               "other",
@@ -272,12 +301,18 @@ export function createQuestionForm(options: {
             ),
           );
         }
-        return `<div class="question-page" role="group" aria-label="${esc(q.header || `Question ${i + 1}`)}"><p class="question-text">${fmt(q.question)}</p>${cards.join("")}</div>`;
+        // A plan is long Markdown, which scrolls in a box of its own.
+        const text =
+          kind === "plan"
+            ? `<div class="question-plan markdown">${markdown.reply(q.question)}</div>`
+            : `<p class="question-text">${fmt(q.question)}</p>`;
+        return `<div class="question-page" role="group" aria-label="${esc(q.header || `Question ${i + 1}`)}">${text}${cards.join("")}</div>`;
       });
       node.innerHTML = `
         <div class="panel-row question-head">
           <strong>${esc(title)}</strong>
-          <button type="button" class="show-terminal">Show terminal</button>
+          <span class="question-ends muted"></span>
+          ${kind ? "" : `<button type="button" class="show-terminal">Show terminal</button>`}
         </div>
         ${tabRow}
         <div class="question-pages">${pageHtml.join("")}</div>
@@ -291,9 +326,24 @@ export function createQuestionForm(options: {
         pick.checked = true;
       markAnswered();
       go(0);
+      clearInterval(countdown);
+      const endsAt = "endsAt" in next ? next.endsAt : null;
+      if (endsAt !== null) {
+        const ends = node.querySelector(".question-ends") as HTMLElement;
+        const tick = () => {
+          const left = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
+          ends.textContent = left
+            ? `ends in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`
+            : "the time is up";
+          if (!left) clearInterval(countdown);
+        };
+        tick();
+        countdown = setInterval(tick, 1000);
+      }
     },
     clear() {
       question = null;
+      clearInterval(countdown);
       node.replaceChildren();
     },
     focus,

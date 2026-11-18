@@ -115,6 +115,12 @@ async function get<T>(path: string): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+const agents = async () =>
+  (await get<State>("api/state")).targets[0]?.agents ?? [];
+const agentView = async (id: string) =>
+  (await agents()).find((a) => a.herdr.pane_id === id);
+const status = async (id: string) => (await agentView(id))?.herdr.agent_status;
+
 async function post(path: string, body: unknown): Promise<Response> {
   if (!dashboard) throw new Error("no dashboard");
   const url = new URL(path, dashboard.url);
@@ -162,8 +168,6 @@ test("the dashboard shows a session's fake agents with their statuses, workspace
     configFile: config,
   });
 
-  const agents = async () =>
-    (await get<State>("api/state")).targets[0]?.agents ?? [];
   await waitFor(
     async () =>
       (await agents()).find((a) => a.herdr.pane_id === "blocked")?.herdr
@@ -207,15 +211,18 @@ test("the dashboard shows a session's fake agents with their statuses, workspace
     ["box:idle", "unsummarized", false, "second"],
   ]);
 
-  // The form's question comes from the record.
-  expect(target?.agents[1]?.question).toEqual(
-    blocked?.runner?.requests[0]?.question as never,
-  );
+  // The form's question comes from the record, under the request's ID.
+  const request = blocked?.runner?.requests[0];
+  expect(target?.agents[1]?.question).toEqual({
+    ...request?.question,
+    agent: "fake",
+    callId: request?.id,
+    kind: "choice",
+    endsAt: null,
+  } as never);
 
   // The conversation page marks the turn that it shows read, and the
   // overview marks it unread again, through the runner.
-  const status = async (id: string) =>
-    (await agents()).find((a) => a.herdr.pane_id === id)?.herdr.agent_status;
   expect((await post("api/agents/box/unread/read", { turns: 1 })).status).toBe(
     200,
   );
@@ -251,4 +258,56 @@ test("the dashboard shows a session's fake agents with their statuses, workspace
   );
   const after = (await get<State>("api/state")).targets[0];
   expect(after?.workspaces.map((w) => w.id)).toEqual(["w1"]);
+}, 60_000);
+
+test("the form answers the oldest request, and another dashboard's answer wins", async () => {
+  // A permission, then a plan that ends by itself.
+  await ama(["agent", "prompt", "working", "ask permission; ask plan 60000"]);
+  await waitFor(
+    async () => (await agentView("working"))?.question?.tool === "permission",
+    "the permission",
+  );
+  const permission = (await agentView("working"))?.question;
+  expect(permission).toMatchObject({ kind: "permission", endsAt: null });
+  // A text answers with a reason.
+  const answered = await post("api/agents/box/working/answer", {
+    callId: permission?.callId,
+    answers: [{ picks: [], text: "not now" }],
+  });
+  expect(answered.status).toBe(200);
+  await waitFor(
+    async () => (await agentView("working"))?.question?.tool === "plan",
+    "the plan",
+  );
+  const plan = (await agentView("working"))?.question;
+  expect(plan && "kind" in plan && plan.endsAt).toBeGreaterThan(Date.now());
+  // An answer that does not fit the question is the runner's to refuse.
+  const misfit = await post("api/agents/box/working/answer", {
+    callId: plan?.callId,
+    answers: [{ picks: [7], text: "" }],
+  });
+  expect(misfit.status).toBe(400);
+
+  // Another client answers first. The form's request leaves the view, and
+  // this dashboard's late answer finds it gone.
+  await ama(["agent", "answer", "working", "1"]);
+  await waitFor(async () => (await status("working")) !== "blocked", "the end");
+  expect((await agentView("working"))?.question).toBeNull();
+  const late = await post("api/agents/box/working/answer", {
+    callId: plan?.callId,
+    answers: [{ picks: [0], text: "" }],
+  });
+  expect(late.status).toBe(409);
+  expect((await late.json()).error).toStartWith("The request is gone");
+
+  // A request of a kind that no form shows gets declined, with a note.
+  await ama(["agent", "prompt", "working", "ask survey"]);
+  await waitFor(
+    async () =>
+      ((await agentView("working"))?.herdr.runner?.notes.length ?? 0) > 0,
+    "the note",
+  );
+  expect((await agentView("working"))?.herdr.runner?.notes.at(-1)?.text).toBe(
+    "declined a request of the kind survey, which no form shows",
+  );
 }, 60_000);

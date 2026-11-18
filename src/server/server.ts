@@ -373,9 +373,10 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkAction(req) ??
         (await runner(req, server, "prompt")) ??
         sendPrompt(req, server, req.params, store, targets, actions),
-      "/api/agents/:machine/:pane/answer": (req, server) =>
+      "/api/agents/:machine/:pane/answer": async (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
+        (await runner(req, server, "answer")) ??
         answerQuestion(req, server, req.params, store, targets, actions),
       "/api/agents/:machine/:pane/reply": (req, server) =>
         checkHost(req, server.port, tailnet) ??

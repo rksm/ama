@@ -350,7 +350,7 @@ const agentKey = (row: Row) =>
  * The question that a blocked agent waits on, in one line, such as "Asks:
  * Which auth method should the API use? (1 more question)".
  */
-function asks({ questions }: PendingQuestion): string {
+function asks({ questions }: Pick<PendingQuestion, "questions">): string {
   const more = questions.length - 1;
   const rest =
     more === 0 ? "" : ` (${more} more question${more === 1 ? "" : "s"})`;
@@ -380,7 +380,15 @@ function rowHtml(row: Row, group: string): string {
       )
     : `<span class="muted">not summarized</span>`;
   const { question, cleanup } = row.agent;
-  const asked = question ? `<div>${fmt(asks(question))}</div>` : "";
+  // A runner's plan is long Markdown, which the form shows.
+  const asked = question
+    ? `<div>${"kind" in question && question.kind === "plan" ? "Asks to approve its plan." : fmt(asks(question))}</div>`
+    : "";
+  // A runner's newest note, such as a request that it declined.
+  const told = herdr.runner?.notes.at(-1);
+  const runnerNote = told
+    ? `<div class="muted">Note, ${esc(age(told.at, Date.now()))}: ${esc(told.text)}</div>`
+    : "";
   const open = tasksLine(row.agent.tasks);
   const tasks = open ? `<div class="tasks">${esc(open)}</div>` : "";
   const failed = `${error ? `<div class="error">Refresh failed: ${esc(error)}</div>` : ""}${cleanup?.error ? `<div class="error">Cleanup check failed: ${esc(cleanup.error)}</div>` : ""}`;
@@ -445,7 +453,7 @@ function rowHtml(row: Row, group: string): string {
     <td data-label="Pane" class="pane">${byWorkspace ? tab : ""}${copyButton("copy-pane", id, "Copy pane ID", herdr.pane_id, `<code>${esc(herdr.pane_id)}</code>`)} ${sessionRef}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}${byWorkspace ? folder : ""}</td>
     <td data-label="What it works on">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}</td>
     <td data-label="Last activity" class="when">${date}${stale ? `<span class="tag">stale</span>` : ""}</td>
-    <td data-label="State and next step" class="note">${asked}${tasks}${note}${failed}</td>
+    <td data-label="State and next step" class="note">${asked}${runnerNote}${tasks}${note}${failed}</td>
     <td data-label="Actions" class="actions">${iconButton("focus", "Focus this agent in Herdr", `data-act="focus" ${ids}`)} ${iconButton("prompt", answerOrPrompt, `data-act="open" ${ids}`)} ${iconButton("silence", "Silence this agent until it does something", `data-act="silence" ${ids}`)} ${iconButton("power", "Close this agent", `data-act="close" ${ids}`)}</td>
   </tr>`;
 }

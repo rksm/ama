@@ -44,7 +44,7 @@ import OverType, { type OverTypeInstance } from "overtype";
 import { type Entry, IMAGE_TYPES } from "../conversation/entries.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { AgentStatus } from "../herdr/client.ts";
-import type { QueuedPrompt } from "../runner/record.ts";
+import type { QueuedPrompt, RequestView } from "../runner/record.ts";
 import type { Answer } from "../server/answer.ts";
 import type { OlderPage, PromptHistory } from "../server/conversation.ts";
 import type { OtherMessages } from "../server/words.ts";
@@ -407,7 +407,7 @@ export interface AgentPanel {
    */
   update(
     status: AgentStatus | null,
-    question: PendingQuestion | null,
+    question: PendingQuestion | RequestView | null,
     program: string | undefined,
     queue: QueuedPrompt[],
   ): void;
@@ -1045,7 +1045,7 @@ export function createAgentPanel(options: {
     program: string | undefined;
   } | null = null;
   /** The question that the blocked agent waits on. */
-  let asked: PendingQuestion | null = null;
+  let asked: PendingQuestion | RequestView | null = null;
   /** Robert chose the terminal over the question form, or the answer did not take. */
   let terminal = false;
   /** Robert took the terminal that a slow or failed stop offered. It shows while the agent works. */
@@ -1778,13 +1778,15 @@ export function createAgentPanel(options: {
     const key = agentKey();
     const { machine, pane } = agent;
     const { callId } = asked;
+    // A runner takes the answer, or refuses it, and has no terminal.
+    const fallback = !("kind" in asked);
     questionForm.setSent(true);
     result.textContent = "";
     showSent("Sending the answer…");
     const error = await act(machine, pane, "answer", { callId, ...body });
     if (error && agentKey() === key) questionForm.setSent(false);
     showResult(key, pane, error, "Sent the answer.");
-    if (error) return;
+    if (error || !fallback) return;
     clearTimeout(answerTimer);
     answerTimer = setTimeout(() => {
       if (agentKey() !== key || asked?.callId !== callId) return;
@@ -2134,7 +2136,9 @@ export function createAgentPanel(options: {
         terminal = false;
       }
       asked = next;
-      if (blocked && agent.status !== "blocked") void loadScreen();
+      // A runner's request comes with the record, and its agent has no screen.
+      if (blocked && agent.status !== "blocked" && !(next && "kind" in next))
+        void loadScreen();
       agent.status = status;
       agent.program = program;
       turn.status(status);
