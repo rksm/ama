@@ -286,9 +286,16 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
         enableFileCheckpointing: true,
         // Without it Claude has no AskUserQuestion and no plan mode (E2).
         canUseTool,
-        // lessismore: no onElicitation, so the SDK declines an MCP form by
-        // itself, and the record does not say so. Revisit in S6.4, which
-        // makes the forms.
+        // lessismore: no form shows an MCP form yet, so the adapter
+        // declines it, with a note as the Codex adapter writes. Revisit in
+        // S6.4, which makes the forms.
+        onElicitation: async (request) => {
+          onEvent({
+            type: "note",
+            text: `declined a form of the MCP server ${request.serverName}, which the runner does not show yet`,
+          });
+          return { action: "decline" };
+        },
         ...where,
       },
     });

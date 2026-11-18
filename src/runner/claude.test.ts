@@ -622,6 +622,29 @@ test("a deny with a reason stops the turn, and the reason goes on in the same tu
   expect(count(events, "turn-end")).toBe(1);
 });
 
+test("an MCP form is declined with a note", async () => {
+  const form = {
+    type: "control_request",
+    request_id: "form-1",
+    request: {
+      subtype: "elicitation",
+      mcp_server_name: "tickets",
+      message: "Which ticket?",
+      mode: "form",
+      requested_schema: { type: "object", properties: {} },
+    },
+  };
+  const { adapter, events } = await start(await lines([[1, 6]], form));
+  await adapter.prompt(text("What color is this image? Answer in one word."));
+  const note = await until(() => events.find((e) => e.type === "note"));
+  expect(note).toEqual({
+    type: "note",
+    text: "declined a form of the MCP server tickets, which the runner does not show yet",
+  });
+  await until(async () => (await answered()).length > 0);
+  expect((await answered())[0]).toMatchObject({ action: "decline" });
+});
+
 test("a stop after a deny with a reason drops the reason", async () => {
   const { adapter, events } = await start(
     await recorded("permissions", [
