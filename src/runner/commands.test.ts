@@ -603,6 +603,9 @@ test("resume-after-boot tries the agents that a reboot closed, once per boot unl
   expect(first.stderr.trim()).toBe(
     "the agent a3 did not resume: systemd-run is not in the PATH",
   );
+  // The marker keeps the boot that the reboot ended.
+  const marker = join(paths.boots, live.run?.bootId as string);
+  expect(await readFile(marker, "utf8")).toBe("an-older-boot");
   const again = await ama(["agent", "resume-after-boot"]);
   expect([again.code, again.stderr.trim()]).toEqual([
     0,

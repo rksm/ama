@@ -6,6 +6,7 @@
 // profile's environment.
 
 import {
+  link,
   mkdir,
   readdir,
   readFile,
@@ -124,9 +125,11 @@ export const USAGE = `Usage:
       Stops the agent's runner, also one that hangs, and resumes the agent
       with the code that ama has now.
   ama agent resume-after-boot [--force]
-      Resumes each agent that the machine's last reboot closed, as resume
-      does, and prints its record as one JSON line. Only the first run after
-      a boot resumes anything, unless --force is given.
+      Resumes each agent that the machine's last reboot closed and that is
+      still closed, as resume does, and prints its record as one JSON line.
+      Only the first run after a boot resumes anything, unless --force is
+      given. The first run keeps the boot that the reboot ended, so an agent
+      that an earlier reboot closed stays closed.
   ama agent forget ID
       Deletes a closed agent's folder.
 
@@ -459,14 +462,15 @@ const AGENT_COMMANDS: Record<string, Command> = {
     const { values, positionals } = parse(args, { force: { type: "boolean" } });
     noPositionals(positionals);
     const { session, paths } = sessionOf(values, env);
-    if (!(await markBoot(paths, env)) && !values.force) {
+    const marker = await markBoot(session, paths, env);
+    if (!marker.made && !values.force) {
       console.error("the resume after this boot ran already");
       return 0;
     }
-    // Closed by a reboot: its runner wrote shutdown, or it died in an older
-    // boot (asDead in units.ts).
-    const ids = (await closedAgents(session, 0, env))
-      .filter((r) => r.closed?.by === "shutdown")
+    // The agents of the last reboot that are still closed. An agent that an
+    // earlier reboot closed stays closed, since Robert left it so.
+    const ids = (await closedByReboot(session, env))
+      .filter((r) => r.run?.bootId === marker.lastBoot)
       .map((r) => r.id);
     // All at once: each waits for its harness, which can take half a minute.
     const results = await Promise.allSettled(
@@ -753,23 +757,55 @@ async function resumeClosed(
 }
 
 /**
- * Makes the marker of this boot, and returns whether this call made it. The
- * kernel lets one maker win, so of two automatic runs at once, one resumes.
- * Drops the markers of older boots.
+ * The closed agents that a reboot closed: their runner wrote shutdown, or
+ * died in an older boot (asDead in units.ts). Newest first.
  */
-async function markBoot(paths: SessionPaths, env: Env): Promise<boolean> {
+async function closedByReboot(
+  session: string,
+  env: Env,
+): Promise<AgentRecord[]> {
+  const now = bootId(env);
+  return (await closedAgents(session, 0, env)).filter(
+    (r) => r.closed?.by === "shutdown" && r.run && r.run.bootId !== now,
+  );
+}
+
+/**
+ * The marker of this boot, boots/<boot ID>, which holds the ID of the boot
+ * that the last reboot ended, or nothing when no agent's record names one.
+ * The first run of a boot makes it, while that boot's agents are all still
+ * closed, so a later run cannot take an even older boot for it. The kernel
+ * lets one maker win, so of two automatic runs at once, one resumes. Drops
+ * the markers of older boots.
+ */
+async function markBoot(
+  session: string,
+  paths: SessionPaths,
+  env: Env,
+): Promise<{ made: boolean; lastBoot: string | null }> {
   const boot = bootId(env);
   if (!boot) throw new Error("this machine names no boot ID");
+  const file = join(paths.boots, boot);
   await mkdir(paths.boots, { recursive: true, mode: 0o700 });
   for (const name of await readdir(paths.boots)) {
-    if (name !== boot) await rm(join(paths.boots, name), { force: true });
+    if (name !== boot && !name.startsWith(`${boot}.`)) {
+      await rm(join(paths.boots, name), { force: true });
+    }
   }
+  const read = async () => (await readFile(file, "utf8")) || null;
+  if (await exists(file)) return { made: false, lastBoot: await read() };
+  const lastBoot = (await closedByReboot(session, env))[0]?.run?.bootId ?? "";
+  // Written whole first and then linked, so no run reads half a marker.
+  const temporary = `${file}.${crypto.randomUUID()}`;
+  await writeFile(temporary, lastBoot);
   try {
-    await writeFile(join(paths.boots, boot), "", { flag: "wx" });
-    return true;
+    await link(temporary, file);
+    return { made: true, lastBoot: lastBoot || null };
   } catch (err) {
-    if ((err as { code?: string }).code === "EEXIST") return false;
-    throw err;
+    if ((err as { code?: string }).code !== "EEXIST") throw err;
+    return { made: false, lastBoot: await read() };
+  } finally {
+    await rm(temporary, { force: true });
   }
 }
 

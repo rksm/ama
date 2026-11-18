@@ -380,3 +380,45 @@ test("resume-after-boot resumes the agents that the last reboot closed, once per
   }
   expect((await recordOf(closed.id))?.closed?.by).toBe("request");
 }, 60_000);
+
+test("resume-after-boot resumes only the last reboot's agents, also with --force", async () => {
+  const boot = (n: number) => ({
+    AMA_BOOT_ID: `ama-test-${process.pid}-boot${n}`,
+  });
+  const kill = (id: string) => systemctl(["kill", "--signal=KILL", unit(id)]);
+  const resumedBy = async (args: string[], n: number) => {
+    const run = await ama(["agent", "resume-after-boot", ...args], "", boot(n));
+    expect(run.code).toBe(0);
+    return run.stdout
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => (JSON.parse(line) as AgentRecord).id)
+      .sort();
+  };
+  // Boot 1 ends with two agents.
+  const kept = await start({ extra: boot(1) });
+  const left = await start({ extra: boot(1) });
+  await kill(kept.id);
+  await kill(left.id);
+
+  // In boot 2, Robert resumes one by hand and leaves the other closed, and
+  // starts a new one. No run of resume-after-boot comes.
+  expect((await ama(["agent", "resume", kept.id], "", boot(2))).code).toBe(0);
+  const fresh = await start({ extra: boot(2) });
+  await kill(kept.id);
+  await kill(fresh.id);
+
+  // Boot 3: the automatic run and the palette's take boot 2's agents only.
+  expect(await resumedBy([], 3)).toEqual([kept.id, fresh.id].sort());
+  expect(await resumedBy(["--force"], 3)).toEqual([]);
+  expect(
+    (await ama(["agent", "get", left.id], "", boot(3))).json().closed.by,
+  ).toBe("shutdown");
+
+  // Boot 4: a run with --force that finds no marker makes it the same way.
+  await kill(kept.id);
+  expect(await resumedBy(["--force"], 4)).toEqual([kept.id]);
+  const automatic = await ama(["agent", "resume-after-boot"], "", boot(4));
+  expect(automatic.stderr).toContain("ran already");
+  expect((await recordOf(left.id))?.run?.bootId).toBe(boot(1).AMA_BOOT_ID);
+}, 60_000);
