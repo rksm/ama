@@ -14,6 +14,7 @@ This branch, `runtime`, makes the dashboard run agents itself, without Herdr, un
 - `main` keeps changing the old backend files. Put new code into new files, and delete or rename nothing that `main` still changes before the cutover. `RUNTIME.org`, "The branch and main", has the rules.
 - Tests and checks of the new code use the fake harness, and a session, a state folder, and a runtime folder of their own. They never prompt, close, or restart an agent of Robert's sessions, and they stop only the units that they started.
 - A live check with a real harness runs in a scratch folder with copies of the configs, as the ground rules below ask for Herdr's throwaway sessions.
+- `src/runner/` holds everything that runs on an agent's machine. `paths.ts` names a session's folders and checks the names, `record.ts` reads and writes the record and the workspace files, `runner.ts` is `ama run`, `adapter.ts` the interface of the harness adapters, `environment.ts` the harness's environment, `fake-harness.ts` and `fake.ts` the fake harness and its adapter, `units.ts` the runner's systemd unit and the rule of who lives, also how a reader shows an agent whose runner died, `commands.ts` the commands `ama agent` and `ama workspace`, and `watch.ts` `ama agent watch`, `list`, and `closed`. `just units` (`test/units.ts`) runs the commands with real units.
 
 ## Ground rules
 

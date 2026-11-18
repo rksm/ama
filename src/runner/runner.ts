@@ -5,7 +5,7 @@
 // so that systemd ends what the harness left in the unit. RUNTIME.org, "The
 // runner" and "The runner's requests", is the spec.
 
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import { chmod, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
@@ -43,7 +43,7 @@ import {
   type WorkspaceRef,
   writeRecord,
 } from "./record.ts";
-import { runnerLives } from "./units.ts";
+import { bootId, runnerLives } from "./units.ts";
 
 const ADAPTERS: { [H in Harness]?: StartAdapter } = { fake: startFake };
 
@@ -787,14 +787,6 @@ async function systemState(env: Env): Promise<string | null> {
     return state || null;
   } catch {
     return null;
-  }
-}
-
-function bootId(): string {
-  try {
-    return readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
-  } catch {
-    return "";
   }
 }
 

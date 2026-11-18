@@ -43,10 +43,12 @@ import {
   journal,
   killUnit,
   runnerLives,
+  shownRecord,
   startUnit,
   terminateRunner,
   unitRuns,
 } from "./units.ts";
+import { closedAgents, watch } from "./watch.ts";
 
 export const USAGE = `Usage:
   ama agent start --profile NAME|- --folder DIR [--id ID] [--name NAME]
@@ -76,6 +78,15 @@ export const USAGE = `Usage:
   ama agent wait ID
       Waits until the agent is idle with no prompt queued, waits on a
       request, or closes, and prints its record.
+  ama agent watch [--once]
+      Prints a snapshot of the open agents and the workspaces as a JSON
+      line, and then a line for each change, until stdin closes. With
+      --once it prints the snapshot only.
+  ama agent list
+      The same as ama agent watch --once.
+  ama agent closed [--since TIME]
+      Prints the closed agents, newest first, one JSON line each: all, or
+      those that closed at TIME or later, in ms since 1970 or as a date.
   ama agent log ID
       Prints the end of the runner's log.
   ama agent resume ID [--profile NAME|-]
@@ -243,10 +254,13 @@ const AGENT_COMMANDS: Record<string, Command> = {
 
   async wait(args, env) {
     const { values, positionals } = parse(args, {});
-    const { session, paths } = sessionOf(values, env);
+    const { session } = sessionOf(values, env);
     const id = oneId(positionals);
-    for (let i = 1; ; i++) {
-      const record = await recordOf(paths, id);
+    for (;;) {
+      // As all readers show it: a runner that died writes nothing, and its
+      // agent shows as closed.
+      const record = await shownRecord(session, id, env);
+      if (!record) throw new Error(`no agent ${id}`);
       const queued = record.queue.some((prompt) => !prompt.held);
       if (
         record.closed ||
@@ -256,13 +270,35 @@ const AGENT_COMMANDS: Record<string, Command> = {
         printRecord(record);
         return 0;
       }
-      // Each second, since a runner that died writes nothing.
-      if (i % 5 === 0 && !(await runnerLives(session, id, env))) {
-        printRecord(record);
-        throw new Error(`the runner of the agent ${id} died`);
-      }
       await Bun.sleep(200);
     }
+  },
+
+  async watch(args, env) {
+    const { values, positionals } = parse(args, { once: { type: "boolean" } });
+    noPositionals(positionals);
+    const { session } = sessionOf(values, env);
+    await watch(session, env, !values.once);
+    return 0;
+  },
+
+  async list(args, env) {
+    const { values, positionals } = parse(args, {});
+    noPositionals(positionals);
+    const { session } = sessionOf(values, env);
+    await watch(session, env, false);
+    return 0;
+  },
+
+  async closed(args, env) {
+    const { values, positionals } = parse(args, { since: { type: "string" } });
+    noPositionals(positionals);
+    const { session } = sessionOf(values, env);
+    const since = values.since === undefined ? 0 : timeOf(values.since);
+    for (const record of await closedAgents(session, since, env)) {
+      console.log(JSON.stringify(record));
+    }
+    return 0;
   },
 
   async log(args, env) {
@@ -539,7 +575,7 @@ async function firstState(
       (i % 10 === 0 && !(await unitRuns(session, id, env))) ||
       Date.now() > deadline
     ) {
-      const last = await readRecord(dir);
+      const last = await shownRecord(session, id, env);
       if (last && last.rev > after) return last;
       throw new Error(
         `the runner wrote no record. The end of its journal:\n${await journal(session, id, env)}`,
@@ -608,6 +644,13 @@ async function recordOf(paths: SessionPaths, id: string): Promise<AgentRecord> {
   const record = await readRecord(agentDir(paths, id));
   if (!record) throw new Error(`no agent ${id}`);
   return record;
+}
+
+/** A time in ms since 1970, or a date that Date.parse reads. */
+function timeOf(value: string): number {
+  const time = /^\d+$/.test(value) ? Number(value) : Date.parse(value);
+  if (Number.isNaN(time)) throw new UsageError(`no time ${value}`);
+  return time;
 }
 
 /** "2" or "1,3" picks options, counted from 1. Anything else is a text. */

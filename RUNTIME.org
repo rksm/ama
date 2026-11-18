@@ -416,6 +416,7 @@ Checked on 2026-11-18 with Bun 1.4.2 while S1.3 was built.
 
 - A server of =node:net= ends a connection as soon as the client ends its side, before the answer, unless it starts with ~allowHalfOpen: true~. A client such as ~socat~, or a CLI that ends its stdin, then gets no answer.
 - ~for await (const line of console)~ can give an empty line when stdin ends.
+- A server of =node:net= with ~allowHalfOpen: true~ keeps a connection whose client ended its side until the server ends it. A client that connects and ends without a request, as a check whether a runner lives does, left one connection open in the runner per check (S1.7, 2026-11-18).
 - In a compiled executable, ~import.meta.path~ starts with =/$bunfs/=, and ~process.execPath~ is the executable's own path. Under ~bun main.ts~, ~process.execPath~ is Bun. So a unit runs the compiled ~ama~ alone, and a checkout's code as Bun with =main.ts= (S1.6, 2026-11-18).
 
 ** Not checked yet
@@ -725,7 +726,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
 - New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
 
-* Steps [15/69]
+* Steps [16/69]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -828,7 +829,7 @@ Each experiment runs in a scratch folder with copied configs and its own session
 - [X] See what it does with an =.envrc= that is not allowed, and how the runner can tell.
 - [X] Check that a variable of the profile wins over the same one of the =.envrc=.
 
-** Phase 1: the machine layer, with the fake harness [6/8]
+** Phase 1: the machine layer, with the fake harness [7/8]
 
 After this phase, ~ama agent~ runs fake agents that survive everything an agent must survive.
 
@@ -895,15 +896,15 @@ After this phase, ~ama agent~ runs fake agents that survive everything an agent 
 - [X] ~ama workspace create~, ~rename~, ~move~.
 - [X] ~AMA_AGENT~, ~AMA_SESSION~, and ~AMA_WORKSPACE~ in the agent's environment, and the parent from ~AMA_AGENT~.
 
-*** TODO S1.7 The watch [0/4]
+*** DONE S1.7 The watch [4/4]
 - Needs: S1.6
-- Who:
-- Result:
+- Who: Claude worker cl-s17, 2026-11-18
+- Result: the commit "Add the watch, the list, and the closed agents". =src/runner/watch.ts= prints JSON lines: a snapshot with ~proto~, the open agents, and the workspaces, then the lines ~agent~, ~agent-gone~, ~workspace~, and ~workspace-gone~. It reads a record only when the file's inode, time, or size changed, so the closed records cost a ~stat~ each look. It prints the state that it finds twice a second, not each write, so a turn shorter than half a second can show only its end. ~asDead~ in =units.ts= shows a dead runner's agent as closed, by ~error~, or by ~shutdown~ when its run names another boot, and ~wait~, ~start~, ~resume~, and ~closed~ show it the same way. Before it, the unit's name got the session (=ama-agent-<session>_<id>=), and the runner now ends a connection that ends before a request: each check whether a runner lives left one open in the runner.
 - Features: F4, F16
-- [ ] ~ama agent watch~ prints the snapshot and then each change of an agent or a workspace, without the profile's environment values. A workspace file has no ~rev~, so the watch compares its content. ~--once~ and ~ama agent list~.
-- [ ] It shows an open record whose socket refuses and whose unit is not active as closed, and writes nothing.
-- [ ] It ends when its input closes, so none stays behind after an SSH connection.
-- [ ] ~ama agent closed~.
+- [X] ~ama agent watch~ prints the snapshot and then each change of an agent or a workspace, without the profile's environment values. A workspace file has no ~rev~, so the watch compares its content. ~--once~ and ~ama agent list~.
+- [X] It shows an open record whose socket refuses and whose unit is not active as closed, and writes nothing.
+- [X] It ends when its input closes, so none stays behind after an SSH connection.
+- [X] ~ama agent closed~.
 
 *** TODO S1.8 The smoke check of the machine layer [0/4]
 - Needs: S1.7

@@ -4,8 +4,60 @@
 // holds both, joined by "_", which neither can hold. RUNTIME.org, "The runner", says who lives, and docs/runtime/E5.org
 // holds the facts about units.
 
+import { readFileSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { createConnection } from "node:net";
-import { type Env, sessionPaths, socketFile } from "./paths.ts";
+import { join } from "node:path";
+import { agentDir, type Env, sessionPaths, socketFile } from "./paths.ts";
+import { type AgentRecord, RECORD, readRecord } from "./record.ts";
+
+/**
+ * The agent's record as every reader shows it: an open record whose runner
+ * died shows as closed (see asDead). Null while the folder has no record.
+ */
+export async function shownRecord(
+  session: string,
+  id: string,
+  env: Env,
+): Promise<AgentRecord | null> {
+  const dir = agentDir(sessionPaths(session, env), id);
+  const record = await readRecord(dir);
+  if (!record || record.closed || (await runnerLives(session, id, env))) {
+    return record;
+  }
+  return asDead(record, (await stat(join(dir, RECORD))).mtimeMs);
+}
+
+/**
+ * An open record whose runner died, as closed, with the record's last write
+ * as the time: by the shutdown when the runner ran before the machine's last
+ * boot, and else by an error. Readers only show this. None writes it into
+ * the record, so none can overwrite a runner that was just resumed.
+ */
+export function asDead(record: AgentRecord, lastWrite: number): AgentRecord {
+  const rebooted = record.run !== null && record.run.bootId !== bootId();
+  return {
+    ...record,
+    activity: "closed",
+    requests: [],
+    closed: {
+      at: Math.round(lastWrite),
+      by: rebooted ? "shutdown" : "error",
+      reason: rebooted ? "the machine restarted" : "the runner died",
+      turn: record.activity === "working",
+      // Only the runner knew it.
+      call: null,
+    },
+  };
+}
+
+export function bootId(): string {
+  try {
+    return readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+  } catch {
+    return "";
+  }
+}
 
 /** The states in which the unit's main process, the runner, runs or starts. */
 const LIVE_STATES = ["active", "activating", "reloading"];
