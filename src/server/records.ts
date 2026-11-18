@@ -27,6 +27,7 @@ import type {
   Snapshot,
   Target,
 } from "../herdr/client.ts";
+import { asksPermission } from "../runner/profiles.ts";
 import type { AgentRecord, Workspace } from "../runner/record.ts";
 import { type ClosedList, KEEP_MS } from "./closed.ts";
 import {
@@ -54,6 +55,9 @@ export interface RunnerFields {
   /** The settings that the runner gave the harness. They win over the transcript's. */
   model: string | null;
   effort: string | null;
+  permissionMode: string | null;
+  /** Whether the permission mode may stop the agent for a permission (asksPermission). */
+  asks: boolean;
   /** How full the context is, from the harness's own count. */
   context: AgentRecord["context"];
   /** The newest runner, which a restart replaces. */
@@ -235,6 +239,8 @@ export function agentOf(record: AgentRecord): HerdrAgent {
       closed: record.closed,
       model: record.model,
       effort: record.effort,
+      permissionMode: record.permissionMode,
+      asks: asksPermission(record.harness, record.permissionMode),
       context: record.context,
       run: record.run,
       rewind: record.conversation?.rewind?.prompt ?? null,

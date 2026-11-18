@@ -9,6 +9,7 @@ import type { ActionClient } from "./actions.ts";
 import { Cleaner, type CleanupClient } from "./cleanup.ts";
 import { record } from "./fixtures/record.ts";
 import type { MachineClient, RunnerAnswer } from "./machine.ts";
+import type { ModelChoice } from "./programs.ts";
 import { agentOf } from "./records.ts";
 import { runnerRoute } from "./requests.ts";
 import type { Session } from "./sessions.ts";
@@ -108,6 +109,7 @@ function setup(
       () => {},
       { lineEntries: async (_agent, _ssh, at) => lines.get(at) ?? null },
       async () => sessions,
+      async () => ({ models: MODELS, commands: [] }),
     );
   return { calls, saved, runs, route, store };
 }
@@ -167,7 +169,7 @@ test("the screen, keys, and focus routes refuse a runner's agent, which has no t
 
 test("other actions, and agents of Herdr, go to the Herdr routes", async () => {
   const { route } = setup({});
-  expect(await route("model")).toBeNull();
+  expect(await route("status")).toBeNull();
   const store = new Store(7, [local]);
   store.applySnapshot("local", {
     workspaces: [],
@@ -193,6 +195,7 @@ test("other actions, and agents of Herdr, go to the Herdr routes", async () => {
     () => {},
     { lineEntries: async () => null },
     async () => [],
+    async () => ({ models: [], commands: [] }),
   );
   expect(herdr).toBeNull();
 });
@@ -393,6 +396,79 @@ test("rename and move send the runner's set request, and GET move lists the mach
   });
   expect((await route("move", { workspace: "w9" }))?.status).toBe(404);
   expect(calls).toHaveLength(2);
+});
+
+/** The models of the program, for the model switch. */
+const MODELS: ModelChoice[] = [
+  {
+    id: "opus",
+    model: "claude-opus-5-5",
+    efforts: ["low", "high"],
+    defaultEffort: null,
+  },
+  { id: "haiku", model: "claude-haiku-5-5", efforts: [], defaultEffort: null },
+];
+
+test("the model switch sends set with a model and effort of the program's list", async () => {
+  const { calls, route } = setup({ harness: "claude", model: "haiku" });
+  expect(
+    (await route("model", { model: "opus", effort: "high" }))?.status,
+  ).toBe(200);
+  expect(calls[0]?.request).toMatchObject({
+    type: "set",
+    model: "opus",
+    effort: "high",
+  });
+  expect((await route("model", { model: "haiku", effort: null }))?.status).toBe(
+    200,
+  );
+  expect(calls[1]?.request).toMatchObject({
+    type: "set",
+    model: "haiku",
+    effort: null,
+  });
+  // What the list does not hold never reaches the runner.
+  expect((await route("model", { model: "sonnet" }))?.status).toBe(400);
+  expect((await route("model", { model: "opus", effort: "max" }))?.status).toBe(
+    400,
+  );
+  expect(
+    (await route("model", { model: "haiku", effort: "low" }))?.status,
+  ).toBe(400);
+  expect(calls).toHaveLength(2);
+  // The fake harness has no program to ask.
+  expect((await setup({}).route("model", { model: "opus" }))?.status).toBe(409);
+});
+
+test("GET mode lists the harness's permission modes, and POST mode sends set", async () => {
+  const { calls, route, store } = setup({
+    harness: "codex",
+    permissionMode: "auto",
+  });
+  expect(await (await route("mode", {}, "GET"))?.json()).toEqual({
+    current: "auto",
+    modes: ["full-access", "auto", "read-only", "plan"],
+    asksNothing: "full-access",
+  });
+  // The row shows a mode that may ask.
+  expect(store.agent("local", "a1")?.herdr.runner).toMatchObject({
+    permissionMode: "auto",
+    asks: true,
+  });
+  expect((await route("mode", { mode: "full-access" }))?.status).toBe(200);
+  expect(calls[0]?.request).toMatchObject({
+    type: "set",
+    permissionMode: "full-access",
+  });
+  expect((await route("mode", { mode: "bypassPermissions" }))?.status).toBe(
+    400,
+  );
+  expect(calls).toHaveLength(1);
+
+  const pi = setup({ harness: "pi" });
+  expect((await pi.route("mode", {}, "GET"))?.status).toBe(409);
+  expect((await pi.route("mode", { mode: "auto" }))?.status).toBe(400);
+  expect(pi.store.agent("local", "a1")?.herdr.runner?.asks).toBe(false);
 });
 
 const claude = (value: string, configDir = "/config"): Conversation => ({
