@@ -24,7 +24,7 @@ import type { ProfileConfig } from "../runner/profiles.ts";
 import { findMachine, labelError } from "../view/view.ts";
 import { findFolder, isFolder, isLabel, MAX_LABEL_LENGTH } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
-import type { MachineClient } from "./machine.ts";
+import { type MachineClient, message } from "./machine.ts";
 import { lineKey, type Store } from "./state.ts";
 
 /**
@@ -201,8 +201,4 @@ function explain(reason: string): string {
   return /Cannot change this thread's model provider/.test(reason)
     ? `This profile cannot continue the Codex thread: the thread was recorded with another model provider, and Codex refuses to switch it. Continue it in a terminal with the provider it names.\n\n${reason}`
     : reason;
-}
-
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }

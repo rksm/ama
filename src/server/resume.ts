@@ -18,21 +18,19 @@
 
 import { basename } from "node:path";
 import type { HerdrAgent, Target } from "../herdr/client.ts";
-import type { AgentRecord } from "../runner/record.ts";
+import { newId } from "../runner/paths.ts";
+import { type AgentRecord, HARNESSES } from "../runner/record.ts";
 import { findFolder } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
 import type { ClosedEntry } from "./closed.ts";
 import type { ConversationReader } from "./conversation.ts";
-import type { MachineClient } from "./machine.ts";
+import { type MachineClient, message } from "./machine.ts";
 import { currentProfile, failedStart, runnerProfile } from "./start.ts";
 import { type Store, summaryKey } from "./state.ts";
 import { machineWorkspaces } from "./workspaces.ts";
 
 /** How long a resume waits for the watch to list the agent. */
 const LISTED_WAIT_MS = 10_000;
-/** The harnesses that a closed agent from before the cutover can continue in, and the fake of the checks. */
-export const CONTINUED = ["claude", "codex", "pi", "fake"];
-
 /**
  * Starts the runner of the agent again: `resume` for a closed agent, and
  * `restart` for an open one, whose runner may hang or be too old. Answers
@@ -85,7 +83,11 @@ export async function continueClosed(
   const { herdr } = entry;
   const session = herdr.agent_session;
   const { profiles } = store.getConfig();
-  if (!session || !herdr.cwd || !CONTINUED.includes(session.agent)) {
+  if (
+    !session ||
+    !herdr.cwd ||
+    !(HARNESSES as readonly string[]).includes(session.agent)
+  ) {
     return errorResponse(409, "the dashboard cannot resume this agent");
   }
   const harness = session.agent;
@@ -245,11 +247,4 @@ export function listed(
       if (store.agent(targetId, pane)) done(true);
     });
   });
-}
-
-/** An agent's or a workspace's ID, as the pages make them. */
-const newId = () => crypto.randomUUID().replaceAll("-", "").slice(0, 12);
-
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }

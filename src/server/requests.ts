@@ -65,6 +65,7 @@ import type { ConversationReader } from "./conversation.ts";
 import { readEdit } from "./edit-block.ts";
 import {
   type MachineClient,
+  message,
   type RunnerAnswer,
   Unreachable,
 } from "./machine.ts";
@@ -530,7 +531,3 @@ async function turnEnded(machine: MachineClient, id: string): Promise<void> {
 
 const RESTART_HINT =
   "Restart the agent, with restart in the palette, to run it with the current code.";
-
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}

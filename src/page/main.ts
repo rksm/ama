@@ -1357,7 +1357,7 @@ let starting:
   | { machine: string; after: string | null; id: string; workspaceId: string }
   | null = null;
 
-/** A new ID for an agent or a workspace, of the kind that ama makes. */
+/** A new ID for an agent or a workspace, as newId in src/runner/paths.ts makes it, which the page cannot import. */
 const newId = () => crypto.randomUUID().replaceAll("-", "").slice(0, 12);
 
 /**

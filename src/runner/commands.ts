@@ -25,6 +25,7 @@ import {
   checkName,
   configFile,
   type Env,
+  newId,
   type SessionPaths,
   sessionName,
   sessionPaths,
@@ -1079,9 +1080,6 @@ function noPositionals(positionals: string[]): void {
     throw new UsageError(`unexpected "${positionals[0]}"`);
   }
 }
-
-/** A new ID for an agent or a workspace. */
-const newId = () => crypto.randomUUID().replaceAll("-", "").slice(0, 12);
 
 const exists = (path: string) =>
   stat(path).then(

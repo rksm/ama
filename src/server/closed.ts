@@ -20,6 +20,7 @@ import {
   shellQuote,
 } from "../conversation/read.ts";
 import { errorMessage, type HerdrAgent, type Target } from "../herdr/client.ts";
+import { HARNESSES } from "../runner/record.ts";
 import {
   type ClosedAgentJson,
   type ClosedAgentsJson,
@@ -46,7 +47,7 @@ import type { Config } from "./config.ts";
 import { type ConversationReader, serveTranscript } from "./conversation.ts";
 import type { MachineClient } from "./machine.ts";
 import { type Refresher, SummariesOff } from "./refresh.ts";
-import { CONTINUED, continueClosed, listed, reopenRunner } from "./resume.ts";
+import { continueClosed, listed, reopenRunner } from "./resume.ts";
 import { isManualStatus, isStoredSummary, isTime, loadJson } from "./saved.ts";
 import type { ManualStatus, Store, StoredSummary } from "./state.ts";
 
@@ -769,7 +770,9 @@ async function entriesJson(
         target !== undefined &&
         (machines.has(target.id)
           ? herdr.runner !== undefined ||
-            CONTINUED.includes(herdr.agent_session?.agent ?? "")
+            (HARNESSES as readonly string[]).includes(
+              herdr.agent_session?.agent ?? "",
+            )
           : sessionLine(herdr, store.getConfig().agentCommands, "resume") !==
             null),
       log:

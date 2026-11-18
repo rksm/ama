@@ -280,6 +280,6 @@ function callerEnv(): Record<string, string> {
   ) as Record<string, string>;
 }
 
-function message(err: unknown): string {
+export function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
