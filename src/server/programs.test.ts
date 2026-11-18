@@ -1,9 +1,10 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import {
   chmodSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -152,8 +153,20 @@ test("The built-in commands follow the program's list, without the ones it names
   ]);
 });
 
-test("talk runs the program in the folder, keeps its input open, and stops it after the answer", async () => {
+/** The temp folders of the tests, which each test's end removes. */
+const dirs: string[] = [];
+function tempDir(): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "programs-")));
+  dirs.push(dir);
+  return dir;
+}
+afterEach(() => {
+  for (const dir of dirs.splice(0))
+    rmSync(dir, { recursive: true, force: true });
+});
+
+test("talk runs the program in the folder, keeps its input open, and stops it after the answer", async () => {
+  const dir = tempDir();
   const started = Date.now();
   // Answers only after it read the request, then would wait 30 s.
   const folder = await talk(
@@ -173,7 +186,7 @@ test("talk runs the program in the folder, keeps its input open, and stops it af
 });
 
 test("talk gives the program its profile's variables, but never in a process's arguments, here or over SSH", async () => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "programs-")));
+  const dir = tempDir();
   const seen = join(dir, "ssh-args");
   // Stands in for ssh: notes its arguments, and runs them as a remote shell.
   const ssh = [
@@ -247,7 +260,7 @@ test("A runner's agent asks its profile's command, with its arguments and variab
 });
 
 test("askProgram runs the command with the arguments and variables of the run", async () => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "programs-")));
+  const dir = tempDir();
   const command = join(dir, "fake claude");
   // Answers initialize with one model, named after its variable and its first argument.
   writeFileSync(
