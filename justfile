@@ -39,10 +39,11 @@ fmt:
 summarize *args: install
     bun src/summarize.ts {{ args }}
 
-# Build one executable with the server and the page in it.
+# Build one executable with the server and the page in it, and dist/ama, a link to it.
 # A plain `--target bun` bundle finds the page's files only from inside dist/.
 build: install
     bun build src/main.ts --compile --production --outfile dist/herdr-dashboard
+    ln -sf herdr-dashboard dist/ama
 
 # Deploy the pushed main to this machine or the named NixOS hosts, after Robert says so.
 deploy *hosts: install

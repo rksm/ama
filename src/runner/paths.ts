@@ -1,0 +1,61 @@
+// Where a session's agents live on this machine: the session folder under the
+// state folder, which holds the records, and the socket folder under the
+// runtime folder, which holds the runners' sockets. AMA_STATE_DIR and
+// AMA_RUNTIME_DIR move both, so a test never reads or writes Robert's.
+
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+export type Env = Record<string, string | undefined>;
+
+/** The folders of one session. */
+export interface SessionPaths {
+  /** One folder per agent, named by its ID. */
+  agents: string;
+  /** One file per workspace, named by its ID. */
+  workspaces: string;
+  /** One socket per running agent. */
+  sockets: string;
+}
+
+export function sessionPaths(session: string, env: Env): SessionPaths {
+  checkName("session name", session);
+  const state =
+    env.AMA_STATE_DIR || join(homedir(), ".local", "state", "all-my-agents");
+  const dir = join(state, "sessions", session);
+  return {
+    agents: join(dir, "agents"),
+    workspaces: join(dir, "workspaces"),
+    sockets: join(runtimeDir(env), session),
+  };
+}
+
+export function agentDir(paths: SessionPaths, id: string): string {
+  checkName("agent ID", id);
+  return join(paths.agents, id);
+}
+
+export function socketFile(paths: SessionPaths, id: string): string {
+  checkName("agent ID", id);
+  return join(paths.sockets, `${id}.sock`);
+}
+
+function runtimeDir(env: Env): string {
+  if (env.AMA_RUNTIME_DIR) return env.AMA_RUNTIME_DIR;
+  if (!env.XDG_RUNTIME_DIR) throw new Error("XDG_RUNTIME_DIR is not set");
+  return join(env.XDG_RUNTIME_DIR, "ama");
+}
+
+// A session name and an agent ID become file names, a socket's name, and a
+// systemd unit's name, so they keep to characters that all of these take.
+// Lowercase only, since macOS's file system ignores case. The length keeps a
+// socket's path below the 104 bytes that macOS allows.
+const NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+function checkName(what: string, name: string): void {
+  if (!NAME.test(name)) {
+    throw new Error(
+      `bad ${what} ${JSON.stringify(name)}: use 1 to 32 lowercase letters, digits, and "-", not "-" first`,
+    );
+  }
+}

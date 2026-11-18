@@ -26,6 +26,7 @@ runCommand "herdr-dashboard-check"
     # The same executable is the CLI.
     herdr-dashboard agents --format json --url $url > agents.json
     grep '"total": 0' agents.json
+    ama agents --format json --url $url | grep '"total": 0'
     kill %1
     touch $out
   ''

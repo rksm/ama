@@ -75,6 +75,7 @@ stdenvNoCC.mkDerivation {
           findutils
         ]
       }
+    ln -s herdr-dashboard $out/bin/ama
     runHook postInstall
   '';
   # The server and the page sit in a bundle at the end of the executable.
