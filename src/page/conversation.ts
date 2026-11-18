@@ -1994,6 +1994,13 @@ function scrollFromPanel(direction: 1 | -1): void {
 }
 
 /**
+ * What S-↓ and S-↑ scroll, in pixels: about three lines, as an arrow key
+ * scrolls a page in Firefox. The page follows new entries while it is
+ * within 40 px of the bottom. One S-↑ scrolls more, so it stops that.
+ */
+const LINES = 60;
+
+/**
  * C-v and M-v: scrolls one screen, less the bar and the panel, and selects
  * the first block whose top is then in view, or else the block that fills
  * the view. So a reply taller than the screen keeps the selection while it
@@ -2363,6 +2370,13 @@ const RUN: Run<typeof CONVERSATION> = {
   recenter: () => hold(recenter),
   "scroll-down": () => scrollFromPanel(1),
   "scroll-up": () => scrollFromPanel(-1),
+  // As the wheel does, wherever the focus is: it and the selection stay.
+  "scroll-line-down": () => {
+    root.scrollTop += LINES;
+  },
+  "scroll-line-up": () => {
+    root.scrollTop -= LINES;
+  },
 
   // TAB clicks what a click would: the block's summary, or its run's toggle.
   "toggle-fold": () =>

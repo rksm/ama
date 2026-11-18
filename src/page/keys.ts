@@ -868,6 +868,22 @@ export const CONVERSATION = [
     ],
   },
   {
+    title: "Scrolling, also in text fields",
+    context: "everywhere",
+    commands: [
+      {
+        name: "scroll-line-down",
+        label: "Scroll the conversation a few lines down",
+        keys: ["S-↓"],
+      },
+      {
+        name: "scroll-line-up",
+        label: "Scroll the conversation a few lines up",
+        keys: ["S-↑"],
+      },
+    ],
+  },
+  {
     title: "Folding",
     context: "list",
     commands: [

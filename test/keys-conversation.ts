@@ -1351,6 +1351,32 @@ test("PgUp and PgDn in the prompt box scroll the conversation, and the focus and
   expect(await isFocused("#dock textarea")).toBe(true);
 });
 
+test("S-<up> and S-<down> scroll the conversation a few lines, in the list and in the prompt box, and the focus and the selection stay", async () => {
+  const keys = await blocks();
+  const bottom = await js<number>("scrollY");
+  const scrolled = async () => bottom - (await js<number>("scrollY"));
+  await press("S-<up>");
+  expect(Math.abs((await scrolled()) - 60)).toBeLessThanOrEqual(1);
+  await press("RET");
+  await type("abc");
+  await press("S-<up>");
+  expect(Math.abs((await scrolled()) - 120)).toBeLessThanOrEqual(1);
+  expect(await isFocused("#dock textarea")).toBe(true);
+  // The key selects no text in the box.
+  expect(
+    await js<number>(`document.querySelector("#dock textarea").selectionStart`),
+  ).toBe(3);
+  await js(`{
+    const box = document.querySelector("#dock textarea");
+    box.value = "";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  }`);
+  await press("S-<down>");
+  await press("S-<down>");
+  expect(await scrolled()).toBe(0);
+  expect(await selected()).toEqual([keys[LAST]]);
+});
+
 test("the prompt box grows with its text up to half the window, keeps its height over a reload, and shrinks when it empties", async () => {
   const fill = (text: string) =>
     js(`{

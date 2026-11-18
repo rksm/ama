@@ -433,6 +433,8 @@ keys:
     previous-prompt: [M-p]
     first-block: [M-<, Home]
     last-block: [M->, End]
+    scroll-line-down: [S-↓]
+    scroll-line-up: [S-↑]
     copy-block: [w w]
     copy-block-part: [w b]
     view-block: [C-g]
