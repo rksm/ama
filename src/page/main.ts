@@ -105,6 +105,7 @@ import {
   renameAgent,
   renameWorkspace,
   restartAgent,
+  resumeAfterRestart,
 } from "./runner-actions.ts";
 import {
   DEFAULT_PROMPT_HEIGHT,
@@ -652,6 +653,12 @@ function headerHtml(): { sub: string; banners: string } {
           : " Retrying now.";
       banners.push(
         `<div class="banner"><span><strong>${esc(info.label)}</strong> is unreachable: ${esc(info.error ?? "unknown error")}.${retry}</span>${iconButton("close", "Hide this warning", `data-hide="${esc(info.id)}"`)}</div>`,
+      );
+    } else if (info.status === "online" && info.error) {
+      // An online machine of runners says what is wrong with it, such as an
+      // ama that needs a deploy (records.ts).
+      banners.push(
+        `<div class="banner"><span><strong>${esc(info.label)}</strong> ${esc(info.error)}.</span></div>`,
       );
     }
   }
@@ -1894,6 +1901,7 @@ const RUN: Run<typeof OVERVIEW> = {
     withWorkspace((machine, w) => renameWorkspace(machine, w)),
   "move-workspace": () =>
     withWorkspace((machine, w, all) => moveWorkspace(machine, w, all)),
+  "resume-after-restart": resumeAfterRestart,
   "close-and-cleanup": () =>
     withAgent((r) =>
       r.agent.cleanup

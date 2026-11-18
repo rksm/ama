@@ -256,6 +256,9 @@ function userItems(e: Line, time: string | null): Item[] {
     const prompt = unwrapped(text);
     items.push({ kind: "prompt", text: prompt, absorbed: false, images, time });
   }
+  // A runner's rewind names a prompt by its line (src/runner/claude.ts).
+  const last = items.at(-1);
+  if (last?.kind === "prompt" && e.uuid) last.id = e.uuid;
   return items;
 }
 

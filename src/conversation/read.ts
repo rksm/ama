@@ -151,7 +151,9 @@ while :; do
     id=$(printf '%s' "$history" | sed -nE 's/.*"thread_id"[[:space:]]*:[[:space:]]*"([A-Za-z0-9-]+)".*/\\1/p')
     boundary=$(printf '%s' "$history" | sed -nE 's/.*"end_byte_offset"[[:space:]]*:[[:space:]]*([0-9]+)[[:space:]]*[,}].*/\\1/p')
     if [ -z "$id" ] || [ -z "$boundary" ]; then echo 'Invalid Codex history base' >&2; exit 3; fi
-    printf '%s\\t%s\\t%s\\t%s\\n' "$f" "$base" "$size" "$boundary"
+    # A rewind's rollout has a suffix ID, and a fork's is the new thread's own.
+    case "$name" in *_*.jsonl) fork='' ;; *) fork='fork:' ;; esac
+    printf '%s\\t%s\\t%s\\t%s%s\\n' "$f" "$base" "$size" "$fork" "$boundary"
     f=$(${newest(
       [
         "sessions/*/*/*/rollout-*-",
@@ -189,20 +191,25 @@ done`,
   for (const row of output.trimEnd().split("\n").reverse()) {
     const [path = "", baseText = "", sizeText = "", boundary = ""] =
       row.split("\t");
-    const part: Part = { path, size: Number(sizeText), start: size };
+    const fork = boundary.startsWith("fork:");
+    const end = Number(fork ? boundary.slice("fork:".length) : boundary);
+    const source = parts.at(-1);
     if (
-      !isOffset(part.size) ||
-      (boundary !== "root" &&
-        boundary !== "reset" &&
-        !isOffset(Number(boundary)))
+      !isOffset(Number(sizeText)) ||
+      (boundary !== "root" && boundary !== "reset" && !isOffset(end))
     )
       throw new Error("Invalid transcript chain");
+    if (fork && source) {
+      // A fork holds its source thread up to the fork, without the turns
+      // that the source got later, and drops nothing.
+      size -= source.size - Math.min(end, source.size);
+      source.size = Math.min(end, source.size);
+    }
+    const part: Part = { path, size: Number(sizeText), start: size };
     if (parts.length === 0) base = Number(baseText);
-    if (boundary !== "root")
-      part.after =
-        boundary === "reset"
-          ? -1
-          : (parts.at(-1)?.start ?? 0) + Number(boundary) - 1;
+    if (boundary === "reset") part.after = -1;
+    else if (boundary !== "root" && !fork)
+      part.after = (source?.start ?? 0) + end - 1;
     size += part.size;
     parts.push(part);
   }

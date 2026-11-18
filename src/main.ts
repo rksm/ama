@@ -24,6 +24,11 @@ if (args[0] === "run") {
 if (args[0] === "agent" || args[0] === "workspace") {
   process.exit(await machineCommand(args, process.env));
 }
+if (args[0] === "import-herdr") {
+  // The cutover's one-time import, loaded only here.
+  const { importHerdr } = await import("./import-herdr/import.ts");
+  process.exit(await importHerdr(args.slice(1), process.env));
+}
 if (COMMANDS.some((command) => command === args[0])) {
   process.exit(await runCli(args, process.env));
 }

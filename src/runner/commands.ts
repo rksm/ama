@@ -5,7 +5,15 @@
 // commands", is the spec. A record that they print has no values of the
 // profile's environment.
 
-import { mkdir, readFile, rm, stat } from "node:fs/promises";
+import {
+  link,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { createConnection } from "node:net";
 import { basename, join, resolve } from "node:path";
 import { type ParseArgsConfig, parseArgs } from "node:util";
@@ -45,6 +53,7 @@ import {
   type StartParams,
 } from "./runner.ts";
 import {
+  bootId,
   journal,
   killUnit,
   runnerLives,
@@ -115,6 +124,12 @@ export const USAGE = `Usage:
   ama agent restart ID [--profile NAME|-]
       Stops the agent's runner, also one that hangs, and resumes the agent
       with the code that ama has now.
+  ama agent resume-after-boot [--force]
+      Resumes each agent that the machine's last reboot closed and that is
+      still closed, as resume does, and prints its record as one JSON line.
+      Only the first run after a boot resumes anything, unless --force is
+      given. The first run keeps the boot that the reboot ended, so an agent
+      that an earlier reboot closed stays closed.
   ama agent forget ID
       Deletes a closed agent's folder.
 
@@ -418,17 +433,9 @@ const AGENT_COMMANDS: Record<string, Command> = {
     });
     const { session, paths } = sessionOf(values, env);
     const id = oneId(positionals);
-    if (await runnerLives(session, id, env)) {
-      throw new Error(
-        `the agent ${id} runs: ama agent restart starts it again`,
-      );
-    }
-    // An old unit that still stops the processes its harness left goes
-    // (E5). A unit that runs now is the runner of another resume.
-    if ((await unitState(session, id, env)) === "deactivating") {
-      await killUnit(session, id, env);
-    }
-    return resumeAgent(paths, session, id, values.profile, env);
+    return printStarted(
+      await resumeClosed(paths, session, id, values.profile, env),
+    );
   },
 
   async restart(args, env) {
@@ -446,7 +453,44 @@ const AGENT_COMMANDS: Record<string, Command> = {
       await Bun.sleep(50);
     }
     await killUnit(session, id, env);
-    return resumeAgent(paths, session, id, values.profile, env);
+    return printStarted(
+      await resumeAgent(paths, session, id, values.profile, env),
+    );
+  },
+
+  async "resume-after-boot"(args, env) {
+    const { values, positionals } = parse(args, { force: { type: "boolean" } });
+    noPositionals(positionals);
+    const { session, paths } = sessionOf(values, env);
+    const marker = await markBoot(session, paths, env);
+    if (!marker.made && !values.force) {
+      console.error("the resume after this boot ran already");
+      return 0;
+    }
+    // The agents of the last reboot that are still closed. An agent that an
+    // earlier reboot closed stays closed, since Robert left it so.
+    const ids = (await closedByReboot(session, env))
+      .filter((r) => r.run?.bootId === marker.lastBoot)
+      .map((r) => r.id);
+    // All at once: each waits for its harness, which can take half a minute.
+    const results = await Promise.allSettled(
+      ids.map((id) => resumeClosed(paths, session, id, undefined, env)),
+    );
+    let failed = 0;
+    results.forEach((result, i) => {
+      const record = result.status === "fulfilled" ? result.value : null;
+      if (record && !record.closed) {
+        console.log(JSON.stringify(shareable(record)));
+        return;
+      }
+      failed++;
+      const why =
+        result.status === "rejected"
+          ? message(result.reason)
+          : record?.closed?.reason;
+      console.error(`the agent ${ids[i]} did not resume: ${why}`);
+    });
+    return failed > 0 ? 1 : 0;
   },
 
   async forget(args, env) {
@@ -693,6 +737,78 @@ function conversationOf(harness: Harness, value: string): Conversation {
   };
 }
 
+/** Resumes a closed agent, whose runner is gone, and returns its first state. */
+async function resumeClosed(
+  paths: SessionPaths,
+  session: string,
+  id: string,
+  profileValue: string | undefined,
+  env: Env,
+): Promise<AgentRecord> {
+  if (await runnerLives(session, id, env)) {
+    throw new Error(`the agent ${id} runs: ama agent restart starts it again`);
+  }
+  // An old unit that still stops the processes its harness left goes (E5).
+  // A unit that runs now is the runner of another resume.
+  if ((await unitState(session, id, env)) === "deactivating") {
+    await killUnit(session, id, env);
+  }
+  return resumeAgent(paths, session, id, profileValue, env);
+}
+
+/**
+ * The closed agents that a reboot closed: their runner wrote shutdown, or
+ * died in an older boot (asDead in units.ts). Newest first.
+ */
+async function closedByReboot(
+  session: string,
+  env: Env,
+): Promise<AgentRecord[]> {
+  const now = bootId(env);
+  return (await closedAgents(session, 0, env)).filter(
+    (r) => r.closed?.by === "shutdown" && r.run && r.run.bootId !== now,
+  );
+}
+
+/**
+ * The marker of this boot, boots/<boot ID>, which holds the ID of the boot
+ * that the last reboot ended, or nothing when no agent's record names one.
+ * The first run of a boot makes it, while that boot's agents are all still
+ * closed, so a later run cannot take an even older boot for it. The kernel
+ * lets one maker win, so of two automatic runs at once, one resumes. Drops
+ * the markers of older boots.
+ */
+async function markBoot(
+  session: string,
+  paths: SessionPaths,
+  env: Env,
+): Promise<{ made: boolean; lastBoot: string | null }> {
+  const boot = bootId(env);
+  if (!boot) throw new Error("this machine names no boot ID");
+  const file = join(paths.boots, boot);
+  await mkdir(paths.boots, { recursive: true, mode: 0o700 });
+  for (const name of await readdir(paths.boots)) {
+    if (name !== boot && !name.startsWith(`${boot}.`)) {
+      await rm(join(paths.boots, name), { force: true });
+    }
+  }
+  const read = async () => (await readFile(file, "utf8")) || null;
+  if (await exists(file)) return { made: false, lastBoot: await read() };
+  const lastBoot = (await closedByReboot(session, env))[0]?.run?.bootId ?? "";
+  // Written whole first and then linked, so no run reads half a marker.
+  const temporary = `${file}.${crypto.randomUUID()}`;
+  await writeFile(temporary, lastBoot);
+  try {
+    await link(temporary, file);
+    return { made: true, lastBoot: lastBoot || null };
+  } catch (err) {
+    if ((err as { code?: string }).code !== "EEXIST") throw err;
+    return { made: false, lastBoot: await read() };
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
 /**
  * Starts the runner of an agent whose unit is gone: hands the runner the
  * profile, when one is given, and waits for the first state.
@@ -703,7 +819,7 @@ async function resumeAgent(
   id: string,
   profileValue: string | undefined,
   env: Env,
-): Promise<number> {
+): Promise<AgentRecord> {
   const record = await recordOf(paths, id);
   if (profileValue !== undefined) {
     const { harness, profile } = await readProfile(profileValue, env);
@@ -717,7 +833,7 @@ async function resumeAgent(
   }
   await checkFolder(record.cwd);
   await startUnit(session, id, record.cwd, env);
-  return printStarted(await firstState(session, id, record.rev, env));
+  return firstState(session, id, record.rev, env);
 }
 
 /**

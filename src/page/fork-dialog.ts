@@ -62,19 +62,24 @@ forkDialog.querySelector("form")?.addEventListener("submit", async (e) => {
   if (!fork || (e.submitter as HTMLButtonElement | null)?.value !== "fork")
     return;
   echo("Forking the agent…");
+  // Both pages have a notice for errors.
+  const notice = (text: string) => {
+    const node = document.getElementById("notice");
+    if (node) node.textContent = text;
+  };
   try {
-    // The server answers once Herdr lists the new agent.
-    const { conversation } = await postJson<{ conversation: string }>(
+    // The server answers once it lists the new agent.
+    const { conversation } = await postJson<{ conversation: string | null }>(
       agentUrl(fork.machine, fork.pane, "fork"),
       { tabLabel: tabField.value },
     );
-    location.assign(conversation);
+    // A runner's fork that closed at once has no page.
+    if (conversation) return location.assign(conversation);
+    echo("");
+    notice("The fork closed at once. Its runner's log says why.");
   } catch (err) {
     echo("");
-    // Both pages have a notice for errors.
-    const notice = document.getElementById("notice");
-    if (notice)
-      notice.textContent = `Forking failed: ${err instanceof Error ? err.message : err}`;
+    notice(`Forking failed: ${err instanceof Error ? err.message : err}`);
   }
 });
 

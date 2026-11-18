@@ -8,10 +8,13 @@
 // exactly the units that it started, also when it fails.
 
 import { afterAll, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE_HARNESS } from "../src/runner/fake.ts";
+import { agentDir, sessionPaths } from "../src/runner/paths.ts";
+import { PROTO } from "../src/runner/record.ts";
+import { START } from "../src/runner/runner.ts";
 import { unitName } from "../src/runner/units.ts";
 import type { ClosePlan } from "../src/server/actions.ts";
 import { startDashboard } from "../src/server/server.ts";
@@ -20,6 +23,7 @@ import type { ClosedAgentsJson } from "../src/view/closed.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 
 const MAIN = new URL("../src/main.ts", import.meta.url).pathname;
+const OLD_RUNNER = new URL("old-runner.ts", import.meta.url).pathname;
 
 const root = await mkdtemp(join(tmpdir(), "ama-dashboard-"));
 const folder = join(root, "folder");
@@ -618,4 +622,170 @@ test("an open agent gets a new name and workspace through its runner, and a work
   expect(
     (await post("api/agents/box/unread/rename", { name: "x" })).status,
   ).toBe(404);
+}, 60_000);
+
+test("Fork starts a new agent on a copy of the agent's conversation, in its workspace", async () => {
+  const source = await agentView("again");
+  const res = await post("api/agents/box/again/fork", { tabLabel: "forked" });
+  expect(res.status).toBe(200);
+  const { workspace, pane, conversation } = await res.json();
+  started.push(pane);
+  expect(workspace).toBe("w2");
+  expect(conversation).toBe(`/agents/box/${pane}`);
+  const fork = await agentView(pane);
+  expect(fork?.herdr).toMatchObject({ name: "forked", workspace_id: "w2" });
+  expect(fork?.herdr.runner?.profile).toBe("fake");
+  // The start asked for a fork of the agent's conversation, and the fake
+  // harness names a new one for it.
+  const params = JSON.parse(
+    await readFile(
+      join(agentDir(sessionPaths(session, env), pane), START),
+      "utf8",
+    ),
+  );
+  expect(params.from).toEqual({
+    conversation: expect.objectContaining({
+      value: source?.herdr.agent_session?.value,
+    }),
+    fork: true,
+  });
+  await waitFor(
+    async () => !!(await agentView(pane))?.herdr.agent_session,
+    "the fork's conversation",
+  );
+  expect((await agentView(pane))?.herdr.agent_session?.value).not.toBe(
+    source?.herdr.agent_session?.value,
+  );
+}, 60_000);
+
+test("the palette and resume-after-restart resume the agents that a reboot closed", async () => {
+  // A faked boot ID, for the checks and for the dashboard's machine client,
+  // which runs ama with the server's environment.
+  const reboot = (n: number) => {
+    env.AMA_BOOT_ID = `ama-test-${process.pid}-boot${n}`;
+    process.env.AMA_BOOT_ID = env.AMA_BOOT_ID;
+  };
+  const kill = async (id: string) => {
+    const child = Bun.spawn([
+      "systemctl",
+      "--user",
+      "kill",
+      "--signal=KILL",
+      unitName(session, id),
+    ]);
+    expect(await child.exited).toBe(0);
+  };
+  try {
+    reboot(1);
+    await start("rebooted", "w1");
+    await kill("rebooted");
+
+    // The palette's resume, after the reboot. The agent that died before
+    // (the closed list's check) died before this boot too.
+    reboot(2);
+    const answer = await post("api/resume-after-restart", {});
+    expect(answer.status).toBe(200);
+    const { machines } = (await answer.json()) as {
+      machines: { label: string; resumed: string[]; error: string | null }[];
+    };
+    expect(machines).toMatchObject([{ label: "box", error: null }]);
+    expect(machines[0]?.resumed).toContain("rebooted");
+    await waitFor(
+      async () => (await status("rebooted")) === "idle",
+      "the resumed agent",
+    );
+
+    // With resume-after-restart on, the next dashboard resumes by itself.
+    await kill("rebooted");
+    reboot(3);
+    await dashboard?.stop();
+    const config = join(root, "config.yaml");
+    await writeFile(
+      config,
+      `${await Bun.file(config).text()}resume-after-restart: true\n`,
+    );
+    dashboard = await openDashboard();
+    await waitFor(
+      async () => (await status("rebooted")) === "idle",
+      "the automatic resume",
+    );
+    const record = JSON.parse(await ama(["agent", "get", "rebooted"]));
+    expect(record.run.bootId).toBe(env.AMA_BOOT_ID);
+  } finally {
+    delete env.AMA_BOOT_ID;
+    delete process.env.AMA_BOOT_ID;
+  }
+}, 60_000);
+
+test("an older runner's agent shows, offers Restart, and moves to the current code; a record that the watch cannot read shows on the machine", async () => {
+  await start("old", "w1");
+  await ama(["agent", "close", "old"]);
+  await waitFor(async () => !(await agentView("old")), "the close");
+  // An older runner opens the agent again, as its unit.
+  const unit = Bun.spawn(
+    [
+      "systemd-run",
+      "--user",
+      "--collect",
+      "--quiet",
+      `--unit=${unitName(session, "old")}`,
+      `--setenv=AMA_STATE_DIR=${env.AMA_STATE_DIR}`,
+      `--setenv=AMA_RUNTIME_DIR=${env.AMA_RUNTIME_DIR}`,
+      process.execPath,
+      OLD_RUNNER,
+      "old",
+      session,
+    ],
+    { env },
+  );
+  expect(await unit.exited).toBe(0);
+
+  // Reads work, and the row says that the runner is older.
+  await waitFor(async () => (await status("old")) === "idle", "the old runner");
+  expect((await agentView("old"))?.restart).toContain(
+    "older than the dashboard",
+  );
+  // A request that the runner does not know offers Restart.
+  const sent = await post("api/agents/box/old/prompt", {
+    id: "old1",
+    at: Date.now(),
+    text: "hello",
+  });
+  expect(sent.status).toBe(409);
+  expect((await sent.json()).error).toContain("older than this action");
+  expect((await agentView("old"))?.restart).toBe(
+    "Its runner is too old for an action.",
+  );
+  // Restart does not need the old runner's requests.
+  expect((await post("api/agents/box/old/restart", {})).status).toBe(200);
+  await waitFor(
+    async () => (await agentView("old"))?.herdr.runner?.proto === PROTO,
+    "the current runner",
+  );
+  expect((await agentView("old"))?.restart).toBeNull();
+
+  // A record that this ama cannot read shows on the machine until it goes.
+  const broken = join(
+    env.AMA_STATE_DIR as string,
+    "sessions",
+    session,
+    "agents",
+    "broken",
+  );
+  await mkdir(broken);
+  await writeFile(
+    join(broken, "agent.json"),
+    JSON.stringify({ proto: PROTO + 1 }),
+  );
+  const machineError = async () =>
+    (await get<State>("api/state")).targets[0]?.error ?? null;
+  await waitFor(
+    async () =>
+      (await machineError())?.includes(
+        "cannot read the record of the agent broken",
+      ) ?? false,
+    "the unreadable record",
+  );
+  await rm(broken, { recursive: true });
+  await waitFor(async () => (await machineError()) === null, "its end");
 }, 60_000);

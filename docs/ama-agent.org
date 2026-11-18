@@ -101,6 +101,7 @@ The harness ends, and everything that it started ends too. The record stays, so 
 | ~ama agent log ID~ | Prints the end of the runner's log. |
 | ~ama agent resume ID~ | Starts a closed agent again. |
 | ~ama agent restart ID~ | Stops the runner, also one that hangs, and starts the agent again with the current code. |
+| ~ama agent resume-after-boot~ | Starts again the agents that the machine's last reboot closed. Only the first run after a boot does so, unless ~--force~ is given. |
 | ~ama agent forget ID~ | Deletes a closed agent's folder. |
 | ~ama agent call ID~ | Sends one request as JSON from stdin to the runner. |
 

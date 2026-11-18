@@ -74,6 +74,7 @@ import type { MachineClient } from "./machine.ts";
 import { answerModels, switchModel } from "./models.ts";
 import { answerCommands, askProgram, type ProgramAsker } from "./programs.ts";
 import { sendPrompt } from "./prompt.ts";
+import { resumeAllRoute } from "./reboot.ts";
 import { followMachine } from "./records.ts";
 import {
   Refresher,
@@ -316,6 +317,8 @@ export function serve(options: ServeOptions): Server<undefined> {
       machines,
       cleaner,
       save,
+      conversations,
+      list,
     );
   /** A start on a machine of runners, or null for the Herdr route (start.ts). */
   const start = (
@@ -406,9 +409,10 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkAction(req) ??
         (await runner(req, server, "stop")) ??
         stopAgent(req, server, req.params, store, targets, actions),
-      "/api/agents/:machine/:pane/rewind": (req, server) =>
+      "/api/agents/:machine/:pane/rewind": async (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
+        (await runner(req, server, "rewind")) ??
         rewindAgent(
           req,
           server,
@@ -433,13 +437,15 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         switchModel(req, server, req.params, store, targets, actions, ask),
-      "/api/agents/:machine/:pane/edit": (req, server) =>
+      "/api/agents/:machine/:pane/edit": async (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
+        (await runner(req, server, "edit")) ??
         editConversation(req, server, req.params, store, targets, actions),
-      "/api/agents/:machine/:pane/fork": (req, server) =>
+      "/api/agents/:machine/:pane/fork": async (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
+        (await runner(req, server, "fork")) ??
         forkAgent(
           req,
           server,
@@ -452,9 +458,10 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/agents/:machine/:pane/sessions": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         answerSessions(req, server, req.params, store, targets, list),
-      "/api/agents/:machine/:pane/resume": (req, server) =>
+      "/api/agents/:machine/:pane/resume": async (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
+        (await runner(req, server, "resume")) ??
         resumeSession(req, server, req.params, store, targets, actions, list),
       "/api/agents/:machine/:pane/status": (req, server) =>
         checkHost(req, server.port, tailnet) ??
@@ -494,6 +501,14 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkAction(req) ??
         (await start(req, server)) ??
         handleStartRequest(req, req.params, store, targets, actions, save),
+      "/api/resume-after-restart": (req, server) => {
+        const rejected =
+          checkHost(req, server.port, tailnet) ?? checkAction(req);
+        if (rejected) return rejected;
+        // Each machine waits for its agents' harnesses.
+        server.timeout(req, 0);
+        return resumeAllRoute(targets, machines);
+      },
       "/api/unsilence": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??

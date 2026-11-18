@@ -69,6 +69,32 @@ test("A Claude session takes its custom title over its AI title, and its first p
   ]);
 });
 
+test("A conversation that a runner started through the Agent SDK is a session too", () => {
+  // Claude's own /resume list hides it (RUNTIME.org, Facts, E3).
+  const text = readFileSync(
+    join(import.meta.dir, "../runner/fixtures/claude/rewind-transcript.jsonl"),
+    "utf8",
+  );
+  const users = text
+    .split("\n")
+    .filter((line) => line.includes('"type":"user"'))
+    .slice(0, 3);
+  expect(users[0]).toContain('"entrypoint":"sdk-ts"');
+  const id = "e0ccf290-7f36-44b5-90ec-6e96ee26431b";
+  expect(
+    claudeSessions(
+      [`session ${id} 1795000000`, ...users.map((u) => `head ${u}`)].join("\n"),
+    ),
+  ).toEqual([
+    {
+      id,
+      title: null,
+      prompt: "Remember the word ALPHA. Reply with ok only.",
+      updatedAt: 1795000000000,
+    },
+  ]);
+});
+
 test("The list reads Claude's sessions folder of the agent's folder, newest first", async () => {
   const home = mkdtempSync(join(tmpdir(), "hd-sessions-"));
   afterAll(() => rmSync(home, { recursive: true, force: true }));

@@ -146,7 +146,7 @@ export async function startRunner(
     // The executable's store path names the code that this runner keeps.
     version: process.execPath,
     startedAt: Date.now(),
-    bootId: bootId(),
+    bootId: bootId(env),
   };
   const record: AgentRecord = old
     ? {

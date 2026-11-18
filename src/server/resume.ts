@@ -12,6 +12,9 @@
 // A closed agent from before the cutover has no folder on the machine. Its
 // Resume starts a new agent on its conversation, with the default profile
 // of its harness, in the first workspace of its old name, or in a new one.
+//
+// A fork starts a new agent on a copy of an open agent's conversation, in
+// the agent's workspace, with its profile, model, and effort.
 
 import { basename } from "node:path";
 import type { HerdrAgent, Target } from "../herdr/client.ts";
@@ -132,6 +135,57 @@ export async function continueClosed(
   } catch (err) {
     return failedStart(machine, id, err);
   }
+}
+
+/**
+ * Starts a new agent on a fork of the agent's conversation, named `name` or
+ * after its folder. The profile is the agent's as config.yaml has it now,
+ * with that profile's permission mode.
+ * lessismore: a fork of a Claude agent with a rewind that no turn followed
+ * yet forks the whole conversation. Revisit when Robert forks such an agent.
+ */
+export async function forkRunner(
+  agent: HerdrAgent,
+  name: string | null,
+  target: Target,
+  machine: MachineClient,
+  store: Store,
+): Promise<Response> {
+  const conversation = agent.agent_session?.value;
+  if (!conversation || !agent.cwd) {
+    return errorResponse(409, "the agent names no conversation to fork yet");
+  }
+  const profileName = agent.runner?.profile ?? "";
+  const profile = currentProfile(agent, store.getConfig().profiles);
+  if (!profile) {
+    return errorResponse(
+      409,
+      `config.yaml no longer names the profile ${profileName} for ${agent.agent}`,
+    );
+  }
+  const id = newId();
+  const { model, effort } = agent.runner ?? {};
+  try {
+    await machine.run(
+      ["agent", "start", "--json"],
+      JSON.stringify({
+        id,
+        profile: runnerProfile(profileName, profile),
+        folder: agent.cwd,
+        workspace: agent.workspace_id,
+        ...(name && { name }),
+        fork: conversation,
+        ...(model && { model }),
+        ...(effort && { effort }),
+        ...(profile.permissionMode && {
+          "permission-mode": profile.permissionMode,
+        }),
+      }),
+    );
+  } catch (err) {
+    return failedStart(machine, id, err);
+  }
+  return started(store, target, agent.workspace_id, id);
 }
 
 /** The ID of the machine's first workspace of the name, or of a new one at the end. */

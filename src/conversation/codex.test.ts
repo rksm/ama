@@ -49,6 +49,7 @@ test("paginated: a prompt, with the pasted image from the line before", () => {
       absorbed: false,
       images: [image("image/png", PNG)],
       time: "2026-11-01T10:00:08.000Z",
+      id: "0aa00000-0000-7000-8000-00000000000b",
     },
   ]);
 });
@@ -71,6 +72,7 @@ test("paginated: a prompt whose image line the reader cut names that line", () =
       images: [],
       time: "2026-11-01T10:00:08.000Z",
       imageLine: { at: 1234, bytes: 3_600_000, count: 1 },
+      id: "0aa00000-0000-7000-8000-00000000000b",
     },
   ]);
   // Without the line before it, the prompt cannot tell where its images are.

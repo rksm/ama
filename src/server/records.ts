@@ -15,6 +15,10 @@
 // An agent whose folder went, after a forget by any dashboard, leaves the
 // list: at once by the watch's line, and at the next connect by its
 // absence from `ama agent closed`.
+//
+// The machine shows what is wrong with it while it is online: an ama too
+// old for this dashboard, and each record that the watch cannot read, such
+// as one of a newer runner. The overview shows it as a banner.
 
 import type {
   AgentStatus,
@@ -30,6 +34,7 @@ import {
   type MachineClient,
   type MachineOptions,
 } from "./machine.ts";
+import { resumeAfterBoot } from "./reboot.ts";
 import type { Store } from "./state.ts";
 
 /** The fields of a runner's record that Herdr's agent has no name for. */
@@ -53,6 +58,13 @@ export interface RunnerFields {
   context: AgentRecord["context"];
   /** The newest runner, which a restart replaces. */
   run: AgentRecord["run"];
+  /**
+   * The prompt that a Claude rewind went back to before, until the next turn
+   * (Conversation's rewind). The conversation page folds from it on.
+   */
+  rewind: string | null;
+  /** The protocol of the runner that wrote the record last. */
+  proto: number;
 }
 
 /** Starts following the target's machine, and returns its client for the actions. */
@@ -64,8 +76,22 @@ export function followMachine(
 ): MachineClient {
   const records = new Map<string, AgentRecord>();
   const workspaces = new Map<string, Workspace>();
+  /** Why the machine's ama is too old, or null. */
+  let tooOld: string | null = null;
+  /** The reason of each record that the watch cannot read, by agent ID. */
+  const unreadable = new Map<string, string>();
   const apply = () =>
     store.applySnapshot(target.id, machineSnapshot(records, workspaces));
+  const showProblems = () => {
+    const problems = [
+      ...(tooOld ? [tooOld] : []),
+      ...[...unreadable].map(
+        ([id, reason]) =>
+          `cannot read the record of the agent ${id}: ${reason}`,
+      ),
+    ];
+    store.setStatus(target.id, "online", problems.join("; ") || null);
+  };
   const recordClosed = (record: AgentRecord) =>
     store.recordClosedRunner(target.id, agentOf(record), record.workspace.name);
 
@@ -105,11 +131,22 @@ export function followMachine(
           for (const record of event.agents) records.set(record.id, record);
           workspaces.clear();
           for (const w of event.workspaces) workspaces.set(w.id, w);
+          unreadable.clear();
+          for (const u of event.unreadable ?? [])
+            unreadable.set(u.id, u.reason);
+          tooOld = event.problem;
           apply();
-          store.setStatus(target.id, "online", event.problem);
+          showProblems();
           void syncClosed();
+          if (store.getConfig().resumeAfterRestart) {
+            // The machine's marker lets one run per boot resume anything.
+            resumeAfterBoot(client, false).catch((err) =>
+              console.error(`resume-after-boot on ${target.label}: ${err}`),
+            );
+          }
           return;
         case "agent":
+          if (unreadable.delete(event.agent.id)) showProblems();
           // A closed agent leaves the open agents, before the store drops its
           // view. The watch shows an agent whose runner died as closed too.
           if (event.agent.closed) {
@@ -117,8 +154,15 @@ export function followMachine(
             records.delete(event.agent.id);
           } else records.set(event.agent.id, event.agent);
           return apply();
+        case "unreadable":
+          // Its last state that the watch could read is no longer true.
+          records.delete(event.id);
+          unreadable.set(event.id, event.reason);
+          showProblems();
+          return apply();
         case "agent-gone":
           // A forget, also by another dashboard.
+          if (unreadable.delete(event.id)) showProblems();
           records.delete(event.id);
           for (const entry of closed.runners(target.id)) {
             if (entry.herdr.pane_id === event.id) closed.forget(entry.id);
@@ -193,6 +237,8 @@ export function agentOf(record: AgentRecord): HerdrAgent {
       effort: record.effort,
       context: record.context,
       run: record.run,
+      rewind: record.conversation?.rewind?.prompt ?? null,
+      proto: record.proto,
     },
   };
 }

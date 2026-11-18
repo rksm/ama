@@ -25,7 +25,7 @@ export async function shownRecord(
   if (!record || record.closed || (await runnerLives(session, id, env))) {
     return record;
   }
-  return asDead(record, (await stat(join(dir, RECORD))).mtimeMs);
+  return asDead(record, (await stat(join(dir, RECORD))).mtimeMs, env);
 }
 
 /**
@@ -34,8 +34,12 @@ export async function shownRecord(
  * boot, and else by an error. Readers only show this. None writes it into
  * the record, so none can overwrite a runner that was just resumed.
  */
-export function asDead(record: AgentRecord, lastWrite: number): AgentRecord {
-  const rebooted = record.run !== null && record.run.bootId !== bootId();
+export function asDead(
+  record: AgentRecord,
+  lastWrite: number,
+  env: Env,
+): AgentRecord {
+  const rebooted = record.run !== null && record.run.bootId !== bootId(env);
   return {
     ...record,
     activity: "closed",
@@ -51,7 +55,12 @@ export function asDead(record: AgentRecord, lastWrite: number): AgentRecord {
   };
 }
 
-export function bootId(): string {
+/**
+ * The machine's boot ID, which changes with each boot. AMA_BOOT_ID takes its
+ * place, so that a test can fake a reboot.
+ */
+export function bootId(env: Env): string {
+  if (env.AMA_BOOT_ID) return env.AMA_BOOT_ID;
   try {
     return readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
   } catch {
@@ -109,10 +118,10 @@ export async function unitState(
 
 /**
  * Starts the runner `ama run <id>` as the agent's unit, with the agent's
- * folder and the variables that move the state and socket folders, since a
- * unit inherits nothing from its caller. A unit of that name that already
- * runs counts as started, so a start that is tried again starts no second
- * runner.
+ * folder and the variables that move the state and socket folders and fake
+ * the boot ID, since a unit inherits nothing from its caller. A unit of that
+ * name that already runs counts as started, so a start that is tried again
+ * starts no second runner.
  */
 export async function startUnit(
   session: string,
@@ -122,8 +131,8 @@ export async function startUnit(
 ): Promise<void> {
   const systemdRun = Bun.which("systemd-run", { PATH: env.PATH ?? "" });
   if (!systemdRun) throw new Error("systemd-run is not in the PATH");
-  const vars = ["AMA_STATE_DIR", "AMA_RUNTIME_DIR"].flatMap((key) =>
-    env[key] ? [`--setenv=${key}=${env[key]}`] : [],
+  const vars = ["AMA_STATE_DIR", "AMA_RUNTIME_DIR", "AMA_BOOT_ID"].flatMap(
+    (key) => (env[key] ? [`--setenv=${key}=${env[key]}`] : []),
   );
   const child = Bun.spawn(
     [

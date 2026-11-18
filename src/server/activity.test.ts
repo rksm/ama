@@ -294,6 +294,8 @@ test("a runner's agent takes its request, context, and model from its record, an
         effort: null,
         context: { tokens: 1_000, window: 200_000 },
         run: null,
+        rewind: null,
+        proto: 1,
       },
     });
   snapshot([runner(1, [{ id: "r1", kind: "choice", question, endsAt: null }])]);

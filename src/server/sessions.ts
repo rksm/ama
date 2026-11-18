@@ -91,7 +91,7 @@ export type Timing = typeof TIMING;
 /** The most sessions in a list. Each program's own picker shows the newest ones first too. */
 const LIMIT = 100;
 /** IDs go into a typed command, so each must be one word. */
-const ID = /^[A-Za-z0-9-]{1,100}$/;
+export const ID = /^[A-Za-z0-9-]{1,100}$/;
 /** What Codex 0.167 shows when /resume finds no session. */
 const CODEX_NOT_FOUND = "No saved chat found matching";
 
@@ -251,7 +251,7 @@ export async function reported(
 }
 
 /** The listed agent at `path`, its program, its folder, and how to run the program, or the error answer. */
-function resumable(
+export function resumable(
   path: { machine: string; pane: string },
   store: Store,
   targets: Target[],

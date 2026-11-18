@@ -40,6 +40,7 @@ test("a typed prompt", () => {
       absorbed: false,
       images: [],
       time: "2026-11-01T09:00:00.000Z",
+      id: "typed-prompt",
     },
   ]);
 });
@@ -52,6 +53,7 @@ test("a prompt with a pasted image", () => {
       absorbed: false,
       images: [image("image/png", PNG)],
       time: "2026-11-01T09:01:00.000Z",
+      id: "prompt-image",
     },
   ]);
 });
@@ -327,6 +329,7 @@ test("a subagent's lines, all marked isSidechain, parse like the session's", () 
       absorbed: false,
       images: [],
       time: "2026-11-01T09:00:41.000Z",
+      id: "subagent-prompt",
     },
     {
       kind: "reply",
@@ -389,6 +392,7 @@ test("a teammate's message is its prompt, without the markup when it is one", ()
       absorbed: false,
       images: [],
       time: "2026-11-01T09:20:00.000Z",
+      id: "teammate-task",
     },
   ]);
   // Two messages in one line keep their markup, which names each sender.
