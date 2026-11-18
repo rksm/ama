@@ -274,6 +274,45 @@ test("finds a Claude transcript by its session ID", async () => {
   expect(text(page?.entries[0])).toBe("Add a dark mode.");
 });
 
+test("a runner's agent reads its transcript in its profile's config folder", async () => {
+  const id = "45454545-4545-4545-8545-454545454545";
+  const thread = "01a1c246-6344-70d2-85ca-454545454545";
+  const prompt = (content: string) =>
+    `${json({ type: "user", message: { role: "user", content } })}\n`;
+  const write = async (path: string, text: string) => {
+    await mkdir(join(home, path, ".."), { recursive: true });
+    await writeFile(join(home, path), text);
+  };
+  // The default folder holds another transcript under the same ID.
+  await write(`.claude/projects/-tmp-work/${id}.jsonl`, prompt("Default."));
+  await write(`claude-work/projects/-tmp-work/${id}.jsonl`, prompt("Work."));
+  await write(
+    `codex-work/sessions/2026/11/18/rollout-2026-11-18T10-00-00-${thread}.jsonl`,
+    `${json({ type: "event_msg", payload: { type: "user_message", message: "Codex at work." } })}\n`,
+  );
+  const agent = (agent: string, value: string, folder: string): Agent => ({
+    agent_session: {
+      agent,
+      kind: "id",
+      value,
+      configDir: join(home, folder),
+    },
+  });
+  const first = async (a: Agent) =>
+    text((await newestPage(a, machine))?.entries[0]);
+  expect(await first(agent("claude", id, "claude-work"))).toBe("Work.");
+  expect(await first(agent("codex", thread, "codex-work"))).toBe(
+    "Codex at work.",
+  );
+  // Without a config folder, the lookup reads the default one.
+  expect(
+    await first({ agent_session: { agent: "claude", kind: "id", value: id } }),
+  ).toBe("Default.");
+  // A folder with a quote stays one word in the script.
+  await write(`it's/projects/-tmp-work/${id}.jsonl`, prompt("Quoted."));
+  expect(await first(agent("claude", id, "it's"))).toBe("Quoted.");
+});
+
 /**
  * A Claude terminal's own session and the job, a background session, that
  * it can attach to, with a prompt each. `attach()` writes what Claude Code

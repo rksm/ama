@@ -10,7 +10,7 @@
 // - Claude Code: the whole file as <new UUID>.jsonl in the same project
 //   folder. Its file history goes along, so a later rewind can restore files.
 // - Codex: the whole rollout chain as one flat file under today's folder of
-//   ~/.codex/sessions, with every thread ID of the chain replaced by the new
+//   the sessions folder in its config folder, with every thread ID of the chain replaced by the new
 //   one. Each message is in the rollout twice: the item_completed line that
 //   the page shows, and the response_item line that the model's context comes
 //   from. Both change.
@@ -23,6 +23,7 @@
 import type { Entry } from "./entries.ts";
 import {
   type Agent,
+  configFolder,
   ENTRY_BYTES,
   lineEntries,
   runScript,
@@ -105,10 +106,12 @@ export async function writeEditedCopy(
   ssh: Ssh,
   edit: { at: number; n: number; text: string },
 ): Promise<string> {
-  const format = agent.agent_session?.agent ?? "";
+  const session = agent.agent_session;
+  const format = session?.agent ?? "";
   const file = await source(agent, ssh);
-  if (!EDITS.includes(format) || !file)
+  if (!session || !EDITS.includes(format) || !file)
     throw new EditRefused("The dashboard reads no transcript of this agent");
+  const folder = configFolder(session);
   const entry = (await lineEntries(agent, ssh, edit.at))?.find(
     (e) => e.n === edit.n,
   );
@@ -126,12 +129,12 @@ export async function writeEditedCopy(
   let after = "true";
   if (format === "claude") {
     target = `"$(dirname -- "$f")"/${id}.jsonl`;
-    const old = agent.agent_session?.value ?? "";
+    const old = session.value;
     // The file history of /rewind's "Restore code", by session.
     if (/^[0-9a-f-]{36}$/.test(old))
-      after = `[ ! -d ~/.claude/file-history/${old} ] || cp -R ~/.claude/file-history/${old} ~/.claude/file-history/${id}`;
+      after = `[ ! -d ${folder}/file-history/${old} ] || cp -R ${folder}/file-history/${old} ${folder}/file-history/${id}`;
   } else if (format === "codex") {
-    target = `"$HOME/.codex/sessions/$(date +%Y/%m/%d/rollout-%Y-%m-%dT%H-%M-%S)-${id}.jsonl"`;
+    target = `${folder}/sessions/"$(date +%Y/%m/%d/rollout-%Y-%m-%dT%H-%M-%S)-${id}.jsonl"`;
     // Each part's first line, its session_meta, names the part's thread.
     // The copy keeps only the first one. The thread IDs change in the ID
     // fields only, such as id, session_id, and thread_id, not in the text.
@@ -153,7 +156,7 @@ done`;
         ...fields,
         id,
         timestamp: now,
-        parentSession: agent.agent_session?.value,
+        parentSession: session.value,
       }),
     });
   }

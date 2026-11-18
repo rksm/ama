@@ -152,6 +152,12 @@ export interface AgentView {
   cleanup: Cleanup | null;
   /** Why the row offers Restart: the agent's runner was too old for an action, or did not answer. */
   restart: string | null;
+  /**
+   * The agent runs in a terminal of Herdr: it has a screen to read, keys to
+   * take, and a tab to focus. A runner's agent has none, so the pages hide
+   * the terminal view, the keys field, and Focus.
+   */
+  terminal: boolean;
   /** The agent did something after its summary ran. */
   outdated: boolean;
   progress: Progress | null;
@@ -870,6 +876,17 @@ export class Store {
     });
   }
 
+  /**
+   * The agents of the target's runners, open and closed, without sub-agents.
+   * The prompt search reads their prompts from their transcripts.
+   */
+  runnerAgents(targetId: string): HerdrAgent[] {
+    const closed = this.closed?.runners(targetId).map((e) => e.herdr) ?? [];
+    return [...this.entry(targetId).polled, ...closed].filter(
+      (a) => a.runner?.parent === null,
+    );
+  }
+
   /** Replaces the target's agents and pushes only those that changed. */
   private replaceAgents(id: string, agents: HerdrAgent[]): void {
     const target = this.entry(id);
@@ -1015,6 +1032,7 @@ export class Store {
       tasks: this.tasks.get(key) ?? null,
       cleanup: this.cleanups.get(key) ?? null,
       restart: this.restartOffer(key, herdr),
+      terminal: !herdr.runner,
       outdated: isOutdated(summary, lastActivity, herdr.state_change_seq),
       progress: this.progress.get(key) ?? null,
       error: this.errors.get(key) ?? null,

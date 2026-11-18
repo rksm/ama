@@ -748,7 +748,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
 - New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
 
-* Steps [44/69]
+* Steps [46/69]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -999,7 +999,7 @@ After this phase, ~ama agent start --profile claude~ runs a real Claude agent fr
 - [X] Run each feature once with a real Claude in a scratch folder.
 - [X] Write Claude's column of the new matrix, with the version.
 
-** Phase 3: the dashboard on the machine layer [11/14]
+** Phase 3: the dashboard on the machine layer [13/14]
 
 This phase runs with the fake harness, so it needs no adapter.
 
@@ -1106,21 +1106,21 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] The conversation page sends ~read~ with its state's turn count. Mark unread sends ~unread~.
 - [X] The model reader of =src/conversation/model.ts= also takes the request lines of an SDK conversation, for closed agents.
 
-*** TODO S3.12 Profiles in every reader [0/3]
+*** DONE S3.12 Profiles in every reader [3/3]
 - Needs: S3.3
-- Who:
-- Result:
+- Who: Claude worker cl-s312, 2026-11-18
+- Result: 722f9d6. ~configFolder~ in =src/conversation/read.ts= is the one place that says where a harness keeps its files: the config folder that the record's conversation names, or else the default. The lookup and the followers, the closed list's check, the edit's copy, the resume list, Pi's settings, and ~ama agent read~ take it from there. ~programRun~ in =programs.ts= runs a runner agent's program as =config.yaml='s profile says, with its arguments and variables and the config folder's variable, for the asks and Codex's resume list, and ~currentProfile~ in =start.ts= now holds the rule that resume.ts used. The prompt search greps the prompt lines of the machine's runner agents, open and closed, out of their transcripts, all files of a Codex thread, and a text that a terminal's history also holds lists once, as before. A terminal's agent still reads the default folders.
 - Features: F25, F76
-- [ ] The transcript lookup, the closed list's transcript check, and the resume command take the record's config folder.
-- [ ] The asks of =programs.ts=, the resume list, and the edit's copy take the agent's profile.
-- [ ] The prompt search reads a runner agent's prompts from its transcripts, as it reads Pi's today, since neither the SDK nor the app-server writes a history file. It drops a prompt that a terminal's history also holds.
+- [X] The transcript lookup, the closed list's transcript check, and the resume command take the record's config folder.
+- [X] The asks of =programs.ts=, the resume list, and the edit's copy take the agent's profile.
+- [X] The prompt search reads a runner agent's prompts from its transcripts, as it reads Pi's today, since neither the SDK nor the app-server writes a history file. It drops a prompt that a terminal's history also holds.
 
-*** TODO S3.13 Hide what a runner agent cannot do [0/2]
+*** DONE S3.13 Hide what a runner agent cannot do [2/2]
 - Needs: S3.4
-- Who:
-- Result:
-- [ ] A flag in the agent's view hides the terminal view, the keys field, and Focus. Nothing gets deleted yet.
-- [ ] The overview's open key opens the conversation page.
+- Who: Claude worker cl-s312, 2026-11-18
+- Result: d3cefec. The agent's view has the new flag ~terminal~, false for a runner's agent. The conversation page then shows no terminal switch and reads no pane, also without a transcript, and the panel shows no answer view, keys field, or "Show terminal". The overview's row has no Focus button. The screen, keys, and focus routes answer a runner's agent with a 409 and call no Herdr. The overview's open key, ~C-RET~, keeps the panel, which holds a runner agent's prompt box, queue, and question form: its =f=, Focus's key, opens the conversation page in Focus's place, and the conversation page's =f= says that the agent has no terminal. Herdr calls left in a runner agent's paths: rewind, edit, fork, and the resume of another conversation (S6.1), and the model switch (S6.2).
+- [X] A flag in the agent's view hides the terminal view, the keys field, and Focus. Nothing gets deleted yet.
+- [X] The overview's open key opens the conversation page.
 
 *** TODO S3.14 The checks on the fake harness [0/2]
 - Needs: S3.4, S3.5, S3.6, S3.9

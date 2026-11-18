@@ -90,6 +90,7 @@ const noTranscript = (
   transcript: false,
   status,
   remote,
+  pane: true,
 });
 
 test("a change during a read gives exactly one more read", async () => {
@@ -110,7 +111,7 @@ test("a change during a read gives exactly one more read", async () => {
 test("an answer for the old source is dropped", async () => {
   const { block, toggle, update } = setup();
   toggle.checked = true;
-  update({ transcript: true, status: "idle", remote: false });
+  update({ transcript: true, status: "idle", remote: false, pane: true });
   expect(reads.map((r) => r.source)).toEqual(["visible"]);
   // A new session without a transcript.
   update(noTranscript("idle"));
@@ -121,12 +122,21 @@ test("an answer for the old source is dropped", async () => {
   expect(block.text).toBe("the recent lines");
 
   // Turning the switch off for a page with a transcript empties the block.
-  update({ transcript: true, status: "idle", remote: false });
+  update({ transcript: true, status: "idle", remote: false, pane: true });
   await answer("visible again");
   toggle.checked = false;
   toggle.change();
   expect(block.text).toBe("");
   expect(reads).toHaveLength(3);
+});
+
+test("an agent without a pane, as a runner's, reads nothing", async () => {
+  const { toggle, update } = setup();
+  toggle.checked = true;
+  update({ ...noTranscript("working"), pane: false });
+  update({ transcript: true, status: "idle", remote: false, pane: false });
+  jest.advanceTimersByTime(60_000);
+  expect(reads).toEqual([]);
 });
 
 test("a working agent polls every 2 s", async () => {

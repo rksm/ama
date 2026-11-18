@@ -206,7 +206,12 @@ export async function handleConversationRequest(
     try {
       const history: PromptHistory = {
         folder,
-        prompts: await reader.readPromptHistory(folder, target.ssh, req.signal),
+        prompts: await reader.readPromptHistory(
+          folder,
+          target.ssh,
+          req.signal,
+          store.runnerAgents(target.id),
+        ),
       };
       return Response.json(history, { headers: NO_STORE });
     } catch (err) {

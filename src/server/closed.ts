@@ -13,6 +13,7 @@
 import { join } from "node:path";
 import type { Server } from "bun";
 import {
+  CONFIG_VARIABLES,
   findTranscript,
   readsTranscript,
   runScript,
@@ -336,13 +337,6 @@ function sessionArgs(
   if (!session || !args) return null;
   return { agent: session.agent, args: args[how](shellQuote(session.value)) };
 }
-
-/** The variable that names each program's config folder, for a profile's own folder. */
-const CONFIG_VARIABLES: Record<string, string> = {
-  claude: "CLAUDE_CONFIG_DIR",
-  codex: "CODEX_HOME",
-  pi: "PI_CODING_AGENT_DIR",
-};
 
 /**
  * A shell command that changes to the agent's directory and resumes its

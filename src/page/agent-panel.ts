@@ -403,13 +403,15 @@ export interface AgentPanel {
    * while it lives otherwise, and neither when it is gone (null). The
    * program, such as "claude", says what a stop does with queued prompts.
    * `queue` holds the prompts that a runner's agent queued, and is empty for
-   * an agent of Herdr.
+   * an agent of Herdr. Without a `terminal`, as for a runner's agent, the
+   * panel offers no answer view and no keys field.
    */
   update(
     status: AgentStatus | null,
     question: PendingQuestion | RequestView | null,
     program: string | undefined,
     queue: QueuedPrompt[],
+    terminal: boolean,
   ): void;
   /** Puts the focus in the question form or the keys field while the agent is blocked, else in the prompt box. */
   focus(): void;
@@ -1043,6 +1045,8 @@ export function createAgentPanel(options: {
     pane: string;
     status: AgentStatus | null;
     program: string | undefined;
+    /** The agent has a terminal to show (AgentView.terminal). */
+    terminal: boolean;
   } | null = null;
   /** The question that the blocked agent waits on. */
   let asked: PendingQuestion | RequestView | null = null;
@@ -1401,7 +1405,7 @@ export function createAgentPanel(options: {
   });
 
   async function loadScreen(): Promise<void> {
-    if (!agent) return;
+    if (!agent?.terminal) return;
     const read = ++screenReads;
     const key = agentKey();
     const { machine, pane } = agent;
@@ -1457,7 +1461,8 @@ export function createAgentPanel(options: {
     const blocked = agent?.status === "blocked";
     const working = agent?.status === "working";
     questionForm.node.hidden = !form;
-    answer.hidden = form || !(blocked || (stopTerminal && working));
+    answer.hidden =
+      form || !agent?.terminal || !(blocked || (stopTerminal && working));
     answerNote.textContent = blocked
       ? "The agent waits for an answer."
       : "The agent works.";
@@ -1753,7 +1758,9 @@ export function createAgentPanel(options: {
     if (back.text.trim()) putText(key, back.text);
   }
 
-  function terminalButton(): HTMLButtonElement {
+  /** The "Show terminal" button, or nothing for an agent without a terminal. */
+  function terminalButton(): HTMLButtonElement | string {
+    if (!agent?.terminal) return "";
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = "Show terminal";
@@ -2094,7 +2101,12 @@ export function createAgentPanel(options: {
   return {
     node,
     open(next) {
-      agent = next && { ...next, status: null, program: undefined };
+      agent = next && {
+        ...next,
+        status: null,
+        program: undefined,
+        terminal: true,
+      };
       turn.status(null);
       lastSent = null;
       asked = null;
@@ -2124,8 +2136,9 @@ export function createAgentPanel(options: {
       markSent(false);
       showStop();
     },
-    update(status, question, program, queued) {
+    update(status, question, program, queued, hasTerminal) {
       if (!agent) return;
+      agent.terminal = hasTerminal;
       showQueue(queued);
       const blocked = status === "blocked";
       const next = blocked ? question : null;
@@ -2136,8 +2149,7 @@ export function createAgentPanel(options: {
         terminal = false;
       }
       asked = next;
-      // A runner's request comes with the record, and its agent has no screen.
-      if (blocked && agent.status !== "blocked" && !(next && "kind" in next))
+      if (blocked && agent.status !== "blocked" && hasTerminal)
         void loadScreen();
       agent.status = status;
       agent.program = program;

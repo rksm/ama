@@ -519,11 +519,37 @@ test("the transcript check finds deleted transcripts with one script per machine
     { target: "m1" },
     { agent_session: session("claude", "gone") },
   );
-  const all = [kept, gone, piKept, piGone, noSession, elsewhere];
+  // A runner's agent looks in the config folder of its profile only.
+  await mkdir(join(home, "claude-work", "projects", "-tmp"), {
+    recursive: true,
+  });
+  await writeFile(join(home, "claude-work", "projects", "-tmp", "w.jsonl"), "");
+  const inFolder = (value: string) =>
+    entry(
+      {},
+      {
+        agent_session: {
+          ...session("claude", value),
+          configDir: join(home, "claude-work"),
+        } as HerdrAgent["agent_session"],
+      },
+    );
+  const workKept = inFolder("w");
+  const workGone = inFolder("kept");
+  const all = [
+    kept,
+    gone,
+    piKept,
+    piGone,
+    noSession,
+    elsewhere,
+    workKept,
+    workGone,
+  ];
 
   const signal = AbortSignal.timeout(10_000);
   const deleted = await deletedTranscripts(all, [machine], signal);
-  expect([...deleted].sort()).toEqual([gone.id, piGone.id].sort());
+  expect([...deleted].sort()).toEqual([gone.id, piGone.id, workGone.id].sort());
 
   // A machine that does not answer keeps its entries' actions. SSH exits
   // with 255 when it cannot connect.

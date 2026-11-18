@@ -136,9 +136,24 @@ test("a runner's refusal answers 409, and a bad request 400", async () => {
   expect((await bad.route("read", { turns: 0 }))?.status).toBe(400);
 });
 
+test("the screen, keys, and focus routes refuse a runner's agent, which has no terminal", async () => {
+  const { route, calls, runs } = setup({});
+  for (const [action, method] of [
+    ["screen", "GET"],
+    ["keys", "POST"],
+    ["focus", "POST"],
+  ] as const) {
+    const res = await route(action, { keys: ["enter"] }, method);
+    expect(res?.status).toBe(409);
+    expect((await res?.json())?.error).toContain("has no terminal");
+  }
+  expect(calls).toEqual([]);
+  expect(runs).toEqual([]);
+});
+
 test("other actions, and agents of Herdr, go to the Herdr routes", async () => {
   const { route } = setup({});
-  expect(await route("focus")).toBeNull();
+  expect(await route("fork")).toBeNull();
   const store = new Store(7, [local]);
   store.applySnapshot("local", {
     workspaces: [],

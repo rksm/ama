@@ -120,3 +120,79 @@ test("readPromptHistory finds nothing on a machine without any harness", async (
   expect(await readPromptHistory(null, ["env", `HOME=${empty}`])).toEqual([]);
   await rm(empty, { recursive: true });
 });
+
+test("readPromptHistory reads the prompts of runner agents from their transcripts, in their config folders", async () => {
+  const id = "45454545-4545-4545-8545-454545454545";
+  const thread = "01a1c246-6344-70d2-85ca-454545454545";
+  const write = (path: string, text: string) =>
+    Bun.write(join(home, path), text);
+  await write(
+    `claude-work/projects/-p-runner/${id}.jsonl`,
+    lines(
+      {
+        type: "user",
+        timestamp: iso(9),
+        message: { role: "user", content: "From a runner's Claude" },
+      },
+      // A tool result is a user line too, but no prompt.
+      {
+        type: "user",
+        timestamp: iso(9),
+        message: {
+          role: "user",
+          content: [
+            { type: "tool_result", tool_use_id: "t1", content: "output" },
+          ],
+        },
+      },
+      // Codex's terminal history holds this text too, at minute 5.
+      {
+        type: "user",
+        timestamp: iso(0),
+        message: { role: "user", content: "same text" },
+      },
+    ),
+  );
+  const prompt = (minute: number, message: string) => ({
+    timestamp: iso(minute),
+    type: "event_msg",
+    payload: { type: "user_message", message },
+  });
+  await write(
+    `codex-work/sessions/2026/11/10/rollout-2026-11-10T11-00-00-${thread}.jsonl`,
+    lines(prompt(10, "From a runner's Codex")),
+  );
+  // A rewind's rollout holds only the lines after it.
+  await write(
+    `codex-work/sessions/2026/11/10/rollout-2026-11-10T11-30-00-${thread}_01a1c246-6344-70d2-85ca-000000000001.jsonl`,
+    lines(prompt(11, "After the rewind")),
+  );
+  const runner = (agent: string, value: string, folder: string) => ({
+    agent_session: {
+      agent,
+      kind: "id",
+      value,
+      configDir: join(home, folder),
+    },
+    cwd: "/p/runner",
+  });
+  const prompts = await readPromptHistory("/p/runner", machine, undefined, [
+    runner("claude", id, "claude-work"),
+    runner("codex", thread, "codex-work"),
+    // An agent without a conversation yet reads nothing.
+    { agent_session: null, cwd: "/p/runner" },
+  ]);
+  expect(prompts.map((p) => [p.text, p.harness, p.time])).toEqual([
+    ["After the rewind", "codex", at(11)],
+    ["From a runner's Codex", "codex", at(10)],
+    ["From a runner's Claude", "claude", at(9)],
+    ["same text", "claude", at(0)],
+  ]);
+  const all = await readPromptHistory(null, machine, undefined, [
+    runner("claude", id, "claude-work"),
+  ]);
+  // The text that both hold lists once, at its newest time.
+  expect(all.filter((p) => p.text === "same text")).toEqual([
+    { text: "same text", time: at(5), harness: "codex", folder: "/p/app" },
+  ]);
+});

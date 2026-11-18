@@ -21,7 +21,7 @@ import { errorResponse } from "./checks.ts";
 import type { ClosedEntry } from "./closed.ts";
 import type { ConversationReader } from "./conversation.ts";
 import type { MachineClient } from "./machine.ts";
-import { failedStart, runnerProfile } from "./start.ts";
+import { currentProfile, failedStart, runnerProfile } from "./start.ts";
 import { type Store, summaryKey } from "./state.ts";
 import { machineWorkspaces } from "./workspaces.ts";
 
@@ -48,11 +48,8 @@ export async function reopenRunner(
   const key = summaryKey(target.id, agent);
   const silence = store.silenceOf(key);
   const name = agent.runner?.profile ?? "";
-  const { profiles } = store.getConfig();
-  const profile = Object.hasOwn(profiles, name) ? profiles[name] : undefined;
-  // A profile of another harness cannot go on with the conversation, so
-  // the record's own profile stays then.
-  const current = profile?.harness === agent.agent ? profile : undefined;
+  // Without one, the record's own profile stays.
+  const current = currentProfile(agent, store.getConfig().profiles);
   let record: AgentRecord;
   try {
     const output = await machine.run(
