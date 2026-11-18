@@ -59,6 +59,8 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
           window: Number(line.window),
         });
       case "call-start":
+        // So that a test can wait until the runner knows the call.
+        log(`fake: call ${id} starts`);
         return onEvent({
           type: "call-start",
           call: {

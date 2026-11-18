@@ -150,6 +150,27 @@ async function until(
   );
 }
 
+/**
+ * Checks that no turn ran after the record showed `turns`: a plain prompt
+ * sent now must run as the very next turn. A sleep would pass also when the
+ * unwanted turn came after it.
+ */
+async function nextTurnIsOurs(
+  agent: TestAgent,
+  turns: number,
+): Promise<AgentRecord> {
+  await call(agent, { type: "prompt", text: "ours" });
+  const after = await until(
+    agent,
+    (r) =>
+      r.turns > turns &&
+      r.activity === "idle" &&
+      r.queue.every((prompt) => prompt.held),
+  );
+  expect(after.turns).toBe(turns + 1);
+  return after;
+}
+
 test("a start that fails closes the agent with the reason", async () => {
   const agent = await newAgent({
     profile: { name: "gone", command: "no-such-harness", args: [], env: {} },
@@ -355,13 +376,14 @@ test("each kind of request reaches the record and leaves it", async () => {
   const { agent } = await idleAgent();
   for (const kind of ["choice", "permission", "plan", "form"]) {
     const before = await until(agent, (r) => r.activity === "idle");
-    // The fake takes the request back after 300 ms.
-    await call(agent, { type: "prompt", text: `ask ${kind} 300` });
+    await call(agent, { type: "prompt", text: `ask ${kind}` });
     const asking = await until(agent, (r) => r.requests.length === 1);
     const request = asking.requests[0];
     expect(request?.kind).toBe(kind as never);
     expect(request?.question).toMatchObject({ agent: "fake", tool: kind });
     expect(request?.question.questions.length).toBeGreaterThan(0);
+    // The fake takes the request back when its turn stops.
+    await call(agent, { type: "interrupt" });
     const after = await until(
       agent,
       (r) => r.requests.length === 0 && r.turns === before.turns + 1,
@@ -488,7 +510,15 @@ test("the agent closes when its harness ends, with the code or signal", async ()
 test("a close names the turn and the tool call that ran", async () => {
   const { agent, runner } = await idleAgent();
   await call(agent, { type: "prompt", text: "work 1000; work 1000" });
-  await Bun.sleep(100);
+  const log = join(agent.dir, "runner.log");
+  for (
+    let i = 0;
+    !(await readFile(log, "utf8")).includes("fake-1 starts");
+    i++
+  ) {
+    if (i > 500) throw new Error("the call never started");
+    await Bun.sleep(10);
+  }
   expect(await call(agent, { type: "close" })).toEqual({ ok: true });
   const closed = await runner.done;
   expect(closed).toMatchObject({
@@ -589,11 +619,10 @@ test("queued prompts run one per turn, in order, and a steer joins the turn", as
   expect(await queueOf(agent)).toEqual(["work 10", "hi"]);
   const done = await until(agent, (r) => r.turns === 3);
   expect(done.queue).toEqual([]);
-  await Bun.sleep(100);
-  expect((await readRecord(agent.dir))?.turns).toBe(3);
+  await nextTurnIsOurs(agent, 3);
   // A steer to an idle agent starts a turn.
   await call(agent, { type: "prompt", mode: "steer", text: "hi" });
-  await until(agent, (r) => r.turns === 4);
+  await until(agent, (r) => r.turns === 5);
   expect(
     await call(agent, { type: "prompt", mode: "later", text: "hi" }),
   ).toMatchObject({ ok: false, error: "bad_request" });
@@ -612,8 +641,7 @@ test("dequeue takes a prompt out of the queue", async () => {
     error: "prompt_gone",
   });
   await until(agent, (r) => r.turns === 1);
-  await Bun.sleep(100);
-  expect((await readRecord(agent.dir))?.turns).toBe(1);
+  await nextTurnIsOurs(agent, 1);
 });
 
 test("a prompt's images must be absolute paths of image files", async () => {
@@ -679,11 +707,7 @@ test("an interrupt empties the queue before it ends the turn", async () => {
   const stopped = await until(agent, (r) => r.turns === 1);
   expect(stopped.queue).toEqual([]);
   // The turn's end sent none of the stopped prompts.
-  await Bun.sleep(200);
-  expect(await readRecord(agent.dir)).toMatchObject({
-    turns: 1,
-    activity: "idle",
-  });
+  await nextTurnIsOurs(agent, 1);
 });
 
 test("of two answers to one request, the first wins", async () => {
@@ -723,7 +747,8 @@ test("of two answers to one request, the first wins", async () => {
 
 test("an answer after the harness took the request back is refused", async () => {
   const { agent } = await idleAgent();
-  await call(agent, { type: "prompt", text: "ask permission 200" });
+  // Long enough that a slow look at the record still sees it.
+  await call(agent, { type: "prompt", text: "ask permission 1000" });
   const asking = await until(agent, (r) => r.requests.length === 1);
   await until(agent, (r) => r.requests.length === 0);
   expect(
@@ -741,8 +766,7 @@ test("a request that comes again gets the first answer and runs once", async () 
   expect(await call(agent, prompt)).toEqual({ ok: true });
   await until(agent, (r) => r.turns === 1);
   expect(await call(agent, prompt)).toEqual({ ok: true });
-  await Bun.sleep(100);
-  expect((await readRecord(agent.dir))?.turns).toBe(1);
+  await nextTurnIsOurs(agent, 1);
 
   await call(agent, { type: "prompt", text: "work 20000" });
   await call(agent, { type: "prompt", text: "one" });
@@ -834,7 +858,7 @@ test("a close keeps the queue, and a resume holds it for the page", async () => 
   // A new prompt runs, and the held one stays after its turn.
   await call(agent, { type: "prompt", text: "now" });
   await until(agent, (r) => r.turns === 1);
-  await Bun.sleep(100);
+  await nextTurnIsOurs(agent, 1);
   expect(await queueOf(agent)).toEqual(["later"]);
   const conversation = resumed.conversation?.value;
   expect(
@@ -914,12 +938,7 @@ test("a runner that dies loses no accepted prompt and runs none twice", async ()
   for (const request of [first, long, queued]) {
     expect(await call(agent, request)).toEqual({ ok: true });
   }
-  await Bun.sleep(200);
-  expect(await readRecord(agent.dir)).toMatchObject({
-    activity: "idle",
-    turns: 1,
-    queue: [held],
-  });
+  expect((await nextTurnIsOurs(agent, 1)).queue).toEqual([held]);
 
   // Killed after the harness took the prompt: the repeat runs nothing.
   const taken = prompt("p4", "work 20000");
@@ -931,18 +950,17 @@ test("a runner that dies loses no accepted prompt and runs none twice", async ()
   await kill(runner);
   runner = await runProcess(agent);
   expect(await call(agent, taken)).toEqual({ ok: true });
-  await Bun.sleep(200);
-  expect(await readRecord(agent.dir)).toMatchObject({
-    activity: "idle",
+  expect(await nextTurnIsOurs(agent, 2)).toMatchObject({
     closed: null,
-    turns: 1,
     queue: [held],
   });
 
   runner.kill("SIGTERM");
   expect(await runner.exited).toBe(0);
   expect((await readRecord(agent.dir))?.closed?.by).toBe("shutdown");
-});
+  // Four runners start as processes of their own, which takes a few seconds
+  // on a busy machine.
+}, 20_000);
 
 test("a switch starts Codex again on the other thread", async () => {
   // The replay plays fork-thread at the start and resume-thread at the
