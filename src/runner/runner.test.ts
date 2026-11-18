@@ -510,6 +510,58 @@ test("dequeue takes a prompt out of the queue", async () => {
   expect((await readRecord(agent.dir))?.turns).toBe(1);
 });
 
+test("a prompt's images must be absolute paths of image files", async () => {
+  const { agent } = await idleAgent();
+  const png = join(root, "a.png");
+  const text = join(root, "a.txt");
+  await writeFile(png, "png");
+  await writeFile(text, "text");
+  for (const images of [["a.png"], [join(root, "gone.png")], [text]]) {
+    expect(
+      await call(agent, { type: "prompt", text: "hi", images }),
+    ).toMatchObject({ ok: false, error: "bad_request" });
+  }
+  expect(
+    await call(agent, { type: "prompt", text: "hi", images: [png] }),
+  ).toEqual({ ok: true });
+  expect((await until(agent, (r) => r.turns === 1)).queue).toEqual([]);
+});
+
+test("a prompt that the live harness refuses leaves the agent idle", async () => {
+  const { agent, record } = await idleAgent();
+  const gif = join(root, "a.gif");
+  await writeFile(gif, "gif");
+  // Sent at once: the answer says why, and the prompt leaves the queue.
+  const first = { type: "prompt", id: "p1", text: "hi", images: [gif] };
+  const refused = await call(agent, first);
+  expect(refused).toMatchObject({ ok: false, error: "not_sent" });
+  expect(await call(agent, first)).toEqual(refused);
+  expect(await readRecord(agent.dir)).toMatchObject({
+    activity: "idle",
+    queue: [],
+    seq: record.seq + 2,
+  });
+  // A steer into a turn gets the same answer.
+  await call(agent, { type: "prompt", text: "work 300" });
+  await until(agent, (r) => r.activity === "working");
+  expect(
+    await call(agent, {
+      type: "prompt",
+      mode: "steer",
+      text: "hi",
+      images: [gif],
+    }),
+  ).toMatchObject({ ok: false, error: "not_sent" });
+  // Sent at the turn's end: the prompt stays held for the page, with a
+  // note, and the next one goes.
+  await call(agent, { type: "prompt", id: "p2", text: "hi", images: [gif] });
+  await call(agent, { type: "prompt", text: "next" });
+  const done = await until(agent, (r) => r.turns === 2);
+  expect(done.queue).toMatchObject([{ id: "p2", held: true }]);
+  expect(done.notes.at(-1)?.text).toContain("the prompt p2 was not sent");
+  expect(done.activity).toBe("idle");
+});
+
 test("an interrupt empties the queue before it ends the turn", async () => {
   const { agent } = await idleAgent();
   await call(agent, { type: "prompt", text: "work 20000" });

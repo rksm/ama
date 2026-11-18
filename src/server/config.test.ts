@@ -9,7 +9,9 @@ import {
   type Config,
   DEFAULT_CONFIG,
   handleEditConfig,
+  type ProfileConfig,
   parseConfig,
+  readConfig,
   ruleLabels,
   watchConfig,
 } from "./config.ts";
@@ -293,12 +295,17 @@ test("agent-commands sets the line that starts each agent, and a missing agent k
     );
 });
 
-test("default-agent names the agent that RET starts, and agent-models each new agent's model and effort", () => {
+test("default-agent names the profile that RET starts, and agent-models each new agent's model and effort", () => {
   expect(DEFAULT_CONFIG.defaultAgent).toBe("claude");
   expect(parseConfig("default-agent: codex\n").defaultAgent).toBe("codex");
+  // A profile of the file counts, also when it comes after.
+  expect(
+    parseConfig("default-agent: work\nprofiles:\n  work: {harness: claude}\n")
+      .defaultAgent,
+  ).toBe("work");
   for (const bad of ["grok", "[pi]", '""'])
     expect(() => parseConfig(`default-agent: ${bad}\n`)).toThrow(
-      "default-agent must be claude, codex, pi",
+      "default-agent must name a profile: claude, codex, pi",
     );
 
   // A missing agent or key keeps the program's own.
@@ -408,6 +415,148 @@ test("a bad keys section is refused with each problem", () => {
     'keys.palette: "q" (close-palette) applies in text fields',
   ])
     expect(message).toContain(problem);
+});
+
+test("profiles replace the defaults of their names, and take the rest from their harness's", () => {
+  expect(DEFAULT_CONFIG.profiles.claude).toEqual({
+    harness: "claude",
+    command: "claude",
+    args: [],
+    env: {},
+    permissionMode: "bypassPermissions",
+  });
+  const text = [
+    "profiles:",
+    "  claude: {args: [--verbose]}",
+    "  work:",
+    "    harness: claude",
+    "    command: claude-wrapper",
+    "    env: {CLAUDE_CONFIG_DIR: /home/r/.claude-work}",
+    "    permission-mode: default",
+    "  test: {harness: fake, command: bun, args: [fake-harness.ts]}",
+    "",
+  ].join("\n");
+  const { profiles } = parseConfig(text);
+  expect(Object.keys(profiles)).toEqual([
+    "claude",
+    "codex",
+    "pi",
+    "work",
+    "test",
+  ]);
+  expect(profiles.claude).toEqual({
+    ...(DEFAULT_CONFIG.profiles.claude as ProfileConfig),
+    args: ["--verbose"],
+  });
+  expect(profiles.codex).toEqual(DEFAULT_CONFIG.profiles.codex);
+  expect(profiles.work).toEqual({
+    harness: "claude",
+    command: "claude-wrapper",
+    args: [],
+    env: { CLAUDE_CONFIG_DIR: "/home/r/.claude-work" },
+    permissionMode: "default",
+  });
+  expect(profiles.test).toEqual({
+    harness: "fake",
+    command: "bun",
+    args: ["fake-harness.ts"],
+    env: {},
+    permissionMode: null,
+  });
+  expect(parseConfig("profiles:\n").profiles).toEqual(DEFAULT_CONFIG.profiles);
+  for (const [bad, problem] of [
+    [
+      "work: {command: x}",
+      "profiles.work.harness must be claude, codex, pi, fake, not undefined",
+    ],
+    ["work: {harness: grok}", "profiles.work.harness must be"],
+    ["test: {harness: fake}", "profiles.test needs a command"],
+    [
+      "claude: {command: my claude}",
+      "profiles.claude.command must be one word",
+    ],
+    ["claude: {args: --x}", "profiles.claude.args must be a list of words"],
+    ["claude: {env: {A: 1}}", "profiles.claude.env must map variables to text"],
+    [
+      "claude: {permission-mode: [x]}",
+      "profiles.claude.permission-mode must be one word",
+    ],
+    ["claude: {model: opus}", 'unknown key "profiles.claude.model"'],
+    ["claude:", "profiles.claude must hold keys"],
+    ['"my work": {harness: pi}', 'the profile name "my work" must be one word'],
+  ])
+    expect(() => parseConfig(`profiles:\n  ${bad}\n`)).toThrow(problem);
+});
+
+test("machines lists the machines besides this one, each with a label, an SSH target, and a session", () => {
+  expect(DEFAULT_CONFIG.machines).toEqual([]);
+  const text =
+    "machines:\n  - {label: agent-1, ssh: robert@agent-1, session: main}\n  - {label: mac, ssh: mac, session: ama-2}\n";
+  expect(parseConfig(text).machines).toEqual([
+    { label: "agent-1", ssh: "robert@agent-1", session: "main" },
+    { label: "mac", ssh: "mac", session: "ama-2" },
+  ]);
+  expect(parseConfig("machines:\n").machines).toEqual([]);
+  for (const [bad, problem] of [
+    ["machines: agent-1", "machines must be a list"],
+    ["machines: [agent-1]", "machines[0] must hold label, ssh, and session"],
+    [
+      "machines: [{label: a, ssh: a, session: s, port: 22}]",
+      'unknown key "machines[0].port"',
+    ],
+    [
+      "machines: [{label: 'a:b', ssh: a, session: s}]",
+      "machines[0].label must be one word",
+    ],
+    ["machines: [{label: local, ssh: a, session: s}]", "but not local"],
+    [
+      "machines: [{label: a, ssh: a, session: s}, {label: a, ssh: b, session: s}]",
+      "machines[1].label a names two machines",
+    ],
+    [
+      "machines: [{label: a, ssh: -oProxyCommand=x, session: s}]",
+      "machines[0].ssh must be an SSH target",
+    ],
+    [
+      "machines: [{label: a, session: s}]",
+      "machines[0].ssh must be an SSH target",
+    ],
+    [
+      "machines: [{label: a, ssh: a, session: Main}]",
+      'machines[0].session: bad session name "Main"',
+    ],
+    [
+      "machines: [{label: a, ssh: a}]",
+      "machines[0].session must be a session name",
+    ],
+  ])
+    expect(() => parseConfig(`${bad}\n`)).toThrow(problem);
+});
+
+test("resume-after-restart is off by default", () => {
+  expect(DEFAULT_CONFIG.resumeAfterRestart).toBe(false);
+  expect(parseConfig("resume-after-restart: true\n").resumeAfterRestart).toBe(
+    true,
+  );
+  expect(() => parseConfig("resume-after-restart: yes please\n")).toThrow(
+    "resume-after-restart must be true or false",
+  );
+});
+
+test("readConfig gives the defaults for a missing file and throws for a broken one", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "config-"));
+  try {
+    const file = join(dir, "config.yaml");
+    expect(readConfig(file)).toEqual(DEFAULT_CONFIG);
+    await writeFile(file, "machines: [{label: a, ssh: a, session: main}]\n");
+    expect(readConfig(file).machines).toEqual([
+      { label: "a", ssh: "a", session: "main" },
+    ]);
+    await writeFile(file, "machines: nope\n");
+    expect(() => readConfig(file)).toThrow("machines must be a list");
+  } finally {
+    await rm(dir, { recursive: true });
+  }
 });
 
 test("the repo's config.yaml says the defaults, with every command of every page and its keys", async () => {

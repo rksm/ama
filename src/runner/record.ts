@@ -124,7 +124,7 @@ export interface QueuedPrompt {
   /** The ID of the prompt request. */
   id: string;
   text: string;
-  /** The images' files in the agent's folder. */
+  /** The absolute paths of the images' files. */
   images: string[];
   /**
    * The prompt was queued before this runner started. The runner never sends

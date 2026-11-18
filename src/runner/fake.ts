@@ -3,7 +3,12 @@
 // harness's protocol, and makes a question of each kind of request.
 
 import type { Question } from "../conversation/question.ts";
-import type { Adapter, AdapterOptions, HarnessRequest } from "./adapter.ts";
+import type {
+  Adapter,
+  AdapterOptions,
+  HarnessRequest,
+  Prompt,
+} from "./adapter.ts";
 
 /** The path of the fake harness, for a profile that runs it with Bun. */
 export const FAKE_HARNESS = new URL("fake-harness.ts", import.meta.url)
@@ -109,9 +114,17 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
     for await (const line of lines(child.stderr)) log(`fake: ${line}`);
   })();
 
+  // Each harness takes some image types only. The fake takes PNG, so that a
+  // test can make a send fail while the harness lives.
+  const send = async (type: "prompt" | "steer", prompt: Prompt) => {
+    const other = prompt.images.find((file) => !file.endsWith(".png"));
+    if (other) throw new Error(`the fake takes no image ${other}`);
+    await write({ type, text: prompt.text });
+  };
+
   return {
-    prompt: (prompt) => write({ type: "prompt", text: prompt.text }),
-    steer: (prompt) => write({ type: "steer", text: prompt.text }),
+    prompt: (prompt) => send("prompt", prompt),
+    steer: (prompt) => send("steer", prompt),
     interrupt: () => write({ type: "interrupt" }),
     answer: (harnessId, answers) =>
       write({ type: "answer", id: harnessId, answers }),
