@@ -146,12 +146,15 @@ async function until(
 }
 
 test("a start that fails closes the agent with the reason", async () => {
-  const agent = await newAgent({ harness: "claude" });
+  const agent = await newAgent({
+    profile: { name: "gone", command: "no-such-harness", args: [], env: {} },
+  });
   const runner = await run(agent);
   const closed = await runner.done;
+  const reason = `no-such-harness is not in the PATH: ${agent.env.PATH}`;
   expect(closed).toMatchObject({
     by: "error",
-    reason: "no adapter for the harness claude",
+    reason,
     turn: false,
     call: null,
   });
@@ -160,7 +163,7 @@ test("a start that fails closes the agent with the reason", async () => {
   expect(record.run?.pid).toBe(process.pid);
   expect(await Bun.file(agent.socket).exists()).toBe(false);
   const log = await readFile(join(agent.dir, "runner.log"), "utf8");
-  expect(log).toContain("closed by error: no adapter for the harness claude");
+  expect(log).toContain(`closed by error: ${reason}`);
 });
 
 test("a connection that ends before a request gets closed", async () => {

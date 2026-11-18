@@ -6,7 +6,7 @@ default:
 
 # Install the dependencies from bun.lock.
 install:
-    bun install --frozen-lockfile
+    bun install --frozen-lockfile --omit optional
 
 # Run the server and restart it on changes.
 dev *args: install

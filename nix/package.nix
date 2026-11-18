@@ -31,12 +31,12 @@ let
     nativeBuildInputs = [ bun ];
     buildPhase = ''
       export HOME=$TMPDIR
-      bun install --frozen-lockfile --production --ignore-scripts --no-progress
+      bun install --frozen-lockfile --production --ignore-scripts --omit optional --no-progress
     '';
     installPhase = "cp -r node_modules $out";
     dontFixup = true;
     outputHashMode = "recursive";
-    outputHash = "sha256-PHykqG3NaReLhfqHz8V5vFhNf8ZlkxJ4ccNj0yfxT3w=";
+    outputHash = "sha256-eQ+9tjiU3T1K02BSp7dbaHHo5wTCiO52XaLQDsvO6WE=";
   };
 in
 stdenvNoCC.mkDerivation {
