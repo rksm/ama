@@ -233,10 +233,11 @@ export async function readWorkspaces(dir: string): Promise<Workspace[]> {
 
 /**
  * Writes data as JSON. A reader never sees half a file: the data goes to a
- * temporary file, onto the disk, and then replaces the file.
+ * temporary file, onto the disk, and then replaces the file. Each write has
+ * a temporary file of its own, since a workspace file has several writers.
  */
 export async function writeWhole(file: string, data: unknown): Promise<void> {
-  const temporary = `${file}.tmp`;
+  const temporary = `${file}.${crypto.randomUUID()}.tmp`;
   const handle = await open(temporary, "w");
   try {
     await handle.writeFile(JSON.stringify(data, null, 1));

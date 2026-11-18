@@ -1,8 +1,14 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type AgentRecord, PROTO, readRecord, writeRecord } from "./record.ts";
+import {
+  type AgentRecord,
+  PROTO,
+  readRecord,
+  writeRecord,
+  writeWhole,
+} from "./record.ts";
 
 let dir: string;
 beforeEach(async () => {
@@ -85,4 +91,13 @@ test("a record that a reader cannot use says why", async () => {
   await expect(readRecord(dir)).rejects.toThrow(
     "has bad fields: profile, activity, closed",
   );
+});
+
+test("writes of one file at the same time each land whole", async () => {
+  const file = join(dir, "w1.json");
+  const texts = Array.from({ length: 20 }, (_, i) => "x".repeat(i * 1000));
+  await Promise.all(texts.map((text) => writeWhole(file, { text })));
+  const { text } = JSON.parse(await readFile(file, "utf8"));
+  expect(texts).toContain(text);
+  expect(await readdir(dir)).toEqual(["w1.json"]);
 });
