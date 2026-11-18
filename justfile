@@ -16,7 +16,7 @@ dev *args: install
 test *args: install
     bun test {{ args }}
 
-# Run the smoke test against a throwaway Herdr session.
+# Run the smoke test against fake agents as real units (test/fake-session.ts).
 # It runs without any HERDR_* variable, so nothing in it can reach Robert's session.
 smoke: install
     for v in $(env | grep -o '^HERDR_[A-Za-z0-9_]*'); do unset "$v"; done; bun test ./test/smoke.ts

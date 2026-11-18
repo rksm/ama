@@ -125,7 +125,7 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
   const send = async (type: "prompt" | "steer", prompt: Prompt) => {
     const other = prompt.images.find((file) => !file.endsWith(".png"));
     if (other) throw new Error(`the fake takes no image ${other}`);
-    await write({ type, text: prompt.text });
+    await write({ type, text: prompt.text, images: prompt.images });
   };
 
   return {

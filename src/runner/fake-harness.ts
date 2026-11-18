@@ -7,8 +7,9 @@
 //
 // With --agent and --config-dir, its conversation names that harness and
 // config folder, so a check can give a fake agent a transcript that it wrote.
-// It writes each prompt that it gets to stderr as "got: <text>", which the
-// runner's log keeps, as a Herdr stand-in echoed it on its screen.
+// It writes each prompt that it gets to stderr as "got: <text>", and each
+// of its images as "got image: <path>", which the runner's log keeps, as a
+// Herdr stand-in echoed it on its screen.
 //
 // A prompt's text is its script, one step per line or per ";":
 //
@@ -111,6 +112,8 @@ for await (const line of console) {
   const message = JSON.parse(line);
   if (message.type === "prompt" || message.type === "steer") {
     console.error(`got: ${message.text}`);
+    for (const image of message.images ?? [])
+      console.error(`got image: ${image}`);
   }
   if (message.type === "prompt") {
     void runTurn(stepsOf(message.text));
