@@ -20,6 +20,7 @@ import { fakeTools } from "./fixtures/tools.ts";
 import { agentDir, type Env, sessionPaths } from "./paths.ts";
 import {
   type AgentRecord,
+  PROTO,
   RECORD,
   type RunnerInfo,
   readRecord,
@@ -484,6 +485,55 @@ test("the watch prints a snapshot and each change, and ends with its input", asy
   const list = await ama(["agent", "list"]);
   expect(list.json()).toMatchObject({ type: "snapshot", agents: [] });
 
+  child.stdin.end();
+  expect(await child.exited).toBe(0);
+}, 15_000);
+
+test("under a newer record, the watch takes what it knows, says which record it cannot read, and goes on", async () => {
+  const live = await startAgent("a1");
+  const paths = sessionPaths(env.AMA_SESSION as string, env);
+  const write = async (id: string, record: object) => {
+    await mkdir(agentDir(paths, id), { recursive: true });
+    await writeWhole(join(agentDir(paths, id), RECORD), record);
+  };
+  // A newer runner's record with a field that this ama does not know, and
+  // one whose activity it does not know either.
+  const closed = {
+    at: Date.now(),
+    by: "request",
+    reason: "",
+    turn: false,
+    call: null,
+  };
+  await write("a2", { ...live, id: "a2", proto: PROTO + 1, closed, future: 1 });
+  await write("a3", {
+    ...live,
+    id: "a3",
+    proto: PROTO + 1,
+    activity: "paused",
+  });
+  const { child, next } = startWatch();
+  const snapshot = await next(() => true);
+  expect(snapshot.agents.map((r: AgentRecord) => r.id)).toEqual(["a1"]);
+  expect(snapshot.unreadable).toEqual([
+    { id: "a3", reason: expect.stringContaining("bad fields: activity") },
+  ]);
+  const listed = (await ama(["agent", "closed"])).json();
+  expect(listed).toMatchObject({ id: "a2", proto: PROTO + 1, future: 1 });
+
+  // A record that turns unreadable says so, and the other agents go on.
+  await write("a4", { ...live, id: "a4", proto: PROTO + 1, closed });
+  await next((line) => line.type === "agent" && line.agent.id === "a4");
+  await write("a4", { ...live, id: "a4", rev: 9, requests: "new" });
+  expect(await next(() => true)).toEqual({
+    type: "unreadable",
+    id: "a4",
+    reason: expect.stringContaining("bad fields: requests"),
+  });
+  await ama(["agent", "prompt", "a1", "work 10"]);
+  await next((line) => line.type === "agent" && line.agent.turns === 1);
+  await rm(agentDir(paths, "a3"), { recursive: true });
+  expect(await next(() => true)).toEqual({ type: "agent-gone", id: "a3" });
   child.stdin.end();
   expect(await child.exited).toBe(0);
 }, 15_000);
