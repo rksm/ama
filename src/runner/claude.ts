@@ -5,14 +5,16 @@
 // hold the facts behind it.
 
 import { spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type CanUseTool,
   type EffortLevel,
+  type Options,
   type PermissionMode,
   type PermissionResult,
   type PermissionUpdate,
+  type Query,
   query,
   type SDKMessage,
   type SDKUserMessage,
@@ -62,95 +64,6 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
   const onEvent = (event: AdapterEvent) => {
     if (started) options.onEvent(event);
   };
-
-  // The prompts, as the SDK reads them. Each one is taken once the SDK asks
-  // for the next one, which it does after it wrote this one to Claude's
-  // stdin. One that Claude never took fails, so that the runner keeps it in
-  // the queue.
-  type Item = {
-    message: SDKUserMessage;
-    taken: () => void;
-    failed: (err: Error) => void;
-  };
-  const inbox: Item[] = [];
-  let handing: Item | null = null;
-  let wake = () => {};
-  let ended = false;
-  async function* prompts(): AsyncGenerator<SDKUserMessage> {
-    for (;;) {
-      const next = inbox.shift();
-      if (next) {
-        handing = next;
-        yield next.message;
-        handing = null;
-        next.taken();
-      } else if (ended) {
-        return;
-      } else {
-        await new Promise<void>((resolve) => {
-          wake = resolve;
-        });
-      }
-    }
-  }
-  /** Ends the prompts, and fails those that Claude has not taken. */
-  function endPrompts() {
-    ended = true;
-    wake();
-    for (const item of [handing, ...inbox.splice(0)]) {
-      item?.failed(new Error("Claude has ended"));
-    }
-    handing = null;
-  }
-  async function send(prompt: Prompt, priority?: "next") {
-    if (ended) throw new Error("Claude has ended");
-    const message: SDKUserMessage = {
-      type: "user",
-      message: { role: "user", content: await content(prompt) },
-      parent_tool_use_id: null,
-      // Without it, the transcript counts the prompt as no prompt of
-      // Robert's, and a message during a turn shows as context (E3).
-      origin: { kind: "human" },
-      // The rewind of S2.5 names a prompt by this ID (E9).
-      uuid: crypto.randomUUID(),
-      ...(priority && { priority }),
-    };
-    await new Promise<void>((taken, failed) => {
-      inbox.push({ message, taken, failed });
-      wake();
-    });
-  }
-
-  let exited: Promise<{ code: number | null; signal: string | null }> | null =
-    null;
-  // The adapter starts Claude itself, so that the profile's arguments come
-  // before the SDK's, and the exit names its code or signal.
-  function spawnClaude(spawnOptions: SpawnOptions) {
-    const child = spawn(
-      spawnOptions.command,
-      [...options.args, ...spawnOptions.args],
-      {
-        cwd: spawnOptions.cwd,
-        env: spawnOptions.env,
-        // The SDK aborts it only after it closed Claude's stdin and gave it
-        // time to end.
-        signal: spawnOptions.signal,
-        stdio: ["pipe", "pipe", "pipe"],
-      },
-    );
-    exited = new Promise((resolve) => {
-      child.once("exit", (code, signal) => resolve({ code, signal }));
-    });
-    child.on("error", (err) => log(`claude: ${err.message}`));
-    let text = "";
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk: string) => {
-      const lines = (text + chunk).split("\n");
-      text = lines.pop() ?? "";
-      for (const line of lines) log(`claude: ${line}`);
-    });
-    return child;
-  }
 
   /** The requests that wait on Robert, by the tool call's ID, with what answers each. */
   const waiting = new Map<string, (answers: Answer[] | "chat") => void>();
@@ -213,175 +126,368 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     Object.assign(known, changed);
     onEvent({ type: "settings", settings: changed });
   }
-  /**
-   * Reads the context and the effort after a turn. Claude names neither in
-   * a message, and a prompt such as /effort changes the effort (E9).
-   */
-  async function readState() {
-    try {
-      const [usage, settings] = await Promise.all([
-        q.getContextUsage({ detail: "summary" }),
-        // Not in the SDK's typings (E1).
-        (
-          q as unknown as { getSettings(): Promise<{ applied?: Settings }> }
-        ).getSettings(),
-      ]);
-      if (Number.isFinite(usage.totalTokens + usage.maxTokens)) {
-        onEvent({
-          type: "context",
-          tokens: usage.totalTokens,
-          window: usage.maxTokens,
-        });
-      }
-      report({ effort: settings.applied?.effort });
-    } catch (err) {
-      log(`cannot read Claude's state: ${errorText(err)}`);
-    }
+
+  /** One query, which is one Claude process on one conversation. */
+  interface Run {
+    q: Query;
+    send(prompt: Prompt, priority?: "next"): Promise<void>;
+    /** Resolves once Claude has started, or rejects with its reason after it ended. */
+    ready: Promise<void>;
+    /** Ends the query. Resolves when its process has ended. */
+    stop(): Promise<void>;
   }
+  /**
+   * The query whose exit is the agent's. A rewind stops a query and starts
+   * another, and the exit of the first, or of a resume that Claude refused,
+   * does not close the agent.
+   */
+  let owner: Run | null = null;
 
-  const q = query({
-    prompt: prompts(),
-    options: {
-      pathToClaudeCodeExecutable: options.command,
-      spawnClaudeCodeProcess: spawnClaude,
-      cwd: options.cwd,
-      env,
-      // As a terminal has them: CLAUDE.md, skills, hooks, and MCP servers (E1).
-      settingSources: ["user", "project", "local"],
-      systemPrompt: { type: "preset", preset: "claude_code" },
-      // The settings files may not hold the effort that the record names (E1).
-      model: options.model ?? undefined,
-      effort: (options.effort ?? undefined) as EffortLevel | undefined,
-      permissionMode: (options.permissionMode ?? undefined) as
-        | PermissionMode
-        | undefined,
-      // So that an agent can switch into the mode that asks nothing.
-      allowDangerouslySkipPermissions: true,
-      // For the rewind with the files (E9).
-      enableFileCheckpointing: true,
-      // Without it Claude has no AskUserQuestion and no plan mode (E2).
-      canUseTool,
-      // lessismore: no onElicitation, so the SDK declines an MCP form by
-      // itself, and the record does not say so. Revisit in S6.4, which
-      // makes the forms.
-      ...(from === null
-        ? { sessionId: current }
-        : from.fork
-          ? {
-              resume: from.conversation.value,
-              forkSession: true,
-              sessionId: current,
-            }
-          : { resume: current }),
-    },
-  });
-
-  /** The tool calls of the main thread that run, by their IDs. */
-  const calls = new Set<string>();
-  let working = false;
-  function onMessage(message: SDKMessage) {
-    // A sub-agent's messages name the call that runs it.
-    if ("parent_tool_use_id" in message && message.parent_tool_use_id) return;
-    // After /clear, Claude goes on under a new session ID.
-    if (
-      "session_id" in message &&
-      message.session_id &&
-      message.session_id !== current
-    ) {
-      current = message.session_id;
-      onEvent({ type: "conversation", conversation: conversation(current) });
+  /** Starts a query, on the conversation that `where` names. */
+  function open(where: Partial<Options>): Run {
+    // The prompts, as the SDK reads them. Each one is taken once the SDK asks
+    // for the next one, which it does after it wrote this one to Claude's
+    // stdin. One that Claude never took fails, so that the runner keeps it in
+    // the queue.
+    type Item = {
+      message: SDKUserMessage;
+      taken: () => void;
+      failed: (err: Error) => void;
+    };
+    const inbox: Item[] = [];
+    let handing: Item | null = null;
+    let wake = () => {};
+    let ended = false;
+    async function* prompts(): AsyncGenerator<SDKUserMessage> {
+      for (;;) {
+        const next = inbox.shift();
+        if (next) {
+          handing = next;
+          yield next.message;
+          handing = null;
+          next.taken();
+        } else if (ended) {
+          return;
+        } else {
+          await new Promise<void>((resolve) => {
+            wake = resolve;
+          });
+        }
+      }
     }
-    switch (message.type) {
-      case "system":
-        // Each turn starts with an init, also one that a task notification
-        // starts without a prompt (E3). It names the model and the mode.
-        if (message.subtype === "init") {
-          working = true;
-          onEvent({ type: "activity", activity: "working" });
-          report({
-            model: message.model,
-            permissionMode: message.permissionMode,
-          });
-        }
-        // A status names the mode after each change, also one that Claude
-        // makes itself, as after a plan (E2, E9).
-        if (message.subtype === "status") {
-          report({ permissionMode: message.permissionMode });
-        }
-        return;
-      case "assistant":
-        for (const block of message.message.content) {
-          if (block.type !== "tool_use") continue;
-          calls.add(block.id);
+    /** Ends the prompts, and fails those that Claude has not taken. */
+    function endPrompts() {
+      ended = true;
+      wake();
+      for (const item of [handing, ...inbox.splice(0)]) {
+        item?.failed(new Error("Claude has ended"));
+      }
+      handing = null;
+    }
+    async function send(prompt: Prompt, priority?: "next") {
+      if (ended) throw new Error("Claude has ended");
+      const message: SDKUserMessage = {
+        type: "user",
+        message: { role: "user", content: await content(prompt) },
+        parent_tool_use_id: null,
+        // Without it, the transcript counts the prompt as no prompt of
+        // Robert's, and a message during a turn shows as context (E3).
+        origin: { kind: "human" },
+        // The prompt line in the transcript gets this ID, and a rewind
+        // names the prompt by it (E9).
+        uuid: crypto.randomUUID(),
+        ...(priority && { priority }),
+      };
+      await new Promise<void>((taken, failed) => {
+        inbox.push({ message, taken, failed });
+        wake();
+      });
+    }
+
+    let exited: Promise<{
+      code: number | null;
+      signal: string | null;
+    }> | null = null;
+    // The adapter starts Claude itself, so that the profile's arguments come
+    // before the SDK's, and the exit names its code or signal.
+    function spawnClaude(spawnOptions: SpawnOptions) {
+      const child = spawn(
+        spawnOptions.command,
+        [...options.args, ...spawnOptions.args],
+        {
+          cwd: spawnOptions.cwd,
+          env: spawnOptions.env,
+          // The SDK aborts it only after it closed Claude's stdin and gave it
+          // time to end.
+          signal: spawnOptions.signal,
+          stdio: ["pipe", "pipe", "pipe"],
+        },
+      );
+      exited = new Promise((resolve) => {
+        child.once("exit", (code, signal) => resolve({ code, signal }));
+      });
+      child.on("error", (err) => log(`claude: ${err.message}`));
+      let text = "";
+      child.stderr.setEncoding("utf8");
+      child.stderr.on("data", (chunk: string) => {
+        const lines = (text + chunk).split("\n");
+        text = lines.pop() ?? "";
+        for (const line of lines) log(`claude: ${line}`);
+      });
+      return child;
+    }
+
+    /**
+     * Reads the context and the effort after a turn. Claude names neither in
+     * a message, and a prompt such as /effort changes the effort (E9).
+     */
+    async function readState() {
+      try {
+        const [usage, settings] = await Promise.all([
+          q.getContextUsage({ detail: "summary" }),
+          // Not in the SDK's typings (E1).
+          (
+            q as unknown as { getSettings(): Promise<{ applied?: Settings }> }
+          ).getSettings(),
+        ]);
+        if (Number.isFinite(usage.totalTokens + usage.maxTokens)) {
           onEvent({
-            type: "call-start",
-            call: {
-              tool: block.name,
-              title: title(block.input),
-              harnessId: block.id,
-            },
+            type: "context",
+            tokens: usage.totalTokens,
+            window: usage.maxTokens,
           });
         }
-        return;
-      case "user": {
-        const blocks = message.message.content;
-        if (typeof blocks === "string") return;
-        for (const block of blocks) {
-          if (block.type === "tool_result" && calls.delete(block.tool_use_id)) {
-            onEvent({ type: "call-end", harnessId: block.tool_use_id });
-          }
-        }
+        report({ effort: settings.applied?.effort });
+      } catch (err) {
+        log(`cannot read Claude's state: ${errorText(err)}`);
+      }
+    }
+
+    const q = query({
+      prompt: prompts(),
+      options: {
+        pathToClaudeCodeExecutable: options.command,
+        spawnClaudeCodeProcess: spawnClaude,
+        cwd: options.cwd,
+        env,
+        // As a terminal has them: CLAUDE.md, skills, hooks, and MCP servers (E1).
+        settingSources: ["user", "project", "local"],
+        systemPrompt: { type: "preset", preset: "claude_code" },
+        // The settings files may not hold the effort that the record names (E1).
+        model: known.model ?? undefined,
+        effort: (known.effort ?? undefined) as EffortLevel | undefined,
+        permissionMode: (known.permissionMode ?? undefined) as
+          | PermissionMode
+          | undefined,
+        // So that an agent can switch into the mode that asks nothing.
+        allowDangerouslySkipPermissions: true,
+        // For the rewind with the files (E9).
+        enableFileCheckpointing: true,
+        // Without it Claude has no AskUserQuestion and no plan mode (E2).
+        canUseTool,
+        // lessismore: no onElicitation, so the SDK declines an MCP form by
+        // itself, and the record does not say so. Revisit in S6.4, which
+        // makes the forms.
+        ...where,
+      },
+    });
+
+    /** The tool calls of the main thread that run, by their IDs. */
+    const calls = new Set<string>();
+    let working = false;
+    /** Claude's reason when it refuses to start, as for a rewind (E9). */
+    let refusal: string | null = null;
+    function onMessage(message: SDKMessage) {
+      if (message.type === "result" && message.subtype !== "success") {
+        refusal = message.errors.join(" ");
+      }
+      // A query that a rewind stopped, or whose resume Claude refused, no
+      // longer speaks for the agent.
+      if (owner !== run) return;
+      // A sub-agent's messages name the call that runs it.
+      if ("parent_tool_use_id" in message && message.parent_tool_use_id) {
         return;
       }
-      case "result":
-        calls.clear();
-        if (reason !== null) {
-          // The turn goes on with the reason, so the runner sends no
-          // queued prompt before it.
-          const text = reason;
-          reason = null;
-          send({ text, images: [] }).catch((err) =>
-            log(`cannot send the reason of a deny: ${errorText(err)}`),
-          );
+      // After /clear, Claude goes on under a new session ID.
+      if (
+        "session_id" in message &&
+        message.session_id &&
+        message.session_id !== current
+      ) {
+        current = message.session_id;
+        onEvent({ type: "conversation", conversation: conversation(current) });
+      }
+      switch (message.type) {
+        case "system":
+          // Each turn starts with an init, also one that a task notification
+          // starts without a prompt (E3). It names the model and the mode.
+          if (message.subtype === "init") {
+            working = true;
+            onEvent({ type: "activity", activity: "working" });
+            report({
+              model: message.model,
+              permissionMode: message.permissionMode,
+            });
+          }
+          // A status names the mode after each change, also one that Claude
+          // makes itself, as after a plan (E2, E9).
+          if (message.subtype === "status") {
+            report({ permissionMode: message.permissionMode });
+          }
+          return;
+        case "assistant":
+          for (const block of message.message.content) {
+            if (block.type !== "tool_use") continue;
+            calls.add(block.id);
+            onEvent({
+              type: "call-start",
+              call: {
+                tool: block.name,
+                title: title(block.input),
+                harnessId: block.id,
+              },
+            });
+          }
+          return;
+        case "user": {
+          const blocks = message.message.content;
+          if (typeof blocks === "string") return;
+          for (const block of blocks) {
+            if (
+              block.type === "tool_result" &&
+              calls.delete(block.tool_use_id)
+            ) {
+              onEvent({ type: "call-end", harnessId: block.tool_use_id });
+            }
+          }
           return;
         }
-        working = false;
-        onEvent({ type: "turn-end" });
-        void readState();
-        return;
+        case "result":
+          calls.clear();
+          if (reason !== null) {
+            // The turn goes on with the reason, so the runner sends no
+            // queued prompt before it.
+            const text = reason;
+            reason = null;
+            send({ text, images: [] }).catch((err) =>
+              log(`cannot send the reason of a deny: ${errorText(err)}`),
+            );
+            return;
+          }
+          working = false;
+          onEvent({ type: "turn-end" });
+          void readState();
+          return;
+      }
     }
+
+    const run: Run = {
+      q,
+      send,
+      ready: Promise.resolve(),
+      stop: async () => {
+        // close() ends Claude's stdin and kills Claude two seconds later. A
+        // turn keeps Claude past that, so the turn ends first.
+        if (working) await q.interrupt().catch(() => {});
+        endPrompts();
+        q.close();
+        await loop;
+      },
+    };
+    // The exit comes after the last message, so that no event follows it.
+    const loop = (async () => {
+      try {
+        for await (const message of q) onMessage(message);
+      } catch (err) {
+        log(`claude: ${errorText(err)}`);
+      }
+      q.close();
+      endPrompts();
+      const { code, signal } = (await exited) ?? { code: null, signal: null };
+      if (owner === run) onEvent({ type: "exit", code, signal });
+    })();
+    run.ready = q.initializationResult().then(
+      () => {},
+      async (err) => {
+        q.close();
+        await loop;
+        throw refusal === null ? err : new Error(refusal);
+      },
+    );
+    return run;
   }
 
-  // The exit comes after the last message, so that no event follows it.
-  const loop = (async () => {
-    try {
-      for await (const message of q) onMessage(message);
-    } catch (err) {
-      log(`claude: ${errorText(err)}`);
-    }
-    q.close();
-    endPrompts();
-    const { code, signal } = (await exited) ?? { code: null, signal: null };
-    onEvent({ type: "exit", code, signal });
-  })();
-
-  try {
-    await q.initializationResult();
-  } catch (err) {
-    q.close();
-    await loop;
-    throw err;
-  }
+  let live = open(
+    from === null
+      ? { sessionId: current }
+      : from.fork
+        ? {
+            resume: from.conversation.value,
+            forkSession: true,
+            sessionId: current,
+          }
+        : { resume: current },
+  );
+  owner = live;
+  await live.ready;
   started = true;
   onEvent({ type: "conversation", conversation: conversation(current) });
   onEvent({ type: "activity", activity: "idle" });
 
+  /**
+   * Goes back to before a prompt: restores the files first, if asked, then
+   * resumes the conversation at the prompt's parent in a new query (E9).
+   *
+   * lessismore: the transcript shows the rewind only once the next prompt
+   * hangs off the prompt's parent. A close or a restart before that resumes
+   * at the transcript's end, and the rewind is lost (S2.5). Revisit when the
+   * record can keep a rewind point for the next resume.
+   */
+  async function rewind(promptId: string, files: boolean) {
+    const { at, last } = await rewindPoint(configDir, current, promptId);
+    if (files) {
+      const result = await live.q.rewindFiles(promptId);
+      if (!result.canRewind) {
+        throw new Error(`Claude cannot restore the files: ${result.error}`);
+      }
+    }
+    owner = null;
+    await live.stop();
+    if (at === null) {
+      // The first prompt has no parent to resume at (E9), so the agent
+      // starts a new conversation.
+      current = crypto.randomUUID();
+      live = owner = open({ sessionId: current });
+      await live.ready;
+      onEvent({ type: "conversation", conversation: conversation(current) });
+      return;
+    }
+    const attempt = open({
+      resume: current,
+      resumeSessionAt: at,
+      // The guard takes exactly one turn, and refuses when that turn took
+      // in more than its prompt, such as a task notification (E9).
+      ...(last && { resumeDropsTurn: promptId }),
+    });
+    try {
+      await attempt.ready;
+      live = owner = attempt;
+    } catch (err) {
+      // Claude refuses the same rewind for good, so the agent goes on
+      // where it was (the SDK's typings of resumeDropsTurn).
+      live = owner = open({ resume: current });
+      await live.ready.catch(() => {});
+      throw new Error(`Claude refused the rewind: ${errorText(err)}`);
+    }
+  }
+  let rewinding: Promise<void> = Promise.resolve();
+
   return {
-    prompt: (prompt) => send(prompt),
+    prompt: (prompt) => live.send(prompt),
     // "next" reaches the model in the running turn, after its tool calls (E3).
-    steer: (prompt) => send(prompt, "next"),
+    steer: (prompt) => live.send(prompt, "next"),
     interrupt: async () => {
-      await q.interrupt();
+      await live.q.interrupt();
     },
     answer: async (harnessId, answers) => {
       const reply = waiting.get(harnessId);
@@ -398,6 +504,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       ) {
         throw new Error(`Claude has no permission mode ${permissionMode}`);
       }
+      const { q } = live;
       if (model !== undefined) await q.setModel(model ?? undefined);
       if (effort !== undefined) {
         await q.applyFlagSettings({
@@ -409,19 +516,54 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       }
       Object.assign(known, settings);
     },
-    // lessismore: the rewind comes with S2.5.
-    rewind: async () => {
-      throw new Error("the Claude adapter cannot rewind yet");
+    rewind: (promptId, files) => {
+      rewinding = rewind(promptId, files);
+      return rewinding;
     },
     stop: async () => {
-      // close() ends Claude's stdin and kills Claude two seconds later. A
-      // turn keeps Claude past that, so the turn ends first.
-      if (working) await q.interrupt().catch(() => {});
-      endPrompts();
-      q.close();
-      await loop;
+      // A stop during a rewind would miss the query that the rewind starts.
+      await rewinding.catch(() => {});
+      await live.stop();
     },
   };
+}
+
+/**
+ * Where a rewind to a prompt resumes: the prompt's parent in the transcript,
+ * or null for the first prompt, and whether the prompt's turn is the last
+ * one, which no prompt of Robert's follows.
+ */
+async function rewindPoint(
+  configDir: string,
+  id: string,
+  promptId: string,
+): Promise<{ at: string | null; last: boolean }> {
+  const projects = join(configDir, "projects");
+  let text: string | null = null;
+  for (const folder of await readdir(projects)) {
+    text = await readFile(join(projects, folder, `${id}.jsonl`), "utf8").catch(
+      () => null,
+    );
+    if (text !== null) break;
+  }
+  if (text === null) {
+    throw new Error(`no transcript of the conversation ${id} in ${projects}`);
+  }
+  let at: string | null | undefined;
+  for (const line of text.split("\n")) {
+    if (!line.includes('"type":"user"')) continue;
+    const entry = JSON.parse(line);
+    if (entry.type !== "user") continue;
+    if (at === undefined) {
+      if (entry.uuid === promptId) at = entry.parentUuid ?? null;
+    } else if (entry.origin?.kind === "human") {
+      return { at, last: false };
+    }
+  }
+  if (at === undefined) {
+    throw new Error(`the conversation ${id} has no prompt ${promptId}`);
+  }
+  return { at, last: true };
 }
 
 /** The prompt as content blocks: its images, then its text. */

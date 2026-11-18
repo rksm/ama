@@ -6,20 +6,31 @@
 //   that response answers;
 // - after a control_request of Claude's own, such as can_use_tool, until the
 //   SDK answers it, or until an interrupt makes Claude take it back;
-// - before a turn's init, until the SDK sends a prompt.
+// - before a turn's init, until the SDK sends a prompt, unless a task
+//   notification starts the turn.
 //
 // A line {"type":"fake_exit"} ends it with its code or signal. It writes its
 // arguments and every line that it reads to FAKE_CLAUDE_LOG, so that a test
 // sees what the adapter sent.
+//
+// FAKE_CLAUDE_LINES can name several files with ":" between them. Each start
+// replays the next one, and the last one again after that, as for a rewind,
+// which starts Claude again.
 
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 
 type Line = Record<string, unknown> & { type: string };
 
 const args = process.argv.slice(2);
 const logFile = process.env.FAKE_CLAUDE_LOG as string;
+const files = (process.env.FAKE_CLAUDE_LINES as string).split(":");
+const starts = existsSync(logFile)
+  ? readFileSync(logFile, "utf8")
+      .split("\n")
+      .filter((line) => line.startsWith('{"args":')).length
+  : 0;
 const lines: Line[] = readFileSync(
-  process.env.FAKE_CLAUDE_LINES as string,
+  files[Math.min(starts, files.length - 1)] as string,
   "utf8",
 )
   .split("\n")
@@ -45,6 +56,8 @@ let next = 0;
 let prompts = 0;
 /** The ID of Claude's own request that waits for the SDK's answer. */
 let waiting: string | null = null;
+/** Whether a task notification came, which starts a turn by itself. */
+let notified = false;
 
 function exit(line: Line): never {
   if (typeof line.signal === "string") {
@@ -64,11 +77,15 @@ function go(): void {
     if (line.type === "fake_exit") exit(line);
     if (line.type === "control_response") return;
     if (turnStart(line)) {
-      if (prompts === 0) return;
-      prompts -= 1;
+      if (notified) notified = false;
+      else if (prompts === 0) return;
+      else prompts -= 1;
     }
     next += 1;
     write(line);
+    if (line.type === "system" && line.subtype === "task_notification") {
+      notified = true;
+    }
     if (line.type === "control_request") waiting = line.request_id as string;
   }
 }
@@ -97,14 +114,22 @@ function answer(request: Line): void {
     next += 1;
     waiting = null;
   }
-  const recorded = lines[next];
+  // Claude answers the reads after a turn in either order, so the answer
+  // comes from the recorded answers that follow, as the first that fits.
   const subtype = (request.request as { subtype: string }).subtype;
+  let at = next;
+  while (
+    lines[at]?.type === "control_response" &&
+    !fits(subtype, lines[at]?.response as Record<string, unknown>)
+  ) {
+    at += 1;
+  }
+  const recorded = lines[at];
   const response =
-    recorded?.type === "control_response" &&
-    fits(subtype, recorded.response as Record<string, unknown>)
+    recorded?.type === "control_response"
       ? (recorded.response as Record<string, unknown>)
       : null;
-  if (response) next += 1;
+  if (response) lines.splice(at, 1);
   write({
     type: "control_response",
     response: {
