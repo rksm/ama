@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -131,9 +131,13 @@ test("a workspace line is a non-empty string", () => {
   }
 });
 
-// The fake codex in fixtures/bin records how it was called. All test files
-// share one process, so put back every variable these tests change.
-const log = join(import.meta.dir, "fixtures", "codex.log");
+// The fake codex in fixtures/bin records how it was called, in a folder of
+// this run: two runs side by side wrote and deleted one file in the repo.
+// All test files share one process, so put back every variable these tests
+// change.
+const logDir = await mkdtemp(join(tmpdir(), "fake-codex-"));
+const log = join(logDir, "codex.log");
+afterAll(() => rm(logDir, { recursive: true, force: true }));
 const changed = [
   "PATH",
   "FAKE_CODEX_LOG",
