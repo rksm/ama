@@ -10,8 +10,9 @@
 //   ask <kind> [<ms>]  asks a request of the kind choice, permission, plan,
 //                      form, or any other, and waits for its answer; with
 //                      <ms>, takes it back when no answer came by then
-//   exit <code>        ends the process with the code, or by a signal such
-//                      as KILL
+//   exit <code> [<command>]
+//                      ends the process with the code, or by a signal such
+//                      as KILL; with a command, while a tool call of it runs
 //
 // Other text does nothing, so a plain prompt ends its turn at once. The
 // program ends when its stdin closes.
@@ -77,6 +78,12 @@ async function runStep(words: string[], stop: AbortSignal): Promise<void> {
     waiting.delete(id);
     send({ type: "gone", id });
   } else if (verb === "exit") {
+    const command = words.slice(2).join(" ");
+    if (command) {
+      send({ type: "call-start", id, tool: "Bash", title: command });
+      // Out before the end, which would drop it.
+      await new Promise((resolve) => process.stdout.write("", resolve));
+    }
     if (/^\d+$/.test(arg ?? "")) process.exit(Number(arg));
     process.kill(process.pid, `SIG${arg}`);
   }

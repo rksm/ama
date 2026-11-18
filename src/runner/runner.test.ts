@@ -505,6 +505,15 @@ test("the agent closes when its harness ends, with the code or signal", async ()
   expect((await killed.runner.done).reason).toBe(
     "the harness ended by the signal SIGKILL",
   );
+
+  // A death in a tool call names the call, which the transcript can miss.
+  const inCall = await idleAgent();
+  await call(inCall.agent, { type: "prompt", text: "exit KILL make deploy" });
+  expect(await inCall.runner.done).toMatchObject({
+    by: "exit",
+    turn: true,
+    call: { tool: "Bash", title: "make deploy", harnessId: "fake-1" },
+  });
 });
 
 test("a close names the turn and the tool call that ran", async () => {

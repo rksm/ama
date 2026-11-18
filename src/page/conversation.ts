@@ -38,7 +38,7 @@ import type {
 import type { ModelsAnswer } from "../server/models.ts";
 import type { ModelChoice } from "../server/programs.ts";
 import type { AgentView, State } from "../server/state.ts";
-import type { ClosedAgentJson } from "../view/closed.ts";
+import { type ClosedAgentJson, cutOffText } from "../view/closed.ts";
 import {
   buildView,
   contextLabel,
@@ -701,6 +701,8 @@ const terminal = terminalBlock(
   async (source) =>
     (await getJson<{ text: string }>(api(`screen?source=${source}`))).text,
 );
+/** The switch's label, also after a read-only page removed it (openReadOnly). */
+const terminalSwitch = byId("show-terminal").closest("label");
 
 function updateTerminal(): void {
   terminal.update({
@@ -710,8 +712,9 @@ function updateTerminal(): void {
     pane: hasTerminal(),
   });
   // The label sets its own display, which would beat the hidden attribute.
-  const label = byId("show-terminal").closest("label");
-  if (label) label.style.display = hasTerminal() ? "" : "none";
+  if (terminalSwitch) {
+    terminalSwitch.style.display = hasTerminal() ? "" : "none";
+  }
 }
 
 /** The agent runs in a terminal of Herdr, as far as the page knows. A runner's agent does not. */
@@ -804,6 +807,8 @@ function render(): void {
       place(item, header);
     }
   }
+  const end = cutOffNode();
+  if (end) order.add(end);
   // Remove the nodes that go, then insert the new ones. Nodes that stay do
   // not move, so the browser's scroll anchoring keeps the view still.
   for (const child of [...container.children]) {
@@ -820,6 +825,32 @@ function render(): void {
   editorHadFocus = false;
   renderTop();
   updateSelection();
+}
+
+let cutOff: HTMLElement | null = null;
+
+/**
+ * A closed agent's last divider, when its close cut off a turn, as an
+ * interrupt's divider ends one. Only the record names the call that ran:
+ * the transcript can miss it (cutOffText).
+ */
+function cutOffNode(): HTMLElement | null {
+  const turn = closedEntry?.cutOff;
+  if (!turn) return null;
+  const call = turn.call;
+  const shown =
+    call !== null &&
+    loaded().some((e) => e.kind === "call" && e.id === call.harnessId);
+  const text = cutOffText(closedEntry?.agent ?? null, call, shown);
+  if (cutOff?.dataset.text !== text) {
+    cutOff = el("div", "divider cut-off");
+    cutOff.dataset.text = text;
+    cutOff.append(
+      head("Cut off", closedEntry?.closedAt ?? null),
+      el("div", "text", text),
+    );
+  }
+  return cutOff;
 }
 
 /** Whether a rewind fold is the page's own: its first entry lies in the local rewind's range. */
@@ -889,7 +920,9 @@ function callNode({ id, call, result }: CallBlock): HTMLElement {
     // Some inputs are empty, such as those of Codex's image scripts.
     if (call?.input.trim()) body.append(el("pre", "input", call.input));
     if (!result) {
-      body.append(el("p", "muted", "No result yet."));
+      // A closed agent's call never gets one.
+      const none = closedId === null ? "No result yet." : "No result.";
+      body.append(el("p", "muted", none));
     } else {
       if (result.diff) body.append(diffNode(result.diff));
       if (result.output.trim()) {

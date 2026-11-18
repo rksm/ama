@@ -778,6 +778,9 @@ async function entriesJson(
           ? `/closed/${encodeURIComponent(e.id)}`
           : null,
       transcriptDeleted: gone,
+      cutOff: herdr.runner?.closed?.turn
+        ? { call: herdr.runner.closed.call }
+        : null,
     };
   });
 }
