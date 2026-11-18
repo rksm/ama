@@ -1,0 +1,219 @@
+#+TITLE: E1: the SDK with Robert's setup
+#+DATE: [2026-11-18 Wed]
+
+* What I ran
+
+On storm, 2026-11-18, with Claude Code 2.1.327 (~claude --version~), =@anthropic-ai/claude-agent-sdk= 0.3.327, and Bun 1.4.2 from the dev shell. Each of the three turns used Claude Haiku (~claude-haiku-5-5~), for about 0.01 USD together.
+
+** The install
+
+In =/tmp/ama-exp/E1/=, with a =package.json= that held only a name:
+
+#+BEGIN_EXAMPLE
+bun add --omit optional @anthropic-ai/claude-agent-sdk@0.3.327
+#+END_EXAMPLE
+
+Bun installed the peer dependencies by itself, without a line in =package.json=: =@anthropic-ai/sdk= 1.10.0, =@modelcontextprotocol/sdk= 1.32.2, and ~zod~ 4.6.7. =node_modules= holds 101 packages and 65 MB. No =claude-agent-sdk-<platform>= package is in it. The lockfile still lists all eight platform packages.
+
+The install that =nix/package.nix= runs also works with the flag:
+
+#+BEGIN_EXAMPLE
+bun install --frozen-lockfile --production --ignore-scripts --omit optional
+#+END_EXAMPLE
+
+** The scratch setup
+
+- =config/=: a scratch ~CLAUDE_CONFIG_DIR~ with =settings.json= (~model: haiku~ and four test hooks), =.claude.json= (~hasCompletedOnboarding~, trust for =project/=, and one test MCP server), =CLAUDE.md= ("The user word is PELICAN."), and the skill =skills/e1-skill/SKILL.md=.
+- =project/=: a scratch git folder with =CLAUDE.md= ("The project word is MARMOT.").
+- =hook.sh=: the test hook. It appends the event name, the session ID, and the tool name to =hook.log=. =settings.json= hooks it on ~SessionStart~, ~UserPromptSubmit~, ~PreToolUse~ (matcher ~*~), and ~Stop~.
+- =mcp.ts=: the test MCP server ~e1test~, a stdio server with one tool ~ping~ that returns "pong-HEDGEHOG". =.claude.json= starts it with the dev shell's Bun from the store.
+
+** The script
+
+=e1.ts=, compiled with ~bun build --compile e1.ts --outfile e1~ into an 83 MB executable. The core of it:
+
+#+BEGIN_EXAMPLE
+const q = query({
+  prompt: messages(),   // an async generator: one prompt, then it waits
+  options: {
+    pathToClaudeCodeExecutable: "/etc/profiles/per-user/robert/bin/claude",
+    cwd: "/tmp/ama-exp/E1/project",
+    env,                // process.env without HERDR_*, CLAUDE*, ANTHROPIC_*, AI_AGENT
+    settingSources: ["user", "project", "local"],
+    systemPrompt: { type: "preset", preset: "claude_code" },
+    permissionMode: "bypassPermissions",
+    allowDangerouslySkipPermissions: true,
+    mcpServersDelivery: "argv",
+    effort: process.env.E1_EFFORT,   // only when set
+    // scratch: { sessionId }   real: { persistSession: false, settings: { disableAllHooks: true } }
+  },
+});
+await q.initializationResult(); await q.supportedCommands();
+await q.mcpServerStatus();     // then again every 0.5 s until no server is "pending"
+await q.getContextUsage();
+await q.getHooksListing();     // on the object, not in the typed Query interface
+await q.getSettings();         // the same
+#+END_EXAMPLE
+
+It prints each message and each call's answer as one JSON line on stdout. The ~env~ filter stands in for a runner under systemd, whose environment has none of the variables of the Claude Code and the Herdr pane that ran this experiment.
+
+The prompt of the scratch turn:
+
+#+BEGIN_EXAMPLE
+Call the tool mcp__e1test__ping once. Then answer in one line: the user word,
+the project word, and the tool's result.
+#+END_EXAMPLE
+
+** The runs
+
+| Run | Command | Prompt |
+|-----+---------+--------|
+| scratch turn | ~E1_SESSION_ID=e1e1e1e1-0000-4000-8000-000000000001 ./e1 scratch~ | the one above |
+| ~claude -p~ for comparison | ~CLAUDE_CONFIG_DIR=…/config claude -p --session-id …0002 "Reply with the word ok."~ | yes |
+| effort option | ~E1_EFFORT=low E1_SESSION_ID=…0003 ./e1 scratch "Reply with the word ok."~ | yes |
+| no prompt, scratch config | ~E1_SCRATCH_CONFIG=1 ./e1 real~, also with seven variants of =settings.json= | none |
+| no prompt, Robert's config | ~./e1 real~ | none |
+| without the path | ~E1_CLAUDE="" E1_SCRATCH_CONFIG=1 ./e1 real~ | none |
+
+The run against Robert's config ran once, without ~CLAUDE_CONFIG_DIR~, with ~persistSession: false~, without a prompt, and with all hooks off. His ~SessionStart~ hooks include ~moshi-hook~, which reports a session to his phone, so they did not run. =getHooksListing()= still lists them.
+
+** How to run it again
+
+For E2, E3, E8, and E9, everything stays in =/tmp/ama-exp/E1/=:
+
+#+BEGIN_EXAMPLE
+cd /tmp/ama-exp/E1
+./e1 scratch "Reply with the word ok."        # one turn in config/ and project/
+E1_EFFORT=low E1_SESSION_ID=<uuid> ./e1 scratch "<prompt>"
+E1_SCRATCH_CONFIG=1 ./e1 real                 # no prompt, only the calls
+E1_CLAUDE=/path/to/claude ./e1 scratch …      # another claude
+nix develop /home/sample/projects/ai/herdr-dashboard.runtime \
+  -c bun build --compile e1.ts --outfile e1   # after a change to e1.ts
+#+END_EXAMPLE
+
+Without ~E1_SESSION_ID~, the script picks a random ID. The transcripts land in =config/projects/-tmp-ama-exp-E1-project/=. The test hooks write =hook.log=. Never run ~./e1 real~ without ~E1_SCRATCH_CONFIG=1~: it reads Robert's config.
+
+The captures of the scratch turn are in =E1/sdk-turn-messages.jsonl= (every SDK message of the turn), and the answers of the calls without a prompt in =E1/sdk-calls-without-prompt.jsonl=.
+
+* Findings
+
+** Install without the optional binaries, run from a compiled executable
+
+Yes. ~bun add --omit optional~ leaves out the platform binaries and installs the three peer dependencies by itself, and the compiled executable runs the SDK. The executable ran from =/= as well as from its own folder.
+
+Without ~pathToClaudeCodeExecutable~, the SDK then fails at once, before it starts any process:
+
+#+BEGIN_EXAMPLE
+error: Native CLI binary for linux-x64 not found. Reinstall @anthropic-ai/claude-agent-sdk
+without --omit=optional, or set options.pathToClaudeCodeExecutable.
+#+END_EXAMPLE
+
+The repo's install (=nix/package.nix=, =justfile=) runs ~bun install --frozen-lockfile~ without ~--omit optional~. A dry run of it lists all eight platform packages. Bun would install the one for the platform, the 373 MB =linux-x64= binary (size from the SDK's =manifest.json=). I did not run that install, to keep the download off the disk.
+
+** Robert's ~claude~ wrapper through ~pathToClaudeCodeExecutable~
+
+Yes. ~pathToClaudeCodeExecutable~ takes the wrapper script, and ~spawnClaudeCodeProcess~ is not needed. The SDK runs any path that does not end in =.js=, =.mjs=, =.ts=, =.tsx=, or =.jsx= directly (~zrt()~ in =sdk.mjs=). The wrapper ~exec~-s the binary, so the runner has one child:
+
+#+BEGIN_EXAMPLE
+$ ps -o pid,ppid,rss,args --ppid 3294358
+    PID    PPID   RSS COMMAND
+3294529 3294358 238328 claude --output-format stream-json --verbose --input-format stream-json
+                       --setting-sources=user,project,local --permission-mode=bypassPermissions
+                       --allow-dangerously-skip-permissions --no-session-persistence --settings {"disable…
+$ ps -o pid,rss,args -p 3294358
+    PID   RSS COMMAND
+3294358 76656 ./e1 real
+#+END_EXAMPLE
+
+That was 1.2 s after the start, before any turn: 77 MB for the runner and 238 MB for Claude. E8 measures this properly.
+
+** The login through the proxy, and the model and effort
+
+The login works. The model comes from the settings, but the effort does not come from =settings.json='s top-level ~effortLevel~: pass ~effort~ in the options.
+
+The login: the script removed ~ANTHROPIC_*~ from the environment, and the turn still succeeded, so the wrapper's variables did it. ~initializationResult().account~ says ~{"tokenSource":"ANTHROPIC_AUTH_TOKEN","apiProvider":"firstParty"}~, and the init message ~"apiKeySource":"none"~. The answer was ~PELICAN · MARMOT · pong-HEDGEHOG~, in 7,992 ms over 3 requests, for 0.0029 USD.
+
+The model: ~model: haiku~ in =settings.json= gave ~claude-haiku-5-5~ in the init message, in each assistant message, and in ~result.modelUsage~.
+
+The effort, from the transcript's ~api-request~ lines (~.params.output_config.effort~) and from ~getSettings().applied.effort~:
+
+| Setup | Applied effort |
+|-------+----------------|
+| top-level ~effortLevel: low~ in =settings.json=, SDK | ~medium~ |
+| the same, ~claude -p~ | ~medium~ |
+| top-level ~effortLevel~ ~low~, ~high~, or ~xhigh~, with ~haiku~, ~opus~, or ~sonnet~ (7 combinations, no prompt) | ~medium~ each time |
+| ~modelSettings: {"claude-haiku-5-5": {"effortLevel": "low"}}~ | ~low~ |
+| the option ~effort: "low"~ | ~low~ |
+| Robert's config: ~modelSettings~ has ~claude-opus-5-5: xhigh~ | ~xhigh~ |
+
+So Claude Code 2.1.327 takes a model's saved effort from ~modelSettings.<model ID>.effortLevel~. ~getSettings().effective.effortLevel~ still shows the top-level value, and ~applied~ shows what the requests use. The other runs used ~medium~, which is the model's default.
+
+Two more things showed up in the transcript, which E3 should check:
+
+- Each ~api-request~ line has ~"querySource":"sdk"~, also for ~claude -p~. =src/conversation/model.ts= reads only lines with ~"querySource":"repl_main_thread"~, so it finds no model and no effort in an SDK conversation.
+- Each prompt and reply line has ~"entrypoint":"sdk-ts"~.
+
+** =CLAUDE.md=, skills, hooks, and MCP servers with the setting sources of a terminal
+
+Yes, with ~settingSources: ["user", "project", "local"]~, which is also the SDK's default.
+
+In the scratch config, all four kinds loaded and worked in the turn:
+
+- =CLAUDE.md=: the answer named both words. ~getContextUsage().memoryFiles~ lists =config/CLAUDE.md= as ~User~ and =project/CLAUDE.md= as ~Project~.
+- Skills: ~e1-skill~ is the first entry of the init message's ~skills~ and of ~supportedCommands()~.
+- MCP: the init message has ~{"name":"e1test","status":"connected","source":"user"}~. Claude found the tool through ~ToolSearch~ and called it.
+- Hooks: =hook.log= got one line per event, all with the ~sessionId~ of the run:
+
+#+BEGIN_EXAMPLE
+14:02:27.349 SessionStart     {"session_id":"e1e1e1e1-0000-4000-8000-000000000001","tool_name":null}
+14:02:27.452 UserPromptSubmit {…,"tool_name":null}
+14:02:30.863 PreToolUse       {…,"tool_name":"ToolSearch"}
+14:02:32.704 PreToolUse       {…,"tool_name":"mcp__e1test__ping"}
+14:02:35.425 Stop             {…,"tool_name":null}
+#+END_EXAMPLE
+
+  The stream also carries ~system~ messages ~hook_started~ and ~hook_response~ for ~SessionStart:startup~, before the init message.
+
+- ~SessionStart~ hooks run when the query starts, before the first prompt. A run without a prompt logged one ~SessionStart~ line and nothing else.
+- ~mcpServerStatus()~ right after ~initializationResult()~ shows each server as ~pending~. All had connected 0.7 s after the start in the scratch config, and 1.2 s after it in Robert's.
+- ~settings: { disableAllHooks: true }~ ran no hook. ~getHooksListing()~ then lists each hook with ~"disabled":true~ and ~"policy":{"allDisabled":true}~.
+
+In Robert's config, without a prompt:
+
+- =CLAUDE.md=: ~memoryFiles~ lists =/home/sample/.claude/CLAUDE.md= (~User~, 1,651 tokens) and the scratch project's =CLAUDE.md=.
+- Skills and commands: ~supportedCommands()~ answers 117 commands. They hold his skills from =~/.claude/skills= (such as ~herdr~, ~org-mode~, ~technical-writing~), his plugins' skills (~lessismore:*~, ~frontend-design:frontend-design~, ~hyper:*~), and the built-in ones. ~getContextUsage()~ counts 72 skills. ~initializationResult()~ lists 7 agents, his own ~astra-test~ among them.
+- MCP servers: ~chrome-devtools~ and ~qonto~ ~connected~, ~ramp~ ~needs-auth~, all with ~"source":"user"~. That matches his terminal sessions, where ~ramp~ offers only its authentication tools. ~getContextUsage()~ counts 94 MCP tools.
+- Hooks: ~getHooksListing()~ lists 15 hooks from ~userSettings~ and ~pluginHook~: 3 ~SessionStart~, 3 ~PreToolUse~, 2 ~PostToolUse~, 2 ~UserPromptSubmit~, and one each of ~Notification~, ~PermissionRequest~, ~SessionEnd~, ~Stop~, and ~SubagentStart~. They load. They did not run.
+- The model and effort: ~applied~ ~claude-opus-5-5~ with ~xhigh~, and ~effective.permissions.defaultMode~ ~auto~.
+- stderr had one line: "claude.ai connectors are disabled because ANTHROPIC_API_KEY or another auth source is set and takes precedence over your claude.ai login". The wrapper's token causes this, so a terminal through the wrapper has no claude.ai connectors either.
+- Claude wrote =~/.claude.json= during the run: its size went from 365,036 to 365,755 bytes, with the run's start time as its mtime. It added no project entry for the scratch folder. Other agents write that file all the time, so I cannot tell what this run changed. A terminal start writes it the same way.
+
+** ~sessionId~ sets the conversation's ID
+
+Yes. With ~sessionId: "e1e1e1e1-0000-4000-8000-000000000001"~, the init message, every message, the hooks' ~session_id~, the transcript's ~sessionId~ fields, and the transcript's name agree:
+
+#+BEGIN_EXAMPLE
+config/projects/-tmp-ama-exp-E1-project/e1e1e1e1-0000-4000-8000-000000000001.jsonl
+#+END_EXAMPLE
+
+* What this means for RUNTIME.org
+
+- Facts, "Claude Code and the Agent SDK", the line about the optional and peer dependencies. Confirms it. Add: "~bun add --omit optional~ installs the SDK without the binaries, and Bun installs the peer dependencies by itself (0.3.327: =@anthropic-ai/sdk= 1.10.0, =@modelcontextprotocol/sdk= 1.32.2, ~zod~ 4.6.7). Without ~pathToClaudeCodeExecutable~ such an install fails at the start (E1)."
+- Facts, the same section. Add: "~pathToClaudeCodeExecutable~ takes Robert's wrapper script. The SDK runs a path directly unless it ends in =.js=, =.mjs=, =.ts=, =.tsx=, or =.jsx=. ~spawnClaudeCodeProcess~ is not needed (E1)."
+- Facts, the same section. Add: "Claude Code 2.1.327 takes a model's effort from ~modelSettings.<model ID>.effortLevel~, and ignores the top-level ~effortLevel~ in =settings.json=. Without either, a turn uses ~medium~. The option ~effort~ wins. ~getSettings()~ and ~getHooksListing()~ are on the query object but not in its typings; ~getSettings().applied~ names the model and effort that the requests use (E1)."
+- Facts, the same section. Add: "~SessionStart~ hooks run when the query starts, before the first prompt. MCP servers are ~pending~ for about a second after ~initializationResult()~ (E1)."
+- Facts, the same section. Add: "The transcript of an SDK conversation, and of ~claude -p~, marks its requests ~\"querySource\":\"sdk\"~, not ~repl_main_thread~, and its prompts and replies ~\"entrypoint\":\"sdk-ts\"~ (E1)."
+- Facts, "Not checked yet". Take out the E1 line.
+- Design, "The harness adapters", "Claude". Sharpen the first bullet: "It passes the profile's command as ~pathToClaudeCodeExecutable~, which may be a wrapper script, and always passes ~model~ and ~effort~ from the record, since the settings files may not set the effort that the record names." Add: "It passes ~settingSources: [\"user\", \"project\", \"local\"]~ and ~systemPrompt: {type: \"preset\", preset: \"claude_code\"}~."
+- Design, "The dashboard server", the transcript reads (line 532) and S6.2. =model.ts= must also read ~api-request~ lines with ~querySource~ ~sdk~, or the model and effort come only from the record. Propose for the record route, since the runner knows ~getSettings().applied~.
+- Design, "Profiles and the environment". Sharpen "The harness process gets no ~HERDR_*~ variable" to "… no ~HERDR_*~, ~CLAUDECODE~, or ~CLAUDE_CODE_*~ variable of the process that started it". Robert's ~herdr-agent-state.sh~ hook acts on ~HERDR_*~, and a Claude Code that starts ~ama~ sets ~CLAUDECODE~ and ~CLAUDE_CODE_*~. A runner that ~systemd-run~ starts gets neither, so this only matters for tests and manual runs.
+- Design, "Versions". Add: "The SDK's version follows the ~claude~ from Nix (0.3.327 belongs to 2.1.327). A Claude Code older than the SDK's own cannot take MCP servers through ~mcpServersDelivery: 'initialize'~, so the runner passes no MCP servers in its options, or sets ~'argv'~."
+- Phase 2, S2.1, first box. Sharpen: "… without the optional binaries: ~--omit optional~ in =nix/package.nix='s and the =justfile='s ~bun install~, and ~bun add --omit optional~ when the SDK goes in."
+
+* Not checked
+
+- Whether the SDK's default ~systemPrompt~ (option left out) is Claude Code's own prompt. I always passed the preset, as the runner will.
+- Whether a terminal (the TUI) also ignores the top-level ~effortLevel~. Only ~claude -p~ and the SDK ran.
+- Whether ~@~ imports in =CLAUDE.md= load: Robert's =~/.claude/CLAUDE.md= ends with ~@RTK.md~, and ~memoryFiles~ lists no =RTK.md=. The 1,651 tokens do not show whether its text came along.
+- Robert's hooks running under the SDK. The rules allowed no prompt in his config, and a start without a prompt would have run his ~SessionStart~ hooks, which report to his phone. The scratch hooks show that each kind of hook runs.
+- The memory of a runner and an idle Claude over time: that is E8.

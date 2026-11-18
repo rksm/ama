@@ -1,0 +1,215 @@
+#+TITLE: E7: Pi over RPC
+#+DATE: [2026-11-18 Wed]
+
+* What I ran
+
+- Pi 1.5.2 (~pi --version~), the Nix wrapper on PATH, on storm.
+- Bun 1.4.2 from the dev shell ran a small driver, =/tmp/ama-exp/E7/rpc.ts=. A copy is in =E7/rpc-driver.ts.txt=. It starts Pi with pipes, splits stdout on LF only, and logs each line with its time in ms since the start.
+- The agent folder was a scratch copy in =/tmp/ama-exp/E7/agent=: =auth.json=, =models-store.json=, and a short =settings.json= without packages. ~PI_CODING_AGENT_DIR~ pointed at it. The working folder was a scratch git folder, =/tmp/ama-exp/E7/proj=. No ~HERDR_*~ variable reached Pi.
+- Models: ~openrouter/z-ai/glm-5.3-flash~ (takes images), and ~openrouter/qwen/qwen3.8-flash~ for the model switch. All turns together cost well under one cent.
+- The test extension =E7/e7-test-extension.ts.txt= has a command ~/asktest~ (dialogs), a tool ~ask_test~ (a dialog during a turn), and a command ~/rewind-to <entry> [label]~ (~ctx.navigateTree~).
+- A skill ~say-ok~ in the scratch agent folder.
+
+Every run started Pi like this, plus the case's own flags:
+
+#+BEGIN_EXAMPLE
+PI_CODING_AGENT_DIR=/tmp/ama-exp/E7/agent \
+pi --mode rpc --approve --no-mcp --no-extensions -e /tmp/ama-exp/E7/agent/extensions/e7-test.ts \
+   --model openrouter/z-ai/glm-5.3-flash --thinking off   [--session-id ID | --session PATH | --no-session]
+#+END_EXAMPLE
+
+The protocol lines of each case are in =docs/runtime/E7/rpc-case*.jsonl=. Each line is ~{"t": ms, "dir": "in"|"out"|"err"|"note"|"exit", "msg": …}~, with strings longer than 1,500 characters cut. The Pi session files are =E7/session-*.jsonl=.
+
+| File | Case |
+|------+------|
+| =rpc-case1-image.jsonl=, =session-image.jsonl= | A turn with an image, ~get_state~, ~get_session_stats~ |
+| =rpc-case2-dialogs.jsonl=, =rpc-case2b-timed.jsonl= | Dialogs from a command and from a tool, with and without a timeout, cancel, abort |
+| =rpc-case3-controls.jsonl=, =rpc-case3-restart.jsonl=, =session-controls.jsonl= | Steer, follow-up, abort, model, thinking, skill, restart on another file, ~switch_session~, ~SIGTERM~ |
+| =rpc-case4-*.jsonl=, =session-rewind-in-place.jsonl=, =session-fork.jsonl= | ~fork~, ~navigateTree~ with and without a label, restarts |
+| =rpc-case5-shutdown-*.jsonl= | A closed stdin during a tool call and during a dialog |
+| =rpc-case6-questionnaire.jsonl=, =questionnaire-rpc.diff.txt= | The questionnaire sketch, one real turn |
+
+* Findings
+
+** A turn with an image, the session file, and the context
+
+Yes. The prompt with an image ran, =src/conversation/pi.ts= read the session file, ~get_state~ named the file, and ~get_session_stats~ gave the context.
+
+- The first ~get_state~ answered 256 to 310 ms after the start, without extensions and MCP.
+- The prompt:
+
+#+BEGIN_EXAMPLE
+in  {"id":"c3","type":"prompt","message":"What color is this image? Answer with one word.",
+     "images":[{"type":"image","data":"<base64 of a 32x32 red PNG>","mimeType":"image/png"}]}
+out {"id":"c3","type":"response","command":"prompt","success":true,"data":{"disposition":"started"}}   312 ms
+out agent_start > turn_start > message_start/end (user) > message_start/end (assistant) > turn_end > agent_end
+out {"type":"agent_settled","aborted":false}                                                          1372 ms
+#+END_EXAMPLE
+
+- The reply was "Red". The session file holds the image inline, in the user message's content (~["text","image"]~).
+- ~parseLines(text, "pi")~ gave a prompt with one image, the reply, and a usage item (~tokens 6065~, ~model openrouter/z-ai/glm-5.3-flash~). ~newestPage~ gave the prompt and the reply with byte offsets.
+- Pi 1.5.2 writes a ~message~ line with the role ~system~ (24 kB, the system prompt) before the first prompt. The parser makes no entry of it.
+- ~get_state~ names ~sessionFile~ and ~sessionId~ right after the start. A new session's file does not exist yet then: Pi writes it with the first prompt.
+- ~--session-id <id>~ makes Pi use that ID for a new session. With ~--session-id 01a1eec0-0000-7000-8000-00000000e7e7~, the file was =<agent dir>/sessions/--tmp-ama-exp-E7-proj--/2026-11-18T13-04-33-818Z_01a1eec0-0000-7000-8000-00000000e7e7.jsonl=. So the runner can choose the conversation's ID before Pi starts, but it learns the path only from ~get_state~, since the name starts with the time.
+- ~get_session_stats~ after the turn:
+
+#+BEGIN_EXAMPLE
+"contextUsage":{"tokens":6065,"contextWindow":1048576,"percent":0.578}
+#+END_EXAMPLE
+
+- ~--thinking off~ gave ~thinkingLevel: "low"~. The model's ~thinkingLevelMap~ has ~"off": null~, so Pi takes the next level that it supports.
+
+** Dialogs: select, input, confirm, and editor, with and without a timeout
+
+Yes. Each dialog came as an ~extension_ui_request~ and took its ~extension_ui_response~. ~ctx.mode~ is ~"rpc"~ and ~ctx.hasUI~ is ~true~ in RPC mode.
+
+#+BEGIN_EXAMPLE
+out {"type":"extension_ui_request","id":"4af14e9d-…","method":"select","title":"Pick one","options":["Alpha","Beta","Gamma"]}
+in  {"type":"extension_ui_response","id":"4af14e9d-…","value":"Beta"}
+out {"type":"extension_ui_request","id":"20f802f8-…","method":"input","title":"Your name","placeholder":"type a name"}
+in  {"type":"extension_ui_response","id":"20f802f8-…","value":"Robert"}
+out {"type":"extension_ui_request","id":"f5cd9c56-…","method":"confirm","title":"Proceed?","message":"Say yes or no"}
+in  {"type":"extension_ui_response","id":"f5cd9c56-…","confirmed":true}
+out {"type":"extension_ui_request","id":"4f407c96-…","method":"editor","title":"Edit text","prefill":"line 1\nline 2"}
+in  {"type":"extension_ui_response","id":"4f407c96-…","value":"edited"}
+extension got: {"select":"Beta","input":"Robert","confirm":true,"editor":"edited"}
+#+END_EXAMPLE
+
+What else the runs showed:
+
+- A dialog with a timeout carries it in ms: ~"timeout":4000~. An answer in time counts. When the time runs out, ~select~ and ~input~ return ~undefined~ and ~confirm~ returns ~false~. Pi sends the client nothing at that moment. The next dialog came 4,002 ms after the expired one.
+- An extension that ends its own dialog through an ~AbortSignal~ sends the client nothing either. The request just stays without an end.
+- ~cancelled: true~ gives ~undefined~ for ~select~ and ~false~ for ~confirm~.
+- An answer that comes too late, or that names an unknown ID, gets no line back and changes nothing.
+- A dialog from a tool during a turn works the same way. ~get_state~ answers while the dialog waits, with ~isStreaming: true~. The tool got "blue" and the reply was "blue".
+- An ~abort~ while a tool's dialog waits ends the dialog at once: the tool returned ~undefined~ after 1 ms, and the run settled with ~aborted: true~. No line tells the client that the dialog went away.
+- The ~prompt~ that runs an extension command answers only after the command's handler ends, with ~disposition: "handled"~. Its dialogs come before that answer. In the timed case, the answer came after 12 s.
+- Closing stdin while a command's dialog waits ends Pi in 5 ms with code 0.
+
+** Steer, follow-up, abort, model, thinking, a skill, and a restart on another file
+
+Yes, all of them work. The details below sharpen the plan in places.
+
+Steer and follow-up during a ~sleep 4~ tool call:
+
+#+BEGIN_EXAMPLE
+1311 prompt "no behavior"            -> success:false "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message."
+1311 prompt streamingBehavior=steer  -> queued; queue_update {"steering":["Also put …"],"followUp":[]}
+1312 prompt streamingBehavior=followUp -> queued; queue_update {…,"followUp":["Now reply with only the word FOLLOWUP."]}
+5316 tool_execution_end, turn_end
+5318 user message: the steer; reply "FINISHED STEERED"
+5907 user message: the follow-up; reply "FOLLOWUP"
+6474 agent_settled aborted=false      (one agent_settled for the whole run)
+#+END_EXAMPLE
+
+Abort during a ~sleep 30~ tool call, with a queued steer and a queued follow-up:
+
+#+BEGIN_EXAMPLE
+9194 clear_queue -> {"steering":["queued steer B"],"followUp":["queued follow-up A"]}
+9195 abort      -> tool_execution_end, an assistant message with stopReason "aborted", agent_end,
+                   agent_settled aborted=true, then the response, 2 ms after the request
+#+END_EXAMPLE
+
+The tool's shell was gone afterward. Pi's docs say that ~abort~ goes on with queued messages, so the runner calls ~clear_queue~ first. I did not check ~abort~ without it.
+
+Model and thinking:
+
+- ~set_model {provider, modelId}~ answers with the full model and writes a ~model_change~ line. An unknown model fails: ~"Model not found: openrouter/no/such"~.
+- ~set_thinking_level~ sends ~thinking_level_changed~ and writes a ~thinking_level_change~ line. An unknown level such as ~"bogus"~ answers ~success: true~ and sets ~"off"~. ~get_available_thinking_levels~ lists the model's levels: ~["off","minimal","low","medium","high"]~ for qwen.
+
+A skill:
+
+- ~get_commands~ listed the extension commands, ~skill:say-ok~, and 58 more skills from =~/.agents/skills/=. Pi reads that folder whatever ~PI_CODING_AGENT_DIR~ says.
+- ~prompt "/skill:say-ok hello there"~ started a run, and the reply was "OK hello there". The parser shows it as the prompt ~/skill:say-ok hello there~ with the skill text as context.
+- An unknown command, ~/nosuchcommand x~, answered ~disposition: "started"~ and went to the model as plain text. Pi does not refuse it.
+
+A restart on another session file, and the end of a process:
+
+- A closed stdin on an idle Pi: exit code 0 after 5 to 8 ms.
+- A new Pi with ~--session <case 1 file>~ answered after 256 ms, held the 3 messages, and knew the image: "Red".
+- ~switch_session {sessionPath}~ in the running process also worked: ~{"cancelled":false}~.
+- Which model a resumed session gets is not clear-cut. The case 3 file's last ~model_change~ named qwen with ~off~, but Pi without ~--model~ opened it with glm and ~low~, which were the settings' default and the model of the file's last reply. With ~--model~ and ~--thinking~, the flags win.
+- ~SIGTERM~ during a ~sleep 8~ tool call: exit code 143 after 11 ms. A closed stdin during a ~sleep 6~ tool call: exit code 0 after 9 ms, and the tool's shell was gone. Either way the session file got a tool result "Command aborted" and an assistant message with ~stopReason: "aborted"~. Pi does not wait for the turn to end.
+
+** A rewind
+
+Yes, in two ways. ~fork~ makes a new session file, and ~navigateTree~, called from an extension command, rewinds in the same file. Only the second keeps the conversation and gives the page's rewind fold.
+
+After the prompts ONE, TWO, THREE:
+
+#+BEGIN_EXAMPLE
+get_fork_messages -> [{"entryId":"7e75819e","text":"…ONE."},{"entryId":"9d021d19","text":"…TWO."},{"entryId":"2ffa2da5","text":"…THREE."}]
+#+END_EXAMPLE
+
+A) ~fork {entryId: "9d021d19"}~ answered ~{"text":"Reply with only the word TWO.","cancelled":false}~.
+
+- Pi switched to a new file with a new session ID right away. The file existed before the next prompt. Its header names the old file as ~parentSession~. It holds copies of the lines up to the forked prompt, with their old IDs: the header lines, the system message, ONE and its reply.
+- The old file did not change (same SHA-256).
+- After a prompt FOUR, ~newestPage~ of the new file showed ~ONE | ONE | FOUR | FOUR~ with no rewind fold. The page has no link to the dropped part.
+
+B) ~/rewind-to 9d021d19~ (~ctx.navigateTree(id, {summarize: false})~), after ~switch_session~ back to the old file:
+
+- It returned ~{"cancelled":false}~ and moved the leaf from the reply THREE to the reply ONE: the parent of the target prompt, as Pi's own ~/tree~ does. The file did not grow, and ~messageCount~ went to 3.
+- The next prompt FIVE got the reply ONE as its parent. ~newestPage~ showed a fold:
+
+#+BEGIN_EXAMPLE
+prompt:ONE@24717 | reply:ONE@24932 | prompt:TWO@26058 | reply:TWO@26273 | prompt:THREE@26922 | reply:THREE@27139
+| rewind(after=24932,at=27777) | prompt:FIVE@27777 | reply:FIVE@27993
+active branch (parseLines): ONE ONE FIVE FIVE
+#+END_EXAMPLE
+
+- Without a label, the rewind lives only in the process. A restart before the next prompt lost it: the leaf went back to the file's last line, and ~messageCount~ went from 3 back to 5.
+- With a label, ~navigateTree(id, {summarize: false, label: "ama-rewind"})~, Pi appends a line at once: ~{"type":"label","id":"38f64c37","parentId":"536bac47","targetId":"9d021d19","label":"ama-rewind"}~. The leaf is that line, and it survived a restart (3 messages). The page shows a fold at the label line, ~rewind(after=24932,at=28898)~. A later prompt SIX takes the label line as its parent and shows after the fold. The active branch was ~ONE ONE SIX SIX~.
+- ~navigateTree~ refuses while a run is active, as Pi's docs say. The runner refuses a rewind during a turn anyway.
+- ~-e <file>~ loads an extension even with ~--no-extensions~. So the runner can bring its own rewind command in a file of the package.
+
+** The questionnaire without Pi's terminal (sketch, run once)
+
+Robert's =questionnaire.ts= returns "Error: UI not available" when ~ctx.mode~ is not ~"tui"~, and in RPC mode it is ~"rpc"~. A copy with one new function works over RPC. The diff is =E7/questionnaire-rpc.diff.txt=, 62 lines. It changes three things:
+
+1. The guard checks ~ctx.hasUI~ instead of ~ctx.mode !== "tui"~.
+2. Outside the terminal, ~askWithDialogs~ asks each question with ~ctx.ui.select(prompt, rows, {signal})~. The rows are ~"1. Label (description)"~, plus ~"Type something."~ when ~allowOther~ is on. That row leads to ~ctx.ui.input(prompt, "Your answer", {signal})~. ~undefined~ cancels the whole questionnaire. The tool's ~signal~ ends an open dialog on an abort.
+3. The terminal path with ~custom()~ stays as it is. The result text keeps its format, so the dashboard's reader of a Pi questionnaire in the transcript needs no change.
+
+One real turn with two questions:
+
+#+BEGIN_EXAMPLE
+tool_execution_start {"questions":[{"id":"fruit","prompt":"Pick a fruit","options":[apple, pear],"allowOther":true},
+                                   {"id":"size","prompt":"Pick a size","options":[small, large with descriptions],"allowOther":false}]}
+select {"title":"Pick a fruit","options":["1. Apple","2. Pear","Type something."]}  -> "Type something."
+input  {"title":"Pick a fruit","placeholder":"Your answer"}                        -> "mango"
+select {"title":"Pick a size","options":["1. Small (A compact size)","2. Large (A generous size)"]} -> "2. Large (…)"
+tool result: "Q1: user wrote: mango\nQ2: user selected: 2. Large"
+#+END_EXAMPLE
+
+The ~tool_execution_start~ with the full questions comes before the first dialog. So the runner could show all the questions in one form, and answer the dialogs one after the other.
+
+* What this means for RUNTIME.org
+
+- Facts, "Pi", the line "A closed stdin, ~SIGTERM~, or ~SIGHUP~ shuts Pi down in order, and Pi waits for pending work first." Contradicted for a running turn. Proposed text: "A closed stdin or ~SIGTERM~ aborts a running turn and ends Pi within about 10 ms: exit code 0 for the closed stdin, 143 for ~SIGTERM~. The session file then ends with a tool result "Command aborted" and an assistant message with ~stopReason: "aborted"~, and the tool's processes are gone (E7)."
+- Facts, "Pi", the dialog line. Sharpen: "A dialog with a timeout carries it in ms. When it runs out, ~select~ and ~input~ give ~undefined~ and ~confirm~ gives ~false~. Pi tells the client nothing when a dialog ends by its timeout, by the extension's own signal, or by an abort. A late answer is ignored without a reply (E7)."
+- Facts, "Pi". Add: "The ~prompt~ that runs an extension command answers only when the command ends. Its dialogs come before that answer (E7)."
+- Facts, "Pi". Add: "~--session-id <id>~ names a new session. Pi writes the session file only with the first prompt, and its name starts with the time, so the path comes from ~get_state~ (E7)."
+- Facts, "Pi". Add: "An unknown slash command goes to the model as text. ~get_commands~ lists no built-in commands of the terminal. Skills in =~/.agents/skills/= load whatever ~PI_CODING_AGENT_DIR~ says (E7)."
+- Facts, "Pi". Add: "~set_thinking_level~ takes an unknown level and sets ~off~. A model without a level takes the next one that it has: ~--thinking off~ gave ~low~ for glm 5.3 flash (E7)."
+- Facts, "Pi", the line on the time to start. Add: "On storm, without extensions and MCP, Pi answered its first request after 256 to 310 ms (E7)."
+- Design, "Pi", "~extension_ui_request~ makes a request, with the time it ends when the dialog has a timeout." Sharpen: "The runner drops a dialog request when its timeout has passed, when the run settles, and when the ~prompt~ that ran its extension command answers. ~notify~, ~setStatus~, ~setWidget~, ~setTitle~, and ~set_editor_text~ make no request."
+- Design, "Pi", "The rewind is open until E7". Replace with: "The runner starts Pi with its own extension file (~-e~). The extension's command calls ~ctx.navigateTree(<prompt entry>, {summarize: false, label: "ama-rewind"})~. The leaf moves to the parent of that prompt in the same file, and the label line keeps the rewind across a restart. The page shows the fold with its current reader. ~get_fork_messages~ gives the entry IDs and the texts. ~fork~ stays the base of Fork (F20): it writes a new file with ~parentSession~ at once." The record's ~rewind~ request then names a prompt by its entry ID.
+- Design, "Pi", "~prompt~ with ~steer~ steers. ~abort~ stops." Confirmed. Sharpen the interrupt: "Before ~abort~, the adapter calls ~clear_queue~, which returns Pi's own queued steers and follow-ups. During a run, a ~prompt~ needs ~streamingBehavior~, or Pi refuses it."
+- Design, "Pi", "~agent_settled~ ends a turn". Confirmed: one ~agent_settled~ came after a run with a steer and a follow-up, and ~aborted: true~ after an abort.
+- Design, "Pi", "~set_model~ and ~set_thinking_level~ change the settings". Confirmed. Add: "The adapter starts Pi with ~--model~ and ~--thinking~ from the record, also for a resume. Without them, Pi chose the settings' default and not the file's last ~model_change~."
+- Design, "The harness adapters", "A switch stops the harness process and starts a new one". Confirmed for Pi: a new process with ~--session <path>~ continues the conversation. ~switch_session~ would also work in place.
+- Design, "Profiles and the environment". Add: "A Pi profile's ~PI_CODING_AGENT_DIR~ does not separate the skills in =~/.agents/skills/=."
+- Steps, S5.3. The sketch in =docs/runtime/E7/questionnaire-rpc.diff.txt= is the start of the change in =/etc/nixos/shared/home/=.
+- Not checked yet, "Pi: dialogs, ~fork~ as a rewind, images, the session file's path (E7)": settled by this file, apart from the points under "Not checked".
+
+* Not checked
+
+- An ~abort~ without ~clear_queue~ first: Pi's docs say that it goes on with the queued messages. The runner calls ~clear_queue~ anyway.
+- ~SIGHUP~, and a second signal during a shutdown.
+- Pi's start time with Robert's packages, extensions, and MCP servers. The rules ask for no hooks or MCP servers where the question does not need them, so every run used ~--no-extensions --no-mcp~ and a settings file without packages.
+- The folder trust prompt in RPC mode. Every run used ~--approve~, as the plan decides.
+- Which source wins for the model of a resumed session without ~--model~: the settings' default or the last reply's model. Both named glm with ~low~ here.
+- Images in ~steer~ and ~follow_up~. They take the same ~images~ field as ~prompt~, by the docs.
+- ~compact~, ~new_session~, and ~clone~.
+- The real questionnaire extension under RPC. The rules forbid any change to it and to =/etc/nixos=, and its guard in the code is clear. The sketch ran as a scratch copy.

@@ -1,0 +1,5 @@
+Nov 18 14:04:14.556653 storm systemd[1329]: ama-exp-E5-from-ssh.service: Main process exited, code=killed, status=9/KILL
+Nov 18 14:05:44.562408 storm systemd[1329]: ama-exp-E5-from-ssh.service: State 'stop-sigterm' timed out. Killing.
+Nov 18 14:05:44.562483 storm systemd[1329]: ama-exp-E5-from-ssh.service: Killing process 3271154 (bash) with signal SIGKILL.
+Nov 18 14:05:44.562514 storm systemd[1329]: ama-exp-E5-from-ssh.service: Killing process 3303774 (sleep) with signal SIGKILL.
+Nov 18 14:05:44.562873 storm systemd[1329]: ama-exp-E5-from-ssh.service: Failed with result 'signal'.

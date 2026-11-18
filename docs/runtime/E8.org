@@ -1,0 +1,130 @@
+#+TITLE: E8: the memory of a runner
+#+DATE: [2026-11-18 Wed]
+
+* What I ran
+
+On storm, 2026-11-18, from 14:09 to 14:26, with Claude Code 2.1.327 (~claude --version~), =@anthropic-ai/claude-agent-sdk= 0.3.327, and Bun 1.4.2 from the dev shell. The machine has 96 GB of memory and had about 59 GB available. The two turns used Claude Haiku (~claude-haiku-5-5~) with the effort ~low~, for 0.0046 USD together.
+
+** The setup
+
+In =/tmp/ama-exp/E8/=: the SDK's =node_modules= copied from E1, a scratch ~CLAUDE_CONFIG_DIR~ =config/= with only =settings.json= (~model: haiku~) and =.claude.json= (onboarding done, =project/= trusted), and the scratch git folder =project/=. The config has no hooks, no MCP servers, and no =CLAUDE.md=, so the numbers hold the runner and Claude alone.
+
+Each program ran as its own unit, as a runner will:
+
+#+BEGIN_EXAMPLE
+systemd-run --user --collect --unit ama-exp-E8-host1 /tmp/ama-exp/E8/host host1
+#+END_EXAMPLE
+
+** The four executables
+
+Each was compiled with ~bun build --compile <file>.ts --outfile <file>~ (81 to 84 MB each). Each listens on a Unix socket in =run/=.
+
+| Executable | What it does |
+|------------+--------------|
+| =socket= | only listens on the socket |
+| =import= | imports the SDK, listens, never starts Claude |
+| =full= | imports the SDK and the dashboard's =src/server/server.ts= (from a ~git archive~ of the branch), listens, starts neither |
+| =host= | listens, then opens one Claude conversation through the SDK, sends one prompt, and keeps the prompt stream open |
+
+The core of =host.ts=:
+
+#+BEGIN_EXAMPLE
+async function* messages() {
+  yield { type: "user", message: { role: "user", content: "Reply with the word ok." }, parent_tool_use_id: null };
+  await done;                       // the stream stays open, as a runner's does
+}
+const q = query({ prompt: messages(), options: {
+  pathToClaudeCodeExecutable: "/etc/profiles/per-user/robert/bin/claude",
+  cwd: "/tmp/ama-exp/E8/project", env,   // env without HERDR_*, CLAUDE*, ANTHROPIC_*, plus CLAUDE_CONFIG_DIR
+  settingSources: ["user", "project", "local"],
+  systemPrompt: { type: "preset", preset: "claude_code" },
+  permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true,
+  effort: "low", sessionId: crypto.randomUUID() } });
+setInterval(() => log("memory", process.memoryUsage(), heapStats()), 30_000);
+for await (const message of q) { /* logs init and result */ }
+#+END_EXAMPLE
+
+** The measurement
+
+=mem.sh= reads =/proc/<pid>/smaps_rollup=. USS is ~Private_Clean~ plus ~Private_Dirty~: the memory that goes away when the process ends. PSS splits each shared page among the processes that map it.
+
+#+BEGIN_EXAMPLE
+awk '/^Rss:/{r=$2} /^Pss:/{s=$2} /^Private_Clean:/{pc=$2} /^Private_Dirty:/{pd=$2} …' /proc/$pid/smaps_rollup
+#+END_EXAMPLE
+
+Three copies of =socket= and =import=, two of =host= and =full=, ran at once, so the executable's pages count as shared, as they will with 40 runners. Readings: right after the turn (14:09:49, 4 s after it), at 14:15:43 (6 minutes after it), and at 14:25:44 (16 minutes after it). Robert's own Claude processes: ~ps -eo pid,rss,pss,uss,comm~, read only.
+
+The raw readings and the host's memory log are in =E8/memory.txt=.
+
+* Findings
+
+** The memory of a runner with one idle Claude conversation
+
+A runner holds about 20 MB of its own memory, and its Claude about 100 to 115 MB. Both stay flat or shrink while the conversation is idle.
+
+All numbers in MB. Where two or three copies ran, the table gives the range.
+
+| Process | When | RSS | PSS | USS |
+|---------+------+-----+-----+-----|
+| =socket= (3 copies) | start | 20.2–20.3 | 7.9 | 2.9 |
+| | 16 min | 19.3 | 7.4 | 2.7 |
+| =import= (3 copies) | start | 53.9–54.2 | 32.0–32.3 | 22.3–22.5 |
+| | 16 min | 50.4 | 28.3 | 18.4 |
+| =full= (2 copies) | start | 56.4–56.5 | 39.2–39.4 | 24.4–24.7 |
+| | 9 min | 51.2–51.3 | 33.9 | 19.1 |
+| =host= (2 copies) | after the turn | 59.0 | 40.2–40.3 | 24.0 |
+| | 6 min | 53.6–53.7 | 35.2–35.3 | 19.4–19.5 |
+| | 16 min | 53.1–53.2 | 35.0–35.1 | 19.5–19.6 |
+| its ~claude~ (2) | after the turn | 214.8–225.1 | 124.6–133.2 | 118.8–127.2 |
+| | 6 min | 200.3–215.6 | 105.7–118.1 | 101.1–113.3 |
+| | 16 min | 204.1–207.9 | 107.0–108.9 | 101.9–103.7 |
+| Robert's ~claude~ (92–97, ~ps~) | live | 203–455, median 236 | | about 195–201 on average |
+
+Nothing swapped: ~Swap~ was 0.0 MB in each reading but one (0.1 MB).
+
+What the numbers show:
+
+- The SDK costs a runner about 16 MB: =import= minus =socket=, both at 16 minutes. The open conversation adds about 1 MB on top (=host= minus =import=).
+- Loading the dashboard's whole server graph adds 1 to 2 MB (=full= minus =import=). So a runner that is a mode of the one ~ama~ executable costs about the same as a small one.
+- About 34 MB of a runner's RSS is shared: RSS minus USS. That is the executable and its libraries. Runners of the same executable file share it. Three =socket= copies have an RSS of 20 MB each but a USS of 2.9 MB.
+- The runner's heap did not grow while idle. The host's own log, at 6 and at 16 minutes: ~heapUsed~ 6,369,226 bytes, 59,916 objects, both times. Right after the turn: 9,473,252 bytes, 65,557 objects.
+- A Claude under the SDK, after one short Haiku turn, holds about half the private memory of Robert's terminal Claudes. Those have longer conversations, Opus, MCP servers, and the TUI, so the two do not compare one to one.
+- Each of Robert's terminal Claudes also has its MCP servers as children. One sample (PID 168206) had ~npm exec chrome-devtools-mcp~ at 46 MB RSS. They stay the same under a runner, so they are no runner cost.
+
+** Forty agents
+
+Forty runners need about 0.8 GB, far below the 3 GB limit of the step. Nothing has to change before phase 1.
+
+- Runners: 40 × 19.6 MB USS + 34 MB shared once = about 0.82 GB. With 40 copies, the PSS of each runner would be about 19.6 + 34 / 40 = 20.4 MB, which gives the same total.
+- Their Claudes: 40 × 102 to 104 MB = about 4.1 GB for idle, short SDK conversations. Robert's 92 to 97 terminal Claudes hold about 195 to 201 MB of private memory each, so 40 real agents are closer to 8 GB.
+- So the runners add about a tenth to the memory of the Claudes they hold. Today Herdr's four processes on storm hold about 137 MB RSS together, for all agents.
+
+These would shrink a runner, if it ever matters:
+
+| Change | Effect |
+|--------+--------|
+| Import the SDK with a dynamic ~import()~ only in the Claude adapter | Codex and Pi runners save about 16 MB each. The SDK is the largest part of a runner. |
+| ~--compile-exec-argv=--smol~ | No change at the start: USS 22.2–23.3 MB against 22.3–22.5. |
+| ~--minify~ | No change: USS 22.0–22.2 MB. |
+| ~--minify --bytecode~ | About 3 MB less: USS 19.3–19.8 MB. The executable grows by 5.5 MB. |
+| Run all runners of a machine from one store path | Keeps the 34 MB shared. Each other version that still runs a runner costs about 34 MB once. |
+
+The variants were measured on =import=, two copies each, a few seconds after the start.
+
+* What this means for RUNTIME.org
+
+- Facts, "Claude Code and the Agent SDK", the line "On storm, 8 sampled Claude processes used 140 to 275 MB each". Replace it with: "On storm, Robert's 92 to 97 Claude processes used 203 to 455 MB RSS each, median 236 MB, and about 195 to 201 MB of private memory on average (checked on 2026-11-18 with ~ps~). A Claude under the SDK, idle after one short Haiku turn, held 204 to 225 MB RSS and 102 to 127 MB of private memory, flat over 16 minutes (E8)."
+- Facts, a new line under "systemd and the machines" or a new section "The runner": "A compiled Bun runner that holds the SDK and one idle Claude conversation uses about 53 MB RSS and 20 MB of private memory after 16 minutes. About 34 MB of the RSS is the executable and its libraries, which all runners of one executable file share. The SDK's import costs about 16 MB, and the dashboard's whole server graph 1 to 2 MB more. Forty runners need about 0.8 GB (E8)."
+- Facts, "Not checked yet". Take out the E8 line.
+- Risks, "A runner per agent costs memory". Replace its text with: "Forty runners need about 0.8 GB, about a tenth of what their Claudes need (E8). A runner's heap did not grow while idle. Its growth over a long, busy conversation is not measured."
+- Design, "Versions". Sharpen: "Runners of one version share the executable's pages. Each older version that still runs a runner costs about 34 MB once (E8)."
+- Design, "The harness adapters". Optional: "The runner imports the SDK only in the Claude adapter, with a dynamic ~import()~, so a Codex or Pi runner does not load it." It saves about 16 MB per Codex or Pi runner. Not needed for the 3 GB limit.
+- Phase 0, E8: tick both boxes.
+
+* Not checked
+
+- A runner after a long, busy conversation: many turns, large tool results, sub-agents, images. The SDK may keep message objects. Only one short turn and 16 idle minutes ran, so phase 1 should log a runner's memory over a real day.
+- A runner with the Codex or Pi adapter. Their protocols need no SDK, so they should sit near =socket= plus the adapter, but none ran.
+- A Claude under the SDK with Robert's config: his MCP servers, hooks, plugins, Opus, and a long conversation. The rules allow no prompt in his config, and the scratch config left them out to measure the runner alone.
+- Whether ~--smol~ helps after a long run. It only changes how the heap grows, and the run was short.
+- The memory of the ~ama agent watch~ and ~ama agent call~ processes. They are short-lived or one per dashboard, not one per agent.

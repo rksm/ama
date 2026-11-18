@@ -1,0 +1,62 @@
+--- /home/sample/.pi/agent/extensions/questionnaire.ts	1970-01-01 01:00:01.000000000 +0100
++++ agent/extensions/questionnaire-rpc.ts	2026-11-18 14:07:25.019227491 +0100
+@@ -81,6 +81,34 @@
+ 	};
+ }
+ 
++const OTHER = "Type something.";
++
++/** Asks each question with select, and with input for its "Type something." row. */
++async function askWithDialogs(
++	questions: Question[],
++	ctx: { ui: { select: Function; input: Function } },
++	signal: AbortSignal | undefined,
++): Promise<QuestionnaireResult> {
++	const answers: Answer[] = [];
++	for (const q of questions) {
++		const rows = q.options.map((o, i) => `${i + 1}. ${o.label}${o.description ? ` (${o.description})` : ""}`);
++		if (q.allowOther) rows.push(OTHER);
++		const picked: string | undefined = await ctx.ui.select(q.prompt, rows, { signal });
++		const index = picked === undefined ? -1 : rows.indexOf(picked);
++		if (index < 0) return { questions, answers, cancelled: true };
++		if (index < q.options.length) {
++			const o = q.options[index];
++			answers.push({ id: q.id, value: o.value, label: o.label, wasCustom: false, index: index + 1 });
++			continue;
++		}
++		const text: string | undefined = await ctx.ui.input(q.prompt, "Your answer", { signal });
++		if (text === undefined) return { questions, answers, cancelled: true };
++		const answer = text.trim() || "(no response)";
++		answers.push({ id: q.id, value: answer, label: answer, wasCustom: true });
++	}
++	return { questions, answers, cancelled: false };
++}
++
+ export default function questionnaire(pi: ExtensionAPI) {
+ 	pi.registerTool({
+ 		name: "questionnaire",
+@@ -89,8 +117,8 @@
+ 			"Ask the user one or more questions. Use for clarifying requirements, getting preferences, or confirming decisions. For single questions, shows a simple option list. For multiple questions, shows a tab-based interface.",
+ 		parameters: QuestionnaireParams,
+ 
+-		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+-			if (ctx.mode !== "tui") {
++		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
++			if (!ctx.hasUI) {
+ 				return errorResult("Error: UI not available (running in non-interactive mode)");
+ 			}
+ 			if (params.questions.length === 0) {
+@@ -107,7 +135,12 @@
+ 			const isMulti = questions.length > 1;
+ 			const totalTabs = questions.length + 1; // questions + Submit
+ 
+-			const result = await ctx.ui.custom<QuestionnaireResult>((tui, theme, _kb, done) => {
++			// Without Pi's terminal, as in RPC mode, ask one question at a time
++			// through select and input, which a host can show in its own form.
++			const result =
++				ctx.mode !== "tui"
++					? await askWithDialogs(questions, ctx, signal)
++					: await ctx.ui.custom<QuestionnaireResult>((tui, theme, _kb, done) => {
+ 				// State
+ 				let currentTab = 0;
+ 				let optionIndex = 0;

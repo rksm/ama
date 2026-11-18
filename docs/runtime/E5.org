@@ -1,0 +1,211 @@
+#+TITLE: E5: a runner as a systemd unit
+#+DATE: [2026-11-18 Wed]
+
+* What I ran
+
+On storm, 2026-11-18: systemd 260 (260.5), Nix 2.34.9, Bun 1.4.2 from the dev shell. Lingering is on for robert. No real harness ran (Claude Code 2.1.327, Codex 0.169.1, and Pi 1.5.2 are installed, but this step needs none of them).
+
+The stand-in is a Bun script, compiled with ~bun build --compile~. It listens on =$XDG_RUNTIME_DIR/ama-exp-E5/<name>.sock= and answers one JSON line per connection: ~get~ (PID, exe, ~INVOCATION_ID~), ~busy~ (blocks its event loop for some ms), ~spawn~ (runs =child.sh= next to its exe), ~run~ (runs any command), and ~leftover~ (starts a child that ignores ~SIGTERM~). Its ~SIGTERM~ handler logs what systemd says, then exits:
+
+#+BEGIN_EXAMPLE
+process.on("SIGTERM", () => {
+  const state = run(["systemctl", "--user", "is-system-running"]);
+  const jobs = run(["systemctl", "--user", "list-jobs", "--no-legend", "--no-pager"]);
+  const sys = run(["systemctl", "is-system-running"]);
+  log(`SIGTERM: user-state=${...} jobs=${...} system-state=${...}`);
+  process.exit(0);
+});
+#+END_EXAMPLE
+
+I put the stand-in and =child.sh= into the store with ~nix-store --add~ (no GC root), in three paths of my own: one for most checks, one to delete, and one with the uncompiled script. Each unit ran the stand-in by its full store path:
+
+#+BEGIN_EXAMPLE
+systemd-run --user --collect --unit=ama-exp-E5-<name> /nix/store/…-pkg/standin <name>
+#+END_EXAMPLE
+
+The dashboard's part was a starter unit, a transient service with the dashboard's restart settings. It starts a stand-in unit when none runs, then sleeps:
+
+#+BEGIN_EXAMPLE
+systemd-run --user --collect --unit=ama-exp-E5-starter -p Restart=on-failure -p RestartSec=5 starter.sh
+# starter.sh
+systemctl --user is-active -q ama-exp-E5-from-starter.service ||
+  systemd-run --user --collect --unit=ama-exp-E5-from-starter $P/standin from-starter
+exec sleep infinity
+#+END_EXAMPLE
+
+SSH went to localhost with ~-o UserKnownHostsFile=/tmp/ama-exp/E5/known_hosts -o StrictHostKeyChecking=accept-new~. The login worked.
+
+For the shutdown question, I ran a second, scratch user manager as a unit of my own. It had its own runtime folder, a unit path with only systemd's own targets, and no D-Bus. So it could not load Robert's units, and its exit touched nothing of his:
+
+#+BEGIN_EXAMPLE
+systemd-run --user --collect --unit=ama-exp-E5-mgr -p Delegate=yes -p Type=notify \
+  -E XDG_RUNTIME_DIR=/tmp/ama-exp/E5/rt -E SYSTEMD_UNIT_PATH=/tmp/ama-exp/E5/units \
+  -E DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/ama-exp/E5/rt/nobus \
+  $systemd/lib/systemd/systemd --user --unit=ama-exp.target
+#+END_EXAMPLE
+
+Raw captures: [[file:E5/sigterm.txt]] (the handler's lines for a stop, a manager exit, and a manager that was gone), [[file:E5/env-keys.txt]] (the variable names a transient unit gets), and [[file:E5/journal-kill-with-leftover.txt]].
+
+* Findings
+
+** A stand-in starts as its own unit from a unit, from SSH, and from inside another unit
+
+Yes. In all three cases, the new unit's cgroup sits directly under =app.slice=, a sibling of the unit that started it:
+
+#+BEGIN_EXAMPLE
+ControlGroup=/user.slice/user-1000.slice/user@1000.service/app.slice/ama-exp-E5-nested.service
+#+END_EXAMPLE
+
+- From the starter unit: ~systemd-run~ works inside a user unit without extra setup. The unit gets ~XDG_RUNTIME_DIR~ and ~DBUS_SESSION_BUS_ADDRESS~ from the manager.
+- From SSH: ~systemd-run --user~ worked in a plain ~ssh localhost '…'~ command. The SSH command ran in =session-17.scope=, and the stand-in did not.
+- From inside a stand-in unit: its ~run~ request started another unit (6 ms for the request).
+
+The stand-in has to make its socket folder itself. My first build did not, and it failed with ~ENOENT~ at ~listen~.
+
+** The stand-in outlives a restart of its starter and the end of SSH
+
+Yes. The stand-in kept its PID and answered after each of these:
+
+- ~systemctl --user restart~ of the starter.
+- A ~SIGKILL~ of the starter, after which ~Restart=on-failure~ brought the starter back (~NRestarts=1~).
+- ~systemctl --user stop~ of the starter, which unloaded it (~LoadState=not-found~).
+- The end of the SSH command, a ~SIGKILL~ of an SSH client that held a ~sleep 600~ open, and then ~ssh -O exit~ of the master connection, which ended =session-17= (~No session '17' known~).
+- A stop of the unit that had started the nested stand-in.
+
+Robert's SSH config has ~ControlMaster auto~ and ~ControlPersist yes~ for every host. So "closing the SSH connection" closes only the client. The login session on the far side stays until the master ends. That does not matter for the runner, but a test of "the session ended" must end the master too.
+
+** A unit name is free again at once after a kill, but not while leftovers stop
+
+After a ~SIGKILL~ of a stand-in with no other processes, its name was free at once: a new ~systemd-run~ with the same name worked on the first try, 4 ms later. ~--collect~ unloaded the failed unit.
+
+When the unit still holds a process that ignores ~SIGTERM~, the unit stays in ~deactivating/stop-sigterm~ for ~TimeoutStopSec~, 90 s by default. During that time, the same name refuses to start:
+
+#+BEGIN_EXAMPLE
+Failed to start transient service unit: Unit ama-exp-E5-from-ssh.service was already loaded or has a fragment file.
+name free after 89678 ms, 5862 failed tries
+#+END_EXAMPLE
+
+Two ways to end the wait, measured while the unit stopped:
+
+| Command | Returned after | Name free after that |
+|---------+----------------+----------------------|
+| ~systemctl --user kill -s KILL <unit>~ | 4 ms | 5 ms |
+| ~systemctl --user stop <unit>~ | 89738 ms | 7 ms |
+
+~stop~ waits through the whole timeout. ~kill -s KILL~ ends the leftovers and the unit at once.
+
+What ~--collect~ does:
+
+| Unit | Exit | LoadState after exit | Same name again |
+|------+------+----------------------+-----------------|
+| without ~--collect~ | 0 | not-found | works |
+| without ~--collect~ | 1 | loaded, failed | refused until ~reset-failed~ |
+| with ~--collect~ | 0 | not-found | works |
+| with ~--collect~ | 1 | not-found | works |
+
+The journal keeps a collected unit's lines, so ~journalctl --user -u <unit>~ still shows why it failed.
+
+** A busy stand-in accepts connections, a killed one refuses, with one exception
+
+Yes, up to the listen backlog. While the stand-in blocked its event loop for 5 s, a new connection opened in 0.2 ms and got its answer when the loop was free again (~connect=0.2ms answer=3999.2ms~). A frozen stand-in (~SIGSTOP~) also accepted at once (~connected after 0.2ms~) and never answered. After a kill, the socket file stays, and a connect fails at once with ~ECONNREFUSED~. A missing socket file gives ~ENOENT~.
+
+The exception: Bun's backlog holds 512 connections. With 2,000 connections at a busy stand-in, 513 got an answer and 1,487 failed with ~ECONNREFUSED~. ~strace~ shows that the kernel returns ~EAGAIN~ there. Bun and ~node:net~ both turn it into the same error as a dead socket:
+
+#+BEGIN_EXAMPLE
+connect(7, {sa_family=AF_UNIX, sun_path=".../from-ssh.sock"}, 110) = -1 EAGAIN (Resource temporarily unavailable)
+full backlog: Bun.connect: {"code":"ECONNREFUSED","errno":-111,"syscall":"connect"}
+dead socket:  Bun.connect: {"code":"ECONNREFUSED","errno":-111,"syscall":"connect"}
+#+END_EXAMPLE
+
+A blocking connect (~socat~) waits instead of failing. So a reader in Bun cannot tell a full backlog from a dead runner by the error alone.
+
+** The runner's own store path cannot be deleted while it runs
+
+Nix refuses to delete the store path of a running compiled stand-in. It counts the process's =exe= and =maps= as runtime roots, so a garbage collection keeps the path and its closure too:
+
+#+BEGIN_EXAMPLE
+$ nix-store -q --roots /nix/store/l6q5…-pkg-del
+/proc/3341168/maps -> /nix/store/l6q5…-pkg-del
+/proc/3341168/exe -> /nix/store/l6q5…-pkg-del
+$ nix-store --delete /nix/store/l6q5…-pkg-del
+error: Cannot delete path '/nix/store/l6q5…-pkg-del' since it is still alive.
+#+END_EXAMPLE
+
+The stand-in then still started =child.sh= from its own store path. After the unit stopped, the same ~nix-store --delete~ worked.
+
+Nix also counts a store path in the process's environment as a root: a stand-in started with ~-E AMA_EXP_PATH=<path>/marker~ kept that path alive (~/proc/3350237/environ -> …-pkg-env~).
+
+Nix does not count the command line. ~bun /nix/store/…-pkg-script/standin.ts~ named the path only in its =cmdline= (0 lines in =maps=, 0 open files). ~nix-store --delete~ removed it while it ran. The process went on answering, but a later child from that path failed:
+
+#+BEGIN_EXAMPLE
+{"error":"Error: ENOENT: no such file or directory, posix_spawn '/nix/store/73ks…-pkg-script/child.sh'"}
+#+END_EXAMPLE
+
+Of Robert's running harnesses, Claude Code (=…/claude-code-2.1.327/bin/.claude-wrapped=) and Codex (=…/codex-0.169.0/libexec/codex/bin/codex=) run native executables from their own package. So their exe pins their package. I did not look at a running Pi, which runs as Node with JavaScript files.
+
+Decision: a running agent needs no GC root of its own as long as the runner is a compiled executable that the unit runs by its store path. A program that runs as an interpreter with a script from the store keeps only the interpreter alive. Such a script's package can go away under a running process.
+
+** Asking Robert about a logout and a NixOS switch: skipped, as the supervisor asked
+
+I did not try a logout or a switch. One thing came out of the journal without any action: the real user manager re-executed three times today, twice for ~switch-to-configuration~ (11:43:40 and 13:51:01). Transient units that started at 08:34, such as =dbus-:1.6-org.freedesktop.secrets@0.service=, still run with their start time from 08:34 and still have ~Conflicts=shutdown.target~. So a switch that re-executes the user manager left those units running.
+
+A later test of this box must cover:
+
+- A NixOS switch that changes systemd itself, so that the user manager re-executes with a new binary, while a runner unit runs. The runner keeps its PID, its unit keeps ~Conflicts=shutdown.target~, and its socket answers.
+- A switch that removes the runner's package from the profile, followed by ~nix-collect-garbage~ while the runner runs: the runner's path stays (its exe pins it), and a Restart moves it to the new code.
+- A logout of the graphical session with lingering on: the runner lives on, and the dashboard unit (part of ~graphical-session.target~) stops. On agent-1 this needs no logout, since it has no graphical session.
+- A reboot: each runner gets ~SIGTERM~ while ~systemctl --user is-system-running~ says ~stopping~, writes ~closed~ with the reason ~shutdown~, and the next boot has a new boot ID.
+- On a fresh boot with lingering, before any login: which variables a runner's unit lacks (=DISPLAY=, =SSH_AUTH_SOCK=, and the others that the graphical session imports into the manager).
+
+** Extra: the environment of a transient unit
+
+A transient unit gets the user manager's environment (~systemctl --user show-environment~, 75 variables here) plus six of its own: ~INVOCATION_ID~, ~MANAGERPID~, ~MANAGERPIDFDID~, ~MEMORY_PRESSURE_WATCH~, ~MEMORY_PRESSURE_WRITE~, and ~SYSTEMD_EXEC_PID~. The caller's environment does not pass: a variable set in the environment of ~systemd-run~ did not arrive. Started from my shell, from SSH, or from inside a unit, it got the same 81 names ([[file:E5/env-keys.txt]]).
+
+Some values:
+
+#+BEGIN_EXAMPLE
+cwd=/home/sample  PWD=/home/sample  SHLVL=1  TERM=dumb
+DISPLAY=:0  WAYLAND_DISPLAY=wayland-0  SSH_AUTH_SOCK=/run/user/1000/gcr/ssh
+SHELL=/run/current-system/sw/bin/bash  umask=0022  ulimit -Sn=1024
+PATH=/run/wrappers/bin:/home/sample/.nix-profile/bin:/nix/profile/bin:/home/sample/.local/state/nix/profile/bin:/etc/profiles/per-user/robert/bin:/nix/var/nix/profiles/default/bin:/run/current-system/sw/bin
+#+END_EXAMPLE
+
+The manager's environment holds what the GNOME session imported into it: ~DISPLAY~, ~WAYLAND_DISPLAY~, ~XDG_SESSION_*~, ~OLDPWD~, and ~GEMINI_API_KEY~. These depend on the login. A runner that starts before the first login after a boot gets none of them.
+
+The soft limit of open files in a unit is 1024 (~DefaultLimitNOFILESoft=1024~), against 524288 in a shell. Bun raises its own limit at start, and its children inherit that: a child of Bun in a unit saw 524288.
+
+** Extra: how a runner can tell that the user manager shuts down
+
+Ask the manager in the ~SIGTERM~ handler. During an exit of the (scratch) user manager, ~systemctl --user is-system-running~ printed ~stopping~ with exit code 1, and ~list-jobs~ showed start jobs for ~exit.target~ and ~shutdown.target~. During a plain ~systemctl --user stop~ of the unit, it printed ~running~, and ~list-jobs~ showed only the unit's own stop job:
+
+#+BEGIN_EXAMPLE
+stop:  user-state={"code":0,"out":"running"} jobs="27 ama-exp-E5-inner-a.service stop running"
+exit:  user-state={"code":1,"out":"stopping"} jobs="19 exit.target start waiting / 22 shutdown.target start waiting / 24 ama-exp-E5-inner-d.service stop running / …"
+gone:  user-state={"code":1,"out":"","err":"Failed to connect to user scope bus via local transport: Connection refused"}
+#+END_EXAMPLE
+
+The third case came up when the manager had exited before the process got its ~SIGTERM~. Then the manager of the parent unit sent it. That happened in my scratch manager after a ~daemon-reexec~, which dropped ~Conflicts=shutdown.target~ from its transient units, so its exit did not stop them first. The real manager kept that dependency through its re-executions (see above), so this is likely an effect of my restricted unit path. Still, a runner should read "cannot reach the manager" as a shutdown too.
+
+~is-system-running~ prints ~degraded~ when any user unit has failed. So a check must test for ~stopping~, not for ~running~. The system manager's ~systemctl is-system-running~ said ~running~ in every case. In a reboot it would say ~stopping~ too, which I could not see.
+
+* What this means for RUNTIME.org
+
+- Facts, "systemd and the machines": the lines about ~--collect~ and about a unit's name are confirmed. Sharpen the name line: "A unit's name is unique in the user's systemd. A second ~systemd-run~ with the name fails while the unit runs, and also while it stops its leftover processes, up to ~TimeoutStopSec~ (90 s). ~systemctl --user kill -s KILL <unit>~ frees the name within milliseconds; ~systemctl --user stop~ waits out the timeout (E5)."
+- Facts, add: "A transient unit gets the user manager's environment plus its own six variables, never the caller's. Its folder is the home folder. The variables that the graphical login imports, such as ~DISPLAY~ and ~SSH_AUTH_SOCK~, are missing before the first login after a boot (E5)."
+- Facts, add: "Nix counts a process's =exe=, =maps=, and =environ= as roots, but not its command line. So a running compiled runner pins its store path and closure. A script that an interpreter loaded from the store is not pinned (E5)."
+- Facts, add: "A NixOS switch re-executes the user manager. Transient units keep running through it, with their dependencies (journal of 2026-11-18, E5)."
+- Facts, "Not checked yet": change the E5 line to "Whether a runner unit survives a NixOS switch that changes systemd, and a logout (E5, not run)." The restart of the dashboard's unit and the loss of the store path are settled.
+- Design, "The runner", step 1: add that the runner makes the folder =$XDG_RUNTIME_DIR/ama/<session>= with mode 700 first.
+- Design, "The runner", step 8: name the check: "On ~SIGTERM~ the runner asks ~systemctl --user is-system-running~. ~stopping~, or no answer from the manager, means ~shutdown~. Anything else, also ~degraded~, means ~signal~."
+- Design, "The runner", the rule "A runner lives when a connection to its socket is accepted": add the limit. "The kernel queues up to 512 connections for a busy runner. Beyond that, a connect fails with ~EAGAIN~, which Bun reports as ~ECONNREFUSED~, the same as a dead runner. So a reader that gets ~ECONNREFUSED~ counts the runner as dead only when the unit ~ama-agent-<id>~ is not ~active~ either." A frozen runner (~SIGSTOP~) counts as alive, as a busy one does.
+- Design, "The runner", the rule "One agent never has two runners": add what ~ama agent start~ and Resume do when the old unit still stops: "When the unit ~ama-agent-<id>~ is ~deactivating~, the start sends it ~SIGKILL~ with ~systemctl --user kill -s KILL~ and then starts the new unit." Without that, a resume of an agent whose harness left a stuck child fails for up to 90 s. Another option is a short ~-p TimeoutStopSec=~ on the runner's unit; that also cuts the time a runner gets for an orderly stop at shutdown.
+- Design, last paragraph of "The runner" ("The unit runs the executable by its full store path, so it keeps the code it started with"): confirmed, and Nix keeps that path alive by itself. Risks, "A long-lived runner and the Nix store": replace "E5 checks whether that hurts" with "It cannot: Nix counts a running executable as a root. A harness that runs a script through an interpreter, such as Pi, is not covered; check that in E7."
+
+* Not checked
+
+- The logout and the NixOS switch with a runner unit (the last box), as the supervisor asked. The list of what a later test must cover is under its finding.
+- A real reboot, and what ~systemctl --user is-system-running~ says during one. The scratch manager's exit stands in for it.
+- agent-1: I used no remote machine.
+- Whether a running Pi pins its package in the store (it runs as Node with JavaScript files). I did not inspect a Pi process.
+- Bun's backlog of 512 comes from the count of accepted connections (513). I did not find a way to set it from ~Bun.listen~.
+- Side effect of the store checks: ~nix-store -q --roots~ and ~nix-store --delete~ removed 162 stale links in =/nix/var/nix/gcroots/auto=, links to folders that no longer exist. A garbage collection does the same.

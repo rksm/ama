@@ -1,0 +1,8 @@
+# direnv status --json in a1
+{"config":{"ConfigDir":"/home/sample/.config/direnv","SelfPath":"/nix/store/nv7alwg77k9p5961zvijn60k7kscli76-direnv-2.37.1/bin/direnv"},"state":{"foundRC":{"allowed":0,"path":"/tmp/ama-exp/E10/a1/.envrc"},"loadedRC":null}}
+# direnv status --json in a2
+{"config":{"ConfigDir":"/home/sample/.config/direnv","SelfPath":"/nix/store/nv7alwg77k9p5961zvijn60k7kscli76-direnv-2.37.1/bin/direnv"},"state":{"foundRC":{"allowed":2,"path":"/tmp/ama-exp/E10/a2/.envrc"},"loadedRC":null}}
+# direnv status --json in plain
+{"config":{"ConfigDir":"/home/sample/.config/direnv","SelfPath":"/nix/store/nv7alwg77k9p5961zvijn60k7kscli76-direnv-2.37.1/bin/direnv"},"state":{"foundRC":null,"loadedRC":null}}
+# direnv status --json in a1 after an edit
+{"config":{"ConfigDir":"/home/sample/.config/direnv","SelfPath":"/nix/store/nv7alwg77k9p5961zvijn60k7kscli76-direnv-2.37.1/bin/direnv"},"state":{"foundRC":{"allowed":1,"path":"/tmp/ama-exp/E10/a1/.envrc"},"loadedRC":null}}

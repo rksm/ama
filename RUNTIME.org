@@ -121,7 +121,7 @@ Each feature has an ID. A step names the features that it delivers.
 - F16 :: When an agent's process ends by itself, the agent closes with the reason and keeps the prompts that were still queued.
 - F17 :: Resume a closed agent under its ID, with its model, effort, and permission mode.
 - F18 :: Restart an agent in place, so that it runs the current runner code. A runner that hangs can be restarted too.
-- F19 :: Hand an agent to a terminal: a closed agent shows the command that resumes its conversation.
+- F19 :: Hand an agent to a terminal: a closed agent shows the command that resumes its conversation by its ID. Claude's own ~/resume~ list does not show a runner's conversation.
 - F20 :: Fork an agent into a new agent.
 - F21 :: Start an agent on an existing conversation, by the conversation's ID.
 - F22 :: An agent that another agent started names its parent. The "Show sub-agents" switch hides agents with a parent.
@@ -238,7 +238,7 @@ Each feature has an ID. A step names the features that it delivers.
 | Dialog on the screen | A permission request in the record |
 | Plan approval | A request in the record. New |
 | MCP forms | A request in the record. New |
-| Prompt search | The harness's history file, or the transcripts as for Pi today |
+| Prompt search | The transcripts, as for Pi today |
 | Start a new agent, with its model | ~ama agent start~ with a profile |
 | Close, close and clean up | The runner's ~close~ request |
 | Resume a closed agent | ~ama agent resume~, same ID |
@@ -263,9 +263,29 @@ From the typings of =@anthropic-ai/claude-agent-sdk= 0.3.327 and the docs under 
 - ~AskUserQuestion~ comes through ~canUseTool~. The answer is ~allow~ with ~updatedInput: {questions, answers}~, with the answers keyed by the question's text. The capability ~ask_user_question_unanswered_v1~ lets a host answer ~replied_in_chat~, which is "Chat about this".
 - Without ~onElicitation~, the SDK declines an MCP form by itself.
 - The SDK's package has one optional dependency per platform with a ~claude~ binary, and the peer dependencies =@anthropic-ai/sdk=, =@modelcontextprotocol/sdk=, and ~zod~.
+- Checked on 2026-11-18 with the SDK 0.3.327 and Claude Code 2.1.327 (E1, =docs/runtime/E1.org=):
+  - ~bun add --omit optional~ installs the SDK without the binaries, and Bun installs the peer dependencies by itself. Such an install fails at the start without ~pathToClaudeCodeExecutable~. The binary for Linux alone is 373 MB.
+  - The SDK runs from a compiled Bun executable. ~pathToClaudeCodeExecutable~ takes Robert's wrapper script: the SDK runs any path directly that does not end in =.js=, =.mjs=, =.ts=, =.tsx=, or =.jsx=. The wrapper's login through the proxy works.
+  - With ~settingSources: ["user", "project", "local"]~, which is also the default, =CLAUDE.md=, skills, hooks, and MCP servers load as in a terminal. Robert's config gave 117 commands, 15 hooks, and his MCP servers.
+  - ~SessionStart~ hooks run when the query starts, before the first prompt. MCP servers are ~pending~ for about a second after the start.
+  - ~sessionId~ sets the conversation's ID, in every message and in the transcript's name.
+  - Claude takes a model's effort from ~modelSettings.<model ID>.effortLevel~ of the settings and ignores the top-level ~effortLevel~. Without either, a turn uses ~medium~. The option ~effort~ wins.
+  - ~getSettings().applied~ names the model and effort that the requests use. It and ~getHooksListing()~ are on the query object but not in the typings.
+  - An SDK conversation's transcript marks its requests ~"querySource":"sdk"~, not ~repl_main_thread~, and its lines ~"entrypoint":"sdk-ts"~. =src/conversation/model.ts= reads only ~repl_main_thread~ lines today.
+- Checked on 2026-11-18 with the same versions (E3, =docs/runtime/E3.org=):
+  - The parsers of =src/conversation/= read an SDK conversation: prompts, replies, tool calls, diffs, images, background tasks, and sub-agent files have the shape of a terminal's.
+  - A prompt has no ~origin~ unless the host sends ~origin: {kind: 'human'}~, and ~turnPosition.promptIndex~ counts only prompts with that origin. Without it, a message during a turn shows as context on the page, and the prompt after a terminal hand-off shows a false rewind.
+  - The SDK writes nothing to Claude's =history.jsonl=, and no ~turn_duration~ lines.
+  - A task notification starts a turn by itself, with a ~result~ at its end. A message with ~priority: 'next'~ reaches the model in the running turn, after its tool calls.
+  - ~claude --resume <id>~ in a terminal continues an SDK conversation under the same ID and file, and the SDK's ~resume~ then continues the terminal's. Claude's own ~/resume~ list hides a conversation whose lines say ~sdk-ts~.
+  - Claude 2.1.327 offers its task tools to a Claude 5 model only with ~CLAUDE_CODE_ENABLE_TODO_TOOLS=1~, in the SDK and in the terminal alike. Robert's transcripts hold no ~TaskCreate~ since 2.1.318.
+- Checked on 2026-11-18 (E8, =docs/runtime/E8.org=):
+  - A compiled Bun runner that holds the SDK and one idle Claude conversation uses about 53 MB, of which 20 MB are its own. The other 34 MB are the executable and its libraries, which all runners of one executable file share. Its heap did not grow in 16 idle minutes.
+  - The SDK's import costs a runner about 16 MB. The dashboard's whole server code adds 1 to 2 MB, so a runner as a mode of the one executable costs about the same as a small one.
+  - Forty runners need about 0.8 GB. Their Claudes need about 4 to 8 GB.
+  - A Claude under the SDK, idle after one short turn, held 204 to 225 MB, of which 102 to 127 MB were its own. Robert's 92 to 97 terminal Claudes held 203 to 455 MB each.
 - The transcript of an SDK conversation is the same kind of file as a terminal's: =<config folder>/projects/<folder name>/<id>.jsonl=. The docs say that a conversation moves to another machine as that file plus its =<id>/= folder.
 - Claude's own background sessions (~claude --bg~, ~claude agents --json~, ~claude attach~) run under a daemon with an undocumented protocol. No call answers a background session's permission prompt, and an idle one stops after about an hour. Remote Control and the SDK's ~bridge~ need a claude.ai login. So none of them is a base for the runner.
-- On storm, 8 sampled Claude processes used 140 to 275 MB each (checked on 2026-11-18 with ~ps~).
 - A live test on 2026-11-10 (=docs/hooks.org=) found that Claude does not follow the ~message~ of a ~PermissionRequest~ hook's ~deny~: it said the text "isn't from you". A ~deny~ with ~interrupt~ ended the turn as "No" does in the terminal. Whether ~canUseTool~ behaves the same is not checked.
 
 ** Codex
@@ -282,7 +302,20 @@ From the CLI's help, the schema that ~codex app-server generate-json-schema --ex
 - Events: ~thread/status/changed~ with ~notLoaded~, ~idle~, ~active~, or ~systemError~, and for ~active~ the flags ~waitingOnApproval~ and ~waitingOnUserInput~. ~turn/started~, ~turn/completed~, ~item/started~, ~item/completed~, ~item/agentMessage/delta~, ~thread/tokenUsage/updated~ with ~modelContextWindow~, ~account/rateLimits/updated~.
 - ~approvalPolicy~ is ~untrusted~, ~on-request~, or ~never~. ~sandbox~ is ~read-only~, ~workspace-write~, or ~danger-full-access~.
 - A thread that no process holds resumes from disk in any app-server on the machine. Nothing stops two servers from holding one thread.
-- ~thread/list~ lists interactive threads by default. A thread that an app-server client started has another source.
+- Checked on 2026-11-18 with Codex 0.169.1 and a scratch ~CODEX_HOME~ (E6, =docs/runtime/E6.org=, with the protocol lines of each case in =docs/runtime/E6/=):
+  - A turn with an image works, and =src/conversation/codex.ts= reads the rollout. ~thread/start~ answers with the rollout's path before any turn.
+  - A command approval named the decisions ~accept~, ~acceptWithExecpolicyAmendment~, and ~cancel~. A file approval names none: its set is ~accept~, ~acceptForSession~, ~decline~, and ~cancel~, and the ~fileChange~ item before it holds the change. An approval waited 908 s and still took its answer.
+  - After an interrupt, the server sends ~serverRequest/resolved~ for the pending request. A later answer gets no error and no event.
+  - The blocking tool ~request_user_input~ sent ~isBlocking: false~, and its turn still waited. The answer is ~{answers: {<question id>: {answers: [<text>]}}}~.
+  - ~request_user_input_async~ sends no server request and sets no status flag. An ~agentMessage~ item with ~delivery: "async"~ and ~questions~ carries it. The answer is a prompt of the form ~<send_user_message_question_reply>[{answer, question, questionItemId}]</send_user_message_question_reply>~.
+  - Codex has no request for a plan approval. Plan mode is ~collaborationMode: {mode: "plan", …}~ on ~turn/start~, and the turn ends with a ~plan~ item. The terminal then asks by itself, and its "Yes" sends "Implement the plan." in the mode ~default~.
+  - ~turn/steer~ after the turn's end fails with "no active turn to steer".
+  - ~thread/revert~ works on paginated threads only, which Codex writes since 0.147, and writes a new rollout =<thread>_<suffix>.jsonl=. On an older thread it fails.
+  - A fork's rollout starts with a ~history_base~ that names the source thread. =src/conversation/read.ts= then shows a rewind item at the fork's start, with nothing dropped.
+  - Robert's rollouts from before 0.147 name the provider ~openai~, and his wrapper sets ~cli_proxy_api~. ~thread/resume~ refuses that change, so an app-server of the wrapper cannot continue such a thread.
+  - A skill goes in as a ~skill~ item. ~thread/compact/start~ runs as a turn of its own, with ~turn/started~ and ~turn/completed~.
+  - A thread that ~codex app-server~ starts has the source ~vscode~, and the default ~thread/list~ lists it. The app-server writes no =history.jsonl=.
+  - An idle app-server held 149 MB, and 187 to 234 MB after some turns. Of that, 25 to 79 MB were its own, and the rest is shared between app-servers.
 - ~@openai/codex-sdk~ wraps ~codex exec~: one process per turn, without steering and without approvals. It does not fit.
 - Codex's managed daemon (~codex app-server daemon~) copies the CLI into =$CODEX_HOME/packages/= and runs an updater loop. That would put a second owner next to Nix.
 - The edit tests of 2026-11-17 (=docs/edit-block.org=) resumed copied rollouts without registering them. Codex rebuilt its index.
@@ -298,7 +331,20 @@ From Pi 1.5.2's docs in its package (=docs/rpc.md=, =rpc-commands.md=, =json.md=
 - RPC mode cannot show the folder trust prompt. Without ~--approve~ or ~--no-approve~, Pi uses a saved trust decision or its default.
 - Pi has no permission modes. Trusting a folder does not limit its tool calls.
 - Robert's questionnaire extension is Pi's example =questionnaire.ts=, which =/etc/nixos/shared/home/pi.nix= installs. It refuses every mode but the terminal and draws with ~custom()~.
-- A closed stdin, ~SIGTERM~, or ~SIGHUP~ shuts Pi down in order, and Pi waits for pending work first.
+- Checked on 2026-11-18 with Pi 1.5.2 (E7, =docs/runtime/E7.org=, with the protocol lines of each case in =docs/runtime/E7/=):
+  - A closed stdin or ~SIGTERM~ aborts a running turn and ends Pi within about 10 ms. The session file then ends with a tool result "Command aborted" and a reply with ~stopReason: "aborted"~. Pi does not wait for the turn.
+  - A prompt with an image works, and =src/conversation/pi.ts= reads the session file. ~get_state~ names the session file, and ~get_session_stats~ gives ~contextUsage~ with tokens and window.
+  - ~--session-id <id>~ names a new session. Pi writes the file only with the first prompt, and its name starts with the time, so the path comes from ~get_state~.
+  - Each dialog method works. A timeout comes in ms. Pi tells the client nothing when a dialog ends by its timeout, by the extension's own signal, or by an abort, and it ignores a late answer.
+  - The ~prompt~ that runs an extension command answers only when the command ends. Its dialogs come before that answer.
+  - During a run, a ~prompt~ needs ~streamingBehavior~, or Pi refuses it. One ~agent_settled~ ends a run with its steers and follow-ups. ~clear_queue~ returns Pi's queued messages, and ~abort~ then stops within milliseconds.
+  - Without ~--model~ and ~--thinking~, a resumed session got the settings' default, not the model of its last ~model_change~ line. With the flags, the flags win.
+  - ~set_thinking_level~ takes an unknown level and sets ~off~. An unknown slash command goes to the model as text. ~/skill:<name>~ in a prompt runs the skill.
+  - A rewind in the same file: ~ctx.navigateTree(<prompt entry>, {summarize: false, label})~ from an extension command moves the leaf to the prompt's parent. The label line keeps the rewind across a restart, and the page's reader shows the fold. ~get_fork_messages~ lists the prompts with their entry IDs. ~navigateTree~ refuses during a run.
+  - ~fork~ writes a new file with the old one as ~parentSession~ and leaves the old file as it is. The page shows no link to the dropped part.
+  - ~-e <file>~ loads an extension also with ~--no-extensions~.
+  - Skills in =~/.agents/skills/= load whatever ~PI_CODING_AGENT_DIR~ says.
+  - Without extensions and MCP, Pi answered its first request after about 0.3 s on storm.
 - ~pi~ on PATH is a Nix wrapper that sets ~NPM_CONFIG_PREFIX~ and ~PI_CODING_AGENT_DIR~. Pi took 2 to 10 s to start on agent-1.
 
 ** systemd and the machines
@@ -311,26 +357,42 @@ Checked on 2026-11-18 on storm, and by SSH on agent-1.
 - systemd kills every process of a unit when the unit stops. A process that a service starts stays in the service's group, also after a double fork.
 - A transient unit that failed stays loaded until ~reset-failed~, unless it started with ~--collect~ (=systemd-run(1)=). Until then its name cannot start again.
 - A unit's name is unique in the user's systemd. A second ~systemd-run~ with a running unit's name fails.
+- Checked on 2026-11-18 on storm with stand-in units (E5, =docs/runtime/E5.org=):
+  - A unit that ~systemd-run --user~ starts sits directly under =app.slice=, whether a unit, an SSH command, or another such unit started it. It outlived a restart of its starter and the end of the SSH connection.
+  - A transient unit gets the user manager's environment, never the caller's, and starts in the home folder. ~DISPLAY~ and ~SSH_AUTH_SOCK~ come from the graphical login, so they are missing before the first login after a boot.
+  - After a ~SIGKILL~ of a unit without other processes, its name was free 4 ms later. While a unit stops leftover processes, its name stays taken for up to 90 s. ~systemctl --user kill -s KILL <unit>~ frees it within milliseconds.
+  - A busy process and a frozen one accept a connection at once, up to a backlog of 512 connections. Beyond that, a connect fails with ~ECONNREFUSED~ in Bun, as for a dead process. After a kill, the socket file stays and a connect fails with ~ECONNREFUSED~.
+  - Nix counts a process's executable and mapped files as roots. So it refuses to delete a running compiled runner's store path, and a garbage collection keeps it. A script that an interpreter loaded from the store has no such root.
+  - The real user manager re-executed three times that day, twice for a NixOS switch. Transient units from before kept running.
+  - During an exit of a scratch user manager, ~systemctl --user is-system-running~ printed ~stopping~. During a plain stop of one unit, it printed ~running~.
 - ~main~ got 144 commits in the week before 2026-11-18. 29 of them changed the server files that this branch replaces.
+
+** direnv
+
+Checked on 2026-11-18 on storm (E10, =docs/runtime/E10.org=).
+
+- With nix-direnv's cache in the folder, ~direnv exec~ takes 0.05 s. A new flake takes about 0.5 s when its packages are in the store, 2 s with small builds, and 23 s or more when nixpkgs must be fetched first.
+- ~direnv status --json~ in the folder tells the state: ~.state.foundRC.allowed~ is 0 for allowed, 1 for not allowed, and 2 for denied. ~foundRC~ is null without an =.envrc=. An =.envrc= in a parent folder counts. The exit code is always 0.
+- ~direnv exec~ exits 1 only for a file that is not allowed. For a denied file, a failing =.envrc=, and a dev shell that does not evaluate, it exits 0 and runs the command without all of the environment.
+- ~direnv export json~ prints the changes as one object, with null for a variable to remove.
+- A variable that is set before direnv runs loses to the =.envrc=. So the profile's variables must go on after it.
+- A dev shell puts its folders first on ~PATH~, so it can shadow ~claude~, ~codex~, or ~node~.
 
 ** Not checked yet
 
 Phase 0 settles these. Each line names its step.
 
-- Whether the SDK runs Robert's ~claude~ wrapper from a compiled Bun executable, logs in through the proxy, and loads =CLAUDE.md=, skills, hooks, and MCP servers as a terminal does (E1).
 - Whether ~AskUserQuestion~ and ~ExitPlanMode~ reach ~canUseTool~ in the mode ~bypassPermissions~, which Robert's agents use (E2).
 - Whether a request that waits longer than five minutes stays open, and what a ~deny~ with a message does through ~canUseTool~ (E2).
-- Whether the parsers read an SDK conversation: prompts, replies, tools, the model lines, tasks, sub-agents (E3).
-- Whether a terminal's ~claude --resume <id>~ continues an SDK conversation under its ID, and the SDK then continues the terminal's (E3).
-- Whether the SDK and ~codex app-server~ write the =history.jsonl= that the prompt search reads (E3, E6).
 - What each harness does with a conversation whose process died in a tool call (E4).
-- Whether a ~systemd-run --user~ unit survives a restart of the dashboard's unit, a NixOS switch, a logout, and the loss of its store path (E5).
-- Codex: approvals, plan approvals, and async questions over the protocol, ~thread/revert~ on old and new rollouts, the memory of one app-server (E6).
-- Pi: dialogs, ~fork~ as a rewind, images, the session file's path (E7).
-- The memory of one runner (E8).
+- Whether a runner's unit survives a logout and a NixOS switch that changes systemd, and what a real reboot tells a runner (E5, not run: it needs a machine that Robert names).
+- Whether a running Pi keeps its package in the Nix store, since Pi runs as scripts under Node.
+- Codex: ~item/permissions/requestApproval~, MCP forms, the answers ~decline~ and ~acceptForSession~, and an async question answered by a steer.
+- Pi: the start time with Robert's extensions and MCP servers, the real questionnaire under RPC, and images in a steer.
 - Claude: a live switch of model, effort, and permission mode, and a rewind with ~resumeSessionAt~, ~resumeDropsTurn~, and ~rewindFiles~ (E9).
-- How long ~direnv exec~ takes on a cold flake, and what it does with a file that is not allowed (E10).
 - Whether ~SessionStart~ hooks run again at a resume, and what a resume does to the prompt cache.
+- The memory of a runner over a long, busy conversation.
+- Claude's task list with ~CLAUDE_CODE_ENABLE_TODO_TOOLS=1~ on Opus and Sonnet.
 
 * Design
 
@@ -406,23 +468,25 @@ The folder also holds the runner's log and the files of the agent's prompts. A w
 
 ~ama run <id> --session <session>~ then does this:
 
-1. Listen on the socket =$XDG_RUNTIME_DIR/ama/<session>/<id>.sock=, after removing a socket file that an earlier runner left.
+1. Make the socket folder =$XDG_RUNTIME_DIR/ama/<session>= for Robert only. Listen on the socket =<id>.sock= there, after removing a socket file that an earlier runner left.
 2. Read the start parameters, or the closed record for a resume. Write the record with the activity ~starting~.
 3. Refuse when another open agent of the machine holds the same conversation.
-4. Start the harness through the adapter of the record's harness: the profile's command with its arguments, in the folder. The environment is the unit's, then the folder's direnv environment when the folder has an allowed =.envrc=, then the profile's variables, then ~AMA_AGENT~, ~AMA_SESSION~, and ~AMA_WORKSPACE~.
-5. Turn the adapter's events into the record: activity, conversation, requests, turn counters, context.
-6. Answer requests on the socket, one at a time.
-7. When a turn ends and no request waits, send the next prompt of the queue.
-8. When the harness ends, or on a ~close~, write ~closed~ with the reason, stop listening, and exit. On ~SIGTERM~ the reason is ~shutdown~ when systemd stops the whole user session, and ~signal~ otherwise.
+4. Build the environment: the unit's, then the folder's direnv environment, then the profile's variables, then ~AMA_AGENT~, ~AMA_SESSION~, and ~AMA_WORKSPACE~. ~direnv status --json~ tells the folder's state. An =.envrc= that is not allowed fails the start with that reason. A denied one, or none, leaves direnv out. An allowed one gives its changes through ~direnv export json~, which can take half a minute on a new flake.
+5. Start the harness through the adapter of the record's harness: the profile's command with its arguments, in the folder. The runner looks the command up in the unit's ~PATH~, so a dev shell cannot put another program in its place.
+6. Turn the adapter's events into the record: activity, conversation, requests, turn counters, context.
+7. Answer requests on the socket, one at a time.
+8. When a turn ends and no request waits, send the next prompt of the queue.
+9. When the harness ends, or on a ~close~, write ~closed~ with the reason, stop listening, and exit. On ~SIGTERM~ the runner asks ~systemctl --user is-system-running~: ~stopping~, or no answer, gives the reason ~shutdown~, and anything else ~signal~.
 
 These rules say who lives and who writes:
 
-- A runner lives when a connection to its socket is accepted. The kernel accepts it also while the runner is busy, and refuses it as soon as the process is gone. A slow answer never counts as death.
-- An open record whose socket refuses connections belongs to a runner that died. Readers show it as closed, with the record's last write as the time. They never write that into the record, so no reader can overwrite a runner that was just resumed.
+- A runner lives when a connection to its socket is accepted. The kernel accepts it also while the runner is busy or frozen, and refuses it as soon as the process is gone. A slow answer never counts as death.
+- A busy runner with more than 512 waiting connections refuses too. So a reader that gets a refusal counts the runner as dead only when its unit is not active either.
+- An open record whose socket refuses connections and whose unit is not active belongs to a runner that died. Readers show it as closed, with the record's last write as the time. They never write that into the record, so no reader can overwrite a runner that was just resumed.
 - When the boot ID of such a record's ~run~ is not the machine's, the reboot closed the agent.
-- One agent never has two runners: the unit ~ama-agent-<id>~ exists once in the user's systemd.
+- One agent never has two runners: the unit ~ama-agent-<id>~ exists once in the user's systemd. A start or a resume that finds the old unit still stopping its leftover processes kills that unit and then starts the new one.
 
-The runner starts as a transient systemd user unit, with ~systemd-run --user --collect~. So it is a sibling of every other unit, and no child of the dashboard, of an SSH session, or of the agent that asked for it. When the runner exits, systemd ends what is left in its group: background shells, MCP servers, and monitors. The unit runs the executable by its full store path, so it keeps the code it started with.
+The runner starts as a transient systemd user unit, with ~systemd-run --user --collect~. So it is a sibling of every other unit, and no child of the dashboard, of an SSH session, or of the agent that asked for it. When the runner exits, systemd ends what is left in its group: background shells, MCP servers, and monitors. The unit runs the executable by its full store path, so it keeps the code it started with, and Nix keeps that path while the runner lives. The unit gets its folder and its variables from ~systemd-run~'s options, since it inherits nothing from its caller.
 
 ** The runner's requests
 
@@ -465,7 +529,10 @@ An adapter also turns a command or a skill at the start of a prompt into what it
 
 *** Claude
 
-- The runner calls the SDK's ~query()~ with a generator as the prompt. It starts Robert's ~claude~ from PATH, not the SDK's own copy, which the build leaves out.
+- The runner calls the SDK's ~query()~ with a generator as the prompt. It passes the profile's command as ~pathToClaudeCodeExecutable~, which can be a wrapper script. The build leaves the SDK's own copy of Claude out.
+- It always passes the record's ~model~ and ~effort~, since the settings files may not hold the effort that the record names. It passes the setting sources of a terminal and no MCP servers of its own.
+- Every prompt and every message during a turn goes in with ~origin: {kind: 'human'}~, so the transcript counts it as Robert's prompt.
+- A turn ends with each ~result~ message. A turn can start without a prompt, from a task notification, so the runner does not count prompts.
 - A new conversation gets its ID from the runner (~sessionId~), so the record names it before the first prompt.
 - ~canUseTool~ makes the requests. If E2 finds that the mode ~bypassPermissions~ hides ~AskUserQuestion~ or ~ExitPlanMode~ from it, a ~PreToolUse~ hook in the SDK's options takes them.
 - "Chat about this" answers ~replied_in_chat~.
@@ -479,19 +546,23 @@ An adapter also turns a command or a skill at the start of a prompt into what it
 
 - The runner starts ~codex app-server~ with the profile's arguments, turns the experimental API on, and holds one thread.
 - ~turn/start~ carries the model and the effort of each turn. ~turn/steer~ steers, and ~turn/interrupt~ stops.
-- The server's requests become requests in the record: the approvals with the decisions that the server names, ~requestUserInput~, plan approvals, and MCP forms.
-- The permission mode maps to ~approvalPolicy~ and ~sandbox~.
-- A rewind calls ~thread/revert~. A fork calls ~thread/fork~.
-- A skill goes in as a ~skill~ item, and =/compact= as ~thread/compact/start~. The adapter's table names each command that it takes.
+- The server's requests become requests in the record: the approvals with their decisions, ~requestUserInput~, and MCP forms. A request ends with ~serverRequest/resolved~, and the adapter then answers ~request_gone~ itself.
+- Two kinds of request come from items, not from the server's requests. An async question comes from an ~agentMessage~ item with ~delivery: "async"~. Its answer goes in as a prompt, and it ends with its answer or with the next prompt that is no answer, as =src/conversation/question.ts= has it today. A plan approval comes from a ~plan~ item at a turn's end. "Yes" sends "Implement the plan." in the mode ~default~, and a text answer goes in as a prompt in plan mode.
+- The permission mode maps to ~approvalPolicy~ and ~sandbox~. Plan mode is ~collaborationMode~ on ~turn/start~.
+- A steer that finds no running turn starts a turn.
+- A rewind calls ~thread/revert~, and refuses a thread from before Codex 0.147 with a note. A fork calls ~thread/fork~.
+- A skill goes in as a ~skill~ item, and =/compact= as ~thread/compact/start~, which does not count as a turn of the agent. The adapter's table names each command that it takes.
 
 *** Pi
 
-- The runner starts ~pi --mode rpc --approve~ with the session to open, and reads its stdout without a pause.
+- The runner starts ~pi --mode rpc --approve~ with the session to open, with ~--model~ and ~--thinking~ from the record, also for a resume. It reads Pi's stdout without a pause.
+- A new session gets its ID from the runner (~--session-id~). The file's path comes from ~get_state~.
 - ~agent_settled~ ends a turn, not ~agent_end~.
-- ~extension_ui_request~ makes a request, with the time it ends when the dialog has a timeout.
-- ~prompt~ with ~steer~ steers. ~abort~ stops. ~set_model~ and ~set_thinking_level~ change the settings. ~get_session_stats~ gives the context.
+- ~extension_ui_request~ with ~select~, ~confirm~, ~input~, or ~editor~ makes a request, with the time it ends when the dialog has a timeout. Pi does not say when a dialog goes away, so the runner drops the request when its time has passed, when the run settles, and when the ~prompt~ that ran its extension command answers.
+- ~prompt~ with ~steer~ steers. An interrupt calls ~clear_queue~ and then ~abort~. ~set_model~ and ~set_thinking_level~ change the settings. ~get_session_stats~ gives the context.
 - Pi has no permission modes, so its agents have none.
-- The rewind is open until E7: Pi's RPC has no call for the tree navigation that the terminal's rewind uses.
+- The package brings a small Pi extension of its own, which the runner loads with ~-e~. Its command rewinds with ~navigateTree~ and a label, in the same session file.
+- A fork calls ~fork~.
 
 *** Fake
 
@@ -510,7 +581,7 @@ A stand-in program for the tests. It speaks a few JSON lines: it takes a prompt,
 | ~ama agent wait <id>~ | Waits until the agent is idle with an empty queue, waits on a request, or closes. |
 | ~ama agent read <id>~ | Prints the newest replies from the transcript, through =src/conversation/=. |
 | ~ama agent log <id>~ | Prints the end of the runner's log. |
-| ~ama agent resume <id>~ | Starts a runner for a closed agent. It waits until an old unit of that name is gone. |
+| ~ama agent resume <id>~ | Starts a runner for a closed agent. It kills an old unit of that name that still stops its leftover processes. |
 | ~ama agent restart <id>~ | Stops the unit and resumes the agent with the current code. It does not ask the old runner, so it also works on a runner that hangs. |
 | ~ama agent closed~ | Lists closed agents, newest first, from a time on. |
 | ~ama agent forget <id>~ | Deletes a closed agent's folder. |
@@ -557,7 +628,7 @@ An open conversation page sends ~read~ with the turn count of the state that it 
 
 The dashboard sends the whole profile with a start and with a resume, and the record keeps it. So a resume takes the profile as =config.yaml= has it now, and a resume from the machine's own CLI works without a dashboard. A machine without a =config.yaml= knows the default profiles.
 
-The harness process gets no ~HERDR_*~ variable.
+The harness process gets no ~HERDR_*~, ~CLAUDECODE~, or ~CLAUDE_CODE_*~ variable of the process that started the runner. A unit gets none anyway, so this matters for tests and manual runs.
 
 ** Closed agents, Resume, Restart, and a reboot
 
@@ -578,6 +649,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - A runner refuses a request that it does not fully know. The dashboard then says "restart for this action".
 - The watch's snapshot names the machine's ~proto~. The dashboard shows a machine whose ~ama~ is too old for it as "needs a deploy".
 - Restart never depends on the old runner's protocol.
+- The SDK's version follows the ~claude~ from Nix: 0.3.327 belongs to Claude Code 2.1.327.
 
 ** Security
 
@@ -605,7 +677,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
 - New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
 
-* Steps [0/68]
+* Steps [6/68]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -614,19 +686,19 @@ Phase 0 comes first, then phase 1. After that, the phases 2, 3, 4, and 5 can run
 
 Each step has the lines "Needs", "Who", and "Result", and its boxes. "Features" names what it delivers.
 
-** Phase 0: experiments [0/10]
+** Phase 0: experiments [6/10]
 
 Each experiment runs in a scratch folder with copied configs and its own session, and records its result under [[*Facts]]. An experiment that fails changes the design before any code builds on it.
 
-*** TODO E1 The SDK with Robert's setup [0/5]
+*** DONE E1 The SDK with Robert's setup [5/5]
 - Needs: nothing
-- Who:
-- Result:
-- [ ] Install the SDK without its optional ~claude~ binaries and with its peer dependencies. Run it from a compiled Bun executable.
-- [ ] Start Robert's ~claude~ wrapper through ~pathToClaudeCodeExecutable~ or ~spawnClaudeCodeProcess~.
-- [ ] Check that the login through the proxy works, and which model and effort the turn used.
-- [ ] Check that =CLAUDE.md=, skills, hooks, and MCP servers load with the setting sources of a terminal.
-- [ ] Check that ~sessionId~ sets the conversation's ID.
+- Who: Claude worker cl-e1, 2026-11-18
+- Result: every box passed. The SDK runs from a compiled Bun executable with Robert's wrapper, logs in, and loads his setup. The effort must come from the options. The transcript marks its requests ~sdk~, which =model.ts= does not read yet. Details: =docs/runtime/E1.org=.
+- [X] Install the SDK without its optional ~claude~ binaries and with its peer dependencies. Run it from a compiled Bun executable.
+- [X] Start Robert's ~claude~ wrapper through ~pathToClaudeCodeExecutable~ or ~spawnClaudeCodeProcess~.
+- [X] Check that the login through the proxy works, and which model and effort the turn used.
+- [X] Check that =CLAUDE.md=, skills, hooks, and MCP servers load with the setting sources of a terminal.
+- [X] Check that ~sessionId~ sets the conversation's ID.
 
 *** TODO E2 Claude's questions and permissions [0/4]
 - Needs: E1
@@ -637,14 +709,14 @@ Each experiment runs in a scratch folder with copied configs and its own session
 - [ ] In the mode ~default~, with a command that needs a permission: allow, deny, deny with a message, deny with ~interrupt~, and a suggestion that Claude remembers.
 - [ ] Let a permission and a question wait for 15 minutes before the answer.
 
-*** TODO E3 The SDK's transcripts, the terminal hand-off, and the history [0/4]
+*** DONE E3 The SDK's transcripts, the terminal hand-off, and the history [4/4]
 - Needs: E1
-- Who:
-- Result:
-- [ ] Run one conversation with an image, a file edit, a sub-agent, a task list, and a background shell. Read it with =src/conversation/claude.ts= and compare with a terminal's transcript: prompts, replies, tools, the model lines, tasks.
-- [ ] Close it, continue it with ~claude --resume <id>~ in a terminal, and see whether the ID stays.
-- [ ] Continue the terminal's conversation through the SDK again.
-- [ ] See whether the SDK writes the prompts to Claude's =history.jsonl=.
+- Who: Claude worker cl-e3, 2026-11-18
+- Result: every box answered. The parsers read an SDK conversation. The hand-off to a terminal and back works under the same ID. The runner must send each prompt with a human origin. The SDK writes no =history.jsonl=, so the prompt search reads the transcripts. The task tools need a variable on Claude 5 models, in the terminal too. Details: =docs/runtime/E3.org=.
+- [X] Run one conversation with an image, a file edit, a sub-agent, a task list, and a background shell. Read it with =src/conversation/claude.ts= and compare with a terminal's transcript: prompts, replies, tools, the model lines, tasks.
+- [X] Close it, continue it with ~claude --resume <id>~ in a terminal, and see whether the ID stays.
+- [X] Continue the terminal's conversation through the SDK again.
+- [X] See whether the SDK writes the prompts to Claude's =history.jsonl=.
 
 *** TODO E4 A process that dies in a turn [0/3]
 - Needs: E1
@@ -654,43 +726,43 @@ Each experiment runs in a scratch folder with copied configs and its own session
 - [ ] Resume each conversation and send "continue". Note what the transcript holds, whether the harness takes the cut-off call, and whether the tool runs twice.
 - [ ] Write down what the page should tell Robert after such a death.
 
-*** TODO E5 A runner as a systemd unit [0/6]
+*** DOING E5 A runner as a systemd unit [5/6]
 - Needs: nothing
-- Who:
-- Result:
-- [ ] Start a stand-in that listens on a socket as a ~systemd-run --user --collect~ unit: from a unit like the dashboard's, from an SSH command, and from inside another such unit.
-- [ ] Restart the starting unit, and close the SSH connection. The stand-in must live on and accept a connection.
-- [ ] Kill the stand-in. Start a unit of the same name again, also while the old one still stops its leftover processes.
-- [ ] Check that a busy stand-in still accepts a connection, and that a killed one refuses it.
-- [ ] Delete the stand-in's store path with ~nix-store --delete~ while it runs, then let it start a child. Decide whether a running agent needs a garbage collection root.
+- Who: Claude worker cl-e5, 2026-11-18
+- Result: five boxes passed, and the last one is open. A unit is independent of its starter. A name is free at once after a kill, but stays taken while leftovers stop. A refused connection alone does not prove death: beyond 512 waiting connections a busy runner refuses too. Nix keeps a running runner's store path. The logout and the NixOS switch wait for Robert's word on a machine. Details: =docs/runtime/E5.org=.
+- [X] Start a stand-in that listens on a socket as a ~systemd-run --user --collect~ unit: from a unit like the dashboard's, from an SSH command, and from inside another such unit.
+- [X] Restart the starting unit, and close the SSH connection. The stand-in must live on and accept a connection.
+- [X] Kill the stand-in. Start a unit of the same name again, also while the old one still stops its leftover processes.
+- [X] Check that a busy stand-in still accepts a connection, and that a killed one refuses it.
+- [X] Delete the stand-in's store path with ~nix-store --delete~ while it runs, then let it start a child. Decide whether a running agent needs a garbage collection root.
 - [ ] Ask Robert on which machine to try a logout and a NixOS switch that restarts the user's systemd. Do not try them on storm's desktop without his word.
 
-*** TODO E6 Codex over its protocol [0/6]
+*** DONE E6 Codex over its protocol [6/6]
 - Needs: nothing
-- Who:
-- Result:
-- [ ] Start ~codex app-server~ with a copied ~CODEX_HOME~ and the experimental API. Run a turn with an image, and read the events and the rollout with =src/conversation/codex.ts=.
-- [ ] With ~on-request~ and ~read-only~: get a command approval and a file approval, answer each, and let one wait for 15 minutes first. Answer one after an interrupt, and see the refusal.
-- [ ] Get a ~request_user_input~, an async question, and a plan approval. Note ~isBlocking~ and how each answer goes back.
-- [ ] Try ~turn/steer~, ~turn/interrupt~, ~thread/fork~, and ~thread/revert~ on a new rollout and on one from before 0.166.
-- [ ] Send a skill and =/compact=. See whether the server writes Codex's =history.jsonl=, and what source ~thread/list~ gives such a thread.
-- [ ] Measure the memory of one idle app-server.
+- Who: Claude worker cl-e6, 2026-11-18
+- Result: every box answered. Approvals, questions, steer, interrupt, fork, skills, and compaction work over the protocol. Codex has no plan-approval request and no server request for an async question: both come from items. ~thread/revert~ needs a thread from 0.147 or later. Robert's wrapper cannot resume his oldest threads. The app-server writes no =history.jsonl=. Details and protocol lines: =docs/runtime/E6.org=, =docs/runtime/E6/=.
+- [X] Start ~codex app-server~ with a copied ~CODEX_HOME~ and the experimental API. Run a turn with an image, and read the events and the rollout with =src/conversation/codex.ts=.
+- [X] With ~on-request~ and ~read-only~: get a command approval and a file approval, answer each, and let one wait for 15 minutes first. Answer one after an interrupt, and see the refusal.
+- [X] Get a ~request_user_input~, an async question, and a plan approval. Note ~isBlocking~ and how each answer goes back.
+- [X] Try ~turn/steer~, ~turn/interrupt~, ~thread/fork~, and ~thread/revert~ on a new rollout and on one from before 0.166.
+- [X] Send a skill and =/compact=. See whether the server writes Codex's =history.jsonl=, and what source ~thread/list~ gives such a thread.
+- [X] Measure the memory of one idle app-server.
 
-*** TODO E7 Pi over RPC [0/4]
+*** DONE E7 Pi over RPC [4/4]
 - Needs: nothing
-- Who:
-- Result:
-- [ ] Start ~pi --mode rpc --approve~ with a copied agent folder. Run a turn with an image, and read the session file with =src/conversation/pi.ts=. Get the file's path from ~get_state~ and the context from ~get_session_stats~.
-- [ ] Write a test extension that asks with ~select~, ~input~, and ~confirm~, with and without a timeout. Answer each.
-- [ ] Try ~steer~, ~followUp~, ~abort~, ~set_model~, ~set_thinking_level~, a skill command, and a restart on another session file.
-- [ ] Find a rewind: ~fork~ from an earlier message, and what it does to the session file and to the page's rewind folds.
+- Who: Claude worker cl-e7, 2026-11-18
+- Result: every box passed. Dialogs, steer, abort, model, thinking, skills, and a restart on a session file work. Pi says nothing when a dialog goes away. A rewind works in the same file through an extension command with ~navigateTree~ and a label. Pi ends a turn at once on a closed stdin. Details and protocol lines: =docs/runtime/E7.org=, =docs/runtime/E7/=.
+- [X] Start ~pi --mode rpc --approve~ with a copied agent folder. Run a turn with an image, and read the session file with =src/conversation/pi.ts=. Get the file's path from ~get_state~ and the context from ~get_session_stats~.
+- [X] Write a test extension that asks with ~select~, ~input~, and ~confirm~, with and without a timeout. Answer each.
+- [X] Try ~steer~, ~followUp~, ~abort~, ~set_model~, ~set_thinking_level~, a skill command, and a restart on another session file.
+- [X] Find a rewind: ~fork~ from an earlier message, and what it does to the session file and to the page's rewind folds.
 
-*** TODO E8 The memory of a runner [0/2]
+*** DONE E8 The memory of a runner [2/2]
 - Needs: E1
-- Who:
-- Result:
-- [ ] Measure a compiled Bun process that holds the SDK and an idle Claude, next to the Claude process itself.
-- [ ] Multiply by 40 agents. If the runners alone pass 3 GB, name what to change before phase 1.
+- Who: Claude worker cl-e8, 2026-11-18
+- Result: forty runners need about 0.8 GB, far below the limit, so nothing changes before phase 1. A runner holds 20 MB of its own, and runners of one executable share another 34 MB. Details: =docs/runtime/E8.org=.
+- [X] Measure a compiled Bun process that holds the SDK and an idle Claude, next to the Claude process itself.
+- [X] Multiply by 40 agents. If the runners alone pass 3 GB, name what to change before phase 1.
 
 *** TODO E9 Claude's switches and rewind [0/3]
 - Needs: E1
@@ -700,13 +772,13 @@ Each experiment runs in a scratch folder with copied configs and its own session
 - [ ] Rewind with ~resumeSessionAt~ and ~resumeDropsTurn~ to an earlier prompt, also after a turn that an interrupt cut. Check the transcript and the page's rewind fold.
 - [ ] With ~enableFileCheckpointing~, restore the files with ~rewindFiles()~.
 
-*** TODO E10 The folder's direnv environment [0/3]
+*** DONE E10 The folder's direnv environment [3/3]
 - Needs: nothing
-- Who:
-- Result:
-- [ ] Time ~direnv exec~ in a folder with a flake =.envrc=, with a warm and a cold cache.
-- [ ] See what it does with an =.envrc= that is not allowed, and how the runner can tell.
-- [ ] Check that a variable of the profile wins over the same one of the =.envrc=.
+- Who: Claude worker cl-e10, 2026-11-18
+- Result: every box answered. ~direnv exec~'s exit code cannot be trusted, so the runner reads ~direnv status --json~ and applies ~direnv export json~ itself, then the profile's variables. A dev shell can shadow the harness's command, so the runner looks it up before. Details: =docs/runtime/E10.org=.
+- [X] Time ~direnv exec~ in a folder with a flake =.envrc=, with a warm and a cold cache.
+- [X] See what it does with an =.envrc= that is not allowed, and how the runner can tell.
+- [X] Check that a variable of the profile wins over the same one of the =.envrc=.
 
 ** Phase 1: the machine layer, with the fake harness [0/8]
 
@@ -731,16 +803,17 @@ After this phase, ~ama agent~ runs fake agents that survive everything an agent 
 - [ ] A read that ignores unknown fields and reports a record that it cannot use.
 - [ ] Unit tests, among them a record from a newer version.
 
-*** TODO S1.3 The runner [0/5]
+*** TODO S1.3 The runner [0/6]
 - Needs: S1.2
 - Who:
 - Result:
-- Features: F2, F12, F16, F26, F27, F55
+- Features: F2, F12, F16, F24, F26, F27, F55
 - [ ] The adapter interface.
 - [ ] ~ama run~: the socket first, then the record, from the start parameters or from a closed record.
 - [ ] The record follows the adapter's events: activity, conversation, requests, turn counters, ~seq~.
 - [ ] ~get~, ~set~, ~read~, ~unread~, ~close~, the exit of the harness, and ~SIGTERM~ with ~shutdown~ or ~signal~.
 - [ ] The refusal of a conversation that another open agent holds, and the log.
+- [ ] The environment of the harness: direnv by its status, the profile's variables after it, and the command from the unit's ~PATH~. An =.envrc= that is not allowed fails the start with that reason.
 
 *** TODO S1.4 The fake harness [0/3]
 - Needs: S1.3
@@ -767,9 +840,9 @@ After this phase, ~ama agent~ runs fake agents that survive everything an agent 
 - Who:
 - Result:
 - Features: F10, F14, F17, F18, F22, F26, F60, F61, F75, F80
-- [ ] ~ama agent start~ through ~systemd-run --user --collect~, with an ID from the caller, and a second start of the same ID.
+- [ ] ~ama agent start~ through ~systemd-run --user --collect~, with the folder and the variables as options, an ID from the caller, and a second start of the same ID.
 - [ ] ~ama agent call~, ~prompt~, ~stop~, ~answer~, ~close~, ~wait~, ~log~.
-- [ ] ~ama agent resume~, which waits for an old unit to go, and ~restart~, which also ends a runner that hangs.
+- [ ] ~ama agent resume~, which kills an old unit that still stops, and ~restart~, which also ends a runner that hangs.
 - [ ] ~ama agent forget~.
 - [ ] ~ama workspace create~, ~rename~, ~move~.
 - [ ] ~AMA_AGENT~, ~AMA_SESSION~, and ~AMA_WORKSPACE~ in the agent's environment, and the parent from ~AMA_AGENT~.
@@ -780,7 +853,7 @@ After this phase, ~ama agent~ runs fake agents that survive everything an agent 
 - Result:
 - Features: F4, F16
 - [ ] ~ama agent watch~ prints the snapshot and then each change of an agent or a workspace, without the profile's environment values. ~--once~ and ~ama agent list~.
-- [ ] It shows an open record whose socket refuses as closed, and writes nothing.
+- [ ] It shows an open record whose socket refuses and whose unit is not active as closed, and writes nothing.
 - [ ] It ends when its input closes, so none stays behind after an SSH connection.
 - [ ] ~ama agent closed~.
 
@@ -803,10 +876,10 @@ After this phase, ~ama agent start --profile claude~ runs a real Claude agent fr
 - Who:
 - Result:
 - Features: F10, F13, F17, F20, F21, F24
-- [ ] Add the SDK and its peer dependencies to =package.json=, without the optional binaries, and the new hash to =nix/package.nix=.
-- [ ] Start the profile's command through the SDK, in the folder, with the direnv environment. A refused =.envrc= fails the start with that reason.
+- [ ] Add the SDK to =package.json=. Give the ~bun install~ of =nix/package.nix= and of the =justfile= ~--omit optional~, so no ~claude~ binary comes along. Put the new hash into =nix/package.nix=.
+- [ ] Start the profile's command through the SDK, in the folder, with the model and effort of the record.
 - [ ] A new conversation with the runner's ID, a conversation to continue, and a fork.
-- [ ] Activity from the SDK's messages. A new conversation ID after ~/clear~ reaches the record.
+- [ ] Activity from the SDK's messages, with a turn's end at each ~result~. A new conversation ID after ~/clear~ reaches the record.
 - [ ] Stop ends the query in order.
 
 *** TODO S2.2 Prompts and commands [0/3]
@@ -814,7 +887,7 @@ After this phase, ~ama agent start --profile claude~ runs a real Claude agent fr
 - Who:
 - Result:
 - Features: F30, F31, F32, F34, F35, F38
-- [ ] Text, images as image blocks, and files as saved paths.
+- [ ] Text, images as image blocks, and files as saved paths, each with a human origin.
 - [ ] Steer with the SDK's priority, and interrupt.
 - [ ] A command and a skill in a prompt, such as =/cleanup= and =/compact=.
 
@@ -940,7 +1013,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - Result:
 - Features: F17, F18, F19, F26
 - [ ] Resume of a closed agent under its ID, with the profile as =config.yaml= has it now.
-- [ ] Resume of an entry from before the cutover, as a new agent on its conversation.
+- [ ] Resume of an entry from before the cutover, as a new agent on its conversation. A Codex thread that the profile cannot continue shows why.
 - [ ] Restart in the palette. The row offers it when a runner is too old or does not answer.
 - [ ] The resume command for a terminal, and the runner's log on the page.
 
@@ -952,13 +1025,14 @@ This phase runs with the fake harness, so it needs no adapter.
 - [ ] Rename an agent and a workspace.
 - [ ] Move an agent to another workspace, and a workspace in the order.
 
-*** TODO S3.11 Activity reads and read marks [0/2]
+*** TODO S3.11 Activity reads and read marks [0/3]
 - Needs: S3.3
 - Who:
 - Result:
 - Features: F55, F56, F71, F72
 - [ ] A change of ~seq~ starts the transcript reads. The requests, the context, the model, and the effort come from the record.
 - [ ] The conversation page sends ~read~ with its state's turn count. Mark unread sends ~unread~.
+- [ ] The model reader of =src/conversation/model.ts= also takes the request lines of an SDK conversation, for closed agents.
 
 *** TODO S3.12 Profiles in every reader [0/3]
 - Needs: S3.3
@@ -967,7 +1041,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - Features: F25, F76
 - [ ] The transcript lookup, the closed list's transcript check, and the resume command take the record's config folder.
 - [ ] The asks of =programs.ts=, the resume list, and the edit's copy take the agent's profile.
-- [ ] The prompt search reads the profile's history, or the transcripts when E3 and E6 found no history file.
+- [ ] The prompt search reads a runner agent's prompts from its transcripts, as it reads Pi's today, since neither the SDK nor the app-server writes a history file. It drops a prompt that a terminal's history also holds.
 
 *** TODO S3.13 Hide what a runner agent cannot do [0/2]
 - Needs: S3.4
@@ -1001,8 +1075,8 @@ This phase runs with the fake harness, so it needs no adapter.
 - Result:
 - Features: F30, F31, F32, F34, F35, F38, F50, F56
 - [ ] ~turn/start~ with text, images, files, the model, and the effort.
-- [ ] ~turn/steer~ and ~turn/interrupt~.
-- [ ] A skill and the commands of the adapter's table.
+- [ ] ~turn/steer~, which starts a turn when none runs, and ~turn/interrupt~.
+- [ ] A skill and the commands of the adapter's table. A compaction does not count as a turn.
 - [ ] The context from the token events.
 
 *** TODO S4.3 Requests [0/4]
@@ -1011,8 +1085,8 @@ This phase runs with the fake harness, so it needs no adapter.
 - Result:
 - Features: F40, F41, F42, F46, F51
 - [ ] Command, file, and permission approvals, with the decisions that the server names.
-- [ ] ~requestUserInput~, blocking and async.
-- [ ] Plan approvals.
+- [ ] ~requestUserInput~, and the async question from its item, answered as a prompt.
+- [ ] Plan mode, and the plan approval from the ~plan~ item at a turn's end.
 - [ ] The permission mode as ~approvalPolicy~ and ~sandbox~.
 
 *** TODO S4.4 Rewind [0/2]
@@ -1020,7 +1094,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - Who:
 - Result:
 - Features: F52, F53
-- [ ] ~rewind~ with ~thread/revert~, on new rollouts and on old ones.
+- [ ] ~rewind~ with ~thread/revert~, and the refusal of a thread from before Codex 0.147.
 - [ ] ~switch~ through the runner's restart of the harness.
 
 *** TODO S4.5 Fixtures and the live pass [0/3]
@@ -1041,23 +1115,24 @@ This phase runs with the fake harness, so it needs no adapter.
 - [ ] Start ~pi --mode rpc --approve~ with the profile, a new session, a session to continue, and a fork.
 - [ ] Activity from ~agent_start~ and ~agent_settled~. The session file's path in the record.
 - [ ] ~prompt~ with images, ~steer~, ~abort~, and a skill command.
-- [ ] Stop in order, with the wait that Pi needs.
+- [ ] Stop: Pi ends a running turn at once, so a close during a turn interrupts first.
 
-*** TODO S5.2 Requests, settings, and rewind [0/3]
+*** TODO S5.2 Requests, settings, and rewind [0/4]
 - Needs: S5.1
 - Who:
 - Result:
 - Features: F40, F50, F52, F53, F56
 - [ ] ~extension_ui_request~ as requests, with the time they end.
 - [ ] ~set_model~ and ~set_thinking_level~. The context from ~get_session_stats~.
-- [ ] The rewind that E7 found, and ~switch~ through the runner's restart of the harness.
+- [ ] The package's Pi extension with the rewind command, loaded with ~-e~, and ~rewind~ through it.
+- [ ] ~switch~ through the runner's restart of the harness.
 
 *** TODO S5.3 The questionnaire outside this repo [0/2]
 - Needs: E7
 - Who:
 - Result:
 - Features: F40
-- [ ] A questionnaire extension that asks through ~select~ and ~input~ when Pi has no terminal, in =/etc/nixos/shared/home/=.
+- [ ] A questionnaire extension that asks through ~select~ and ~input~ when Pi has no terminal, in =/etc/nixos/shared/home/=. =docs/runtime/E7/questionnaire-rpc.diff.txt= is a sketch that ran on a copy.
 - [ ] Show Robert the diff. Deploy only after he confirms.
 
 *** TODO S5.4 Fixtures and the live pass [0/3]
@@ -1075,7 +1150,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - Who:
 - Result:
 - Features: F20, F27, F52, F53, F54
-- [ ] Fork starts a new agent with the conversation to fork.
+- [ ] Fork starts a new agent with the conversation to fork. The page shows no rewind fold at the start of a Codex fork.
 - [ ] The resume list also lists the conversations that runners started, and its pick sends ~switch~.
 - [ ] The Rewind dialog sends ~rewind~.
 - [ ] Edit writes its copy as today and sends ~switch~.
@@ -1262,12 +1337,12 @@ This phase runs with the fake harness, so it needs no adapter.
 
 - A headless Claude may behave unlike the terminal's :: Questions in the mode that asks nothing, timeouts of requests, settings, hooks, and commands may differ. E1, E2, and E3 come before any code for that reason.
 - A resume after a death may repeat a side effect :: A transcript cannot say whether a cut-off tool call already changed a file. E4 finds what each harness does. The page must say that the turn was cut off.
-- A runner per agent costs memory :: Forty runners on storm come on top of forty harness processes. E8 measures it before phase 1.
+- A runner per agent costs memory :: Forty runners need about 0.8 GB, about a tenth of what their Claudes need (E8). Nobody measured a runner over a long, busy conversation.
 - The branch runs next to a fast main :: Each merge can break the branch, and the old backend keeps growing. The rules in [[*The branch and main]] and step S7.1 limit this. A cutover that takes months makes S7.1 large.
 - The protocols change :: An SDK update or a Codex release can change a message. The adapters' fixtures and the matrix's version table catch it, as the screen fixtures do today. A message changes less often than a screen.
 - Codex's experimental API :: The question tool needs it, and OpenAI can change it without notice. The adapter uses nothing else from it.
-- Pi's limits :: Pi's own questionnaire and its tree rewind need the terminal. S5.3 and E7 deal with them. Until then Pi has fewer features than the others.
-- A long-lived runner and the Nix store :: A garbage collection can remove the store path of a running agent's code. E5 checks whether that hurts.
+- Pi's limits :: Pi's own questionnaire needs the terminal until S5.3 changes it. Pi tells the client nothing when a dialog goes away, so a request can stay on the page a moment too long.
+- A long-lived runner and the Nix store :: A garbage collection cannot remove a running runner's code: Nix counts a running executable as a root (E5). A harness that runs scripts through an interpreter, as Pi does, has no such root. Nobody checked whether that hurts.
 - One conversation, two writers :: The runner refuses a conversation that another open agent holds, but two starts in the same instant can both pass that check. Nothing stops a terminal from continuing a conversation that a runner holds. The hand-off closes the agent first.
 - The checks need systemd :: The smoke check and the browser checks of the branch run on Linux only, until S8.1.
 
@@ -1277,8 +1352,14 @@ This phase runs with the fake harness, so it needs no adapter.
 - How long a closed agent's folder stays. Today's closed list keeps 365 days.
 - Whether the GitHub repo gets the new name (S7.5).
 - Whether "close" should also close an agent's sub-agents, now that the parent is a field.
+- Whether runner agents get Claude's task list. Claude 2.1.327 gives a Claude 5 model its task tools only with ~CLAUDE_CODE_ENABLE_TODO_TOOLS=1~, so Robert's terminal agents have none today either. A profile can set the variable.
 - Whether MCP forms (S6.4) must be in the cutover. Both reviewers would move them after it, since both harnesses can decline a form. Robert confirmed them as part of it.
 
 * Log
 
+- [2026-11-18 Wed] :: E3 and E8 are done. The parsers read SDK conversations, and forty runners need about 0.8 GB.
+- [2026-11-18 Wed] :: E6 is done. Codex's plan approval and async question come from items, not from requests.
+- [2026-11-18 Wed] :: E5 is done apart from the logout and the NixOS switch, which wait for Robert.
+- [2026-11-18 Wed] :: E7 is done. Pi's rewind has a way: an extension command of the package.
+- [2026-11-18 Wed] :: Phase 0 started. E1 and E10 are done, and their results are in the facts and the design.
 - [2026-11-18 Wed] :: Robert decided the design in a question round. A Codex and a Claude worker reviewed the first idea and then this plan's draft, and their findings are in it. No code exists yet.

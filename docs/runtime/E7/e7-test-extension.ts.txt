@@ -1,0 +1,63 @@
+// E7 test extension: dialogs over RPC, and a rewind through navigateTree.
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+
+export default function e7(pi: ExtensionAPI) {
+  pi.registerCommand("asktest", {
+    description: "Ask with select, input, and confirm",
+    handler: async (args, ctx) => {
+      const mode = args.trim() || "plain";
+      const out: Record<string, unknown> = { mode, uiMode: ctx.mode, hasUI: ctx.hasUI };
+      if (mode === "plain") {
+        out.select = await ctx.ui.select("Pick one", ["Alpha", "Beta", "Gamma"]);
+        out.input = await ctx.ui.input("Your name", "type a name");
+        out.confirm = await ctx.ui.confirm("Proceed?", "Say yes or no");
+        out.editor = await ctx.ui.editor("Edit text", "line 1\nline 2");
+      } else if (mode === "timed") {
+        out.select = await ctx.ui.select("Timed pick", ["Alpha", "Beta"], { timeout: 4000 });
+        out.input = await ctx.ui.input("Timed name", "type", { timeout: 4000 });
+        out.confirm = await ctx.ui.confirm("Timed proceed?", "yes or no", { timeout: 4000 });
+      } else if (mode === "signal") {
+        const c = new AbortController();
+        setTimeout(() => c.abort(), 2000);
+        out.select = await ctx.ui.select("Aborted pick", ["Alpha", "Beta"], { signal: c.signal });
+        out.aborted = c.signal.aborted;
+      } else if (mode === "cancel") {
+        out.select = await ctx.ui.select("Cancel me", ["Alpha", "Beta"]);
+        out.confirm = await ctx.ui.confirm("Cancel me too", "msg");
+      }
+      ctx.ui.notify(`asktest result ${JSON.stringify(out)}`, "info");
+    },
+  });
+
+  pi.registerTool({
+    name: "ask_test",
+    label: "Ask test",
+    description: "Ask the user to pick a color. Returns the color the user picked.",
+    parameters: Type.Object({}),
+    async execute(_id, _params, signal, _onUpdate, ctx) {
+      const color = await ctx.ui.select("Pick a color", ["red", "blue"], { signal });
+      return {
+        content: [{ type: "text", text: `user picked: ${color ?? "(nothing)"}` }],
+        details: { color, aborted: signal?.aborted ?? null },
+      };
+    },
+  });
+
+  pi.registerCommand("rewind-to", {
+    description: "Move the leaf to an entry with navigateTree",
+    handler: async (args, ctx) => {
+      const before = ctx.sessionManager.getLeafId();
+      try {
+        const [target, label] = args.trim().split(/\s+/);
+        const result = await ctx.navigateTree(target, label ? { summarize: false, label } : { summarize: false });
+        ctx.ui.notify(
+          `rewind-to result ${JSON.stringify({ before, after: ctx.sessionManager.getLeafId(), result })}`,
+          "info",
+        );
+      } catch (e) {
+        ctx.ui.notify(`rewind-to error ${String(e)}`, "error");
+      }
+    },
+  });
+}

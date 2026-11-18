@@ -1,0 +1,13 @@
+{"t":1,"dir":"start","msg":{"argv":["pi","--mode","rpc","--approve","--no-mcp","--no-extensions","-e","/tmp/ama-exp/E7/agent/extensions/e7-test.ts","--model","openrouter/z-ai/glm-5.3-flash","--thinking","off","--no-session"],"pid":3266534}}
+{"t":1,"dir":"in","msg":{"id":"c1","type":"get_state"}}
+{"t":295,"dir":"out","msg":{"id":"c1","type":"response","command":"get_state","success":true,"data":{"model":{"type":"chat","id":"z-ai/glm-5.3-flash","name":"Z.ai: GLM 5.3 Flash","api":"openai-completions","baseUrl":"https://openrouter.ai/api/v1","provider":"openrouter","reasoning":true,"thinkingLevelMap":{"off":null,"minimal":null,"low":"low","medium":null,"high":"high","xhigh":null,"max":"max"},"input":["text","image"],"cost":{"input":0.0399,"output":0.0784,"cacheRead":0.03,"cacheWrite":0},"contextWindow":1048576,"maxTokens":131072,"compat":{"supportsDeveloperRole":false,"thinkingFormat":"openrouter","supportsStrictMode":true,"sendSessionAffinityHeaders":true},"inputLimits":{"images":{"resize":{"maxWidth":2000,"maxHeight":2000,"maxBytes":4718592,"jpegQuality":80}}}},"thinkingLevel":"low","isStreaming":false,"isCompacting":false,"steeringMode":"one-at-a-time","followUpMode":"one-at-a-time","sessionId":"01a1eec1-a0b8-72cd-be45-1598ee25ef84","autoCompactionEnabled":true,"messageCount":0,"pendingMessageCount":0}}}
+{"t":295,"dir":"in","msg":{"id":"b","type":"prompt","message":"/asktest timed"}}
+{"t":296,"dir":"out","msg":{"type":"extension_ui_request","id":"7b750e8e-7e4a-41db-9a05-d7685681888f","method":"select","title":"Timed pick","options":["Alpha","Beta"],"timeout":4000}}
+{"t":1297,"dir":"in","msg":{"type":"extension_ui_response","id":"7b750e8e-7e4a-41db-9a05-d7685681888f","value":"Alpha"}}
+{"t":1300,"dir":"out","msg":{"type":"extension_ui_request","id":"45e96b1e-0934-435c-a354-db930b3b2599","method":"input","title":"Timed name","placeholder":"type","timeout":4000}}
+{"t":5302,"dir":"out","msg":{"type":"extension_ui_request","id":"8f470783-59f3-4744-b42d-f7da6e862559","method":"confirm","title":"Timed proceed?","message":"yes or no","timeout":4000}}
+{"t":6302,"dir":"in","msg":{"type":"extension_ui_response","id":"8f470783-59f3-4744-b42d-f7da6e862559","confirmed":true}}
+{"t":6303,"dir":"out","msg":{"type":"extension_ui_request","id":"5f47b0bc-4319-4f96-a4f7-239caac0d859","method":"notify","message":"asktest result {\"mode\":\"timed\",\"uiMode\":\"rpc\",\"hasUI\":true,\"select\":\"Alpha\",\"confirm\":true}","notifyType":"info"}}
+{"t":6303,"dir":"out","msg":{"id":"b","type":"response","command":"prompt","success":true,"data":{"disposition":"handled"}}}
+{"t":6303,"dir":"in","msg":"<close stdin>"}
+{"t":6307,"dir":"exit","msg":{"code":0,"ms":5}}
