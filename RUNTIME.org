@@ -336,6 +336,7 @@ From the CLI's help, the schema that ~codex app-server generate-json-schema --ex
   - A skill goes in as a ~skill~ item. ~thread/compact/start~ runs as a turn of its own, with ~turn/started~ and ~turn/completed~.
   - A thread that ~codex app-server~ starts has the source ~vscode~, and the default ~thread/list~ lists it. The app-server writes no =history.jsonl=.
   - An idle app-server held 149 MB, and 187 to 234 MB after some turns. Of that, 25 to 79 MB were its own, and the rest is shared between app-servers.
+- Found by the adapter's live runs on 2026-11-18: an async question's answer works as a steer during the turn. ~decline~ and ~acceptForSession~ work. ~item/permissions/requestApproval~ needs the feature ~request_permissions_tool~.
 - Found by the adapter's live runs on 2026-11-18: a JSON-RPC error as the answer to an approval works as a decline. The app-server exits about 10 ms after its input closes. An interrupt before that makes Codex write the turn's end into the rollout.
 - ~@openai/codex-sdk~ wraps ~codex exec~: one process per turn, without steering and without approvals. It does not fit.
 - Codex's managed daemon (~codex app-server daemon~) copies the CLI into =$CODEX_HOME/packages/= and runs an updater loop. That would put a second owner next to Nix.
@@ -434,7 +435,6 @@ Phase 0 settles these. Each line names its step.
 - Codex: ~item/permissions/requestApproval~, MCP forms, the answers ~decline~ and ~acceptForSession~, and an async question answered by a steer.
 - Pi: the start time with Robert's extensions and MCP servers, the real questionnaire under RPC, and images in a steer.
 - What the runner does when a send fails while the harness lives, such as for an image that the harness refuses.
-- The runner takes a request out of the record before the adapter answers it, so it cannot refuse an answer that does not fit the question. It should check the answer first.
 - Claude: whether ~rewindFiles()~ deletes a file that Claude made and follows changes made through Bash, and a rewind over a turn that took a steered prompt.
 - Whether ~SessionStart~ hooks run again at a resume, and what a resume does to the prompt cache.
 - The memory of a runner over a long, busy conversation.
@@ -951,7 +951,7 @@ After this phase, ~ama agent start --profile claude~ runs a real Claude agent fr
 *** DONE S2.3 Requests [0/5]
 - Needs: S2.1
 - Who: Claude worker cl-s23, 2026-11-18
-- Result: The commit before 222d02c on ~runtime-claude~. Permissions, ~AskUserQuestion~ with multi-select, previews, and "Chat about this", and plan approvals come as requests, and each kind ran live. A request leaves the record when the SDK aborts its signal. The adapter leaves ~onElicitation~ out until S6.4.
+- Result: aa90058. Permissions, ~AskUserQuestion~ with multi-select, previews, and "Chat about this", and plan approvals come as requests, and each kind ran live. A request leaves the record when the SDK aborts its signal. The adapter leaves ~onElicitation~ out until S6.4.
 - Features: F40, F41, F42, F46
 - [X] Permissions with their suggestions, kept for the session, and "deny with a reason" as a deny with ~interrupt~ and then a prompt.
 - [X] ~AskUserQuestion~, with multi-select, previews, and "Chat about this".
@@ -1137,23 +1137,23 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] A skill and the commands of the adapter's table. A compaction does not count as a turn.
 - [X] The context from the token events.
 
-*** TODO S4.3 Requests [0/4]
+*** DONE S4.3 Requests [0/4]
 - Needs: S4.1
-- Who:
-- Result:
+- Who: Claude worker cl-s43, 2026-11-18
+- Result: 0c407d2. Approvals come as requests with the decisions that Codex offers, and a text answer declines and sends the reason after. Questions, the async question from its item, and the plan approval from the ~plan~ item work live. The modes are ~full-access~, ~auto~, ~read-only~, and ~plan~. MCP forms are declined with a note until S6.4.
 - Features: F40, F41, F42, F46, F51
-- [ ] Command, file, and permission approvals, with the decisions that the server names.
-- [ ] ~requestUserInput~, and the async question from its item, answered as a prompt.
-- [ ] Plan mode, and the plan approval from the ~plan~ item at a turn's end.
-- [ ] The permission mode as ~approvalPolicy~ and ~sandbox~.
+- [X] Command, file, and permission approvals, with the decisions that the server names.
+- [X] ~requestUserInput~, and the async question from its item, answered as a prompt.
+- [X] Plan mode, and the plan approval from the ~plan~ item at a turn's end.
+- [X] The permission mode as ~approvalPolicy~ and ~sandbox~.
 
-*** TODO S4.4 Rewind [0/2]
+*** DONE S4.4 Rewind [0/2]
 - Needs: S4.2
-- Who:
-- Result:
+- Who: Claude worker cl-s43, 2026-11-18
+- Result: c46dccf. ~rewind~ calls ~thread/revert~ with the prompt's turn ID and refuses a thread from before 0.147 and a rewind that asks for the files. The switch needed no change. The runner now refuses an answer that does not fit its question.
 - Features: F52, F53
-- [ ] ~rewind~ with ~thread/revert~, and the refusal of a thread from before Codex 0.147.
-- [ ] ~switch~ through the runner's restart of the harness.
+- [X] ~rewind~ with ~thread/revert~, and the refusal of a thread from before Codex 0.147.
+- [X] ~switch~ through the runner's restart of the harness.
 
 *** TODO S4.5 Fixtures and the live pass [0/3]
 - Needs: S4.3, S4.4
@@ -1210,7 +1210,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - Features: F20, F27, F52, F53, F54
 - [ ] Fork starts a new agent with the conversation to fork. The page shows no rewind fold at the start of a Codex fork.
 - [ ] The resume list also lists the conversations that runners started, and its pick sends ~switch~.
-- [ ] The Rewind dialog sends ~rewind~.
+- [ ] The Rewind dialog sends ~rewind~. For a Codex prompt it names the prompt's turn ID, which =src/conversation/codex.ts= must give the page.
 - [ ] Edit writes its copy as today and sends ~switch~.
 - [ ] A switch onto a conversation that another agent holds shows that agent's name.
 
@@ -1419,6 +1419,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - How long a closed agent's folder stays. Today's closed list keeps 365 days.
 - Whether the GitHub repo gets the new name (S7.5).
 - Whether "close" should also close an agent's sub-agents, now that the parent is a field.
+- Whether a queued prompt should wait while a Codex async question is open. The runner holds the queue while any request waits, and Codex itself would go on.
 - Whether the dashboard should put a line before Robert's next prompt after a resume from a death in a tool call, such as "the process died while this call ran, check before you run it again". It made Claude's model check first, but it changes the conversation.
 - What a rewind to a Claude agent's first prompt should do. The plan starts a new conversation, since Claude cannot resume before the first prompt.
 - Whether runner agents get Claude's task list. Claude 2.1.327 gives a Claude 5 model its task tools only with ~CLAUDE_CODE_ENABLE_TODO_TOOLS=1~, so Robert's terminal agents have none today either. A profile can set the variable.
