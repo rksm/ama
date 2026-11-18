@@ -59,6 +59,12 @@ const ADAPTERS: { [H in Harness]?: StartAdapter } = {
 /** How long the runner takes a request, and keeps its answer for a repeat. */
 const MAX_AGE_MS = 10 * 60_000;
 
+/**
+ * How long the runner waits for the harness to stop or to end a turn, so that
+ * a harness that hangs cannot hold the requests behind it, a close too.
+ */
+const HARNESS_LIMIT_MS = 10_000;
+
 /** The files that `ama agent start` and `ama agent resume` write for the runner. */
 export const START = "start.json";
 export const RESUME = "resume.json";
@@ -397,10 +403,12 @@ export async function startRunner(
       const turn = record.activity === "working";
       const call =
         turn && record.requests.length === 0 ? (calls.at(-1) ?? null) : null;
+      // After a stop that failed, the runner's exit ends the harness with
+      // the unit.
       if (adapter && by !== "exit") {
-        await adapter
-          .stop()
-          .catch((err) => log(`cannot stop the harness: ${message(err)}`));
+        await inTime(adapter.stop()).catch((err) =>
+          log(`cannot stop the harness: ${message(err)}`),
+        );
       }
       record.activity = "closed";
       record.requests = [];
@@ -547,9 +555,9 @@ export async function startRunner(
         record.queue = [];
         const answer = await accept(r, ok({ prompts }));
         if (adapter && record.activity === "working") {
-          await adapter
-            .interrupt()
-            .catch((err) => log(`cannot interrupt: ${message(err)}`));
+          await inTime(adapter.interrupt()).catch((err) =>
+            log(`cannot interrupt: ${message(err)}`),
+          );
         }
         return answer;
       },
@@ -865,6 +873,17 @@ async function systemState(env: Env): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/** The harness's call, or a failure after HARNESS_LIMIT_MS. */
+function inTime(call: Promise<void>): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error("the harness gave no answer in 10 s")),
+      HARNESS_LIMIT_MS,
+    );
+    call.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> =>

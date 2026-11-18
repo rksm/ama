@@ -165,6 +165,21 @@ test("stop interrupts the running turn first", async () => {
   expect(events.map((e) => e.type).slice(-2)).toEqual(["turn-end", "exit"]);
 });
 
+// hung-interrupt.jsonl is stop-in-call.jsonl up to the interrupt, which
+// gets no answer then, as from an app-server that hangs.
+test("an interrupt and a stop end also when Codex answers no interrupt", async () => {
+  for (const call of ["interrupt", "stop"] as const) {
+    const { adapter, until } = await replay("hung-interrupt");
+    await adapter.prompt({ text: "Run `sleep 20`.", images: [] });
+    await until((e) => e.type === "call-start");
+    const before = Date.now();
+    await adapter[call]();
+    // The wait for the turn's end gives up after 2 s.
+    expect(Date.now() - before).toBeLessThan(3000);
+    if (call === "interrupt") await adapter.stop();
+  }
+}, 10_000);
+
 test("a death in a turn reports the signal", async () => {
   const { adapter, until } = await replay("dies-in-call");
   await adapter.prompt({ text: "Run `sleep 20`.", images: [] });

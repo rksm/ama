@@ -674,7 +674,13 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
       await steerOrStart(prompt);
     },
     async interrupt() {
-      if (turnId) await request("turn/interrupt", { threadId, turnId });
+      if (!turnId) return;
+      // An app-server that hangs answers no interrupt, but the turn's end
+      // gives up after 2 s.
+      await Promise.race([
+        request("turn/interrupt", { threadId, turnId }),
+        nextTurnEnd(),
+      ]);
     },
     async answer(harnessId, answers) {
       const request = requests.get(harnessId);
@@ -714,10 +720,12 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
       dropItemRequests();
     },
     async stop() {
+      // First, so that an app-server that answers nothing ends too.
+      const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
       // An interrupt first, so that Codex ends the turn in its rollout.
       if (turnId && !ended) {
         const end = nextTurnEnd();
-        await request("turn/interrupt", { threadId, turnId }).catch(() => {});
+        void request("turn/interrupt", { threadId, turnId }).catch(() => {});
         await end;
       }
       // The app-server ends when its input ends.
@@ -726,7 +734,6 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
       } catch {
         // It ended already.
       }
-      const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
       await child.exited;
       clearTimeout(timer);
     },
