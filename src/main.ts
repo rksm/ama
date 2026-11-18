@@ -8,7 +8,10 @@ import { COMMANDS, runCli, USAGE } from "./cli.ts";
 import { errorMessage, type Target } from "./herdr/client.ts";
 import { localTarget, sshPrefix } from "./herdr/targets.ts";
 import { machineCommand } from "./runner/commands.ts";
-import { sessionName } from "./runner/paths.ts";
+import {
+  configFile as machineConfigFile,
+  sessionName,
+} from "./runner/paths.ts";
 import { runCommand } from "./runner/runner.ts";
 import type { Tailnet } from "./server/checks.ts";
 import { readConfig } from "./server/config.ts";
@@ -50,14 +53,7 @@ const stateDir =
   env.HERDR_DASHBOARD_STATE_DIR ??
   join(homedir(), ".local", "state", "herdr-dashboard");
 // Robert's settings. Each key that the file leaves out keeps its default, which the repo's config.yaml lists.
-const configFile =
-  values.config ??
-  env.HERDR_DASHBOARD_CONFIG ??
-  join(
-    env.XDG_CONFIG_HOME || join(homedir(), ".config"),
-    "herdr-dashboard",
-    "config.yaml",
-  );
+const configFile = values.config ?? machineConfigFile(env);
 const tailnetHost = values["tailnet-host"] ?? env.HERDR_DASHBOARD_TAILNET_HOST;
 const tailnetUser = values["tailnet-user"] ?? env.HERDR_DASHBOARD_TAILNET_USER;
 let tailnet: Tailnet | undefined;

@@ -1,0 +1,158 @@
+#+TITLE: Drive agents from a shell with ama agent
+#+DATE: [2026-11-18 Wed]
+
+* What this guide covers
+
+~ama agent~ starts and drives coding agents on a machine without a dashboard. A person in a terminal uses it, and so does a skill that delegates work to a worker agent. Each command acts on the folder of one session on one machine and talks to the agent's runner. =ama agent --help= prints the full usage.
+
+This guide shows each command with one example, and then the delegation flow from start to close.
+
+* Names
+
+- Session :: A name that groups agents on a machine. A command takes ~--session NAME~, or reads ~$AMA_SESSION~, or uses the session ~default~. An agent's runner sets ~$AMA_SESSION~ for the agent, so an agent's commands reach its own session.
+- Agent ID :: Up to 32 lowercase letters, digits, and hyphens. The caller can pick it with ~--id~. Pick one that names the task, such as ~cl-fix-login~. The ID never changes.
+- Workspace :: A group of agents with a name and a folder. A start needs one: ~--workspace ID~, or ~$AMA_WORKSPACE~, which an agent's runner sets.
+- Machine :: ~--machine LABEL~ runs the command on a machine of this machine's =config.yaml=, under ~machines~. The command then runs over SSH, in the session that =config.yaml= names for that machine. Folders and files are then that machine's.
+
+* The commands
+
+** Create a workspace
+
+#+BEGIN_SRC sh
+ama workspace create --id fix-login --name 'Fix the login' --folder ~/projects/app
+#+END_SRC
+
+It prints the workspace. A create with the ID of a workspace that exists prints that workspace again. ~ama workspace rename~ and ~ama workspace move~ change it.
+
+** Start an agent
+
+#+BEGIN_SRC sh
+ama agent start --id cl-fix-login --profile claude --folder ~/projects/app \
+  --workspace fix-login --model opus --effort high
+#+END_SRC
+
+It waits until the harness runs, and prints the agent's record as JSON. ~--profile~ names a profile of =config.yaml=, or one of the default profiles ~claude~, ~codex~, and ~pi~. A default profile asks for no permissions. ~--permission-mode~ picks another mode. A second start with the same ID starts nothing and prints the agent.
+
+** Send a prompt
+
+#+BEGIN_SRC sh
+ama agent prompt cl-fix-login <<'PROMPT'
+Fix the login bug in src/login.ts. Run just test. Reply with what you changed.
+PROMPT
+#+END_SRC
+
+The text comes from the words after the ID, or from stdin. A quoted heredoc passes it as it is. The prompt waits in a queue while a turn runs, and runs when the turn ends. ~--steer~ sends it into the running turn instead. ~--image FILE~ adds an image.
+
+** Wait for the agent
+
+#+BEGIN_SRC sh
+ama agent wait cl-fix-login --timeout 60
+#+END_SRC
+
+It returns when the agent is idle with no prompt in the queue, waits on a request, or closed. It prints the record. When the time runs out first, it prints the record and exits with 3. A wait right after a prompt does not return early: the agent works once the prompt command returns.
+
+** Read the replies
+
+#+BEGIN_SRC sh
+ama agent read cl-fix-login
+#+END_SRC
+
+It prints the final reply of the newest turn, whole and as plain text, from the agent's transcript. ~--turns 3~ prints the newest three turns, with a line =---= between them. A turn without a final reply, such as one that still runs, shows its progress notes. When the agent waits on a request, the request follows, with its options numbered for ~ama agent answer~.
+
+** Show the record
+
+#+BEGIN_SRC sh
+ama agent get cl-fix-login
+#+END_SRC
+
+It prints the record as JSON, also of a closed agent. Its fields ~activity~ (~starting~, ~working~, ~idle~, or ~closed~), ~requests~, ~queue~, and ~turns~ say what the agent does.
+
+** Answer a request
+
+#+BEGIN_SRC sh
+ama agent answer cl-fix-login 2 'Use the new API'
+#+END_SRC
+
+It answers the oldest request, with one answer per question. An answer is the number of an option, such as =2=, several numbers, such as =1,3=, or a text. ~--request ID~ picks another request.
+
+** Stop a turn
+
+#+BEGIN_SRC sh
+ama agent stop cl-fix-login
+#+END_SRC
+
+It takes the prompts out of the queue and prints them. Then it ends the running turn.
+
+** Close the agent
+
+#+BEGIN_SRC sh
+ama agent close cl-fix-login
+#+END_SRC
+
+The harness ends, and everything that it started ends too. The record stays, so ~ama agent resume cl-fix-login~ can bring the agent back.
+
+** The other commands
+
+| Command | Does |
+|---------+------|
+| ~ama agent list~ | Prints the open agents and the workspaces as one JSON line. |
+| ~ama agent watch~ | Prints that line and then a line for each change, until stdin closes. |
+| ~ama agent closed --since 2026-11-18~ | Prints the closed agents, newest first. |
+| ~ama agent log ID~ | Prints the end of the runner's log. |
+| ~ama agent resume ID~ | Starts a closed agent again. |
+| ~ama agent restart ID~ | Stops the runner, also one that hangs, and starts the agent again with the current code. |
+| ~ama agent forget ID~ | Deletes a closed agent's folder. |
+| ~ama agent call ID~ | Sends one request as JSON from stdin to the runner. |
+
+** Exit codes
+
+| Code | Means |
+|------+-------|
+| 0 | Done. |
+| 1 | The runner refused, or the command failed. The message says why. |
+| 2 | Bad arguments. |
+| 3 | The wait ran out. |
+| 255 | SSH failed, with ~--machine~. |
+
+* The delegation flow
+
+A skill that hands a task to a worker agent follows these steps. Here the worker runs on the machine ~agent-1~ of =config.yaml=. On this machine, leave out ~--machine agent-1~.
+
+1. Create a workspace for the task, unless the caller is an agent that runs in one already:
+   #+BEGIN_SRC sh
+   ama workspace create --machine agent-1 --id fix-login --name 'Fix the login' --folder /home/sample/projects/app
+   #+END_SRC
+2. Start the worker with its ID, folder, model, and effort:
+   #+BEGIN_SRC sh
+   ama agent start --machine agent-1 --id cl-fix-login --profile claude \
+     --folder /home/sample/projects/app --workspace fix-login --model opus --effort high
+   #+END_SRC
+3. Send the task:
+   #+BEGIN_SRC sh
+   ama agent prompt --machine agent-1 cl-fix-login <<'PROMPT'
+   Goal: ...
+   PROMPT
+   #+END_SRC
+4. Wait in steps of at most a minute. Between the steps, ~read~ shows the progress notes:
+   #+BEGIN_SRC sh
+   until ama agent wait --machine agent-1 cl-fix-login --timeout 60 >/dev/null; do
+     [ $? -eq 3 ] || break
+     ama agent read --machine agent-1 cl-fix-login
+   done
+   #+END_SRC
+5. Read the reply, and a request when the worker waits on one:
+   #+BEGIN_SRC sh
+   ama agent read --machine agent-1 cl-fix-login
+   #+END_SRC
+6. If the worker waits on a request, answer it, and go back to step 4:
+   #+BEGIN_SRC sh
+   ama agent answer --machine agent-1 cl-fix-login 1
+   #+END_SRC
+7. For a follow-up, send the next prompt to the same worker, and go back to step 4.
+8. To correct a running worker, send a prompt with ~--steer~. To stop its turn first, run ~ama agent stop~.
+9. After you checked the work, close the worker:
+   #+BEGIN_SRC sh
+   ama agent close --machine agent-1 cl-fix-login
+   #+END_SRC
+
+A worker that starts its own worker passes itself on as the parent, and its workspace as the default, without an argument.

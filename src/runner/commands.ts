@@ -9,17 +9,19 @@ import { mkdir, readFile, rm, stat } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { basename, join, resolve } from "node:path";
 import { type ParseArgsConfig, parseArgs } from "node:util";
+import { sshPrefix } from "../herdr/targets.ts";
 import type { Answer } from "../server/answer.ts";
+import { type Config, readConfig } from "../server/config.ts";
 import {
   agentDir,
   checkName,
+  configFile,
   type Env,
   type SessionPaths,
   sessionName,
   sessionPaths,
   socketFile,
 } from "./paths.ts";
-import { DEFAULT_PROFILES } from "./profiles.ts";
 import {
   type AgentRecord,
   type Conversation,
@@ -34,6 +36,7 @@ import {
   writeWhole,
   writeWorkspace,
 } from "./record.ts";
+import { newestReplies, requestText } from "./replies.ts";
 import {
   LOG,
   RESUME,
@@ -59,10 +62,11 @@ export const USAGE = `Usage:
                   [--continue CONVERSATION | --fork CONVERSATION]
       Starts an agent as the systemd user unit ama-agent-SESSION_ID, waits
       until its harness runs, and prints its record. A start with the ID of
-      an agent that exists starts nothing and prints that agent. --profile NAME takes
-      the default profile of claude, codex, or pi, whose permission mode asks
-      nothing; --profile - reads the profile from stdin as JSON with harness,
-      name, command, args, and env.
+      an agent that exists starts nothing and prints that agent. --profile
+      NAME takes a profile of this machine's config.yaml, or the default
+      profile of claude, codex, or pi, whose permission mode asks nothing;
+      --profile - reads the profile from stdin as JSON with harness, name,
+      command, args, and env.
       The workspace defaults to $AMA_WORKSPACE and the parent to $AMA_AGENT,
       which an agent's runner sets. CONVERSATION is the conversation's ID, or
       the path of a Pi session file.
@@ -81,9 +85,16 @@ export const USAGE = `Usage:
       Answers the oldest request, or REQUEST, with one ANSWER per question:
       the numbers of options, counted from 1, as "2" or "1,3", or a text.
   ama agent close ID
-  ama agent wait ID
+  ama agent get ID
+      Prints the agent's record, also of a closed agent.
+  ama agent wait ID [--timeout SECONDS]
       Waits until the agent is idle with no prompt queued, waits on a
-      request, or closes, and prints its record.
+      request, or closes, and prints its record. When the time runs out
+      first, it prints the record and exits with 3.
+  ama agent read ID [--turns N]
+      Prints the final replies of the newest turn, or of the newest N turns,
+      from the transcript, and the requests that the agent waits on. A turn
+      without a final reply, such as one that runs, shows its progress notes.
   ama agent watch [--once]
       Prints a snapshot of the open agents and the workspaces as a JSON
       line, and then a line for each change, until stdin closes. With
@@ -111,8 +122,12 @@ export const USAGE = `Usage:
   ama workspace move ID --after ID | --first
 
 Each command acts on the session of --session, or else of $AMA_SESSION, or
-else on the session "default".
-Exit codes: 0 done; 1 refused or failed; 2 bad arguments.`;
+else on the session "default". With --machine LABEL, the command runs on
+that machine of this machine's config.yaml, as ama of its PATH over SSH, in
+the session that config.yaml names for it. Folders and files are then the
+other machine's.
+Exit codes: 0 done; 1 refused or failed; 2 bad arguments; 3 the wait ran
+out; 255 SSH failed.`;
 
 /** How long a start waits for the harness's first state. direnv can take half a minute (E10). */
 const START_WAIT_MS = 120_000;
@@ -140,6 +155,10 @@ export async function machineCommand(
     return 0;
   }
   try {
+    const { machine, args: given } = machineFlag(rest);
+    if (machine !== null) {
+      return await onMachine(machine, [`${group}`, `${name}`, ...given], env);
+    }
     const command =
       name !== undefined && Object.hasOwn(commands, name)
         ? commands[name]
@@ -284,10 +303,26 @@ const AGENT_COMMANDS: Record<string, Command> = {
     );
   },
 
-  async wait(args, env) {
+  async get(args, env) {
     const { values, positionals } = parse(args, {});
     const { session } = sessionOf(values, env);
     const id = oneId(positionals);
+    const record = await shownRecord(session, id, env);
+    if (!record) throw new Error(`no agent ${id}`);
+    printRecord(record);
+    return 0;
+  },
+
+  async wait(args, env) {
+    const { values, positionals } = parse(args, {
+      timeout: { type: "string" },
+    });
+    const { session } = sessionOf(values, env);
+    const id = oneId(positionals);
+    const deadline =
+      values.timeout === undefined
+        ? Infinity
+        : Date.now() + 1000 * positiveNumber("--timeout", values.timeout);
     for (;;) {
       // As all readers show it: a runner that died writes nothing, and its
       // agent shows as closed.
@@ -302,8 +337,33 @@ const AGENT_COMMANDS: Record<string, Command> = {
         printRecord(record);
         return 0;
       }
+      if (Date.now() > deadline) {
+        printRecord(record);
+        console.error(`the agent ${id} still works`);
+        return 3;
+      }
       await Bun.sleep(200);
     }
+  },
+
+  async read(args, env) {
+    const { values, positionals } = parse(args, { turns: { type: "string" } });
+    const { session } = sessionOf(values, env);
+    const id = oneId(positionals);
+    const turns =
+      values.turns === undefined ? 1 : positiveNumber("--turns", values.turns);
+    if (!Number.isInteger(turns)) throw new UsageError("--turns takes a count");
+    const record = await shownRecord(session, id, env);
+    if (!record) throw new Error(`no agent ${id}`);
+    const replies = await newestReplies(record, turns);
+    if (replies === null)
+      console.error(`the agent ${id} has no transcript yet`);
+    const parts = [
+      ...(replies ? [replies] : []),
+      ...record.requests.map((request) => requestText(id, request)),
+    ];
+    if (parts.length > 0) console.log(parts.join("\n\n---\n\n"));
+    return 0;
   },
 
   async watch(args, env) {
@@ -472,6 +532,7 @@ async function startParams(
   }
   const { harness, profile, permissionMode } = await readProfile(
     values.profile,
+    env,
   );
   const cwd = resolve(values.folder);
   await checkFolder(cwd);
@@ -506,21 +567,24 @@ async function startParams(
 }
 
 /**
- * A default profile by its name, with its permission mode, or the whole
- * profile as JSON on stdin for "-", which leaves the mode to the harness.
+ * A profile of this machine's config.yaml by its name, with its permission
+ * mode, or the whole profile as JSON on stdin for "-", which leaves the mode
+ * to the harness. config.yaml's profiles go over the default ones.
  */
-async function readProfile(value: string): Promise<{
+async function readProfile(
+  value: string,
+  environment: Env,
+): Promise<{
   harness: Harness;
   profile: Profile;
   permissionMode: string | null;
 }> {
   if (value !== "-") {
-    const given = Object.hasOwn(DEFAULT_PROFILES, value)
-      ? DEFAULT_PROFILES[value]
-      : undefined;
+    const { profiles } = machineConfig(environment);
+    const given = Object.hasOwn(profiles, value) ? profiles[value] : undefined;
     if (!given) {
       throw new UsageError(
-        `no default profile ${value}: use ${Object.keys(DEFAULT_PROFILES).join(", ")}, or give the profile on stdin with --profile -`,
+        `no profile ${value}: use ${Object.keys(profiles).join(", ")}, or give the profile on stdin with --profile -`,
       );
     }
     const { harness, command, args, env, permissionMode } = given;
@@ -582,7 +646,7 @@ async function resumeAgent(
   await killUnit(session, id, env);
   const record = await recordOf(paths, id);
   if (profileValue !== undefined) {
-    const { harness, profile } = await readProfile(profileValue);
+    const { harness, profile } = await readProfile(profileValue, env);
     if (harness !== record.harness) {
       throw new UsageError(
         `the agent runs ${record.harness}, so a profile of ${harness} cannot resume it`,
@@ -654,6 +718,72 @@ function printAnswer(answer: RunnerAnswer): number {
 }
 
 /**
+ * `--machine LABEL` among a command's arguments, before a "--", and the
+ * arguments without it. The label is null without the flag.
+ */
+function machineFlag(args: string[]): {
+  machine: string | null;
+  args: string[];
+} {
+  const end = args.includes("--") ? args.indexOf("--") : args.length;
+  const at = args.findIndex(
+    (arg, i) =>
+      i < end && (arg === "--machine" || arg.startsWith("--machine=")),
+  );
+  if (at < 0) return { machine: null, args };
+  const inline = args[at]?.startsWith("--machine=");
+  const machine = inline ? args[at]?.slice("--machine=".length) : args[at + 1];
+  if (!machine) throw new UsageError("--machine needs a label");
+  const rest = args.toSpliced(at, inline ? 1 : 2);
+  return { machine, args: rest };
+}
+
+/**
+ * Runs `ama <args>` on the machine of config.yaml with the label, through
+ * the SSH prefix of the dashboard, with this process's input and output.
+ * The machine's session comes first, so a --session in `args` wins.
+ */
+async function onMachine(
+  label: string,
+  args: string[],
+  env: Env,
+): Promise<number> {
+  const machine = machineConfig(env).machines.find((m) => m.label === label);
+  if (!machine) {
+    throw new UsageError(`no machine ${label} in ${configFile(env)}`);
+  }
+  const [group = "", name = "", ...rest] = args;
+  const words = [group, name, "--session", machine.session, ...rest];
+  const child = Bun.spawn(
+    [...sshPrefix(machine.ssh), "ama", ...words.map(remoteWord)],
+    {
+      env: env as Record<string, string>,
+      stdio: ["inherit", "inherit", "inherit"],
+    },
+  );
+  return await child.exited;
+}
+
+/**
+ * A word for the other machine's login shell, which gets the command from
+ * SSH as one line. Single quotes, with each quote and backslash outside
+ * them, read the same in sh and in fish, Robert's login shell.
+ */
+function remoteWord(word: string): string {
+  return `'${word.replace(/['\\]/g, (c) => `'\\${c}'`)}'`;
+}
+
+/** This machine's config.yaml, or the defaults without one. */
+function machineConfig(env: Env): Config {
+  const file = configFile(env);
+  try {
+    return readConfig(file);
+  } catch (err) {
+    throw new Error(`${file}: ${message(err)}`);
+  }
+}
+
+/**
  * Sends one request to the agent's runner and returns its answer. A request
  * without an ID or a time gets new ones, so it runs once. A socket that
  * refuses, or that is gone, answers not_open: the runner ended, or a busy
@@ -703,6 +833,12 @@ function timeOf(value: string): number {
   const time = /^\d+$/.test(value) ? Number(value) : Date.parse(value);
   if (Number.isNaN(time)) throw new UsageError(`no time ${value}`);
   return time;
+}
+
+function positiveNumber(flag: string, value: string): number {
+  const n = Number(value);
+  if (!(n > 0)) throw new UsageError(`${flag} takes a number above 0`);
+  return n;
 }
 
 /** "2" or "1,3" picks options, counted from 1. Anything else is a text. */

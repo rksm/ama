@@ -52,6 +52,21 @@ export function sessionsDir(env: Env): string {
   return join(state, "sessions");
 }
 
+/**
+ * This machine's config.yaml: the dashboard's settings, which also name the
+ * other machines and the profiles that the machine commands know.
+ */
+export function configFile(env: Env): string {
+  return (
+    env.HERDR_DASHBOARD_CONFIG ??
+    join(
+      env.XDG_CONFIG_HOME || join(homedir(), ".config"),
+      "herdr-dashboard",
+      "config.yaml",
+    )
+  );
+}
+
 function runtimeDir(env: Env): string {
   if (env.AMA_RUNTIME_DIR) return env.AMA_RUNTIME_DIR;
   if (!env.XDG_RUNTIME_DIR) throw new Error("XDG_RUNTIME_DIR is not set");
