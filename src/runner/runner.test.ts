@@ -536,7 +536,14 @@ test("of two answers to one request, the first wins", async () => {
   expect(
     await call(agent, { type: "answer", request, answers: [] }),
   ).toMatchObject({ ok: false, error: "bad_request" });
+  // Only Claude's AskUserQuestion offers "Chat about this".
+  expect(
+    await call(agent, { type: "answer", request, chat: true }),
+  ).toMatchObject({ ok: false, error: "bad_request" });
   const answers = [{ picks: [0], text: "" }];
+  expect(
+    await call(agent, { type: "answer", request, answers, chat: true }),
+  ).toMatchObject({ ok: false, error: "bad_request" });
   const replies = await Promise.all([
     call(agent, { type: "answer", request, answers }),
     call(agent, { type: "answer", request, answers }),

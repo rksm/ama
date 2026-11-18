@@ -10,6 +10,7 @@ import { chmod, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { offersChat } from "../conversation/question.ts";
 import type { Answer as QuestionAnswer } from "../server/answer.ts";
 import type {
   Adapter,
@@ -501,14 +502,22 @@ export async function startRunner(
       },
     },
     answer: {
-      fields: ["request", "answers"],
+      // answers, or chat: true for "Chat about this".
+      fields: ["request", "answers", "chat"],
       run: async (r) => {
         const request = record.requests.find((q) => q.id === r.request);
         if (!request) return refuse("request_gone", "the request is gone");
-        const answers = r.answers;
+        const answers = r.chat === true ? "chat" : r.answers;
+        if (answers === "chat" ? "answers" in r : "chat" in r) {
+          return refuse("bad_request", "answers or chat, not both");
+        }
+        if (answers === "chat" && !offersChat(request.question)) {
+          return refuse("bad_request", "this question offers no chat");
+        }
         if (
-          !isAnswers(answers) ||
-          answers.length !== request.question.questions.length
+          answers !== "chat" &&
+          (!isAnswers(answers) ||
+            answers.length !== request.question.questions.length)
         ) {
           return refuse("bad_request", "one answer per question");
         }
