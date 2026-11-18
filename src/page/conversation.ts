@@ -693,7 +693,8 @@ function updateTerminal(): void {
     pane: hasTerminal(),
   });
   // The label sets its own display, which would beat the hidden attribute.
-  const label = byId("show-terminal").closest("label");
+  // A read-only page has no switch (see openReadOnly).
+  const label = document.getElementById("show-terminal")?.closest("label");
   if (label) label.style.display = hasTerminal() ? "" : "none";
 }
 
