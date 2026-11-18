@@ -9,6 +9,10 @@
 // cleanup sends "/cleanup" as a prompt, and cleanup.ts closes the agent
 // once Codex finds the cleanup done.
 //
+// Rename and move send the runner's set request with the agent's new name
+// or its new workspace, with that workspace's name and folder. GET move
+// lists the machine's workspaces for the page's pick.
+//
 // Restart stops the runner, also one that hangs, and resumes the agent with
 // the current code (resume.ts). The row offers it once the runner refused a
 // request as unknown, since it is older than the dashboard, or did not
@@ -21,6 +25,7 @@
 // changes nothing more.
 
 import type { Target } from "../herdr/client.ts";
+import type { Workspace } from "../runner/record.ts";
 import { placeholder } from "../view/attachments.ts";
 import { canMarkUnread, isUnread } from "../view/view.ts";
 import { type AgentPath, type ClosePlan, findAgent } from "./actions.ts";
@@ -31,6 +36,7 @@ import { promptParts, readPrompt } from "./prompt.ts";
 import { codexOptions, SUMMARIES_OFF } from "./refresh.ts";
 import { reopenRunner } from "./resume.ts";
 import type { Store } from "./state.ts";
+import { machineWorkspaces, NAME_ERROR, nameOf } from "./workspaces.ts";
 
 const ACTIONS = new Set([
   "prompt",
@@ -42,6 +48,8 @@ const ACTIONS = new Set([
   "close",
   "cleanup",
   "restart",
+  "rename",
+  "move",
 ]);
 
 /**
@@ -79,10 +87,20 @@ export async function runnerRoute(
     };
     return Response.json(plan);
   }
-  const rejected = checkAction(req);
-  if (rejected) return rejected;
   const machine = machines.get(found.target.id);
   if (!machine) return errorResponse(502, "the machine has no client");
+  if (path.action === "move" && req.method === "GET") {
+    try {
+      const workspaces = await machineWorkspaces(machine);
+      return Response.json({
+        workspaces: workspaces.map(({ id, name }) => ({ id, name })),
+      });
+    } catch (err) {
+      return errorResponse(502, message(err));
+    }
+  }
+  const rejected = checkAction(req);
+  if (rejected) return rejected;
   const { pane } = path;
   const call = (request: Record<string, unknown>) =>
     callRunner(machine, pane, request, (reason) =>
@@ -159,6 +177,24 @@ export async function runnerRoute(
       return call({ type: "read", turns: body.turns });
     case "close":
       return call({ type: "close" });
+    case "rename": {
+      const name = nameOf(body?.name);
+      if (!name) return errorResponse(400, NAME_ERROR);
+      return call({ type: "set", name });
+    }
+    case "move": {
+      let workspace: Workspace | undefined;
+      try {
+        workspace = (await machineWorkspaces(machine)).find(
+          (w) => w.id === body?.workspace,
+        );
+      } catch (err) {
+        return errorResponse(502, message(err));
+      }
+      if (!workspace) return errorResponse(404, "no such workspace");
+      const { id, name, folder } = workspace;
+      return call({ type: "set", workspace: { id, name, folder } });
+    }
     case "restart":
       // The stop waits up to 5 s, and the harness's start longer.
       server.timeout(req, 0);

@@ -37,7 +37,7 @@ import type {
 } from "../server/conversation.ts";
 import type { ModelsAnswer } from "../server/models.ts";
 import type { ModelChoice } from "../server/programs.ts";
-import type { State } from "../server/state.ts";
+import type { AgentView, State } from "../server/state.ts";
 import type { ClosedAgentJson } from "../view/closed.ts";
 import {
   buildView,
@@ -110,7 +110,7 @@ import { editLabels } from "./labels.ts";
 import * as markdown from "./markdown.ts";
 import { openPalette } from "./palette.ts";
 import { openResume, resumeCommand } from "./resume.ts";
-import { restartAgent } from "./runner-actions.ts";
+import { moveAgent, renameAgent, restartAgent } from "./runner-actions.ts";
 import { unrecorded } from "./sent.ts";
 import {
   refuseFrame,
@@ -2258,6 +2258,13 @@ rewindDialog.addEventListener("close", async () => {
  * pending close-and-cleanup. A closed or gone agent and a subagent have no
  * pane of their own to close.
  */
+/** Runs a command of a runner's agent on the page's agent while it is open, or says why not. */
+function withLiveAgent(does: string, action: (agent: AgentView) => void): void {
+  const agent = gone ? null : agentMessage?.agent;
+  if (readOnly || !agent) echo(`Only an open agent's page ${does} its agent`);
+  else action(agent);
+}
+
 function closeAgent(mode: CloseMode): void {
   const message = gone ? null : agentMessage;
   if (readOnly || !message?.agent)
@@ -2495,11 +2502,11 @@ const RUN: Run<typeof CONVERSATION> = {
         `In workspace "${message.workspace}" on ${message.machine}.`,
       );
   },
-  restart: () => {
-    const agent = gone ? null : agentMessage?.agent;
-    if (readOnly || !agent) echo("Only a live agent's page restarts its agent");
-    else void restartAgent(machine, agent);
-  },
+  restart: () => withLiveAgent("restarts", (a) => restartAgent(machine, a)),
+  // A closed agent cannot be renamed or moved: its record waits for a resume.
+  "rename-agent": () =>
+    withLiveAgent("renames", (a) => renameAgent(machine, a)),
+  "move-agent": () => withLiveAgent("moves", (a) => moveAgent(machine, a)),
   close: () => closeAgent("close"),
   "close-and-cleanup": () => closeAgent("cleanup"),
   send: () => agentPanel.send(),

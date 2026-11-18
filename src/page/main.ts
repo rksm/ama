@@ -11,6 +11,7 @@ import type {
   Settings,
   State,
   TargetInfo,
+  WorkspaceView,
 } from "../server/state.ts";
 import {
   ALL_STATUSES,
@@ -98,7 +99,13 @@ import { editLabels, removeLabel, renameLabel } from "./labels.ts";
 import { moves } from "./motion.ts";
 import { openActions, openPalette, type PaletteEntry } from "./palette.ts";
 import { openResume, resumeCommand } from "./resume.ts";
-import { restartAgent } from "./runner-actions.ts";
+import {
+  moveAgent,
+  moveWorkspace,
+  renameAgent,
+  renameWorkspace,
+  restartAgent,
+} from "./runner-actions.ts";
 import {
   DEFAULT_PROMPT_HEIGHT,
   type MaxWidth,
@@ -1621,6 +1628,24 @@ function selectedWorkspaceHeader(): Row | undefined {
   return shownGroups.find((g) => g.key === row.group)?.rows[0];
 }
 
+/**
+ * Runs an action on the workspace of the selected agent or workspace
+ * header, with its machine's workspaces in their order, or says why not.
+ */
+function withWorkspace(
+  action: (
+    machine: string,
+    workspace: WorkspaceView,
+    all: WorkspaceView[],
+  ) => void,
+): void {
+  const row = selectedAgent() ?? selectedWorkspaceHeader();
+  const all = row ? (targets.get(row.target.id)?.info.workspaces ?? []) : [];
+  const workspace = all.find((w) => w.id === row?.agent.herdr.workspace_id);
+  if (row && workspace) action(row.target.id, workspace, all);
+  else echo("Select an agent or a workspace header first");
+}
+
 /** Runs an action on the selected agent, or says why not. */
 function withAgent(action: (row: Row) => void): void {
   const row = selectedAgent();
@@ -1855,6 +1880,12 @@ const RUN: Run<typeof OVERVIEW> = {
       resumeCommand(r.target.id, r.agent.herdr.pane_id, r.agent.herdr.agent),
     ),
   restart: () => withAgent((r) => restartAgent(r.target.id, r.agent)),
+  "rename-agent": () => withAgent((r) => renameAgent(r.target.id, r.agent)),
+  "move-agent": () => withAgent((r) => moveAgent(r.target.id, r.agent)),
+  "rename-workspace": () =>
+    withWorkspace((machine, w) => renameWorkspace(machine, w)),
+  "move-workspace": () =>
+    withWorkspace((machine, w, all) => moveWorkspace(machine, w, all)),
   "close-and-cleanup": () =>
     withAgent((r) =>
       r.agent.cleanup

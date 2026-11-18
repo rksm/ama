@@ -15,7 +15,7 @@
 
 import { basename } from "node:path";
 import type { HerdrAgent, Target } from "../herdr/client.ts";
-import type { AgentRecord, Workspace } from "../runner/record.ts";
+import type { AgentRecord } from "../runner/record.ts";
 import { findFolder } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
 import type { ClosedEntry } from "./closed.ts";
@@ -23,6 +23,7 @@ import type { ConversationReader } from "./conversation.ts";
 import type { MachineClient } from "./machine.ts";
 import { failedStart, runnerProfile } from "./start.ts";
 import { type Store, summaryKey } from "./state.ts";
+import { machineWorkspaces } from "./workspaces.ts";
 
 /** How long a resume waits for the watch to list the agent. */
 const LISTED_WAIT_MS = 10_000;
@@ -142,12 +143,7 @@ async function workspaceNamed(
   name: string,
   folder: string,
 ): Promise<string> {
-  const { workspaces } = JSON.parse(await machine.run(["agent", "list"])) as {
-    workspaces: Workspace[];
-  };
-  const found = workspaces
-    .toSorted((a, b) => a.order - b.order)
-    .find((w) => w.name === name);
+  const found = (await machineWorkspaces(machine)).find((w) => w.name === name);
   if (found) return found.id;
   const id = newId();
   await machine.run(

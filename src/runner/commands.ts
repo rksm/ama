@@ -123,6 +123,7 @@ export const USAGE = `Usage:
       With --json, the options come from stdin as one JSON object, keyed as
       the flags.
   ama workspace rename ID NAME
+      With --json, the name comes from stdin as {"name": NAME}.
   ama workspace move ID --after ID | --first
 
 Each command acts on the session of --session, or else of $AMA_SESSION, or
@@ -495,13 +496,19 @@ const WORKSPACE_COMMANDS: Record<string, Command> = {
   },
 
   async rename(args, env) {
-    const { values, positionals } = parse(args, {});
+    const options = {
+      name: { type: "string" },
+      json: { type: "boolean" },
+    } as const;
+    const flags = parse(args, options);
+    const { values } = await jsonOptions(flags.values, options);
     const { paths } = sessionOf(values, env);
-    const [id, name, ...extra] = positionals;
+    const [id, ...rest] = flags.positionals;
+    const name = flags.values.json ? values.name : rest.shift();
     if (id === undefined || !name) {
       throw new UsageError("give the workspace's ID and its new name");
     }
-    noPositionals(extra);
+    noPositionals(rest);
     const workspace = findWorkspace(await readWorkspaces(paths.workspaces), id);
     workspace.name = name;
     await writeWorkspace(paths.workspaces, workspace);

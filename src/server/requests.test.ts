@@ -41,6 +41,15 @@ function setup(
       return answer;
     },
     async run(args, bytes) {
+      if (args[1] === "list") {
+        return JSON.stringify({
+          agents: [],
+          workspaces: [
+            { id: "w2", name: "two", folder: "/two", order: 1 },
+            { id: "w1", name: "one", folder: "/work", order: 0 },
+          ],
+        });
+      }
       if (args[1] !== "save") {
         runs.push({ args, stdin: bytes });
         // A resume and a restart print the record of the first state.
@@ -331,4 +340,26 @@ test("Restart sends the profile as config.yaml has it now, and keeps a silence",
   // The runner counts the restart as status changes; the silence moves on.
   store.applySnapshot("local", snapshot({ seq: 9 }));
   expect(store.agent("local", "a1")?.silenced).toBe(true);
+});
+
+test("rename and move send the runner's set request, and GET move lists the machine's workspaces", async () => {
+  const { calls, route } = setup({});
+  expect((await route("rename", { name: "  new name " }))?.status).toBe(200);
+  expect(calls[0]?.request).toMatchObject({ type: "set", name: "new name" });
+  expect((await route("rename", { name: " " }))?.status).toBe(400);
+
+  const list = await route("move", {}, "GET");
+  expect(await list?.json()).toEqual({
+    workspaces: [
+      { id: "w1", name: "one" },
+      { id: "w2", name: "two" },
+    ],
+  });
+  expect((await route("move", { workspace: "w2" }))?.status).toBe(200);
+  expect(calls[1]?.request).toMatchObject({
+    type: "set",
+    workspace: { id: "w2", name: "two", folder: "/two" },
+  });
+  expect((await route("move", { workspace: "w9" }))?.status).toBe(404);
+  expect(calls).toHaveLength(2);
 });

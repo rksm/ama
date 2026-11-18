@@ -155,6 +155,16 @@ test("workspaces keep their order with one file per change", async () => {
   expect((await ama(["workspace", "rename", "c", "Cee"])).json().name).toBe(
     "Cee",
   );
+  // The dashboard sends a name with any text on stdin.
+  const named = await ama(
+    ["workspace", "rename", "c", "--json"],
+    JSON.stringify({ name: "it's -- C" }),
+  );
+  expect(named.json().name).toBe("it's -- C");
+  expect(
+    (await ama(["workspace", "rename", "c", "x", "--json"], "{}")).code,
+  ).toBe(2);
+  await ama(["workspace", "rename", "c", "Cee"]);
   expect((await ama(["workspace", "move", "b", "--first"])).json().order).toBe(
     -1,
   );
