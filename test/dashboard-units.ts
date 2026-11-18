@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE_HARNESS } from "../src/runner/fake.ts";
 import { unitName } from "../src/runner/units.ts";
+import type { ClosePlan } from "../src/server/actions.ts";
 import { startDashboard } from "../src/server/server.ts";
 import type { State } from "../src/server/state.ts";
 import type { AgentsJson } from "../src/view/view.ts";
@@ -34,6 +35,8 @@ const env = Object.fromEntries(
 ) as Record<string, string>;
 /** The agents that this check started, whose units it kills. */
 const started: string[] = [];
+/** The agents whose cleanup the stand-in for Codex checked. */
+const cleanupChecks: string[] = [];
 let dashboard: Awaited<ReturnType<typeof startDashboard>> | null = null;
 
 afterAll(async () => {
@@ -159,10 +162,13 @@ test("the dashboard shows a session's fake agents with their statuses, workspace
 
   const config = join(root, "config.yaml");
   // The Start dialog's profiles: the fake harness, and a program that is not there.
+  // Codex would run only for a refresh, which this check never asks for,
+  // and for a cleanup's check, which a stand-in answers. The cleanup needs
+  // the provider.
   await writeFile(
     config,
     `summaries:
-  provider: none
+  provider: codex
 default-agent: fake
 profiles:
   fake:
@@ -181,6 +187,21 @@ profiles:
     concurrency: 1,
     stateDir: join(root, "dashboard"),
     configFile: config,
+    cleanup: {
+      readTranscript: async () => ({
+        lastActivity: null,
+        excerpt: "User:\n/cleanup",
+        firstPrompt: null,
+        context: null,
+      }),
+      readRecent: async () => {
+        throw new Error("a runner's agent has no pane");
+      },
+      async classifyCleanup({ agent }) {
+        cleanupChecks.push(agent.pane_id);
+        return "CLEANUP_DONE";
+      },
+    },
   });
 
   await waitFor(
@@ -376,4 +397,30 @@ test("the Start routes start a profile's agent, also in a new workspace after th
   const { error } = await bad.json();
   expect(error).toContain(`no-such-program-${process.pid}`);
   expect(error).toContain("The end of the runner's log:");
+}, 60_000);
+
+test("Close closes an agent through its runner, and close-and-cleanup once its cleanup is done", async () => {
+  // The dialog names the agent alone: it has no tab or workspace to take along.
+  const plan = await get<ClosePlan>("api/agents/box/s2/close");
+  expect(plan).toMatchObject({
+    runner: true,
+    pane: "s2",
+    tab: null,
+    workspace: null,
+    workspaceLabel: "third",
+  });
+  expect((await post("api/agents/box/s2/close", plan)).status).toBe(200);
+  await waitFor(async () => !(await agentView("s2")), "the closed agent");
+  expect(JSON.parse(await ama(["agent", "get", "s2"])).closed).toMatchObject({
+    by: "request",
+  });
+
+  // The fake takes /cleanup as a turn that ends at once. The check after
+  // it finds the cleanup done, and the runner closes the agent.
+  const cleanup = await get<ClosePlan>("api/agents/box/s1/close");
+  expect((await post("api/agents/box/s1/cleanup", cleanup)).status).toBe(200);
+  await waitFor(async () => !(await agentView("s1")), "the cleanup's close");
+  expect(cleanupChecks).toEqual(["s1"]);
+  const s1 = JSON.parse(await ama(["agent", "get", "s1"]));
+  expect(s1).toMatchObject({ turns: 1, closed: { by: "request" } });
 }, 60_000);

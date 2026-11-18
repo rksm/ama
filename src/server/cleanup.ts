@@ -7,8 +7,9 @@
 // mean done. Each end of a turn starts a check instead: Codex reads the
 // agent's recent messages and answers CLEANUP_DONE or CLEANUP_IN_PROGRESS.
 // On CLEANUP_DONE the pane closes, if the agent did nothing during the
-// check. The pending closes live in memory only, so a restart drops them and
-// leaves their agents open.
+// check. A runner's agent closes through its runner's close request
+// instead. The pending closes live in memory only, so a restart drops them
+// and leaves their agents open.
 
 import { classifyCleanup } from "../ai/summary.ts";
 import {
@@ -17,6 +18,7 @@ import {
   type Target,
 } from "../herdr/client.ts";
 import { type ActionClient, closePlan } from "./actions.ts";
+import type { MachineClient } from "./machine.ts";
 import {
   codexOptions,
   type RefreshClient,
@@ -44,6 +46,10 @@ interface Pending {
   pane: string;
   /** The agent's summary key, for the store's mark. */
   key: string;
+  /** A runner's agent, which its runner closes. */
+  runner: boolean;
+  /** How many turns a runner's agent ended, by its record. */
+  turns: number;
   /** What the pane must still hold when it closes. */
   agent: string | null;
   session: string | null;
@@ -67,6 +73,8 @@ export class Cleaner {
     private readonly store: Store,
     private readonly actions: Pick<ActionClient, "snapshot" | "closePane">,
     private readonly client: CleanupClient = realCleanupClient,
+    /** The machine clients by target ID, for the runners' agents. */
+    private readonly machines = new Map<string, MachineClient>(),
   ) {
     this.unlisten = store.listen((change) => {
       if (change.type !== "agents") return;
@@ -87,6 +95,8 @@ export class Cleaner {
       target,
       pane: view.herdr.pane_id,
       key,
+      runner: view.herdr.runner !== undefined,
+      turns: view.herdr.runner?.turns ?? 0,
       agent: view.herdr.agent ?? null,
       session: view.herdr.agent_session?.value ?? null,
       status: view.herdr.agent_status,
@@ -126,8 +136,13 @@ export class Cleaner {
       return;
     }
     const before = p.status;
+    const turns = p.turns;
     p.status = view.herdr.agent_status;
-    if (TURN_OVER.includes(before) || !TURN_OVER.includes(p.status)) return;
+    p.turns = view.herdr.runner?.turns ?? 0;
+    // The watch looks twice a second, so it can miss a short turn's
+    // working. A runner's record counts the turns that ended instead.
+    const ended = p.runner ? p.turns > turns : !TURN_OVER.includes(before);
+    if (!ended || !TURN_OVER.includes(p.status)) return;
     if (p.check) p.again = true;
     else void this.check(p);
   }
@@ -190,9 +205,22 @@ export class Cleaner {
   /**
    * Closes the pane while it holds the same agent. Its tab and workspace go
    * with it when the cleanup left them with nothing else, as Robert agreed
-   * in the confirmation.
+   * in the confirmation. A runner's agent is its ID for life, so its runner
+   * closes it without a check.
    */
   private async close(p: Pending): Promise<void> {
+    if (p.runner) {
+      const machine = this.machines.get(p.target.id);
+      if (!machine) throw new Error("the machine has no client");
+      const answer = await machine.call(p.pane, {
+        type: "close",
+        id: crypto.randomUUID(),
+        at: Date.now(),
+      });
+      if (!answer.ok) throw new Error(`${answer.message ?? answer.error}`);
+      this.drop(`${p.target.id} ${p.pane}`);
+      return;
+    }
     const plan = closePlan(await this.actions.snapshot(p.target), p.pane, null);
     if (plan?.agent !== p.agent || plan.session !== p.session) {
       throw new Error(`pane ${p.pane} holds another agent; nothing was closed`);

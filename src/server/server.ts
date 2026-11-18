@@ -35,7 +35,7 @@ import {
   errorResponse,
   type Tailnet,
 } from "./checks.ts";
-import { Cleaner } from "./cleanup.ts";
+import { Cleaner, type CleanupClient } from "./cleanup.ts";
 import {
   ClosedList,
   closedFile,
@@ -151,6 +151,8 @@ export interface DashboardOptions {
   listSessions?: SessionLister;
   /** Asks Copilot for the prompt box's suggestions. Tests pass a stand-in, so no Copilot runs. */
   askCopilot?: CopilotAsker;
+  /** Reads an agent and asks Codex whether its cleanup is done. Tests pass a stand-in, so no Codex runs. */
+  cleanup?: CleanupClient;
 }
 
 export async function startDashboard(options: DashboardOptions) {
@@ -181,7 +183,6 @@ export async function startDashboard(options: DashboardOptions) {
   });
   // Listens before the first snapshot too, so it knows each agent's status.
   const stopAuto = startAutoSummaries(store, refresher);
-  const cleaner = new Cleaner(store, herdr);
   // Most action routes still call Herdr, until the steps S3.4 to S3.10 of
   // RUNTIME.org move them onto these clients (requests.ts).
   const machines = new Map(
@@ -190,6 +191,7 @@ export async function startDashboard(options: DashboardOptions) {
       followMachine(target, store, { retryMs: 1_000 }),
     ]),
   );
+  const cleaner = new Cleaner(store, herdr, options.cleanup, machines);
   const server = serve({
     port,
     tailnet: options.tailnet,
@@ -311,6 +313,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       store,
       targets,
       machines,
+      cleaner,
     );
   /** A start on a machine of runners, or null for the Herdr route (start.ts). */
   const start = (

@@ -108,6 +108,8 @@ export interface CloseTarget {
 
 /** The answer of GET close: the close target, and what the confirmation shows. */
 export interface ClosePlan extends CloseTarget {
+  /** A runner's agent: it has no tab or workspace that could go with it. */
+  runner?: true;
   pane: string;
   /** The agent's name in Herdr. */
   name: string | null;

@@ -3,6 +3,12 @@
 // Herdr calls of actions.ts, prompt.ts, answer.ts, and rewind.ts. RUNTIME.org, "The
 // dashboard server" and "The runner's requests", is the design.
 //
+// GET close answers what the Close dialog names. A runner's agent has no
+// tab or workspace that could go with it, so the close takes nothing but the
+// agent, and the server checks nothing more before it sends close. The
+// cleanup sends "/cleanup" as a prompt, and cleanup.ts closes the agent
+// once Codex finds the cleanup done.
+//
 // A request that changes something carries an ID and the time it was made,
 // and the runner runs it once per ID. The page makes them for a prompt and
 // a stop and keeps them for its retry, so a retry after a broken connection
@@ -12,10 +18,12 @@
 import type { Target } from "../herdr/client.ts";
 import { placeholder } from "../view/attachments.ts";
 import { canMarkUnread, isUnread } from "../view/view.ts";
-import { type AgentPath, findAgent } from "./actions.ts";
+import { type AgentPath, type ClosePlan, findAgent } from "./actions.ts";
 import { checkAction, errorResponse } from "./checks.ts";
+import type { Cleaner } from "./cleanup.ts";
 import type { MachineClient, RunnerAnswer } from "./machine.ts";
 import { promptParts, readPrompt } from "./prompt.ts";
+import { codexOptions, SUMMARIES_OFF } from "./refresh.ts";
 import type { Store } from "./state.ts";
 
 const ACTIONS = new Set([
@@ -25,6 +33,8 @@ const ACTIONS = new Set([
   "answer",
   "read",
   "unread",
+  "close",
+  "cleanup",
 ]);
 
 /**
@@ -39,10 +49,28 @@ export async function runnerRoute(
   store: Store,
   targets: Target[],
   machines: Map<string, MachineClient>,
+  cleaner: Cleaner,
 ): Promise<Response | null> {
   const found = findAgent(path, store, targets);
   const runner = found?.agent.herdr.runner;
   if (!found || !runner || !ACTIONS.has(path.action)) return null;
+  if (path.action === "close" && req.method === "GET") {
+    const { herdr, summary } = found.agent;
+    const plan: ClosePlan = {
+      runner: true,
+      agent: herdr.agent ?? null,
+      session: herdr.agent_session?.value ?? null,
+      tab: null,
+      workspace: null,
+      pane: herdr.pane_id,
+      name: herdr.name ?? null,
+      work: summary?.summary.work ?? null,
+      title: null,
+      tabLabel: herdr.name ?? null,
+      workspaceLabel: store.labels(found.target.id, herdr).workspace,
+    };
+    return Response.json(plan);
+  }
   const rejected = checkAction(req);
   if (rejected) return rejected;
   const machine = machines.get(found.target.id);
@@ -119,6 +147,23 @@ export async function runnerRoute(
         );
       }
       return call({ type: "read", turns: body.turns });
+    case "close":
+      return call({ type: "close" });
+    case "cleanup": {
+      if (!codexOptions(store)) return errorResponse(409, SUMMARIES_OFF);
+      if (!cleaner.watch(found.target, found.agent)) {
+        return errorResponse(409, `${pane} already cleans up`);
+      }
+      // Into the queue, so a running turn ends first.
+      const sent = await call({
+        type: "prompt",
+        text: "/cleanup",
+        images: [],
+        mode: "queue",
+      });
+      if (!sent.ok) cleaner.cancel(found.target.id, pane);
+      return sent;
+    }
   }
   // unread
   if (isUnread(found.agent)) return Response.json({ ok: true });

@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import type { Target } from "../herdr/client.ts";
 import { type AgentRecord, PROTO } from "../runner/record.ts";
+import type { ActionClient } from "./actions.ts";
+import { Cleaner, type CleanupClient } from "./cleanup.ts";
 import type { MachineClient, RunnerAnswer } from "./machine.ts";
 import { agentOf } from "./records.ts";
 import { runnerRoute } from "./requests.ts";
@@ -41,17 +43,23 @@ function record(fields: Partial<AgentRecord>): AgentRecord {
   };
 }
 
-/** A store with the agent, and a machine client that answers each call with `answer`. */
+/** The machine as a watch shows it, with the agent of `fields`. */
+const snapshot = (fields: Partial<AgentRecord>) => ({
+  workspaces: [{ workspace_id: "w1", label: "one", number: 1 }],
+  tabs: [{ tab_id: "a1", label: "agent a1" }],
+  agents: [agentOf(record(fields))],
+});
+
+/**
+ * A store with the agent, and a machine client that answers each call with
+ * `answer`. Each cleanup check finds the cleanup done.
+ */
 function setup(
   fields: Partial<AgentRecord>,
   answer: RunnerAnswer = { ok: true },
 ) {
   const store = new Store(7, [local]);
-  store.applySnapshot("local", {
-    workspaces: [{ workspace_id: "w1", label: "one", number: 1 }],
-    tabs: [{ tab_id: "a1", label: "agent a1" }],
-    agents: [agentOf(record(fields))],
-  });
+  store.applySnapshot("local", snapshot(fields));
   const calls: { id: string; request: Record<string, unknown> }[] = [];
   /** The files that `ama agent save` got, by their paths. */
   const saved = new Map<string, { args: string[]; bytes: unknown }>();
@@ -67,24 +75,40 @@ function setup(
     },
     stop() {},
   };
-  const route = (action: string, body: unknown = {}) =>
+  const machines = new Map([["local", machine]]);
+  const checks: CleanupClient = {
+    readTranscript: async () => ({
+      lastActivity: null,
+      excerpt: "User:\n/cleanup",
+      firstPrompt: null,
+      context: null,
+    }),
+    readRecent: async () => {
+      throw new Error("a runner's agent has no pane");
+    },
+    classifyCleanup: async () => "CLEANUP_DONE",
+  };
+  // No Herdr call may run for a runner's agent.
+  const cleaner = new Cleaner(store, {} as ActionClient, checks, machines);
+  const route = (action: string, body: unknown = {}, method = "POST") =>
     runnerRoute(
       new Request("http://127.0.0.1/", {
-        method: "POST",
+        method,
         headers: {
           host: "127.0.0.1",
           origin: "http://127.0.0.1",
           "content-type": "application/json",
         },
-        body: JSON.stringify(body),
+        body: method === "GET" ? undefined : JSON.stringify(body),
       }),
       server,
       { machine: "box", pane: "a1", action },
       store,
       [local],
-      new Map([["local", machine]]),
+      machines,
+      cleaner,
     );
-  return { calls, saved, route };
+  return { calls, saved, route, store };
 }
 
 test("read sends the page's turn count with an ID and its time", async () => {
@@ -149,8 +173,75 @@ test("other actions, and agents of Herdr, go to the Herdr routes", async () => {
     store,
     [local],
     new Map(),
+    new Cleaner(store, {} as ActionClient),
   );
   expect(herdr).toBeNull();
+});
+
+test("the Close dialog names the agent alone, and close sends close", async () => {
+  const { calls, route } = setup({});
+  const plan = await route("close", {}, "GET");
+  expect(await plan?.json()).toEqual({
+    runner: true,
+    agent: "fake",
+    session: null,
+    tab: null,
+    workspace: null,
+    pane: "a1",
+    name: "agent a1",
+    work: null,
+    title: null,
+    tabLabel: "agent a1",
+    workspaceLabel: "one",
+  });
+  // What the dialog named comes back; the agent's ID is all that counts.
+  const body = { agent: "fake", session: null, tab: null, workspace: null };
+  expect((await route("close", body))?.status).toBe(200);
+  expect(calls.map((c) => c.request)).toMatchObject([{ type: "close" }]);
+});
+
+test("close-and-cleanup queues /cleanup, and closes through the runner once the cleanup is done", async () => {
+  const { calls, route, store } = setup({});
+  expect((await route("cleanup"))?.status).toBe(200);
+  expect(calls.map((c) => c.request)).toMatchObject([
+    { type: "prompt", text: "/cleanup", images: [], mode: "queue" },
+  ]);
+  expect(store.agent("local", "a1")?.cleanup).toEqual({
+    checking: false,
+    error: null,
+  });
+  // A second cleanup of the same agent is refused.
+  expect((await route("cleanup"))?.status).toBe(409);
+
+  // The turn ends, the check finds the cleanup done, and the runner closes.
+  // The view can miss a short turn's working: the turn count tells.
+  store.applySnapshot(
+    "local",
+    snapshot({ activity: "idle", turns: 1, seq: 2 }),
+  );
+  await Bun.sleep(1);
+  expect(calls.map((c) => c.request)).toMatchObject([
+    { type: "prompt" },
+    { type: "close" },
+  ]);
+  expect(store.agent("local", "a1")?.cleanup).toBeNull();
+});
+
+test("a cleanup that the runner refuses leaves the agent open, and needs the summaries", async () => {
+  const refused = setup({}, { ok: false, error: "closed", message: "gone" });
+  expect((await refused.route("cleanup"))?.status).toBe(409);
+  expect(refused.store.agent("local", "a1")?.cleanup).toBeNull();
+
+  const off = setup({});
+  off.store.setConfig(
+    {
+      ...off.store.getConfig(),
+      summaries: { ...off.store.getConfig().summaries, provider: "none" },
+    },
+    null,
+  );
+  expect((await off.route("cleanup"))?.status).toBe(409);
+  expect(off.calls).toEqual([]);
 });
 
 test("a prompt saves its files on the machine, and sends their paths with the page's ID", async () => {
