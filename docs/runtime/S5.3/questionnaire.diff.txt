@@ -1,0 +1,74 @@
+--- a/questionnaire.ts
++++ b/questionnaire.ts
+@@ -3,9 +3,10 @@
+  *
+  * Single question: simple options list
+  * Multiple questions: tab bar navigation between questions
++ * Without Pi's terminal, as in RPC mode: one select dialog per question
+  */
+ 
+-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
++import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+ import {
+ 	Editor,
+ 	type EditorTheme,
+@@ -81,6 +82,38 @@
+ 	};
+ }
+ 
++const OTHER = "Type something.";
++
++/**
++ * Asks each question with a select dialog, and its "Type something." row with
++ * an input dialog. An RPC host, such as all-my-agents, shows these dialogs in
++ * its own form. A dialog without an answer cancels the questionnaire.
++ */
++async function askWithDialogs(
++	questions: Question[],
++	ui: ExtensionContext["ui"],
++	signal: AbortSignal | undefined,
++): Promise<QuestionnaireResult> {
++	const answers: Answer[] = [];
++	for (const q of questions) {
++		const rows = q.options.map((o, i) => `${i + 1}. ${o.label}${o.description ? ` (${o.description})` : ""}`);
++		if (q.allowOther) rows.push(OTHER);
++		const picked = await ui.select(q.prompt, rows, { signal });
++		const index = picked === undefined ? -1 : rows.indexOf(picked);
++		if (index < 0) return { questions, answers, cancelled: true };
++		if (index < q.options.length) {
++			const o = q.options[index];
++			answers.push({ id: q.id, value: o.value, label: o.label, wasCustom: false, index: index + 1 });
++			continue;
++		}
++		const text = await ui.input(q.prompt, "Your answer", { signal });
++		if (text === undefined) return { questions, answers, cancelled: true };
++		const trimmed = text.trim() || "(no response)";
++		answers.push({ id: q.id, value: trimmed, label: trimmed, wasCustom: true });
++	}
++	return { questions, answers, cancelled: false };
++}
++
+ export default function questionnaire(pi: ExtensionAPI) {
+ 	pi.registerTool({
+ 		name: "questionnaire",
+@@ -89,8 +122,8 @@
+ 			"Ask the user one or more questions. Use for clarifying requirements, getting preferences, or confirming decisions. For single questions, shows a simple option list. For multiple questions, shows a tab-based interface.",
+ 		parameters: QuestionnaireParams,
+ 
+-		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+-			if (ctx.mode !== "tui") {
++		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
++			if (!ctx.hasUI) {
+ 				return errorResult("Error: UI not available (running in non-interactive mode)");
+ 			}
+ 			if (params.questions.length === 0) {
+@@ -107,7 +140,8 @@
+ 			const isMulti = questions.length > 1;
+ 			const totalTabs = questions.length + 1; // questions + Submit
+ 
+-			const result = await ctx.ui.custom<QuestionnaireResult>((tui, theme, _kb, done) => {
++			// custom() needs Pi's terminal. In RPC mode it returns nothing.
++			const result = ctx.mode !== "tui" ? await askWithDialogs(questions, ctx.ui, signal) : await ctx.ui.custom<QuestionnaireResult>((tui, theme, _kb, done) => {
+ 				// State
+ 				let currentTab = 0;
+ 				let optionIndex = 0;

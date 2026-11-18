@@ -1,0 +1,38 @@
+#+TITLE: S5.3: the questionnaire without Pi's terminal
+#+DATE: [2026-11-18 Wed]
+
+* What changed
+
+Robert's questionnaire extension is Pi's example =questionnaire.ts=. =/etc/nixos/shared/home/pi.nix= installs it from the Pi package. It refuses every mode but the terminal, so an agent under the runner (~pi --mode rpc~) could not ask with it.
+
+The new version is =S5.3/questionnaire.ts.txt=. The diff against the installed file is =S5.3/questionnaire.diff.txt=, 74 lines. It changes three things:
+
+1. The guard checks ~ctx.hasUI~ instead of ~ctx.mode !== "tui"~. So the terminal and RPC mode pass, and the print and JSON modes still get "UI not available".
+2. Outside the terminal, the new function ~askWithDialogs~ asks each question with ~ctx.ui.select~. Its rows are ~1. Label (description)~, and ~Type something.~ when the question allows another answer. That row leads to ~ctx.ui.input~. A dialog without an answer cancels the whole questionnaire. The tool's abort signal ends an open dialog.
+3. In the terminal, the extension draws its widget with ~custom()~ as before. The tool's result text keeps its format: ~Q1: user wrote: mango~ and ~Q2: user selected: 2. large~.
+
+The runner's Pi adapter turns each ~select~ into a choice request and each ~input~ into a form request. So the page's form shows one question at a time, and its answer goes back to the extension.
+
+* How I tested it
+
+Pi 1.5.2, in a scratch agent folder =/tmp/ama-exp/pi/agent= (copies of =auth.json= and =models-store.json=, a short =settings.json= without packages, and the new file in =extensions/=), in a scratch git folder, with the model ~openrouter/z-ai/glm-5.3-flash~.
+
+- Terminal :: Pi's terminal in a private tmux server. Two questions, answered with keys: "Type something." with "mango", then "large". The tab bar, the "Ready to submit" page, and the tool's result looked as before. The result was ~Q1: user wrote: mango\nQ2: user selected: 2. large~.
+- RPC mode :: a small driver over ~pi --mode rpc~. The questions came as ~select~ ~{"title":"Pick a fruit","options":["1. Apple","2. Pear","Type something."]}~, then ~input~, then ~select~ for the size. The model's reply was the tool's result text. A ~cancelled: true~ answer, and an ~abort~ while a dialog waited, each gave "User cancelled the questionnaire". The abort's run settled with ~aborted: true~.
+- The adapter :: an agent under the runner as a real unit (~ama agent start~), answered with ~ama agent answer~: ~3~ (Type something.), ~mango~, ~2~. The record held one request at a time: a choice, a form, a choice. The model got the answers and replied with them. The recorded lines are the adapter test's fixture =src/runner/fixtures/pi/questionnaire.jsonl=.
+
+* What Robert has to do to install it
+
+The new file no longer comes from the Pi package, so it does not follow Pi's example when Pi updates.
+
+1. Copy =docs/runtime/S5.3/questionnaire.ts.txt= to =/etc/nixos/shared/home/pi-extensions/questionnaire.ts=.
+2. In =/etc/nixos/shared/home/pi.nix=, change the source of the questionnaire to that file:
+
+#+BEGIN_EXAMPLE
+  home.file."${lib.removePrefix "${config.home.homeDirectory}/" piAgentDir}/extensions/questionnaire.ts".source =
+    ./pi-extensions/questionnaire.ts;
+#+END_EXAMPLE
+
+3. [@3] Switch the machines that run Pi agents, as for any change in =/etc/nixos=.
+
+Running Pi agents load the new file only after a restart.

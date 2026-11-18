@@ -385,7 +385,9 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
         message: `/ama-rewind ${promptId}`,
       });
       if (rewindError) throw new Error(`Pi refused the rewind: ${rewindError}`);
-      // lessismore: without the extension, Pi has sent the command's text to the model as a prompt by now. Revisit when a Pi update breaks the extension.
+      // Pi 1.5.2 ends with code 1 when an extension of -e fails to load, so
+      // the start fails, and an agent always has the command (S5.4).
+      // lessismore: a Pi that started without the command has sent its text to the model as a prompt by now. Revisit when Pi starts on after a failed load.
       if (result.disposition !== "handled") {
         throw new Error("Pi has no /ama-rewind: its extension did not load");
       }
@@ -414,12 +416,21 @@ function piArgs(
   if (effort) args.push("--thinking", effort);
   if (!from) return [...args, "--session-id", crypto.randomUUID()];
   const { kind, value } = from.conversation;
-  // Pi starts a new, empty session at a path that does not exist (E4).
-  if (kind !== "path" || !isAbsolute(value) || !existsSync(value)) {
+  if (kind === "path" && isAbsolute(value) && existsSync(value)) {
+    // --fork copies the whole session into a new file at once.
+    return [...args, from.fork ? "--fork" : "--session", value];
+  }
+  // Pi writes a session's file only with its first prompt (E7), so an agent
+  // that got none has no file. Its resume starts the session again under the
+  // file name's ID, in a file with a new time. --session with the missing
+  // path would start a session under another ID (S5.4).
+  const id = from.fork
+    ? undefined
+    : /_([0-9a-f-]{36})\.jsonl$/.exec(value)?.[1];
+  if (kind !== "path" || !id) {
     throw new Error(`the Pi session file ${value} is not there`);
   }
-  // --fork copies the whole session into a new file at once.
-  return [...args, from.fork ? "--fork" : "--session", value];
+  return [...args, "--session-id", id];
 }
 
 /** An image file as Pi's image content. */

@@ -8,20 +8,41 @@ import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  type CanUseTool,
   type EffortLevel,
   type PermissionMode,
+  type PermissionResult,
+  type PermissionUpdate,
   query,
   type SDKMessage,
   type SDKUserMessage,
   type SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
+import { pendingQuestion } from "../conversation/question.ts";
+import type { Answer } from "../server/answer.ts";
 import type {
   Adapter,
   AdapterEvent,
   AdapterOptions,
+  HarnessRequest,
   Prompt,
+  Settings,
 } from "./adapter.ts";
-import type { Conversation } from "./record.ts";
+import type { Conversation, RequestQuestion } from "./record.ts";
+
+/** The permission modes of a Claude agent, which are the SDK's. */
+export const CLAUDE_MODES = [
+  "default",
+  "acceptEdits",
+  "plan",
+  "auto",
+  "dontAsk",
+  "bypassPermissions",
+] as const satisfies readonly PermissionMode[];
+
+/** The mode that asks nothing, which a new agent gets by default. */
+export const CLAUDE_MODE_ASKS_NOTHING =
+  "bypassPermissions" satisfies PermissionMode;
 
 export async function startClaude(options: AdapterOptions): Promise<Adapter> {
   const { from, env, log } = options;
@@ -131,6 +152,93 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     return child;
   }
 
+  /** The requests that wait on Robert, by the tool call's ID, with what answers each. */
+  const waiting = new Map<string, (answers: Answer[] | "chat") => void>();
+  /**
+   * The text of a deny with a reason. It goes in as the next prompt once the
+   * turn that the deny stopped has ended, and the turn goes on with it, since
+   * Claude ignores an instruction in a deny's message (E2).
+   */
+  let reason: string | null = null;
+  const canUseTool: CanUseTool = (tool, input, context) =>
+    new Promise((resolve) => {
+      const id = context.toolUseID;
+      const asked = askOf(tool, input, context);
+      if (!asked) {
+        onEvent({
+          type: "note",
+          text: `declined Claude's ${tool} call, whose input no form shows`,
+        });
+        resolve({ behavior: "deny", message: "The user cannot see this." });
+        return;
+      }
+      // An interrupt aborts the signal, and Claude can take a request back
+      // too. A late answer then does nothing (E2).
+      const gone = () => {
+        if (!waiting.delete(id)) return;
+        onEvent({ type: "request-gone", harnessId: id });
+        resolve(STOP);
+      };
+      if (context.signal.aborted) return resolve(STOP);
+      context.signal.addEventListener("abort", gone, { once: true });
+      waiting.set(id, (answers) => {
+        const reply = asked.reply(answers);
+        reason = reply.next ?? null;
+        resolve(reply.result);
+      });
+      onEvent({
+        type: "request",
+        request: {
+          kind: asked.kind,
+          harnessId: id,
+          question: asked.question,
+          endsAt: null,
+        },
+      });
+    });
+
+  /** The settings as Claude last named them, so that only a change goes to the record. */
+  const known: Settings = {
+    model: options.model,
+    effort: options.effort,
+    permissionMode: options.permissionMode,
+  };
+  function report(settings: Settings) {
+    const changed = Object.fromEntries(
+      Object.entries(settings).filter(
+        ([key, value]) => value && value !== known[key as keyof Settings],
+      ),
+    );
+    if (Object.keys(changed).length === 0) return;
+    Object.assign(known, changed);
+    onEvent({ type: "settings", settings: changed });
+  }
+  /**
+   * Reads the context and the effort after a turn. Claude names neither in
+   * a message, and a prompt such as /effort changes the effort (E9).
+   */
+  async function readState() {
+    try {
+      const [usage, settings] = await Promise.all([
+        q.getContextUsage({ detail: "summary" }),
+        // Not in the SDK's typings (E1).
+        (
+          q as unknown as { getSettings(): Promise<{ applied?: Settings }> }
+        ).getSettings(),
+      ]);
+      if (Number.isFinite(usage.totalTokens + usage.maxTokens)) {
+        onEvent({
+          type: "context",
+          tokens: usage.totalTokens,
+          window: usage.maxTokens,
+        });
+      }
+      report({ effort: settings.applied?.effort });
+    } catch (err) {
+      log(`cannot read Claude's state: ${errorText(err)}`);
+    }
+  }
+
   const q = query({
     prompt: prompts(),
     options: {
@@ -152,12 +260,10 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       // For the rewind with the files (E9).
       enableFileCheckpointing: true,
       // Without it Claude has no AskUserQuestion and no plan mode (E2).
-      // lessismore: allows every call that reaches it. Revisit in S2.3,
-      // which turns the calls into requests.
-      canUseTool: async (tool, input) => {
-        log(`allowed ${tool} without asking`);
-        return { behavior: "allow", updatedInput: input };
-      },
+      canUseTool,
+      // lessismore: no onElicitation, so the SDK declines an MCP form by
+      // itself, and the record does not say so. Revisit in S6.4, which
+      // makes the forms.
       ...(from === null
         ? { sessionId: current }
         : from.fork
@@ -188,10 +294,19 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     switch (message.type) {
       case "system":
         // Each turn starts with an init, also one that a task notification
-        // starts without a prompt (E3).
+        // starts without a prompt (E3). It names the model and the mode.
         if (message.subtype === "init") {
           working = true;
           onEvent({ type: "activity", activity: "working" });
+          report({
+            model: message.model,
+            permissionMode: message.permissionMode,
+          });
+        }
+        // A status names the mode after each change, also one that Claude
+        // makes itself, as after a plan (E2, E9).
+        if (message.subtype === "status") {
+          report({ permissionMode: message.permissionMode });
         }
         return;
       case "assistant":
@@ -219,9 +334,20 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
         return;
       }
       case "result":
-        working = false;
         calls.clear();
+        if (reason !== null) {
+          // The turn goes on with the reason, so the runner sends no
+          // queued prompt before it.
+          const text = reason;
+          reason = null;
+          send({ text, images: [] }).catch((err) =>
+            log(`cannot send the reason of a deny: ${errorText(err)}`),
+          );
+          return;
+        }
+        working = false;
         onEvent({ type: "turn-end" });
+        void readState();
         return;
     }
   }
@@ -231,7 +357,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     try {
       for await (const message of q) onMessage(message);
     } catch (err) {
-      log(`claude: ${err instanceof Error ? err.message : String(err)}`);
+      log(`claude: ${errorText(err)}`);
     }
     q.close();
     endPrompts();
@@ -257,13 +383,31 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     interrupt: async () => {
       await q.interrupt();
     },
-    // lessismore: no request reaches the record before S2.3.
-    answer: async () => {
-      throw new Error("the Claude adapter answers no request yet");
+    answer: async (harnessId, answers) => {
+      const reply = waiting.get(harnessId);
+      if (!reply) throw new Error(`Claude no longer waits on ${harnessId}`);
+      waiting.delete(harnessId);
+      reply(answers);
     },
-    // lessismore: the switches come with S2.4.
-    set: async () => {
-      throw new Error("the Claude adapter switches no setting yet");
+    // Each takes effect at Claude's next model request, also in a turn (E9).
+    set: async (settings) => {
+      const { model, effort, permissionMode } = settings;
+      if (
+        permissionMode !== undefined &&
+        !CLAUDE_MODES.some((mode) => mode === permissionMode)
+      ) {
+        throw new Error(`Claude has no permission mode ${permissionMode}`);
+      }
+      if (model !== undefined) await q.setModel(model ?? undefined);
+      if (effort !== undefined) {
+        await q.applyFlagSettings({
+          effortLevel: effort as EffortLevel | null,
+        });
+      }
+      if (permissionMode !== undefined) {
+        await q.setPermissionMode(permissionMode as PermissionMode);
+      }
+      Object.assign(known, settings);
     },
     // lessismore: the rewind comes with S2.5.
     rewind: async () => {
@@ -318,4 +462,198 @@ function title(input: unknown): string {
   const text =
     fields.description ?? fields.command ?? fields.file_path ?? fields.pattern;
   return typeof text === "string" ? text : "";
+}
+
+const errorText = (err: unknown) =>
+  err instanceof Error ? err.message : String(err);
+
+/**
+ * A canUseTool call as a request: its kind, its question for the page's
+ * form, and what an answer gives Claude. `next` is a text that goes in as
+ * the next prompt.
+ */
+interface Asked {
+  kind: HarnessRequest["kind"];
+  question: RequestQuestion;
+  reply: (answers: Answer[] | "chat") => {
+    result: PermissionResult;
+    next?: string;
+  };
+}
+
+/** Ends the turn, as the terminal's "No" does (E2). */
+const STOP: PermissionResult = {
+  behavior: "deny",
+  message: "",
+  interrupt: true,
+};
+
+/** The request of a call, or null for a question that no form shows. */
+function askOf(
+  tool: string,
+  input: Record<string, unknown>,
+  context: Parameters<CanUseTool>[2],
+): Asked | null {
+  const id = context.toolUseID;
+  type Allow = Extract<PermissionResult, { behavior: "allow" }>;
+  const allow = (more: Partial<Allow> = {}): Allow => ({
+    behavior: "allow",
+    updatedInput: input,
+    ...more,
+  });
+  if (tool === "AskUserQuestion") {
+    // The page's form reads the question as it reads it from a transcript.
+    const question = pendingQuestion("claude", [
+      {
+        kind: "call",
+        id,
+        tool,
+        title: "",
+        input: JSON.stringify(input),
+        time: null,
+      },
+    ]);
+    if (!question) return null;
+    return {
+      kind: "choice",
+      question,
+      reply: (answers) => {
+        if (answers === "chat") {
+          // Claude then asks in its reply and ends the turn (E2).
+          const annotations = Object.fromEntries(
+            question.questions.map((q) => [
+              q.question,
+              { unanswered: "replied_in_chat" },
+            ]),
+          );
+          return {
+            result: allow({
+              updatedInput: { ...input, answers: {}, annotations },
+            }),
+          };
+        }
+        // Keyed by the question's text, with the picks of a multi-select
+        // question joined by commas.
+        const texts = Object.fromEntries(
+          question.questions.map((q, i) => {
+            const { picks = [], text = "" } = answers[i] ?? {};
+            const labels = picks.map((p) => q.options[p]?.label);
+            return [q.question, [...labels, text].filter(Boolean).join(", ")];
+          }),
+        );
+        return {
+          result: allow({ updatedInput: { ...input, answers: texts } }),
+        };
+      },
+    };
+  }
+  if (tool === "ExitPlanMode") {
+    // Claude fills in the plan from its file (E2). The plain "Yes" goes
+    // back to the mode from before the plan.
+    const plan = typeof input.plan === "string" ? input.plan : "";
+    const goOn = (mode: PermissionMode) =>
+      allow({
+        updatedPermissions: [{ type: "setMode", mode, destination: "session" }],
+      });
+    return choices(id, "plan", tool, "Plan", plan, [
+      {
+        label: "Yes",
+        description: "Go on in the mode from before the plan.",
+        result: allow(),
+      },
+      {
+        label: "Yes, and bypass permissions",
+        description: "Ask nothing.",
+        result: goOn("bypassPermissions"),
+      },
+      {
+        label: "Yes, and auto-accept edits",
+        description: "Ask before commands.",
+        result: goOn("acceptEdits"),
+      },
+      {
+        label: "Yes, and approve each edit",
+        description: "Ask before edits and commands.",
+        result: goOn("default"),
+      },
+      {
+        label: "No, keep planning",
+        description: "A text says what to change.",
+        result: STOP,
+      },
+    ]);
+  }
+  // A remembered rule lasts for the process only: the other destinations
+  // write into the settings of Robert's project (E2).
+  const remember: PermissionUpdate[] = (context.suggestions ?? []).map((s) => ({
+    ...s,
+    destination: "session",
+  }));
+  const what =
+    context.title ?? context.description ?? `Claude wants to use ${tool}.`;
+  const detail =
+    typeof input.command === "string"
+      ? input.command
+      : JSON.stringify(input, null, 2);
+  return choices(
+    id,
+    "permission",
+    tool,
+    context.displayName ?? tool,
+    `${what}\n\n${detail}`,
+    [
+      { label: "Allow", description: "", result: allow() },
+      ...(remember.length > 0
+        ? [
+            {
+              label: "Allow for this session",
+              description: "Ask no more for such calls while the agent runs.",
+              result: allow({ updatedPermissions: remember }),
+            },
+          ]
+        : []),
+      { label: "Deny", description: "A text says why.", result: STOP },
+    ],
+  );
+}
+
+/**
+ * A request of one question whose options each give Claude a result. A
+ * text answer stops the turn and goes in as the next prompt.
+ */
+function choices(
+  id: string,
+  kind: HarnessRequest["kind"],
+  tool: string,
+  header: string,
+  text: string,
+  options: { label: string; description: string; result: PermissionResult }[],
+): Asked {
+  return {
+    kind,
+    question: {
+      agent: "claude",
+      tool,
+      callId: id,
+      questions: [
+        {
+          id: tool,
+          header,
+          question: text,
+          options: options.map(({ label, description }) => ({
+            label,
+            description,
+            preview: "",
+          })),
+          multiSelect: false,
+          other: true,
+        },
+      ],
+    },
+    reply: (answers) => {
+      const answer = answers === "chat" ? undefined : answers[0];
+      if (answer?.text) return { result: STOP, next: answer.text };
+      return { result: options[answer?.picks[0] ?? -1]?.result ?? STOP };
+    },
+  };
 }
