@@ -393,6 +393,34 @@ test("each kind of request reaches the record and leaves it", async () => {
   }
 });
 
+test("an answer to a form fills its required fields with values of their types", async () => {
+  const { agent } = await idleAgent();
+  await call(agent, { type: "prompt", text: "ask form" });
+  const asking = await until(agent, (r) => r.requests.length === 1);
+  const request = asking.requests[0]?.id;
+  const none = { picks: [], text: "" };
+  // The fake's form: name and count are required, count is a number.
+  const answer = (count: string) =>
+    call(agent, {
+      type: "answer",
+      request,
+      answers: [
+        { picks: [], text: "Robert" },
+        { picks: [], text: count },
+        none,
+        none,
+        none,
+      ],
+    });
+  expect(await answer("")).toMatchObject({ ok: false, error: "bad_request" });
+  expect(await answer("two")).toMatchObject({
+    ok: false,
+    error: "bad_request",
+  });
+  expect(await answer("2")).toEqual({ ok: true });
+  await until(agent, (r) => r.requests.length === 0);
+});
+
 /**
  * The start parameters of an agent on recorded Codex connections, one for
  * each start of Codex.

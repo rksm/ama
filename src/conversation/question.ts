@@ -44,6 +44,33 @@ export interface Question {
   other: boolean;
   /** Codex only: the free-text answer is a secret, which the form hides. */
   secret?: boolean;
+  /** A field of an MCP form, which an answer may leave empty when it is optional. */
+  field?: Field;
+  /** A link that the question asks Robert to open, as an MCP form names one. */
+  url?: string;
+}
+
+/**
+ * A field's type. A text or a number is the free-text answer, a yes or no
+ * and a choice are options.
+ */
+export interface Field {
+  type: "text" | "number" | "boolean" | "choice";
+  required: boolean;
+}
+
+/** Why an answer does not fit a field, or null when it fits. */
+export function fieldError(
+  field: Field,
+  answer: { picks: number[]; text: string },
+): string | null {
+  if (answer.picks.length === 0 && answer.text.trim() === "") {
+    return field.required ? "This field needs an answer." : null;
+  }
+  if (field.type === "number" && !Number.isFinite(Number(answer.text))) {
+    return "Type a number.";
+  }
+  return null;
 }
 
 type Fields = Record<string, unknown>;

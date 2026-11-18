@@ -10,6 +10,7 @@ import type {
   Prompt,
 } from "./adapter.ts";
 import { lines } from "./lines.ts";
+import { type FormQuestions, formQuestions, type McpForm } from "./mcp-form.ts";
 
 /** The path of the fake harness, for a profile that runs it with Bun. */
 export const FAKE_HARNESS = new URL("fake-harness.ts", import.meta.url)
@@ -158,6 +159,33 @@ const question = (id: string, text: string, options: string[]): Question => ({
   other: true,
 });
 
+/** An MCP form with a field of each type. */
+const CAKE: McpForm = {
+  message: "Order a cake.",
+  requestedSchema: {
+    type: "object",
+    properties: {
+      name: { type: "string", title: "Name", description: "Your name" },
+      count: { type: "integer", title: "Count", description: "How many?" },
+      candles: { type: "boolean", title: "Candles" },
+      flavor: {
+        type: "string",
+        title: "Flavor",
+        oneOf: [
+          { const: "choc", title: "Chocolate" },
+          { const: "lemon", title: "Lemon" },
+        ],
+      },
+      toppings: {
+        type: "array",
+        title: "Toppings",
+        items: { type: "string", enum: ["nuts", "cream"] },
+      },
+    },
+    required: ["name", "count"],
+  },
+};
+
 /** The questions of each kind of request, in the shapes that the real adapters make. */
 const QUESTIONS: Record<HarnessRequest["kind"], Question[]> = {
   choice: [question("Color", "Which color?", ["Red", "Blue"])],
@@ -177,5 +205,5 @@ const QUESTIONS: Record<HarnessRequest["kind"], Question[]> = {
       ["Yes", "No"],
     ),
   ],
-  form: [question("name", "Your name", []), question("count", "How many?", [])],
+  form: (formQuestions(CAKE) as FormQuestions).questions,
 };
