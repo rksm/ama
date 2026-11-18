@@ -8,7 +8,11 @@ import type { AgentRecord, Conversation } from "../runner/record.ts";
 import type { ActionClient } from "./actions.ts";
 import { Cleaner, type CleanupClient } from "./cleanup.ts";
 import { record } from "./fixtures/record.ts";
-import type { MachineClient, RunnerAnswer } from "./machine.ts";
+import {
+  type MachineClient,
+  type RunnerAnswer,
+  Unreachable,
+} from "./machine.ts";
 import type { ModelChoice } from "./programs.ts";
 import { agentOf } from "./records.ts";
 import { runnerRoute } from "./requests.ts";
@@ -32,7 +36,9 @@ const snapshot = (fields: Partial<AgentRecord>) => ({
  */
 function setup(
   fields: Partial<AgentRecord>,
-  answer: RunnerAnswer | Error | Record<string, RunnerAnswer> = { ok: true },
+  answer: RunnerAnswer | Error | Record<string, RunnerAnswer | Error> = {
+    ok: true,
+  },
   /** What the transcript holds at each offset. */
   lines: Map<number, Entry[]> = new Map(),
   /** The conversations that the resume list finds. */
@@ -50,8 +56,11 @@ function setup(
       calls.push({ id, request });
       if (answer instanceof Error) throw answer;
       if (typeof answer.ok === "boolean") return answer as RunnerAnswer;
-      const answers = answer as Record<string, RunnerAnswer>;
-      return answers[request.type as string] ?? { ok: true };
+      const given = (answer as Record<string, RunnerAnswer | Error>)[
+        request.type as string
+      ];
+      if (given instanceof Error) throw given;
+      return given ?? { ok: true };
     },
     async run(args, bytes) {
       if (args[1] === "list") {
@@ -350,11 +359,26 @@ test("a runner that is too old for a request, or does not answer, gets the row's
   old.store.applySnapshot("local", snapshot({ run: { ...run, pid: 8 } }));
   expect(old.store.agent("local", "a1")?.restart).toBeNull();
 
-  const hung = setup({ run }, new Error("ama agent call ended with 124"));
+  const hung = setup(
+    { run, turns: 1, readTurns: 1 },
+    { read: new Error("ama agent call ended with 124") },
+  );
   expect((await hung.route("read", { turns: 0 }))?.status).toBe(502);
   expect(hung.store.agent("local", "a1")?.restart).toBe(
     "Its runner did not answer.",
   );
+  // The next answer shows that the runner lives, so the offer goes.
+  expect((await hung.route("unread"))?.status).toBe(200);
+  expect(hung.store.agent("local", "a1")?.restart).toBeNull();
+});
+
+test("a machine that SSH cannot reach makes no offer of Restart", async () => {
+  const run = { pid: 7, version: "/nix/store/old", startedAt: 1, bootId: "b" };
+  const offline = setup({ run }, new Unreachable("ssh: connect timed out"));
+  const res = await offline.route("read", { turns: 0 });
+  expect(res?.status).toBe(502);
+  expect((await res?.json())?.error).not.toContain("Restart");
+  expect(offline.store.agent("local", "a1")?.restart).toBeNull();
 });
 
 test("Restart sends the profile as config.yaml has it now, and keeps a silence", async () => {

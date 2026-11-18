@@ -63,7 +63,11 @@ import { checkAction, errorResponse } from "./checks.ts";
 import type { Cleaner } from "./cleanup.ts";
 import type { ConversationReader } from "./conversation.ts";
 import { readEdit } from "./edit-block.ts";
-import type { MachineClient, RunnerAnswer } from "./machine.ts";
+import {
+  type MachineClient,
+  type RunnerAnswer,
+  Unreachable,
+} from "./machine.ts";
 import { pickedModel, switchable } from "./models.ts";
 import type { ProgramAsker } from "./programs.ts";
 import { promptParts, readPrompt } from "./prompt.ts";
@@ -449,13 +453,15 @@ export async function runnerRoute(
  * Sends the request, with an ID and its time unless it has them, and
  * answers with the runner's answer: 400 for a bad request, 409 for another
  * refusal, and 502 when the machine did not answer. A runner that is too
- * old for the request, or that did not answer, gets `offerRestart`'s offer.
+ * old for the request, or that did not answer, gets `offerRestart`'s offer,
+ * and a good answer takes it back with null. A machine that SSH cannot
+ * reach shows as offline, and a restart would not help.
  */
 async function callRunner(
   machine: MachineClient,
   id: string,
   request: Record<string, unknown>,
-  offerRestart: (reason: string) => void,
+  offerRestart: (reason: string | null) => void,
 ): Promise<Response> {
   let answer: RunnerAnswer;
   try {
@@ -465,10 +471,14 @@ async function callRunner(
       ...request,
     });
   } catch (err) {
+    if (err instanceof Unreachable) return errorResponse(502, message(err));
     offerRestart("Its runner did not answer.");
     return errorResponse(502, `${message(err)}\n\n${RESTART_HINT}`);
   }
-  if (answer.ok) return Response.json(answer);
+  if (answer.ok) {
+    offerRestart(null);
+    return Response.json(answer);
+  }
   if (answer.error === "unknown_request") {
     offerRestart("Its runner is too old for an action.");
     return errorResponse(

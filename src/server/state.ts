@@ -512,14 +512,20 @@ export class Store {
   }
 
   /**
-   * Offers Restart on the row of the runner's agent, for its runner of now.
-   * A runner of another process, as after any restart, has no offer.
+   * Offers Restart on the row of the runner's agent, for its runner of now,
+   * or takes the offer back with null. A runner of another process, as
+   * after any restart, has no offer.
    */
-  offerRestart(targetId: string, agent: HerdrAgent, reason: string): void {
+  offerRestart(
+    targetId: string,
+    agent: HerdrAgent,
+    reason: string | null,
+  ): void {
     const pid = agent.runner?.run?.pid;
     if (pid === undefined) return;
     const key = summaryKey(targetId, agent);
-    this.restarts.set(key, { reason, pid });
+    if (reason !== null) this.restarts.set(key, { reason, pid });
+    else if (!this.restarts.delete(key)) return;
     this.rebuild(key);
   }
 

@@ -38,6 +38,9 @@ export interface MachineClient {
   stop(): void;
 }
 
+/** SSH could not reach the machine, so no runner got the request. */
+export class Unreachable extends Error {}
+
 export interface MachineOptions {
   /** The first wait before the watch connects again. It doubles with each failure, up to MAX_RETRY_MS. */
   retryMs: number;
@@ -46,6 +49,8 @@ export interface MachineOptions {
 const MAX_RETRY_MS = 60_000;
 /** A runner answers when it took the request, so a call that takes longer hangs. */
 const CALL_TIMEOUT_MS = 30_000;
+/** A switch and a rewind answer once the harness runs again, as a start does. */
+const SLOW_REQUESTS = ["switch", "rewind"];
 /** `ama agent start` waits up to 120 s for direnv and the harness (commands.ts). */
 const RUN_TIMEOUT_MS = 150_000;
 
@@ -163,15 +168,20 @@ export function connectMachine(
         target,
         ["agent", "call", id],
         JSON.stringify(request),
-        CALL_TIMEOUT_MS,
+        SLOW_REQUESTS.includes(request.type as string)
+          ? RUN_TIMEOUT_MS
+          : CALL_TIMEOUT_MS,
       );
       let answer: unknown;
       try {
         answer = JSON.parse(stdout);
       } catch {
-        throw new Error(
-          stderr.trim() || `ama agent call ended with the code ${code}`,
-        );
+        const why =
+          stderr.trim() || `ama agent call ended with the code ${code}`;
+        // ssh ends with 255 when it cannot reach the machine; ama never does.
+        throw target.ssh && code === 255
+          ? new Unreachable(why)
+          : new Error(why);
       }
       const runnerAnswer = answer as RunnerAnswer;
       if (runnerAnswer.error === "not_open") refresh();

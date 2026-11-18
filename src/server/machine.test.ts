@@ -22,6 +22,7 @@ import {
   connectMachine,
   type MachineClient,
   type MachineEvent,
+  Unreachable,
 } from "./machine.ts";
 
 const MAIN = new URL("../main.ts", import.meta.url).pathname;
@@ -214,6 +215,19 @@ test("a call passes the page's request on, and a refusing socket brings a fresh 
   expect(events[fresh]).toMatchObject({ agents: [] });
   // A refresh is no break.
   expect(events.some((e) => e.type === "offline")).toBe(false);
+});
+
+test("a call that SSH could not bring to the machine throws Unreachable, and one that ama failed does not", async () => {
+  // ssh ends with 255 when it cannot reach the machine.
+  const offline = await machine('echo "ssh: connect timed out" >&2; exit 255');
+  const call = follow(offline).client.call("a1", { type: "read", turns: 0 });
+  await expect(call).rejects.toBeInstanceOf(Unreachable);
+  await expect(call).rejects.toThrow("ssh: connect timed out");
+
+  const broken = await machine('echo "the agent a1 closed" >&2; exit 1');
+  const failed = follow(broken).client.call("a1", { type: "read", turns: 0 });
+  await expect(failed).rejects.toThrow("the agent a1 closed");
+  await expect(failed).rejects.not.toBeInstanceOf(Unreachable);
 });
 
 test("a machine that cannot run the watch shows why, and the client tries again", async () => {
