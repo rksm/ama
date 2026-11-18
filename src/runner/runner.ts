@@ -37,6 +37,9 @@ import {
   type Conversation,
   type Harness,
   isConversation,
+  isObject,
+  isTextList,
+  isWorkspaceRef,
   PROTO,
   type Profile,
   type QueuedPrompt,
@@ -630,7 +633,7 @@ export async function startRunner(
         if ("name" in r && (typeof r.name !== "string" || !r.name)) {
           return refuse("bad_request", "the name is empty");
         }
-        if ("workspace" in r && !isWorkspace(r.workspace)) {
+        if ("workspace" in r && !isWorkspaceRef(r.workspace)) {
           return refuse(
             "bad_request",
             "the workspace needs an ID, a name, and a folder",
@@ -642,7 +645,7 @@ export async function startRunner(
         }
         Object.assign(record, harness);
         if (typeof r.name === "string") record.name = r.name;
-        if (isWorkspace(r.workspace)) record.workspace = r.workspace;
+        if (isWorkspaceRef(r.workspace)) record.workspace = r.workspace;
         return accept(r);
       },
     },
@@ -914,9 +917,6 @@ function inTime(call: Promise<void>): Promise<void> {
   });
 }
 
-const isObject = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-
 /**
  * Why the runner cannot hand these images to a harness, or null. Each must
  * be the absolute path of an image file on this machine, since the harness
@@ -934,9 +934,6 @@ async function badImage(images: string[]): Promise<string | null> {
   }
   return null;
 }
-
-const isTextList = (v: unknown): v is string[] =>
-  Array.isArray(v) && v.every((item) => typeof item === "string");
 
 function isAnswers(v: unknown): v is QuestionAnswer[] {
   return (
@@ -957,15 +954,6 @@ function answerFits(answer: QuestionAnswer, question: Question): boolean {
     answer.picks.every((p) => p >= 0 && p < question.options.length) &&
     (answer.text === "" || question.other) &&
     answer.picks.length + (answer.text ? 1 : 0) > 0
-  );
-}
-
-function isWorkspace(v: unknown): v is WorkspaceRef {
-  return (
-    isObject(v) &&
-    typeof v.id === "string" &&
-    typeof v.name === "string" &&
-    typeof v.folder === "string"
   );
 }
 

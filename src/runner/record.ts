@@ -283,7 +283,7 @@ export async function readRecord(dir: string): Promise<AgentRecord | null> {
 
 type Check = (v: unknown) => boolean;
 
-const isObject = (v: unknown): v is Record<string, unknown> =>
+export const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const isText: Check = (v) => typeof v === "string";
 const isCount: Check = (v) => Number.isInteger(v) && (v as number) >= 0;
@@ -299,6 +299,7 @@ const isList =
   (check: Check): Check =>
   (v) =>
     Array.isArray(v) && v.every(check);
+export const isTextList = isList(isText) as (v: unknown) => v is string[];
 const isOneOf =
   (values: readonly string[]): Check =>
   (v) =>
@@ -319,16 +320,18 @@ export const isConversation: (v: unknown) => v is Conversation = hasFields({
 export const isProfile = hasFields({
   name: isText,
   command: isText,
-  args: isList(isText),
+  args: isTextList,
   env: (v) => isObject(v) && Object.values(v).every(isText),
 }) as (v: unknown) => v is Profile;
 
-const isWorkspace = hasFields({
+export const isWorkspaceRef = hasFields({
   id: isText,
   name: isText,
   folder: isText,
-  order: isNumber,
-}) as (v: unknown) => v is Workspace;
+}) as (v: unknown) => v is WorkspaceRef;
+
+const isWorkspace = (v: unknown): v is Workspace =>
+  isWorkspaceRef(v) && isNumber((v as Workspace).order);
 
 // One check per field, so that a new field cannot go without one.
 const CHECKS: Record<keyof AgentRecord, Check> = {
@@ -340,7 +343,7 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
   profile: isProfile,
   cwd: isText,
   name: isText,
-  workspace: hasFields({ id: isText, name: isText, folder: isText }),
+  workspace: isWorkspaceRef,
   parent: orNull(isText),
   createdAt: isTime,
   model: orNull(isText),
@@ -366,7 +369,7 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
     hasFields({
       id: isText,
       text: isText,
-      images: isList(isText),
+      images: isTextList,
       held: isFlag,
     }),
   ),
