@@ -12,6 +12,7 @@ test("AMA_STATE_DIR and AMA_RUNTIME_DIR move both folders", () => {
     agents: "/tmp/state/sessions/ama-test-1-1/agents",
     workspaces: "/tmp/state/sessions/ama-test-1-1/workspaces",
     sockets: "/tmp/run/ama-test-1-1",
+    boots: "/tmp/state/sessions/ama-test-1-1/boots",
   });
   expect(agentDir(paths, "a1b2")).toBe(
     "/tmp/state/sessions/ama-test-1-1/agents/a1b2",

@@ -147,7 +147,7 @@ test("entries older than 365 days leave before each add, query, and find", () =>
 /** A runner's agent that closed at `at`, by `by`. */
 const closedRunner = (
   at: number,
-  by: "request" | "error" = "request",
+  by: "request" | "error" | "shutdown" = "request",
   id = "a1",
 ) =>
   agentOf(
@@ -872,7 +872,7 @@ test("a runner's closed agent resumes under its ID, shows its log, and forget de
   });
   const other = entry({
     closedAt: NOW - 2_000,
-    herdr: closedRunner(NOW - 2_000, "request", "a2"),
+    herdr: closedRunner(NOW - 2_000, "shutdown", "a2"),
   });
   const runs: string[][] = [];
   let fails = false;
@@ -902,6 +902,11 @@ test("a runner's closed agent resumes under its ID, shows its log, and forget de
     resumable: true,
     log: `/api/closed/${runner.id}/log`,
   });
+  // A close by the shutdown shows as the restart's, whatever its reason.
+  expect(
+    ((await (await get(`/api/closed/${other.id}`)).json()) as ClosedAgentJson)
+      .reason,
+  ).toBe("closed by the restart");
   expect(await (await get(`/api/closed/${runner.id}/log`)).json()).toEqual({
     log: "the log\n",
   });

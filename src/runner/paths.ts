@@ -16,6 +16,8 @@ export interface SessionPaths {
   workspaces: string;
   /** One socket per running agent. */
   sockets: string;
+  /** The marker of the boot whose resume-after-boot ran (commands.ts). */
+  boots: string;
 }
 
 /** A machine's session: the one given, or $AMA_SESSION, or else "default". */
@@ -32,6 +34,7 @@ export function sessionPaths(session: string, env: Env): SessionPaths {
     agents: join(dir, "agents"),
     workspaces: join(dir, "workspaces"),
     sockets: join(runtimeDir(env), session),
+    boots: join(dir, "boots"),
   };
 }
 

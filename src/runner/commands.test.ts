@@ -7,6 +7,7 @@ import {
   chmod,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rm,
   stat,
@@ -19,6 +20,7 @@ import { fakeTools } from "./fixtures/tools.ts";
 import { agentDir, type Env, sessionPaths } from "./paths.ts";
 import {
   type AgentRecord,
+  PROTO,
   RECORD,
   type RunnerInfo,
   readRecord,
@@ -487,6 +489,55 @@ test("the watch prints a snapshot and each change, and ends with its input", asy
   expect(await child.exited).toBe(0);
 }, 15_000);
 
+test("under a newer record, the watch takes what it knows, says which record it cannot read, and goes on", async () => {
+  const live = await startAgent("a1");
+  const paths = sessionPaths(env.AMA_SESSION as string, env);
+  const write = async (id: string, record: object) => {
+    await mkdir(agentDir(paths, id), { recursive: true });
+    await writeWhole(join(agentDir(paths, id), RECORD), record);
+  };
+  // A newer runner's record with a field that this ama does not know, and
+  // one whose activity it does not know either.
+  const closed = {
+    at: Date.now(),
+    by: "request",
+    reason: "",
+    turn: false,
+    call: null,
+  };
+  await write("a2", { ...live, id: "a2", proto: PROTO + 1, closed, future: 1 });
+  await write("a3", {
+    ...live,
+    id: "a3",
+    proto: PROTO + 1,
+    activity: "paused",
+  });
+  const { child, next } = startWatch();
+  const snapshot = await next(() => true);
+  expect(snapshot.agents.map((r: AgentRecord) => r.id)).toEqual(["a1"]);
+  expect(snapshot.unreadable).toEqual([
+    { id: "a3", reason: expect.stringContaining("bad fields: activity") },
+  ]);
+  const listed = (await ama(["agent", "closed"])).json();
+  expect(listed).toMatchObject({ id: "a2", proto: PROTO + 1, future: 1 });
+
+  // A record that turns unreadable says so, and the other agents go on.
+  await write("a4", { ...live, id: "a4", proto: PROTO + 1, closed });
+  await next((line) => line.type === "agent" && line.agent.id === "a4");
+  await write("a4", { ...live, id: "a4", rev: 9, requests: "new" });
+  expect(await next(() => true)).toEqual({
+    type: "unreadable",
+    id: "a4",
+    reason: expect.stringContaining("bad fields: requests"),
+  });
+  await ama(["agent", "prompt", "a1", "work 10"]);
+  await next((line) => line.type === "agent" && line.agent.turns === 1);
+  await rm(agentDir(paths, "a3"), { recursive: true });
+  expect(await next(() => true)).toEqual({ type: "agent-gone", id: "a3" });
+  child.stdin.end();
+  expect(await child.exited).toBe(0);
+}, 15_000);
+
 test("an open record whose runner died shows as closed, and stays as it is", async () => {
   const live = await startAgent("a1");
   const paths = sessionPaths(env.AMA_SESSION as string, env);
@@ -531,4 +582,41 @@ test("an open record whose runner died shows as closed, and stays as it is", asy
     rev: 7,
     closed: null,
   });
+});
+
+test("resume-after-boot tries the agents that a reboot closed, once per boot unless forced", async () => {
+  const live = await startAgent("a1");
+  const paths = sessionPaths(env.AMA_SESSION as string, env);
+  // Runners that died: one in this boot, one before the machine's last boot.
+  for (const [id, bootId] of [
+    ["a2", live.run?.bootId],
+    ["a3", "an-older-boot"],
+  ]) {
+    const dir = agentDir(paths, id as string);
+    await mkdir(dir);
+    const run = { ...(live.run as RunnerInfo), bootId };
+    await writeWhole(join(dir, RECORD), { ...live, id, run });
+  }
+  // The PATH has no systemd-run, so each resume fails, and says so.
+  const first = await ama(["agent", "resume-after-boot"]);
+  expect([first.code, first.stdout]).toEqual([1, ""]);
+  expect(first.stderr.trim()).toBe(
+    "the agent a3 did not resume: systemd-run is not in the PATH",
+  );
+  // The marker keeps the boot that the reboot ended.
+  const marker = join(paths.boots, live.run?.bootId as string);
+  expect(await readFile(marker, "utf8")).toBe("an-older-boot");
+  const again = await ama(["agent", "resume-after-boot"]);
+  expect([again.code, again.stderr.trim()]).toEqual([
+    0,
+    "the resume after this boot ran already",
+  ]);
+  const forced = await ama(["agent", "resume-after-boot", "--force"]);
+  expect([forced.code, forced.stderr]).toEqual([1, first.stderr]);
+  // A new boot has its own marker, and the old one goes.
+  const next = await ama(["agent", "resume-after-boot"], "", {
+    AMA_BOOT_ID: "a-later-boot",
+  });
+  expect(next.stderr).toContain("did not resume");
+  expect(await readdir(paths.boots)).toEqual(["a-later-boot"]);
 });

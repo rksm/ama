@@ -205,3 +205,22 @@ test("a read of another conversation than the agent's is dropped", () => {
   store.addActivity("box", now, 5000);
   expect(store.agent("box", "a1")?.lastActivity).toBe(5000);
 });
+
+test("the row of an agent whose runner is older than the dashboard offers Restart", () => {
+  const run = { pid: 7, version: "old", startedAt: 1, bootId: "b" };
+  const store = storeWith([
+    record("a1", { proto: PROTO - 1, run }),
+    record("a2", { run }),
+  ]);
+  expect(store.agent("box", "a1")?.restart).toBe(
+    `Its runner is older than the dashboard: protocol ${PROTO - 1}, not ${PROTO}.`,
+  );
+  expect(store.agent("box", "a2")?.restart).toBeNull();
+  // A refusal of the runner of now says more.
+  const a1 = store.agent("box", "a1")?.herdr;
+  if (!a1) throw new Error("no agent");
+  store.offerRestart("box", a1, "Its runner is too old for an action.");
+  expect(store.agent("box", "a1")?.restart).toBe(
+    "Its runner is too old for an action.",
+  );
+});

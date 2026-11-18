@@ -466,6 +466,7 @@ keys:
     new-workspace: [A]
     rename-workspace: []
     move-workspace: []
+    resume-after-restart: []
     conversation: [RET]
     narrow: [C-x n s]
     widen: [C-x n w]

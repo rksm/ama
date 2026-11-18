@@ -806,6 +806,11 @@ export const OVERVIEW = [
         label: "Move the workspace in the order",
         keys: [],
       },
+      {
+        name: "resume-after-restart",
+        label: "Resume all that the restart closed",
+        keys: [],
+      },
       { name: "copy-pane", label: "Copy the pane ID", keys: ["w p"] },
       { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
       {

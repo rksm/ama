@@ -5,8 +5,10 @@
 // The watch prints JSON lines: first a snapshot of the open agents and of
 // the workspaces, then one line for each change:
 //
-//   {"type":"snapshot","proto":1,"session":…,"agents":[…],"workspaces":[…]}
+//   {"type":"snapshot","proto":1,"session":…,"agents":[…],"workspaces":[…],
+//    "unreadable":[{"id":…,"reason":…}]}
 //   {"type":"agent","agent":{…}}         a new record, or one that shows closed
+//   {"type":"unreadable","id":…,"reason":…}  a record that it cannot use
 //   {"type":"agent-gone","id":…}         a forgotten agent
 //   {"type":"workspace","workspace":{…}}
 //   {"type":"workspace-gone","id":…}
@@ -38,11 +40,24 @@ export type WatchLine =
       session: string;
       agents: AgentRecord[];
       workspaces: Workspace[];
+      /** The records that it cannot use. An older ama sends none. */
+      unreadable?: Unreadable[];
     }
   | { type: "agent"; agent: AgentRecord }
+  | ({ type: "unreadable" } & Unreadable)
   | { type: "agent-gone"; id: string }
   | { type: "workspace"; workspace: Workspace }
   | { type: "workspace-gone"; id: string };
+
+/**
+ * A record that the watch cannot use, such as one of a newer runner that
+ * this ama does not know, with why. Its agent shows again once a write
+ * makes the record readable.
+ */
+export interface Unreadable {
+  id: string;
+  reason: string;
+}
 
 const LOOK_MS = 500;
 const LIVES_MS = 30_000;
@@ -68,6 +83,8 @@ export async function watch(
 ): Promise<void> {
   const paths = sessionPaths(session, env);
   const agents = new Map<string, Seen>();
+  /** The records that it cannot use, by ID, with the file that it read. */
+  const unreadable = new Map<string, { file: string; reason: string }>();
   const workspaces = new Map<string, string>();
 
   /** Reads the records that changed, and returns the IDs of those and of the agents that went. */
@@ -84,10 +101,20 @@ export async function watch(
       if (!info) continue;
       const file = `${info.ino}:${info.mtimeMs}:${info.size}`;
       const seen = agents.get(id);
-      if (seen?.file === file) continue;
-      // A reader skips a record that it cannot use, and stops nothing.
-      const record = await readRecord(dir).catch(() => null);
+      if (seen?.file === file || unreadable.get(id)?.file === file) continue;
+      // A reader skips a record that it cannot use, says which, and stops
+      // nothing.
+      let record: AgentRecord | null;
+      try {
+        record = await readRecord(dir);
+      } catch (err) {
+        agents.delete(id);
+        unreadable.set(id, { file, reason: message(err) });
+        changed.push(id);
+        continue;
+      }
       if (!record) continue;
+      unreadable.delete(id);
       const lastWrite = info.mtimeMs;
       if (seen?.record.rev === record.rev) {
         seen.file = file;
@@ -97,8 +124,12 @@ export async function watch(
       agents.set(id, { file, record, lastWrite, dead: false });
       changed.push(id);
     }
-    const gone = [...agents.keys()].filter((id) => !ids.includes(id));
-    for (const id of gone) agents.delete(id);
+    const known = new Set([...agents.keys(), ...unreadable.keys()]);
+    const gone = [...known].filter((id) => !ids.includes(id));
+    for (const id of gone) {
+      agents.delete(id);
+      unreadable.delete(id);
+    }
     return { changed, gone };
   }
 
@@ -132,7 +163,9 @@ export async function watch(
   }
 
   const shown = (seen: Seen) =>
-    shareable(seen.dead ? asDead(seen.record, seen.lastWrite) : seen.record);
+    shareable(
+      seen.dead ? asDead(seen.record, seen.lastWrite, env) : seen.record,
+    );
 
   await lookAtAgents();
   await checkLives();
@@ -143,6 +176,7 @@ export async function watch(
     session,
     agents: [...agents.values()].map(shown).filter((r) => !r.closed),
     workspaces: all.toSorted((a, b) => a.order - b.order),
+    unreadable: [...unreadable].map(([id, { reason }]) => ({ id, reason })),
   });
   if (!follow) return;
 
@@ -165,7 +199,9 @@ export async function watch(
     const { changed, gone } = await lookAtAgents();
     for (const id of new Set([...died, ...changed])) {
       const seen = agents.get(id);
+      const bad = unreadable.get(id);
       if (seen) print({ type: "agent", agent: shown(seen) });
+      else if (bad) print({ type: "unreadable", id, reason: bad.reason });
     }
     for (const id of gone) print({ type: "agent-gone", id });
     const spaces = await lookAtWorkspaces();
@@ -197,4 +233,8 @@ export async function closedAgents(
 
 function print(line: WatchLine): void {
   process.stdout.write(`${JSON.stringify(line)}\n`);
+}
+
+function message(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
