@@ -4,6 +4,7 @@
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import {
+  appendFile,
   chmod,
   mkdir,
   mkdtemp,
@@ -26,7 +27,13 @@ import {
   readRecord,
   writeWhole,
 } from "./record.ts";
-import { type Runner, START, type StartParams, startRunner } from "./runner.ts";
+import {
+  LOG,
+  type Runner,
+  START,
+  type StartParams,
+  startRunner,
+} from "./runner.ts";
 
 const MAIN = new URL("../main.ts", import.meta.url).pathname;
 
@@ -305,7 +312,12 @@ test("the short forms reach the runner", async () => {
   expect((await ama(["agent", "forget", id])).stderr).toContain("is open");
   expect((await ama(["agent", "close", id])).json()).toEqual({ ok: true });
   expect((await ama(["agent", "wait", id])).json().closed.by).toBe("request");
-  expect((await ama(["agent", "log", id])).code).toBe(0);
+  // Codex colors its stderr, which the log keeps. The log prints it plain.
+  const dir = agentDir(sessionPaths(env.AMA_SESSION as string, env), id);
+  await appendFile(join(dir, LOG), "\x1b[2m2026\x1b[0m \x1b[32mINFO\x1b[0m\n");
+  const log = await ama(["agent", "log", id]);
+  expect(log.code).toBe(0);
+  expect(log.stdout).toEndWith("2026 INFO\n");
   const notOpen = await ama(["agent", "prompt", id, "hi"]);
   expect(notOpen.code).toBe(1);
   expect(notOpen.json()).toMatchObject({ ok: false, error: "not_open" });

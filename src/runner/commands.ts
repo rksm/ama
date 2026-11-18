@@ -16,7 +16,11 @@ import {
 } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { basename, join, resolve } from "node:path";
-import { type ParseArgsConfig, parseArgs } from "node:util";
+import {
+  type ParseArgsConfig,
+  parseArgs,
+  stripVTControlCharacters,
+} from "node:util";
 import { sshPrefix } from "../herdr/targets.ts";
 import type { Answer } from "../server/answer.ts";
 import { type Config, readConfig } from "../server/config.ts";
@@ -424,7 +428,9 @@ const AGENT_COMMANDS: Record<string, Command> = {
     const file = join(agentDir(paths, oneId(positionals)), LOG);
     const lines = (await readFile(file, "utf8")).split("\n");
     // The text ends with a newline, so the last item is empty.
-    process.stdout.write(lines.slice(-LOG_LINES - 1).join("\n"));
+    // Codex colors its stderr, and the pages show the log as text.
+    const tail = lines.slice(-LOG_LINES - 1).join("\n");
+    process.stdout.write(stripVTControlCharacters(tail));
     return 0;
   },
 
