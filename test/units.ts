@@ -11,8 +11,10 @@ import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE_HARNESS } from "../src/runner/fake.ts";
+import { fakeTools } from "../src/runner/fixtures/tools.ts";
 import { agentDir, sessionPaths, socketFile } from "../src/runner/paths.ts";
 import { type AgentRecord, readRecord } from "../src/runner/record.ts";
+import { startRunner } from "../src/runner/runner.ts";
 
 const MAIN = new URL("../src/main.ts", import.meta.url).pathname;
 
@@ -299,3 +301,82 @@ test("a conversation stays held while the holder's unit runs, also without its s
   expect(result.code).toBe(1);
   expect(result.stderr).toContain(`holds the conversation ${conversation}`);
 });
+
+test("resume-after-boot resumes the agents that the last reboot closed, once per boot", async () => {
+  const boot = (n: number) => ({
+    AMA_BOOT_ID: `ama-test-${process.pid}-boot${n}`,
+  });
+  // In boot 1: a runner that the shutdown stops in order. It runs here,
+  // with a systemctl that says the user's systemd stops.
+  const orderly = name();
+  started.push(orderly);
+  const tools = {
+    ...env,
+    PATH: await fakeTools(root, { systemState: "stopping" }),
+    ...boot(1),
+  };
+  const written = await ama(
+    [
+      "agent",
+      "start",
+      "--id",
+      orderly,
+      "--profile",
+      "-",
+      "--folder",
+      folder,
+      "--workspace",
+      "w1",
+    ],
+    JSON.stringify(fake()),
+    { PATH: tools.PATH },
+  );
+  expect(written.stderr).toContain("systemd-run is not in the PATH");
+  const runner = await startRunner(orderly, env.AMA_SESSION as string, tools);
+  // One whose runner the shutdown kills, and one closed on request.
+  const killed = await start({ extra: boot(1) });
+  const closed = await start({ extra: boot(1) });
+  await ama(["agent", "close", closed.id]);
+  for (let i = 0; (await recordOf(orderly))?.activity !== "idle"; i++) {
+    if (i > 100) throw new Error("the orderly agent did not start");
+    await Bun.sleep(50);
+  }
+  runner.terminate();
+  expect((await runner.done).by).toBe("shutdown");
+  await systemctl(["kill", "--signal=KILL", unit(killed.id)]);
+
+  // Boot 2. Both closes show as the reboot's.
+  const shown = (await ama(["agent", "closed"], "", boot(2))).stdout
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as AgentRecord);
+  expect(Object.fromEntries(shown.map((r) => [r.id, r.closed?.by]))).toEqual({
+    [orderly]: "shutdown",
+    [killed.id]: "shutdown",
+    [closed.id]: "request",
+  });
+
+  // Two automatic runs at once: one resumes, and the other finds the marker.
+  const both = await Promise.all([
+    ama(["agent", "resume-after-boot"], "", boot(2)),
+    ama(["agent", "resume-after-boot"], "", boot(2)),
+  ]);
+  expect(both.map((r) => r.code)).toEqual([0, 0]);
+  const resumed = both
+    .flatMap((r) => r.stdout.trim().split("\n"))
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as AgentRecord);
+  expect(resumed.map((r) => r.id).sort()).toEqual([orderly, killed.id].sort());
+  expect(both.some((r) => r.stderr.includes("ran already"))).toBe(true);
+  for (const id of [orderly, killed.id]) {
+    expect(await recordOf(id)).toMatchObject({
+      activity: "idle",
+      closed: null,
+      run: { bootId: boot(2).AMA_BOOT_ID },
+    });
+    expect(await systemctl(["is-active", unit(id)])).toBe("active");
+    const log = (await ama(["agent", "log", id])).stdout;
+    expect(log.match(/resumes the agent/g)?.length).toBe(1);
+  }
+  expect((await recordOf(closed.id))?.closed?.by).toBe("request");
+}, 60_000);

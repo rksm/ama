@@ -7,6 +7,7 @@ import {
   chmod,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rm,
   stat,
@@ -531,4 +532,38 @@ test("an open record whose runner died shows as closed, and stays as it is", asy
     rev: 7,
     closed: null,
   });
+});
+
+test("resume-after-boot tries the agents that a reboot closed, once per boot unless forced", async () => {
+  const live = await startAgent("a1");
+  const paths = sessionPaths(env.AMA_SESSION as string, env);
+  // Runners that died: one in this boot, one before the machine's last boot.
+  for (const [id, bootId] of [
+    ["a2", live.run?.bootId],
+    ["a3", "an-older-boot"],
+  ]) {
+    const dir = agentDir(paths, id as string);
+    await mkdir(dir);
+    const run = { ...(live.run as RunnerInfo), bootId };
+    await writeWhole(join(dir, RECORD), { ...live, id, run });
+  }
+  // The PATH has no systemd-run, so each resume fails, and says so.
+  const first = await ama(["agent", "resume-after-boot"]);
+  expect([first.code, first.stdout]).toEqual([1, ""]);
+  expect(first.stderr.trim()).toBe(
+    "the agent a3 did not resume: systemd-run is not in the PATH",
+  );
+  const again = await ama(["agent", "resume-after-boot"]);
+  expect([again.code, again.stderr.trim()]).toEqual([
+    0,
+    "the resume after this boot ran already",
+  ]);
+  const forced = await ama(["agent", "resume-after-boot", "--force"]);
+  expect([forced.code, forced.stderr]).toEqual([1, first.stderr]);
+  // A new boot has its own marker, and the old one goes.
+  const next = await ama(["agent", "resume-after-boot"], "", {
+    AMA_BOOT_ID: "a-later-boot",
+  });
+  expect(next.stderr).toContain("did not resume");
+  expect(await readdir(paths.boots)).toEqual(["a-later-boot"]);
 });

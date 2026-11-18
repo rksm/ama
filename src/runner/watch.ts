@@ -132,7 +132,9 @@ export async function watch(
   }
 
   const shown = (seen: Seen) =>
-    shareable(seen.dead ? asDead(seen.record, seen.lastWrite) : seen.record);
+    shareable(
+      seen.dead ? asDead(seen.record, seen.lastWrite, env) : seen.record,
+    );
 
   await lookAtAgents();
   await checkLives();
