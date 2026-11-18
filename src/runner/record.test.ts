@@ -1,0 +1,88 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type AgentRecord, PROTO, readRecord, writeRecord } from "./record.ts";
+
+let dir: string;
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "ama-record-"));
+});
+afterEach(async () => {
+  await rm(dir, { recursive: true });
+});
+
+function newRecord(): AgentRecord {
+  return {
+    proto: PROTO,
+    rev: 0,
+    id: "a1",
+    session: "ama-test-1-1",
+    harness: "fake",
+    profile: { name: "fake", command: "fake", args: ["-v"], env: { K: "v" } },
+    cwd: "/tmp",
+    name: "a test",
+    workspace: { id: "w1", name: "tests", folder: "/tmp" },
+    parent: null,
+    createdAt: 1795000000000,
+    model: null,
+    effort: null,
+    permissionMode: "default",
+    conversation: null,
+    activity: "starting",
+    requests: [],
+    turns: 0,
+    readTurns: 0,
+    seq: 0,
+    queue: [{ id: "p1", text: "hi", images: [] }],
+    handled: [],
+    context: null,
+    notes: [],
+    run: null,
+    closed: null,
+  };
+}
+
+test("a written record reads back, with the next rev", async () => {
+  const record = newRecord();
+  await writeRecord(dir, record);
+  await writeRecord(dir, record);
+  expect(record.rev).toBe(2);
+  expect(await readRecord(dir)).toEqual(record);
+  expect(await readdir(dir)).toEqual(["agent.json"]);
+});
+
+test("a folder without a record is an agent that still starts", async () => {
+  expect(await readRecord(dir)).toBeNull();
+});
+
+test("a record from a newer version reads, and its new fields stay unread", async () => {
+  const record = await readRecord(
+    join(import.meta.dir, "fixtures/record-newer"),
+  );
+  expect(record?.proto).toBe(2);
+  expect(record?.conversation?.value).toBe(
+    "0b8f6a3e-2d7c-4c1e-9a55-3f1e7d2b9c10",
+  );
+  expect(record?.turns).toBe(3);
+});
+
+test("a record that a reader cannot use says why", async () => {
+  const file = join(dir, "agent.json");
+  await writeFile(file, '{"proto": 1,');
+  await expect(readRecord(dir)).rejects.toThrow("is no JSON");
+  await writeFile(file, "[]");
+  await expect(readRecord(dir)).rejects.toThrow("holds no object");
+  await writeFile(
+    file,
+    JSON.stringify({
+      ...newRecord(),
+      activity: "asleep",
+      profile: { name: "fake", command: "fake", args: [1], env: {} },
+      closed: undefined,
+    }),
+  );
+  await expect(readRecord(dir)).rejects.toThrow(
+    "has bad fields: profile, activity, closed",
+  );
+});

@@ -1,0 +1,295 @@
+// The record: the file agent.json in an agent's folder, which holds all that
+// the machine knows about the agent. Only the agent's runner writes it, so it
+// needs no lock. Readers of another version may read it: they ignore the
+// fields that they do not know, and report a record that they cannot use.
+// RUNTIME.org, "The record", is the spec.
+//
+// This file imports types only, so that the runner holds no Herdr client code.
+
+import { open, readFile, rename } from "node:fs/promises";
+import { join } from "node:path";
+import type { PendingQuestion } from "../conversation/question.ts";
+import type { AgentSession } from "../herdr/client.ts";
+
+/** The version of the record's format and of the runner's requests. */
+export const PROTO = 1;
+
+export interface AgentRecord {
+  proto: number;
+  /** Grows with every write. */
+  rev: number;
+  id: string;
+  session: string;
+  harness: Harness;
+  profile: Profile;
+  /** The folder that the agent works in. */
+  cwd: string;
+  name: string;
+  workspace: WorkspaceRef;
+  /** The ID of the agent that started this one, or null. */
+  parent: string | null;
+  createdAt: number;
+  model: string | null;
+  effort: string | null;
+  /** Null for Pi, which has no permission modes. */
+  permissionMode: string | null;
+  /** Null until the harness names it. */
+  conversation: Conversation | null;
+  activity: Activity;
+  /** The pending requests, oldest first. */
+  requests: AgentRequest[];
+  /** How many turns ended. */
+  turns: number;
+  /** Up to which turn somebody saw the agent's turns. */
+  readTurns: number;
+  /** Grows with each change of the activity or the requests. */
+  seq: number;
+  /** The prompts that wait for the turn's end. */
+  queue: QueuedPrompt[];
+  /** The newest requests that changed something, with their answers. */
+  handled: HandledRequest[];
+  context: { tokens: number; window: number } | null;
+  /** What Robert should know, such as a request that the runner declined. */
+  notes: { at: number; text: string }[];
+  /** The newest runner. Stays after it ends; null before the first one. */
+  run: RunnerInfo | null;
+  /** Null while the agent is open. */
+  closed: Closed | null;
+}
+
+const HARNESSES = ["claude", "codex", "pi", "fake"] as const;
+export type Harness = (typeof HARNESSES)[number];
+
+const ACTIVITIES = ["starting", "working", "idle", "closed"] as const;
+export type Activity = (typeof ACTIVITIES)[number];
+
+/** A setup of a harness under a name. */
+export interface Profile {
+  name: string;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+}
+
+/** The agent's workspace, as it was when the runner last wrote. */
+export interface WorkspaceRef {
+  id: string;
+  name: string;
+  folder: string;
+}
+
+/** A file workspaces/<id>.json of the session. */
+export interface Workspace extends WorkspaceRef {
+  /** The place in the order. A move picks a number between the neighbors'. */
+  order: number;
+}
+
+/**
+ * The harness's conversation, in the shape of Herdr's agent_session, so that
+ * the transcript readers take it as it is, with the harness's config folder,
+ * in which they look for the transcript.
+ */
+export interface Conversation extends AgentSession {
+  configDir: string;
+}
+
+const REQUEST_KINDS = ["choice", "permission", "plan", "form"] as const;
+
+export interface AgentRequest {
+  id: string;
+  kind: (typeof REQUEST_KINDS)[number];
+  /** The harness's own ID of the request. */
+  harnessId: string;
+  question: PendingQuestion;
+  /** When the harness ends the request by itself, or null. */
+  endsAt: number | null;
+}
+
+export interface QueuedPrompt {
+  /** The ID of the prompt request. */
+  id: string;
+  text: string;
+  /** The images' files in the agent's folder. */
+  images: string[];
+}
+
+export interface HandledRequest {
+  id: string;
+  at: number;
+  /** What the runner answered, so that a repeat gets the same answer. */
+  answer: unknown;
+}
+
+export interface RunnerInfo {
+  pid: number;
+  version: string;
+  startedAt: number;
+  /** The machine's boot ID, so that a reader can tell a reboot. */
+  bootId: string;
+}
+
+const CLOSED_BY = [
+  "request",
+  "exit",
+  "error",
+  "signal",
+  "shutdown",
+  "import",
+] as const;
+
+export interface Closed {
+  at: number;
+  by: (typeof CLOSED_BY)[number];
+  reason: string;
+}
+
+const RECORD = "agent.json";
+
+/**
+ * Writes the record into the agent's folder with the next rev. A reader
+ * never sees half a record: the data goes to a temporary file, onto the
+ * disk, and then replaces the record. The runner runs one write at a time.
+ */
+export async function writeRecord(
+  dir: string,
+  record: AgentRecord,
+): Promise<void> {
+  record.rev += 1;
+  const file = join(dir, RECORD);
+  const temporary = `${file}.tmp`;
+  const handle = await open(temporary, "w");
+  try {
+    await handle.writeFile(JSON.stringify(record, null, 1));
+    // On disk before the rename, so that a power loss cannot keep the rename
+    // and lose the data.
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+  await rename(temporary, file);
+}
+
+/**
+ * Reads the record in the agent's folder. Returns null when the folder has
+ * none yet, which means that the agent is still starting. Throws, with the
+ * reason, for a record that it cannot use. Fields that it does not know stay
+ * in the object, unread.
+ */
+export async function readRecord(dir: string): Promise<AgentRecord | null> {
+  const file = join(dir, RECORD);
+  let text: string;
+  try {
+    text = await readFile(file, "utf8");
+  } catch (err) {
+    if ((err as { code?: string }).code === "ENOENT") return null;
+    throw err;
+  }
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch (err) {
+    throw new Error(`${file} is no JSON: ${err}`);
+  }
+  if (!isObject(data)) throw new Error(`${file} holds no object`);
+  const bad = Object.entries(CHECKS)
+    .filter(([field, valid]) => !valid(data[field]))
+    .map(([field]) => field);
+  if (bad.length > 0) {
+    throw new Error(`${file} has bad fields: ${bad.join(", ")}`);
+  }
+  return data as unknown as AgentRecord;
+}
+
+type Check = (v: unknown) => boolean;
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const isText: Check = (v) => typeof v === "string";
+const isCount: Check = (v) => Number.isInteger(v) && (v as number) >= 0;
+// A time in ms since the epoch.
+const isTime: Check = (v) => Number.isInteger(v);
+const isNumber: Check = (v) => typeof v === "number" && Number.isFinite(v);
+const orNull =
+  (check: Check): Check =>
+  (v) =>
+    v === null || check(v);
+const isList =
+  (check: Check): Check =>
+  (v) =>
+    Array.isArray(v) && v.every(check);
+const isOneOf =
+  (values: readonly string[]): Check =>
+  (v) =>
+    values.includes(v as string);
+const hasFields =
+  (checks: Record<string, Check>): Check =>
+  (v) =>
+    isObject(v) && Object.entries(checks).every(([k, check]) => check(v[k]));
+
+// One check per field, so that a new field cannot go without one.
+const CHECKS: Record<keyof AgentRecord, Check> = {
+  proto: isCount,
+  rev: isCount,
+  id: isText,
+  session: isText,
+  harness: isOneOf(HARNESSES),
+  profile: hasFields({
+    name: isText,
+    command: isText,
+    args: isList(isText),
+    env: (v) => isObject(v) && Object.values(v).every(isText),
+  }),
+  cwd: isText,
+  name: isText,
+  workspace: hasFields({ id: isText, name: isText, folder: isText }),
+  parent: orNull(isText),
+  createdAt: isTime,
+  model: orNull(isText),
+  effort: orNull(isText),
+  permissionMode: orNull(isText),
+  conversation: orNull(
+    hasFields({
+      source: isText,
+      agent: isText,
+      kind: isOneOf(["id", "path"]),
+      value: isText,
+      configDir: isText,
+    }),
+  ),
+  activity: isOneOf(ACTIVITIES),
+  requests: isList(
+    hasFields({
+      id: isText,
+      kind: isOneOf(REQUEST_KINDS),
+      harnessId: isText,
+      // The runner made the question from the harness's request, so only
+      // its outline needs a check.
+      question: hasFields({ questions: isList(isObject) }),
+      endsAt: orNull(isTime),
+    }),
+  ),
+  turns: isCount,
+  readTurns: isCount,
+  seq: isCount,
+  queue: isList(
+    hasFields({ id: isText, text: isText, images: isList(isText) }),
+  ),
+  handled: isList(hasFields({ id: isText, at: isTime })),
+  context: orNull(hasFields({ tokens: isNumber, window: isNumber })),
+  notes: isList(hasFields({ at: isTime, text: isText })),
+  run: orNull(
+    hasFields({
+      pid: isCount,
+      version: isText,
+      startedAt: isTime,
+      bootId: isText,
+    }),
+  ),
+  closed: orNull(
+    hasFields({
+      at: isTime,
+      by: isOneOf(CLOSED_BY),
+      reason: isText,
+    }),
+  ),
+};
