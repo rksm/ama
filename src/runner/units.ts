@@ -225,7 +225,8 @@ async function systemctl(args: string[], env: Env): Promise<string> {
   return stdout;
 }
 
-function accepts(socket: string): Promise<boolean> {
+/** Whether the socket takes a connection, which a live runner's does (E5). */
+export function accepts(socket: string): Promise<boolean> {
   return new Promise((resolve) => {
     const conn = createConnection(socket);
     conn.once("connect", () => {

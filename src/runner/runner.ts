@@ -47,7 +47,7 @@ import {
   type WorkspaceRef,
   writeRecord,
 } from "./record.ts";
-import { bootId, runnerLives } from "./units.ts";
+import { accepts, bootId, runnerLives } from "./units.ts";
 
 const ADAPTERS: { [H in Harness]?: StartAdapter } = {
   claude: startClaude,
@@ -182,6 +182,11 @@ export async function startRunner(
   // The socket first, so that a reader sees a live runner from the start.
   await mkdir(paths.sockets, { recursive: true, mode: 0o700 });
   await chmod(paths.sockets, 0o700);
+  // A socket that takes connections belongs to a runner that lives, as when
+  // `ama run` runs by hand. Only one that refuses is an earlier runner's.
+  if (await accepts(socket)) {
+    throw new Error(`another runner listens on ${socket}`);
+  }
   await rm(socket, { force: true });
   let order: Promise<unknown> = Promise.resolve();
   /**

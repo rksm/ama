@@ -185,6 +185,14 @@ test("a connection that ends before a request gets closed", async () => {
   });
 });
 
+test("a second runner of a live agent does not start", async () => {
+  const { agent } = await idleAgent();
+  await expect(startRunner(agent.id, agent.session, agent.env)).rejects.toThrow(
+    "another runner listens",
+  );
+  expect((await call(agent, { type: "get" })).record?.activity).toBe("idle");
+});
+
 test("an .envrc that is not allowed fails the start", async () => {
   const agent = await newAgent({}, { envrc: { allowed: 1 } });
   const closed = await (await run(agent)).done;
