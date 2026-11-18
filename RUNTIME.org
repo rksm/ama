@@ -297,6 +297,7 @@ From the typings of =@anthropic-ai/claude-agent-sdk= 0.3.327 and the docs under 
   - The first prompt has no parent, so ~resumeSessionAt~ cannot go back to it.
   - ~rewindFiles(<prompt uuid>)~ needs ~enableFileCheckpointing~ and restores the files as they were before that prompt's turn, also from a new query. Claude keeps the versions in =<config folder>/file-history/<session ID>/=.
   - Claude Code 2.1.327 refuses a long foreground ~sleep~ in its Bash tool.
+- Found by a live check on 2026-11-18: under the SDK, Claude writes no transcript before the first prompt, and a resume of such a conversation fails with "No conversation found". So the adapter resumes only when the transcript is there, and else starts again under the same ID.
 - Found by the adapter's live pass on 2026-11-18: Claude refuses ~resumeDropsTurn~ when a turn from a task notification followed the prompt. A rewind writes nothing into the transcript until the next prompt. A prompt typed in the terminal also carries a human origin. Without a permission mode, an agent runs in ~default~, which asks. A question with several picks works.
 - Found by the adapter's live runs on 2026-11-18: an interrupt makes Claude cancel its pending request. Claude writes ~session_state_changed~ also after an answered request, so only ~init~ marks a new turn. Haiku 5.5 reports a window of 1,000,000 tokens.
 - Found by the adapter's live runs on 2026-11-18: Claude ignores a closed input during a turn, so a stop interrupts first. A refused resume exits with code 1 before it answers ~initialize~. After ~/clear~, the next ~init~ message names the new conversation. Claude was ready 0.4 s after its start.
@@ -510,7 +511,7 @@ The runner is a mode of the same executable. So one package brings the dashboard
 - ~queue~: the prompts that wait for the turn's end. A prompt that an earlier runner left there is held: no runner sends it, and the page offers it for the prompt box.
 - ~handled~: the IDs and answers of the newest requests that changed something, with their times.
 - ~context~: the tokens in use and the window.
-- ~notes~: what Robert should know, such as a request that the runner declined.
+- ~notes~: what Robert should know, such as a request that the runner declined. The record keeps the newest 50.
 - ~run~: the newest runner's process ID, version, start time, and the machine's boot ID. It stays after the runner ends.
 - ~closed~: when, by what (~request~, ~exit~, ~error~, ~signal~, ~shutdown~, ~import~), and the reason. Also whether a turn ran then, and the tool call that ran then, since a transcript can miss both. Null while the agent is open.
 
@@ -535,7 +536,7 @@ The folder also holds the runner's log and the files of the agent's prompts. A w
 5. Start the harness through the adapter of the record's harness: the profile's command with its arguments, in the folder. The runner looks the command up in the unit's ~PATH~, so a dev shell cannot put another program in its place.
 6. Turn the adapter's events into the record: activity, conversation, requests, turn counters, context.
 7. Answer requests on the socket, one at a time.
-8. When a turn ends and no request waits, send the next prompt of the queue.
+8. When a turn ends and no request waits that a prompt does not end, send the next prompt of the queue.
 9. When the harness ends, or on a ~close~, write ~closed~ with the reason, stop listening, and exit, so that systemd ends what the harness left in the unit. On ~SIGTERM~ the runner asks ~systemctl --user is-system-running~: ~stopping~, or no answer, gives the reason ~shutdown~, and anything else ~signal~.
 
 These rules say who lives and who writes:
@@ -570,7 +571,8 @@ Rules for all of them:
 - A request that changes something carries an ID and the time it was made. The page makes the ID for a send and keeps it for its retry. The runner keeps the newest IDs with their answers in the record. A request that comes again gets the first answer and runs once, also after a restart of the runner. The runner refuses a request older than ten minutes.
 - ~switch~ and ~rewind~ name the conversation that they were made for. The runner refuses them when the agent has another conversation by then, when a turn runs, or when the queue holds a prompt.
 - The runner refuses a request with a field or a name that it does not know, with ~unknown_request~. The dashboard then offers Restart.
-- The other refusals are ~bad_request~, ~too_old~, ~busy~ for a turn that runs, ~queued~ for a queue that holds a prompt, ~conversation_changed~, ~held~, ~prompt_gone~, ~request_gone~, and ~not_sent~.
+- The other refusals are ~bad_request~, ~too_old~, ~busy~ for a turn that runs, ~queued~ for a queue that holds a prompt, ~conversation_changed~, ~held~, ~prompt_gone~, ~request_gone~, ~not_sent~, ~failed~, and ~closed~.
+- The runner waits at most 10 s for a harness to interrupt or to stop. After that it closes the agent anyway.
 - A prompt's images are absolute paths of image files on the machine, and the runner refuses others when the request comes. A harness that lives can still refuse a prompt, such as for an image type. Then the agent stays idle. A prompt that the request sent at once leaves the queue and answers ~not_sent~ with the reason. A queued prompt that a turn's end sent stays in the queue as held, with a note.
 - A rewind writes its answer after the harness has rewound. If the runner dies in between, a repeat rewinds again to the same prompt, which changes nothing.
 
@@ -1289,13 +1291,14 @@ This phase runs with the fake harness, so it needs no adapter.
 - [ ] The divider says what the harness will tell its model at a resume: Claude that the outcome is unknown, Codex and Pi only that the call had no result.
 - [ ] =src/conversation/codex.ts= shows a tool call without a result in a paginated rollout, as the Pi parser does.
 
-*** TODO S6.8 Versions [0/3]
+*** TODO S6.8 Versions [0/4]
 - Needs: S3.2
 - Who:
 - Result:
 - Features: F91
 - [ ] A test with an older runner under a newer dashboard: reads work, an unknown request offers Restart, and Restart works.
 - [ ] A test with a newer record under an older ~ama~: the watch goes on.
+- [ ] The watch says which record it could not read, and the page shows it, instead of leaving the agent out without a word.
 - [ ] The row and the machine show what is too old.
 
 ** Phase 7: the cutover [1/9]
@@ -1444,6 +1447,7 @@ This phase runs with the fake harness, so it needs no adapter.
 
 * Log
 
+- [2026-11-18 Wed] :: A fresh worker reviewed =src/runner/= and found two high and six medium bugs. All but one small finding are fixed, each with a test. The review is =docs/runtime/review-runner.org=.
 - [2026-11-18 Wed] :: The skills are rewritten on a branch of the skills repo, and the CLI for them is in.
 - [2026-11-18 Wed] :: The Claude adapter is done. All three adapters passed a live pass as real units.
 - [2026-11-18 Wed] :: The Codex adapter is done: every feature ran once live as a unit.
