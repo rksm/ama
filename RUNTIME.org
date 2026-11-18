@@ -738,7 +738,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
 - New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
 
-* Steps [40/69]
+* Steps [42/69]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -989,7 +989,7 @@ After this phase, ~ama agent start --profile claude~ runs a real Claude agent fr
 - [X] Run each feature once with a real Claude in a scratch folder.
 - [X] Write Claude's column of the new matrix, with the version.
 
-** Phase 3: the dashboard on the machine layer [7/14]
+** Phase 3: the dashboard on the machine layer [9/14]
 
 This phase runs with the fake harness, so it needs no adapter.
 
@@ -1052,22 +1052,22 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] Labels at a start, kept by the dashboard as today.
 - [X] The page opens the new agent's conversation page, as today. A start that fails shows the reason.
 
-*** TODO S3.7 Close, and close and clean up [0/2]
+*** DONE S3.7 Close, and close and clean up [2/2]
 - Needs: S3.3
-- Who:
-- Result:
+- Who: Claude worker cl-s37, 2026-11-18
+- Result: e2211e6. =src/server/requests.ts= answers GET close for a runner's agent with a plan that has no tab or workspace, and the Close dialog then names the agent alone. Close sends ~close~. Close and clean up queues =/cleanup= as a prompt, and =cleanup.ts= closes through the runner once the check finds the cleanup done. The watch looks twice a second and can miss a short turn's ~working~, so the cleanup counts a runner's ended turns from the record instead of waiting for a status change. ~startDashboard~ takes a stand-in for the cleanup's check (~cleanup~), so no Codex runs in the tests.
 - Features: F14, F15
-- [ ] Close sends ~close~.
-- [ ] Close and clean up sends the cleanup prompt, and closes once Codex finds the cleanup done, as today.
+- [X] Close sends ~close~.
+- [X] Close and clean up sends the cleanup prompt, and closes once Codex finds the cleanup done, as today.
 
-*** TODO S3.8 The closed list [0/3]
+*** DONE S3.8 The closed list [3/3]
 - Needs: S3.7
-- Who:
-- Result:
+- Who: Claude worker cl-s37, 2026-11-18
+- Result: 7de0d5f. =closed.json= holds one entry per closed runner agent, with its final record as ~herdr~ and the summary, labels, and status that the dashboard knew, from the view or else from the saved state, so a close that the dashboard missed has no last activity. The watch's closed line adds the entry, and a resume drops it. At each connect, ~ama agent closed~ over the whole 365 days adds what the dashboard missed, also runners that died, and drops the entries of agents whose folder went; a narrower ~--since~ could not notice a forget by another dashboard. Forget runs ~ama agent forget~ first and keeps the entry when the machine fails. The JSON's new ~reason~ is the record's reason, which the pages and the CLI show in place of "herdr". The entries from before stay as they are. Resume refuses a runner's entry until S3.9.
 - Features: F73, F75
-- [ ] =closed.json= as the index, fed by the watch and by ~ama agent closed~ at each connect.
-- [ ] The search and the pages, as today.
-- [ ] Forget runs ~ama agent forget~ and drops the entry.
+- [X] =closed.json= as the index, fed by the watch and by ~ama agent closed~ at each connect.
+- [X] The search and the pages, as today.
+- [X] Forget runs ~ama agent forget~ and drops the entry.
 
 *** TODO S3.9 Resume, Restart, and the hand-off [0/4]
 - Needs: S3.8
