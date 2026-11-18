@@ -26,6 +26,7 @@ import {
   sessionsDir,
   socketFile,
 } from "./paths.ts";
+import { startPi } from "./pi.ts";
 import {
   type Activity,
   type AgentRecord,
@@ -43,7 +44,10 @@ import {
   writeRecord,
 } from "./record.ts";
 
-const ADAPTERS: { [H in Harness]?: StartAdapter } = { fake: startFake };
+const ADAPTERS: { [H in Harness]?: StartAdapter } = {
+  fake: startFake,
+  pi: startPi,
+};
 
 /** How long the runner takes a request, and keeps its answer for a repeat. */
 const MAX_AGE_MS = 10 * 60_000;
