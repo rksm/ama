@@ -734,7 +734,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
 - New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
 
-* Steps [27/69]
+* Steps [28/69]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -985,7 +985,7 @@ After this phase, ~ama agent start --profile claude~ runs a real Claude agent fr
 - [ ] Run each feature once with a real Claude in a scratch folder.
 - [ ] Write Claude's column of the new matrix, with the version.
 
-** Phase 3: the dashboard on the machine layer [1/14]
+** Phase 3: the dashboard on the machine layer [2/14]
 
 This phase runs with the fake harness, so it needs no adapter.
 
@@ -998,14 +998,14 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] The targets come from the config at the server's start, not from ~herdr machine list~.
 - [X] Unit tests of the checks.
 
-*** TODO S3.2 The machine client [0/3]
+*** DONE S3.2 The machine client [3/3]
 - Needs: S3.1
-- Who:
-- Result:
+- Who: Claude worker cl-s3, 2026-11-18
+- Result: 4919447. =src/server/machine.ts= runs ~ama~ as this running code here (~SELF~ of =units.ts=), and as ~ama~ of the PATH behind the SSH prefix. Every word of its command lines is a plain name, and requests go on stdin, so a real SSH prefix and the tests' ~env~ prefix take the same words. ~connectMachine~ hands on the watch's lines, adds to each snapshot why the machine's ~proto~ is too old, and reports ~offline~ with the reason and the time of the next try. ~call~ passes the request as it is. ~ama agent call~ now answers ~not_open~ for a socket that refuses or is gone, and the client then ends the watch, so a new one takes a fresh snapshot without an ~offline~. ~run~ runs the other commands. The client drops ~AMA_AGENT~, ~AMA_SESSION~, and ~AMA_WORKSPACE~ from the server's environment. A target without a session shows offline with that reason, and the server's local target still has no session by default.
 - Features: F4, F5, F91
-- [ ] One watch per target, here and over SSH, which connects again after a break.
-- [ ] One call per action, which passes the page's request ID on.
-- [ ] The machine's ~proto~ at each connect. A machine that is too old shows why.
+- [X] One watch per target, here and over SSH, which connects again after a break.
+- [X] One call per action, which passes the page's request ID on.
+- [X] The machine's ~proto~ at each connect. A machine that is too old shows why.
 
 *** TODO S3.3 The store on records [0/6]
 - Needs: S3.2
