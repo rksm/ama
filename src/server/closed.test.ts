@@ -875,20 +875,24 @@ test("a runner's closed agent resumes under its ID, shows its log, and forget de
     closedAt: NOW - 2_000,
     herdr: closedRunner(NOW - 2_000, "shutdown", "a2"),
   });
+  const gone = entry({
+    closedAt: NOW - 3_000,
+    herdr: closedRunner(NOW - 3_000, "request", "a3"),
+  });
   const runs: string[][] = [];
-  let fails = false;
+  let fails: string | null = null;
   const client: MachineClient = {
     call: async () => ({ ok: true }),
     async run(args) {
       runs.push(args);
-      if (fails) throw new Error("ssh: no route");
+      if (fails) throw new Error(fails);
       if (args[1] === "log") return "the log\n";
       return args[1] === "resume" ? JSON.stringify(record({ seq: 5 })) : "";
     },
     stop() {},
   };
   const { get, post, store } = setup(
-    [runner, other],
+    [runner, other, gone],
     [machine, remote],
     {} as ActionClient,
     {} as RefreshClient,
@@ -936,18 +940,23 @@ test("a runner's closed agent resumes under its ID, shows its log, and forget de
 
   // A machine that fails keeps the entry, so that a later try can delete the folder.
   runs.length = 0;
-  fails = true;
+  fails = "ssh: no route";
   expect(await error(await post(`/api/closed/${other.id}/forget`))).toEqual([
     502,
     "ssh: no route",
   ]);
-  fails = false;
+  fails = null;
   expect((await post(`/api/closed/${other.id}/forget`)).status).toBe(200);
   expect(runs).toEqual([
     ["agent", "forget", "a2"],
     ["agent", "forget", "a2"],
   ]);
   expect((await get(`/api/closed/${other.id}`)).status).toBe(404);
+
+  // An agent whose folder another dashboard deleted leaves the list too.
+  fails = "ama agent forget: no agent a3";
+  expect((await post(`/api/closed/${gone.id}/forget`)).status).toBe(200);
+  expect((await get(`/api/closed/${gone.id}`)).status).toBe(404);
 });
 
 test("a runner's agent that closed in a turn names the turn and the call that ran", async () => {

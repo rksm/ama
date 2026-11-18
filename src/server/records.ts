@@ -99,12 +99,17 @@ export function followMachine(
   const recordClosed = (record: AgentRecord) =>
     store.recordClosedRunner(target.id, agentOf(record), record.workspace.name);
 
+  /** For each listing of closed agents that runs, the agents that the watch reported gone meanwhile. */
+  const listings = new Set<Set<string>>();
+
   /** The machine's closed agents within the closed list's time are its entries. */
   async function syncClosed(): Promise<void> {
     const since = String(Date.now() - KEEP_MS);
     // An entry that a close or a resume replaces or drops meanwhile is
     // newer than the listing, so only these can go.
     const known = closed.runners(target.id);
+    const gone = new Set<string>();
+    listings.add(gone);
     let output: string;
     try {
       output = await client.run(["agent", "closed", "--since", since]);
@@ -112,14 +117,19 @@ export function followMachine(
       // The next connect tries again.
       console.error(`ama agent closed on ${target.label}: ${err}`);
       return;
+    } finally {
+      listings.delete(gone);
     }
     const listed = new Set<string>();
     for (const line of output.split("\n")) {
       const record: AgentRecord | null = line ? JSON.parse(line) : null;
       if (!record) continue;
       listed.add(record.id);
-      // An agent that the watch shows open by now was resumed meanwhile.
-      if (!records.has(record.id)) recordClosed(record);
+      // An agent that the watch shows open by now was resumed meanwhile,
+      // and one that it reported gone was forgotten.
+      if (!records.has(record.id) && !gone.has(record.id)) {
+        recordClosed(record);
+      }
     }
     for (const entry of known) {
       if (!listed.has(entry.herdr.pane_id)) closed.forget(entry.id);
@@ -171,6 +181,7 @@ export function followMachine(
           // A forget, also by another dashboard.
           if (unreadable.delete(event.id)) showProblems();
           records.delete(event.id);
+          for (const gone of listings) gone.add(event.id);
           for (const entry of closed.runners(target.id)) {
             if (entry.herdr.pane_id === event.id) closed.forget(entry.id);
           }

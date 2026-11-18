@@ -656,7 +656,11 @@ export async function handleClosedRequest(
       try {
         await machine.run(["agent", "forget", entry.herdr.pane_id]);
       } catch (err) {
-        return errorResponse(502, errorMessage(err));
+        // Another dashboard forgot it already, and the watch missed that.
+        const text = errorMessage(err);
+        if (!text.endsWith(`no agent ${entry.herdr.pane_id}`)) {
+          return errorResponse(502, text);
+        }
       }
     }
     closed.forget(id);

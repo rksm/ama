@@ -1,11 +1,15 @@
 import { expect, test } from "bun:test";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   type AgentRecord,
   type AgentRequest,
   PROTO,
   type Workspace,
 } from "../runner/record.ts";
-import { agentOf, machineSnapshot } from "./records.ts";
+import { ClosedList } from "./closed.ts";
+import { agentOf, followMachine, machineSnapshot } from "./records.ts";
 import { Store, type StoredSummary, summaryKey } from "./state.ts";
 
 function record(id: string, fields: Partial<AgentRecord> = {}): AgentRecord {
@@ -239,4 +243,51 @@ test("a dashboard that learns of a close after its restart keeps the agent's sil
   });
   restarted.recordClosedRunner("box", agentOf(closed), "one");
   expect(restarted.silenceOf("box a1")).toBeDefined();
+});
+
+test("an agent that another dashboard forgets while the closed list loads stays forgotten", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ama-records-"));
+  const closed = record("a1", {
+    activity: "closed",
+    closed: {
+      at: Date.now(),
+      by: "request",
+      reason: "",
+      turn: false,
+      call: null,
+    },
+  });
+  const snapshot = {
+    type: "snapshot",
+    proto: PROTO,
+    session: "s1",
+    agents: [],
+    workspaces: [],
+  };
+  // The watch reports the forget while ama agent closed still runs, and the
+  // listing then still names the agent.
+  await writeFile(
+    join(dir, "ama"),
+    `#!/bin/sh
+case "$2" in
+  watch) echo '${JSON.stringify(snapshot)}'; sleep 0.2
+    echo '{"type":"agent-gone","id":"a1"}'; exec cat >/dev/null ;;
+  closed) sleep 0.5; echo '${JSON.stringify(closed)}' ;;
+esac
+`,
+  );
+  await chmod(join(dir, "ama"), 0o755);
+  const list = new ClosedList([]);
+  const store = new Store(7, [{ id: "box", label: "box" }], undefined, list);
+  const target = {
+    id: "box",
+    label: "box",
+    session: "s1",
+    ssh: ["env", `PATH=${dir}`],
+  };
+  const client = followMachine(target, store, list, { retryMs: 1_000 });
+  await Bun.sleep(1_000);
+  client.stop();
+  expect(list.runners("box")).toEqual([]);
+  await rm(dir, { recursive: true });
 });
