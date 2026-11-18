@@ -29,6 +29,7 @@ import {
 import { DEFAULT_CONFIG } from "./config.ts";
 import type { ConversationReader } from "./conversation.ts";
 import { record } from "./fixtures/record.ts";
+import { until } from "./fixtures/until.ts";
 import type { MachineClient } from "./machine.ts";
 import { agentOf } from "./records.ts";
 import { type RefreshClient, Refresher } from "./refresh.ts";
@@ -919,8 +920,13 @@ test("a runner's closed agent resumes under its ID, shows its log, and forget de
 
   // The answer waits until the watch lists the agent again. The default
   // config names no profile "fake", so the record's own stays.
-  const resumed = post(`/api/closed/${runner.id}/resume`);
-  await Bun.sleep(50);
+  let answered = false;
+  const resumed = post(`/api/closed/${runner.id}/resume`).finally(() => {
+    answered = true;
+  });
+  await until(() => runs.some((r) => r[1] === "resume"), "the resume");
+  await Bun.sleep(20);
+  expect(answered).toBe(false);
   store.applySnapshot("local", {
     workspaces: [{ workspace_id: "w1", label: "one", number: 1 }],
     tabs: [],

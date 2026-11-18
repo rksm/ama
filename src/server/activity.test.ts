@@ -4,6 +4,7 @@ import type { PendingQuestion } from "../conversation/question.ts";
 import type { Tasks } from "../conversation/tasks.ts";
 import type { HerdrAgent, Target } from "../herdr/client.ts";
 import { trackActivity } from "./activity.ts";
+import { until } from "./fixtures/until.ts";
 import { Store } from "./state.ts";
 
 const local: Target = { id: "local", label: "storm", ssh: null };
@@ -301,7 +302,10 @@ test("a runner's agent takes its request, context, and model from its record, an
       },
     });
   snapshot([runner(1, [{ id: "r1", kind: "choice", question, endsAt: null }])]);
-  await Bun.sleep(5);
+  await until(
+    () => store.agent("local", "a1")?.model?.effort === "high",
+    "the transcript's read",
+  );
   stop();
   expect(reads).toEqual(["a1"]);
   expect(asks).toEqual([]);

@@ -8,6 +8,7 @@ import type { AgentRecord, Conversation } from "../runner/record.ts";
 import type { ActionClient } from "./actions.ts";
 import { Cleaner, type CleanupClient } from "./cleanup.ts";
 import { record } from "./fixtures/record.ts";
+import { until } from "./fixtures/until.ts";
 import {
   type MachineClient,
   type RunnerAnswer,
@@ -250,7 +251,7 @@ test("close-and-cleanup queues /cleanup, and closes through the runner once the 
     "local",
     snapshot({ activity: "idle", turns: 1, seq: 2 }),
   );
-  await Bun.sleep(1);
+  await until(() => calls.length === 2, "the close");
   expect(calls.map((c) => c.request)).toMatchObject([
     { type: "prompt" },
     { type: "close" },
