@@ -48,7 +48,14 @@ async function replay(
     }
     throw new Error(`no such event in ${JSON.stringify(events)}`);
   }
-  return { adapter, events, sent, until };
+  /** Waits until the replay got count lines more than before, and returns the new ones. */
+  async function sentAfter(before: number, count = 1) {
+    for (let i = 0; i < 200 && sent().length < before + count; i++) {
+      await Bun.sleep(10);
+    }
+    return sent().slice(before);
+  }
+  return { adapter, events, sent, sentAfter, until };
 }
 
 const from = (fork: boolean) => ({
@@ -171,18 +178,339 @@ test("a death in a turn reports the signal", async () => {
   );
 });
 
-test("a request of the app-server is declined with a note", async () => {
-  const { adapter, events, sent, until } = await replay("decline-approval");
+test("an unknown request of the app-server is declined with a note", async () => {
+  // unknown-request.jsonl is a recorded approval, renamed by hand.
+  const { adapter, events, sent, until } = await replay("unknown-request");
   await adapter.prompt({ text: "Run `touch x.txt`.", images: [] });
   await until((e) => e.type === "turn-end");
   expect(events).toContainEqual({
     type: "note",
-    text: "declined the Codex request item/commandExecution/requestApproval, which the runner does not answer yet",
+    text: "declined the Codex request item/tool/call, which the runner does not answer",
   });
   expect(sent().find((m) => m.method === undefined)).toMatchObject({
     id: 0,
     error: { message: "all-my-agents declines this request" },
   });
+  expect(events.map((e) => e.type)).not.toContain("request");
+  await adapter.stop();
+});
+
+test("an MCP form is declined with a note", async () => {
+  // mcp-form.jsonl is a recorded approval, renamed by hand.
+  const { adapter, events, sent, until } = await replay("mcp-form");
+  await adapter.prompt({ text: "Run `touch x.txt`.", images: [] });
+  await until((e) => e.type === "turn-end");
+  expect(sent().find((m) => m.method === undefined)).toEqual({
+    id: 0,
+    result: { action: "decline", content: null },
+  });
+  expect(events).toContainEqual({
+    type: "note",
+    text: "declined a form of the MCP server files, which the runner does not show yet",
+  });
+  await adapter.stop();
+});
+
+/** The requests that the adapter put into the record, oldest first. */
+const requestsOf = (events: AdapterEvent[]) =>
+  events.flatMap((e) => (e.type === "request" ? [e.request] : []));
+
+test("a command approval offers Codex's decisions, and a reason follows a denial", async () => {
+  const { adapter, events, sent, sentAfter, until } = await replay(
+    "command-approval",
+    {
+      permissionMode: "read-only",
+    },
+  );
+  await adapter.prompt({ text: "Run `touch a.txt`.", images: [] });
+  const turn = sent().at(-1);
+  expect(turn.params).toMatchObject({
+    approvalPolicy: "on-request",
+    sandboxPolicy: { type: "readOnly" },
+    collaborationMode: { mode: "default", settings: { model: "gpt-6-luna" } },
+  });
+  await until((e) => e.type === "request");
+  const [request] = requestsOf(events);
+  expect(request).toMatchObject({
+    kind: "permission",
+    harnessId: "0",
+    question: {
+      agent: "codex",
+      tool: "Command",
+      callId: "exec-bd714a96-8875-4806-9b02-c86ed6f09b07",
+      questions: [
+        {
+          header: "Command",
+          question:
+            "Run `/run/current-system/sw/bin/bash -lc 'touch a.txt'`?\n\nMay I create a.txt by running touch outside the read only sandbox?",
+          other: true,
+        },
+      ],
+    },
+  });
+  expect(request?.question.questions[0]?.options.map((o) => o.label)).toEqual([
+    "Allow",
+    "Allow, and always allow commands that start with `touch a.txt`",
+    "Deny and stop the turn",
+  ]);
+  let before = sent().length;
+  await adapter.answer("0", [{ picks: [0], text: "" }]);
+  expect(await sentAfter(before)).toEqual([
+    { id: 0, result: { decision: "accept" } },
+  ]);
+  await until((e) => e.type === "turn-end");
+
+  // This approval offers no decline, so the reason follows the cancel's
+  // end of the turn as a new turn.
+  await adapter.prompt({ text: "Run `touch b.txt`.", images: [] });
+  await until((e) => e.type === "request", 2);
+  before = sent().length;
+  await adapter.answer("1", [{ picks: [], text: "Reply with skipped." }]);
+  expect(await sentAfter(before, 2)).toMatchObject([
+    { id: 1, result: { decision: "cancel" } },
+    {
+      method: "turn/start",
+      params: { input: [{ type: "text", text: "Reply with skipped." }] },
+    },
+  ]);
+  await until((e) => e.type === "turn-end", 3);
+  await adapter.stop();
+});
+
+test("a file approval shows the change, and a reason steers after a decline", async () => {
+  const { adapter, events, sent, sentAfter, until } = await replay(
+    "file-approval",
+    {
+      permissionMode: "read-only",
+    },
+  );
+  await adapter.prompt({ text: "Create note.txt.", images: [] });
+  await until((e) => e.type === "request");
+  const [question] = requestsOf(events)[0]?.question.questions ?? [];
+  expect(question?.question).toBe(
+    "Make these changes?\n\n/tmp/ama-exp/codex/proj/note.txt\n\n```diff\nhi\n```",
+  );
+  expect(question?.options.map((o) => o.label)).toEqual([
+    "Allow",
+    "Allow for this session",
+    "Deny",
+    "Deny and stop the turn",
+  ]);
+  let before = sent().length;
+  await adapter.answer("0", [{ picks: [], text: "Name it memo.txt." }]);
+  expect(await sentAfter(before, 2)).toMatchObject([
+    { id: 0, result: { decision: "decline" } },
+    {
+      method: "turn/steer",
+      params: { input: [{ type: "text", text: "Name it memo.txt." }] },
+    },
+  ]);
+  await until((e) => e.type === "request", 2);
+  before = sent().length;
+  await adapter.answer("1", [{ picks: [1], text: "" }]);
+  expect(await sentAfter(before)).toEqual([
+    { id: 1, result: { decision: "acceptForSession" } },
+  ]);
+  await until((e) => e.type === "turn-end");
+  await adapter.stop();
+});
+
+test("a permissions request grants what it asks for, for the turn or the session", async () => {
+  const { adapter, events, sent, sentAfter, until } = await replay(
+    "permissions",
+    {
+      permissionMode: "read-only",
+    },
+  );
+  await adapter.prompt({ text: "Ask for write access.", images: [] });
+  await until((e) => e.type === "request");
+  const [question] = requestsOf(events)[0]?.question.questions ?? [];
+  expect(question?.options.map((o) => o.label)).toEqual([
+    "Allow for this turn",
+    "Allow for this session",
+    "Deny",
+  ]);
+  const before = sent().length;
+  await adapter.answer("0", [{ picks: [0], text: "" }]);
+  expect(await sentAfter(before)).toMatchObject([
+    {
+      id: 0,
+      result: {
+        permissions: { fileSystem: { write: ["/tmp/ama-exp/codex/proj"] } },
+        scope: "turn",
+      },
+    },
+  ]);
+  await until((e) => e.type === "turn-end");
+  await adapter.stop();
+});
+
+test("requestUserInput keeps its questions, and its answer names the option", async () => {
+  const { adapter, events, sent, sentAfter, until } =
+    await replay("request-user-input");
+  await adapter.prompt({ text: "Ask me for a color.", images: [] });
+  await until((e) => e.type === "request");
+  expect(requestsOf(events)[0]).toEqual({
+    kind: "choice",
+    harnessId: "0",
+    question: {
+      agent: "codex",
+      tool: "request_user_input",
+      callId: "call_705666cccf534e77bfa0841c65888ad4",
+      questions: [
+        {
+          id: "color",
+          header: "Color",
+          question: "Which color do you like?",
+          options: [
+            { label: "Red", description: "Choose red.", preview: "" },
+            { label: "Green", description: "Choose green.", preview: "" },
+          ],
+          multiSelect: false,
+          other: true,
+        },
+      ],
+    },
+    endsAt: null,
+  });
+  const before = sent().length;
+  await adapter.answer("0", [{ picks: [1], text: "" }]);
+  expect(await sentAfter(before)).toEqual([
+    { id: 0, result: { answers: { color: { answers: ["Green"] } } } },
+  ]);
+  await until((e) => e.type === "turn-end");
+  await adapter.stop();
+});
+
+// request-resolved.jsonl is request-user-input.jsonl, cut after the request,
+// with Codex's serverRequest/resolved moved up to it by hand.
+test("a request that Codex ends goes away", async () => {
+  const { adapter, sent, until } = await replay("request-resolved");
+  await adapter.prompt({ text: "Ask me for a color.", images: [] });
+  expect(await until((e) => e.type === "request-gone")).toEqual({
+    type: "request-gone",
+    harnessId: "0",
+  });
+  const before = sent().length;
+  await adapter.answer("0", [{ picks: [1], text: "" }]);
+  expect(sent().length).toBe(before);
+  await adapter.stop();
+});
+
+test("an async question's answer steers the running turn", async () => {
+  const { adapter, events, sent, sentAfter, until } =
+    await replay("async-question");
+  await adapter.prompt({ text: "Ask me for a fruit.", images: [] });
+  await until((e) => e.type === "request");
+  const id = "call_01859b3cf58e44509ee960b8280b4241";
+  expect(requestsOf(events)[0]).toMatchObject({
+    kind: "choice",
+    harnessId: id,
+    question: {
+      tool: "request_user_input_async",
+      callId: id,
+      questions: [
+        {
+          id: "Which fruit do you like?",
+          question: "Which fruit do you like?",
+          options: [{ label: "Apple" }, { label: "Pear" }],
+          other: true,
+        },
+      ],
+    },
+  });
+  await until((e) => e.type === "call-start");
+  const before = sent().length;
+  await adapter.answer(id, [{ picks: [1], text: "" }]);
+  const reply = JSON.stringify([
+    {
+      answer: "Pear",
+      question: "Which fruit do you like?",
+      questionItemId: JSON.stringify(["request_user_input_async", id, 0]),
+    },
+  ]);
+  expect(await sentAfter(before)).toMatchObject([
+    {
+      method: "turn/steer",
+      params: {
+        input: [
+          {
+            type: "text",
+            text: `<send_user_message_question_reply>\n${reply}\n</send_user_message_question_reply>`,
+          },
+        ],
+      },
+    },
+  ]);
+  await until((e) => e.type === "turn-end");
+  expect(events.map((e) => e.type)).not.toContain("request-gone");
+  await adapter.stop();
+});
+
+test("a prompt that is no answer ends the async question", async () => {
+  const { adapter, until } = await replay("async-question");
+  await adapter.prompt({ text: "Ask me for a fruit.", images: [] });
+  await until((e) => e.type === "call-start");
+  await adapter.steer({ text: "Never mind.", images: [] });
+  expect(await until((e) => e.type === "request-gone")).toEqual({
+    type: "request-gone",
+    harnessId: "call_01859b3cf58e44509ee960b8280b4241",
+  });
+  await adapter.stop();
+});
+
+test("a plan asks at the turn's end, and its Yes goes back to the mode before", async () => {
+  const { adapter, events, sent, until } = await replay("plan-mode", {
+    permissionMode: "auto",
+  });
+  await adapter.set({ permissionMode: "plan" });
+  await adapter.prompt({ text: "Plan plan.txt.", images: [] });
+  expect(sent().at(-1).params).toMatchObject({
+    approvalPolicy: "on-request",
+    sandboxPolicy: { type: "readOnly" },
+    collaborationMode: { mode: "plan" },
+  });
+  await until((e) => e.type === "turn-end");
+  const ask = events.findIndex((e) => e.type === "request");
+  // Before the turn's end, so that the runner sends no queued prompt.
+  expect(ask).toBe(events.findIndex((e) => e.type === "turn-end") - 1);
+  const [request] = requestsOf(events);
+  expect(request).toMatchObject({
+    kind: "plan",
+    harnessId: "01a1ef18-4845-75a3-8b8d-d67803b3d83a-plan",
+    question: { tool: "plan" },
+  });
+  const [question] = request?.question.questions ?? [];
+  expect(question?.question).toStartWith("# Create `plan.txt`");
+  expect(question?.options.map((o) => o.label)).toEqual([
+    "Yes, implement this plan",
+    "No, stay in Plan mode",
+  ]);
+
+  await adapter.answer(request?.harnessId as string, [
+    { picks: [0], text: "" },
+  ]);
+  expect(events).toContainEqual({
+    type: "settings",
+    settings: { permissionMode: "auto" },
+  });
+  expect(sent().at(-1).params).toMatchObject({
+    input: [{ type: "text", text: "Implement the plan." }],
+    sandboxPolicy: { type: "workspaceWrite" },
+    collaborationMode: { mode: "default" },
+  });
+  await until((e) => e.type === "turn-end", 2);
+  await adapter.stop();
+});
+
+test("a mode that Codex does not have is refused", async () => {
+  await expect(
+    replay("new-thread", { permissionMode: "yolo" }),
+  ).rejects.toThrow("Codex has no permission mode yolo");
+  const { adapter } = await replay("new-thread");
+  await expect(adapter.set({ permissionMode: "yolo" })).rejects.toThrow(
+    "Codex has no permission mode yolo",
+  );
   await adapter.stop();
 });
 
