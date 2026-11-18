@@ -28,6 +28,7 @@ import {
   sessionsDir,
   socketFile,
 } from "./paths.ts";
+import { startPi } from "./pi.ts";
 import {
   type Activity,
   type AgentRecord,
@@ -51,6 +52,7 @@ const ADAPTERS: { [H in Harness]?: StartAdapter } = {
   claude: startClaude,
   codex: startCodex,
   fake: startFake,
+  pi: startPi,
 };
 
 /** How long the runner takes a request, and keeps its answer for a repeat. */
@@ -342,6 +344,7 @@ export async function startRunner(
       args: record.profile.args,
       cwd: record.cwd,
       env: setup.env,
+      dir,
       from,
       model: record.model,
       effort: record.effort,
