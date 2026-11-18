@@ -279,14 +279,6 @@ test("paginated: a viewed image shows its path, and the script's output shows th
   ]);
   expect(items(paginated, "script-images")).toEqual([
     {
-      kind: "call",
-      id: "call_s2",
-      tool: "exec",
-      title: "1 image",
-      input: "",
-      time: "2026-11-01T10:00:25.000Z",
-    },
-    {
       kind: "result",
       id: "call_s2",
       output: "Script completed\nWall time 0.2 seconds\nOutput:\n\ncart.png",
@@ -294,8 +286,38 @@ test("paginated: a viewed image shows its path, and the script's output shows th
       diff: null,
       images: [image("image/png", PNG)],
       time: "2026-11-01T10:00:25.000Z",
+      repeated: true,
     },
   ]);
+});
+
+test("paginated: a script and its output are calls that the items repeat, so that one without output shows", () => {
+  expect(items(paginated, "script")).toEqual([
+    {
+      kind: "call",
+      id: "call_s1",
+      tool: "exec",
+      title: 'const r = await tools.exec_command({cmd: "rg -n badge src"});',
+      input:
+        'const r = await tools.exec_command({cmd: "rg -n badge src"});\ntext(r.output);',
+      time: "2026-11-01T10:00:11.000Z",
+      repeated: true,
+    },
+  ]);
+  expect(items(paginated, "script-output")).toMatchObject([
+    { kind: "result", id: "call_s1", repeated: true, images: [] },
+  ]);
+  // The call that a SIGKILL cut off: the rollout has its script and no
+  // output, and no item. The lines of docs/runtime/E4/codex-tool.jsonl at
+  // the kill, without the instructions.
+  const rollout = lines("cut-off.jsonl");
+  const shown = rollout.flatMap((line, i) => codexItems(line, rollout[i - 1]));
+  expect(shown.map((item) => item.kind)).toEqual(["prompt", "call"]);
+  expect(shown[1]).toMatchObject({
+    id: "call_5b568ed09b9c44cb9eef13932429df2b",
+    title: expect.stringContaining("echo E4TOKEN-codex >> tokens.txt"),
+    repeated: true,
+  });
 });
 
 test("paginated: a web search with its results, and a sleep", () => {

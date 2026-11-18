@@ -69,9 +69,15 @@ export function blocks(entries: Entry[]): Block[] {
 function groupBlocks(entries: Entry[]): (CallBlock | EntryBlock | RunBlock)[] {
   const results = new Map<string, Of<"result">>();
   const calls = new Set<string>();
+  // The calls whose result other items repeat (entries.ts), and which
+  // therefore do not show.
+  const repeated = new Set<string>();
   for (const entry of entries) {
     if (entry.kind === "result") results.set(entry.id, entry);
     if (entry.kind === "call") calls.add(entry.id);
+    if (entry.kind === "result" && entry.repeated && !entry.images.length) {
+      repeated.add(entry.id);
+    }
   }
   const out: (CallBlock | EntryBlock | RunBlock)[] = [];
   let stretch: (CallBlock | EntryBlock)[] = [];
@@ -85,6 +91,13 @@ function groupBlocks(entries: Entry[]): (CallBlock | EntryBlock | RunBlock)[] {
   };
   for (const entry of entries) {
     if (entry.kind === "rewind") continue;
+    if (
+      (entry.kind === "call" || entry.kind === "result") &&
+      entry.repeated &&
+      repeated.has(entry.id)
+    ) {
+      continue;
+    }
     if (
       entry.kind === "prompt" ||
       entry.kind === "reply" ||

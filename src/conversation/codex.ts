@@ -4,9 +4,12 @@
 // "paginated" rollouts: item_completed events hold the conversation, one
 // complete item each, such as a prompt, a reply, or a command with its
 // output. The response items next to them repeat it for the model, with code
-// mode's JavaScript, so the parser skips them. Only three kinds hold what no
-// item does: the images that a script returns, messages from other agents,
-// and questions to the user (request_user_input) with their answers. The
+// mode's JavaScript, so the parser skips most of them. A script and its
+// output come as items marked as repeated: a script that has no output yet
+// is the only trace of a command that runs, or that a death cut off (E4).
+// Three kinds hold what no item does: the images that a script returns,
+// messages from other agents, and questions to the user
+// (request_user_input) with their answers. The
 // questions that do not wait (request_user_input_async) are items. Older
 // "legacy" rollouts have no such items. Their user_message and agent_message
 // events hold the messages, and their response items are the only record of
@@ -194,9 +197,17 @@ export function codexItems(line: unknown, previous: unknown): Item[] {
   ) {
     return [outputResult(p, time)];
   }
-  // The images that a script returns show only in its output.
-  if (p.type !== "custom_tool_call_output" && p.type !== "function_call_output")
-    return [];
+  // Code mode's script, and its output. The items above repeat what the
+  // script did, so the page shows a script only until its output comes:
+  // while it runs, or when a death cut it off. An output with images shows
+  // too, since only the output holds them.
+  if (p.type === "custom_tool_call" || p.type === "custom_tool_call_output") {
+    return legacyToolItems(p, time).map((item) => ({
+      ...item,
+      repeated: true,
+    }));
+  }
+  if (p.type !== "function_call_output") return [];
   const result = outputResult(p, time);
   const count = result.images.length;
   if (count === 0) return [];
