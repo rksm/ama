@@ -1,0 +1,694 @@
+// The machine commands: `ama agent …` and `ama workspace …`. They act on this
+// machine's session folder and on the runners' sockets, and need no
+// dashboard server. The dashboard runs them here, and over SSH on another
+// machine, and agents and skills run them too. RUNTIME.org, "The machine
+// commands", is the spec. A record that they print has no values of the
+// profile's environment.
+
+import { mkdir, readFile, rm, stat } from "node:fs/promises";
+import { createConnection } from "node:net";
+import { basename, join, resolve } from "node:path";
+import { type ParseArgsConfig, parseArgs } from "node:util";
+import type { Answer } from "../server/answer.ts";
+import {
+  agentDir,
+  checkName,
+  type Env,
+  type SessionPaths,
+  sessionPaths,
+  socketFile,
+} from "./paths.ts";
+import {
+  type AgentRecord,
+  type Conversation,
+  HARNESSES,
+  type Harness,
+  isProfile,
+  type Profile,
+  readRecord,
+  readWorkspaces,
+  shareable,
+  type Workspace,
+  writeWhole,
+  writeWorkspace,
+} from "./record.ts";
+import {
+  LOG,
+  RESUME,
+  type ResumeParams,
+  START,
+  type StartParams,
+} from "./runner.ts";
+import {
+  journal,
+  killUnit,
+  runnerLives,
+  startUnit,
+  terminateRunner,
+  unitRuns,
+} from "./units.ts";
+
+export const USAGE = `Usage:
+  ama agent start --profile NAME|- --folder DIR [--id ID] [--name NAME]
+                  [--workspace ID] [--parent ID] [--model M] [--effort E]
+                  [--permission-mode MODE]
+                  [--continue CONVERSATION | --fork CONVERSATION]
+      Starts an agent as the systemd user unit ama-agent-ID, waits until its
+      harness runs, and prints its record. A start with the ID of an agent
+      that exists starts nothing and prints that agent. --profile NAME takes
+      the default profile of claude, codex, or pi; --profile - reads the
+      profile from stdin as JSON with harness, name, command, args, and env.
+      The workspace defaults to $AMA_WORKSPACE and the parent to $AMA_AGENT,
+      which an agent's runner sets. CONVERSATION is the conversation's ID, or
+      the path of a Pi session file.
+
+  ama agent call ID
+      Sends the request on stdin to the agent's runner, and prints its answer.
+  ama agent prompt ID [--steer] [--image FILE]... [TEXT...]
+      Sends TEXT, or stdin without TEXT. It waits in the queue for the turn's
+      end, or with --steer goes into the running turn.
+  ama agent stop ID
+      Ends the turn, and prints the queued prompts that it took out.
+  ama agent answer ID [--request REQUEST] ANSWER...
+      Answers the oldest request, or REQUEST, with one ANSWER per question:
+      the numbers of options, counted from 1, as "2" or "1,3", or a text.
+  ama agent close ID
+  ama agent wait ID
+      Waits until the agent is idle with no prompt queued, waits on a
+      request, or closes, and prints its record.
+  ama agent log ID
+      Prints the end of the runner's log.
+  ama agent resume ID [--profile NAME|-]
+      Starts the runner of a closed agent, with the agent's profile or the
+      one given, and prints the record.
+  ama agent restart ID [--profile NAME|-]
+      Stops the agent's runner, also one that hangs, and resumes the agent
+      with the code that ama has now.
+  ama agent forget ID
+      Deletes a closed agent's folder.
+
+  ama workspace create --name NAME --folder DIR [--id ID] [--after ID]
+      Creates a workspace after the workspace ID, or after the last one, and
+      prints it. A create with the ID of a workspace that exists prints it.
+  ama workspace rename ID NAME
+  ama workspace move ID --after ID | --first
+
+Each command acts on the session of --session, or else of $AMA_SESSION.
+Exit codes: 0 done; 1 refused or failed; 2 bad arguments.`;
+
+/** How long a start waits for the harness's first state. direnv can take half a minute (E10). */
+const START_WAIT_MS = 120_000;
+/** How long a restart lets the runner close the agent before it kills the unit. */
+const RESTART_WAIT_MS = 5_000;
+const LOG_LINES = 100;
+/** The harnesses with a default profile: the program of that name, without arguments. */
+const DEFAULT_PROFILES = ["claude", "codex", "pi"];
+
+/** Bad arguments, which exit with 2. */
+class UsageError extends Error {}
+
+type Command = (args: string[], env: Env) => Promise<number>;
+
+/** Runs `ama agent …` or `ama workspace …`. Returns the exit code. */
+export async function machineCommand(
+  args: string[],
+  env: Env,
+): Promise<number> {
+  const [group, name, ...rest] = args;
+  const commands = group === "agent" ? AGENT_COMMANDS : WORKSPACE_COMMANDS;
+  if (name === "--help" || name === "-h") {
+    console.log(USAGE);
+    return 0;
+  }
+  try {
+    const command =
+      name !== undefined && Object.hasOwn(commands, name)
+        ? commands[name]
+        : undefined;
+    if (!command) throw new UsageError(`no command ${group} ${name ?? ""}`);
+    return await command(rest, env);
+  } catch (err) {
+    if (err instanceof UsageError) {
+      console.error(
+        `ama: ${err.message}\nRun ama ${group} --help for the usage.`,
+      );
+      return 2;
+    }
+    console.error(`ama ${group} ${name}: ${message(err)}`);
+    return 1;
+  }
+}
+
+const AGENT_COMMANDS: Record<string, Command> = {
+  async start(args, env) {
+    const { values, positionals } = parse(args, {
+      profile: { type: "string" },
+      folder: { type: "string" },
+      id: { type: "string" },
+      name: { type: "string" },
+      workspace: { type: "string" },
+      parent: { type: "string" },
+      model: { type: "string" },
+      effort: { type: "string" },
+      "permission-mode": { type: "string" },
+      continue: { type: "string" },
+      fork: { type: "string" },
+    });
+    noPositionals(positionals);
+    const { session, paths } = sessionOf(values, env);
+    const id = values.id ?? newId();
+    const dir = agentDir(paths, id);
+    // An agent that exists, also one that is still starting, starts no
+    // second time.
+    if (!(await readRecord(dir))) {
+      const startFile = join(dir, START);
+      if (!(await exists(startFile))) {
+        const params = await startParams(values, paths, env);
+        await mkdir(dir, { recursive: true, mode: 0o700 });
+        await writeWhole(startFile, params);
+      }
+      const params: StartParams = JSON.parse(await readFile(startFile, "utf8"));
+      await startUnit(id, session, params.cwd, env);
+    }
+    return printStarted(await firstState(paths, id, 0, env));
+  },
+
+  async call(args, env) {
+    const { values, positionals } = parse(args, {});
+    const { paths } = sessionOf(values, env);
+    let request: unknown;
+    try {
+      request = JSON.parse(await Bun.stdin.text());
+    } catch {
+      throw new UsageError("the request on stdin is no JSON");
+    }
+    if (!isObject(request)) throw new UsageError("the request is no object");
+    return printAnswer(await send(paths, oneId(positionals), request));
+  },
+
+  async prompt(args, env) {
+    const { values, positionals } = parse(args, {
+      steer: { type: "boolean" },
+      image: { type: "string", multiple: true },
+    });
+    const { paths } = sessionOf(values, env);
+    const [id, ...words] = positionals;
+    if (id === undefined) throw new UsageError("give the agent's ID");
+    const text = words.length > 0 ? words.join(" ") : await Bun.stdin.text();
+    return printAnswer(
+      await send(paths, id, {
+        type: "prompt",
+        text,
+        mode: values.steer ? "steer" : "queue",
+        images: (values.image ?? []).map((file) => resolve(file)),
+      }),
+    );
+  },
+
+  async stop(args, env) {
+    const { values, positionals } = parse(args, {});
+    const { paths } = sessionOf(values, env);
+    return printAnswer(
+      await send(paths, oneId(positionals), { type: "interrupt" }),
+    );
+  },
+
+  async answer(args, env) {
+    const { values, positionals } = parse(args, {
+      request: { type: "string" },
+    });
+    const { paths } = sessionOf(values, env);
+    const [id, ...given] = positionals;
+    if (id === undefined) throw new UsageError("give the agent's ID");
+    // The oldest, which the page's form shows too.
+    const request =
+      values.request ?? (await recordOf(paths, id)).requests[0]?.id;
+    if (!request) throw new Error(`the agent ${id} waits on no request`);
+    return printAnswer(
+      await send(paths, id, {
+        type: "answer",
+        request,
+        answers: given.map(answerOf),
+      }),
+    );
+  },
+
+  async close(args, env) {
+    const { values, positionals } = parse(args, {});
+    const { paths } = sessionOf(values, env);
+    return printAnswer(
+      await send(paths, oneId(positionals), { type: "close" }),
+    );
+  },
+
+  async wait(args, env) {
+    const { values, positionals } = parse(args, {});
+    const { paths } = sessionOf(values, env);
+    const id = oneId(positionals);
+    for (let i = 1; ; i++) {
+      const record = await recordOf(paths, id);
+      const queued = record.queue.some((prompt) => !prompt.held);
+      if (
+        record.closed ||
+        record.requests.length > 0 ||
+        (record.activity === "idle" && !queued)
+      ) {
+        printRecord(record);
+        return 0;
+      }
+      // Each second, since a runner that died writes nothing.
+      if (i % 5 === 0 && !(await runnerLives(socketFile(paths, id), id, env))) {
+        printRecord(record);
+        throw new Error(`the runner of the agent ${id} died`);
+      }
+      await Bun.sleep(200);
+    }
+  },
+
+  async log(args, env) {
+    const { values, positionals } = parse(args, {});
+    const { paths } = sessionOf(values, env);
+    const file = join(agentDir(paths, oneId(positionals)), LOG);
+    const lines = (await readFile(file, "utf8")).split("\n");
+    // The text ends with a newline, so the last item is empty.
+    process.stdout.write(lines.slice(-LOG_LINES - 1).join("\n"));
+    return 0;
+  },
+
+  async resume(args, env) {
+    const { values, positionals } = parse(args, {
+      profile: { type: "string" },
+    });
+    const { session, paths } = sessionOf(values, env);
+    const id = oneId(positionals);
+    if (await runnerLives(socketFile(paths, id), id, env)) {
+      throw new Error(
+        `the agent ${id} runs: ama agent restart starts it again`,
+      );
+    }
+    return resumeAgent(paths, session, id, values.profile, env);
+  },
+
+  async restart(args, env) {
+    const { values, positionals } = parse(args, {
+      profile: { type: "string" },
+    });
+    const { session, paths } = sessionOf(values, env);
+    const id = oneId(positionals);
+    await recordOf(paths, id);
+    // A signal, not a request, so that a runner that hangs cannot stop the
+    // restart. One that closes the agent in time writes why.
+    await terminateRunner(id, env);
+    const deadline = Date.now() + RESTART_WAIT_MS;
+    while ((await unitRuns(id, env)) && Date.now() < deadline) {
+      await Bun.sleep(50);
+    }
+    return resumeAgent(paths, session, id, values.profile, env);
+  },
+
+  async forget(args, env) {
+    const { values, positionals } = parse(args, {});
+    const { paths } = sessionOf(values, env);
+    const id = oneId(positionals);
+    const dir = agentDir(paths, id);
+    if (!(await exists(dir))) throw new Error(`no agent ${id}`);
+    const socket = socketFile(paths, id);
+    if (await runnerLives(socket, id, env)) {
+      throw new Error(`the agent ${id} is open: close it first`);
+    }
+    await rm(dir, { recursive: true, force: true });
+    // A runner that died leaves its socket file.
+    await rm(socket, { force: true });
+    return 0;
+  },
+};
+
+const WORKSPACE_COMMANDS: Record<string, Command> = {
+  async create(args, env) {
+    const { values, positionals } = parse(args, {
+      name: { type: "string" },
+      folder: { type: "string" },
+      id: { type: "string" },
+      after: { type: "string" },
+    });
+    noPositionals(positionals);
+    const { paths } = sessionOf(values, env);
+    if (!values.name) throw new UsageError("create needs --name");
+    if (!values.folder) throw new UsageError("create needs --folder");
+    const id = values.id ?? newId();
+    checkName("workspace ID", id);
+    const all = await readWorkspaces(paths.workspaces);
+    const existing = all.find((w) => w.id === id);
+    if (existing) return printWorkspace(existing);
+    const folder = resolve(values.folder);
+    await checkFolder(folder);
+    const after =
+      values.after === undefined
+        ? all.toSorted((a, b) => b.order - a.order)[0]
+        : findWorkspace(all, values.after);
+    const workspace = {
+      id,
+      name: values.name,
+      folder,
+      order: orderAfter(all, after ?? null),
+    };
+    await mkdir(paths.workspaces, { recursive: true, mode: 0o700 });
+    await writeWorkspace(paths.workspaces, workspace);
+    return printWorkspace(workspace);
+  },
+
+  async rename(args, env) {
+    const { values, positionals } = parse(args, {});
+    const { paths } = sessionOf(values, env);
+    const [id, name, ...extra] = positionals;
+    if (id === undefined || !name) {
+      throw new UsageError("give the workspace's ID and its new name");
+    }
+    noPositionals(extra);
+    const workspace = findWorkspace(await readWorkspaces(paths.workspaces), id);
+    workspace.name = name;
+    await writeWorkspace(paths.workspaces, workspace);
+    return printWorkspace(workspace);
+  },
+
+  async move(args, env) {
+    const { values, positionals } = parse(args, {
+      after: { type: "string" },
+      first: { type: "boolean" },
+    });
+    const { paths } = sessionOf(values, env);
+    const id = oneId(positionals);
+    if ((values.after === undefined) === !values.first) {
+      throw new UsageError("move needs either --after ID or --first");
+    }
+    const all = await readWorkspaces(paths.workspaces);
+    const workspace = findWorkspace(all, id);
+    const others = all.filter((w) => w !== workspace);
+    const after =
+      values.after === undefined ? null : findWorkspace(others, values.after);
+    workspace.order = orderAfter(others, after);
+    await writeWorkspace(paths.workspaces, workspace);
+    return printWorkspace(workspace);
+  },
+};
+
+/** The start parameters of a new agent, from the flags. */
+async function startParams(
+  values: Record<string, string | undefined>,
+  paths: SessionPaths,
+  env: Env,
+): Promise<StartParams> {
+  if (!values.profile) throw new UsageError("start needs --profile");
+  if (!values.folder) throw new UsageError("start needs --folder");
+  if (values.continue !== undefined && values.fork !== undefined) {
+    throw new UsageError("give --continue or --fork, not both");
+  }
+  const { harness, profile } = await readProfile(values.profile);
+  const cwd = resolve(values.folder);
+  await checkFolder(cwd);
+  const workspaceId = values.workspace || env.AMA_WORKSPACE;
+  if (!workspaceId) {
+    throw new UsageError("start needs --workspace, or $AMA_WORKSPACE");
+  }
+  const { id, name, folder } = findWorkspace(
+    await readWorkspaces(paths.workspaces),
+    workspaceId,
+  );
+  const from = values.continue ?? values.fork;
+  return {
+    harness,
+    profile,
+    cwd,
+    name: values.name || basename(cwd),
+    workspace: { id, name, folder },
+    // An agent that starts another passes itself on, without an argument.
+    parent: values.parent || env.AMA_AGENT || null,
+    model: values.model ?? null,
+    effort: values.effort ?? null,
+    permissionMode: values["permission-mode"] ?? null,
+    from:
+      from === undefined
+        ? null
+        : {
+            conversation: conversationOf(harness, from),
+            fork: values.fork !== undefined,
+          },
+  };
+}
+
+/** A default profile by its name, or the whole profile as JSON on stdin for "-". */
+async function readProfile(
+  value: string,
+): Promise<{ harness: Harness; profile: Profile }> {
+  if (value !== "-") {
+    if (!DEFAULT_PROFILES.includes(value)) {
+      throw new UsageError(
+        `no default profile ${value}: use ${DEFAULT_PROFILES.join(", ")}, or give the profile on stdin with --profile -`,
+      );
+    }
+    const profile = { name: value, command: value, args: [], env: {} };
+    return { harness: value as Harness, profile };
+  }
+  let data: unknown;
+  try {
+    data = JSON.parse(await Bun.stdin.text());
+  } catch {
+    throw new UsageError("the profile on stdin is no JSON");
+  }
+  if (
+    !isObject(data) ||
+    !HARNESSES.includes(data.harness as Harness) ||
+    !isProfile(data)
+  ) {
+    throw new UsageError(
+      "the profile on stdin needs harness, name, command, args, and env",
+    );
+  }
+  const { name, command, args, env } = data;
+  return {
+    harness: data.harness as Harness,
+    profile: { name, command, args, env },
+  };
+}
+
+/**
+ * The conversation to continue or to fork, as the CLI knows it.
+ * lessismore: the CLI knows only the conversation's ID, or a Pi session
+ * file's path, so the config folder stays empty until the adapter names the
+ * conversation. Revisit when the adapters of phase 2 continue a conversation
+ * (S2.1).
+ */
+function conversationOf(harness: Harness, value: string): Conversation {
+  return {
+    source: `ama:${harness}`,
+    agent: harness,
+    kind: value.startsWith("/") ? "path" : "id",
+    value,
+    configDir: "",
+  };
+}
+
+/**
+ * Starts the runner of an agent that has one no more: ends an old unit that
+ * still stops the processes its harness left (E5), hands the runner the
+ * profile, when one is given, and waits for the first state.
+ */
+async function resumeAgent(
+  paths: SessionPaths,
+  session: string,
+  id: string,
+  profileValue: string | undefined,
+  env: Env,
+): Promise<number> {
+  await killUnit(id, env);
+  const record = await recordOf(paths, id);
+  if (profileValue !== undefined) {
+    const { harness, profile } = await readProfile(profileValue);
+    if (harness !== record.harness) {
+      throw new UsageError(
+        `the agent runs ${record.harness}, so a profile of ${harness} cannot resume it`,
+      );
+    }
+    const params: ResumeParams = { profile };
+    await writeWhole(join(agentDir(paths, id), RESUME), params);
+  }
+  await checkFolder(record.cwd);
+  await startUnit(id, session, record.cwd, env);
+  return printStarted(await firstState(paths, id, record.rev, env));
+}
+
+/**
+ * Waits until the runner wrote a record after the rev `after`, and its
+ * harness left "starting". Returns the record then, or the last one when the
+ * runner ended or the wait ran out.
+ */
+async function firstState(
+  paths: SessionPaths,
+  id: string,
+  after: number,
+  env: Env,
+): Promise<AgentRecord> {
+  const dir = agentDir(paths, id);
+  const deadline = Date.now() + START_WAIT_MS;
+  for (let i = 1; ; i++) {
+    const record = await readRecord(dir);
+    const fresh = record && record.rev > after ? record : null;
+    if (fresh && fresh.activity !== "starting") return fresh;
+    // Each second: a runner that ended before its first record says why in
+    // the journal.
+    if ((i % 10 === 0 && !(await unitRuns(id, env))) || Date.now() > deadline) {
+      const last = await readRecord(dir);
+      if (last && last.rev > after) return last;
+      throw new Error(
+        `the runner wrote no record. The end of its journal:\n${await journal(id, env)}`,
+      );
+    }
+    await Bun.sleep(100);
+  }
+}
+
+/** Prints the record of a start or a resume. An agent that closed already failed. */
+function printStarted(record: AgentRecord): number {
+  printRecord(record);
+  if (!record.closed) return 0;
+  console.error(`the agent ${record.id} closed: ${record.closed.reason}`);
+  return 1;
+}
+
+function printRecord(record: AgentRecord): void {
+  console.log(JSON.stringify(shareable(record), null, 1));
+}
+
+function printWorkspace(workspace: Workspace): number {
+  console.log(JSON.stringify(workspace, null, 1));
+  return 0;
+}
+
+type RunnerAnswer = { ok: boolean } & Record<string, unknown>;
+
+function printAnswer(answer: RunnerAnswer): number {
+  console.log(JSON.stringify(answer, null, 1));
+  return answer.ok ? 0 : 1;
+}
+
+/**
+ * Sends one request to the agent's runner and returns its answer. A request
+ * without an ID or a time gets new ones, so it runs once.
+ */
+async function send(
+  paths: SessionPaths,
+  id: string,
+  request: Record<string, unknown>,
+): Promise<RunnerAnswer> {
+  const line = JSON.stringify({
+    id: crypto.randomUUID(),
+    at: Date.now(),
+    ...request,
+  });
+  const text = await new Promise<string>((resolve, reject) => {
+    const conn = createConnection(socketFile(paths, id));
+    let text = "";
+    conn.setEncoding("utf8");
+    conn.on("connect", () => conn.end(`${line}\n`));
+    conn.on("data", (chunk) => {
+      text += chunk;
+    });
+    conn.on("end", () => resolve(text));
+    conn.on("error", (err) =>
+      reject(new Error(`the agent ${id} is not open: ${err.message}`)),
+    );
+  });
+  if (!text) throw new Error(`the agent ${id} closed without an answer`);
+  return JSON.parse(text);
+}
+
+async function recordOf(paths: SessionPaths, id: string): Promise<AgentRecord> {
+  const record = await readRecord(agentDir(paths, id));
+  if (!record) throw new Error(`no agent ${id}`);
+  return record;
+}
+
+/** "2" or "1,3" picks options, counted from 1. Anything else is a text. */
+function answerOf(word: string): Answer {
+  return /^[1-9]\d*(,[1-9]\d*)*$/.test(word)
+    ? { picks: word.split(",").map((n) => Number(n) - 1), text: "" }
+    : { picks: [], text: word };
+}
+
+/**
+ * The place in the order right after the workspace `after`, or before all
+ * for null: halfway to the next one, so that a move writes one file.
+ */
+function orderAfter(workspaces: Workspace[], after: Workspace | null): number {
+  const orders = workspaces.map((w) => w.order);
+  if (!after) return orders.length > 0 ? Math.min(...orders) - 1 : 0;
+  const later = orders.filter((order) => order > after.order);
+  return later.length > 0
+    ? (after.order + Math.min(...later)) / 2
+    : after.order + 1;
+}
+
+function findWorkspace(workspaces: Workspace[], id: string): Workspace {
+  const workspace = workspaces.find((w) => w.id === id);
+  if (!workspace) throw new Error(`no workspace ${id}`);
+  return workspace;
+}
+
+function parse<T extends NonNullable<ParseArgsConfig["options"]>>(
+  args: string[],
+  options: T,
+) {
+  try {
+    return parseArgs({
+      args,
+      options: { session: { type: "string" }, ...options },
+      allowPositionals: true,
+    });
+  } catch (err) {
+    throw new UsageError(message(err));
+  }
+}
+
+function sessionOf(
+  values: { session?: string | boolean | (string | boolean)[] },
+  env: Env,
+): { session: string; paths: SessionPaths } {
+  const session =
+    typeof values.session === "string" ? values.session : env.AMA_SESSION;
+  if (!session) throw new UsageError("give the session with --session");
+  return { session, paths: sessionPaths(session, env) };
+}
+
+function oneId(positionals: string[]): string {
+  const [id, ...extra] = positionals;
+  if (id === undefined) throw new UsageError("give the ID");
+  noPositionals(extra);
+  return id;
+}
+
+function noPositionals(positionals: string[]): void {
+  if (positionals.length > 0) {
+    throw new UsageError(`unexpected "${positionals[0]}"`);
+  }
+}
+
+/** A new ID for an agent or a workspace. */
+const newId = () => crypto.randomUUID().replaceAll("-", "").slice(0, 12);
+
+const exists = (path: string) =>
+  stat(path).then(
+    () => true,
+    () => false,
+  );
+
+async function checkFolder(folder: string): Promise<void> {
+  const found = await stat(folder).catch(() => null);
+  if (!found?.isDirectory()) throw new Error(`no folder ${folder}`);
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+function message(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}

@@ -6,7 +6,7 @@
 //
 // This file imports types only, so that the runner holds no Herdr client code.
 
-import { open, readFile, rename } from "node:fs/promises";
+import { open, readdir, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { AgentSession } from "../herdr/client.ts";
@@ -64,7 +64,7 @@ export interface AgentRecord {
   closed: Closed | null;
 }
 
-const HARNESSES = ["claude", "codex", "pi", "fake"] as const;
+export const HARNESSES = ["claude", "codex", "pi", "fake"] as const;
 export type Harness = (typeof HARNESSES)[number];
 
 const ACTIVITIES = ["starting", "working", "idle", "closed"] as const;
@@ -184,20 +184,59 @@ export interface ToolCall {
 const RECORD = "agent.json";
 
 /**
- * Writes the record into the agent's folder with the next rev. A reader
- * never sees half a record: the data goes to a temporary file, onto the
- * disk, and then replaces the record. The runner runs one write at a time.
+ * Writes the record into the agent's folder with the next rev, so that a
+ * reader never sees half a record. The runner runs one write at a time.
  */
 export async function writeRecord(
   dir: string,
   record: AgentRecord,
 ): Promise<void> {
   record.rev += 1;
-  const file = join(dir, RECORD);
+  await writeWhole(join(dir, RECORD), record);
+}
+
+/**
+ * The record without the values of the profile's environment, which can hold
+ * a key, for everything that leaves the machine or lands in a transcript.
+ * The names stay, so a reader sees which variables the profile sets.
+ */
+export function shareable(record: AgentRecord): AgentRecord {
+  const env = Object.fromEntries(
+    Object.keys(record.profile.env).map((key) => [key, ""]),
+  );
+  return { ...record, profile: { ...record.profile, env } };
+}
+
+/** Writes a session's workspace file, in the same way as a record. */
+export async function writeWorkspace(
+  dir: string,
+  workspace: Workspace,
+): Promise<void> {
+  await writeWhole(join(dir, `${workspace.id}.json`), workspace);
+}
+
+/** The session's workspaces, in no order. A file that cannot be read is left out. */
+export async function readWorkspaces(dir: string): Promise<Workspace[]> {
+  const workspaces: Workspace[] = [];
+  for (const name of await readdir(dir).catch(() => [])) {
+    if (!name.endsWith(".json")) continue;
+    const data = await readFile(join(dir, name), "utf8")
+      .then(JSON.parse)
+      .catch(() => null);
+    if (isWorkspace(data)) workspaces.push(data);
+  }
+  return workspaces;
+}
+
+/**
+ * Writes data as JSON. A reader never sees half a file: the data goes to a
+ * temporary file, onto the disk, and then replaces the file.
+ */
+export async function writeWhole(file: string, data: unknown): Promise<void> {
   const temporary = `${file}.tmp`;
   const handle = await open(temporary, "w");
   try {
-    await handle.writeFile(JSON.stringify(record, null, 1));
+    await handle.writeFile(JSON.stringify(data, null, 1));
     // On disk before the rename, so that a power loss cannot keep the rename
     // and lose the data.
     await handle.sync();
@@ -273,6 +312,20 @@ export const isConversation: (v: unknown) => v is Conversation = hasFields({
   configDir: isText,
 }) as (v: unknown) => v is Conversation;
 
+export const isProfile = hasFields({
+  name: isText,
+  command: isText,
+  args: isList(isText),
+  env: (v) => isObject(v) && Object.values(v).every(isText),
+}) as (v: unknown) => v is Profile;
+
+const isWorkspace = hasFields({
+  id: isText,
+  name: isText,
+  folder: isText,
+  order: isNumber,
+}) as (v: unknown) => v is Workspace;
+
 // One check per field, so that a new field cannot go without one.
 const CHECKS: Record<keyof AgentRecord, Check> = {
   proto: isCount,
@@ -280,12 +333,7 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
   id: isText,
   session: isText,
   harness: isOneOf(HARNESSES),
-  profile: hasFields({
-    name: isText,
-    command: isText,
-    args: isList(isText),
-    env: (v) => isObject(v) && Object.values(v).every(isText),
-  }),
+  profile: isProfile,
   cwd: isText,
   name: isText,
   workspace: hasFields({ id: isText, name: isText, folder: isText }),

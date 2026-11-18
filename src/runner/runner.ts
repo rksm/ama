@@ -7,7 +7,7 @@
 
 import { appendFileSync, readFileSync } from "node:fs";
 import { chmod, mkdir, readdir, readFile, rm } from "node:fs/promises";
-import { createConnection, createServer, type Socket } from "node:net";
+import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import type { Answer as QuestionAnswer } from "../server/answer.ts";
@@ -39,10 +39,12 @@ import {
   type QueuedPrompt,
   type RunnerInfo,
   readRecord,
+  shareable,
   type ToolCall,
   type WorkspaceRef,
   writeRecord,
 } from "./record.ts";
+import { runnerLives } from "./units.ts";
 
 const ADAPTERS: { [H in Harness]?: StartAdapter } = {
   codex: startCodex,
@@ -51,6 +53,12 @@ const ADAPTERS: { [H in Harness]?: StartAdapter } = {
 
 /** How long the runner takes a request, and keeps its answer for a repeat. */
 const MAX_AGE_MS = 10 * 60_000;
+
+/** The files that `ama agent start` and `ama agent resume` write for the runner. */
+export const START = "start.json";
+export const RESUME = "resume.json";
+/** The runner's log in the agent's folder. */
+export const LOG = "runner.log";
 
 /** The file start.json in a new agent's folder, from `ama agent start`. */
 export interface StartParams {
@@ -114,6 +122,8 @@ export async function startRunner(
   const socket = socketFile(paths, id);
   const old = await readRecord(dir);
   const params = old ? null : await readStart(dir);
+  // A resume can bring the profile as the caller's config has it now.
+  const resume = old ? await readResume(dir) : null;
   const run = {
     pid: process.pid,
     // The executable's store path names the code that this runner keeps.
@@ -124,6 +134,7 @@ export async function startRunner(
   const record: AgentRecord = old
     ? {
         ...old,
+        profile: resume?.profile ?? old.profile,
         activity: "starting",
         requests: [],
         // A resumed agent does not send its old queue: the page offers it.
@@ -133,7 +144,7 @@ export async function startRunner(
         closed: null,
       }
     : newRecord(id, session, params as StartParams, run);
-  const logFile = join(dir, "runner.log");
+  const logFile = join(dir, LOG);
   const log = (line: string) =>
     appendFileSync(logFile, `${new Date().toISOString()} ${line}\n`);
 
@@ -200,6 +211,8 @@ export async function startRunner(
   });
 
   await save();
+  // The record holds the profile now, so a later resume without one keeps it.
+  await rm(join(dir, RESUME), { force: true });
   log(`runner ${process.pid} ${old ? "resumes" : "starts"} the agent`);
 
   function setActivity(activity: Activity) {
@@ -420,7 +433,7 @@ export async function startRunner(
 
   // One handler per request. RUNTIME.org, "The runner's requests".
   const REQUESTS: Record<string, Handler> = {
-    get: { fields: [], run: async () => ok({ record }) },
+    get: { fields: [], run: async () => ok({ record: shareable(record) }) },
     prompt: {
       fields: ["text", "mode", "images"],
       run: async (r) => {
@@ -701,8 +714,22 @@ function newRecord(
   };
 }
 
+/** The file resume.json in a closed agent's folder, from `ama agent resume`. */
+export interface ResumeParams {
+  profile: Profile;
+}
+
+async function readResume(dir: string): Promise<ResumeParams | null> {
+  try {
+    return JSON.parse(await readFile(join(dir, RESUME), "utf8"));
+  } catch (err) {
+    if ((err as { code?: string }).code === "ENOENT") return null;
+    throw err;
+  }
+}
+
 async function readStart(dir: string): Promise<StartParams> {
-  const file = join(dir, "start.json");
+  const file = join(dir, START);
   try {
     return JSON.parse(await readFile(file, "utf8"));
   } catch (err) {
@@ -730,9 +757,7 @@ async function conversationHolder(
       if (theirs?.value !== own.value || theirs.configDir !== own.configDir) {
         continue;
       }
-      // An open record whose socket refuses belongs to a runner that died.
-      // lessismore: a refusal can also be a full backlog of a busy runner, which only the unit's state tells apart. Revisit when the machine commands check units (S1.6).
-      if (await accepts(socketFile(paths, id))) return other;
+      if (await runnerLives(socketFile(paths, id), id, env)) return other;
     }
   }
   return null;
@@ -740,17 +765,6 @@ async function conversationHolder(
 
 const heldBy = (holder: AgentRecord) =>
   `the agent "${holder.name}" (${holder.session}:${holder.id}) holds the conversation ${holder.conversation?.value}`;
-
-function accepts(socket: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const conn = createConnection(socket);
-    conn.once("connect", () => {
-      conn.destroy();
-      resolve(true);
-    });
-    conn.once("error", () => resolve(false));
-  });
-}
 
 /**
  * What `systemctl --user is-system-running` says, or null when it gives no
