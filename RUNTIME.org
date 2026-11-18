@@ -431,7 +431,6 @@ Phase 0 settles these. Each line names its step.
 - Whether a running Pi keeps its package in the Nix store, since Pi runs as scripts under Node.
 - Codex: ~item/permissions/requestApproval~, MCP forms, the answers ~decline~ and ~acceptForSession~, and an async question answered by a steer.
 - Pi: the start time with Robert's extensions and MCP servers, the real questionnaire under RPC, and images in a steer.
-- What the runner does when a send fails while the harness lives, such as for an image that the harness refuses.
 - Claude: whether ~rewindFiles()~ deletes a file that Claude made and follows changes made through Bash, and a rewind over a turn that took a steered prompt.
 - Whether ~SessionStart~ hooks run again at a resume, and what a resume does to the prompt cache.
 - The memory of a runner over a long, busy conversation.
@@ -556,7 +555,8 @@ Rules for all of them:
 - A request that changes something carries an ID and the time it was made. The page makes the ID for a send and keeps it for its retry. The runner keeps the newest IDs with their answers in the record. A request that comes again gets the first answer and runs once, also after a restart of the runner. The runner refuses a request older than ten minutes.
 - ~switch~ and ~rewind~ name the conversation that they were made for. The runner refuses them when the agent has another conversation by then, when a turn runs, or when the queue holds a prompt.
 - The runner refuses a request with a field or a name that it does not know, with ~unknown_request~. The dashboard then offers Restart.
-- The other refusals are ~bad_request~, ~too_old~, ~busy~ for a turn that runs, ~queued~ for a queue that holds a prompt, ~conversation_changed~, ~held~, ~prompt_gone~, and ~request_gone~.
+- The other refusals are ~bad_request~, ~too_old~, ~busy~ for a turn that runs, ~queued~ for a queue that holds a prompt, ~conversation_changed~, ~held~, ~prompt_gone~, ~request_gone~, and ~not_sent~.
+- A prompt's images are absolute paths of image files on the machine, and the runner refuses others when the request comes. A harness that lives can still refuse a prompt, such as for an image type. Then the agent stays idle. A prompt that the request sent at once leaves the queue and answers ~not_sent~ with the reason. A queued prompt that a turn's end sent stays in the queue as held, with a note.
 - A rewind writes its answer after the harness has rewound. If the runner dies in between, a repeat rewinds again to the same prompt, which changes nothing.
 
 ** The harness adapters

@@ -76,7 +76,11 @@ export interface Settings {
 
 export interface Prompt {
   text: string;
-  /** Image files in the agent's folder. */
+  /**
+   * The absolute paths of image files on the agent's machine. The runner
+   * checks that each names an image file, so a type or a content that the
+   * harness does not take is the adapter's to refuse.
+   */
   images: string[];
 }
 

@@ -6,9 +6,9 @@
 // runner" and "The runner's requests", is the spec.
 
 import { appendFileSync } from "node:fs";
-import { chmod, mkdir, readdir, readFile, rm } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { parseArgs } from "node:util";
 import type { Answer as QuestionAnswer } from "../server/answer.ts";
 import type {
@@ -274,8 +274,7 @@ export async function startRunner(
         Object.assign(record, event.settings);
         break;
       case "note":
-        log(`note: ${event.text}`);
-        record.notes.push({ at: Date.now(), text: event.text });
+        note(event.text);
         break;
       case "exit":
         void close(
@@ -291,33 +290,63 @@ export async function startRunner(
   }
 
   /**
-   * Sends the next prompt of the queue when the agent is idle and nothing
+   * The prompt of the queue to send now, when the agent is idle and nothing
    * waits on Robert. A prompt from before this runner stays.
+   */
+  function nextPrompt(): QueuedPrompt | undefined {
+    if (!adapter || closing) return undefined;
+    if (record.activity !== "idle" || record.requests.length > 0) return;
+    return record.queue.find((prompt) => !prompt.held);
+  }
+
+  /**
+   * Sends the next prompt of the queue. A prompt that the harness does not
+   * take stays in the queue as held, so that the page offers it again, and
+   * the next one goes.
    */
   function pump(): void {
     void inOrder(async () => {
-      if (!adapter || closing) return;
-      if (record.activity !== "idle" || record.requests.length > 0) return;
-      const next = record.queue.find((prompt) => !prompt.held);
-      if (next) await send(next, "prompt");
+      for (let next = nextPrompt(); next; next = nextPrompt()) {
+        const failure = await send(next, "prompt");
+        if (failure === null) continue;
+        next.held = true;
+        note(`the prompt ${next.id} was not sent: ${failure}`);
+        await saveAndLog();
+      }
     });
   }
 
-  /** Hands a queued prompt to the harness, and then takes it out of the queue. */
-  async function send(prompt: QueuedPrompt, how: "prompt" | "steer") {
+  /**
+   * Hands a queued prompt to the harness, and then takes it out of the
+   * queue. Returns why the harness did not take it, or null. A harness that
+   * died closes the agent through its exit, which keeps the prompt queued.
+   */
+  async function send(
+    prompt: QueuedPrompt,
+    how: "prompt" | "steer",
+  ): Promise<string | null> {
     const harness = adapter;
-    if (!harness) return;
+    if (!harness) return null;
     // Before the call, since the turn's end can come before the call returns.
     if (how === "prompt") setActivity("working");
     try {
       await harness[how]({ text: prompt.text, images: prompt.images });
     } catch (err) {
-      // The harness is gone. Its exit closes the agent, with the prompt queued.
       log(`cannot send the prompt ${prompt.id}: ${message(err)}`);
-      return;
+      if (closing) return null;
+      // The harness lives and refused the prompt, so no turn runs for it.
+      if (how === "prompt") setActivity("idle");
+      return message(err);
     }
     record.queue = record.queue.filter((p) => p !== prompt);
     await saveAndLog();
+    return null;
+  }
+
+  /** Puts a note into the record and the log. The caller saves the record. */
+  function note(text: string): void {
+    log(`note: ${text}`);
+    record.notes.push({ at: Date.now(), text });
   }
 
   /** Starts the harness through its adapter, on a new or another conversation. */
@@ -404,10 +433,15 @@ export async function startRunner(
     return { ok: false, error, message: text };
   }
 
-  /** Keeps a request's answer for a repeat, with the next write of the record. */
-  function remember(r: Request, answer: Answer): void {
+  /**
+   * Keeps a request's answer for a repeat, with the next write of the
+   * record. A later answer to the same request takes the place of the first.
+   */
+  function remember(r: Request, answer: Answer | Refusal): void {
     const since = Date.now() - MAX_AGE_MS;
-    record.handled = record.handled.filter((h) => h.at >= since);
+    record.handled = record.handled.filter(
+      (h) => h.at >= since && h.id !== r.id,
+    );
     record.handled.push({ id: r.id as string, at: r.at as number, answer });
   }
 
@@ -415,7 +449,10 @@ export async function startRunner(
    * Writes the request's change and its answer in one write. A runner that
    * dies before it ran nothing, and a repeat after it gets the answer.
    */
-  async function accept(r: Request, answer: Answer = ok()): Promise<Answer> {
+  async function accept<A extends Answer | Refusal>(
+    r: Request,
+    answer: A = ok() as A,
+  ): Promise<A> {
     remember(r, answer);
     await save();
     return answer;
@@ -460,6 +497,8 @@ export async function startRunner(
             "a prompt takes a text, the mode queue or steer, and image files",
           );
         }
+        const bad = await badImage(images);
+        if (bad) return refuse("bad_request", bad);
         const prompt = {
           id: r.id as string,
           text: r.text,
@@ -468,8 +507,21 @@ export async function startRunner(
         };
         record.queue.push(prompt);
         const answer = await accept(r);
-        if (mode === "steer" && record.activity === "working") {
-          await send(prompt, "steer");
+        // A prompt that goes to the harness now gets the harness's refusal
+        // as its answer. A later one becomes held, with a note.
+        const how =
+          mode === "steer" && record.activity === "working"
+            ? "steer"
+            : nextPrompt() === prompt
+              ? "prompt"
+              : null;
+        const failure = how && (await send(prompt, how));
+        if (failure) {
+          record.queue = record.queue.filter((p) => p !== prompt);
+          return accept(
+            r,
+            refuse("not_sent", `the harness did not take it: ${failure}`),
+          );
         }
         pump();
         return answer;
@@ -801,6 +853,24 @@ async function systemState(env: Env): Promise<string | null> {
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * Why the runner cannot hand these images to a harness, or null. Each must
+ * be the absolute path of an image file on this machine, since the harness
+ * runs in another folder than the caller. The harness may still refuse its
+ * type or its content.
+ */
+async function badImage(images: string[]): Promise<string | null> {
+  for (const image of images) {
+    if (!isAbsolute(image)) return `the image ${image} is no absolute path`;
+    const file = await stat(image).catch(() => null);
+    if (!file?.isFile()) return `the image ${image} is no file`;
+    if (!Bun.file(image).type.startsWith("image/")) {
+      return `the file ${image} is no image`;
+    }
+  }
+  return null;
+}
 
 const isTextList = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((item) => typeof item === "string");
