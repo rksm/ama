@@ -186,6 +186,12 @@ export async function startRunner(
     conn.setEncoding("utf8");
     conn.on("error", () => {});
     conn.on("close", () => idle.delete(conn));
+    // A client that ends its side before a whole request, such as a check
+    // whether the runner lives, gets no answer. Without this end, the
+    // half-open connection would stay for good.
+    conn.on("end", () => {
+      if (idle.has(conn)) conn.end();
+    });
     conn.on("data", (chunk) => {
       text += chunk;
       const end = text.indexOf("\n");

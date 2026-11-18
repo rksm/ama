@@ -163,6 +163,20 @@ test("a start that fails closes the agent with the reason", async () => {
   expect(log).toContain("closed by error: no adapter for the harness claude");
 });
 
+test("a connection that ends before a request gets closed", async () => {
+  const agent = await newAgent();
+  await run(agent);
+  await until(agent, (r) => r.activity === "idle");
+  // As a check whether the runner lives: connect and end. The runner must
+  // end its side too, or each check leaves a connection open in it.
+  await new Promise<void>((resolve, reject) => {
+    const conn = createConnection(agent.socket);
+    conn.on("connect", () => conn.end());
+    conn.on("close", () => resolve());
+    conn.on("error", reject);
+  });
+});
+
 test("an .envrc that is not allowed fails the start", async () => {
   const agent = await newAgent({}, { envrc: { allowed: 1 } });
   const closed = await (await run(agent)).done;
