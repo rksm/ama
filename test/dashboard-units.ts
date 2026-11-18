@@ -8,10 +8,12 @@
 // exactly the units that it started, also when it fails.
 
 import { afterAll, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE_HARNESS } from "../src/runner/fake.ts";
+import { agentDir, sessionPaths } from "../src/runner/paths.ts";
+import { START } from "../src/runner/runner.ts";
 import { unitName } from "../src/runner/units.ts";
 import type { ClosePlan } from "../src/server/actions.ts";
 import { startDashboard } from "../src/server/server.ts";
@@ -618,4 +620,38 @@ test("an open agent gets a new name and workspace through its runner, and a work
   expect(
     (await post("api/agents/box/unread/rename", { name: "x" })).status,
   ).toBe(404);
+}, 60_000);
+
+test("Fork starts a new agent on a copy of the agent's conversation, in its workspace", async () => {
+  const source = await agentView("again");
+  const res = await post("api/agents/box/again/fork", { tabLabel: "forked" });
+  expect(res.status).toBe(200);
+  const { workspace, pane, conversation } = await res.json();
+  started.push(pane);
+  expect(workspace).toBe("w2");
+  expect(conversation).toBe(`/agents/box/${pane}`);
+  const fork = await agentView(pane);
+  expect(fork?.herdr).toMatchObject({ name: "forked", workspace_id: "w2" });
+  expect(fork?.herdr.runner?.profile).toBe("fake");
+  // The start asked for a fork of the agent's conversation, and the fake
+  // harness names a new one for it.
+  const params = JSON.parse(
+    await readFile(
+      join(agentDir(sessionPaths(session, env), pane), START),
+      "utf8",
+    ),
+  );
+  expect(params.from).toEqual({
+    conversation: expect.objectContaining({
+      value: source?.herdr.agent_session?.value,
+    }),
+    fork: true,
+  });
+  await waitFor(
+    async () => !!(await agentView(pane))?.herdr.agent_session,
+    "the fork's conversation",
+  );
+  expect((await agentView(pane))?.herdr.agent_session?.value).not.toBe(
+    source?.herdr.agent_session?.value,
+  );
 }, 60_000);

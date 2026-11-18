@@ -16,6 +16,16 @@
 // A runner's agent has no terminal: the screen, keys, and focus routes
 // answer it with a refusal and call no Herdr.
 //
+// Rewind sends the runner's rewind with the harness's ID of the prompt at
+// the page's byte offset, which the transcript's parsers give. A working
+// agent stops its turn first, as the Rewind dialog says. The prompt's text
+// goes back to the page's prompt box, as for a rewind in a terminal.
+//
+// The resume list's pick and the edit's copy send switch, which continues
+// the other conversation in the same agent. A switch onto a conversation
+// that another open agent holds fails with that agent's name. Fork starts a
+// new agent on a copy of the conversation (resume.ts).
+//
 // Restart stops the runner, also one that hangs, and resumes the agent with
 // the current code (resume.ts). The row offers it once the runner refused a
 // request as unknown, since it is older than the dashboard, or did not
@@ -27,17 +37,31 @@
 // gets the first answer. The server makes them for the rest, whose repeat
 // changes nothing more.
 
+import { EditRefused, writeEditedCopy } from "../conversation/edited-copy.ts";
 import type { Target } from "../herdr/client.ts";
-import type { Workspace } from "../runner/record.ts";
+import type {
+  Conversation,
+  QueuedPrompt,
+  Workspace,
+} from "../runner/record.ts";
 import { placeholder } from "../view/attachments.ts";
 import { canMarkUnread, isUnread } from "../view/view.ts";
-import { type AgentPath, type ClosePlan, findAgent } from "./actions.ts";
+import {
+  type AgentPath,
+  type ClosePlan,
+  findAgent,
+  isLabel,
+  MAX_LABEL_LENGTH,
+} from "./actions.ts";
 import { checkAction, errorResponse } from "./checks.ts";
 import type { Cleaner } from "./cleanup.ts";
+import type { ConversationReader } from "./conversation.ts";
+import { readEdit } from "./edit-block.ts";
 import type { MachineClient, RunnerAnswer } from "./machine.ts";
 import { promptParts, readPrompt } from "./prompt.ts";
 import { codexOptions, SUMMARIES_OFF } from "./refresh.ts";
-import { reopenRunner } from "./resume.ts";
+import { forkRunner, reopenRunner } from "./resume.ts";
+import { resumable, ID as SESSION_ID, type SessionLister } from "./sessions.ts";
 import type { Store } from "./state.ts";
 import { machineWorkspaces, NAME_ERROR, nameOf } from "./workspaces.ts";
 
@@ -53,7 +77,14 @@ const ACTIONS = new Set([
   "restart",
   "rename",
   "move",
+  "rewind",
+  "resume",
+  "edit",
+  "fork",
 ]);
+
+/** How long a rewind waits for a working agent to end its turn. */
+const STOP_WAIT_MS = 10_000;
 
 /** The actions of an agent in a terminal of Herdr, which a runner's agent refuses. */
 const TERMINAL_ACTIONS = new Set(["screen", "keys", "focus"]);
@@ -72,6 +103,8 @@ export async function runnerRoute(
   machines: Map<string, MachineClient>,
   cleaner: Cleaner,
   save: () => void,
+  reader: Pick<ConversationReader, "lineEntries">,
+  list: SessionLister,
 ): Promise<Response | null> {
   const found = findAgent(path, store, targets);
   const runner = found?.agent.herdr.runner;
@@ -207,6 +240,127 @@ export async function runnerRoute(
       const { id, name, folder } = workspace;
       return call({ type: "set", workspace: { id, name, folder } });
     }
+    case "rewind": {
+      const { at, files } = body ?? {};
+      if (!Number.isSafeInteger(at) || at < 0 || typeof files !== "boolean") {
+        return errorResponse(
+          400,
+          "at must be the byte offset of a prompt, and files true or false",
+        );
+      }
+      const { herdr } = found.agent;
+      const conversation = herdr.agent_session?.value;
+      const prompt = conversation
+        ? (await reader.lineEntries(herdr, found.target.ssh, at))?.find(
+            (e) => e.kind === "prompt",
+          )
+        : undefined;
+      if (prompt?.kind !== "prompt" || !prompt.id) {
+        return errorResponse(
+          409,
+          `the line at ${at} holds no prompt of the agent's conversation that its harness can go back to`,
+        );
+      }
+      // The stop and the harness's rewind can take seconds.
+      server.timeout(req, 0);
+      let box: string | null = null;
+      if (
+        herdr.agent_status === "working" ||
+        herdr.agent_status === "blocked"
+      ) {
+        const stopped = await call({ type: "interrupt" });
+        if (!stopped.ok) return stopped;
+        box = boxText((await stopped.json()).prompts);
+        await turnEnded(machine, pane);
+      }
+      const rewound = await call({
+        type: "rewind",
+        conversation,
+        prompt: prompt.id,
+        files,
+      });
+      // The prompts that the stop took out of the queue go to the box also
+      // when the rewind fails.
+      if (!rewound.ok) {
+        const { error } = await rewound.json();
+        return Response.json({ error, box }, { status: rewound.status });
+      }
+      return Response.json({ text: prompt.text.trim(), box, files });
+    }
+    case "resume": {
+      const id = body?.session;
+      if (typeof id !== "string" || !SESSION_ID.test(id)) {
+        return errorResponse(400, "session must be the ID of a session");
+      }
+      const own = found.agent.herdr.agent_session as Conversation | undefined;
+      if (id === own?.value) {
+        return errorResponse(409, "the agent runs this session already");
+      }
+      const listed = resumable(path, store, targets);
+      if (listed instanceof Response) return listed;
+      if (!own)
+        return errorResponse(409, "the agent names no conversation yet");
+      // A switch onto a conversation that does not exist would close the
+      // agent, since its harness cannot start on it.
+      server.timeout(req, 0);
+      const { program, cwd } = listed;
+      try {
+        const sessions = await list(program, found.target, cwd, listed.run);
+        if (!sessions.some((s) => s.id === id)) {
+          return errorResponse(
+            400,
+            `${program} has no session ${id} in ${cwd}`,
+          );
+        }
+      } catch (err) {
+        return errorResponse(502, message(err));
+      }
+      const switched = await call(switchTo(own, id));
+      return switched.ok ? Response.json({ session: id }) : switched;
+    }
+    case "edit": {
+      const edit = readEdit(body);
+      if (typeof edit === "string") return errorResponse(400, edit);
+      const { herdr } = found.agent;
+      const own = herdr.agent_session as Conversation | undefined;
+      if (!own || edit.session !== own.value) {
+        return errorResponse(
+          409,
+          "the agent runs another conversation now; edit it on its fresh page",
+        );
+      }
+      // A long transcript takes a while to copy, over SSH too.
+      server.timeout(req, 0);
+      let copy: string;
+      try {
+        copy = await writeEditedCopy(herdr, found.target.ssh, edit);
+      } catch (err) {
+        return errorResponse(
+          err instanceof EditRefused ? 409 : 502,
+          message(err),
+        );
+      }
+      const switched = await call(switchTo(own, copy));
+      return switched.ok ? Response.json({ session: copy }) : switched;
+    }
+    case "fork": {
+      const tabLabel = body?.tabLabel;
+      if (!isLabel(tabLabel)) {
+        return errorResponse(
+          400,
+          `tabLabel must be at most ${MAX_LABEL_LENGTH} characters, without control characters`,
+        );
+      }
+      // The answer waits for the new agent's first state.
+      server.timeout(req, 0);
+      return forkRunner(
+        found.agent.herdr,
+        tabLabel?.trim() || null,
+        found.target,
+        machine,
+        store,
+      );
+    }
     case "restart":
       // The stop waits up to 5 s, and the harness's start longer.
       server.timeout(req, 0);
@@ -283,6 +437,39 @@ async function callRunner(
       ? "The request is gone: another dashboard answered it, or the agent took it back."
       : `${answer.message ?? answer.error}`;
   return errorResponse(answer.error === "bad_request" ? 400 : 409, text);
+}
+
+/**
+ * The switch onto another conversation of the agent's harness, in the same
+ * config folder. A rewind that the old conversation kept does not go with it.
+ */
+function switchTo(own: Conversation, value: string): Record<string, unknown> {
+  const { source, agent, kind, configDir } = own;
+  return {
+    type: "switch",
+    conversation: own.value,
+    to: { source, agent, kind, value, configDir },
+  };
+}
+
+/**
+ * The text of the prompts that a stop took out of the queue, for the
+ * prompt box, or null.
+ * lessismore: their images stay on the machine and out of the box. Revisit
+ * when a rewind of a working agent with queued images comes up.
+ */
+function boxText(prompts: QueuedPrompt[]): string | null {
+  return prompts.map((p) => p.text).join("\n\n") || null;
+}
+
+/** Waits until the runner says that the agent's turn ended, for up to STOP_WAIT_MS. */
+async function turnEnded(machine: MachineClient, id: string): Promise<void> {
+  for (const end = Date.now() + STOP_WAIT_MS; Date.now() < end; ) {
+    const answer = await machine.call(id, { type: "get" }).catch(() => null);
+    const record = answer?.ok ? (answer.record as { activity?: string }) : null;
+    if (record?.activity !== "working") return;
+    await Bun.sleep(100);
+  }
 }
 
 const RESTART_HINT =

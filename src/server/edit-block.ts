@@ -59,23 +59,9 @@ export async function editConversation(
       `the dashboard edits conversations of claude, codex, and pi, not of ${program || "this agent"}`,
     );
   }
-  const body = await req.json().catch(() => undefined);
-  const { session, at, n, text } = body ?? {};
-  if (
-    typeof session !== "string" ||
-    !Number.isSafeInteger(at) ||
-    at < 0 ||
-    !Number.isSafeInteger(n) ||
-    n < 0 ||
-    typeof text !== "string" ||
-    !text.trim() ||
-    text.length > MAX_TEXT
-  ) {
-    return errorResponse(
-      400,
-      `session, at, and n must name an entry, and text must hold up to ${MAX_TEXT} characters`,
-    );
-  }
+  const edit = readEdit(await req.json().catch(() => undefined));
+  if (typeof edit === "string") return errorResponse(400, edit);
+  const { session, at, n, text } = edit;
   // A long transcript takes a while to copy, over SSH too.
   server.timeout(req, 0);
   try {
@@ -117,6 +103,26 @@ export async function editConversation(
     const known = err instanceof Changed || err instanceof EditRefused;
     return errorResponse(known ? 409 : 502, errorMessage(err));
   }
+}
+
+/** The body of POST edit, or why it is no edit. */
+export function readEdit(
+  body: unknown,
+): { session: string; at: number; n: number; text: string } | string {
+  const { session, at, n, text } = (body ?? {}) as Record<string, unknown>;
+  if (
+    typeof session !== "string" ||
+    !Number.isSafeInteger(at) ||
+    (at as number) < 0 ||
+    !Number.isSafeInteger(n) ||
+    (n as number) < 0 ||
+    typeof text !== "string" ||
+    !text.trim() ||
+    text.length > MAX_TEXT
+  ) {
+    return `session, at, and n must name an entry, and text must hold up to ${MAX_TEXT} characters`;
+  }
+  return { session, at: at as number, n: n as number, text };
 }
 
 const squeeze = (text: string) => text.replace(/\s/g, "");

@@ -1,12 +1,17 @@
-import { expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Entry } from "../conversation/entries.ts";
 import type { Target } from "../herdr/client.ts";
-import type { AgentRecord } from "../runner/record.ts";
+import type { AgentRecord, Conversation } from "../runner/record.ts";
 import type { ActionClient } from "./actions.ts";
 import { Cleaner, type CleanupClient } from "./cleanup.ts";
 import { record } from "./fixtures/record.ts";
 import type { MachineClient, RunnerAnswer } from "./machine.ts";
 import { agentOf } from "./records.ts";
 import { runnerRoute } from "./requests.ts";
+import type { Session } from "./sessions.ts";
 import { Store } from "./state.ts";
 
 const local: Target = { id: "local", label: "box", ssh: null, session: "s1" };
@@ -21,11 +26,16 @@ const snapshot = (fields: Partial<AgentRecord>) => ({
 
 /**
  * A store with the agent, and a machine client that answers each call with
- * `answer`. Each cleanup check finds the cleanup done.
+ * `answer`, or with what `answer` gives for the request's type. Each
+ * cleanup check finds the cleanup done.
  */
 function setup(
   fields: Partial<AgentRecord>,
-  answer: RunnerAnswer | Error = { ok: true },
+  answer: RunnerAnswer | Error | Record<string, RunnerAnswer> = { ok: true },
+  /** What the transcript holds at each offset. */
+  lines: Map<number, Entry[]> = new Map(),
+  /** The conversations that the resume list finds. */
+  sessions: Session[] = [],
 ) {
   const store = new Store(7, [local]);
   store.applySnapshot("local", snapshot(fields));
@@ -38,7 +48,9 @@ function setup(
     async call(id, request) {
       calls.push({ id, request });
       if (answer instanceof Error) throw answer;
-      return answer;
+      if (typeof answer.ok === "boolean") return answer as RunnerAnswer;
+      const answers = answer as Record<string, RunnerAnswer>;
+      return answers[request.type as string] ?? { ok: true };
     },
     async run(args, bytes) {
       if (args[1] === "list") {
@@ -94,6 +106,8 @@ function setup(
       machines,
       cleaner,
       () => {},
+      { lineEntries: async (_agent, _ssh, at) => lines.get(at) ?? null },
+      async () => sessions,
     );
   return { calls, saved, runs, route, store };
 }
@@ -153,7 +167,7 @@ test("the screen, keys, and focus routes refuse a runner's agent, which has no t
 
 test("other actions, and agents of Herdr, go to the Herdr routes", async () => {
   const { route } = setup({});
-  expect(await route("fork")).toBeNull();
+  expect(await route("model")).toBeNull();
   const store = new Store(7, [local]);
   store.applySnapshot("local", {
     workspaces: [],
@@ -177,6 +191,8 @@ test("other actions, and agents of Herdr, go to the Herdr routes", async () => {
     new Map(),
     new Cleaner(store, {} as ActionClient),
     () => {},
+    { lineEntries: async () => null },
+    async () => [],
   );
   expect(herdr).toBeNull();
 });
@@ -377,4 +393,172 @@ test("rename and move send the runner's set request, and GET move lists the mach
   });
   expect((await route("move", { workspace: "w9" }))?.status).toBe(404);
   expect(calls).toHaveLength(2);
+});
+
+const claude = (value: string, configDir = "/config"): Conversation => ({
+  source: "ama:claude",
+  agent: "claude",
+  kind: "id",
+  value,
+  configDir,
+});
+
+/** A prompt entry at the offset, with the harness's ID `id`. */
+const prompt = (at: number, id?: string): Entry[] => [
+  {
+    kind: "prompt",
+    text: " Try again. ",
+    absorbed: false,
+    images: [],
+    time: null,
+    at,
+    n: 0,
+    ...(id && { id }),
+  },
+];
+
+test("rewind names the prompt by its harness ID, and its text goes back to the box", async () => {
+  const { calls, route } = setup(
+    { harness: "claude", conversation: claude("c1") },
+    { ok: true },
+    new Map([
+      [40, prompt(40, "u1")],
+      [80, prompt(80)],
+    ]),
+  );
+  const res = await route("rewind", { at: 40, files: true });
+  expect(res?.status).toBe(200);
+  expect(await res?.json()).toEqual({
+    text: "Try again.",
+    box: null,
+    files: true,
+  });
+  expect(calls.map((c) => c.request)).toMatchObject([
+    { type: "rewind", conversation: "c1", prompt: "u1", files: true },
+  ]);
+  // A line without such a prompt, such as one that a terminal wrote, sends nothing.
+  expect((await route("rewind", { at: 80, files: false }))?.status).toBe(409);
+  expect((await route("rewind", { at: 81, files: false }))?.status).toBe(409);
+  expect((await route("rewind", { at: 40 }))?.status).toBe(400);
+  expect(calls).toHaveLength(1);
+});
+
+test("rewind stops a working agent first, and the box gets the queued prompts", async () => {
+  const answers = (rewind: RunnerAnswer) => ({
+    interrupt: {
+      ok: true as const,
+      prompts: [{ id: "q1", text: "next", images: [], held: false }],
+    },
+    // The turn ended.
+    get: { ok: true as const, record: { activity: "idle" } },
+    rewind,
+  });
+  const lines = new Map([[40, prompt(40, "u1")]]);
+  const working = {
+    harness: "claude" as const,
+    conversation: claude("c1"),
+    activity: "working" as const,
+  };
+  const { calls, route } = setup(working, answers({ ok: true }), lines);
+  const res = await route("rewind", { at: 40, files: false });
+  expect(await res?.json()).toEqual({
+    text: "Try again.",
+    box: "next",
+    files: false,
+  });
+  expect(calls.map((c) => c.request.type)).toEqual([
+    "interrupt",
+    "get",
+    "rewind",
+  ]);
+  // A refused rewind still hands the queued prompts back.
+  const refused = setup(
+    working,
+    answers({ ok: false, error: "failed", message: "Claude refused" }),
+    lines,
+  );
+  const failed = await refused.route("rewind", { at: 40, files: false });
+  expect(failed?.status).toBe(409);
+  expect(await failed?.json()).toEqual({
+    error: "Claude refused",
+    box: "next",
+  });
+});
+
+test("a resume list's pick switches the agent onto the conversation, in its config folder", async () => {
+  const listed = [{ id: "c2", title: null, prompt: "hi", updatedAt: 1 }];
+  const own = { ...claude("c1"), rewind: { prompt: "u1", bytes: 9 } };
+  const { calls, route } = setup(
+    { harness: "claude", conversation: own },
+    { ok: true },
+    new Map(),
+    listed,
+  );
+  const res = await route("resume", { session: "c2" });
+  expect(await res?.json()).toEqual({ session: "c2" });
+  // The kept rewind stays with the old conversation.
+  expect(calls[0]?.request).toMatchObject({
+    type: "switch",
+    conversation: "c1",
+    to: claude("c2"),
+  });
+  expect(calls[0]?.request.to).not.toHaveProperty("rewind");
+  // Only a conversation that the list finds, since the harness cannot
+  // start on another.
+  expect((await route("resume", { session: "c3" }))?.status).toBe(400);
+  expect((await route("resume", { session: "c1" }))?.status).toBe(409);
+  expect((await route("resume", { session: "a b" }))?.status).toBe(400);
+  expect(calls).toHaveLength(1);
+});
+
+test("a switch onto a conversation that another agent holds names that agent", async () => {
+  const text = 'the agent "other" (s1:a2) holds the conversation c2';
+  const { route } = setup(
+    { harness: "codex", conversation: { ...claude("c1"), agent: "codex" } },
+    { ok: false, error: "held", message: text },
+    new Map(),
+    [{ id: "c2", title: null, prompt: "hi", updatedAt: 1 }],
+  );
+  const res = await route("resume", { session: "c2" });
+  expect(res?.status).toBe(409);
+  expect(await res?.json()).toEqual({ error: text });
+});
+
+let configDir: string;
+beforeAll(async () => {
+  configDir = await mkdtemp(join(tmpdir(), "ama-requests-"));
+});
+afterAll(() => rm(configDir, { recursive: true }));
+
+test("an edit writes its copy and switches the agent onto it", async () => {
+  const id = "bfa9e999-fa57-4377-b535-8ea04c945b40";
+  const fixture = join(
+    import.meta.dir,
+    "../conversation/fixtures/claude/edit.jsonl",
+  );
+  const text = await readFile(fixture, "utf8");
+  const folder = join(configDir, "projects", "-work");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, `${id}.jsonl`), text);
+  const at = Buffer.byteLength(text.split("\n")[0] ?? "") + 1;
+  const { calls, route } = setup({
+    harness: "claude",
+    conversation: claude(id, configDir),
+  });
+  const res = await route("edit", { session: id, at, n: 0, text: "Lime." });
+  expect(res?.status).toBe(200);
+  const { session } = await (res as Response).json();
+  expect(session).not.toBe(id);
+  expect(calls[0]?.request).toMatchObject({
+    type: "switch",
+    conversation: id,
+    to: claude(session, configDir),
+  });
+  expect(await readFile(join(folder, `${session}.jsonl`), "utf8")).toContain(
+    '"text":"Lime."',
+  );
+  // An edit made on the page of another conversation changes nothing.
+  const old = await route("edit", { session: "c0", at, n: 0, text: "x" });
+  expect(old?.status).toBe(409);
+  expect(calls).toHaveLength(1);
 });
