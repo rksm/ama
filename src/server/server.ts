@@ -108,6 +108,7 @@ import {
   summaryKey,
 } from "./state.ts";
 import { otherWords } from "./words.ts";
+import { workspaceRoute } from "./workspaces.ts";
 
 /**
  * The app's icon, which src/page/app.webmanifest names as /icon.svg. Chrome
@@ -314,6 +315,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       targets,
       machines,
       cleaner,
+      save,
     );
   /** A start on a machine of runners, or null for the Herdr route (start.ts). */
   const start = (
@@ -466,6 +468,14 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         changeLabels(req, req.params, store, targets, save),
+      "/api/workspaces/:machine/:workspace/rename": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        workspaceRoute(req, req.params, "rename", targets, machines),
+      "/api/workspaces/:machine/:workspace/move": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        workspaceRoute(req, req.params, "move", targets, machines),
       "/api/workspaces/:machine/:workspace/labels": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
@@ -539,7 +549,7 @@ export function serve(options: ServeOptions): Server<undefined> {
         openLink(req, store, opener, browser),
       "/api/closed": (req, server) =>
         checkHost(req, server.port, tailnet) ??
-        listClosed(req, closed, store, targets),
+        listClosed(req, closed, store, targets, machines),
       "/api/closed/:id": closedEntry,
       "/api/closed/:id/resume": (req, server) =>
         checkHost(req, server.port, tailnet) ??
@@ -553,6 +563,8 @@ export function serve(options: ServeOptions): Server<undefined> {
           targets,
           actions,
           conversations,
+          machines,
+          save,
         ),
       "/api/closed/:id/refresh": (req, server) =>
         checkHost(req, server.port, tailnet) ??
@@ -565,6 +577,7 @@ export function serve(options: ServeOptions): Server<undefined> {
           store,
           targets,
           refresher,
+          machines,
         ),
       "/api/closed/:id/:action": closedEntry,
     },

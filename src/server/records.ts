@@ -51,6 +51,8 @@ export interface RunnerFields {
   effort: string | null;
   /** How full the context is, from the harness's own count. */
   context: AgentRecord["context"];
+  /** The newest runner, which a restart replaces. */
+  run: AgentRecord["run"];
 }
 
 /** Starts following the target's machine, and returns its client for the actions. */
@@ -190,6 +192,7 @@ export function agentOf(record: AgentRecord): HerdrAgent {
       model: record.model,
       effort: record.effort,
       context: record.context,
+      run: record.run,
     },
   };
 }

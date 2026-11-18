@@ -20,6 +20,7 @@
 import { basename } from "node:path";
 import type { Target } from "../herdr/client.ts";
 import { isName } from "../runner/paths.ts";
+import type { ProfileConfig } from "../runner/profiles.ts";
 import { findMachine, labelError } from "../view/view.ts";
 import { findFolder, isFolder, isLabel, MAX_LABEL_LENGTH } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
@@ -128,13 +129,7 @@ export async function startRoute(
       ["agent", "start", "--json"],
       json({
         id,
-        profile: {
-          harness: profile.harness,
-          name,
-          command: profile.command,
-          args: profile.args,
-          env: profile.env,
-        },
+        profile: runnerProfile(name, profile),
         folder: cwd,
         workspace,
         ...(tabLabel?.trim() && { name: tabLabel.trim() }),
@@ -146,11 +141,7 @@ export async function startRoute(
       }),
     );
   } catch (err) {
-    // A start fails with the record's closed reason or the runner's
-    // journal. The runner's log says what the harness did.
-    const log = await machine.run(["agent", "log", id]).catch(() => "");
-    const tail = log.trim() ? `\n\nThe end of the runner's log:\n${log}` : "";
-    return errorResponse(502, `${message(err)}${tail}`);
+    return failedStart(machine, id, err);
   }
   if (labels.length > 0) {
     if (newWorkspace) {
@@ -159,6 +150,40 @@ export async function startRoute(
     } else store.labelStarted(target.id, id, labels);
   }
   return Response.json({ workspace, pane: id });
+}
+
+/** The whole profile, as `ama agent start --json` and `--profile -` take it. */
+export function runnerProfile(name: string, profile: ProfileConfig) {
+  const { harness, command, args, env } = profile;
+  return { harness, name, command, args, env };
+}
+
+/**
+ * The answer to a start, a resume, or a restart that failed. It fails with
+ * the record's closed reason or the runner's journal, and the runner's log
+ * says what the harness did.
+ */
+export async function failedStart(
+  machine: MachineClient,
+  id: string,
+  err: unknown,
+): Promise<Response> {
+  const log = await machine.run(["agent", "log", id]).catch(() => "");
+  const tail = log.trim() ? `\n\nThe end of the runner's log:\n${log}` : "";
+  return errorResponse(502, `${explain(message(err))}${tail}`);
+}
+
+/**
+ * The reason of a failed start, with what it means for a refusal that
+ * Codex words in its own terms. Codex refuses to continue a thread under
+ * another model provider than the one that recorded it, as a profile with
+ * a proxy has for Robert's threads from before Codex 0.150 (RUNTIME.org,
+ * "Facts", Codex).
+ */
+function explain(reason: string): string {
+  return /Cannot change this thread's model provider/.test(reason)
+    ? `This profile cannot continue the Codex thread: the thread was recorded with another model provider, and Codex refuses to switch it. Continue it in a terminal with the provider it names.\n\n${reason}`
+    : reason;
 }
 
 function message(err: unknown): string {

@@ -463,6 +463,30 @@ test("the resume command changes to the directory and resumes the session", () =
   ).toBeNull();
 });
 
+test("a runner's resume command names its profile's config folder", () => {
+  const runner = (harness: "claude" | "codex", configDir: string) =>
+    resumeCommand(
+      agentOf(
+        record({
+          harness,
+          conversation: {
+            source: `ama:${harness}`,
+            agent: harness,
+            kind: "id",
+            value: "c1",
+            configDir,
+          },
+        }),
+      ),
+    );
+  expect(runner("claude", "/home/r/.claude-work")).toBe(
+    "cd '/work' && CLAUDE_CONFIG_DIR='/home/r/.claude-work' claude --resume 'c1'",
+  );
+  expect(runner("codex", "/home/r/.codex")).toBe(
+    "cd '/work' && CODEX_HOME='/home/r/.codex' codex resume 'c1'",
+  );
+});
+
 test("the resume line is config.yaml's command line with the resume arguments", () => {
   const commands = { claude: "cl", codex: "cx --yolo", pi: "pi" };
   const line = (agent: string, value: string, cwd?: string) =>
@@ -684,6 +708,7 @@ test("GET /api/closed lists the entries with their actions", async () => {
     lastActivity: "2026-11-02T09:00:00.000Z",
     resume: "cd '/home/sample/projects/demo' && claude --resume 'kept'",
     resumable: true,
+    log: null,
     conversation: `/closed/${kept.id}`,
     transcriptDeleted: false,
   } satisfies ClosedAgentJson);
@@ -814,10 +839,14 @@ test("one entry, and forget with the checks of an action", async () => {
   expect(list.entries.map((e) => e.id)).toEqual([b.id]);
 });
 
-test("forget deletes a runner's agent on its machine, and Resume waits for its own step", async () => {
+test("a runner's closed agent resumes under its ID, shows its log, and forget deletes it on its machine", async () => {
   const runner = entry({
     closedAt: NOW - 1_000,
     herdr: closedRunner(NOW - 1_000),
+  });
+  const other = entry({
+    closedAt: NOW - 2_000,
+    herdr: closedRunner(NOW - 2_000, "request", "a2"),
   });
   const runs: string[][] = [];
   let fails = false;
@@ -826,12 +855,13 @@ test("forget deletes a runner's agent on its machine, and Resume waits for its o
     async run(args) {
       runs.push(args);
       if (fails) throw new Error("ssh: no route");
-      return "";
+      if (args[1] === "log") return "the log\n";
+      return args[1] === "resume" ? JSON.stringify(record({ seq: 5 })) : "";
     },
     stop() {},
   };
-  const { get, post } = setup(
-    [runner],
+  const { get, post, store } = setup(
+    [runner, other],
     [machine, remote],
     {} as ActionClient,
     {} as RefreshClient,
@@ -843,26 +873,100 @@ test("forget deletes a runner's agent on its machine, and Resume waits for its o
   expect(json).toMatchObject({
     reason: `reason ${NOW - 1_000}`,
     tabLabel: "1",
-    resumable: false,
+    resumable: true,
+    log: `/api/closed/${runner.id}/log`,
   });
-  expect(await error(await post(`/api/closed/${runner.id}/resume`))).toEqual([
-    409,
-    "the dashboard cannot resume this agent yet",
+  expect(await (await get(`/api/closed/${runner.id}/log`)).json()).toEqual({
+    log: "the log\n",
+  });
+
+  // The answer waits until the watch lists the agent again. The default
+  // config names no profile "fake", so the record's own stays.
+  const resumed = post(`/api/closed/${runner.id}/resume`);
+  await Bun.sleep(50);
+  store.applySnapshot("local", {
+    workspaces: [{ workspace_id: "w1", label: "one", number: 1 }],
+    tabs: [],
+    agents: [agentOf(record({ seq: 5 }))],
+  });
+  expect(await (await resumed).json()).toEqual({
+    workspace: "w1",
+    pane: "a1",
+    conversation: "/agents/storm/a1",
+  });
+  expect(runs).toEqual([
+    ["agent", "log", "a1"],
+    ["agent", "resume", "a1"],
   ]);
+  // The open agent leaves the closed list.
+  expect((await get(`/api/closed/${runner.id}`)).status).toBe(404);
 
   // A machine that fails keeps the entry, so that a later try can delete the folder.
+  runs.length = 0;
   fails = true;
-  expect(await error(await post(`/api/closed/${runner.id}/forget`))).toEqual([
+  expect(await error(await post(`/api/closed/${other.id}/forget`))).toEqual([
     502,
     "ssh: no route",
   ]);
   fails = false;
-  expect((await post(`/api/closed/${runner.id}/forget`)).status).toBe(200);
+  expect((await post(`/api/closed/${other.id}/forget`)).status).toBe(200);
   expect(runs).toEqual([
-    ["agent", "forget", "a1"],
-    ["agent", "forget", "a1"],
+    ["agent", "forget", "a2"],
+    ["agent", "forget", "a2"],
   ]);
-  expect((await get(`/api/closed/${runner.id}`)).status).toBe(404);
+  expect((await get(`/api/closed/${other.id}`)).status).toBe(404);
+});
+
+test("an agent from before the cutover resumes as a new runner agent on its conversation, in the workspace of its name", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "herdr-dashboard-test-"));
+  const old = entry({ labels: ["mine"] }, { cwd: folder });
+  const runs: { args: string[]; stdin: unknown }[] = [];
+  const client: MachineClient = {
+    call: async () => ({ ok: true }),
+    async run(args, stdin) {
+      runs.push({ args, stdin });
+      if (args[1] === "list") {
+        return JSON.stringify({
+          workspaces: [
+            { id: "w9", name: "other", folder, order: 0 },
+            { id: "w7", name: "demo", folder, order: 1 },
+          ],
+        });
+      }
+      throw new Error(
+        "Cannot change this thread's model provider from `openai` to `cli_proxy_api` on resume.",
+      );
+    },
+    stop() {},
+  };
+  const { post } = setup(
+    [old],
+    [machine, remote],
+    {} as ActionClient,
+    {} as RefreshClient,
+    new Map([["local", client]]),
+  );
+  // The start fails here, as Codex refuses an old thread, which says why.
+  const [status, text] = await error(
+    await post(`/api/closed/${old.id}/resume`),
+  );
+  expect(status).toBe(502);
+  expect(text).toStartWith("This profile cannot continue the Codex thread");
+  const start = runs.find((r) => r.args[1] === "start");
+  expect(start?.args).toEqual(["agent", "start", "--json"]);
+  const options = JSON.parse(String(start?.stdin));
+  expect(options).toMatchObject({
+    profile: { harness: "claude", name: "claude", command: "claude" },
+    folder,
+    workspace: "w7",
+    name: "1",
+    continue: "kept",
+    model: "claude-opus-5-5",
+    effort: "high",
+    "permission-mode": DEFAULT_CONFIG.profiles.claude?.permissionMode,
+  });
+  expect(options.id).toMatch(/^[0-9a-f]{12}$/);
+  await rm(folder, { recursive: true });
 });
 
 test("refresh summarizes a closed agent from its transcript and saves the summary in its entry", async () => {

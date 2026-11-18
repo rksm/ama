@@ -56,6 +56,7 @@ function agent(
     model: null,
     tasks: null,
     cleanup: null,
+    restart: null,
     outdated: false,
     progress: null,
     error: null,

@@ -427,6 +427,14 @@ Checked on 2026-11-18 with Bun 1.4.2 while S1.3 was built.
 - A server of =node:net= with ~allowHalfOpen: true~ keeps a connection whose client ended its side until the server ends it. A client that connects and ends without a request, as a check whether a runner lives does, left one connection open in the runner per check (S1.7, 2026-11-18).
 - In a compiled executable, ~import.meta.path~ starts with =/$bunfs/=, and ~process.execPath~ is the executable's own path. Under ~bun main.ts~, ~process.execPath~ is Bun. So a unit runs the compiled ~ama~ alone, and a checkout's code as Bun with =main.ts= (S1.6, 2026-11-18).
 
+** The dashboard on the machine layer
+
+Found while S3.9 was built, on 2026-11-18.
+
+- A resume or a restart raises the record's ~seq~ for its start and again for each change of activity. Without a transcript, as for the fake harness, the activity tracker takes each status change that the watch shows as activity, so a test cannot see a silence survive a restart of a fake agent.
+- ~ama agent resume~ answers once the harness left ~starting~, but the watch looks only twice a second and can show the ~starting~ record after that answer. A check waits for the status it wants.
+- A runner stopped with ~SIGSTOP~ accepts the connection, and ~ama agent call~ waits until the machine client's 30 s timeout. The route then answered 502.
+
 ** Not checked yet
 
 Phase 0 settles these. Each line names its step.
@@ -738,7 +746,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
 - New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
 
-* Steps [42/69]
+* Steps [44/69]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -989,7 +997,7 @@ After this phase, ~ama agent start --profile claude~ runs a real Claude agent fr
 - [X] Run each feature once with a real Claude in a scratch folder.
 - [X] Write Claude's column of the new matrix, with the version.
 
-** Phase 3: the dashboard on the machine layer [9/14]
+** Phase 3: the dashboard on the machine layer [11/14]
 
 This phase runs with the fake harness, so it needs no adapter.
 
@@ -1069,23 +1077,23 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] The search and the pages, as today.
 - [X] Forget runs ~ama agent forget~ and drops the entry.
 
-*** TODO S3.9 Resume, Restart, and the hand-off [0/4]
+*** DONE S3.9 Resume, Restart, and the hand-off [4/4]
 - Needs: S3.8
-- Who:
-- Result:
+- Who: Claude worker (Herdr pane w6P:p12), 2026-11-18
+- Result: 5699912, 45791f4. =src/server/resume.ts= resumes a closed runner agent with ~ama agent resume~ and restarts an open one with ~ama agent restart~, each with ~--profile -~ when =config.yaml= still names the record's profile for its harness, and answers once the watch lists the agent. Labels and summary come back since they hang on the ID. A resume raises ~seq~, so the dashboard moves a silence to the resumed record's count, and a lower ~seq~ of a runner's agent no longer ends a silence. An entry from before the cutover starts a new agent with ~--continue~ and the default profile of its harness, the transcript's model and effort, its labels, and the first workspace of its old name or a new one. Codex's refusal of another model provider gets a plain explanation. A call that answers ~unknown_request~ or none makes the row offer Restart until another runner process runs. The held queue showed with Take out already (S3.4). The terminal command names the profile's config folder through the harness's variable, which was a box of S3.12. The Recently closed page shows the log with ~show-log~, and a failed start, resume, or restart ends with it.
 - Features: F17, F18, F19, F26
-- [ ] Resume of a closed agent under its ID, with the profile as =config.yaml= has it now.
-- [ ] Resume of an entry from before the cutover, as a new agent on its conversation. A Codex thread that the profile cannot continue shows why.
-- [ ] Restart in the palette. The row offers it when a runner is too old or does not answer.
-- [ ] The resume command for a terminal, and the runner's log on the page.
+- [X] Resume of a closed agent under its ID, with the profile as =config.yaml= has it now.
+- [X] Resume of an entry from before the cutover, as a new agent on its conversation. A Codex thread that the profile cannot continue shows why.
+- [X] Restart in the palette. The row offers it when a runner is too old or does not answer.
+- [X] The resume command for a terminal, and the runner's log on the page.
 
-*** TODO S3.10 Names and places [0/2]
+*** DONE S3.10 Names and places [2/2]
 - Needs: S3.3
-- Who:
-- Result:
+- Who: Claude worker (Herdr pane w6P:p12), 2026-11-18
+- Result: a9ae9b4. The palette's ~rename-agent~ and ~move-agent~, on the overview and the conversation page, send ~set~ with the name or the workspace's ID, name, and folder, which =src/server/workspaces.ts= reads with ~ama agent list~, so the pick also lists workspaces without an open agent. The overview's ~rename-workspace~ and ~move-workspace~ run ~ama workspace rename --json~, new since a name can hold any text, and ~move~. The four commands have no default keys. A closed agent is not in the store, so its rename and move answer 404.
 - Features: F23, F61
-- [ ] Rename an agent and a workspace.
-- [ ] Move an agent to another workspace, and a workspace in the order.
+- [X] Rename an agent and a workspace.
+- [X] Move an agent to another workspace, and a workspace in the order.
 
 *** DONE S3.11 Activity reads and read marks [3/3]
 - Needs: S3.3

@@ -11,6 +11,7 @@ import type {
   Settings,
   State,
   TargetInfo,
+  WorkspaceView,
 } from "../server/state.ts";
 import {
   ALL_STATUSES,
@@ -98,6 +99,13 @@ import { editLabels, removeLabel, renameLabel } from "./labels.ts";
 import { moves } from "./motion.ts";
 import { openActions, openPalette, type PaletteEntry } from "./palette.ts";
 import { openResume, resumeCommand } from "./resume.ts";
+import {
+  moveAgent,
+  moveWorkspace,
+  renameAgent,
+  renameWorkspace,
+  restartAgent,
+} from "./runner-actions.ts";
 import {
   DEFAULT_PROMPT_HEIGHT,
   type MaxWidth,
@@ -400,6 +408,10 @@ function rowHtml(row: Row, group: string): string {
       ? `<span class="muted">—</span>`
       : `${when(row.date)}<br><span class="age">${age(row.date, Date.now())}</span>`;
   const ids = `data-id="${esc(`${row.target.id}/${herdr.pane_id}`)}" data-machine="${esc(row.target.id)}" data-pane="${esc(herdr.pane_id)}"`;
+  // A runner that was too old for an action, or did not answer.
+  const restart = row.agent.restart
+    ? `<div class="error">${esc(row.agent.restart)} <button type="button" class="button" data-act="restart" ${ids}>Restart</button></div>`
+    : "";
   const answerOrPrompt =
     herdr.agent_status === "blocked"
       ? "Answer this agent's question"
@@ -453,7 +465,7 @@ function rowHtml(row: Row, group: string): string {
     <td data-label="Pane" class="pane">${byWorkspace ? tab : ""}${copyButton("copy-pane", id, "Copy pane ID", herdr.pane_id, `<code>${esc(herdr.pane_id)}</code>`)} ${sessionRef}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}${byWorkspace ? folder : ""}</td>
     <td data-label="What it works on">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}</td>
     <td data-label="Last activity" class="when">${date}${stale ? `<span class="tag">stale</span>` : ""}</td>
-    <td data-label="State and next step" class="note">${asked}${runnerNote}${tasks}${note}${failed}</td>
+    <td data-label="State and next step" class="note">${asked}${runnerNote}${restart}${tasks}${note}${failed}</td>
     <td data-label="Actions" class="actions">${iconButton("focus", "Focus this agent in Herdr", `data-act="focus" ${ids}`)} ${iconButton("prompt", answerOrPrompt, `data-act="open" ${ids}`)} ${iconButton("silence", "Silence this agent until it does something", `data-act="silence" ${ids}`)} ${iconButton("power", "Close this agent", `data-act="close" ${ids}`)}</td>
   </tr>`;
 }
@@ -1091,6 +1103,10 @@ byId("rows").addEventListener("click", (e) => {
     return setStatus(agentUrl(machine, pane, "status"), "silenced");
   }
   if (action === "status") return aimStatusMenu(machine, pane);
+  if (action === "restart") {
+    const agent = targets.get(machine)?.agents.get(pane);
+    return agent && restartAgent(machine, agent);
+  }
   return focusAgent(machine, pane);
 });
 
@@ -1612,6 +1628,24 @@ function selectedWorkspaceHeader(): Row | undefined {
   return shownGroups.find((g) => g.key === row.group)?.rows[0];
 }
 
+/**
+ * Runs an action on the workspace of the selected agent or workspace
+ * header, with its machine's workspaces in their order, or says why not.
+ */
+function withWorkspace(
+  action: (
+    machine: string,
+    workspace: WorkspaceView,
+    all: WorkspaceView[],
+  ) => void,
+): void {
+  const row = selectedAgent() ?? selectedWorkspaceHeader();
+  const all = row ? (targets.get(row.target.id)?.info.workspaces ?? []) : [];
+  const workspace = all.find((w) => w.id === row?.agent.herdr.workspace_id);
+  if (row && workspace) action(row.target.id, workspace, all);
+  else echo("Select an agent or a workspace header first");
+}
+
 /** Runs an action on the selected agent, or says why not. */
 function withAgent(action: (row: Row) => void): void {
   const row = selectedAgent();
@@ -1845,6 +1879,13 @@ const RUN: Run<typeof OVERVIEW> = {
     withAgent((r) =>
       resumeCommand(r.target.id, r.agent.herdr.pane_id, r.agent.herdr.agent),
     ),
+  restart: () => withAgent((r) => restartAgent(r.target.id, r.agent)),
+  "rename-agent": () => withAgent((r) => renameAgent(r.target.id, r.agent)),
+  "move-agent": () => withAgent((r) => moveAgent(r.target.id, r.agent)),
+  "rename-workspace": () =>
+    withWorkspace((machine, w) => renameWorkspace(machine, w)),
+  "move-workspace": () =>
+    withWorkspace((machine, w, all) => moveWorkspace(machine, w, all)),
   "close-and-cleanup": () =>
     withAgent((r) =>
       r.agent.cleanup

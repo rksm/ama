@@ -25,19 +25,36 @@ const snapshot = (fields: Partial<AgentRecord>) => ({
  */
 function setup(
   fields: Partial<AgentRecord>,
-  answer: RunnerAnswer = { ok: true },
+  answer: RunnerAnswer | Error = { ok: true },
 ) {
   const store = new Store(7, [local]);
   store.applySnapshot("local", snapshot(fields));
   const calls: { id: string; request: Record<string, unknown> }[] = [];
   /** The files that `ama agent save` got, by their paths. */
   const saved = new Map<string, { args: string[]; bytes: unknown }>();
+  /** The other machine commands, with their stdin. */
+  const runs: { args: string[]; stdin: unknown }[] = [];
   const machine: MachineClient = {
     async call(id, request) {
       calls.push({ id, request });
+      if (answer instanceof Error) throw answer;
       return answer;
     },
     async run(args, bytes) {
+      if (args[1] === "list") {
+        return JSON.stringify({
+          agents: [],
+          workspaces: [
+            { id: "w2", name: "two", folder: "/two", order: 1 },
+            { id: "w1", name: "one", folder: "/work", order: 0 },
+          ],
+        });
+      }
+      if (args[1] !== "save") {
+        runs.push({ args, stdin: bytes });
+        // A resume and a restart print the record of the first state.
+        return JSON.stringify(record({ ...fields, seq: 9 }));
+      }
       const path = `/state/a1/files/${saved.size}/${args[3]}`;
       saved.set(path, { args, bytes });
       return `${path}\n`;
@@ -76,8 +93,9 @@ function setup(
       [local],
       machines,
       cleaner,
+      () => {},
     );
-  return { calls, saved, route, store };
+  return { calls, saved, runs, route, store };
 }
 
 test("read sends the page's turn count with an ID and its time", async () => {
@@ -143,6 +161,7 @@ test("other actions, and agents of Herdr, go to the Herdr routes", async () => {
     [local],
     new Map(),
     new Cleaner(store, {} as ActionClient),
+    () => {},
   );
   expect(herdr).toBeNull();
 });
@@ -282,4 +301,65 @@ test("an answer that comes too late says that the request is gone", async () => 
     error:
       "The request is gone: another dashboard answered it, or the agent took it back.",
   });
+});
+
+test("a runner that is too old for a request, or does not answer, gets the row's offer of Restart", async () => {
+  const run = { pid: 7, version: "/nix/store/old", startedAt: 1, bootId: "b" };
+  const old = setup({ run }, { ok: false, error: "unknown_request" });
+  const res = await old.route("read", { turns: 0 });
+  expect(res?.status).toBe(409);
+  expect((await res?.json())?.error).toContain("Restart the agent");
+  expect(old.store.agent("local", "a1")?.restart).toBe(
+    "Its runner is too old for an action.",
+  );
+  // A runner of another process, as after a restart, has no offer.
+  old.store.applySnapshot("local", snapshot({ run: { ...run, pid: 8 } }));
+  expect(old.store.agent("local", "a1")?.restart).toBeNull();
+
+  const hung = setup({ run }, new Error("ama agent call ended with 124"));
+  expect((await hung.route("read", { turns: 0 }))?.status).toBe(502);
+  expect(hung.store.agent("local", "a1")?.restart).toBe(
+    "Its runner did not answer.",
+  );
+});
+
+test("Restart sends the profile as config.yaml has it now, and keeps a silence", async () => {
+  const { route, runs, store } = setup({ seq: 4 });
+  const view = store.agent("local", "a1");
+  if (!view) throw new Error("no agent");
+  store.silence("local a1", view);
+  const res = await route("restart");
+  expect(res?.status).toBe(200);
+  expect(await res?.json()).toEqual({
+    workspace: "w1",
+    pane: "a1",
+    conversation: "/agents/box/a1",
+  });
+  // The default config has no profile "fake", so the record's own stays.
+  expect(runs).toEqual([{ args: ["agent", "restart", "a1"], stdin: "" }]);
+  // The runner counts the restart as status changes; the silence moves on.
+  store.applySnapshot("local", snapshot({ seq: 9 }));
+  expect(store.agent("local", "a1")?.silenced).toBe(true);
+});
+
+test("rename and move send the runner's set request, and GET move lists the machine's workspaces", async () => {
+  const { calls, route } = setup({});
+  expect((await route("rename", { name: "  new name " }))?.status).toBe(200);
+  expect(calls[0]?.request).toMatchObject({ type: "set", name: "new name" });
+  expect((await route("rename", { name: " " }))?.status).toBe(400);
+
+  const list = await route("move", {}, "GET");
+  expect(await list?.json()).toEqual({
+    workspaces: [
+      { id: "w1", name: "one" },
+      { id: "w2", name: "two" },
+    ],
+  });
+  expect((await route("move", { workspace: "w2" }))?.status).toBe(200);
+  expect(calls[1]?.request).toMatchObject({
+    type: "set",
+    workspace: { id: "w2", name: "two", folder: "/two" },
+  });
+  expect((await route("move", { workspace: "w9" }))?.status).toBe(404);
+  expect(calls).toHaveLength(2);
 });

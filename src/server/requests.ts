@@ -9,6 +9,15 @@
 // cleanup sends "/cleanup" as a prompt, and cleanup.ts closes the agent
 // once Codex finds the cleanup done.
 //
+// Rename and move send the runner's set request with the agent's new name
+// or its new workspace, with that workspace's name and folder. GET move
+// lists the machine's workspaces for the page's pick.
+//
+// Restart stops the runner, also one that hangs, and resumes the agent with
+// the current code (resume.ts). The row offers it once the runner refused a
+// request as unknown, since it is older than the dashboard, or did not
+// answer (RUNTIME.org, "Versions").
+//
 // A request that changes something carries an ID and the time it was made,
 // and the runner runs it once per ID. The page makes them for a prompt and
 // a stop and keeps them for its retry, so a retry after a broken connection
@@ -16,6 +25,7 @@
 // changes nothing more.
 
 import type { Target } from "../herdr/client.ts";
+import type { Workspace } from "../runner/record.ts";
 import { placeholder } from "../view/attachments.ts";
 import { canMarkUnread, isUnread } from "../view/view.ts";
 import { type AgentPath, type ClosePlan, findAgent } from "./actions.ts";
@@ -24,7 +34,9 @@ import type { Cleaner } from "./cleanup.ts";
 import type { MachineClient, RunnerAnswer } from "./machine.ts";
 import { promptParts, readPrompt } from "./prompt.ts";
 import { codexOptions, SUMMARIES_OFF } from "./refresh.ts";
+import { reopenRunner } from "./resume.ts";
 import type { Store } from "./state.ts";
+import { machineWorkspaces, NAME_ERROR, nameOf } from "./workspaces.ts";
 
 const ACTIONS = new Set([
   "prompt",
@@ -35,6 +47,9 @@ const ACTIONS = new Set([
   "unread",
   "close",
   "cleanup",
+  "restart",
+  "rename",
+  "move",
 ]);
 
 /**
@@ -50,6 +65,7 @@ export async function runnerRoute(
   targets: Target[],
   machines: Map<string, MachineClient>,
   cleaner: Cleaner,
+  save: () => void,
 ): Promise<Response | null> {
   const found = findAgent(path, store, targets);
   const runner = found?.agent.herdr.runner;
@@ -71,13 +87,25 @@ export async function runnerRoute(
     };
     return Response.json(plan);
   }
-  const rejected = checkAction(req);
-  if (rejected) return rejected;
   const machine = machines.get(found.target.id);
   if (!machine) return errorResponse(502, "the machine has no client");
+  if (path.action === "move" && req.method === "GET") {
+    try {
+      const workspaces = await machineWorkspaces(machine);
+      return Response.json({
+        workspaces: workspaces.map(({ id, name }) => ({ id, name })),
+      });
+    } catch (err) {
+      return errorResponse(502, message(err));
+    }
+  }
+  const rejected = checkAction(req);
+  if (rejected) return rejected;
   const { pane } = path;
   const call = (request: Record<string, unknown>) =>
-    callRunner(machine, pane, request);
+    callRunner(machine, pane, request, (reason) =>
+      store.offerRestart(found.target.id, found.agent.herdr, reason),
+    );
   const body = await req.json().catch(() => ({}));
   // The page's ID and time of a prompt or a stop, unless it sent none.
   const made = {
@@ -149,6 +177,35 @@ export async function runnerRoute(
       return call({ type: "read", turns: body.turns });
     case "close":
       return call({ type: "close" });
+    case "rename": {
+      const name = nameOf(body?.name);
+      if (!name) return errorResponse(400, NAME_ERROR);
+      return call({ type: "set", name });
+    }
+    case "move": {
+      let workspace: Workspace | undefined;
+      try {
+        workspace = (await machineWorkspaces(machine)).find(
+          (w) => w.id === body?.workspace,
+        );
+      } catch (err) {
+        return errorResponse(502, message(err));
+      }
+      if (!workspace) return errorResponse(404, "no such workspace");
+      const { id, name, folder } = workspace;
+      return call({ type: "set", workspace: { id, name, folder } });
+    }
+    case "restart":
+      // The stop waits up to 5 s, and the harness's start longer.
+      server.timeout(req, 0);
+      return reopenRunner(
+        "restart",
+        found.agent.herdr,
+        found.target,
+        machine,
+        store,
+        save,
+      );
     case "cleanup": {
       if (!codexOptions(store)) return errorResponse(409, SUMMARIES_OFF);
       if (!cleaner.watch(found.target, found.agent)) {
@@ -179,12 +236,14 @@ export async function runnerRoute(
 /**
  * Sends the request, with an ID and its time unless it has them, and
  * answers with the runner's answer: 400 for a bad request, 409 for another
- * refusal, and 502 when the machine did not answer.
+ * refusal, and 502 when the machine did not answer. A runner that is too
+ * old for the request, or that did not answer, gets `offerRestart`'s offer.
  */
 async function callRunner(
   machine: MachineClient,
   id: string,
   request: Record<string, unknown>,
+  offerRestart: (reason: string) => void,
 ): Promise<Response> {
   let answer: RunnerAnswer;
   try {
@@ -194,9 +253,17 @@ async function callRunner(
       ...request,
     });
   } catch (err) {
-    return errorResponse(502, message(err));
+    offerRestart("Its runner did not answer.");
+    return errorResponse(502, `${message(err)}\n\n${RESTART_HINT}`);
   }
   if (answer.ok) return Response.json(answer);
+  if (answer.error === "unknown_request") {
+    offerRestart("Its runner is too old for an action.");
+    return errorResponse(
+      409,
+      `The agent's runner is older than this action. ${RESTART_HINT}`,
+    );
+  }
   // The first answer of any dashboard wins, and the harness can take a
   // request back.
   const text =
@@ -205,6 +272,9 @@ async function callRunner(
       : `${answer.message ?? answer.error}`;
   return errorResponse(answer.error === "bad_request" ? 400 : 409, text);
 }
+
+const RESTART_HINT =
+  "Restart the agent, with restart in the palette, to run it with the current code.";
 
 function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
