@@ -184,6 +184,8 @@ test("Claude quotes the picked message and numbers its options", () => {
     "Summarize up to here",
     "Never mind",
   ]);
+  // Claude 2.1.327 words its question differently.
+  expect(read("claude-rewind-options-327")).toEqual(nocode);
   // Claude quotes at most four lines.
   const long = read("claude-rewind-options-long");
   expect(long.kind === "choices" && long.message).toBe(

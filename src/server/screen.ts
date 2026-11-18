@@ -202,7 +202,11 @@ function readClaude(lines: Line[]): Screen | null {
   const top = lines.findLastIndex((l) => /^▔+$/.test(l.text.trim()));
   if (top >= 0) {
     const menu = lines.slice(top + 1).map((l) => l.text.trim());
-    if (menu.some((t) => t.startsWith("Confirm you want to restore"))) {
+    // Claude 2.1.318 asks "Confirm you want to restore to the point before
+    // you sent this message:", and 2.1.327 "Restore to the point before …".
+    if (
+      menu.some((t) => t.includes("to the point before you sent this message:"))
+    ) {
       const quote = menu
         .filter((t) => t.startsWith("│"))
         .map((t) => t.slice(1).trim())
