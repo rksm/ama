@@ -520,8 +520,14 @@ export const EDITING = {
     },
     {
       name: "yank",
-      label: "Insert the clipboard, as C-v does",
+      label: "Insert the current kill, or text copied elsewhere",
       keys: ["C-y"],
+    },
+    {
+      name: "yank-pop",
+      label:
+        "Replace the yanked text with the kill before it, or list the kills",
+      keys: ["M-y"],
     },
     {
       name: "select-word",

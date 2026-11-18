@@ -856,6 +856,66 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   await js(`navigator.clipboard.writeText("four")`);
   await press("C-y");
   await untilValue("one two threefour");
+  // The kills make a ring. M-y right after C-y puts the kill before it in
+  // place of the inserted text, and wraps around, and C-y then inserts the
+  // kill that M-y left.
+  await press("C-x h");
+  await press("C-d");
+  await js(`localStorage.removeItem("kill-ring")`);
+  for (const kill of ["a", "b", "c"]) {
+    await type(kill);
+    await press("C-x h");
+    await press("C-w");
+  }
+  await untilClipboard("c");
+  await press("C-y");
+  await untilValue("c");
+  for (const kill of ["b", "a", "c", "b"]) {
+    await press("M-y");
+    expect(await value()).toBe(kill);
+  }
+  await type(" ");
+  await press("C-y");
+  await untilValue("b b");
+  // M-y elsewhere lists the kills, newest first, with the current one
+  // active, and inserts the picked one, which C-y then inserts again.
+  await type(" ");
+  await press("M-y");
+  await until(`document.getElementById("palette").open`);
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll("#palette-list li")].map((li) => li.textContent)`,
+    ),
+  ).toEqual(["c", "b", "a"]);
+  expect(
+    await js<number>(
+      `[...document.querySelectorAll("#palette-list li")].findIndex((li) => li.ariaSelected === "true")`,
+    ),
+  ).toBe(1);
+  await press("C-n");
+  await press("RET");
+  await untilValue("b b a");
+  // As in Emacs, M-y after a pick lists the kills again, and so does M-y
+  // after other keys.
+  await press("M-y");
+  await until(`document.getElementById("palette").open`);
+  await press("C-g");
+  await press("C-y");
+  await untilValue("b b aa");
+  await type("x");
+  await press("Backspace");
+  await press("M-y");
+  await until(`document.getElementById("palette").open`);
+  await press("C-g");
+  expect(await value()).toBe("b b aa");
+  await press("C-y");
+  await untilValue("b b aaa");
+  // Text copied elsewhere goes to the front of the ring.
+  await js(`navigator.clipboard.writeText("x")`);
+  await press("C-y");
+  await untilValue("b b aaax");
+  await press("M-y");
+  expect(await value()).toBe("b b aaac");
   // s-Backspace deletes to the start of the line, then the line break, and
   // keeps no kill.
   await press("C-x h");
@@ -869,7 +929,7 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   await press("s-Backspace");
   expect(await value()).toBe("onethree");
   await press("C-y");
-  await untilValue("onefourthree");
+  await untilValue("onecthree");
   // TAB nests a numbered item under the one above it, as its first, and
   // S-TAB moves it back out. The box keeps the focus.
   await press("C-x h");
