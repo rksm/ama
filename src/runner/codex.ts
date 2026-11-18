@@ -5,9 +5,41 @@
 // the protocol as Codex 0.169.1 speaks it.
 
 import { join, resolve } from "node:path";
-import type { Adapter, AdapterOptions, Prompt } from "./adapter.ts";
+import type { Question } from "../conversation/question.ts";
+import type { Answer } from "../server/answer.ts";
+import type {
+  Adapter,
+  AdapterOptions,
+  HarnessRequest,
+  Prompt,
+} from "./adapter.ts";
 import { lines } from "./fake.ts";
 import type { ToolCall } from "./record.ts";
+
+/**
+ * The permission modes of a Codex agent: Codex's own three presets, and its
+ * plan mode, which is a collaboration mode that reads only. Each turn carries
+ * its mode's approval policy and sandbox. An agent without a mode keeps the
+ * policy and the sandbox that its thread had when the adapter opened it.
+ */
+export const CODEX_MODES = {
+  "full-access": {
+    approvalPolicy: "never",
+    sandboxPolicy: { type: "dangerFullAccess" },
+  },
+  auto: {
+    approvalPolicy: "on-request",
+    sandboxPolicy: { type: "workspaceWrite" },
+  },
+  "read-only": {
+    approvalPolicy: "on-request",
+    sandboxPolicy: { type: "readOnly" },
+  },
+  plan: { approvalPolicy: "on-request", sandboxPolicy: { type: "readOnly" } },
+} as const;
+
+/** The mode that asks nothing, which a new agent gets by default. */
+export const CODEX_ASKS_NOTHING = "full-access";
 
 /** A line of the app-server: a response, a server request, or a notification. */
 interface Message {
@@ -22,6 +54,8 @@ interface Message {
 
 export async function startCodex(options: AdapterOptions): Promise<Adapter> {
   const { from, onEvent, log, cwd } = options;
+  let { permissionMode } = options;
+  checkMode(permissionMode);
   const child = Bun.spawn([options.command, ...options.args, "app-server"], {
     cwd,
     env: options.env,
@@ -50,8 +84,24 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
   let compaction: string | null = null;
   /** The model and effort of the next turn. */
   let { model, effort } = options;
-  /** Resolves the wait of stop() for the interrupted turn's end. */
+  /** The mode to go back to when Robert takes a plan. */
+  let beforePlan: string | null = null;
+  /** Resolves the wait of nextTurnEnd(). */
   let turnEnded = () => {};
+  /** The changes of the running file changes, which their approvals show. */
+  // biome-ignore lint/suspicious/noExplicitAny: a FileUpdateChange of the app-server
+  const fileChanges = new Map<string, any[]>();
+  /** The plan of the running turn, which asks for its approval at the end. */
+  let plan: { id: string; text: string } | null = null;
+  /**
+   * The open requests by their harness ID, each with the way to answer it.
+   * A request that came from an item, not from a server request, ends with
+   * the next prompt that is no answer to it.
+   */
+  const requests = new Map<
+    string,
+    { answer: (answers: Answer[]) => Promise<void>; fromItem: boolean }
+  >();
 
   function send(message: object): void {
     try {
@@ -82,13 +132,19 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
       else call.resolve(m.result);
       return;
     }
-    if (m.id !== undefined) {
-      decline(m);
+    const params = m.params ?? {};
+    // A sub-agent's thread sends its own turns and requests over this
+    // connection. Its requests wait for an answer that no form gives.
+    // lessismore: a sub-agent's request is declined. Revisit when Codex
+    // agents use sub-agents that ask.
+    if (params.threadId !== undefined && params.threadId !== threadId) {
+      if (m.id !== undefined) decline(m);
       return;
     }
-    const params = m.params ?? {};
-    // A sub-agent's thread sends its own turns over this connection.
-    if (params.threadId !== undefined && params.threadId !== threadId) return;
+    if (m.id !== undefined) {
+      serverRequest(m.id, m.method, params);
+      return;
+    }
     switch (m.method) {
       case "thread/status/changed":
         // The idle status comes just before turn/completed, which ends the
@@ -107,6 +163,10 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
         const turn = params.turn;
         if (turn.id === turnId) turnId = null;
         turnEnded();
+        // Before the turn's end, so that the runner sends no queued prompt.
+        // An interrupted plan asks nothing, as in Codex's own prompt box.
+        if (plan && turn.status === "completed") askPlan(plan);
+        plan = null;
         if (turn.status === "failed") {
           onEvent({
             type: "note",
@@ -122,14 +182,24 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
         return;
       }
       case "item/started": {
-        const call = toolCall(params.item);
+        const item = params.item;
+        if (item.type === "fileChange") fileChanges.set(item.id, item.changes);
+        const call = toolCall(item);
         if (call) onEvent({ type: "call-start", call });
         return;
       }
-      case "item/completed":
-        if (toolCall(params.item)) {
-          onEvent({ type: "call-end", harnessId: params.item.id });
+      case "item/completed": {
+        const item = params.item;
+        fileChanges.delete(item.id);
+        if (item.type === "plan") plan = { id: item.id, text: item.text };
+        if (item.type === "agentMessage" && item.delivery === "async") {
+          askAsync(item.id, item.questions ?? []);
         }
+        if (toolCall(item)) onEvent({ type: "call-end", harnessId: item.id });
+        return;
+      }
+      case "serverRequest/resolved":
+        gone(String(params.requestId));
         return;
       case "thread/tokenUsage/updated": {
         const usage = params.tokenUsage;
@@ -151,11 +221,7 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
     }
   }
 
-  /**
-   * Declines a request of the app-server with an error, and tells Robert.
-   * lessismore: every request is declined. Revisit when S4.3 answers the
-   * approvals, requestUserInput, and the MCP forms.
-   */
+  /** Declines a request of the app-server with an error, and tells Robert. */
   function decline(m: Message): void {
     send({
       id: m.id,
@@ -163,8 +229,277 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
     });
     onEvent({
       type: "note",
-      text: `declined the Codex request ${m.method}, which the runner does not answer yet`,
+      text: `declined the Codex request ${m.method}, which the runner does not answer`,
     });
+  }
+
+  /** Puts a request into the record, with the way to answer it. */
+  function ask(
+    kind: HarnessRequest["kind"],
+    harnessId: string,
+    tool: string,
+    callId: string,
+    questions: Question[],
+    answer: (answers: Answer[]) => Promise<void>,
+    endsAt: number | null = null,
+  ): void {
+    requests.set(harnessId, {
+      answer,
+      fromItem: kind === "plan" || tool === ASYNC_TOOL,
+    });
+    onEvent({
+      type: "request",
+      request: {
+        kind,
+        harnessId,
+        question: { agent: "codex", tool, callId, questions },
+        endsAt,
+      },
+    });
+  }
+
+  function gone(harnessId: string): void {
+    if (requests.delete(harnessId)) {
+      onEvent({ type: "request-gone", harnessId });
+    }
+  }
+
+  /** Ends the requests that came from items: a prompt or a rewind passed them. */
+  function dropItemRequests(): void {
+    for (const [harnessId, request] of requests) {
+      if (request.fromItem) gone(harnessId);
+    }
+  }
+
+  /** Turns a request of the app-server into a request in the record. */
+  // biome-ignore lint/suspicious/noExplicitAny: the request's params
+  function serverRequest(id: number | string, method: string, p: any): void {
+    const reply = (result: object) => send({ id, result });
+    const harnessId = String(id);
+    switch (method) {
+      case "item/commandExecution/requestApproval": {
+        const decisions: Decision[] = p.availableDecisions ?? DECISIONS;
+        const net = p.networkApprovalContext;
+        approval(
+          harnessId,
+          p.itemId,
+          "Command",
+          net
+            ? `Allow network access to ${net.host}?`
+            : `Run \`${p.command}\`?`,
+          p.reason,
+          decisions.map((d) => ({
+            label: decisionLabel(d),
+            result: { decision: d },
+          })),
+          denial(decisions),
+          reply,
+        );
+        return;
+      }
+      case "item/fileChange/requestApproval": {
+        const changes = fileChanges.get(p.itemId) ?? [];
+        const shown = changes.map(
+          (c) => `${c.path}\n\n\`\`\`diff\n${c.diff.trimEnd()}\n\`\`\``,
+        );
+        approval(
+          harnessId,
+          p.itemId,
+          "Edit",
+          `Make these changes?\n\n${shown.join("\n\n")}`,
+          p.reason,
+          DECISIONS.map((d) => ({
+            label: decisionLabel(d),
+            result: { decision: d },
+          })),
+          denial(DECISIONS),
+          reply,
+        );
+        return;
+      }
+      case "item/permissions/requestApproval": {
+        const permissions = JSON.stringify(p.permissions, null, 2);
+        approval(
+          harnessId,
+          p.itemId,
+          "Permissions",
+          `Grant these permissions?\n\n\`\`\`json\n${permissions}\n\`\`\``,
+          p.reason,
+          [
+            {
+              label: "Allow for this turn",
+              result: { permissions: p.permissions, scope: "turn" },
+            },
+            {
+              label: "Allow for this session",
+              result: { permissions: p.permissions, scope: "session" },
+            },
+            { label: "Deny", result: { permissions: {} } },
+          ],
+          { result: { permissions: {} }, endsTurn: false },
+          reply,
+        );
+        return;
+      }
+      case "item/tool/requestUserInput": {
+        const asked: Question[] = p.questions.map(
+          // biome-ignore lint/suspicious/noExplicitAny: a ToolRequestUserInputQuestion
+          (q: any): Question => {
+            const options = (q.options ?? []).map(
+              (o: { label: string; description: string }) => ({
+                label: o.label,
+                description: o.description,
+                preview: "",
+              }),
+            );
+            return {
+              id: q.id,
+              header: q.header,
+              question: q.question,
+              options,
+              multiSelect: false,
+              // A question without options takes only text.
+              other: q.isOther === true || options.length === 0,
+            };
+          },
+        );
+        const ms = p.autoResolutionMs;
+        ask(
+          "choice",
+          harnessId,
+          "request_user_input",
+          p.itemId,
+          asked,
+          async (answers) => {
+            const result: Record<string, { answers: string[] }> = {};
+            for (const [i, q] of asked.entries()) {
+              result[q.id] = { answers: [answerText(q, answers[i])] };
+            }
+            reply({ answers: result });
+          },
+          typeof ms === "number" ? Date.now() + ms : null,
+        );
+        return;
+      }
+      case "mcpServer/elicitation/request":
+        // lessismore: no form shows an MCP form yet. Revisit in S6.4.
+        reply({ action: "decline", content: null });
+        onEvent({
+          type: "note",
+          text: `declined a form of the MCP server ${p.serverName}, which the runner does not show yet`,
+        });
+        return;
+      default:
+        decline({ id, method });
+    }
+  }
+
+  /**
+   * An approval: one question whose options are the decisions that Codex
+   * offers. A text is a denial with a reason: Codex takes no reason, so the
+   * reason follows as a prompt into the turn, or into a new one when the
+   * denial ended the turn.
+   */
+  function approval(
+    harnessId: string,
+    itemId: string,
+    header: string,
+    text: string,
+    reason: string | null,
+    choices: { label: string; result: object }[],
+    deny: { result: object; endsTurn: boolean } | null,
+    reply: (result: object) => void,
+  ): void {
+    const question: Question = {
+      id: itemId,
+      header,
+      question: reason ? `${text}\n\n${reason}` : text,
+      options: choices.map((c) => ({
+        label: c.label,
+        description: "",
+        preview: "",
+      })),
+      multiSelect: false,
+      other: deny !== null,
+    };
+    ask("permission", harnessId, header, itemId, [question], async ([a]) => {
+      const choice = choices[a?.picks[0] ?? -1];
+      if (choice) return reply(choice.result);
+      // The runner lets no other answer through.
+      if (!deny || !a?.text) return;
+      const end = deny.endsTurn ? nextTurnEnd() : null;
+      reply(deny.result);
+      await end;
+      await steerOrStart({ text: a.text, images: [] });
+    });
+  }
+
+  /**
+   * Codex's async questions come in an item and wait for no answer: the
+   * agent goes on. The answer goes in as a prompt in the form of Codex's own
+   * prompt box, into the running turn or a new one.
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: the item's questions
+  function askAsync(itemId: string, questions: any[]): void {
+    const asked = questions.map(
+      (q: { title: string; options?: string[] | null }): Question => ({
+        id: q.title,
+        header: "",
+        question: q.title,
+        options: (q.options ?? []).map((label) => ({
+          label,
+          description: "",
+          preview: "",
+        })),
+        multiSelect: false,
+        other: true,
+      }),
+    );
+    ask("choice", itemId, ASYNC_TOOL, itemId, asked, async (answers) => {
+      const reply = asked.map((q, i) => ({
+        answer: answerText(q, answers[i]),
+        question: q.question,
+        questionItemId: JSON.stringify([ASYNC_TOOL, itemId, i]),
+      }));
+      const text = `<send_user_message_question_reply>\n${JSON.stringify(reply)}\n</send_user_message_question_reply>`;
+      await steerOrStart({ text, images: [] });
+    });
+  }
+
+  /**
+   * A plan at a turn's end asks whether to carry it out, as Codex's own
+   * prompt box does. "Yes" goes back to the mode before the plan and sends
+   * Codex's own prompt for it. A text goes in as a prompt in plan mode.
+   */
+  function askPlan({ id, text }: { id: string; text: string }): void {
+    const question: Question = {
+      id: "plan",
+      header: "Plan",
+      question: text,
+      options: [
+        { label: "Yes, implement this plan", description: "", preview: "" },
+        { label: "No, stay in Plan mode", description: "", preview: "" },
+      ],
+      multiSelect: false,
+      other: true,
+    };
+    ask("plan", id, "plan", id, [question], async ([a]) => {
+      if (a?.text) {
+        await steerOrStart({ text: a.text, images: [] });
+      } else if (a?.picks[0] === 0) {
+        permissionMode = beforePlan;
+        onEvent({ type: "settings", settings: { permissionMode } });
+        await steerOrStart({ text: "Implement the plan.", images: [] });
+      }
+    });
+  }
+
+  /** Resolves at the running turn's end, or after 2 s. */
+  function nextTurnEnd(): Promise<unknown> {
+    const end = new Promise<void>((resolve) => {
+      turnEnded = resolve;
+    });
+    return Promise.race([end, Bun.sleep(2000)]);
   }
 
   // The exit comes after the last line, so that no event follows it.
@@ -196,6 +531,18 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
     for await (const line of lines(child.stderr)) log(`codex: ${line}`);
   })();
 
+  /**
+   * The thread's own settings, as Codex opened it, for an agent without a
+   * model, an effort, or a permission mode.
+   */
+  let own: {
+    model: string;
+    effort: string | null;
+    approvalPolicy: unknown;
+    sandboxPolicy: unknown;
+  } = { model: "", effort: null, approvalPolicy: null, sandboxPolicy: null };
+  /** thread/revert takes only the threads that Codex writes since 0.147. */
+  let paginated = false;
   try {
     await request("initialize", {
       clientInfo: { name: "all-my-agents", version: "1" },
@@ -214,6 +561,13 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
         })
       : await request("thread/start", { cwd, model: model ?? undefined });
     threadId = opened.thread.id;
+    own = {
+      model: opened.model,
+      effort: opened.reasoningEffort,
+      approvalPolicy: opened.approvalPolicy,
+      sandboxPolicy: opened.sandbox,
+    };
+    paginated = opened.thread.historyMode === "paginated";
   } catch (err) {
     child.kill("SIGKILL");
     await child.exited;
@@ -263,59 +617,109 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
       await request(command, { threadId });
       return;
     }
+    const policy =
+      permissionMode === null
+        ? own
+        : CODEX_MODES[permissionMode as keyof typeof CODEX_MODES];
+    const settings = {
+      model: model ?? own.model,
+      reasoning_effort: effort ?? own.effort,
+      developer_instructions: null,
+    };
     const result = await request("turn/start", {
       threadId,
       input: await input(prompt),
-      model: model ?? undefined,
-      effort: effort ?? undefined,
+      model: settings.model,
+      effort: settings.reasoning_effort,
+      approvalPolicy: policy.approvalPolicy,
+      sandboxPolicy: policy.sandboxPolicy,
+      // Each turn names its collaboration mode, since a turn's mode stays.
+      collaborationMode: {
+        mode: permissionMode === "plan" ? "plan" : "default",
+        settings,
+      },
     });
     // Before turn/started, so that a steer right after finds the turn.
     turnId = result.turn.id;
   }
 
-  return {
-    prompt: startTurn,
-    async steer(prompt) {
-      if (turnId) {
-        try {
-          await request("turn/steer", {
-            threadId,
-            expectedTurnId: turnId,
-            input: await input(prompt),
-          });
-          return;
-        } catch (err) {
-          // The turn ended before the steer came.
-          if (!String(err).includes("no active turn to steer")) throw err;
-        }
+  /** Steers the running turn, or starts one when none runs. */
+  async function steerOrStart(prompt: Prompt): Promise<void> {
+    if (turnId) {
+      try {
+        await request("turn/steer", {
+          threadId,
+          expectedTurnId: turnId,
+          input: await input(prompt),
+        });
+        return;
+      } catch (err) {
+        // The turn ended before the steer came.
+        if (!String(err).includes("no active turn to steer")) throw err;
       }
-      // A steer that finds no turn starts one. Working before the turn's end
-      // comes in, so that the runner sends no queued prompt in between.
-      onEvent({ type: "activity", activity: "working" });
+    }
+    // A steer that finds no turn starts one. Working before the turn's end
+    // comes in, so that the runner sends no queued prompt in between.
+    onEvent({ type: "activity", activity: "working" });
+    await startTurn(prompt);
+  }
+
+  return {
+    async prompt(prompt) {
+      dropItemRequests();
       await startTurn(prompt);
+    },
+    async steer(prompt) {
+      dropItemRequests();
+      await steerOrStart(prompt);
     },
     async interrupt() {
       if (turnId) await request("turn/interrupt", { threadId, turnId });
     },
-    answer: async () => {
-      throw new Error("the Codex adapter answers no requests yet");
+    async answer(harnessId, answers) {
+      // Only Claude's question offers a chat, and the runner refuses it for the others.
+      if (answers === "chat") return;
+      const request = requests.get(harnessId);
+      // Gone: Codex ended it, and told the runner so.
+      if (!request) return;
+      requests.delete(harnessId);
+      await request.answer(answers);
     },
     async set(settings) {
-      // Codex takes both with each turn. The permission mode comes in S4.3.
+      // Codex takes them all with each turn.
       if (settings.model !== undefined) model = settings.model;
       if (settings.effort !== undefined) effort = settings.effort;
+      if (settings.permissionMode !== undefined) {
+        checkMode(settings.permissionMode);
+        if (settings.permissionMode === "plan" && permissionMode !== "plan") {
+          beforePlan = permissionMode;
+        }
+        permissionMode = settings.permissionMode;
+      }
     },
-    rewind: async () => {
-      throw new Error("the Codex adapter cannot rewind yet");
+    /**
+     * Drops the prompt's turn and every later one. A prompt's ID is the ID
+     * of its turn, which the rollout names in the prompt's line, so a steered
+     * prompt goes back to the start of the turn that it steered.
+     */
+    async rewind(promptId, files) {
+      if (files) throw new Error("Codex cannot put the files back");
+      if (!paginated) {
+        const text =
+          "cannot rewind: Codex rewinds only threads that Codex 0.147 or later wrote";
+        onEvent({ type: "note", text });
+        throw new Error(text);
+      }
+      await request("thread/revert", { threadId, beforeTurnId: promptId });
+      // The turns that asked them are gone.
+      dropItemRequests();
     },
     async stop() {
       // An interrupt first, so that Codex ends the turn in its rollout.
       if (turnId && !ended) {
-        const end = new Promise<void>((resolve) => {
-          turnEnded = resolve;
-        });
+        const end = nextTurnEnd();
         await request("turn/interrupt", { threadId, turnId }).catch(() => {});
-        await Promise.race([end, Bun.sleep(2000)]);
+        await end;
       }
       // The app-server ends when its input ends.
       try {
@@ -328,6 +732,69 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
       clearTimeout(timer);
     },
   };
+}
+
+/** Throws for a name that is no permission mode of Codex. */
+function checkMode(mode: string | null): void {
+  if (mode !== null && !Object.hasOwn(CODEX_MODES, mode)) {
+    throw new Error(`Codex has no permission mode ${mode}`);
+  }
+}
+
+const ASYNC_TOOL = "request_user_input_async";
+
+/** A decision of an approval: a name, or an object with one key. */
+type Decision = string | Record<string, unknown>;
+
+/** The decisions of an approval that names none, such as a file approval. */
+const DECISIONS: Decision[] = [
+  "accept",
+  "acceptForSession",
+  "decline",
+  "cancel",
+];
+
+/**
+ * The denial that lets a reason follow: "decline" goes on with the turn,
+ * and "cancel" ends it. Null when the approval offers neither.
+ */
+function denial(decisions: Decision[]) {
+  for (const name of ["decline", "cancel"]) {
+    if (decisions.includes(name)) {
+      return { result: { decision: name }, endsTurn: name === "cancel" };
+    }
+  }
+  return null;
+}
+
+function decisionLabel(decision: Decision): string {
+  if (typeof decision === "string") {
+    return DECISION_LABELS[decision] ?? decision;
+  }
+  // biome-ignore lint/suspicious/noExplicitAny: the decision's one value
+  const [name, value] = Object.entries(decision)[0] as [string, any];
+  if (name === "acceptWithExecpolicyAmendment") {
+    const prefix = value.execpolicy_amendment.join(" ");
+    return `Allow, and always allow commands that start with \`${prefix}\``;
+  }
+  if (name === "applyNetworkPolicyAmendment") {
+    const { action, host } = value.network_policy_amendment;
+    return `${action === "allow" ? "Allow" : "Deny"} ${host} from now on`;
+  }
+  return name;
+}
+
+const DECISION_LABELS: Record<string, string> = {
+  accept: "Allow",
+  acceptForSession: "Allow for this session",
+  decline: "Deny",
+  cancel: "Deny and stop the turn",
+};
+
+/** The text of one answer: the picked option's label, or the free text. */
+function answerText(question: Question, answer: Answer | undefined): string {
+  if (!answer) return "";
+  return answer.text || (question.options[answer.picks[0] ?? -1]?.label ?? "");
 }
 
 /**

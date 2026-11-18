@@ -533,9 +533,16 @@ test("of two answers to one request, the first wins", async () => {
   await call(agent, { type: "prompt", text: "ask choice" });
   const asking = await until(agent, (r) => r.requests.length === 1);
   const request = asking.requests[0]?.id;
-  expect(
-    await call(agent, { type: "answer", request, answers: [] }),
-  ).toMatchObject({ ok: false, error: "bad_request" });
+  // No answer, an option that the question does not have, and none at all.
+  for (const answers of [
+    [],
+    [{ picks: [2], text: "" }],
+    [{ picks: [], text: "" }],
+  ]) {
+    expect(
+      await call(agent, { type: "answer", request, answers }),
+    ).toMatchObject({ ok: false, error: "bad_request" });
+  }
   // Only Claude's AskUserQuestion offers "Chat about this".
   expect(
     await call(agent, { type: "answer", request, chat: true }),

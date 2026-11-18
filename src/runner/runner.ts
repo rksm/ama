@@ -10,7 +10,7 @@ import { chmod, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { offersChat } from "../conversation/question.ts";
+import { offersChat, type Question } from "../conversation/question.ts";
 import type { Answer as QuestionAnswer } from "../server/answer.ts";
 import type {
   Adapter,
@@ -514,12 +514,18 @@ export async function startRunner(
         if (answers === "chat" && !offersChat(request.question)) {
           return refuse("bad_request", "this question offers no chat");
         }
+        const questions = request.question.questions;
         if (
           answers !== "chat" &&
           (!isAnswers(answers) ||
-            answers.length !== request.question.questions.length)
+            answers.length !== questions.length ||
+            // The harness waits until it gets an answer that it can take.
+            !answers.every((a, i) => answerFits(a, questions[i] as Question)))
         ) {
-          return refuse("bad_request", "one answer per question");
+          return refuse(
+            "bad_request",
+            "one answer per question, with its options or a text",
+          );
         }
         // Out of the record first, so that a second answer finds it gone.
         record.requests = record.requests.filter((q) => q !== request);
@@ -824,6 +830,15 @@ function isAnswers(v: unknown): v is QuestionAnswer[] {
         Array.isArray(a.picks) &&
         a.picks.every(Number.isInteger),
     )
+  );
+}
+
+/** Whether the answer picks only the question's options, and gives one. */
+function answerFits(answer: QuestionAnswer, question: Question): boolean {
+  return (
+    answer.picks.every((p) => p >= 0 && p < question.options.length) &&
+    (answer.text === "" || question.other) &&
+    answer.picks.length + (answer.text ? 1 : 0) > 0
   );
 }
 
