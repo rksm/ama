@@ -6,6 +6,15 @@ A local web dashboard of all Herdr workspaces and coding agents. The server read
 
 The page replaces a one-off page at `~/Documents/workspace/reports/2026-10-31_herdr-agents.html`. Keep its look, its filters, and its status model.
 
+## The runtime branch
+
+This branch, `runtime`, makes the dashboard run agents itself, without Herdr, under the new name `all-my-agents` with the CLI `ama`. `RUNTIME.org` is its spec and its plan. Read it before you work here. Where it and `BRIEF.org` or this file disagree, `RUNTIME.org` wins. Its section "How to use this file" says how to track a step's progress.
+
+- Merge `main` into `runtime` before each step. Merge `runtime` into `main` only when Robert says so.
+- `main` keeps changing the old backend files. Put new code into new files, and delete or rename nothing that `main` still changes before the cutover. `RUNTIME.org`, "The branch and main", has the rules.
+- Tests and checks of the new code use the fake harness, and a session, a state folder, and a runtime folder of their own. They never prompt, close, or restart an agent of Robert's sessions, and they stop only the units that they started.
+- A live check with a real harness runs in a scratch folder with copies of the configs, as the ground rules below ask for Herdr's throwaway sessions.
+
 ## Ground rules
 
 - Always give `herdr` a subcommand. Bare `herdr` starts the TUI.
