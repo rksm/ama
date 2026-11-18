@@ -427,7 +427,12 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
             forkSession: true,
             sessionId: current,
           }
-        : { resume: current },
+        : // Claude writes the transcript only with the first prompt, and
+          // refuses to resume a conversation without one. So an agent that
+          // closed before its first prompt starts again under its ID.
+          (await transcriptFile(configDir, current))
+          ? { resume: current }
+          : { sessionId: current },
   );
   owner = live;
   await live.ready;
@@ -529,6 +534,19 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
   };
 }
 
+/** The transcript of a conversation in the config folder, or null. */
+async function transcriptFile(
+  configDir: string,
+  id: string,
+): Promise<string | null> {
+  const projects = join(configDir, "projects");
+  for (const folder of await readdir(projects).catch(() => [])) {
+    const file = join(projects, folder, `${id}.jsonl`);
+    if (await Bun.file(file).exists()) return file;
+  }
+  return null;
+}
+
 /**
  * Where a rewind to a prompt resumes: the prompt's parent in the transcript,
  * or null for the first prompt, and whether the prompt's turn is the last
@@ -539,17 +557,11 @@ async function rewindPoint(
   id: string,
   promptId: string,
 ): Promise<{ at: string | null; last: boolean }> {
-  const projects = join(configDir, "projects");
-  let text: string | null = null;
-  for (const folder of await readdir(projects)) {
-    text = await readFile(join(projects, folder, `${id}.jsonl`), "utf8").catch(
-      () => null,
-    );
-    if (text !== null) break;
+  const file = await transcriptFile(configDir, id);
+  if (file === null) {
+    throw new Error(`no transcript of the conversation ${id} in ${configDir}`);
   }
-  if (text === null) {
-    throw new Error(`no transcript of the conversation ${id} in ${projects}`);
-  }
+  const text = await readFile(file, "utf8");
   let at: string | null | undefined;
   for (const line of text.split("\n")) {
     if (!line.includes('"type":"user"')) continue;

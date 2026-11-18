@@ -189,11 +189,32 @@ test("a new conversation gets its ID from the adapter, before the first prompt",
   expect(events.at(-1)).toEqual({ type: "exit", code: 0, signal: null });
 });
 
+/** Puts an empty transcript of the conversation into the fake config folder. */
+async function written(id: string) {
+  const folder = join(root, "config", "projects", "-tmp-project");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, `${id}.jsonl`), "");
+}
+
 test("a conversation to continue keeps its ID", async () => {
+  await written(RECORDED);
   const from = { conversation: claudeConversation(RECORDED), fork: false };
   const { events } = await start(await lines([[1, 7]]), from);
   expect(await args()).toContain(`--resume=${RECORDED}`);
   expect((await args()).some((a) => a.startsWith("--session-id"))).toBe(false);
+  expect(events[0]).toEqual({
+    type: "conversation",
+    conversation: claudeConversation(RECORDED),
+  });
+});
+
+// Claude writes the transcript only with the first prompt, and refuses to
+// resume a conversation without one (live check, 2026-11-18).
+test("a conversation without a transcript yet starts again under its ID", async () => {
+  const from = { conversation: claudeConversation(RECORDED), fork: false };
+  const { events } = await start(await lines([[1, 7]]), from);
+  expect(await args()).toContain(`--session-id=${RECORDED}`);
+  expect((await args()).some((a) => a.startsWith("--resume"))).toBe(false);
   expect(events[0]).toEqual({
     type: "conversation",
     conversation: claudeConversation(RECORDED),
@@ -217,6 +238,7 @@ test("a fork gets a new ID from the adapter", async () => {
 });
 
 test("a resume that Claude refuses fails the start with Claude's reason", async () => {
+  await written("11111111-2222-4333-8444-555555555555");
   const from = {
     conversation: claudeConversation("11111111-2222-4333-8444-555555555555"),
     fork: false,
@@ -462,6 +484,7 @@ test("the runner keeps a Claude agent's conversation and turns in its record, an
   });
 
   // A switch stops Claude and starts it again on the other conversation.
+  await written(RECORDED);
   const to = claudeConversation(RECORDED);
   expect(
     await call({
