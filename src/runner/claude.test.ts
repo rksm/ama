@@ -120,6 +120,10 @@ async function args(): Promise<string[]> {
   return (await sent())[0]?.args as string[];
 }
 
+/** The arguments of each start of Claude. */
+const starts = async () =>
+  (await sent()).filter((l) => l.args).map((l) => l.args as string[]);
+
 const prompts = async () => (await sent()).filter((l) => l.type === "user");
 
 /** The adapter's answers to Claude's requests, in order. */
@@ -375,7 +379,7 @@ test("a Claude that dies reports its signal after its last message, and takes no
   expect(adapter.prompt(text("two"))).rejects.toThrow("Claude has ended");
 });
 
-test("the runner keeps a Claude agent's conversation and turns in its record", async () => {
+test("the runner keeps a Claude agent's conversation and turns in its record, and switches it", async () => {
   const session = `ama-test-${process.pid}-1`;
   const env = {
     PATH: await fakeTools(root, {}),
@@ -413,26 +417,44 @@ test("the runner keeps a Claude agent's conversation and turns in its record", a
     agent: "claude",
     configDir: join(root, "config"),
   });
-  const reply = await new Promise<string>((resolve, reject) => {
-    let answer = "";
-    const conn = createConnection(socketFile(paths, "c1"));
-    conn.setEncoding("utf8");
-    conn.on("connect", () =>
-      conn.end(
-        `${JSON.stringify({ type: "prompt", id: "p1", at: Date.now(), text: "one" })}\n`,
-      ),
-    );
-    conn.on("data", (chunk) => {
-      answer += chunk;
+  const call = (request: object) =>
+    new Promise<unknown>((resolve, reject) => {
+      let answer = "";
+      const conn = createConnection(socketFile(paths, "c1"));
+      conn.setEncoding("utf8");
+      conn.on("connect", () =>
+        conn.end(
+          `${JSON.stringify({ id: crypto.randomUUID(), at: Date.now(), ...request })}\n`,
+        ),
+      );
+      conn.on("data", (chunk) => {
+        answer += chunk;
+      });
+      conn.on("end", () => resolve(JSON.parse(answer)));
+      conn.on("error", reject);
     });
-    conn.on("end", () => resolve(answer));
-    conn.on("error", reject);
-  });
-  expect(JSON.parse(reply)).toEqual({ ok: true });
+  expect(await call({ type: "prompt", text: "one" })).toEqual({ ok: true });
   await until(async () => {
     const record = await readRecord(dir);
     return record?.turns === 1 && record.activity === "idle";
   });
+
+  // A switch stops Claude and starts it again on the other conversation.
+  const to = claudeConversation(RECORDED);
+  expect(
+    await call({
+      type: "switch",
+      conversation: idle.conversation?.value,
+      to,
+    }),
+  ).toEqual({ ok: true });
+  const switched = await until(async () => {
+    const record = await readRecord(dir);
+    return record?.activity === "idle" ? record : undefined;
+  });
+  expect(switched.conversation).toEqual(to);
+  expect(switched.closed).toBeNull();
+  expect((await starts()).at(-1)).toContain(`--resume=${RECORDED}`);
 });
 
 test("a permission is a request, and allow for the session keeps the rule for the process only", async () => {
@@ -710,4 +732,153 @@ test("the mode that Claude changes, the effort after a turn, and the context rea
     { type: "context", tokens: 22928, window: 1000000 },
     { type: "context", tokens: 23097, window: 1000000 },
   ]);
+});
+
+/**
+ * The first conversation of the rewind's live run, in
+ * fixtures/claude/rewind-transcript.jsonl: three prompts, and the ends of the
+ * turns of the first two, which are the parents of the next prompts.
+ */
+const REWOUND = "e0ccf290-7f36-44b5-90ec-6e96ee26431b";
+const ALPHA = "77691987-16cc-4cfc-9219-9b10142dc2c8";
+const BRAVO = "773bbf90-a88a-4515-b2c7-f53557d5036a";
+const CHARLIE = "3c7e8fcd-1496-42b4-8795-d1047abb0746";
+const ALPHA_END = "cec847ba-764f-434c-8b19-fea7127d8687";
+const BRAVO_END = "7638613f-76ec-496b-a87d-bc690c2361c9";
+
+/**
+ * Puts the rewind's transcript into the fake config folder, up to its line
+ * `to`: after the three turns at 42, and after one more prompt at 52.
+ */
+async function transcript(to: number) {
+  const all = await readFile(join(FIXTURES, "rewind-transcript.jsonl"), "utf8");
+  const folder = join(root, "config", "projects", "-tmp-project");
+  await mkdir(folder, { recursive: true });
+  await writeFile(
+    join(folder, `${REWOUND}.jsonl`),
+    `${all.split("\n").slice(0, to).join("\n")}\n`,
+  );
+}
+
+/** Continues the rewind's conversation, with one file of lines per start of Claude. */
+function startRewound(...starts: string[]) {
+  return start(starts.join(":"), {
+    conversation: claudeConversation(REWOUND),
+    fork: false,
+  });
+}
+
+test("a rewind resumes at the prompt's parent, and names the prompt when its turn is the last", async () => {
+  await transcript(42);
+  const { adapter, events } = await startRewound(
+    await recorded("rewind", [[1, 1]]),
+    await recorded("rewind", [[1, 11]]),
+  );
+  await adapter.rewind(CHARLIE, false);
+  const [, again] = await starts();
+  expect(again).toEqual(
+    expect.arrayContaining([
+      `--resume=${REWOUND}`,
+      `--resume-session-at=${BRAVO_END}`,
+      `--resume-drops-turn=${CHARLIE}`,
+      "--profile-arg",
+    ]),
+  );
+  // The stopped Claude's exit does not close the agent, and the new one
+  // takes the next prompt.
+  await adapter.prompt(text("Which words did I ask you to remember?"));
+  await until(() => count(events, "turn-end") === 1);
+  expect(count(events, "exit")).toBe(0);
+});
+
+test("a rewind over later turns resumes without naming the prompt", async () => {
+  await transcript(52);
+  const { adapter } = await startRewound(
+    await recorded("rewind", [[1, 1]]),
+    await recorded("rewind", [[1, 11]]),
+  );
+  await adapter.rewind(BRAVO, false);
+  const [, again] = await starts();
+  expect(again).toContain(`--resume-session-at=${ALPHA_END}`);
+  expect(again?.some((a) => a.startsWith("--resume-drops-turn"))).toBe(false);
+});
+
+test("a rewind to the first prompt starts a new conversation", async () => {
+  await transcript(42);
+  const { adapter, events } = await startRewound(
+    await recorded("rewind", [[1, 1]]),
+    await recorded("rewind", [[1, 11]]),
+  );
+  await adapter.rewind(ALPHA, false);
+  const [, again] = await starts();
+  const id = again
+    ?.find((a) => a.startsWith("--session-id="))
+    ?.slice("--session-id=".length) as string;
+  expect(id).not.toBe(REWOUND);
+  expect(again?.some((a) => a.startsWith("--resume"))).toBe(false);
+  expect(events.at(-1)).toEqual({
+    type: "conversation",
+    conversation: claudeConversation(id),
+  });
+});
+
+test("a rewind with the files restores them first, and stops before the resume when it cannot", async () => {
+  await transcript(42);
+  const { adapter } = await startRewound(
+    await recorded("rewind", [
+      [12, 12],
+      [23, 23],
+    ]),
+    await recorded("rewind", [[12, 22]]),
+  );
+  await adapter.rewind(CHARLIE, true);
+  const requests = (await sent()).filter((l) => l.type === "control_request");
+  expect(requests[1]?.request).toEqual({
+    subtype: "rewind_files",
+    user_message_id: CHARLIE,
+  });
+  expect(await starts()).toHaveLength(2);
+
+  const other = await startRewound(
+    await recorded("rewind", [[12, 12]], {
+      type: "control_response",
+      response: {
+        subtype: "success",
+        request_id: "",
+        response: { canRewind: false, error: "File rewinding is not enabled." },
+      },
+    }),
+  );
+  await expect(other.adapter.rewind(CHARLIE, true)).rejects.toThrow(
+    "Claude cannot restore the files: File rewinding is not enabled.",
+  );
+});
+
+test("when Claude refuses the rewind, the agent goes on where it was", async () => {
+  await transcript(42);
+  const { adapter, events } = await startRewound(
+    await recorded("rewind", [[1, 1]]),
+    await recorded("rewind", [[24, 24]], { type: "fake_exit", code: 1 }),
+    await recorded("rewind", [[25, 35]]),
+  );
+  await expect(adapter.rewind(CHARLIE, false)).rejects.toThrow(
+    "Claude refused the rewind: Resume rejected by --resume-drops-turn: resuming at 867da17a-49a7-4f5a-b80e-ae472d4be489 would discard entries not attributable to turn",
+  );
+  await until(async () => (await starts()).length === 3);
+  const [, , plain] = await starts();
+  expect(plain).toContain(`--resume=${REWOUND}`);
+  expect(plain?.some((a) => a.startsWith("--resume-session-at"))).toBe(false);
+  // Neither the refusal's error result nor its exit reaches the agent.
+  await adapter.prompt(text("Which word did I ask you to remember?"));
+  await until(() => count(events, "turn-end") === 1);
+  expect(count(events, "exit")).toBe(0);
+});
+
+test("a rewind to a prompt that the conversation lacks fails, and Claude runs on", async () => {
+  await transcript(42);
+  const { adapter } = await startRewound(await recorded("rewind", [[1, 1]]));
+  await expect(adapter.rewind("no-such-prompt", false)).rejects.toThrow(
+    `the conversation ${REWOUND} has no prompt no-such-prompt`,
+  );
+  expect(await starts()).toHaveLength(1);
 });

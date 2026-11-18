@@ -11,15 +11,25 @@
 // A line {"type":"fake_exit"} ends it with its code or signal. It writes its
 // arguments and every line that it reads to FAKE_CLAUDE_LOG, so that a test
 // sees what the adapter sent.
+//
+// FAKE_CLAUDE_LINES can name several files with ":" between them. Each start
+// replays the next one, and the last one again after that, as for a rewind,
+// which starts Claude again.
 
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 
 type Line = Record<string, unknown> & { type: string };
 
 const args = process.argv.slice(2);
 const logFile = process.env.FAKE_CLAUDE_LOG as string;
+const files = (process.env.FAKE_CLAUDE_LINES as string).split(":");
+const starts = existsSync(logFile)
+  ? readFileSync(logFile, "utf8")
+      .split("\n")
+      .filter((line) => line.startsWith('{"args":')).length
+  : 0;
 const lines: Line[] = readFileSync(
-  process.env.FAKE_CLAUDE_LINES as string,
+  files[Math.min(starts, files.length - 1)] as string,
   "utf8",
 )
   .split("\n")
