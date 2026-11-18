@@ -291,3 +291,48 @@ esac
   expect(list.runners("box")).toEqual([]);
   await rm(dir, { recursive: true });
 });
+
+test("a closed agent's entry names its workspace as the workspace's file does now", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ama-records-"));
+  // The record names the workspace "one", which was renamed since.
+  const closed = record("a1", {
+    activity: "closed",
+    closed: {
+      at: Date.now(),
+      by: "request",
+      reason: "",
+      turn: false,
+      call: null,
+    },
+  });
+  const snapshot = {
+    type: "snapshot",
+    proto: PROTO,
+    session: "s1",
+    agents: [],
+    workspaces: [{ ...workspace("w1", 1), name: "renamed" }],
+  };
+  await writeFile(
+    join(dir, "ama"),
+    `#!/bin/sh
+case "$2" in
+  watch) echo '${JSON.stringify(snapshot)}'; exec cat >/dev/null ;;
+  closed) sleep 0.2; echo '${JSON.stringify(closed)}' ;;
+esac
+`,
+  );
+  await chmod(join(dir, "ama"), 0o755);
+  const list = new ClosedList([]);
+  const store = new Store(7, [{ id: "box", label: "box" }], undefined, list);
+  const target = {
+    id: "box",
+    label: "box",
+    session: "s1",
+    ssh: ["env", `PATH=${dir}`],
+  };
+  const client = followMachine(target, store, list, { retryMs: 1_000 });
+  await Bun.sleep(600);
+  client.stop();
+  expect(list.runners("box").map((e) => e.workspaceLabel)).toEqual(["renamed"]);
+  await rm(dir, { recursive: true });
+});

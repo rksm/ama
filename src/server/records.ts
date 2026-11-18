@@ -96,8 +96,14 @@ export function followMachine(
     ];
     store.setStatus(target.id, "online", problems.join("; ") || null);
   };
+  // A workspace's rename writes only its own file, so the record may name
+  // the workspace as it was when the agent started.
   const recordClosed = (record: AgentRecord) =>
-    store.recordClosedRunner(target.id, agentOf(record), record.workspace.name);
+    store.recordClosedRunner(
+      target.id,
+      agentOf(record),
+      workspaces.get(record.workspace.id)?.name ?? record.workspace.name,
+    );
 
   /** For each listing of closed agents that runs, the agents that the watch reported gone meanwhile. */
   const listings = new Set<Set<string>>();
