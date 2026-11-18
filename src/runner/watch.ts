@@ -1,0 +1,182 @@
+// The watch: `ama agent watch`, `ama agent list`, and `ama agent closed`.
+// They read the session's folder and write nothing. RUNTIME.org, "The
+// machine commands", is the spec.
+//
+// The watch prints JSON lines: first a snapshot of the open agents and of
+// the workspaces, then one line for each change:
+//
+//   {"type":"snapshot","proto":1,"session":…,"agents":[…],"workspaces":[…]}
+//   {"type":"agent","agent":{…}}         a new record, or one that shows closed
+//   {"type":"agent-gone","id":…}         a forgotten agent
+//   {"type":"workspace","workspace":{…}}
+//   {"type":"workspace-gone","id":…}
+//
+// It looks at the folder twice a second, so it needs no file notifications
+// and cannot miss a change between its snapshot and its first look. A
+// runner that dies writes nothing, so the watch asks whether each open
+// agent's runner lives at its start and every 30 s.
+
+import { readdir, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { type Env, sessionPaths } from "./paths.ts";
+import {
+  type AgentRecord,
+  PROTO,
+  RECORD,
+  readRecord,
+  readWorkspaces,
+  shareable,
+  type Workspace,
+} from "./record.ts";
+import { asDead, runnerLives, shownRecord } from "./units.ts";
+
+const LOOK_MS = 500;
+const LIVES_MS = 30_000;
+
+/** An agent as the watch last saw it. */
+interface Seen {
+  /** The record file's inode, time, and size: a write changes them. */
+  file: string;
+  record: AgentRecord;
+  lastWrite: number;
+  /** Its record is open, but its runner died. */
+  dead: boolean;
+}
+
+/**
+ * Prints the snapshot, and with `follow` each change after it, until stdin
+ * closes. So a watch that an SSH connection started ends with it.
+ */
+export async function watch(
+  session: string,
+  env: Env,
+  follow: boolean,
+): Promise<void> {
+  const paths = sessionPaths(session, env);
+  const agents = new Map<string, Seen>();
+  const workspaces = new Map<string, string>();
+
+  /** Reads the records that changed, and returns the IDs of those and of the agents that went. */
+  async function lookAtAgents(): Promise<{
+    changed: string[];
+    gone: string[];
+  }> {
+    const ids = await readdir(paths.agents).catch((): string[] => []);
+    const changed: string[] = [];
+    for (const id of ids) {
+      const dir = join(paths.agents, id);
+      const info = await stat(join(dir, RECORD)).catch(() => null);
+      // A folder without a record is an agent that is still starting.
+      if (!info) continue;
+      const file = `${info.ino}:${info.mtimeMs}:${info.size}`;
+      const seen = agents.get(id);
+      if (seen?.file === file) continue;
+      // A reader skips a record that it cannot use, and stops nothing.
+      const record = await readRecord(dir).catch(() => null);
+      if (!record) continue;
+      const lastWrite = info.mtimeMs;
+      if (seen?.record.rev === record.rev) {
+        seen.file = file;
+        continue;
+      }
+      // A runner wrote it, so it lives.
+      agents.set(id, { file, record, lastWrite, dead: false });
+      changed.push(id);
+    }
+    const gone = [...agents.keys()].filter((id) => !ids.includes(id));
+    for (const id of gone) agents.delete(id);
+    return { changed, gone };
+  }
+
+  /** Asks whether each open agent's runner lives, and returns those that changed. */
+  async function checkLives(): Promise<string[]> {
+    const changed: string[] = [];
+    for (const [id, seen] of agents) {
+      if (seen.record.closed) continue;
+      const dead = !(await runnerLives(session, id, env));
+      if (dead !== seen.dead) changed.push(id);
+      seen.dead = dead;
+    }
+    return changed;
+  }
+
+  /** Reads the workspace files, and returns those that changed and the IDs of those that went. */
+  async function lookAtWorkspaces(): Promise<{
+    changed: Workspace[];
+    gone: string[];
+  }> {
+    const all = await readWorkspaces(paths.workspaces);
+    const changed = all.filter(
+      (w) => workspaces.get(w.id) !== JSON.stringify(w),
+    );
+    for (const w of changed) workspaces.set(w.id, JSON.stringify(w));
+    const gone = [...workspaces.keys()].filter(
+      (id) => !all.some((w) => w.id === id),
+    );
+    for (const id of gone) workspaces.delete(id);
+    return { changed, gone };
+  }
+
+  const shown = (seen: Seen) =>
+    shareable(seen.dead ? asDead(seen.record, seen.lastWrite) : seen.record);
+
+  await lookAtAgents();
+  await checkLives();
+  const { changed: all } = await lookAtWorkspaces();
+  print({
+    type: "snapshot",
+    proto: PROTO,
+    session,
+    agents: [...agents.values()].map(shown).filter((r) => !r.closed),
+    workspaces: all.toSorted((a, b) => a.order - b.order),
+  });
+  if (!follow) return;
+
+  let ended = false;
+  void (async () => {
+    for await (const _ of Bun.stdin.stream());
+    ended = true;
+  })();
+  let checked = Date.now();
+  while (!ended) {
+    await Bun.sleep(LOOK_MS);
+    const { changed, gone } = await lookAtAgents();
+    if (Date.now() - checked >= LIVES_MS) {
+      changed.push(...(await checkLives()));
+      checked = Date.now();
+    }
+    for (const id of new Set(changed)) {
+      const seen = agents.get(id);
+      if (seen) print({ type: "agent", agent: shown(seen) });
+    }
+    for (const id of gone) print({ type: "agent-gone", id });
+    const spaces = await lookAtWorkspaces();
+    for (const workspace of spaces.changed) {
+      print({ type: "workspace", workspace });
+    }
+    for (const id of spaces.gone) print({ type: "workspace-gone", id });
+  }
+}
+
+/** The closed agents of the session that closed at `since` or later, newest first. */
+export async function closedAgents(
+  session: string,
+  since: number,
+  env: Env,
+): Promise<AgentRecord[]> {
+  const ids = await readdir(sessionPaths(session, env).agents).catch(
+    (): string[] => [],
+  );
+  const closed: AgentRecord[] = [];
+  for (const id of ids) {
+    const record = await shownRecord(session, id, env).catch(() => null);
+    if (record?.closed && record.closed.at >= since) {
+      closed.push(shareable(record));
+    }
+  }
+  return closed.sort((a, b) => (b.closed?.at ?? 0) - (a.closed?.at ?? 0));
+}
+
+function print(line: object): void {
+  process.stdout.write(`${JSON.stringify(line)}\n`);
+}

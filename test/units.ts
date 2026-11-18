@@ -58,7 +58,7 @@ afterEach(async () => {
 });
 
 const name = () => `ama-test-${process.pid}-${++count}`;
-const unit = (id: string) => `ama-agent-${id}.service`;
+const unit = (id: string) => `ama-agent-${env.AMA_SESSION}_${id}.service`;
 
 async function systemctl(args: string[]): Promise<string> {
   const child = Bun.spawn(["systemctl", "--user", ...args], {

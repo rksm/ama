@@ -1,0 +1,713 @@
+// The Claude adapter against fixtures/claude/fake-claude.ts, which replays
+// the lines that a real Claude Code 2.1.327 wrote in a live run. No test
+// starts a real Claude.
+
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createConnection } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type {
+  Adapter,
+  AdapterEvent,
+  AdapterOptions,
+  Prompt,
+} from "./adapter.ts";
+import { startClaude } from "./claude.ts";
+import { fakeTools } from "./fixtures/tools.ts";
+import { agentDir, sessionPaths, socketFile } from "./paths.ts";
+import { type Conversation, readRecord } from "./record.ts";
+import { type Runner, type StartParams, startRunner } from "./runner.ts";
+
+const FIXTURES = join(import.meta.dir, "fixtures", "claude");
+const FAKE_CLAUDE = join(FIXTURES, "fake-claude.ts");
+/** The conversation of the live run, and the one that its /clear started. */
+const RECORDED = "2c69ba43-53f1-4683-a2dc-0dcdfbc68fd5";
+const CLEARED = "37a0606e-3b34-4bde-ba0a-102d4bbc9ec0";
+
+let root: string;
+const adapters: Adapter[] = [];
+const runners: Runner[] = [];
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "ama-claude-"));
+});
+afterEach(async () => {
+  for (const adapter of adapters.splice(0)) await adapter.stop();
+  for (const runner of runners.splice(0)) {
+    runner.terminate();
+    await runner.done;
+  }
+  await rm(root, { recursive: true });
+});
+
+/**
+ * The lines of the live run in fixtures/claude/turns.jsonl, by their line
+ * numbers from 1, and any extra lines.
+ */
+function lines(ranges: [number, number][], ...extra: object[]) {
+  return recorded("turns", ranges, ...extra);
+}
+
+/** The lines of a live run in fixtures/claude/<name>.jsonl, as for lines(). */
+async function recorded(
+  name: string,
+  ranges: [number, number][],
+  ...extra: object[]
+): Promise<string> {
+  const all = (await readFile(join(FIXTURES, `${name}.jsonl`), "utf8")).split(
+    "\n",
+  );
+  const picked = ranges.flatMap(([from, to]) => all.slice(from - 1, to));
+  const file = join(root, `lines-${crypto.randomUUID()}.jsonl`);
+  await writeFile(
+    file,
+    [...picked, ...extra.map((line) => JSON.stringify(line))].join("\n"),
+  );
+  return file;
+}
+
+/** The environment of the fake Claude, which replays the lines in `file`. */
+function fakeEnv(file: string): Record<string, string> {
+  return {
+    PATH: process.env.PATH ?? "",
+    HOME: root,
+    CLAUDE_CONFIG_DIR: join(root, "config"),
+    FAKE_CLAUDE_LINES: file,
+    FAKE_CLAUDE_LOG: join(root, "fake.log"),
+  };
+}
+
+interface Started {
+  adapter: Adapter;
+  events: AdapterEvent[];
+}
+
+async function start(
+  file: string,
+  from: AdapterOptions["from"] = null,
+  permissionMode = "bypassPermissions",
+): Promise<Started> {
+  const events: AdapterEvent[] = [];
+  const adapter = await startClaude({
+    command: process.execPath,
+    // The second stands for a profile's own argument.
+    args: [FAKE_CLAUDE, "--profile-arg"],
+    cwd: root,
+    dir: root,
+    env: fakeEnv(file),
+    from,
+    model: "claude-haiku-5-5",
+    effort: "low",
+    permissionMode,
+    onEvent: (event) => events.push(event),
+    log: () => {},
+  });
+  adapters.push(adapter);
+  return { adapter, events };
+}
+
+/** What the fake Claude got: its arguments first, then each line it read. */
+async function sent(): Promise<Record<string, unknown>[]> {
+  const text = await readFile(join(root, "fake.log"), "utf8");
+  return text
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+}
+
+async function args(): Promise<string[]> {
+  return (await sent())[0]?.args as string[];
+}
+
+const prompts = async () => (await sent()).filter((l) => l.type === "user");
+
+/** The adapter's answers to Claude's requests, in order. */
+const answered = async () =>
+  (await sent())
+    .filter((l) => l.type === "control_response")
+    .map((l) => (l.response as { response: unknown }).response);
+
+/** The request that the events name last. */
+function lastRequest(events: AdapterEvent[]) {
+  const event = events.findLast((e) => e.type === "request");
+  return event?.type === "request" ? event.request : undefined;
+}
+
+async function until<T>(
+  get: () => T | undefined | Promise<T | undefined>,
+): Promise<T> {
+  for (let i = 0; i < 500; i++) {
+    const value = await get();
+    if (value !== undefined && value !== false) return value;
+    await Bun.sleep(10);
+  }
+  throw new Error("timed out");
+}
+
+const count = (events: AdapterEvent[], type: AdapterEvent["type"]) =>
+  events.filter((e) => e.type === type).length;
+
+const text = (t: string): Prompt => ({ text: t, images: [] });
+
+const claudeConversation = (value: string): Conversation => ({
+  source: "ama:claude",
+  agent: "claude",
+  kind: "id",
+  value,
+  configDir: join(root, "config"),
+});
+
+test("a new conversation gets its ID from the adapter, before the first prompt", async () => {
+  const { adapter, events } = await start(await lines([[1, 7]]));
+  const id = (await args()).find((a) => a.startsWith("--session-id="));
+  const value = id?.slice("--session-id=".length) as string;
+  expect(value).toMatch(/^[0-9a-f-]{36}$/);
+  expect(events).toEqual([
+    { type: "conversation", conversation: claudeConversation(value) },
+    { type: "activity", activity: "idle" },
+  ]);
+  // The profile's arguments come first, then the SDK's, with the record's
+  // settings and a terminal's setting sources.
+  const all = await args();
+  expect(all[0]).toBe("--profile-arg");
+  expect(all).toEqual(
+    expect.arrayContaining([
+      "--model=claude-haiku-5-5",
+      "--effort=low",
+      "--permission-mode=bypassPermissions",
+      "--allow-dangerously-skip-permissions",
+      "--setting-sources=user,project,local",
+      "--permission-prompt-tool=stdio",
+    ]),
+  );
+  await adapter.stop();
+  expect(events.at(-1)).toEqual({ type: "exit", code: 0, signal: null });
+});
+
+test("a conversation to continue keeps its ID", async () => {
+  const from = { conversation: claudeConversation(RECORDED), fork: false };
+  const { events } = await start(await lines([[1, 7]]), from);
+  expect(await args()).toContain(`--resume=${RECORDED}`);
+  expect((await args()).some((a) => a.startsWith("--session-id"))).toBe(false);
+  expect(events[0]).toEqual({
+    type: "conversation",
+    conversation: claudeConversation(RECORDED),
+  });
+});
+
+test("a fork gets a new ID from the adapter", async () => {
+  const from = { conversation: claudeConversation(RECORDED), fork: true };
+  const { events } = await start(await lines([[1, 7]]), from);
+  const all = await args();
+  expect(all).toContain(`--resume=${RECORDED}`);
+  expect(all).toContain("--fork-session");
+  const id = all
+    .find((a) => a.startsWith("--session-id="))
+    ?.slice("--session-id=".length);
+  expect(id).not.toBe(RECORDED);
+  expect(events[0]).toEqual({
+    type: "conversation",
+    conversation: claudeConversation(id as string),
+  });
+});
+
+test("a resume that Claude refuses fails the start with Claude's reason", async () => {
+  const from = {
+    conversation: claudeConversation("11111111-2222-4333-8444-555555555555"),
+    fork: false,
+  };
+  expect(start(join(FIXTURES, "refused.jsonl"), from)).rejects.toThrow(
+    "No conversation found with session ID: 11111111-2222-4333-8444-555555555555",
+  );
+});
+
+test("each turn works from its init to its result, with the main thread's tool calls", async () => {
+  const { adapter, events } = await start(await lines([[1, 22]]));
+  await adapter.prompt(text("What color is this image? Answer in one word."));
+  await until(() => count(events, "turn-end") === 1);
+  await adapter.prompt(text("Run the shell command `sleep 8` …"));
+  await until(() => count(events, "turn-end") === 2);
+  expect(events.slice(2).map((e) => e.type)).toEqual([
+    "activity",
+    "turn-end",
+    "activity",
+    "call-start",
+    "call-end",
+    "turn-end",
+  ]);
+  expect(events[4]).toEqual({ type: "activity", activity: "working" });
+  expect(events[5]).toEqual({
+    type: "call-start",
+    call: {
+      tool: "Bash",
+      title: "Sleep for 8 seconds in foreground",
+      harnessId: "toolu_01LStWQ5SFYztyE3LAwNqNrE",
+    },
+  });
+  // Each prompt counts as Robert's, under an ID that a rewind can name.
+  for (const prompt of await prompts()) {
+    expect(prompt.origin).toEqual({ kind: "human" });
+    expect(prompt.uuid).toMatch(/^[0-9a-f-]{36}$/);
+  }
+});
+
+test("after /clear the conversation has the new session ID", async () => {
+  const from = { conversation: claudeConversation(RECORDED), fork: false };
+  const { adapter, events } = await start(
+    await lines([
+      [1, 1],
+      [56, 72],
+    ]),
+    from,
+  );
+  await adapter.prompt(text("/clear"));
+  await until(() => count(events, "turn-end") === 1);
+  expect(events.filter((e) => e.type === "conversation")).toEqual([
+    { type: "conversation", conversation: claudeConversation(RECORDED) },
+    { type: "conversation", conversation: claudeConversation(CLEARED) },
+  ]);
+  await adapter.prompt(text("Reply with the word ok."));
+  await until(() => count(events, "turn-end") === 2);
+  expect(count(events, "conversation")).toBe(2);
+});
+
+test("a prompt carries its images as base64 blocks before its text", async () => {
+  const { adapter, events } = await start(await lines([[1, 7]]));
+  const image = join(root, "red.png");
+  await writeFile(image, new Uint8Array([1, 2, 3]));
+  await adapter.prompt({ text: "What color?", images: [image] });
+  await until(() => count(events, "turn-end") === 1);
+  const [prompt] = await prompts();
+  expect(prompt?.message).toEqual({
+    role: "user",
+    content: [
+      {
+        type: "image",
+        source: { type: "base64", media_type: "image/png", data: "AQID" },
+      },
+      { type: "text", text: "What color?" },
+    ],
+  });
+  // An image that Claude cannot take fails the prompt, and sends nothing.
+  const other = join(root, "red.bmp");
+  await writeFile(other, new Uint8Array([1]));
+  expect(
+    adapter.prompt({ text: "And this?", images: [other] }),
+  ).rejects.toThrow("Claude takes no image of the type .bmp");
+  expect(await prompts()).toHaveLength(1);
+});
+
+test("a steer goes into the running turn, and an interrupt ends the turn", async () => {
+  const { adapter, events } = await start(await lines([[1, 35]]));
+  await adapter.prompt(text("one"));
+  await until(() => count(events, "turn-end") === 1);
+  await adapter.prompt(text("Run the shell command `sleep 8` …"));
+  await adapter.steer(text("Also say the word kiwi."));
+  await until(() => count(events, "turn-end") === 2);
+  await adapter.prompt(text("Run the shell command `sleep 8` …"));
+  await until(() => count(events, "call-start") === 2);
+  await adapter.interrupt();
+  await until(() => count(events, "turn-end") === 3);
+  const all = await sent();
+  const steer = all.find((line) => line.priority);
+  expect(steer).toMatchObject({
+    priority: "next",
+    origin: { kind: "human" },
+    message: { content: [{ type: "text", text: "Also say the word kiwi." }] },
+  });
+  expect(
+    all.some(
+      (line) =>
+        line.type === "control_request" &&
+        (line.request as { subtype: string }).subtype === "interrupt",
+    ),
+  ).toBe(true);
+});
+
+test("a command and a skill go in as the prompt's text", async () => {
+  const { adapter, events } = await start(
+    await lines([
+      [1, 1],
+      [36, 55],
+    ]),
+  );
+  await adapter.prompt(text("/say-ok"));
+  await until(() => count(events, "turn-end") === 1);
+  await adapter.prompt(text("/compact"));
+  await until(() => count(events, "turn-end") === 2);
+  expect((await prompts()).map((p) => p.message)).toEqual([
+    { role: "user", content: [{ type: "text", text: "/say-ok" }] },
+    { role: "user", content: [{ type: "text", text: "/compact" }] },
+  ]);
+});
+
+test("a stop during a turn interrupts the turn, then ends Claude's input", async () => {
+  const { adapter, events } = await start(await lines([[1, 35]]));
+  await adapter.prompt(text("one"));
+  await adapter.prompt(text("two"));
+  await until(() => count(events, "turn-end") === 2);
+  await adapter.prompt(text("three"));
+  await until(() => count(events, "call-start") === 2);
+  await adapter.stop();
+  // Besides the reads of the context and the settings after each turn.
+  const requests = (await sent())
+    .filter((l) => l.type === "control_request")
+    .map((r) => (r.request as { subtype: string }).subtype)
+    .filter((s) => s !== "get_context_usage" && s !== "get_settings");
+  expect(requests).toEqual(["initialize", "interrupt"]);
+  // The SDK passes on no message after the stop, so the turn's end goes
+  // unseen: the runner has closed the agent by then.
+  expect(events.at(-1)).toEqual({ type: "exit", code: 0, signal: null });
+});
+
+test("a Claude that dies reports its signal after its last message, and takes no prompt", async () => {
+  const { adapter, events } = await start(
+    await lines([[1, 7]], { type: "fake_exit", signal: "SIGKILL" }),
+  );
+  await adapter.prompt(text("one"));
+  await until(() => events.some((e) => e.type === "exit"));
+  expect(events.slice(-2)).toEqual([
+    { type: "turn-end" },
+    { type: "exit", code: null, signal: "SIGKILL" },
+  ]);
+  // The runner then keeps the prompt in the queue.
+  expect(adapter.prompt(text("two"))).rejects.toThrow("Claude has ended");
+});
+
+test("the runner keeps a Claude agent's conversation and turns in its record", async () => {
+  const session = `ama-test-${process.pid}-1`;
+  const env = {
+    PATH: await fakeTools(root, {}),
+    AMA_STATE_DIR: join(root, "state"),
+    AMA_RUNTIME_DIR: join(root, "run"),
+    HOME: root,
+  };
+  const paths = sessionPaths(session, env);
+  const dir = agentDir(paths, "c1");
+  await mkdir(dir, { recursive: true });
+  const params: StartParams = {
+    harness: "claude",
+    profile: {
+      name: "claude",
+      command: process.execPath,
+      args: [FAKE_CLAUDE],
+      env: fakeEnv(await lines([[1, 7]])),
+    },
+    cwd: root,
+    name: "claude agent",
+    workspace: { id: "w1", name: "tests", folder: root },
+    parent: null,
+    model: "claude-haiku-5-5",
+    effort: "low",
+    permissionMode: "bypassPermissions",
+    from: null,
+  };
+  await writeFile(join(dir, "start.json"), JSON.stringify(params));
+  runners.push(await startRunner("c1", session, env));
+  const idle = await until(async () => {
+    const record = await readRecord(dir);
+    return record?.activity === "idle" ? record : undefined;
+  });
+  expect(idle.conversation).toMatchObject({
+    agent: "claude",
+    configDir: join(root, "config"),
+  });
+  const reply = await new Promise<string>((resolve, reject) => {
+    let answer = "";
+    const conn = createConnection(socketFile(paths, "c1"));
+    conn.setEncoding("utf8");
+    conn.on("connect", () =>
+      conn.end(
+        `${JSON.stringify({ type: "prompt", id: "p1", at: Date.now(), text: "one" })}\n`,
+      ),
+    );
+    conn.on("data", (chunk) => {
+      answer += chunk;
+    });
+    conn.on("end", () => resolve(answer));
+    conn.on("error", reject);
+  });
+  expect(JSON.parse(reply)).toEqual({ ok: true });
+  await until(async () => {
+    const record = await readRecord(dir);
+    return record?.turns === 1 && record.activity === "idle";
+  });
+});
+
+test("a permission is a request, and allow for the session keeps the rule for the process only", async () => {
+  const { adapter, events } = await start(
+    await recorded("permissions", [[1, 28]]),
+  );
+  await adapter.prompt(text("Run python3 -c 'print(6*7)'"));
+  const request = await until(() => lastRequest(events));
+  expect(request).toEqual({
+    kind: "permission",
+    harnessId: "toolu_01HGhzj86xFwkGFwsUW8VL1d",
+    endsAt: null,
+    question: {
+      agent: "claude",
+      tool: "Bash",
+      callId: "toolu_01HGhzj86xFwkGFwsUW8VL1d",
+      questions: [
+        {
+          id: "Bash",
+          header: "Bash",
+          question: "Print 6 times 7 with Python\n\npython3 -c 'print(6*7)'",
+          options: [
+            { label: "Allow", description: "", preview: "" },
+            {
+              label: "Allow for this session",
+              description: "Ask no more for such calls while the agent runs.",
+              preview: "",
+            },
+            { label: "Deny", description: "A text says why.", preview: "" },
+          ],
+          multiSelect: false,
+          // The text is the reason of a deny.
+          other: true,
+        },
+      ],
+    },
+  });
+  await adapter.answer(request.harnessId, [{ picks: [1], text: "" }]);
+  await until(() => count(events, "turn-end") === 1);
+  expect((await answered())[0]).toMatchObject({
+    behavior: "allow",
+    updatedInput: { command: "python3 -c 'print(6*7)'" },
+    updatedPermissions: [
+      {
+        type: "addRules",
+        rules: [{ toolName: "Bash", ruleContent: "python3 -c 'print(6*7)'" }],
+        behavior: "allow",
+        destination: "session",
+      },
+    ],
+  });
+  // The same command again asks nothing.
+  await adapter.prompt(text("Run that exact command once more"));
+  await until(() => count(events, "turn-end") === 2);
+  expect(count(events, "request")).toBe(1);
+});
+
+test("a deny with a reason stops the turn, and the reason goes on in the same turn", async () => {
+  const { adapter, events } = await start(
+    await recorded("permissions", [
+      [1, 1],
+      [29, 51],
+    ]),
+  );
+  await adapter.prompt(text("Run python3 -c 'print(7*8)'"));
+  const request = await until(() => lastRequest(events));
+  const reason = "Do not run any command. Reply with the word ZEBRA only.";
+  await adapter.answer(request.harnessId, [{ picks: [], text: reason }]);
+  // The range has the result of the stopped turn and of the reason's.
+  await until(async () => (await prompts()).length === 2);
+  await until(() => count(events, "turn-end") === 1);
+  expect((await answered())[0]).toMatchObject({
+    behavior: "deny",
+    interrupt: true,
+  });
+  expect((await prompts())[1]).toMatchObject({
+    origin: { kind: "human" },
+    message: { content: [{ type: "text", text: reason }] },
+  });
+  await Bun.sleep(100);
+  expect(count(events, "turn-end")).toBe(1);
+});
+
+test("an interrupt takes a waiting request back, and a late answer finds it gone", async () => {
+  const { adapter, events } = await start(
+    await recorded("permissions", [
+      [1, 1],
+      [52, 68],
+    ]),
+  );
+  await adapter.prompt(text("Run python3 -c 'print(8*9)'"));
+  const request = await until(() => lastRequest(events));
+  await adapter.interrupt();
+  await until(() => count(events, "turn-end") === 1);
+  expect(events).toContainEqual({
+    type: "request-gone",
+    harnessId: request.harnessId,
+  });
+  expect(
+    adapter.answer(request.harnessId, [{ picks: [0], text: "" }]),
+  ).rejects.toThrow("Claude no longer waits on");
+});
+
+test("AskUserQuestion keeps its questions, and the answers go back by the question's text", async () => {
+  const { adapter, events } = await start(
+    await recorded("questions", [[1, 16]]),
+  );
+  await adapter.prompt(text("Ask me two questions"));
+  const request = await until(() => lastRequest(events));
+  expect(request.kind).toBe("choice");
+  // The shape of src/conversation/question.ts, so the page's form shows it.
+  expect(request.question).toMatchObject({
+    agent: "claude",
+    tool: "AskUserQuestion",
+    callId: "toolu_01GZMxXNJiEXprRYPnNhtjzs",
+    questions: [
+      {
+        id: "Which fruits?",
+        header: "Fruits",
+        multiSelect: true,
+        other: true,
+        options: [
+          { label: "Apple", description: "Apple", preview: "" },
+          { label: "Banana" },
+          { label: "Cherry" },
+        ],
+      },
+      {
+        id: "Which layout?",
+        multiSelect: false,
+        // Claude's preview layout has no "Other".
+        other: false,
+        options: [
+          { label: "Wide", preview: expect.stringContaining("full width") },
+          { label: "Narrow", preview: expect.stringContaining("narrow") },
+        ],
+      },
+    ],
+  });
+  await adapter.answer(request.harnessId, [
+    { picks: [0, 2], text: "" },
+    { picks: [1], text: "" },
+  ]);
+  await until(() => count(events, "turn-end") === 1);
+  expect((await answered())[0]).toMatchObject({
+    behavior: "allow",
+    updatedInput: {
+      questions: [{ question: "Which fruits?" }, { question: "Which layout?" }],
+      answers: { "Which fruits?": "Apple, Cherry", "Which layout?": "Narrow" },
+    },
+  });
+});
+
+test("Chat about this answers no question, so Claude asks in its reply", async () => {
+  const { adapter, events } = await start(
+    await recorded("questions", [
+      [1, 1],
+      [17, 31],
+    ]),
+  );
+  await adapter.prompt(text("Ask me which color"));
+  const request = await until(() => lastRequest(events));
+  await adapter.answer(request.harnessId, "chat");
+  await until(() => count(events, "turn-end") === 1);
+  expect((await answered())[0]).toMatchObject({
+    behavior: "allow",
+    updatedInput: {
+      answers: {},
+      annotations: { "Which color?": { unanswered: "replied_in_chat" } },
+    },
+  });
+});
+
+test("a question that no form shows is declined with a note", async () => {
+  const all = (await readFile(join(FIXTURES, "questions.jsonl"), "utf8")).split(
+    "\n",
+  );
+  const asking = JSON.parse(all[7] as string);
+  asking.request.input = { questions: "Which color?" };
+  const file = join(root, "declined.jsonl");
+  await writeFile(
+    file,
+    [...all.slice(0, 7), JSON.stringify(asking), ...all.slice(8, 16)].join(
+      "\n",
+    ),
+  );
+  const { adapter, events } = await start(file);
+  await adapter.prompt(text("Ask me"));
+  await until(() => count(events, "turn-end") === 1);
+  expect(count(events, "request")).toBe(0);
+  expect(events).toContainEqual({
+    type: "note",
+    text: "declined Claude's AskUserQuestion call, whose input no form shows",
+  });
+  expect((await answered())[0]).toMatchObject({ behavior: "deny" });
+});
+
+test("ExitPlanMode asks with the plan, and a yes names the mode to go on in", async () => {
+  const { adapter, events } = await start(await recorded("plan", [[1, 30]]));
+  await adapter.prompt(text("Make a plan"));
+  const request = await until(() => lastRequest(events));
+  expect(request.kind).toBe("plan");
+  const [question] = request.question.questions;
+  expect(question?.question).toStartWith("# Plan: create hello.txt\n");
+  expect(question?.options.map((o) => o.label)).toEqual([
+    "Yes",
+    "Yes, and bypass permissions",
+    "Yes, and auto-accept edits",
+    "Yes, and approve each edit",
+    "No, keep planning",
+  ]);
+  await adapter.answer(request.harnessId, [{ picks: [2], text: "" }]);
+  await until(() => count(events, "turn-end") === 1);
+  expect((await answered())[0]).toMatchObject({
+    behavior: "allow",
+    updatedPermissions: [
+      { type: "setMode", mode: "acceptEdits", destination: "session" },
+    ],
+  });
+});
+
+test("set switches the model, the effort, and the mode, and refuses a mode that Claude lacks", async () => {
+  const { adapter } = await start(await lines([[1, 7]]));
+  expect(adapter.set({ permissionMode: "yolo" })).rejects.toThrow(
+    "Claude has no permission mode yolo",
+  );
+  await adapter.set({
+    model: "claude-sonnet-5-5",
+    effort: "high",
+    permissionMode: "default",
+  });
+  // A null goes back to Claude's default.
+  await adapter.set({ model: null, effort: null });
+  const requests = (await sent())
+    .filter((l) => l.type === "control_request")
+    .map((l) => l.request);
+  expect(requests.slice(1)).toEqual([
+    { subtype: "set_model", model: "claude-sonnet-5-5" },
+    { subtype: "apply_flag_settings", settings: { effortLevel: "high" } },
+    { subtype: "set_permission_mode", mode: "default" },
+    { subtype: "set_model" },
+    { subtype: "apply_flag_settings", settings: { effortLevel: null } },
+  ]);
+});
+
+test("the mode that Claude changes, the effort after a turn, and the context reach the events", async () => {
+  const { adapter, events } = await start(
+    await recorded("plan", [[1, 55]]),
+    null,
+    "plan",
+  );
+  await adapter.prompt(text("Make a plan"));
+  const request = await until(() => lastRequest(events));
+  await adapter.answer(request.harnessId, [{ picks: [2], text: "" }]);
+  // The reads after the turn come before the switches, as in the live run.
+  await until(() => count(events, "context") === 1);
+  await adapter.set({
+    model: "claude-sonnet-5-5",
+    effort: "high",
+    permissionMode: "default",
+  });
+  await adapter.prompt(text("Reply with the word ok."));
+  await until(() => count(events, "context") === 2);
+  await adapter.prompt(text("/effort medium"));
+  await until(() => count(events, "context") === 3);
+  await until(() => count(events, "settings") === 2);
+  // The plan's yes changed the mode. A switch of the adapter's own, and
+  // the init that names it, give no event: the runner keeps those itself.
+  expect(events.filter((e) => e.type === "settings")).toEqual([
+    { type: "settings", settings: { permissionMode: "acceptEdits" } },
+    { type: "settings", settings: { effort: "medium" } },
+  ]);
+  expect(events.filter((e) => e.type === "context")).toEqual([
+    { type: "context", tokens: 23058, window: 1000000 },
+    { type: "context", tokens: 22928, window: 1000000 },
+    { type: "context", tokens: 23097, window: 1000000 },
+  ]);
+});

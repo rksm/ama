@@ -5,12 +5,12 @@
 // so that systemd ends what the harness left in the unit. RUNTIME.org, "The
 // runner" and "The runner's requests", is the spec.
 
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import { chmod, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import type { Question } from "../conversation/question.ts";
+import { offersChat, type Question } from "../conversation/question.ts";
 import type { Answer as QuestionAnswer } from "../server/answer.ts";
 import type {
   Adapter,
@@ -18,6 +18,7 @@ import type {
   Settings,
   StartAdapter,
 } from "./adapter.ts";
+import { startClaude } from "./claude.ts";
 import { startCodex } from "./codex.ts";
 import { harnessSetup } from "./environment.ts";
 import { startFake } from "./fake.ts";
@@ -28,6 +29,7 @@ import {
   sessionsDir,
   socketFile,
 } from "./paths.ts";
+import { startPi } from "./pi.ts";
 import {
   type Activity,
   type AgentRecord,
@@ -45,11 +47,13 @@ import {
   type WorkspaceRef,
   writeRecord,
 } from "./record.ts";
-import { runnerLives } from "./units.ts";
+import { bootId, runnerLives } from "./units.ts";
 
 const ADAPTERS: { [H in Harness]?: StartAdapter } = {
+  claude: startClaude,
   codex: startCodex,
   fake: startFake,
+  pi: startPi,
 };
 
 /** How long the runner takes a request, and keeps its answer for a repeat. */
@@ -191,6 +195,12 @@ export async function startRunner(
     conn.setEncoding("utf8");
     conn.on("error", () => {});
     conn.on("close", () => idle.delete(conn));
+    // A client that ends its side before a whole request, such as a check
+    // whether the runner lives, gets no answer. Without this end, the
+    // half-open connection would stay for good.
+    conn.on("end", () => {
+      if (idle.has(conn)) conn.end();
+    });
     conn.on("data", (chunk) => {
       text += chunk;
       const end = text.indexOf("\n");
@@ -335,6 +345,7 @@ export async function startRunner(
       args: record.profile.args,
       cwd: record.cwd,
       env: setup.env,
+      dir,
       from,
       model: record.model,
       effort: record.effort,
@@ -491,17 +502,25 @@ export async function startRunner(
       },
     },
     answer: {
-      fields: ["request", "answers"],
+      // answers, or chat: true for "Chat about this".
+      fields: ["request", "answers", "chat"],
       run: async (r) => {
         const request = record.requests.find((q) => q.id === r.request);
         if (!request) return refuse("request_gone", "the request is gone");
-        const answers = r.answers;
+        const answers = r.chat === true ? "chat" : r.answers;
         const questions = request.question.questions;
+        if (answers === "chat" ? "answers" in r : "chat" in r) {
+          return refuse("bad_request", "answers or chat, not both");
+        }
+        if (answers === "chat" && !offersChat(request.question)) {
+          return refuse("bad_request", "this question offers no chat");
+        }
         if (
-          !isAnswers(answers) ||
-          answers.length !== questions.length ||
-          // The harness waits until it gets an answer that it can take.
-          !answers.every((a, i) => answerFits(a, questions[i] as Question))
+          answers !== "chat" &&
+          (!isAnswers(answers) ||
+            answers.length !== questions.length ||
+            // The harness waits until it gets an answer that it can take.
+            !answers.every((a, i) => answerFits(a, questions[i] as Question)))
         ) {
           return refuse(
             "bad_request",
@@ -764,7 +783,7 @@ async function conversationHolder(
       if (theirs?.value !== own.value || theirs.configDir !== own.configDir) {
         continue;
       }
-      if (await runnerLives(socketFile(paths, id), id, env)) return other;
+      if (await runnerLives(session, id, env)) return other;
     }
   }
   return null;
@@ -792,14 +811,6 @@ async function systemState(env: Env): Promise<string | null> {
     return state || null;
   } catch {
     return null;
-  }
-}
-
-function bootId(): string {
-  try {
-    return readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
-  } catch {
-    return "";
   }
 }
 

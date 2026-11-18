@@ -3,13 +3,19 @@
 // test/units.ts runs them with real units.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE_HARNESS } from "./fake.ts";
 import { fakeTools } from "./fixtures/tools.ts";
 import { agentDir, type Env, sessionPaths } from "./paths.ts";
-import { type AgentRecord, readRecord } from "./record.ts";
+import {
+  type AgentRecord,
+  RECORD,
+  type RunnerInfo,
+  readRecord,
+  writeWhole,
+} from "./record.ts";
 import { type Runner, START, type StartParams, startRunner } from "./runner.ts";
 
 const MAIN = new URL("../main.ts", import.meta.url).pathname;
@@ -53,7 +59,7 @@ async function ama(args: string[], stdin = "", extra: Env = {}) {
     new Response(child.stderr).text(),
     child.exited,
   ]);
-  return { code, stderr, json: () => JSON.parse(stdout) };
+  return { code, stdout, stderr, json: () => JSON.parse(stdout) };
 }
 
 const fakeProfile = JSON.stringify({
@@ -238,4 +244,119 @@ test("the short forms reach the runner", async () => {
   );
   expect((await ama(["agent", "forget", id])).code).toBe(0);
   expect((await ama(["agent", "wait", id])).stderr).toContain("no agent a1");
+});
+
+/** Runs `ama agent watch`, and reads its lines. */
+function startWatch() {
+  const child = Bun.spawn([process.execPath, MAIN, "agent", "watch"], {
+    env: env as Record<string, string>,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+  const reader = child.stdout.pipeThrough(new TextDecoderStream()).getReader();
+  let text = "";
+  /** The next line that fits, after the lines that do not. */
+  async function next(fits: (line: WatchLine) => boolean): Promise<WatchLine> {
+    for (;;) {
+      const end = text.indexOf("\n");
+      if (end >= 0) {
+        const line = JSON.parse(text.slice(0, end));
+        text = text.slice(end + 1);
+        if (fits(line)) return line;
+        continue;
+      }
+      const { value, done } = await reader.read();
+      if (done) throw new Error("the watch ended");
+      text += value;
+    }
+  }
+  return { child, next };
+}
+
+// biome-ignore lint/suspicious/noExplicitAny: a line of any type
+type WatchLine = any;
+
+test("the watch prints a snapshot and each change, and ends with its input", async () => {
+  await startAgent("a1");
+  const { child, next } = startWatch();
+  const snapshot = await next(() => true);
+  expect(snapshot).toMatchObject({
+    type: "snapshot",
+    proto: 1,
+    session: env.AMA_SESSION,
+    agents: [{ id: "a1", activity: "idle", profile: { env: { KEY: "" } } }],
+    workspaces: [{ id: "w1", name: "w", folder, order: 0 }],
+  });
+
+  // The watch prints the state that it finds twice a second, not each write.
+  await ama(["agent", "prompt", "a1", "work 1500"]);
+  const isAgent = (activity: string) => (line: WatchLine) =>
+    line.type === "agent" && line.agent.activity === activity;
+  await next(isAgent("working"));
+  expect((await next(isAgent("idle"))).agent.turns).toBe(1);
+
+  await ama(["workspace", "rename", "w1", "renamed"]);
+  expect(await next(() => true)).toEqual({
+    type: "workspace",
+    workspace: { id: "w1", name: "renamed", folder, order: 0 },
+  });
+
+  await ama(["agent", "close", "a1"]);
+  expect((await next(isAgent("closed"))).agent.closed.by).toBe("request");
+  await ama(["agent", "forget", "a1"]);
+  expect(await next(() => true)).toEqual({ type: "agent-gone", id: "a1" });
+
+  // The list is the snapshot alone, and a closed agent is not in it.
+  const list = await ama(["agent", "list"]);
+  expect(list.json()).toMatchObject({ type: "snapshot", agents: [] });
+
+  child.stdin.end();
+  expect(await child.exited).toBe(0);
+}, 15_000);
+
+test("an open record whose runner died shows as closed, and stays as it is", async () => {
+  const live = await startAgent("a1");
+  const paths = sessionPaths(env.AMA_SESSION as string, env);
+  // Records of runners that died: no socket, and no unit, since the PATH
+  // has no systemctl. One ran before the machine's last boot.
+  const write = async (id: string, bootId: string) => {
+    const dir = agentDir(paths, id);
+    await mkdir(dir);
+    const run = { ...(live.run as RunnerInfo), bootId };
+    await writeWhole(join(dir, RECORD), { ...live, id, run, rev: 7 });
+    return (await stat(join(dir, RECORD))).mtimeMs;
+  };
+  const died = await write("a2", live.run?.bootId as string);
+  await write("a3", "an-older-boot");
+
+  const list = (await ama(["agent", "list"])).json();
+  expect(list.agents.map((r: AgentRecord) => r.id)).toEqual(["a1"]);
+
+  const closed = (await ama(["agent", "closed"])).stdout
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  const byId = Object.fromEntries(closed.map((r) => [r.id, r]));
+  expect(Object.keys(byId).sort()).toEqual(["a2", "a3"]);
+  expect(byId.a2).toMatchObject({
+    activity: "closed",
+    rev: 7,
+    closed: { at: Math.round(died), by: "error", reason: "the runner died" },
+  });
+  expect(byId.a3.closed).toMatchObject({
+    by: "shutdown",
+    reason: "the machine restarted",
+  });
+  const later = await ama(["agent", "closed", "--since", `${Date.now() + 1}`]);
+  expect(later.stdout).toBe("");
+
+  const waited = await ama(["agent", "wait", "a2"]);
+  expect(waited.code).toBe(0);
+  expect(waited.json().closed.by).toBe("error");
+  // Only a runner writes a record.
+  expect(await readRecord(agentDir(paths, "a2"))).toMatchObject({
+    rev: 7,
+    closed: null,
+  });
 });

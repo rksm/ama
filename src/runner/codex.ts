@@ -678,8 +678,9 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
     },
     async answer(harnessId, answers) {
       const request = requests.get(harnessId);
-      // Gone: Codex ended it, and told the runner so.
-      if (!request) return;
+      // Gone: Codex ended it, and told the runner so. No Codex question
+      // offers a chat, so the runner refuses one.
+      if (!request || answers === "chat") return;
       requests.delete(harnessId);
       await request.answer(answers);
     },

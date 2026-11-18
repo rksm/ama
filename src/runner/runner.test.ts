@@ -146,12 +146,15 @@ async function until(
 }
 
 test("a start that fails closes the agent with the reason", async () => {
-  const agent = await newAgent({ harness: "claude" });
+  const agent = await newAgent({
+    profile: { name: "gone", command: "no-such-harness", args: [], env: {} },
+  });
   const runner = await run(agent);
   const closed = await runner.done;
+  const reason = `no-such-harness is not in the PATH: ${agent.env.PATH}`;
   expect(closed).toMatchObject({
     by: "error",
-    reason: "no adapter for the harness claude",
+    reason,
     turn: false,
     call: null,
   });
@@ -160,7 +163,21 @@ test("a start that fails closes the agent with the reason", async () => {
   expect(record.run?.pid).toBe(process.pid);
   expect(await Bun.file(agent.socket).exists()).toBe(false);
   const log = await readFile(join(agent.dir, "runner.log"), "utf8");
-  expect(log).toContain("closed by error: no adapter for the harness claude");
+  expect(log).toContain(`closed by error: ${reason}`);
+});
+
+test("a connection that ends before a request gets closed", async () => {
+  const agent = await newAgent();
+  await run(agent);
+  await until(agent, (r) => r.activity === "idle");
+  // As a check whether the runner lives: connect and end. The runner must
+  // end its side too, or each check leaves a connection open in it.
+  await new Promise<void>((resolve, reject) => {
+    const conn = createConnection(agent.socket);
+    conn.on("connect", () => conn.end());
+    conn.on("close", () => resolve());
+    conn.on("error", reject);
+  });
 });
 
 test("an .envrc that is not allowed fails the start", async () => {
@@ -526,7 +543,14 @@ test("of two answers to one request, the first wins", async () => {
       await call(agent, { type: "answer", request, answers }),
     ).toMatchObject({ ok: false, error: "bad_request" });
   }
+  // Only Claude's AskUserQuestion offers "Chat about this".
+  expect(
+    await call(agent, { type: "answer", request, chat: true }),
+  ).toMatchObject({ ok: false, error: "bad_request" });
   const answers = [{ picks: [0], text: "" }];
+  expect(
+    await call(agent, { type: "answer", request, answers, chat: true }),
+  ).toMatchObject({ ok: false, error: "bad_request" });
   const replies = await Promise.all([
     call(agent, { type: "answer", request, answers }),
     call(agent, { type: "answer", request, answers }),

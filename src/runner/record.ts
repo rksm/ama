@@ -181,7 +181,7 @@ export interface ToolCall {
   harnessId: string;
 }
 
-const RECORD = "agent.json";
+export const RECORD = "agent.json";
 
 /**
  * Writes the record into the agent's folder with the next rev, so that a

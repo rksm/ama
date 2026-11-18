@@ -1,10 +1,63 @@
 // A runner's systemd user unit, and whether a runner lives. Each runner runs
-// as the transient unit ama-agent-<id>, which exists once in the user's
-// systemd. RUNTIME.org, "The runner", says who lives, and docs/runtime/E5.org
+// as the transient unit ama-agent-<session>_<id>, which exists once in the
+// user's systemd. An agent's ID is unique only in its session, so the name
+// holds both, joined by "_", which neither can hold. RUNTIME.org, "The runner", says who lives, and docs/runtime/E5.org
 // holds the facts about units.
 
+import { readFileSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { createConnection } from "node:net";
-import type { Env } from "./paths.ts";
+import { join } from "node:path";
+import { agentDir, type Env, sessionPaths, socketFile } from "./paths.ts";
+import { type AgentRecord, RECORD, readRecord } from "./record.ts";
+
+/**
+ * The agent's record as every reader shows it: an open record whose runner
+ * died shows as closed (see asDead). Null while the folder has no record.
+ */
+export async function shownRecord(
+  session: string,
+  id: string,
+  env: Env,
+): Promise<AgentRecord | null> {
+  const dir = agentDir(sessionPaths(session, env), id);
+  const record = await readRecord(dir);
+  if (!record || record.closed || (await runnerLives(session, id, env))) {
+    return record;
+  }
+  return asDead(record, (await stat(join(dir, RECORD))).mtimeMs);
+}
+
+/**
+ * An open record whose runner died, as closed, with the record's last write
+ * as the time: by the shutdown when the runner ran before the machine's last
+ * boot, and else by an error. Readers only show this. None writes it into
+ * the record, so none can overwrite a runner that was just resumed.
+ */
+export function asDead(record: AgentRecord, lastWrite: number): AgentRecord {
+  const rebooted = record.run !== null && record.run.bootId !== bootId();
+  return {
+    ...record,
+    activity: "closed",
+    requests: [],
+    closed: {
+      at: Math.round(lastWrite),
+      by: rebooted ? "shutdown" : "error",
+      reason: rebooted ? "the machine restarted" : "the runner died",
+      turn: record.activity === "working",
+      // Only the runner knew it.
+      call: null,
+    },
+  };
+}
+
+export function bootId(): string {
+  try {
+    return readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+  } catch {
+    return "";
+  }
+}
 
 /** The states in which the unit's main process, the runner, runs or starts. */
 const LIVE_STATES = ["active", "activating", "reloading"];
@@ -12,7 +65,8 @@ const LIVE_STATES = ["active", "activating", "reloading"];
 /** How long a killed unit may take to go away. E5 measured 5 ms. */
 const GONE_WAIT_MS = 10_000;
 
-const unitName = (id: string) => `ama-agent-${id}.service`;
+export const unitName = (session: string, id: string) =>
+  `ama-agent-${session}_${id}.service`;
 
 /**
  * Whether the agent's runner lives: its socket accepts a connection, or its
@@ -20,16 +74,21 @@ const unitName = (id: string) => `ama-agent-${id}.service`;
  * dead one, so only the unit tells the two apart (E5).
  */
 export async function runnerLives(
-  socket: string,
+  session: string,
   id: string,
   env: Env,
 ): Promise<boolean> {
-  return (await accepts(socket)) || (await unitRuns(id, env));
+  const socket = socketFile(sessionPaths(session, env), id);
+  return (await accepts(socket)) || (await unitRuns(session, id, env));
 }
 
 /** Whether the unit's main process, the runner, runs or starts. */
-export async function unitRuns(id: string, env: Env): Promise<boolean> {
-  return LIVE_STATES.includes(await unitState(id, env));
+export async function unitRuns(
+  session: string,
+  id: string,
+  env: Env,
+): Promise<boolean> {
+  return LIVE_STATES.includes(await unitState(session, id, env));
 }
 
 /**
@@ -37,9 +96,14 @@ export async function unitRuns(id: string, env: Env): Promise<boolean> {
  * deactivating, inactive, or failed. "inactive" also for a unit that is gone,
  * and on a machine without systemctl, which runs no units.
  */
-async function unitState(id: string, env: Env): Promise<string> {
+async function unitState(
+  session: string,
+  id: string,
+  env: Env,
+): Promise<string> {
   return (
-    (await systemctl(["is-active", unitName(id)], env)).trim() || "inactive"
+    (await systemctl(["is-active", unitName(session, id)], env)).trim() ||
+    "inactive"
   );
 }
 
@@ -51,8 +115,8 @@ async function unitState(id: string, env: Env): Promise<string> {
  * runner.
  */
 export async function startUnit(
-  id: string,
   session: string,
+  id: string,
   cwd: string,
   env: Env,
 ): Promise<void> {
@@ -67,7 +131,7 @@ export async function startUnit(
       "--user",
       "--collect",
       "--quiet",
-      `--unit=${unitName(id)}`,
+      `--unit=${unitName(session, id)}`,
       `--working-directory=${cwd}`,
       ...vars,
       ...SELF,
@@ -82,7 +146,7 @@ export async function startUnit(
     new Response(child.stderr).text(),
     child.exited,
   ]);
-  if (code === 0 || (await unitRuns(id, env))) return;
+  if (code === 0 || (await unitRuns(session, id, env))) return;
   throw new Error(`systemd-run failed: ${stderr.trim()}`);
 }
 
@@ -91,34 +155,48 @@ export async function startUnit(
  * its name is free. A plain stop waits up to 90 s for leftovers that ignore
  * SIGTERM (E5). Does nothing when no unit is there.
  */
-export async function killUnit(id: string, env: Env): Promise<void> {
-  if ((await unitState(id, env)) === "inactive") return;
-  await systemctl(["kill", "--signal=KILL", unitName(id)], env);
+export async function killUnit(
+  session: string,
+  id: string,
+  env: Env,
+): Promise<void> {
+  if ((await unitState(session, id, env)) === "inactive") return;
+  await systemctl(["kill", "--signal=KILL", unitName(session, id)], env);
   const deadline = Date.now() + GONE_WAIT_MS;
-  while ((await unitState(id, env)) !== "inactive") {
+  while ((await unitState(session, id, env)) !== "inactive") {
     if (Date.now() > deadline) {
-      throw new Error(`the unit ${unitName(id)} does not go away`);
+      throw new Error(`the unit ${unitName(session, id)} does not go away`);
     }
     await Bun.sleep(20);
   }
 }
 
 /** Sends SIGTERM to the runner alone, which then closes the agent. */
-export async function terminateRunner(id: string, env: Env): Promise<void> {
+export async function terminateRunner(
+  session: string,
+  id: string,
+  env: Env,
+): Promise<void> {
   await systemctl(
-    ["kill", "--kill-whom=main", "--signal=TERM", unitName(id)],
+    ["kill", "--kill-whom=main", "--signal=TERM", unitName(session, id)],
     env,
   );
 }
 
 /** The last lines that the unit wrote to the journal, such as a runner's failure before its log. */
-export async function journal(id: string, env: Env): Promise<string> {
+export async function journal(
+  session: string,
+  id: string,
+  env: Env,
+): Promise<string> {
   const journalctl = Bun.which("journalctl", { PATH: env.PATH ?? "" });
   if (!journalctl) return "";
-  const child = Bun.spawn(
-    [journalctl, "--user", "-u", unitName(id), "-n", "20", "-o", "cat"],
-    { env: env as Record<string, string>, stdout: "pipe", stderr: "ignore" },
-  );
+  const args = ["--user", "-u", unitName(session, id), "-n", "20", "-o", "cat"];
+  const child = Bun.spawn([journalctl, ...args], {
+    env: env as Record<string, string>,
+    stdout: "pipe",
+    stderr: "ignore",
+  });
   return (await new Response(child.stdout).text()).trim();
 }
 

@@ -21,6 +21,8 @@ export interface AdapterOptions {
   args: string[];
   cwd: string;
   env: Record<string, string>;
+  /** The agent's folder on the machine, for the adapter's files, such as Pi's extension. */
+  dir: string;
   /**
    * The conversation to continue, or to fork into a new one, or null for a
    * new conversation. The adapter names a new one, when its harness lets it,
@@ -85,8 +87,11 @@ export interface Adapter {
   steer(prompt: Prompt): Promise<void>;
   /** Ends the running turn. */
   interrupt(): Promise<void>;
-  /** Answers a request, one answer per question. */
-  answer(harnessId: string, answers: Answer[]): Promise<void>;
+  /**
+   * Answers a request, one answer per question, or with "Chat about this"
+   * for a question that offers it (offersChat in question.ts).
+   */
+  answer(harnessId: string, answers: Answer[] | "chat"): Promise<void>;
   set(settings: Settings): Promise<void>;
   /** Goes back to before a prompt, given by its ID in the transcript. */
   rewind(promptId: string, files: boolean): Promise<void>;
