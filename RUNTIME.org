@@ -737,7 +737,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
 - New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
 
-* Steps [36/69]
+* Steps [37/69]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -988,7 +988,7 @@ After this phase, ~ama agent start --profile claude~ runs a real Claude agent fr
 - [X] Run each feature once with a real Claude in a scratch folder.
 - [X] Write Claude's column of the new matrix, with the version.
 
-** Phase 3: the dashboard on the machine layer [4/14]
+** Phase 3: the dashboard on the machine layer [5/14]
 
 This phase runs with the fake harness, so it needs no adapter.
 
@@ -1022,15 +1022,15 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] A summary names its conversation. A read for another conversation than the agent's is dropped.
 - [X] Sub-agents by the parent field.
 
-*** TODO S3.4 Prompt, queue, and stop [0/4]
+*** DONE S3.4 Prompt, queue, and stop [4/4]
 - Needs: S3.3
-- Who:
-- Result:
+- Who: Claude worker (Herdr pane w6P:pX), 2026-11-18
+- Result: 1503dc7, 05d35ea. The new machine command ~ama agent save ID NAME~ writes stdin into a new folder under the agent's folder and prints the file's path, so a prompt's images and files reach the machine through the machine client, also behind an SSH prefix. =src/server/requests.ts= sends ~prompt~, ~interrupt~, and ~dequeue~ to the runner, with the images' paths and each file's path in its placeholder's place. The page makes each send's ID and time, and sends the same text under the same ID after a send without an answer. A refusal or a new text takes a new ID, and a page reload forgets the ID. ~steer~ (=M-RET=) steers. The panel lists the queue below the box, each prompt with a button that takes it out into the box, and a stop puts the queued prompts into the box, with their images when this panel sent them. The conversation page's "sent" mark of a prompt that a stop or a take-out returned stays until a reload, as after a stop of a Herdr agent. A runner's agent without a transcript still makes the conversation page read its pane through Herdr, for the terminal strip that S3.13 hides.
 - Features: F30, F31, F32, F33, F34, F35, F36
-- [ ] The page makes an ID for each send and keeps it for its retry. The prompt route sends text, images, and files to the runner.
-- [ ] The page's second key steers, with its default and its line in =config.yaml='s keys section.
-- [ ] The page shows the queue and takes prompts out.
-- [ ] The stop route. The returned prompts go into the prompt box.
+- [X] The page makes an ID for each send and keeps it for its retry. The prompt route sends text, images, and files to the runner.
+- [X] The page's second key steers, with its default and its line in =config.yaml='s keys section.
+- [X] The page shows the queue and takes prompts out.
+- [X] The stop route. The returned prompts go into the prompt box.
 
 *** TODO S3.5 Requests in the question form [0/3]
 - Needs: S3.3
@@ -1089,7 +1089,7 @@ This phase runs with the fake harness, so it needs no adapter.
 *** DONE S3.11 Activity reads and read marks [3/3]
 - Needs: S3.3
 - Who: Claude worker (Herdr pane w6P:pX), 2026-11-18
-- Result: the commit "Read a runner agent's requests, context, and model from its record". A change of ~seq~ already started the transcript reads. The view's question is now the record's oldest request, its context the record's, and its model and effort the record's, with the transcript's only where the record names none. The tracker reads no screen for a runner's agent, and an agent of a runner without a transcript gets no summary, no recommended reply, and no cleanup check from a pane. The new =src/server/requests.ts= sends ~read~ with the turn count that the conversation page shows, and ~unread~, through the machine client. ~model.ts~ reads ~api-request~ lines with ~querySource~ ~sdk~ too.
+- Result: 4ffc580. A change of ~seq~ already started the transcript reads. The view's question is now the record's oldest request, its context the record's, and its model and effort the record's, with the transcript's only where the record names none. The tracker reads no screen for a runner's agent, and an agent of a runner without a transcript gets no summary, no recommended reply, and no cleanup check from a pane. The new =src/server/requests.ts= sends ~read~ with the turn count that the conversation page shows, and ~unread~, through the machine client. ~model.ts~ reads ~api-request~ lines with ~querySource~ ~sdk~ too.
 - Features: F55, F56, F71, F72
 - [X] A change of ~seq~ starts the transcript reads. The requests, the context, the model, and the effort come from the record.
 - [X] The conversation page sends ~read~ with its state's turn count. Mark unread sends ~unread~.
