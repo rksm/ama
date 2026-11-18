@@ -438,6 +438,7 @@ Phase 0 settles these. Each line names its step.
 - Pi: the start time with Robert's extensions and MCP servers, the real questionnaire under RPC, and images in a steer.
 - Claude: whether ~rewindFiles()~ deletes a file that Claude made and follows changes made through Bash, and a rewind over a turn that took a steered prompt.
 - Whether ~SessionStart~ hooks run again at a resume, and what a resume does to the prompt cache.
+- Codex's hook trust under the app-server, with Robert's hooks.
 - ~ama agent --machine~ against a real remote machine. fish reads a backslash inside single quotes unlike sh, and SSH runs a command through the remote login shell, so the CLI quotes each word for both (S6.7).
 - The memory of a runner over a long, busy conversation.
 - Claude: Robert's own hooks next to the SDK's ~canUseTool~, such as his ~PermissionRequest~ hook.
@@ -737,7 +738,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
 - New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
 
-* Steps [37/69]
+* Steps [38/69]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -1289,7 +1290,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - [ ] A test with a newer record under an older ~ama~: the watch goes on.
 - [ ] The row and the machine show what is too old.
 
-** Phase 7: the cutover [0/9]
+** Phase 7: the cutover [1/9]
 
 *** TODO S7.1 Port what main added [0/2]
 - Needs: phases 2 to 6
@@ -1298,14 +1299,14 @@ This phase runs with the fake harness, so it needs no adapter.
 - [ ] List each commit on ~main~ since the branch began that changed an old backend file, with what it changed for Robert.
 - [ ] Port each item, or say why it no longer applies.
 
-*** TODO S7.2 The skills [0/3]
+*** DONE S7.2 The skills [3/3]
 - Needs: S6.7
-- Who:
-- Result:
+- Who: Claude worker cl-s72, 2026-11-18
+- Result: e3fa949 and fcc5bed on the branch ~ama~ of the skills repo, in the worktree =~/projects/ai/skillshare.ama=. Not pushed and not merged: the live skills link into that repo's ~main~, so the merge is part of the cutover day. Each delegation skill ran once for real in a test session. The ~herdr~ skill is marked as the old way and can no longer be picked by an agent.
 - Features: F82
-- [ ] Rewrite ~delegate-to-claude~, ~delegate-to-codex~, and ~delegate-to-pi~ on ~ama agent~, in =~/projects/ai/skillshare/=.
-- [ ] Rewrite ~herdr-overview~ and ~cleanup~. Retire the ~herdr~ skill or mark it as old.
-- [ ] Run each delegation skill once in a test session.
+- [X] Rewrite ~delegate-to-claude~, ~delegate-to-codex~, and ~delegate-to-pi~ on ~ama agent~, in =~/projects/ai/skillshare/=.
+- [X] Rewrite ~herdr-overview~ and ~cleanup~. Retire the ~herdr~ skill or mark it as old.
+- [X] Run each delegation skill once in a test session.
 
 *** TODO S7.3 The import and the config [0/5]
 - Needs: S3.9
@@ -1361,13 +1362,14 @@ This phase runs with the fake harness, so it needs no adapter.
 - [ ] The change in =/etc/nixos= for storm, agent-1, and tuxedo. Show Robert the diff.
 - [ ] Take Herdr's hooks out of the harness configs, and the Pi extension =herdr-blocked.ts=.
 
-*** TODO S7.9 The cutover day [0/6]
+*** TODO S7.9 The cutover day [0/7]
 - Needs: S7.2, S7.3, S7.7, S7.8
 - Who:
 - Result:
 - [ ] Robert stops feature work on ~main~ for the day.
 - [ ] Merge ~main~ one last time, and run every check.
 - [ ] Robert says to merge. Merge ~runtime~ into ~main~.
+- [ ] Put ~ama~ on the PATH of every machine. Then Robert merges the branch ~ama~ of the skills repo, which makes the new skills live at once.
 - [ ] Run the import on each machine. Robert closes the agents in Herdr.
 - [ ] Robert says to deploy. Deploy storm, agent-1, and tuxedo.
 - [ ] Resume the agents that Robert wants, and watch a day of real use.
@@ -1423,6 +1425,9 @@ This phase runs with the fake harness, so it needs no adapter.
 - How long a closed agent's folder stays. Today's closed list keeps 365 days.
 - Whether the GitHub repo gets the new name (S7.5).
 - Whether "close" should also close an agent's sub-agents, now that the parent is a field.
+- Which session a shell outside any agent uses. Without ~AMA_SESSION~ it is ~default~, while a dashboard follows the session that its ~--session~ names, such as ~storm~. So Robert's shells need ~AMA_SESSION~, or the dashboards follow ~default~.
+- Flags for one start only, such as Codex's ~--search~. Today a flag needs a profile of its own in =config.yaml=.
+- Whether a worker on another machine should get its caller as parent. The variables do not cross machines, so today it has none, and the "Show sub-agents" switch does not hide it.
 - Whether a queued prompt should wait while a Codex async question is open. The runner holds the queue while any request waits, and Codex itself would go on.
 - Whether the dashboard should put a line before Robert's next prompt after a resume from a death in a tool call, such as "the process died while this call ran, check before you run it again". It made Claude's model check first, but it changes the conversation.
 - What a rewind to a Claude agent's first prompt should do. The plan starts a new conversation, since Claude cannot resume before the first prompt.
@@ -1431,6 +1436,7 @@ This phase runs with the fake harness, so it needs no adapter.
 
 * Log
 
+- [2026-11-18 Wed] :: The skills are rewritten on a branch of the skills repo, and the CLI for them is in.
 - [2026-11-18 Wed] :: The Claude adapter is done. All three adapters passed a live pass as real units.
 - [2026-11-18 Wed] :: The Codex adapter is done: every feature ran once live as a unit.
 - [2026-11-18 Wed] :: The Pi adapter is done apart from installing the new questionnaire, which waits for Robert. Claude's requests and settings are done.
