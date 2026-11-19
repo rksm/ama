@@ -70,13 +70,3 @@ deploy *hosts: install
 # Build, then run the executable.
 serve *args: build
     dist/ama {{ args }}
-
-# The commit of herdr-dashboard's main up to which this project took each commit
-# or left it out on purpose. AGENTS.md, "This project and herdr-dashboard", says
-# how a sync goes.
-herdr_dashboard_synced := "fda2d8a335b4a59b1f590c0e244bd5aab837302f"
-
-# List the commits that herdr-dashboard's main got since the last sync, oldest first.
-herdr-dashboard-news:
-    git fetch -q git@github.com:rksm/herdr-dashboard.git main
-    git log --oneline --reverse {{ herdr_dashboard_synced }}..FETCH_HEAD

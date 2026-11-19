@@ -8,12 +8,7 @@
 
 This project began on 2026-11-19 from the branch `runtime` of `herdr-dashboard` (`git@github.com:rksm/herdr-dashboard.git`), with that branch's whole history. It runs agents itself, without Herdr, under the name `all-my-agents` with the CLI `ama`. `RUNTIME.org` is its spec and its plan. Read it before you work here. Where it and `BRIEF.org` or this file disagree, `RUNTIME.org` wins. Its section "How to use this file" says how to track a step's progress.
 
-`herdr-dashboard` keeps getting features, and Robert takes some of them over by cherry-pick:
-
-- `herdr_dashboard_synced` in the `justfile` names the commit of `herdr-dashboard`'s `main` up to which this project took each commit or left it out on purpose. `just herdr-dashboard-news` lists the commits after it.
-- Take a commit with `git cherry-pick -x <commit>`, so that its message names its source. Then check that the feature works for a runner's agent. A commit that changes an old backend file, such as `src/server/actions.ts` or `src/server/screen.ts`, needs its change in the runner's code too.
-- After a sync, set `herdr_dashboard_synced` to the newest commit that the list showed, also when you left commits out. Name the commits that you left out in that commit's message.
-- A cherry-pick conflicts where this project changed the same lines. So until Robert ends the cherry-picks, do not move, rename, or reformat code that `herdr-dashboard` still has, and put new code into new files. `RUNTIME.org`, "This project and herdr-dashboard", has the rules.
+Until 2026-11-19, Robert took features of `herdr-dashboard` over by cherry-pick. The last commit of its `main` that this project took or left out on purpose is fda2d8a. The cherry-picks have ended, so a later feature of `herdr-dashboard` gets ported by hand, into this project's own code.
 
 - Tests and checks of the new code use the fake harness, and a session, a state folder, and a runtime folder of their own. They never prompt, close, or restart an agent of Robert's sessions, and they stop only the units that they started.
 - A live check with a real harness runs in a scratch folder with copies of the configs, as the ground rules below ask.

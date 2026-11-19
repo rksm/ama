@@ -777,12 +777,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 
 ** This project and herdr-dashboard
 
-This project began from the branch ~runtime~ of ~herdr-dashboard~, at that branch's commit 36439c4, with its whole history. ~herdr-dashboard~ stays Robert's dashboard for Herdr and keeps getting features, about twenty commits a day. Robert takes some of them over by cherry-pick. So:
-
-- =justfile= names the commit of ~herdr-dashboard~'s ~main~ up to which this project took each commit or left it out on purpose. ~just herdr-dashboard-news~ lists the commits after it. =AGENTS.md= has the steps of a sync.
-- A cherry-pick conflicts where this project changed the same lines. Until Robert ends the cherry-picks, this project does not move, rename, or reformat code that ~herdr-dashboard~ still has. New code lives in new files: =src/runner/= for everything that runs on the agent's machine, and new server files next to the old ones. What a runner agent cannot do, the pages hide through a flag in the agent's view.
-- The names are the exception. The package, the executable, the service, the variables, and the folders have the new name (S7.5), since both projects run on one machine.
-- The steps that change many lines of shared code wait for the end of the cherry-picks: the view's field names and the removal of the Herdr code (S7.6), and the one spec (S7.7). Robert set that end on 2026-11-19: =LIVE.org=, L0.1.
+This project began from the branch ~runtime~ of ~herdr-dashboard~, at that branch's commit 36439c4, with its whole history. ~herdr-dashboard~ stays Robert's dashboard for Herdr and keeps getting features. Until 2026-11-19, Robert took some of them over by cherry-pick. The last commit of ~herdr-dashboard~'s ~main~ that this project took or left out on purpose is fda2d8a. The cherry-picks ended then (=LIVE.org=, L0.1), so a later feature of ~herdr-dashboard~ gets ported by hand, into this project's own code.
 
 * Steps [62/74]
 :PROPERTIES:
