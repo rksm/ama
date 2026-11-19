@@ -597,6 +597,11 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
         options.env.CODEX_HOME ?? join(options.env.HOME ?? "", ".codex"),
     },
   });
+  // What the turns run with, so that a new agent shows it before its first prompt.
+  onEvent({
+    type: "settings",
+    settings: { model: model ?? own.model, effort: effort ?? own.effort },
+  });
   onEvent({ type: "activity", activity: "idle" });
 
   /**

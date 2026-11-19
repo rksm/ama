@@ -83,6 +83,8 @@ test("a new thread is named before the first prompt, and a turn ends", async () 
         configDir: "/codex-home",
       },
     },
+    // Codex's own, since the start named neither.
+    { type: "settings", settings: { model: "gpt-6-luna", effort: "low" } },
     { type: "activity", activity: "idle" },
   ]);
   expect(sent().map((m) => m.method)).toEqual([
@@ -94,13 +96,13 @@ test("a new thread is named before the first prompt, and a turn ends", async () 
 
   await adapter.prompt({ text: "Reply with the word one.", images: [] });
   await until((e) => e.type === "turn-end");
-  expect(events.slice(2).map((e) => e.type)).toEqual([
+  expect(events.slice(3).map((e) => e.type)).toEqual([
     "activity",
     "activity",
     "context",
     "turn-end",
   ]);
-  expect(events[2]).toEqual({ type: "activity", activity: "working" });
+  expect(events[3]).toEqual({ type: "activity", activity: "working" });
 
   await adapter.stop();
   await until((e) => e.type === "exit");
@@ -639,7 +641,8 @@ test("a text to a plan goes in as a prompt in plan mode, and No sends nothing", 
   ]);
   await Bun.sleep(50);
   expect(sent().length).toBe(before);
-  expect(events.map((e) => e.type)).not.toContain("settings");
+  // Only the start's, which names no mode.
+  expect(events.filter((e) => e.type === "settings")).toHaveLength(1);
   await adapter.stop();
 });
 
