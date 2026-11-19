@@ -1,0 +1,579 @@
+#+TITLE: all-my-agents: change the app while it runs
+#+DATE: [2026-11-19 Thu]
+#+TODO: TODO DOING BLOCKED | DONE DROPPED
+#+STARTUP: overview
+
+* How to use this file
+
+This file is the spec and the plan of one change. The app takes changes to its own code while it runs, and meta agents make such changes. The file holds the decisions, the features, the facts, the design, and the steps. =RUNTIME.org= stays the spec of how the app runs agents, and =BRIEF.org= of the pages. Where this file and one of them disagree about a live change, this file wins.
+
+To track progress:
+
+1. Before you start a step, set it to ~DOING~, and add your name and the date to its line "Who".
+2. Tick each box when its part works and its check passes.
+3. After the last box, set the step to ~DONE~. Write the commit and what you found into its line "Result", in a few sentences.
+4. Put each new fact into [[*Facts]], with its source and date.
+5. When a step shows that the design cannot work, set the step to ~BLOCKED~, say why in "Result", and tell Robert. Do not work around the design.
+6. A changed decision gets a new row in [[*Decisions]]. Strike the old row with ~+…+~ and keep it.
+7. Refresh the counters in the headings after you change a state or a box:
+
+#+BEGIN_EXAMPLE
+emacs -Q --batch LIVE.org --eval '(progn (org-mode) (org-update-statistics-cookies t) (save-buffer))'
+#+END_EXAMPLE
+
+* Where it stands
+
+As of 2026-11-19, this is a plan, and nobody built any of it yet. Five research reports in =docs/live/= hold the facts, and Robert made the decisions in three question rounds on that day. The first steps are in [[*Phase L0: before the live work]].
+
+* Goal
+
+Robert wants to change the app while it runs. In his words:
+
+#+BEGIN_QUOTE
+All components of the new app (ui, backend, and runner) need to be hot-reloadable. That is, I want to be able to modify the app while it is running.
+
+As part of the app, users can start "meta agents". That is an agent that has full visibility and modification rights into the all-my-agents app itself, its full runtime state, its source code, its deployment.
+
+Those meta agents can then on the fly modify the app's source code and the app will apply these changes without needing to restart. There might be some edge cases where a restart is needed, but that's fine.
+#+END_QUOTE
+
+What "without a restart" means for each component is a decision below. In short: each agent's harness process lives on, each page keeps what Robert sees and types, and a change needs neither a build nor a deploy.
+
+* Terms
+
+- Live commit :: the commit whose code the running app's components run. One file names it.
+- Snapshot :: the files of one commit in a folder of their own. A component starts from a snapshot, never from a working tree.
+- Apply :: the command that checks a commit and makes it the live commit.
+- Live branch :: the git branch ~live~ on storm. Its head is the live commit.
+- Gate :: the checks that a commit must pass before an apply makes it live.
+- Health check :: what each component must answer after it took a commit.
+- Holder :: the main process of a runner's unit. It owns the agent's harness process and never changes while the agent runs.
+- Logic :: the runner's second process, which holds everything else of today's runner. It can end and attach to the holder again.
+- Meta agent :: an agent that Robert starts to change the app itself.
+
+* Decisions
+
+Robert made these on 2026-11-19, in three question rounds, with the research at hand from the second round on.
+
+| Topic | Decision |
+|-------+----------|
+| Runner | A code change keeps everything alive, also in the middle of a turn: the harness process, the running turn, the pending requests, and the queue. |
+| Runner mechanism | A holder process and a logic process. Not a reload inside one process. |
+| Server | A fast automatic restart is fine. The server need not swap code in its process. |
+| Pages | A page reloads itself and restores its state. A change to CSS alone applies without a reload. No rewrite of the page scripts for a swap in place. |
+| Pages, when | A page takes new code at a pause: no key for a moment, and no send in flight. |
+| Trigger | A change goes live on an explicit apply, not on a file save. |
+| Unit | An apply takes a commit. Uncommitted work does not go live. |
+| Gate | The type check, the lint, the build of the pages, and the unit tests next to the changed files. Not the whole test suite. |
+| Protection | The gate before an apply, and an automatic return to the last good commit. No canary runner, and no rescue build as a feature of its own. |
+| Branches | An apply puts its commit on the branch ~live~. That branch merges into ~main~ with a merge commit (~--no-ff~), only on Robert's word. |
+| Push | The merge pushes ~main~. Nothing pushes the live branch, which stays on storm. |
+| Meta line | A soft line. Only meta agents are told about the live commands, and nothing blocks another agent that calls them. |
+| Meta folder | Each meta agent works in a git worktree of its own. |
+| NixOS | A meta agent may run a NixOS switch on storm by itself when its change needs one. |
+| No live way | When a change cannot go live into a running agent, the agent keeps its old code and shows "needs Restart". Robert decides. Nothing restarts an agent by itself. |
+| Machines | storm first. The design covers other machines, and they keep today's deploy until [[*Phase L6: other machines]]. |
+| Sequence | The cherry-picks from ~herdr-dashboard~ end, and the Herdr code goes (=RUNTIME.org=, S7.6), before the live work starts. |
+| Order | The base, the server, the pages, the runner, then evaluation and the meta agent's start. The experiments on Codex and Pi run at the start. |
+
+Robert confirmed these calls of the plan's author with the design:
+
+- The components run from source snapshots, not from a compiled build, so that evaluated code and stack traces show the source's names.
+- After a reboot, the app starts from the last good live commit.
+- A failed health check moves every component back to the commit before, and the failed commit never reaches the live branch.
+- A meta agent can evaluate code in the server, in a runner's logic, and in a page. The live commands work on storm only, and a log keeps each evaluation.
+- A meta agent starts through an action of its own, with a profile ~meta~ and instructions that explain the app and the live commands.
+- Once the base exists, every code change reaches the running app through an apply, also one of an ordinary agent.
+- The import of Herdr's agents stays usable after the Herdr code is gone, since Robert moves from Herdr later.
+
+* Features
+
+- L1 :: ~ama live apply~ makes a commit live within seconds: it rebases the commit onto the live branch, runs the gate, and moves each component to the commit.
+- L2 :: An apply that fails its gate changes nothing. An apply whose health check fails goes back to the last good commit by itself.
+- L3 :: ~ama live status~ lists each running component with the commit that it runs: the server, each runner's logic, each runner's holder, and each open page.
+- L4 :: ~ama live undo~ reverts the last applied commit with a new commit and applies that.
+- L5 :: The server restarts into a new commit in about 0.2 s, and no page shows it, also over the tailnet.
+- L6 :: An action that Robert started during the server's restart still happens once.
+- L7 :: A page whose code changed reloads itself at a pause and restores its state: the open panel, the focus, the cursor, an open dialog or palette, the loaded entries, and the scroll position.
+- L8 :: A change to CSS alone shows without a reload.
+- L9 :: A runner takes new code while its agent works. The harness process, its background tasks, its MCP connections, a running turn, the pending requests, and the queue live on.
+- L10 :: A runner's new logic that does not start leaves the agent on the last good logic.
+- L11 :: An agent that cannot take a change live shows "needs Restart" with the reason.
+- L12 :: ~ama live eval~ runs a module against the live state of the server, of a runner's logic, or of a page, and prints the result.
+- L13 :: Robert starts a meta agent with one action. It gets a worktree of the app, the profile ~meta~, and its instructions.
+- L14 :: ~ama live merge~ merges the live branch into ~main~ with a merge commit and pushes ~main~, on Robert's word.
+- L15 :: After a reboot, and after a crash of the server, the app runs the last good live commit.
+
+* Facts
+
+The reports in =docs/live/= hold each fact with its evidence. Their findings have numbers, such as "server F5". The design rests on these, all of 2026-11-19, with Bun 1.4.2:
+
+** The server
+
+- A restart takes about 0.2 s until the local machine shows online, from source as from the compiled executable (server F5). A release build takes 0.2 s, and ~just check~ 0.5 s.
+- ~bun --hot~ does not fit: after one change, two dashboards run next to each other, and open streams keep the old code (server F1, F3). In a unit, each reload leaves the old ~ama agent watch~ running (deployment F8).
+- A restart cuts the pages' streams, requests in flight, running Codex calls, the timers of the automatic summaries, the "auto" switch, and the pending close-and-cleanups. The watches come back by themselves (server F10).
+- ~tailscale serve~ answers 502 while the server is down, and Chrome closes an ~EventSource~ for good after one 502. The overview never opens it again (server F6, F7).
+- A runner answers a repeated request ID with its first answer, so a retry of an action is safe (server F9).
+- systemd returns a unit to the last good code by itself: ~Restart=on-failure~ with an ~ExecStopPost~ script that turns the link back (server F11).
+
+** The source and the snapshots
+
+- A server and a runner from source start as fast as the compiled ones. A runner costs 6 to 8 MB more, about 0.3 GB for forty runners (deployment F1, F2).
+- From source, the pages need ~NODE_ENV=production~, or the tailnet gets 403. In production mode, a page builds once and stays built until the server restarts (deployment F3, F4).
+- A snapshot of a commit takes 16 ms and 5 MB: ~git archive~ of =src=, =package.json=, and =tsconfig.json=, with a link to =node_modules=. A runner keeps running after someone deleted its snapshot (deployment F9).
+- ~bun src/main.ts --help~ is a load check. It also fails on a throw at load time, which ~bun build~ misses (deployment F10).
+- With the working tree as the live code, each dashboard action loads the tree as it is at that moment. One broken file then fails every action and stops every new runner (deployment F5, F6).
+- From source, a runner's ~run.version~ names Bun, not the code (deployment F7).
+
+** The pages
+
+- Bun's hot module replacement does not work for the pages as they are. No module accepts an update, the pages' CSP blocks the update's script, and Bun's dev server answers 403 to the tailnet's Host (pages F3, F4, F9).
+- A module that accepts its own update runs again on the same DOM, with a second event stream and doubled listeners (pages F7). So a swap in place needs a start and a stop function in about ten modules, with about 5,400 lines of top-level code in the three page scripts (pages F8).
+- A CSS change applies without a reload in dev mode (pages F5).
+- A reload takes about 50 ms on storm. It keeps the drafts, the selected row, and the scroll position. It loses the open panel, the focus, the cursor, and an open palette (pages F6).
+
+** The runner
+
+- A plain module reload does not reach a running agent, because the runner's state and its handlers are closures (runner F2).
+- Claude takes a new client on a running process. The SDK's ~spawnClaudeCodeProcess~ needs only pipes, so the logic can hand it a connection to a holder. A repeated ~initialize~ answers in 3 ms and brings the pending permissions back. Checked with a real Claude: the settings stayed, a pending permission reached the new logic, and a turn that ended while no logic ran reached the next one from the holder's buffer (runner F6).
+- The harness's command line stays as the first start built it (runner F6).
+- Codex refuses a second ~initialize~ and goes on serving the same pipes. ~thread/read~ works for the new client. Nobody checked a pending approval or a turn across an attach (runner F7).
+- Nobody checked Pi.
+- Bun's ~process.execve~ keeps only stdin, stdout, and stderr (runner F5).
+- A Restart loses the harness's background tasks, its MCP connections, its session rules, and a tool call in flight (runner F9).
+- The record tolerates added fields (runner F11).
+
+** Looking into the running app
+
+- Today an agent can read the records, =/api/state=, the runner logs, and the journal. It cannot see which code a component runs, nor state that lives only in memory (meta-agents, "What the app shows of its state today").
+- Bun's inspector evaluates against ~globalThis~ only. Module state needs a breakpoint, which freezes the process. The deployed build is minified (meta-agents, "Bun's inspector").
+- The server already is one value with a ~stop()~: ~startDashboard~ builds it (meta-agents, "The shape of the components").
+
+** Not checked yet
+
+- Codex: a pending approval across an attach, a steer and an interrupt after an attach, and ~thread/read~ during a turn.
+- Pi: any attach.
+- Claude: an MCP form across an attach, an attach while a Bash command runs, and Robert's own hooks at a repeated ~initialize~.
+- Whether a holder can hand the runner's listening socket to a logic process.
+- A newer SDK in =node_modules= against a running older ~claude~.
+- Whether a page may import a module from the server's own origin under the pages' CSP, for the evaluation.
+- The swap of a stylesheet's address for a CSS change, outside Bun's dev mode.
+- A real ~tailscale serve~ and the installed Chrome app during a restart.
+
+* Design
+
+** The idea in one sentence
+
+Every long-lived thing lives outside the code, and the code is a commit that each component restarts into within a fraction of a second.
+
+So nothing swaps functions inside a running process. The harness lives in the holder, and an agent's facts live in its record. The dashboard's state lives in its saved files, and a page's state in a snapshot. Each piece of logic can then end and start again on new code, and nobody notices.
+
+** Overview
+
+#+BEGIN_EXAMPLE
+meta agent, in its worktree           ama live apply
+   edits, commits   ───────────────>    1. rebase onto the live branch
+                                        2. the gate
+                                        3. snapshot  code/<commit>/
+                                        4. move the pointer  code/current
+                                        5. each component moves to the commit
+                                        6. the health check, or back to last-good
+
+server            restarts from the snapshot, 0.2 s      pages reconnect
+page              sees a new hash of its bundle           reloads at a pause, restores
+runner's logic    ends, starts from the snapshot          attaches to its holder
+runner's holder   does not change                         owns the harness
+#+END_EXAMPLE
+
+** The live commit, the snapshots, and the apply
+
+The folder =~/.local/state/all-my-agents/code/= holds the live code:
+
+- =<commit>/= :: the snapshot of a commit, with a link to the =node_modules= of its =bun.lock=. A new lock hash gets a folder of its own from ~bun install --frozen-lockfile~.
+- =current= :: names the live commit.
+- =last-good= :: names the last commit that passed its health check.
+- =log.jsonl= :: each apply, undo, and evaluation, with its result.
+
+~ama live apply~ runs in the caller's worktree, under one lock for the machine:
+
+1. It takes the worktree's head. It refuses a dirty tree. It rebases the head onto the live branch, and stops with the conflict when the rebase fails.
+2. It runs the gate: ~just check~, the build of each page, the load check ~bun src/main.ts --help~, and the unit tests that sit next to the changed files. A failure stops the apply, and nothing changed.
+3. It makes the snapshot.
+4. It moves =current= to the commit. The move is one rename.
+5. Each component moves to the commit, as the sections below say. A component moves only when its code changed: the apply compares a hash of the component's bundle between the two commits. The server always restarts, since that costs 0.2 s.
+6. The health check. The server answers =/api/state=, and this machine shows online. Each runner's logic answers ~get~, and its harness lives.
+7. When the check passes, the live branch moves forward to the commit, and =last-good= follows. When it fails, =current= goes back to =last-good=, and each component moves back. The apply prints what failed, and the commit stays in the caller's worktree.
+
+The apply is a plain command. It does not run inside the server or inside a runner, so a component that restarts cannot end it.
+
+~ama live undo~ makes a commit that reverts the last applied one, and applies it. The history only grows.
+
+Each component names its commit. The server names it in =/api/state=. A runner names it in ~run.version~ of its record, with the holder's version next to it. A page reports it to the server. ~ama live status~ reads these.
+
+** The branches
+
+- ~live~ :: the branch of the running app, on storm only. An apply moves it forward, one commit after the other. Nothing else commits to it.
+- ~main~ :: what Robert accepted. ~ama live merge~ runs ~git merge --no-ff live~ and pushes ~main~, on his word. Other machines and the Nix package build from ~main~.
+- A meta agent's branch :: a branch of its worktree, which starts at the live branch's head.
+
+Once the base exists, no change goes to ~main~ directly, also no change to a doc. A commit that changes no component's code passes the apply without a restart of anything.
+
+** The server
+
+The service runs a launcher that Nix installs as ~ama~. The launcher starts Bun on the snapshot that =current= names, with ~NODE_ENV=production~. Without =current=, it runs the package's own build, as today. So a machine without live code works as before.
+
+The unit restarts on a failure, and an ~ExecStopPost~ script turns =current= back to =last-good= after a failed run. So a commit that crashes the server later, with no apply running, also goes back by itself.
+
+These fixes hide a restart:
+
+- The pages open a new stream when the old one closed, also after a 502, with a short backoff. They say "server down" only after about 3 s without one.
+- The streams name a short retry time.
+- An action that fails with a network error, a 502, or a 503 goes out again for a few seconds, with the same ID.
+- The store saves the "auto" switch and the pending close-and-cleanups, and arms them again at the start.
+- At its start, the server queues a summary for each agent whose summary is outdated, when the switch is on.
+
+A Codex call that runs during a restart is lost, and the next refresh brings its summary back.
+
+** The pages
+
+The server builds each page from the snapshot at its start. In the first message of a stream, it names a hash of each page's script and of its stylesheet. A page compares these with its own:
+
+- The script's hash differs :: the page waits for a pause, which is no key for a moment and no send in flight. Then it saves a snapshot of its state in ~sessionStorage~, reloads, and restores the snapshot.
+- Only the stylesheet's hash differs :: the page swaps the stylesheet's address. Nothing reloads.
+
+The snapshot has a version, and new code drops a snapshot that it does not know. It holds what a reload loses today:
+
+- the open panel and its agent
+- the focused field, with its cursor and its selection
+- an open dialog or palette, with its text and its selected entry
+- the answers that Robert began in a question form
+- on the conversation page, the older pages that it loaded, the entry at the top of the window, the open runs and folds, and the text of the block editor
+
+A reload still loses the undo history of the prompt box, the kill ring, a running search, and a suggestion that shows.
+
+** The runner: holder and logic
+
+A runner's unit runs the holder as its main process. The holder comes from the package's own build, and it stays small:
+
+- It starts the harness with the command line that the first logic names.
+- It relays the harness's lines, and keeps them in a buffer while no logic has attached.
+- It ends the harness when the logic asks, or when it ends itself.
+- It starts the logic from the snapshot that =current= names, and starts it again when the logic ends.
+
+The logic is today's runner without the harness's process. It attaches to the holder, reads the record, and goes on:
+
+- Claude :: the SDK's ~spawnClaudeCodeProcess~ returns the holder's connection. The SDK's repeated ~initialize~ brings the pending permissions back. The state of a running turn comes from the record and from Claude's ~session_state~.
+- Codex :: the logic skips ~initialize~, reads the thread, and builds its pending approvals again from the request IDs and parameters that it saved in the agent's folder.
+- Pi :: after its experiment (L0.4).
+
+At an apply, each runner whose logic changed gets a request ~reload~. Its holder ends the logic and starts it from the new snapshot. When the new logic does not answer its health check, the holder starts the last good one, and the agent's row says so.
+
+The runner's socket belongs to the logic, so it is gone for a moment at a reload. A caller tries again for that moment, with the same request ID. The experiment L0.5 checks whether the holder can keep the socket and hand it over, which would close the gap.
+
+Some changes cannot go live. The agent's row then shows "needs Restart" with the reason. These are a change to the holder, a new version of the harness or of an SDK that does not fit the running process, and a change to the harness's command line. An agent from before the holder needs one Restart to get one.
+
+** Evaluation
+
+Each component names its state in one object:
+
+- The server names the value that ~startDashboard~ builds, with the store, the machine clients, the refresher, the cleaner, and the config.
+- A runner's logic names its record, its adapter, its queue, and its requests.
+- A page names its view state and its connections.
+
+~ama live eval <component> <file>~ runs a module's default export against that object and prints the result as JSON. The module is a file, so the evaluated code has a place in the log.
+
+- The server takes it on a Unix socket in the runtime folder, for Robert's processes only. No HTTP route evaluates code.
+- A runner's logic takes it as a request ~eval~ on its socket.
+- A page takes it as a message on its stream, imports the module from the server's own origin, and sends the result back. The CSP stays without ~'unsafe-eval'~. The experiment L0.6 checks this.
+
+A holder takes no evaluation, since it has no logic to look into.
+
+** Meta agents
+
+A meta agent is an agent with three things: a worktree of the app's repo, the profile ~meta~, and instructions.
+
+- The action "Start meta agent" makes a worktree at the live branch's head and starts an agent in it with the profile ~meta~. =config.yaml= names the app's repo and the profile, which can be any harness.
+- =AGENTS.md= gets a section on changing the running app: the components, the live commands, the gate, and the rules of this file. Every harness reads it.
+- A meta agent may run a NixOS switch on storm by itself when its change needs one.
+
+Several meta agents work side by side. The apply's lock puts their commits in an order, and each apply rebases onto the commit before.
+
+** What needs more than an apply
+
+| Change | What it needs |
+|--------+---------------|
+| The holder | A new package through a NixOS switch, and then each agent's Restart. |
+| A new version of ~claude~, ~codex~, ~pi~, or of an SDK that does not fit the running harness | Each agent's Restart. |
+| A harness's command line: the profile's arguments and environment, the SDK options that become flags | Each agent's Restart. |
+| A new Bun, the launcher, the service's unit | A NixOS switch, which restarts the server. |
+| A new dependency in =bun.lock= | Nothing more: the apply installs a new =node_modules= for the new lock. |
+| A changed field of the record | Only added fields. A renamed or removed field needs a new ~proto~, as =RUNTIME.org= says. |
+| The apply's own code | The next apply runs the new code. |
+
+** Other machines
+
+The first version changes storm only. agent-1 and tuxedo get ~main~ through the Nix package, as today. Their runners keep today's shape until a deploy brings them the holder. [[*Phase L6: other machines]] brings a commit to them. The dashboard then sends the snapshot over the SSH prefix that it already has, and each machine's pointer follows.
+
+* Steps [0/26]
+:PROPERTIES:
+:COOKIE_DATA: todo recursive
+:END:
+
+Phase L0 comes first. Then the phases run in the order of their numbers, since Robert set that order. Each step has the lines "Needs", "Who", and "Result", and its boxes. "Features" names what it delivers.
+
+** Phase L0: before the live work [0/6]
+
+*** TODO L0.1 The last commits from herdr-dashboard [0/3]
+- Needs: nothing
+- Who:
+- Result:
+- [ ] Run ~just herdr-dashboard-news~, and ask Robert which of the listed commits he still wants.
+- [ ] Take them, check them, and set the marker a last time.
+- [ ] Take the sync's recipe and its rules out of =justfile=, =AGENTS.md=, and =RUNTIME.org=, and say there that later features of ~herdr-dashboard~ get ported by hand.
+
+*** TODO L0.2 The Herdr code goes [0/2]
+- Needs: L0.1
+- Who:
+- Result:
+- [ ] Do =RUNTIME.org='s step S7.6.
+- [ ] The import (~ama import-herdr~) still works after it: what it needs of the Herdr client moves into =src/import-herdr/=.
+
+*** TODO L0.3 Experiment: Codex across an attach [0/3]
+- Needs: nothing
+- Who:
+- Result:
+- [ ] With the report's 45-line holder and a real ~codex app-server~ in a scratch folder: a pending approval, and what a new client needs to answer it.
+- [ ] A steer and an interrupt from a new client, and ~thread/read~ during a turn.
+- [ ] Write =docs/live/E-codex.org=, and add the facts here.
+
+*** TODO L0.4 Experiment: Pi across an attach [0/2]
+- Needs: nothing
+- Who:
+- Result:
+- [ ] With the same holder and a real ~pi --mode rpc~: the state, a running turn, and a pending dialog across an attach.
+- [ ] Write =docs/live/E-pi.org=, and add the facts here. When Pi cannot take a new client, say so: its agents then show "needs Restart" for a runner change.
+
+*** TODO L0.5 Experiment: the runner's socket and the gap [0/2]
+- Needs: nothing
+- Who:
+- Result:
+- [ ] Whether a holder can keep the listening socket and hand it to each logic, in Bun.
+- [ ] The time from a logic's start to its first answer with the real runner code, and what a caller sees in the gap.
+
+*** TODO L0.6 Experiment: a page's evaluation and its stylesheet [0/3]
+- Needs: nothing
+- Who:
+- Result:
+- [ ] A page imports a module from the server's own origin under the pages' CSP, in Chrome and in Firefox.
+- [ ] A page swaps its stylesheet's address after a CSS change, in production mode.
+- [ ] A page's stream across a restart behind a reverse proxy that answers 502, as ~tailscale serve~ does.
+
+** Phase L1: the base [0/5]
+
+*** TODO L1.1 Snapshots, the pointer, and the launcher [0/4]
+- Needs: L0.2
+- Who:
+- Result:
+- Features: L15
+- [ ] A snapshot of a commit in =code/<commit>/=, with the =node_modules= of its lock.
+- [ ] =current= and =last-good=, moved by one rename.
+- [ ] The launcher ~ama~ starts Bun on the snapshot of =current=, and the package's own build without one.
+- [ ] A component names its commit: =/api/state=, and ~run.version~ in the record.
+
+*** TODO L1.2 The gate [0/2]
+- Needs: L1.1
+- Who:
+- Result:
+- [ ] ~just check~, the build of each page, the load check, and the unit tests next to the changed files, as one command.
+- [ ] It fails a commit with a type error, one with a page that does not build, one that throws at load time, and one with a failing test.
+
+*** TODO L1.3 Apply, status, undo, and the log [0/5]
+- Needs: L1.2
+- Who:
+- Result:
+- Features: L1, L2, L3, L4
+- [ ] ~ama live apply~: the lock, the rebase onto the live branch, the gate, the snapshot, the pointer, and the server's restart.
+- [ ] The health check, and the way back to =last-good= when it fails.
+- [ ] ~ama live status~, ~ama live undo~, and =log.jsonl=.
+- [ ] Two applies at once: the second waits, and rebases onto the first.
+- [ ] A check with a test service and a session of fake agents: a good commit, a commit that fails the gate, and a commit that fails its health check.
+
+*** TODO L1.4 The service runs the live commit [0/3]
+- Needs: L1.3
+- Who:
+- Result:
+- [ ] =nix/package.nix=: Bun, the launcher, and the package's own build. =nix/module.nix=: the launcher, ~NODE_ENV=production~, ~Restart=on-failure~, and the ~ExecStopPost~ script.
+- [ ] Robert says when storm gets it. One NixOS switch.
+- [ ] After a kill of the server and after a commit that crashes at its start, the service runs =last-good=.
+
+*** TODO L1.5 The branches [0/3]
+- Needs: L1.4
+- Who:
+- Result:
+- Features: L14
+- [ ] The branch ~live~ starts at ~main~, and the first apply makes it the live commit.
+- [ ] ~ama live merge~: the merge commit into ~main~ and the push, on Robert's word.
+- [ ] =AGENTS.md=: every change goes through an apply, and ~main~ changes only by the merge.
+
+** Phase L2: the server [0/3]
+
+*** TODO L2.1 The pages across a restart [0/3]
+- Needs: L1.4
+- Who:
+- Result:
+- Features: L5
+- [ ] The overview and the conversation page open a new stream when the old one closed, also after a 502.
+- [ ] The streams name a short retry time, and "server down" shows only after about 3 s.
+- [ ] A key check restarts the server under a page, behind a proxy that answers 502 in the gap.
+
+*** TODO L2.2 Actions across a restart [0/2]
+- Needs: L2.1
+- Who:
+- Result:
+- Features: L6
+- [ ] An action that fails with a network error, a 502, or a 503 goes out again with the same ID.
+- [ ] A prompt that the page sends during a restart arrives once.
+
+*** TODO L2.3 The state across a restart [0/3]
+- Needs: L1.4
+- Who:
+- Result:
+- [ ] The store saves the "auto" switch.
+- [ ] The store saves the pending close-and-cleanups, and the cleaner arms them at the start.
+- [ ] The server queues the outdated summaries at its start.
+
+** Phase L3: the pages [0/4]
+
+*** TODO L3.1 A page knows that its code changed [0/2]
+- Needs: L2.1
+- Who:
+- Result:
+- [ ] The server names the hash of each page's script and stylesheet in a stream's first message.
+- [ ] A page compares them with its own and reports its commit to the server, for ~ama live status~.
+
+*** TODO L3.2 The snapshot and the restore [0/4]
+- Needs: L3.1
+- Who:
+- Result:
+- Features: L7
+- [ ] One module saves and restores the snapshot, with a version.
+- [ ] The overview restores the open panel, the focus, the cursor and the selection, an open dialog or palette, and a question form's answers.
+- [ ] The conversation page also restores the loaded older pages, the entry at the top, the open runs and folds, and the block editor's text.
+- [ ] The closed page restores the loaded older pages.
+
+*** TODO L3.3 The pause [0/2]
+- Needs: L3.2
+- Who:
+- Result:
+- [ ] A page reloads only after a moment without a key and with no send in flight.
+- [ ] Key checks apply a commit while the check types a draft, while a dialog is open, and during a send.
+
+*** TODO L3.4 CSS without a reload [0/1]
+- Needs: L3.1, L0.6
+- Who:
+- Result:
+- Features: L8
+- [ ] A commit that changes only CSS swaps the stylesheet's address, and the page does not reload.
+
+** Phase L4: the runner [0/5]
+
+*** TODO L4.1 The holder, with the fake harness [0/4]
+- Needs: L1.4, L0.5
+- Who:
+- Result:
+- [ ] =src/runner/holder.ts=: the harness's process, the relay, the buffer, and the start of the logic.
+- [ ] The unit runs the holder from the package's build, and the logic runs from the snapshot of =current=.
+- [ ] At an attach, the logic reads the record and goes on without a start.
+- [ ] ~just units~ kills the logic of an idle agent, of one in a turn, and of one with a pending request. Each logic comes back, and the fake harness never ends.
+
+*** TODO L4.2 Claude across an attach [0/3]
+- Needs: L4.1
+- Who:
+- Result:
+- [ ] ~spawnClaudeCodeProcess~ returns the holder's connection.
+- [ ] The pending requests and the state of a running turn come back at an attach.
+- [ ] The adapter's tests replay an attach.
+
+*** TODO L4.3 Codex and Pi across an attach [0/2]
+- Needs: L4.1, L0.3, L0.4
+- Who:
+- Result:
+- [ ] Codex: no second ~initialize~, the thread's state, and the pending approvals from the agent's folder.
+- [ ] Pi: as L0.4 found, or "needs Restart".
+
+*** TODO L4.4 A runner takes an apply [0/4]
+- Needs: L4.2, L4.3
+- Who:
+- Result:
+- Features: L9, L10, L11
+- [ ] The request ~reload~, and the apply's step that sends it to each runner whose logic changed.
+- [ ] A logic that fails its health check: the holder starts the last good one.
+- [ ] "needs Restart" on the row, with the reason, for what cannot go live.
+- [ ] ~ama live status~ lists each runner's logic and holder with their commits.
+
+*** TODO L4.5 The live pass of the runner [0/3]
+- Needs: L4.4
+- Who:
+- Result:
+- [ ] With a real Claude, Codex, and Pi in scratch folders: an apply while a turn runs, with a pending request, and with a background task.
+- [ ] Robert says when storm gets the holder. One NixOS switch, and each agent's Restart.
+- [ ] A week of real use, with the count of reloads and of fallbacks.
+
+** Phase L5: evaluation and meta agents [0/3]
+
+*** TODO L5.1 Evaluation [0/4]
+- Needs: L4.4, L0.6
+- Who:
+- Result:
+- Features: L12
+- [ ] Each component names its live object.
+- [ ] ~ama live eval~ for the server, over its Unix socket.
+- [ ] For a runner's logic, as a request, and for a page, over its stream.
+- [ ] Each evaluation goes into =log.jsonl= with its file and its result.
+
+*** TODO L5.2 The meta agent's start [0/3]
+- Needs: L1.5
+- Who:
+- Result:
+- Features: L13
+- [ ] =config.yaml=: the app's repo and the profile ~meta~.
+- [ ] The action "Start meta agent": the worktree at the live branch's head, and the agent in it.
+- [ ] =AGENTS.md=, "Changing the running app": the components, the live commands, the gate, and the rules.
+
+*** TODO L5.3 A meta agent changes the app [0/3]
+- Needs: L5.1, L5.2
+- Who:
+- Result:
+- [ ] A meta agent adds a small feature to a page, to the server, and to the runner, each with an apply, while other agents work.
+- [ ] It breaks a change on purpose, and the app goes back by itself.
+- [ ] Two meta agents apply at once.
+
+** Phase L6: other machines [0/0]
+
+Not planned in steps yet. It needs the first five phases in real use, and S6.6 of =RUNTIME.org=.
+
+* Risks
+
+- Codex or Pi may not take a new client :: Then that harness's agents show "needs Restart" for each change to the runner's logic. L0.3 and L0.4 settle this before the runner's phase starts.
+- New logic meets an old harness state :: A new logic must read what an older logic left: the record, and the saved requests. The record takes only added fields, and a logic that fails its check falls back.
+- The gap of the runner's socket :: A caller that does not try again sees an error during a reload. L0.5 measures the gap.
+- The live branch exists on storm only :: A lost disk loses every applied commit that Robert did not merge yet. He chose this. A merge is one command.
+- A meta agent may switch NixOS by itself :: A broken switch can take more than the app down. The switch stays rare, since an apply covers the app's code.
+- Applies restart the server often :: Each restart is 0.2 s and hidden, but it drops a running Codex call. Many applies in a row can starve the summaries.
+- The restore misses a state :: Each new piece of state in a page needs its line in the snapshot. A reload that loses something shows, which is the point of the choice.
+- Old snapshots pile up :: A snapshot is 5 MB, and a runner keeps running without its folder. A cleanup keeps the last ones and the ones that =current= and =last-good= name.
+
+* Open points
+
+- How long a pause is, for a page's reload.
+- How many snapshots stay, and for how long.
+- Whether ~ama live eval~ on a page needs a way to pick one of several open pages, and how ~status~ names them.
+- Whether a page should show a mark when a restart takes longer than a few seconds.
+- What ~just deploy~ means on storm once the service runs the live commit: it then moves only Bun, the launcher, and the unit.
+- Whether a meta agent's worktree goes away by itself when the agent closes and an apply took its work.
+- Whether an apply should run the whole test suite in the background after it went live, and tell the meta agent the result.
+
+* Log
+
+- [2026-11-19 Thu] :: Robert asked for hot reload of all components and for meta agents. Five workers researched the server, the runner, the pages, meta agents, and the deployment: =docs/live/=. Robert decided the design in three question rounds, and this plan came out of them.
