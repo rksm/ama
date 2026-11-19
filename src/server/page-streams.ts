@@ -16,10 +16,13 @@
 // own when the page runs the script that the server serves, and none for a
 // page that runs older code until its next pause.
 //
-// Each open page has an ID, which ama live eval page/<id> names. The server
-// sends the page the event "eval" with a token, and serves the module's
-// JavaScript at /api/eval/<token> until the page posts its answer there
-// (src/page/eval.ts). Only a module that ama live eval sent has a token.
+// Each page names an ID of its own in its streams' query, `page-id`, which
+// ama live eval page/<id> names: it stays across a stream's reconnect, and
+// a page that loads again makes a new one. The server sends the page the
+// event "eval" with a token, and serves the module's JavaScript at
+// /api/eval/<token> until the page posts its answer there, for EVAL_MS at
+// most (src/page/eval.ts). Only a module that ama live eval sent has a
+// token.
 
 import type { Server } from "bun";
 import type { EvalAnswer } from "../live/answer.ts";
@@ -57,6 +60,9 @@ const PATHS: Record<PageName, string> = {
   conversation: "/agents/-/-",
   closed: "/closed",
 };
+
+/** How long an evaluation waits for the page's answer. */
+const EVAL_MS = 60_000;
 
 /** The first line of every page stream. */
 export const RETRY = "retry: 300\n\n";
@@ -103,7 +109,7 @@ export class PageStreams {
     write: (text: string) => void,
   ): { end: () => void } {
     const entry: OpenEntry = {
-      id: crypto.randomUUID().slice(0, 8),
+      id: pageId(req),
       page,
       code: new URL(req.url).searchParams.get("code"),
       since: Date.now(),
@@ -120,7 +126,10 @@ export class PageStreams {
         this.open.delete(entry);
         for (const { entry: page, answer } of this.evals.values()) {
           if (page === entry)
-            answer({ ok: false, error: "the page closed before it answered" });
+            answer({
+              ok: false,
+              error: "the page's stream closed before it answered",
+            });
         }
       },
     };
@@ -132,7 +141,8 @@ export class PageStreams {
    * page closed.
    */
   async evaluate(id: string, js: string): Promise<EvalAnswer> {
-    const entry = [...this.open].find((e) => e.id === id);
+    // A page's stream that reconnected may list twice for a moment.
+    const entry = [...this.open].findLast((e) => e.id === id);
     if (!entry) {
       return {
         ok: false,
@@ -143,9 +153,20 @@ export class PageStreams {
     const { promise, resolve } = Promise.withResolvers<EvalAnswer>();
     this.evals.set(token, { js, entry, answer: resolve });
     entry.write(`event: eval\ndata: ${token}\n\n`);
+    // A page that runs code from before the evaluation, or a module that
+    // never settles, never answers.
+    const timer = setTimeout(
+      () =>
+        resolve({
+          ok: false,
+          error: `the page did not answer within ${EVAL_MS / 1000} s`,
+        }),
+      EVAL_MS,
+    );
     try {
       return await promise;
     } finally {
+      clearTimeout(timer);
       this.evals.delete(token);
     }
   }
@@ -165,11 +186,13 @@ export class PageStreams {
         },
       });
     }
-    const answer = (await req.json().catch(() => null)) as EvalAnswer | null;
+    const answer = await req.json().catch(() => null);
     waiting.answer(
-      answer && typeof answer.ok === "boolean"
-        ? answer
-        : { ok: false, error: "the page sent no answer" },
+      answer?.ok === true && "result" in answer
+        ? { ok: true, result: answer.result }
+        : answer?.ok === false && typeof answer.error === "string"
+          ? { ok: false, error: answer.error }
+          : { ok: false, error: "the page sent no answer" },
     );
     return new Response(null, { status: 204 });
   }
@@ -224,6 +247,14 @@ export class PageStreams {
       },
     });
   }
+}
+
+/** The ID that the page names in its stream's query, or else a new one. */
+function pageId(req: Request): string {
+  const id = new URL(req.url).searchParams.get("page-id");
+  return id && /^[a-z0-9-]{1,36}$/.test(id)
+    ? id
+    : crypto.randomUUID().slice(0, 8);
 }
 
 /** An open page, with the writer of its stream. */

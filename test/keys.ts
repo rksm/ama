@@ -2356,7 +2356,10 @@ test("ama live eval page/<id> runs a module against the live object of the overv
       [
         `/agents/local/${pane.idle}`,
         "conversation",
-        ["machine", "pane", "closedId", "subagentId", "entries"],
+        [
+          ...["machine", "pane", "closedId", "subagentId", "session"],
+          ...["agentMessage", "closedEntry", "entries"],
+        ],
       ],
       ["/closed", "closed", ["entries", "machines"]],
     ] as const) {

@@ -2685,7 +2685,16 @@ bindKeys(savedKeys("conversation"), savedKeys("palette"));
 renderTop();
 
 /** The page's live object, which ama live eval hands to a module. */
-const liveObject = () => ({ machine, pane, closedId, subagentId, entries });
+const liveObject = () => ({
+  machine,
+  pane,
+  closedId,
+  subagentId,
+  session,
+  agentMessage,
+  closedEntry,
+  entries,
+});
 
 /**
  * A listed agent's live stream, which resumes after the last event ID. A
@@ -2693,22 +2702,19 @@ const liveObject = () => ({ machine, pane, closedId, subagentId, entries });
  */
 const live = readOnly
   ? null
-  : openStream(
-      api("live"),
-      {
-        message: (e) => receive(JSON.parse(e.data) as LiveMessage),
-        state: (up) => {
-          connected = up;
-          // A failure shows until the stream works again. A new one sets it again.
-          if (up && readFailed) {
-            readFailed = false;
-            notice("");
-          }
-          renderHeader();
-        },
+  : openStream(api("live"), {
+      message: (e) => receive(JSON.parse(e.data) as LiveMessage),
+      state: (up) => {
+        connected = up;
+        // A failure shows until the stream works again. A new one sets it again.
+        if (up && readFailed) {
+          readFailed = false;
+          notice("");
+        }
+        renderHeader();
       },
-      liveObject,
-    );
+      live: liveObject,
+    });
 if (live) {
   renderHeader();
 } else {
@@ -2718,11 +2724,11 @@ if (live) {
 
 /** Opens the stream that names new code, for a page without a live stream. */
 function hearNewCode(): void {
-  openStream(
-    "/api/code?page=conversation",
-    { message: () => {}, state: () => {} },
-    liveObject,
-  );
+  openStream("/api/code?page=conversation", {
+    message: () => {},
+    state: () => {},
+    live: liveObject,
+  });
 }
 // A subagent's page needs the agent's list for its header. A live agent's
 // page loads it with each page (see receive), and a closed agent's

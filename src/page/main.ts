@@ -205,22 +205,19 @@ function currentState(): State {
 }
 
 // The stream comes back by itself, and the server then sends the full state again.
-openStream(
-  "/api/events",
-  {
-    message: (e) => {
-      const change = JSON.parse(e.data) as Change;
-      apply(change);
-      scheduleRender();
-      if (change.type === "state") void restoreOnce().finally(restored);
-    },
-    state: (up) => {
-      serverDown = !up;
-      scheduleRender();
-    },
+openStream("/api/events", {
+  message: (e) => {
+    const change = JSON.parse(e.data) as Change;
+    apply(change);
+    scheduleRender();
+    if (change.type === "state") void restoreOnce().finally(restored);
   },
-  () => ({ view, settings, targets }),
-);
+  state: (up) => {
+    serverDown = !up;
+    scheduleRender();
+  },
+  live: () => ({ view, settings, targets }),
+});
 
 // ---------------------------------------------------------------------------
 // View settings: the filters, kept in the URL, in the tab's sessionStorage,

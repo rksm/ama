@@ -125,6 +125,15 @@ test("eval names an unknown component and a page that is not open, and says when
     component: "page/gone",
     result: "error",
   });
+  // A page's module imports only types, also without "import type".
+  const typed = "import { T } from './t.ts';\nexport default (l: T) => l;\n";
+  expect((await evaluate(typed, "page/gone")).text).toContain(
+    "no open page gone",
+  );
+  const valued = "import { x } from './x.ts';\nexport default () => x;\n";
+  expect((await evaluate(valued, "page/gone")).text).toContain(
+    "this one imports ./x.ts",
+  );
   await expect(
     evalCommand(
       "server",

@@ -9,20 +9,20 @@ export type EvalAnswer =
   | { ok: false; error: string };
 
 /**
- * Loads the module, calls its default export with the live object, and
- * answers the result, or what the load or the export threw or rejected
- * with. Never throws.
+ * Loads the module, calls its default export with the live object that
+ * `live` makes, and answers the result, or what threw or rejected on the
+ * way. Never throws.
  */
 export async function answerOf(
   load: () => Promise<{ default?: unknown }>,
-  live: unknown,
+  live: () => unknown,
 ): Promise<EvalAnswer> {
   try {
     const module = await load();
     if (typeof module.default !== "function") {
       throw new Error("the module has no default export that is a function");
     }
-    const text = JSON.stringify(await module.default(live));
+    const text = JSON.stringify(await module.default(live()));
     return { ok: true, result: text === undefined ? null : JSON.parse(text) };
   } catch (err) {
     const error = err instanceof Error ? (err.stack ?? err.message) : err;

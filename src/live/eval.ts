@@ -48,7 +48,10 @@ export async function evaluate(
       error: err instanceof Error ? err.message : String(err),
     };
   }
-  const detail = answer.ok ? JSON.stringify(answer.result) : answer.error;
+  // String: a page's answer has its shape checked, but not its result.
+  const detail = String(
+    answer.ok ? JSON.stringify(answer.result) : answer.error,
+  );
   await log(env, {
     at: Date.now(),
     kind: "eval",
@@ -75,13 +78,27 @@ function run(
     // string. Without the entry, the import reads the file again. The
     // modules that the file imports stay as they loaded first.
     delete require.cache[real];
-    return answerOf(() => import(real), live);
+    return answerOf(
+      () => import(real),
+      () => live,
+    );
   }
   const page = /^page\/(.+)$/.exec(component)?.[1];
   if (page) {
     // The page imports the module from the server's origin, so its own
-    // imports would resolve there: a page's module imports only types.
-    const js = new Bun.Transpiler({ loader: "ts" }).transformSync(source);
+    // imports would resolve there: a page's module imports only types. The
+    // transpiler keeps an import whose names only types use, unless told.
+    const transpiler = new Bun.Transpiler({
+      loader: "ts",
+      trimUnusedImports: true,
+    });
+    const js = transpiler.transformSync(source);
+    const imports = transpiler.scanImports(js).map((i) => i.path);
+    if (imports.length > 0) {
+      throw new Error(
+        `a page's module imports only types, and this one imports ${imports.join(", ")}`,
+      );
+    }
     return live.pages.evaluate(page, js);
   }
   throw new Error(
@@ -113,11 +130,12 @@ export async function serveEval(
       const end = text.indexOf("\n");
       if (end < 0) return;
       conn.removeAllListeners("data");
-      let request: { component?: unknown; file?: unknown } = {};
+      let request: { component?: unknown; file?: unknown } | null = null;
       try {
         request = JSON.parse(text.slice(0, end));
       } catch {}
-      const { component, file } = request;
+      const component = request?.component;
+      const file = request?.file;
       const answer: EvalAnswer =
         typeof component === "string" &&
         typeof file === "string" &&

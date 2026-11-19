@@ -18,6 +18,8 @@ import { evaluate } from "./eval.ts";
 import { runningScript, takeCode } from "./reload.ts";
 
 const DOWN_MS = 3_000;
+/** The page's ID for ama live eval, which each of its streams names until the page loads again. */
+const pageId = crypto.randomUUID().slice(0, 8);
 const REOPEN_MS = 250;
 
 export interface PageStream {
@@ -32,9 +34,9 @@ export function openStream(
     message: (event: MessageEvent<string>) => void;
     /** The stream opened (true), or it has been down for DOWN_MS (false). */
     state: (up: boolean) => void;
+    /** The page's live object, which ama live eval hands to a module. */
+    live: () => unknown;
   },
-  /** The page's live object, which ama live eval hands to a module. */
-  live: () => unknown,
 ): PageStream {
   let source: EventSource | undefined;
   let lastId = "";
@@ -45,6 +47,7 @@ export function openStream(
     const url = new URL(path, location.href);
     const script = await runningScript;
     if (script) url.searchParams.set("code", script);
+    url.searchParams.set("page-id", pageId);
     if (lastId) url.searchParams.set("last-event-id", lastId);
     if (closed) return;
     const opened = new EventSource(url);
@@ -64,7 +67,7 @@ export function openStream(
       );
     });
     opened.addEventListener("eval", (event) => {
-      void evaluate((event as MessageEvent<string>).data, live);
+      void evaluate((event as MessageEvent<string>).data, on.live);
     });
     opened.onerror = () => {
       down ??= setTimeout(() => on.state(false), DOWN_MS);

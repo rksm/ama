@@ -8,7 +8,7 @@ import { answerOf } from "../live/answer.ts";
 
 export async function evaluate(token: string, live: () => unknown) {
   const url = `/api/eval/${encodeURIComponent(token)}`;
-  const answer = await answerOf(() => import(url), live());
+  const answer = await answerOf(() => import(url), live);
   // A page that cannot answer leaves the evaluation to its end: the server
   // answers it once the page's stream closes.
   await fetch(url, {
