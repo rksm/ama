@@ -63,6 +63,7 @@ import {
 } from "./files.ts";
 import { openLink } from "./links.ts";
 import type { MachineClient, Target } from "./machine.ts";
+import { startMetaAgent } from "./meta.ts";
 import { answerModels } from "./models.ts";
 import { PageStreams } from "./page-streams.ts";
 import { answerCommands, askProgram, type ProgramAsker } from "./programs.ts";
@@ -227,8 +228,22 @@ export async function startDashboard(options: DashboardOptions) {
   // then reload each page again at each pause.
   if (process.env.NODE_ENV === "production") await pages.read(server.url);
 
+  // The server's live object (LIVE.org, "Evaluation"): ama live eval hands
+  // it to the module that it evaluates (src/live/eval.ts).
   return {
     url: server.url,
+    options,
+    store,
+    closed,
+    machines,
+    refresher,
+    cleaner,
+    server,
+    pages,
+    /** config.yaml's settings now. */
+    get config() {
+      return store.getConfig();
+    },
     /** Stops everything and waits for the files that are being saved. */
     async stop() {
       for (const machine of machines.values()) machine.stop();
@@ -261,6 +276,9 @@ async function machinesKnown(store: Store, ms: number): Promise<void> {
   for (const end = Date.now() + ms; connecting() && Date.now() < end; )
     await Bun.sleep(10);
 }
+
+/** The running server: its parts, and its stop. An evaluated module gets it. */
+export type Dashboard = Awaited<ReturnType<typeof startDashboard>>;
 
 /** How long a refresh with "wait" holds its request at most. */
 export const WAIT_MS = 5 * 60_000;
@@ -394,6 +412,12 @@ export function serve(options: ServeOptions): Server<undefined> {
         errorResponse(404, "Not found"),
       "/api/pages": (req, server) =>
         checkHost(req, server.port, tailnet) ?? Response.json(pages?.list()),
+      // A module that ama live eval sent to a page, and the page's answer.
+      "/api/eval/:token": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        (req.method === "GET" ? undefined : checkAction(req)) ??
+        pages?.evalRoute(req, req.params.token) ??
+        errorResponse(404, "Not found"),
       "/api/settings": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
@@ -469,6 +493,10 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         start(req, server),
+      "/api/meta-agents": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        startMetaAgent(req, server, store, targets, machines),
       "/api/resume-after-restart": (req, server) => {
         const rejected =
           checkHost(req, server.port, tailnet) ?? checkAction(req);

@@ -610,3 +610,86 @@ test("the dashboard starts an agent in a new workspace, after another one or at 
   });
   expect(missing.status).toBe(400);
 }, 60_000);
+
+test("the dashboard starts a meta agent in a worktree at the head of the repo's branch live", async () => {
+  const base = dashboard?.url;
+  if (!base) throw new Error("no dashboard");
+  const startMeta = (id: string) =>
+    fetch(new URL("api/meta-agents", base), {
+      method: "POST",
+      headers: { Origin: base.origin, "Content-Type": "application/json" },
+      body: JSON.stringify({ id, workspaceId: `${id}-workspace` }),
+    });
+  const configure = async (repo: string) => {
+    await Bun.write(
+      CONFIG_FILE,
+      `meta-repo: ${repo}\nprofiles:\n  pi: ${fakeConfigProfile()}\n  meta: ${fakeConfigProfile()}\n`,
+    );
+    await waitFor(
+      () => dashboard?.store.getConfig().metaRepo === repo,
+      "the config with the repo",
+    );
+  };
+  // Scratch repos, with git's settings of their own.
+  const gitEnv = {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_AUTHOR_NAME: "smoke",
+    GIT_AUTHOR_EMAIL: "smoke@check",
+    GIT_COMMITTER_NAME: "smoke",
+    GIT_COMMITTER_EMAIL: "smoke@check",
+  };
+  const git = (dir: string, ...args: string[]) =>
+    Bun.$`git -C ${dir} ${args}`.env(gitEnv).quiet().text();
+  const newRepo = async (name: string) => {
+    const repo = join(session.dir, name);
+    mkdirSync(repo);
+    await git(repo, "init", "--quiet", "--initial-branch=main");
+    await git(repo, "commit", "--quiet", "--allow-empty", "-m", "first");
+    return repo;
+  };
+
+  const none = await startMeta("meta-none");
+  expect(none.status).toBe(400);
+  expect(await none.text()).toContain("names no meta-repo");
+
+  const bare = await newRepo("no-live");
+  await configure(bare);
+  const refused = await startMeta("meta-refused");
+  expect(refused.status).toBe(400);
+  expect(await refused.text()).toContain("no branch live");
+
+  const repo = await newRepo("app");
+  await git(repo, "branch", "live");
+  await git(repo, "commit", "--quiet", "--allow-empty", "-m", "on main only");
+  await configure(repo);
+  const res = await startMeta("meta1");
+  expect(res.status).toBe(200);
+  const { workspace, pane } = (await res.json()) as {
+    workspace: string;
+    pane: string;
+  };
+  const folder = `${repo}.meta-meta1`;
+  await waitFor(
+    () => seen.agents.get(pane)?.record.cwd === folder,
+    "the meta agent in its worktree",
+  );
+  expect(seen.agents.get(pane)?.record.workspaceId).toBe(workspace);
+  expect(seen.workspaces.find((w) => w.id === workspace)?.label).toBe(
+    "meta-meta1",
+  );
+  expect((await git(folder, "rev-parse", "HEAD")).trim()).toBe(
+    (await git(repo, "rev-parse", "live")).trim(),
+  );
+  expect((await git(folder, "branch", "--show-current")).trim()).toBe(
+    "meta-meta1",
+  );
+  // A start sent again starts no second agent.
+  const again = await startMeta("meta1");
+  expect(again.status).toBe(200);
+  expect(await again.json()).toEqual({ workspace, pane });
+  expect(
+    [...seen.agents.values()].filter((a) => a.record.cwd === folder),
+  ).toHaveLength(1);
+}, 60_000);

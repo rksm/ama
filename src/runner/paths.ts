@@ -80,7 +80,8 @@ export function configFile(env: Env): string {
   );
 }
 
-function runtimeDir(env: Env): string {
+/** This machine's runtime folder: the runners' sockets, and the server's eval socket. */
+export function runtimeDir(env: Env): string {
   if (env.AMA_RUNTIME_DIR) return env.AMA_RUNTIME_DIR;
   if (!env.XDG_RUNTIME_DIR) throw new Error("XDG_RUNTIME_DIR is not set");
   return join(env.XDG_RUNTIME_DIR, "ama");

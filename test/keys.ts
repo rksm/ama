@@ -18,6 +18,8 @@ import {
 } from "bun:test";
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { evalCommand, serveEval, serverSocket } from "../src/live/eval.ts";
+import type { OpenPage } from "../src/server/page-streams.ts";
 import type { AgentView } from "../src/server/state.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
@@ -1408,6 +1410,67 @@ test("config.yaml's default-agent puts its button first in the Start dialog, so 
   }
 });
 
+test("with config.yaml's meta-repo, the palette's Start meta agent starts an agent in a worktree of the repo and opens its conversation", async () => {
+  /** Whether the palette lists Start meta agent. */
+  const offered = async () => {
+    await press("M-x");
+    await type("start meta agent");
+    const shown = await js<boolean>(
+      `[...document.querySelectorAll("#palette-list li")].some((li) => li.checkVisibility() && li.textContent.includes("Start meta agent"))`,
+    );
+    await press("C-g");
+    return shown;
+  };
+  expect(await offered()).toBe(false);
+  // A scratch repo with a branch live, and git's settings of its own.
+  const repo = join(session.dir, "app");
+  mkdirSync(repo);
+  const git = (...args: string[]) =>
+    Bun.$`git -C ${repo} ${args}`
+      .env({
+        ...process.env,
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_AUTHOR_NAME: "keys",
+        GIT_AUTHOR_EMAIL: "keys@check",
+        GIT_COMMITTER_NAME: "keys",
+        GIT_COMMITTER_EMAIL: "keys@check",
+      })
+      .quiet();
+  await git("init", "--quiet", "--initial-branch=main");
+  await git("commit", "--quiet", "--allow-empty", "-m", "first");
+  await git("branch", "live");
+  await Bun.write(
+    CONFIG_FILE,
+    `${AGENT_COMMANDS}  meta: ${fakeConfigProfile()}\nmeta-repo: ${repo}\n`,
+  );
+  try {
+    await waitFor(offered, "Start meta agent in the palette");
+    await press("M-x");
+    await type("start meta agent");
+    await press("RET");
+    await waitFor(
+      async () =>
+        (await js<string>("location.pathname")).startsWith("/agents/"),
+      "the meta agent's conversation page",
+      25_000,
+    );
+    const started = decodeURIComponent(
+      (await js<string>("location.pathname")).split("/").at(-1) ?? "",
+    );
+    const agent = (await targetState()).agents.find(
+      (a) => a.record.id === started,
+    );
+    expect(agent?.record.cwd).toBe(`${repo}.meta-${started}`);
+    expect(agent?.record.runner?.profile).toBe("meta");
+    // The other checks expect the four agents.
+    await session.ama(["agent", "close", started]);
+  } finally {
+    await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
+    await load(base);
+  }
+});
+
 test("a and a workspace header's + button start an agent in a new tab, in the folder and with the labels typed in the dialog, and open its conversation", async () => {
   const frontend = "frontend";
   await select(agentKey(pane.idle));
@@ -2273,6 +2336,62 @@ test("a snippet file that does not parse shows in a banner, until it is fixed", 
 });
 
 // Only asks: a confirmed cleanup would prompt the stand-in and call Codex.
+test("ama live eval page/<id> runs a module against the live object of the overview, the conversation page, and the closed page", async () => {
+  if (!dashboard) throw new Error("no dashboard");
+  const port = dashboard.url.port;
+  const stop = await serveEval(
+    serverSocket(process.env, port),
+    dashboard,
+    process.env,
+  );
+  const file = join(session.dir, "page-probe.ts");
+  // A page's module imports nothing but types.
+  await Bun.write(
+    file,
+    "import type { OpenPage } from './nowhere.ts';\nexport default (live: object) => ({ path: location.pathname, names: Object.keys(live) });\n",
+  );
+  try {
+    for (const [path, page, names] of [
+      ["/", "overview", ["view", "settings", "targets"]],
+      [
+        `/agents/local/${pane.idle}`,
+        "conversation",
+        [
+          ...["machine", "pane", "closedId", "subagentId", "session"],
+          ...["agentMessage", "closedEntry", "entries"],
+        ],
+      ],
+      ["/closed", "closed", ["entries", "machines"]],
+    ] as const) {
+      const since = Date.now();
+      await load(new URL(path, base).href);
+      // The newest page of its kind, since the page before may still list.
+      let id = "";
+      await waitFor(async () => {
+        const { open } = (await (
+          await fetch(new URL("api/pages", base))
+        ).json()) as { open: OpenPage[] };
+        id =
+          open.findLast((p) => p.page === page && p.since >= since)?.id ?? "";
+        return id !== "";
+      }, `the open ${page} page`);
+      const lines: string[] = [];
+      const code = await evalCommand(
+        `page/${id}`,
+        file,
+        { unit: "", url: base },
+        process.env,
+        (line) => lines.push(line),
+      );
+      expect(code, lines.join("\n")).toBe(0);
+      expect(JSON.parse(lines.join("\n"))).toEqual({ path, names });
+    }
+  } finally {
+    stop();
+    await load(base);
+  }
+});
+
 test("K asks before it cleans up and closes an agent, and n cancels", async () => {
   await select(agentKey(pane.closable));
   await press("K");

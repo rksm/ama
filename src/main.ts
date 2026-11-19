@@ -5,6 +5,7 @@ import { hostname } from "node:os";
 import { parseArgs } from "node:util";
 import { COMMANDS, runCli, USAGE } from "./cli.ts";
 import { liveCommand } from "./live/commands.ts";
+import { serveEval, serverSocket } from "./live/eval.ts";
 import { machineCommand } from "./runner/commands.ts";
 import {
   dashboardStateDir,
@@ -113,6 +114,13 @@ const dashboard = await startDashboard({
 console.log(
   `ama: ${dashboard.url} (${targets.map((t) => t.label).join(", ")})`,
 );
+// ama live eval's channel. The server runs on without it, such as without
+// a runtime folder.
+try {
+  await serveEval(serverSocket(env, String(port)), dashboard, env);
+} catch (err) {
+  console.error(`ama: no live eval: ${errorMessage(err)}`);
+}
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, async () => {

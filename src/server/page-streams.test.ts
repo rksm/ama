@@ -106,3 +106,84 @@ test("GET /api/code takes only a page's name, and never times out", async () => 
   expect(timeouts).toEqual([0]);
   expect(pages.list().open).toMatchObject([{ page: "closed", code: "c1" }]);
 });
+
+test("an evaluation sends a token on the page's stream, serves the module, and takes the page's answer", async () => {
+  const pages = new PageStreams();
+  const written: string[] = [];
+  const req = new Request("http://127.0.0.1/api/events?page-id=p1");
+  const stream = pages.start("overview", req, (text) => written.push(text));
+  expect(pages.list().open.map((p) => p.id)).toEqual(["p1"]);
+
+  /** Starts an evaluation, and returns its answer and its token. */
+  const start = async (js: string) => {
+    const answer = pages.evaluate("p1", js);
+    const line = written.findLast((t) => t.startsWith("event: eval\n"));
+    const token = line?.match(/^data: (.+)$/m)?.[1] ?? "";
+    written.length = 0;
+    return { answer, token };
+  };
+  const route = (token: string, body?: object) =>
+    pages.evalRoute(
+      new Request(`http://127.0.0.1/api/eval/${token}`, {
+        method: body ? "POST" : "GET",
+        body: body && JSON.stringify(body),
+      }),
+      token,
+    );
+
+  // Two evaluations on one page, answered out of order.
+  const first = await start("export default () => 1;");
+  const second = await start("export default () => 2;");
+  expect(first.token).not.toBe(second.token);
+  const served = await route(first.token);
+  expect(served.headers.get("content-type")).toContain("text/javascript");
+  expect(await served.text()).toBe("export default () => 1;");
+  await route(second.token, { ok: true, result: 2 });
+  await route(first.token, { ok: false, error: "broken" });
+  expect(await first.answer).toEqual({ ok: false, error: "broken" });
+  expect(await second.answer).toEqual({ ok: true, result: 2 });
+  expect((await route(first.token)).status).toBe(404);
+
+  // An answer of another shape counts as none.
+  const odd = await start("export default () => 3;");
+  await route(odd.token, { ok: true });
+  expect(await odd.answer).toEqual({
+    ok: false,
+    error: "the page sent no answer",
+  });
+
+  // A page whose stream closes answers for it.
+  const closing = await start("export default () => 4;");
+  stream.end();
+  expect(await closing.answer).toMatchObject({ ok: false });
+  expect(await pages.evaluate("p1", "")).toMatchObject({
+    error: expect.stringContaining("no open page p1"),
+  });
+});
+
+test("an evaluation goes to the newest stream of a page's ID, and a stream without one gets an ID", async () => {
+  const pages = new PageStreams();
+  const open = (query: string, written: string[]) =>
+    pages.start(
+      "overview",
+      new Request(`http://127.0.0.1/api/events${query}`),
+      (text) => written.push(text),
+    );
+  const old: string[] = [];
+  const reconnected: string[] = [];
+  open("?page-id=p1", old);
+  open("?page-id=p1", reconnected);
+  const answer = pages.evaluate("p1", "");
+  expect(old.some((t) => t.startsWith("event: eval"))).toBe(false);
+  const token = reconnected.join("").match(/^data: (.+)$/m)?.[1] ?? "";
+  await pages.evalRoute(
+    new Request(`http://127.0.0.1/api/eval/${token}`, {
+      method: "POST",
+      body: JSON.stringify({ ok: true, result: "newest" }),
+    }),
+    token,
+  );
+  expect(await answer).toEqual({ ok: true, result: "newest" });
+  open("?page-id=NOT/AN/ID", []);
+  expect(pages.list().open.at(-1)?.id).toMatch(/^[0-9a-f]{8}$/);
+});

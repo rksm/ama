@@ -2684,6 +2684,18 @@ bindKeys(savedKeys("conversation"), savedKeys("palette"));
 
 renderTop();
 
+/** The page's live object, which ama live eval hands to a module. */
+const liveObject = () => ({
+  machine,
+  pane,
+  closedId,
+  subagentId,
+  session,
+  agentMessage,
+  closedEntry,
+  entries,
+});
+
 /**
  * A listed agent's live stream, which resumes after the last event ID. A
  * read-only page has none, and hears of new code on a stream of its own.
@@ -2701,6 +2713,7 @@ const live = readOnly
         }
         renderHeader();
       },
+      live: liveObject,
     });
 if (live) {
   renderHeader();
@@ -2714,6 +2727,7 @@ function hearNewCode(): void {
   openStream("/api/code?page=conversation", {
     message: () => {},
     state: () => {},
+    live: liveObject,
   });
 }
 // A subagent's page needs the agent's list for its header. A live agent's

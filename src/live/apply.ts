@@ -28,7 +28,10 @@ export interface Service {
 }
 
 /** One line of code/log.jsonl. */
-export interface LogEntry {
+export type LogEntry = ApplyEntry | EvalEntry;
+
+/** An apply or an undo. */
+export interface ApplyEntry {
   at: number;
   kind: "apply" | "undo";
   /** The live branch's head before. */
@@ -37,6 +40,20 @@ export interface LogEntry {
   to: string;
   /** live: it went live. The others name the step that stopped it. */
   result: "live" | "gate" | "health";
+  detail: string;
+}
+
+/** An evaluation of ama live eval (eval.ts). */
+export interface EvalEntry {
+  at: number;
+  kind: "eval";
+  /** The component that ran the module, such as server. */
+  component: string;
+  /** The module's path, and its text as it ran. */
+  file: string;
+  source: string;
+  result: "ok" | "error";
+  /** The result as JSON, or the error, cut at 10,000 characters. */
   detail: string;
 }
 
@@ -76,7 +93,9 @@ export async function undo(
 ): Promise<number> {
   const release = await lock(env, say);
   try {
-    const last = (await readLog(env)).findLast((e) => e.result === "live");
+    const last = (await readLog(env)).findLast(
+      (e): e is ApplyEntry => e.kind !== "eval" && e.result === "live",
+    );
     if (!last) throw new LiveError("no apply went live yet");
     if (last.from === last.to) {
       throw new LiveError(`the last apply brought no commit: ${last.to}`);
@@ -124,7 +143,7 @@ async function applyLocked(
   service: Service,
   env: Env,
   say: (line: string) => void,
-  kind: LogEntry["kind"],
+  kind: ApplyEntry["kind"],
 ): Promise<number> {
   await checkWorktree(dir, env);
   const live = await liveHead(dir, env);
@@ -218,7 +237,7 @@ async function checkWorktree(dir: string, env: Env): Promise<void> {
 }
 
 /** The head of the branch live, which an apply needs. */
-async function liveHead(dir: string, env: Env): Promise<string> {
+export async function liveHead(dir: string, env: Env): Promise<string> {
   const head = await tryRun(
     ["git", "rev-parse", "--verify", "--quiet", "refs/heads/live^{commit}"],
     dir,
@@ -317,7 +336,9 @@ async function lock(
   return () => holder.stdin.end();
 }
 
-async function log(env: Env, entry: LogEntry): Promise<void> {
+export async function log(env: Env, entry: LogEntry): Promise<void> {
+  // An evaluation can come before the first apply made the folder.
+  await mkdir(codeDir(env), { recursive: true });
   await appendFile(join(codeDir(env), LOG), `${JSON.stringify(entry)}\n`);
 }
 

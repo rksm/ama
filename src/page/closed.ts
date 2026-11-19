@@ -580,4 +580,8 @@ async function restore(): Promise<void> {
   await restoreDialog();
 }
 // The page has no stream of its own, so it hears of new code on this one.
-openStream("/api/code?page=closed", { message: () => {}, state: () => {} });
+openStream("/api/code?page=closed", {
+  message: () => {},
+  state: () => {},
+  live: () => ({ entries, machines }),
+});

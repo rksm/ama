@@ -15,8 +15,17 @@
 // lists the pages whose stream is open, each with its commit: the server's
 // own when the page runs the script that the server serves, and none for a
 // page that runs older code until its next pause.
+//
+// Each page names an ID of its own in its streams' query, `page-id`, which
+// ama live eval page/<id> names: it stays across a stream's reconnect, and
+// a page that loads again makes a new one. The server sends the page the
+// event "eval" with a token, and serves the module's JavaScript at
+// /api/eval/<token> until the page posts its answer there, for EVAL_MS at
+// most (src/page/eval.ts). Only a module that ama live eval sent has a
+// token.
 
 import type { Server } from "bun";
+import type { EvalAnswer } from "../live/answer.ts";
 import { runningCode } from "../live/code.ts";
 
 /** The pages, by the stream that each one opens. */
@@ -34,6 +43,8 @@ export interface PageCode {
 
 /** An open page, as GET /api/pages lists it. */
 export interface OpenPage {
+  /** The page's ID for ama live eval, while its stream stays open. */
+  id: string;
   page: PageName;
   /** The hash of the script that the page runs, as the page names it, or null. */
   code: string | null;
@@ -50,6 +61,9 @@ const PATHS: Record<PageName, string> = {
   closed: "/closed",
 };
 
+/** How long an evaluation waits for the page's answer. */
+const EVAL_MS = 60_000;
+
 /** The first line of every page stream. */
 export const RETRY = "retry: 300\n\n";
 
@@ -60,7 +74,12 @@ export class PageStreams {
   > | null>();
   /** What `code` resolved to, or null before. */
   private served: Record<PageName, PageCode> | null = null;
-  private readonly open = new Set<Omit<OpenPage, "commit">>();
+  private readonly open = new Set<OpenEntry>();
+  /** The evaluations that wait for a page's answer, by token. */
+  private readonly evals = new Map<
+    string,
+    { js: string; entry: OpenEntry; answer: (answer: EvalAnswer) => void }
+  >();
 
   /** Reads the pages from the server at `origin`. Streams wait for it. */
   async read(origin: URL | string): Promise<void> {
@@ -89,10 +108,12 @@ export class PageStreams {
     req: Request,
     write: (text: string) => void,
   ): { end: () => void } {
-    const entry = {
+    const entry: OpenEntry = {
+      id: pageId(req),
       page,
       code: new URL(req.url).searchParams.get("code"),
       since: Date.now(),
+      write,
     };
     this.open.add(entry);
     write(RETRY);
@@ -100,13 +121,86 @@ export class PageStreams {
       if (code && this.open.has(entry))
         write(`event: code\ndata: ${JSON.stringify(code[page])}\n\n`);
     });
-    return { end: () => this.open.delete(entry) };
+    return {
+      end: () => {
+        this.open.delete(entry);
+        for (const { entry: page, answer } of this.evals.values()) {
+          if (page === entry)
+            answer({
+              ok: false,
+              error: "the page's stream closed before it answered",
+            });
+        }
+      },
+    };
+  }
+
+  /**
+   * Has the open page run the module's JavaScript, and returns its answer.
+   * The page answers once it ran the module, or the server for it once the
+   * page closed.
+   */
+  async evaluate(id: string, js: string): Promise<EvalAnswer> {
+    // A page's stream that reconnected may list twice for a moment.
+    const entry = [...this.open].findLast((e) => e.id === id);
+    if (!entry) {
+      return {
+        ok: false,
+        error: `no open page ${id}; ama live status lists them`,
+      };
+    }
+    const token = crypto.randomUUID();
+    const { promise, resolve } = Promise.withResolvers<EvalAnswer>();
+    this.evals.set(token, { js, entry, answer: resolve });
+    entry.write(`event: eval\ndata: ${token}\n\n`);
+    // A page that runs code from before the evaluation, or a module that
+    // never settles, never answers.
+    const timer = setTimeout(
+      () =>
+        resolve({
+          ok: false,
+          error: `the page did not answer within ${EVAL_MS / 1000} s`,
+        }),
+      EVAL_MS,
+    );
+    try {
+      return await promise;
+    } finally {
+      clearTimeout(timer);
+      this.evals.delete(token);
+    }
+  }
+
+  /**
+   * /api/eval/<token>: GET serves the module of a waiting evaluation, and
+   * POST takes the page's answer. The caller has checked the request.
+   */
+  async evalRoute(req: Request, token: string): Promise<Response> {
+    const waiting = this.evals.get(token);
+    if (!waiting) return new Response("no such evaluation", { status: 404 });
+    if (req.method === "GET") {
+      return new Response(waiting.js, {
+        headers: {
+          "Content-Type": "text/javascript; charset=utf-8",
+          "Cache-Control": "no-store",
+        },
+      });
+    }
+    const answer = await req.json().catch(() => null);
+    waiting.answer(
+      answer?.ok === true && "result" in answer
+        ? { ok: true, result: answer.result }
+        : answer?.ok === false && typeof answer.error === "string"
+          ? { ok: false, error: answer.error }
+          : { ok: false, error: "the page sent no answer" },
+    );
+    return new Response(null, { status: 204 });
   }
 
   /** GET /api/pages: the code that the server serves, and the open pages. */
   list(): { served: Record<PageName, PageCode> | null; open: OpenPage[] } {
     const { served } = this;
-    const open = [...this.open].map((entry) => ({
+    const open = [...this.open].map(({ write, ...entry }) => ({
       ...entry,
       commit:
         entry.code !== null && entry.code === served?.[entry.page].script
@@ -154,6 +248,17 @@ export class PageStreams {
     });
   }
 }
+
+/** The ID that the page names in its stream's query, or else a new one. */
+function pageId(req: Request): string {
+  const id = new URL(req.url).searchParams.get("page-id");
+  return id && /^[a-z0-9-]{1,36}$/.test(id)
+    ? id
+    : crypto.randomUUID().slice(0, 8);
+}
+
+/** An open page, with the writer of its stream. */
+type OpenEntry = Omit<OpenPage, "commit"> & { write: (text: string) => void };
 
 /** Reads a page as a browser does, and hashes its script and its stylesheet. */
 async function readPage(url: URL): Promise<PageCode> {

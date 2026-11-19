@@ -12,7 +12,7 @@
 
 import { readFileSync, unwatchFile, watchFile } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, isAbsolute, resolve } from "node:path";
 import {
   DEFAULT_REPLY,
   HARNESSES,
@@ -188,6 +188,11 @@ export interface Config {
   profiles: Record<string, ProfileConfig>;
   /** Whether the dashboard resumes the agents that a reboot closed, once per boot. */
   resumeAfterRestart: boolean;
+  /**
+   * The app's own git repo, in which a meta agent gets a worktree, or null
+   * for no meta agents (see src/server/meta.ts).
+   */
+  metaRepo: string | null;
 }
 
 /** The defaults. The repo's config.yaml says the same, and a unit test checks that. */
@@ -219,6 +224,7 @@ export const DEFAULT_CONFIG: Config = {
   machines: [],
   profiles: DEFAULT_PROFILES,
   resumeAfterRestart: false,
+  metaRepo: null,
 };
 
 /** Reads the text of config.yaml over the defaults. Throws an error that names each problem. */
@@ -311,6 +317,15 @@ export function parseConfig(text: string): Config {
     } else if (key === "resume-after-restart") {
       if (typeof value === "boolean") config.resumeAfterRestart = value;
       else problems.push("resume-after-restart must be true or false");
+    } else if (key === "meta-repo") {
+      // resolve drops a trailing slash, which would put the worktrees
+      // inside the repo.
+      if (value === null || (typeof value === "string" && isAbsolute(value)))
+        config.metaRepo = value && resolve(value);
+      else
+        problems.push(
+          `meta-repo must be the absolute path of the app's repo, or null, not ${JSON.stringify(value)}`,
+        );
     } else {
       problems.push(`unknown key ${JSON.stringify(key)}`);
     }
@@ -322,6 +337,10 @@ export function parseConfig(text: string): Config {
   )
     problems.push(
       `default-agent must name a profile: ${Object.keys(config.profiles).join(", ")}, not ${JSON.stringify(config.defaultAgent)}`,
+    );
+  if (config.metaRepo !== null && !Object.hasOwn(config.profiles, "meta"))
+    problems.push(
+      "meta-repo needs a profile meta, such as profiles: {meta: {harness: claude}}",
     );
   if (problems.length) throw new Error(problems.join("; "));
   return config;
