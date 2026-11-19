@@ -40,7 +40,7 @@ test("merge puts live into main with a merge commit and pushes main, but not liv
   await commit("two");
 
   // Only the worktree of main merges.
-  expect(merge(repo, env)).rejects.toThrow(LiveError);
+  await expect(merge(repo, env)).rejects.toThrow(LiveError);
   await git(repo, ["switch", "--quiet", "main"], env);
   const merged = await merge(repo, env);
   expect(merged).not.toBeNull();
@@ -57,8 +57,23 @@ test("merge puts live into main with a merge commit and pushes main, but not liv
   expect(await merge(repo, env)).toBeNull();
 });
 
+test("a merge whose push failed pushes main the next time", async () => {
+  await git(repo, ["switch", "--quiet", "live"], env);
+  await commit("three");
+  await git(repo, ["switch", "--quiet", "main"], env);
+  await git(repo, ["remote", "set-url", "origin", join(root, "gone.git")], env);
+  await expect(merge(repo, env)).rejects.toThrow("push");
+  await git(repo, ["remote", "set-url", "origin", origin], env);
+  expect(await merge(repo, env)).toBeNull();
+  expect(await git(origin, ["rev-parse", "main"], env)).toBe(
+    await git(repo, ["rev-parse", "main"], env),
+  );
+});
+
 test("merge refuses a worktree of main with changes", async () => {
   await writeFile(join(repo, "base"), "changed\n");
-  expect(merge(repo, env)).rejects.toThrow("changes that no commit holds");
+  await expect(merge(repo, env)).rejects.toThrow(
+    "changes that no commit holds",
+  );
   await git(repo, ["checkout", "--", "base"], env);
 });

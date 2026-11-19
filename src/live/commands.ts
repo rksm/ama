@@ -77,7 +77,7 @@ export async function liveCommand(args: string[], env: Env): Promise<number> {
         say(
           commit
             ? `merged live into main as ${short(commit)}, and pushed main`
-            : "main has live already",
+            : "main has live already; pushed main",
         );
         return 0;
       }
@@ -127,6 +127,11 @@ async function status(
     `live      ${current ? short(current) : "none: the package's build runs"}`,
   );
   say(`last-good ${lastGood ? short(lastGood) : "none"}`);
+  if (current !== lastGood) {
+    say(
+      "An apply ended before its health check, so no check passed on the live commit. An apply of live's head checks it.",
+    );
+  }
   let server: string;
   try {
     const res = await fetch(new URL("/api/state", service.url), {

@@ -81,8 +81,13 @@ export async function undo(
     if (last.from === last.to) {
       throw new LiveError(`the last apply brought no commit: ${last.to}`);
     }
-    await checkClean(dir, env);
+    await checkWorktree(dir, env);
     const live = await liveHead(dir, env);
+    if (last.to !== live) {
+      throw new LiveError(
+        `the log's last apply brought ${short(last.to)}, but live is at ${short(live)}`,
+      );
+    }
     if ((await git(dir, ["rev-list", `${live}..HEAD`], env)).trim()) {
       throw new LiveError(
         "this worktree holds commits that live lacks; undo in a worktree at live's head, such as after git switch --detach live",
@@ -121,7 +126,7 @@ async function applyLocked(
   say: (line: string) => void,
   kind: LogEntry["kind"],
 ): Promise<number> {
-  await checkClean(dir, env);
+  await checkWorktree(dir, env);
   const live = await liveHead(dir, env);
   const rebase = await tryRun(["git", "rebase", "--quiet", live], dir, env);
   if (rebase.code !== 0) {
@@ -136,7 +141,14 @@ async function applyLocked(
     );
   }
   const commit = (await git(dir, ["rev-parse", "HEAD"], env)).trim();
-  if (commit === live && readPointer(env, "current") === commit) {
+  const lastGood = readPointer(env, "last-good");
+  // An apply that died after it moved current left a commit that no health
+  // check passed. An apply of live's head then checks it again.
+  if (
+    commit === live &&
+    readPointer(env, "current") === commit &&
+    lastGood === commit
+  ) {
     say(`${short(commit)} is live already`);
     return 0;
   }
@@ -150,13 +162,21 @@ async function applyLocked(
     say(`${failed.step} failed, so nothing changed`);
     return 1;
   }
+  // The gate checked the files on disk, and the snapshot takes the commit.
+  await checkWorktree(dir, env);
+  if ((await git(dir, ["rev-parse", "HEAD"], env)).trim() !== commit) {
+    throw new LiveError("HEAD moved during the gate, so nothing changed");
+  }
 
-  await snapshot(dir, commit, env);
-  const lastGood = readPointer(env, "last-good");
-  await movePointer(env, "current", commit);
+  await snapshot(dir, commit, env).catch((err: Error) => {
+    throw new LiveError(
+      `the snapshot failed, so nothing changed: ${err.message}`,
+    );
+  });
   say(`the server restarts on ${short(commit)}`);
   const problem =
-    (await restart(service, env)) ?? (await health(service, commit, env));
+    (await restart(service, commit, env)) ??
+    (await health(service, commit, env));
   if (problem === null) {
     await git(dir, ["update-ref", "refs/heads/live", commit, live], env);
     await movePointer(env, "last-good", commit);
@@ -165,9 +185,9 @@ async function applyLocked(
     return 0;
   }
 
-  await movePointer(env, "current", lastGood);
   const back =
-    (await restart(service, env)) ?? (await health(service, lastGood, env));
+    (await restart(service, lastGood, env)) ??
+    (await health(service, lastGood, env));
   await log(env, { ...entry, result: "health", detail: problem });
   say(`the health check failed: ${problem}`);
   say(
@@ -178,8 +198,18 @@ async function applyLocked(
   return 1;
 }
 
-/** Refuses a worktree with changes that no commit holds: only a commit goes live. */
-async function checkClean(dir: string, env: Env): Promise<void> {
+/**
+ * Refuses the worktrees of main and live, which change only by the merge
+ * and by an apply, and a worktree with changes that no commit holds: only a
+ * commit goes live.
+ */
+async function checkWorktree(dir: string, env: Env): Promise<void> {
+  const branch = (await git(dir, ["branch", "--show-current"], env)).trim();
+  if (branch === "main" || branch === "live") {
+    throw new LiveError(
+      `an apply takes the commits of a branch of its own or a detached HEAD, not of ${branch}`,
+    );
+  }
   if ((await git(dir, ["status", "--porcelain"], env)).trim()) {
     throw new LiveError(
       "the worktree has changes that no commit holds; commit them or put them away first",
@@ -202,13 +232,22 @@ async function liveHead(dir: string, env: Env): Promise<string> {
   return head.stdout.trim();
 }
 
-/** Restarts the server's unit. Returns what failed, or null. */
-async function restart(service: Service, env: Env): Promise<string | null> {
-  const result = await tryRun(
-    ["systemctl", "--user", "restart", service.unit],
-    "/",
-    env,
-  );
+/**
+ * Moves current to the commit, and restarts the server's unit on it.
+ * Returns what failed, or null.
+ */
+async function restart(
+  service: Service,
+  commit: string | null,
+  env: Env,
+): Promise<string | null> {
+  await movePointer(env, "current", commit);
+  // lessismore: the old run's ExecStopPost sees the new current, so an old
+  // server whose stop fails turns current back, and the apply fails, safely.
+  // A stop and a start would avoid it, but a stop unloads a transient unit,
+  // such as the check's service. Revisit when that case shows up.
+  const command = ["systemctl", "--user", "restart", service.unit];
+  const result = await tryRun(command, "/", env);
   return result.code === 0
     ? null
     : `systemctl could not restart ${service.unit}: ${result.stderr.trim()}`;

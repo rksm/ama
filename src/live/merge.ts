@@ -8,7 +8,7 @@ import { git, tryRun } from "./code.ts";
 
 /**
  * Merges live into main in `dir`, a clean worktree on main, and pushes main
- * to its remote. Returns the merge commit, or null when main has live
+ * to its remote. Returns the merge commit, or null when main had live
  * already.
  */
 export async function merge(dir: string, env: Env): Promise<string | null> {
@@ -28,22 +28,26 @@ export async function merge(dir: string, env: Env): Promise<string | null> {
     dir,
     env,
   );
-  if (merged.code === 0) return null;
-  const result = await tryRun(
-    ["git", "merge", "--no-ff", "--no-edit", "--quiet", "live"],
-    dir,
-    env,
-  );
-  if (result.code !== 0) {
-    await tryRun(["git", "merge", "--abort"], dir, env);
-    throw new LiveError(
-      `the merge of live into main conflicts: ${(result.stdout + result.stderr).trim()}`,
+  if (merged.code !== 0) {
+    const result = await tryRun(
+      ["git", "merge", "--no-ff", "--no-edit", "--quiet", "live"],
+      dir,
+      env,
     );
+    if (result.code !== 0) {
+      await tryRun(["git", "merge", "--abort"], dir, env);
+      throw new LiveError(
+        `the merge of live into main conflicts: ${(result.stdout + result.stderr).trim()}`,
+      );
+    }
   }
+  // Also with nothing to merge: an earlier push may have failed.
   const remote =
     (
       await tryRun(["git", "config", "branch.main.remote"], dir, env)
     ).stdout.trim() || "origin";
   await git(dir, ["push", "--quiet", remote, "main"], env);
-  return (await git(dir, ["rev-parse", "HEAD"], env)).trim();
+  return merged.code === 0
+    ? null
+    : (await git(dir, ["rev-parse", "HEAD"], env)).trim();
 }
