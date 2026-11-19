@@ -428,26 +428,26 @@ Phase L0 comes first. Then the phases run in the order of their numbers, since R
 
 ** Phase L2: the server [0/3]
 
-*** TODO L2.1 The pages across a restart [0/3]
+*** DOING L2.1 The pages across a restart [0/3]
 - Needs: L1.4
-- Who:
+- Who: Claude worker cl-pages-restart, 2026-11-19, on the branch ~pages-restart~
 - Result:
 - Features: L5
 - [ ] The overview and the conversation page open a new stream when the old one closed, also after a 502.
 - [ ] The streams name a short retry time, and "server down" shows only after about 3 s.
 - [ ] A key check restarts the server under a page, behind a proxy that answers 502 in the gap.
 
-*** TODO L2.2 Actions across a restart [0/2]
+*** DOING L2.2 Actions across a restart [0/2]
 - Needs: L2.1
-- Who:
+- Who: Claude worker cl-pages-restart, 2026-11-19, on the branch ~pages-restart~
 - Result:
 - Features: L6
 - [ ] An action that fails with a network error, a 502, or a 503 goes out again with the same ID.
 - [ ] A prompt that the page sends during a restart arrives once.
 
-*** TODO L2.3 The state across a restart [0/3]
+*** DOING L2.3 The state across a restart [0/3]
 - Needs: L1.4
-- Who:
+- Who: Claude worker cl-pages-restart, 2026-11-19, on the branch ~pages-restart~
 - Result:
 - [ ] The store saves the "auto" switch.
 - [ ] The store saves the pending close-and-cleanups, and the cleaner arms them at the start.
@@ -455,16 +455,16 @@ Phase L0 comes first. Then the phases run in the order of their numbers, since R
 
 ** Phase L3: the pages [0/4]
 
-*** TODO L3.1 A page knows that its code changed [0/2]
+*** DOING L3.1 A page knows that its code changed [0/2]
 - Needs: L2.1
-- Who:
+- Who: Claude worker cl-pages-restart, 2026-11-19, on the branch ~pages-restart~
 - Result:
 - [ ] The server names the hash of each page's script and stylesheet in a stream's first message.
 - [ ] A page compares them with its own and reports its commit to the server, for ~ama live status~.
 
-*** TODO L3.2 The snapshot and the restore [0/4]
+*** DOING L3.2 The snapshot and the restore [0/4]
 - Needs: L3.1
-- Who:
+- Who: Claude worker cl-pages-restart, 2026-11-19, on the branch ~pages-restart~
 - Result:
 - Features: L7
 - [ ] One module saves and restores the snapshot, with a version.
@@ -472,16 +472,16 @@ Phase L0 comes first. Then the phases run in the order of their numbers, since R
 - [ ] The conversation page also restores the loaded older pages, the entry at the top, the open runs and folds, and the block editor's text.
 - [ ] The closed page restores the loaded older pages.
 
-*** TODO L3.3 The pause [0/2]
+*** DOING L3.3 The pause [0/2]
 - Needs: L3.2
-- Who:
+- Who: Claude worker cl-pages-restart, 2026-11-19, on the branch ~pages-restart~
 - Result:
 - [ ] A page reloads only after a moment without a key and with no send in flight.
 - [ ] Key checks apply a commit while the check types a draft, while a dialog is open, and during a send.
 
-*** TODO L3.4 CSS without a reload [0/1]
+*** DOING L3.4 CSS without a reload [0/1]
 - Needs: L3.1, L0.6
-- Who:
+- Who: Claude worker cl-pages-restart, 2026-11-19, on the branch ~pages-restart~
 - Result:
 - Features: L8
 - [ ] A commit that changes only CSS swaps the stylesheet's address, and the page does not reload.
