@@ -2,7 +2,7 @@
 // (fixtures/pi/), which replay-harness.ts plays back, so no test starts Pi.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Adapter, AdapterEvent, AdapterOptions } from "./adapter.ts";
@@ -603,3 +603,70 @@ function conversation(value: string) {
 function out(msg: Record<string, unknown>) {
   return { dir: "out", msg: { type: "response", success: true, ...msg } };
 }
+
+test("an attach asks Pi's state, and answers a dialog of the record", async () => {
+  // requests up to the tool's dialog. Then the next logic's get_state, with
+  // the answer of the start but streaming, as Pi 1.5.2 says during a run
+  // (E-pi, F6), and the rest of the run.
+  const all = (await readFile(fixture("requests"), "utf8")).trim().split("\n");
+  const line = (n: number) => JSON.parse(all[n - 1] as string);
+  const state = line(2);
+  const attach = [
+    { dir: "in", msg: { id: "a", type: "get_state" } },
+    {
+      dir: "out",
+      msg: {
+        ...state.msg,
+        id: "a",
+        data: { ...state.msg.data, isStreaming: true },
+      },
+    },
+    { dir: "in", msg: { id: "b", type: "get_session_stats" } },
+    { dir: "out", msg: { ...line(4).msg, id: "b" } },
+  ].map((l) => JSON.stringify(l));
+  const file = join(root, "attach.jsonl");
+  await writeFile(
+    file,
+    [
+      ...all.slice(0, 4),
+      ...all.slice(20, 32),
+      ...attach,
+      ...all.slice(32, 45),
+    ].join("\n"),
+  );
+  const holder = holderHere();
+  const first = await start(file, { spawn: holder.link().spawn });
+  await first.next("activity");
+  await first.adapter.prompt({
+    text: "Call the ask_test tool once.",
+    images: [],
+  });
+  const asked = (await first.next("request")).request;
+  // The first logic dies with the dialog open.
+  holder.detach();
+
+  const link = holder.link();
+  let held = link.held;
+  const second = await start(file, {
+    spawn: (spec) => {
+      const taken = held?.process;
+      held = null;
+      return taken ?? link.spawn(spec);
+    },
+    attach: { requests: [asked], working: true },
+  });
+  expect(await second.next("state")).toEqual({
+    type: "state",
+    working: true,
+    requests: [asked.harnessId],
+  });
+  // No conversation and no idle, which the record has, but the settings
+  // that Pi runs with.
+  expect(second.events.map((e) => e.type)).toEqual(["settings", "state"]);
+  await second.adapter.answer(asked.harnessId, [{ picks: [1], text: "" }]);
+  await second.next("turn-end");
+  expect(second.logs.join("\n")).toContain(
+    `"type":"extension_ui_response","id":"${asked.harnessId}","value":"blue"`,
+  );
+  await second.adapter.stop();
+});

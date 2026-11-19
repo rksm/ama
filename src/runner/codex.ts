@@ -554,8 +554,10 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
       type: "state",
       working: active,
       requests: [
-        ...requests.keys(),
-        ...(waits ? attach.requests.map((r) => r.harnessId) : []),
+        ...new Set([
+          ...requests.keys(),
+          ...(waits ? attach.requests.map((r) => r.harnessId) : []),
+        ]),
       ],
     });
   }

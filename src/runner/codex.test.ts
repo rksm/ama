@@ -2,6 +2,7 @@
 // (Codex 0.169.1), which codex-replay.ts plays back. No test runs Codex.
 
 import { expect, test } from "bun:test";
+import { readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AdapterEvent, AdapterOptions } from "./adapter.ts";
@@ -24,7 +25,10 @@ async function replay(
     dir: tmpdir(),
     args: [
       REPLAY,
-      new URL(`fixtures/codex/${recording}.jsonl`, import.meta.url).pathname,
+      recording.startsWith("/")
+        ? recording
+        : new URL(`fixtures/codex/${recording}.jsonl`, import.meta.url)
+            .pathname,
     ],
     cwd: tmpdir(),
     env: { HOME: tmpdir(), CODEX_HOME: "/codex-home" },
@@ -810,4 +814,99 @@ test("a rewind of a thread from before Codex 0.147 is refused with a note", asyn
   expect(events).toContainEqual({ type: "note", text });
   expect(sent().map((m) => m.method)).not.toContain("thread/revert");
   await adapter.stop();
+});
+
+test("an attach skips initialize, and answers an approval that thread/resume sends again", async () => {
+  // command-approval up to its first approval. Then the next logic's
+  // resume, whose answer is the thread's start answer with the status of a
+  // thread that waits on an approval, the approval again under its ID, as
+  // Codex 0.170.0 sent it (E-codex, F5), and the rest of the turn.
+  const fixture = new URL(
+    "fixtures/codex/command-approval.jsonl",
+    import.meta.url,
+  );
+  const all = (await readFile(fixture, "utf8")).trim().split("\n");
+  const line = (n: number) => JSON.parse(all[n - 1] as string);
+  const started = line(6).msg.result;
+  const thread = started.thread.id;
+  const turn = line(11).msg.result.turn.id;
+  const waiting = { type: "active", activeFlags: ["waitingOnApproval"] };
+  const attach = [
+    { dir: "in", msg: { id: "r", method: "thread/resume" } },
+    {
+      dir: "out",
+      msg: {
+        id: "r",
+        result: { ...started, thread: { ...started.thread, status: waiting } },
+      },
+    },
+    line(37),
+    { dir: "in", msg: { id: "t", method: "thread/turns/list" } },
+    {
+      dir: "out",
+      msg: { id: "t", result: { data: [{ id: turn, status: "inProgress" }] } },
+    },
+  ].map((l) => JSON.stringify(l));
+  const file = join(tmpdir(), `codex-attach-${crypto.randomUUID()}.jsonl`);
+  await writeFile(
+    file,
+    [...all.slice(0, 37), ...attach, ...all.slice(37, 51)].join("\n"),
+  );
+
+  const holder = holderHere();
+  const first = await replay(file, {
+    spawn: holder.link().spawn,
+    permissionMode: "read-only",
+  });
+  await first.adapter.prompt({ text: "Run `touch a.txt`.", images: [] });
+  const [asked] = requestsOf(
+    await first.until((e) => e.type === "request").then(() => first.events),
+  );
+  // The first logic dies with the approval open.
+  holder.detach();
+
+  const link = holder.link();
+  let held = link.held;
+  const second = await replay(file, {
+    spawn: (spec) => {
+      const taken = held?.process;
+      held = null;
+      return taken ?? link.spawn(spec);
+    },
+    attach: { requests: asked ? [asked] : [], working: true },
+    from: {
+      conversation: {
+        source: "ama:codex",
+        agent: "codex",
+        kind: "id",
+        value: thread,
+        configDir: "/codex-home",
+      },
+      fork: false,
+    },
+    permissionMode: "read-only",
+  });
+  const [resume, list] = second.sent().slice(-2);
+  expect(resume).toMatchObject({
+    method: "thread/resume",
+    params: { threadId: thread, excludeTurns: true },
+  });
+  // The IDs of the two logics differ.
+  expect(resume.id.split("-")[0]).not.toBe(first.sent()[0].id.split("-")[0]);
+  expect(list).toMatchObject({
+    method: "thread/turns/list",
+    params: { threadId: thread, limit: 1 },
+  });
+  expect(second.events.find((e) => e.type === "state")).toEqual({
+    type: "state",
+    working: true,
+    requests: ["0"],
+  });
+  expect(requestsOf(second.events).map((r) => r.harnessId)).toEqual(["0"]);
+  await second.adapter.answer("0", [{ picks: [0], text: "" }]);
+  await second.until((e) => e.type === "turn-end");
+  expect(second.sent().at(-1)).toEqual({
+    id: 0,
+    result: { decision: "accept" },
+  });
 });
