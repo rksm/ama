@@ -23,7 +23,7 @@ emacs -Q --batch LIVE.org --eval '(progn (org-mode) (org-update-statistics-cooki
 
 * Where it stands
 
-The work began on 2026-11-19. Robert told the orchestrator to delegate it to workers, each on a branch and in a worktree of its own, and each with a review of its part at the end. The orchestrator merges the branches into ~main~ and keeps the steps below. Five research reports in =docs/live/= hold the facts, and Robert made the decisions in three question rounds on that day. The first steps are in [[*Phase L0: before the live work]].
+Since 2026-11-19 the app on storm runs the live commit: the service starts from the snapshot that =code/current= names, and every change reaches it through ~ama live apply~. The server's restart, the pages' reload, the runner's holder, the evaluation, and the meta agent's start are built and merged. Robert's three agents from before the holder need one Restart each to get one. Workers built the parts on branches of their own, each with a review at its end, and an orchestrator merged them and keeps the steps below. The research reports in =docs/live/= hold the facts. What is left: a week of real use (L4.5), and a meta agent that changes the app (L5.3).
 
 * Goal
 
@@ -340,7 +340,7 @@ Several meta agents work side by side. The apply's lock puts their commits in an
 
 The first version changes storm only. agent-1 and tuxedo get ~main~ through the Nix package, as today. Their runners keep today's shape until a deploy brings them the holder. [[*Phase L6: other machines]] brings a commit to them. The dashboard then sends the snapshot over the SSH prefix that it already has, and each machine's pointer follows.
 
-* Steps [21/26]
+* Steps [23/26]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -394,7 +394,7 @@ Phase L0 comes first. Then the phases run in the order of their numbers, since R
 - [X] A page swaps its stylesheet's address after a CSS change, in production mode.
 - [X] A page's stream across a restart behind a reverse proxy that answers 502, as ~tailscale serve~ does.
 
-** Phase L1: the base [3/5]
+** Phase L1: the base [5/5]
 
 *** DONE L1.1 Snapshots, the pointer, and the launcher [4/4]
 - Needs: L0.2
@@ -424,22 +424,22 @@ Phase L0 comes first. Then the phases run in the order of their numbers, since R
 - [X] Two applies at once: the second waits, and rebases onto the first.
 - [X] A check with a test service and a session of fake agents: a good commit, a commit that fails the gate, and a commit that fails its health check.
 
-*** DOING L1.4 The service runs the live commit [2/3]
+*** DONE L1.4 The service runs the live commit [3/3]
 - Needs: L1.3
 - Who: Claude worker cl-live-base, 2026-11-19, on the branch ~live-base~ (the first and the third box)
-- Result: First and third box: 50004b2, merged with 20e6ccd. The package installs the launcher, and the module sets ~NODE_ENV=production~, ~Restart=on-failure~, the ~ExecStopPost~ script =nix/rollback.sh=, and ~StartLimitIntervalSec=0~. A throwaway unit ran =last-good= after a kill and after a commit that crashes at its start. The switch on storm waits for Robert.
+- Result: First and third box: 50004b2, merged with 20e6ccd. The package installs the launcher, and the module sets ~NODE_ENV=production~, ~Restart=on-failure~, the ~ExecStopPost~ script =nix/rollback.sh=, and ~StartLimitIntervalSec=0~. A throwaway unit ran =last-good= after a kill and after a commit that crashes at its start. The switch on storm waits for Robert. Second box: Robert said to deploy on 2026-11-19. The line ~focus-hook~ left his config, and copies of the config and of =summaries.json= are in =~/.local/state/all-my-agents/backup-2026-11-19/=. ~just deploy~ switched storm to 480096e, with 8f631b8 in =/etc/nixos=. The service runs the launcher, and after the first apply Bun on the snapshot. His three agents ran on through both restarts, and ~ama live status~ names them without a holder.
 - [X] =nix/package.nix=: Bun, the launcher, and the package's own build. =nix/module.nix=: the launcher, ~NODE_ENV=production~, ~Restart=on-failure~, and the ~ExecStopPost~ script.
-- [ ] Robert says when storm gets it. One NixOS switch. Before it, take the line ~focus-hook~ out of =~/configs/all-my-agents/config.linux.yaml=, which the code without Herdr refuses, and copy =closed.json=, which an older build cannot read back. After it, each open page needs a reload.
+- [X] Robert says when storm gets it. One NixOS switch. Before it, take the line ~focus-hook~ out of =~/configs/all-my-agents/config.linux.yaml=, which the code without Herdr refuses, and copy =closed.json=, which an older build cannot read back. After it, each open page needs a reload.
 - [X] After a kill of the server and after a commit that crashes at its start, the service runs =last-good=.
 
-*** DOING L1.5 The branches [1/3]
+*** DONE L1.5 The branches [3/3]
 - Needs: L1.4
 - Who: Claude worker cl-live-base, 2026-11-19, on the branch ~live-base~ (the second box)
-- Result: Second box: 47482f2, merged with 20e6ccd. ~ama live merge~ merges with a merge commit and always pushes, so a push that failed goes out with the next merge. Checked with scratch repos. The branch ~live~ and the rule in =AGENTS.md= come with the switch on storm.
+- Result: Second box: 47482f2, merged with 20e6ccd. ~ama live merge~ merges with a merge commit and always pushes, so a push that failed goes out with the next merge. Checked with scratch repos. The branch ~live~ and the rule in =AGENTS.md= come with the switch on storm. First and third box: the branch ~live~ began at 480096e, and the first apply made it the live commit: the gate, the snapshot, the server's restart, and the health check passed. The worktree =../all-my-agents.apply= is the orchestrator's, for its applies. =AGENTS.md='s ground rules now send every change through an apply.
 - Features: L14
-- [ ] The branch ~live~ starts at ~main~, and the first apply makes it the live commit.
+- [X] The branch ~live~ starts at ~main~, and the first apply makes it the live commit.
 - [X] ~ama live merge~: the merge commit into ~main~ and the push.
-- [ ] =AGENTS.md=: every change goes through an apply, and ~main~ changes only by the merge.
+- [X] =AGENTS.md=: every change goes through an apply, and ~main~ changes only by the merge.
 
 ** Phase L2: the server [3/3]
 
@@ -606,6 +606,7 @@ Not planned in steps yet. It needs the first five phases in real use, and S6.6 o
 
 * Log
 
+- [2026-11-19 Thu] :: Robert said to deploy. storm runs main at 480096e through the launcher, the branch ~live~ exists, and the first apply made 480096e the live commit. From here on, every change goes through an apply.
 - [2026-11-19 Thu] :: The runner's holder and logic are merged, with the runner's evaluation. Real Claude, Codex, and Pi agents kept their harness process through each reload. A rate limit of the workers' model stopped the last review round's fixes, which follow.
 - [2026-11-19 Thu] :: Robert changed two decisions: a meta agent may merge ~live~ into ~main~ when that makes sense, and may run a NixOS switch on storm from ~main~ by itself. He accepted that a stray error in evaluated code can end the server.
 - [2026-11-19 Thu] :: The meta agent's start and the evaluation in the server and in a page are merged. The runner's holder is built and reviewed, and waits for a second live pass and for the cause of a test that fails under load.
