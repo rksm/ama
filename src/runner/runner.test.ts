@@ -2,12 +2,14 @@
 // runtime folders, stand-ins for direnv and systemctl, and no systemd unit.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createConnection, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE_HARNESS } from "./fake.ts";
 import { fakeTools, type Tools } from "./fixtures/tools.ts";
+import { type HolderLink, holderHere } from "./held.ts";
 import {
   agentDir,
   type Env,
@@ -107,6 +109,7 @@ type Reply = {
   record?: AgentRecord;
   prompt?: QueuedPrompt;
   prompts?: QueuedPrompt[];
+  result?: unknown;
 };
 
 /**
@@ -922,20 +925,36 @@ test("a close keeps the queue, and a resume holds it for the page", async () => 
 
 const MAIN = new URL("../main.ts", import.meta.url).pathname;
 
-/** Runs `ama run` as a process of its own, which a test can kill, and waits until the agent is idle. */
+/**
+ * Runs `ama run` as a process of its own, which a test can kill, and waits
+ * until the agent is idle. The process is the holder, which starts the
+ * logic.
+ */
 async function runProcess(agent: TestAgent): Promise<Bun.Subprocess> {
   const child = Bun.spawn(
     [process.execPath, MAIN, "run", agent.id, "--session", agent.session],
     { env: agent.env, stdout: "ignore", stderr: "inherit" },
   );
   processes.push(child);
-  await until(agent, (r) => r.run?.pid === child.pid && r.activity === "idle");
+  await until(
+    agent,
+    (r) => r.run?.holder?.pid === child.pid && r.activity === "idle",
+  );
   return child;
 }
 
-/** Kills a runner as a crash would. Its fake harness ends with its stdin. */
-async function kill(child: Bun.Subprocess): Promise<void> {
+/** The PID of the runner's logic. */
+const logicOf = async (agent: TestAgent) =>
+  (await readRecord(agent.dir))?.run?.pid as number;
+
+/**
+ * Kills a runner as a crash would: its holder and its logic. Its fake
+ * harness ends with its stdin.
+ */
+async function kill(agent: TestAgent, child: Bun.Subprocess): Promise<void> {
+  const logic = await logicOf(agent);
   child.kill("SIGKILL");
+  process.kill(logic, "SIGKILL");
   await child.exited;
 }
 
@@ -952,13 +971,13 @@ test("a runner that dies loses no accepted prompt and runs none twice", async ()
 
   // Killed before it read the prompt: nothing ran, and the repeat runs it.
   const first = prompt("p1", "hi");
-  runner.kill("SIGSTOP");
+  process.kill(await logicOf(agent), "SIGSTOP");
   const lost = call(agent, first).then(
     () => "answered",
     () => "lost",
   );
   await Bun.sleep(100);
-  await kill(runner);
+  await kill(agent, runner);
   expect(await lost).toBe("lost");
   expect((await readRecord(agent.dir))?.handled).toEqual([]);
   runner = await runProcess(agent);
@@ -973,7 +992,7 @@ test("a runner that dies loses no accepted prompt and runs none twice", async ()
   await until(agent, (r) => r.activity === "working" && r.queue.length === 0);
   const queued = prompt("p3", "hi");
   expect(await call(agent, queued)).toEqual({ ok: true });
-  await kill(runner);
+  await kill(agent, runner);
   runner = await runProcess(agent);
   const held = { id: "p3", text: "hi", images: [], held: true };
   expect(await readRecord(agent.dir)).toMatchObject({
@@ -994,7 +1013,7 @@ test("a runner that dies loses no accepted prompt and runs none twice", async ()
     agent,
     (r) => r.activity === "working" && r.queue.every((p) => p.id !== "p4"),
   );
-  await kill(runner);
+  await kill(agent, runner);
   runner = await runProcess(agent);
   expect(await call(agent, taken)).toEqual({ ok: true });
   expect(await nextTurnIsOurs(agent, 2)).toMatchObject({
@@ -1062,4 +1081,159 @@ test("a switch starts Codex again on the other thread", async () => {
   expect(after.closed).toBeNull();
   const log = await readFile(join(agent.dir, "runner.log"), "utf8");
   expect(log).toContain('"method":"thread/resume"');
+});
+
+/**
+ * Leaves the agent to a new logic on the same holder, as the holder does
+ * after a reload, and returns it with the link that it got.
+ */
+async function reload(
+  agent: TestAgent,
+  runner: Runner,
+  holder: ReturnType<typeof holderHere>,
+  link: (made: HolderLink) => HolderLink = (made) => made,
+): Promise<{ runner: Runner; link: HolderLink }> {
+  expect(await call(agent, { type: "reload" })).toEqual({ ok: true });
+  await runner.detached;
+  const next = link(holder.link());
+  return {
+    runner: await startRunner(agent.id, agent.session, agent.env, next),
+    link: next,
+  };
+}
+
+test("a reload goes on with the harness: idle, in a turn, and with a request", async () => {
+  const agent = await newAgent();
+  const holder = holderHere();
+  const first = await startRunner(
+    agent.id,
+    agent.session,
+    agent.env,
+    holder.link(),
+  );
+  const started = await until(agent, (r) => r.activity === "idle");
+
+  // Idle: the new logic takes the record as it is, and the same harness.
+  let { runner, link } = await reload(agent, first, holder);
+  const harness = link.held?.process.pid;
+  expect(harness).toBeNumber();
+  await until(agent, (r) => r.rev > started.rev);
+  expect(await call(agent, { type: "get" })).toMatchObject({
+    record: {
+      activity: "idle",
+      conversation: started.conversation,
+      needsRestart: null,
+      closed: null,
+    },
+  });
+
+  // In a turn: it ends in the new logic, and the queue goes on.
+  await call(agent, { type: "prompt", text: "work 500" });
+  await call(agent, { type: "prompt", id: "next", text: "hi" });
+  await until(agent, (r) => r.activity === "working");
+  ({ runner, link } = await reload(agent, runner, holder));
+  expect(link.held?.process.pid).toBe(harness);
+  await until(agent, (r) => r.turns === 2 && r.activity === "idle");
+
+  // With a request: it keeps its ID, and the new logic answers it.
+  await call(agent, { type: "prompt", text: "ask choice" });
+  const asked = await until(agent, (r) => r.requests.length === 1);
+  ({ runner, link } = await reload(agent, runner, holder));
+  expect(link.held?.process.pid).toBe(harness);
+  const kept = await until(
+    agent,
+    (r) => r.run?.startedAt !== asked.run?.startedAt,
+  );
+  expect(kept.requests).toEqual(asked.requests);
+  expect(
+    await call(agent, {
+      type: "answer",
+      request: asked.requests[0]?.id,
+      answers: [{ picks: [0], text: "" }],
+    }),
+  ).toEqual({ ok: true });
+  const done = await until(
+    agent,
+    (r) => r.turns === 3 && r.activity === "idle",
+  );
+  expect(done.requests).toEqual([]);
+  runners.push(runner);
+});
+
+test("an attach tells what needs a Restart: an older holder, another command line", async () => {
+  const agent = await newAgent();
+  const holder = holderHere();
+  const first = await startRunner(
+    agent.id,
+    agent.session,
+    agent.env,
+    holder.link(),
+  );
+  await until(agent, (r) => r.activity === "idle");
+  const older = (link: HolderLink) => ({
+    ...link,
+    holder: { ...link.holder, proto: 0 },
+  });
+  let { runner } = await reload(agent, first, holder, older);
+  const old = await until(agent, (r) => r.needsRestart !== null);
+  expect(old.needsRestart).toMatch(/^its holder is older than this code/);
+
+  // A profile with another argument, as a changed config would bring.
+  ({ runner } = await reload(agent, runner, holder));
+  await until(agent, (r) => r.needsRestart === null);
+  ({ runner } = await reload(agent, runner, holder, (link) => {
+    const record = JSON.parse(
+      readFileSync(join(agent.dir, "agent.json"), "utf8"),
+    );
+    record.profile.args.push("--new");
+    writeFileSync(join(agent.dir, "agent.json"), JSON.stringify(record));
+    return link;
+  }));
+  const changed = await until(agent, (r) => r.needsRestart !== null);
+  expect(changed.needsRestart).toBe(
+    `the harness would start as ${process.execPath} ${FAKE_HARNESS} --new, not as ${process.execPath} ${FAKE_HARNESS}`,
+  );
+  // The harness that runs takes prompts as before.
+  await call(agent, { type: "prompt", text: "hi" });
+  await until(agent, (r) => r.turns === 1 && r.activity === "idle");
+  runners.push(runner);
+});
+
+test("eval runs a module against the logic's live object, and logs it", async () => {
+  const { agent } = await idleAgent();
+  const file = join(root, "probe.ts");
+  const evaluate = (source: string) => {
+    writeFileSync(file, source);
+    return call(agent, { type: "eval", file });
+  };
+  expect(
+    await evaluate(
+      "export default ({ record, adapter, queue, requests }) => ({ turns: record.turns, adapter: typeof adapter, queue: queue.length, requests: requests.length });\n",
+    ),
+  ).toEqual({
+    ok: true,
+    result: { turns: 0, adapter: "object", queue: 0, requests: 0 },
+  });
+  // The file as it is now, and what it throws comes back.
+  expect(
+    await evaluate("export default () => { throw new Error('no luck'); };\n"),
+  ).toMatchObject({
+    ok: false,
+    error: "failed",
+    message: expect.stringContaining("no luck"),
+  });
+  const log = (
+    await readFile(
+      join(agent.env.AMA_STATE_DIR as string, "code", "log.jsonl"),
+      "utf8",
+    )
+  )
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(log.map((e) => [e.kind, e.component, e.result])).toEqual([
+    ["eval", `runner/${agent.id}`, "ok"],
+    ["eval", `runner/${agent.id}`, "error"],
+  ]);
+  expect(log[1].source).toContain("no luck");
 });

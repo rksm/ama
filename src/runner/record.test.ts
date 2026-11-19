@@ -6,6 +6,7 @@ import {
   type AgentRecord,
   PROTO,
   readRecord,
+  restartReason,
   writeRecord,
   writeWhole,
 } from "./record.ts";
@@ -100,4 +101,25 @@ test("writes of one file at the same time each land whole", async () => {
   const { text } = JSON.parse(await readFile(file, "utf8"));
   expect(texts).toContain(text);
   expect(await readdir(dir)).toEqual(["w1.json"]);
+});
+
+test("an open agent needs a Restart when its runner has no holder, or says why", () => {
+  const run = { pid: 1, version: "v", startedAt: 0, bootId: "b" };
+  const holder = { pid: 2, proto: 1, version: "v", startedAt: 0 };
+  const open = { ...newRecord(), activity: "idle" as const };
+  expect(restartReason({ ...open, run })).toBe(
+    "its runner has no holder, so no code change reaches it",
+  );
+  expect(restartReason({ ...open, run: { ...run, holder } })).toBeNull();
+  expect(
+    restartReason({ ...open, run: { ...run, holder }, needsRestart: "why" }),
+  ).toBe("why");
+  const closed = {
+    at: 1,
+    by: "request" as const,
+    reason: "",
+    turn: false,
+    call: null,
+  };
+  expect(restartReason({ ...open, run, closed })).toBeNull();
 });

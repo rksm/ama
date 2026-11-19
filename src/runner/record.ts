@@ -10,6 +10,7 @@ import { open, readdir, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { HarnessRequest } from "./adapter.ts";
+import type { HolderInfo } from "./holder.ts";
 
 /** The version of the record's format and of the runner's requests. */
 export const PROTO = 1;
@@ -60,6 +61,12 @@ export interface AgentRecord {
   notes: { at: number; text: string }[];
   /** The newest runner. Stays after it ends; null before the first one. */
   run: RunnerInfo | null;
+  /**
+   * Why the agent needs a Restart to take the code that its logic runs, or
+   * null. Absent in a record of a runner from before the holder, which
+   * needs one too (restartReason).
+   */
+  needsRestart?: string | null;
   /** Null while the agent is open. */
   closed: Closed | null;
 }
@@ -159,12 +166,27 @@ export interface HandledRequest {
   answer: unknown;
 }
 
+/** The newest logic of the runner, and its holder. */
 export interface RunnerInfo {
   pid: number;
   version: string;
   startedAt: number;
   /** The machine's boot ID, so that a reader can tell a reboot. */
   bootId: string;
+  /** Absent for a runner from before the holder. */
+  holder?: HolderInfo;
+}
+
+/**
+ * Why an open agent needs a Restart to take a code change, or null. A
+ * runner from before the holder can take none.
+ */
+export function restartReason(record: AgentRecord): string | null {
+  if (record.closed || !record.run) return null;
+  if (!record.run.holder) {
+    return "its runner has no holder, so no code change reaches it";
+  }
+  return record.needsRestart ?? null;
 }
 
 const CLOSED_BY = [
@@ -399,6 +421,8 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
       bootId: isText,
     }),
   ),
+  // An added field: a record of an older runner has none.
+  needsRestart: (v) => v === undefined || v === null || isText(v),
   closed: orNull(
     hasFields({
       at: isTime,

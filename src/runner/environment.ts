@@ -36,8 +36,11 @@ export async function harnessSetup(options: {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(unitEnv)) {
     // The variables of whoever started the runner by hand, as in a test, a
-    // Herdr pane, or a Claude session. A unit has none of them.
-    if (/^(HERDR_|CLAUDECODE$|CLAUDE_CODE_)/.test(key)) continue;
+    // Herdr pane, or a Claude session, which a unit has none of, and the
+    // launcher's names of the runner's own install (nix/launcher.sh).
+    if (/^(HERDR_|CLAUDECODE$|CLAUDE_CODE_|AMA_BUILD$|AMA_BUN$)/.test(key)) {
+      continue;
+    }
     if (value !== undefined) env[key] = value;
   }
   for (const [key, value] of Object.entries(

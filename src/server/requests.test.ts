@@ -364,7 +364,14 @@ test("an answer that comes too late says that the request is gone", async () => 
 });
 
 test("a runner that is too old for a request, or does not answer, gets the row's offer of Restart", async () => {
-  const run = { pid: 7, version: "/nix/store/old", startedAt: 1, bootId: "b" };
+  const holder = { pid: 6, proto: 1, version: "/nix/store/old", startedAt: 1 };
+  const run = {
+    pid: 7,
+    version: "/nix/store/old",
+    startedAt: 1,
+    bootId: "b",
+    holder,
+  };
   const old = setup({ run }, { ok: false, error: "unknown_request" });
   const res = await old.route("read", { turns: 0 });
   expect(res?.status).toBe(409);
@@ -390,7 +397,14 @@ test("a runner that is too old for a request, or does not answer, gets the row's
 });
 
 test("a machine that SSH cannot reach makes no offer of Restart", async () => {
-  const run = { pid: 7, version: "/nix/store/old", startedAt: 1, bootId: "b" };
+  const holder = { pid: 6, proto: 1, version: "/nix/store/old", startedAt: 1 };
+  const run = {
+    pid: 7,
+    version: "/nix/store/old",
+    startedAt: 1,
+    bootId: "b",
+    holder,
+  };
   const offline = setup({ run }, new Unreachable("ssh: connect timed out"));
   const res = await offline.route("read", { turns: 0 });
   expect(res?.status).toBe(502);

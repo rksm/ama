@@ -7,6 +7,8 @@
 // so no adapter has a call of its own for it.
 
 import type { Answer } from "../conversation/question.ts";
+import type { HarnessProcess } from "./held.ts";
+import type { HarnessSpec } from "./holder.ts";
 import type {
   Activity,
   Conversation,
@@ -16,6 +18,18 @@ import type {
 } from "./record.ts";
 
 export interface AdapterOptions {
+  /**
+   * Starts the harness's process in the holder. With `attach`, the first
+   * call returns the harness that runs already.
+   */
+  spawn: (spec: HarnessSpec) => HarnessProcess;
+  /**
+   * The harness runs already, as an earlier logic left it, and this adapter
+   * goes on with it (LIVE.org, "The runner: holder and logic"). Null for a
+   * start. The adapter reports what changed while no logic was attached:
+   * the activity, and each request of the record that is gone.
+   */
+  attach: Attach | null;
   /** The harness's program, found in the unit's PATH. */
   command: string;
   /** The profile's arguments. The adapter adds its own after them. */
@@ -39,6 +53,13 @@ export interface AdapterOptions {
   log: (line: string) => void;
 }
 
+export interface Attach {
+  /** The record's requests, which the earlier logic made. */
+  requests: HarnessRequest[];
+  /** Whether a turn ran when the earlier logic last wrote the record. */
+  working: boolean;
+}
+
 export type AdapterEvent =
   /** "idle" without a turn's end, such as when the harness is ready. */
   | { type: "activity"; activity: Exclude<Activity, "starting" | "closed"> }
@@ -46,7 +67,11 @@ export type AdapterEvent =
   | { type: "turn-end" }
   /** The harness names its conversation, also when it changes, as after /clear. */
   | { type: "conversation"; conversation: Conversation }
-  /** The harness asks Robert. A kind that no form shows never comes here: the adapter declines it and sends a note. */
+  /**
+   * The harness asks Robert. A kind that no form shows never comes here: the
+   * adapter declines it and sends a note. A request whose harness ID the
+   * record holds already stays as it is, since an attach can bring it again.
+   */
   | { type: "request"; request: HarnessRequest }
   /** A request went away: answered, taken back, or ended by the harness. */
   | { type: "request-gone"; harnessId: string }
@@ -55,6 +80,14 @@ export type AdapterEvent =
   | { type: "context"; tokens: number; window: number }
   /** A setting that the harness changed by itself, such as Claude's mode after a plan. */
   | { type: "settings"; settings: Settings }
+  /**
+   * At an attach, how the harness is now: whether a turn runs, or null when
+   * the harness does not say, and the harness IDs of the requests that still
+   * wait. It comes after the lines that waited for this logic, and mends
+   * what a line that the earlier logic took but never handled would have
+   * changed.
+   */
+  | { type: "state"; working: boolean | null; requests: string[] }
   /** Something Robert should know, such as a request that the adapter declined. */
   | { type: "note"; text: string }
   /** The harness process ended. */

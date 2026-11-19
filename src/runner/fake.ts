@@ -9,7 +9,6 @@ import type {
   HarnessRequest,
   Prompt,
 } from "./adapter.ts";
-import { lines } from "./lines.ts";
 import { type FormQuestions, formQuestions, type McpForm } from "./mcp-form.ts";
 
 /** The path of the fake harness, for a profile that runs it with Bun. */
@@ -17,23 +16,24 @@ export const FAKE_HARNESS = new URL("fake-harness.ts", import.meta.url)
   .pathname;
 
 export async function startFake(options: AdapterOptions): Promise<Adapter> {
-  const { from, onEvent, log } = options;
+  const { from, onEvent, log, attach } = options;
   const own = from
     ? [from.fork ? "--fork" : "--conversation", from.conversation.value]
     : [];
-  const child = Bun.spawn([options.command, ...options.args, ...own], {
+  const fixed = [options.command, ...options.args];
+  const child = options.spawn({
+    argv: [...fixed, ...own],
     cwd: options.cwd,
     env: options.env,
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "pipe",
+    fixed,
   });
-  const write = async (line: object) => {
-    child.stdin.write(`${JSON.stringify(line)}\n`);
-    await child.stdin.flush();
-  };
+  const write = async (line: object) => child.write(JSON.stringify(line));
 
-  function onLine(line: Record<string, string | number>) {
+  /** The requests that wait, as the record and the events say. */
+  const open = new Set(attach?.requests.map((r) => r.harnessId));
+  let stated = () => {};
+
+  function onLine(line: Record<string, unknown>, at: number) {
     const id = String(line.id);
     switch (line.type) {
       case "ready":
@@ -83,6 +83,7 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
             text: `declined a request of the kind ${kind}, which no form shows`,
           });
         }
+        open.add(id);
         return onEvent({
           type: "request",
           request: {
@@ -95,31 +96,49 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
               questions: QUESTIONS[kind as HarnessRequest["kind"]],
             },
             // The fake ends a request with a time by itself, as Pi does.
-            endsAt: typeof line.ms === "number" ? Date.now() + line.ms : null,
+            endsAt: typeof line.ms === "number" ? at + line.ms : null,
             endsWithPrompt: false,
           },
         });
       }
       case "gone":
+        open.delete(id);
         return onEvent({ type: "request-gone", harnessId: id });
+      case "state":
+        return onState(line, at);
     }
+  }
+
+  /** At an attach, what the fake says now, with the asks of lost lines. */
+  function onState(line: Record<string, unknown>, at: number) {
+    const asking = line.asking as { id: string; kind: string }[];
+    for (const ask of asking) {
+      if (!open.has(ask.id)) onLine({ type: "ask", ...ask }, at);
+    }
+    onEvent({
+      type: "state",
+      working: line.working === true,
+      requests: asking.map((a) => a.id),
+    });
+    stated();
   }
 
   // The exit comes after the last line, so that no event follows it.
   void (async () => {
-    for await (const line of lines(child.stdout)) {
-      onLine(JSON.parse(line));
-    }
-    await child.exited;
-    onEvent({
-      type: "exit",
-      code: child.signalCode ? null : child.exitCode,
-      signal: child.signalCode,
-    });
+    for await (const { text, at } of child.lines) onLine(JSON.parse(text), at);
+    onEvent({ type: "exit", ...(await child.exited) });
   })();
   void (async () => {
-    for await (const line of lines(child.stderr)) log(`fake: ${line}`);
+    for await (const line of child.stderr) log(`fake: ${line}`);
   })();
+  if (attach) {
+    const state = new Promise<void>((resolve) => {
+      stated = resolve;
+    });
+    await write({ type: "state" });
+    // A fake that ended while no logic ran says nothing.
+    await Promise.race([state, child.exited]);
+  }
 
   // Each harness takes some image types only. The fake takes PNG, so that a
   // test can make a send fail while the harness lives.
@@ -144,7 +163,7 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
     },
     stop: async () => {
       // A closed stdin ends the fake, as it ends Pi.
-      child.stdin.end();
+      child.end();
       const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
       await child.exited;
       clearTimeout(timer);

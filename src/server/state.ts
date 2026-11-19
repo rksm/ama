@@ -499,9 +499,11 @@ export class Store {
     const offer = this.restarts.get(key);
     if (offer && offer.pid === record.runner?.run?.pid) return offer.reason;
     const proto = record.runner?.proto ?? PROTO;
-    return proto < PROTO
-      ? `Its runner is older than the dashboard: protocol ${proto}, not ${PROTO}.`
-      : null;
+    if (proto < PROTO) {
+      return `Its runner is older than the dashboard: protocol ${proto}, not ${PROTO}.`;
+    }
+    const why = record.runner?.needsRestart;
+    return why ? `A code change needs a Restart: ${why}.` : null;
   }
 
   /**

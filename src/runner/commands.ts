@@ -102,6 +102,10 @@ export const USAGE = `Usage:
       Answers the oldest request, or REQUEST, with one ANSWER per question:
       the numbers of options, counted from 1, as "2" or "1,3", or a text.
   ama agent close ID
+  ama agent reload ID
+      Ends the runner's logic, and its holder starts the logic again, while
+      the agent's harness runs on. What the new code cannot change in the
+      running harness shows in the record's needsRestart.
   ama agent get ID
       Prints the agent's record, also of a closed agent.
   ama agent wait ID [--timeout SECONDS]
@@ -329,6 +333,14 @@ const AGENT_COMMANDS: Record<string, Command> = {
     const { paths } = sessionOf(values, env);
     return printAnswer(
       await send(paths, oneId(positionals), { type: "close" }),
+    );
+  },
+
+  async reload(args, env) {
+    const { values, positionals } = parse(args, {});
+    const { paths } = sessionOf(values, env);
+    return printAnswer(
+      await send(paths, oneId(positionals), { type: "reload" }),
     );
   },
 
@@ -755,9 +767,12 @@ async function resumeClosed(
   if (await runnerLives(session, id, env)) {
     throw new Error(`the agent ${id} runs: ama agent restart starts it again`);
   }
-  // An old unit that still stops the processes its harness left goes (E5).
-  // A unit that runs now is the runner of another resume.
-  if ((await unitState(session, id, env)) === "deactivating") {
+  // Kill an old unit that still stops the processes its harness left (E5),
+  // or one that failed while a process in its cgroup is still dying. Leave
+  // a unit that runs or is gone: either can be the runner of another
+  // resume.
+  const state = await unitState(session, id, env);
+  if (state === "deactivating" || state === "failed") {
     await killUnit(session, id, env);
   }
   return resumeAgent(paths, session, id, profileValue, env);
@@ -972,7 +987,7 @@ function machineConfig(env: Env): Config {
  * refuses, or that is gone, answers not_open: the runner ended, or a busy
  * one has too many connections waiting.
  */
-async function send(
+export async function send(
   paths: SessionPaths,
   id: string,
   request: Record<string, unknown>,

@@ -4,9 +4,10 @@
 // adapters", part "Claude", is the spec, and docs/runtime/E1, E2, E3, and E9
 // hold the facts behind it.
 
-import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Readable, Writable } from "node:stream";
 import {
   type CanUseTool,
   type EffortLevel,
@@ -20,6 +21,7 @@ import {
   query,
   type SDKMessage,
   type SDKUserMessage,
+  type SpawnedProcess,
   type SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
 import { type Answer, pendingQuestion } from "../conversation/question.ts";
@@ -31,6 +33,7 @@ import type {
   Prompt,
   Settings,
 } from "./adapter.ts";
+import type { HarnessProcess } from "./held.ts";
 import { formQuestions } from "./mcp-form.ts";
 import type { Conversation, RequestQuestion } from "./record.ts";
 
@@ -49,7 +52,7 @@ export const CLAUDE_MODE_ASKS_NOTHING =
   "bypassPermissions" satisfies PermissionMode;
 
 export async function startClaude(options: AdapterOptions): Promise<Adapter> {
-  const { from, env, log } = options;
+  const { from, env, log, attach } = options;
   const configDir = env.CLAUDE_CONFIG_DIR || join(env.HOME ?? "", ".claude");
   // A new conversation and a fork get their ID from here, so that the record
   // names it before the first prompt.
@@ -65,13 +68,20 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     configDir,
     ...(rewound && { rewind: rewound }),
   });
-  let started = false;
+  // At an attach the harness has started, and its first events count.
+  let started = attach !== null;
   const onEvent = (event: AdapterEvent) => {
     if (started) options.onEvent(event);
   };
 
   /** The requests that wait on Robert, by the tool call's ID, with what answers each. */
   const waiting = new Map<string, (answers: Answer[] | "chat") => void>();
+  /**
+   * The asks that wait, by ID. At an attach, Claude can send a request both
+   * from the holder's lines and in its answer to the SDK's initialize, and
+   * the SDK may ask for each (sdk.d.ts, pending_permission_requests).
+   */
+  const asking = new Map<string, Promise<unknown>>();
   /**
    * The text of a deny with a reason. It goes in as the next prompt once the
    * turn that the deny stopped has ended, and the turn goes on with it, since
@@ -90,8 +100,10 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     question: RequestQuestion,
     reply: (answers: Answer[] | "chat") => T,
     stopped: T,
-  ) =>
-    new Promise<T>((resolve) => {
+  ): Promise<T> => {
+    const known = asking.get(id);
+    if (known) return known as Promise<T>;
+    const answer = new Promise<T>((resolve) => {
       const gone = () => {
         if (!waiting.delete(id)) return;
         onEvent({ type: "request-gone", harnessId: id });
@@ -111,6 +123,10 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
         },
       });
     });
+    asking.set(id, answer);
+    void answer.finally(() => asking.delete(id));
+    return answer;
+  };
   const canUseTool: CanUseTool = async (tool, input, context) => {
     const asked = askOf(tool, input, context);
     if (!asked) {
@@ -184,8 +200,13 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
   interface Run {
     q: Query;
     send(prompt: Prompt, priority?: "next"): Promise<void>;
-    /** Resolves once Claude has started, or rejects with its reason after it ended. */
-    ready: Promise<void>;
+    /**
+     * Resolves with Claude's answer to the SDK's initialize once Claude has
+     * started, or rejects with its reason after it ended.
+     */
+    ready: Promise<Record<string, unknown>>;
+    /** Whether a turn runs. */
+    working: boolean;
     /** Ends the query. Resolves when its process has ended. */
     stop(): Promise<void>;
   }
@@ -261,33 +282,32 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       code: number | null;
       signal: string | null;
     }> | null = null;
-    // The adapter starts Claude itself, so that the profile's arguments come
-    // before the SDK's, and the exit names its code or signal.
-    function spawnClaude(spawnOptions: SpawnOptions) {
-      const child = spawn(
-        spawnOptions.command,
-        [...options.args, ...spawnOptions.args],
-        {
-          cwd: spawnOptions.cwd,
-          env: spawnOptions.env,
-          // The SDK aborts it only after it closed Claude's stdin and gave it
-          // time to end.
-          signal: spawnOptions.signal,
-          stdio: ["pipe", "pipe", "pipe"],
-        },
+    // The adapter starts Claude in the holder, so that the profile's
+    // arguments come before the SDK's, and the exit names its code or
+    // signal. At an attach, the first query gets the Claude that runs.
+    function spawnClaude(spawnOptions: SpawnOptions): SpawnedProcess {
+      const sdkArgs = spawnOptions.args;
+      const head = [spawnOptions.command, ...options.args];
+      const child = options.spawn({
+        argv: [...head, ...sdkArgs],
+        cwd: spawnOptions.cwd ?? options.cwd,
+        env: Object.fromEntries(
+          Object.entries(spawnOptions.env).filter(
+            (entry): entry is [string, string] => entry[1] !== undefined,
+          ),
+        ),
+        fixed: [...head, ...sdkArgs.filter((arg) => !isOwnFlag(arg))],
+      });
+      exited = child.exited;
+      void (async () => {
+        for await (const line of child.stderr) log(`claude: ${line}`);
+      })();
+      // The SDK aborts it only after it closed Claude's stdin and gave it
+      // time to end.
+      spawnOptions.signal.addEventListener("abort", () =>
+        child.kill("SIGTERM"),
       );
-      exited = new Promise((resolve) => {
-        child.once("exit", (code, signal) => resolve({ code, signal }));
-      });
-      child.on("error", (err) => log(`claude: ${err.message}`));
-      let text = "";
-      child.stderr.setEncoding("utf8");
-      child.stderr.on("data", (chunk: string) => {
-        const lines = (text + chunk).split("\n");
-        text = lines.pop() ?? "";
-        for (const line of lines) log(`claude: ${line}`);
-      });
-      return child;
+      return spawned(child);
     }
 
     /**
@@ -350,7 +370,6 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
 
     /** The tool calls of the main thread that run, by their IDs. */
     const calls = new Set<string>();
-    let working = false;
     /** Claude's reason when it refuses to start, as for a rewind (E9). */
     let refusal: string | null = null;
     function onMessage(message: SDKMessage) {
@@ -378,7 +397,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
           // Each turn starts with an init, also one that a task notification
           // starts without a prompt (E3). It names the model and the mode.
           if (message.subtype === "init") {
-            working = true;
+            run.working = true;
             onEvent({ type: "activity", activity: "working" });
             // The turn hangs off the rewind's point, so the transcript
             // shows the rewind from now on.
@@ -439,7 +458,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
             );
             return;
           }
-          working = false;
+          run.working = false;
           onEvent({ type: "turn-end" });
           void readState();
           return;
@@ -449,11 +468,12 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     const run: Run = {
       q,
       send,
-      ready: Promise.resolve(),
+      ready: Promise.resolve({}),
+      working: false,
       stop: async () => {
         // close() ends Claude's stdin and kills Claude two seconds later. A
         // turn keeps Claude past that, so the turn ends first.
-        if (working) await q.interrupt().catch(() => {});
+        if (run.working) await q.interrupt().catch(() => {});
         endPrompts();
         q.close();
         await loop;
@@ -482,8 +502,9 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       if (owner === run) onEvent({ type: "exit", code, signal });
     })();
     run.ready = q.initializationResult().then(
-      () => {
+      (init) => {
         void readState();
+        return init as unknown as Record<string, unknown>;
       },
       async (err) => {
         q.close();
@@ -494,49 +515,91 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     return run;
   }
 
-  const file = await transcriptFile(configDir, current);
-  // A rewind holds only while the conversation did not go on elsewhere, as
-  // in a terminal after a hand-off.
-  if (rewound && (!file || (await wentOn(file, rewound.bytes)))) {
-    log("the conversation went on after the rewind, so it resumes at its end");
-    rewound = null;
-  }
-  let live = open(
-    from === null
-      ? { sessionId: current }
-      : from.fork
-        ? {
-            resume: from.conversation.value,
-            forkSession: true,
-            sessionId: current,
-            // lessismore: Claude forks the branch that the transcript's
-            // newest last-prompt line names, and a running Claude writes
-            // that line only with its next prompt or at its exit. So a fork
-            // right after a turn that followed a rewind copies the branch
-            // that the rewind dropped, and resumeSessionAt cannot pick
-            // another branch (S6.1). Revisit when that bites in use.
-          }
-        : rewound
-          ? await rewindAt(rewound.prompt)
-          : // Claude writes the transcript only with the first prompt, and
-            // refuses to resume a conversation without one. So an agent
-            // that closed before its first prompt starts again under its ID.
-            file
-            ? { resume: current }
-            : { sessionId: current },
-  );
-  owner = live;
-  await live.ready.catch(async (err) => {
-    if (!rewound) throw err;
-    // The agent goes on where the conversation ends, as after a refused rewind.
-    log(`Claude refused to resume at the rewind: ${errorText(err)}`);
-    rewound = null;
-    live = owner = open({ resume: current });
-    await live.ready;
-  });
+  let live = attach ? await goOn() : await begin();
   started = true;
-  onEvent({ type: "conversation", conversation: conversation(current) });
-  onEvent({ type: "activity", activity: "idle" });
+  if (!attach) {
+    onEvent({ type: "conversation", conversation: conversation(current) });
+    onEvent({ type: "activity", activity: "idle" });
+  }
+
+  /** Starts Claude on a new conversation, or resumes one, or forks one. */
+  async function begin(): Promise<Run> {
+    const file = await transcriptFile(configDir, current);
+    // A rewind holds only while the conversation did not go on elsewhere,
+    // as in a terminal after a hand-off.
+    if (rewound && (!file || (await wentOn(file, rewound.bytes)))) {
+      log(
+        "the conversation went on after the rewind, so it resumes at its end",
+      );
+      rewound = null;
+    }
+    let run = open(
+      from === null
+        ? { sessionId: current }
+        : from.fork
+          ? {
+              resume: from.conversation.value,
+              forkSession: true,
+              sessionId: current,
+              // lessismore: Claude forks the branch that the transcript's
+              // newest last-prompt line names, and a running Claude writes
+              // that line only with its next prompt or at its exit. So a fork
+              // right after a turn that followed a rewind copies the branch
+              // that the rewind dropped, and resumeSessionAt cannot pick
+              // another branch (S6.1). Revisit when that bites in use.
+            }
+          : rewound
+            ? await rewindAt(rewound.prompt)
+            : // Claude writes the transcript only with the first prompt, and
+              // refuses to resume a conversation without one. So an agent
+              // that closed before its first prompt starts again under its ID.
+              file
+              ? { resume: current }
+              : { sessionId: current },
+    );
+    owner = run;
+    await run.ready.catch(async (err) => {
+      if (!rewound) throw err;
+      // The agent goes on where the conversation ends, as after a refused
+      // rewind.
+      log(`Claude refused to resume at the rewind: ${errorText(err)}`);
+      rewound = null;
+      run = owner = open({ resume: current });
+      await run.ready;
+    });
+    return run;
+  }
+
+  /**
+   * Goes on with the Claude that runs. The SDK's initialize gets Claude's
+   * pending permissions and dialogs back to canUseTool before it resolves
+   * (runner F6), and its answer says whether a turn runs.
+   */
+  async function goOn(): Promise<Run> {
+    const run = open({ resume: current });
+    owner = run;
+    const init = await run.ready;
+    // The SDK hands the pending requests to canUseTool only after it
+    // resolved the initialize, through an async handler.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const state = init.session_state;
+    run.working = state === "running" || state === "requires_action";
+    // The SDK gives no MCP form back to onElicitation (sdk.mjs: it replays
+    // the permissions and the dialogs).
+    for (const r of attach?.requests ?? []) {
+      if (r.kind !== "form" || waiting.has(r.harnessId)) continue;
+      onEvent({
+        type: "note",
+        text: `a reload lost the form of the MCP server ${r.question.tool}, which Claude may still wait on: stop the turn to go on`,
+      });
+    }
+    onEvent({
+      type: "state",
+      working: typeof state === "string" ? run.working : null,
+      requests: [...waiting.keys()],
+    });
+    return run;
+  }
 
   /**
    * Goes back to before a prompt: restores the files first, if asked, then
@@ -639,6 +702,65 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       await live.stop();
     },
   };
+}
+
+/**
+ * The SDK's flags that name the conversation or a setting, which a new logic
+ * leaves out when it compares how Claude would start (held.ts).
+ */
+const OWN_FLAGS = [
+  "--continue",
+  "--effort",
+  "--fork-session",
+  "--model",
+  "--permission-mode",
+  "--resume",
+  "--resume-drops-turn",
+  "--resume-session-at",
+  "--session-id",
+];
+const isOwnFlag = (arg: string) => OWN_FLAGS.includes(arg.split("=")[0] ?? "");
+
+/** The harness's process in the holder, as the SDK takes a spawned process. */
+function spawned(child: HarnessProcess): SpawnedProcess {
+  const events = new EventEmitter();
+  let text = "";
+  const process = {
+    stdin: new Writable({
+      write(chunk, _encoding, callback) {
+        const lines = (text + String(chunk)).split("\n");
+        text = lines.pop() ?? "";
+        for (const line of lines) child.write(line);
+        callback();
+      },
+      final(callback) {
+        child.end();
+        callback();
+      },
+    }),
+    stdout: Readable.from(
+      (async function* () {
+        for await (const { text } of child.lines) yield `${text}\n`;
+      })(),
+    ),
+    killed: false,
+    exitCode: null as number | null,
+    signalCode: null as NodeJS.Signals | null,
+    kill(signal: NodeJS.Signals) {
+      process.killed = true;
+      child.kill(signal);
+      return true;
+    },
+    on: events.on.bind(events),
+    once: events.once.bind(events),
+    off: events.off.bind(events),
+  };
+  void child.exited.then(({ code, signal }) => {
+    process.exitCode = code;
+    process.signalCode = signal as NodeJS.Signals | null;
+    events.emit("exit", code, signal);
+  });
+  return process as SpawnedProcess;
 }
 
 /** The transcript of a conversation in the config folder, or null. */

@@ -207,15 +207,25 @@ test("a read of another conversation than the agent's is dropped", () => {
 });
 
 test("the row of an agent whose runner is older than the dashboard offers Restart", () => {
-  const run = { pid: 7, version: "old", startedAt: 1, bootId: "b" };
+  const holder = { pid: 6, proto: 1, version: "old", startedAt: 1 };
+  const run = { pid: 7, version: "old", startedAt: 1, bootId: "b", holder };
   const store = storeWith([
     record("a1", { proto: PROTO - 1, run }),
     record("a2", { run }),
+    // A runner from before the holder, and one whose holder is too old.
+    record("a3", { run: { ...run, holder: undefined } }),
+    record("a4", { run, needsRestart: "its holder is older" }),
   ]);
   expect(store.agent("box", "a1")?.restart).toBe(
     `Its runner is older than the dashboard: protocol ${PROTO - 1}, not ${PROTO}.`,
   );
   expect(store.agent("box", "a2")?.restart).toBeNull();
+  expect(store.agent("box", "a3")?.restart).toBe(
+    "A code change needs a Restart: its runner has no holder, so no code change reaches it.",
+  );
+  expect(store.agent("box", "a4")?.restart).toBe(
+    "A code change needs a Restart: its holder is older.",
+  );
   // A refusal of the runner of now says more.
   const a1 = store.agent("box", "a1")?.record;
   if (!a1) throw new Error("no agent");
