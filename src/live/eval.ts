@@ -116,7 +116,7 @@ function run(
     return live.pages.evaluate(page, js);
   }
   throw new Error(
-    `no component ${component}; ama live eval takes server, page/<id>, or runner/<id>`,
+    `no component ${component}; the server takes server or page/<id>`,
   );
 }
 
@@ -183,9 +183,11 @@ export async function evalCommand(
   env: Env,
   say: (line: string) => void,
 ): Promise<number> {
-  const runner = /^runner\/(.+)$/.exec(component)?.[1];
+  // runner/<session>/<id> as ama live status names it, or runner/<id> in
+  // this machine's session.
+  const runner = /^runner\/(?:([^/]+)\/)?([^/]+)$/.exec(component);
   const answer = runner
-    ? await askRunner(runner, resolve(file), env)
+    ? await askRunner(runner[1], runner[2] as string, resolve(file), env)
     : await ask(serverSocket(env, new URL(service.url).port), {
         component,
         file: resolve(file),
@@ -199,19 +201,26 @@ export async function evalCommand(
 }
 
 /**
- * Sends the request eval to the logic of the agent's runner in this
- * machine's session, which logs it, and returns its answer.
+ * Sends the request eval to the logic of the agent's runner, which logs it,
+ * and returns its answer.
  */
 async function askRunner(
+  session: string | undefined,
   id: string,
   file: string,
   env: Env,
 ): Promise<EvalAnswer> {
-  const paths = sessionPaths(sessionName(undefined, env), env);
-  const answer = await send(paths, id, { type: "eval", file });
-  return answer.ok
-    ? { ok: true, result: answer.result }
-    : { ok: false, error: String(answer.message ?? answer.error) };
+  try {
+    const paths = sessionPaths(sessionName(session, env), env);
+    const answer = await send(paths, id, { type: "eval", file });
+    return answer.ok
+      ? { ok: true, result: answer.result }
+      : { ok: false, error: String(answer.message ?? answer.error) };
+  } catch (err) {
+    throw new LiveError(
+      `runner/${id}: ${err instanceof Error ? err.message : err}`,
+    );
+  }
 }
 
 /** Sends the request to the eval socket, and returns the answer. */

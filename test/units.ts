@@ -291,9 +291,10 @@ test("ama live eval runner/ID runs a module in the agent's logic", async () => {
   const result = await ama(["live", "eval", `runner/${agent.id}`, file]);
   expect(result.code, result.stderr).toBe(0);
   expect(result.json()).toEqual({ id: agent.id, pid: agent.run?.pid });
-  expect((await ama(["live", "log"])).stdout).toContain(
-    `eval  runner/${agent.id}`,
-  );
+  // As ama live status names it, and the log too.
+  const named = `runner/${env.AMA_SESSION}/${agent.id}`;
+  expect((await ama(["live", "eval", named, file])).json().id).toBe(agent.id);
+  expect((await ama(["live", "log"])).stdout).toContain(`eval  ${named}`);
 });
 
 test("a resume ends an old unit that still stops, and takes a new profile", async () => {

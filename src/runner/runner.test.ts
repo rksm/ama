@@ -1231,9 +1231,10 @@ test("eval runs a module against the logic's live object, and logs it", async ()
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line));
+  const component = `runner/${agent.session}/${agent.id}`;
   expect(log.map((e) => [e.kind, e.component, e.result])).toEqual([
-    ["eval", `runner/${agent.id}`, "ok"],
-    ["eval", `runner/${agent.id}`, "error"],
+    ["eval", component, "ok"],
+    ["eval", component, "error"],
   ]);
   expect(log[1].source).toContain("no luck");
 });
