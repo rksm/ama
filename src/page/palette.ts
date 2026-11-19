@@ -266,6 +266,31 @@ export function resumeList(pick: boolean): boolean {
   return true;
 }
 
+/** The open list's name, typed words, and active entry, which a reload keeps (reload.ts). */
+export interface PaletteState {
+  placeholder: string;
+  typed: string;
+  active?: ShownEntry;
+}
+
+export function paletteState(): PaletteState {
+  const entry = matching[active];
+  return {
+    placeholder: shown.placeholder,
+    typed: input.value,
+    active: entry && {
+      label: entry.label,
+      detail: entry.detail,
+      match: entry.match,
+    },
+  };
+}
+
+/** Lets the next list that opens with the state's name show its typed words and active entry, as resume-list does. */
+export function resumeOnOpen(state: PaletteState): void {
+  resuming = { ...state, resume: () => {} };
+}
+
 /** Opens the list of `record` again. Its opener may first wait for the server, as the prompt search does. */
 function resume(record: Resumable): void {
   resuming = record;

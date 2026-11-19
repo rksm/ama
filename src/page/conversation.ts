@@ -98,6 +98,7 @@ import {
   openLinks,
   type Run,
   recenter,
+  restoreDialog,
   select,
   selectedItem,
   shownItems,
@@ -109,6 +110,7 @@ import { CONVERSATION, COPILOT, keyName } from "./keys.ts";
 import { editLabels } from "./labels.ts";
 import * as markdown from "./markdown.ts";
 import { openPalette } from "./palette.ts";
+import { savedPart, saveOnReload } from "./reload.ts";
 import { openResume, resumeCommand } from "./resume.ts";
 import {
   moveAgent,
@@ -286,6 +288,7 @@ function receive(message: LiveMessage): void {
       renderSubagents(null);
       if (listsSubagents() && entries.size > 0) void loadSubagents();
     }
+    void restoreOnce();
   } else if (message.type === "entries") {
     for (const entry of message.entries) add(entry);
     settle(message.entries);
@@ -2019,6 +2022,78 @@ function hold(action: () => void): void {
 }
 
 /** The part of the window between the bar and the panel, as distances from the window's top. */
+// ---------------------------------------------------------------------------
+// A reload for new code (reload.ts) keeps the older pages that the page
+// loaded, the block at the top of the reading area, the open runs and
+// folds, the selection, and the block editor with its text.
+
+interface Saved {
+  session: string | null | undefined;
+  before: number | null;
+  opened: string[];
+  selected: string | undefined;
+  /** The first block in the reading area, and its distance from the window's top. Null while the page follows the bottom. */
+  top: { key: string; y: number } | null;
+  editor: { key: string; text: string } | null;
+}
+
+saveOnReload("conversation", (): Saved => {
+  const area = readingArea();
+  const first = [...document.querySelectorAll<HTMLElement>(BLOCKS)].find(
+    (node) => node.getBoundingClientRect().bottom > area.top,
+  );
+  return {
+    session,
+    before,
+    opened: [...opened],
+    selected: selectedItem()?.key,
+    top:
+      pinned || !first?.dataset.key
+        ? null
+        : { key: first.dataset.key, y: first.getBoundingClientRect().top },
+    editor: blockEditor && {
+      key: blockEditor.key,
+      text: blockEditor.text.box.value,
+    },
+  };
+});
+
+let restored = false;
+/** Shows what the last reload saved, once the first page of its session came. */
+async function restoreOnce(): Promise<void> {
+  if (restored) return;
+  restored = true;
+  const saved = savedPart<Saved>("conversation");
+  if (saved && saved.session === session) {
+    const started = epoch;
+    for (const key of saved.opened) opened.add(key);
+    while (
+      before !== null &&
+      (saved.before === null || before > saved.before) &&
+      !olderError &&
+      started === epoch
+    ) {
+      if (loadingOlder) await new Promise((done) => setTimeout(done, 50));
+      else await loadOlder();
+    }
+    render();
+    if (saved.selected) select(saved.selected);
+    const top = saved.top && nodes.get(saved.top.key)?.node;
+    if (saved.top && top) {
+      pinned = false;
+      keyScrolled = true;
+      root.scrollTop += top.getBoundingClientRect().top - saved.top.y;
+    }
+    if (saved.editor) {
+      select(saved.editor.key);
+      openEditor();
+      blockEditor?.text.editor.setValue(saved.editor.text);
+      if (saved.selected) select(saved.selected);
+    }
+  }
+  await restoreDialog();
+}
+
 function readingArea(): { top: number; bottom: number } {
   return {
     top: Math.max(0, bar.getBoundingClientRect().bottom),

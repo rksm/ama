@@ -26,12 +26,14 @@ import {
   moveSelection,
   openLinks,
   type Run,
+  restoreDialog,
   selectedItem,
   startKeys,
   updateSelection,
 } from "./keyboard.ts";
 import { CLOSED } from "./keys.ts";
 import type { PaletteEntry } from "./palette.ts";
+import { savedPart, saveOnReload } from "./reload.ts";
 import {
   refuseFrame,
   savedKeys,
@@ -558,6 +560,24 @@ startKeys({
 bindKeys(savedKeys("closed"), savedKeys("palette"));
 
 searchBox.value = filters.search;
-load(false);
+void restore();
+
+// A reload for new code keeps the older pages that the page loaded, and
+// its scroll position (reload.ts).
+saveOnReload("closed", () => ({ count: entries.length, scrollY }));
+
+/** Loads the first page, and as many older entries as the last reload had. */
+async function restore(): Promise<void> {
+  await load(false);
+  const saved = savedPart<{ count: number; scrollY: number }>("closed");
+  if (!saved) return;
+  let count = 0;
+  while (entries.length < saved.count && before && entries.length > count) {
+    count = entries.length;
+    await load(true);
+  }
+  scrollTo(0, saved.scrollY);
+  await restoreDialog();
+}
 // The page has no stream of its own, so it hears of new code on this one.
 openStream("/api/code?page=closed", { message: () => {}, state: () => {} });

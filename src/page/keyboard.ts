@@ -33,11 +33,22 @@ import {
   openActions,
   openPalette,
   type PaletteEntry,
+  type PaletteState,
   paletteDialog,
   paletteKey,
+  paletteState,
   paletteTable,
   resumeList,
+  resumeOnOpen,
 } from "./palette.ts";
+import {
+  type Field,
+  fieldsOf,
+  fillFields,
+  restoreFocus,
+  savedPart,
+  saveOnReload,
+} from "./reload.ts";
 import { savedEmacsSelection, savedLinksOnDesktop } from "./start.ts";
 
 /**
@@ -497,6 +508,73 @@ export function recenter(): void {
       : 0;
   item.scrollIntoView({ block: RECENTER[step] });
   recentered = { key: selected, scrollY, step };
+}
+
+// ---------------------------------------------------------------------------
+// The open modal dialog across a reload (reload.ts). A command opens each
+// dialog and the palette, so the new code opens it again with the command
+// that opened it, and then gives it back its fields, or the palette its
+// typed words and active entry. A dialog that a click opened has no command
+// and stays closed.
+
+/** The command that ran last, unless a click came after it. */
+let lastRun: { command: string; arg: boolean } | undefined;
+/** The command that opened the modal dialog that opened last. */
+let opener: { dialog: string; command: string; arg: boolean } | undefined;
+/** The page's commands, as startKeys runs them. */
+let commands: Record<string, (arg: boolean) => unknown> = {};
+
+addEventListener(
+  "pointerdown",
+  () => {
+    lastRun = undefined;
+  },
+  { capture: true },
+);
+new MutationObserver((records) => {
+  for (const { target } of records) {
+    if (target instanceof HTMLDialogElement && target.matches(":modal"))
+      opener = lastRun && { dialog: target.id, ...lastRun };
+  }
+}).observe(document.body, { subtree: true, attributeFilter: ["open"] });
+
+interface SavedDialog {
+  dialog: string;
+  command: string;
+  arg: boolean;
+  fields: Field[];
+  palette: PaletteState | null;
+}
+
+saveOnReload("dialog", (): SavedDialog | null => {
+  const open = document.querySelector<HTMLDialogElement>("dialog:modal");
+  if (!open || !opener || opener.dialog !== open.id) return null;
+  const palette = open === paletteDialog;
+  return {
+    ...opener,
+    fields: palette ? [] : fieldsOf(open),
+    palette: palette ? paletteState() : null,
+  };
+});
+
+/**
+ * Opens the modal dialog that the last reload found open, and then puts the
+ * focus back where it was. A page calls it once, when it shows what the
+ * dialog's command needs, such as the selected item and the panel.
+ */
+export async function restoreDialog(): Promise<void> {
+  const saved = savedPart<SavedDialog | null>("dialog");
+  const dialog = saved && document.getElementById(saved.dialog);
+  const command = saved && commands[saved.command];
+  if (saved && command && dialog instanceof HTMLDialogElement) {
+    if (saved.palette) resumeOnOpen(saved.palette);
+    command(saved.arg);
+    // A command may first ask the server, as the Close dialog does.
+    for (let waited = 0; !dialog.open && waited < 3_000; waited += 50)
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    if (dialog.open) fillFields(dialog, saved.fields);
+  }
+  restoreFocus();
 }
 
 // ---------------------------------------------------------------------------
@@ -1868,11 +1946,18 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
   document
     .getElementById("palette-button")
     ?.addEventListener("click", () => shared.palette(false));
-  // The bound table has the same command names as the page's table.
-  const run: Record<string, (arg: boolean) => unknown> = {
-    ...page.run,
-    ...shared,
-  };
+  // The bound table has the same command names as the page's table. Each
+  // run notes its command, for a dialog that it opens.
+  const run: Record<string, (arg: boolean) => unknown> = Object.fromEntries(
+    Object.entries({ ...page.run, ...shared }).map(([command, act]) => [
+      command,
+      (arg: boolean) => {
+        lastRun = { command, arg };
+        return act(arg);
+      },
+    ]),
+  );
+  commands = run;
 
   /** M-x: every command of the table once, then the page's own entries. */
   function paletteEntries(): PaletteEntry[] {

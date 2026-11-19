@@ -73,7 +73,14 @@ import { echo, markInsertion, PASS } from "./keyboard.ts";
 import { type COPILOT, type IMMEDIATE_SEND, keyName } from "./keys.ts";
 import { openPalette, paletteDialog } from "./palette.ts";
 import { createQuestionForm } from "./question-form.ts";
-import { sending } from "./reload.ts";
+import {
+  type Field,
+  fieldsOf,
+  fillFields,
+  savedPart,
+  saveOnReload,
+  sending,
+} from "./reload.ts";
 import { addText, createTurn, joinPrompts, stopText } from "./sent.ts";
 import { createSnippetFields } from "./snippets.ts";
 import type { PromptHeight } from "./start.ts";
@@ -1106,6 +1113,23 @@ export function createAgentPanel(options: {
   let recommending = false;
 
   const agentKey = () => (agent ? `${agent.machine}/${agent.pane}` : "");
+  /** The answers that Robert began in the question form, which a reload keeps (reload.ts). */
+  interface Answers {
+    agent: string;
+    callId: string | null;
+    fields: Field[];
+  }
+  saveOnReload("answers", (): Answers | null =>
+    agent && !questionForm.node.hidden
+      ? {
+          agent: agentKey(),
+          callId: questionForm.callId(),
+          fields: fieldsOf(questionForm.node),
+        }
+      : null,
+  );
+  /** The answers of the last reload, until the form shows their question again. */
+  let begun = savedPart<Answers | null>("answers");
 
   /** The prompt box's padding on the right, clear of the buttons: Send and the paperclip, and Stop between them while it shows. */
   const paddingFor = (stop: boolean) =>
@@ -2015,6 +2039,9 @@ export function createAgentPanel(options: {
       if (next && next.callId !== questionForm.callId()) {
         typing = document.activeElement === promptBox;
         questionForm.show(next);
+        if (begun?.agent === agentKey() && begun.callId === next.callId)
+          fillFields(questionForm.node, begun.fields);
+        begun = null;
       }
       asked = next;
       agent.status = status;
