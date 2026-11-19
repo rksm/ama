@@ -261,15 +261,17 @@ A reload still loses the undo history of the prompt box, the kill ring, a runnin
 A runner's unit runs the holder as its main process. The holder comes from the package's own build, and it stays small:
 
 - It starts the harness with the command line that the first logic names.
-- It relays the harness's lines, and keeps them in a buffer while no logic has attached.
+- It relays the harness's lines. While no logic has attached, it keeps them in a buffer, each with the time at which it came, so that a timeout still counts right.
 - It ends the harness when the logic asks, or when it ends itself.
 - It starts the logic from the snapshot that =current= names, and starts it again when the logic ends.
 
 The logic is today's runner without the harness's process. It attaches to the holder, reads the record, and goes on:
 
 - Claude :: the SDK's ~spawnClaudeCodeProcess~ returns the holder's connection. The SDK's repeated ~initialize~ brings the pending permissions back. The state of a running turn comes from the record and from Claude's ~session_state~.
-- Codex :: the logic skips ~initialize~, reads the thread, and builds its pending approvals again from the request IDs and parameters that it saved in the agent's folder.
-- Pi :: after its experiment (L0.4).
+- Codex :: the logic skips ~initialize~ and calls ~thread/resume~, which sends each pending request again under its old ID. The logic drops a request that it holds already. A question's text and a file approval's diff come from the record, since Codex does not send them again.
+- Pi :: the logic calls ~get_state~, and takes the waiting dialogs from the record: the ID, the method, the options, and the end time. A dialog that the record does not hold can only end with an abort.
+
+Each logic uses request IDs of its own, since the answer to an old logic's request reaches the new one.
 
 At an apply, each runner whose logic changed gets a request ~reload~. Its holder ends the logic and starts it from the new snapshot. When the new logic does not answer its health check, the holder starts the last good one, and the agent's row says so.
 
@@ -319,14 +321,14 @@ Several meta agents work side by side. The apply's lock puts their commits in an
 
 The first version changes storm only. agent-1 and tuxedo get ~main~ through the Nix package, as today. Their runners keep today's shape until a deploy brings them the holder. [[*Phase L6: other machines]] brings a commit to them. The dashboard then sends the snapshot over the SSH prefix that it already has, and each machine's pointer follows.
 
-* Steps [0/26]
+* Steps [2/26]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
 
 Phase L0 comes first. Then the phases run in the order of their numbers, since Robert set that order. Each step has the lines "Needs", "Who", and "Result", and its boxes. "Features" names what it delivers.
 
-** Phase L0: before the live work [0/6]
+** Phase L0: before the live work [2/6]
 
 *** DOING L0.1 The last commits from herdr-dashboard [2/3]
 - Needs: nothing
@@ -343,20 +345,20 @@ Phase L0 comes first. Then the phases run in the order of their numbers, since R
 - [ ] Do =RUNTIME.org='s step S7.6.
 - [ ] The import (~ama import-herdr~) still works after it: what it needs of the Herdr client moves into =src/import-herdr/=.
 
-*** DOING L0.3 Experiment: Codex across an attach [0/3]
+*** DONE L0.3 Experiment: Codex across an attach [3/3]
 - Needs: nothing
 - Who: Claude worker cl-exp-harness, 2026-11-19, on the branch ~exp-harness~
-- Result:
-- [ ] With the report's 45-line holder and a real ~codex app-server~ in a scratch folder: a pending approval, and what a new client needs to answer it.
-- [ ] A steer and an interrupt from a new client, and ~thread/read~ during a turn.
-- [ ] Write =docs/live/E-codex.org=, and add the facts here.
+- Result: 86535d1, merged with 0fc0c64. Codex 0.170.0 with ~gpt-6-luna~, ten prompts. Codex takes a new logic. ~thread/resume~ on the running app-server sends each pending request again under its old ID, checked for a command approval, a file approval, and a question. A steer and an interrupt work with the turn ID from ~thread/turns/list~. A file approval comes back without its diff. After an interrupt, a command's item still completed 27 s later, and nobody knows whether its shell ran on.
+- [X] With the report's 45-line holder and a real ~codex app-server~ in a scratch folder: a pending approval, and what a new client needs to answer it.
+- [X] A steer and an interrupt from a new client, and ~thread/read~ during a turn.
+- [X] Write =docs/live/E-codex.org=, and add the facts here.
 
-*** DOING L0.4 Experiment: Pi across an attach [0/2]
+*** DONE L0.4 Experiment: Pi across an attach [2/2]
 - Needs: nothing
 - Who: Claude worker cl-exp-harness, 2026-11-19
-- Result:
-- [ ] With the same holder and a real ~pi --mode rpc~: the state, a running turn, and a pending dialog across an attach.
-- [ ] Write =docs/live/E-pi.org=, and add the facts here. When Pi cannot take a new client, say so: its agents then show "needs Restart" for a runner change.
+- Result: f2bb8d3, merged with 0fc0c64. Pi 1.5.2 with ~qwen3.8-flash~, nine prompts. Pi takes a new logic without a handshake, so its agents need no Restart for a runner change. ~get_state~ gives the state, and a steer, an abort, and the answer to a dialog by its saved ID work. Pi cannot list waiting dialogs. The model refused the prompts that asked for ~sleep~, so an abort during a shell command across an attach is not checked.
+- [X] With the same holder and a real ~pi --mode rpc~: the state, a running turn, and a pending dialog across an attach.
+- [X] Write =docs/live/E-pi.org=, and add the facts here. When Pi cannot take a new client, say so: its agents then show "needs Restart" for a runner change.
 
 *** DOING L0.5 Experiment: the runner's socket and the gap [0/2]
 - Needs: nothing
@@ -499,12 +501,13 @@ Phase L0 comes first. Then the phases run in the order of their numbers, since R
 - [ ] The pending requests and the state of a running turn come back at an attach.
 - [ ] The adapter's tests replay an attach.
 
-*** TODO L4.3 Codex and Pi across an attach [0/2]
+*** TODO L4.3 Codex and Pi across an attach [0/3]
 - Needs: L4.1, L0.3, L0.4
 - Who:
 - Result:
-- [ ] Codex: no second ~initialize~, the thread's state, and the pending approvals from the agent's folder.
-- [ ] Pi: as L0.4 found, or "needs Restart".
+- [ ] Codex: no second ~initialize~, ~thread/resume~ for the pending requests, and a question's text and a file approval's diff from the record.
+- [ ] Pi: ~get_state~ at the attach, and the waiting dialogs from the record.
+- [ ] Each logic uses request IDs of its own, for Codex and for Pi.
 
 *** TODO L4.4 A runner takes an apply [0/4]
 - Needs: L4.2, L4.3
@@ -559,7 +562,7 @@ Not planned in steps yet. It needs the first five phases in real use, and S6.6 o
 
 * Risks
 
-- Codex or Pi may not take a new client :: Then that harness's agents show "needs Restart" for each change to the runner's logic. L0.3 and L0.4 settle this before the runner's phase starts.
+- Codex and Pi across an attach have gaps :: Codex sends a file approval again without its diff, and Pi cannot list its waiting dialogs. The record must hold both. A few cases are not checked: see [[*Not checked yet]].
 - New logic meets an old harness state :: A new logic must read what an older logic left: the record, and the saved requests. The record takes only added fields, and a logic that fails its check falls back.
 - The gap of the runner's socket :: A caller that does not try again sees an error during a reload. L0.5 measures the gap.
 - The live branch exists on storm only :: A lost disk loses every applied commit that Robert did not merge yet. He chose this. A merge is one command.
@@ -580,5 +583,6 @@ Not planned in steps yet. It needs the first five phases in real use, and S6.6 o
 
 * Log
 
+- [2026-11-19 Thu] :: The experiments with Codex and Pi are done: both take a new logic process across an attach (=docs/live/E-codex.org=, =docs/live/E-pi.org=). The runner's design names how.
 - [2026-11-19 Thu] :: The work started with four workers: the removal of the Herdr code, the base, and two for the experiments. ~herdr-dashboard~ had no commit left to take.
 - [2026-11-19 Thu] :: Robert asked for hot reload of all components and for meta agents. Five workers researched the server, the runner, the pages, meta agents, and the deployment: =docs/live/=. Robert decided the design in three question rounds, and this plan came out of them.
