@@ -461,6 +461,7 @@ test("an agent without a transcript gets no summary", async () => {
     run: null,
     rewind: null,
     proto: 1,
+    needsRestart: null,
   };
   const { ai, refresher, store } = setup([agent("w1:p1", { runner })]);
   ai.transcripts.set("w1:p1", {

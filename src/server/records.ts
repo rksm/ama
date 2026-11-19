@@ -20,10 +20,11 @@
 // as one of a newer runner. The overview shows it as a banner.
 
 import { asksPermission } from "../runner/profiles.ts";
-import type {
-  AgentRecord,
-  ConversationRef,
-  Workspace,
+import {
+  type AgentRecord,
+  type ConversationRef,
+  restartReason,
+  type Workspace,
 } from "../runner/record.ts";
 import { type ClosedList, KEEP_MS } from "./closed.ts";
 import {
@@ -102,6 +103,8 @@ export interface RunnerFields {
   rewind: string | null;
   /** The protocol of the runner that wrote the record last. */
   proto: number;
+  /** Why a code change needs a Restart to reach the agent, or null (restartReason). */
+  needsRestart: string | null;
 }
 
 /** Starts following the target's machine, and returns its client for the actions. */
@@ -298,6 +301,7 @@ export function agentOf(record: AgentRecord): RecordView {
       run: record.run,
       rewind: record.conversation?.rewind?.prompt ?? null,
       proto: record.proto,
+      needsRestart: restartReason(record),
     },
   };
 }
