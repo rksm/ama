@@ -1,0 +1,158 @@
+// The commands `ama live …`, which change the code that this machine's app
+// runs. LIVE.org is the spec.
+
+import { readdir } from "node:fs/promises";
+import { parseArgs } from "node:util";
+import { DEFAULT_URL } from "../cli.ts";
+import { type Env, sessionsDir } from "../runner/paths.ts";
+import { shownRecord } from "../runner/units.ts";
+import {
+  apply,
+  LiveError,
+  readLog,
+  type Service,
+  short,
+  undo,
+} from "./apply.ts";
+import { readPointer } from "./code.ts";
+import { merge } from "./merge.ts";
+
+export const USAGE = `Usage:
+  ama live apply [--unit UNIT] [--url URL]
+      Make the HEAD of the worktree here live: rebase it onto the branch live,
+      run the gate, restart the server on it, and check its health. A failed
+      check goes back to the last good commit.
+  ama live undo [--unit UNIT] [--url URL]
+      Revert the commits of the last apply with a new commit here, and apply it.
+  ama live status [--url URL]
+      The live commit, and the code that the server and each runner run.
+  ama live log
+      Each apply and undo, with its result.
+  ama live merge
+      Merge the branch live into main with a merge commit, and push main.
+      Runs in the worktree of main.
+
+--unit defaults to $AMA_UNIT, else all-my-agents.service.
+--url defaults to $AMA_URL, else ${DEFAULT_URL}.`;
+
+export async function liveCommand(args: string[], env: Env): Promise<number> {
+  const say = (line: string) => console.log(line);
+  let flags: ReturnType<typeof parse>;
+  try {
+    flags = parse(args.slice(1));
+  } catch (err) {
+    console.error(
+      `ama live: ${message(err)}\nRun ama live --help for the usage.`,
+    );
+    return 2;
+  }
+  const service: Service = {
+    unit: flags.unit ?? env.AMA_UNIT ?? "all-my-agents.service",
+    url: flags.url ?? env.AMA_URL ?? DEFAULT_URL,
+  };
+  const dir = process.cwd();
+  try {
+    switch (args[0]) {
+      case "apply":
+        return await apply(dir, service, env, say);
+      case "undo":
+        return await undo(dir, service, env, say);
+      case "status":
+        await status(service, env, say);
+        return 0;
+      case "log":
+        for (const e of await readLog(env)) {
+          const when = new Date(e.at)
+            .toISOString()
+            .slice(0, 19)
+            .replace("T", " ");
+          const detail = e.detail ? `: ${e.detail}` : "";
+          say(
+            `${when}  ${e.kind}  ${short(e.from)}..${short(e.to)}  ${e.result}${detail}`,
+          );
+        }
+        return 0;
+      case "merge": {
+        const commit = await merge(dir, env);
+        say(
+          commit
+            ? `merged live into main as ${short(commit)}, and pushed main`
+            : "main has live already",
+        );
+        return 0;
+      }
+      case "--help":
+      case "-h":
+      case undefined:
+        console.log(USAGE);
+        return args[0] === undefined ? 2 : 0;
+      default:
+        console.error(
+          `ama live: no command ${args[0]}\nRun ama live --help for the usage.`,
+        );
+        return 2;
+    }
+  } catch (err) {
+    if (!(err instanceof LiveError)) throw err;
+    console.error(`ama live ${args[0]}: ${err.message}`);
+    return 1;
+  }
+}
+
+function parse(args: string[]) {
+  const { values } = parseArgs({
+    args,
+    options: { unit: { type: "string" }, url: { type: "string" } },
+  });
+  return values;
+}
+
+/**
+ * Prints the live commit, the code of the server, and the code of each open
+ * agent's runner on this machine, with a mark on what does not run the live
+ * commit.
+ */
+async function status(
+  service: Service,
+  env: Env,
+  say: (line: string) => void,
+): Promise<void> {
+  const current = readPointer(env, "current");
+  const lastGood = readPointer(env, "last-good");
+  const shown = (code: string | null | undefined) =>
+    code
+      ? `${/^[0-9a-f]{40}$/.test(code) ? short(code) : code}${code === current ? "" : "  (not live)"}`
+      : "-";
+  say(
+    `live      ${current ? short(current) : "none: the package's build runs"}`,
+  );
+  say(`last-good ${lastGood ? short(lastGood) : "none"}`);
+  let server: string;
+  try {
+    const res = await fetch(new URL("/api/state", service.url), {
+      signal: AbortSignal.timeout(2000),
+    });
+    server = shown(((await res.json()) as { code?: string }).code);
+  } catch (err) {
+    server = `does not answer at ${service.url}: ${message(err)}`;
+  }
+  say(`server    ${server}`);
+  for (const session of await list(sessionsDir(env))) {
+    for (const id of await list(`${sessionsDir(env)}/${session}/agents`)) {
+      const record = await shownRecord(session, id, env).catch(() => null);
+      if (!record || record.closed) continue;
+      say(`${session}/${id}  ${shown(record.run?.version)}`);
+    }
+  }
+}
+
+async function list(dir: string): Promise<string[]> {
+  try {
+    return (await readdir(dir)).sort();
+  } catch {
+    return [];
+  }
+}
+
+const message = (err: unknown) =>
+  err instanceof Error ? err.message : String(err);

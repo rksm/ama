@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 import { COMMANDS, runCli, USAGE } from "./cli.ts";
 import { errorMessage, type Target } from "./herdr/client.ts";
 import { localTarget, sshPrefix } from "./herdr/targets.ts";
+import { liveCommand } from "./live/commands.ts";
 import { machineCommand } from "./runner/commands.ts";
 import {
   dashboardStateDir,
@@ -22,6 +23,9 @@ if (args[0] === "run") {
 }
 if (args[0] === "agent" || args[0] === "workspace") {
   process.exit(await machineCommand(args, process.env));
+}
+if (args[0] === "live") {
+  process.exit(await liveCommand(args.slice(1), process.env));
 }
 if (args[0] === "import-herdr") {
   // The cutover's one-time import, loaded only here.
