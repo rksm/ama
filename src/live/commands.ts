@@ -16,6 +16,7 @@ import {
   undo,
 } from "./apply.ts";
 import { readPointer } from "./code.ts";
+import { evalCommand } from "./eval.ts";
 import { merge } from "./merge.ts";
 
 export const USAGE = `Usage:
@@ -27,8 +28,11 @@ export const USAGE = `Usage:
       Revert the commits of the last apply with a new commit here, and apply it.
   ama live status [--url URL]
       The live commit, and the code that the server and each runner run.
+  ama live eval server FILE [--url URL]
+      Import the module FILE in the server, call its default export with the
+      server's live object, and print the result as JSON.
   ama live log
-      Each apply and undo, with its result.
+      Each apply, undo, and evaluation, with its result.
   ama live merge
       Merge the branch live into main with a merge commit, and push main.
       Runs in the worktree of main.
@@ -40,7 +44,7 @@ export async function liveCommand(args: string[], env: Env): Promise<number> {
   const say = (line: string) => console.log(line);
   let flags: ReturnType<typeof parse>;
   try {
-    flags = parse(args.slice(1));
+    flags = parse(args[0], args.slice(1));
   } catch (err) {
     console.error(
       `ama live: ${message(err)}\nRun ama live --help for the usage.`,
@@ -58,6 +62,10 @@ export async function liveCommand(args: string[], env: Env): Promise<number> {
         return await apply(dir, service, env, say);
       case "undo":
         return await undo(dir, service, env, say);
+      case "eval": {
+        const [component, file] = flags.positionals as [string, string];
+        return await evalCommand(component, file, service, env, say);
+      }
       case "status":
         await status(service, env, say);
         return 0;
@@ -69,7 +77,9 @@ export async function liveCommand(args: string[], env: Env): Promise<number> {
             .replace("T", " ");
           const detail = e.detail ? `: ${e.detail}` : "";
           say(
-            `${when}  ${e.kind}  ${short(e.from)}..${short(e.to)}  ${e.result}${detail}`,
+            e.kind === "eval"
+              ? `${when}  eval  ${e.component} ${e.file}  ${e.result}${oneLine(detail)}`
+              : `${when}  ${e.kind}  ${short(e.from)}..${short(e.to)}  ${e.result}${detail}`,
           );
         }
         return 0;
@@ -100,13 +110,26 @@ export async function liveCommand(args: string[], env: Env): Promise<number> {
   }
 }
 
-function parse(args: string[]) {
-  const { values } = parseArgs({
+/** The flags, and the arguments of eval: a component and a file. */
+function parse(command: string | undefined, args: string[]) {
+  const { values, positionals } = parseArgs({
     args,
     options: { unit: { type: "string" }, url: { type: "string" } },
+    allowPositionals: true,
   });
-  return values;
+  const wanted = command === "eval" ? 2 : 0;
+  if (positionals.length !== wanted) {
+    throw new Error(
+      wanted
+        ? "eval takes a component and a file"
+        : `${command} takes no arguments`,
+    );
+  }
+  return { ...values, positionals };
 }
+
+/** The start of an evaluation's result or error, on one line. */
+const oneLine = (text: string) => text.replaceAll(/\s+/g, " ").slice(0, 200);
 
 /**
  * Prints the live commit, the code of the server, and the code of each open

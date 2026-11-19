@@ -227,8 +227,21 @@ export async function startDashboard(options: DashboardOptions) {
   // then reload each page again at each pause.
   if (process.env.NODE_ENV === "production") await pages.read(server.url);
 
+  // The server's live object (LIVE.org, "Evaluation"): ama live eval hands
+  // it to the module that it evaluates (src/live/eval.ts).
   return {
     url: server.url,
+    options,
+    store,
+    closed,
+    machines,
+    refresher,
+    cleaner,
+    server,
+    /** config.yaml's settings now. */
+    get config() {
+      return store.getConfig();
+    },
     /** Stops everything and waits for the files that are being saved. */
     async stop() {
       for (const machine of machines.values()) machine.stop();
@@ -261,6 +274,9 @@ async function machinesKnown(store: Store, ms: number): Promise<void> {
   for (const end = Date.now() + ms; connecting() && Date.now() < end; )
     await Bun.sleep(10);
 }
+
+/** The running server: its parts, and its stop. An evaluated module gets it. */
+export type Dashboard = Awaited<ReturnType<typeof startDashboard>>;
 
 /** How long a refresh with "wait" holds its request at most. */
 export const WAIT_MS = 5 * 60_000;

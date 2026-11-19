@@ -25,7 +25,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { readLog } from "../src/live/apply.ts";
+import { type ApplyEntry, readLog } from "../src/live/apply.ts";
 import { codeDir, git, movePointer, readPointer } from "../src/live/code.ts";
 import { FAKE_HARNESS } from "../src/runner/fake.ts";
 import type { AgentRecord } from "../src/runner/record.ts";
@@ -161,6 +161,27 @@ afterAll(async () => {
   }
   await rm(root, { recursive: true, force: true });
 });
+
+test("eval runs a module against the live object of the package's build", async () => {
+  const file = join(root, "probe.ts");
+  // The build cannot import a package from disk, so a module reaches its
+  // state only through the live object.
+  await writeFile(
+    file,
+    "export default (live) => ({ url: String(live.url), machine: live.store.state().targets[0].id });\n",
+  );
+  const out = await live(repo, "eval", "server", file);
+  expect(out.code, out.text).toBe(0);
+  expect(JSON.parse(out.text)).toEqual({ url: `${url}/`, machine: "local" });
+  await writeFile(
+    file,
+    "export default () => { throw new Error('on purpose'); };\n",
+  );
+  const thrown = await live(repo, "eval", "server", file);
+  expect(thrown.code).toBe(1);
+  expect(thrown.text).toContain("on purpose");
+  expect(await serverCode()).toBe(join(bin, "build"));
+}, 60_000);
 
 test("the first apply makes the live branch's head live, and the server serves its pages", async () => {
   const base = await head(repo);
@@ -317,7 +338,9 @@ test("after a kill, and after a commit that crashes at its start, the service ru
 }, 120_000);
 
 test("undo reverts the last apply with a new commit and applies it", async () => {
-  const last = (await readLog(env)).findLast((e) => e.result === "live");
+  const last = (await readLog(env)).findLast(
+    (e): e is ApplyEntry => e.kind !== "eval" && e.result === "live",
+  );
   if (!last) throw new Error("no apply went live");
   await git(repo, ["reset", "--quiet", "--hard", last.from], env);
   const out = await live(repo, "undo");
@@ -351,6 +374,24 @@ test("status names the code of the server and of each runner, and the log each a
   // The agents ran on through every restart.
   for (const id of ["old", "new"]) expect((await record(id)).closed).toBeNull();
   expect(await readdir(codeDir(env))).toContain("modules");
+}, 60_000);
+
+test("eval reaches the snapshot's own modules, and the log keeps each evaluation", async () => {
+  const current = readPointer(env, "current") as string;
+  const file = join(root, "probe.ts");
+  await writeFile(
+    file,
+    `import { Store } from "${join(codeDir(env), current, "src", "server", "state.ts")}";
+import { Store as Copy } from "${CHECKOUT}/src/server/state.ts";
+export default (live) => ({ same: live.store instanceof Store, copy: live.store instanceof Copy });\n`,
+  );
+  const out = await live(repo, "eval", "server", file);
+  expect(out.code, out.text).toBe(0);
+  expect(JSON.parse(out.text)).toEqual({ same: true, copy: false });
+  const log = await live(repo, "log");
+  expect(log.text).toContain(
+    `eval  server ${file}  ok: {"same":true,"copy":false}`,
+  );
 }, 60_000);
 
 /** Copies the worktree's files that git tracks or would track, as they are now. */
