@@ -107,11 +107,20 @@ in
         Description = "All My Agents";
         PartOf = [ "graphical-session.target" ];
         After = [ "graphical-session.target" ];
+        # Each apply restarts the service, and a few applies within 10 s hit
+        # systemd's default start limit, which then stops it for good.
+        StartLimitIntervalSec = 0;
       };
+      # The launcher runs the live commit from source, whose pages Bun serves
+      # to the tailnet only in production mode (docs/live/deployment.org,
+      # F3). After a failed run, the rollback script turns the live commit
+      # back to the last good one before the restart (LIVE.org, "The server").
       Service = {
         ExecStart = lib.escapeShellArgs command;
+        Environment = [ "NODE_ENV=production" ];
         Restart = "on-failure";
         RestartSec = 5;
+        ExecStopPost = "${cfg.package}/libexec/all-my-agents/rollback";
       };
       Install.WantedBy = [ "graphical-session.target" ];
     };
@@ -126,6 +135,7 @@ in
         WorkingDirectory = config.home.homeDirectory;
         # launchd does not load the shell's PATH or its session variables.
         EnvironmentVariables = {
+          NODE_ENV = "production";
           PATH = lib.concatStringsSep ":" [
             "${config.home.profileDirectory}/bin"
             "${config.home.homeDirectory}/.nix-profile/bin"
