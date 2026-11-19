@@ -509,6 +509,37 @@ test("? opens the help, and ESC closes it", async () => {
   expect(await isOpen("help")).toBe(false);
 });
 
+test("the palette floats the selected agent's conversation over every page, and the X hides it", async () => {
+  await select(agentKey(pane.idle));
+  await press("M-x");
+  await type("float the conversation");
+  await press("RET");
+  // The framed page runs: its script added its palette button, and it shows
+  // no panel of its own.
+  const inner = `document.querySelector(".float iframe")?.contentDocument`;
+  await until(`${inner}?.getElementById("palette-button") != null`);
+  expect(await js<boolean>(`${inner}.querySelector(".float") === null`)).toBe(
+    true,
+  );
+  expect(
+    await js<string>(`document.querySelector(".float iframe").src`),
+  ).toEndWith(`/agents/local/${pane.idle}`);
+
+  // The panel follows to the next page, as localStorage holds it.
+  await cdp("Page.navigate", { url: new URL("closed", base).href });
+  await until(
+    `location.pathname === "/closed" && ${inner}?.getElementById("palette-button") != null`,
+  );
+  await js(`document.querySelector(".float button").click()`);
+  expect(await js<boolean>(`document.querySelector(".float") === null`)).toBe(
+    true,
+  );
+  await press("M-x");
+  await type("show the floating panel");
+  await press("RET");
+  await until(`document.querySelector(".float iframe") !== null`);
+});
+
 test("C-x n s narrows to the selected row's workspace, C-x n w widens, and reset-filters resets every filter", async () => {
   await select(agentKey(pane.idle));
   await press("C-x");

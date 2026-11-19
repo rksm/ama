@@ -10,6 +10,7 @@
 
 import type { Link } from "../ai/summary.ts";
 import { webLinks } from "../view/view.ts";
+import { floatEntries, startFloat } from "./float.ts";
 import { esc, iconButton } from "./html.ts";
 import {
   type Commands,
@@ -1950,6 +1951,7 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
   document
     .getElementById("palette-button")
     ?.addEventListener("click", () => shared.palette(false));
+  startFloat();
   // The bound table has the same command names as the page's table. Each
   // run notes its command, for a dialog that it opens.
   const run: Record<string, (arg: boolean) => unknown> = Object.fromEntries(
@@ -1980,7 +1982,7 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
         });
       }
     }
-    return [...entries, ...(page.paletteEntries?.() ?? [])];
+    return [...entries, ...(page.paletteEntries?.() ?? []), ...floatEntries()];
   }
 
   /** The contexts of the bindings that apply where the focus is (see Context). */

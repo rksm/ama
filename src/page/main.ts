@@ -64,6 +64,7 @@ import {
   completeFolders,
   DEFAULT_COMPLETION,
 } from "./completion.ts";
+import { floatConversation } from "./float.ts";
 import { askFork, forkDialogKey } from "./fork-dialog.ts";
 import {
   badge,
@@ -2111,6 +2112,20 @@ function paletteEntries(): PaletteEntry[] {
   if (metaRepo) {
     entries.push({ label: "Start meta agent", run: startMetaAgent });
   }
+  // The conversation page over the overview and the other pages (float.ts):
+  // each meta agent's, and the selected agent's.
+  const float = (label: string, row: Row) => {
+    const title = `${row.workspaceLabel} · ${row.agent.tabLabel || row.agent.record.id}`;
+    entries.push({
+      label: `${label}${title}`,
+      run: () => floatConversation(conversationUrl(row), title),
+    });
+  };
+  for (const row of shownGroups.flatMap((g) => g.rows))
+    if (row.agent.record.runner?.profile === "meta")
+      float("Float meta agent ", row);
+  const selected = selectedAgent();
+  if (selected) float("Float the conversation of ", selected);
   entries.push(
     {
       label: "Rename a label",
