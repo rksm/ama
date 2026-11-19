@@ -117,9 +117,17 @@ console.log(
 // ama live eval's channel. The server runs on without it, such as without
 // a runtime folder.
 try {
-  await serveEval(serverSocket(env, String(port)), dashboard);
+  await serveEval(serverSocket(env, String(port)), dashboard, env);
 } catch (err) {
   console.error(`ama: no live eval: ${errorMessage(err)}`);
+}
+// An evaluated module can leave a throw in a timer, which would end Bun
+// once the main module ran, or a promise that rejects with nobody to take
+// it. Such an error goes to the journal, and the server runs on.
+for (const event of ["uncaughtException", "unhandledRejection"] as const) {
+  process.on(event, (err) =>
+    console.error(`ama: ${event}: ${err instanceof Error ? err.stack : err}`),
+  );
 }
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {

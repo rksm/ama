@@ -1,5 +1,12 @@
 import { afterAll, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+} from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -13,7 +20,7 @@ const env = {
 };
 const service = { unit: "none.service", url: "http://127.0.0.1:4799" };
 const live = { hits: 41 };
-const stop = await serveEval(serverSocket(env, "4799"), live);
+const stop = await serveEval(serverSocket(env, "4799"), live, env);
 const file = join(root, "probe.ts");
 
 afterAll(() => {
@@ -49,6 +56,23 @@ test("a module gets the live object, and a changed module runs as it is now", as
   );
   expect(JSON.parse(second.text)).toEqual([42, "changed"]);
   expect(live.hits).toBe(42);
+});
+
+test("a changed module behind a symlink runs as it is now", async () => {
+  // Bun keeps a module by its real path.
+  mkdirSync(join(root, "real"));
+  symlinkSync(join(root, "real"), join(root, "link"));
+  const linked = join(root, "link", "probe.ts");
+  const run = async (source: string) => {
+    await writeFile(linked, source);
+    return evalCommand("server", linked, service, env, () => {});
+  };
+  await run("export default () => 'before';\n");
+  await run("export default () => 'after';\n");
+  expect((await readLog(env)).at(-1)).toMatchObject({
+    file: linked,
+    detail: '"after"',
+  });
 });
 
 test("an error in the module comes back as the answer, and the server takes the next one", async () => {
