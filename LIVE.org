@@ -157,6 +157,10 @@ The reports in =docs/live/= hold each fact with its evidence. Their findings hav
 - A holder can keep the runner's listening socket: it makes the socket with libc's ~socket~, ~bind~, and ~listen~ through =bun:ffi=, and each logic takes it as fd 3 and accepts on it with =node:net=. A connection made while no logic runs waits and gets its answer from the next logic. Bun's own listeners accept by themselves, so the holder cannot use them (E-socket F1, F2).
 - Without that, the next runner answers 81 to 102 ms after the kill of the one before, and a call in the gap fails with ~not_open~ (E-socket F4, F6).
 - Today's runner listens before its request table exists, so a request in its first milliseconds fails (E-socket F4).
+- The Agent SDK kills each process that it started when its own process ends. It hands the pending permissions of a repeated ~initialize~ to ~canUseTool~ only after that call resolved, and it does not replay MCP forms (L4.2, read in =sdk.mjs=).
+- =bun:ffi= works in the compiled build: a holder from =dist/ama= kept its harness through a reload (L4.1).
+- ~bun build --minify~ gives the same hash for the same code in two snapshot folders, so the apply can compare a component's bundle between two commits (L4.4).
+- systemd can collect a unit while a process in its cgroup still dies. A new run under the same name then joins that cgroup, and in the journal such a run died by SIGKILL at once. ~killUnit~ waits until ~cgroup.events~ says ~populated 0~ (095292a).
 - Bun's ~process.execve~ keeps only stdin, stdout, and stderr (runner F5).
 - A Restart loses the harness's background tasks, its MCP connections, its session rules, and a tool call in flight (runner F9).
 - The record tolerates added fields (runner F11).
@@ -288,7 +292,7 @@ The logic is today's runner without the harness's process. It attaches to the ho
 
 Each logic uses request IDs of its own, since the answer to an old logic's request reaches the new one.
 
-At an apply, each runner whose logic changed gets a request ~reload~. Its holder ends the logic and starts it from the new snapshot. When the new logic does not answer its health check, the holder starts the last good one, and the agent's row says so.
+At an apply, each runner whose logic changed gets a request ~reload~. Its holder ends the logic and starts it from the new snapshot. A new logic attaches before it answers its first request, and writes nothing until the attach succeeded. When it does not answer its health check, the holder starts the one that ran before, and the agent's row says so. A logic that crashes later starts again after a pause that grows. When the logic that ran before fails too, the holder ends the agent, and Resume brings it back.
 
 The holder owns the runner's listening socket and never accepts on it. Each logic takes it as an open file descriptor and accepts there. While no logic runs, a caller's connection waits in the socket's queue, and the next logic answers it, so no caller needs to try again (E-socket F1, F2). At a reload, the logic stops accepting, answers the requests that it took, and ends. Then the holder starts the next one. A logic answers no request before its request table exists.
 
@@ -336,7 +340,7 @@ Several meta agents work side by side. The apply's lock puts their commits in an
 
 The first version changes storm only. agent-1 and tuxedo get ~main~ through the Nix package, as today. Their runners keep today's shape until a deploy brings them the holder. [[*Phase L6: other machines]] brings a commit to them. The dashboard then sends the snapshot over the SSH prefix that it already has, and each machine's pointer follows.
 
-* Steps [17/26]
+* Steps [21/26]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -497,61 +501,61 @@ Phase L0 comes first. Then the phases run in the order of their numbers, since R
 - Features: L8
 - [X] A commit that changes only CSS swaps the stylesheet's address, and the page does not reload.
 
-** Phase L4: the runner [0/5]
+** Phase L4: the runner [4/5]
 
-*** DOING L4.1 The holder, with the fake harness [0/4]
+*** DONE L4.1 The holder, with the fake harness [4/4]
 - Needs: L1.4, L0.5
 - Who: Claude worker cl-runner-holder, 2026-11-19, on the branch ~runner-holder~
-- Result:
-- [ ] =src/runner/holder.ts=: the harness's process, the relay, the buffer, the listening socket, and the start of the logic.
-- [ ] The unit runs the holder from the package's build, and the logic runs from the snapshot of =current=.
-- [ ] At an attach, the logic reads the record and goes on without a start.
-- [ ] ~just units~ kills the logic of an idle agent, of one in a turn, and of one with a pending request. Each logic comes back, and the fake harness never ends.
+- Result: 23dda46, merged with 26a7c2d. =src/runner/holder.ts= is the unit's main process, and =held.ts= the logic's side of it. They speak in JSON lines over the logic's stdin and stdout, and the logic takes the listening socket as fd 3. The holder comes from the package's build, which the launcher names in ~AMA_BUILD~, and starts the logic with the launcher's Bun on the snapshot of =current=. A logic answers no request before its request table exists. ~just units~ kills a logic in an idle agent, in a turn, and with a pending request.
+- [X] =src/runner/holder.ts=: the harness's process, the relay, the buffer, the listening socket, and the start of the logic.
+- [X] The unit runs the holder from the package's build, and the logic runs from the snapshot of =current=.
+- [X] At an attach, the logic reads the record and goes on without a start.
+- [X] ~just units~ kills the logic of an idle agent, of one in a turn, and of one with a pending request. Each logic comes back, and the fake harness never ends.
 
-*** DOING L4.2 Claude across an attach [0/3]
+*** DONE L4.2 Claude across an attach [3/3]
 - Needs: L4.1
 - Who: Claude worker cl-runner-holder, 2026-11-19, on the branch ~runner-holder~
-- Result:
-- [ ] ~spawnClaudeCodeProcess~ returns the holder's connection.
-- [ ] The pending requests and the state of a running turn come back at an attach.
-- [ ] The adapter's tests replay an attach.
+- Result: 659f7cc and e0b59a4, merged with 26a7c2d. The SDK gets the holder's connection as its process. The SDK kills each process that it started when its own process ends, which ended Claude at each reload until the logic's link to the holder went quiet first. A pending MCP form does not come back at an attach, and the agent's record then tells of it.
+- [X] ~spawnClaudeCodeProcess~ returns the holder's connection.
+- [X] The pending requests and the state of a running turn come back at an attach.
+- [X] The adapter's tests replay an attach.
 
-*** DOING L4.3 Codex and Pi across an attach [0/3]
+*** DONE L4.3 Codex and Pi across an attach [3/3]
 - Needs: L4.1, L0.3, L0.4
 - Who: Claude worker cl-runner-holder, 2026-11-19, on the branch ~runner-holder~
-- Result:
-- [ ] Codex: no second ~initialize~, ~thread/resume~ for the pending requests, and a question's text and a file approval's diff from the record.
-- [ ] Pi: ~get_state~ at the attach, and the waiting dialogs from the record.
-- [ ] Each logic uses request IDs of its own, for Codex and for Pi.
+- Result: 938b784 with the fix 49c214f, merged with 26a7c2d. Codex attaches through ~thread/resume~ and takes the running turn from ~thread/turns/list~. Pi attaches through ~get_state~ and the dialogs in the record. Each logic uses request IDs of its own. Codex loses the mode from before a plan across a reload, which a comment in the code marks.
+- [X] Codex: no second ~initialize~, ~thread/resume~ for the pending requests, and a question's text and a file approval's diff from the record.
+- [X] Pi: ~get_state~ at the attach, and the waiting dialogs from the record.
+- [X] Each logic uses request IDs of its own, for Codex and for Pi.
 
-*** DOING L4.4 A runner takes an apply [0/4]
+*** DONE L4.4 A runner takes an apply [4/4]
 - Needs: L4.2, L4.3
 - Who: Claude worker cl-runner-holder, 2026-11-19, on the branch ~runner-holder~ (the request, the fallback, and "needs Restart"; the apply's step follows the base)
-- Result:
+- Result: 83eba7d and cbe6c60 with the review's fixes, merged with 26a7c2d. The request ~reload~ and ~ama agent reload~ start a new logic. An apply reloads each runner whose logic's bundle changed, counts it in the health check, and moves it back when the apply fails. The code that ran before is the command line of the last logic that answered, which names its snapshot. When that fails too, the holder ends the agent. "needs Restart" shows for an older holder, for another command line or folder, and for a runner without a holder. The review ran four rounds and found three blocking defects: a new logic answered before it had attached, so a failed attach killed the harness, the health check could take the old logic's answer for the new one's, and a refused Claude attach closed the agent.
 - Features: L9, L10, L11
-- [ ] The request ~reload~, and the apply's step that sends it to each runner whose logic changed.
-- [ ] A logic that fails its health check: the holder starts the last good one.
-- [ ] "needs Restart" on the row, with the reason, for what cannot go live.
-- [ ] ~ama live status~ lists each runner's logic and holder with their commits.
+- [X] The request ~reload~, and the apply's step that sends it to each runner whose logic changed.
+- [X] A logic that fails its health check: the holder starts the last good one.
+- [X] "needs Restart" on the row, with the reason, for what cannot go live.
+- [X] ~ama live status~ lists each runner's logic and holder with their commits.
 
-*** DOING L4.5 The live pass of the runner [0/3]
+*** DOING L4.5 The live pass of the runner [1/3]
 - Needs: L4.4
 - Who: Claude worker cl-runner-holder, 2026-11-19, on the branch ~runner-holder~ (the first box)
-- Result:
-- [ ] With a real Claude, Codex, and Pi in scratch folders: an apply while a turn runs, with a pending request, and with a background task.
+- Result: First box: with Claude Code 2.1.328, Codex 0.170.0, and Pi 1.5.2, each in a scratch folder, twice: once before the review's fixes and once on the final code. Each harness kept its process through a reload while idle, in a turn, and with a pending request, and Claude also with a background command. A reload takes about 0.65 s, and a Codex reload in a turn took 2.3 s. The switch on storm and the week of use wait for Robert.
+- [X] With a real Claude, Codex, and Pi in scratch folders: an apply while a turn runs, with a pending request, and with a background task.
 - [ ] Robert says when storm gets the holder. One NixOS switch, and each agent's Restart.
 - [ ] A week of real use, with the count of reloads and of fallbacks.
 
 ** Phase L5: evaluation and meta agents [1/3]
 
-*** DOING L5.1 Evaluation [2/4]
+*** DOING L5.1 Evaluation [4/4]
 - Needs: L4.4, L0.6
 - Who: Claude worker cl-meta-eval, 2026-11-19, on the branch ~meta-eval~ (the server's half; the runner's and the page's follow their branches)
-- Result: The server's and the pages' halves: 853e734, 12f031a, and 8f942e6, merged with 79aee32. The server's live object is what ~startDashboard~ returns, and each page hands its stream a function that builds its own. ~ama live eval server FILE~ goes over the socket =server-<port>.sock= in the runtime folder. ~ama live eval page/<id> FILE~ takes the ID from ~ama live status~. The server writes each evaluation into =log.jsonl=. What the module throws comes back as the answer. A stray error after the module returned still ends the server, since catching every error would also hide a broken commit's own. A runner's evaluation follows the branch ~runner-holder~.
+- Result: The server's and the pages' halves: 853e734, 12f031a, and 8f942e6, merged with 79aee32. The server's live object is what ~startDashboard~ returns, and each page hands its stream a function that builds its own. ~ama live eval server FILE~ goes over the socket =server-<port>.sock= in the runtime folder. ~ama live eval page/<id> FILE~ takes the ID from ~ama live status~. The server writes each evaluation into =log.jsonl=. What the module throws comes back as the answer. A stray error after the module returned still ends the server, since catching every error would also hide a broken commit's own. A runner's evaluation follows the branch ~runner-holder~. The runner's half: 643a3b4, merged with 26a7c2d. ~ama live eval runner/<id> FILE~ sends the request ~eval~ to the agent's logic, which answers with its own PID's state, not the holder's. The review's last round found two medium points, whose fixes are in work on the branch ~runner-holder~: an evaluation holds the agent's requests with no time limit, and the live object hands out the profile's values, which can hold a key.
 - Features: L12
-- [ ] Each component names its live object.
+- [X] Each component names its live object.
 - [X] ~ama live eval~ for the server, over its Unix socket.
-- [ ] For a runner's logic, as a request, and for a page, over its stream.
+- [X] For a runner's logic, as a request, and for a page, over its stream.
 - [X] Each evaluation goes into =log.jsonl= with its file and its result.
 
 *** DONE L5.2 The meta agent's start [3/3]
@@ -590,6 +594,11 @@ Not planned in steps yet. It needs the first five phases in real use, and S6.6 o
 
 - Whether a commit that passed its health check and keeps crashing later should go back to the commit before it by itself. Today the unit starts it again.
 - An apply that dies before its health check leaves =current= on a commit that nobody checked. ~ama live status~ says so, and the next apply checks it. After a reboot the launcher runs that commit.
+- What the holder does when the logic that ran before fails too. Today it ends the agent.
+- An attach compares only what the adapter adds to the harness's environment. A folder whose direnv environment changed shows no "needs Restart".
+- A rewind and an edit of a block can run twice when a restart of the server cuts their answer, as a Restart and the editor's openers can (=src/server/requests.ts=).
+- A deny's reason, and a SIGTERM, that come during a reload are lost. A harness that dies at the very end of an attach that succeeds leaves the agent open.
+- The holder's socket code is for Linux. macOS needs its own (=RUNTIME.org=, S8.1).
 - How many snapshots stay, and for how long.
 - What ~just deploy~ means on storm once the service runs the live commit: it then moves only Bun, the launcher, and the unit.
 - Whether a meta agent's worktree goes away by itself when the agent closes and an apply took its work.
@@ -597,6 +606,7 @@ Not planned in steps yet. It needs the first five phases in real use, and S6.6 o
 
 * Log
 
+- [2026-11-19 Thu] :: The runner's holder and logic are merged, with the runner's evaluation. Real Claude, Codex, and Pi agents kept their harness process through each reload. A rate limit of the workers' model stopped the last review round's fixes, which follow.
 - [2026-11-19 Thu] :: Robert changed two decisions: a meta agent may merge ~live~ into ~main~ when that makes sense, and may run a NixOS switch on storm from ~main~ by itself. He accepted that a stray error in evaluated code can end the server.
 - [2026-11-19 Thu] :: The meta agent's start and the evaluation in the server and in a page are merged. The runner's holder is built and reviewed, and waits for a second live pass and for the cause of a test that fails under load.
 - [2026-11-19 Thu] :: The phases L2 and L3 are merged: a restart of the server shows on no page, and a page whose code changed reloads at a pause and restores its state. The review ran three rounds.
