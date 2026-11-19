@@ -75,7 +75,6 @@ export function noteHtml(
 // Line icons drawn in the text color, so they follow the theme. style.css sizes and strokes them.
 export const ICONS = {
   refresh: `<path d="M20 12a8 8 0 1 1-2.34-5.66L20 9"/><path d="M20 4v5h-5"/>`,
-  focus: `<circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>`,
   prompt: `<path d="M4 5h16v11H9l-5 4z"/>`,
   close: `<path d="M6 6l12 12M18 6 6 18"/>`,
   // Ends a process, unlike the X, which only hides something.

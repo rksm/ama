@@ -387,10 +387,6 @@ test("RET opens the entry's conversation, read-only, and q there goes back to it
   await until(`location.pathname === "/closed/resumable"`);
   // The conversation page, once it shows the transcript's entries.
   await until(`!!document.querySelector("#entries > [data-key]")`);
-  await press("t t");
-  expect(await text("#echo")).toBe("A closed agent has no terminal");
-  await press("f");
-  expect(await text("#echo")).toBe("A closed agent has no pane");
   // No panel: RET has nowhere to go.
   await press("RET");
   expect(await js<boolean>("document.activeElement === document.body")).toBe(

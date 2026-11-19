@@ -1631,23 +1631,6 @@ test("a file other than an image, pasted or picked with the paperclip button, go
   await waitFor(async () => (await count(chips)) === 0, "no chip");
 });
 
-test("f focuses the agent in Herdr", async () => {
-  const other = await herdr(
-    "workspace",
-    "create",
-    "--cwd",
-    "/tmp",
-    "--label",
-    "other",
-  );
-  await herdr("workspace", "focus", other.result.workspace.workspace_id);
-  const focusedPane = async () =>
-    (await herdr("api", "snapshot")).result.snapshot.focused_pane_id;
-  expect(await focusedPane()).not.toBe(pane);
-  await press("f");
-  await waitFor(async () => (await focusedPane()) === pane, "the focus");
-});
-
 test("C-v, PgDn, and M-v scroll one screen, and a reply taller than the screen keeps the selection", async () => {
   const keys = await blocks();
   // At the end of the page, the selection stays.
@@ -2327,8 +2310,6 @@ test("a subagent's page is read-only, lists the agent's subagents, and q goes ba
     ),
   ).toBe(subagentPath());
 
-  await press("t t");
-  expect(await text("#echo")).toBe("A subagent has no terminal");
   await press("o");
   expect(await text("#echo")).toBe(
     "The loaded conversation has no link or file",

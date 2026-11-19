@@ -222,20 +222,6 @@ completion:
 
     Each section is one instruction that I typed for my coding agent, in my own words. The agent's replies are quoted for context.
 
-# A command that the server runs after f focused an agent in Herdr. It gets
-# the agent's Herdr session in AMA_SESSION, and for a saved machine its
-# SSH target in AMA_SSH_TARGET. [] runs none. The
-# command is a list of words, such as [herdr-raise-terminal].
-focus-hook: []
-
-# The agents that the overview can start, in a new tab or a new workspace,
-# and the line that the server types into the new shell to start each one.
-# The shell runs it as if Robert typed it, so it may be an alias.
-agent-commands:
-  claude: claude
-  codex: codex
-  pi: pi
-
 # The profile that RET starts in a text field of the Start dialog, one of
 # the profiles below. Its button comes first there.
 default-agent: claude
@@ -356,7 +342,6 @@ keys:
     recenter: [C-l]
     toggle-fold: [TAB]
     toggle-fold-all: [S-TAB]
-    focus: [f]
     refresh: [r]
     edit-labels: [l]
     close: [k]
@@ -507,7 +492,6 @@ keys:
     copy-block-part: [w b]
     view-block: [C-g]
     show-context: [t c]
-    show-terminal: [t t]
     prompt: [RET]
     back: [q]
     subagents: [s]

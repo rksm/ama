@@ -475,7 +475,7 @@ function rowHtml(row: Row, group: string): string {
     <td data-label="What it works on">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}</td>
     <td data-label="Last activity" class="when">${date}${stale ? `<span class="tag">stale</span>` : ""}</td>
     <td data-label="State and next step" class="note">${asked}${runnerNote}${restart}${tasks}${note}${failed}</td>
-    <td data-label="Actions" class="actions">${row.agent.terminal ? `${iconButton("focus", "Focus this agent in Herdr", `data-act="focus" ${ids}`)} ` : ""}${iconButton("prompt", answerOrPrompt, `data-act="open" ${ids}`)} ${iconButton("silence", "Silence this agent until it does something", `data-act="silence" ${ids}`)} ${iconButton("power", "Close this agent", `data-act="close" ${ids}`)}</td>
+    <td data-label="Actions" class="actions">${iconButton("prompt", answerOrPrompt, `data-act="open" ${ids}`)} ${iconButton("silence", "Silence this agent until it does something", `data-act="silence" ${ids}`)} ${iconButton("power", "Close this agent", `data-act="close" ${ids}`)}</td>
   </tr>`;
 }
 
@@ -1082,7 +1082,6 @@ function updatePanel(): void {
     agent?.question ?? null,
     agent?.herdr.agent,
     agent?.herdr.runner?.queue ?? [],
-    agent?.terminal ?? true,
   );
 }
 
@@ -1123,14 +1122,7 @@ byId("rows").addEventListener("click", (e) => {
     const agent = targets.get(machine)?.agents.get(pane);
     return agent && restartAgent(machine, agent);
   }
-  return focusAgent(machine, pane);
 });
-
-async function focusAgent(machine: string, pane: string): Promise<void> {
-  const error = await act(machine, pane, "focus");
-  // A success leaves the notice alone: it may hold a failed send that Robert has not read yet.
-  if (error) byId("notice").textContent = `Focus failed: ${error}`;
-}
 
 /** Copies a value. A copy button (see copyButton) then says "Copied" for a second. */
 async function copy(value: string, button?: HTMLElement | null): Promise<void> {
@@ -1833,14 +1825,6 @@ const RUN: Run<typeof OVERVIEW> = {
     if (selectedItem()?.header) foldGroup();
     else withAgent((r) => openPanel(r.target.id, r.agent.herdr.pane_id));
   },
-  // A runner's agent has no terminal to focus: its conversation page takes
-  // Focus's place.
-  focus: () =>
-    withAgent((r) =>
-      r.agent.terminal
-        ? focusAgent(r.target.id, r.agent.herdr.pane_id)
-        : location.assign(conversationUrl(r)),
-    ),
   refresh: (force) => {
     const agent = selectedAgent();
     const workspace = selectedWorkspaceHeader();

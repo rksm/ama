@@ -1213,38 +1213,6 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   await control(false);
 });
 
-test("RET in the keys field sends the keys of a blocked agent, C-g there closes the panel, and a focused panel button keeps RET", async () => {
-  await select(agentKey(pane.blocked));
-  await press("C-RET");
-  expect(
-    await js<boolean>(
-      `document.activeElement.matches("#panel .keys-form input")`,
-    ),
-  ).toBe(true);
-  await type("y");
-  await press("RET");
-  await waitFor(
-    async () => (await text("#panel .sent-notice")) === "Sent y.",
-    "Sent y.",
-    3_000,
-  );
-  expect(await text(RESULT)).toBe("");
-  await waitFor(
-    async () => (await text("#panel .sent-notice")) === "",
-    "the sent notice to clear",
-    4_000,
-  );
-  // The answer view has no prompt to edit, so C-g cancels, as elsewhere.
-  await press("C-g");
-  expect(await isOpen("panel")).toBe(false);
-
-  await press("C-RET");
-  await js(`document.getElementById("panel-close").focus()`);
-  // RET presses the button, which closes the panel.
-  expect(await prevented("RET")).toBe(false);
-  expect(await isOpen("panel")).toBe(false);
-});
-
 test("C-g opens the prompt in the editor, and the box takes the edited text", async () => {
   const box = `document.querySelector("${PROMPT}")`;
   await select(agentKey(pane.idle));

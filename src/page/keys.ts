@@ -762,7 +762,6 @@ export const OVERVIEW = [
         label: "Open the agent panel, or fold or unfold the group",
         keys: ["C-RET"],
       },
-      { name: "focus", label: "Focus the agent in Herdr", keys: ["f"] },
       {
         name: "refresh",
         label: "Refresh the agent's or the workspace's summary",
@@ -1040,11 +1039,6 @@ export const CONVERSATION = [
     context: "list",
     commands: [
       { name: "show-context", label: "Show context on or off", keys: ["t c"] },
-      {
-        name: "show-terminal",
-        label: "Show terminal on or off",
-        keys: ["t t"],
-      },
     ],
   },
   {
@@ -1054,10 +1048,9 @@ export const CONVERSATION = [
       {
         name: "prompt",
         label:
-          "Go to the prompt box, or to the keys field while the agent is blocked",
+          "Go to the prompt box, or to the question form while the agent is blocked",
         keys: ["RET"],
       },
-      { name: "focus", label: "Focus the agent in Herdr", keys: ["f"] },
       {
         name: "back",
         label:

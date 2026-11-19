@@ -175,44 +175,6 @@ test("a new agent and its status change reach the SSE stream", async () => {
   expect(seen.agents.get(paneId)?.lastActivity).not.toBeNull();
 }, 40_000);
 
-test("prompt, keys, and focus reach the agent through the HTTP API", async () => {
-  const base = dashboard?.url;
-  if (!base) throw new Error("no dashboard");
-  const post = (action: string, body: object, origin = base.origin) =>
-    fetch(new URL(`api/agents/local/${paneId}/${action}`, base), {
-      method: "POST",
-      headers: { Origin: origin, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-  const screen = async () => {
-    const res = await fetch(new URL(`api/agents/local/${paneId}/screen`, base));
-    return ((await res.json()) as { text: string }).text;
-  };
-
-  expect((await post("prompt", { text: "hello from smoke" })).status).toBe(200);
-  await waitFor(
-    async () => (await screen()).includes("got: hello from smoke"),
-    "the prompt",
-  );
-
-  expect((await post("keys", { keys: ["x", "Y", "enter"] })).status).toBe(200);
-  await waitFor(async () => (await screen()).includes("got: xY"), "the keys");
-
-  await herdr("workspace", "focus", otherWorkspace);
-  expect((await post("focus", {})).status).toBe(200);
-  const snapshot = await herdr("api", "snapshot");
-  expect(snapshot.result.snapshot.focused_pane_id).toBe(paneId);
-
-  // Another site's page gets no further than the Origin check.
-  const evil = await post(
-    "prompt",
-    { text: "rm -rf ~" },
-    "https://evil.example",
-  );
-  expect(evil.status).toBe(403);
-  expect(await screen()).not.toContain("rm -rf");
-}, 40_000);
-
 test("a prompt with an image and a file pastes the path of the saved image, then the text with the file's path in it", async () => {
   const base = dashboard?.url;
   if (!base) throw new Error("no dashboard");

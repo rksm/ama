@@ -129,7 +129,6 @@ import {
   showSavedTheme,
 } from "./start.ts";
 import { subagentRows } from "./subagents.ts";
-import { terminalBlock } from "./terminal.ts";
 
 refuseFrame();
 showSavedTheme();
@@ -279,7 +278,6 @@ function receive(message: LiveMessage): void {
     pinned = true;
     root.scrollTop = root.scrollHeight;
     watchTop();
-    updateTerminal();
     // On a live agent's page, a page can hold calls that started subagents.
     // An empty page, as of an agent that has written no transcript yet,
     // comes again on each reconnect and has no subagents.
@@ -305,7 +303,6 @@ function receive(message: LiveMessage): void {
     }
     renderHeader();
     renderTasks();
-    updateTerminal();
     renderPanel();
     const shown = local;
     settleLocal();
@@ -697,33 +694,6 @@ setInterval(() => {
     }
   }
 }, OUTPUT_POLL_MS);
-
-// The pane's text, for agents without a transcript and behind the "Show
-// terminal" switch. See terminal.ts.
-const terminal = terminalBlock(
-  byId("terminal"),
-  byId<HTMLInputElement>("show-terminal"),
-  async (source) =>
-    (await getJson<{ text: string }>(api(`screen?source=${source}`))).text,
-);
-
-function updateTerminal(): void {
-  terminal.update({
-    transcript,
-    status: herdrStatus(),
-    remote: agentMessage?.remote ?? false,
-    pane: hasTerminal(),
-  });
-  // The label sets its own display, which would beat the hidden attribute.
-  // A read-only page has no switch (see openReadOnly).
-  const label = document.getElementById("show-terminal")?.closest("label");
-  if (label) label.style.display = hasTerminal() ? "" : "none";
-}
-
-/** The agent runs in a terminal of Herdr, as far as the page knows. A runner's agent does not. */
-function hasTerminal(): boolean {
-  return agentMessage?.agent?.terminal !== false;
-}
 
 // ---------------------------------------------------------------------------
 // Rendering the entries
@@ -1272,14 +1242,7 @@ function renderTop(): void {
   // list: the line at the end says so.
   if (transcript === undefined) top.replaceChildren(gone ? "" : "Loading…");
   else if (!transcript) {
-    top.replaceChildren(
-      // The dashboard does not read this agent's transcript, so the
-      // terminal block below shows the pane's recent lines. A closed agent
-      // and a subagent have no pane.
-      readOnly || !hasTerminal()
-        ? "No transcript to show."
-        : "No transcript to show. Below are the pane's recent lines.",
-    );
+    top.replaceChildren("No transcript to show.");
   } else if (before === null) {
     top.replaceChildren("The start of the conversation.");
   } else if (gone) {
@@ -1441,7 +1404,6 @@ function renderPanel(): void {
     agent?.question ?? null,
     agent?.herdr.agent,
     agent?.herdr.runner?.queue ?? [],
-    agent?.terminal ?? true,
   );
   document.body.toggleAttribute("data-rewind", canRewind());
   if (status !== null && focusPanel) {
@@ -2515,24 +2477,9 @@ const RUN: Run<typeof CONVERSATION> = {
   "view-block": () => void viewBlock(),
 
   "show-context": () => showContext.click(),
-  "show-terminal": () => {
-    // A read-only page removes the switch (see openReadOnly).
-    if (closedId !== null) echo("A closed agent has no terminal");
-    else if (subagentId !== null) echo("A subagent has no terminal");
-    else if (!hasTerminal()) echo("A runner's agent has no terminal");
-    else byId("show-terminal").click();
-  },
 
   // A closed or gone agent and a subagent have no panel, so RET does nothing there.
   prompt: () => agentPanel.focus(),
-  // As the overview's f does. A success leaves the notice alone.
-  focus: async () => {
-    if (closedId !== null) return echo("A closed agent has no pane");
-    if (!hasTerminal())
-      return echo("A runner's agent has no terminal to focus");
-    const error = await act(machine, pane, "focus");
-    if (error) notice(`Focus failed: ${error}`);
-  },
   back: () => location.assign(byId<HTMLAnchorElement>("back").href),
   "recently-closed": () => location.assign("/closed"),
   // Opening the list loads it again. An open list keeps all keys, so this
@@ -2685,9 +2632,6 @@ if (subagentId !== null) void loadSubagents();
  * page shows no entries.
  */
 async function openReadOnly(): Promise<void> {
-  // Neither has a pane to show. The switch's label sets its own display,
-  // which would beat the hidden attribute.
-  byId("show-terminal").closest("label")?.remove();
   const back = byId<HTMLAnchorElement>("back");
   if (closedId === null) {
     back.href = agentPage();

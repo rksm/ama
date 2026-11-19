@@ -143,12 +143,6 @@ export interface AgentView {
   cleanup: Cleanup | null;
   /** Why the row offers Restart: the agent's runner is too old, or did not answer. */
   restart: string | null;
-  /**
-   * The agent runs in a terminal of Herdr: it has a screen to read, keys to
-   * take, and a tab to focus. A runner's agent has none, so the pages hide
-   * the terminal view, the keys field, and Focus.
-   */
-  terminal: boolean;
   /** The agent did something after its summary ran. */
   outdated: boolean;
   progress: Progress | null;
@@ -1003,7 +997,6 @@ export class Store {
       tasks: this.tasks.get(key) ?? null,
       cleanup: this.cleanups.get(key) ?? null,
       restart: this.restartOffer(key, herdr),
-      terminal: !herdr.runner,
       outdated: isOutdated(summary, lastActivity, herdr.state_change_seq),
       progress: this.progress.get(key) ?? null,
       error: this.errors.get(key) ?? null,

@@ -57,7 +57,6 @@ function agent(
     tasks: null,
     cleanup: null,
     restart: null,
-    terminal: true,
     outdated: false,
     progress: null,
     error: null,

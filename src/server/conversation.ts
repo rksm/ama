@@ -71,8 +71,6 @@ export type LiveMessage =
       agent: AgentView | null;
       /** The machine's label. */
       machine: string;
-      /** The machine is reached over SSH, so polls of its panes are slower. */
-      remote: boolean;
       workspace: string | null;
       tab: string | null;
       /** All the agent's labels: its own and its workspace's. */
@@ -171,7 +169,6 @@ export async function handleConversationRequest(
       type: "agent",
       agent: null,
       machine: target?.label ?? path.machine,
-      remote: (target?.ssh ?? null) !== null,
       workspace: null,
       tab: null,
       labels: [],
@@ -379,7 +376,6 @@ function liveStream(
           type: "agent",
           agent: view,
           machine: target.label,
-          remote: target.ssh !== null,
           ...labels,
           labels: agentLabels,
         });

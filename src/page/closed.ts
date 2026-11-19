@@ -490,7 +490,7 @@ const RUN: Run<typeof CLOSED> = {
       const button = buttonOf(e.id, "resume");
       if (button) resume(button, e);
       else if (e.resume && !e.transcriptDeleted)
-        echo("config.yaml's agent-commands has no command for this program");
+        echo("No runner continues this program's conversations");
       else sayMissing(e, "resume command");
     }),
   "copy-resume": () =>

@@ -21,7 +21,6 @@
         <button type="button" class="button" id="model-button" hidden>Model</button>
         <button type="button" class="button" id="subagents-button" popovertarget="subagents" hidden>Subagents</button>
         <label class="check"><input type="checkbox" id="show-context" autocomplete="off" /> Show context</label>
-        <label class="check"><input type="checkbox" id="show-terminal" autocomplete="off" /> Show terminal</label>
         <button type="button" class="button" id="expand-all">Expand all</button>
         <button type="button" class="button" id="collapse-all">Collapse all</button>
       </span>
@@ -32,11 +31,10 @@
       <div id="top" class="top"></div>
       <div id="entries"></div>
       <div id="sent"></div>
-      <pre id="terminal" class="terminal"></pre>
       <div id="tasks" class="tasks-panel"></div>
       <p id="end" class="end" role="status"></p>
     </main>
-    <!-- The prompt form or the answer view of agent-panel.ts. It shows while the agent lives. -->
+    <!-- The prompt form or the question form of agent-panel.ts. It shows while the agent lives. -->
     <div id="dock" class="dock" hidden></div>
     <!-- The confirmation of a rewind to a prompt (conversation.ts). The Files choice shows for Claude only. -->
     <dialog id="rewind-dialog" class="modal confirm" aria-labelledby="rewind-title">

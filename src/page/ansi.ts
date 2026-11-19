@@ -1,6 +1,6 @@
-// Renders pane text with colors. Herdr's `ansi` reads give the text with SGR
-// escape sequences only, such as "\x1b[1m", "\x1b[38;5;33m", and
-// "\x1b[38;2;10;200;10m", and lines that end in "\r\n". The parsing is pure,
+// Renders text with colors, such as a background task's output, with SGR
+// escape sequences, such as "\x1b[1m", "\x1b[38;5;33m", and
+// "\x1b[38;2;10;200;10m", and lines that may end in "\r\n". The parsing is pure,
 // so tests can run it. The DOM part only turns its spans into nodes.
 //
 // The 16 base colors and the default colors are CSS variables, --ansi-0 to
