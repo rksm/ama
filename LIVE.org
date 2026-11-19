@@ -144,6 +144,9 @@ The reports in =docs/live/= hold each fact with its evidence. Their findings hav
 - Pi 1.5.2 takes a new logic across an attach without a handshake. ~get_state~ gives the model, the thinking level, the session file, and ~isStreaming~. A steer, an abort, and the answer to a waiting dialog work from the new logic (E-pi F1 to F7).
 - Pi cannot list the dialogs that wait, and ~get_state~ does not show one. The new logic answers a dialog only by the ID that the old logic saved. A dialog's timeout counts from Pi's send, so a buffered dialog arrives late (E-pi F4, F5).
 - A turn that ended while no logic was attached reached the next logic from the holder's buffer, for Codex and for Pi. The answer to an old logic's request goes to the new logic, so each logic needs request IDs of its own (E-codex F3, F8; E-pi F3, F8).
+- A holder can keep the runner's listening socket: it makes the socket with libc's ~socket~, ~bind~, and ~listen~ through =bun:ffi=, and each logic takes it as fd 3 and accepts on it with =node:net=. A connection made while no logic runs waits and gets its answer from the next logic. Bun's own listeners accept by themselves, so the holder cannot use them (E-socket F1, F2).
+- Without that, the next runner answers 81 to 102 ms after the kill of the one before, and a call in the gap fails with ~not_open~ (E-socket F4, F6).
+- Today's runner listens before its request table exists, so a request in its first milliseconds fails (E-socket F4).
 - Bun's ~process.execve~ keeps only stdin, stdout, and stderr (runner F5).
 - A Restart loses the harness's background tasks, its MCP connections, its session rules, and a tool call in flight (runner F9).
 - The record tolerates added fields (runner F11).
@@ -159,7 +162,6 @@ The reports in =docs/live/= hold each fact with its evidence. Their findings hav
 - Codex: a pending permissions request or MCP form, a plan item, and an async question across an attach (E-codex, "Not checked").
 - Pi: an abort while a shell command runs, across an attach (E-pi, "Not checked").
 - Claude: an MCP form across an attach, an attach while a Bash command runs, and Robert's own hooks at a repeated ~initialize~.
-- Whether a holder can hand the runner's listening socket to a logic process.
 - A newer SDK in =node_modules= against a running older ~claude~.
 - Whether a page may import a module from the server's own origin under the pages' CSP, for the evaluation.
 - The swap of a stylesheet's address for a CSS change, outside Bun's dev mode.
@@ -275,7 +277,7 @@ Each logic uses request IDs of its own, since the answer to an old logic's reque
 
 At an apply, each runner whose logic changed gets a request ~reload~. Its holder ends the logic and starts it from the new snapshot. When the new logic does not answer its health check, the holder starts the last good one, and the agent's row says so.
 
-The runner's socket belongs to the logic, so it is gone for a moment at a reload. A caller tries again for that moment, with the same request ID. The experiment L0.5 checks whether the holder can keep the socket and hand it over, which would close the gap.
+The holder owns the runner's listening socket and never accepts on it. Each logic takes it as an open file descriptor and accepts there. While no logic runs, a caller's connection waits in the socket's queue, and the next logic answers it, so no caller needs to try again (E-socket F1, F2). At a reload, the logic stops accepting, answers the requests that it took, and ends. Then the holder starts the next one. A logic answers no request before its request table exists.
 
 Some changes cannot go live. The agent's row then shows "needs Restart" with the reason. These are a change to the holder, a new version of the harness or of an SDK that does not fit the running process, and a change to the harness's command line. An agent from before the holder needs one Restart to get one.
 
@@ -321,14 +323,14 @@ Several meta agents work side by side. The apply's lock puts their commits in an
 
 The first version changes storm only. agent-1 and tuxedo get ~main~ through the Nix package, as today. Their runners keep today's shape until a deploy brings them the holder. [[*Phase L6: other machines]] brings a commit to them. The dashboard then sends the snapshot over the SSH prefix that it already has, and each machine's pointer follows.
 
-* Steps [2/26]
+* Steps [3/26]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
 
 Phase L0 comes first. Then the phases run in the order of their numbers, since Robert set that order. Each step has the lines "Needs", "Who", and "Result", and its boxes. "Features" names what it delivers.
 
-** Phase L0: before the live work [2/6]
+** Phase L0: before the live work [3/6]
 
 *** DOING L0.1 The last commits from herdr-dashboard [2/3]
 - Needs: nothing
@@ -360,12 +362,12 @@ Phase L0 comes first. Then the phases run in the order of their numbers, since R
 - [X] With the same holder and a real ~pi --mode rpc~: the state, a running turn, and a pending dialog across an attach.
 - [X] Write =docs/live/E-pi.org=, and add the facts here. When Pi cannot take a new client, say so: its agents then show "needs Restart" for a runner change.
 
-*** DOING L0.5 Experiment: the runner's socket and the gap [0/2]
+*** DONE L0.5 Experiment: the runner's socket and the gap [2/2]
 - Needs: nothing
 - Who: Claude worker cl-exp-plumbing, 2026-11-19, on the branch ~exp-plumbing~
-- Result:
-- [ ] Whether a holder can keep the listening socket and hand it to each logic, in Bun.
-- [ ] The time from a logic's start to its first answer with the real runner code, and what a caller sees in the gap.
+- Result: d274f82, =docs/live/E-socket.org=. The hand-over works in Bun 1.4.2, and requests sent during a gap of 1 s all got their answers. Without it the gap is about 0.1 s, in which a call fails. The design takes the hand-over. The experiment also found a bug of today's runner: it listens before its request table exists.
+- [X] Whether a holder can keep the listening socket and hand it to each logic, in Bun.
+- [X] The time from a logic's start to its first answer with the real runner code, and what a caller sees in the gap.
 
 *** DOING L0.6 Experiment: a page's evaluation and its stylesheet [0/3]
 - Needs: nothing
@@ -488,7 +490,7 @@ Phase L0 comes first. Then the phases run in the order of their numbers, since R
 - Needs: L1.4, L0.5
 - Who:
 - Result:
-- [ ] =src/runner/holder.ts=: the harness's process, the relay, the buffer, and the start of the logic.
+- [ ] =src/runner/holder.ts=: the harness's process, the relay, the buffer, the listening socket, and the start of the logic.
 - [ ] The unit runs the holder from the package's build, and the logic runs from the snapshot of =current=.
 - [ ] At an attach, the logic reads the record and goes on without a start.
 - [ ] ~just units~ kills the logic of an idle agent, of one in a turn, and of one with a pending request. Each logic comes back, and the fake harness never ends.
@@ -564,7 +566,7 @@ Not planned in steps yet. It needs the first five phases in real use, and S6.6 o
 
 - Codex and Pi across an attach have gaps :: Codex sends a file approval again without its diff, and Pi cannot list its waiting dialogs. The record must hold both. A few cases are not checked: see [[*Not checked yet]].
 - New logic meets an old harness state :: A new logic must read what an older logic left: the record, and the saved requests. The record takes only added fields, and a logic that fails its check falls back.
-- The gap of the runner's socket :: A caller that does not try again sees an error during a reload. L0.5 measures the gap.
+- The holder's socket needs =bun:ffi= :: Bun calls it experimental. The holder uses three plain calls at its start, and ~just units~ would show a break after a Bun update.
 - The live branch exists on storm only :: A lost disk loses every applied commit that Robert did not merge yet. He chose this. A merge is one command.
 - A meta agent may switch NixOS by itself :: A broken switch can take more than the app down. The switch stays rare, since an apply covers the app's code.
 - Applies restart the server often :: Each restart is 0.2 s and hidden, but it drops a running Codex call. Many applies in a row can starve the summaries.
