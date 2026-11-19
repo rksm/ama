@@ -3,7 +3,7 @@ import { startAutoSummaries } from "./auto.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
 import type { AgentStatus, RecordView } from "./records.ts";
 import type { RefreshRequest } from "./refresh.ts";
-import { Store, summaryKey } from "./state.ts";
+import { Store, type StoredSummary, summaryKey } from "./state.ts";
 
 beforeEach(() => jest.useFakeTimers());
 afterEach(() => jest.useRealTimers());
@@ -31,8 +31,18 @@ function agent(pane: string, status: AgentStatus, seq: number): RecordView {
  * they ask the refresher. As in the server, they start before the first
  * snapshot.
  */
-function setup(autoSummaries = true) {
-  const store = new Store(7, [{ id: "local", label: "storm" }]);
+function setup(
+  autoSummaries = true,
+  summaries: Record<string, StoredSummary> = {},
+) {
+  const store = new Store(7, [{ id: "local", label: "storm" }], {
+    summaries,
+    lines: {},
+    manualStatuses: {},
+    silences: {},
+    labels: {},
+    removedLabels: {},
+  });
   store.setSettings({ autoSummaries });
   const calls: string[] = [];
   const stop = startAutoSummaries(store, {
@@ -79,6 +89,33 @@ test("a turn's start and its end each summarize the agent once, after the delay"
   set({ "w1:p1": "done" });
   wait(AGENT_MS);
   expect(calls).toEqual(["summarize w1:p1", "summarize w1:p1"]);
+});
+
+test("an agent whose summary is outdated when the server first sees it gets a summary, while the switch is on", () => {
+  // The first agent worked while the server was down: its status count moved on.
+  const summary = (stateChangeSeq: number): StoredSummary => ({
+    summary: { work: "Work", status: "in_progress", next: "Next.", links: [] },
+    ranAt: 1,
+    lastActivity: null,
+    stateChangeSeq,
+    effort: "low",
+    runMs: 1,
+  });
+  const summaries = {
+    "local pane w1:p1": summary(0),
+    "local pane w1:p2": summary(1),
+  };
+  const on = setup(true, summaries);
+  wait(AGENT_MS);
+  expect(on.calls).toEqual(["summarize w1:p1"]);
+  // The next sight is no first one.
+  on.set({});
+  wait(AGENT_MS);
+  expect(on.calls).toEqual(["summarize w1:p1"]);
+
+  const off = setup(false, summaries);
+  wait(AGENT_MS);
+  expect(off.calls).toEqual([]);
 });
 
 test("changes during the delay join one summary", () => {

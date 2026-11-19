@@ -154,3 +154,31 @@ test("a file from before manual statuses loads", async () => {
     });
   });
 });
+
+test("the auto switch and the pending cleanups load, without the cleanups of the wrong shape", async () => {
+  await withDir(async (dir) => {
+    const file = join(dir, "summaries.json");
+    const { summaries } = saved("now");
+    const cleanup = {
+      target: "local",
+      pane: "a1",
+      key: "local a1",
+      turns: 2,
+      session: null,
+      check: true,
+    };
+    await Bun.write(
+      file,
+      JSON.stringify({
+        summaries,
+        lines: {},
+        autoSummaries: true,
+        cleanups: [cleanup, { ...cleanup, turns: "2" }, "a1"],
+      }),
+    );
+    expect(await loadSaved(file)).toMatchObject({
+      autoSummaries: true,
+      cleanups: [cleanup],
+    });
+  });
+});

@@ -6,6 +6,7 @@ import { mkdir, open, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { STATUSES } from "../ai/summary.ts";
 import { labelError } from "../view/view.ts";
+import type { SavedCleanup } from "./cleanup.ts";
 import type {
   ManualStatus,
   Saved,
@@ -46,6 +47,13 @@ export function loadSaved(file: string): Promise<Saved> {
       removedLabels: isRecord(saved.removedLabels)
         ? keep(saved.removedLabels, isLabels)
         : {},
+      // Files from before these have none.
+      ...(typeof saved.autoSummaries === "boolean" && {
+        autoSummaries: saved.autoSummaries,
+      }),
+      ...(Array.isArray(saved.cleanups) && {
+        cleanups: saved.cleanups.filter(isSavedCleanup),
+      }),
     };
   });
 }
@@ -177,6 +185,18 @@ function isLabels(value: unknown): value is string[] {
     Array.isArray(value) &&
     value.length > 0 &&
     value.every((l) => labelError(l) === null)
+  );
+}
+
+function isSavedCleanup(value: unknown): value is SavedCleanup {
+  const v = value as SavedCleanup | null;
+  return (
+    typeof v?.target === "string" &&
+    typeof v.pane === "string" &&
+    typeof v.key === "string" &&
+    Number.isInteger(v.turns) &&
+    (v.session === null || typeof v.session === "string") &&
+    typeof v.check === "boolean"
   );
 }
 

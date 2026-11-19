@@ -138,7 +138,8 @@ emacs-selection: false
 # in whole seconds. Each wait takes them as they are when it starts.
 auto-summaries:
   # Whether the switch is on when the server starts: true or false. The
-  # server reads this one only at start.
+  # server reads this one only at start, and only while its state folder
+  # names no switch: after that, the switch stays as it was left.
   on-at-start: false
   # An agent's summary runs this long after the agent starts or ends a turn.
   delay: 30

@@ -128,6 +128,7 @@ import {
   showSavedMaxWidth,
   showSavedTheme,
 } from "./start.ts";
+import { openStream } from "./stream.ts";
 import { subagentRows } from "./subagents.ts";
 
 refuseFrame();
@@ -492,10 +493,7 @@ function renderHeader(): void {
   }
   // The server ends the stream on purpose to read again, so a closed
   // stream that the browser reopens is normal.
-  if (!connected && !gone) {
-    const stopped = live?.readyState === EventSource.CLOSED;
-    state.push(tag(stopped ? "stopped" : "reconnecting", "Live stream"));
-  }
+  if (!connected && !gone) state.push(tag("reconnecting", "Live stream"));
   byId("state").replaceChildren(...state);
   byId("model-button").hidden = readOnly || gone || !agent;
 
@@ -2591,29 +2589,31 @@ bindKeys(savedKeys("conversation"), savedKeys("palette"));
 
 renderTop();
 
-/** A listed agent's live stream. A read-only page has none. */
-const live = readOnly ? null : new EventSource(api("live"));
+/**
+ * A listed agent's live stream, which resumes after the last event ID. A
+ * read-only page has none, and hears of new code on a stream of its own.
+ */
+const live = readOnly
+  ? null
+  : openStream(api("live"), {
+      message: (e) => receive(JSON.parse(e.data) as LiveMessage),
+      state: (up) => {
+        connected = up;
+        // A failure shows until the stream works again. A new one sets it again.
+        if (up && readFailed) {
+          readFailed = false;
+          notice("");
+        }
+        renderHeader();
+      },
+    });
 if (live) {
   renderHeader();
-  live.onmessage = (e) => receive(JSON.parse(e.data) as LiveMessage);
-  live.onopen = () => {
-    connected = true;
-    // A failure shows until the stream works again. A new one sets it again.
-    if (readFailed) {
-      readFailed = false;
-      notice("");
-    }
-    renderHeader();
-  };
-  // EventSource reconnects by itself and resumes after the last event ID.
-  live.onerror = () => {
-    connected = false;
-    if (live.readyState === EventSource.CLOSED && !gone) {
-      notice("The live stream stopped. Reload the page to try again.", true);
-    }
-    renderHeader();
-  };
 } else {
+  openStream("/api/code?page=conversation", {
+    message: () => {},
+    state: () => {},
+  });
   void openReadOnly();
 }
 // A subagent's page needs the agent's list for its header. A live agent's

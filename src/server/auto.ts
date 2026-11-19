@@ -10,6 +10,11 @@
 // summary that the line waits for. config.yaml's auto-summaries section sets
 // the three times, and each wait takes them as they are when it starts.
 //
+// The timers live in memory, so a restart of the server drops them. So an
+// agent that the server sees for the first time gets a summary too when its
+// summary is outdated: the new server catches up on the turns that ended
+// while it was down, and on those whose summary the restart dropped.
+//
 // All Codex work goes through the refresher, like an agent's refresh with
 // the page's r key. It works from the store's changes, so it never sees hidden
 // sub-agents.
@@ -111,13 +116,15 @@ export function startAutoSummaries(
       clearTimeout(agentTimers.get(key));
       agentTimers.delete(key);
     }
-    for (const { record } of change.upsert) {
+    for (const { record, outdated } of change.upsert) {
       const key = `${change.target} ${record.id}`;
       const phase = PHASE[record.status];
       const before = phases.get(key);
       if (phase) phases.set(key, phase);
-      if (!phase || !before || phase === before) continue;
-      if (store.getSettings().autoSummaries) schedule(change.target, record.id);
+      const changed = phase && before && phase !== before;
+      const first = !before && outdated;
+      if ((changed || first) && store.getSettings().autoSummaries)
+        schedule(change.target, record.id);
     }
   });
   return () => {

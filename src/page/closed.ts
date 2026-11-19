@@ -39,6 +39,7 @@ import {
   showSavedMaxWidth,
   showSavedTheme,
 } from "./start.ts";
+import { openStream } from "./stream.ts";
 
 refuseFrame();
 showSavedTheme();
@@ -558,3 +559,5 @@ bindKeys(savedKeys("closed"), savedKeys("palette"));
 
 searchBox.value = filters.search;
 load(false);
+// The page has no stream of its own, so it hears of new code on this one.
+openStream("/api/code?page=closed", { message: () => {}, state: () => {} });

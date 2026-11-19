@@ -7,8 +7,10 @@
 // does not mean done. Each end of a turn starts a check instead: Codex reads
 // the agent's recent messages and answers CLEANUP_DONE or
 // CLEANUP_IN_PROGRESS. On CLEANUP_DONE the runner's close request closes
-// the agent, if it did nothing during the check. The pending closes live in
-// memory only, so a restart drops them and leaves their agents open.
+// the agent, if it did nothing during the check. The pending closes go into
+// the summaries file, so that a restart of the server keeps them: the new
+// server waits for them again (restore). A check that ran during the
+// restart runs again at the agent's next sight.
 
 import { classifyCleanup } from "../ai/summary.ts";
 import { errorMessage, type MachineClient, type Target } from "./machine.ts";
@@ -32,6 +34,19 @@ export const realCleanupClient: CleanupClient = {
   classifyCleanup,
 };
 
+/** A close that waits for the agent's cleanup, as the summaries file keeps it. */
+export interface SavedCleanup {
+  /** The target's ID. */
+  target: string;
+  pane: string;
+  /** The agent's summary key. */
+  key: string;
+  turns: number;
+  session: string | null;
+  /** A check ran or waited for a turn's end. */
+  check: boolean;
+}
+
 /** A close that waits for the agent's cleanup. */
 interface Pending {
   target: Target;
@@ -44,7 +59,7 @@ interface Pending {
   session: string | null;
   /** Stops the running check, if any. */
   check: AbortController | null;
-  /** A turn ended during the running check. */
+  /** A turn ended that no check saw yet: during the running check, or before the server's restart. */
   again: boolean;
 }
 
@@ -61,6 +76,8 @@ export class Cleaner {
     private readonly client: CleanupClient = realCleanupClient,
     /** The machine clients by target ID, for the runners' agents. */
     private readonly machines = new Map<string, MachineClient>(),
+    /** Saves the summaries file, which holds the pending closes (saved). */
+    private readonly save: () => void = () => {},
   ) {
     this.unlisten = store.listen((change) => {
       if (change.type !== "agents") return;
@@ -86,8 +103,41 @@ export class Cleaner {
       check: null,
       again: false,
     });
-    this.store.setCleanup(key, { checking: false, error: null });
+    this.mark(key, { checking: false, error: null });
     return true;
+  }
+
+  /** The pending closes, for the summaries file. */
+  saved(): SavedCleanup[] {
+    return [...this.pending.values()].map((p) => ({
+      target: p.target.id,
+      pane: p.pane,
+      key: p.key,
+      turns: p.turns,
+      session: p.session,
+      check: p.check !== null || p.again,
+    }));
+  }
+
+  /** Waits again for the closes that the summaries file holds, at the server's start. */
+  restore(saved: SavedCleanup[], targets: Target[]): void {
+    for (const s of saved) {
+      const target = targets.find((t) => t.id === s.target);
+      if (!target) continue;
+      const id = `${target.id} ${s.pane}`;
+      if (this.pending.has(id)) continue;
+      const { pane, key, turns, session } = s;
+      this.pending.set(id, {
+        target,
+        pane,
+        key,
+        turns,
+        session,
+        check: null,
+        again: s.check,
+      });
+      this.store.setCleanup(key, { checking: false, error: null });
+    }
   }
 
   /** Ends the wait and leaves the agent open. */
@@ -95,9 +145,10 @@ export class Cleaner {
     this.drop(`${targetId} ${pane}`);
   }
 
+  /** Stops the checks. The pending closes stay in the summaries file, for the next start. */
   stop(): void {
     this.unlisten();
-    for (const id of [...this.pending.keys()]) this.drop(id);
+    for (const p of this.pending.values()) p.check?.abort();
   }
 
   private drop(id: string): void {
@@ -105,7 +156,13 @@ export class Cleaner {
     if (!p) return;
     this.pending.delete(id);
     p.check?.abort();
-    this.store.setCleanup(p.key, null);
+    this.mark(p.key, null);
+  }
+
+  /** Marks the agent's cleanup in the store, and saves the pending closes. */
+  private mark(key: string, cleanup: Parameters<Store["setCleanup"]>[1]): void {
+    this.store.setCleanup(key, cleanup);
+    this.save();
   }
 
   /** Each change of a waiting agent: an end of its turn starts a check. */
@@ -122,7 +179,8 @@ export class Cleaner {
     p.turns = view.record.runner?.turns ?? 0;
     // The watch looks twice a second, so it can miss a short turn's
     // working. The record counts the turns that ended instead.
-    if (p.turns <= turns || !TURN_OVER.includes(view.record.status)) return;
+    const ended = p.again || p.turns > turns;
+    if (!ended || !TURN_OVER.includes(view.record.status)) return;
     if (p.check) p.again = true;
     else void this.check(p);
   }
@@ -132,7 +190,7 @@ export class Cleaner {
     const abort = new AbortController();
     p.check = abort;
     p.again = false;
-    this.store.setCleanup(p.key, { checking: true, error: null });
+    this.mark(p.key, { checking: true, error: null });
     let error: string | null = null;
     try {
       if ((await this.isDone(p, abort.signal)) && this.pending.get(id) === p) {
@@ -142,10 +200,11 @@ export class Cleaner {
     } catch (err) {
       error = errorMessage(err);
     }
-    // Cancelled, or its agent left, during the check.
-    if (this.pending.get(id) !== p) return;
+    // Cancelled, or its agent left, during the check. Or the server stops,
+    // and the summaries file keeps the check as due.
+    if (abort.signal.aborted || this.pending.get(id) !== p) return;
     p.check = null;
-    this.store.setCleanup(p.key, { checking: false, error });
+    this.mark(p.key, { checking: false, error });
     if (p.again) void this.check(p);
   }
 

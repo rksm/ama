@@ -159,9 +159,18 @@ export async function runnerRoute(
     cleaner.cancel(found.target.id, pane);
     return Response.json({ ok: true });
   }
+  // Each call that the page's request makes runs once per page ID, also
+  // when the page sends the request again (postJson in agent-panel.ts). Its
+  // time is the call's: a rewind's `at` names a prompt.
   const call = (request: Record<string, unknown>) =>
-    callRunner(machine, pane, request, (reason) =>
-      store.offerRestart(found.target.id, found.agent.record, reason),
+    callRunner(
+      machine,
+      pane,
+      made.id === undefined
+        ? request
+        : { id: `${made.id} ${request.type}`, ...request },
+      (reason) =>
+        store.offerRestart(found.target.id, found.agent.record, reason),
     );
   const body = await req.json().catch(() => ({}));
   // The page's ID and time of a prompt or a stop, unless it sent none.

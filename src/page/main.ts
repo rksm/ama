@@ -119,6 +119,7 @@ import {
   showMaxWidth,
   showTheme,
 } from "./start.ts";
+import { openStream } from "./stream.ts";
 
 refuseFrame();
 
@@ -198,17 +199,17 @@ function currentState(): State {
   };
 }
 
-const events = new EventSource("/api/events");
-events.onmessage = (e) => {
-  serverDown = false;
-  apply(JSON.parse(e.data) as Change);
-  scheduleRender();
-};
-// EventSource reconnects by itself. On reconnect, the server sends the full state again.
-events.onerror = () => {
-  serverDown = true;
-  scheduleRender();
-};
+// The stream comes back by itself, and the server then sends the full state again.
+openStream("/api/events", {
+  message: (e) => {
+    apply(JSON.parse(e.data) as Change);
+    scheduleRender();
+  },
+  state: (up) => {
+    serverDown = !up;
+    scheduleRender();
+  },
+});
 
 // ---------------------------------------------------------------------------
 // View settings: the filters, kept in the URL, in the tab's sessionStorage,

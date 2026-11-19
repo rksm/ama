@@ -1,0 +1,274 @@
+// A page whose code changed takes the new code (LIVE.org, "The pages").
+// Each page stream names the hashes of the page's script and stylesheet
+// (src/server/page-streams.ts), and the page compares them with the hashes
+// of the files that it runs:
+//
+// - The script changed: the page waits for a pause, which is PAUSE_MS
+//   without a key, a click, or input, and with no send in flight. Then it
+//   saves a snapshot of its state in sessionStorage and reloads, and the new
+//   code restores the snapshot.
+// - Only the stylesheet changed: the page swaps the stylesheet's address,
+//   and nothing reloads.
+//
+// The snapshot has parts, which the modules that own the state save
+// (saveOnReload) and read back (savedPart), and the focus with its cursor.
+// It has a version too: new code drops a snapshot whose version it does not
+// know, so a change to a part's shape changes VERSION. A reload still loses
+// the undo history of the prompt box, the kill ring, a running search, and a
+// suggestion that shows.
+
+import type { PageCode } from "../server/page-streams.ts";
+
+const VERSION = 1;
+const SNAPSHOT = "ama-reload";
+/**
+ * How long a page waits without a key, a click, or input before it reloads.
+ * Long enough for a pause between words, short enough that new code shows
+ * soon after typing stops.
+ */
+const PAUSE_MS = 2_000;
+
+/** The hex SHA-256 of one of the page's files, or null when the page cannot read it. */
+async function hashOf(url: string | undefined): Promise<string | null> {
+  if (!url) return null;
+  try {
+    // The browser has the file: the server marks its bundle immutable.
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      await res.arrayBuffer(),
+    );
+    return [...new Uint8Array(digest)]
+      .map((byte) => byte.toString(16).padStart(2, "0"))
+      .join("");
+  } catch {
+    return null;
+  }
+}
+
+const stylesheet = () =>
+  document.querySelector<HTMLLinkElement>('link[rel="stylesheet"]');
+
+/** The hashes of the files that the page runs. */
+const running = {
+  script: hashOf(
+    document.querySelector<HTMLScriptElement>('script[type="module"][src]')
+      ?.src,
+  ),
+  style: hashOf(stylesheet()?.href),
+};
+
+/** The hash of the page's script, which its streams name to the server. */
+export const runningScript = running.script;
+
+/** Takes the code that the server serves now, from a stream's event "code". */
+export async function takeCode(code: PageCode): Promise<void> {
+  const [script, style] = await Promise.all([running.script, running.style]);
+  // A page that cannot hash its script cannot tell, and stays.
+  if (script !== null && script !== code.script) reloadAtPause();
+  else if (style !== null && style !== code.style) swapStylesheet(code);
+}
+
+/** Loads the new stylesheet next to the old one, so the page never shows without one. */
+function swapStylesheet(code: PageCode): void {
+  const old = stylesheet();
+  if (!old) return;
+  running.style = Promise.resolve(code.style);
+  const next = old.cloneNode() as HTMLLinkElement;
+  next.href = code.styleUrl;
+  next.onload = () => old.remove();
+  next.onerror = () => next.remove();
+  old.after(next);
+}
+
+// ---------------------------------------------------------------------------
+// The pause
+
+let lastInput = performance.now();
+for (const type of ["keydown", "pointerdown", "input"]) {
+  addEventListener(
+    type,
+    () => {
+      lastInput = performance.now();
+    },
+    { capture: true, passive: true },
+  );
+}
+let sends = 0;
+let reloading = false;
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+function reloadAtPause(): void {
+  reloading = true;
+  tryReload();
+}
+
+function tryReload(): void {
+  clearTimeout(timer);
+  if (!reloading || sends > 0) return;
+  const wait = lastInput + PAUSE_MS - performance.now();
+  if (wait > 0) {
+    timer = setTimeout(tryReload, wait);
+    return;
+  }
+  saveSnapshot();
+  location.reload();
+}
+
+/** Runs a send. The page does not reload while one runs. */
+export async function sending<T>(work: () => Promise<T>): Promise<T> {
+  sends++;
+  try {
+    return await work();
+  } finally {
+    sends--;
+    tryReload();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The snapshot
+
+const savers = new Map<string, () => unknown>();
+
+/** Names a part of the snapshot and how to save it. */
+export function saveOnReload(name: string, save: () => unknown): void {
+  savers.set(name, save);
+}
+
+function saveSnapshot(): void {
+  const parts: Record<string, unknown> = { focus: focusPlace() };
+  for (const [name, save] of savers) {
+    try {
+      parts[name] = save();
+    } catch (err) {
+      console.error(`could not save ${name} for the reload`, err);
+    }
+  }
+  const snapshot = { version: VERSION, path: here(), parts };
+  try {
+    sessionStorage.setItem(SNAPSHOT, JSON.stringify(snapshot));
+  } catch {
+    // Storage is unavailable: the page reloads as a plain reload does.
+  }
+}
+
+const here = () => location.pathname + location.search;
+
+/** The parts that the reload before this load saved. Read once, so a later load starts afresh. */
+const saved: Record<string, unknown> = (() => {
+  try {
+    const text = sessionStorage.getItem(SNAPSHOT);
+    sessionStorage.removeItem(SNAPSHOT);
+    const snapshot = JSON.parse(text ?? "null");
+    if (snapshot?.version !== VERSION || snapshot.path !== here()) return {};
+    return snapshot.parts ?? {};
+  } catch {
+    return {};
+  }
+})();
+
+/** A part that the last reload saved, or undefined. */
+export function savedPart<T>(name: string): T | undefined {
+  return saved[name] as T | undefined;
+}
+
+/**
+ * The focused element, by the nearest element with an ID and its place
+ * among that element's elements of its tag, with the cursor of a text field.
+ */
+interface FocusPlace {
+  id: string;
+  tag: string;
+  /** -1 for the element with the ID itself. */
+  index: number;
+  start: number | null;
+  end: number | null;
+  direction: "forward" | "backward" | "none" | null;
+}
+
+function focusPlace(): FocusPlace | null {
+  const focused = document.activeElement;
+  if (!focused || focused === document.body) return null;
+  const anchor = focused.id ? focused : focused.parentElement?.closest("[id]");
+  if (!anchor) return null;
+  const field =
+    focused instanceof HTMLInputElement ||
+    focused instanceof HTMLTextAreaElement
+      ? focused
+      : null;
+  return {
+    id: anchor.id,
+    tag: focused.tagName,
+    index:
+      anchor === focused
+        ? -1
+        : [...anchor.querySelectorAll(focused.tagName)].indexOf(focused),
+    start: field?.selectionStart ?? null,
+    end: field?.selectionEnd ?? null,
+    direction: field?.selectionDirection ?? null,
+  };
+}
+
+/** Puts the focus and the cursor back where the last reload found them. */
+export function restoreFocus(): void {
+  const place = savedPart<FocusPlace | null>("focus");
+  if (!place) return;
+  const anchor = document.getElementById(place.id);
+  const target =
+    place.index < 0 ? anchor : anchor?.querySelectorAll(place.tag)[place.index];
+  if (!(target instanceof HTMLElement)) return;
+  target.focus({ preventScroll: true });
+  if (place.start === null || !("setSelectionRange" in target)) return;
+  try {
+    (target as HTMLInputElement).setSelectionRange(
+      place.start,
+      place.end,
+      place.direction ?? undefined,
+    );
+  } catch {
+    // A field without a cursor, such as a checkbox.
+  }
+}
+
+/** The value and the check of a form field. */
+export interface Field {
+  value: string;
+  checked: boolean;
+}
+
+const fields = (root: Element) => [
+  ...root.querySelectorAll<
+    HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
+  >("input, textarea, select"),
+];
+
+/** The fields of an element, in their order, as fillFields takes them. */
+export function fieldsOf(root: Element): Field[] {
+  return fields(root).map((field) => ({
+    value: field.value,
+    checked: field instanceof HTMLInputElement && field.checked,
+  }));
+}
+
+/**
+ * Gives the fields of an element the values of fieldsOf, while they are
+ * the same fields. Each field that changes gets the events of a change by
+ * hand, so the page's own listeners follow.
+ */
+export function fillFields(root: Element, values: Field[]): void {
+  const now = fields(root);
+  if (now.length !== values.length) return;
+  now.forEach((field, i) => {
+    const { value, checked } = values[i] as Field;
+    const box =
+      field instanceof HTMLInputElement &&
+      (field.type === "checkbox" || field.type === "radio");
+    if (box ? field.checked === checked : field.value === value) return;
+    if (box) field.checked = checked;
+    else field.value = value;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}

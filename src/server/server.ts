@@ -64,6 +64,7 @@ import {
 import { openLink } from "./links.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import { answerModels } from "./models.ts";
+import { PageStreams } from "./page-streams.ts";
 import { answerCommands, askProgram, type ProgramAsker } from "./programs.ts";
 import { resumeAllRoute } from "./reboot.ts";
 import { followMachine } from "./records.ts";
@@ -155,8 +156,12 @@ export async function startDashboard(options: DashboardOptions) {
   const closedPath = closedFile(options.stateDir);
   const closedSaver = saver(closedPath, () => closed.saved());
   const closed = new ClosedList(await loadClosed(closedPath), closedSaver.save);
-  const store = new Store(staleDays, targets, await loadSaved(file), closed);
-  const { save, flushed } = saver(file, () => store.saved());
+  const saved = await loadSaved(file);
+  const store = new Store(staleDays, targets, saved, closed);
+  const { save, flushed } = saver(file, () => ({
+    ...store.saved(),
+    cleanups: cleaner.saved(),
+  }));
   const stopConfig = watchConfig(options.configFile, (config, error) =>
     store.setConfig(config, error),
   );
@@ -164,9 +169,11 @@ export async function startDashboard(options: DashboardOptions) {
     snippetsDir(options.configFile),
     (snippets) => store.setSnippets(snippets),
   );
-  // watchConfig has read the file by now. A later change to on-at-start waits for the next start.
+  // watchConfig has read the file by now. A later change to on-at-start waits
+  // for the next start, and a switch that Robert set stays as he left it.
   store.setSettings({
-    autoSummaries: store.getConfig().autoSummaries.onAtStart,
+    autoSummaries:
+      saved.autoSummaries ?? store.getConfig().autoSummaries.onAtStart,
   });
   // Listens before the first snapshot, so it sees every agent arrive.
   const stopTracking = trackActivity(store, targets);
@@ -184,7 +191,9 @@ export async function startDashboard(options: DashboardOptions) {
       followMachine(target, store, closed, { retryMs: 1_000 }),
     ]),
   );
-  const cleaner = new Cleaner(store, options.cleanup, machines);
+  const cleaner = new Cleaner(store, options.cleanup, machines, save);
+  cleaner.restore(saved.cleanups ?? [], targets);
+  const pages = new PageStreams();
   const server = serve({
     port,
     tailnet: options.tailnet,
@@ -210,7 +219,9 @@ export async function startDashboard(options: DashboardOptions) {
     writeReply: options.writeReply,
     listSessions: options.listSessions,
     askCopilot: options.askCopilot,
+    pages,
   });
+  await pages.read(server.url);
 
   return {
     url: server.url,
@@ -260,6 +271,8 @@ export interface ServeOptions {
   writeReply?: ReplyWriter;
   listSessions?: SessionLister;
   askCopilot?: CopilotAsker;
+  /** The code of the pages and the open pages. Without it, the streams name no code. */
+  pages?: PageStreams;
 }
 
 /**
@@ -281,6 +294,7 @@ export function serve(options: ServeOptions): Server<undefined> {
     editor,
     opener,
     browser,
+    pages,
   } = options;
   const waitMs = options.waitMs ?? WAIT_MS;
   const ask = options.askProgram ?? askProgram;
@@ -351,11 +365,18 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/agents": (req, server) =>
         checkHost(req, server.port, tailnet) ?? listAgents(req, store),
       "/api/events": (req, server) =>
-        checkHost(req, server.port, tailnet) ?? eventStream(req, server, store),
+        checkHost(req, server.port, tailnet) ??
+        eventStream(req, server, store, pages),
+      "/api/code": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        pages?.stream(req) ??
+        errorResponse(404, "Not found"),
+      "/api/pages": (req, server) =>
+        checkHost(req, server.port, tailnet) ?? Response.json(pages?.list()),
       "/api/settings": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
-        updateSettings(req, store),
+        updateSettings(req, store, save),
       "/api/agents/:machine/:pane/:action": async (req, server) =>
         checkHost(req, server.port, tailnet) ??
         (CONVERSATION_ACTIONS.has(req.params.action)
@@ -366,6 +387,7 @@ export function serve(options: ServeOptions): Server<undefined> {
               store,
               targets,
               conversations,
+              pages,
             )
           : runner(req, server, req.params.action)),
       "/api/agents/:machine/:pane/subagents/:id/:action": (req, server) =>
@@ -630,7 +652,11 @@ async function within(
  * Changes the settings that the server owns: `{showSubAgents, autoSummaries}`,
  * either or both. The SSE stream tells every page.
  */
-async function updateSettings(req: Request, store: Store): Promise<Response> {
+async function updateSettings(
+  req: Request,
+  store: Store,
+  save: () => void,
+): Promise<Response> {
   const body = await req.json().catch(() => undefined);
   const given = (["showSubAgents", "autoSummaries"] as const).filter(
     (name) => body?.[name] !== undefined,
@@ -644,6 +670,7 @@ async function updateSettings(req: Request, store: Store): Promise<Response> {
   store.setSettings(
     Object.fromEntries(given.map((name) => [name, body[name]])),
   );
+  save();
   return Response.json(store.getSettings());
 }
 
@@ -784,6 +811,7 @@ function eventStream(
   req: Request,
   server: Server<undefined>,
   store: Store,
+  pages: PageStreams | undefined,
 ): Response {
   // Changes can be minutes apart, so the connection must not time out while idle.
   server.timeout(req, 0);
@@ -791,19 +819,24 @@ function eventStream(
   let unlisten = () => {};
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
-      const send = (change: Change) => {
+      const write = (text: string) => {
         try {
-          controller.enqueue(
-            encoder.encode(`data: ${JSON.stringify(change)}\n\n`),
-          );
+          controller.enqueue(encoder.encode(text));
         } catch {
           unlisten(); // the client went away
         }
       };
+      const send = (change: Change) =>
+        write(`data: ${JSON.stringify(change)}\n\n`);
+      const page = pages?.start("overview", req, write);
       send({ type: "state", state: store.state() });
       send(store.configChange());
       send(store.snippetsChange());
-      unlisten = store.listen(send);
+      const stop = store.listen(send);
+      unlisten = () => {
+        stop();
+        page?.end();
+      };
     },
     cancel() {
       unlisten();
