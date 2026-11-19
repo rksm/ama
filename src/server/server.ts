@@ -114,9 +114,12 @@ import { workspaceRoute } from "./workspaces.ts";
 /**
  * The app's icon, which src/page/app.webmanifest names as /icon.svg. Chrome
  * ignores an SVG icon in a data: URL there, and Bun gives the manifest a
- * hashed name, so the icon needs a route of its own.
+ * hashed name, so the icon needs a route of its own. It shows three agents
+ * as rows, and the white dot is the one that needs Robert. Chrome takes a
+ * changed icon for an installed app only from a new URL, so a change here
+ * needs a new `v` in the manifest's src.
  */
-const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#2f5fd0"/><path fill="#fff" d="M18 16h8v13h12V16h8v32h-8V35H26v13h-8z"/></svg>`;
+const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#f2a93b"/><g fill="#1f1f1d"><rect x="29" y="14.5" width="21" height="7" rx="3.5"/><rect x="29" y="28.5" width="14" height="7" rx="3.5"/><rect x="29" y="42.5" width="18" height="7" rx="3.5"/><circle cx="18.5" cy="18" r="5.5"/><circle cx="18.5" cy="46" r="5.5"/></g><circle cx="18.5" cy="32" r="5.5" fill="#fff"/></svg>`;
 
 export interface DashboardOptions {
   targets: herdr.Target[];
