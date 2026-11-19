@@ -1,0 +1,319 @@
+#+TITLE: Meta agents and the live state
+#+DATE: [2026-11-19 Thu]
+
+* Question
+
+What does a meta agent need to see and change the running app, and how do other live systems keep that safe?
+
+A meta agent is an agent that Robert starts from the app. It can see and change the app itself: its runtime state, its source, and its deploy. It changes the source while the app runs, and the app applies the change without a restart.
+
+* Summary
+
+1. Today a meta agent can read the records, =/api/state=, the runner logs, and the journal, but not which code a component runs, nor any state that lives only in a module's memory. The server has no version at all, and a runner's version is a store path, or Bun's path for a checkout.
+2. Bun's inspector works and reaches a compiled =ama= through ~BUN_INSPECT~, also on a Unix socket. But its evaluation sees only global state. Module state needs a breakpoint, and a breakpoint freezes the whole process.
+3. The deployed build is minified, so neither an ~eval~ nor a stack trace sees the source's names. Live work needs the components to run from a source checkout.
+4. ~bun --hot~ is not enough: old timers and old socket handlers keep running next to the new code, and Bun 1.4.2 has no ~import.meta.hot~ on the server.
+5. The server already has the shape of Clojure's "reloaded" workflow: =startDashboard= builds it from one function and returns ~stop()~.
+6. Recommendation: every component gets one explicit "live" object, a version, and a local channel that evaluates a module against that object. Each applied change is a git commit with a health check and an automatic undo. The meta agent's own runner runs pinned code.
+
+* Findings
+
+Experiments ran in =/tmp/ama-live.E4X1gx= with Bun 1.4.2 (=/nix/store/2mxhj3nrvxxqm6gf6rwnrvz048zqdclp-bun-1.4.2/bin/bun=) on 2026-11-19. Docs were read on 2026-11-19.
+
+** What the app shows of its state today
+
+*** F1. The records and the machine commands (read in the code)
+
+- =agents/<id>/agent.json= holds the whole agent: settings, activity, requests, queue, turns, notes, and ~run~ with the runner's PID, version, start time, and boot ID (=src/runner/record.ts=).
+- ~ama agent get~, ~list~, and ~watch~ print records. The watch leaves out the values of the profile's environment. The file on disk still holds them.
+- ~ama agent log <id>~ prints the end of =runner.log=, which the runner appends to (=src/runner/runner.ts::172=).
+- A runner is a transient systemd user unit (=src/runner/units.ts::126=), and the dashboard is a user service. So their stdout and stderr land in the user journal (assumed: the default of ~systemd-run~ and of a service, not checked here).
+
+*** F2. The server's routes (read in the code)
+
+- =GET /api/state= returns ~store.state()~: the settings and, per target, its info and its agent views (=src/server/server.ts::363=, =src/server/state.ts::377=).
+- =GET /api/agents= returns the view of =src/view/view.ts=, and =/api/events= streams the changes over SSE.
+- =/api/closed=, the conversation routes, and the agent routes give the rest. Every route with data calls ~checkHost~.
+
+*** F3. What a meta agent cannot find out today (read in the code)
+
+- *Which code a runner runs.* ~run.version~ is ~process.execPath~ (=src/runner/runner.ts::151=). For the deployed build this is a Nix store path, which names a build but no commit. For a checkout it is Bun's own path, the same for every version of the source (=SELF= in =src/runner/units.ts::217=).
+- *Which code the server runs.* No route and no log line names it.
+- *State that lives only in memory.* For example the machine clients and their watch connections, the ~Refresher~'s queue, the auto-summary timers, the Copilot process (=src/server/copilot.ts::171=), the program cache (=src/server/programs.ts::131=), the ~sending~ set (=src/server/actions.ts::295=), and in a runner the adapter's pending harness requests and JSON-RPC IDs.
+- *Why a page shows what it shows.* The page derives its rows from the state through =src/view/view.ts=, which a meta agent can rerun. But the page's own state is not reachable: its filters, its selection, the palette's lists, the conversation's loaded entries (=src/page/conversation.ts::174=), and the drafts in ~localStorage~.
+
+** Bun's inspector
+
+*** F4. The inspector works, over TCP with a secret path (verified by experiment)
+
+~bun --inspect=127.0.0.1:48912/s3cr3t app.ts~ opened a WebSocket on that port. A client that spoke the WebKit Inspector Protocol got answers. A client on the wrong path failed: "Expected 101 status code". Bun speaks the WebKit protocol, not Chrome's ([[https://bun.com/docs/runtime/debugger][Bun: Debugger]], read 2026-11-19). So Chrome's DevTools and most CDP tools do not attach.
+
+On TCP, the path is the only secret. Any process of any user on the machine can connect to =127.0.0.1= if it knows the path.
+
+*** F5. An evaluation sees only global state (verified by experiment)
+
+~Runtime.evaluate~ in a process whose module holds ~const secret~ and ~let hits~:
+
+#+BEGIN_EXAMPLE
+globalThis.appState => {"type":"object","value":{"started":1795088461146}}
+typeof secret       => "undefined"
+typeof hits         => "undefined"
+process.env.PORT    => "48911"
+typeof require      => "undefined"
+Loader.registry     => ReferenceError: Loader is not defined
+#+END_EXAMPLE
+
+So an evaluation reaches ~globalThis~ and the environment, with every secret in it, but no module's own variables, and no module registry.
+
+*** F6. A dynamic import reaches the live module, and a query string makes a second one (verified by experiment)
+
+The evaluation ran ~import('/…/counter.ts')~, then the same path with =?v=2= and =?v=3=, and called ~hit()~ on each. The results were ~[5, 3, 1]~, and the server's next answer was 6. The plain path gave the live instance. Each new query string gave a new instance with its own state, and the server kept calling the old one.
+
+So re-importing a changed file gives new functions, but no importer sees them. ES module bindings do not move to the new instance. This holds for every reload scheme that builds on ~import()~.
+
+*** F7. A breakpoint reads and writes module state, and freezes the process (verified by experiment)
+
+With ~Debugger.enable~, ~Debugger.setBreakpointsActive~, and ~Debugger.setBreakpointByUrl~ on ~hit()~, a request to the server paused. ~Debugger.evaluateOnCallFrame~ then read ~hits~ (10) and set it to 100. The request answered 101, after 1503 ms: the whole process stood still while it paused. Without ~setBreakpointsActive~ the breakpoint resolved but never paused.
+
+In a runner, a pause stops the reads of the harness's stdout and the answers on the runner's socket. Whether the harness then blocks on a full pipe was not checked.
+
+*** F8. A compiled =ama= takes the inspector only through ~BUN_INSPECT~ (verified by experiment)
+
+- =BUN_INSPECT=127.0.0.1:48922/tok ./app-bin= opened the inspector in a compiled executable, and an evaluation answered.
+- =./app-bin --inspect=…= opened nothing: a compiled executable passes its arguments to the app.
+- =BUN_INSPECT=ws+unix:///…/i2.sock= opened the inspector on a Unix socket, with mode 755 under the shell's umask. Bun's ~WebSocket~ client connected with =ws+unix://…= and evaluated.
+- =BUN_INSPECT=unix:///…= ended the process at once. The reason was not checked.
+- A child process inherits ~BUN_INSPECT~: a child shell printed it. So every Bun child, such as each ~ama agent …~ that the server runs, would try to open the same inspector. The code has 18 files that call ~Bun.spawn~.
+
+*** F9. The deployed build hides the source's names (verified by experiment)
+
+=nix/package.nix::64= and the =justfile= build with ~bun build --compile --production~, and ~--production~ turns on minification (~bun build --help~). A module with ~let state~ and ~export function evalHere(src) { return eval(src) }~ gave:
+
+#+BEGIN_EXAMPLE
+bun main.ts                       eval state: {"from":"a","n":2}
+bun build --compile               eval state: {"from":"a","n":2}
+bun build --compile --production  ReferenceError: state is not defined
+#+END_EXAMPLE
+
+So in the deployed =ama=, a direct ~eval~ cannot name a module's variables, and the inspector shows minified names (assumed for the inspector).
+
+*** F10. A compiled =ama= can import a source file at run time (verified by experiment)
+
+A ~--compile --production~ executable imported =/…/disk.ts= from disk, ran its TypeScript, and gave a new instance for =disk.ts?v=2=. Such a file's own imports resolve on disk, not to the bundle's copies, so it would get second copies of the app's modules with their own state (assumed, not checked).
+
+** bun --hot
+
+*** F11. ~--hot~ keeps the process and runs the old side effects on (verified by experiment)
+
+The docs say: "Bun re-evaluates all files, but global state (notably, the ~globalThis~ object) persists", and each reload resets "the ES module registry (~Loader.registry~)" ([[https://bun.com/docs/runtime/watch-mode][Bun: Watch mode]], read 2026-11-19). A module with a timer, a =node:net= server on a Unix socket, and a child process in ~globalThis~, changed from ~v1~ to ~v2~ under ~bun --hot~, gave:
+
+#+BEGIN_EXAMPLE
+loaded v2 load 2 child alive true
+listen error v2: listen EADDRINUSE: address already in use …/s.sock
+tick v1 load 2
+tick v2 load 2
+q2: answer from v1
+#+END_EXAMPLE
+
+The old timer ran on with the old code, next to the new one. The old socket server kept its old handler, and the new one could not listen. The child lived. ~typeof import.meta.hot~ was ~undefined~, with and without ~--hot~, so a server module has no ~dispose~ hook. Each module with a side effect would have to guard it through ~globalThis~ by hand.
+
+*** F12. The pages have a hot reload API in Bun's dev server, and the app's CSP blocks it (read in the docs)
+
+Bun's dev server gives the pages ~import.meta.hot~ with ~accept~, ~dispose~, ~data~, and ~on~. A change bubbles up to the nearest module that accepts it, and without one "the page reloads". In production, "Bun inlines ~data~ as ~{}~" ([[https://bun.com/docs/bundler/hot-reloading][Bun: Hot reloading]], read 2026-11-19). =AGENTS.md= records that the pages' CSP blocks Bun's hot reload under ~just dev~. The server turns the dev server on when ~NODE_ENV~ is not ~production~ (=src/server/server.ts::350=).
+
+*** F13. The pages' CSP blocks ~eval~ (read in the docs)
+
+Each page's CSP has ~script-src 'self'~ without ~'unsafe-eval'~ (=src/page/index.html::8=). Without ~'unsafe-eval'~, "~eval()~" and "~Function()~" "are blocked and won't have any effect" ([[https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src][MDN: script-src]], read 2026-11-19). A dynamic ~import()~ of a module that the server serves from its own origin passes ~'self'~ (assumed: MDN's page does not say it).
+
+** The shape of the components
+
+*** F14. The server is already one system value with a stop (read in the code)
+
+~startDashboard~ (=src/server/server.ts::163=) builds the whole server: the store from =summaries.json= and =closed.json=, the config watch, the activity tracker, the ~Refresher~, the auto summaries, one machine client per target, the ~Cleaner~, and ~Bun.serve~. It returns ~stop()~, which stops all of them and waits for the saves. Every agent comes back from the watch snapshot at each connect. This is the shape of Clojure's reloaded workflow: state in one value, then stop, reload, start.
+
+*** F15. A runner's code is bound to its harness process (read in the spec)
+
+The runner owns the harness over stdio, and systemd ends the harness with the runner's unit (=RUNTIME.org=, "The runner"). Restart resumes the conversation in a new runner, but loses the background shells and the MCP state. So the runner is where a reload without a restart buys the most. The runner answers one request at a time and refuses an unknown request with ~unknown_request~ (=src/runner/runner.ts::742=).
+
+*** F16. The saved state migrates by tolerant reading (read in the code)
+
+=summaries.json= has no version. ~loadSaved~ fills each section that an older file lacks ("Files from before labels have none") and drops entries of the wrong shape (=src/server/saved.ts::21=). The record has ~proto~, and readers ignore fields that they do not know (=RUNTIME.org=, "Versions"). A resumed runner takes the old record with ~...old~ and sets the new fields (=src/runner/runner.ts::155=).
+
+*** F17. A meta agent already holds Robert's rights (read in the code)
+
+A new agent skips permission prompts by default and runs as Robert (=RUNTIME.org=, "Decisions"). So it can read every transcript, every record with its profile's environment, =~/.ssh=, and the configs. An evaluation channel that only Robert's local processes reach gives it nothing new. The risk is a channel that something else reaches: a web page, a tailnet device, or another user on the machine.
+
+** Prior art
+
+All read in the docs on 2026-11-19, except where marked.
+
+*** Smalltalk images
+
+Pharo migrates the live instances when a class gains or loses an instance variable. Its class installer recompiles the methods and swaps each instance for a new one with ~become:~ ([[https://github.com/pharo-project/pharo-vm/issues/1113][pharo-vm issue 1113]]). That issue also shows the limit: closures made before the change keep the old layout and can crash the VM. The =.changes= file logs every source change made with the tools ([[https://books.pharo.org/updated-pharo-by-example/pdf/2018-09-29-UpdatedPharoByExample.pdf][Pharo by Example]]).
+
+Carries over: a log of every change, and the warning that old closures outlive a change. Does not carry over: JavaScript has no ~become:~ and no class migration.
+
+*** Lively Kernel and lively.next
+
+=lively.modules= rewrites each module's source as it loads, so that its top-level variables live in a recorder object, ~__lvVarRecorder~, and not in the module's scope. An import reads from the exporting module's exports, and an export change pushes the new values into the importers' recorders (read in the source, =lively.modules/src/module.js=, ~_moduleImport~ and ~_moduleExport~). ~changeSource~ evaluates the new source in that module and writes the file. ~reload~ defaults to ~{reloadDeps: true, resetEnv: true}~, so a plain reload drops the module's state and reloads its dependents ([[https://github.com/LivelyKernel/lively.next/tree/master/lively.modules][lively.modules README]]).
+
+Carries over: the idea that a module's state lives in an object that outlives the module's code, and that an evaluation runs inside a module. Costs: a source rewrite of every module. In Bun that would be a loader plugin, which a compiled bundle does not run (assumed). The rewrite also changes stack traces and speed.
+
+*** Erlang/OTP
+
+"The code of a module can exist in two variants in a system: current and old." "Fully qualified function calls always refer to current code." A third load purges the old code, and "any processes lingering in it are terminated" ([[https://www.erlang.org/doc/system/code_loading.html][Erlang: Compilation and Code Loading]]). A ~gen_server~'s ~code_change(OldVsn, State, Extra)~ turns the old state into the new one. If it returns ~{error, Reason}~, "the ongoing upgrade fails and rolls back to the old release" ([[https://www.erlang.org/doc/apps/stdlib/gen_server.html][Erlang: gen_server]]).
+
+Carries over: a call through a named slot picks up new code at a known point. A state migration that fails rolls the change back. F6 shows that JavaScript imports behave like Erlang's local calls: they stay on the old code.
+
+*** Clojure's reloaded workflow
+
+The rules: "no global state", keep it "locally in an object that represents the running state of your application", with "one global ~def~" for the current instance, and be able to "start and stop the entire system". ~refresh~ unloads the changed namespaces and loads them "in dependency order". It destroys global state "even if you used ~defonce~". Old record instances keep "the old version", so "always create new instances of records after a refresh". On an error, "refresh stops", and the dependents "have been removed but not yet reloaded" until the next ~refresh~ ([[https://github.com/clojure/tools.namespace][tools.namespace README]]).
+
+Carries over directly to the server (F14). The lesson about old instances holds in JavaScript too: an object keeps the prototype of the class that made it.
+
+*** Emacs Lisp
+
+A second ~defvar~ "does not evaluate value, and leaves symbol's value unchanged". Only ~C-M-x~ and ~C-x C-e~ "set the variable unconditionally" ([[https://www.gnu.org/software/emacs/manual/html_node/elisp/Defining-Variables.html][Defining Variables]]). A second ~defun~ replaces the function, and every caller gets it, since calls go through the symbol. ~advice-add~ wraps a named function without changing it, and ~advice-remove~ undoes it. The manual warns that advice "can also cause confusion in debugging" ([[https://www.gnu.org/software/emacs/manual/html_node/elisp/Advising-Functions.html][Advising Functions]], [[https://www.gnu.org/software/emacs/manual/html_node/elisp/Advising-Named-Functions.html][Advising Named Functions]]).
+
+Carries over: "define once" for state (~globalThis.x ??= …~ in JavaScript) and "redefine always" for functions, which works only when callers look the function up by name at each call.
+
+*** Browser hot module replacement
+
+Vite and Bun share one convention. A module that calls ~import.meta.hot.accept~ is a boundary. ~dispose~ cleans up its side effects, and ~data~ carries state to the new instance. An update that no module accepts reloads the page ([[https://vite.dev/guide/api-hmr][Vite: HMR API]], F12).
+
+Carries over: each module that holds a timer, a listener, or a connection must say how to dispose of it. Without that, a reload doubles them (F11).
+
+* Options
+
+Each option names what lives on across a code change, what it costs in today's code, and its limits.
+
+** A. Files, git, and restarts, with a meta profile
+
+The meta agent edits a checkout, commits, and restarts what changed: the dev server through its unit, and runners through ~ama agent restart~.
+
+- Lives on :: every runner across a server restart, as today. A runner's restart loses its background shells and MCP state.
+- Costs :: a ~meta~ profile in =config.yaml=, a skill, and a version for each component (see "What starting a meta agent sets up").
+- Limits :: no live sight into memory, and no change without a restart. This is what Robert does not want.
+
+** B. Bun's inspector on a Unix socket
+
+Each Bun process starts with ~BUN_INSPECT=ws+unix://$XDG_RUNTIME_DIR/ama/inspect/<component>.sock~. The meta agent gets a small client that sends ~Runtime.evaluate~ and the debugger calls.
+
+- Lives on :: everything. The inspector changes nothing by itself.
+- Costs :: the variable in =src/runner/units.ts= (~startUnit~) and =nix/module.nix=, and a filter that drops ~BUN_INSPECT~ from every child, at 18 files with ~Bun.spawn~ (F8). A protocol client of about 50 lines.
+- Limits :: an evaluation sees only ~globalThis~ (F5). Module state needs a breakpoint, which freezes the process (F7). The deployed build shows minified names (F9). The WebKit protocol has few tools. The pages need Chrome started with a debugging port, which Robert's Chrome is not. It changes no code: an evaluation can only patch what ~globalThis~ reaches.
+
+** C. A live object, a version, and an evaluation channel in each component
+
+Each component names its state in one object, as Clojure's system value:
+
+- the server: the value that ~startDashboard~ builds (F14), with the store, the machine clients, the refresher, the cleaner, and the config;
+- a runner: its record, its adapter, its queue, and its socket server;
+- a page: its view state and its connections.
+
+Each component gets a version: the commit and a hash of the uncommitted change that it loaded. Each gets a channel that only Robert's local processes reach: a request ~eval~ on the runner's socket, a Unix socket for the server, and for a page an SSE event that makes it import a module from the server's own origin (F13). The code to evaluate is a module file whose default export takes the live object. A reload re-imports the changed modules with a new query string (F6) and swaps the functions that the live object calls through.
+
+- Lives on :: the process, its sockets, the runner's harness and its background shells, and the in-memory state, as far as the new code can read it.
+- Costs :: a ~live~ value in =src/server/server.ts= and =src/runner/runner.ts=, with calls that go through it where code should be swappable. An ~eval~ request in the runner's ~REQUESTS~ table, which raises ~proto~, so old runners need one Restart. A Unix socket next to the server's HTTP port. A page module that takes an SSE event. A version in =src/runner/record.ts='s ~run~ and in =/api/state=. The components run from a source checkout, not from the minified build (F9).
+- Limits :: an importer keeps the old function unless it calls through the live object (F6). Old closures, timers, and listeners run on unless the module disposes of them (F11). Objects keep their old prototypes. A change to the shape of state needs a migration (see "Changes to the shape of state").
+
+** D. A lively-style loader that rewrites every module
+
+A loader rewrites each module so that its top-level variables live in a recorder, and imports read through the exporter's recorder, as =lively.modules= does.
+
+- Lives on :: every module's state, and importers see new bindings, without changes to the app's code.
+- Costs :: a source rewriter for TypeScript modules and a module registry of its own, for the server, the runner, and the pages. Nothing of it exists in the app today.
+- Limits :: not checked in Bun. It does not run in a compiled bundle (assumed). It changes stack traces and speed, and it is a large and clever layer, which Robert's code style rules out unless nothing simpler works.
+
+* Recommendation
+
+Option C, with the inspector of option B as a debugging tool that is off by default.
+
+Reasons:
+
+- The server already is one system value with a ~stop()~ (F14). Option C names that value and lets a change reach it, which is a small step, not a new layer.
+- The ~import()~ with a query string works in Bun 1.4.2, also from a compiled executable (F6, F10). So a reload needs no loader of its own. It needs only that the swappable code is called through one place, as Erlang's fully qualified calls and Emacs's symbols are.
+- An evaluation against an explicit object works in every build, also a minified one. A direct ~eval~ (F9) and the inspector (F5) see the module's names only in a source run, and the inspector freezes the process to see them (F7).
+- The channels reuse what exists: the runner's socket and the server's process. Robert's processes reach them, and pages and the tailnet do not.
+- Option D would keep more state for free, but it costs a module system of its own, and nobody checked that it works in Bun.
+
+What starting a meta agent sets up:
+
+1. Its folder: a git worktree of the app's checkout from which the live components run, so that each of its commits names the code that it applied.
+2. Its profile: ~meta~, a Claude or Codex profile with the mode that asks nothing, and with ~AMA_META=1~, which the runner reads to pin its own code (see "Safety").
+3. Its instructions: a skill that explains the components, the live objects, the commands below, and the rules of "Safety". =AGENTS.md= and =RUNTIME.org= stay the reference.
+4. Its commands, under ~ama live~:
+   - ~status~: each component with its PID, its version, the version on disk, and whether it is healthy.
+   - ~eval <component> <file>~: runs a module's default export against the component's live object, and prints the result as JSON.
+   - ~apply~: commits the worktree's change, reloads the components that the change touches, runs the health check, and undoes the change when the check fails.
+   - ~undo~: reverts the last applied commit and reloads.
+   - ~log~: the applied commits and the evaluations, with their results.
+
+* Safety
+
+** A broken change
+
+- Before an apply, the app keeps the commit that runs now as the last good version.
+- After the reload, a health check runs. For the server: =/api/state= answers, and each machine's watch has connected. For a runner: ~get~ answers, and the harness process lives. For a page: the page reports that its module loaded.
+- When a check fails or the reload throws, the app reloads the last good version by itself, as Erlang rolls back a failed ~code_change~. A reload that throws must leave the old functions in place, so the live object takes the new functions only after every module loaded.
+
+** A meta agent that breaks what it runs in
+
+- Its own runner :: The runner of a meta agent does not take live changes. It keeps the code it started with, as every runner does today. Robert moves it to new code with Restart, which resumes the conversation. If a change still kills it, its harness dies with it, and Robert resumes it from the dashboard or a terminal: the conversation is in the transcript.
+- The server that shows it :: The agent runs on without the server (=RUNTIME.org=, "Goal", point 2). It can still run ~ama agent~, ~ama live undo~, and git. The server's unit restarts the server on a crash. Whether that restart takes the last good commit or the deployed build is an open question.
+
+** Several meta agents at once
+
+There is one live app, so two applies at once would mix their changes. ~ama live apply~ takes a lock, and each apply rebases its commit on the last applied one. An agent whose rebase fails gets the conflict back, as with a rejected push.
+
+** The record of changes
+
+Each apply is a git commit on the branch that the live app runs. The log names the component, the time, and the result of the health check. An evaluation that changes state and not code goes into the same log with its module file. Smalltalk's =.changes= file plays this part for every source change.
+
+** What an evaluation exposes
+
+- An evaluation runs as Robert. In the server it reaches the SSH control sockets of every machine, every agent's transcript, and the config with the profiles' keys. In a runner it reaches the harness's environment with the profile's keys (F5).
+- A meta agent already has these rights (F17), so the channel must not widen who has them. The runner's socket folder and the server's eval socket are for Robert only. No HTTP route evaluates code, so no page and no tailnet device can, and ~checkHost~ stays as it is.
+- The inspector, when on, listens on a Unix socket in a folder for Robert only, never on TCP: on TCP only the path's secret protects it (F4). It never reaches a child process (F8).
+- A page's evaluation channel takes only modules from the server's own origin, and the CSP stays without ~'unsafe-eval'~ (F13).
+
+* Changes to the shape of state
+
+- In memory :: Keep the live state as plain data with a version, and the behavior in functions over it, as the reloaded workflow does. An instance of an old class keeps its old methods. A change that alters a shape brings a ~migrate(oldVersion, state)~ for that part, which runs once at the reload, as Erlang's ~code_change~ does. When it throws, the apply rolls back. For the server, a change of shape can also stop the system value and start a new one from the saved state and the watch snapshot (F14), within the same process.
+- On disk :: The saved state already migrates by tolerant reading (F16), and that stays: a new field is optional with a default, and an unknown field is ignored. The record has ~proto~, and readers already take what they know. A reload that writes a new shape must not write a field that an older runner or ~ama~ on another machine misreads, since versions differ between machines.
+
+* What still needs a restart
+
+- A runner of a meta agent, by the rule above, and every runner that started before the live channel exists (its ~proto~ refuses ~eval~).
+- A change to the harness's process: its command, arguments, environment, or a new SDK version. The harness reads these only at its start.
+- A change to the dependencies in =package.json=, and a new Bun version.
+- A deploy still means a build and a switch. The deployed build is minified and sits in the Nix store (F9), so live changes run from a checkout.
+- The server's listening port and its unit's settings, such as its environment.
+- A change that a migration cannot carry, such as a change of the record's ~proto~ that old readers cannot take.
+- Old closures, such as a callback that a harness library holds, keep the old code until they are dropped (F11). A change to such code takes effect only for new callbacks.
+
+* Open questions for Robert
+
+1. *Which app does a meta agent change?*
+   - The service on port 4781 that Robert uses, which then runs from a checkout and not from the Nix build.
+   - A second, dev instance with a session of its own, and Robert deploys to the service by hand. Safer, but the meta agent then cannot change the app that shows Robert's own agents.
+2. *Do live changes reach running agents' runners, or only new ones?*
+   - All runners take a change, with the health check and undo. A broken change can then stop many agents' runners at once.
+   - Only runners that Robert marks as "live" take a change. Others keep their code until Restart, as today.
+3. *Where does the server go after a crash during live work?*
+   - Back to the last good commit of the checkout.
+   - Back to the deployed Nix build.
+4. *Does the tailnet get the live commands?* The recommendation keeps them local, so Robert cannot run ~ama live~ from his phone through the page. A local-only rule is simpler and safer. A tailnet route would need its own check.
+
+* Not checked
+
+- Whether a pause in the inspector makes a harness block on a full stdout pipe.
+- Why =BUN_INSPECT=unix://…= ended the process.
+- Whether the inspector in a minified build shows minified names in its frames.
+- Whether a source file that a compiled =ama= imports gets second copies of the app's modules (F10).
+- Whether a dynamic ~import()~ from the server's own origin passes the pages' CSP in Chrome (F13).
+- Whether a Bun loader plugin can rewrite modules as =lively.modules= does (option D), and whether it runs in a compiled bundle.
+- Whether =Bun.serve= takes a Unix socket for the server's eval channel. The runner's =node:net= socket works, so the server can use the same kind.
+- The journal output of the units (F1).
+- Whether the ~Cleaner~'s pending close-and-cleanups survive a server restart.
+- No real harness ran, so the Claude SDK's, Codex's, and Pi's behavior during a reload in the runner is unknown.
