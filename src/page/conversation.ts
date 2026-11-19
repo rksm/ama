@@ -1996,7 +1996,7 @@ async function editInEditor(editor: NonNullable<typeof blockEditor>) {
   echo(IN_EDITOR, true);
   try {
     const reply = await postJson<{ text?: string; error?: string }>(
-      "https://rp2.alfred511.top/huggingface/api/edit",
+      "/api/edit",
       { text: text.box.value },
     );
     if (reply.text !== undefined) text.editor.setValue(reply.text);

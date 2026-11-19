@@ -1862,19 +1862,9 @@ test("e opens the selected prompt in the block editor, the prompt box's own edit
     const field = ${editor};
     field.value = "a draft";
     field.dispatchEvent(new Event("input", { bubbles: true }));
-    window.realFetch = window.fetch;
-    window.fetch = (url, init) => {
-      if (url !== "https://rp2.alfred511.top/huggingface/api/edit") return window.realFetch(url, init);
-      const { text } = JSON.parse(init.body);
-      return Promise.resolve(Response.json({ text: text.replace("draft", "edited") }));
-    };
   })()`);
-  try {
-    await press("C-g");
-    await until(`${editor}.value === "a edited"`);
-  } finally {
-    await js(`window.fetch = window.realFetch`);
-  }
+  await press("C-g");
+  await until(`${editor}.value === "a edited"`);
   expect(
     await js<string>(`document.querySelector("#dock textarea").value`),
   ).toBe(prompt);
