@@ -131,9 +131,13 @@ export async function startUnit(
 ): Promise<void> {
   const systemdRun = Bun.which("systemd-run", { PATH: env.PATH ?? "" });
   if (!systemdRun) throw new Error("systemd-run is not in the PATH");
-  const vars = ["AMA_STATE_DIR", "AMA_RUNTIME_DIR", "AMA_BOOT_ID"].flatMap(
-    (key) => (env[key] ? [`--setenv=${key}=${env[key]}`] : []),
-  );
+  const vars = [
+    "AMA_STATE_DIR",
+    "AMA_RUNTIME_DIR",
+    "AMA_BOOT_ID",
+    "AMA_BUILD",
+    "AMA_BUN",
+  ].flatMap((key) => (env[key] ? [`--setenv=${key}=${env[key]}`] : []));
   const child = Bun.spawn(
     [
       systemdRun,
@@ -143,7 +147,10 @@ export async function startUnit(
       `--unit=${unitName(session, id)}`,
       `--working-directory=${cwd}`,
       ...vars,
-      ...SELF,
+      // The holder, from the package's build that the launcher names, so
+      // that it changes only with the package (LIVE.org, "The runner:
+      // holder and logic").
+      ...(env.AMA_BUILD ? [env.AMA_BUILD] : SELF),
       "run",
       id,
       "--session",

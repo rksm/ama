@@ -59,9 +59,9 @@ export async function movePointer(
 export function liveMain(env: Env): string[] | null {
   const commit = readPointer(env, "current");
   const main = commit && join(codeDir(env), commit, "src", "main.ts");
-  // A compiled ama is no Bun, so it finds Bun by name, as the apply does.
+  // A compiled ama is no Bun: the launcher names its Bun.
   const bun = import.meta.path.startsWith("/$bunfs/")
-    ? Bun.which("bun", { PATH: env.PATH ?? "" })
+    ? env.AMA_BUN || Bun.which("bun", { PATH: env.PATH ?? "" })
     : process.execPath;
   return main && bun && existsSync(main) ? [bun, main] : null;
 }

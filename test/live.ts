@@ -77,7 +77,7 @@ beforeAll(async () => {
   const launcher = await readFile(join(CHECKOUT, "nix", "launcher.sh"), "utf8");
   await writeFile(
     join(bin, "ama"),
-    launcher.replace("@bun@", BUN).replace("@build@", join(bin, "build")),
+    launcher.replaceAll("@bun@", BUN).replaceAll("@build@", join(bin, "build")),
   );
   // A compiled build, as the package's, since it runs no Bun commands.
   await runCommand(
@@ -355,14 +355,15 @@ test("a change of the runner's logic reloads each runner, which keeps its holder
 test("a runner whose new logic does not start makes the apply go back", async () => {
   const good = await rev(repo, "live");
   await git(repo, ["reset", "--quiet", "--hard", "live"], env);
-  // Only in this check's session, so that the gate's tests pass.
+  // An attach that fails, and tries to end the harness first, only in this
+  // check's session, so that the gate's tests pass.
   await change(
     repo,
-    "src/runner/held.ts",
-    `  if (process.argv.includes("${session}")) {\n    throw new Error("a logic that does not start");\n  }\n`,
-    "  // Only the link writes to stdout.",
+    "src/runner/fake.ts",
+    `  if (attach && options.env.AMA_SESSION === "${session}") {\n    child.kill("SIGKILL");\n    throw new Error("an attach that fails");\n  }\n`,
+    "\n  /** The requests that wait",
   );
-  await commitAll(repo, "Break the runner's logic");
+  await commitAll(repo, "Break the runner's attach");
   const out = await live(repo, "apply");
   expect(out.code, out.text).toBe(1);
   expect(out.text).toContain("these runners did not take the new logic");
@@ -375,6 +376,10 @@ test("a runner whose new logic does not start makes the apply go back", async ()
     expect(now.notes.at(-1)?.text).toContain("the new logic did not start");
   }
   expect((await record("old")).run?.holder?.pid).toBe(holderOfOld);
+  // The harness lived on: it takes a prompt.
+  const turns = (await record("old")).turns;
+  await agent("prompt", "old", "hi");
+  expect(JSON.parse(await agent("wait", "old")).turns).toBe(turns + 1);
   await git(repo, ["reset", "--quiet", "--hard", "live"], env);
 }, 600_000);
 
@@ -425,13 +430,15 @@ test("status names the code of the server and of each runner, and the log each a
   expect(out.code, out.text).toBe(0);
   expect(out.text).toContain(`server    ${current.slice(0, 7)}\n`);
   // Each runner's logic took the live commit, and its holder keeps the
-  // code that it started with: the checkout's, or a snapshot's.
+  // code that it started with: the checkout's, or the package's build.
   const now = current.slice(0, 7);
   expect(out.text).toContain(
     `${session}/old  ${now}  holder ${BUN}  (not live)`,
   );
   expect(out.text).toMatch(
-    new RegExp(`${session}/new  ${now}  holder [0-9a-f]{7}  \\(not live\\)`),
+    new RegExp(
+      `${session}/new  ${now}  holder ${join(bin, "build")}  \\(not live\\)`,
+    ),
   );
   const log = await live(repo, "log");
   expect(log.text.trim().split("\n")).toHaveLength((await readLog(env)).length);
@@ -529,6 +536,24 @@ async function startAgent(
       `the start of ${id} failed: ${await new Response(child.stderr).text()}`,
     );
   }
+}
+
+/** Runs `ama agent <command> <id> ...` of the checkout, and returns its output. */
+async function agent(command: string, id: string, ...args: string[]) {
+  const child = Bun.spawn(
+    [
+      BUN,
+      join(CHECKOUT, "src", "main.ts"),
+      "agent",
+      command,
+      id,
+      ...args,
+      "--session",
+      session,
+    ],
+    { env, stdout: "pipe" },
+  );
+  return new Response(child.stdout).text();
 }
 
 async function record(id: string): Promise<AgentRecord> {
