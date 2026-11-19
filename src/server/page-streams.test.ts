@@ -160,3 +160,30 @@ test("an evaluation sends a token on the page's stream, serves the module, and t
     error: expect.stringContaining("no open page p1"),
   });
 });
+
+test("an evaluation goes to the newest stream of a page's ID, and a stream without one gets an ID", async () => {
+  const pages = new PageStreams();
+  const open = (query: string, written: string[]) =>
+    pages.start(
+      "overview",
+      new Request(`http://127.0.0.1/api/events${query}`),
+      (text) => written.push(text),
+    );
+  const old: string[] = [];
+  const reconnected: string[] = [];
+  open("?page-id=p1", old);
+  open("?page-id=p1", reconnected);
+  const answer = pages.evaluate("p1", "");
+  expect(old.some((t) => t.startsWith("event: eval"))).toBe(false);
+  const token = reconnected.join("").match(/^data: (.+)$/m)?.[1] ?? "";
+  await pages.evalRoute(
+    new Request(`http://127.0.0.1/api/eval/${token}`, {
+      method: "POST",
+      body: JSON.stringify({ ok: true, result: "newest" }),
+    }),
+    token,
+  );
+  expect(await answer).toEqual({ ok: true, result: "newest" });
+  open("?page-id=NOT/AN/ID", []);
+  expect(pages.list().open.at(-1)?.id).toMatch(/^[0-9a-f]{8}$/);
+});
