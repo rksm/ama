@@ -194,6 +194,7 @@ export async function startDashboard(options: DashboardOptions) {
   const cleaner = new Cleaner(store, options.cleanup, machines, save);
   cleaner.restore(saved.cleanups ?? [], targets);
   const pages = new PageStreams();
+  await machinesKnown(store, READY_MS);
   const server = serve({
     port,
     tailnet: options.tailnet,
@@ -239,6 +240,23 @@ export async function startDashboard(options: DashboardOptions) {
       await Promise.all([flushed(), closedSaver.flushed()]);
     },
   };
+}
+
+/**
+ * How long the server waits for its machines' first snapshots before it
+ * listens. Pages connect again right after a restart (src/page/stream.ts),
+ * and an action goes out again (postJson in src/page/agent-panel.ts). So
+ * the server listens once it knows its agents: a page then shows them all
+ * at once, and an action finds its agent. Until it listens, both try again.
+ */
+const READY_MS = 2_000;
+
+/** Waits until no machine connects any more, or for `ms`. */
+async function machinesKnown(store: Store, ms: number): Promise<void> {
+  const connecting = () =>
+    store.state().targets.some((t) => t.status === "connecting");
+  for (const end = Date.now() + ms; connecting() && Date.now() < end; )
+    await Bun.sleep(10);
 }
 
 /** How long a refresh with "wait" holds its request at most. */

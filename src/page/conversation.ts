@@ -2042,13 +2042,14 @@ saveOnReload("conversation", (): Saved => {
   const first = [...document.querySelectorAll<HTMLElement>(BLOCKS)].find(
     (node) => node.getBoundingClientRect().bottom > area.top,
   );
+  const bottom = root.scrollTop + root.clientHeight >= root.scrollHeight - 40;
   return {
     session,
     before,
     opened: [...opened],
     selected: selectedItem()?.key,
     top:
-      pinned || !first?.dataset.key
+      bottom || !first?.dataset.key
         ? null
         : { key: first.dataset.key, y: first.getBoundingClientRect().top },
     editor: blockEditor && {
@@ -2066,7 +2067,12 @@ async function restoreOnce(): Promise<void> {
   const saved = savedPart<Saved>("conversation");
   if (saved && saved.session === session) {
     const started = epoch;
+    // The first page built its folds closed. Older ones open as they build.
     for (const key of saved.opened) opened.add(key);
+    for (const fold of container.querySelectorAll("details")) {
+      if (folds.get(fold)?.keys.some((key) => opened.has(key)))
+        setOpen(fold, true);
+    }
     while (
       before !== null &&
       (saved.before === null || before > saved.before) &&
@@ -2077,21 +2083,26 @@ async function restoreOnce(): Promise<void> {
       else await loadOlder();
     }
     render();
-    if (saved.selected) select(saved.selected);
-    const top = saved.top && nodes.get(saved.top.key)?.node;
-    if (saved.top && top) {
-      pinned = false;
-      keyScrolled = true;
-      root.scrollTop += top.getBoundingClientRect().top - saved.top.y;
-    }
+    // The editor takes the focus, which scrolls to its block, so the scroll comes after.
     if (saved.editor) {
       select(saved.editor.key);
       openEditor();
       blockEditor?.text.editor.setValue(saved.editor.text);
-      if (saved.selected) select(saved.selected);
     }
+    if (saved.selected) select(saved.selected);
   }
   await restoreDialog();
+  // Last, since the focus can scroll. A render in the next frame can still
+  // change what is above the block, so the block takes its place again then.
+  const place = () => {
+    const top = saved?.top && nodes.get(saved.top.key)?.node;
+    if (!saved?.top || !top) return;
+    pinned = false;
+    keyScrolled = true;
+    root.scrollTop += top.getBoundingClientRect().top - saved.top.y;
+  };
+  place();
+  requestAnimationFrame(() => requestAnimationFrame(place));
 }
 
 function readingArea(): { top: number; bottom: number } {

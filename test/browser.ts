@@ -18,11 +18,14 @@ import { startDashboard } from "../src/server/server.ts";
 import type { FakeSession } from "./fake-session.ts";
 import { waitFor } from "./fake-session.ts";
 
-/** The dashboard for a check, on a free port, with its state in the session's temp dir. */
-export function startTestDashboard(session: FakeSession) {
+/** The dashboard for a check, on a free port unless it names one, with its state in the session's temp dir. */
+export function startTestDashboard(
+  session: Pick<FakeSession, "target" | "dir">,
+  port = 0,
+) {
   return startDashboard({
     targets: [session.target],
-    port: 0,
+    port,
     staleDays: 7,
     concurrency: 1,
     stateDir: join(session.dir, "state"),
