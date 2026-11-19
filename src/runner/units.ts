@@ -133,7 +133,7 @@ export async function startUnit(
   if (!systemdRun) throw new Error("systemd-run is not in the PATH");
   // A runner of another start or resume keeps the name, and systemd-run
   // fails for it below.
-  if (!(await unitRuns(session, id, env))) await cgroupFree(session, id, env);
+  await cgroupFree(session, id, env);
   const vars = [
     "AMA_STATE_DIR",
     "AMA_RUNTIME_DIR",
@@ -148,6 +148,8 @@ export async function startUnit(
       "--collect",
       "--quiet",
       `--unit=${unitName(session, id)}`,
+      // Where cgroupFree looks for the cgroup of an earlier run.
+      "--slice=app.slice",
       `--working-directory=${cwd}`,
       ...vars,
       // The holder, from the package's build that the launcher names, so
@@ -171,8 +173,9 @@ export async function startUnit(
 
 /**
  * Ends the agent's unit at once, with every process in it, and waits until
- * systemd let it go. A start waits for its cgroup (cgroupFree). A plain stop waits up to 90 s for leftovers that ignore
- * SIGTERM (E5). Does nothing when no unit is there.
+ * systemd has let it go. A start waits for its cgroup (cgroupFree). A plain
+ * stop waits up to 90 s for leftovers that ignore SIGTERM (E5). Does
+ * nothing when no unit is there.
  */
 export async function killUnit(
   session: string,
@@ -195,10 +198,10 @@ export async function killUnit(
  * new run gets a cgroup of its own. When a task in the cgroup is still
  * dying as systemd removes it, as a logic that got SIGKILL together with the
  * holder can be, systemd leaves the cgroup behind, also after it forgot the
- * unit. A new run with the same name then joined that cgroup, and the
- * journal showed it die by SIGKILL at once, with the old run's CPU time. An
- * empty one goes here. The cgroup lies in the slice of `systemd-run
- * --user`, so its path holds also when systemd has forgotten the unit.
+ * unit. A new run with the same name joins that cgroup. In the journal,
+ * such a run died by SIGKILL at once, with the old run's CPU time. This
+ * removes an empty one. The unit starts in app.slice (startUnit's --slice),
+ * so the path of its cgroup holds also after systemd has forgotten the unit.
  */
 async function cgroupFree(
   session: string,
@@ -218,30 +221,14 @@ async function cgroupFree(
         `the cgroup of an earlier run of ${unitName(session, id)} does not go away`,
       );
     }
+    // The kernel refuses to remove a cgroup that holds a task.
     try {
-      if (!populated(group)) {
-        rmdirSync(group);
-        continue;
-      }
+      rmdirSync(group);
+      continue;
     } catch {
-      // Gone meanwhile, or taken by a new run.
+      // A task in it still dies, or it is gone.
     }
     await Bun.sleep(20);
-  }
-}
-
-/**
- * Whether a cgroup still holds a task, also a dying one, which cgroup.procs
- * can leave out. The kernel and systemd tell an empty cgroup by this flag.
- */
-function populated(group: string): boolean {
-  try {
-    return readFileSync(`${group}/cgroup.events`, "utf8").includes(
-      "populated 1",
-    );
-  } catch {
-    // The cgroup is gone.
-    return false;
   }
 }
 
