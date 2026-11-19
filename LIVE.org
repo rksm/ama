@@ -125,6 +125,8 @@ The reports in =docs/live/= hold each fact with its evidence. Their findings hav
 - ~bun src/main.ts --help~ is a load check. It also fails on a throw at load time, which ~bun build~ misses (deployment F10).
 - With the working tree as the live code, each dashboard action loads the tree as it is at that moment. One broken file then fails every action and stops every new runner (deployment F5, F6).
 - From source, a runner's ~run.version~ names Bun, not the code (deployment F7).
+- systemd's default start limit, five starts in 10 s, counts an apply's restarts, and the service then stays down with ~start-limit-hit~. The module turns the limit off (L1.4).
+- ~systemctl --user stop~ unloads a transient unit, so the apply restarts the server with one ~restart~ (L1.3).
 
 ** The pages
 
@@ -225,13 +227,13 @@ Each component names its commit. The server names it in =/api/state=. A runner n
 - ~main~ :: what Robert accepted. ~ama live merge~ runs ~git merge --no-ff live~ and pushes ~main~, on his word. Other machines and the Nix package build from ~main~.
 - A meta agent's branch :: a branch of its worktree, which starts at the live branch's head.
 
-Once the base exists, no change goes to ~main~ directly, also no change to a doc. A commit that changes no component's code passes the apply without a restart of anything.
+Once the base exists, no change goes to ~main~ directly, also no change to a doc. An apply always restarts the server, also for a commit that changes no code: 0.2 s cost less than a rule for when to skip it.
 
 ** The server
 
 The service runs a launcher that Nix installs as ~ama~. The launcher starts Bun on the snapshot that =current= names, with ~NODE_ENV=production~. Without =current=, it runs the package's own build, as today. So a machine without live code works as before.
 
-The unit restarts on a failure, and an ~ExecStopPost~ script turns =current= back to =last-good= after a failed run. So a commit that crashes the server later, with no apply running, also goes back by itself.
+The unit restarts on a failure, and an ~ExecStopPost~ script turns =current= back to =last-good= after a failed run. This covers a commit that does not start. A commit that passed its health check is the last good one, so a crash later starts the same commit again.
 
 These fixes hide a restart:
 
@@ -325,7 +327,7 @@ Several meta agents work side by side. The apply's lock puts their commits in an
 
 The first version changes storm only. agent-1 and tuxedo get ~main~ through the Nix package, as today. Their runners keep today's shape until a deploy brings them the holder. [[*Phase L6: other machines]] brings a commit to them. The dashboard then sends the snapshot over the SSH prefix that it already has, and each machine's pointer follows.
 
-* Steps [4/26]
+* Steps [7/26]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -379,51 +381,51 @@ Phase L0 comes first. Then the phases run in the order of their numbers, since R
 - [X] A page swaps its stylesheet's address after a CSS change, in production mode.
 - [X] A page's stream across a restart behind a reverse proxy that answers 502, as ~tailscale serve~ does.
 
-** Phase L1: the base [0/5]
+** Phase L1: the base [3/5]
 
-*** DOING L1.1 Snapshots, the pointer, and the launcher [0/4]
+*** DONE L1.1 Snapshots, the pointer, and the launcher [4/4]
 - Needs: L0.2
 - Who: Claude worker cl-live-base, 2026-11-19, on the branch ~live-base~
-- Result:
+- Result: 162f4d9 and 50004b2, merged with 20e6ccd. Each commit gets a snapshot in =code/<commit>/=, with a =node_modules= folder for each hash of =bun.lock=. =current= and =last-good= are links that one rename moves. =nix/launcher.sh= runs the snapshot, and the package's build without one. The server names its commit as ~code~ in =/api/state=, and a runner in ~run.version~. A server from a snapshot starts its runners and its machine commands from the same snapshot, since ~SELF~ names the code that runs.
 - Features: L15
-- [ ] A snapshot of a commit in =code/<commit>/=, with the =node_modules= of its lock.
-- [ ] =current= and =last-good=, moved by one rename.
-- [ ] The launcher ~ama~ starts Bun on the snapshot of =current=, and the package's own build without one.
-- [ ] A component names its commit: =/api/state=, and ~run.version~ in the record.
+- [X] A snapshot of a commit in =code/<commit>/=, with the =node_modules= of its lock.
+- [X] =current= and =last-good=, moved by one rename.
+- [X] The launcher ~ama~ starts Bun on the snapshot of =current=, and the package's own build without one.
+- [X] A component names its commit: =/api/state=, and ~run.version~ in the record.
 
-*** DOING L1.2 The gate [0/2]
+*** DONE L1.2 The gate [2/2]
 - Needs: L1.1
 - Who: Claude worker cl-live-base, 2026-11-19, on the branch ~live-base~
-- Result:
-- [ ] ~just check~, the build of each page, the load check, and the unit tests next to the changed files, as one command.
-- [ ] It fails a commit with a type error, one with a page that does not build, one that throws at load time, and one with a failing test.
+- Result: db3484e, merged with 20e6ccd. The gate is one function of =src/live/=, not a command. ~just live~ makes each of the four bad commits fail at its step. The gate needs the dev shell's tools on the PATH, so an apply runs inside ~nix develop~.
+- [X] ~just check~, the build of each page, the load check, and the unit tests next to the changed files, as one command.
+- [X] It fails a commit with a type error, one with a page that does not build, one that throws at load time, and one with a failing test.
 
-*** DOING L1.3 Apply, status, undo, and the log [0/5]
+*** DONE L1.3 Apply, status, undo, and the log [5/5]
 - Needs: L1.2
 - Who: Claude worker cl-live-base, 2026-11-19, on the branch ~live-base~
-- Result:
+- Result: 47482f2 with the fixes 9e0448f, 88d8704, and 2605f47, merged with 20e6ccd. The review ran two rounds. Its main find: the gate failed on every first apply, since the compiled build's ~process.execPath~ is not Bun. Apply and undo refuse the branches ~main~ and ~live~. Apply takes ~--unit~ and ~--url~ for a test service. ~just live~ checks a good commit, a commit that fails the gate, one that fails its health check, and two applies at once, with real units.
 - Features: L1, L2, L3, L4
-- [ ] ~ama live apply~: the lock, the rebase onto the live branch, the gate, the snapshot, the pointer, and the server's restart.
-- [ ] The health check, and the way back to =last-good= when it fails.
-- [ ] ~ama live status~, ~ama live undo~, and =log.jsonl=.
-- [ ] Two applies at once: the second waits, and rebases onto the first.
-- [ ] A check with a test service and a session of fake agents: a good commit, a commit that fails the gate, and a commit that fails its health check.
+- [X] ~ama live apply~: the lock, the rebase onto the live branch, the gate, the snapshot, the pointer, and the server's restart.
+- [X] The health check, and the way back to =last-good= when it fails.
+- [X] ~ama live status~, ~ama live undo~, and =log.jsonl=.
+- [X] Two applies at once: the second waits, and rebases onto the first.
+- [X] A check with a test service and a session of fake agents: a good commit, a commit that fails the gate, and a commit that fails its health check.
 
-*** DOING L1.4 The service runs the live commit [0/3]
+*** DOING L1.4 The service runs the live commit [2/3]
 - Needs: L1.3
 - Who: Claude worker cl-live-base, 2026-11-19, on the branch ~live-base~ (the first and the third box)
-- Result:
-- [ ] =nix/package.nix=: Bun, the launcher, and the package's own build. =nix/module.nix=: the launcher, ~NODE_ENV=production~, ~Restart=on-failure~, and the ~ExecStopPost~ script.
+- Result: First and third box: 50004b2, merged with 20e6ccd. The package installs the launcher, and the module sets ~NODE_ENV=production~, ~Restart=on-failure~, the ~ExecStopPost~ script =nix/rollback.sh=, and ~StartLimitIntervalSec=0~. A throwaway unit ran =last-good= after a kill and after a commit that crashes at its start. The switch on storm waits for Robert.
+- [X] =nix/package.nix=: Bun, the launcher, and the package's own build. =nix/module.nix=: the launcher, ~NODE_ENV=production~, ~Restart=on-failure~, and the ~ExecStopPost~ script.
 - [ ] Robert says when storm gets it. One NixOS switch.
-- [ ] After a kill of the server and after a commit that crashes at its start, the service runs =last-good=.
+- [X] After a kill of the server and after a commit that crashes at its start, the service runs =last-good=.
 
-*** DOING L1.5 The branches [0/3]
+*** DOING L1.5 The branches [1/3]
 - Needs: L1.4
 - Who: Claude worker cl-live-base, 2026-11-19, on the branch ~live-base~ (the second box)
-- Result:
+- Result: Second box: 47482f2, merged with 20e6ccd. ~ama live merge~ merges with a merge commit and always pushes, so a push that failed goes out with the next merge. Checked with scratch repos. The branch ~live~ and the rule in =AGENTS.md= come with the switch on storm.
 - Features: L14
 - [ ] The branch ~live~ starts at ~main~, and the first apply makes it the live commit.
-- [ ] ~ama live merge~: the merge commit into ~main~ and the push, on Robert's word.
+- [X] ~ama live merge~: the merge commit into ~main~ and the push, on Robert's word.
 - [ ] =AGENTS.md=: every change goes through an apply, and ~main~ changes only by the merge.
 
 ** Phase L2: the server [0/3]
@@ -577,6 +579,8 @@ Not planned in steps yet. It needs the first five phases in real use, and S6.6 o
 
 * Open points
 
+- Whether a commit that passed its health check and keeps crashing later should go back to the commit before it by itself. Today the unit starts it again.
+- An apply that dies before its health check leaves =current= on a commit that nobody checked. ~ama live status~ says so, and the next apply checks it. After a reboot the launcher runs that commit.
 - How long a pause is, for a page's reload.
 - How many snapshots stay, and for how long.
 - Whether ~ama live eval~ on a page needs a way to pick one of several open pages, and how ~status~ names them.
@@ -587,6 +591,7 @@ Not planned in steps yet. It needs the first five phases in real use, and S6.6 o
 
 * Log
 
+- [2026-11-19 Thu] :: The base is merged: snapshots, the launcher, the gate, and ~ama live apply~, ~status~, ~undo~, ~log~, and ~merge~. Nothing is deployed: the switch on storm waits for Robert.
 - [2026-11-19 Thu] :: The experiments of phase L0 are done. The holder keeps the runner's socket, a page can evaluate a module and swap its stylesheet under today's CSP, and a new stream comes back after a 502.
 - [2026-11-19 Thu] :: The experiments with Codex and Pi are done: both take a new logic process across an attach (=docs/live/E-codex.org=, =docs/live/E-pi.org=). The runner's design names how.
 - [2026-11-19 Thu] :: The work started with four workers: the removal of the Herdr code, the base, and two for the experiments. ~herdr-dashboard~ had no commit left to take.
