@@ -2336,37 +2336,6 @@ test("a snippet file that does not parse shows in a banner, until it is fixed", 
 });
 
 // Only asks: a confirmed cleanup would prompt the stand-in and call Codex.
-test("K asks before it cleans up and closes an agent, and n cancels", async () => {
-  await select(agentKey(pane.closable));
-  await press("K");
-  await until(`document.getElementById("close-dialog").open`);
-  expect(await text("#close-title")).toBe("Clean up and close this agent?");
-  expect(await text("#close-confirm")).toBe("Clean up and close");
-  await press("n");
-  expect(await isOpen("close-dialog")).toBe(false);
-});
-
-// Runs last: the other tests expect all four stand-ins.
-test("k asks before it closes an agent: n cancels, y closes", async () => {
-  const key = agentKey(pane.closable);
-  await select(key);
-  await press("k");
-  await until(`document.getElementById("close-dialog").open`);
-  await press("n");
-  expect(await isOpen("close-dialog")).toBe(false);
-  // The page closes the agent only when the dialog returns "close".
-  expect(
-    await js<string>(`document.getElementById("close-dialog").returnValue`),
-  ).not.toBe("close");
-  await press("k");
-  await until(`document.getElementById("close-dialog").open`);
-  await press("y");
-  await waitFor(
-    () => js<boolean>(`!document.querySelector('${rowOf(pane.closable)}')`),
-    "the closed agent to leave the page",
-  );
-});
-
 test("ama live eval page/<id> runs a module against the live object of the overview, the conversation page, and the closed page", async () => {
   if (!dashboard) throw new Error("no dashboard");
   const port = dashboard.url.port;
@@ -2418,4 +2387,35 @@ test("ama live eval page/<id> runs a module against the live object of the overv
     stop();
     await load(base);
   }
+});
+
+test("K asks before it cleans up and closes an agent, and n cancels", async () => {
+  await select(agentKey(pane.closable));
+  await press("K");
+  await until(`document.getElementById("close-dialog").open`);
+  expect(await text("#close-title")).toBe("Clean up and close this agent?");
+  expect(await text("#close-confirm")).toBe("Clean up and close");
+  await press("n");
+  expect(await isOpen("close-dialog")).toBe(false);
+});
+
+// Runs last: the other tests expect all four stand-ins.
+test("k asks before it closes an agent: n cancels, y closes", async () => {
+  const key = agentKey(pane.closable);
+  await select(key);
+  await press("k");
+  await until(`document.getElementById("close-dialog").open`);
+  await press("n");
+  expect(await isOpen("close-dialog")).toBe(false);
+  // The page closes the agent only when the dialog returns "close".
+  expect(
+    await js<string>(`document.getElementById("close-dialog").returnValue`),
+  ).not.toBe("close");
+  await press("k");
+  await until(`document.getElementById("close-dialog").open`);
+  await press("y");
+  await waitFor(
+    () => js<boolean>(`!document.querySelector('${rowOf(pane.closable)}')`),
+    "the closed agent to leave the page",
+  );
 });
