@@ -579,9 +579,12 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     const run = open({ resume: current });
     owner = run;
     const init = await run.ready;
+    // The SDK hands the pending requests to canUseTool only after it
+    // resolved the initialize, through an async handler.
+    await new Promise((resolve) => setTimeout(resolve, 0));
     const state = init.session_state;
     run.working = state === "running" || state === "requires_action";
-    options.onEvent({
+    onEvent({
       type: "state",
       working: typeof state === "string" ? run.working : null,
       requests: [...waiting.keys()],

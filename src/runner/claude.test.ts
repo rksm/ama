@@ -96,11 +96,13 @@ async function start(
   file: string,
   from: AdapterOptions["from"] = null,
   permissionMode = "bypassPermissions",
+  holding: Partial<AdapterOptions> = {},
 ): Promise<Started> {
   const events: AdapterEvent[] = [];
   const adapter = await startClaude({
     spawn: holderHere().link().spawn,
     attach: null,
+    ...holding,
     command: process.execPath,
     // The second stands for a profile's own argument.
     args: [FAKE_CLAUDE, "--profile-arg"],
@@ -1218,4 +1220,76 @@ test("a rewind to a prompt that the conversation lacks fails, and Claude runs on
     `the conversation ${REWOUND} has no prompt no-such-prompt`,
   );
   expect(await starts()).toHaveLength(1);
+});
+
+test("an attach gets a pending permission back from Claude, and the new logic answers it", async () => {
+  // The live run up to Claude's can_use_tool, then Claude's answer to the
+  // next logic's initialize, which lists that request, as Claude Code
+  // 2.1.268 and later do (sdk.d.ts, pending_permission_requests). Where
+  // the answer names session_state is not checked: the adapter reads it
+  // from the initialize's result.
+  const all = (
+    await readFile(join(FIXTURES, "permissions.jsonl"), "utf8")
+  ).split("\n");
+  const asked = JSON.parse(all[7] as string);
+  const init = JSON.parse(all[0] as string);
+  init.response.pending_permission_requests = [asked];
+  init.response.response.session_state = "requires_action";
+  const file = join(root, "attach.jsonl");
+  await writeFile(
+    file,
+    [...all.slice(0, 8), JSON.stringify(init), ...all.slice(8, 16)].join("\n"),
+  );
+  const holder = holderHere();
+  const first = await startClaude({
+    spawn: holder.link().spawn,
+    attach: null,
+    command: process.execPath,
+    args: [FAKE_CLAUDE],
+    cwd: root,
+    dir: root,
+    env: fakeEnv(file),
+    from: null,
+    model: "claude-haiku-5-5",
+    effort: "low",
+    permissionMode: "default",
+    onEvent: () => {},
+    log: () => {},
+  });
+  await first.prompt(text("Run python3 -c 'print(6*7)'"));
+  await until(async () => (await sent()).some((l) => l.type === "user"));
+  const id = (await args()).find((a) => a.startsWith("--session-id="));
+  // The first logic dies with the request open.
+  holder.detach();
+
+  const link = holder.link();
+  let held = link.held;
+  const harnessId = asked.request.tool_use_id;
+  const { adapter, events } = await start(
+    file,
+    {
+      conversation: claudeConversation(String(id?.split("=")[1])),
+      fork: false,
+    },
+    "default",
+    {
+      spawn: (spec) => {
+        const taken = held?.process;
+        held = null;
+        return taken ?? link.spawn(spec);
+      },
+      attach: { requests: [], working: true },
+    },
+  );
+  // No second Claude started.
+  expect(await starts()).toHaveLength(1);
+  expect(events.find((e) => e.type === "state")).toEqual({
+    type: "state",
+    working: true,
+    requests: [harnessId],
+  });
+  expect(lastRequest(events)?.harnessId).toBe(harnessId);
+  await adapter.answer(harnessId, [{ picks: [0], text: "" }]);
+  await until(() => count(events, "turn-end") === 1);
+  expect((await answered()).at(-1)).toMatchObject({ behavior: "allow" });
 });
