@@ -40,6 +40,8 @@ beforeEach(async () => {
     AMA_STATE_DIR: join(root, "state"),
     AMA_RUNTIME_DIR: join(root, "run"),
     AMA_SESSION: name(),
+    // No file: the default profiles, never Robert's config.
+    AMA_CONFIG: join(root, "config.yaml"),
   };
   await ama([
     "workspace",
