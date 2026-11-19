@@ -163,6 +163,9 @@ The reports in =docs/live/= hold each fact with its evidence. Their findings hav
 - Today an agent can read the records, =/api/state=, the runner logs, and the journal. It cannot see which code a component runs, nor state that lives only in memory (meta-agents, "What the app shows of its state today").
 - Bun's inspector evaluates against ~globalThis~ only. Module state needs a breakpoint, which freezes the process. The deployed build is minified (meta-agents, "Bun's inspector").
 - The server already is one value with a ~stop()~: ~startDashboard~ builds it (meta-agents, "The shape of the components").
+- A new query string does not make Bun 1.4.2 read a changed module again. A delete from ~require.cache~ under the file's real path does (L5.1).
+- From a snapshot, an evaluated module that imports the snapshot's own files gets the running modules. An import from a worktree gets second copies. Under the package's compiled build, a module from disk cannot import a package, so it reaches the state only through its live object (L5.1).
+- Once the main module has run, a throw in a timer ends the Bun process (L5.1).
 
 ** Not checked yet
 
@@ -296,7 +299,7 @@ Each component names its state in one object:
 - A runner's logic names its record, its adapter, its queue, and its requests.
 - A page names its view state and its connections.
 
-~ama live eval <component> <file>~ runs a module's default export against that object and prints the result as JSON. The module is a file, so the evaluated code has a place in the log.
+~ama live eval <component> <file>~ runs a module's default export against that object and prints the result as JSON. The module is a file, so the evaluated code has a place in the log. What the module throws comes back as the answer. A stray error after it returned ends the component like any other, so that a broken commit still shows and goes back. So an evaluated module awaits each of its promises.
 
 - The server takes it on a Unix socket in the runtime folder, for Robert's processes only. No HTTP route evaluates code.
 - A runner's logic takes it as a request ~eval~ on its socket.
@@ -310,7 +313,7 @@ A meta agent is an agent with three things: a worktree of the app's repo, the pr
 
 - The action "Start meta agent" makes a worktree at the live branch's head and starts an agent in it with the profile ~meta~. =config.yaml= names the app's repo and the profile, which can be any harness.
 - =AGENTS.md= gets a section on changing the running app: the components, the live commands, the gate, and the rules of this file. Every harness reads it.
-- A meta agent may run a NixOS switch on storm by itself when its change needs one.
+- A meta agent may run a NixOS switch on storm by itself when its change needs one. The switch builds the package from the pushed ~main~, which only Robert's merge moves. So such a change needs his merge first: see [[*Open points]].
 
 Several meta agents work side by side. The apply's lock puts their commits in an order, and each apply rebases onto the commit before.
 
@@ -330,7 +333,7 @@ Several meta agents work side by side. The apply's lock puts their commits in an
 
 The first version changes storm only. agent-1 and tuxedo get ~main~ through the Nix package, as today. Their runners keep today's shape until a deploy brings them the holder. [[*Phase L6: other machines]] brings a commit to them. The dashboard then sends the snapshot over the SSH prefix that it already has, and each machine's pointer follows.
 
-* Steps [16/26]
+* Steps [17/26]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -536,26 +539,26 @@ Phase L0 comes first. Then the phases run in the order of their numbers, since R
 - [ ] Robert says when storm gets the holder. One NixOS switch, and each agent's Restart.
 - [ ] A week of real use, with the count of reloads and of fallbacks.
 
-** Phase L5: evaluation and meta agents [0/3]
+** Phase L5: evaluation and meta agents [1/3]
 
-*** DOING L5.1 Evaluation [0/4]
+*** DOING L5.1 Evaluation [2/4]
 - Needs: L4.4, L0.6
 - Who: Claude worker cl-meta-eval, 2026-11-19, on the branch ~meta-eval~ (the server's half; the runner's and the page's follow their branches)
-- Result:
+- Result: The server's and the pages' halves: 853e734, 12f031a, and 8f942e6, merged with 79aee32. The server's live object is what ~startDashboard~ returns, and each page hands its stream a function that builds its own. ~ama live eval server FILE~ goes over the socket =server-<port>.sock= in the runtime folder. ~ama live eval page/<id> FILE~ takes the ID from ~ama live status~. The server writes each evaluation into =log.jsonl=. What the module throws comes back as the answer. A stray error after the module returned still ends the server, since catching every error would also hide a broken commit's own. A runner's evaluation follows the branch ~runner-holder~.
 - Features: L12
 - [ ] Each component names its live object.
-- [ ] ~ama live eval~ for the server, over its Unix socket.
+- [X] ~ama live eval~ for the server, over its Unix socket.
 - [ ] For a runner's logic, as a request, and for a page, over its stream.
-- [ ] Each evaluation goes into =log.jsonl= with its file and its result.
+- [X] Each evaluation goes into =log.jsonl= with its file and its result.
 
-*** DOING L5.2 The meta agent's start [0/3]
+*** DONE L5.2 The meta agent's start [3/3]
 - Needs: L1.5
 - Who: Claude worker cl-meta-eval, 2026-11-19, on the branch ~meta-eval~
-- Result:
+- Result: dae1a6f and 7a7ba2f, merged with 79aee32. =config.yaml= names the app's repo as ~meta-repo~, and the profile ~meta~. The palette's "Start meta agent" calls ~POST /api/meta-agents~, which makes the worktree =<repo>.meta-<id>= on a new branch ~meta-<id>~ at the head of ~live~, and starts the agent there in a new workspace. A start that goes out twice gives one agent. Without a branch ~live~ the start fails and says so. The running service on storm finds ~git~ on its PATH. =AGENTS.md= has the section "Changing the running app".
 - Features: L13
-- [ ] =config.yaml=: the app's repo and the profile ~meta~.
-- [ ] The action "Start meta agent": the worktree at the live branch's head, and the agent in it.
-- [ ] =AGENTS.md=, "Changing the running app": the components, the live commands, the gate, and the rules.
+- [X] =config.yaml=: the app's repo and the profile ~meta~.
+- [X] The action "Start meta agent": the worktree at the live branch's head, and the agent in it.
+- [X] =AGENTS.md=, "Changing the running app": the components, the live commands, the gate, and the rules.
 
 *** TODO L5.3 A meta agent changes the app [0/3]
 - Needs: L5.1, L5.2
@@ -584,14 +587,15 @@ Not planned in steps yet. It needs the first five phases in real use, and S6.6 o
 
 - Whether a commit that passed its health check and keeps crashing later should go back to the commit before it by itself. Today the unit starts it again.
 - An apply that dies before its health check leaves =current= on a commit that nobody checked. ~ama live status~ says so, and the next apply checks it. After a reboot the launcher runs that commit.
+- A meta agent's NixOS switch and the merge on Robert's word do not fit together: the switch takes the package from the pushed ~main~. Either the meta agent asks for the merge first, which =AGENTS.md= says today, or the switch builds from the live branch.
 - How many snapshots stay, and for how long.
-- Whether ~ama live eval~ on a page needs a way to pick one of several open pages, and how ~status~ names them.
 - What ~just deploy~ means on storm once the service runs the live commit: it then moves only Bun, the launcher, and the unit.
 - Whether a meta agent's worktree goes away by itself when the agent closes and an apply took its work.
 - Whether an apply should run the whole test suite in the background after it went live, and tell the meta agent the result.
 
 * Log
 
+- [2026-11-19 Thu] :: The meta agent's start and the evaluation in the server and in a page are merged. The runner's holder is built and reviewed, and waits for a second live pass and for the cause of a test that fails under load.
 - [2026-11-19 Thu] :: The phases L2 and L3 are merged: a restart of the server shows on no page, and a page whose code changed reloads at a pause and restores its state. The review ran three rounds.
 - [2026-11-19 Thu] :: Phase L0 is done: the Herdr code is gone, with the import kept, and the sync with ~herdr-dashboard~ ended.
 - [2026-11-19 Thu] :: The base is merged: snapshots, the launcher, the gate, and ~ama live apply~, ~status~, ~undo~, ~log~, and ~merge~. Nothing is deployed: the switch on storm waits for Robert.
