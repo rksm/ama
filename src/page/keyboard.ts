@@ -517,20 +517,24 @@ export function recenter(): void {
 // typed words and active entry. A dialog that a click opened has no command
 // and stays closed.
 
-/** The command that ran last, unless a click came after it. */
+/** The command of the current key or click, if it ran one. */
 let lastRun: { command: string; arg: boolean } | undefined;
 /** The command that opened the modal dialog that opened last. */
 let opener: { dialog: string; command: string; arg: boolean } | undefined;
 /** The page's commands, as startKeys runs them. */
 let commands: Record<string, (arg: boolean) => unknown> = {};
 
-addEventListener(
-  "pointerdown",
-  () => {
-    lastRun = undefined;
-  },
-  { capture: true },
-);
+// Each key and click starts afresh, so a dialog that opens without a
+// command, such as the snippet list of TAB, takes no older command along.
+for (const type of ["keydown", "pointerdown"]) {
+  addEventListener(
+    type,
+    () => {
+      lastRun = undefined;
+    },
+    { capture: true },
+  );
+}
 new MutationObserver((records) => {
   for (const { target } of records) {
     if (target instanceof HTMLDialogElement && target.matches(":modal"))

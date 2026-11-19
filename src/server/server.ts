@@ -222,7 +222,10 @@ export async function startDashboard(options: DashboardOptions) {
     askCopilot: options.askCopilot,
     pages,
   });
-  await pages.read(server.url);
+  // In dev mode, Bun builds a page again after each edit, in the same
+  // process, and reloads the open pages itself. Hashes from the start would
+  // then reload each page again at each pause.
+  if (process.env.NODE_ENV === "production") await pages.read(server.url);
 
   return {
     url: server.url,
@@ -387,7 +390,7 @@ export function serve(options: ServeOptions): Server<undefined> {
         eventStream(req, server, store, pages),
       "/api/code": (req, server) =>
         checkHost(req, server.port, tailnet) ??
-        pages?.stream(req) ??
+        pages?.stream(req, server) ??
         errorResponse(404, "Not found"),
       "/api/pages": (req, server) =>
         checkHost(req, server.port, tailnet) ?? Response.json(pages?.list()),

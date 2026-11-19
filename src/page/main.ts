@@ -99,7 +99,7 @@ import { type KeyConfig, type KeySection, move, OVERVIEW } from "./keys.ts";
 import { editLabels, removeLabel, renameLabel } from "./labels.ts";
 import { moves } from "./motion.ts";
 import { openActions, openPalette, type PaletteEntry } from "./palette.ts";
-import { savedPart, saveOnReload } from "./reload.ts";
+import { savedPart, saveOnReload, withoutReload } from "./reload.ts";
 import { openResume, resumeCommand } from "./resume.ts";
 import {
   moveAgent,
@@ -207,7 +207,7 @@ openStream("/api/events", {
     const change = JSON.parse(e.data) as Change;
     apply(change);
     scheduleRender();
-    if (change.type === "state") restoreOnce();
+    if (change.type === "state") void withoutReload(restoreOnce);
   },
   state: (up) => {
     serverDown = !up;
@@ -1004,12 +1004,7 @@ for (const name of ["showSubAgents", "autoSummaries"] as const) {
     const on = (e.target as HTMLInputElement).checked;
     (e.target as HTMLInputElement).checked = settings[name];
     try {
-      const res = await fetch("/api/settings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ [name]: on }),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      await postJson("/api/settings", { [name]: on });
     } catch (err) {
       byId("notice").textContent = `Could not change the setting: ${err}`;
     }
@@ -1065,13 +1060,13 @@ function openPanel(machine: string, pane: string): void {
 saveOnReload("overview", () => panel);
 let restored = false;
 /** Opens what the last reload found open, once the page shows the first state. */
-function restoreOnce(): void {
+async function restoreOnce(): Promise<void> {
   if (restored) return;
   restored = true;
   render(false);
   const saved = savedPart<typeof panel>("overview");
   if (saved) openPanel(saved.machine, saved.pane);
-  void restoreDialog();
+  await restoreDialog();
 }
 
 function closePanel(): void {
@@ -1554,16 +1549,10 @@ async function refresh(
   query = "",
 ): Promise<void> {
   try {
-    const res = await fetch(`/api/refresh${query}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        ...request,
-        force: force || byId<HTMLInputElement>("force").checked,
-      }),
+    await postJson(`/api/refresh${query}`, {
+      ...request,
+      force: force || byId<HTMLInputElement>("force").checked,
     });
-    const reply = await res.json().catch(() => undefined);
-    if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
   } catch (err) {
     byId("notice").textContent = `Refresh failed: ${err}`;
   }

@@ -16,6 +16,7 @@
 // own when the page runs the script that the server serves, and none for a
 // page that runs older code until its next pause.
 
+import type { Server } from "bun";
 import { runningCode } from "../live/code.ts";
 
 /** The pages, by the stream that each one opens. */
@@ -120,7 +121,7 @@ export class PageStreams {
    * the pages that have no stream of their own. It stays open, so that the
    * page lists as open and hears of the next start.
    */
-  stream(req: Request): Response {
+  stream(req: Request, server: Pick<Server<undefined>, "timeout">): Response {
     const page = new URL(req.url).searchParams.get("page");
     if (!page || !Object.hasOwn(PATHS, page)) {
       return Response.json(
@@ -128,6 +129,8 @@ export class PageStreams {
         { status: 400 },
       );
     }
+    // The stream writes only at its start, so it must not time out.
+    server.timeout(req, 0);
     const encoder = new TextEncoder();
     let end = () => {};
     const body = new ReadableStream<Uint8Array>({

@@ -14,6 +14,7 @@ import {
   appendFileSync,
   cpSync,
   mkdirSync,
+  readFileSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -276,6 +277,13 @@ beforeAll(async () => {
   symlinkSync(join(ROOT, "node_modules"), join(COPY, "node_modules"));
   mkdirSync(join(TRANSCRIPT, ".."), { recursive: true });
   writeFileSync(TRANSCRIPT, transcript);
+  // Two snippets of one key, so that TAB lists them.
+  mkdirSync(join(session.dir, "snippets"));
+  for (const name of ["one", "two"])
+    writeFileSync(
+      join(session.dir, "snippets", name),
+      `# key: fx\n# --\nSnippet ${name}.`,
+    );
   mkdirSync(join(session.dir, "state"));
   writeFileSync(
     join(session.dir, "state", "closed.json"),
@@ -406,14 +414,17 @@ test("a change to the stylesheet alone shows without a reload", async () => {
   await load(`${origin}/`);
   await until(`document.querySelectorAll("#rows tr[data-key]").length >= 2`);
   await js("window.alive = true");
+  // A change of a value. A change that adds rules can change the names in
+  // Bun's minified scripts too, and the page then reloads.
+  const style = join(COPY, "src", "page", "style.css");
   await restart(() =>
-    appendFileSync(
-      join(COPY, "src", "page", "style.css"),
-      "\nbody { outline: 3px solid rgb(1, 2, 3); }\n",
+    writeFileSync(
+      style,
+      readFileSync(style, "utf8").replace("--bg: #f7f7f5;", "--bg: #123456;"),
     ),
   );
   await until(
-    `getComputedStyle(document.body).outlineColor === "rgb(1, 2, 3)"`,
+    `getComputedStyle(document.body).backgroundColor === "rgb(18, 52, 86)"`,
   );
   expect(await js<boolean>("window.alive === true")).toBe(true);
   expect(await codeVersion()).toBeNull();
@@ -509,6 +520,33 @@ test("a page waits for a send to end before it takes new code", async () => {
   expect(reloaded).toBeGreaterThan(answered);
   const got = (await session.log("plain")).match(/got: say slowly/g);
   expect(got).toHaveLength(1);
+});
+
+test("a reload does not run the command of an earlier key, as for a list that TAB opened after a send", async () => {
+  await loadConversation(plainPage, 0);
+  await type("say before");
+  await press("RET");
+  await waitFor(
+    async () => (await session.log("plain")).includes("got: say before"),
+    "the prompt",
+  );
+  // The box reads the snippets when it gets the focus.
+  await js(`document.querySelector("#dock textarea").blur()`);
+  await js(`document.querySelector("#dock textarea").focus()`);
+  await Bun.sleep(300);
+  await type("fx");
+  await press("TAB");
+  await until(`document.getElementById("palette")?.open`);
+  const version = changeScript("conversation.ts");
+  await restart();
+  await waitFor(async () => (await codeVersion()) === version, "the new code");
+  await Bun.sleep(1_000);
+  const log = await session.log("plain");
+  expect(log.match(/got: say before/g)).toHaveLength(1);
+  expect(log).not.toContain("got: fx");
+  expect(
+    await js<string>(`document.querySelector("#dock textarea").value`),
+  ).toBe("fx");
 });
 
 test("the conversation page keeps its older pages, its open run, the block at the top, and the block editor across new code", async () => {

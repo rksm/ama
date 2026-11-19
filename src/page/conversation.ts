@@ -110,7 +110,7 @@ import { CONVERSATION, COPILOT, keyName } from "./keys.ts";
 import { editLabels } from "./labels.ts";
 import * as markdown from "./markdown.ts";
 import { openPalette } from "./palette.ts";
-import { savedPart, saveOnReload } from "./reload.ts";
+import { savedPart, saveOnReload, withoutReload } from "./reload.ts";
 import { openResume, resumeCommand } from "./resume.ts";
 import {
   moveAgent,
@@ -288,7 +288,7 @@ function receive(message: LiveMessage): void {
       renderSubagents(null);
       if (listsSubagents() && entries.size > 0) void loadSubagents();
     }
-    void restoreOnce();
+    void withoutReload(restoreOnce);
   } else if (message.type === "entries") {
     for (const entry of message.entries) add(entry);
     settle(message.entries);
@@ -302,6 +302,7 @@ function receive(message: LiveMessage): void {
     if (!message.agent) {
       gone = true;
       live?.close();
+      hearNewCode();
       renderTop();
       leaveWhenClosed();
     }
@@ -2064,42 +2065,44 @@ let restored = false;
 async function restoreOnce(): Promise<void> {
   if (restored) return;
   restored = true;
+  // Another session holds other blocks under the same keys.
   const saved = savedPart<Saved>("conversation");
-  if (saved && saved.session === session) {
-    const started = epoch;
-    // The first page built its folds closed. Older ones open as they build.
-    for (const key of saved.opened) opened.add(key);
-    for (const fold of container.querySelectorAll("details")) {
-      if (folds.get(fold)?.keys.some((key) => opened.has(key)))
-        setOpen(fold, true);
-    }
-    while (
-      before !== null &&
-      (saved.before === null || before > saved.before) &&
-      !olderError &&
-      started === epoch
-    ) {
-      if (loadingOlder) await new Promise((done) => setTimeout(done, 50));
-      else await loadOlder();
-    }
-    render();
-    // The editor takes the focus, which scrolls to its block, so the scroll comes after.
-    if (saved.editor) {
-      select(saved.editor.key);
-      openEditor();
-      blockEditor?.text.editor.setValue(saved.editor.text);
-    }
-    if (saved.selected) select(saved.selected);
+  if (!saved || saved.session !== session) return restoreDialog();
+  const started = epoch;
+  // The first page built its folds closed. Older ones open as they build.
+  for (const key of saved.opened) opened.add(key);
+  for (const fold of container.querySelectorAll("details")) {
+    if (folds.get(fold)?.keys.some((key) => opened.has(key)))
+      setOpen(fold, true);
   }
+  while (
+    before !== null &&
+    (saved.before === null || before > saved.before) &&
+    !olderError &&
+    started === epoch
+  ) {
+    if (loadingOlder) await new Promise((done) => setTimeout(done, 50));
+    else await loadOlder();
+  }
+  if (started !== epoch) return;
+  render();
+  // The editor takes the focus, which scrolls to its block, so the scroll comes after.
+  if (saved.editor) {
+    select(saved.editor.key);
+    openEditor();
+    blockEditor?.text.editor.setValue(saved.editor.text);
+  }
+  if (saved.selected) select(saved.selected);
   await restoreDialog();
   // Last, since the focus can scroll. A render in the next frame can still
   // change what is above the block, so the block takes its place again then.
+  const { top } = saved;
   const place = () => {
-    const top = saved?.top && nodes.get(saved.top.key)?.node;
-    if (!saved?.top || !top) return;
+    const node = top && nodes.get(top.key)?.node;
+    if (!top || !node || started !== epoch) return;
     pinned = false;
     keyScrolled = true;
-    root.scrollTop += top.getBoundingClientRect().top - saved.top.y;
+    root.scrollTop += node.getBoundingClientRect().top - top.y;
   };
   place();
   requestAnimationFrame(() => requestAnimationFrame(place));
@@ -2696,11 +2699,16 @@ const live = readOnly
 if (live) {
   renderHeader();
 } else {
+  hearNewCode();
+  void openReadOnly();
+}
+
+/** Opens the stream that names new code, for a page without a live stream. */
+function hearNewCode(): void {
   openStream("/api/code?page=conversation", {
     message: () => {},
     state: () => {},
   });
-  void openReadOnly();
 }
 // A subagent's page needs the agent's list for its header. A live agent's
 // page loads it with each page (see receive), and a closed agent's

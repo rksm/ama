@@ -38,6 +38,7 @@
 // changes nothing more.
 
 import { EditRefused, writeEditedCopy } from "../conversation/edited-copy.ts";
+import { newId } from "../runner/paths.ts";
 import { PERMISSION_MODES } from "../runner/profiles.ts";
 import type {
   Conversation,
@@ -398,12 +399,18 @@ export async function runnerRoute(
       }
       // The answer waits for the new agent's first state.
       server.timeout(req, 0);
+      // The new agent's ID comes from the page's ID, as newId makes one.
+      const fromPage = String(made.id ?? "")
+        .replaceAll("-", "")
+        .slice(0, 12);
+      const id = /^[0-9a-f]{12}$/.test(fromPage) ? fromPage : newId();
       return forkRunner(
         found.agent.record,
         tabLabel?.trim() || null,
         found.target,
         machine,
         store,
+        id,
       );
     }
     case "restart":

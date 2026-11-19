@@ -143,7 +143,9 @@ export async function continueClosed(
 /**
  * Starts a new agent on a fork of the agent's conversation, named `name` or
  * after its folder. The profile is the agent's as config.yaml has it now,
- * with that profile's permission mode.
+ * with that profile's permission mode. A start with the ID `id` of an agent
+ * that exists starts nothing, so a fork that the page sends again under one
+ * ID starts one agent.
  * lessismore: a fork of a Claude agent with a rewind that no turn followed
  * yet forks the whole conversation. Revisit when Robert forks such an agent.
  */
@@ -153,6 +155,7 @@ export async function forkRunner(
   target: Target,
   machine: MachineClient,
   store: Store,
+  id: string,
 ): Promise<Response> {
   const conversation = agent.conversation?.value;
   if (!conversation || !agent.cwd) {
@@ -166,7 +169,6 @@ export async function forkRunner(
       `config.yaml no longer names the profile ${profileName} for ${agent.harness}`,
     );
   }
-  const id = newId();
   const { model, effort } = agent.runner ?? {};
   try {
     await machine.run(

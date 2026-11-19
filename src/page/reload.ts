@@ -4,7 +4,8 @@
 // of the files that it runs:
 //
 // - The script changed: the page waits for a pause, which is PAUSE_MS
-//   without a key, a click, or input, and with no send in flight. Then it
+//   without a key, a click, or input, with no send in flight, and after the
+//   restore of the last reload (withoutReload). Then it
 //   saves a snapshot of its state in sessionStorage and reloads, and the new
 //   code restores the snapshot.
 // - Only the stylesheet changed: the page swaps the stylesheet's address,
@@ -74,10 +75,13 @@ export async function takeCode(code: PageCode): Promise<void> {
 function swapStylesheet(code: PageCode): void {
   const old = stylesheet();
   if (!old) return;
-  running.style = Promise.resolve(code.style);
   const next = old.cloneNode() as HTMLLinkElement;
   next.href = code.styleUrl;
-  next.onload = () => old.remove();
+  // A sheet that does not load leaves the old hash, so the next event tries again.
+  next.onload = () => {
+    running.style = Promise.resolve(code.style);
+    old.remove();
+  };
   next.onerror = () => next.remove();
   old.after(next);
 }
@@ -116,14 +120,18 @@ function tryReload(): void {
   location.reload();
 }
 
-/** Runs a send. The page does not reload while one runs. */
-export async function sending<T>(work: () => Promise<T>): Promise<T> {
+/**
+ * Runs work during which the page does not reload: a send, or the restore
+ * after a reload. The reload waits one task more, so that the caller takes
+ * the send's answer first.
+ */
+export async function withoutReload<T>(work: () => Promise<T>): Promise<T> {
   sends++;
   try {
     return await work();
   } finally {
     sends--;
-    tryReload();
+    setTimeout(tryReload);
   }
 }
 

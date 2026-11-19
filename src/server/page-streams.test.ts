@@ -87,13 +87,22 @@ test("without its pages' files, the server names no code", async () => {
   expect(pages.list().served).toBeNull();
 });
 
-test("GET /api/code takes only a page's name", async () => {
+test("GET /api/code takes only a page's name, and never times out", async () => {
   const pages = new PageStreams();
-  const res = pages.stream(new Request("http://127.0.0.1/api/code?page=x"));
+  const timeouts: number[] = [];
+  const server = {
+    timeout: (_req: Request, s: number) => void timeouts.push(s),
+  };
+  const res = pages.stream(
+    new Request("http://127.0.0.1/api/code?page=x"),
+    server,
+  );
   expect(res.status).toBe(400);
   const ok = pages.stream(
     new Request("http://127.0.0.1/api/code?page=closed&code=c1"),
+    server,
   );
   expect(ok.headers.get("content-type")).toBe("text/event-stream");
+  expect(timeouts).toEqual([0]);
   expect(pages.list().open).toMatchObject([{ page: "closed", code: "c1" }]);
 });

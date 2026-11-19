@@ -1262,14 +1262,14 @@ test("g, C-u g, and r ask for summaries", async () => {
   refreshes.length = 0;
   await press("g");
   await waitFor(() => refreshes.length === 1, "g's refresh", 3_000);
-  expect(refreshes[0]).toEqual({ scope: "all", force: false });
+  expect(refreshes[0]).toMatchObject({ scope: "all", force: false });
   await press("C-u g");
   await waitFor(() => refreshes.length === 2, "C-u g's refresh", 3_000);
-  expect(refreshes[1]).toEqual({ scope: "all", force: true });
+  expect(refreshes[1]).toMatchObject({ scope: "all", force: true });
   await select(agentKey(pane.other));
   await press("r");
   await waitFor(() => refreshes.length === 3, "r's refresh", 3_000);
-  expect(refreshes[2]).toEqual({
+  expect(refreshes[2]).toMatchObject({
     scope: "agent",
     machine: "local",
     pane_id: pane.other,

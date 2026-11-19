@@ -79,7 +79,7 @@ import {
   fillFields,
   savedPart,
   saveOnReload,
-  sending,
+  withoutReload,
 } from "./reload.ts";
 import { addText, createTurn, joinPrompts, stopText } from "./sent.ts";
 import { createSnippetFields } from "./snippets.ts";
@@ -345,7 +345,7 @@ export function postJson<T>(
     Date.now() < until && !signal?.aborted
       ? new Promise((resolve) => setTimeout(resolve, RESEND_EVERY_MS))
       : null;
-  return sending(async () => {
+  return withoutReload(async () => {
     for (;;) {
       let res: Response;
       try {
