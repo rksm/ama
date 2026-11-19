@@ -7,7 +7,7 @@
 // and the test kills exactly the units that it started, also when it fails.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE_HARNESS } from "../src/runner/fake.ts";
@@ -280,6 +280,21 @@ test("a logic that dies comes back to the harness: idle, in a turn, and with a r
     "closed",
   );
 }, 30_000);
+
+test("ama live eval runner/ID runs a module in the agent's logic", async () => {
+  const agent = await start();
+  const file = join(root, "probe.ts");
+  await writeFile(
+    file,
+    "export default ({ record }) => ({ id: record.id, pid: process.pid });\n",
+  );
+  const result = await ama(["live", "eval", `runner/${agent.id}`, file]);
+  expect(result.code, result.stderr).toBe(0);
+  expect(result.json()).toEqual({ id: agent.id, pid: agent.run?.pid });
+  expect((await ama(["live", "log"])).stdout).toContain(
+    `eval  runner/${agent.id}`,
+  );
+});
 
 test("a resume ends an old unit that still stops, and takes a new profile", async () => {
   const agent = await start({ profile: leaving });

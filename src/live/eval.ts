@@ -4,12 +4,19 @@
 // the result, and writes the evaluation into code/log.jsonl. The server's
 // live object is the value that startDashboard returns. The server takes
 // the file's path on a Unix socket in the runtime folder, which only
-// Robert's processes reach: no HTTP route evaluates code.
+// Robert's processes reach: no HTTP route evaluates code. A runner's logic
+// takes it as a request eval on the agent's socket (runner.ts).
 
 import { chmod, mkdir, readFile, realpath, rm } from "node:fs/promises";
 import { createConnection, createServer } from "node:net";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { type Env, runtimeDir } from "../runner/paths.ts";
+import { send } from "../runner/commands.ts";
+import {
+  type Env,
+  runtimeDir,
+  sessionName,
+  sessionPaths,
+} from "../runner/paths.ts";
 import type { PageStreams } from "../server/page-streams.ts";
 import { answerOf, type EvalAnswer } from "./answer.ts";
 import { LiveError, log, type Service } from "./apply.ts";
@@ -26,22 +33,22 @@ export function serverSocket(env: Env, port: string): string {
 }
 
 /**
- * Runs the module file as it is now in the component, the server or an open
- * page, and logs the evaluation with the file's text. Answers the result as
- * JSON data, or the error, and never throws.
+ * Runs the module file as it is now in the component, which `run` does with
+ * the file's real path and text, and logs the evaluation with the file's
+ * text. Answers the result as JSON data, or the error, and never throws.
  */
 export async function evaluate(
   component: string,
   file: string,
-  live: { pages: PageStreams },
   env: Env,
+  run: (real: string, source: string) => Promise<EvalAnswer>,
 ): Promise<EvalAnswer> {
   let source = "";
   let answer: EvalAnswer;
   try {
     const real = await realpath(file);
     source = await readFile(real, "utf8");
-    answer = await run(component, real, source, live);
+    answer = await run(real, source);
   } catch (err) {
     answer = {
       ok: false,
@@ -66,23 +73,30 @@ export async function evaluate(
   return answer;
 }
 
-/** Runs the module at its real path in the component. */
+/**
+ * Imports the module at its real path in this process, as it is now, and
+ * answers what its default export makes of the live object: in the server,
+ * and in a runner's logic.
+ */
+export function importAnswer(
+  real: string,
+  live: () => unknown,
+): Promise<EvalAnswer> {
+  // Bun keeps a module's code by its real path, also for a new query
+  // string. Without the entry, the import reads the file again. The modules
+  // that the file imports stay as they loaded first.
+  delete require.cache[real];
+  return answerOf(() => import(real), live);
+}
+
+/** Runs the module at its real path in the server or in a page. */
 function run(
   component: string,
   real: string,
   source: string,
   live: { pages: PageStreams },
 ): Promise<EvalAnswer> {
-  if (component === "server") {
-    // Bun keeps a module's code by its real path, also for a new query
-    // string. Without the entry, the import reads the file again. The
-    // modules that the file imports stay as they loaded first.
-    delete require.cache[real];
-    return answerOf(
-      () => import(real),
-      () => live,
-    );
-  }
+  if (component === "server") return importAnswer(real, () => live);
   const page = /^page\/(.+)$/.exec(component)?.[1];
   if (page) {
     // The page imports the module from the server's origin, so its own
@@ -102,7 +116,7 @@ function run(
     return live.pages.evaluate(page, js);
   }
   throw new Error(
-    `no component ${component}; ama live eval takes server or page/<id>`,
+    `no component ${component}; ama live eval takes server, page/<id>, or runner/<id>`,
   );
 }
 
@@ -140,7 +154,9 @@ export async function serveEval(
         typeof component === "string" &&
         typeof file === "string" &&
         isAbsolute(file)
-          ? await evaluate(component, file, live, env)
+          ? await evaluate(component, file, env, (real, source) =>
+              run(component, real, source, live),
+            )
           : {
               ok: false,
               error:
@@ -167,14 +183,35 @@ export async function evalCommand(
   env: Env,
   say: (line: string) => void,
 ): Promise<number> {
-  const socket = serverSocket(env, new URL(service.url).port);
-  const answer = await ask(socket, { component, file: resolve(file) });
+  const runner = /^runner\/(.+)$/.exec(component)?.[1];
+  const answer = runner
+    ? await askRunner(runner, resolve(file), env)
+    : await ask(serverSocket(env, new URL(service.url).port), {
+        component,
+        file: resolve(file),
+      });
   if (!answer.ok) {
     console.error(answer.error);
     return 1;
   }
   say(JSON.stringify(answer.result, null, 2));
   return 0;
+}
+
+/**
+ * Sends the request eval to the logic of the agent's runner in this
+ * machine's session, which logs it, and returns its answer.
+ */
+async function askRunner(
+  id: string,
+  file: string,
+  env: Env,
+): Promise<EvalAnswer> {
+  const paths = sessionPaths(sessionName(undefined, env), env);
+  const answer = await send(paths, id, { type: "eval", file });
+  return answer.ok
+    ? { ok: true, result: answer.result }
+    : { ok: false, error: String(answer.message ?? answer.error) };
 }
 
 /** Sends the request to the eval socket, and returns the answer. */

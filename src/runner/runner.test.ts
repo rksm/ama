@@ -109,6 +109,7 @@ type Reply = {
   record?: AgentRecord;
   prompt?: QueuedPrompt;
   prompts?: QueuedPrompt[];
+  result?: unknown;
 };
 
 /**
@@ -1196,4 +1197,43 @@ test("an attach tells what needs a Restart: an older holder, another command lin
   await call(agent, { type: "prompt", text: "hi" });
   await until(agent, (r) => r.turns === 1 && r.activity === "idle");
   runners.push(runner);
+});
+
+test("eval runs a module against the logic's live object, and logs it", async () => {
+  const { agent } = await idleAgent();
+  const file = join(root, "probe.ts");
+  const evaluate = (source: string) => {
+    writeFileSync(file, source);
+    return call(agent, { type: "eval", file });
+  };
+  expect(
+    await evaluate(
+      "export default ({ record, adapter, queue, requests }) => ({ turns: record.turns, adapter: typeof adapter, queue: queue.length, requests: requests.length });\n",
+    ),
+  ).toEqual({
+    ok: true,
+    result: { turns: 0, adapter: "object", queue: 0, requests: 0 },
+  });
+  // The file as it is now, and what it throws comes back.
+  expect(
+    await evaluate("export default () => { throw new Error('no luck'); };\n"),
+  ).toMatchObject({
+    ok: false,
+    error: "failed",
+    message: expect.stringContaining("no luck"),
+  });
+  const log = (
+    await readFile(
+      join(agent.env.AMA_STATE_DIR as string, "code", "log.jsonl"),
+      "utf8",
+    )
+  )
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(log.map((e) => [e.kind, e.component, e.result])).toEqual([
+    ["eval", `runner/${agent.id}`, "ok"],
+    ["eval", `runner/${agent.id}`, "error"],
+  ]);
+  expect(log[1].source).toContain("no luck");
 });

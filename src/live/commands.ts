@@ -33,7 +33,8 @@ export const USAGE = `Usage:
   ama live eval COMPONENT FILE [--url URL]
       Import the module FILE in the server or in an open page, call its
       default export with that component's live object, and print the result
-      as JSON. COMPONENT is server, or page/ID as ama live status lists it.
+      as JSON. COMPONENT is server, page/ID as ama live status lists it, or
+      runner/ID for the logic of the agent ID of this machine's session.
   ama live log
       Each apply, undo, and evaluation, with its result.
   ama live merge

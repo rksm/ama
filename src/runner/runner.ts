@@ -22,6 +22,7 @@ import {
   type Answer as QuestionAnswer,
 } from "../conversation/question.ts";
 import { liveMain, runningCode } from "../live/code.ts";
+import { evaluate, importAnswer } from "../live/eval.ts";
 import type {
   Adapter,
   AdapterEvent,
@@ -923,6 +924,28 @@ export async function startRunner(
         remember(r, ok());
         await close("request", "closed on request");
         return ok();
+      },
+    },
+    eval: {
+      fields: ["file"],
+      run: async (r) => {
+        if (typeof r.file !== "string" || !isAbsolute(r.file)) {
+          return refuse("bad_request", "eval needs a file's absolute path");
+        }
+        // The logic's live object (LIVE.org, "Evaluation"). The module may
+        // change it, as the code that it runs in does.
+        const live = () => ({
+          record,
+          adapter,
+          queue: record.queue,
+          requests: record.requests,
+        });
+        const answer = await evaluate(`runner/${id}`, r.file, env, (real) =>
+          importAnswer(real, live),
+        );
+        return answer.ok
+          ? ok({ result: answer.result })
+          : refuse("failed", answer.error);
       },
     },
     reload: {
