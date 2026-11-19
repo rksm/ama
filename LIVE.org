@@ -131,6 +131,10 @@ The reports in =docs/live/= hold each fact with its evidence. Their findings hav
 - Bun's hot module replacement does not work for the pages as they are. No module accepts an update, the pages' CSP blocks the update's script, and Bun's dev server answers 403 to the tailnet's Host (pages F3, F4, F9).
 - A module that accepts its own update runs again on the same DOM, with a second event stream and doubled listeners (pages F7). So a swap in place needs a start and a stop function in about ten modules, with about 5,400 lines of top-level code in the three page scripts (pages F8).
 - A CSS change applies without a reload in dev mode (pages F5).
+- A page may import a module from the server's own origin while the CSP stays as it is, in Chrome 155 and Firefox 158. The CSP blocks a module from another port and a ~data:~ module (E-page).
+- In production mode, a page can swap its stylesheet's address without a reload, in both browsers. The server learns the new address from its own page, since ~HTMLBundle.files~ is null when it runs from source (E-page).
+- Bun's address of a page's script changes with the server's working directory, and the stylesheet's does not. So an address does not say whether a script changed (E-page).
+- Behind a proxy that answers 502 while the server is down, Chrome closes a stream after one 502, and a new ~EventSource~ brings it back. Firefox keeps the stream in "connecting" and comes back by itself after 0.6 to 4.7 s. The overview's stream names no retry time today, so Chrome waits about 3 s (E-page).
 - A reload takes about 50 ms on storm. It keeps the drafts, the selected row, and the scroll position. It loses the open panel, the focus, the cursor, and an open palette (pages F6).
 
 ** The runner
@@ -163,8 +167,6 @@ The reports in =docs/live/= hold each fact with its evidence. Their findings hav
 - Pi: an abort while a shell command runs, across an attach (E-pi, "Not checked").
 - Claude: an MCP form across an attach, an attach while a Bash command runs, and Robert's own hooks at a repeated ~initialize~.
 - A newer SDK in =node_modules= against a running older ~claude~.
-- Whether a page may import a module from the server's own origin under the pages' CSP, for the evaluation.
-- The swap of a stylesheet's address for a CSS change, outside Bun's dev mode.
 - A real ~tailscale serve~ and the installed Chrome app during a restart.
 
 * Design
@@ -243,7 +245,7 @@ A Codex call that runs during a restart is lost, and the next refresh brings its
 
 ** The pages
 
-The server builds each page from the snapshot at its start. In the first message of a stream, it names a hash of each page's script and of its stylesheet. A page compares these with its own:
+The server builds each page from the snapshot at its start. In the first message of a stream, it names a hash of each page's script and of its stylesheet, taken over the files' bytes, since Bun's address of a script changes with the server's folder. A page compares these with its own:
 
 - The script's hash differs :: the page waits for a pause, which is no key for a moment and no send in flight. Then it saves a snapshot of its state in ~sessionStorage~, reloads, and restores the snapshot.
 - Only the stylesheet's hash differs :: the page swaps the stylesheet's address. Nothing reloads.
@@ -323,14 +325,14 @@ Several meta agents work side by side. The apply's lock puts their commits in an
 
 The first version changes storm only. agent-1 and tuxedo get ~main~ through the Nix package, as today. Their runners keep today's shape until a deploy brings them the holder. [[*Phase L6: other machines]] brings a commit to them. The dashboard then sends the snapshot over the SSH prefix that it already has, and each machine's pointer follows.
 
-* Steps [3/26]
+* Steps [4/26]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
 
 Phase L0 comes first. Then the phases run in the order of their numbers, since Robert set that order. Each step has the lines "Needs", "Who", and "Result", and its boxes. "Features" names what it delivers.
 
-** Phase L0: before the live work [3/6]
+** Phase L0: before the live work [4/6]
 
 *** DOING L0.1 The last commits from herdr-dashboard [2/3]
 - Needs: nothing
@@ -369,13 +371,13 @@ Phase L0 comes first. Then the phases run in the order of their numbers, since R
 - [X] Whether a holder can keep the listening socket and hand it to each logic, in Bun.
 - [X] The time from a logic's start to its first answer with the real runner code, and what a caller sees in the gap.
 
-*** DOING L0.6 Experiment: a page's evaluation and its stylesheet [0/3]
+*** DONE L0.6 Experiment: a page's evaluation and its stylesheet [3/3]
 - Needs: nothing
 - Who: Claude worker cl-exp-plumbing, 2026-11-19
-- Result:
-- [ ] A page imports a module from the server's own origin under the pages' CSP, in Chrome and in Firefox.
-- [ ] A page swaps its stylesheet's address after a CSS change, in production mode.
-- [ ] A page's stream across a restart behind a reverse proxy that answers 502, as ~tailscale serve~ does.
+- Result: 3196e87, =docs/live/E-page.org=. All three work. A page imports a module from the server's own origin under today's CSP, in Chrome and in Firefox. A stylesheet swaps without a reload in production mode. A new ~EventSource~ brings a stream back after a proxy's 502 in Chrome, and Firefox comes back by itself. A script's address does not say whether it changed, so the pages compare hashes of the bytes. A real ~tailscale serve~ and the installed Chrome app are not checked.
+- [X] A page imports a module from the server's own origin under the pages' CSP, in Chrome and in Firefox.
+- [X] A page swaps its stylesheet's address after a CSS change, in production mode.
+- [X] A page's stream across a restart behind a reverse proxy that answers 502, as ~tailscale serve~ does.
 
 ** Phase L1: the base [0/5]
 
@@ -585,6 +587,7 @@ Not planned in steps yet. It needs the first five phases in real use, and S6.6 o
 
 * Log
 
+- [2026-11-19 Thu] :: The experiments of phase L0 are done. The holder keeps the runner's socket, a page can evaluate a module and swap its stylesheet under today's CSP, and a new stream comes back after a 502.
 - [2026-11-19 Thu] :: The experiments with Codex and Pi are done: both take a new logic process across an attach (=docs/live/E-codex.org=, =docs/live/E-pi.org=). The runner's design names how.
 - [2026-11-19 Thu] :: The work started with four workers: the removal of the Herdr code, the base, and two for the experiments. ~herdr-dashboard~ had no commit left to take.
 - [2026-11-19 Thu] :: Robert asked for hot reload of all components and for meta agents. Five workers researched the server, the runner, the pages, meta agents, and the deployment: =docs/live/=. Robert decided the design in three question rounds, and this plan came out of them.
