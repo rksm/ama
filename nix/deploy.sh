@@ -104,6 +104,13 @@ for host in "${hosts[@]}"; do
   # keeps the program, and the service keeps running.
   read -r oldId oldProgram <<<"${before[$host]}"
   read -r id program <<<"$(service "$host")"
+  if [ -z "$program" ]; then
+    # A machine without the dashboard's service, such as agent-1, gets only
+    # ama: a dashboard on another machine runs it there over SSH.
+    on "$host" "ama --help >/dev/null" || fail "$host: ama does not run"
+    echo "$host: ama is on the PATH, and no dashboard runs there"
+    continue
+  fi
   if [ "$program" != "$oldProgram" ] && [ "$id" = "$oldId" ]; then
     fail "$host: the service did not restart with the new program"
   fi
