@@ -584,6 +584,15 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     await new Promise((resolve) => setTimeout(resolve, 0));
     const state = init.session_state;
     run.working = state === "running" || state === "requires_action";
+    // The SDK gives no MCP form back to onElicitation (sdk.mjs: it replays
+    // the permissions and the dialogs).
+    for (const r of attach?.requests ?? []) {
+      if (r.kind !== "form" || waiting.has(r.harnessId)) continue;
+      onEvent({
+        type: "note",
+        text: `a reload lost the form of the MCP server ${r.question.tool}, which Claude may still wait on: stop the turn to go on`,
+      });
+    }
     onEvent({
       type: "state",
       working: typeof state === "string" ? run.working : null,

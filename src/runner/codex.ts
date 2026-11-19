@@ -83,7 +83,11 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
   let compaction: string | null = null;
   /** The model and effort of the next turn. */
   let { model, effort } = options;
-  /** The mode to go back to when Robert takes a plan. */
+  /**
+   * The mode to go back to when Robert takes a plan.
+   * lessismore: a reload loses it, and "Yes" then goes on with the thread's
+   * own policy. Revisit when a plan waits across an apply in real use.
+   */
   let beforePlan: string | null = null;
   /** Resolves the wait of nextTurnEnd(). */
   let turnEnded = () => {};
@@ -552,7 +556,8 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
     const waits = (status?.activeFlags ?? []).length > 0;
     onEvent({
       type: "state",
-      working: active,
+      // Not the status, since the turn can end between the two answers.
+      working: turnId !== null,
       requests: [
         ...new Set([
           ...requests.keys(),
