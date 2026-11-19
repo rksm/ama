@@ -292,8 +292,10 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     }
 
     /**
-     * Reads the context and the effort after a turn. Claude names neither in
-     * a message, and a prompt such as /effort changes the effort (E9).
+     * Reads the context, the model, and the effort: once Claude runs, so that
+     * a new agent shows them before its first prompt (E1), and after each
+     * turn. Claude names the context and the effort in no message, and a
+     * prompt such as /effort changes the effort (E9).
      */
     async function readState() {
       try {
@@ -311,7 +313,10 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
             window: usage.maxTokens,
           });
         }
-        report({ effort: settings.applied?.effort });
+        report({
+          model: settings.applied?.model,
+          effort: settings.applied?.effort,
+        });
       } catch (err) {
         log(`cannot read Claude's state: ${errorText(err)}`);
       }
@@ -478,7 +483,9 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       if (owner === run) onEvent({ type: "exit", code, signal });
     })();
     run.ready = q.initializationResult().then(
-      () => {},
+      () => {
+        void readState();
+      },
       async (err) => {
         q.close();
         await loop;

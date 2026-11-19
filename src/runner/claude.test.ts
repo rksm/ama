@@ -134,6 +134,21 @@ const starts = async () =>
 
 const prompts = async () => (await sent()).filter((l) => l.type === "user");
 
+/**
+ * What the adapter asked Claude to do, in order: its requests without the
+ * start's own and without the reads of Claude's state.
+ */
+const requested = async () =>
+  (await sent())
+    .filter((l) => l.type === "control_request")
+    .map((l) => l.request)
+    .filter(
+      (r) =>
+        !["initialize", "get_context_usage", "get_settings"].includes(
+          (r as { subtype: string }).subtype,
+        ),
+    );
+
 /** The adapter's answers to Claude's requests, in order. */
 const answered = async () =>
   (await sent())
@@ -195,6 +210,52 @@ test("a new conversation gets its ID from the adapter, before the first prompt",
   );
   await adapter.stop();
   expect(events.at(-1)).toEqual({ type: "exit", code: 0, signal: null });
+});
+
+test("a new agent names its model, its effort, and its context before the first prompt", async () => {
+  // Claude's answers in E1's run without a prompt
+  // (docs/runtime/E1/sdk-calls-without-prompt.jsonl), cut to the fields that
+  // the adapter reads.
+  const answer = (response: object) => ({
+    type: "control_response",
+    response: { subtype: "success", request_id: "recorded", response },
+  });
+  const events: AdapterEvent[] = [];
+  const adapter = await startClaude({
+    command: process.execPath,
+    args: [FAKE_CLAUDE],
+    cwd: root,
+    dir: root,
+    env: fakeEnv(
+      await recorded(
+        "turns",
+        [[1, 1]],
+        answer({ totalTokens: 13917, maxTokens: 1000000 }),
+        answer({ applied: { model: "claude-haiku-5-5", effort: "medium" } }),
+      ),
+    ),
+    from: null,
+    // As a start that names no model: the profile's own.
+    model: null,
+    effort: null,
+    permissionMode: "bypassPermissions",
+    onEvent: (event) => events.push(event),
+    log: () => {},
+  });
+  adapters.push(adapter);
+  await until(
+    () => count(events, "context") === 1 && count(events, "settings"),
+  );
+  expect(events).toContainEqual({
+    type: "settings",
+    settings: { model: "claude-haiku-5-5", effort: "medium" },
+  });
+  expect(events).toContainEqual({
+    type: "context",
+    tokens: 13917,
+    window: 1000000,
+  });
+  expect(await prompts()).toEqual([]);
 });
 
 /** Puts an empty transcript of the conversation into the fake config folder. */
@@ -900,10 +961,7 @@ test("set switches the model, the effort, and the mode, and refuses a mode that 
   });
   // A null goes back to Claude's default.
   await adapter.set({ model: null, effort: null });
-  const requests = (await sent())
-    .filter((l) => l.type === "control_request")
-    .map((l) => l.request);
-  expect(requests.slice(1)).toEqual([
+  expect(await requested()).toEqual([
     { subtype: "set_model", model: "claude-sonnet-5-5" },
     { subtype: "apply_flag_settings", settings: { effortLevel: "high" } },
     { subtype: "set_permission_mode", mode: "default" },
@@ -1105,8 +1163,7 @@ test("a rewind with the files restores them first, and stops before the resume w
     await recorded("rewind", [[12, 22]]),
   );
   await adapter.rewind(CHARLIE, true);
-  const requests = (await sent()).filter((l) => l.type === "control_request");
-  expect(requests[1]?.request).toEqual({
+  expect((await requested())[0]).toEqual({
     subtype: "rewind_files",
     user_message_id: CHARLIE,
   });
