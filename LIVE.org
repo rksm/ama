@@ -53,7 +53,7 @@ What "without a restart" means for each component is a decision below. In short:
 
 * Decisions
 
-Robert made these on 2026-11-19, in three question rounds, with the research at hand from the second round on.
+Robert made these on 2026-11-19, in three question rounds, with the research at hand from the second round on. Later that day he changed two of them, after the build showed that they did not fit together. The struck rows are the old ones.
 
 | Topic | Decision |
 |-------+----------|
@@ -66,11 +66,13 @@ Robert made these on 2026-11-19, in three question rounds, with the research at 
 | Unit | An apply takes a commit. Uncommitted work does not go live. |
 | Gate | The type check, the lint, the build of the pages, and the unit tests next to the changed files. Not the whole test suite. |
 | Protection | The gate before an apply, and an automatic return to the last good commit. No canary runner, and no rescue build as a feature of its own. |
-| Branches | An apply puts its commit on the branch ~live~. That branch merges into ~main~ with a merge commit (~--no-ff~), only on Robert's word. |
+| +Branches+ | +An apply puts its commit on the branch ~live~. That branch merges into ~main~ with a merge commit (~--no-ff~), only on Robert's word.+ |
+| Branches | Later on 2026-11-19: an apply puts its commit on the branch ~live~, and a meta agent's work stays there by default. A meta agent may merge ~live~ into ~main~ with a merge commit (~--no-ff~) when that makes sense, such as before a NixOS switch. |
 | Push | The merge pushes ~main~. Nothing pushes the live branch, which stays on storm. |
 | Meta line | A soft line. Only meta agents are told about the live commands, and nothing blocks another agent that calls them. |
 | Meta folder | Each meta agent works in a git worktree of its own. |
-| NixOS | A meta agent may run a NixOS switch on storm by itself when its change needs one. |
+| +NixOS+ | +A meta agent may run a NixOS switch on storm by itself when its change needs one.+ |
+| NixOS | Later on 2026-11-19: a meta agent may merge into ~main~ and run a NixOS switch on storm from it, both by itself. The commit that the switch makes in =/etc/nixos= needs no push. |
 | No live way | When a change cannot go live into a running agent, the agent keeps its old code and shows "needs Restart". Robert decides. Nothing restarts an agent by itself. |
 | Machines | storm first. The design covers other machines, and they keep today's deploy until [[*Phase L6: other machines]]. |
 | Sequence | The cherry-picks from ~herdr-dashboard~ end, and the Herdr code goes (=RUNTIME.org=, S7.6), before the live work starts. |
@@ -85,6 +87,7 @@ Robert confirmed these calls of the plan's author with the design:
 - A meta agent starts through an action of its own, with a profile ~meta~ and instructions that explain the app and the live commands.
 - Once the base exists, every code change reaches the running app through an apply, also one of an ordinary agent.
 - The import of Herdr's agents stays usable after the Herdr code is gone, since Robert moves from Herdr later.
+- A stray error in evaluated code can end the server. Robert accepted this on 2026-11-19: catching every error would also hide a broken commit's own.
 
 * Features
 
@@ -101,7 +104,7 @@ Robert confirmed these calls of the plan's author with the design:
 - L11 :: An agent that cannot take a change live shows "needs Restart" with the reason.
 - L12 :: ~ama live eval~ runs a module against the live state of the server, of a runner's logic, or of a page, and prints the result.
 - L13 :: Robert starts a meta agent with one action. It gets a worktree of the app, the profile ~meta~, and its instructions.
-- L14 :: ~ama live merge~ merges the live branch into ~main~ with a merge commit and pushes ~main~, on Robert's word.
+- L14 :: ~ama live merge~ merges the live branch into ~main~ with a merge commit and pushes ~main~. A meta agent runs it when that makes sense, and Robert can ask for it.
 - L15 :: After a reboot, and after a crash of the server, the app runs the last good live commit.
 
 * Facts
@@ -228,7 +231,7 @@ Each component names its commit. The server names it in =/api/state=. A runner n
 ** The branches
 
 - ~live~ :: the branch of the running app, on storm only. An apply moves it forward, one commit after the other. Nothing else commits to it.
-- ~main~ :: what Robert accepted. ~ama live merge~ runs ~git merge --no-ff live~ and pushes ~main~, on his word. Other machines and the Nix package build from ~main~.
+- ~main~ :: what other machines and the Nix package build from. ~ama live merge~ runs ~git merge --no-ff live~ and pushes ~main~. A meta agent runs it when that makes sense: before a NixOS switch, or when a piece of work is done and held in use. Robert can ask for it at any time.
 - A meta agent's branch :: a branch of its worktree, which starts at the live branch's head.
 
 Once the base exists, no change goes to ~main~ directly, also no change to a doc. An apply always restarts the server, also for a commit that changes no code: 0.2 s cost less than a rule for when to skip it.
@@ -313,7 +316,7 @@ A meta agent is an agent with three things: a worktree of the app's repo, the pr
 
 - The action "Start meta agent" makes a worktree at the live branch's head and starts an agent in it with the profile ~meta~. =config.yaml= names the app's repo and the profile, which can be any harness.
 - =AGENTS.md= gets a section on changing the running app: the components, the live commands, the gate, and the rules of this file. Every harness reads it.
-- A meta agent may run a NixOS switch on storm by itself when its change needs one. The switch builds the package from the pushed ~main~, which only Robert's merge moves. So such a change needs his merge first: see [[*Open points]].
+- A meta agent may run a NixOS switch on storm by itself when its change needs one. The switch builds the package from the pushed ~main~, so the meta agent merges first, also by itself. ~just deploy~ commits =flake.lock= in =/etc/nixos= and does not push it.
 
 Several meta agents work side by side. The apply's lock puts their commits in an order, and each apply rebases onto the commit before.
 
@@ -431,7 +434,7 @@ Phase L0 comes first. Then the phases run in the order of their numbers, since R
 - Result: Second box: 47482f2, merged with 20e6ccd. ~ama live merge~ merges with a merge commit and always pushes, so a push that failed goes out with the next merge. Checked with scratch repos. The branch ~live~ and the rule in =AGENTS.md= come with the switch on storm.
 - Features: L14
 - [ ] The branch ~live~ starts at ~main~, and the first apply makes it the live commit.
-- [X] ~ama live merge~: the merge commit into ~main~ and the push, on Robert's word.
+- [X] ~ama live merge~: the merge commit into ~main~ and the push.
 - [ ] =AGENTS.md=: every change goes through an apply, and ~main~ changes only by the merge.
 
 ** Phase L2: the server [3/3]
@@ -577,7 +580,7 @@ Not planned in steps yet. It needs the first five phases in real use, and S6.6 o
 - Codex and Pi across an attach have gaps :: Codex sends a file approval again without its diff, and Pi cannot list its waiting dialogs. The record must hold both. A few cases are not checked: see [[*Not checked yet]].
 - New logic meets an old harness state :: A new logic must read what an older logic left: the record, and the saved requests. The record takes only added fields, and a logic that fails its check falls back.
 - The holder's socket needs =bun:ffi= :: Bun calls it experimental. The holder uses three plain calls at its start, and ~just units~ would show a break after a Bun update.
-- The live branch exists on storm only :: A lost disk loses every applied commit that Robert did not merge yet. He chose this. A merge is one command.
+- The live branch exists on storm only :: A lost disk loses every applied commit that nobody merged yet. Robert chose this. A merge is one command.
 - A meta agent may switch NixOS by itself :: A broken switch can take more than the app down. The switch stays rare, since an apply covers the app's code.
 - Applies restart the server often :: Each restart is 0.2 s and hidden, but it drops a running Codex call. Many applies in a row can starve the summaries.
 - The restore misses a state :: Each new piece of state in a page needs its line in the snapshot. A reload that loses something shows, which is the point of the choice.
@@ -587,7 +590,6 @@ Not planned in steps yet. It needs the first five phases in real use, and S6.6 o
 
 - Whether a commit that passed its health check and keeps crashing later should go back to the commit before it by itself. Today the unit starts it again.
 - An apply that dies before its health check leaves =current= on a commit that nobody checked. ~ama live status~ says so, and the next apply checks it. After a reboot the launcher runs that commit.
-- A meta agent's NixOS switch and the merge on Robert's word do not fit together: the switch takes the package from the pushed ~main~. Either the meta agent asks for the merge first, which =AGENTS.md= says today, or the switch builds from the live branch.
 - How many snapshots stay, and for how long.
 - What ~just deploy~ means on storm once the service runs the live commit: it then moves only Bun, the launcher, and the unit.
 - Whether a meta agent's worktree goes away by itself when the agent closes and an apply took its work.
@@ -595,6 +597,7 @@ Not planned in steps yet. It needs the first five phases in real use, and S6.6 o
 
 * Log
 
+- [2026-11-19 Thu] :: Robert changed two decisions: a meta agent may merge ~live~ into ~main~ when that makes sense, and may run a NixOS switch on storm from ~main~ by itself. He accepted that a stray error in evaluated code can end the server.
 - [2026-11-19 Thu] :: The meta agent's start and the evaluation in the server and in a page are merged. The runner's holder is built and reviewed, and waits for a second live pass and for the cause of a test that fails under load.
 - [2026-11-19 Thu] :: The phases L2 and L3 are merged: a restart of the server shows on no page, and a page whose code changed reloads at a pause and restores its state. The review ran three rounds.
 - [2026-11-19 Thu] :: Phase L0 is done: the Herdr code is gone, with the import kept, and the sync with ~herdr-dashboard~ ended.
