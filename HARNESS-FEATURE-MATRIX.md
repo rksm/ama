@@ -87,7 +87,7 @@ The column "Other" stands for any other agent kind. It shows the baseline that a
 | Complete files after `@` in the prompt box     | yes    | yes     | yes         | no          | no          | `listFiles` in `src/server/files.ts`, `completion.ts`         |
 | Switch the model and effort                    | yes    | yes     | yes         | no          | no          | `programs.ts`, `src/server/models.ts`                         |
 | Resume another conversation                    | yes    | yes     | no          | no          | no          | `src/server/sessions.ts`, `src/page/resume.ts`                |
-| Fork into a new tab (`F`)                      | yes    | yes     | not checked | no          | no          | `forkRunner` in `src/server/resume.ts`, `src/page/fork-dialog.ts` |
+| Fork (`F`)                                     | yes    | yes     | not checked | no          | no          | `forkRunner` in `src/server/resume.ts`, `src/page/fork-dialog.ts` |
 | Stop a turn                                    | yes    | yes     | yes         | no          | no          | `src/server/requests.ts`                                      |
 | Rewind to a prompt                             | yes    | yes     | yes         | no          | no          | `requests.ts`                                                 |
 | Restore files on a rewind                      | yes    | n/a     | n/a         | no          | no          | `requests.ts`                                                 |

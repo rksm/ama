@@ -505,7 +505,7 @@ function groupHtml(
   const inHerdr = (state: string) =>
     rows.filter((r) => r.agent.record.status === state).length;
   const herdrStates = [
-    ["blocked", inHerdr("blocked"), "waits at a dialog in Herdr"],
+    ["blocked", inHerdr("blocked"), "waits for an answer"],
     ["working", inHerdr("working"), "runs a turn"],
     ["unread", countUnread(rows), "finished a turn that nobody has read since"],
   ] as const;
@@ -1155,7 +1155,7 @@ byId("new-workspace").addEventListener("click", () => askNewWorkspace());
 // and S s set a status without the menu, also for a whole workspace. The
 // Silence buttons of an agent row and a workspace header silence the agent
 // or the workspace. The menu's Mark unread entry, and S u, mark the agent
-// unread in Herdr. While the agent works, its last entry, and C-c C-k, stop
+// unread. While the agent works, its last entry, and C-c C-k, stop
 // its turn in the agent panel.
 
 const statusMenu = byId("status-menu");
@@ -1229,7 +1229,7 @@ function stopAgent(machine: string, pane: string): void {
   agentPanel.stop();
 }
 
-/** Marks an idle agent unread in Herdr, as Herdr's own key does. */
+/** Marks an idle agent unread. */
 async function markUnread(machine: string, pane: string): Promise<void> {
   const error = await act(machine, pane, "unread");
   if (error) byId("notice").textContent = `Marking unread failed: ${error}`;
@@ -1468,7 +1468,7 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
 });
 
 /**
- * After a render: once Herdr sees the started agent, selects its row,
+ * After a render: once the watch shows the started agent, selects its row,
  * unfolds its group, and opens its conversation page. The overview saves
  * the selection when it goes, so Back returns to the row. Filters that hide
  * the row leave the selection alone.

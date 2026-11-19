@@ -321,20 +321,16 @@ function add(entry: Entry): void {
 }
 
 // ---------------------------------------------------------------------------
-// Unread in Herdr
+// Unread
 //
-// Robert reads the agent here, as he would in a Herdr tab on screen. So the
-// page marks an unread agent read when it opens, when Robert comes back to
-// its tab or clicks or types on it, and when a turn ends while the page is
-// in front. Each time the page must be visible. A turn that ends needs the
-// window's focus too: Robert may work in the terminal next to the page, and
-// the mark would move Herdr's view under him. Opening the page does not wait
-// for the focus: Firefox may focus a new page a moment after its first agent
-// message, without a focus event, and the agent then stayed unread.
-//
-// Herdr marks an agent read only when it focuses it, so the server focuses
-// the agent without the focus hook: Herdr's view moves to the agent, and the
-// terminal stays where it is.
+// Robert reads the agent here. So the page marks an unread agent read when
+// it opens, when Robert comes back to its tab or clicks or types on it, and
+// when a turn ends while the page is in front. Each time the page must be
+// visible. A turn that ends needs the window's focus too: Robert may work in
+// another window next to the page. Opening the page does not wait for the
+// focus: Firefox may focus a new page a moment after its first agent
+// message, without a focus event, and the agent then stayed unread. The
+// runner's read names the turns that the page showed.
 
 /** The server works on a mark. A second request would only focus again. */
 let marking = false;
@@ -2003,7 +1999,7 @@ async function copyCode(button: HTMLElement): Promise<void> {
 function copyFolder(): void {
   const cwd = agentCwd();
   if (cwd) void copyValue(cwd, "working directory");
-  else echo("Herdr names no working directory for this agent");
+  else echo("This agent names no working directory");
 }
 
 function selectedBlock(): HTMLElement | null {

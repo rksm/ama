@@ -74,8 +74,7 @@ export function isFolder(folder: unknown): folder is string {
 
 /**
  * The folder as an absolute path on the target's machine, or null when the
- * machine has no such folder. Herdr would start a shell in the home folder
- * instead, and it does not know ~.
+ * machine has no such folder. A start takes an absolute folder.
  */
 export async function findFolder(
   target: Target,

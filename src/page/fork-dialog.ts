@@ -1,7 +1,7 @@
 // The Fork dialog of the overview and the conversation page. A fork starts
-// a second agent from a copy of the agent's conversation, in a new tab of
-// its workspace (src/server/fork.ts). The dialog asks for the tab's name,
-// and the page then opens the new agent's conversation page. This module
+// a second agent from a copy of the agent's conversation, in its workspace
+// (forkRunner in src/server/resume.ts). The dialog asks for the new agent's
+// name, and the page then opens the new agent's conversation page. This module
 // adds the dialog to the page, so no page holds its markup.
 
 import type { RecordView } from "../server/records.ts";
