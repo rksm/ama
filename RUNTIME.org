@@ -637,7 +637,7 @@ An adapter also turns a command or a skill at the start of a prompt into what it
 - "Allow and remember" keeps the rule for the session only. The other choice would write into the settings of Robert's project.
 - The runner always passes ~allowDangerouslySkipPermissions~, so that an agent can switch into the mode that asks nothing.
 - ~onElicitation~ makes the MCP forms.
-- ~interrupt()~ stops. ~setModel()~, ~applyFlagSettings()~, and ~setPermissionMode()~ change the settings, also during a turn. The record takes the mode from the ~init~ and ~status~ messages, which also report a mode that Claude changes itself, and the effort from ~getSettings().applied~.
+- ~interrupt()~ stops. ~setModel()~, ~applyFlagSettings()~, and ~setPermissionMode()~ change the settings, also during a turn. The record takes the mode from the ~init~ and ~status~ messages, which also report a mode that Claude changes itself, and the effort from ~getSettings().applied~. It reads the model, the effort, and the context once Claude runs and after each turn, so a new agent shows them before its first prompt.
 - Each prompt carries a ~uuid~ that the adapter makes. Every query turns file checkpointing on.
 - A rewind to a prompt calls ~rewindFiles()~ with the prompt's ID when the files go back too. Then it stops the query and starts a new one with ~resume~ and with ~resumeSessionAt~ set to the prompt's parent in the transcript. ~resumeDropsTurn~ names the prompt when its turn is the last one. When Claude refuses that resume, the adapter resumes without the rewind and reports the failure.
 - A rewind to the first prompt starts a new conversation, since the first prompt has no parent to resume at.
@@ -648,6 +648,7 @@ An adapter also turns a command or a skill at the start of a prompt into what it
 
 - The runner starts ~codex app-server~ with the profile's arguments, turns the experimental API on, and holds one thread. It resumes a thread with ~excludeTurns~, since the page reads the rollout itself.
 - ~turn/start~ carries the model and the effort of each turn. ~turn/steer~ steers, and ~turn/interrupt~ stops.
+- The start reports the model and the effort that the thread's start answers, so a new agent shows them before its first prompt. Codex knows no context before its first turn.
 - The server's requests become requests in the record: the approvals with their decisions, ~requestUserInput~, and MCP forms. A request ends with ~serverRequest/resolved~, and the adapter then answers ~request_gone~ itself.
 - Two kinds of request come from items, not from the server's requests. An async question comes from an ~agentMessage~ item with ~delivery: "async"~. Its answer goes in as a prompt, and it ends with its answer or with the next prompt that is no answer, as =src/conversation/question.ts= has it today. A plan approval comes from a ~plan~ item at a turn's end. "Yes" sends "Implement the plan." in the mode ~default~, and a text answer goes in as a prompt in plan mode.
 - The permission mode maps to ~approvalPolicy~ and ~sandbox~. Plan mode is ~collaborationMode~ on ~turn/start~.
@@ -780,7 +781,7 @@ This project began from the branch ~runtime~ of ~herdr-dashboard~, at that branc
 - The names are the exception. The package, the executable, the service, the variables, and the folders have the new name (S7.5), since both projects run on one machine.
 - The steps that change many lines of shared code wait for the end of the cherry-picks: the view's field names and the removal of the Herdr code (S7.6), and the one spec (S7.7).
 
-* Steps [62/73]
+* Steps [62/74]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -1343,7 +1344,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] The Recently closed page's "R resumes" check runs with an entry of a fake agent.
 - [X] =test/skipped.ts= then lists only checks that a runner agent cannot have, for the cutover to delete.
 
-** Phase 7: a project of its own [8/12]
+** Phase 7: a project of its own [8/13]
 
 *** DONE S7.1 Port what main added [2/2]
 - Needs: phases 2 to 6
@@ -1457,6 +1458,12 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 - [ ] Robert says when the old dashboard's service and its lines in =/etc/nixos= go.
 - [ ] Robert says when the cherry-picks end. Then S7.6 and S7.7 start.
 
+*** DOING S7.13 What the first real use found [1/1]
+- Needs: S7.9
+- Who: Claude (the supervisor), 2026-11-19
+- Result: Robert started a first Claude agent on storm on 2026-11-19. Each finding gets a box here. First box: edce2be and 165a88a. A new agent's page showed neither its model nor its context before the first prompt. Claude's adapter now reads the model, the effort, and the context once Claude runs, and Codex's start reports the model and the effort. Pi did both already. Checked live without a prompt, in a scratch session: a Claude agent's record held ~claude-fable-5-2~, the effort, and 15,515 of 1,000,000 tokens right after the start, and a Codex agent's its model. Codex shows its context only after the first turn.
+- [X] A new agent shows its model, its effort, and its context before its first prompt.
+
 ** Phase 8: after the cutover [0/4]
 
 *** TODO S8.1 macOS [0/3]
@@ -1523,6 +1530,7 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 
 * Log
 
+- [2026-11-19 Thu] :: The first real use found that a new agent's page lacked its model and its context until the first prompt. The Claude and Codex adapters now report them at the start (S7.13).
 - [2026-11-19 Thu] :: The first deploy: storm runs the dashboard at 6fb8c9d, next to ~herdr-dashboard~. agent-1 and tuxedo wait for Robert's word.
 - [2026-11-19 Thu] :: The project stands alone: its names, its service module, its deploy, and its GitHub repo are in. The NixOS change waits on a branch of =/etc/nixos=, and Robert's converted config is in his dotfiles. The import reads the old dashboard's folder and adds to this project's. The first deploy and the move from Herdr wait for Robert.
 - [2026-11-19 Thu] :: Robert made this a project of its own. It began from the branch ~runtime~ at 36439c4, after the last three commits of ~herdr-dashboard~'s ~main~ came over by cherry-pick. Phase 7 changed with it: the project gets its names, its service, and its deploy now, and the import and the removal of the Herdr code wait for the move from Herdr.
