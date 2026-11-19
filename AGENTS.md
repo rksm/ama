@@ -44,7 +44,7 @@ Robert's real agents run in Herdr on storm and agent-1 today, and in his `ama` s
 
 ## Changing the running app
 
-This section is for a meta agent: an agent that the dashboard's "Start meta agent" started in a worktree `<repo>.meta-<id>` on the branch `meta-<id>`. Robert started it to change the app that he uses right now, while it runs. `LIVE.org` is the spec: read its "Design" before your first apply. For a meta agent, the rules here replace the ground rules' "leave this project's service as it is" and "NixOS only after Robert confirms". The rest of the ground rules stands, Robert's agents stay read-only, and so do his config and state folders.
+This section is for a meta agent: an agent that the dashboard's "Start meta agent" started in a worktree `<repo>.meta-<id>` on the branch `meta-<id>`. Robert started it to change the app that he uses right now, while it runs. `LIVE.org` is the spec: read its "Design" before your first apply. For a meta agent, the rules here replace the ground rules' "leave this project's service as it is" and "NixOS only after Robert confirms". The live commands write into `code/` in the state folder. The rest of the ground rules stands: Robert's agents stay read-only, and so do his config folder and the rest of his state folder.
 
 The components, and what an apply does to each:
 

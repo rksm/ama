@@ -526,6 +526,10 @@ test("meta-repo names an absolute path and needs a profile meta", () => {
     "meta-repo: /src/ama\nprofiles:\n  meta: {harness: codex}\n",
   );
   expect(config.metaRepo).toBe("/src/ama");
+  expect(
+    parseConfig("meta-repo: /src/ama/\nprofiles:\n  meta: {harness: pi}\n")
+      .metaRepo,
+  ).toBe("/src/ama");
   expect(config.profiles.meta?.harness).toBe("codex");
   expect(() => parseConfig("meta-repo: /src/ama\n")).toThrow(
     "meta-repo needs a profile meta",

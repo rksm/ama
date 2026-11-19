@@ -12,7 +12,7 @@
 
 import { readFileSync, unwatchFile, watchFile } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute } from "node:path";
+import { dirname, isAbsolute, resolve } from "node:path";
 import {
   DEFAULT_REPLY,
   HARNESSES,
@@ -318,8 +318,10 @@ export function parseConfig(text: string): Config {
       if (typeof value === "boolean") config.resumeAfterRestart = value;
       else problems.push("resume-after-restart must be true or false");
     } else if (key === "meta-repo") {
+      // resolve drops a trailing slash, which would put the worktrees
+      // inside the repo.
       if (value === null || (typeof value === "string" && isAbsolute(value)))
-        config.metaRepo = value;
+        config.metaRepo = value && resolve(value);
       else
         problems.push(
           `meta-repo must be the absolute path of the app's repo, or null, not ${JSON.stringify(value)}`,

@@ -685,4 +685,11 @@ test("the dashboard starts a meta agent in a worktree at the head of the repo's 
   expect((await git(folder, "branch", "--show-current")).trim()).toBe(
     "meta-meta1",
   );
+  // A start sent again starts no second agent.
+  const again = await startMeta("meta1");
+  expect(again.status).toBe(200);
+  expect(await again.json()).toEqual({ workspace, pane });
+  expect(
+    [...seen.agents.values()].filter((a) => a.record.cwd === folder),
+  ).toHaveLength(1);
 }, 60_000);
