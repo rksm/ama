@@ -39,6 +39,13 @@ smoke-machine: install
 dashboard-units: install
     bun test ./test/dashboard-units.ts
 
+# Run the base of the live code with real units: a test service on
+# nix/launcher.sh and nix/rollback.sh, fake agents, and applies of good and
+# broken commits in a scratch copy of this worktree. Like units, it uses a
+# session and folders of its own, and stops only its own units.
+live: install
+    bun test ./test/live.ts
+
 # Press the pages' keys in headless Chrome, against fake agents as real units
 # (test/fake-session.ts), each file in a session and folders of its own. It runs
 # every check in test/keys*.ts. Like smoke, it runs without any HERDR_* variable.

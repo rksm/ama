@@ -1,0 +1,338 @@
+// ama live apply and undo (LIVE.org, "The live commit, the snapshots, and the
+// apply"). An apply takes the caller's worktree's HEAD, rebases it onto the
+// branch live, runs the gate, makes the snapshot, moves current, restarts
+// the server, and checks its health. A pass moves the branch live and
+// last-good to the commit. A failure turns current back to last-good. One
+// apply runs at a time on a machine. The apply is a plain process, so the
+// server's restart cannot end it.
+
+import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { Env } from "../runner/paths.ts";
+import {
+  codeDir,
+  git,
+  movePointer,
+  readPointer,
+  snapshot,
+  tryRun,
+} from "./code.ts";
+import { gate } from "./gate.ts";
+
+/** Where an apply finds the service that it restarts and checks. */
+export interface Service {
+  /** The systemd user unit of the dashboard server. */
+  unit: string;
+  /** The server's address. */
+  url: string;
+}
+
+/** One line of code/log.jsonl. */
+export interface LogEntry {
+  at: number;
+  kind: "apply" | "undo";
+  /** The live branch's head before. */
+  from: string;
+  /** The commit that the apply tried. */
+  to: string;
+  /** live: it went live. The others name the step that stopped it. */
+  result: "live" | "gate" | "health";
+  detail: string;
+}
+
+/** An error that the caller can fix, such as a dirty worktree. */
+export class LiveError extends Error {}
+
+const LOG = "log.jsonl";
+
+/** How long the health check waits for the restarted server. */
+const HEALTH_MS = 10_000;
+
+/** Applies the worktree's HEAD. Returns the exit code. */
+export async function apply(
+  dir: string,
+  service: Service,
+  env: Env,
+  say: (line: string) => void,
+): Promise<number> {
+  const release = await lock(env, say);
+  try {
+    return await applyLocked(dir, service, env, say, "apply");
+  } finally {
+    release();
+  }
+}
+
+/**
+ * Reverts the commits of the last apply that went live with a new commit in
+ * the worktree, and applies that. The worktree may hold no commit that the
+ * live branch lacks, since an apply would take it along.
+ */
+export async function undo(
+  dir: string,
+  service: Service,
+  env: Env,
+  say: (line: string) => void,
+): Promise<number> {
+  const release = await lock(env, say);
+  try {
+    const last = (await readLog(env)).findLast((e) => e.result === "live");
+    if (!last) throw new LiveError("no apply went live yet");
+    if (last.from === last.to) {
+      throw new LiveError(`the last apply brought no commit: ${last.to}`);
+    }
+    await checkWorktree(dir, env);
+    const live = await liveHead(dir, env);
+    if (last.to !== live) {
+      throw new LiveError(
+        `the log's last apply brought ${short(last.to)}, but live is at ${short(live)}`,
+      );
+    }
+    if ((await git(dir, ["rev-list", `${live}..HEAD`], env)).trim()) {
+      throw new LiveError(
+        "this worktree holds commits that live lacks; undo in a worktree at live's head, such as after git switch --detach live",
+      );
+    }
+    await git(dir, ["merge", "--ff-only", "--quiet", live], env);
+    const revert = await tryRun(
+      ["git", "revert", "--no-commit", `${last.from}..${last.to}`],
+      dir,
+      env,
+    );
+    if (revert.code !== 0) {
+      await tryRun(["git", "revert", "--abort"], dir, env);
+      throw new LiveError(
+        `the revert of ${short(last.from)}..${short(last.to)} conflicts: ${revert.stderr.trim()}`,
+      );
+    }
+    const subject = (
+      await git(dir, ["log", "-1", "--format=%s", last.to], env)
+    ).trim();
+    await git(
+      dir,
+      ["commit", "--quiet", "-m", `Undo the apply of "${subject}"`],
+      env,
+    );
+    return await applyLocked(dir, service, env, say, "undo");
+  } finally {
+    release();
+  }
+}
+
+async function applyLocked(
+  dir: string,
+  service: Service,
+  env: Env,
+  say: (line: string) => void,
+  kind: LogEntry["kind"],
+): Promise<number> {
+  await checkWorktree(dir, env);
+  const live = await liveHead(dir, env);
+  const rebase = await tryRun(["git", "rebase", "--quiet", live], dir, env);
+  if (rebase.code !== 0) {
+    const conflicts = await git(
+      dir,
+      ["diff", "--name-only", "--diff-filter=U"],
+      env,
+    );
+    await tryRun(["git", "rebase", "--abort"], dir, env);
+    throw new LiveError(
+      `the rebase onto live conflicts in: ${conflicts.trim().split("\n").join(", ")}. Rebase onto live, and apply again.`,
+    );
+  }
+  const commit = (await git(dir, ["rev-parse", "HEAD"], env)).trim();
+  const lastGood = readPointer(env, "last-good");
+  // An apply that died after it moved current left a commit that no health
+  // check passed. An apply of live's head then checks it again.
+  if (
+    commit === live &&
+    readPointer(env, "current") === commit &&
+    lastGood === commit
+  ) {
+    say(`${short(commit)} is live already`);
+    return 0;
+  }
+  const entry = { at: Date.now(), kind, from: live, to: commit };
+
+  say(`the gate on ${short(commit)}`);
+  const failed = await gate(dir, live, env);
+  if (failed) {
+    await log(env, { ...entry, result: "gate", detail: failed.step });
+    say(failed.output);
+    say(`${failed.step} failed, so nothing changed`);
+    return 1;
+  }
+  // The gate checked the files on disk, and the snapshot takes the commit.
+  await checkWorktree(dir, env);
+  if ((await git(dir, ["rev-parse", "HEAD"], env)).trim() !== commit) {
+    throw new LiveError("HEAD moved during the gate, so nothing changed");
+  }
+
+  await snapshot(dir, commit, env).catch((err: Error) => {
+    throw new LiveError(
+      `the snapshot failed, so nothing changed: ${err.message}`,
+    );
+  });
+  say(`the server restarts on ${short(commit)}`);
+  const problem =
+    (await restart(service, commit, env)) ??
+    (await health(service, commit, env));
+  if (problem === null) {
+    await git(dir, ["update-ref", "refs/heads/live", commit, live], env);
+    await movePointer(env, "last-good", commit);
+    await log(env, { ...entry, result: "live", detail: "" });
+    say(`${short(commit)} is live`);
+    return 0;
+  }
+
+  const back =
+    (await restart(service, lastGood, env)) ??
+    (await health(service, lastGood, env));
+  await log(env, { ...entry, result: "health", detail: problem });
+  say(`the health check failed: ${problem}`);
+  say(
+    back === null
+      ? `the server runs ${lastGood ? short(lastGood) : "the package's build"} again`
+      : `the way back failed too: ${back}`,
+  );
+  return 1;
+}
+
+/**
+ * Refuses the worktrees of main and live, which change only by the merge
+ * and by an apply, and a worktree with changes that no commit holds: only a
+ * commit goes live.
+ */
+async function checkWorktree(dir: string, env: Env): Promise<void> {
+  const branch = (await git(dir, ["branch", "--show-current"], env)).trim();
+  if (branch === "main" || branch === "live") {
+    throw new LiveError(
+      `an apply takes the commits of a branch of its own or a detached HEAD, not of ${branch}`,
+    );
+  }
+  if ((await git(dir, ["status", "--porcelain"], env)).trim()) {
+    throw new LiveError(
+      "the worktree has changes that no commit holds; commit them or put them away first",
+    );
+  }
+}
+
+/** The head of the branch live, which an apply needs. */
+async function liveHead(dir: string, env: Env): Promise<string> {
+  const head = await tryRun(
+    ["git", "rev-parse", "--verify", "--quiet", "refs/heads/live^{commit}"],
+    dir,
+    env,
+  );
+  if (head.code !== 0) {
+    throw new LiveError(
+      "the repo has no branch live; start it at main with git branch live main",
+    );
+  }
+  return head.stdout.trim();
+}
+
+/**
+ * Moves current to the commit, and restarts the server's unit on it.
+ * Returns what failed, or null.
+ */
+async function restart(
+  service: Service,
+  commit: string | null,
+  env: Env,
+): Promise<string | null> {
+  await movePointer(env, "current", commit);
+  // lessismore: the old run's ExecStopPost sees the new current, so an old
+  // server whose stop fails turns current back, and the apply fails, safely.
+  // A stop and a start would avoid it, but a stop unloads a transient unit,
+  // such as the check's service. Revisit when that case shows up.
+  const command = ["systemctl", "--user", "restart", service.unit];
+  const result = await tryRun(command, "/", env);
+  return result.code === 0
+    ? null
+    : `systemctl could not restart ${service.unit}: ${result.stderr.trim()}`;
+}
+
+/**
+ * Waits until the server runs `commit`, answers /api/state, and shows this
+ * machine online. With a null commit, it runs the package's build. Returns
+ * what failed, or null.
+ */
+export async function health(
+  service: Service,
+  commit: string | null,
+  env: Env,
+): Promise<string | null> {
+  let problem = "the server did not answer";
+  for (const deadline = Date.now() + HEALTH_MS; Date.now() < deadline; ) {
+    // nix/rollback.sh turned current back after the new code ended.
+    if (readPointer(env, "current") !== commit) {
+      return `the service went back to last-good: the new code ended, or the old server's stop failed (journalctl --user -u ${service.unit})`;
+    }
+    try {
+      const res = await fetch(new URL("/api/state", service.url), {
+        signal: AbortSignal.timeout(2000),
+      });
+      const state = (await res.json()) as {
+        code?: string;
+        targets?: { id: string; status: string }[];
+      };
+      const local = state.targets?.find((t) => t.id === "local");
+      if (commit !== null && state.code !== commit) {
+        problem = `the server runs ${state.code ?? "unnamed code"}`;
+      } else if (local?.status !== "online") {
+        problem = "this machine does not show online";
+      } else {
+        return null;
+      }
+    } catch (err) {
+      problem = `the server did not answer: ${err instanceof Error ? err.message : err}`;
+    }
+    await Bun.sleep(100);
+  }
+  return problem;
+}
+
+/**
+ * Holds the machine's live lock until the returned function releases it. A
+ * flock child holds the lock and lives until its stdin closes, so the kernel
+ * frees the lock also when this process dies.
+ */
+async function lock(
+  env: Env,
+  say: (line: string) => void,
+): Promise<() => void> {
+  await mkdir(codeDir(env), { recursive: true });
+  const holder = Bun.spawn(
+    ["flock", join(codeDir(env), "lock"), "sh", "-c", "echo locked; exec cat"],
+    { stdin: "pipe", stdout: "pipe", stderr: "inherit" },
+  );
+  const waiting = setTimeout(
+    () => say("another apply runs; this one waits"),
+    200,
+  );
+  const { value } = await holder.stdout.getReader().read();
+  clearTimeout(waiting);
+  if (!value) throw new Error("flock could not take the live lock");
+  return () => holder.stdin.end();
+}
+
+async function log(env: Env, entry: LogEntry): Promise<void> {
+  await appendFile(join(codeDir(env), LOG), `${JSON.stringify(entry)}\n`);
+}
+
+/** The entries of code/log.jsonl, oldest first. */
+export async function readLog(env: Env): Promise<LogEntry[]> {
+  let text = "";
+  try {
+    text = await readFile(join(codeDir(env), LOG), "utf8");
+  } catch {
+    return [];
+  }
+  return text
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as LogEntry);
+}
+
+export const short = (commit: string) => commit.slice(0, 7);

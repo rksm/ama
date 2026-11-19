@@ -1,5 +1,8 @@
-# ama as one executable, built like `just build`: the runner, the machine
-# commands, the dashboard server, and its CLI.
+# ama: the launcher, which runs the live commit's snapshot with this Bun
+# (LIVE.org), and the package's own build, which it runs without one. The
+# build is one executable, built like `just build`: the runner, the machine
+# commands, the dashboard server, and its CLI. The service's ExecStopPost
+# script comes along too.
 {
   lib,
   stdenvNoCC,
@@ -8,6 +11,8 @@
   coreutils,
   gnugrep,
   findutils,
+  flock,
+  gnutar,
 }:
 let
   fs = lib.fileset;
@@ -66,16 +71,29 @@ stdenvNoCC.mkDerivation {
   '';
   installPhase = ''
     runHook preInstall
-    install -D ama $out/bin/ama
+    install -D ama $out/libexec/all-my-agents/ama
+    install -D ${./rollback.sh} $out/libexec/all-my-agents/rollback
+    mkdir -p $out/bin
+    substitute ${./launcher.sh} $out/bin/ama \
+      --subst-var-by bun ${lib.getExe bun} \
+      --subst-var-by build $out/libexec/all-my-agents/ama
+    chmod +x $out/bin/ama
     # Transcript scripts use GNU options, including tail --pid and stat -c.
-    wrapProgram $out/bin/ama \
-      --prefix PATH : ${
-        lib.makeBinPath [
-          coreutils
-          gnugrep
-          findutils
-        ]
-      }
+    # The live code's scripts and apply need readlink, flock, tar, and the
+    # launcher's Bun, which the compiled build cannot stand in for.
+    for program in $out/bin/ama $out/libexec/all-my-agents/rollback; do
+      wrapProgram $program \
+        --prefix PATH : ${
+          lib.makeBinPath [
+            bun
+            coreutils
+            gnugrep
+            findutils
+            flock
+            gnutar
+          ]
+        }
+    done
     runHook postInstall
   '';
   # The server and the page sit in a bundle at the end of the executable.
