@@ -33,7 +33,7 @@ import {
 } from "./keyboard.ts";
 import { CLOSED } from "./keys.ts";
 import type { PaletteEntry } from "./palette.ts";
-import { savedPart, saveOnReload, withoutReload } from "./reload.ts";
+import { restored, savedPart, saveOnReload } from "./reload.ts";
 import {
   refuseFrame,
   savedKeys,
@@ -560,7 +560,7 @@ startKeys({
 bindKeys(savedKeys("closed"), savedKeys("palette"));
 
 searchBox.value = filters.search;
-void withoutReload(restore);
+void restore().finally(restored);
 
 // A reload for new code keeps the older pages that the page loaded, and
 // its scroll position (reload.ts).

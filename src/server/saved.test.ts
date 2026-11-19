@@ -163,6 +163,7 @@ test("the auto switch and the pending cleanups load, without the cleanups of the
       target: "local",
       pane: "a1",
       key: "local a1",
+      request: "r1",
       turns: 2,
       session: null,
       check: true,

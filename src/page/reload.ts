@@ -5,7 +5,7 @@
 //
 // - The script changed: the page waits for a pause, which is PAUSE_MS
 //   without a key, a click, or input, with no send in flight, and after the
-//   restore of the last reload (withoutReload). Then it
+//   restore of the last reload (restored). Then it
 //   saves a snapshot of its state in sessionStorage and reloads, and the new
 //   code restores the snapshot.
 // - Only the stylesheet changed: the page swaps the stylesheet's address,
@@ -71,19 +71,26 @@ export async function takeCode(code: PageCode): Promise<void> {
   else if (style !== null && style !== code.style) swapStylesheet(code);
 }
 
-/** Loads the new stylesheet next to the old one, so the page never shows without one. */
+/**
+ * Loads the new stylesheet after the others, so the page never shows
+ * without one, and removes the others once it loaded. A sheet that does not
+ * load leaves the old hash, so the next event tries again.
+ */
 function swapStylesheet(code: PageCode): void {
-  const old = stylesheet();
-  if (!old) return;
-  const next = old.cloneNode() as HTMLLinkElement;
+  const sheets = () => [
+    ...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]'),
+  ];
+  const last = sheets().at(-1);
+  if (!last || sheets().some((s) => s.getAttribute("href") === code.styleUrl))
+    return;
+  const next = last.cloneNode() as HTMLLinkElement;
   next.href = code.styleUrl;
-  // A sheet that does not load leaves the old hash, so the next event tries again.
   next.onload = () => {
     running.style = Promise.resolve(code.style);
-    old.remove();
+    for (const sheet of sheets()) if (sheet !== next) sheet.remove();
   };
   next.onerror = () => next.remove();
-  old.after(next);
+  last.after(next);
 }
 
 // ---------------------------------------------------------------------------
@@ -99,7 +106,8 @@ for (const type of ["keydown", "pointerdown", "input"]) {
     { capture: true, passive: true },
   );
 }
-let sends = 0;
+/** The sends and restores that run: the page does not reload meanwhile. */
+let holds = 0;
 let reloading = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -110,7 +118,7 @@ function reloadAtPause(): void {
 
 function tryReload(): void {
   clearTimeout(timer);
-  if (!reloading || sends > 0) return;
+  if (!reloading || holds > 0) return;
   const wait = lastInput + PAUSE_MS - performance.now();
   if (wait > 0) {
     timer = setTimeout(tryReload, wait);
@@ -121,16 +129,15 @@ function tryReload(): void {
 }
 
 /**
- * Runs work during which the page does not reload: a send, or the restore
- * after a reload. The reload waits one task more, so that the caller takes
- * the send's answer first.
+ * Runs a send, during which the page does not reload. The reload waits one
+ * task more, so that the caller takes the send's answer first.
  */
 export async function withoutReload<T>(work: () => Promise<T>): Promise<T> {
-  sends++;
+  holds++;
   try {
     return await work();
   } finally {
-    sends--;
+    holds--;
     setTimeout(tryReload);
   }
 }
@@ -176,6 +183,27 @@ const saved: Record<string, unknown> = (() => {
     return {};
   }
 })();
+
+/**
+ * A page with a snapshot holds the next reload from its load until it
+ * restored the snapshot, so that the next snapshot has all of it. A page
+ * whose restore never comes, such as one whose agent went, lets go after
+ * RESTORE_MS.
+ */
+let restoring = Object.keys(saved).length > 0;
+const RESTORE_MS = 30_000;
+if (restoring) {
+  holds++;
+  setTimeout(restored, RESTORE_MS);
+}
+
+/** Ends the hold of the snapshot on the next reload: the page restored it. */
+export function restored(): void {
+  if (!restoring) return;
+  restoring = false;
+  holds--;
+  setTimeout(tryReload);
+}
 
 /** A part that the last reload saved, or undefined. */
 export function savedPart<T>(name: string): T | undefined {

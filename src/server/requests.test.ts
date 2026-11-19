@@ -232,6 +232,15 @@ test("close-and-cleanup queues /cleanup, and closes through the runner once the 
   expect(store.agent("local", "a1")?.cleanup).toBeNull();
 });
 
+test("a close-and-cleanup that the page sends again under its ID sends /cleanup again, which the runner runs once", async () => {
+  const { calls, route } = setup({});
+  expect((await route("cleanup", { id: "c1" }))?.status).toBe(200);
+  expect((await route("cleanup", { id: "c1" }))?.status).toBe(200);
+  expect(calls.map((c) => c.request.id)).toEqual(["c1 prompt", "c1 prompt"]);
+  // Another request is another cleanup.
+  expect((await route("cleanup", { id: "c2" }))?.status).toBe(409);
+});
+
 test("a pending close-and-cleanup lasts through a restart of the server", async () => {
   const { calls, route, cleaner, checks, machines } = setup({});
   expect((await route("cleanup"))?.status).toBe(200);

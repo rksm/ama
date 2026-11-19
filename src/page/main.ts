@@ -99,7 +99,7 @@ import { type KeyConfig, type KeySection, move, OVERVIEW } from "./keys.ts";
 import { editLabels, removeLabel, renameLabel } from "./labels.ts";
 import { moves } from "./motion.ts";
 import { openActions, openPalette, type PaletteEntry } from "./palette.ts";
-import { savedPart, saveOnReload, withoutReload } from "./reload.ts";
+import { restored, savedPart, saveOnReload } from "./reload.ts";
 import { openResume, resumeCommand } from "./resume.ts";
 import {
   moveAgent,
@@ -207,7 +207,7 @@ openStream("/api/events", {
     const change = JSON.parse(e.data) as Change;
     apply(change);
     scheduleRender();
-    if (change.type === "state") void withoutReload(restoreOnce);
+    if (change.type === "state") void restoreOnce().finally(restored);
   },
   state: (up) => {
     serverDown = !up;
@@ -1058,11 +1058,11 @@ function openPanel(machine: string, pane: string): void {
 
 // A reload for new code keeps the open panel (reload.ts).
 saveOnReload("overview", () => panel);
-let restored = false;
+let restoreRan = false;
 /** Opens what the last reload found open, once the page shows the first state. */
 async function restoreOnce(): Promise<void> {
-  if (restored) return;
-  restored = true;
+  if (restoreRan) return;
+  restoreRan = true;
   render(false);
   const saved = savedPart<typeof panel>("overview");
   if (saved) openPanel(saved.machine, saved.pane);

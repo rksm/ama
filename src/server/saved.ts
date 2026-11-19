@@ -194,6 +194,7 @@ function isSavedCleanup(value: unknown): value is SavedCleanup {
     typeof v?.target === "string" &&
     typeof v.pane === "string" &&
     typeof v.key === "string" &&
+    (v.request === null || typeof v.request === "string") &&
     Number.isInteger(v.turns) &&
     (v.session === null || typeof v.session === "string") &&
     typeof v.check === "boolean"

@@ -426,7 +426,8 @@ export async function runnerRoute(
       );
     case "cleanup": {
       if (!codexOptions(store)) return errorResponse(409, SUMMARIES_OFF);
-      if (!cleaner.watch(found.target, found.agent)) {
+      const request = typeof made.id === "string" ? made.id : null;
+      if (!cleaner.watch(found.target, found.agent, request)) {
         return errorResponse(409, `${pane} already cleans up`);
       }
       // Into the queue, so a running turn ends first.

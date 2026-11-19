@@ -110,7 +110,7 @@ import { CONVERSATION, COPILOT, keyName } from "./keys.ts";
 import { editLabels } from "./labels.ts";
 import * as markdown from "./markdown.ts";
 import { openPalette } from "./palette.ts";
-import { savedPart, saveOnReload, withoutReload } from "./reload.ts";
+import { restored, savedPart, saveOnReload } from "./reload.ts";
 import { openResume, resumeCommand } from "./resume.ts";
 import {
   moveAgent,
@@ -288,7 +288,7 @@ function receive(message: LiveMessage): void {
       renderSubagents(null);
       if (listsSubagents() && entries.size > 0) void loadSubagents();
     }
-    void withoutReload(restoreOnce);
+    void restoreOnce().finally(restored);
   } else if (message.type === "entries") {
     for (const entry of message.entries) add(entry);
     settle(message.entries);
@@ -2060,11 +2060,11 @@ saveOnReload("conversation", (): Saved => {
   };
 });
 
-let restored = false;
+let restoreRan = false;
 /** Shows what the last reload saved, once the first page of its session came. */
 async function restoreOnce(): Promise<void> {
-  if (restored) return;
-  restored = true;
+  if (restoreRan) return;
+  restoreRan = true;
   // Another session holds other blocks under the same keys.
   const saved = savedPart<Saved>("conversation");
   if (!saved || saved.session !== session) return restoreDialog();
@@ -2079,6 +2079,7 @@ async function restoreOnce(): Promise<void> {
     before !== null &&
     (saved.before === null || before > saved.before) &&
     !olderError &&
+    !gone &&
     started === epoch
   ) {
     if (loadingOlder) await new Promise((done) => setTimeout(done, 50));

@@ -41,6 +41,8 @@ export interface SavedCleanup {
   pane: string;
   /** The agent's summary key. */
   key: string;
+  /** The ID of the page's request that started the wait, or null. */
+  request: string | null;
   turns: number;
   session: string | null;
   /** A check ran or waited for a turn's end. */
@@ -53,6 +55,8 @@ interface Pending {
   pane: string;
   /** The agent's summary key, for the store's mark. */
   key: string;
+  /** The ID of the page's request that started the wait, or null. */
+  request: string | null;
   /** How many turns the agent ended, by its record. */
   turns: number;
   /** The conversation that the agent must still run when it closes. */
@@ -88,16 +92,19 @@ export class Cleaner {
 
   /**
    * Starts to wait for the agent's cleanup. The caller sends "/cleanup"
-   * next. Returns false when the agent already cleans up.
+   * next. Returns false when the agent already cleans up for another
+   * request than the page's `request`: the same ID is the page's resend.
    */
-  watch(target: Target, view: AgentView): boolean {
+  watch(target: Target, view: AgentView, request: string | null): boolean {
     const id = `${target.id} ${view.record.id}`;
-    if (this.pending.has(id)) return false;
+    const pending = this.pending.get(id);
+    if (pending) return request !== null && pending.request === request;
     const key = summaryKey(target.id, view.record);
     this.pending.set(id, {
       target,
       pane: view.record.id,
       key,
+      request,
       turns: view.record.runner?.turns ?? 0,
       session: view.record.conversation?.value ?? null,
       check: null,
@@ -113,6 +120,7 @@ export class Cleaner {
       target: p.target.id,
       pane: p.pane,
       key: p.key,
+      request: p.request,
       turns: p.turns,
       session: p.session,
       check: p.check !== null || p.again,
@@ -126,11 +134,12 @@ export class Cleaner {
       if (!target) continue;
       const id = `${target.id} ${s.pane}`;
       if (this.pending.has(id)) continue;
-      const { pane, key, turns, session } = s;
+      const { pane, key, request, turns, session } = s;
       this.pending.set(id, {
         target,
         pane,
         key,
+        request,
         turns,
         session,
         check: null,
