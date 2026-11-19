@@ -114,10 +114,13 @@ const dashboard = await startDashboard({
 console.log(
   `ama: ${dashboard.url} (${targets.map((t) => t.label).join(", ")})`,
 );
-// ama live eval's channel. The server runs on without it.
-await serveEval(serverSocket(env, String(port)), dashboard).catch((err) =>
-  console.error(`ama: no live eval: ${errorMessage(err)}`),
-);
+// ama live eval's channel. The server runs on without it, such as without
+// a runtime folder.
+try {
+  await serveEval(serverSocket(env, String(port)), dashboard);
+} catch (err) {
+  console.error(`ama: no live eval: ${errorMessage(err)}`);
+}
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, async () => {
