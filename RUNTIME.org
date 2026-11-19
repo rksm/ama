@@ -1417,15 +1417,15 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 - [X] The change in =/etc/nixos= for storm, agent-1, and tuxedo, on a branch that Robert merges. It adds this project's service next to ~herdr-dashboard~'s and changes nothing of that one. Show Robert the diff.
 - [X] Robert's config for this project in his dotfiles, converted from ~herdr-dashboard~'s with ~ama import-herdr config~. Show Robert the file.
 
-*** DOING S7.9 The first deploy [1/6]
+*** DOING S7.9 The first deploy [2/6]
 - Needs: S7.5, S7.8, S7.10
 - Who: Claude (the supervisor), 2026-11-19
-- Result: Robert said to deploy on 2026-11-19. =/etc/nixos='s ~main~ got the branch's commit c3b15b9 by fast-forward, and 258159c locks the input at 6fb8c9d. No other input's lock changed. ~just deploy~ switched storm in about a minute and passed its checks. The service ~all-my-agents~ runs ~ama --session=storm~ on port 4781, and the tailnet serves it at =https://storm.example.ts.net:8443=. The page, ~/api/state~, and ~ama agents~ answer, with no agents yet. ~herdr-dashboard~'s service did not restart and still answers on 4780. The dashboard shows agent-1 and tuxedo as unreachable: agent-1 has no ~ama~ yet, and tuxedo was off. A shell that was open before the switch has no ~AMA_SESSION~ yet, so ~ama agent start~ there uses the session ~default~.
+- Result: Robert said to deploy on 2026-11-19. =/etc/nixos='s ~main~ got the branch's commit c3b15b9 by fast-forward, and 258159c locks the input at 6fb8c9d. No other input's lock changed. ~just deploy~ switched storm in about a minute and passed its checks. The service ~all-my-agents~ runs ~ama --session=storm~ on port 4781, and the tailnet serves it at =https://storm.example.ts.net:8443=. The page, ~/api/state~, and ~ama agents~ answer, with no agents yet. ~herdr-dashboard~'s service did not restart and still answers on 4780. The dashboard shows agent-1 and tuxedo as unreachable: agent-1 has no ~ama~ yet, and tuxedo was off. A shell that was open before the switch has no ~AMA_SESSION~ yet, so ~ama agent start~ there uses the session ~default~. Robert installed the page as a Chrome app on storm the same day, and 255c461 in =/etc/nixos= adds its ID and the command ~all-my-agents-app~, switched on storm.
 - [X] Robert says to deploy. =/etc/nixos='s ~main~ takes the branch ~all-my-agents~, ~nix flake lock~ there adds the input, and =flake.lock= gets its commit. Then ~just deploy~ deploys storm. ~herdr-dashboard~ keeps running.
 - [ ] Robert says when agent-1 and tuxedo get it: ~just deploy agent-1 tuxedo~. Before tuxedo, settle its ~machines~ list ([[*Open points]]).
 - [ ] ~ama~ is on the PATH of every machine, and lingering is on.
 - [ ] Start an agent of each harness from the deployed dashboard, and watch a day of real use.
-- [ ] Robert installs the page as a Chrome app if he wants one. Its ID goes into =/etc/nixos=.
+- [X] Robert installs the page as a Chrome app if he wants one. Its ID goes into =/etc/nixos=.
 - [ ] Robert merges the branch ~ama~ of the skills repo when agents should delegate through ~ama~. The merge makes the new skills live at once.
 
 *** DONE S7.10 The new project [5/5]
