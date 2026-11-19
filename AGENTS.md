@@ -6,12 +6,17 @@ A local web dashboard of all Herdr workspaces and coding agents. The server read
 
 The page replaces a one-off page at `~/Documents/workspace/reports/2026-10-31_herdr-agents.html`. Keep its look, its filters, and its status model.
 
-## The runtime branch
+## This project and herdr-dashboard
 
-This branch, `runtime`, makes the dashboard run agents itself, without Herdr, under the new name `all-my-agents` with the CLI `ama`. `RUNTIME.org` is its spec and its plan. Read it before you work here. Where it and `BRIEF.org` or this file disagree, `RUNTIME.org` wins. Its section "How to use this file" says how to track a step's progress.
+This project began on 2026-11-19 from the branch `runtime` of `herdr-dashboard` (`git@github.com:rksm/herdr-dashboard.git`), with that branch's whole history. It runs agents itself, without Herdr, under the name `all-my-agents` with the CLI `ama`. `RUNTIME.org` is its spec and its plan. Read it before you work here. Where it and `BRIEF.org` or this file disagree, `RUNTIME.org` wins. Its section "How to use this file" says how to track a step's progress.
 
-- Merge `main` into `runtime` before each step. Merge `runtime` into `main` only when Robert says so.
-- `main` keeps changing the old backend files. Put new code into new files, and delete or rename nothing that `main` still changes before the cutover. `RUNTIME.org`, "The branch and main", has the rules.
+`herdr-dashboard` keeps getting features, and Robert takes some of them over by cherry-pick:
+
+- `herdr_dashboard_synced` in the `justfile` names the commit of `herdr-dashboard`'s `main` up to which this project took each commit or left it out on purpose. `just herdr-dashboard-news` lists the commits after it.
+- Take a commit with `git cherry-pick -x <commit>`, so that its message names its source. Then check that the feature works for a runner's agent. A commit that changes an old backend file, such as `src/server/actions.ts` or `src/server/screen.ts`, needs its change in the runner's code too.
+- After a sync, set `herdr_dashboard_synced` to the newest commit that the list showed, also when you left commits out. Name the commits that you left out in that commit's message.
+- A cherry-pick conflicts where this project changed the same lines. So until Robert ends the cherry-picks, do not move, rename, or reformat code that `herdr-dashboard` still has, and put new code into new files. `RUNTIME.org`, "This project and herdr-dashboard", has the rules.
+
 - Tests and checks of the new code use the fake harness, and a session, a state folder, and a runtime folder of their own. They never prompt, close, or restart an agent of Robert's sessions, and they stop only the units that they started.
 - A live check with a real harness runs in a scratch folder with copies of the configs, as the ground rules below ask for Herdr's throwaway sessions.
 - `src/runner/` holds everything that runs on an agent's machine. `paths.ts` names a session's folders and checks the names, `record.ts` reads and writes the record and the workspace files, `runner.ts` is `ama run`, `adapter.ts` the interface of the harness adapters, `environment.ts` the harness's environment, `fake-harness.ts` and `fake.ts` the fake harness and its adapter, `units.ts` the runner's systemd unit and the rule of who lives, also how a reader shows an agent whose runner died, `commands.ts` the commands `ama agent` and `ama workspace`, `profiles.ts` the default profiles, and `watch.ts` `ama agent watch`, `list`, and `closed`. `just units` (`test/units.ts`) runs the commands with real units.
