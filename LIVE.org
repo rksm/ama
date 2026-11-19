@@ -23,7 +23,7 @@ emacs -Q --batch LIVE.org --eval '(progn (org-mode) (org-update-statistics-cooki
 
 * Where it stands
 
-As of 2026-11-19, this is a plan, and nobody built any of it yet. Five research reports in =docs/live/= hold the facts, and Robert made the decisions in three question rounds on that day. The first steps are in [[*Phase L0: before the live work]].
+The work began on 2026-11-19. Robert told the orchestrator to delegate it to workers, each on a branch and in a worktree of its own, and each with a review of its part at the end. The orchestrator merges the branches into ~main~ and keeps the steps below. Five research reports in =docs/live/= hold the facts, and Robert made the decisions in three question rounds on that day. The first steps are in [[*Phase L0: before the live work]].
 
 * Goal
 
@@ -324,46 +324,46 @@ Phase L0 comes first. Then the phases run in the order of their numbers, since R
 
 ** Phase L0: before the live work [0/6]
 
-*** TODO L0.1 The last commits from herdr-dashboard [0/3]
+*** DOING L0.1 The last commits from herdr-dashboard [2/3]
 - Needs: nothing
-- Who:
+- Who: Claude (the orchestrator), 2026-11-19, the first two boxes; Claude worker cl-herdr-gone, 2026-11-19, the third
 - Result:
-- [ ] Run ~just herdr-dashboard-news~, and ask Robert which of the listed commits he still wants.
-- [ ] Take them, check them, and set the marker a last time.
+- [X] Run ~just herdr-dashboard-news~, and ask Robert which of the listed commits he still wants. The list was empty on 2026-11-19, so there was nothing to ask.
+- [X] Take them, check them, and set the marker a last time. Nothing came over. The last synced commit stays fda2d8a.
 - [ ] Take the sync's recipe and its rules out of =justfile=, =AGENTS.md=, and =RUNTIME.org=, and say there that later features of ~herdr-dashboard~ get ported by hand.
 
-*** TODO L0.2 The Herdr code goes [0/2]
+*** DOING L0.2 The Herdr code goes [0/2]
 - Needs: L0.1
-- Who:
+- Who: Claude worker cl-herdr-gone, 2026-11-19, on the branch ~herdr-gone~
 - Result:
 - [ ] Do =RUNTIME.org='s step S7.6.
 - [ ] The import (~ama import-herdr~) still works after it: what it needs of the Herdr client moves into =src/import-herdr/=.
 
-*** TODO L0.3 Experiment: Codex across an attach [0/3]
+*** DOING L0.3 Experiment: Codex across an attach [0/3]
 - Needs: nothing
-- Who:
+- Who: Claude worker cl-exp-harness, 2026-11-19, on the branch ~exp-harness~
 - Result:
 - [ ] With the report's 45-line holder and a real ~codex app-server~ in a scratch folder: a pending approval, and what a new client needs to answer it.
 - [ ] A steer and an interrupt from a new client, and ~thread/read~ during a turn.
 - [ ] Write =docs/live/E-codex.org=, and add the facts here.
 
-*** TODO L0.4 Experiment: Pi across an attach [0/2]
+*** DOING L0.4 Experiment: Pi across an attach [0/2]
 - Needs: nothing
-- Who:
+- Who: Claude worker cl-exp-harness, 2026-11-19
 - Result:
 - [ ] With the same holder and a real ~pi --mode rpc~: the state, a running turn, and a pending dialog across an attach.
 - [ ] Write =docs/live/E-pi.org=, and add the facts here. When Pi cannot take a new client, say so: its agents then show "needs Restart" for a runner change.
 
-*** TODO L0.5 Experiment: the runner's socket and the gap [0/2]
+*** DOING L0.5 Experiment: the runner's socket and the gap [0/2]
 - Needs: nothing
-- Who:
+- Who: Claude worker cl-exp-plumbing, 2026-11-19, on the branch ~exp-plumbing~
 - Result:
 - [ ] Whether a holder can keep the listening socket and hand it to each logic, in Bun.
 - [ ] The time from a logic's start to its first answer with the real runner code, and what a caller sees in the gap.
 
-*** TODO L0.6 Experiment: a page's evaluation and its stylesheet [0/3]
+*** DOING L0.6 Experiment: a page's evaluation and its stylesheet [0/3]
 - Needs: nothing
-- Who:
+- Who: Claude worker cl-exp-plumbing, 2026-11-19
 - Result:
 - [ ] A page imports a module from the server's own origin under the pages' CSP, in Chrome and in Firefox.
 - [ ] A page swaps its stylesheet's address after a CSS change, in production mode.
@@ -371,9 +371,9 @@ Phase L0 comes first. Then the phases run in the order of their numbers, since R
 
 ** Phase L1: the base [0/5]
 
-*** TODO L1.1 Snapshots, the pointer, and the launcher [0/4]
+*** DOING L1.1 Snapshots, the pointer, and the launcher [0/4]
 - Needs: L0.2
-- Who:
+- Who: Claude worker cl-live-base, 2026-11-19, on the branch ~live-base~
 - Result:
 - Features: L15
 - [ ] A snapshot of a commit in =code/<commit>/=, with the =node_modules= of its lock.
@@ -381,16 +381,16 @@ Phase L0 comes first. Then the phases run in the order of their numbers, since R
 - [ ] The launcher ~ama~ starts Bun on the snapshot of =current=, and the package's own build without one.
 - [ ] A component names its commit: =/api/state=, and ~run.version~ in the record.
 
-*** TODO L1.2 The gate [0/2]
+*** DOING L1.2 The gate [0/2]
 - Needs: L1.1
-- Who:
+- Who: Claude worker cl-live-base, 2026-11-19, on the branch ~live-base~
 - Result:
 - [ ] ~just check~, the build of each page, the load check, and the unit tests next to the changed files, as one command.
 - [ ] It fails a commit with a type error, one with a page that does not build, one that throws at load time, and one with a failing test.
 
-*** TODO L1.3 Apply, status, undo, and the log [0/5]
+*** DOING L1.3 Apply, status, undo, and the log [0/5]
 - Needs: L1.2
-- Who:
+- Who: Claude worker cl-live-base, 2026-11-19, on the branch ~live-base~
 - Result:
 - Features: L1, L2, L3, L4
 - [ ] ~ama live apply~: the lock, the rebase onto the live branch, the gate, the snapshot, the pointer, and the server's restart.
@@ -399,17 +399,17 @@ Phase L0 comes first. Then the phases run in the order of their numbers, since R
 - [ ] Two applies at once: the second waits, and rebases onto the first.
 - [ ] A check with a test service and a session of fake agents: a good commit, a commit that fails the gate, and a commit that fails its health check.
 
-*** TODO L1.4 The service runs the live commit [0/3]
+*** DOING L1.4 The service runs the live commit [0/3]
 - Needs: L1.3
-- Who:
+- Who: Claude worker cl-live-base, 2026-11-19, on the branch ~live-base~ (the first and the third box)
 - Result:
 - [ ] =nix/package.nix=: Bun, the launcher, and the package's own build. =nix/module.nix=: the launcher, ~NODE_ENV=production~, ~Restart=on-failure~, and the ~ExecStopPost~ script.
 - [ ] Robert says when storm gets it. One NixOS switch.
 - [ ] After a kill of the server and after a commit that crashes at its start, the service runs =last-good=.
 
-*** TODO L1.5 The branches [0/3]
+*** DOING L1.5 The branches [0/3]
 - Needs: L1.4
-- Who:
+- Who: Claude worker cl-live-base, 2026-11-19, on the branch ~live-base~ (the second box)
 - Result:
 - Features: L14
 - [ ] The branch ~live~ starts at ~main~, and the first apply makes it the live commit.
@@ -576,4 +576,5 @@ Not planned in steps yet. It needs the first five phases in real use, and S6.6 o
 
 * Log
 
+- [2026-11-19 Thu] :: The work started with four workers: the removal of the Herdr code, the base, and two for the experiments. ~herdr-dashboard~ had no commit left to take.
 - [2026-11-19 Thu] :: Robert asked for hot reload of all components and for meta agents. Five workers researched the server, the runner, the pages, meta agents, and the deployment: =docs/live/=. Robert decided the design in three question rounds, and this plan came out of them.
