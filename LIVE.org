@@ -486,34 +486,34 @@ Phase L0 comes first. Then the phases run in the order of their numbers, since R
 
 ** Phase L4: the runner [0/5]
 
-*** TODO L4.1 The holder, with the fake harness [0/4]
+*** DOING L4.1 The holder, with the fake harness [0/4]
 - Needs: L1.4, L0.5
-- Who:
+- Who: Claude worker cl-runner-holder, 2026-11-19, on the branch ~runner-holder~
 - Result:
 - [ ] =src/runner/holder.ts=: the harness's process, the relay, the buffer, the listening socket, and the start of the logic.
 - [ ] The unit runs the holder from the package's build, and the logic runs from the snapshot of =current=.
 - [ ] At an attach, the logic reads the record and goes on without a start.
 - [ ] ~just units~ kills the logic of an idle agent, of one in a turn, and of one with a pending request. Each logic comes back, and the fake harness never ends.
 
-*** TODO L4.2 Claude across an attach [0/3]
+*** DOING L4.2 Claude across an attach [0/3]
 - Needs: L4.1
-- Who:
+- Who: Claude worker cl-runner-holder, 2026-11-19, on the branch ~runner-holder~
 - Result:
 - [ ] ~spawnClaudeCodeProcess~ returns the holder's connection.
 - [ ] The pending requests and the state of a running turn come back at an attach.
 - [ ] The adapter's tests replay an attach.
 
-*** TODO L4.3 Codex and Pi across an attach [0/3]
+*** DOING L4.3 Codex and Pi across an attach [0/3]
 - Needs: L4.1, L0.3, L0.4
-- Who:
+- Who: Claude worker cl-runner-holder, 2026-11-19, on the branch ~runner-holder~
 - Result:
 - [ ] Codex: no second ~initialize~, ~thread/resume~ for the pending requests, and a question's text and a file approval's diff from the record.
 - [ ] Pi: ~get_state~ at the attach, and the waiting dialogs from the record.
 - [ ] Each logic uses request IDs of its own, for Codex and for Pi.
 
-*** TODO L4.4 A runner takes an apply [0/4]
+*** DOING L4.4 A runner takes an apply [0/4]
 - Needs: L4.2, L4.3
-- Who:
+- Who: Claude worker cl-runner-holder, 2026-11-19, on the branch ~runner-holder~ (the request, the fallback, and "needs Restart"; the apply's step follows the base)
 - Result:
 - Features: L9, L10, L11
 - [ ] The request ~reload~, and the apply's step that sends it to each runner whose logic changed.
@@ -521,9 +521,9 @@ Phase L0 comes first. Then the phases run in the order of their numbers, since R
 - [ ] "needs Restart" on the row, with the reason, for what cannot go live.
 - [ ] ~ama live status~ lists each runner's logic and holder with their commits.
 
-*** TODO L4.5 The live pass of the runner [0/3]
+*** DOING L4.5 The live pass of the runner [0/3]
 - Needs: L4.4
-- Who:
+- Who: Claude worker cl-runner-holder, 2026-11-19, on the branch ~runner-holder~ (the first box)
 - Result:
 - [ ] With a real Claude, Codex, and Pi in scratch folders: an apply while a turn runs, with a pending request, and with a background task.
 - [ ] Robert says when storm gets the holder. One NixOS switch, and each agent's Restart.
