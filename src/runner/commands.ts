@@ -102,6 +102,10 @@ export const USAGE = `Usage:
       Answers the oldest request, or REQUEST, with one ANSWER per question:
       the numbers of options, counted from 1, as "2" or "1,3", or a text.
   ama agent close ID
+  ama agent reload ID
+      Ends the runner's logic, and its holder starts the logic again, while
+      the agent's harness runs on. What the new code cannot change in the
+      running harness shows in the record's needsRestart.
   ama agent get ID
       Prints the agent's record, also of a closed agent.
   ama agent wait ID [--timeout SECONDS]
@@ -329,6 +333,14 @@ const AGENT_COMMANDS: Record<string, Command> = {
     const { paths } = sessionOf(values, env);
     return printAnswer(
       await send(paths, oneId(positionals), { type: "close" }),
+    );
+  },
+
+  async reload(args, env) {
+    const { values, positionals } = parse(args, {});
+    const { paths } = sessionOf(values, env);
+    return printAnswer(
+      await send(paths, oneId(positionals), { type: "reload" }),
     );
   },
 

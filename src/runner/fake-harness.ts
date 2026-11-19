@@ -27,7 +27,9 @@
 // It writes no transcript: a check writes one and names it. So a rewind
 // only writes "rewound to: <prompt ID>" to stderr, and a fork starts a new
 // conversation. Asked for "info", it answers with its models and commands,
-// as the server asks the real harnesses (src/server/programs.ts).
+// as the server asks the real harnesses (src/server/programs.ts). Asked for
+// "state", it says whether a turn runs and which requests wait, as a new
+// logic asks a real harness at an attach.
 
 import { parseArgs } from "node:util";
 
@@ -42,8 +44,8 @@ const { values } = parseArgs({
 
 // Typed by a cast: TypeScript narrows a plain null to it for good.
 let turn = null as { steps: string[]; stop: AbortController } | null;
-/** The open requests, with what ends their wait. */
-const waiting = new Map<string, () => void>();
+/** The open requests, with their kind and what ends their wait. */
+const waiting = new Map<string, { kind: string; answered: () => void }>();
 let next = 0;
 let turns = 0;
 
@@ -86,7 +88,9 @@ async function runStep(words: string[], stop: AbortSignal): Promise<void> {
       kind: arg,
       ...(ms !== undefined && { ms: Number(ms) }),
     });
-    const answered = new Promise<void>((resolve) => waiting.set(id, resolve));
+    const answered = new Promise<void>((resolve) =>
+      waiting.set(id, { kind: arg as string, answered: resolve }),
+    );
     await Promise.race([
       answered,
       wait(ms === undefined ? Number.POSITIVE_INFINITY : Number(ms), stop),
@@ -149,11 +153,14 @@ for await (const line of console) {
   } else if (message.type === "interrupt") {
     turn?.stop.abort();
   } else if (message.type === "answer" || message.type === "decline") {
-    waiting.get(message.id)?.();
+    waiting.get(message.id)?.answered();
   } else if (message.type === "rewind") {
     console.error(`rewound to: ${message.prompt}`);
   } else if (message.type === "info") {
     send({ type: "info", ...INFO });
+  } else if (message.type === "state") {
+    const asking = [...waiting].map(([id, { kind }]) => ({ id, kind }));
+    send({ type: "state", working: turn !== null, asking });
   }
 }
 // A closed stdin ends a running turn too, as it does for Pi.

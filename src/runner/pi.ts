@@ -15,7 +15,6 @@ import type {
   Prompt,
   Settings,
 } from "./adapter.ts";
-import { lines } from "./lines.ts";
 
 type Line = Record<string, unknown>;
 
@@ -42,23 +41,26 @@ const EXTENSION = `export default function (pi) {
 const DIALOGS = ["select", "confirm", "input", "editor"];
 
 export async function startPi(options: AdapterOptions): Promise<Adapter> {
-  const { onEvent, log } = options;
+  const { onEvent, log, attach } = options;
   const extension = join(options.dir, "pi-extension.ts");
-  await writeFile(extension, EXTENSION);
-  const child = Bun.spawn(
-    [options.command, ...options.args, ...piArgs(options, extension)],
-    {
-      cwd: options.cwd,
-      env: options.env,
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "pipe",
-    },
-  );
+  // The Pi that runs loaded the extension at its start.
+  if (!attach) await writeFile(extension, EXTENSION);
+  const own = ["--mode", "rpc", "--approve", "-e", extension];
+  const fixed = [options.command, ...options.args, ...own];
+  const child = options.spawn({
+    argv: [...fixed, ...piArgs(options)],
+    cwd: options.cwd,
+    env: options.env,
+    fixed,
+  });
   const configDir =
     options.env.PI_CODING_AGENT_DIR ||
     join(options.env.HOME || homedir(), ".pi", "agent");
 
+  // The IDs of this logic's commands. Pi answers whichever logic is
+  // attached, so an answer to an earlier logic's command must find none
+  // (E-pi, F8).
+  const tag = crypto.randomUUID().slice(0, 8);
   let count = 0;
   /** The commands that wait for their response, by ID. */
   const calls = new Map<
@@ -79,13 +81,12 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
 
   async function write(line: Line): Promise<void> {
     if (exited) throw new Error("pi has ended");
-    child.stdin.write(`${JSON.stringify(line)}\n`);
-    await child.stdin.flush();
+    child.write(JSON.stringify(line));
   }
 
   /** Sends a command and waits for its response's data. */
   function call(type: string, fields: Line = {}): Promise<Line> {
-    const id = String(++count);
+    const id = `${tag}-${++count}`;
     return new Promise((resolve, reject) => {
       calls.set(id, { resolve, reject });
       write({ id, type, ...fields }).catch((err) => {
@@ -112,7 +113,11 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
       streamingBehavior: behavior,
     };
     if (prompt.text.startsWith("/")) {
-      await write({ id: `prompt-${++count}`, type: "prompt", ...fields });
+      await write({
+        id: `prompt-${tag}-${++count}`,
+        type: "prompt",
+        ...fields,
+      });
     } else {
       await call("prompt", fields);
     }
@@ -132,8 +137,11 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
     }
   }
 
-  /** A dialog of an extension becomes a request, with the time it ends. */
-  function onDialog(line: Line) {
+  /**
+   * A dialog of an extension becomes a request, with the time it ends,
+   * which counts from when the holder got the line (E-pi, F5).
+   */
+  function onDialog(line: Line, at: number) {
     const id = String(line.id);
     const method = String(line.method);
     if (method === "notify") return log(`pi notes: ${line.message}`);
@@ -146,12 +154,8 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
           ? ["Yes", "No"]
           : [];
     const timeout = typeof line.timeout === "number" ? line.timeout : null;
-    dialogs.set(id, {
-      method,
-      options: choices,
-      // Pi answers by itself then, and says nothing (E7).
-      timer: timeout === null ? undefined : setTimeout(dropDialog, timeout, id),
-    });
+    const endsAt = timeout === null ? null : at + timeout;
+    addDialog(id, method, choices, endsAt);
     const text = [line.title, line.message, line.prefill]
       .filter((part) => typeof part === "string" && part)
       .join("\n\n");
@@ -177,10 +181,27 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
           },
         ],
       },
-      endsAt: timeout === null ? null : Date.now() + timeout,
+      endsAt,
       endsWithPrompt: false,
     };
     onEvent({ type: "request", request });
+  }
+
+  function addDialog(
+    id: string,
+    method: string,
+    choices: string[],
+    endsAt: number | null,
+  ) {
+    dialogs.set(id, {
+      method,
+      options: choices,
+      // Pi answers by itself then, and says nothing (E7).
+      timer:
+        endsAt === null
+          ? undefined
+          : setTimeout(dropDialog, Math.max(0, endsAt - Date.now()), id),
+    });
   }
 
   function dropDialog(id: string) {
@@ -235,7 +256,7 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
     }
   }
 
-  function onLine(line: Line) {
+  function onLine(line: Line, at: number) {
     switch (line.type) {
       case "response": {
         const id = String(line.id ?? "");
@@ -257,7 +278,7 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
         onEvent({ type: "turn-end" });
         return void readContext();
       case "extension_ui_request":
-        return onDialog(line);
+        return onDialog(line, at);
       case "thinking_level_changed":
         thinking = String(line.level);
         return onEvent({ type: "settings", settings: { effort: thinking } });
@@ -284,17 +305,16 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
   }
 
   const ended = (async () => {
-    for await (const text of lines(child.stdout)) {
+    for await (const { text, at } of child.lines) {
       // A line of another shape, as from a newer Pi, must not end the
       // runner: it takes what it knows and skips the rest.
       try {
         const line = JSON.parse(text);
-        if (line && typeof line === "object") onLine(line);
+        if (line && typeof line === "object") onLine(line, at);
       } catch (err) {
         log(`pi: cannot read the line ${text.slice(0, 200)}: ${message(err)}`);
       }
     }
-    await child.exited;
     exited = true;
     for (const waiting of calls.values()) {
       waiting.reject(new Error("pi has ended"));
@@ -302,8 +322,21 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
     calls.clear();
   })();
   void (async () => {
-    for await (const line of lines(child.stderr)) log(`pi: ${line}`);
+    for await (const line of child.stderr) log(`pi: ${line}`);
   })();
+  // An attach takes the dialogs that wait from the record: Pi cannot list
+  // them (E-pi, F4). A dialog of the record that has ended by now goes.
+  for (const r of attach?.requests ?? []) {
+    const { tool, questions } = r.question;
+    if (r.endsAt !== null && r.endsAt <= Date.now()) continue;
+    const labels = questions[0]?.options.map((o) => o.label) ?? [];
+    addDialog(
+      r.harnessId,
+      tool,
+      tool === "select" ? labels : tool === "confirm" ? ["Yes", "No"] : [],
+      r.endsAt,
+    );
+  }
 
   // Pi answers its first command when it is ready, and names the session
   // file, which a new session writes only with its first prompt (E7).
@@ -311,22 +344,25 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
   try {
     state = await call("get_state");
   } catch (err) {
-    child.kill();
+    child.kill("SIGTERM");
     await ended;
+    const { code, signal } = await child.exited;
     throw new Error(
-      `pi did not start (exit code ${child.exitCode}, signal ${child.signalCode}): ${message(err)}`,
+      `pi did not start (exit code ${code}, signal ${signal}): ${message(err)}`,
     );
   }
-  onEvent({
-    type: "conversation",
-    conversation: {
-      source: "ama:pi",
-      agent: "pi",
-      kind: "path",
-      value: String(state.sessionFile),
-      configDir,
-    },
-  });
+  if (!attach) {
+    onEvent({
+      type: "conversation",
+      conversation: {
+        source: "ama:pi",
+        agent: "pi",
+        kind: "path",
+        value: String(state.sessionFile),
+        configDir,
+      },
+    });
+  }
   // What Pi runs with, such as "low" for "off" on a model without "off".
   const model = state.model as Line | undefined;
   thinking = String(state.thinkingLevel);
@@ -337,15 +373,23 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
       effort: thinking,
     },
   });
-  onEvent({ type: "activity", activity: "idle" });
+  if (attach) {
+    // A command's dialog waits without a run (E-pi, F4).
+    // Not streaming, it may still wait in a command's dialog, which no run
+    // shows (E-pi, F4).
+    running = state.isStreaming === true;
+    onEvent({
+      type: "state",
+      working: running ? true : dialogs.size > 0 ? null : false,
+      requests: [...dialogs.keys()],
+    });
+  } else {
+    onEvent({ type: "activity", activity: "idle" });
+  }
   void readContext();
   // The exit comes after the last event.
-  void ended.then(() =>
-    onEvent({
-      type: "exit",
-      code: child.signalCode ? null : child.exitCode,
-      signal: child.signalCode,
-    }),
+  void ended.then(async () =>
+    onEvent({ type: "exit", ...(await child.exited) }),
   );
 
   async function interrupt(): Promise<void> {
@@ -403,7 +447,7 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
       // A closed stdin also aborts a turn (E7), but a later Pi may wait for
       // it, so a close during a turn interrupts first.
       if (running) await interrupt().catch(() => {});
-      child.stdin.end();
+      child.end();
       await ended;
       clearTimeout(timer);
     },
@@ -411,11 +455,8 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
 }
 
 /** The arguments of the conversation, the model, and the thinking level. */
-function piArgs(
-  { from, model, effort }: AdapterOptions,
-  extension: string,
-): string[] {
-  const args = ["--mode", "rpc", "--approve", "-e", extension];
+function piArgs({ from, model, effort }: AdapterOptions): string[] {
+  const args: string[] = [];
   // Without the flags, a resumed session gets the settings' default (E7).
   if (model) args.push("--model", model);
   if (effort) args.push("--thinking", effort);

@@ -23,6 +23,7 @@ import type {
 } from "./adapter.ts";
 import { startClaude } from "./claude.ts";
 import { fakeTools } from "./fixtures/tools.ts";
+import { holderHere } from "./held.ts";
 import { agentDir, sessionPaths, socketFile } from "./paths.ts";
 import { type Conversation, readRecord } from "./record.ts";
 import { type Runner, type StartParams, startRunner } from "./runner.ts";
@@ -98,6 +99,8 @@ async function start(
 ): Promise<Started> {
   const events: AdapterEvent[] = [];
   const adapter = await startClaude({
+    spawn: holderHere().link().spawn,
+    attach: null,
     command: process.execPath,
     // The second stands for a profile's own argument.
     args: [FAKE_CLAUDE, "--profile-arg"],
@@ -222,6 +225,8 @@ test("a new agent names its model, its effort, and its context before the first 
   });
   const events: AdapterEvent[] = [];
   const adapter = await startClaude({
+    spawn: holderHere().link().spawn,
+    attach: null,
     command: process.execPath,
     args: [FAKE_CLAUDE],
     cwd: root,
@@ -336,6 +341,8 @@ test("a message that the adapter cannot read is logged and skipped", async () =>
   const logs: string[] = [];
   const events: AdapterEvent[] = [];
   const adapter = await startClaude({
+    spawn: holderHere().link().spawn,
+    attach: null,
     command: process.execPath,
     args: [FAKE_CLAUDE],
     cwd: root,

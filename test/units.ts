@@ -140,8 +140,8 @@ async function start(
 const recordOf = async (id: string) =>
   readRecord(agentDir(sessionPaths(env.AMA_SESSION as string, env), id));
 
-/** The variables of the agent's fake harness, from the processes of its unit. */
-async function harnessEnv(id: string): Promise<Env> {
+/** The PID of the agent's fake harness, from the processes of its unit. */
+async function harnessPid(id: string): Promise<string> {
   const group = await systemctl([
     "show",
     "-p",
@@ -154,19 +154,41 @@ async function harnessEnv(id: string): Promise<Env> {
   ).split("\n");
   for (const pid of pids.filter(Boolean)) {
     const cmdline = await readFile(`/proc/${pid}/cmdline`, "utf8");
-    if (!cmdline.includes(FAKE_HARNESS)) continue;
-    const environ = await readFile(`/proc/${pid}/environ`, "utf8");
-    return Object.fromEntries(
-      environ
-        .split("\0")
-        .filter(Boolean)
-        .map((line) => {
-          const i = line.indexOf("=");
-          return [line.slice(0, i), line.slice(i + 1)];
-        }),
-    );
+    if (cmdline.includes(FAKE_HARNESS)) return pid;
   }
   throw new Error(`no fake harness in ${unit(id)}`);
+}
+
+/** The variables of the agent's fake harness. */
+async function harnessEnv(id: string): Promise<Env> {
+  const environ = await readFile(
+    `/proc/${await harnessPid(id)}/environ`,
+    "utf8",
+  );
+  return Object.fromEntries(
+    environ
+      .split("\0")
+      .filter(Boolean)
+      .map((line) => {
+        const i = line.indexOf("=");
+        return [line.slice(0, i), line.slice(i + 1)];
+      }),
+  );
+}
+
+/** Waits until the agent's record fits. */
+async function until(
+  id: string,
+  fits: (record: AgentRecord) => boolean,
+): Promise<AgentRecord> {
+  for (let i = 0; i < 500; i++) {
+    const record = await recordOf(id);
+    if (record && fits(record)) return record;
+    await Bun.sleep(20);
+  }
+  throw new Error(
+    `the record never fit: ${JSON.stringify(await recordOf(id))}`,
+  );
 }
 
 test("an agent runs in its own unit, with its variables and its parent", async () => {
@@ -206,6 +228,58 @@ test("an agent runs in its own unit, with its variables and its parent", async (
     "request",
   );
 });
+
+test("a logic that dies comes back to the harness: idle, in a turn, and with a request", async () => {
+  const agent = await start();
+  const harness = await harnessPid(agent.id);
+  const holder = agent.run?.holder?.pid;
+  expect(holder).toBeNumber();
+  /** Kills the logic, as a crash would, and waits for the next one. */
+  async function killLogic(): Promise<AgentRecord> {
+    const logic = (await recordOf(agent.id))?.run?.pid as number;
+    process.kill(logic, "SIGKILL");
+    return until(agent.id, (r) => r.run?.pid !== logic);
+  }
+
+  expect(await killLogic()).toMatchObject({
+    activity: "idle",
+    closed: null,
+    run: { holder: { pid: holder } },
+  });
+
+  await ama(["agent", "prompt", agent.id, "work 1500"]);
+  await until(agent.id, (r) => r.activity === "working");
+  await killLogic();
+  expect((await ama(["agent", "wait", agent.id])).json()).toMatchObject({
+    activity: "idle",
+    turns: 1,
+  });
+
+  await ama(["agent", "prompt", agent.id, "ask choice"]);
+  const asked = await until(agent.id, (r) => r.requests.length === 1);
+  expect((await killLogic()).requests).toEqual(asked.requests);
+  expect((await ama(["agent", "answer", agent.id, "1"])).code).toBe(0);
+  expect((await ama(["agent", "wait", agent.id])).json()).toMatchObject({
+    activity: "idle",
+    turns: 2,
+    requests: [],
+  });
+
+  // A reload ends the logic on request, in the same way.
+  const logic = (await recordOf(agent.id))?.run?.pid;
+  expect((await ama(["agent", "reload", agent.id])).json()).toEqual({
+    ok: true,
+  });
+  await until(agent.id, (r) => r.run?.pid !== logic);
+  expect((await ama(["agent", "prompt", agent.id, "hi"])).code).toBe(0);
+  expect((await ama(["agent", "wait", agent.id])).json().turns).toBe(3);
+
+  // The fake harness never ended.
+  expect(await harnessPid(agent.id)).toBe(harness);
+  expect((await ama(["agent", "log", agent.id])).stdout).not.toContain(
+    "closed",
+  );
+}, 30_000);
 
 test("a resume ends an old unit that still stops, and takes a new profile", async () => {
   const agent = await start({ profile: leaving });

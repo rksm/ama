@@ -1,9 +1,14 @@
-// The runner: `ama run <id> --session <session>`. It owns one agent's harness
-// process through the harness's adapter, is the only writer of the agent's
-// record, and answers requests about the agent on its socket, one at a time.
-// It runs as a systemd user unit of its own, and exits when the agent closes,
-// so that systemd ends what the harness left in the unit. RUNTIME.org, "The
-// runner" and "The runner's requests", is the spec.
+// The runner: `ama run <id> --session <session>`. It runs as a systemd user
+// unit of its own, whose main process is the holder (holder.ts), which owns
+// the agent's harness process and the socket. This file is the runner's
+// logic, which the holder starts as `ama run … --logic`: it speaks the
+// harness's protocol through the harness's adapter, is the only writer of
+// the agent's record, and answers requests about the agent on its socket,
+// one at a time. A new logic attaches to the harness that runs, so that a
+// change of the code reaches a running agent (LIVE.org, "The runner: holder
+// and logic"). When the agent closes, the logic and the holder exit, so that
+// systemd ends what the harness left in the unit. RUNTIME.org, "The runner"
+// and "The runner's requests", is the spec.
 
 import { appendFileSync } from "node:fs";
 import { chmod, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
@@ -27,6 +32,13 @@ import { startClaude } from "./claude.ts";
 import { startCodex } from "./codex.ts";
 import { harnessSetup } from "./environment.ts";
 import { startFake } from "./fake.ts";
+import {
+  type HolderLink,
+  holderHere,
+  linkToHolder,
+  startsOtherwise,
+} from "./held.ts";
+import { type HarnessSpec, HOLDER_PROTO, hold } from "./holder.ts";
 import {
   agentDir,
   type Env,
@@ -55,7 +67,7 @@ import {
   type WorkspaceRef,
   writeRecord,
 } from "./record.ts";
-import { accepts, bootId, runnerLives } from "./units.ts";
+import { accepts, bootId, runnerLives, SELF } from "./units.ts";
 
 const ADAPTERS: { [H in Harness]?: StartAdapter } = {
   claude: startClaude,
@@ -100,31 +112,52 @@ export interface StartParams {
 export interface Runner {
   /** Resolves when the agent is closed and the socket is gone. */
   done: Promise<Closed>;
+  /**
+   * Resolves when the logic took a reload: it answers no more, and the
+   * holder keeps the harness's lines for the next logic.
+   */
+  detached: Promise<void>;
   /** Closes the agent for a SIGTERM, with the reason shutdown or signal. */
   terminate(): void;
 }
 
-/** Runs `ama run`. Returns the exit code. */
+/**
+ * Runs `ama run`: the holder, or with --logic the logic, which its holder
+ * starts. Returns the exit code.
+ */
 export async function runCommand(args: string[], env: Env): Promise<number> {
   const { positionals, values } = parseArgs({
     args,
     allowPositionals: true,
-    options: { session: { type: "string" } },
+    options: { session: { type: "string" }, logic: { type: "boolean" } },
   });
   const session = values.session ?? env.AMA_SESSION;
-  if (positionals.length !== 1 || !session) {
+  const id = positionals[0];
+  if (positionals.length !== 1 || id === undefined || !session) {
     console.error("usage: ama run <agent ID> --session <session>");
     return 2;
   }
   let runner: Runner;
   try {
-    runner = await startRunner(positionals[0] as string, session, env);
+    if (!values.logic) {
+      // lessismore: the logic runs the holder's own code. Revisit when the
+      // snapshots of LIVE.org's phase L1 name the code of current.
+      return await hold(id, session, env, () => [
+        ...SELF,
+        "run",
+        id,
+        "--session",
+        session,
+        "--logic",
+      ]);
+    }
+    runner = await startRunner(id, session, env, await linkToHolder());
   } catch (err) {
     console.error(`ama run: ${message(err)}`);
     return 1;
   }
   process.on("SIGTERM", () => runner.terminate());
-  await runner.done;
+  await Promise.race([runner.done, runner.detached]);
   return 0;
 }
 
@@ -138,36 +171,62 @@ export async function startRunner(
   id: string,
   session: string,
   env: Env,
+  // The tests run the logic in their own process.
+  link: HolderLink = holderHere().link(),
 ): Promise<Runner> {
   const paths = sessionPaths(session, env);
   const dir = agentDir(paths, id);
   const socket = socketFile(paths, id);
   const old = await readRecord(dir);
+  const held = link.held;
+  // The logic of a closed agent died before it told its holder.
+  if (held && old?.closed) {
+    link.done();
+    return {
+      done: Promise.resolve(old.closed),
+      detached: new Promise(() => {}),
+      terminate() {},
+    };
+  }
+  /**
+   * The holder started this logic again, so the agent goes on: with the
+   * harness that runs, once that harness has started, or else with a new
+   * harness on the record's conversation. Either way the queue goes on.
+   */
+  const goingOn = held !== null && old !== null;
+  const attaching =
+    goingOn && old.activity !== "starting" && old.conversation !== null;
   const params = old ? null : await readStart(dir);
   // A resume can bring the profile as the caller's config has it now.
-  const resume = old ? await readResume(dir) : null;
-  const run = {
+  const resume = old && !goingOn ? await readResume(dir) : null;
+  const run: RunnerInfo = {
     pid: process.pid,
     // The commit, or the store path, of the code that this runner keeps.
     version: runningCode,
     startedAt: Date.now(),
     bootId: bootId(env),
+    holder: link.holder,
   };
-  const record: AgentRecord = old
-    ? {
-        ...old,
-        // This runner's protocol, which a reader checks for Restart.
-        proto: PROTO,
-        profile: resume?.profile ?? old.profile,
-        activity: "starting",
-        requests: [],
-        // A resumed agent does not send its old queue: the page offers it.
-        queue: old.queue.map((prompt) => ({ ...prompt, held: true })),
-        seq: old.seq + 1,
-        run,
-        closed: null,
-      }
-    : newRecord(id, session, params as StartParams, run);
+  const record: AgentRecord = attaching
+    ? { ...old, proto: PROTO, run, needsRestart: null }
+    : old
+      ? {
+          ...old,
+          // This runner's protocol, which a reader checks for Restart.
+          proto: PROTO,
+          profile: resume?.profile ?? old.profile,
+          activity: "starting",
+          requests: [],
+          // A resumed agent does not send its old queue: the page offers it.
+          queue: goingOn
+            ? old.queue
+            : old.queue.map((prompt) => ({ ...prompt, held: true })),
+          seq: old.seq + 1,
+          run,
+          needsRestart: null,
+          closed: null,
+        }
+      : newRecord(id, session, params as StartParams, run);
   const logFile = join(dir, LOG);
   const log = (line: string) =>
     appendFileSync(logFile, `${new Date().toISOString()} ${line}\n`);
@@ -181,6 +240,10 @@ export async function startRunner(
   /** The tool calls that run, oldest first. */
   const calls: ToolCall[] = [];
   let closing: Promise<Closed> | null = null;
+  /** A reload: the logic answers no more, and ends once its work is saved. */
+  let reloading: Promise<void> | null = null;
+  /** Set once the holder keeps the harness's lines for the next logic. */
+  let detached = false;
   let saving: Promise<void> = Promise.resolve();
   /** Writes the record, one write after the other. */
   const save = () => {
@@ -190,15 +253,16 @@ export async function startRunner(
   const saveAndLog = () =>
     save().catch((err) => log(`cannot write the record: ${message(err)}`));
 
-  // The socket first, so that a reader sees a live runner from the start.
-  await mkdir(paths.sockets, { recursive: true, mode: 0o700 });
-  await chmod(paths.sockets, 0o700);
-  // A socket that takes connections belongs to a runner that lives, as when
-  // `ama run` runs by hand. Only one that refuses is an earlier runner's.
-  if (await accepts(socket)) {
-    throw new Error(`another runner listens on ${socket}`);
+  // The holder listens on the socket. A logic in a test's process listens
+  // itself, after a check that no other runner does.
+  if (link.socket === null) {
+    await mkdir(paths.sockets, { recursive: true, mode: 0o700 });
+    await chmod(paths.sockets, 0o700);
+    if (await accepts(socket)) {
+      throw new Error(`another runner listens on ${socket}`);
+    }
+    await rm(socket, { force: true });
   }
-  await rm(socket, { force: true });
   let order: Promise<unknown> = Promise.resolve();
   /**
    * Runs fn after all that came before: the requests, in the order they came,
@@ -236,19 +300,25 @@ export async function startRunner(
         .then((a) => conn.end(`${JSON.stringify(a)}\n`));
     });
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(socket, resolve);
-  });
   let finished: (closed: Closed) => void = () => {};
   const done = new Promise<Closed>((resolve) => {
     finished = resolve;
   });
+  let leave = () => {};
+  const left = new Promise<void>((resolve) => {
+    leave = resolve;
+  });
 
   await save();
   // The record holds the profile now, so a later resume without one keeps it.
-  await rm(join(dir, RESUME), { force: true });
-  log(`runner ${process.pid} ${old ? "resumes" : "starts"} the agent`);
+  if (!goingOn) await rm(join(dir, RESUME), { force: true });
+  log(
+    `runner ${process.pid} ${attaching ? "attaches to" : goingOn ? "restarts" : old ? "resumes" : "starts"} the agent`,
+  );
+  if (link.fallback) {
+    note(`${link.fallback}, so the agent runs the code that ran before`);
+    await saveAndLog();
+  }
 
   function setActivity(activity: Activity) {
     if (record.activity === activity) return;
@@ -257,7 +327,7 @@ export async function startRunner(
   }
 
   function onEvent(event: AdapterEvent) {
-    if (closing) return;
+    if (closing || detached) return;
     switch (event.type) {
       case "activity":
         setActivity(event.activity);
@@ -272,6 +342,13 @@ export async function startRunner(
         record.conversation = event.conversation;
         break;
       case "request":
+        // An attach can bring a request of the record again, which keeps
+        // its ID, so that an answer to it still finds it.
+        if (
+          record.requests.some((r) => r.harnessId === event.request.harnessId)
+        ) {
+          return;
+        }
         record.requests.push({ id: crypto.randomUUID(), ...event.request });
         record.seq += 1;
         break;
@@ -298,6 +375,20 @@ export async function startRunner(
       case "settings":
         Object.assign(record, event.settings);
         break;
+      case "state": {
+        if (event.working === true) setActivity("working");
+        if (event.working === false && record.activity === "working") {
+          // The turn ended while no logic was attached.
+          onEvent({ type: "turn-end" });
+        }
+        const left = record.requests.filter((r) =>
+          event.requests.includes(r.harnessId),
+        );
+        if (left.length === record.requests.length) break;
+        record.requests = left;
+        record.seq += 1;
+        break;
+      }
       case "note":
         note(event.text);
         break;
@@ -320,7 +411,9 @@ export async function startRunner(
    * A prompt from before this runner stays.
    */
   function nextPrompt(): QueuedPrompt | undefined {
-    if (!adapter || closing || record.activity !== "idle") return undefined;
+    if (!adapter || closing || reloading || record.activity !== "idle") {
+      return undefined;
+    }
     if (record.requests.some((r) => !r.endsWithPrompt)) return undefined;
     return record.queue.find((prompt) => !prompt.held);
   }
@@ -381,26 +474,67 @@ export async function startRunner(
     );
   }
 
-  /** Starts the harness through its adapter, on a new or another conversation. */
-  async function startHarness(from: StartParams["from"]): Promise<void> {
+  /**
+   * Why the agent needs a Restart to take this code: what cannot go live
+   * into the harness that runs. The record keeps it.
+   */
+  const restartFor: string[] = [];
+  if (attaching && link.holder.proto < HOLDER_PROTO) {
+    restartFor.push(
+      `its holder is older than this code: protocol ${link.holder.proto}, not ${HOLDER_PROTO}`,
+    );
+  }
+
+  /**
+   * Starts the harness through its adapter, on a new or another
+   * conversation, or attaches to the harness that the holder holds.
+   */
+  async function startHarness(
+    from: StartParams["from"],
+    attach = false,
+  ): Promise<void> {
     const own = ++generation;
+    const agentEnv = {
+      AMA_AGENT: record.id,
+      AMA_SESSION: record.session,
+      AMA_WORKSPACE: record.workspace.id,
+    };
     const setup = await harnessSetup({
       cwd: record.cwd,
       unitEnv: env,
       profile: record.profile,
-      agentEnv: {
-        AMA_AGENT: record.id,
-        AMA_SESSION: record.session,
-        AMA_WORKSPACE: record.workspace.id,
-      },
+      agentEnv,
       log,
+    }).catch((err) => {
+      // The harness runs anyway. Only a Restart would need the setup.
+      if (!attach || !held) throw err;
+      restartFor.push(`its environment cannot be built now: ${message(err)}`);
+      return { command: held.spec.argv[0] as string, env: held.spec.env };
     });
+    let taken = attach ? held : null;
+    const spawn = (spec: HarnessSpec) => {
+      if (!taken) return link.spawn(spec);
+      const why = startsOtherwise(taken.spec, spec);
+      if (why) restartFor.push(why);
+      const process = taken.process;
+      taken = null;
+      return process;
+    };
     const startAdapter = ADAPTERS[record.harness];
     if (!startAdapter) {
       throw new Error(`no adapter for the harness ${record.harness}`);
     }
-    log(`starting ${setup.command} ${record.profile.args.join(" ")}`);
+    log(
+      `${attach ? "attaching to" : "starting"} ${setup.command} ${record.profile.args.join(" ")}`,
+    );
     const started = await startAdapter({
+      spawn,
+      attach: attach
+        ? {
+            requests: record.requests,
+            working: record.activity === "working",
+          }
+        : null,
       command: setup.command,
       args: record.profile.args,
       cwd: record.cwd,
@@ -418,6 +552,12 @@ export async function startRunner(
     // A close or a switch during the start found no adapter to stop.
     if (closing || own !== generation) await started.stop();
     else adapter = started;
+    if (attach) {
+      record.needsRestart = restartFor.join("; ") || null;
+      if (record.needsRestart) log(`needs a Restart: ${record.needsRestart}`);
+      await saveAndLog();
+      pump();
+    }
   }
 
   /** Closes the agent once: ends the harness, writes closed, and stops listening. */
@@ -443,12 +583,37 @@ export async function startRunner(
       log(`closed by ${by}: ${reason}`);
       // Done once the requests in flight, this close's too, have their
       // answers. A connection that sent no request yet gets none.
-      server.close(() => finished(closed));
+      server.close(() => {
+        link.done();
+        finished(closed);
+      });
       for (const conn of idle) conn.destroy();
       await rm(socket, { force: true });
       return closed;
     })();
     return closing;
+  }
+
+  /**
+   * Ends this logic and leaves the agent to the next one, which the holder
+   * starts: no new request, the answers to the requests in flight, then the
+   * holder keeps the harness's lines, and the record is saved. The socket
+   * file stays, since the holder listens on it.
+   */
+  function reload(): void {
+    reloading ??= (async () => {
+      const answered = new Promise<void>((resolve) =>
+        server.close(() => resolve()),
+      );
+      for (const conn of idle) conn.destroy();
+      await answered;
+      await order;
+      await link.detach();
+      detached = true;
+      await saving.catch(() => {});
+      log(`runner ${process.pid} leaves the agent to the next logic`);
+      leave();
+    })();
   }
 
   type Request = Record<string, unknown>;
@@ -728,6 +893,15 @@ export async function startRunner(
         return ok();
       },
     },
+    reload: {
+      fields: [],
+      run: async (r) => {
+        const answer = await accept(r);
+        // After this answer, which the reload waits for.
+        reload();
+        return answer;
+      },
+    },
   };
 
   async function answerLine(line: string): Promise<Answer | Refusal> {
@@ -771,9 +945,36 @@ export async function startRunner(
       .catch((err) => accept(request, refuse("failed", message(err))));
   }
 
+  // Only now, so that a request finds every handler (E-socket, F4). While
+  // no logic listens, the holder's socket keeps the connections waiting.
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(link.socket === null ? socket : { fd: link.socket }, resolve);
+  });
+  link.ready();
+
   // The rest of the start runs while the socket answers.
   void (async () => {
     const own = record.conversation;
+    if (attaching && held?.exit) {
+      const { code, signal } = held.exit;
+      await close(
+        "exit",
+        code !== null
+          ? `the harness exited with code ${code} while no logic ran`
+          : `the harness ended by the signal ${signal} while no logic ran`,
+      );
+      return;
+    }
+    if (attaching) {
+      await startHarness(own && { conversation: own, fork: false }, true);
+      return;
+    }
+    if (held) {
+      // It never got past its start, so it starts again.
+      held.process.kill("SIGKILL");
+      await held.process.exited;
+    }
     const holder = own && (await conversationHolder(record, own, env));
     if (holder) throw new Error(heldBy(holder));
     await startHarness(
@@ -783,7 +984,10 @@ export async function startRunner(
 
   return {
     done,
+    detached: left,
     terminate() {
+      // The next logic owns the harness.
+      if (reloading) return;
       void systemState(env).then((state) =>
         close(
           state === "stopping" || state === null ? "shutdown" : "signal",
@@ -827,6 +1031,7 @@ function newRecord(
     context: null,
     notes: [],
     run,
+    needsRestart: null,
     closed: null,
   };
 }

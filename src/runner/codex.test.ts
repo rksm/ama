@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AdapterEvent, AdapterOptions } from "./adapter.ts";
 import { startCodex } from "./codex.ts";
+import { holderHere } from "./held.ts";
 
 const REPLAY = new URL("codex-replay.ts", import.meta.url).pathname;
 /** The thread of new-thread.jsonl, which resume-thread and fork-thread continue. */
@@ -33,6 +34,8 @@ async function replay(
     permissionMode: null,
     onEvent: (event) => events.push(event),
     log: (line) => logs.push(line),
+    spawn: holderHere().link().spawn,
+    attach: null,
     ...options,
   });
   /** The lines that the adapter sent, as the replay saw them. */
@@ -173,6 +176,8 @@ test("stop interrupts the running turn first", async () => {
     threadId: turn.params.threadId,
     turnId: "01a1eefd-dfd5-70b0-a481-4d660a0bac70",
   });
+  // The exit comes after the last line, which the holder relays.
+  await until((e) => e.type === "exit");
   expect(events.map((e) => e.type).slice(-2)).toEqual(["turn-end", "exit"]);
 });
 
@@ -780,7 +785,7 @@ test("a rewind reverts the thread before the prompt's turn", async () => {
   await adapter.rewind(turn, false);
   expect(await sentAfter(before)).toEqual([
     {
-      id: 5,
+      id: expect.stringMatching(/-5$/),
       method: "thread/revert",
       params: {
         threadId: "01a1ef1c-b81d-7a11-9212-78cbd8fd88b9",

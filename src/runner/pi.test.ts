@@ -6,6 +6,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Adapter, AdapterEvent, AdapterOptions } from "./adapter.ts";
+import { holderHere } from "./held.ts";
 import { startPi } from "./pi.ts";
 
 const REPLAY = new URL("replay-harness.ts", import.meta.url).pathname;
@@ -57,6 +58,8 @@ async function start(
       wake();
     },
     log: (line) => logs.push(line),
+    spawn: holderHere().link().spawn,
+    attach: null,
     ...options,
   });
   async function next<T extends AdapterEvent["type"]>(type: T) {

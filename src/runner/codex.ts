@@ -9,10 +9,10 @@ import type { Answer, Question } from "../conversation/question.ts";
 import type {
   Adapter,
   AdapterOptions,
+  Attach,
   HarnessRequest,
   Prompt,
 } from "./adapter.ts";
-import { lines } from "./lines.ts";
 import { formQuestions } from "./mcp-form.ts";
 import type { ToolCall } from "./record.ts";
 
@@ -53,20 +53,19 @@ interface Message {
 }
 
 export async function startCodex(options: AdapterOptions): Promise<Adapter> {
-  const { from, onEvent, log, cwd } = options;
+  const { from, onEvent, log, cwd, attach } = options;
   let { permissionMode } = options;
   checkMode(permissionMode);
-  const child = Bun.spawn([options.command, ...options.args, "app-server"], {
-    cwd,
-    env: options.env,
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  const argv = [options.command, ...options.args, "app-server"];
+  const child = options.spawn({ argv, cwd, env: options.env, fixed: argv });
 
+  // The IDs of this logic's requests. Codex answers whichever logic is
+  // attached, so an answer to an earlier logic's request must find none
+  // (E-codex, F8).
+  const tag = crypto.randomUUID().slice(0, 8);
   let nextId = 1;
   const pending = new Map<
-    number | string,
+    string,
     // biome-ignore lint/suspicious/noExplicitAny: a result of the app-server
     { resolve: (result: any) => void; reject: (err: Error) => void }
   >();
@@ -104,18 +103,13 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
   >();
 
   function send(message: object): void {
-    try {
-      child.stdin.write(`${JSON.stringify(message)}\n`);
-      void child.stdin.flush();
-    } catch {
-      // The app-server is gone. Its exit reports it.
-    }
+    child.write(JSON.stringify(message));
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: a result of the app-server
   function request(method: string, params: object): Promise<any> {
     if (ended) return Promise.reject(new Error(ended));
-    const id = nextId++;
+    const id = `${tag}-${nextId++}`;
     const answer = new Promise((resolve, reject) => {
       pending.set(id, { resolve, reject });
     });
@@ -123,11 +117,12 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
     return answer;
   }
 
-  function onMessage(m: Message): void {
+  /** Handles a line of the app-server, which the holder got at `at`. */
+  function onMessage(m: Message, at: number): void {
     if (m.method === undefined) {
-      const call = m.id === undefined ? undefined : pending.get(m.id);
+      const call = pending.get(String(m.id));
       if (!call) return;
-      pending.delete(m.id as number);
+      pending.delete(String(m.id));
       if (m.error) call.reject(new Error(`codex: ${m.error.message}`));
       else call.resolve(m.result);
       return;
@@ -142,7 +137,7 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
       return;
     }
     if (m.id !== undefined) {
-      serverRequest(m.id, m.method, params);
+      serverRequest(m.id, m.method, params, at);
       return;
     }
     switch (m.method) {
@@ -271,8 +266,13 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
   }
 
   /** Turns a request of the app-server into a request in the record. */
-  // biome-ignore lint/suspicious/noExplicitAny: the request's params
-  function serverRequest(id: number | string, method: string, p: any): void {
+  function serverRequest(
+    id: number | string,
+    method: string,
+    // biome-ignore lint/suspicious/noExplicitAny: the request's params
+    p: any,
+    at: number,
+  ): void {
     const reply = (result: object) => send({ id, result });
     const harnessId = String(id);
     switch (method) {
@@ -377,7 +377,7 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
             }
             reply({ answers: result });
           },
-          typeof ms === "number" ? Date.now() + ms : null,
+          typeof ms === "number" ? at + ms : null,
         );
         return;
       }
@@ -467,15 +467,23 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
         other: true,
       }),
     );
-    ask("choice", itemId, ASYNC_TOOL, itemId, asked, async (answers) => {
-      const reply = asked.map((q, i) => ({
-        answer: answerText(q, answers[i]),
-        question: q.question,
-        questionItemId: JSON.stringify([ASYNC_TOOL, itemId, i]),
-      }));
-      const text = `<send_user_message_question_reply>\n${JSON.stringify(reply)}\n</send_user_message_question_reply>`;
-      await steerOrStart({ text, images: [] });
-    });
+    ask("choice", itemId, ASYNC_TOOL, itemId, asked, (answers) =>
+      answerAsync(itemId, asked, answers),
+    );
+  }
+
+  async function answerAsync(
+    itemId: string,
+    asked: Question[],
+    answers: Answer[],
+  ): Promise<void> {
+    const reply = asked.map((q, i) => ({
+      answer: answerText(q, answers[i]),
+      question: q.question,
+      questionItemId: JSON.stringify([ASYNC_TOOL, itemId, i]),
+    }));
+    const text = `<send_user_message_question_reply>\n${JSON.stringify(reply)}\n</send_user_message_question_reply>`;
+    await steerOrStart({ text, images: [] });
   }
 
   /**
@@ -495,14 +503,60 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
       multiSelect: false,
       other: true,
     };
-    ask("plan", id, "plan", id, [question], async ([a]) => {
-      if (a?.text) {
-        await steerOrStart({ text: a.text, images: [] });
-      } else if (a?.picks[0] === 0) {
-        permissionMode = beforePlan;
-        onEvent({ type: "settings", settings: { permissionMode } });
-        await steerOrStart({ text: "Implement the plan.", images: [] });
+    ask("plan", id, "plan", id, [question], answerPlan);
+  }
+
+  async function answerPlan([a]: Answer[]): Promise<void> {
+    if (a?.text) {
+      await steerOrStart({ text: a.text, images: [] });
+    } else if (a?.picks[0] === 0) {
+      permissionMode = beforePlan;
+      onEvent({ type: "settings", settings: { permissionMode } });
+      await steerOrStart({ text: "Implement the plan.", images: [] });
+    }
+  }
+
+  /**
+   * Goes on with the thread as an earlier logic left it. Codex sends its
+   * pending server requests again after the resume (E-codex, F5 to F7), but
+   * not the requests that came from items, so these come from the record,
+   * with their questions. Neither does it say what a request of the record
+   * that it sends again asked, such as a file approval's diff, so the
+   * record's question stays (the runner keeps a request that it holds).
+   */
+  async function goOn(
+    attach: Attach,
+    status: { type: string; activeFlags?: string[] } | undefined,
+  ): Promise<void> {
+    const active = status?.type === "active";
+    if (active) {
+      // A steer and an interrupt need the running turn (E-codex, F2, F4).
+      const { data } = await request("thread/turns/list", {
+        threadId,
+        limit: 1,
+      });
+      if (data[0]?.status === "inProgress") turnId = data[0].id;
+    }
+    for (const r of attach.requests) {
+      if (r.kind === "plan") {
+        requests.set(r.harnessId, { answer: answerPlan, fromItem: true });
+      } else if (r.question.tool === ASYNC_TOOL) {
+        const asked = r.question.questions;
+        requests.set(r.harnessId, {
+          answer: (answers) => answerAsync(r.harnessId, asked, answers),
+          fromItem: true,
+        });
       }
+    }
+    // A thread that waits on nothing has no server request pending.
+    const waits = (status?.activeFlags ?? []).length > 0;
+    onEvent({
+      type: "state",
+      working: active,
+      requests: [
+        ...requests.keys(),
+        ...(waits ? attach.requests.map((r) => r.harnessId) : []),
+      ],
     });
   }
 
@@ -516,30 +570,26 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
 
   // The exit comes after the last line, so that no event follows it.
   void (async () => {
-    for await (const line of lines(child.stdout)) {
+    for await (const { text, at } of child.lines) {
       // A line of another shape, as from a newer Codex, must not end the
       // runner: it takes what it knows and skips the rest.
       try {
-        onMessage(JSON.parse(line));
+        onMessage(JSON.parse(text), at);
       } catch (err) {
-        log(`codex: cannot read the line ${line.slice(0, 500)}: ${err}`);
+        log(`codex: cannot read the line ${text.slice(0, 500)}: ${err}`);
       }
     }
-    await child.exited;
-    ended = child.signalCode
-      ? `codex app-server ended by the signal ${child.signalCode}`
-      : `codex app-server exited with code ${child.exitCode}`;
+    const { code, signal } = await child.exited;
+    ended = signal
+      ? `codex app-server ended by the signal ${signal}`
+      : `codex app-server exited with code ${code}`;
     for (const call of pending.values()) call.reject(new Error(ended));
     pending.clear();
     if (!started) return;
-    onEvent({
-      type: "exit",
-      code: child.signalCode ? null : child.exitCode,
-      signal: child.signalCode,
-    });
+    onEvent({ type: "exit", code, signal });
   })();
   void (async () => {
-    for await (const line of lines(child.stderr)) log(`codex: ${line}`);
+    for await (const line of child.stderr) log(`codex: ${line}`);
   })();
 
   /**
@@ -555,22 +605,30 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
   /** thread/revert takes only the threads that Codex writes since 0.147. */
   let paginated = false;
   try {
-    await request("initialize", {
-      clientInfo: { name: "all-my-agents", version: "1" },
-      // requestUserInput and the plan mode are experimental.
-      capabilities: { experimentalApi: true },
-    });
-    send({ method: "initialized" });
+    // The app-server that runs already took the first logic's initialize,
+    // and refuses another one (E-codex, F1).
+    if (!attach) {
+      await request("initialize", {
+        clientInfo: { name: "all-my-agents", version: "1" },
+        // requestUserInput and the plan mode are experimental.
+        capabilities: { experimentalApi: true },
+      });
+      send({ method: "initialized" });
+    }
     // The page reads the rollout itself, so a resume and a fork load no
     // turns. An undefined model leaves the field out: Codex keeps its own.
-    const opened = from
-      ? await request(from.fork ? "thread/fork" : "thread/resume", {
-          threadId: from.conversation.value,
-          cwd,
-          model: model ?? undefined,
-          excludeTurns: true,
-        })
-      : await request("thread/start", { cwd, model: model ?? undefined });
+    // On the app-server that holds the thread, a resume changes nothing and
+    // sends each pending request again (E-codex, F5).
+    const opened = attach
+      ? await request("thread/resume", { threadId, excludeTurns: true })
+      : from
+        ? await request(from.fork ? "thread/fork" : "thread/resume", {
+            threadId: from.conversation.value,
+            cwd,
+            model: model ?? undefined,
+            excludeTurns: true,
+          })
+        : await request("thread/start", { cwd, model: model ?? undefined });
     threadId = opened.thread.id;
     own = {
       model: opened.model,
@@ -579,29 +637,34 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
       sandboxPolicy: opened.sandbox,
     };
     paginated = opened.thread.historyMode === "paginated";
+    if (attach) await goOn(attach, opened.thread.status);
   } catch (err) {
     child.kill("SIGKILL");
     await child.exited;
     throw err;
   }
   started = true;
-  onEvent({
-    type: "conversation",
-    conversation: {
-      source: "ama:codex",
-      agent: "codex",
-      kind: "id",
-      value: threadId,
-      configDir:
-        options.env.CODEX_HOME ?? join(options.env.HOME ?? "", ".codex"),
-    },
-  });
-  // What the turns run with, so that a new agent shows it before its first prompt.
-  onEvent({
-    type: "settings",
-    settings: { model: model ?? own.model, effort: effort ?? own.effort },
-  });
-  onEvent({ type: "activity", activity: "idle" });
+  // The record knows these already at an attach.
+  if (!attach) {
+    onEvent({
+      type: "conversation",
+      conversation: {
+        source: "ama:codex",
+        agent: "codex",
+        kind: "id",
+        value: threadId,
+        configDir:
+          options.env.CODEX_HOME ?? join(options.env.HOME ?? "", ".codex"),
+      },
+    });
+    // What the turns run with, so that a new agent shows it before its
+    // first prompt.
+    onEvent({
+      type: "settings",
+      settings: { model: model ?? own.model, effort: effort ?? own.effort },
+    });
+    onEvent({ type: "activity", activity: "idle" });
+  }
 
   /**
    * The input items of a prompt: its text, its images, and the skill that it
@@ -745,11 +808,7 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
         await end;
       }
       // The app-server ends when its input ends.
-      try {
-        child.stdin.end();
-      } catch {
-        // It ended already.
-      }
+      child.end();
       await child.exited;
       clearTimeout(timer);
     },
