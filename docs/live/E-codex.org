@@ -1,0 +1,314 @@
+#+TITLE: E-codex: Codex across an attach
+#+DATE: [2026-11-19 Thu]
+
+The experiment of step L0.3 in =LIVE.org=. It goes on from [[file:runner.org][runner.org]], F7.
+
+* Question
+
+What does a new logic process find when it attaches to a ~codex app-server~ that an earlier logic process started and then left? I checked an idle harness, a running turn, a turn that ended with no logic attached, a pending approval, and a pending question. I also checked a steer and an interrupt from the new logic, and ~thread/read~ during a turn. For each case, the report says what the new logic must know to go on, where it gets that, and what is lost.
+
+* Summary
+
+- Codex takes a new logic process on the same pipes. It refuses a second ~initialize~ and goes on. From Codex's view the connection never changed.
+- ~thread/resume~ on the running app-server, with the thread already loaded, sends each pending server request again, with its old JSON-RPC ID. This worked for a command approval, a file approval, and a ~requestUserInput~ question. The new logic answered each one by that ID, and the turn went on. So the new logic need not save the requests to answer them.
+- The replay holds only the request. A file approval's diff comes in the ~item/started~ of its ~fileChange~ item, which Codex does not send again. The diff is lost unless the old logic saved it, and the record's request already holds it as the question's text.
+- A steer and an interrupt from the new logic work. The new logic gets the running turn's ID from ~thread/turns/list~.
+- ~thread/read~ and ~thread/turns/list~ during a turn give the status and the turn's ID, but not the items that run, such as a shell command or a file change.
+- A turn that ended while no logic was attached reached the next logic through the holder's buffer, in order.
+- The new logic must pick request IDs that no earlier logic used, and must drop a request that it got twice: once from the holder's buffer and once from the replay.
+- So Codex agents need no "needs Restart" for a change to the runner's logic.
+
+* What ran
+
+On storm, 2026-11-19: Codex 0.170.0 (~codex --version~: =codex-cli 0.170.0=), Bun 1.4.2. ~codex~ is Robert's Nix wrapper, which logs in through CLIProxyAPI. The model was ~gpt-6-luna~ with the effort ~low~.
+
+The scratch folder was =/tmp/ama-exp-harness.4lD8w9/= (mode 700), removed at the end. It held the scripts in =bin/=, a scratch ~CODEX_HOME~ in =codex/home/=, and a git folder =codex/proj/= as the working folder. No ~HERDR_*~ variable reached Codex. =codex/home/config.toml=:
+
+#+BEGIN_EXAMPLE
+model = "gpt-6-luna"
+model_reasoning_effort = "low"
+approvals_reviewer = "user"
+
+[features]
+default_mode_request_user_input = true
+
+[projects."/tmp/ama-exp-harness.4lD8w9/codex/proj"]
+trust_level = "trusted"
+#+END_EXAMPLE
+
+I sent 10 prompts, one of them a steer. In a read-only sandbox, prompt 6 got no approval request. The model only said "I couldn’t create `a.txt`; the filesystem is read-only." Prompt 7 named the escalation, and Codex asked.
+
+** The holder
+
+The holder of =runner.org= F6 is gone, so I wrote it again. It listens on a Unix socket and takes one logic at a time: a new connection replaces the old one. The first line of the first logic names the harness's command line. The holder relays complete lines both ways. While no logic is attached, it keeps the harness's lines in a buffer and gives them to the next logic first. A closed connection never ends the harness. It logs every line with a time stamp, which gives the evidence below.
+
+#+BEGIN_SRC typescript
+// The holder: owns one harness process and relays its JSON lines to the
+// logic process that is attached on a Unix socket. bun holder.ts SOCKET LOG
+import { appendFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Socket } from "node:net";
+import { createInterface } from "node:readline";
+import { Readable } from "node:stream";
+
+const [path, logPath] = process.argv.slice(2) as [string, string];
+writeFileSync(`${path}.pid`, String(process.pid));
+const log = (dir: string, msg: unknown) =>
+  appendFileSync(logPath, `${JSON.stringify({ t: Date.now(), dir, msg })}\n`);
+let harness: ReturnType<typeof Bun.spawn> | null = null;
+let logic: Socket | null = null;
+const buffer: string[] = []; // the harness's lines while no logic is attached
+
+function fromHarness(line: string) {
+  log(logic ? "out" : "out-buffered", line);
+  if (logic) logic.write(`${line}\n`);
+  else buffer.push(line);
+}
+
+createServer((socket) => {
+  logic?.destroy(); // one logic at a time: the newest wins
+  logic = socket;
+  log("attach", { buffered: buffer.length });
+  for (const line of buffer.splice(0)) socket.write(`${line}\n`);
+  // readline hands on complete lines only, so a logic that dies in the middle
+  // of a line sends the harness nothing of it.
+  createInterface({ input: socket }).on("line", (line) => {
+    if (harness) {
+      log("in", line);
+      harness.stdin.write(`${line}\n`);
+      harness.stdin.flush();
+      return;
+    }
+    // The first line of the first logic names the harness's command line.
+    const { argv, cwd } = JSON.parse(line);
+    log("spawn", { argv, cwd });
+    harness = Bun.spawn(argv, { cwd, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    const child = harness;
+    createInterface({ input: Readable.fromWeb(child.stdout) }).on("line", fromHarness);
+    createInterface({ input: Readable.fromWeb(child.stderr) }).on("line", (l) => log("err", l));
+    void child.exited.then((code) => {
+      log("exit", { code, signal: child.signalCode });
+      process.exit(0);
+    });
+  });
+  // A closed connection never ends the harness.
+  socket.on("close", () => {
+    if (logic === socket) logic = null;
+    log("detach", {});
+  });
+  socket.on("error", () => {});
+}).listen(path);
+process.on("exit", () => rmSync(path, { force: true }));
+#+END_SRC
+
+** The logic stand-in
+
+Each logic process was this script. It attaches, logs each line that it gets, and sends each line that I appended to its command file. I ended each logic with ~SIGKILL~ and started the next one, =L1= to =L11=.
+
+#+BEGIN_SRC typescript
+// A stand-in for a logic process: attaches to the holder, writes each line
+// that it gets to NAME.log, and sends each line that `send` appends to
+// NAME.cmds. bun logic.ts SOCKET DIR NAME
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
+import { createInterface } from "node:readline";
+
+const [path, dir, name] = process.argv.slice(2) as [string, string, string];
+const logPath = `${dir}/${name}.log`;
+const cmds = `${dir}/${name}.cmds`;
+writeFileSync(`${dir}/${name}.pid`, String(process.pid));
+const log = (dir: string, msg: unknown) =>
+  appendFileSync(logPath, `${JSON.stringify({ t: Date.now(), dir, msg })}\n`);
+
+const socket = connect(path, () => log("attached", {}));
+createInterface({ input: socket }).on("line", (line) => {
+  let msg: unknown = line;
+  try {
+    msg = JSON.parse(line);
+  } catch {}
+  log("got", msg);
+});
+socket.on("close", () => process.exit(0));
+
+let sent = 0;
+setInterval(() => {
+  if (!existsSync(cmds)) return;
+  const text = readFileSync(cmds, "utf8");
+  const lines = text.slice(sent).split("\n");
+  const done = lines.pop() ?? ""; // an unfinished last line waits
+  sent = text.length - done.length;
+  for (const line of lines.filter(Boolean)) {
+    log("sent", JSON.parse(line));
+    socket.write(`${line}\n`);
+  }
+}, 50);
+#+END_SRC
+
+The holder ran with ~CODEX_HOME~ set to the scratch folder. =L1= sent the spawn line ~{"argv":["codex","app-server"],"cwd":…}~, ~initialize~ with ~experimentalApi: true~, ~initialized~, and ~thread/start~. Each logic used request IDs with its own prefix, such as ~"L7-3"~. Each turn named its ~approvalPolicy~ and ~sandboxPolicy~, as =codex.ts= does: ~never~ with ~dangerFullAccess~, or ~on-request~ with ~readOnly~ for the approvals.
+
+* Findings
+
+All findings are verified by experiment unless they say otherwise. Times are the last six digits of the holder's or the logic's ms time stamp.
+
+** F1 An idle harness: ~initialize~ fails, ~thread/resume~ works
+
+After one turn, =L1= died and =L2= attached:
+
+#+BEGIN_EXAMPLE
+L2 got {"error":{"code":-32600,"message":"Already initialized"},"id":"L2-1"}
+L2 got {"id":"L2-2","result":{"data":["01a1f3f1-87bc-…"],"nextCursor":null}}          thread/loaded/list
+L2 got {"id":"L2-3","result":{"thread":{…,"status":{"type":"idle"},"path":"…/rollout-….jsonl",
+        "historyMode":"paginated","model":"gpt-6-luna","reasoningEffort":"low",…,"turns":[]},
+        "readState":{"firstUnread":{"type":"turn","turnId":"01a1f3f1-ab2f-…"},…}}}         thread/read
+L2 got {"id":"L2-5","result":{"thread":{…},"model":"gpt-6-luna","approvalPolicy":"never",
+        "sandbox":{"type":"dangerFullAccess"},"reasoningEffort":"low",
+        "collaborationMode":{"mode":"default",…},…}}                                       thread/resume
+L2 got {"method":"thread/goal/cleared","params":{"threadId":"01a1f3f1-…"}}
+#+END_EXAMPLE
+
+- ~thread/resume~ with ~excludeTurns: true~ on the app-server that holds the thread works once the thread has a turn. =runner.org= F7 saw it fail only on a thread without turns.
+- Its answer names the settings that the last turn used: the model, the effort, the approval policy, the sandbox, and the collaboration mode.
+- It wrote nothing to the rollout. After 9 turns and 5 resumes, the rollout held 9 ~thread_settings_applied~ lines, one per turn. A resume in a fresh app-server appends one (=docs/runtime/E6.org=).
+- With nothing pending, it sent nothing more than ~thread/goal/cleared~.
+
+** F2 A turn that runs: ~thread/read~, ~thread/turns/list~, and a steer
+
+=L2= started a turn with ~sleep 25~ and died at the command's ~item/started~. =L3= attached 2 s later. The holder buffered no line in that gap. During the turn:
+
+#+BEGIN_EXAMPLE
+thread/read            "status":{"type":"active","activeFlags":[]}
+thread/turns/list      {"id":"01a1f3f2-327b-…","items":[{"type":"userMessage",…}],
+  limit 1               "itemsView":"summary","status":"inProgress",…}
+thread/read            turns: [completed: userMessage agentMessage],
+  includeTurns          [inProgress: userMessage]
+#+END_EXAMPLE
+
+Neither read listed the running ~commandExecution~. ~includeTurns~ also brought a ~deprecationNotice~ for paginated threads.
+
+The steer from =L3=, with the turn ID from ~thread/turns/list~:
+
+#+BEGIN_EXAMPLE
+sent {"id":"L3-4","method":"turn/steer","params":{"threadId":"01a1f3f1-…","expectedTurnId":"01a1f3f2-327b-…",
+      "input":[{"type":"text","text":"Change of plan: after the sleep, reply with only the words done steered."}]}}
+got  {"id":"L3-4","result":{"turnId":"01a1f3f2-327b-…"}}
+got  item/completed userMessage "Change of plan: …"
+got  item/completed commandExecution completed "/run/current-system/sw/bin/bash -lc 'sleep 25'"
+got  item/completed agentMessage "done steered"
+got  turn/completed 01a1f3f2-327b-… completed
+#+END_EXAMPLE
+
+The command that =L2= saw start ended in =L3=, with its ~item/completed~.
+
+** F3 A turn that ends while no logic is attached
+
+=L3= started a turn with ~sleep 8~ and died at the command's start. =L4= attached 25 s later. The holder logged ~{"buffered":11}~ at the attach, and =L4= got these lines first, in Codex's order, before the answer to its own ~thread/read~:
+
+#+BEGIN_EXAMPLE
+item/completed, thread/tokenUsage/updated, account/rateLimits/updated, item/started,
+item/agentMessage/delta, item/completed, thread/tokenUsage/updated, account/rateLimits/updated,
+thread/readState/changed, thread/status/changed, turn/completed
+#+END_EXAMPLE
+
+** F4 An interrupt from the new logic
+
+=L4= started a turn with ~sleep 30~ and died at the command's start. =L5= attached, read the turn ID with ~thread/turns/list~, and sent ~turn/interrupt~:
+
+#+BEGIN_EXAMPLE
+185327 in  {"id":"L5-2","method":"turn/interrupt","params":{"threadId":"01a1f3f1-…","turnId":"01a1f3f3-6b5b-…"}}
+185338 out {"id":"L5-2","result":{}}
+185338 out thread/status/changed
+185338 out turn/completed  status "interrupted"
+212252 out item/completed  commandExecution completed exitCode 0 durationMs 29856
+#+END_EXAMPLE
+
+The turn ended 11 ms after the interrupt. The command's item still completed 27 s later, with exit code 0 and the full 30 s. I found no ~sleep~ in the holder's process tree after the interrupt. So I cannot say whether the shell ran on outside that tree, or whether Codex only reported it.
+
+** F5 A pending command approval comes back with ~thread/resume~
+
+=L6= started a turn with ~on-request~ and ~readOnly~, and got:
+
+#+BEGIN_EXAMPLE
+279996 thread/status/changed  {"type":"active","activeFlags":["waitingOnApproval"]}
+279997 {"method":"item/commandExecution/requestApproval","id":0,"params":{"kind":"command",
+        "threadId":"01a1f3f1-…","turnId":"01a1f3f4-ebae-…","itemId":"exec-79131e9a-…",
+        "reason":"May I create a.txt in the workspace using touch?",
+        "command":"/run/current-system/sw/bin/bash -lc 'touch a.txt'",…,
+        "availableDecisions":["accept",{"acceptWithExecpolicyAmendment":{…}},"cancel"]}}
+#+END_EXAMPLE
+
+=L6= did not answer and died. =L7= attached. ~thread/read~ said ~{'type': 'active', 'activeFlags': ['waitingOnApproval']}~. ~thread/turns/list~ with ~itemsView: "full"~ listed the turn as ~inProgress~ with only its ~userMessage~. Then ~thread/resume~:
+
+#+BEGIN_EXAMPLE
+289350 sent {"id":"L7-3","method":"thread/resume","params":{"threadId":"01a1f3f1-…","excludeTurns":true}}
+289353 got {"id":"L7-3","result":{"thread":{…},…}}
+289353 got {"method":"thread/goal/cleared",…}
+289353 got {"method":"item/commandExecution/requestApproval","id":0,"params":{…the same…}}
+#+END_EXAMPLE
+
+The replayed request equals the first one field for field, also ~startedAtMs~. Codex sent no ~item/started~ again. =L7= answered ~{"id":0,"result":{"decision":"accept"}}~, and Codex sent ~serverRequest/resolved~ with ~requestId: 0~. The file =a.txt= appeared, and the turn ended with "made".
+
+** F6 A pending question, buffered and replayed
+
+=L7= started a turn that asks with ~request_user_input~ and died right after the answer to ~turn/start~. The question came while no logic was attached, so the holder buffered it. =L8= attached and sent ~thread/resume~. It got the question twice, with the same ID:
+
+#+BEGIN_EXAMPLE
+325031 got (buffer)  {"method":"item/tool/requestUserInput","id":1,"params":{…,"questions":[{"id":"favorite_color",
+                      "header":"Color","question":"Which color do you like?","isOther":true,…,
+                      "options":[{"label":"Red",…},{"label":"Green",…}]}],"isBlocking":false,"autoResolutionMs":null}}
+325534 got (replay)  {"method":"item/tool/requestUserInput","id":1,"params":{…the same…}}
+#+END_EXAMPLE
+
+The answer ~{"id":1,"result":{"answers":{"favorite_color":{"answers":["Green"]}}}}~ got ~serverRequest/resolved~, and the reply was "Green". A second answer to ID 1 after the turn's end got no answer, no error, and no event.
+
+** F7 A pending file approval comes back without its diff
+
+=L8= started a turn that writes =note.txt= with ~apply_patch~. Codex sent the change first, then the approval:
+
+#+BEGIN_EXAMPLE
+350851 item/started {"item":{"type":"fileChange","id":"exec-e904f22e-…",
+        "changes":[{"path":"…/proj/note.txt","kind":{"type":"add"},"diff":"hi\n"}],"status":"inProgress",…}}
+350858 {"method":"item/fileChange/requestApproval","id":2,"params":{…,"itemId":"exec-e904f22e-…",
+        "reason":null,"grantRoot":null}}
+#+END_EXAMPLE
+
+=L8= died. =L9= attached and sent ~thread/resume~, ~thread/turns/list~ with ~itemsView: "full"~, and ~thread/items/list~. The resume replayed ~item/fileChange/requestApproval~ with ~id 2~, but no ~item/started~. Neither list held the ~fileChange~ item: the turn showed only its ~userMessage~. So after an attach, Codex no longer tells what the change is. ~{"id":2,"result":{"decision":"accept"}}~ still worked: =note.txt= held "hi", and the turn ended with "written".
+
+** F8 IDs across an attach
+
+- Codex numbers its server requests per connection: 0, 1, 2 in this run. The holder keeps the connection, so the numbers go on across attaches, and a replay keeps the request's number (F5, F6, F7).
+- Codex answers a client request to whatever logic is attached, by its ID. Today =codex.ts= counts its IDs from 1 at each start. Assumed, not caught in a run: a request of the old logic whose answer comes after the attach would then match a new request of the same number. In my runs each answer came within a few ms, before the kill.
+
+** F9 What the holder can lose
+
+Assumed from how the holder works, not seen in a run: a line that the holder wrote to a logic just before it died is gone. The holder cannot tell whether the logic handled it. To =L7=, such a line looks like =L6='s approval in F5, which =L6= got and never answered. ~thread/resume~ brought that approval back. A notification such as ~turn/completed~ has no replay, so the new logic must read the thread's status itself.
+
+* What a logic process must do at an attach
+
+1. Skip ~initialize~ and ~initialized~. The first logic's capabilities stay, such as the experimental API.
+2. Give its requests IDs that no earlier logic used, such as a prefix per logic start, and drop answers with an ID that it does not know.
+3. Send ~thread/resume~ with the record's thread ID and ~excludeTurns: true~. From the answer, take the thread's model, effort, approval policy, sandbox, and collaboration mode, which =codex.ts= keeps as ~own~, and ~historyMode~ for ~paginated~.
+4. Take each replayed server request as a new one, through the same code as at first. Drop a request whose ID it already took, since the holder's buffer can hold it too.
+5. Read the running turn with ~thread/turns/list~ and ~limit: 1~. A turn with ~inProgress~ gives ~turnId~, which a steer and an interrupt need. Read the thread's status, since a ~turn/completed~ can be lost (F9).
+6. Keep from the record, since Codex does not give it again:
+   - the text of each pending request's question, which for a file approval holds the diff (F7)
+   - the requests that =codex.ts= makes from items, not from server requests: the plan approval and the async question (=docs/runtime/E6.org=)
+   - the agent's own settings: the model, the effort, the permission mode, and the mode before a plan
+   - whether a compaction runs, since ~thread/turns/list~ does not say which turn is one
+7. Expect the end of tool calls that it did not see start. The thread does not list the running ones (F2, F7).
+8. Never send ~thread/unsubscribe~. The connection is the same for every logic, so it would unsubscribe the thread for all of them.
+
+* What does not work
+
+- A second ~initialize~: "Already initialized".
+- Codex does not replay an item's start, so a file approval's diff after an attach comes only from what the old logic saved (F7).
+- ~thread/read~ and ~thread/turns/list~ do not show running items, such as a shell command or a file change, during a turn (F2, F7).
+- It is not clear whether ~turn/interrupt~ ends a running shell command: its item completed with the full 30 s after the turn ended (F4).
+
+* Not checked
+
+- A pending ~item/permissions/requestApproval~ and ~mcpServer/elicitation/request~ across an attach.
+- A plan item and an async question across an attach. Both come from items, so ~thread/resume~ should not replay them.
+- An attach during a compaction, and during a sub-agent's turn.
+- An answer of the old logic's request that comes after the attach (F8).
+- A rule kept with ~acceptForSession~ across an attach. Codex keeps it in the process, so it should stay.
+- Why ~codex app-server --listen unix://~ gave no answer (=runner.org= F8). With it, Codex could keep the connection itself.
+- macOS, and Codex versions other than 0.170.0.
