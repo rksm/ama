@@ -2563,8 +2563,12 @@ test("M-r lists the prompts of the agent's folder, M-r again those of all folder
     );
   const placeholder = () =>
     js<string>(`document.getElementById("palette-input").placeholder`);
+  // The search greps the machine's own history files too, such as Pi's
+  // sessions: on storm on 2026-11-19, 3.5 s without load.
+  const listed = (expression: string) =>
+    waitFor(() => js<boolean>(expression), expression, 30_000);
   await press("M-r");
-  await until(`document.getElementById("palette").open`);
+  await listed(`document.getElementById("palette").open`);
   expect(await placeholder()).toBe(`Prompts sent in ${folder}`);
   // Newest first. A prompt from below the folder names its folder.
   expect(await entries()).toEqual([
@@ -2582,7 +2586,7 @@ test("M-r lists the prompts of the agent's folder, M-r again those of all folder
   await type(marker);
   expect(await entries()).toEqual([[`First prompt ${marker}`, "2 h ago · pi"]]);
   await press("M-r");
-  await until(
+  await listed(
     `document.getElementById("palette-input").placeholder === "Prompts sent in all folders"`,
   );
   expect(
@@ -2592,7 +2596,7 @@ test("M-r lists the prompts of the agent's folder, M-r again those of all folder
     [`First prompt ${marker}`, `2 h ago · pi · ${folder}`],
   ]);
   await press("M-r");
-  await until(
+  await listed(
     `document.getElementById("palette-input").placeholder === ${JSON.stringify(`Prompts sent in ${folder}`)}`,
   );
 
