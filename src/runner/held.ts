@@ -65,6 +65,10 @@ export async function linkToHolder(): Promise<HolderLink> {
       // The holder is gone, and the end of its lines ends this logic.
     }
   });
+  // The Agent SDK kills each process that it started when the logic exits
+  // (its killAll), and a kill must not reach the harness, which outlives the
+  // logic. This handler runs first, since it came first.
+  process.on("exit", link.quiet);
   void (async () => {
     for await (const line of input) link.deliver(JSON.parse(line));
     // Without its holder the logic can do nothing: the harness ended with
@@ -109,8 +113,13 @@ type Hello = Extract<ToLogic, { type: "hello" }>;
 function makeLink(
   hello: Hello,
   socket: number | null,
-  send: (message: FromLogic) => void,
+  sendAlways: (message: FromLogic) => void,
 ) {
+  /** Set once the logic left: it says nothing more to the holder. */
+  let left = false;
+  const send = (message: FromLogic) => {
+    if (!left) sendAlways(message);
+  };
   let current: Feed | null = null;
   let detached = () => {};
   let held: HolderLink["held"] = null;
@@ -140,11 +149,15 @@ function makeLink(
         detached = resolve;
       });
       send({ type: "detach" });
+      left = true;
       return answered;
     },
   };
   return {
     link,
+    quiet() {
+      left = true;
+    },
     deliver(message: ToLogic) {
       if (message.type === "out") current?.out(message.line, message.at);
       else if (message.type === "err") current?.err(message.line);
