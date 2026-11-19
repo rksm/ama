@@ -327,29 +327,29 @@ Several meta agents work side by side. The apply's lock puts their commits in an
 
 The first version changes storm only. agent-1 and tuxedo get ~main~ through the Nix package, as today. Their runners keep today's shape until a deploy brings them the holder. [[*Phase L6: other machines]] brings a commit to them. The dashboard then sends the snapshot over the SSH prefix that it already has, and each machine's pointer follows.
 
-* Steps [7/26]
+* Steps [9/26]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
 
 Phase L0 comes first. Then the phases run in the order of their numbers, since Robert set that order. Each step has the lines "Needs", "Who", and "Result", and its boxes. "Features" names what it delivers.
 
-** Phase L0: before the live work [4/6]
+** Phase L0: before the live work [6/6]
 
-*** DOING L0.1 The last commits from herdr-dashboard [2/3]
+*** DONE L0.1 The last commits from herdr-dashboard [3/3]
 - Needs: nothing
 - Who: Claude (the orchestrator), 2026-11-19, the first two boxes; Claude worker cl-herdr-gone, 2026-11-19, the third
-- Result:
+- Result: 626d205, merged with dd84990. ~herdr-dashboard~ had no commit left on 2026-11-19, so the last synced one stays fda2d8a. The sync's recipe and its rules are gone.
 - [X] Run ~just herdr-dashboard-news~, and ask Robert which of the listed commits he still wants. The list was empty on 2026-11-19, so there was nothing to ask.
 - [X] Take them, check them, and set the marker a last time. Nothing came over. The last synced commit stays fda2d8a.
-- [ ] Take the sync's recipe and its rules out of =justfile=, =AGENTS.md=, and =RUNTIME.org=, and say there that later features of ~herdr-dashboard~ get ported by hand.
+- [X] Take the sync's recipe and its rules out of =justfile=, =AGENTS.md=, and =RUNTIME.org=, and say there that later features of ~herdr-dashboard~ get ported by hand.
 
-*** DOING L0.2 The Herdr code goes [0/2]
+*** DONE L0.2 The Herdr code goes [2/2]
 - Needs: L0.1
 - Who: Claude worker cl-herdr-gone, 2026-11-19, on the branch ~herdr-gone~
-- Result:
-- [ ] Do =RUNTIME.org='s step S7.6.
-- [ ] The import (~ama import-herdr~) still works after it: what it needs of the Herdr client moves into =src/import-herdr/=.
+- Result: The branch ~herdr-gone~, merged with dd84990: see =RUNTIME.org=, S7.6. The import's one read of Herdr, the snapshot and the saved machines, lives in =src/import-herdr/herdr.ts=. A dry run on a copy of storm's old state listed 86 agents, the saved state of 89 agents and workspaces, and 283 closed agents, and wrote nothing. The merged tree passed ~just check~, ~just test~ (855), ~just live~, ~just units~, ~just dashboard-units~, ~just smoke~, ~just keys~ (116), and ~nix flake check~.
+- [X] Do =RUNTIME.org='s step S7.6.
+- [X] The import (~ama import-herdr~) still works after it: what it needs of the Herdr client moves into =src/import-herdr/=.
 
 *** DONE L0.3 Experiment: Codex across an attach [3/3]
 - Needs: nothing
@@ -416,7 +416,7 @@ Phase L0 comes first. Then the phases run in the order of their numbers, since R
 - Who: Claude worker cl-live-base, 2026-11-19, on the branch ~live-base~ (the first and the third box)
 - Result: First and third box: 50004b2, merged with 20e6ccd. The package installs the launcher, and the module sets ~NODE_ENV=production~, ~Restart=on-failure~, the ~ExecStopPost~ script =nix/rollback.sh=, and ~StartLimitIntervalSec=0~. A throwaway unit ran =last-good= after a kill and after a commit that crashes at its start. The switch on storm waits for Robert.
 - [X] =nix/package.nix=: Bun, the launcher, and the package's own build. =nix/module.nix=: the launcher, ~NODE_ENV=production~, ~Restart=on-failure~, and the ~ExecStopPost~ script.
-- [ ] Robert says when storm gets it. One NixOS switch.
+- [ ] Robert says when storm gets it. One NixOS switch. Before it, take the line ~focus-hook~ out of =~/configs/all-my-agents/config.linux.yaml=, which the code without Herdr refuses, and copy =closed.json=, which an older build cannot read back. After it, each open page needs a reload.
 - [X] After a kill of the server and after a commit that crashes at its start, the service runs =last-good=.
 
 *** DOING L1.5 The branches [1/3]
@@ -591,6 +591,7 @@ Not planned in steps yet. It needs the first five phases in real use, and S6.6 o
 
 * Log
 
+- [2026-11-19 Thu] :: Phase L0 is done: the Herdr code is gone, with the import kept, and the sync with ~herdr-dashboard~ ended.
 - [2026-11-19 Thu] :: The base is merged: snapshots, the launcher, the gate, and ~ama live apply~, ~status~, ~undo~, ~log~, and ~merge~. Nothing is deployed: the switch on storm waits for Robert.
 - [2026-11-19 Thu] :: The experiments of phase L0 are done. The holder keeps the runner's socket, a page can evaluate a module and swap its stylesheet under today's CSP, and a new stream comes back after a 502.
 - [2026-11-19 Thu] :: The experiments with Codex and Pi are done: both take a new logic process across an attach (=docs/live/E-codex.org=, =docs/live/E-pi.org=). The runner's design names how.

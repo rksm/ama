@@ -29,7 +29,7 @@ Since 2026-11-19 this is a project of its own, in =~/projects/ai/all-my-agents=.
 
 The project has its own names, service module, and deploy, and it is pushed to the private GitHub repo ~rksm/all-my-agents~. Since 2026-11-19 its dashboard runs on storm, on port 4781 and on the tailnet's port 8443, with no agents yet. agent-1 and tuxedo do not have it. ~herdr-dashboard~ runs on as before, on port 4780, and keeps getting features. [[*This project and herdr-dashboard]] says how its commits come over. [[*Phase 7: a project of its own]] has the steps that make this project stand alone, and the steps of the first deploy and of the move from Herdr.
 
-The next change has a plan of its own, =LIVE.org=: the app takes changes to its code while it runs, and meta agents make them. By Robert's decision of 2026-11-19, the cherry-picks from ~herdr-dashboard~ end and the Herdr code goes (S7.6) before that work starts.
+The next change has a plan of its own, =LIVE.org=: the app takes changes to its code while it runs, and meta agents make them. By Robert's decision of 2026-11-19, the cherry-picks from ~herdr-dashboard~ ended, and the Herdr code went (S7.6), before that work.
 
 These steps wait for Robert:
 
@@ -37,7 +37,7 @@ These steps wait for Robert:
 - S5.3 :: Look at the new Pi questionnaire in =docs/runtime/S5.3/= and install it. Without it, Pi's choice questions do not work for a runner agent.
 - S6.6 :: Say when the build may go to agent-1 for the test with a real second machine. Two dashboards on one session passed on storm.
 - S7.9 :: Say when agent-1 and tuxedo get the deploy. Start agents from the dashboard on storm and use it for a day. Install the page as a Chrome app if you want one, and name its ID. =~/configs/all-my-agents/config.linux.yaml= is in use and not committed.
-- S7.12 :: Say when to move from Herdr. S7.6 no longer waits for it: it is the step L0.2 of =LIVE.org=, after the last cherry-picks (L0.1).
+- S7.12 :: Say when to move from Herdr. The import still works without the Herdr code (=LIVE.org=, L0.2).
 - The skills :: The rewritten skills are on the branch ~ama~ of the skills repo, in =~/projects/ai/skillshare.ama=. They are not pushed and not merged, since the live skills link into that repo's ~main~. S7.9 has the merge.
 - [[*Open points]] :: Each one is a choice of Robert's. The code has a default for each.
 
@@ -779,7 +779,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 
 This project began from the branch ~runtime~ of ~herdr-dashboard~, at that branch's commit 36439c4, with its whole history. ~herdr-dashboard~ stays Robert's dashboard for Herdr and keeps getting features. Until 2026-11-19, Robert took some of them over by cherry-pick. The last commit of ~herdr-dashboard~'s ~main~ that this project took or left out on purpose is fda2d8a. The cherry-picks ended then (=LIVE.org=, L0.1), so a later feature of ~herdr-dashboard~ gets ported by hand, into this project's own code.
 
-* Steps [62/74]
+* Steps [63/74]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -1342,7 +1342,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] The Recently closed page's "R resumes" check runs with an entry of a fake agent.
 - [X] =test/skipped.ts= then lists only checks that a runner agent cannot have, for the cutover to delete.
 
-** Phase 7: a project of its own [8/13]
+** Phase 7: a project of its own [9/13]
 
 *** DONE S7.1 Port what main added [2/2]
 - Needs: phases 2 to 6
@@ -1389,15 +1389,15 @@ This phase runs with the fake harness, so it needs no adapter.
 
 The plan of 2026-11-18 had three more boxes here. The start no longer moves Robert's config folder and the old dashboard's state folder: ~herdr-dashboard~ keeps its folders, and the import copies what this project needs (S7.11). The view's field names moved to S7.6. The GitHub repo is a new one (S7.10).
 
-*** TODO S7.6 Delete the Herdr code [0/5]
+*** DONE S7.6 Delete the Herdr code [5/5]
 - Needs: S7.5, and the last cherry-picks (=LIVE.org=, L0.1). The import must still work afterward (=LIVE.org=, L0.2).
-- Who:
-- Result:
-- [ ] A mechanical commit gives the view's fields the record's names inside the code. The JSON of the HTTP API keeps its names.
-- [ ] =src/herdr/=, =src/server/live.ts=, =src/server/screen.ts=, the key sequences of =rewind.ts=, =answer.ts=, and =models.ts=, the paste flow of =prompt.ts=, the screen fixtures, and =test/session.ts=.
-- [ ] The terminal view, the keys field, and Focus, with their keys and their lines in =config.yaml=. ~agent-commands~.
-- [ ] The readers of Claude's attached session and of dialogs on the screen.
-- [ ] ~just check~, ~just test~, ~just smoke~, ~just keys~, and ~nix flake check~ pass.
+- Who: Claude worker cl-herdr-gone, 2026-11-19
+- Result: The branch ~herdr-gone~, merged with dd84990: 14 commits that take out about 14,500 lines. a77b2d4 is the rename: the view's agent is ~RecordView~, with ~id~, ~workspaceId~, ~harness~, ~status~, ~conversation~, and ~seq~. =/api/agents=, =/api/closed=, the refresh's body, and the CLI keep their JSON names. =/api/state= and =/api/events= follow the code, since only the pages read them, so an open page needs a reload after the deploy. =closed.json= loads entries under the old names and saves under the new ones, which an older build drops. ~focus-hook~ and ~agent-commands~ are unknown keys now. A review by a Claude worker, checked by Codex, ran two rounds. Left as they are: the store's paths for an agent without a runner, the rewind's Herdr-era rule for the text of a stopped turn, and the summary prompts' words "Herdr state" and "Terminal title".
+- [X] A mechanical commit gives the view's fields the record's names inside the code. The JSON of the HTTP API keeps its names.
+- [X] =src/herdr/=, =src/server/live.ts=, =src/server/screen.ts=, the key sequences of =rewind.ts=, =answer.ts=, and =models.ts=, the paste flow of =prompt.ts=, the screen fixtures, and =test/session.ts=.
+- [X] The terminal view, the keys field, and Focus, with their keys and their lines in =config.yaml=. ~agent-commands~.
+- [X] The readers of Claude's attached session and of dialogs on the screen.
+- [X] ~just check~, ~just test~, ~just smoke~, ~just keys~, and ~nix flake check~ pass.
 
 *** TODO S7.7 One spec [0/3]
 - Needs: S7.6
@@ -1499,7 +1499,7 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 - A headless Claude may behave unlike the terminal's :: E1, E2, E3, and E9 found the questions, the permissions, the settings, the hooks, the transcripts, and the switches to work as the design needs. Commands that only the terminal has stay out, and Robert's own hooks next to the runner's requests are not checked.
 - A resume after a death may repeat a side effect :: Codex and Pi may run a cut-off tool call again, and Claude too when the death came in the call's first 0.1 s (E4). The record names the call, and the page says so (S6.9). Nothing stops the model from running it again.
 - A runner per agent costs memory :: Forty runners need about 0.8 GB, about a tenth of what their Claudes need (E8). Nobody measured a runner over a long, busy conversation.
-- ~herdr-dashboard~ keeps changing :: Each cherry-pick can conflict, and the old backend there keeps growing. The rules in [[*This project and herdr-dashboard]] limit this. A cutover that takes months makes S7.1 large.
+- ~herdr-dashboard~ keeps changing :: The cherry-picks ended at fda2d8a on 2026-11-19, and the two projects no longer share their backend code. A later feature of ~herdr-dashboard~ gets ported by hand.
 - The protocols change :: An SDK update or a Codex release can change a message. The adapters' fixtures and the matrix's version table catch it, as the screen fixtures do today. A message changes less often than a screen.
 - Codex's experimental API :: The question tool needs it, and OpenAI can change it without notice. The adapter uses nothing else from it.
 - Pi's limits :: Pi's own questionnaire needs the terminal until S5.3 changes it. Pi tells the client nothing when a dialog goes away, so a request can stay on the page a moment too long.
@@ -1527,6 +1527,7 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 
 * Log
 
+- [2026-11-19 Thu] :: The Herdr code is gone (S7.6): the client, the screen readers, the key sequences, the terminal view, the keys field, and Focus. The import keeps its own read of a Herdr session.
 - [2026-11-19 Thu] :: Robert asked for an app that takes code changes while it runs, with meta agents that make them. The plan is =LIVE.org=. The cherry-picks from ~herdr-dashboard~ end before that work.
 - [2026-11-19 Thu] :: The first real use found that a new agent's page lacked its model and its context until the first prompt. The Claude and Codex adapters now report them at the start (S7.13).
 - [2026-11-19 Thu] :: The first deploy: storm runs the dashboard at 6fb8c9d, next to ~herdr-dashboard~. agent-1 and tuxedo wait for Robert's word.
