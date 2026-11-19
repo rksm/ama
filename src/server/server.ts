@@ -9,6 +9,7 @@ import { readModel } from "../conversation/model.ts";
 import * as transcripts from "../conversation/read.ts";
 import { listSubagents } from "../conversation/subagents.ts";
 import * as herdr from "../herdr/client.ts";
+import { runningCode } from "../live/code.ts";
 import closedPage from "../page/closed.html";
 import conversationPage from "../page/conversation.html";
 import page from "../page/index.html";
@@ -361,7 +362,9 @@ export function serve(options: ServeOptions): Server<undefined> {
         headers: { "content-type": "image/svg+xml" },
       }),
       "/api/state": (req, server) =>
-        checkHost(req, server.port, tailnet) ?? Response.json(store.state()),
+        checkHost(req, server.port, tailnet) ??
+        // The code that this server runs, for ama live.
+        Response.json({ ...store.state(), code: runningCode }),
       "/api/agents": (req, server) =>
         checkHost(req, server.port, tailnet) ?? listAgents(req, store),
       "/api/events": (req, server) =>

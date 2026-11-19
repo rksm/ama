@@ -1,0 +1,188 @@
+// The live code (LIVE.org, "The live commit, the snapshots, and the apply").
+// The folder code/ under the state folder holds a snapshot of each commit
+// that went live, and two links that name a commit by its snapshot's folder:
+// current, which the launcher ama runs (nix/launcher.sh), and last-good, the
+// last commit that passed its health check. After a failed run of the
+// service, nix/rollback.sh turns current back to last-good.
+
+import { existsSync, readFileSync, readlinkSync } from "node:fs";
+import { mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { type Env, stateDir } from "../runner/paths.ts";
+
+export type Pointer = "current" | "last-good";
+
+/** The file in a snapshot that names its commit. */
+const COMMIT_FILE = "commit";
+
+/** What git archive puts into a snapshot: what the code reads when it runs. */
+const SNAPSHOT_PATHS = ["src", "package.json", "tsconfig.json"];
+
+export function codeDir(env: Env): string {
+  return join(stateDir(env), "code");
+}
+
+/** The commit that the pointer names, or null when it is not there. */
+export function readPointer(env: Env, pointer: Pointer): string | null {
+  try {
+    return readlinkSync(join(codeDir(env), pointer));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Moves the pointer to the commit with one rename, so that the launcher reads
+ * the old commit or the new one. Null removes it.
+ */
+export async function movePointer(
+  env: Env,
+  pointer: Pointer,
+  commit: string | null,
+): Promise<void> {
+  const file = join(codeDir(env), pointer);
+  if (commit === null) {
+    await rm(file, { force: true });
+    return;
+  }
+  const next = `${file}.${process.pid}.new`;
+  await rm(next, { force: true });
+  await symlink(commit, next);
+  await rename(next, file);
+}
+
+/**
+ * The code that this process runs: the commit of its snapshot, or else the
+ * executable's path, which names a package's build by its store path.
+ */
+export const runningCode: string = (() => {
+  try {
+    const file = new URL(`../../${COMMIT_FILE}`, import.meta.url);
+    return readFileSync(file, "utf8").trim();
+  } catch {
+    return process.execPath;
+  }
+})();
+
+/**
+ * Makes the snapshot code/<commit>/ of the repo's commit, unless it is there:
+ * the commit's source, a file that names the commit, and a link to the
+ * node_modules of its bun.lock. A snapshot appears with one rename, so the
+ * launcher never runs half of one.
+ */
+export async function snapshot(
+  repo: string,
+  commit: string,
+  env: Env,
+): Promise<string> {
+  const dir = join(codeDir(env), commit);
+  if (existsSync(dir)) return dir;
+  const modules = await installModules(repo, commit, env);
+  const next = `${dir}.${process.pid}.new`;
+  await rm(next, { recursive: true, force: true });
+  await mkdir(next, { recursive: true });
+  const archive = ["git", "archive", commit, ...SNAPSHOT_PATHS];
+  const tarball = await tryRun(archive, repo, env);
+  if (tarball.code !== 0) throw new Error(failure(archive, tarball));
+  await run(["tar", "-x", "-C", next], repo, env, tarball.bytes);
+  await writeFile(join(next, COMMIT_FILE), `${commit}\n`);
+  await symlink(
+    join("..", "modules", modules, "node_modules"),
+    join(next, "node_modules"),
+  );
+  await rename(next, dir);
+  return dir;
+}
+
+/**
+ * Installs the runtime dependencies of the commit's bun.lock into
+ * code/modules/<hash of bun.lock>/, once per lock, and returns the hash.
+ */
+async function installModules(
+  repo: string,
+  commit: string,
+  env: Env,
+): Promise<string> {
+  const hash = (
+    await git(repo, ["rev-parse", `${commit}:bun.lock`], env)
+  ).trim();
+  const dir = join(codeDir(env), "modules", hash);
+  if (existsSync(dir)) return hash;
+  const next = `${dir}.${process.pid}.new`;
+  await rm(next, { recursive: true, force: true });
+  await mkdir(next, { recursive: true });
+  for (const file of ["package.json", "bun.lock"]) {
+    await writeFile(
+      join(next, file),
+      await git(repo, ["show", `${commit}:${file}`], env),
+    );
+  }
+  // The flags of nix/package.nix: what the code needs to run, and no more.
+  await run(
+    [
+      process.execPath,
+      "install",
+      "--frozen-lockfile",
+      "--production",
+      "--ignore-scripts",
+      "--omit",
+      "optional",
+      "--no-progress",
+    ],
+    next,
+    env,
+  );
+  await rename(next, dir);
+  return hash;
+}
+
+/** Runs git in the repo and returns its output. A failure throws with git's message. */
+export function git(repo: string, args: string[], env: Env): Promise<string> {
+  return run(["git", ...args], repo, env);
+}
+
+/** Runs a command in `cwd` and returns its output. A failure throws with its output. */
+export async function run(
+  command: string[],
+  cwd: string,
+  env: Env,
+  stdin?: Uint8Array,
+): Promise<string> {
+  const result = await tryRun(command, cwd, env, stdin);
+  if (result.code !== 0) throw new Error(failure(command, result));
+  return result.stdout;
+}
+
+function failure(
+  command: string[],
+  result: { stdout: string; stderr: string },
+): string {
+  return `${command.join(" ")} failed: ${(result.stderr || result.stdout).trim()}`;
+}
+
+/** Runs a command in `cwd`, whatever its exit code. */
+export async function tryRun(
+  command: string[],
+  cwd: string,
+  env: Env,
+  stdin?: Uint8Array,
+): Promise<{
+  code: number;
+  stdout: string;
+  stderr: string;
+  bytes: Uint8Array;
+}> {
+  const child = Bun.spawn(command, {
+    cwd,
+    env: env as Record<string, string>,
+    stdin: stdin ?? "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [bytes, stderr, code] = await Promise.all([
+    new Response(child.stdout).bytes(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  return { code, stdout: new TextDecoder().decode(bytes), stderr, bytes };
+}

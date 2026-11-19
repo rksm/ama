@@ -15,6 +15,7 @@ import {
   offersChat,
   type Question,
 } from "../conversation/question.ts";
+import { runningCode } from "../live/code.ts";
 import type { Answer as QuestionAnswer } from "../server/answer.ts";
 import type {
   Adapter,
@@ -147,8 +148,8 @@ export async function startRunner(
   const resume = old ? await readResume(dir) : null;
   const run = {
     pid: process.pid,
-    // The executable's store path names the code that this runner keeps.
-    version: process.execPath,
+    // The commit, or the store path, of the code that this runner keeps.
+    version: runningCode,
     startedAt: Date.now(),
     bootId: bootId(env),
   };
