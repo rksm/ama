@@ -582,6 +582,11 @@ export const EDITING = {
       label: "Move to the end of the text",
       keys: ["M->"],
     },
+    {
+      name: "open-line",
+      label: "Insert a line break and keep the cursor in place",
+      keys: ["C-o"],
+    },
     { name: "delete-char", label: "Delete the next character", keys: ["C-d"] },
     { name: "kill-line", label: "Kill to the end of the line", keys: ["C-k"] },
     { name: "kill-word", label: "Kill to the end of the word", keys: ["M-d"] },

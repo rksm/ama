@@ -1856,6 +1856,9 @@ test("e opens the selected prompt in the block editor, the prompt box's own edit
   const before = await js<string>(`${editor}.value`);
   await press("C-j");
   expect(await js<string>(`${editor}.value`)).toBe(`${before}\n`);
+  await press("C-o");
+  expect(await js<string>(`${editor}.value`)).toBe(`${before}\n\n`);
+  expect(await js<number>(`${editor}.selectionStart`)).toBe(before.length + 1);
   // C-g opens the block's text in $EDITOR, and its answer comes back into
   // the block editor. A stand-in answers for the editor.
   await js(`(() => {

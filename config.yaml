@@ -423,6 +423,7 @@ keys:
     backward-paragraph: [C-↑]
     beginning-of-buffer: [M-<]
     end-of-buffer: [M->]
+    open-line: [C-o]
     delete-char: [C-d]
     kill-line: [C-k]
     kill-word: [M-d]

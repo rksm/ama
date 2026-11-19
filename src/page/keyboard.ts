@@ -1611,6 +1611,14 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
   }),
   "beginning-of-buffer": onMove(() => 0),
   "end-of-buffer": onMove((at) => at.value.length),
+  "open-line": () => {
+    const field = document.activeElement;
+    if (!(field instanceof HTMLTextAreaElement) || field.readOnly) return PASS;
+    const point = pointOf(field);
+    field.setSelectionRange(point, point);
+    document.execCommand("insertText", false, "\n");
+    field.setSelectionRange(point, point);
+  },
   // With selected text, it deletes that, as the Delete key does.
   "delete-char": onCursor(() => document.execCommand("forwardDelete")),
   // At the end of a line, it kills the line break.
