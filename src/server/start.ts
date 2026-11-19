@@ -1,7 +1,6 @@
-// The Start dialog's routes for a machine of runners: they start an agent
-// with `ama agent start` through the machine's client (machine.ts), in place
-// of the Herdr calls of handleStartRequest in actions.ts, which documents
-// the routes. RUNTIME.org, "Profiles and the environment", is the design.
+// The Start dialog's routes: they start an agent with `ama agent start`
+// through the machine's client (machine.ts). RUNTIME.org, "Profiles and the
+// environment", is the design.
 //
 // - POST /api/workspaces/<machine>/<workspace>/agents {profile, id, folder,
 //   tabLabel, labels}: in the workspace
@@ -27,11 +26,7 @@ import { errorResponse } from "./checks.ts";
 import { type MachineClient, message } from "./machine.ts";
 import { lineKey, type Store } from "./state.ts";
 
-/**
- * Answers a start on a machine of runners, or returns null for a machine
- * without a client, which the Herdr route handles. The caller has checked
- * the request.
- */
+/** Answers a start. The caller has checked the request. */
 export async function startRoute(
   req: Request,
   server: { timeout(req: Request, seconds: number): void },
@@ -40,10 +35,10 @@ export async function startRoute(
   targets: Target[],
   machines: Map<string, MachineClient>,
   save: () => void,
-): Promise<Response | null> {
+): Promise<Response> {
   const target = findMachine(targets, path.machine);
   const machine = target && machines.get(target.id);
-  if (!target || !machine) return null;
+  if (!target || !machine) return errorResponse(404, "no such machine");
   const body = await req.json().catch(() => undefined);
   const { profiles, agentModels } = store.getConfig();
   const name = body?.profile;

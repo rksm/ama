@@ -229,7 +229,7 @@ async function started(
 }
 
 /** Whether the store lists an agent in the pane within `ms`. */
-export function listed(
+function listed(
   store: Store,
   targetId: string,
   pane: string,

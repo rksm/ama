@@ -14,7 +14,6 @@ import { MESSAGE_LINES as CODEX_LINES, codexItems } from "./codex.ts";
 import { clip, type Entry, type Item, largeItem } from "./entries.ts";
 import { MESSAGE_LINES as GROK_LINES, grokItems } from "./grok.ts";
 import { activeBranch, piItems } from "./pi.ts";
-import { type PendingQuestion, pendingQuestion } from "./question.ts";
 import {
   type BackgroundTask,
   foldTasks,
@@ -725,29 +724,6 @@ export async function promptsWith(
       );
     return imageLine ? [] : [{ at: hit.at, text: null }];
   });
-}
-
-/**
- * The choice question that the agent waits on, from the end of its
- * transcript, or null. While the agent waits, only bookkeeping lines follow
- * the question's call, so the last LINE_BYTES hold it.
- */
-export async function readQuestion(
-  agent: Agent,
-  ssh: Ssh,
-  signal?: AbortSignal,
-): Promise<PendingQuestion | null> {
-  const file = transcript(agent);
-  const format = agent.agent_session?.agent;
-  if (!file || !format) return null;
-  const text = await runScript(
-    `${file.find}\ntail -c ${LINE_BYTES} "$f"`,
-    ssh,
-    signal,
-  );
-  return text === null
-    ? null
-    : pendingQuestion(format, parseLines(text, format));
 }
 
 /**

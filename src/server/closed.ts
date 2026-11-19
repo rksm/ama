@@ -35,19 +35,11 @@ import {
   sessionJson,
   webLinks,
 } from "../view/view.ts";
-import {
-  type ActionClient,
-  callHerdr,
-  findFolder,
-  modelArgs,
-  startAgent,
-} from "./actions.ts";
 import { checkAction, errorResponse } from "./checks.ts";
-import type { Config } from "./config.ts";
 import { type ConversationReader, serveTranscript } from "./conversation.ts";
 import type { MachineClient } from "./machine.ts";
 import { type Refresher, SummariesOff } from "./refresh.ts";
-import { continueClosed, listed, reopenRunner } from "./resume.ts";
+import { continueClosed, reopenRunner } from "./resume.ts";
 import { isManualStatus, isStoredSummary, isTime, loadJson } from "./saved.ts";
 import type { ManualStatus, Store, StoredSummary } from "./state.ts";
 
@@ -302,42 +294,13 @@ function isClosedEntry(value: unknown): value is ClosedEntry {
 // ---------------------------------------------------------------------------
 // Resuming, and the transcript check
 
-/**
- * What each program takes after its name to resume a session, and to fork
- * it: to copy it into a new session that the program then runs.
- */
-const SESSION_ARGS = new Map<
-  string,
-  Record<"resume" | "fork", (id: string) => string>
->([
-  [
-    "claude",
-    {
-      resume: (id) => `--resume ${id}`,
-      fork: (id) => `--resume ${id} --fork-session`,
-    },
-  ],
-  ["codex", { resume: (id) => `resume ${id}`, fork: (id) => `fork ${id}` }],
-  ["pi", { resume: (id) => `--session ${id}`, fork: (id) => `--fork ${id}` }],
-  [
-    "grok",
-    {
-      resume: (id) => `--resume ${id}`,
-      fork: (id) => `--resume ${id} --fork-session`,
-    },
-  ],
+/** What each program takes after its name to resume a session. */
+const RESUME_ARGS = new Map<string, (id: string) => string>([
+  ["claude", (id) => `--resume ${id}`],
+  ["codex", (id) => `resume ${id}`],
+  ["pi", (id) => `--session ${id}`],
+  ["grok", (id) => `--resume ${id}`],
 ]);
-
-/** The program and its arguments for the agent's session, or null for an agent without a session or of another program. */
-function sessionArgs(
-  herdr: HerdrAgent,
-  how: "resume" | "fork",
-): { agent: string; args: string } | null {
-  const session = herdr.agent_session;
-  const args = session && SESSION_ARGS.get(session.agent);
-  if (!session || !args) return null;
-  return { agent: session.agent, args: args[how](shellQuote(session.value)) };
-}
 
 /**
  * A shell command that changes to the agent's directory and resumes its
@@ -345,11 +308,12 @@ function sessionArgs(
  * profile, where its conversation lives, as the terminal hand-off needs.
  */
 export function resumeCommand(herdr: HerdrAgent): string | null {
-  const resume = sessionArgs(herdr, "resume");
-  if (!resume) return null;
+  const session = herdr.agent_session;
+  const args = session && RESUME_ARGS.get(session.agent);
+  if (!session || !args) return null;
   const configDir = herdr.runner && runnerConfigDir(herdr);
-  const variable = CONFIG_VARIABLES[resume.agent];
-  const command = `${configDir && variable ? `${variable}=${shellQuote(configDir)} ` : ""}${resume.agent} ${resume.args}`;
+  const variable = CONFIG_VARIABLES[session.agent];
+  const command = `${configDir && variable ? `${variable}=${shellQuote(configDir)} ` : ""}${session.agent} ${args(shellQuote(session.value))}`;
   return herdr.cwd ? `cd ${shellQuote(herdr.cwd)} && ${command}` : command;
 }
 
@@ -360,84 +324,10 @@ function runnerConfigDir(herdr: HerdrAgent): string {
 }
 
 /**
- * The line that resumes or forks the agent's session, typed into a new
- * shell in the agent's directory: config.yaml's agent-commands line for its
- * program, so Robert's own flags apply, with the session arguments. Null
- * without a directory, or for a program that agent-commands lacks, such as
- * grok. The start adds sessionModelArgs.
- */
-export function sessionLine(
-  herdr: HerdrAgent,
-  commands: Config["agentCommands"],
-  how: "resume" | "fork",
-): string | null {
-  const session = sessionArgs(herdr, how);
-  if (!session || !herdr.cwd || !Object.hasOwn(commands, session.agent))
-    return null;
-  return `${commands[session.agent as keyof typeof commands]} ${session.args}`;
-}
-
-/**
- * The arguments that make a resume or a fork go on with the model and the
- * effort that the session's transcript names last, to go at the end of
- * sessionLine. Without them, Claude Code takes its default effort and not
- * always the session's last model, and Codex takes its default model and
- * effort. Pi restores both by itself, for the branch that it opens, so its
- * line gets none. config.yaml's agent-models are for new agents only.
- *
- * lessismore: the model goes in as the transcript names it. Claude Code's
- * transcript leaves out the "[1m]" of a model such as claude-fable-5-1[1m],
- * so such a session goes on without it. Revisit when Robert runs one.
- */
-export async function sessionModelArgs(
-  herdr: HerdrAgent,
-  ssh: Target["ssh"],
-  reader: Pick<ConversationReader, "readModel">,
-): Promise<string> {
-  const agent = herdr.agent_session?.agent;
-  if (agent !== "claude" && agent !== "codex") return "";
-  return modelArgs(agent, await reader.readModel(herdr, ssh));
-}
-
-/** How long a start waits for Herdr to list the agent that it started. */
-const LISTED_WAIT_MS = 30_000;
-
-/**
- * Starts an agent with startAgent, and waits until Herdr lists it, so that
- * its conversation page finds it. Answers where it runs, with the page's
- * path as `conversation`.
- */
-export async function startListed(
-  client: ActionClient,
-  store: Store,
-  target: Target,
-  where: Parameters<typeof startAgent>[2],
-  cwd: string,
-  tabLabel: string | null,
-  line: string,
-): Promise<{ workspace: string; pane: string; conversation: string }> {
-  const started = await startAgent(client, target, where, cwd, tabLabel, line);
-  if (!(await listed(store, target.id, started.pane, LISTED_WAIT_MS))) {
-    throw new Error(
-      `the line runs in pane ${started.pane} on ${target.label}, but Herdr listed no agent there within ${LISTED_WAIT_MS / 1000} s`,
-    );
-  }
-  return {
-    ...started,
-    conversation: `/agents/${encodeURIComponent(target.label)}/${encodeURIComponent(started.pane)}`,
-  };
-}
-
-/**
- * POST /api/closed/<id>/resume: starts the closed agent again, in its
- * directory, with sessionLine and sessionModelArgs. It goes into a new tab
- * of the tab's old name, in the first workspace of the old name on its
- * machine, or in a new workspace of that name at the end of Herdr's sidebar.
- * The answer waits until Herdr lists the new agent, so that its conversation
- * page finds it: {workspace, pane, conversation}, with the page's path. The
- * entry stays; it leaves the list once Herdr reports the session again
- * (reopened). On a machine of runners, resume.ts resumes the agent, and
- * the watch drops the entry. The caller has checked the request.
+ * POST /api/closed/<id>/resume: starts the closed agent again. A runner's
+ * agent resumes with its ID, and the watch drops the entry. An agent from
+ * before the cutover starts as a new agent on its conversation (resume.ts).
+ * The caller has checked the request.
  */
 export async function resumeClosed(
   req: Request,
@@ -446,7 +336,6 @@ export async function resumeClosed(
   closed: ClosedList,
   store: Store,
   targets: Target[],
-  client: ActionClient,
   reader: Pick<ConversationReader, "readModel">,
   machines: Map<string, MachineClient>,
   save: () => void,
@@ -457,44 +346,12 @@ export async function resumeClosed(
   if (!target)
     return errorResponse(404, `the dashboard no longer lists ${entry.machine}`);
   const machine = machines.get(target.id);
-  if (machine) {
-    // ama agent start waits for direnv and the harness.
-    server.timeout(req, 0);
-    return entry.herdr.runner
-      ? reopenRunner("resume", entry.herdr, target, machine, store, save)
-      : continueClosed(entry, target, machine, store, reader);
-  }
-  const { herdr, workspaceLabel, tabLabel } = entry;
-  const line = sessionLine(herdr, store.getConfig().agentCommands, "resume");
-  if (!line || !herdr.cwd)
-    return errorResponse(409, "the dashboard cannot resume this agent");
-  let cwd: string | null;
-  try {
-    cwd = await findFolder(target, herdr.cwd);
-  } catch (err) {
-    return errorResponse(502, errorMessage(err));
-  }
-  if (cwd === null)
-    return errorResponse(409, `${target.label} has no folder ${herdr.cwd}`);
+  if (!machine) return errorResponse(502, "the machine has no client");
+  // ama agent start waits for direnv and the harness.
   server.timeout(req, 0);
-  return callHerdr(async () => {
-    const { workspaces } = await client.snapshot(target);
-    const workspace =
-      workspaceLabel === null
-        ? undefined
-        : workspaces.find((w) => w.label === workspaceLabel);
-    return startListed(
-      client,
-      store,
-      target,
-      workspace
-        ? { workspace: workspace.workspace_id }
-        : { after: null, label: workspaceLabel },
-      cwd,
-      tabLabel,
-      line + (await sessionModelArgs(herdr, target.ssh, reader)),
-    );
-  });
+  return entry.herdr.runner
+    ? reopenRunner("resume", entry.herdr, target, machine, store, save)
+    : continueClosed(entry, target, machine, store, reader);
 }
 
 /**
@@ -768,13 +625,11 @@ async function entriesJson(
       resumable:
         !gone &&
         target !== undefined &&
-        (machines.has(target.id)
-          ? herdr.runner !== undefined ||
-            (HARNESSES as readonly string[]).includes(
-              herdr.agent_session?.agent ?? "",
-            )
-          : sessionLine(herdr, store.getConfig().agentCommands, "resume") !==
-            null),
+        machines.has(target.id) &&
+        (herdr.runner !== undefined ||
+          (HARNESSES as readonly string[]).includes(
+            herdr.agent_session?.agent ?? "",
+          )),
       log:
         herdr.runner && target && machines.has(target.id)
           ? `/api/closed/${encodeURIComponent(e.id)}/log`

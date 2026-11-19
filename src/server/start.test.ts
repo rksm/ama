@@ -171,8 +171,8 @@ test("a start checks its profile, its IDs, and its folder", async () => {
     404,
   );
   expect(runs).toEqual([]);
-  // A machine without a client goes to the Herdr route.
-  const herdr = await startRoute(
+  // A machine without a client starts nothing.
+  const none = await startRoute(
     new Request("http://127.0.0.1/", { method: "POST", body: "{}" }),
     server,
     { machine: "box" },
@@ -181,7 +181,7 @@ test("a start checks its profile, its IDs, and its folder", async () => {
     new Map(),
     () => {},
   );
-  expect(herdr).toBeNull();
+  expect(none.status).toBe(404);
 });
 
 test("the pages get the profiles without the values of their environment", () => {

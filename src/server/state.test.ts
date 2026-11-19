@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import type { PendingQuestion } from "../conversation/question.ts";
 import type { HerdrAgent } from "../herdr/client.ts";
 import { ClosedList } from "./closed.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
@@ -493,60 +492,6 @@ test("transcript activity moves last activity forward and marks the summary outd
   store.addActivity("local", other, 9_000);
   expect(store.agent("local", "w1:p1")?.lastActivity).toBe(3_000);
   expect(changes).toHaveLength(1);
-});
-
-test("a blocked agent's question holds until its status changes", () => {
-  const { store, changes } = storeWithLog();
-  const blocked = agent("w1:p1", {
-    agent_status: "blocked",
-    state_change_seq: 2,
-  });
-  store.applyAgents("local", [blocked]);
-  const question: PendingQuestion = {
-    agent: "claude",
-    callId: "toolu_1",
-    tool: "AskUserQuestion",
-    questions: [
-      {
-        id: "Ship it?",
-        header: "Ship",
-        question: "Ship it?",
-        options: [{ label: "Yes", description: "", preview: "" }],
-        multiSelect: false,
-        other: true,
-      },
-    ],
-  };
-  changes.length = 0;
-
-  store.setQuestion("local", blocked, question);
-  expect(store.agent("local", "w1:p1")?.question).toEqual(question);
-  expect(changes).toHaveLength(1);
-  // A poll at the same status count keeps it.
-  store.applyAgents("local", [{ ...blocked, terminal_title_stripped: "x" }]);
-  expect(store.agent("local", "w1:p1")?.question).toEqual(question);
-
-  // Blocked again at a new status count: the old question goes at once, and
-  // a read that started before the change sets nothing.
-  const again = { ...blocked, state_change_seq: 3 };
-  store.applyAgents("local", [again]);
-  expect(store.agent("local", "w1:p1")?.question).toBeNull();
-  store.setQuestion("local", blocked, question);
-  expect(store.agent("local", "w1:p1")?.question).toBeNull();
-
-  // A question that holds ends when the agent works again.
-  store.setQuestion("local", again, question);
-  store.applyAgents("local", [
-    { ...again, agent_status: "working", state_change_seq: 4 },
-  ]);
-  expect(store.agent("local", "w1:p1")?.question).toBeNull();
-  // An agent that is not blocked takes none.
-  store.setQuestion(
-    "local",
-    agent("w1:p1", { agent_status: "working", state_change_seq: 4 }),
-    question,
-  );
-  expect(store.agent("local", "w1:p1")?.question).toBeNull();
 });
 
 test("progress, errors, and lines reach the views and the SSE stream", () => {

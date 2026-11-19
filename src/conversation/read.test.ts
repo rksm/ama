@@ -20,7 +20,6 @@ import {
   olderPage,
   piContextWindow,
   promptsWith,
-  readQuestion,
   summaryItems as readSummaryItems,
   readsTranscript,
   readTaskOutput,
@@ -103,26 +102,6 @@ test("the newest page drops the cut first line and leaves out a partial last lin
   expect(page?.before).toBe(offsets[first] ?? -1);
   expect(page?.entries.map((e) => e.at)).toEqual(offsets.slice(first));
   expect(text(page?.entries.at(-1))).toStartWith("prompt 2999 ");
-});
-
-test("the question read finds the waiting question at the end of a long transcript", async () => {
-  // The Pi fixture's waiting call and the extension's line after it.
-  const [, , call = "", state = ""] = readFileSync(
-    join(import.meta.dir, "fixtures", "pi", "question.jsonl"),
-    "utf8",
-  ).split("\n");
-  const prompts = Array.from({ length: 3000 }, (_, i) =>
-    piLine(i, `prompt ${i} ${"x".repeat(400)}`),
-  );
-  const { path } = await transcript("question.jsonl", [
-    ...prompts,
-    call,
-    state,
-  ]);
-  const question = await readQuestion(pi(path), machine);
-  expect(question?.callId).toBe("toolu_demo_ask");
-  expect(question?.questions.map((q) => q.id)).toEqual(["scope", "due"]);
-  expect(await readQuestion(pi(join(home, "none.jsonl")), machine)).toBeNull();
 });
 
 test("older pages reach the file's start", async () => {

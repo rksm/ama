@@ -5,8 +5,7 @@
 // the protocol as Codex 0.169.1 speaks it.
 
 import { join, resolve } from "node:path";
-import type { Question } from "../conversation/question.ts";
-import type { Answer } from "../server/answer.ts";
+import type { Answer, Question } from "../conversation/question.ts";
 import type {
   Adapter,
   AdapterOptions,

@@ -81,15 +81,6 @@ export interface Silence {
   stateChangeSeq: number;
 }
 
-/**
- * The question that an agent waits on, read while Herdr's state was blocked
- * at the status count `stateChangeSeq`. It holds while both stay.
- */
-interface Asked {
-  stateChangeSeq: number;
-  question: PendingQuestion;
-}
-
 /** The saved part of the store: the summaries file. */
 export interface Saved {
   summaries: Record<string, StoredSummary>;
@@ -315,8 +306,6 @@ export class Store {
   /** By summary key. No entry is empty. */
   private readonly removedLabels: Map<string, string[]>;
   /** By summary key. The activity tracker reads them. */
-  private readonly questions = new Map<string, Asked>();
-  /** By summary key. The activity tracker reads them. */
   private readonly contexts = new Map<string, ContextUse>();
   /** By summary key. The activity tracker reads them. */
   private readonly models = new Map<string, ModelSetting>();
@@ -437,34 +426,6 @@ export class Store {
       upsert: [updated],
       remove: [],
     });
-  }
-
-  /**
-   * Sets the question that a blocked agent waits on, or null for none. A
-   * read that ends after the agent's status changed sets nothing.
-   */
-  setQuestion(
-    targetId: string,
-    agent: HerdrAgent,
-    question: PendingQuestion | null,
-  ): void {
-    const key = summaryKey(targetId, agent);
-    const view = this.entry(targetId).agents.get(agent.pane_id);
-    if (
-      !view ||
-      !sameConversation(targetId, view.herdr, agent) ||
-      view.herdr.state_change_seq !== agent.state_change_seq ||
-      view.herdr.agent_status !== "blocked"
-    ) {
-      return;
-    }
-    if (question) {
-      this.questions.set(key, {
-        stateChangeSeq: agent.state_change_seq,
-        question,
-      });
-    } else this.questions.delete(key);
-    this.rebuild(key);
   }
 
   /**
@@ -1019,15 +980,6 @@ export class Store {
     ) {
       this.silences.delete(key);
     }
-    // A question ends when the agent stops waiting.
-    const asked = this.questions.get(key);
-    if (
-      asked &&
-      (herdr.agent_status !== "blocked" ||
-        herdr.state_change_seq !== asked.stateChangeSeq)
-    ) {
-      this.questions.delete(key);
-    }
     return {
       herdr,
       tabLabel: this.entry(targetId).tabs.get(herdr.tab_id) ?? null,
@@ -1044,7 +996,7 @@ export class Store {
       ...(herdr.runner
         ? runnerUse(herdr, herdr.runner, this.models.get(key))
         : {
-            question: this.questions.get(key)?.question ?? null,
+            question: null,
             context: this.contexts.get(key) ?? null,
             model: this.models.get(key) ?? null,
           }),

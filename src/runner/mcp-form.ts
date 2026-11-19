@@ -8,8 +8,7 @@
 // of strings. The adapters take each harness's own answer, {action,
 // content}, as reply() makes it.
 
-import type { Field, Question } from "../conversation/question.ts";
-import type { Answer } from "../server/answer.ts";
+import type { Answer, Field, Question } from "../conversation/question.ts";
 import { isObject } from "./record.ts";
 
 /** An MCP form as the harnesses pass it on. */

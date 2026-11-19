@@ -6,7 +6,6 @@ import type { Entry } from "../conversation/entries.ts";
 import type { Agent, Follower, Page } from "../conversation/read.ts";
 import type { Subagent } from "../conversation/subagents.ts";
 import type { HerdrAgent, Snapshot, Target } from "../herdr/client.ts";
-import type { ActionClient } from "./actions.ts";
 import { Cleaner } from "./cleanup.ts";
 import { ClosedList } from "./closed.ts";
 import type {
@@ -170,8 +169,7 @@ function setup() {
     store,
     refresher,
     targets: [local, remote],
-    actions: {} as ActionClient,
-    cleaner: new Cleaner(store, {} as ActionClient),
+    cleaner: new Cleaner(store),
     conversations: reader,
     save: () => {},
     closed: new ClosedList([]),

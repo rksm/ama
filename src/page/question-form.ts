@@ -38,12 +38,12 @@
 // stops the turn.
 
 import {
+  type Answer,
   fieldError,
   offersChat,
   type PendingQuestion,
 } from "../conversation/question.ts";
 import type { RequestView } from "../runner/record.ts";
-import type { Answer } from "../server/answer.ts";
 import { esc, fmt } from "./html.ts";
 import * as markdown from "./markdown.ts";
 

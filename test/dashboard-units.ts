@@ -128,9 +128,6 @@ function openDashboard() {
         firstPrompt: null,
         context: null,
       }),
-      readRecent: async () => {
-        throw new Error("a runner's agent has no pane");
-      },
       async classifyCleanup({ agent }) {
         cleanupChecks.push(agent.pane_id);
         return "CLEANUP_DONE";

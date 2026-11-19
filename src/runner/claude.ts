@@ -22,8 +22,7 @@ import {
   type SDKUserMessage,
   type SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
-import { pendingQuestion } from "../conversation/question.ts";
-import type { Answer } from "../server/answer.ts";
+import { type Answer, pendingQuestion } from "../conversation/question.ts";
 import type {
   Adapter,
   AdapterEvent,

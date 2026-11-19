@@ -1,7 +1,6 @@
-// The agent routes of a runner's agent. Each sends one request to the
-// agent's runner through its machine's client (machine.ts), in place of the
-// Herdr calls of actions.ts, prompt.ts, answer.ts, and rewind.ts. RUNTIME.org, "The
-// dashboard server" and "The runner's requests", is the design.
+// The agent routes. Each sends one request to the agent's runner through
+// its machine's client (machine.ts). RUNTIME.org, "The dashboard server"
+// and "The runner's requests", is the design.
 //
 // GET close answers what the Close dialog names. A runner's agent has no
 // tab or workspace that could go with it, so the close takes nothing but the
@@ -16,9 +15,6 @@
 // The model switch sends set with a model and effort from the program's own
 // list (models.ts). GET mode lists the permission modes of the agent's
 // harness, and POST mode sends set with the picked one.
-//
-// A runner's agent has no terminal: the screen, keys, and focus routes
-// answer it with a refusal and call no Herdr.
 //
 // Rewind sends the runner's rewind with the harness's ID of the prompt at
 // the page's byte offset, which the transcript's parsers give. A working
@@ -62,7 +58,6 @@ import {
 import { checkAction, errorResponse } from "./checks.ts";
 import type { Cleaner } from "./cleanup.ts";
 import type { ConversationReader } from "./conversation.ts";
-import { readEdit } from "./edit-block.ts";
 import {
   type MachineClient,
   message,
@@ -96,19 +91,13 @@ const ACTIONS = new Set([
   "fork",
   "model",
   "mode",
+  "cancel-cleanup",
 ]);
 
 /** How long a rewind waits for a working agent to end its turn. */
 const STOP_WAIT_MS = 10_000;
 
-/** The actions of an agent in a terminal of Herdr, which a runner's agent refuses. */
-const TERMINAL_ACTIONS = new Set(["screen", "keys", "focus"]);
-
-/**
- * Answers the route for a runner's agent, or returns null for an action
- * that no runner takes and for an agent of Herdr, which the Herdr routes
- * handle. The caller has checked the request's Host.
- */
+/** Answers the route of an agent's action. The caller has checked the request's Host. */
 export async function runnerRoute(
   req: Request,
   server: { timeout(req: Request, seconds: number): void },
@@ -121,16 +110,11 @@ export async function runnerRoute(
   reader: Pick<ConversationReader, "lineEntries">,
   list: SessionLister,
   ask: ProgramAsker,
-): Promise<Response | null> {
+): Promise<Response> {
+  if (!ACTIONS.has(path.action)) return errorResponse(404, "no such action");
   const found = findAgent(path, store, targets);
   const runner = found?.agent.herdr.runner;
-  if (found && runner && TERMINAL_ACTIONS.has(path.action)) {
-    return errorResponse(
-      409,
-      `a runner's agent has no terminal, so it has no ${path.action === "keys" ? "keys to send" : path.action === "focus" ? "tab to focus" : "screen to read"}`,
-    );
-  }
-  if (!found || !runner || !ACTIONS.has(path.action)) return null;
+  if (!found || !runner) return errorResponse(404, "no such agent");
   if (path.action === "close" && req.method === "GET") {
     const { herdr, summary } = found.agent;
     const plan: ClosePlan = {
@@ -171,6 +155,10 @@ export async function runnerRoute(
   const rejected = checkAction(req);
   if (rejected) return rejected;
   const { pane } = path;
+  if (path.action === "cancel-cleanup") {
+    cleaner.cancel(found.target.id, pane);
+    return Response.json({ ok: true });
+  }
   const call = (request: Record<string, unknown>) =>
     callRunner(machine, pane, request, (reason) =>
       store.offerRestart(found.target.id, found.agent.herdr, reason),
@@ -494,6 +482,29 @@ async function callRunner(
       ? "The request is gone: another dashboard answered it, or the agent took it back."
       : `${answer.message ?? answer.error}`;
   return errorResponse(answer.error === "bad_request" ? 400 : 409, text);
+}
+
+/** The longest text that an edit takes. */
+const MAX_TEXT = 1024 * 1024;
+
+/** The body of POST edit, or why it is no edit. */
+function readEdit(
+  body: unknown,
+): { session: string; at: number; n: number; text: string } | string {
+  const { session, at, n, text } = (body ?? {}) as Record<string, unknown>;
+  if (
+    typeof session !== "string" ||
+    !Number.isSafeInteger(at) ||
+    (at as number) < 0 ||
+    !Number.isSafeInteger(n) ||
+    (n as number) < 0 ||
+    typeof text !== "string" ||
+    !text.trim() ||
+    text.length > MAX_TEXT
+  ) {
+    return `session, at, and n must name an entry, and text must hold up to ${MAX_TEXT} characters`;
+  }
+  return { session, at: at as number, n: n as number, text };
 }
 
 /**

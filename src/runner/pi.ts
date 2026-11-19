@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import type { Answer } from "../server/answer.ts";
+import type { Answer } from "../conversation/question.ts";
 import type {
   Adapter,
   AdapterOptions,

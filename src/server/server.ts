@@ -8,7 +8,7 @@ import { readPromptHistory } from "../conversation/history.ts";
 import { readModel } from "../conversation/model.ts";
 import * as transcripts from "../conversation/read.ts";
 import { listSubagents } from "../conversation/subagents.ts";
-import * as herdr from "../herdr/client.ts";
+import type * as herdr from "../herdr/client.ts";
 import closedPage from "../page/closed.html";
 import conversationPage from "../page/conversation.html";
 import page from "../page/index.html";
@@ -21,13 +21,7 @@ import {
   unknownNames,
   viewJson,
 } from "../view/view.ts";
-import {
-  type ActionClient,
-  handleAgentRequest,
-  handleStartRequest,
-} from "./actions.ts";
 import { trackActivity } from "./activity.ts";
-import { answerQuestion } from "./answer.ts";
 import { startAutoSummaries } from "./auto.ts";
 import {
   checkAction,
@@ -60,7 +54,6 @@ import {
   suggest,
 } from "./copilot.ts";
 import { handleEditRequest } from "./edit.ts";
-import { editConversation } from "./edit-block.ts";
 import {
   checkFiles,
   listFiles,
@@ -68,12 +61,10 @@ import {
   openBlock,
   openFile,
 } from "./files.ts";
-import { forkAgent } from "./fork.ts";
 import { openLink } from "./links.ts";
 import type { MachineClient } from "./machine.ts";
-import { answerModels, switchModel } from "./models.ts";
+import { answerModels } from "./models.ts";
 import { answerCommands, askProgram, type ProgramAsker } from "./programs.ts";
-import { sendPrompt } from "./prompt.ts";
 import { resumeAllRoute } from "./reboot.ts";
 import { followMachine } from "./records.ts";
 import {
@@ -85,12 +76,10 @@ import {
 } from "./refresh.ts";
 import { type ReplyWriter, recommendReply } from "./reply.ts";
 import { runnerRoute } from "./requests.ts";
-import { rewindAgent, stopAgent } from "./rewind.ts";
 import { loadSaved, savedFile, saver } from "./saved.ts";
 import {
   answerSessions,
   listSessions,
-  resumeSession,
   type SessionLister,
 } from "./sessions.ts";
 import {
@@ -188,22 +177,20 @@ export async function startDashboard(options: DashboardOptions) {
   });
   // Listens before the first snapshot too, so it knows each agent's status.
   const stopAuto = startAutoSummaries(store, refresher);
-  // Most action routes still call Herdr, until the steps S3.4 to S3.10 of
-  // RUNTIME.org move them onto these clients (requests.ts).
+  // The agent routes send their requests to the runners through these (requests.ts).
   const machines = new Map(
     targets.map((target) => [
       target.id,
       followMachine(target, store, closed, { retryMs: 1_000 }),
     ]),
   );
-  const cleaner = new Cleaner(store, herdr, options.cleanup, machines);
+  const cleaner = new Cleaner(store, options.cleanup, machines);
   const server = serve({
     port,
     tailnet: options.tailnet,
     store,
     refresher,
     targets,
-    actions: herdr,
     machines,
     cleaner,
     conversations: {
@@ -252,8 +239,6 @@ export interface ServeOptions {
   store: Store;
   refresher: Refresher;
   targets: herdr.Target[];
-  /** The Herdr calls of the agent actions. */
-  actions: ActionClient;
   /** The machine clients by target ID, for the requests to runners (requests.ts). */
   machines?: Map<string, MachineClient>;
   /** The pending close-and-cleanups. */
@@ -289,7 +274,6 @@ export function serve(options: ServeOptions): Server<undefined> {
     store,
     refresher,
     targets,
-    actions,
     cleaner,
     conversations,
     save,
@@ -305,7 +289,7 @@ export function serve(options: ServeOptions): Server<undefined> {
   const copilot = options.askCopilot ?? askSuggestions;
   const words = otherWords(store, targets, closed, conversations);
   const machines = options.machines ?? new Map();
-  /** The route of a runner's agent, or null for the Herdr route (requests.ts). */
+  /** The route of an agent's action, which its runner takes (requests.ts). */
   const runner = (
     req: Request & { params: { machine: string; pane: string } },
     server: Server<undefined>,
@@ -324,7 +308,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       list,
       ask,
     );
-  /** A start on a machine of runners, or null for the Herdr route (start.ts). */
+  /** A start of an agent on a machine (start.ts). */
   const start = (
     req: Request & { params: { machine: string; workspace?: string } },
     server: Server<undefined>,
@@ -381,51 +365,15 @@ export function serve(options: ServeOptions): Server<undefined> {
               targets,
               conversations,
             )
-          : ((await runner(req, server, req.params.action)) ??
-            handleAgentRequest(
-              req,
-              req.params,
-              store,
-              targets,
-              actions,
-              cleaner,
-            ))),
+          : runner(req, server, req.params.action)),
       "/api/agents/:machine/:pane/subagents/:id/:action": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         handleSubagentRequest(req, req.params, store, targets, conversations),
-      // Bun picks these routes over the one above for /prompt, /answer, /reply, /stop, /rewind, /commands, /files, /words, /models, /model, /sessions, /resume, /edit, /fork, and /status.
-      "/api/agents/:machine/:pane/prompt": async (req, server) =>
-        checkHost(req, server.port, tailnet) ??
-        checkAction(req) ??
-        (await runner(req, server, "prompt")) ??
-        sendPrompt(req, server, req.params, store, targets, actions),
-      "/api/agents/:machine/:pane/answer": async (req, server) =>
-        checkHost(req, server.port, tailnet) ??
-        checkAction(req) ??
-        (await runner(req, server, "answer")) ??
-        answerQuestion(req, server, req.params, store, targets, actions),
+      // Bun picks these routes over the one above for /reply, /commands, /files, /words, /models, /sessions, and /status.
       "/api/agents/:machine/:pane/reply": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         recommendReply(req, server, req.params, store, targets, write),
-      "/api/agents/:machine/:pane/stop": async (req, server) =>
-        checkHost(req, server.port, tailnet) ??
-        checkAction(req) ??
-        (await runner(req, server, "stop")) ??
-        stopAgent(req, server, req.params, store, targets, actions),
-      "/api/agents/:machine/:pane/rewind": async (req, server) =>
-        checkHost(req, server.port, tailnet) ??
-        checkAction(req) ??
-        (await runner(req, server, "rewind")) ??
-        rewindAgent(
-          req,
-          server,
-          req.params,
-          store,
-          targets,
-          actions,
-          conversations,
-        ),
       "/api/agents/:machine/:pane/commands": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         answerCommands(req, server, req.params, store, targets, ask),
@@ -437,37 +385,9 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/agents/:machine/:pane/models": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         answerModels(req, server, req.params, store, targets, ask),
-      "/api/agents/:machine/:pane/model": async (req, server) =>
-        checkHost(req, server.port, tailnet) ??
-        checkAction(req) ??
-        (await runner(req, server, "model")) ??
-        switchModel(req, server, req.params, store, targets, actions, ask),
-      "/api/agents/:machine/:pane/edit": async (req, server) =>
-        checkHost(req, server.port, tailnet) ??
-        checkAction(req) ??
-        (await runner(req, server, "edit")) ??
-        editConversation(req, server, req.params, store, targets, actions),
-      "/api/agents/:machine/:pane/fork": async (req, server) =>
-        checkHost(req, server.port, tailnet) ??
-        checkAction(req) ??
-        (await runner(req, server, "fork")) ??
-        forkAgent(
-          req,
-          server,
-          req.params,
-          store,
-          targets,
-          actions,
-          conversations,
-        ),
       "/api/agents/:machine/:pane/sessions": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         answerSessions(req, server, req.params, store, targets, list),
-      "/api/agents/:machine/:pane/resume": async (req, server) =>
-        checkHost(req, server.port, tailnet) ??
-        checkAction(req) ??
-        (await runner(req, server, "resume")) ??
-        resumeSession(req, server, req.params, store, targets, actions, list),
       "/api/agents/:machine/:pane/status": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
@@ -496,16 +416,14 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         renameLabel(req, req.params.action, store, closed, save),
-      "/api/workspaces/:machine": async (req, server) =>
+      "/api/workspaces/:machine": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
-        (await start(req, server)) ??
-        handleStartRequest(req, req.params, store, targets, actions, save),
-      "/api/workspaces/:machine/:workspace/agents": async (req, server) =>
+        start(req, server),
+      "/api/workspaces/:machine/:workspace/agents": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
-        (await start(req, server)) ??
-        handleStartRequest(req, req.params, store, targets, actions, save),
+        start(req, server),
       "/api/resume-after-restart": (req, server) => {
         const rejected =
           checkHost(req, server.port, tailnet) ?? checkAction(req);
@@ -581,7 +499,6 @@ export function serve(options: ServeOptions): Server<undefined> {
           closed,
           store,
           targets,
-          actions,
           conversations,
           machines,
           save,
