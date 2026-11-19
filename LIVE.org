@@ -95,7 +95,7 @@ Robert confirmed these calls of the plan's author with the design:
 - L5 :: The server restarts into a new commit in about 0.2 s, and no page shows it, also over the tailnet.
 - L6 :: An action that Robert started during the server's restart still happens once.
 - L7 :: A page whose code changed reloads itself at a pause and restores its state: the open panel, the focus, the cursor, an open dialog or palette, the loaded entries, and the scroll position.
-- L8 :: A change to CSS alone shows without a reload.
+- L8 :: A change to CSS alone shows without a reload, as long as the page's script keeps its bytes.
 - L9 :: A runner takes new code while its agent works. The harness process, its background tasks, its MCP connections, a running turn, the pending requests, and the queue live on.
 - L10 :: A runner's new logic that does not start leaves the agent on the last good logic.
 - L11 :: An agent that cannot take a change live shows "needs Restart" with the reason.
@@ -137,6 +137,7 @@ The reports in =docs/live/= hold each fact with its evidence. Their findings hav
 - In production mode, a page can swap its stylesheet's address without a reload, in both browsers. The server learns the new address from its own page, since ~HTMLBundle.files~ is null when it runs from source (E-page).
 - Bun's address of a page's script changes with the server's working directory, and the stylesheet's does not. So an address does not say whether a script changed (E-page).
 - Behind a proxy that answers 502 while the server is down, Chrome closes a stream after one 502, and a new ~EventSource~ brings it back. Firefox keeps the stream in "connecting" and comes back by itself after 0.6 to 4.7 s. The overview's stream names no retry time today, so Chrome waits about 3 s (E-page).
+- In production mode, a CSS change that adds rules can change the bytes of Bun's minified script, since its short names shift. A change of a value alone keeps them (L3.4).
 - A reload takes about 50 ms on storm. It keeps the drafts, the selected row, and the scroll position. It loses the open panel, the focus, the cursor, and an open palette (pages F6).
 
 ** The runner
@@ -243,7 +244,9 @@ These fixes hide a restart:
 - The store saves the "auto" switch and the pending close-and-cleanups, and arms them again at the start.
 - At its start, the server queues a summary for each agent whose summary is outdated, when the switch is on.
 
-A Codex call that runs during a restart is lost, and the next refresh brings its summary back.
+The server listens only once it knows each machine's agents, or after 2 s, so that an action which goes out again finds its agent.
+
+A Codex call that runs during a restart is lost, and the next refresh brings its summary back. A Restart, an open of the editor, and a recommended reply carry no ID of the page, so one of them can run twice when the restart cut its answer.
 
 ** The pages
 
@@ -327,7 +330,7 @@ Several meta agents work side by side. The apply's lock puts their commits in an
 
 The first version changes storm only. agent-1 and tuxedo get ~main~ through the Nix package, as today. Their runners keep today's shape until a deploy brings them the holder. [[*Phase L6: other machines]] brings a commit to them. The dashboard then sends the snapshot over the SSH prefix that it already has, and each machine's pointer follows.
 
-* Steps [9/26]
+* Steps [16/26]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -428,65 +431,65 @@ Phase L0 comes first. Then the phases run in the order of their numbers, since R
 - [X] ~ama live merge~: the merge commit into ~main~ and the push, on Robert's word.
 - [ ] =AGENTS.md=: every change goes through an apply, and ~main~ changes only by the merge.
 
-** Phase L2: the server [0/3]
+** Phase L2: the server [3/3]
 
-*** DOING L2.1 The pages across a restart [0/3]
+*** DONE L2.1 The pages across a restart [3/3]
 - Needs: L1.4
 - Who: Claude worker cl-pages-restart, 2026-11-19, on the branch ~pages-restart~
-- Result:
+- Result: 0513975, merged with 3ae464a. A page opens a new stream when the old one closed, also after a 502, and goes on after the last event's ID, which it names in the query. The streams name a retry time of 300 ms, and "server down" shows after 3 s. =test/keys-live.ts= restarts the server under a page behind a proxy that answers 502.
 - Features: L5
-- [ ] The overview and the conversation page open a new stream when the old one closed, also after a 502.
-- [ ] The streams name a short retry time, and "server down" shows only after about 3 s.
-- [ ] A key check restarts the server under a page, behind a proxy that answers 502 in the gap.
+- [X] The overview and the conversation page open a new stream when the old one closed, also after a 502.
+- [X] The streams name a short retry time, and "server down" shows only after about 3 s.
+- [X] A key check restarts the server under a page, behind a proxy that answers 502 in the gap.
 
-*** DOING L2.2 Actions across a restart [0/2]
+*** DONE L2.2 Actions across a restart [2/2]
 - Needs: L2.1
 - Who: Claude worker cl-pages-restart, 2026-11-19, on the branch ~pages-restart~
-- Result:
+- Result: 0513975, merged with 3ae464a. ~postJson~ sends an action again for 5 s under the same ID, and each call to a runner gets an ID from the page's. A prompt that was sent during a restart arrived once. The server listens only once it knows each machine's agents, or after 2 s, since a prompt that came earlier got 404. Restart, the editor's openers, and the recommended reply use no ID of the page, so they can run twice after a cut answer. The closed page sends nothing again.
 - Features: L6
-- [ ] An action that fails with a network error, a 502, or a 503 goes out again with the same ID.
-- [ ] A prompt that the page sends during a restart arrives once.
+- [X] An action that fails with a network error, a 502, or a 503 goes out again with the same ID.
+- [X] A prompt that the page sends during a restart arrives once.
 
-*** DOING L2.3 The state across a restart [0/3]
+*** DONE L2.3 The state across a restart [3/3]
 - Needs: L1.4
 - Who: Claude worker cl-pages-restart, 2026-11-19, on the branch ~pages-restart~
-- Result:
-- [ ] The store saves the "auto" switch.
-- [ ] The store saves the pending close-and-cleanups, and the cleaner arms them at the start.
-- [ ] The server queues the outdated summaries at its start.
+- Result: 0513975 with the fix 76252d8, merged with 3ae464a. The store saves the "auto" switch and the pending cleanups, and the cleaner arms them at the start. The server queues an outdated summary when it first sees an agent. The review found that a normal stop erased the saved cleanups.
+- [X] The store saves the "auto" switch.
+- [X] The store saves the pending close-and-cleanups, and the cleaner arms them at the start.
+- [X] The server queues the outdated summaries at its start.
 
-** Phase L3: the pages [0/4]
+** Phase L3: the pages [4/4]
 
-*** DOING L3.1 A page knows that its code changed [0/2]
+*** DONE L3.1 A page knows that its code changed [2/2]
 - Needs: L2.1
 - Who: Claude worker cl-pages-restart, 2026-11-19, on the branch ~pages-restart~
-- Result:
-- [ ] The server names the hash of each page's script and stylesheet in a stream's first message.
-- [ ] A page compares them with its own and reports its commit to the server, for ~ama live status~.
+- Result: be1c231 and 791ec26, merged with 3ae464a. A stream's event ~code~ names the hashes, in production mode only, since Bun's dev mode builds a page again inside the running server. A page reports its script's hash to =/api/pages=, and the server names its own commit for a page whose hash matches. ~ama live status~ lists the pages.
+- [X] The server names the hash of each page's script and stylesheet in a stream's first message.
+- [X] A page compares them with its own and reports its commit to the server, for ~ama live status~.
 
-*** DOING L3.2 The snapshot and the restore [0/4]
+*** DONE L3.2 The snapshot and the restore [4/4]
 - Needs: L3.1
 - Who: Claude worker cl-pages-restart, 2026-11-19, on the branch ~pages-restart~
-- Result:
+- Result: be1c231 with the fixes 76252d8 and 0f9e12f, merged with 3ae464a. =src/page/reload.ts= saves the snapshot with a version, and each page restores its own state. A dialog opens again through the command that opened it. The review found that such a restore could run an old command, such as a send, and that a fork which a restart cut started a second agent.
 - Features: L7
-- [ ] One module saves and restores the snapshot, with a version.
-- [ ] The overview restores the open panel, the focus, the cursor and the selection, an open dialog or palette, and a question form's answers.
-- [ ] The conversation page also restores the loaded older pages, the entry at the top, the open runs and folds, and the block editor's text.
-- [ ] The closed page restores the loaded older pages.
+- [X] One module saves and restores the snapshot, with a version.
+- [X] The overview restores the open panel, the focus, the cursor and the selection, an open dialog or palette, and a question form's answers.
+- [X] The conversation page also restores the loaded older pages, the entry at the top, the open runs and folds, and the block editor's text.
+- [X] The closed page restores the loaded older pages.
 
-*** DOING L3.3 The pause [0/2]
+*** DONE L3.3 The pause [2/2]
 - Needs: L3.2
 - Who: Claude worker cl-pages-restart, 2026-11-19, on the branch ~pages-restart~
-- Result:
-- [ ] A page reloads only after a moment without a key and with no send in flight.
-- [ ] Key checks apply a commit while the check types a draft, while a dialog is open, and during a send.
+- Result: be1c231, merged with 3ae464a. A pause is 2 s without a key, a click, or an input, with no send and no restore running. Key checks apply new code while a draft is typed, with the palette open, and during a send.
+- [X] A page reloads only after a moment without a key and with no send in flight.
+- [X] Key checks apply a commit while the check types a draft, while a dialog is open, and during a send.
 
-*** DOING L3.4 CSS without a reload [0/1]
+*** DONE L3.4 CSS without a reload [1/1]
 - Needs: L3.1, L0.6
 - Who: Claude worker cl-pages-restart, 2026-11-19, on the branch ~pages-restart~
-- Result:
+- Result: be1c231 with the fix 93ca953, merged with 3ae464a. A change to a CSS value swaps the stylesheet without a reload. A CSS change that adds rules can change the bytes of Bun's minified script, since its short names shift, and the page then reloads.
 - Features: L8
-- [ ] A commit that changes only CSS swaps the stylesheet's address, and the page does not reload.
+- [X] A commit that changes only CSS swaps the stylesheet's address, and the page does not reload.
 
 ** Phase L4: the runner [0/5]
 
@@ -581,16 +584,15 @@ Not planned in steps yet. It needs the first five phases in real use, and S6.6 o
 
 - Whether a commit that passed its health check and keeps crashing later should go back to the commit before it by itself. Today the unit starts it again.
 - An apply that dies before its health check leaves =current= on a commit that nobody checked. ~ama live status~ says so, and the next apply checks it. After a reboot the launcher runs that commit.
-- How long a pause is, for a page's reload.
 - How many snapshots stay, and for how long.
 - Whether ~ama live eval~ on a page needs a way to pick one of several open pages, and how ~status~ names them.
-- Whether a page should show a mark when a restart takes longer than a few seconds.
 - What ~just deploy~ means on storm once the service runs the live commit: it then moves only Bun, the launcher, and the unit.
 - Whether a meta agent's worktree goes away by itself when the agent closes and an apply took its work.
 - Whether an apply should run the whole test suite in the background after it went live, and tell the meta agent the result.
 
 * Log
 
+- [2026-11-19 Thu] :: The phases L2 and L3 are merged: a restart of the server shows on no page, and a page whose code changed reloads at a pause and restores its state. The review ran three rounds.
 - [2026-11-19 Thu] :: Phase L0 is done: the Herdr code is gone, with the import kept, and the sync with ~herdr-dashboard~ ended.
 - [2026-11-19 Thu] :: The base is merged: snapshots, the launcher, the gate, and ~ama live apply~, ~status~, ~undo~, ~log~, and ~merge~. Nothing is deployed: the switch on storm waits for Robert.
 - [2026-11-19 Thu] :: The experiments of phase L0 are done. The holder keeps the runner's socket, a page can evaluate a module and swap its stylesheet under today's CSP, and a new stream comes back after a 502.
