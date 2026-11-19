@@ -8,31 +8,22 @@ import type { Target } from "./machine.ts";
 import type { AgentView, Store } from "./state.ts";
 
 /**
- * What a close takes: the agent in the pane, by its program and session,
- * and the tab and workspace that go with the pane. The confirmation names
- * it, and the close request sends it back, so the server closes nothing
- * else. An agent without a session is known by its program alone.
+ * The answer of GET close: what the confirmation shows. Its JSON keeps the
+ * fields of a close through Herdr, which an agent no longer has: `tab`,
+ * `workspace`, and `title` are null, and `runner` is true.
  */
-export interface CloseTarget {
+export interface ClosePlan {
+  runner: true;
+  /** The agent's harness. */
   agent: string | null;
   session: string | null;
-  /** The pane's tab, when the pane is its only pane. Herdr closes a tab with its last pane. */
-  tab: string | null;
-  /** The tab's workspace, when the tab is its last tab. Herdr closes a workspace with its last tab. */
-  workspace: string | null;
-}
-
-/** The answer of GET close: the close target, and what the confirmation shows. */
-export interface ClosePlan extends CloseTarget {
-  /** A runner's agent: it has no tab or workspace that could go with it. */
-  runner?: true;
+  tab: null;
+  workspace: null;
   pane: string;
-  /** The agent's name in Herdr. */
   name: string | null;
   /** The work line of the agent's summary, as the page shows it. */
   work: string | null;
-  /** The terminal title. Claude sets it to the session's topic. */
-  title: string | null;
+  title: null;
   tabLabel: string | null;
   workspaceLabel: string | null;
 }
