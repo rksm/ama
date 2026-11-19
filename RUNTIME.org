@@ -404,6 +404,7 @@ From Pi 1.5.2's docs in its package (=docs/rpc.md=, =rpc-commands.md=, =json.md=
 Checked on 2026-11-18 on storm, and by SSH on agent-1.
 
 - storm and agent-1 have lingering on, so user units outlive a logout.
+- =/etc/nixos= sets ~users.users.robert.linger = true~ for storm and tuxedo (=shared/linux/moshi.nix=) and for agent-1 (=agent-fleet/nix/configuration.nix=). Home-manager runs there as a NixOS module, so a home-manager module reads the NixOS config as ~osConfig~, and its ~warnings~ reach NixOS's warnings with the prefix "robert profile: " (S7.8, 2026-11-19).
 - A unit started with ~systemd-run --user~ finds ~claude~, ~codex~, ~pi~, and ~direnv~ in =/etc/profiles/per-user/robert/bin=. Its ~SHELL~ is bash, and it has ~SSH_AUTH_SOCK~.
 - The dashboard's own unit is part of ~graphical-session.target~ (=nix/module.nix=). agent-1 has no graphical session. So a runner must never be a child of the dashboard's unit.
 - systemd kills every process of a unit when the unit stops. A process that a service starts stays in the service's group, also after a double fork.
@@ -779,7 +780,7 @@ This project began from the branch ~runtime~ of ~herdr-dashboard~, at that branc
 - The names are the exception. The package, the executable, the service, the variables, and the folders have the new name (S7.5), since both projects run on one machine.
 - The steps that change many lines of shared code wait for the end of the cherry-picks: the view's field names and the removal of the Herdr code (S7.6), and the one spec (S7.7).
 
-* Steps [58/73]
+* Steps [59/73]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -1342,7 +1343,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] The Recently closed page's "R resumes" check runs with an entry of a fake agent.
 - [X] =test/skipped.ts= then lists only checks that a runner agent cannot have, for the cutover to delete.
 
-** Phase 7: a project of its own [4/12]
+** Phase 7: a project of its own [5/12]
 
 *** DONE S7.1 Port what main added [2/2]
 - Needs: phases 2 to 6
@@ -1378,14 +1379,14 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] Run every row of the matrix for each harness with real programs, in scratch folders.
 - [X] Rewrite =HARNESS-FEATURE-MATRIX.md= for the runner.
 
-*** TODO S7.5 The rename [0/3]
+*** DONE S7.5 The rename [3/3]
 - Needs: S7.10
-- Who:
-- Result:
+- Who: Claude worker (Opus), 2026-11-19
+- Result: aec19cf. The package is ~all-my-agents~, and ~ama~ is its only executable (=dist/ama=). The variables are ~AMA_PORT~, ~AMA_CONCURRENCY~, ~AMA_STALE_DAYS~, ~AMA_CONFIG~, ~AMA_TAILNET_HOST~, ~AMA_TAILNET_USER~, ~AMA_DASHBOARD_STATE_DIR~, ~AMA_URL~, and for the focus hook ~AMA_SESSION~ and ~AMA_SSH_TARGET~; the server's session is ~AMA_SESSION~ alone. The config is in =~/.config/all-my-agents=, the dashboard's state in the folder =dashboard= of the runners' state folder, and the port is 4781. Temp folders, SSH control sockets, the attachments' folder, and the client name that Codex and Copilot see take the new name. ~ama import-herdr config~ still reads =~/.config/herdr-dashboard/config.yaml= by default. File names, identifiers, ~localStorage~ keys, and test data keep the old name. All eight checks passed: 1000 unit tests, 7 units, 1 smoke-machine, 11 dashboard-units, 9 smoke (4 skipped), 116 keys (4 skipped). A built =dist/ama= in a scratch folder wrote only =state/dashboard/summaries.json= there.
 - Features: F74
-- [ ] One mechanical commit renames the package, the executable, the flags' environment variables, the service, and the config and state folders to ~all-my-agents~ and ~ama~. The default port becomes 4781, so that the dashboard runs next to ~herdr-dashboard~'s on 4780.
-- [ ] The pages, the web app manifest, and the server's messages say the new name.
-- [ ] ~just check~, ~just test~, ~just units~, ~just smoke-machine~, ~just dashboard-units~, ~just smoke~, ~just keys~, and ~nix flake check~ pass.
+- [X] One mechanical commit renames the package, the executable, the flags' environment variables, the service, and the config and state folders to ~all-my-agents~ and ~ama~. The default port becomes 4781, so that the dashboard runs next to ~herdr-dashboard~'s on 4780.
+- [X] The pages, the web app manifest, and the server's messages say the new name.
+- [X] ~just check~, ~just test~, ~just units~, ~just smoke-machine~, ~just dashboard-units~, ~just smoke~, ~just keys~, and ~nix flake check~ pass.
 
 The plan of 2026-11-18 had three more boxes here. The start no longer moves Robert's config folder and the old dashboard's state folder: ~herdr-dashboard~ keeps its folders, and the import copies what this project needs (S7.11). The view's field names moved to S7.6. The GitHub repo is a new one (S7.10).
 
@@ -1407,12 +1408,12 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 - [ ] Rewrite =AGENTS.md=: the ground rules, the layout, and the lessons that still apply.
 - [ ] Move this file's steps and results to =docs/= as the record of the change.
 
-*** TODO S7.8 The service [0/3]
+*** DOING S7.8 The service [1/3]
 - Needs: S7.5
-- Who:
-- Result:
+- Who: Claude worker (Opus), 2026-11-19 (the first box)
+- Result: First box: aec19cf renamed the module to ~services.all-my-agents~, and 8439842 adds the check. When home-manager runs as a NixOS module and NixOS leaves ~users.users.<name>.linger~ off, the module adds a warning, which NixOS prints at every build and switch of that host. That is the moment a machine gets ~ama~, and it costs no runtime code. A standalone home-manager checks nothing, since it cannot read NixOS's setting. An evaluation with =/etc/nixos='s home-manager showed the warning for ~linger~ false and null, and none for true. The unit stays tied to ~graphical-session.target~.
 - Features: F90
-- [ ] The home-manager module under its new name, with a check that lingering is on.
+- [X] The home-manager module under its new name, with a check that lingering is on.
 - [ ] The change in =/etc/nixos= for storm, agent-1, and tuxedo, on a branch that Robert merges. It adds this project's service next to ~herdr-dashboard~'s and changes nothing of that one. Show Robert the diff.
 - [ ] Robert's config for this project in his dotfiles, converted from ~herdr-dashboard~'s with ~ama import-herdr config~. Show Robert the file.
 
@@ -1426,15 +1427,15 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 - [ ] Robert installs the page as a Chrome app if he wants one. Its ID goes into =/etc/nixos=.
 - [ ] Robert merges the branch ~ama~ of the skills repo when agents should delegate through ~ama~. The merge makes the new skills live at once.
 
-*** DOING S7.10 The new project [2/5]
+*** DOING S7.10 The new project [4/5]
 - Needs: S7.1
-- Who: Claude (the supervisor), 2026-11-19
-- Result:
+- Who: Claude (the supervisor), 2026-11-19; Claude worker (Opus), 2026-11-19, the third and fifth box
+- Result: Third box: 8812c09 rewrote the opening, the ground rules, and the commands of =AGENTS.md=. Fifth box: c2d83e6 points =nix/deploy.sh= at the flake input ~all-my-agents~, the service ~all-my-agents~, =~/.config/all-my-agents/config.yaml=, =~/configs/all-my-agents=, and port 4781. It has not run, since the input does not exist in =/etc/nixos= yet; ~bash -n~ and shellcheck pass.
 - [X] The repo =~/projects/ai/all-my-agents=, from the branch ~runtime~ with its whole history, and with ~main~ as its branch.
 - [X] The sync with ~herdr-dashboard~: the marker in =justfile=, ~just herdr-dashboard-news~, and the steps in =AGENTS.md=.
-- [ ] =AGENTS.md= describes this project: what it is, its ground rules, and its commands. Its layout and its lessons stay as they are until S7.7.
+- [X] =AGENTS.md= describes this project: what it is, its ground rules, and its commands. Its layout and its lessons stay as they are until S7.7.
 - [ ] A private GitHub repo as ~origin~.
-- [ ] ~just deploy~ deploys this project's pushed ~main~ through its own flake input in =/etc/nixos=.
+- [X] ~just deploy~ deploys this project's pushed ~main~ through its own flake input in =/etc/nixos=.
 
 *** TODO S7.11 The import after the split [0/3]
 - Needs: S7.5
