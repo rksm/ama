@@ -30,6 +30,11 @@ export const HOLDER_PROTO = 1;
 /** How long a new logic may take to answer on the socket. */
 const READY_MS = 10_000;
 
+/** The first pause before a crashed logic starts again, the longest, and how long a logic runs before the pause starts over. */
+const PAUSE_MS = 500;
+const MAX_PAUSE_MS = 30_000;
+const CALM_MS = 60_000;
+
 /** What a harness runs. The holder keeps it for the next logic. */
 export interface HarnessSpec {
   argv: string[];
@@ -97,9 +102,15 @@ export function createHolder(info: HolderInfo) {
   let send: ((message: ToLogic) => void) | null = null;
   /** The harness's lines while no logic is attached, in their order. */
   const buffer: ToLogic[] = [];
+  /**
+   * The lines that the attached logic got before it said ready, which go
+   * back to the buffer when it fails, for the logic that ran before.
+   */
+  let unconfirmed: ToLogic[] | null = null;
   const toLogic = (message: ToLogic) => {
-    if (send) send(message);
-    else buffer.push(message);
+    if (!send) return buffer.push(message);
+    send(message);
+    unconfirmed?.push(message);
   };
 
   function spawn(spec: HarnessSpec) {
@@ -153,11 +164,17 @@ export function createHolder(info: HolderInfo) {
         },
         fallback,
       });
-      for (const message of buffer.splice(0)) to(message);
+      unconfirmed = buffer.splice(0);
+      for (const message of unconfirmed) to(message);
     },
-    /** The logic is gone: the lines wait from now on. */
+    /**
+     * The logic is gone: the lines wait from now on, after those that it
+     * got before it said ready.
+     */
     detach() {
       send = null;
+      buffer.unshift(...(unconfirmed ?? []));
+      unconfirmed = null;
     },
     receive(message: FromLogic) {
       const child = harness?.child;
@@ -174,6 +191,10 @@ export function createHolder(info: HolderInfo) {
           return;
         case "kill":
           child?.kill(message.signal as NodeJS.Signals);
+          return;
+        case "ready":
+          // The lines that it got stay with it.
+          unconfirmed = null;
           return;
         case "detach":
           send?.({ type: "detached" });
@@ -236,6 +257,8 @@ export async function hold(
   });
   /** The command of the last logic that passed its health check. */
   let lastGood: string[] | null = null;
+  /** The pause before a crashed logic starts again. It grows while they keep crashing. */
+  let pause = PAUSE_MS;
   let fallback: string | null = null;
   const end = async (code: number) => {
     await holder.end();
@@ -250,6 +273,7 @@ export async function hold(
       stdio: ["pipe", "pipe", "inherit", fd],
     });
     logic = child;
+    const startedAt = Date.now();
     let ready = false;
     let done = false;
     const timer = setTimeout(() => {
@@ -274,11 +298,9 @@ export async function hold(
       if (message.type === "ready") {
         ready = true;
         lastGood = command;
-      } else if (message.type === "done") {
-        done = true;
-      } else {
-        holder.receive(message);
       }
+      if (message.type === "done") done = true;
+      holder.receive(message);
     }
     // Its output ended, so it is gone or going: from now on the lines wait.
     holder.detach();
@@ -294,8 +316,14 @@ export async function hold(
       return end(1);
     }
     if (ready) {
-      log(`the logic ${child.pid} ${why}; it starts again`);
       fallback = null;
+      // A reload exits with 0, and its next logic starts at once.
+      if (child.exitCode === 0) continue;
+      if (Date.now() - startedAt > CALM_MS) pause = PAUSE_MS;
+      log(`the logic ${child.pid} ${why}; it starts again in ${pause} ms`);
+      await Bun.sleep(pause);
+      pause = Math.min(2 * pause, MAX_PAUSE_MS);
+      if (terminating) return end(1);
       continue;
     }
     if (fallback !== null || lastGood === null) {

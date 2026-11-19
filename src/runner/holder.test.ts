@@ -78,6 +78,33 @@ test("the holder keeps the harness's lines while no logic is attached", async ()
   });
 });
 
+test("the lines of a logic that never said ready go to the next one", async () => {
+  const holder = createHolder(info);
+  const cat = Bun.which("cat") as string;
+  holder.attach(() => {}, null);
+  holder.receive({
+    type: "spawn",
+    spec: { argv: [cat], cwd: root, env: {}, fixed: [] },
+  });
+  holder.receive({ type: "ready" });
+  holder.detach();
+  holder.receive({ type: "in", line: "one" });
+  await Bun.sleep(100);
+  // This logic gets the line, and dies before it says ready.
+  const failed: ToLogic[] = [];
+  holder.attach((m) => failed.push(m), null);
+  holder.receive({ type: "in", line: "two" });
+  await until(failed, (m) => m.type === "out" && m.line === "two");
+  holder.detach();
+  const next: ToLogic[] = [];
+  holder.attach((m) => next.push(m), "it failed");
+  expect(next.slice(1).map((m) => m.type === "out" && m.line)).toEqual([
+    "one",
+    "two",
+  ]);
+  await holder.end();
+});
+
 /** Runs a holder whose logic is the stand-in, under the names that `next` gives in turn. */
 async function holdWith(next: string[][]): Promise<number> {
   const env = {

@@ -2,7 +2,7 @@
 // (Codex 0.169.1), which codex-replay.ts plays back. No test runs Codex.
 
 import { expect, test } from "bun:test";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AdapterEvent, AdapterOptions } from "./adapter.ts";
@@ -847,15 +847,19 @@ test("an attach skips initialize, and answers an approval that thread/resume sen
       msg: { id: "t", result: { data: [{ id: turn, status: "inProgress" }] } },
     },
   ].map((l) => JSON.stringify(l));
-  const file = join(tmpdir(), `codex-attach-${crypto.randomUUID()}.jsonl`);
+  const dir = await mkdtemp(join(tmpdir(), "ama-codex-"));
+  const file = join(dir, "attach.jsonl");
   await writeFile(
     file,
     [...all.slice(0, 37), ...attach, ...all.slice(37, 51)].join("\n"),
   );
 
   const holder = holderHere();
+  // A logic that passed its health check, and dies later.
+  const passed = holder.link();
+  passed.ready();
   const first = await replay(file, {
-    spawn: holder.link().spawn,
+    spawn: passed.spawn,
     permissionMode: "read-only",
   });
   await first.adapter.prompt({ text: "Run `touch a.txt`.", images: [] });
@@ -905,6 +909,7 @@ test("an attach skips initialize, and answers an approval that thread/resume sen
   expect(requestsOf(second.events).map((r) => r.harnessId)).toEqual(["0"]);
   await second.adapter.answer("0", [{ picks: [0], text: "" }]);
   await second.until((e) => e.type === "turn-end");
+  await rm(dir, { recursive: true });
   expect(second.sent().at(-1)).toEqual({
     id: 0,
     result: { decision: "accept" },

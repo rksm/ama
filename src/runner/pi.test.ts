@@ -635,7 +635,10 @@ test("an attach asks Pi's state, and answers a dialog of the record", async () =
     ].join("\n"),
   );
   const holder = holderHere();
-  const first = await start(file, { spawn: holder.link().spawn });
+  // A logic that passed its health check, and dies later.
+  const passed = holder.link();
+  passed.ready();
+  const first = await start(file, { spawn: passed.spawn });
   await first.next("activity");
   await first.adapter.prompt({
     text: "Call the ask_test tool once.",

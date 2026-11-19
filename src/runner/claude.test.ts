@@ -1241,8 +1241,11 @@ test("an attach gets a pending permission back from Claude, and the new logic an
     [...all.slice(0, 8), JSON.stringify(init), ...all.slice(8, 16)].join("\n"),
   );
   const holder = holderHere();
+  // A logic that passed its health check, and dies later.
+  const passed = holder.link();
+  passed.ready();
   const first = await startClaude({
-    spawn: holder.link().spawn,
+    spawn: passed.spawn,
     attach: null,
     command: process.execPath,
     args: [FAKE_CLAUDE],
