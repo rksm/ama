@@ -1058,11 +1058,16 @@ function openPanel(machine: string, pane: string): void {
 
 // A reload for new code keeps the open panel (reload.ts).
 saveOnReload("overview", () => panel);
-let restoreRan = false;
-/** Opens what the last reload found open, once the page shows the first state. */
-async function restoreOnce(): Promise<void> {
-  if (restoreRan) return;
-  restoreRan = true;
+let restoring: Promise<void> | undefined;
+/**
+ * Opens what the last reload found open, once the page shows the first
+ * state. Later calls wait for the first.
+ */
+function restoreOnce(): Promise<void> {
+  restoring ??= restore();
+  return restoring;
+}
+async function restore(): Promise<void> {
   render(false);
   const saved = savedPart<typeof panel>("overview");
   if (saved) openPanel(saved.machine, saved.pane);

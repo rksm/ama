@@ -2060,11 +2060,16 @@ saveOnReload("conversation", (): Saved => {
   };
 });
 
-let restoreRan = false;
-/** Shows what the last reload saved, once the first page of its session came. */
-async function restoreOnce(): Promise<void> {
-  if (restoreRan) return;
-  restoreRan = true;
+let restoring: Promise<void> | undefined;
+/**
+ * Shows what the last reload saved, once the first page of its session
+ * came. Later calls wait for the first.
+ */
+function restoreOnce(): Promise<void> {
+  restoring ??= restore();
+  return restoring;
+}
+async function restore(): Promise<void> {
   // Another session holds other blocks under the same keys.
   const saved = savedPart<Saved>("conversation");
   if (!saved || saved.session !== session) return restoreDialog();

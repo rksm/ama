@@ -63,8 +63,12 @@ const running = {
 /** The hash of the page's script, which its streams name to the server. */
 export const runningScript = running.script;
 
+/** The stylesheet that the server named last. A sheet that loads after a newer one was named goes. */
+let latestStyle = "";
+
 /** Takes the code that the server serves now, from a stream's event "code". */
 export async function takeCode(code: PageCode): Promise<void> {
+  latestStyle = code.styleUrl;
   const [script, style] = await Promise.all([running.script, running.style]);
   // A page that cannot hash its script cannot tell, and stays.
   if (script !== null && script !== code.script) reloadAtPause();
@@ -86,6 +90,10 @@ function swapStylesheet(code: PageCode): void {
   const next = last.cloneNode() as HTMLLinkElement;
   next.href = code.styleUrl;
   next.onload = () => {
+    if (latestStyle !== code.styleUrl) {
+      next.remove();
+      return;
+    }
     running.style = Promise.resolve(code.style);
     for (const sheet of sheets()) if (sheet !== next) sheet.remove();
   };
