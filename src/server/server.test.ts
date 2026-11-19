@@ -11,7 +11,7 @@ import { DEFAULT_CONFIG } from "./config.ts";
 import type { ConversationReader } from "./conversation.ts";
 import { record } from "./fixtures/record.ts";
 import type { MachineClient, Target } from "./machine.ts";
-import { agentOf, type HerdrAgent } from "./records.ts";
+import { agentOf, type RecordView } from "./records.ts";
 import { type RefreshClient, Refresher } from "./refresh.ts";
 import { serve } from "./server.ts";
 import { Store } from "./state.ts";
@@ -20,20 +20,20 @@ const local: Target = { id: "local", label: "storm", ssh: null };
 const remote: Target = { id: "d8f90e", label: "agent-1", ssh: ["ssh"] };
 const tailnet = { host: "storm.example.ts.net", user: "robert@example.com" };
 
-function agent(pane: string, patch: Partial<HerdrAgent> = {}): HerdrAgent {
+function agent(pane: string, patch: Partial<RecordView> = {}): RecordView {
   return {
-    pane_id: pane,
-    workspace_id: pane.split(":")[0] ?? "w1",
-    tab_id: `${pane.split(":")[0]}:t1`,
-    agent: "claude",
-    agent_status: "idle",
-    agent_session: {
+    id: pane,
+    workspaceId: pane.split(":")[0] ?? "w1",
+    tabId: `${pane.split(":")[0]}:t1`,
+    harness: "claude",
+    status: "idle",
+    conversation: {
       source: "herdr:claude",
       agent: "claude",
       kind: "id",
       value: `session-${pane}`,
     },
-    state_change_seq: 1,
+    seq: 1,
     runner: agentOf(record({ id: pane })).runner,
     ...patch,
   };
@@ -61,16 +61,16 @@ function setup(waitMs = 5_000) {
   const store = new Store(7, [local, remote]);
   store.applySnapshot("local", {
     workspaces: [
-      { workspace_id: "w1", label: "alpha", number: 1 },
-      { workspace_id: "w2", label: "beta", number: 2 },
+      { id: "w1", label: "alpha", number: 1 },
+      { id: "w2", label: "beta", number: 2 },
     ],
     tabs: [
-      { tab_id: "w1:t1", label: "1" },
-      { tab_id: "w2:t1", label: "1" },
+      { id: "w1:t1", label: "1" },
+      { id: "w2:t1", label: "1" },
     ],
     agents: [
-      agent("w1:p1", { agent_status: "working" }),
-      agent("w2:p1", { agent_status: "blocked", name: "reviewer" }),
+      agent("w1:p1", { status: "working" }),
+      agent("w2:p1", { status: "blocked", name: "reviewer" }),
     ],
   });
   store.setStatus("d8f90e", "offline", "ssh: no route", Date.now() + 60_000);
@@ -85,7 +85,7 @@ function setup(waitMs = 5_000) {
     summarizeAgent: async (input): Promise<AgentSummary> => {
       await gate.wait();
       return {
-        work: `work of ${input.agent.pane_id}`,
+        work: `work of ${input.agent.id}`,
         status: "done",
         next: "Nothing.",
         links: [],
@@ -436,9 +436,9 @@ test("POST a workspace's status silences all its agents, only status=silenced li
 test("POST labels adds and removes labels of an agent and a workspace, and the filter reads them", async () => {
   const { store, get, post, saves } = setup();
   store.applyAgents("local", [
-    agent("w1:p1", { agent_status: "working" }),
+    agent("w1:p1", { status: "working" }),
     agent("w1:p2"),
-    agent("w2:p1", { agent_status: "blocked" }),
+    agent("w2:p1", { status: "blocked" }),
   ]);
   const labels = async (query = "") =>
     Object.fromEntries(

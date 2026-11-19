@@ -10,7 +10,7 @@ import type { Link } from "../ai/summary.ts";
 import type { ContextUse } from "../conversation/entries.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { Tasks } from "../conversation/tasks.ts";
-import type { AgentSession, RequestView } from "../runner/record.ts";
+import type { ConversationRef, RequestView } from "../runner/record.ts";
 import type {
   AgentView,
   Cleanup,
@@ -84,7 +84,7 @@ export function presetOf(statuses: readonly Status[]): Preset | undefined {
 export function statusOf(agent: AgentView): Status {
   if (agent.silenced) return "silenced";
   if (agent.manualStatus) return agent.manualStatus;
-  const herdrStatus = agent.herdr.agent_status;
+  const herdrStatus = agent.record.status;
   if (herdrStatus === "blocked" || herdrStatus === "working")
     return herdrStatus;
   return agent.summary?.summary.status ?? "unsummarized";
@@ -94,12 +94,11 @@ export function statusOf(agent: AgentView): Status {
  * Herdr's state "done" is an idle agent with a turn that nobody has read
  * since: Robert reads it in Herdr, or on its conversation page.
  */
-export const isUnread = (agent: AgentView) =>
-  agent.herdr.agent_status === "done";
+export const isUnread = (agent: AgentView) => agent.record.status === "done";
 
 /** Herdr marks only an idle agent unread. An unread agent is unread already. */
 export const canMarkUnread = (agent: AgentView) =>
-  agent.herdr.agent_status === "idle";
+  agent.record.status === "idle";
 
 /** Herdr's state as the page and the CLI name it: "done" is "unread". */
 export const herdrLabel = (herdrStatus: string) =>
@@ -491,7 +490,7 @@ export interface View {
  */
 const byPane = (a: Row, b: Row) =>
   a.target.id.localeCompare(b.target.id) ||
-  a.agent.herdr.pane_id.localeCompare(b.agent.herdr.pane_id);
+  a.agent.record.id.localeCompare(b.agent.record.id);
 
 /** Newest first; unknown dates last. Two unknown dates give NaN, which counts as a tie. */
 const byDateDesc = (a: Row, b: Row) =>
@@ -546,7 +545,7 @@ const GROUP: Record<
   (row: Row) => { id: string; label: string }
 > = {
   workspace: (row) => ({
-    id: `${row.target.id} ${row.agent.herdr.workspace_id}`,
+    id: `${row.target.id} ${row.agent.record.workspaceId}`,
     label: `${row.target.label} · ${row.workspaceLabel}`,
   }),
   status: (row) => ({ id: row.status, label: STATUS[row.status].label }),
@@ -558,7 +557,7 @@ export function buildView(state: State, filters: Filters, now: number): View {
   for (const { agents, ...target } of state.targets) {
     for (const agent of agents) {
       const workspace = target.workspaces.find(
-        (w) => w.id === agent.herdr.workspace_id,
+        (w) => w.id === agent.record.workspaceId,
       );
       const date = agent.lastActivity;
       rows.push({
@@ -566,7 +565,7 @@ export function buildView(state: State, filters: Filters, now: number): View {
         agent,
         status: statusOf(agent),
         workspace,
-        workspaceLabel: workspace?.label ?? agent.herdr.workspace_id,
+        workspaceLabel: workspace?.label ?? agent.record.workspaceId,
         labels: labelsOf(agent, workspace),
         workspaceLabels: [],
         date,
@@ -602,7 +601,7 @@ export function buildView(state: State, filters: Filters, now: number): View {
       (machine === undefined || row.target.id === machine?.id) &&
       (workspace === undefined ||
         (row.target.id === workspace?.target.id &&
-          row.agent.herdr.workspace_id === workspace.workspace.id)) &&
+          row.agent.record.workspaceId === workspace.workspace.id)) &&
       !(filters.hideStale && row.stale) &&
       (!filters.unreadOnly || isUnread(row.agent)) &&
       filters.labels
@@ -648,16 +647,16 @@ function newest(rows: readonly Row[]): number | null {
 }
 
 function searchText({ agent, workspaceLabel, labels }: Row): string {
-  const { herdr } = agent;
+  const { record } = agent;
   const summary = agent.summary?.summary;
   return [
     workspaceLabel,
     agent.tabLabel,
-    herdr.pane_id,
-    herdr.name,
-    herdr.agent,
-    herdr.terminal_title_stripped,
-    herdr.cwd,
+    record.id,
+    record.name,
+    record.harness,
+    record.title,
+    record.cwd,
     summary?.work,
     summary?.next,
     ...labels,
@@ -846,7 +845,7 @@ export interface SessionJson {
 export function shortSession({
   kind,
   value,
-}: Pick<AgentSession, "kind" | "value">): string {
+}: Pick<ConversationRef, "kind" | "value">): string {
   const id =
     kind === "path"
       ? (value
@@ -877,7 +876,7 @@ export const iso = (ms: number | null) =>
   ms === null ? null : new Date(ms).toISOString();
 
 export function sessionJson(
-  session: AgentSession | undefined,
+  session: ConversationRef | undefined,
 ): SessionJson | null {
   return session
     ? { agent: session.agent, kind: session.kind, value: session.value }
@@ -892,7 +891,7 @@ export function viewJson(
   const view = buildView(state, filters, now);
   const workspaces = new Map<string, WorkspaceJson>();
   for (const row of view.shown) {
-    const id = `${row.target.label}:${row.agent.herdr.workspace_id}`;
+    const id = `${row.target.label}:${row.agent.record.workspaceId}`;
     if (workspaces.has(id)) continue;
     const w = row.workspace;
     workspaces.set(id, {
@@ -933,29 +932,29 @@ export function viewJson(
 }
 
 function agentJson(row: Row): AgentJson {
-  const { herdr, summary } = row.agent;
+  const { record, summary } = row.agent;
   return {
-    id: `${row.target.label}:${herdr.pane_id}`,
+    id: `${row.target.label}:${record.id}`,
     machine: row.target.label,
-    workspace: `${row.target.label}:${herdr.workspace_id}`,
+    workspace: `${row.target.label}:${record.workspaceId}`,
     workspaceLabel: row.workspaceLabel,
     tabLabel: row.agent.tabLabel,
-    pane: herdr.pane_id,
-    name: herdr.name ?? null,
-    agent: herdr.agent ?? null,
+    pane: record.id,
+    name: record.name ?? null,
+    agent: record.harness ?? null,
     labels: row.labels,
     aiLabels: aiOnly(row.agent, row.workspace),
     status: row.status,
     manualStatus: row.agent.manualStatus,
     cleanup: row.agent.cleanup,
-    herdrStatus: herdr.agent_status,
+    herdrStatus: record.status,
     question: row.agent.question,
     context: row.agent.context,
     tasks: row.agent.tasks,
     unread: isUnread(row.agent),
-    title: herdr.terminal_title_stripped || null,
-    session: sessionJson(herdr.agent_session),
-    cwd: herdr.cwd ?? null,
+    title: record.title || null,
+    session: sessionJson(record.conversation),
+    cwd: record.cwd ?? null,
     work: summary?.summary.work ?? null,
     next: summary?.summary.next ?? null,
     links: webLinks(summary?.summary.links ?? []),

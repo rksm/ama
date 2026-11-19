@@ -1,9 +1,8 @@
 // Keeps the store in sync with one machine's records, through the machine
-// client's watch. It maps each record into the agent that the view knows,
-// under Herdr's field names, as RUNTIME.org's "The dashboard server" asks:
-// `pane_id` holds the agent's ID, `agent_status` the status of "Status and
-// unread", `agent_session` the conversation, and `state_change_seq` the
-// record's seq. The record's own fields come as `runner`.
+// client's watch. It maps each record into the agent that the view knows
+// (RecordView), under the record's names, with `status` the status of
+// RUNTIME.org's "Status and unread". The record's other fields come as
+// `runner`.
 //
 // The store takes the whole machine as a snapshot after each change: a
 // change of one agent pushes only that agent to the pages (state.ts).
@@ -21,7 +20,11 @@
 // as one of a newer runner. The overview shows it as a banner.
 
 import { asksPermission } from "../runner/profiles.ts";
-import type { AgentRecord, AgentSession, Workspace } from "../runner/record.ts";
+import type {
+  AgentRecord,
+  ConversationRef,
+  Workspace,
+} from "../runner/record.ts";
 import { type ClosedList, KEEP_MS } from "./closed.ts";
 import {
   connectMachine,
@@ -34,38 +37,38 @@ import type { Store } from "./state.ts";
 
 export type AgentStatus = "idle" | "working" | "blocked" | "done" | "unknown";
 
-/** The agent that the view knows, under Herdr's field names. */
-export interface HerdrAgent {
-  pane_id: string;
-  workspace_id: string;
-  tab_id: string;
-  agent?: string;
+/** The agent that the view knows, from its record. */
+export interface RecordView {
+  id: string;
+  workspaceId: string;
+  tabId: string;
+  harness?: string;
   name?: string;
-  agent_status: AgentStatus;
-  agent_session?: AgentSession;
+  status: AgentStatus;
+  conversation?: ConversationRef;
   cwd?: string;
-  terminal_title_stripped?: string;
-  state_change_seq: number;
+  title?: string;
+  seq: number;
   /** The record's own fields. A closed agent from before the cutover has none. */
   runner?: RunnerFields;
 }
 
-export interface HerdrWorkspace {
-  workspace_id: string;
+export interface SnapshotWorkspace {
+  id: string;
   label: string;
   number: number;
 }
 
-export interface HerdrTab {
-  tab_id: string;
+export interface SnapshotTab {
+  id: string;
   label: string;
 }
 
 /** A machine's open agents and their workspaces, as the store takes them. */
 export interface Snapshot {
-  workspaces: HerdrWorkspace[];
-  tabs: HerdrTab[];
-  agents: HerdrAgent[];
+  workspaces: SnapshotWorkspace[];
+  tabs: SnapshotTab[];
+  agents: RecordView[];
 }
 
 /** The fields of a runner's record that Herdr's agent has no name for. */
@@ -168,7 +171,7 @@ export function followMachine(
       }
     }
     for (const entry of known) {
-      if (!listed.has(entry.herdr.pane_id)) closed.forget(entry.id);
+      if (!listed.has(entry.record.id)) closed.forget(entry.id);
     }
   }
 
@@ -219,7 +222,7 @@ export function followMachine(
           records.delete(event.id);
           for (const gone of listings) gone.add(event.id);
           for (const entry of closed.runners(target.id)) {
-            if (entry.herdr.pane_id === event.id) closed.forget(entry.id);
+            if (entry.record.id === event.id) closed.forget(entry.id);
           }
           return apply();
         case "workspace":
@@ -258,26 +261,26 @@ export function machineSnapshot(
     )
     .map(agentOf);
   const used = new Set(open.map((r) => r.workspace.id));
-  const shown: HerdrWorkspace[] = [...workspaces.values()]
+  const shown: SnapshotWorkspace[] = [...workspaces.values()]
     .filter((w) => used.has(w.id))
     .sort((a, b) => a.order - b.order)
-    .map((w, i) => ({ workspace_id: w.id, label: w.name, number: i + 1 }));
-  const tabs = open.map((r) => ({ tab_id: r.id, label: r.name }));
+    .map((w, i) => ({ id: w.id, label: w.name, number: i + 1 }));
+  const tabs = open.map((r) => ({ id: r.id, label: r.name }));
   return { workspaces: shown, tabs, agents };
 }
 
 /** The record as the agent that the view knows. */
-export function agentOf(record: AgentRecord): HerdrAgent {
+export function agentOf(record: AgentRecord): RecordView {
   return {
-    pane_id: record.id,
-    workspace_id: record.workspace.id,
-    tab_id: record.id,
-    agent: record.harness,
+    id: record.id,
+    workspaceId: record.workspace.id,
+    tabId: record.id,
+    harness: record.harness,
     name: record.name,
-    agent_status: statusOf(record),
-    ...(record.conversation && { agent_session: record.conversation }),
+    status: statusOf(record),
+    ...(record.conversation && { conversation: record.conversation }),
     cwd: record.cwd,
-    state_change_seq: record.seq,
+    seq: record.seq,
     runner: {
       requests: record.requests,
       queue: record.queue,

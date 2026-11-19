@@ -467,7 +467,7 @@ function statusCell(agent: AgentJson): string {
   const label = STATUS[agent.status].label;
   // Herdr's state shows when the AI status, or one set by hand, stands in for
   // it. Herdr's "done" is no AI Done, but an unread agent.
-  const herdr =
+  const record =
     agent.status === "blocked" || agent.status === "working"
       ? ""
       : ` (${herdrLabel(agent.herdrStatus)})`;
@@ -480,7 +480,7 @@ function statusCell(agent: AgentJson): string {
         ? ", queued"
         : "";
   const cleanup = agent.cleanup ? ", cleaning up before close" : "";
-  return `${label}${herdr}${manual}${progress}${cleanup}`;
+  return `${label}${record}${manual}${progress}${cleanup}`;
 }
 
 function agentCell(agent: AgentJson): string {

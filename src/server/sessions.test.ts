@@ -10,7 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Target } from "./machine.ts";
-import type { HerdrAgent } from "./records.ts";
+import type { RecordView } from "./records.ts";
 import {
   answerSessions,
   claudeProject,
@@ -180,27 +180,27 @@ const local: Target = { id: "local", label: "storm", ssh: null };
 
 /** Agents in workspace w1 of this machine, in /work/app. */
 function setup(
-  agents: Partial<HerdrAgent>[],
+  agents: Partial<RecordView>[],
   sessions: Session[] = [
     { id: A, title: "Older", prompt: "Older work", updatedAt: 1 },
     { id: B, title: null, prompt: "Newer work", updatedAt: 2 },
   ],
 ) {
-  const herdr: HerdrAgent[] = agents.map((patch, i) => ({
-    pane_id: `w1:p${i + 1}`,
-    workspace_id: "w1",
-    tab_id: "w1:t1",
-    agent: "claude",
-    agent_status: "idle",
-    state_change_seq: 1,
+  const record: RecordView[] = agents.map((patch, i) => ({
+    id: `w1:p${i + 1}`,
+    workspaceId: "w1",
+    tabId: "w1:t1",
+    harness: "claude",
+    status: "idle",
+    seq: 1,
     cwd: "/work/app",
     ...patch,
-  })) as HerdrAgent[];
+  })) as RecordView[];
   const store = new Store(7, [local]);
   store.applySnapshot("local", {
-    workspaces: [{ workspace_id: "w1", label: "alpha", number: 1 }],
-    tabs: [{ tab_id: "w1:t1", label: "1" }],
-    agents: herdr,
+    workspaces: [{ id: "w1", label: "alpha", number: 1 }],
+    tabs: [{ id: "w1:t1", label: "1" }],
+    agents: record,
   });
   const listed: string[] = [];
   const list: SessionLister = async (program, target, cwd) => {
@@ -220,8 +220,8 @@ function setup(
   return { get, listed };
 }
 
-const session = (value: string): Partial<HerdrAgent> => ({
-  agent_session: { agent: "claude", kind: "id", value, source: "herdr:claude" },
+const session = (value: string): Partial<RecordView> => ({
+  conversation: { agent: "claude", kind: "id", value, source: "herdr:claude" },
 });
 
 test("GET sessions leaves out the agent's own session and marks one that another agent runs", async () => {
@@ -244,7 +244,7 @@ test("GET sessions leaves out the agent's own session and marks one that another
 });
 
 test("Only Claude and Codex agents resume sessions", async () => {
-  const { get, listed } = setup([{ agent: "pi" }]);
+  const { get, listed } = setup([{ harness: "pi" }]);
   expect((await get("w1:p1")).status).toBe(409);
   expect((await get("w1:p9")).status).toBe(404);
   expect(listed).toEqual([]);

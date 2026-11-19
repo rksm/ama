@@ -37,7 +37,7 @@ import {
 import { checkAction, errorResponse } from "./checks.ts";
 import { type ConversationReader, serveTranscript } from "./conversation.ts";
 import { errorMessage, type MachineClient, type Target } from "./machine.ts";
-import type { HerdrAgent } from "./records.ts";
+import type { RecordView } from "./records.ts";
 import { type Refresher, SummariesOff } from "./refresh.ts";
 import { continueClosed, reopenRunner } from "./resume.ts";
 import { isManualStatus, isStoredSummary, isTime, loadJson } from "./saved.ts";
@@ -56,7 +56,7 @@ export interface ClosedEntry {
   /** The machine's label then. */
   machine: string;
   /** The agent's fields as Herdr last reported them. */
-  herdr: HerdrAgent;
+  record: RecordView;
   workspaceLabel: string | null;
   tabLabel: string;
   /** The labels the agent had, its workspace's included, in the order of their names. */
@@ -97,11 +97,11 @@ export class ClosedList {
    */
   add(entry: Omit<ClosedEntry, "id">): void {
     this.prune();
-    if (entry.herdr.runner) {
+    if (entry.record.runner) {
       const same = (e: ClosedEntry) =>
         e.target === entry.target &&
-        e.herdr.runner !== undefined &&
-        e.herdr.pane_id === entry.herdr.pane_id;
+        e.record.runner !== undefined &&
+        e.record.id === entry.record.id;
       if (this.entries.some((e) => same(e) && e.closedAt === entry.closedAt))
         return;
       this.entries = this.entries.filter((e) => !same(e));
@@ -115,17 +115,15 @@ export class ClosedList {
    * runner's agent by its ID, as after a resume, and an agent of Herdr by
    * its session, as after a Herdr restart.
    */
-  reopened(target: string, agents: HerdrAgent[]): void {
-    const sessions = new Set(agents.map((a) => a.agent_session?.value));
-    const runners = new Set(
-      agents.filter((a) => a.runner).map((a) => a.pane_id),
-    );
+  reopened(target: string, agents: RecordView[]): void {
+    const sessions = new Set(agents.map((a) => a.conversation?.value));
+    const runners = new Set(agents.filter((a) => a.runner).map((a) => a.id));
     const kept = this.entries.filter((e) => {
-      const session = e.herdr.agent_session?.value;
+      const session = e.record.conversation?.value;
       return (
         e.target !== target ||
-        (e.herdr.runner
-          ? !runners.has(e.herdr.pane_id)
+        (e.record.runner
+          ? !runners.has(e.record.id)
           : session === undefined || !sessions.has(session))
       );
     });
@@ -136,7 +134,7 @@ export class ClosedList {
 
   /** The entries of the agents of the machine's runners. */
   runners(target: string): ClosedEntry[] {
-    return this.entries.filter((e) => e.target === target && e.herdr.runner);
+    return this.entries.filter((e) => e.target === target && e.record.runner);
   }
 
   find(id: string): ClosedEntry | undefined {
@@ -232,12 +230,12 @@ function searchText(e: ClosedEntry): string {
   return [
     summary?.work,
     summary?.next,
-    e.herdr.terminal_title_stripped,
-    e.herdr.name,
+    e.record.title,
+    e.record.name,
     e.workspaceLabel,
     e.tabLabel,
-    e.herdr.cwd,
-    e.herdr.agent_session?.value,
+    e.record.cwd,
+    e.record.conversation?.value,
     ...e.labels,
   ]
     .join(" ")
@@ -257,20 +255,50 @@ export function loadClosed(file: string): Promise<ClosedEntry[]> {
     if (!Array.isArray(data)) throw new Error("not a list");
     // As in summaries.json, a status set by hand that is missing, as in
     // files from before it, or wrong counts as none. So do the labels.
-    return data.filter(isClosedEntry).map((e) => ({
-      ...e,
-      manualStatus: isManualStatus(e.manualStatus) ? e.manualStatus : null,
-      labels: Array.isArray(e.labels)
-        ? e.labels.filter((l) => labelError(l) === null)
-        : [],
-    }));
+    return data
+      .map(renamed)
+      .filter(isClosedEntry)
+      .map((e) => ({
+        ...e,
+        manualStatus: isManualStatus(e.manualStatus) ? e.manualStatus : null,
+        labels: Array.isArray(e.labels)
+          ? e.labels.filter((l) => labelError(l) === null)
+          : [],
+      }));
   });
+}
+
+/**
+ * An entry of a closed.json from before 2026-11-19, which names the agent
+ * `herdr`, under Herdr's field names, as the entry of today. Any other
+ * value as it is.
+ */
+function renamed(value: unknown): unknown {
+  const { herdr, ...entry } = (value ?? {}) as Record<string, unknown>;
+  if (herdr === null || typeof herdr !== "object") return value;
+  const old = herdr as Record<string, unknown>;
+  return {
+    ...entry,
+    record: {
+      id: old.pane_id,
+      workspaceId: old.workspace_id,
+      tabId: old.tab_id,
+      harness: old.agent,
+      name: old.name,
+      status: old.agent_status,
+      conversation: old.agent_session,
+      cwd: old.cwd,
+      title: old.terminal_title_stripped,
+      seq: old.state_change_seq,
+      runner: old.runner,
+    },
+  };
 }
 
 /** Checks the fields that the list, the JSON, and the shell commands read. */
 function isClosedEntry(value: unknown): value is ClosedEntry {
   const v = value as ClosedEntry | null;
-  const session = v?.herdr?.agent_session;
+  const session = v?.record?.conversation;
   return (
     typeof v?.id === "string" &&
     isTime(v.closedAt) &&
@@ -279,8 +307,8 @@ function isClosedEntry(value: unknown): value is ClosedEntry {
     typeof v.machine === "string" &&
     (v.workspaceLabel === null || typeof v.workspaceLabel === "string") &&
     typeof v.tabLabel === "string" &&
-    typeof v.herdr?.pane_id === "string" &&
-    (v.herdr.cwd === undefined || typeof v.herdr.cwd === "string") &&
+    typeof v.record?.id === "string" &&
+    (v.record.cwd === undefined || typeof v.record.cwd === "string") &&
     (session === undefined ||
       (typeof session?.agent === "string" &&
         typeof session.kind === "string" &&
@@ -307,19 +335,19 @@ const RESUME_ARGS = new Map<string, (id: string) => string>([
  * session, or null. A runner's agent names the config folder of its
  * profile, where its conversation lives, as the terminal hand-off needs.
  */
-export function resumeCommand(herdr: HerdrAgent): string | null {
-  const session = herdr.agent_session;
+export function resumeCommand(record: RecordView): string | null {
+  const session = record.conversation;
   const args = session && RESUME_ARGS.get(session.agent);
   if (!session || !args) return null;
-  const configDir = herdr.runner && runnerConfigDir(herdr);
+  const configDir = record.runner && runnerConfigDir(record);
   const variable = CONFIG_VARIABLES[session.agent];
   const command = `${configDir && variable ? `${variable}=${shellQuote(configDir)} ` : ""}${session.agent} ${args(shellQuote(session.value))}`;
-  return herdr.cwd ? `cd ${shellQuote(herdr.cwd)} && ${command}` : command;
+  return record.cwd ? `cd ${shellQuote(record.cwd)} && ${command}` : command;
 }
 
 /** The config folder that a runner's record names with its conversation, or "". */
-function runnerConfigDir(herdr: HerdrAgent): string {
-  const session = herdr.agent_session as { configDir?: unknown } | undefined;
+function runnerConfigDir(record: RecordView): string {
+  const session = record.conversation as { configDir?: unknown } | undefined;
   return typeof session?.configDir === "string" ? session.configDir : "";
 }
 
@@ -349,8 +377,8 @@ export async function resumeClosed(
   if (!machine) return errorResponse(502, "the machine has no client");
   // ama agent start waits for direnv and the harness.
   server.timeout(req, 0);
-  return entry.herdr.runner
-    ? reopenRunner("resume", entry.herdr, target, machine, store, save)
+  return entry.record.runner
+    ? reopenRunner("resume", entry.record, target, machine, store, save)
     : continueClosed(entry, target, machine, store, reader);
 }
 
@@ -374,7 +402,7 @@ export async function refreshClosed(
   const target = targets.find((t) => t.id === entry.target);
   if (!target)
     return errorResponse(404, `the dashboard no longer lists ${entry.machine}`);
-  if (!readsTranscript(entry.herdr))
+  if (!readsTranscript(entry.record))
     return errorResponse(
       409,
       "the dashboard reads no transcript of this agent",
@@ -383,8 +411,8 @@ export async function refreshClosed(
   server.timeout(req, 0);
   try {
     const { summary, lastActivity } = await refresher.summarizeClosed(
-      entry.herdr,
-      entry.workspaceLabel ?? entry.herdr.workspace_id,
+      entry.record,
+      entry.workspaceLabel ?? entry.record.workspaceId,
       target,
       req.signal,
     );
@@ -422,7 +450,7 @@ export async function deletedTranscripts(
   await Promise.all(
     targets.map(async (target) => {
       const checks = entries.flatMap((e) => {
-        const session = e.herdr.agent_session;
+        const session = e.record.conversation;
         const find =
           e.target === target.id && session && findTranscript(session);
         return find ? [{ id: e.id, find }] : [];
@@ -504,7 +532,7 @@ export async function handleClosedRequest(
     if (rejected) return rejected;
     const entry = closed.find(id);
     if (!entry) return errorResponse(404, "no such closed agent");
-    if (entry.herdr.runner) {
+    if (entry.record.runner) {
       const machine = machines.get(entry.target);
       if (!machine)
         return errorResponse(
@@ -512,11 +540,11 @@ export async function handleClosedRequest(
           `the dashboard no longer lists ${entry.machine}`,
         );
       try {
-        await machine.run(["agent", "forget", entry.herdr.pane_id]);
+        await machine.run(["agent", "forget", entry.record.id]);
       } catch (err) {
         // Another dashboard forgot it already, and the watch missed that.
         const text = errorMessage(err);
-        if (!text.endsWith(`no agent ${entry.herdr.pane_id}`)) {
+        if (!text.endsWith(`no agent ${entry.record.id}`)) {
           return errorResponse(502, text);
         }
       }
@@ -543,7 +571,7 @@ export async function handleClosedRequest(
   const target = targets.find((t) => t.id === entry.target);
   if (!target)
     return errorResponse(404, `the dashboard no longer lists ${entry.machine}`);
-  return serveTranscript(req, action, entry.herdr, target.ssh, reader);
+  return serveTranscript(req, action, entry.record, target.ssh, reader);
 }
 
 /** GET /api/closed/<id>/log: the end of the log of the agent's runner. */
@@ -557,11 +585,11 @@ async function runnerLog(
   const entry = closed.find(id);
   if (!entry) return errorResponse(404, "no such closed agent");
   const machine = machines.get(entry.target);
-  if (!entry.herdr.runner || !machine)
+  if (!entry.record.runner || !machine)
     return errorResponse(409, "only an agent of a runner has a log");
   try {
     return Response.json({
-      log: await machine.run(["agent", "log", entry.herdr.pane_id]),
+      log: await machine.run(["agent", "log", entry.record.id]),
     });
   } catch (err) {
     return errorResponse(502, errorMessage(err));
@@ -590,7 +618,7 @@ async function entriesJson(
     AbortSignal.any([AbortSignal.timeout(CHECK_MS), request]),
   );
   return entries.map((e) => {
-    const { herdr, summary } = e;
+    const { record, summary } = e;
     const target = targets.find((t) => t.id === e.target);
     const gone = deleted.has(e.id);
     return {
@@ -600,18 +628,18 @@ async function entriesJson(
       // A runner that wrote shutdown, or that died before the machine's
       // last boot (units.ts), closed for the restart.
       reason:
-        herdr.runner?.closed?.by === "shutdown"
+        record.runner?.closed?.by === "shutdown"
           ? "closed by the restart"
-          : (herdr.runner?.closed?.reason ?? null),
+          : (record.runner?.closed?.reason ?? null),
       machine: target?.label ?? e.machine,
       workspaceLabel: e.workspaceLabel,
       tabLabel: e.tabLabel,
-      agent: herdr.agent ?? null,
-      name: herdr.name ?? null,
-      title: herdr.terminal_title_stripped || null,
-      cwd: herdr.cwd ?? null,
+      agent: record.harness ?? null,
+      name: record.name ?? null,
+      title: record.title || null,
+      cwd: record.cwd ?? null,
       labels: e.labels,
-      session: sessionJson(herdr.agent_session),
+      session: sessionJson(record.conversation),
       work: summary?.summary.work ?? null,
       status: e.manualStatus ?? summary?.summary.status ?? null,
       manualStatus: e.manualStatus,
@@ -621,27 +649,27 @@ async function entriesJson(
       summarizedAt: iso(summary?.ranAt ?? null),
       outdated: e.outdated,
       lastActivity: iso(e.lastActivity),
-      resume: gone ? null : resumeCommand(herdr),
+      resume: gone ? null : resumeCommand(record),
       resumable:
         !gone &&
         target !== undefined &&
         machines.has(target.id) &&
-        (herdr.runner !== undefined ||
+        (record.runner !== undefined ||
           (HARNESSES as readonly string[]).includes(
-            herdr.agent_session?.agent ?? "",
+            record.conversation?.agent ?? "",
           )),
       log:
-        herdr.runner && target && machines.has(target.id)
+        record.runner && target && machines.has(target.id)
           ? `/api/closed/${encodeURIComponent(e.id)}/log`
           : null,
       // The conversation routes read only on a machine the dashboard lists.
       conversation:
-        !gone && target && readsTranscript(herdr)
+        !gone && target && readsTranscript(record)
           ? `/closed/${encodeURIComponent(e.id)}`
           : null,
       transcriptDeleted: gone,
-      cutOff: herdr.runner?.closed?.turn
-        ? { call: herdr.runner.closed.call }
+      cutOff: record.runner?.closed?.turn
+        ? { call: record.runner.closed.call }
         : null,
     };
   });

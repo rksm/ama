@@ -106,7 +106,7 @@ export async function writeEditedCopy(
   ssh: Ssh,
   edit: { at: number; n: number; text: string },
 ): Promise<string> {
-  const session = agent.agent_session;
+  const session = agent.conversation;
   const format = session?.agent ?? "";
   const file = await source(agent, ssh);
   if (!session || !EDITS.includes(format) || !file)

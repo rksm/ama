@@ -15,7 +15,7 @@ import { errorResponse } from "./checks.ts";
 import type { ClosedList } from "./closed.ts";
 import type { ConversationReader } from "./conversation.ts";
 import type { Target } from "./machine.ts";
-import type { HerdrAgent } from "./records.ts";
+import type { RecordView } from "./records.ts";
 import type { Store } from "./state.ts";
 
 /** The answer of GET words. */
@@ -38,7 +38,7 @@ interface Conversation {
   /** The machine and the session, which name the transcript. */
   key: string;
   target: Target;
-  herdr: HerdrAgent;
+  record: RecordView;
   /** When the agent last did something, or closed, in ms since the epoch. */
   at: number;
 }
@@ -66,7 +66,7 @@ export function otherWords(
     if (reading >= READS) await new Promise<void>((go) => waiting.push(go));
     else reading++;
     try {
-      const page = await reader.newestPage(c.herdr, c.target.ssh);
+      const page = await reader.newestPage(c.record, c.target.ssh);
       return recentMessages(page?.entries ?? [], count);
     } catch {
       // The next request reads again.
@@ -83,11 +83,11 @@ export function otherWords(
   /** The conversations on the machines that are online. An open agent's conversation replaces a closed one's. */
   function conversations(closedDays: number): Conversation[] {
     const found = new Map<string, Conversation>();
-    const add = (target: Target, herdr: HerdrAgent, at: number) => {
-      const session = herdr.agent_session?.value;
-      if (session === undefined || !reader.readsTranscript(herdr)) return;
+    const add = (target: Target, record: RecordView, at: number) => {
+      const session = record.conversation?.value;
+      if (session === undefined || !reader.readsTranscript(record)) return;
       const key = `${target.id} ${session}`;
-      found.set(key, { key, target, herdr, at });
+      found.set(key, { key, target, record, at });
     };
     const state = store.state().targets;
     const online = targets.filter(
@@ -97,12 +97,12 @@ export function otherWords(
     for (const entry of closed.saved()) {
       const target = online.find((t) => t.id === entry.target);
       if (target && entry.closedAt >= since)
-        add(target, entry.herdr, entry.lastActivity ?? entry.closedAt);
+        add(target, entry.record, entry.lastActivity ?? entry.closedAt);
     }
     for (const target of online) {
       const agents = state.find((s) => s.id === target.id)?.agents ?? [];
       for (const agent of agents)
-        add(target, agent.herdr, agent.lastActivity ?? 0);
+        add(target, agent.record, agent.lastActivity ?? 0);
     }
     return [...found.values()];
   }
@@ -134,10 +134,10 @@ export function otherWords(
     const all = conversations(closedDays);
     for (const key of kept.keys())
       if (!all.some((c) => c.key === key)) kept.delete(key);
-    const ownSession = own.agent.herdr.agent_session?.value;
-    const cwd = own.agent.herdr.cwd;
+    const ownSession = own.agent.record.conversation?.value;
+    const cwd = own.agent.record.cwd;
     const near = (c: Conversation) =>
-      cwd !== undefined && c.herdr.cwd === cwd ? 1 : 0;
+      cwd !== undefined && c.record.cwd === cwd ? 1 : 0;
     const others = all
       .filter((c) => c.key !== `${own.target.id} ${ownSession}`)
       .sort((a, b) => near(a) - near(b) || a.at - b.at);

@@ -23,7 +23,7 @@ import { findMachine, labelError } from "../view/view.ts";
 import { findFolder, isFolder, isLabel, MAX_LABEL_LENGTH } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
 import { errorMessage, type MachineClient, type Target } from "./machine.ts";
-import type { HerdrAgent } from "./records.ts";
+import type { RecordView } from "./records.ts";
 import { lineKey, type Store } from "./state.ts";
 
 /** Answers a start. The caller has checked the request. */
@@ -156,12 +156,12 @@ export async function startRoute(
  * another harness cannot go on with the conversation.
  */
 export function currentProfile(
-  agent: HerdrAgent,
+  agent: RecordView,
   profiles: Record<string, ProfileConfig>,
 ): ProfileConfig | undefined {
   const name = agent.runner?.profile ?? "";
   const profile = Object.hasOwn(profiles, name) ? profiles[name] : undefined;
-  return profile?.harness === agent.agent ? profile : undefined;
+  return profile?.harness === agent.harness ? profile : undefined;
 }
 
 /** The whole profile, as `ama agent start --json` and `--profile -` take it. */

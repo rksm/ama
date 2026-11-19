@@ -184,9 +184,9 @@ export async function handleConversationRequest(
     try {
       const list: SubagentList = {
         machine: target.label,
-        ...store.labels(target.id, agent.herdr),
+        ...store.labels(target.id, agent.record),
         subagents: await reader.listSubagents(
-          agent.herdr,
+          agent.record,
           target.ssh,
           req.signal,
         ),
@@ -199,7 +199,7 @@ export async function handleConversationRequest(
   if (path.action === "prompts") {
     // Without a folder from Herdr, the search lists all folders.
     const all = new URL(req.url).searchParams.has("all");
-    const folder = all ? null : (agent.herdr.cwd ?? null);
+    const folder = all ? null : (agent.record.cwd ?? null);
     try {
       const history: PromptHistory = {
         folder,
@@ -229,7 +229,7 @@ export async function handleConversationRequest(
       return errorResponse(502, errorMessage(err));
     }
   }
-  return serveTranscript(req, path.action, agent.herdr, target.ssh, reader);
+  return serveTranscript(req, path.action, agent.record, target.ssh, reader);
 }
 
 /**
@@ -256,7 +256,7 @@ export function handleSubagentRequest(
   }
   const found = findAgent(path, store, targets);
   if (!found) return errorResponse(404, "no such agent");
-  const agent = { ...found.agent.herdr, subagent: path.id };
+  const agent = { ...found.agent.record, subagent: path.id };
   return serveTranscript(req, path.action, agent, found.target.ssh, reader);
 }
 
@@ -341,7 +341,7 @@ function liveStream(
   // An agent can stay quiet for hours, so the connection must not time out while idle.
   server.timeout(req, 0);
   const encoder = new TextEncoder();
-  const pane = first.herdr.pane_id;
+  const pane = first.record.id;
   let close = () => {};
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
@@ -349,7 +349,7 @@ function liveStream(
       let agent = first;
       let session = sessionOf(first);
       let place = transcriptPlace(first);
-      let labels = store.labels(target.id, first.herdr);
+      let labels = store.labels(target.id, first.record);
       let agentLabels = store.agentLabels(target.id, first);
       // Ends what reading the current session started: the page read and the follower.
       let reading: AbortController | undefined;
@@ -369,7 +369,7 @@ function liveStream(
       /** Null when the agent is gone: the message keeps the last labels. */
       const sendAgent = (view: AgentView | null) => {
         if (view) {
-          labels = store.labels(target.id, view.herdr);
+          labels = store.labels(target.id, view.record);
           agentLabels = store.agentLabels(target.id, view);
         }
         send({
@@ -386,19 +386,19 @@ function liveStream(
         reading?.abort();
         const current = new AbortController();
         reading = current;
-        const herdr = agent.herdr;
+        const record = agent.record;
         const name = session;
         try {
           if (from === null) {
             const page = await reader.newestPage(
-              herdr,
+              record,
               target.ssh,
               current.signal,
             );
             if (current.signal.aborted) return;
             // The file may come later: until then the conversation is
             // empty, and a reconnect reads again.
-            const later = !page && reader.readsTranscript(herdr);
+            const later = !page && reader.readsTranscript(record);
             send(
               {
                 type: "page",
@@ -425,7 +425,7 @@ function liveStream(
             send({ type: "entries", entries }, eventId(name, end));
           };
           const follower = reader.follow(
-            herdr,
+            record,
             target.ssh,
             from,
             onEntries,
@@ -467,7 +467,7 @@ function liveStream(
           close();
           return;
         }
-        const updated = change.upsert.find((a) => a.herdr.pane_id === pane);
+        const updated = change.upsert.find((a) => a.record.id === pane);
         if (!updated) return;
         agent = updated;
         sendAgent(updated);
@@ -511,7 +511,7 @@ function event(message: LiveMessage, id?: string): string {
 }
 
 function sessionOf(agent: AgentView): string | null {
-  return agent.herdr.agent_session?.value ?? null;
+  return agent.record.conversation?.value ?? null;
 }
 
 /**
@@ -520,7 +520,7 @@ function sessionOf(agent: AgentView): string | null {
  * the folder of its profile only once its harness runs, under the same ID.
  */
 function transcriptPlace(agent: AgentView): string {
-  return JSON.stringify(agent.herdr.agent_session ?? null);
+  return JSON.stringify(agent.record.conversation ?? null);
 }
 
 /** The SSE ID after the entries that end at byte `end`. See liveStream. */

@@ -207,10 +207,10 @@ Robert's draft in the prompt box, which your text goes into:
 ${draft}
 -----`
     : "";
-  return `Agent: ${agent.agent ?? "unknown"}
+  return `Agent: ${agent.harness ?? "unknown"}
 Directory: ${agent.cwd ?? "unknown"}
-Terminal title: ${agent.terminal_title_stripped || "none"}
-Herdr state: ${agent.agent_status}
+Terminal title: ${agent.title || "none"}
+Herdr state: ${agent.status}
 
 ${known}${first}Recent messages, oldest first. "[…]" marks left-out parts.
 -----

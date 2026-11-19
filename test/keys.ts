@@ -1312,10 +1312,10 @@ test("A starts an agent in a new workspace after the row's workspace, with the n
   expect(created?.label).toBe("api");
   // The workspace has the labels.
   expect(created?.labels).toEqual(["docs", "urgent"]);
-  const started = agents.find((a) => a.herdr.workspace_id === created?.id);
-  expect([started?.herdr.name, started?.herdr.cwd]).toEqual(["cxp", folder]);
+  const started = agents.find((a) => a.record.workspaceId === created?.id);
+  expect([started?.record.name, started?.record.cwd]).toEqual(["cxp", folder]);
   // The other checks expect the four agents.
-  await session.ama(["agent", "close", started?.herdr.pane_id ?? ""]);
+  await session.ama(["agent", "close", started?.record.id ?? ""]);
 });
 
 test("The Start dialog's folder field lists the folders under the home folder that it matches", async () => {
@@ -1385,13 +1385,13 @@ test("config.yaml's default-agent puts its button first in the Start dialog, so 
     await press("RET");
     const startedOne = async () =>
       (await targetState()).agents.find(
-        (a) => !Object.values(pane).includes(a.herdr.pane_id),
+        (a) => !Object.values(pane).includes(a.record.id),
       );
     await waitFor(async () => !!(await startedOne()), "codex in the new tab");
     const started = await startedOne();
-    expect(started?.herdr.runner?.profile).toBe("codex");
+    expect(started?.record.runner?.profile).toBe("codex");
     // The other checks expect the four agents.
-    await session.ama(["agent", "close", started?.herdr.pane_id ?? ""]);
+    await session.ama(["agent", "close", started?.record.id ?? ""]);
   } finally {
     await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
     // The start opened the new agent's conversation page.
@@ -1458,9 +1458,9 @@ test("a and a workspace header's + button start an agent in a new tab, in the fo
     "the new agent's row, selected",
   );
   const shown = (await targetState()).agents.find(
-    (a) => a.herdr.pane_id === started,
-  )?.herdr;
-  expect([shown?.workspace_id, shown?.name, shown?.cwd]).toEqual([
+    (a) => a.record.id === started,
+  )?.record;
+  expect([shown?.workspaceId, shown?.name, shown?.cwd]).toEqual([
     frontend,
     "review",
     folder,

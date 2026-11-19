@@ -113,22 +113,22 @@ export async function runnerRoute(
 ): Promise<Response> {
   if (!ACTIONS.has(path.action)) return errorResponse(404, "no such action");
   const found = findAgent(path, store, targets);
-  const runner = found?.agent.herdr.runner;
+  const runner = found?.agent.record.runner;
   if (!found || !runner) return errorResponse(404, "no such agent");
   if (path.action === "close" && req.method === "GET") {
-    const { herdr, summary } = found.agent;
+    const { record, summary } = found.agent;
     const plan: ClosePlan = {
       runner: true,
-      agent: herdr.agent ?? null,
-      session: herdr.agent_session?.value ?? null,
+      agent: record.harness ?? null,
+      session: record.conversation?.value ?? null,
       tab: null,
       workspace: null,
-      pane: herdr.pane_id,
-      name: herdr.name ?? null,
+      pane: record.id,
+      name: record.name ?? null,
       work: summary?.summary.work ?? null,
       title: null,
-      tabLabel: herdr.name ?? null,
-      workspaceLabel: store.labels(found.target.id, herdr).workspace,
+      tabLabel: record.name ?? null,
+      workspaceLabel: store.labels(found.target.id, record).workspace,
     };
     return Response.json(plan);
   }
@@ -144,7 +144,7 @@ export async function runnerRoute(
       return errorResponse(502, errorMessage(err));
     }
   }
-  const harness = found.agent.herdr.agent as Harness;
+  const harness = found.agent.record.harness as Harness;
   const modes = PERMISSION_MODES[harness];
   if (path.action === "mode" && req.method === "GET") {
     if (!modes) {
@@ -161,7 +161,7 @@ export async function runnerRoute(
   }
   const call = (request: Record<string, unknown>) =>
     callRunner(machine, pane, request, (reason) =>
-      store.offerRestart(found.target.id, found.agent.herdr, reason),
+      store.offerRestart(found.target.id, found.agent.record, reason),
     );
   const body = await req.json().catch(() => ({}));
   // The page's ID and time of a prompt or a stop, unless it sent none.
@@ -287,10 +287,10 @@ export async function runnerRoute(
           "at must be the byte offset of a prompt, and files true or false",
         );
       }
-      const { herdr } = found.agent;
-      const conversation = herdr.agent_session?.value;
+      const { record } = found.agent;
+      const conversation = record.conversation?.value;
       const prompt = conversation
-        ? (await reader.lineEntries(herdr, found.target.ssh, at))?.find(
+        ? (await reader.lineEntries(record, found.target.ssh, at))?.find(
             (e) => e.kind === "prompt",
           )
         : undefined;
@@ -303,10 +303,7 @@ export async function runnerRoute(
       // The stop and the harness's rewind can take seconds.
       server.timeout(req, 0);
       let box: string | null = null;
-      if (
-        herdr.agent_status === "working" ||
-        herdr.agent_status === "blocked"
-      ) {
+      if (record.status === "working" || record.status === "blocked") {
         const stopped = await call({ type: "interrupt" });
         if (!stopped.ok) return stopped;
         box = boxText((await stopped.json()).prompts);
@@ -331,7 +328,7 @@ export async function runnerRoute(
       if (typeof id !== "string" || !SESSION_ID.test(id)) {
         return errorResponse(400, "session must be the ID of a session");
       }
-      const own = found.agent.herdr.agent_session as Conversation | undefined;
+      const own = found.agent.record.conversation as Conversation | undefined;
       if (id === own?.value) {
         return errorResponse(409, "the agent runs this session already");
       }
@@ -360,8 +357,8 @@ export async function runnerRoute(
     case "edit": {
       const edit = readEdit(body);
       if (typeof edit === "string") return errorResponse(400, edit);
-      const { herdr } = found.agent;
-      const own = herdr.agent_session as Conversation | undefined;
+      const { record } = found.agent;
+      const own = record.conversation as Conversation | undefined;
       if (!own || edit.session !== own.value) {
         return errorResponse(
           409,
@@ -372,7 +369,7 @@ export async function runnerRoute(
       server.timeout(req, 0);
       let copy: string;
       try {
-        copy = await writeEditedCopy(herdr, found.target.ssh, edit);
+        copy = await writeEditedCopy(record, found.target.ssh, edit);
       } catch (err) {
         return errorResponse(
           err instanceof EditRefused ? 409 : 502,
@@ -393,7 +390,7 @@ export async function runnerRoute(
       // The answer waits for the new agent's first state.
       server.timeout(req, 0);
       return forkRunner(
-        found.agent.herdr,
+        found.agent.record,
         tabLabel?.trim() || null,
         found.target,
         machine,
@@ -405,7 +402,7 @@ export async function runnerRoute(
       server.timeout(req, 0);
       return reopenRunner(
         "restart",
-        found.agent.herdr,
+        found.agent.record,
         found.target,
         machine,
         store,
@@ -432,7 +429,7 @@ export async function runnerRoute(
   if (!canMarkUnread(found.agent)) {
     return errorResponse(
       409,
-      `only an idle agent can be marked unread; this one is ${found.agent.herdr.agent_status}`,
+      `only an idle agent can be marked unread; this one is ${found.agent.record.status}`,
     );
   }
   return call({ type: "unread" });

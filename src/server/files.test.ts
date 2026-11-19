@@ -239,15 +239,15 @@ test("GET files lists the files in the agent's folder, and their folders, as git
 
   const store = new Store(7, targets);
   const snapshot = (cwds: string[]) => ({
-    workspaces: [{ workspace_id: "w1", label: "alpha", number: 1 }],
-    tabs: [{ tab_id: "w1:t1", label: "1" }],
+    workspaces: [{ id: "w1", label: "alpha", number: 1 }],
+    tabs: [{ id: "w1:t1", label: "1" }],
     agents: cwds.map((cwd, i) => ({
-      pane_id: `w1:p${i + 1}`,
-      workspace_id: "w1",
-      tab_id: "w1:t1",
-      agent: "claude",
-      agent_status: "idle" as const,
-      state_change_seq: 1,
+      id: `w1:p${i + 1}`,
+      workspaceId: "w1",
+      tabId: "w1:t1",
+      harness: "claude",
+      status: "idle" as const,
+      seq: 1,
       cwd,
     })),
   });
@@ -279,16 +279,16 @@ test("GET files?folder= lists what an absolute folder holds, hidden files too", 
   await writeFile(join(folder, "a file.txt"), "");
   const store = new Store(7, targets);
   store.applySnapshot("local", {
-    workspaces: [{ workspace_id: "w1", label: "alpha", number: 1 }],
-    tabs: [{ tab_id: "w1:t1", label: "1" }],
+    workspaces: [{ id: "w1", label: "alpha", number: 1 }],
+    tabs: [{ id: "w1:t1", label: "1" }],
     agents: [
       {
-        pane_id: "w1:p1",
-        workspace_id: "w1",
-        tab_id: "w1:t1",
-        agent: "claude",
-        agent_status: "idle" as const,
-        state_change_seq: 1,
+        id: "w1:p1",
+        workspaceId: "w1",
+        tabId: "w1:t1",
+        harness: "claude",
+        status: "idle" as const,
+        seq: 1,
         cwd: dir,
       },
     ],
@@ -334,16 +334,16 @@ test("GET files?folder= expands ~/ and environment variables, and $ lists the va
   };
   const store = new Store(7, [machine]);
   store.applySnapshot("m3", {
-    workspaces: [{ workspace_id: "w1", label: "alpha", number: 1 }],
-    tabs: [{ tab_id: "w1:t1", label: "1" }],
+    workspaces: [{ id: "w1", label: "alpha", number: 1 }],
+    tabs: [{ id: "w1:t1", label: "1" }],
     agents: [
       {
-        pane_id: "w1:p1",
-        workspace_id: "w1",
-        tab_id: "w1:t1",
-        agent: "claude",
-        agent_status: "idle" as const,
-        state_change_seq: 1,
+        id: "w1:p1",
+        workspaceId: "w1",
+        tabId: "w1:t1",
+        harness: "claude",
+        status: "idle" as const,
+        seq: 1,
         cwd: home,
       },
     ],

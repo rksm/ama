@@ -4,7 +4,7 @@
 // and the page then opens the new agent's conversation page. This module
 // adds the dialog to the page, so no page holds its markup.
 
-import type { HerdrAgent } from "../server/records.ts";
+import type { RecordView } from "../server/records.ts";
 import { agentUrl, postJson } from "./agent-panel.ts";
 import { echo } from "./keyboard.ts";
 
@@ -39,15 +39,15 @@ let forking: { machine: string; pane: string } | null = null;
  */
 export function askFork(
   machine: string,
-  herdr: HerdrAgent,
+  record: RecordView,
   tab: string | null,
   where: string,
 ): void {
-  if (!herdr.agent_session) {
+  if (!record.conversation) {
     echo("Herdr knows no session of this agent to fork");
     return;
   }
-  forking = { machine, pane: herdr.pane_id };
+  forking = { machine, pane: record.id };
   (forkDialog.querySelector("#fork-where") as HTMLElement).textContent = where;
   tabField.value = tab ? `${tab} fork` : "";
   forkDialog.showModal();

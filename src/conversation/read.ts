@@ -59,13 +59,16 @@ export interface Follower {
  * The field of a Herdr agent entry (`agent.list`) that the readers read, and
  * the ID of one of the agent's subagents to read in place of the agent.
  */
-export type Agent = { agent_session?: AgentSession | null; subagent?: string };
+export type Agent = {
+  conversation?: ConversationRef | null;
+  subagent?: string;
+};
 
 /**
  * The agent's conversation. A runner's agent also names the config folder of
  * its profile, in which the harness keeps its files (configFolder).
  */
-export type AgentSession = {
+export type ConversationRef = {
   agent: string;
   kind: string;
   value: string;
@@ -124,7 +127,7 @@ export async function source(
   signal?: AbortSignal,
 ): Promise<Source | null> {
   const file = transcript(agent);
-  const session = agent.agent_session;
+  const session = agent.conversation;
   if (!file || !session) return null;
   const format = session.agent;
   if (format !== "codex")
@@ -742,7 +745,7 @@ export async function readTasks(
   signal?: AbortSignal,
 ): Promise<Tasks | null> {
   const file = transcript(agent);
-  if (!file || agent.agent_session?.agent !== "claude") return null;
+  if (!file || agent.conversation?.agent !== "claude") return null;
   const patterns = TASK_LINES.map((p) => `-e ${shellQuote(p)}`).join(" ");
   const text = await runScript(
     `${file.find}
@@ -1097,7 +1100,7 @@ export function readsTranscript(agent: Agent): boolean {
 export function transcript(
   agent: Agent,
 ): { find: string; parse: Parse } | null {
-  const session = agent.agent_session;
+  const session = agent.conversation;
   const parse = session && PARSERS[session.agent];
   const find = session && findTranscript(session);
   if (!session || !parse || !find) return null;
@@ -1121,7 +1124,7 @@ export const SUBAGENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
  * dashboard knows. A Grok session is a folder of files: the readers read
  * its updates.jsonl.
  */
-export function findTranscript(session: AgentSession): string | null {
+export function findTranscript(session: ConversationRef): string | null {
   const paths = transcriptPaths(session);
   const { agent, value } = session;
   if (!paths.length) return null;
@@ -1136,7 +1139,7 @@ export function findTranscript(session: AgentSession): string | null {
  * None when the session reference fails the check, or when an ID names no
  * place the dashboard knows.
  */
-export function transcriptPaths(session: AgentSession): string[] {
+export function transcriptPaths(session: ConversationRef): string[] {
   // Agents report their own session reference to Herdr, so check it: a path
   // must be an absolute transcript path, and an ID must not leave its folder.
   const { kind, value } = session;
@@ -1184,7 +1187,7 @@ function claudeFork(id: string, folder: string): string {
  * and Pi by the parent that the file's first line names. Null for a format
  * without subagents. See BRIEF.org, "Agent conversation page", Subagents.
  */
-export function findSubagent(session: AgentSession): string | null {
+export function findSubagent(session: ConversationRef): string | null {
   // The JSON of a field in the child's first line that names the parent.
   const names = (key: string) =>
     shellQuote(`"${key}":${JSON.stringify(session.value)}`);
@@ -1294,7 +1297,7 @@ base=\${base:-0}`;
  * whose ID is the shell word `id`, in its config folder. None for a format
  * without IDs.
  */
-function idPaths(session: AgentSession, id: string): string[] {
+function idPaths(session: ConversationRef, id: string): string[] {
   const folder = configFolder(session);
   switch (session.agent) {
     case "claude":

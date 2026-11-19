@@ -16,7 +16,7 @@ const home = join(import.meta.dir, "fixtures", "home");
 const machine = ["env", `HOME=${home}`];
 
 function agent(name: string, kind: string, value: string): Agent {
-  return { agent_session: { agent: name, kind, value } };
+  return { conversation: { agent: name, kind, value } };
 }
 
 const bytes = (path: string) => statSync(join(home, path)).size;
@@ -372,7 +372,7 @@ test("an agent without a transcript, or of an unknown format, has no subagents",
   for (const a of [
     agent("claude", "id", "00000000-0000-4000-8000-000000000000"),
     agent("vim", "id", "x"),
-    { agent_session: null },
+    { conversation: null },
   ]) {
     expect(await listSubagents(a, machine)).toEqual([]);
   }

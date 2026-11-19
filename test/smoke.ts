@@ -54,11 +54,11 @@ function apply(change: Change) {
   if (change.type === "state") {
     const target = change.state.targets[0];
     seen.workspaces = target?.workspaces ?? [];
-    seen.agents = new Map(target?.agents.map((a) => [a.herdr.pane_id, a]));
+    seen.agents = new Map(target?.agents.map((a) => [a.record.id, a]));
   } else if (change.type === "target") {
     seen.workspaces = change.target.workspaces;
   } else if (change.type === "agents") {
-    for (const a of change.upsert) seen.agents.set(a.herdr.pane_id, a);
+    for (const a of change.upsert) seen.agents.set(a.record.id, a);
     for (const paneId of change.remove) seen.agents.delete(paneId);
   }
 }
@@ -153,19 +153,19 @@ test("a new workspace reaches the SSE stream", async () => {
 
 test("a new agent and its status change reach the SSE stream", async () => {
   await waitFor(
-    () => seen.agents.get(paneId)?.herdr.agent === "fake",
+    () => seen.agents.get(paneId)?.record.harness === "fake",
     "the new agent",
   );
 
   await session.reportAgent(paneId, "omp", "idle");
   await waitFor(
-    () => seen.agents.get(paneId)?.herdr.agent_status === "idle",
+    () => seen.agents.get(paneId)?.record.status === "idle",
     "the reported state",
   );
 
   await session.reportAgent(paneId, "omp", "working");
   await waitFor(
-    () => seen.agents.get(paneId)?.herdr.agent_status === "working",
+    () => seen.agents.get(paneId)?.record.status === "working",
     "the status change",
   );
   expect(seen.agents.get(paneId)?.lastActivity).not.toBeNull();
@@ -220,29 +220,29 @@ test("read and unread reach the runner through the HTTP API", async () => {
       headers: { Origin: base.origin, "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-  const herdrState = () => seen.agents.get(paneId)?.herdr;
+  const herdrState = () => seen.agents.get(paneId)?.record;
 
   // A turn that ends while no page shows the agent stays unread.
   await session.ama(["agent", "stop", paneId]);
-  await waitFor(() => herdrState()?.agent_status === "done", "an unread agent");
-  const seq = herdrState()?.state_change_seq;
+  await waitFor(() => herdrState()?.status === "done", "an unread agent");
+  const seq = herdrState()?.seq;
 
   // The page names the turns that it showed.
   const turns = herdrState()?.runner?.turns;
   expect((await post("read", { turns })).status).toBe(200);
-  await waitFor(() => herdrState()?.agent_status === "idle", "a read agent");
+  await waitFor(() => herdrState()?.status === "idle", "a read agent");
   // A read changes no status count, so it ends no silence.
-  expect(herdrState()?.state_change_seq).toBe(seq);
+  expect(herdrState()?.seq).toBe(seq);
 
   expect((await post("unread")).status).toBe(200);
   await waitFor(
-    () => herdrState()?.agent_status === "done",
+    () => herdrState()?.status === "done",
     "an agent marked unread",
   );
 
   // The next tests start from a working agent, as the tests before left it.
   await session.reportAgent(paneId, "omp", "working");
-  await waitFor(() => herdrState()?.agent_status === "working", "working");
+  await waitFor(() => herdrState()?.status === "working", "working");
 }, 30_000);
 
 test("a refresh summarizes the agent and its workspace with Codex", async () => {
@@ -294,7 +294,7 @@ test("a refresh summarizes the agent and its workspace with Codex", async () => 
     "the outdated mark",
   );
 
-  const workspace = seen.agents.get(paneId)?.herdr.workspace_id;
+  const workspace = seen.agents.get(paneId)?.record.workspaceId;
   await refresh({
     scope: "workspace",
     machine: "local",
@@ -458,7 +458,7 @@ test("the live stream sends the conversation, and a prompt reaches the agent", a
   });
   // Until the harness runs, the record names the session as the start had it.
   await waitFor(
-    () => seen.agents.get(pane)?.herdr.agent_session?.agent === "claude",
+    () => seen.agents.get(pane)?.record.conversation?.agent === "claude",
     "the session",
   );
 
@@ -484,7 +484,7 @@ test("the live stream sends the conversation, and a prompt reaches the agent", a
   await waitFor(() => find("page") !== undefined, "the page");
   expect(live[0]?.message).toMatchObject({
     type: "agent",
-    agent: { herdr: { pane_id: pane } },
+    agent: { record: { id: pane } },
   });
   expect(find("page")).toMatchObject({
     id: `${sessionId} ${statSync(file).size}`,
@@ -565,10 +565,10 @@ test("the dashboard starts an agent in a new workspace, after another one or at 
     expect(res.status).toBe(200);
     const started = (await res.json()) as { workspace: string; pane: string };
     await waitFor(
-      () => seen.agents.get(started.pane)?.herdr.agent === "fake",
+      () => seen.agents.get(started.pane)?.record.harness === "fake",
       "the started agent",
     );
-    expect(seen.agents.get(started.pane)?.herdr.cwd).toBe(session.dir);
+    expect(seen.agents.get(started.pane)?.record.cwd).toBe(session.dir);
     return started;
   };
 
@@ -594,12 +594,12 @@ test("the dashboard starts an agent in a new workspace, after another one or at 
   expect(tab.status).toBe(200);
   const { pane } = (await tab.json()) as { pane: string };
   await waitFor(
-    () => seen.agents.get(pane)?.herdr.agent === "fake",
+    () => seen.agents.get(pane)?.record.harness === "fake",
     "the agent in the new tab",
   );
-  const agent = seen.agents.get(pane)?.herdr;
-  expect(agent?.workspace_id).toBe(second.workspace);
-  expect(agent?.tab_id).not.toBe(seen.agents.get(second.pane)?.herdr.tab_id);
+  const agent = seen.agents.get(pane)?.record;
+  expect(agent?.workspaceId).toBe(second.workspace);
+  expect(agent?.tabId).not.toBe(seen.agents.get(second.pane)?.record.tabId);
 
   const missing = await post("", {
     profile: "pi",

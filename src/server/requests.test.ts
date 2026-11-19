@@ -24,8 +24,8 @@ const server = { timeout() {} };
 
 /** The machine as a watch shows it, with the agent of `fields`. */
 const snapshot = (fields: Partial<AgentRecord>) => ({
-  workspaces: [{ workspace_id: "w1", label: "one", number: 1 }],
-  tabs: [{ tab_id: "a1", label: "agent a1" }],
+  workspaces: [{ id: "w1", label: "one", number: 1 }],
+  tabs: [{ id: "a1", label: "agent a1" }],
   agents: [agentOf(record(fields))],
 });
 
@@ -447,7 +447,7 @@ test("GET mode lists the harness's permission modes, and POST mode sends set", a
     asksNothing: "full-access",
   });
   // The row shows a mode that may ask.
-  expect(store.agent("local", "a1")?.herdr.runner).toMatchObject({
+  expect(store.agent("local", "a1")?.record.runner).toMatchObject({
     permissionMode: "auto",
     asks: true,
   });
@@ -464,7 +464,7 @@ test("GET mode lists the harness's permission modes, and POST mode sends set", a
   const pi = setup({ harness: "pi" });
   expect((await pi.route("mode", {}, "GET"))?.status).toBe(409);
   expect((await pi.route("mode", { mode: "auto" }))?.status).toBe(400);
-  expect(pi.store.agent("local", "a1")?.herdr.runner?.asks).toBe(false);
+  expect(pi.store.agent("local", "a1")?.record.runner?.asks).toBe(false);
 });
 
 const claude = (value: string, configDir = "/config"): Conversation => ({

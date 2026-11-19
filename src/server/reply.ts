@@ -42,7 +42,7 @@ export async function recommendReply(
   server.timeout(req, 0);
   try {
     const transcript = await readTranscript(
-      agent.herdr,
+      agent.record,
       target.ssh,
       req.signal,
     );
@@ -52,7 +52,7 @@ export async function recommendReply(
     const summary = agent.summary?.summary;
     const reply = await write(
       {
-        agent: agent.herdr,
+        agent: agent.record,
         summary: summary ? { ...summary, outdated: agent.outdated } : null,
         text: transcript.excerpt,
         firstPrompt: transcript.firstPrompt,

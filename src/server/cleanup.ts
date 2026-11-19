@@ -74,15 +74,15 @@ export class Cleaner {
    * next. Returns false when the agent already cleans up.
    */
   watch(target: Target, view: AgentView): boolean {
-    const id = `${target.id} ${view.herdr.pane_id}`;
+    const id = `${target.id} ${view.record.id}`;
     if (this.pending.has(id)) return false;
-    const key = summaryKey(target.id, view.herdr);
+    const key = summaryKey(target.id, view.record);
     this.pending.set(id, {
       target,
-      pane: view.herdr.pane_id,
+      pane: view.record.id,
       key,
-      turns: view.herdr.runner?.turns ?? 0,
-      session: view.herdr.agent_session?.value ?? null,
+      turns: view.record.runner?.turns ?? 0,
+      session: view.record.conversation?.value ?? null,
       check: null,
       again: false,
     });
@@ -110,20 +110,19 @@ export class Cleaner {
 
   /** Each change of a waiting agent: an end of its turn starts a check. */
   private saw(targetId: string, view: AgentView): void {
-    const id = `${targetId} ${view.herdr.pane_id}`;
+    const id = `${targetId} ${view.record.id}`;
     const p = this.pending.get(id);
     if (!p) return;
     // Another conversation is another agent's work.
-    if ((view.herdr.agent_session?.value ?? null) !== p.session) {
+    if ((view.record.conversation?.value ?? null) !== p.session) {
       this.drop(id);
       return;
     }
     const turns = p.turns;
-    p.turns = view.herdr.runner?.turns ?? 0;
+    p.turns = view.record.runner?.turns ?? 0;
     // The watch looks twice a second, so it can miss a short turn's
     // working. The record counts the turns that ended instead.
-    if (p.turns <= turns || !TURN_OVER.includes(view.herdr.agent_status))
-      return;
+    if (p.turns <= turns || !TURN_OVER.includes(view.record.status)) return;
     if (p.check) p.again = true;
     else void this.check(p);
   }
@@ -156,9 +155,9 @@ export class Cleaner {
     if (!view) return false;
     const codex = codexOptions(this.store);
     if (!codex) throw new Error(SUMMARIES_OFF);
-    const seq = view.herdr.state_change_seq;
+    const seq = view.record.seq;
     const transcript = await this.client.readTranscript(
-      view.herdr,
+      view.record,
       p.target.ssh,
       signal,
     );
@@ -166,13 +165,13 @@ export class Cleaner {
       throw new Error("the agent has no transcript yet");
     }
     const state = await this.client.classifyCleanup(
-      { agent: view.herdr, text: transcript.excerpt },
+      { agent: view.record, text: transcript.excerpt },
       codex,
       signal,
     );
     return (
       state === "CLEANUP_DONE" &&
-      this.store.agent(p.target.id, p.pane)?.herdr.state_change_seq === seq
+      this.store.agent(p.target.id, p.pane)?.record.seq === seq
     );
   }
 

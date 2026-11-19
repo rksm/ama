@@ -5,7 +5,7 @@ import type { Entry } from "../conversation/entries.ts";
 import { type ClosedEntry, ClosedList } from "./closed.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
 import type { Target } from "./machine.ts";
-import type { HerdrAgent, Snapshot } from "./records.ts";
+import type { RecordView, Snapshot } from "./records.ts";
 import { Store } from "./state.ts";
 import { type OtherMessages, otherWords } from "./words.ts";
 
@@ -14,25 +14,25 @@ const remote: Target = { id: "d8f90e", label: "agent-1", ssh: ["ssh"] };
 const NOW = 1_800_000_000_000;
 const DAY = 86_400_000;
 
-function agent(pane: string, session: string | null, cwd: string): HerdrAgent {
+function agent(pane: string, session: string | null, cwd: string): RecordView {
   return {
-    pane_id: pane,
-    workspace_id: "w1",
-    tab_id: "w1:t1",
-    agent: "claude",
-    agent_status: "idle",
-    agent_session: session
+    id: pane,
+    workspaceId: "w1",
+    tabId: "w1:t1",
+    harness: "claude",
+    status: "idle",
+    conversation: session
       ? { source: "herdr:claude", agent: "claude", kind: "id", value: session }
       : undefined,
     cwd,
-    state_change_seq: 1,
+    seq: 1,
   };
 }
 
-function snapshot(agents: HerdrAgent[]): Snapshot {
+function snapshot(agents: RecordView[]): Snapshot {
   return {
-    workspaces: [{ workspace_id: "w1", label: "alpha", number: 1 }],
-    tabs: [{ tab_id: "w1:t1", label: "main" }],
+    workspaces: [{ id: "w1", label: "alpha", number: 1 }],
+    tabs: [{ id: "w1:t1", label: "main" }],
     agents,
   };
 }
@@ -44,7 +44,7 @@ function closedEntry(session: string, cwd: string, daysAgo: number) {
     closedBy: "herdr",
     target: "local",
     machine: "storm",
-    herdr: agent(`gone:${session}`, session, cwd),
+    record: agent(`gone:${session}`, session, cwd),
     workspaceLabel: null,
     tabLabel: "main",
     labels: [],
@@ -73,10 +73,10 @@ function setup() {
   store.setStatus("local", "online");
   store.applySnapshot("d8f90e", snapshot([agent("w1:p1", "away", "/repo")]));
   const [, near, far, farther] = agents as [
-    HerdrAgent,
-    HerdrAgent,
-    HerdrAgent,
-    HerdrAgent,
+    RecordView,
+    RecordView,
+    RecordView,
+    RecordView,
   ];
   store.addActivity("local", near, NOW - 3_000);
   store.addActivity("local", far, NOW - 1_000);
@@ -94,9 +94,9 @@ function setup() {
     [local, remote],
     closed,
     {
-      readsTranscript: (a) => a.agent_session !== undefined,
+      readsTranscript: (a) => a.conversation !== undefined,
       async newestPage(a) {
-        const session = a.agent_session?.value ?? "";
+        const session = a.conversation?.value ?? "";
         reads.push(session);
         if (session === "far") throw new Error("ssh failed");
         return {

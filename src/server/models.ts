@@ -48,8 +48,8 @@ export async function answerModels(
     const { models } = await ask(
       program,
       target,
-      agent.herdr.cwd,
-      programRun(agent.herdr, store.getConfig().profiles),
+      agent.record.cwd,
+      programRun(agent.record, store.getConfig().profiles),
     );
     const current = agent.model ?? { model: null, effort: null };
     return Response.json({ program, current, models } satisfies ModelsAnswer);
@@ -78,8 +78,8 @@ export async function pickedModel(
   const { models } = await ask(
     program,
     target,
-    agent.herdr.cwd,
-    programRun(agent.herdr, store.getConfig().profiles),
+    agent.record.cwd,
+    programRun(agent.record, store.getConfig().profiles),
   );
   const choice = models.find((m) => m.id === body.model);
   if (!choice) {
@@ -107,11 +107,11 @@ export function switchable(
 ): { target: Target; agent: AgentView; program: Harness } | Response {
   const found = findAgent(path, store, targets);
   if (!found) return errorResponse(404, "no such agent");
-  const program = programOf(found.agent.herdr);
+  const program = programOf(found.agent.record);
   if (!program) {
     return errorResponse(
       409,
-      `the dashboard switches the model of claude, codex, and pi, not of ${found.agent.herdr.agent || "this agent"}`,
+      `the dashboard switches the model of claude, codex, and pi, not of ${found.agent.record.harness || "this agent"}`,
     );
   }
   return { ...found, program };

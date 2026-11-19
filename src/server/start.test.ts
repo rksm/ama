@@ -33,7 +33,7 @@ function setup(fail: (args: string[]) => string | null = () => null) {
     null,
   );
   store.applySnapshot("local", {
-    workspaces: [{ workspace_id: "w1", label: "one", number: 1 }],
+    workspaces: [{ id: "w1", label: "one", number: 1 }],
     tabs: [],
     agents: [],
   });

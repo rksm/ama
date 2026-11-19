@@ -16,11 +16,11 @@ const machine = ["env", `HOME=${join(fixtures, "home")}`];
 
 function agent(name: string, kind: string, value: string): Agent {
   return {
-    agent: name,
-    agent_session: { agent: name, kind, value },
-    pane_id: "w1:p1",
+    harness: name,
+    conversation: { agent: name, kind, value },
+    id: "w1:p1",
     cwd: "/tmp/demo",
-    agent_status: "idle",
+    status: "idle",
   };
 }
 
@@ -276,9 +276,9 @@ test("no transcript: unknown agent, no session, or no file", async () => {
   expect(await readTranscript(agent("opencode", "id", "x"), machine)).toEqual(
     none,
   );
-  expect(
-    await readTranscript({ pane_id: "w1:p2", agent_status: "idle" }, null),
-  ).toEqual(none);
+  expect(await readTranscript({ id: "w1:p2", status: "idle" }, null)).toEqual(
+    none,
+  );
   expect(
     await readTranscript(agent("claude", "id", "missing"), machine),
   ).toEqual(none);

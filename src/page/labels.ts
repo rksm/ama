@@ -39,14 +39,14 @@ export function editLabels(
   workspace: readonly Row[] | null,
   inUse: readonly string[],
 ): void {
-  const { herdr } = row.agent;
+  const { record } = row.agent;
   const machine = encodeURIComponent(row.target.id);
   const url = workspace
-    ? `/api/workspaces/${machine}/${encodeURIComponent(herdr.workspace_id)}/labels`
-    : `/api/agents/${machine}/${encodeURIComponent(herdr.pane_id)}/labels`;
+    ? `/api/workspaces/${machine}/${encodeURIComponent(record.workspaceId)}/labels`
+    : `/api/agents/${machine}/${encodeURIComponent(record.id)}/labels`;
   const title = workspace
     ? `Labels of workspace ${row.workspaceLabel}`
-    : `Labels of agent ${herdr.pane_id}`;
+    : `Labels of agent ${record.id}`;
   const has = workspace ? row.workspaceLabels : row.labels;
   // Nobody takes off a label that a rule gives: for a workspace, a label
   // that a rule gives each of its agents. And an

@@ -3,10 +3,10 @@ import { readReply, replyPrompt } from "./reply.ts";
 
 const input = {
   agent: {
-    agent: "claude",
-    pane_id: "w1:p1",
+    harness: "claude",
+    id: "w1:p1",
     cwd: "/tmp/demo",
-    agent_status: "idle",
+    status: "idle",
   },
   summary: {
     work: "Add a dark mode",

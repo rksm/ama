@@ -166,10 +166,10 @@ test("summarizeAgent runs an isolated codex and checks its answer", async () => 
   const result = await summarizeAgent(
     {
       agent: {
-        agent: "claude",
-        pane_id: "w1:p1",
+        harness: "claude",
+        id: "w1:p1",
         cwd: "/tmp/demo",
-        agent_status: "idle",
+        status: "idle",
       },
       workspace: "demo",
       text: input,
@@ -211,7 +211,7 @@ test("summarizeAgent asks for files and keeps those on the agent's machine, as f
     });
     const result = await summarizeAgent(
       {
-        agent: { agent: "claude", pane_id: "w1:p1", cwd, agent_status: "idle" },
+        agent: { harness: "claude", id: "w1:p1", cwd, status: "idle" },
         workspace: "demo",
         text,
         nameFiles: true,
@@ -232,7 +232,7 @@ test("summarizeAgent asks for files and keeps those on the agent's machine, as f
     // A failed check, as over a dropped SSH connection, keeps the summary.
     const failed = await summarizeAgent(
       {
-        agent: { agent: "claude", pane_id: "w1:p1", cwd, agent_status: "idle" },
+        agent: { harness: "claude", id: "w1:p1", cwd, status: "idle" },
         workspace: "demo",
         text,
         nameFiles: true,
@@ -272,10 +272,10 @@ test("a failed codex run throws with its error output", async () => {
 
 test("the prompt carries the first prompt and the terminal title", () => {
   const agent = {
-    agent: "claude",
-    pane_id: "w1:p1",
-    agent_status: "idle",
-    terminal_title_stripped: "GmbH seat move to Berlin",
+    harness: "claude",
+    id: "w1:p1",
+    status: "idle",
+    title: "GmbH seat move to Berlin",
   };
   const input = {
     agent,
@@ -300,7 +300,7 @@ test("the prompt carries the first prompt and the terminal title", () => {
 
   const without = agentPrompt({
     ...input,
-    agent: { ...agent, terminal_title_stripped: null },
+    agent: { ...agent, title: null },
     firstPrompt: null,
   });
   expect(without).toContain("Terminal title: none\n");
@@ -309,7 +309,7 @@ test("the prompt carries the first prompt and the terminal title", () => {
 
 test("the instructions lead the prompt, and the files field follows them while open-files is on", () => {
   const input = {
-    agent: { agent: "claude", pane_id: "w1:p1", agent_status: "idle" },
+    agent: { harness: "claude", id: "w1:p1", status: "idle" },
     workspace: "demo",
     text: "User:\nFix the build.",
     instructions: "Say what the agent does.\n\nFields:\n- work: the task.",
@@ -329,7 +329,7 @@ test("summarizeAgent asks for labels from a list and keeps only those", async ()
   });
   const result = await summarizeAgent(
     {
-      agent: { agent: "claude", pane_id: "w1:p1", agent_status: "idle" },
+      agent: { harness: "claude", id: "w1:p1", status: "idle" },
       workspace: "demo",
       text: input,
       nameFiles: false,

@@ -674,8 +674,8 @@ async function setManualStatus(
     store.state().targets.find((t) => t.id === target?.id)?.agents ?? []
   ).filter((a) =>
     path.pane === undefined
-      ? a.herdr.workspace_id === path.workspace
-      : a.herdr.pane_id === path.pane,
+      ? a.record.workspaceId === path.workspace
+      : a.record.id === path.pane,
   );
   if (!target || agents.length === 0) {
     return errorResponse(
@@ -684,7 +684,7 @@ async function setManualStatus(
     );
   }
   for (const agent of agents) {
-    const key = summaryKey(target.id, agent.herdr);
+    const key = summaryKey(target.id, agent.record);
     if (status === "silenced") store.silence(key, agent);
     else store.setManualStatus(key, status as ManualStatus);
   }
@@ -723,9 +723,9 @@ async function changeLabels(
   const view = store.state().targets.find((t) => t.id === target?.id);
   if (!target || !view) return errorResponse(404, "no such machine");
   if (path.pane !== undefined) {
-    const agent = view.agents.find((a) => a.herdr.pane_id === path.pane);
+    const agent = view.agents.find((a) => a.record.id === path.pane);
     if (!agent) return errorResponse(404, "no such agent");
-    const key = summaryKey(target.id, agent.herdr);
+    const key = summaryKey(target.id, agent.record);
     const labels = store.changeLabels(key, add, remove);
     save();
     return Response.json({ labels });
@@ -737,8 +737,8 @@ async function changeLabels(
   const labels = store.changeLabels(key, add, remove);
   if (remove.length) {
     for (const agent of view.agents) {
-      if (agent.herdr.workspace_id !== path.workspace) continue;
-      store.changeLabels(summaryKey(target.id, agent.herdr), [], remove);
+      if (agent.record.workspaceId !== path.workspace) continue;
+      store.changeLabels(summaryKey(target.id, agent.record), [], remove);
     }
   }
   save();

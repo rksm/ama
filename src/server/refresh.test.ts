@@ -8,7 +8,7 @@ import type { Transcript } from "../ai/transcript.ts";
 import { DEFAULT_FILTERS } from "../view/view.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
 import type { Target } from "./machine.ts";
-import type { HerdrAgent } from "./records.ts";
+import type { RecordView } from "./records.ts";
 import {
   type RefreshClient,
   Refresher,
@@ -19,20 +19,20 @@ import { lineKey, Store, type StoredSummary, summaryKey } from "./state.ts";
 
 const local: Target = { id: "local", label: "storm", ssh: null };
 
-function agent(pane: string, patch: Partial<HerdrAgent> = {}): HerdrAgent {
+function agent(pane: string, patch: Partial<RecordView> = {}): RecordView {
   return {
-    pane_id: pane,
-    workspace_id: "w1",
-    tab_id: "w1:t1",
-    agent: "claude",
-    agent_status: "idle",
-    agent_session: {
+    id: pane,
+    workspaceId: "w1",
+    tabId: "w1:t1",
+    harness: "claude",
+    status: "idle",
+    conversation: {
       source: "herdr:claude",
       agent: "claude",
       kind: "id",
       value: `session-${pane}`,
     },
-    state_change_seq: 1,
+    seq: 1,
     ...patch,
   };
 }
@@ -64,12 +64,12 @@ class FakeAi implements RefreshClient {
   labels: string[] = [];
   private pending: (() => void)[] = [];
 
-  async readTranscript(a: HerdrAgent): Promise<Transcript> {
-    this.calls.push(`transcript ${a.pane_id}`);
+  async readTranscript(a: RecordView): Promise<Transcript> {
+    this.calls.push(`transcript ${a.id}`);
     return (
-      this.transcripts.get(a.pane_id) ?? {
+      this.transcripts.get(a.id) ?? {
         lastActivity: "2026-11-02T10:00:00.000Z",
-        excerpt: `User:\nWork on ${a.pane_id}.`,
+        excerpt: `User:\nWork on ${a.id}.`,
         firstPrompt: null,
         context: null,
       }
@@ -81,14 +81,14 @@ class FakeAi implements RefreshClient {
     codex: CodexOptions,
     signal?: AbortSignal,
   ): Promise<AgentSummary> => {
-    this.calls.push(`summarize ${input.agent.pane_id}`);
+    this.calls.push(`summarize ${input.agent.id}`);
     this.inputs.push(input);
     this.codex.push(codex);
     if (signal) this.signals.push(signal);
     await this.slot(signal);
     if (this.failWith) throw new Error(this.failWith);
     return {
-      ...summary(`work of ${input.agent.pane_id}`),
+      ...summary(`work of ${input.agent.id}`),
       labels: this.labels,
     };
   };
@@ -125,17 +125,17 @@ class FakeAi implements RefreshClient {
   }
 }
 
-function setup(agents: HerdrAgent[], concurrency = 6) {
+function setup(agents: RecordView[], concurrency = 6) {
   const store = new Store(7, [local]);
   store.applySnapshot("local", {
     workspaces: [
-      { workspace_id: "w1", label: "first", number: 1 },
-      { workspace_id: "w2", label: "second", number: 2 },
+      { id: "w1", label: "first", number: 1 },
+      { id: "w2", label: "second", number: 2 },
     ],
     tabs: [
-      { tab_id: "w1:t1", label: "1" },
-      { tab_id: "w2:t1", label: "1" },
-      { tab_id: "w2:t2", label: "[sub cl] worker" },
+      { id: "w1:t1", label: "1" },
+      { id: "w2:t1", label: "1" },
+      { id: "w2:t2", label: "[sub cl] worker" },
     ],
     agents,
   });
@@ -234,7 +234,7 @@ test("with the provider none, a refresh is refused, and waiting jobs make no Cod
 test("refresh all with filters refreshes only the shown agents and their workspaces", async () => {
   const { ai, refresher } = setup([
     agent("w1:p1"),
-    agent("w2:p2", { workspace_id: "w2", tab_id: "w2:t1" }),
+    agent("w2:p2", { workspaceId: "w2", tabId: "w2:t1" }),
   ]);
   const filters = { ...DEFAULT_FILTERS, workspace: "storm:w2" };
   expect(refresher.refresh({ scope: "all", filters, force: true }).queued).toBe(
@@ -254,10 +254,7 @@ test("refresh all skips agents without new activity, unless forced", async () =>
   expect(ai.calls.filter((c) => c.startsWith("summarize"))).toHaveLength(2);
 
   // w1:p2 works: its status change makes its summary outdated.
-  store.applyAgents("local", [
-    agent("w1:p1"),
-    agent("w1:p2", { state_change_seq: 2 }),
-  ]);
+  store.applyAgents("local", [agent("w1:p1"), agent("w1:p2", { seq: 2 })]);
   expect(store.agent("local", "w1:p2")?.outdated).toBe(true);
   ai.calls = [];
   // Both agents get a transcript read; only the one that worked gets Codex.
@@ -276,7 +273,7 @@ test("refresh all skips agents without new activity, unless forced", async () =>
 test("a single agent always runs, and a workspace refresh covers only its agents", async () => {
   const { ai, refresher } = setup([
     agent("w1:p1"),
-    agent("w2:p1", { workspace_id: "w2", tab_id: "w2:t1" }),
+    agent("w2:p1", { workspaceId: "w2", tabId: "w2:t1" }),
   ]);
   refresher.refresh({ scope: "all", force: false });
   await settle(ai);
@@ -366,14 +363,12 @@ test("the workspace line runs once after its agents, and only for news", async (
 
 test("a status change during the transcript read leaves the summary outdated", async () => {
   const { store, ai, refresher } = setup([
-    agent("w1:p1", { agent_status: "working" }),
+    agent("w1:p1", { status: "working" }),
   ]);
   const read = ai.readTranscript.bind(ai);
   ai.readTranscript = async (a) => {
     // The turn ends while the read is on its way back.
-    store.applyAgents("local", [
-      agent("w1:p1", { agent_status: "done", state_change_seq: 2 }),
-    ]);
+    store.applyAgents("local", [agent("w1:p1", { status: "done", seq: 2 })]);
     return read(a);
   };
   refresher.refresh({
@@ -487,7 +482,7 @@ test("an agent without a transcript gets no summary", async () => {
 
 test("the summary gets the first prompt and the agent's terminal title", async () => {
   const { ai, refresher } = setup([
-    agent("w1:p1", { terminal_title_stripped: "GmbH seat move" }),
+    agent("w1:p1", { title: "GmbH seat move" }),
   ]);
   ai.transcripts.set("w1:p1", {
     lastActivity: null,
@@ -503,7 +498,7 @@ test("the summary gets the first prompt and the agent's terminal title", async (
   });
   await settle(ai);
   expect(ai.inputs[0]?.firstPrompt).toBe("Move the GmbH seat to Berlin.");
-  expect(ai.inputs[0]?.agent.terminal_title_stripped).toBe("GmbH seat move");
+  expect(ai.inputs[0]?.agent.title).toBe("GmbH seat move");
   expect(ai.inputs[0]?.workspace).toBe("first");
 });
 
@@ -568,7 +563,7 @@ test("an agent that left before its turn is skipped", async () => {
 test("hidden sub-agents take no part in a refresh", async () => {
   const { ai, refresher } = setup([
     agent("w1:p1"),
-    agent("w2:p2", { workspace_id: "w2", tab_id: "w2:t2" }),
+    agent("w2:p2", { workspaceId: "w2", tabId: "w2:t2" }),
   ]);
   refresher.refresh({ scope: "all", force: true });
   await settle(ai);
@@ -600,7 +595,7 @@ test("a refresh of something the page does not list is refused", () => {
 
 test("an agent that keeps working in one turn gets a new summary", async () => {
   const { store, ai, refresher } = setup([
-    agent("w1:p1", { agent_status: "working" }),
+    agent("w1:p1", { status: "working" }),
   ]);
   refresher.refresh({ scope: "all", force: false });
   await settle(ai);
@@ -647,7 +642,7 @@ test("a new session in the pane during the read stores nothing for the old one",
     // Session B takes over the pane while A's transcript is read.
     store.applyAgents("local", [
       agent("w1:p1", {
-        agent_session: { source: "s", agent: "claude", kind: "id", value: "B" },
+        conversation: { source: "s", agent: "claude", kind: "id", value: "B" },
       }),
     ]);
     return {
@@ -769,7 +764,7 @@ test("a stopped refresher ends the waits", async () => {
 test("a summary picks from the labels in use, without the excluded ones and those taken off the agent", async () => {
   const { store, ai, refresher } = setup([
     agent("w1:p1"),
-    agent("w2:p1", { workspace_id: "w2", tab_id: "w2:t1" }),
+    agent("w2:p1", { workspaceId: "w2", tabId: "w2:t1" }),
   ]);
   const key = summaryKey("local", agent("w1:p1"));
   const refresh = async () => {
@@ -823,7 +818,7 @@ test("a summary picks from the labels in use, without the excluded ones and thos
 test("a summary keeps only the labels that are still a choice when it ends", async () => {
   const { store, ai, refresher } = setup([
     agent("w1:p1"),
-    agent("w2:p1", { workspace_id: "w2", tab_id: "w2:t1" }),
+    agent("w2:p1", { workspaceId: "w2", tabId: "w2:t1" }),
   ]);
   store.changeLabels(lineKey("local", "w2"), ["herdr", "old"], []);
   ai.labels = ["herdr", "old"];

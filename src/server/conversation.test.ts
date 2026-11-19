@@ -16,7 +16,7 @@ import type {
   TaskOutput,
 } from "./conversation.ts";
 import type { Target } from "./machine.ts";
-import type { HerdrAgent, Snapshot } from "./records.ts";
+import type { RecordView, Snapshot } from "./records.ts";
 import { type RefreshClient, Refresher } from "./refresh.ts";
 import { serve } from "./server.ts";
 import { Store } from "./state.ts";
@@ -24,17 +24,17 @@ import { Store } from "./state.ts";
 const local: Target = { id: "local", label: "storm", ssh: null };
 const remote: Target = { id: "d8f90e", label: "agent-1", ssh: ["ssh"] };
 
-function agent(pane: string, session: string | null): HerdrAgent {
+function agent(pane: string, session: string | null): RecordView {
   return {
-    pane_id: pane,
-    workspace_id: "w1",
-    tab_id: "w1:t1",
-    agent: "claude",
-    agent_status: "working",
-    agent_session: session
+    id: pane,
+    workspaceId: "w1",
+    tabId: "w1:t1",
+    harness: "claude",
+    status: "working",
+    conversation: session
       ? { source: "herdr:claude", agent: "claude", kind: "id", value: session }
       : undefined,
-    state_change_seq: 1,
+    seq: 1,
   };
 }
 
@@ -42,10 +42,10 @@ function reply(at: number, text: string): Entry {
   return { kind: "reply", text, final: true, time: null, at, n: 0 };
 }
 
-function snapshot(agents: HerdrAgent[]): Snapshot {
+function snapshot(agents: RecordView[]): Snapshot {
   return {
-    workspaces: [{ workspace_id: "w1", label: "alpha", number: 1 }],
-    tabs: [{ tab_id: "w1:t1", label: "main" }],
+    workspaces: [{ id: "w1", label: "alpha", number: 1 }],
+    tabs: [{ id: "w1:t1", label: "main" }],
     agents,
   };
 }
@@ -75,7 +75,7 @@ const subagent: Subagent = {
 
 /** The fake's name of a transcript: the session, and the subagent after a space. */
 function transcriptName(agent: Agent): string {
-  const session = agent.agent_session?.value ?? "";
+  const session = agent.conversation?.value ?? "";
   return agent.subagent === undefined
     ? session
     : `${session} ${agent.subagent}`;
@@ -112,7 +112,7 @@ function fakeReader() {
     follow(agent, _ssh, from, onEntries, chain) {
       const ended = Promise.withResolvers<Awaited<Follower["ended"]>>();
       const follower: FakeFollower = {
-        session: agent.agent_session?.value,
+        session: agent.conversation?.value,
         from,
         send: onEntries,
         chain,
@@ -128,10 +128,10 @@ function fakeReader() {
         },
       };
     },
-    readsTranscript: (agent) => agent.agent_session !== undefined,
+    readsTranscript: (agent) => agent.conversation !== undefined,
     readModel: async () => ({ model: null, effort: null }),
     async listSubagents(agent) {
-      return agent.agent_session?.value === "s1" ? [subagent] : [];
+      return agent.conversation?.value === "s1" ? [subagent] : [];
     },
     // Names the folder it got, so a test sees the route's choice.
     async readPromptHistory(folder) {
@@ -274,7 +274,7 @@ test("without a transcript that the dashboard reads, the reads answer 404 and th
   store.applyAgents("local", [{ ...agent("w1:p2", null), name: "shell" }]);
   expect((await next())?.message).toMatchObject({
     type: "agent",
-    agent: { herdr: { name: "shell" } },
+    agent: { record: { name: "shell" } },
   });
 });
 
@@ -308,7 +308,7 @@ test("before a machine's first snapshot, or while it is offline, a missing agent
   const next = events(await get("agent-1/w1:p1/live"));
   expect((await next())?.message).toMatchObject({
     type: "agent",
-    agent: { herdr: { pane_id: "w1:p1" } },
+    agent: { record: { id: "w1:p1" } },
     machine: "agent-1",
   });
 
@@ -388,7 +388,7 @@ test("the live stream sends the agent, the newest page, and new entries with the
   expect(first?.retry).toBe("5000");
   expect(first?.message).toMatchObject({
     type: "agent",
-    agent: { herdr: { pane_id: "w1:p1" } },
+    agent: { record: { id: "w1:p1" } },
     machine: "storm",
     workspace: "alpha",
     tab: "main",
@@ -437,7 +437,7 @@ test("a new session stops the follower and starts over with its newest page", as
   store.applySnapshot("local", snapshot([agent("w1:p1", "s2")]));
   expect((await next())?.message).toMatchObject({
     type: "agent",
-    agent: { herdr: { agent_session: { value: "s2" } } },
+    agent: { record: { conversation: { value: "s2" } } },
   });
   expect(await next()).toEqual({
     id: "s2 40",
@@ -460,10 +460,10 @@ test("a runner's agent that names its config folder later starts over with the p
   await next();
   // The same session, which the harness now names in its profile's folder.
   const named = agent("w1:p1", "s1");
-  named.agent_session = {
-    ...named.agent_session,
+  named.conversation = {
+    ...named.conversation,
     configDir: "/profile",
-  } as HerdrAgent["agent_session"];
+  } as RecordView["conversation"];
   store.applySnapshot("local", snapshot([named]));
   expect((await next())?.message.type).toBe("agent");
   expect((await next())?.message).toMatchObject({
@@ -478,10 +478,10 @@ test("a runner's agent that names its config folder later starts over with the p
 
 test("rollout changes resume the stream, and a replaced chain sends a fresh page", async () => {
   const { get, followers, store, pages } = setup();
-  const codex: HerdrAgent = {
+  const codex: RecordView = {
     ...agent("w1:p1", "s1"),
-    agent: "codex",
-    agent_session: {
+    harness: "codex",
+    conversation: {
       agent: "codex",
       kind: "id",
       value: "s1",
@@ -498,7 +498,7 @@ test("rollout changes resume the stream, and a replaced chain sends a fresh page
   expect(followers[0]?.chain).toEqual(["root"]);
   store.applySnapshot(
     "local",
-    snapshot([{ ...codex, agent_status: "idle", state_change_seq: 2 }]),
+    snapshot([{ ...codex, status: "idle", seq: 2 }]),
   );
   await next();
   expect(followers).toHaveLength(1); // Status changes need no new transcript read.
@@ -653,7 +653,7 @@ test("GET background reads the output of a background task that the agent's view
   const { get, store } = setup();
   const view = store.agent("local", "w1:p1");
   if (!view) throw new Error("no agent");
-  store.setTasks("local", view.herdr, {
+  store.setTasks("local", view.record, {
     list: [],
     background: [
       {

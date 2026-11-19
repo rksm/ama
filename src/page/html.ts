@@ -41,7 +41,7 @@ export function cleanupLabel(cleanup: Cleanup): string {
 /** The tag of the agent's Herdr state. An unread agent's tag stands out. */
 export function herdrTag(agent: AgentView): string {
   const unread = isUnread(agent);
-  return `<span class="tag${unread ? " unread" : ""}" title="${unread ? UNREAD_TITLE : "Herdr state"}">${esc(herdrLabel(agent.herdr.agent_status))}</span>`;
+  return `<span class="tag${unread ? " unread" : ""}" title="${unread ? UNREAD_TITLE : "Herdr state"}">${esc(herdrLabel(agent.record.status))}</span>`;
 }
 
 /** The mark next to a status that Robert set by hand. */

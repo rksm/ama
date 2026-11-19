@@ -166,7 +166,7 @@ export async function summarizeAgent(
   } catch (err) {
     if (signal?.aborted) throw err;
     console.error(
-      `${input.agent.pane_id}: ${err instanceof Error ? err.message : err}`,
+      `${input.agent.id}: ${err instanceof Error ? err.message : err}`,
     );
   }
   return { ...summary, files };
@@ -207,10 +207,10 @@ ${nameFiles ? "- files: up to five files that the work is about and that Robert 
 Herdr state is what Herdr sees in the terminal now: working (the agent runs a turn), blocked (an approval or question dialog is open), idle or done (the agent waits for input), or unknown.
 
 Workspace: ${workspace}
-Agent: ${agent.agent ?? "unknown"}
+Agent: ${agent.harness ?? "unknown"}
 Directory: ${agent.cwd ?? "unknown"}
-Terminal title: ${agent.terminal_title_stripped || "none"}
-Herdr state: ${agent.agent_status}
+Terminal title: ${agent.title || "none"}
+Herdr state: ${agent.status}
 
 ${first}Recent messages, oldest first. "[…]" marks left-out parts.
 -----
@@ -338,9 +338,9 @@ state:
 
 Herdr state is what Herdr sees in the terminal now: working (the agent runs a turn), blocked (an approval or question dialog is open), idle or done (the agent waits for input), or unknown.
 
-Agent: ${agent.agent ?? "unknown"}
+Agent: ${agent.harness ?? "unknown"}
 Directory: ${agent.cwd ?? "unknown"}
-Herdr state: ${agent.agent_status}
+Herdr state: ${agent.status}
 
 Recent messages, oldest first. "[…]" marks left-out parts.
 -----

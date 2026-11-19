@@ -175,7 +175,7 @@ describe("writeEditedCopy", () => {
     await mkdir(join(home, ".claude/file-history", old), { recursive: true });
     await Bun.write(join(home, ".claude/file-history", old, "a@v1"), "a");
     const agent: Agent = {
-      agent_session: { agent: "claude", kind: "id", value: old },
+      conversation: { agent: "claude", kind: "id", value: old },
     };
     const [, reply = 0] = offsets(text);
     const id = await writeEditedCopy(agent, machine, {
@@ -214,7 +214,7 @@ describe("writeEditedCopy", () => {
     await Bun.write(join(home, "claude-work/file-history", old, "b@v1"), "b");
     const claude = await writeEditedCopy(
       {
-        agent_session: {
+        conversation: {
           agent: "claude",
           kind: "id",
           value: old,
@@ -233,7 +233,7 @@ describe("writeEditedCopy", () => {
     );
     const codex = await writeEditedCopy(
       {
-        agent_session: {
+        conversation: {
           agent: "codex",
           kind: "id",
           value: thread,
@@ -258,7 +258,7 @@ describe("writeEditedCopy", () => {
       `.codex/sessions/2026/11/17/rollout-2026-11-17T10-45-37-${thread}.jsonl`,
     );
     const agent: Agent = {
-      agent_session: { agent: "codex", kind: "id", value: thread },
+      conversation: { agent: "codex", kind: "id", value: thread },
     };
     // The page shows the item_completed line, the third.
     const at = offsets(text)[2] ?? 0;
@@ -325,7 +325,7 @@ describe("writeEditedCopy", () => {
       `${later.join("\n")}\n`,
     );
     const agent: Agent = {
-      agent_session: { agent: "codex", kind: "id", value: thread },
+      conversation: { agent: "codex", kind: "id", value: thread },
     };
     // The reply, in the base file.
     const id = await writeEditedCopy(agent, machine, {
@@ -363,7 +363,7 @@ describe("writeEditedCopy", () => {
     );
     const text = await place("pi", path.slice(home.length + 1));
     const agent: Agent = {
-      agent_session: { agent: "pi", kind: "path", value: path },
+      conversation: { agent: "pi", kind: "path", value: path },
     };
     const [, prompt = 0] = offsets(text);
     const copyPath = await writeEditedCopy(agent, machine, {
@@ -384,7 +384,7 @@ describe("writeEditedCopy", () => {
     const old = "bfa9e999-fa57-4377-b535-8ea04c945b41";
     await place("claude", `.claude/projects/-other/${old}.jsonl`);
     const agent: Agent = {
-      agent_session: { agent: "claude", kind: "id", value: old },
+      conversation: { agent: "claude", kind: "id", value: old },
     };
     await expect(
       writeEditedCopy(agent, machine, { at: 0, n: 3, text: "x" }),
@@ -411,7 +411,7 @@ describe("writeEditedCopy", () => {
       text,
     );
     const agent: Agent = {
-      agent_session: { agent: "codex", kind: "id", value: thread },
+      conversation: { agent: "codex", kind: "id", value: thread },
     };
     const id = await writeEditedCopy(agent, machine, {
       at: offsets(text)[3] ?? 0,
@@ -456,7 +456,7 @@ describe("writeEditedCopy", () => {
       text,
     );
     const agent: Agent = {
-      agent_session: { agent: "codex", kind: "id", value: thread },
+      conversation: { agent: "codex", kind: "id", value: thread },
     };
     await expect(
       writeEditedCopy(agent, machine, {
@@ -474,7 +474,7 @@ describe("writeEditedCopy", () => {
     await chmod(folder, 0o555);
     try {
       const agent: Agent = {
-        agent_session: { agent: "claude", kind: "id", value: old },
+        conversation: { agent: "claude", kind: "id", value: old },
       };
       await expect(
         writeEditedCopy(agent, machine, {

@@ -66,7 +66,7 @@ const byId = <T extends { id: string }>(list: T[]) =>
 
 test("a record's status follows RUNTIME.org's Status and unread", () => {
   const status = (fields: Partial<AgentRecord>) =>
-    agentOf(record("a1", fields)).agent_status;
+    agentOf(record("a1", fields)).status;
   expect(status({ activity: "working", requests: [request] })).toBe("blocked");
   expect(status({ activity: "idle", requests: [request] })).toBe("blocked");
   expect(status({ activity: "starting" })).toBe("working");
@@ -75,7 +75,7 @@ test("a record's status follows RUNTIME.org's Status and unread", () => {
   expect(status({ activity: "idle", turns: 2, readTurns: 2 })).toBe("idle");
 });
 
-test("a record becomes the agent that the view knows, under Herdr's names", () => {
+test("a record becomes the agent that the view knows, under the record's names", () => {
   const agent = agentOf(
     record("a1", {
       seq: 7,
@@ -88,13 +88,13 @@ test("a record becomes the agent that the view knows, under Herdr's names", () =
     }),
   );
   expect(agent).toMatchObject({
-    pane_id: "a1",
-    workspace_id: "w1",
-    agent: "fake",
+    id: "a1",
+    workspaceId: "w1",
+    harness: "fake",
     name: "agent a1",
     cwd: "/work",
-    state_change_seq: 7,
-    agent_session: { agent: "fake", value: "c1" },
+    seq: 7,
+    conversation: { agent: "fake", value: "c1" },
     runner: {
       requests: [request],
       queue: [],
@@ -106,7 +106,7 @@ test("a record becomes the agent that the view knows, under Herdr's names", () =
       closed: null,
     },
   });
-  expect(agentOf(record("a2")).agent_session).toBeUndefined();
+  expect(agentOf(record("a2")).conversation).toBeUndefined();
 });
 
 test("the snapshot orders agents by workspace and start, and lists the workspaces in use", () => {
@@ -124,17 +124,13 @@ test("the snapshot orders agents by workspace and start, and lists the workspace
     ]),
     byId([workspace("w1", 2), workspace("w2", 1), workspace("w3", 0)]),
   );
-  expect(snapshot.agents.map((a) => a.pane_id)).toEqual([
-    "first",
-    "early",
-    "late",
-  ]);
+  expect(snapshot.agents.map((a) => a.id)).toEqual(["first", "early", "late"]);
   // w3 has no open agent.
   expect(snapshot.workspaces).toEqual([
-    { workspace_id: "w2", label: "space w2", number: 1 },
-    { workspace_id: "w1", label: "space w1", number: 2 },
+    { id: "w2", label: "space w2", number: 1 },
+    { id: "w1", label: "space w1", number: 2 },
   ]);
-  expect(snapshot.tabs).toContainEqual({ tab_id: "late", label: "agent late" });
+  expect(snapshot.tabs).toContainEqual({ id: "late", label: "agent late" });
 });
 
 function storeWith(records: AgentRecord[]): Store {
@@ -147,7 +143,7 @@ function storeWith(records: AgentRecord[]): Store {
 }
 
 const shown = (store: Store) =>
-  store.state().targets[0]?.agents.map((a) => a.herdr.pane_id);
+  store.state().targets[0]?.agents.map((a) => a.record.id);
 
 test("an agent with a parent is a sub-agent, which shows only with the switch", () => {
   const store = storeWith([record("a1"), record("a2", { parent: "a1" })]);
@@ -160,7 +156,7 @@ test("labels, silences, and statuses hang on the agent's ID, also in another con
   const store = storeWith([record("a1", { conversation: conversation("c1") })]);
   const view = store.agent("box", "a1");
   if (!view) throw new Error("no agent");
-  const key = summaryKey("box", view.herdr);
+  const key = summaryKey("box", view.record);
   expect(key).toBe("box a1");
   store.changeLabels(key, ["mine"], []);
   store.setManualStatus(key, "done");
@@ -221,7 +217,7 @@ test("the row of an agent whose runner is older than the dashboard offers Restar
   );
   expect(store.agent("box", "a2")?.restart).toBeNull();
   // A refusal of the runner of now says more.
-  const a1 = store.agent("box", "a1")?.herdr;
+  const a1 = store.agent("box", "a1")?.record;
   if (!a1) throw new Error("no agent");
   store.offerRestart("box", a1, "Its runner is too old for an action.");
   expect(store.agent("box", "a1")?.restart).toBe(

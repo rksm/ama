@@ -3,7 +3,7 @@ import { record } from "./fixtures/record.ts";
 import type { Target } from "./machine.ts";
 import { answerModels } from "./models.ts";
 import type { ModelChoice, ProgramAsker } from "./programs.ts";
-import { agentOf, type HerdrAgent } from "./records.ts";
+import { agentOf, type RecordView } from "./records.ts";
 import { Store } from "./state.ts";
 
 // The routes
@@ -11,25 +11,25 @@ import { Store } from "./state.ts";
 const local: Target = { id: "local", label: "storm", ssh: null };
 
 /** Agents in workspace w1 of this machine. */
-function setup(agents: Partial<HerdrAgent>[]) {
+function setup(agents: Partial<RecordView>[]) {
   const store = new Store(7, [local]);
   // Without a session, the transcript's model is unknown, and no read runs.
-  const herdr = agents.map(
-    (patch, i): HerdrAgent => ({
-      pane_id: `w1:p${i + 1}`,
-      workspace_id: "w1",
-      tab_id: "w1:t1",
-      agent: "claude",
-      agent_status: "idle",
-      state_change_seq: 1,
+  const record = agents.map(
+    (patch, i): RecordView => ({
+      id: `w1:p${i + 1}`,
+      workspaceId: "w1",
+      tabId: "w1:t1",
+      harness: "claude",
+      status: "idle",
+      seq: 1,
       cwd: "/home/sample/project",
       ...patch,
     }),
   );
   store.applySnapshot("local", {
-    workspaces: [{ workspace_id: "w1", label: "alpha", number: 1 }],
-    tabs: [{ tab_id: "w1:t1", label: "1" }],
-    agents: herdr,
+    workspaces: [{ id: "w1", label: "alpha", number: 1 }],
+    tabs: [{ id: "w1:t1", label: "1" }],
+    agents: record,
   });
   const models: ModelChoice[] = [
     {
@@ -76,13 +76,13 @@ test("GET models names a runner's settings from its record", async () => {
   const runner = agentOf(
     record({ harness: "claude", model: "opus", effort: "high" }),
   );
-  const { get } = setup([{ ...runner, pane_id: "w1:p1" }]);
+  const { get } = setup([{ ...runner, id: "w1:p1" }]);
   const answer = await (await get("w1:p1")).json();
   expect(answer.current).toEqual({ model: "opus", effort: "high" });
 });
 
 test("Only Claude, Codex, and Pi have a model switch", async () => {
-  const { get, listed } = setup([{ agent: "omp" }]);
+  const { get, listed } = setup([{ harness: "omp" }]);
   expect((await get("w1:p1")).status).toBe(409);
   expect((await get("w1:p9")).status).toBe(404);
   expect(listed).toEqual([]);

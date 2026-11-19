@@ -168,7 +168,7 @@ test("readPromptHistory reads the prompts of runner agents from their transcript
     lines(prompt(11, "After the rewind")),
   );
   const runner = (agent: string, value: string, folder: string) => ({
-    agent_session: {
+    conversation: {
       agent,
       kind: "id",
       value,
@@ -180,7 +180,7 @@ test("readPromptHistory reads the prompts of runner agents from their transcript
     runner("claude", id, "claude-work"),
     runner("codex", thread, "codex-work"),
     // An agent without a conversation yet reads nothing.
-    { agent_session: null, cwd: "/p/runner" },
+    { conversation: null, cwd: "/p/runner" },
   ]);
   expect(prompts.map((p) => [p.text, p.harness, p.time])).toEqual([
     ["After the rewind", "codex", at(11)],

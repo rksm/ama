@@ -28,7 +28,7 @@ import type { ConversationReader } from "./conversation.ts";
 import { record } from "./fixtures/record.ts";
 import { until } from "./fixtures/until.ts";
 import type { MachineClient, Target } from "./machine.ts";
-import { agentOf, type HerdrAgent } from "./records.ts";
+import { agentOf, type RecordView } from "./records.ts";
 import { type RefreshClient, Refresher } from "./refresh.ts";
 import { saver } from "./saved.ts";
 import { serve } from "./server.ts";
@@ -64,7 +64,7 @@ function session(agent: string, value: string, kind: "id" | "path" = "id") {
 let count = 0;
 function entry(
   patch: Partial<ClosedEntry> = {},
-  herdr: Partial<HerdrAgent> = {},
+  record: Partial<RecordView> = {},
 ): ClosedEntry {
   count++;
   return {
@@ -73,17 +73,17 @@ function entry(
     closedBy: "herdr",
     target: "local",
     machine: "storm",
-    herdr: {
-      pane_id: `w1:p${count}`,
-      workspace_id: "w1",
-      tab_id: "w1:t1",
-      agent: "claude",
-      agent_status: "idle",
-      agent_session: session("claude", "kept"),
+    record: {
+      id: `w1:p${count}`,
+      workspaceId: "w1",
+      tabId: "w1:t1",
+      harness: "claude",
+      status: "idle",
+      conversation: session("claude", "kept"),
       cwd: "/home/sample/projects/demo",
-      terminal_title_stripped: "Fix the build",
-      state_change_seq: 3,
-      ...herdr,
+      title: "Fix the build",
+      seq: 3,
+      ...record,
     },
     workspaceLabel: "demo",
     tabLabel: "1",
@@ -162,7 +162,7 @@ test("a runner's agent has one entry: a later close replaces it, and it leaves w
   const add = (at: number) => {
     const { id: _, ...fresh } = entry({
       closedAt: at,
-      herdr: closedRunner(at),
+      record: closedRunner(at),
     });
     list.add(fresh);
   };
@@ -177,10 +177,10 @@ test("a runner's agent has one entry: a later close replaces it, and it leaves w
   expect(list.runners("m1")).toEqual([]);
 
   // An agent of Herdr in the same pane stays. Its session holds another agent.
-  const herdr = entry({}, { pane_id: "a1", agent_session: session("x", "y") });
-  list.add(herdr);
+  const old = entry({}, { id: "a1", conversation: session("x", "y") });
+  list.add(old);
   list.reopened("local", [agentOf(record({ id: "a1" }))]);
-  expect(list.saved()).toEqual([herdr]);
+  expect(list.saved()).toEqual([old]);
 });
 
 test("the store records a runner's close with its view, or else with its saved state, and no sub-agent", () => {
@@ -188,8 +188,8 @@ test("the store records a runner's close with its view, or else with its saved s
   const store = new Store(7, [machine], undefined, closed);
   const open = agentOf(record({ id: "a1", name: "agent a1" }));
   store.applySnapshot("local", {
-    workspaces: [{ workspace_id: "w1", label: "one", number: 1 }],
-    tabs: [{ tab_id: "a1", label: "agent a1" }],
+    workspaces: [{ id: "w1", label: "one", number: 1 }],
+    tabs: [{ id: "a1", label: "agent a1" }],
     agents: [open],
   });
   store.changeLabels("local a1", ["mine"], []);
@@ -206,7 +206,7 @@ test("the store records a runner's close with its view, or else with its saved s
       closedBy: "dashboard",
       target: "local",
       machine: "storm",
-      herdr: closedRunner(NOW - 1_000),
+      record: closedRunner(NOW - 1_000),
       workspaceLabel: "one",
       tabLabel: "agent a1",
       labels: ["mine"],
@@ -263,7 +263,7 @@ test("the query filters by machine and by search text, newest first", () => {
     { workspaceLabel: null, labels: ["in-review"] },
     {
       cwd: undefined,
-      agent_session: session("claude", "d46944e9-b154-49c0-bfb1-83d9cbc3f998"),
+      conversation: session("claude", "d46944e9-b154-49c0-bfb1-83d9cbc3f998"),
     },
   );
   const list = new ClosedList([plain, remote, work]);
@@ -359,7 +359,7 @@ test("closed.json loads like the summaries file", async () => {
     // Saved and loaded again.
     const kept = [
       entry(),
-      entry({ workspaceLabel: null }, { agent_session: undefined }),
+      entry({ workspaceLabel: null }, { conversation: undefined }),
     ];
     const { save, flushed } = saver(file, () => kept);
     save();
@@ -374,7 +374,7 @@ test("closed.json loads like the summaries file", async () => {
       entry(
         {},
         {
-          agent_session: { value: 1 } as unknown as HerdrAgent["agent_session"],
+          conversation: { value: 1 } as unknown as RecordView["conversation"],
         },
       ),
       { ...entry(), summary: { work: "w" } },
@@ -422,6 +422,22 @@ test("closed.json loads like the summaries file", async () => {
       [],
     ]);
 
+    // An entry from before the rename names the agent under Herdr's names.
+    const { record, ...rest } = entry();
+    const herdr = {
+      pane_id: record.id,
+      workspace_id: record.workspaceId,
+      tab_id: record.tabId,
+      agent: record.harness,
+      agent_status: record.status,
+      agent_session: record.conversation,
+      cwd: record.cwd,
+      terminal_title_stripped: record.title,
+      state_change_seq: record.seq,
+    };
+    await writeFile(file, JSON.stringify([{ ...rest, herdr }]));
+    expect(await loadClosed(file)).toEqual([{ ...rest, record }]);
+
     // A file that does not parse, or is no list, is moved aside.
     for (const text of ['[{"id": "half', '{"entries": []}']) {
       await writeFile(file, text);
@@ -442,8 +458,8 @@ test("closed.json loads like the summaries file", async () => {
 test("the resume command changes to the directory and resumes the session", () => {
   const resume = (agent: string, value: string, cwd?: string) =>
     resumeCommand({
-      ...entry().herdr,
-      agent_session: session(agent, value),
+      ...entry().record,
+      conversation: session(agent, value),
       cwd,
     });
   expect(resume("claude", "1a2b", "/tmp/it's here")).toBe(
@@ -457,7 +473,7 @@ test("the resume command changes to the directory and resumes the session", () =
   expect(resume("omp", "x")).toBeNull();
   expect(resume("constructor", "x")).toBeNull();
   expect(
-    resumeCommand({ ...entry().herdr, agent_session: undefined }),
+    resumeCommand({ ...entry().record, conversation: undefined }),
   ).toBeNull();
 });
 
@@ -487,16 +503,16 @@ test("a runner's resume command names its profile's config folder", () => {
 
 test("the transcript check finds deleted transcripts with one script per machine", async () => {
   const kept = entry();
-  const gone = entry({}, { agent_session: session("claude", "gone") });
-  const piKept = entry({}, { agent_session: session("pi", PI_FILE, "path") });
+  const gone = entry({}, { conversation: session("claude", "gone") });
+  const piKept = entry({}, { conversation: session("pi", PI_FILE, "path") });
   const piGone = entry(
     {},
-    { agent_session: session("pi", "/nowhere/s.jsonl", "path") },
+    { conversation: session("pi", "/nowhere/s.jsonl", "path") },
   );
-  const noSession = entry({}, { agent_session: undefined });
+  const noSession = entry({}, { conversation: undefined });
   const elsewhere = entry(
     { target: "m1" },
-    { agent_session: session("claude", "gone") },
+    { conversation: session("claude", "gone") },
   );
   // A runner's agent looks in the config folder of its profile only.
   await mkdir(join(home, "claude-work", "projects", "-tmp"), {
@@ -507,10 +523,10 @@ test("the transcript check finds deleted transcripts with one script per machine
     entry(
       {},
       {
-        agent_session: {
+        conversation: {
           ...session("claude", value),
           configDir: join(home, "claude-work"),
-        } as HerdrAgent["agent_session"],
+        } as RecordView["conversation"],
       },
     );
   const workKept = inFolder("w");
@@ -547,7 +563,7 @@ test("the transcript check gives up on a slow machine at the deadline", async ()
     label: "storm",
     ssh: ["sh", "-c", "sleep 5"],
   };
-  const gone = entry({}, { agent_session: session("claude", "gone") });
+  const gone = entry({}, { conversation: session("claude", "gone") });
   const started = performance.now();
   const deleted = await deletedTranscripts(
     [gone],
@@ -568,15 +584,15 @@ function reply(at: number, text: string): Entry {
 /** Transcripts by session: only "kept" has one. */
 const reader: ConversationReader = {
   async newestPage(agent) {
-    if (agent.agent_session?.value !== "kept") return null;
+    if (agent.conversation?.value !== "kept") return null;
     return { entries: [reply(50, "newest")], before: 50, end: 100 };
   },
   async olderPage(agent, _ssh, before) {
-    if (agent.agent_session?.value !== "kept") return null;
+    if (agent.conversation?.value !== "kept") return null;
     return { entries: [reply(0, "older")], before: null, end: before };
   },
   async lineEntries(agent, _ssh, at) {
-    if (agent.agent_session?.value !== "kept" || at !== 0) return null;
+    if (agent.conversation?.value !== "kept" || at !== 0) return null;
     return [reply(0, "whole line")];
   },
   async promptsWith() {
@@ -588,7 +604,7 @@ const reader: ConversationReader = {
   readsTranscript: () => true,
   // The transcript of "kept" names a model and an effort.
   readModel: async (agent) =>
-    agent.agent_session?.value === "kept"
+    agent.conversation?.value === "kept"
       ? { model: "claude-opus-5-5", effort: "high" }
       : { model: null, effort: null },
   listSubagents: async () => [],
@@ -677,10 +693,10 @@ test("GET /api/closed lists the entries with their actions", async () => {
     },
     { name: "porter" },
   );
-  const gone = entry({}, { agent_session: session("claude", "gone") });
+  const gone = entry({}, { conversation: session("claude", "gone") });
   const offline = entry(
     { target: "m1", machine: "agent-1" },
-    { agent_session: session("codex", "gone") },
+    { conversation: session("codex", "gone") },
   );
   const { get } = setup([kept, gone, offline]);
 
@@ -738,7 +754,7 @@ test("the transcript check reads this machine even while its Herdr is down", asy
   const here: Target = { id: "here", label: "here", ssh: null };
   const gone = entry(
     { target: "here" },
-    { agent_session: session("pi", "/nowhere/s.jsonl", "path") },
+    { conversation: session("pi", "/nowhere/s.jsonl", "path") },
   );
   const { get, store } = setup([gone], [here, remote]);
   store.setStatus("here", "offline", "herdr is down");
@@ -849,15 +865,15 @@ test("one entry, and forget with the checks of an action", async () => {
 test("a runner's closed agent resumes under its ID, shows its log, and forget deletes it on its machine", async () => {
   const runner = entry({
     closedAt: NOW - 1_000,
-    herdr: closedRunner(NOW - 1_000),
+    record: closedRunner(NOW - 1_000),
   });
   const other = entry({
     closedAt: NOW - 2_000,
-    herdr: closedRunner(NOW - 2_000, "shutdown", "a2"),
+    record: closedRunner(NOW - 2_000, "shutdown", "a2"),
   });
   const gone = entry({
     closedAt: NOW - 3_000,
-    herdr: closedRunner(NOW - 3_000, "request", "a3"),
+    record: closedRunner(NOW - 3_000, "request", "a3"),
   });
   const runs: string[][] = [];
   let fails: string | null = null;
@@ -906,7 +922,7 @@ test("a runner's closed agent resumes under its ID, shows its log, and forget de
   await Bun.sleep(20);
   expect(answered).toBe(false);
   store.applySnapshot("local", {
-    workspaces: [{ workspace_id: "w1", label: "one", number: 1 }],
+    workspaces: [{ id: "w1", label: "one", number: 1 }],
     tabs: [],
     agents: [agentOf(record({ seq: 5 }))],
   });
@@ -947,7 +963,7 @@ test("a runner's agent that closed in a turn names the turn and the call that ra
   const call = { tool: "Bash", title: "make deploy", harnessId: "toolu_1" };
   const closed = (id: string, turn: boolean, c: typeof call | null) =>
     entry({
-      herdr: agentOf(
+      record: agentOf(
         record({
           id,
           activity: "closed",
@@ -1042,7 +1058,7 @@ test("an agent from before the cutover keeps its labels when the watch lists it 
       });
       // A quiet machine brings no later snapshot.
       store?.applySnapshot("local", {
-        workspaces: [{ workspace_id: "w7", label: "demo", number: 1 }],
+        workspaces: [{ id: "w7", label: "demo", number: 1 }],
         tabs: [],
         agents: [agentOf(started)],
       });
@@ -1064,7 +1080,7 @@ test("an agent from before the cutover keeps its labels when the watch lists it 
 
 test("refresh summarizes a closed agent from its transcript and saves the summary in its entry", async () => {
   const kept = entry({ outdated: true, workspaceLabel: "demo" });
-  const pi = entry({}, { agent: "pi", agent_session: undefined });
+  const pi = entry({}, { harness: "pi", conversation: undefined });
   const asked: { pane: string; workspace: string; text: string }[] = [];
   const client: RefreshClient = {
     readTranscript: async () => ({
@@ -1075,7 +1091,7 @@ test("refresh summarizes a closed agent from its transcript and saves the summar
     }),
     summarizeAgent: async (input) => {
       asked.push({
-        pane: input.agent.pane_id,
+        pane: input.agent.id,
         workspace: input.workspace,
         text: input.text,
       });
@@ -1095,7 +1111,7 @@ test("refresh summarizes a closed agent from its transcript and saves the summar
   expect(json.lastActivity).toBe("2026-11-09T10:00:00.000Z");
   expect(asked).toEqual([
     {
-      pane: kept.herdr.pane_id,
+      pane: kept.record.id,
       workspace: "demo",
       text: "User:\nFix the build.",
     },
@@ -1127,7 +1143,7 @@ test("refresh summarizes a closed agent from its transcript and saves the summar
 
 test("a closed agent's conversation reads as a listed agent's", async () => {
   const kept = entry();
-  const gone = entry({}, { agent_session: session("claude", "gone") });
+  const gone = entry({}, { conversation: session("claude", "gone") });
   const unlisted = entry({ target: "tuxedo", machine: "tuxedo" });
   const { get } = setup([kept, gone, unlisted]);
   const path = (e: ClosedEntry, rest: string) => `/api/closed/${e.id}/${rest}`;

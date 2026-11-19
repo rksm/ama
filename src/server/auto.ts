@@ -86,7 +86,7 @@ export function startAutoSummaries(
       return; // config.yaml turns the summaries off.
     }
     // Each summary starts the line's quiet spell again, up to the line's last moment.
-    const workspaceId = view.herdr.workspace_id;
+    const workspaceId = view.record.workspaceId;
     const key = `${targetId} ${workspaceId}`;
     const waiting = lines.get(key);
     clearTimeout(waiting?.timer);
@@ -111,14 +111,13 @@ export function startAutoSummaries(
       clearTimeout(agentTimers.get(key));
       agentTimers.delete(key);
     }
-    for (const { herdr } of change.upsert) {
-      const key = `${change.target} ${herdr.pane_id}`;
-      const phase = PHASE[herdr.agent_status];
+    for (const { record } of change.upsert) {
+      const key = `${change.target} ${record.id}`;
+      const phase = PHASE[record.status];
       const before = phases.get(key);
       if (phase) phases.set(key, phase);
       if (!phase || !before || phase === before) continue;
-      if (store.getSettings().autoSummaries)
-        schedule(change.target, herdr.pane_id);
+      if (store.getSettings().autoSummaries) schedule(change.target, record.id);
     }
   });
   return () => {

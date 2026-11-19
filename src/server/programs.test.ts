@@ -25,7 +25,7 @@ import {
   talk,
   withBuiltIn,
 } from "./programs.ts";
-import { agentOf, type HerdrAgent } from "./records.ts";
+import { agentOf, type RecordView } from "./records.ts";
 import { Store } from "./state.ts";
 
 // The fixtures are the programs' real answers, cut down to a few models,
@@ -220,25 +220,25 @@ test("A runner's agent asks its profile's command, with its arguments and variab
       permissionMode: null,
     },
   };
-  const agent = (patch: Partial<HerdrAgent>): HerdrAgent => ({
-    pane_id: "a1",
-    workspace_id: "w1",
-    tab_id: "a1",
-    agent_status: "idle",
-    state_change_seq: 1,
+  const agent = (patch: Partial<RecordView>): RecordView => ({
+    id: "a1",
+    workspaceId: "w1",
+    tabId: "a1",
+    status: "idle",
+    seq: 1,
     ...patch,
   });
-  const runner = (profile: string): HerdrAgent =>
+  const runner = (profile: string): RecordView =>
     agent({
-      agent: "claude",
-      agent_session: {
+      harness: "claude",
+      conversation: {
         source: "ama:claude",
         agent: "claude",
         kind: "id",
         value: "s1",
         configDir: "/home/r/.claude-work",
-      } as HerdrAgent["agent_session"],
-      runner: { profile, parent: null } as HerdrAgent["runner"],
+      } as RecordView["conversation"],
+      runner: { profile, parent: null } as RecordView["runner"],
     });
   expect(programRun(runner("work"), profiles)).toEqual({
     command: "claude-work",
@@ -252,7 +252,7 @@ test("A runner's agent asks its profile's command, with its arguments and variab
     env: { CLAUDE_CONFIG_DIR: "/home/r/.claude-work" },
   });
   // A terminal's agent runs the program as before.
-  expect(programRun(agent({ agent: "codex" }), profiles)).toEqual({
+  expect(programRun(agent({ harness: "codex" }), profiles)).toEqual({
     command: "codex",
     args: [],
     env: {},
@@ -295,18 +295,18 @@ test("askProgram asks the fake harness of the checks, which answers with its mod
 
 const local: Target = { id: "local", label: "storm", ssh: null };
 
-function setup(agents: Partial<HerdrAgent>[]) {
+function setup(agents: Partial<RecordView>[]) {
   const store = new Store(7, [local]);
   store.applySnapshot("local", {
-    workspaces: [{ workspace_id: "w1", label: "alpha", number: 1 }],
-    tabs: [{ tab_id: "w1:t1", label: "1" }],
+    workspaces: [{ id: "w1", label: "alpha", number: 1 }],
+    tabs: [{ id: "w1:t1", label: "1" }],
     agents: agents.map((patch, i) => ({
-      pane_id: `w1:p${i + 1}`,
-      workspace_id: "w1",
-      tab_id: "w1:t1",
-      agent: "claude",
-      agent_status: "idle",
-      state_change_seq: 1,
+      id: `w1:p${i + 1}`,
+      workspaceId: "w1",
+      tabId: "w1:t1",
+      harness: "claude",
+      status: "idle",
+      seq: 1,
       cwd: "/home/sample/project",
       ...patch,
     })),
@@ -374,7 +374,7 @@ test("The tables mark the commands of the terminal UI, all but what a runner's a
 });
 
 test("An agent of another program has no commands", async () => {
-  const { get, asked } = setup([{ agent: "omp" }]);
+  const { get, asked } = setup([{ harness: "omp" }]);
   expect(await (await get("w1:p1")).json()).toEqual([]);
   expect((await get("w1:p9")).status).toBe(404);
   expect(asked).toEqual([]);

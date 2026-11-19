@@ -158,7 +158,7 @@ export async function listFiles(
       );
     return listFolder(req, folder, found.target);
   }
-  const { cwd } = found.agent.herdr;
+  const { cwd } = found.agent.record;
   if (!cwd) return Response.json([]);
   // core.quotePath=false keeps a path with letters such as "é" as it is.
   // lessismore: find stops after the first files in its walk, so in a large

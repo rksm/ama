@@ -55,7 +55,7 @@ beforeAll(async () => {
 afterAll(() => rm(home, { recursive: true }));
 
 function pi(path: string): Agent {
-  return { agent_session: { agent: "pi", kind: "path", value: path } };
+  return { conversation: { agent: "pi", kind: "path", value: path } };
 }
 
 /** A Pi prompt line. Each line's parent is the line before, so no branch changes. */
@@ -184,15 +184,15 @@ test("offsets that do not start a line get nothing", async () => {
 
 test("an agent without a readable transcript gets null", async () => {
   const claude = (value: string): Agent => ({
-    agent_session: { agent: "claude", kind: "id", value },
+    conversation: { agent: "claude", kind: "id", value },
   });
   // A file that is not a transcript, though it reads like one.
   const notes = join(home, "notes.txt");
   await writeFile(notes, `${piLine(0, "one")}\n`);
   // The dashboard does not read these agents' transcripts.
   const unread: Agent[] = [
-    { agent_session: null },
-    { agent_session: { agent: "vim", kind: "id", value: "x" } },
+    { conversation: null },
+    { conversation: { agent: "vim", kind: "id", value: "x" } },
     pi("relative/session.jsonl"),
     pi(notes),
     claude("../escape"),
@@ -246,7 +246,7 @@ test("finds a Claude transcript by its session ID", async () => {
   });
   await writeFile(join(dir, `${id}.jsonl`), `${line}\n`);
   const agent: Agent = {
-    agent_session: { agent: "claude", kind: "id", value: id },
+    conversation: { agent: "claude", kind: "id", value: id },
   };
   const page = await newestPage(agent, machine);
   expect(page).toMatchObject({ before: null, end: line.length + 1 });
@@ -270,7 +270,7 @@ test("a runner's agent reads its transcript in its profile's config folder", asy
     `${json({ type: "event_msg", payload: { type: "user_message", message: "Codex at work." } })}\n`,
   );
   const agent = (agent: string, value: string, folder: string): Agent => ({
-    agent_session: {
+    conversation: {
       agent,
       kind: "id",
       value,
@@ -285,7 +285,7 @@ test("a runner's agent reads its transcript in its profile's config folder", asy
   );
   // Without a config folder, the lookup reads the default one.
   expect(
-    await first({ agent_session: { agent: "claude", kind: "id", value: id } }),
+    await first({ conversation: { agent: "claude", kind: "id", value: id } }),
   ).toBe("Default.");
   // A folder with a quote stays one word in the script.
   await write(`it's/projects/-tmp-work/${id}.jsonl`, prompt("Quoted."));
@@ -317,7 +317,7 @@ test("a Claude fork reads the session it forked until it writes its own", async 
       JSON.stringify({ pid: proc.pid, sessionId: fork }),
     );
     const agent: Agent = {
-      agent_session: { agent: "claude", kind: "id", value: fork },
+      conversation: { agent: "claude", kind: "id", value: fork },
     };
     const prompts = async () =>
       (await newestPage(agent, machine))?.entries.flatMap((e) =>
@@ -397,7 +397,7 @@ test("a Codex child starts after the copy of its parent's history", async () => 
   const fixtures = join(import.meta.dir, "fixtures", "home");
   const child = "77777777-7777-4777-8777-777777777777";
   const agent: Agent = {
-    agent_session: {
+    conversation: {
       agent: "codex",
       kind: "id",
       value: "66666666-6666-4666-8666-666666666666",
@@ -442,7 +442,7 @@ test("a Codex child starts after the copy of its parent's history", async () => 
 test("a Codex prompt names its cut image line, and loads with it", async () => {
   const id = "01a1aaf7-0276-76c2-ae34-519c9f350b99";
   const agent: Agent = {
-    agent_session: { agent: "codex", kind: "id", value: id },
+    conversation: { agent: "codex", kind: "id", value: id },
   };
   const timestamp = "2026-11-05T10:00:00.000Z";
   const text = "[Image #1] What is this?";
@@ -554,7 +554,7 @@ test("a Codex prompt names its cut image line, and loads with it", async () => {
 
 test("a subagent ID that could leave its folder reads nothing", async () => {
   const parent = (subagent: string): Agent => ({
-    agent_session: { agent: "pi", kind: "path", value: join(home, "x.jsonl") },
+    conversation: { agent: "pi", kind: "path", value: join(home, "x.jsonl") },
     subagent,
   });
   for (const id of ["", "../x", "a.b", "a b", "$(id)", "x".repeat(129)]) {
@@ -601,7 +601,7 @@ test("Claude rewinds to a local command, across a window and bookkeeping", async
   ];
   const { path, offsets, end } = await transcript("claude-rewind.jsonl", lines);
   const agent: Agent = {
-    agent_session: { agent: "claude", kind: "path", value: path },
+    conversation: { agent: "claude", kind: "path", value: path },
   };
   const expected = { kind: "rewind", after: offsets[1], at: offsets[6], n: 0 };
   expect((await newestPage(agent, machine))?.entries).toContainEqual(
@@ -674,7 +674,7 @@ test("Claude prompt 1 restarts the conversation even with an unbroken parent cha
     json({ type: "file-history-snapshot" }),
   ]);
   const agent: Agent = {
-    agent_session: { agent: "claude", kind: "path", value: path },
+    conversation: { agent: "claude", kind: "path", value: path },
   };
   expect(
     (await newestPage(agent, machine))?.entries.filter(
@@ -761,7 +761,7 @@ test("a local command after a Claude rewind stays on the active parent chain", a
     ],
   );
   const agent: Agent = {
-    agent_session: { agent: "claude", kind: "path", value: path },
+    conversation: { agent: "claude", kind: "path", value: path },
   };
   const arrived: Entry[] = [];
   const follower = follow(agent, machine, end, (entries) =>
@@ -871,7 +871,7 @@ test("Claude queued prompts, notifications, compactions, and sidechains are not 
     lines.map(json),
   );
   const page = await newestPage(
-    { agent_session: { agent: "claude", kind: "path", value: path } },
+    { conversation: { agent: "claude", kind: "path", value: path } },
     machine,
   );
   expect(page?.entries.filter((i) => i.kind === "rewind")).toEqual([]);
@@ -945,7 +945,7 @@ test("Claude local commands and task notifications can be the first line after a
       }),
     ]);
     const agent: Agent = {
-      agent_session: { agent: "claude", kind: "path", value: path },
+      conversation: { agent: "claude", kind: "path", value: path },
     };
     expect(
       (await newestPage(agent, machine))?.entries.filter(
@@ -1027,7 +1027,7 @@ test("a large Claude summary transfers only its head and tail, in one script", a
     { mode: 0o700 },
   );
   const items = await summaryItems(
-    { agent_session: { agent: "claude", kind: "path", value: path } },
+    { conversation: { agent: "claude", kind: "path", value: path } },
     [...machine, wrapper],
   );
   expect(items?.first).toMatchObject({
@@ -1072,7 +1072,7 @@ test.each([
       ),
     );
     const items = await readSummaryItems(
-      { agent_session: { agent: format, kind: "path", value: path } },
+      { conversation: { agent: format, kind: "path", value: path } },
       machine,
     );
     const starts = new Set(offsets);
@@ -1097,7 +1097,7 @@ test("Codex reads and follows a three-file chain with stable offsets", async () 
     root,
   );
   const agent: Agent = {
-    agent_session: { agent: "codex", kind: "id", value: id },
+    conversation: { agent: "codex", kind: "id", value: id },
   };
   const arrived: Entry[] = [];
   let cursor = first.end;
@@ -1209,7 +1209,7 @@ test("a Codex fork reads its source thread up to the fork, without a rewind or t
     ],
   );
   const agent: Agent = {
-    agent_session: { agent: "codex", kind: "id", value: forked },
+    conversation: { agent: "codex", kind: "id", value: forked },
   };
   const page = await newestPage(agent, machine);
   expect(page?.end).toBe((old.offsets[2] ?? 0) + fork.end);
@@ -1255,7 +1255,7 @@ test("Codex detects a terminal rewind without another SSH call and keeps old off
     [meta, prompt("Old")],
   );
   const agent: Agent = {
-    agent_session: { agent: "codex", kind: "id", value: id },
+    conversation: { agent: "codex", kind: "id", value: id },
   };
   const calls = join(home, "codex-calls");
   const wrapper = join(home, "count-codex");
@@ -1345,7 +1345,7 @@ test("two Codex rewinds without a turn replace the chain even at the same cursor
     ],
   );
   const agent: Agent = {
-    agent_session: { agent: "codex", kind: "id", value: id },
+    conversation: { agent: "codex", kind: "id", value: id },
   };
   const page = await newestPage(agent, machine);
   const arrived: Entry[] = [];
@@ -1407,7 +1407,7 @@ test("promptsWith finds the prompts that hold a word, as each format stores it",
     fixture("claude/conversation.jsonl"),
   );
   const claude: Agent = {
-    agent_session: { agent: "claude", kind: "id", value: "c-twins" },
+    conversation: { agent: "claude", kind: "id", value: "c-twins" },
   };
   expect(await promptsWith(claude, machine, "retry")).toEqual([
     { at: 1308, text: "Add a retry to the upload client." },
@@ -1429,7 +1429,7 @@ test("promptsWith finds the prompts that hold a word, as each format stores it",
     fixture("codex/paginated.jsonl"),
   );
   const codex: Agent = {
-    agent_session: { agent: "codex", kind: "id", value: "x-twins" },
+    conversation: { agent: "codex", kind: "id", value: "x-twins" },
   };
   expect(await promptsWith(codex, machine, "badge")).toEqual([
     { at: 3056, text: "[Image #1] The cart badge covers the logo." },
@@ -1481,7 +1481,7 @@ test("promptsWith follows a Codex thread's chain of files, at the page's offsets
     ],
   );
   const agent: Agent = {
-    agent_session: { agent: "codex", kind: "id", value: id },
+    conversation: { agent: "codex", kind: "id", value: id },
   };
   const retried = first.end + (second.offsets[1] ?? 0);
   expect(await promptsWith(agent, machine, "again")).toEqual([
@@ -1533,7 +1533,7 @@ test("promptsWith reports a line it cannot parse, but not a Codex prompt's image
     [meta, withImage, item, output],
   );
   const codex: Agent = {
-    agent_session: { agent: "codex", kind: "id", value: id },
+    conversation: { agent: "codex", kind: "id", value: id },
   };
   expect(await promptsWith(codex, machine, "again")).toEqual([
     { at: offsets[2] ?? -1, text: "look again" },
@@ -1561,7 +1561,7 @@ test("readTasks greps the whole Claude transcript, and readTaskOutput finds a ta
       .join(""),
   );
   const claude: Agent = {
-    agent_session: { agent: "claude", kind: "id", value: "c-tasks" },
+    conversation: { agent: "claude", kind: "id", value: "c-tasks" },
   };
   const tasks = await readTasks(claude, machine);
   expect(tasks?.list.map((t) => [t.subject, t.status])).toEqual([
@@ -1574,7 +1574,7 @@ test("readTasks greps the whole Claude transcript, and readTaskOutput finds a ta
   ]);
   expect(
     await readTasks(
-      { agent_session: { agent: "claude", kind: "id", value: "none" } },
+      { conversation: { agent: "claude", kind: "id", value: "none" } },
       machine,
     ),
   ).toBeNull();

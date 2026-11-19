@@ -79,14 +79,14 @@ export async function answerSessions(
   // A first list over SSH can outlast Bun's 10 s limit for a request without traffic.
   server.timeout(req, 0);
   try {
-    const own = agent.herdr.agent_session?.value;
+    const own = agent.record.conversation?.value;
     const running = new Set(
       store
         .state()
         .targets.find((t) => t.id === target.id)
         ?.agents.flatMap((a) =>
-          a.herdr.pane_id !== agent.herdr.pane_id && a.herdr.agent_session
-            ? [a.herdr.agent_session.value]
+          a.record.id !== agent.record.id && a.record.conversation
+            ? [a.record.conversation.value]
             : [],
         ),
     );
@@ -115,16 +115,16 @@ export function resumable(
   | Response {
   const found = findAgent(path, store, targets);
   if (!found) return errorResponse(404, "no such agent");
-  const program = found.agent.herdr.agent;
+  const program = found.agent.record.harness;
   if (program !== "claude" && program !== "codex" && program !== "fake") {
     return errorResponse(
       409,
       `the dashboard resumes sessions of claude and codex, not of ${program || "this agent"}`,
     );
   }
-  const cwd = found.agent.herdr.cwd;
+  const cwd = found.agent.record.cwd;
   if (!cwd) return errorResponse(409, "the agent names no folder");
-  const run = programRun(found.agent.herdr, store.getConfig().profiles);
+  const run = programRun(found.agent.record, store.getConfig().profiles);
   return { ...found, program, cwd, run };
 }
 

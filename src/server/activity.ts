@@ -24,7 +24,7 @@ import { type ModelSetting, readModel } from "../conversation/model.ts";
 import { readTasks } from "../conversation/read.ts";
 import type { Tasks } from "../conversation/tasks.ts";
 import { errorMessage, type Target } from "./machine.ts";
-import type { HerdrAgent } from "./records.ts";
+import type { RecordView } from "./records.ts";
 import { type Store, summaryKey } from "./state.ts";
 
 // A local read takes about 25 ms; a remote one costs an SSH round trip.
@@ -39,7 +39,7 @@ const TASKS_POLL_MS = 10_000;
  */
 type Job = {
   target: Target;
-  agent: HerdrAgent;
+  agent: RecordView;
   tasksOnly: boolean;
   changedAt: number | null;
 };
@@ -49,15 +49,15 @@ export function trackActivity(
   store: Store,
   targets: Target[],
   read: (
-    agent: HerdrAgent,
+    agent: RecordView,
     ssh: Target["ssh"],
   ) => Promise<Transcript> = readTranscript,
   tasks: (
-    agent: HerdrAgent,
+    agent: RecordView,
     ssh: Target["ssh"],
   ) => Promise<Tasks | null> = readTasks,
   model: (
-    agent: HerdrAgent,
+    agent: RecordView,
     ssh: Target["ssh"],
   ) => Promise<ModelSetting> = readModel,
   pollMs = TASKS_POLL_MS,
@@ -89,7 +89,7 @@ export function trackActivity(
   }
 
   function finish(job: Job): void {
-    if (job.tasksOnly) polling.delete(`${job.target.id} ${job.agent.pane_id}`);
+    if (job.tasksOnly) polling.delete(`${job.target.id} ${job.agent.id}`);
   }
 
   function pump(): void {
@@ -97,9 +97,9 @@ export function trackActivity(
       const job = queue.shift();
       if (!job) return;
       // The agent may have left, or been hidden, while its read waited.
-      const now = store.agent(job.target.id, job.agent.pane_id);
+      const now = store.agent(job.target.id, job.agent.id);
       const key = summaryKey(job.target.id, job.agent);
-      if (!now || summaryKey(job.target.id, now.herdr) !== key) {
+      if (!now || summaryKey(job.target.id, now.record) !== key) {
         finish(job);
         continue;
       }
@@ -107,7 +107,7 @@ export function trackActivity(
       update(job)
         .catch((err) =>
           console.error(
-            `reading the transcript of ${job.agent.pane_id} on ${job.target.label} failed: ${errorMessage(err)}`,
+            `reading the transcript of ${job.agent.id} on ${job.target.label} failed: ${errorMessage(err)}`,
           ),
         )
         .finally(() => {
@@ -123,16 +123,16 @@ export function trackActivity(
     const target = byId.get(change.target);
     if (!target) return;
     for (const pane of change.remove) seen.delete(`${target.id} ${pane}`);
-    for (const { herdr } of change.upsert) {
-      const pane = `${target.id} ${herdr.pane_id}`;
-      const session = summaryKey(target.id, herdr);
-      const seq = herdr.state_change_seq;
+    for (const { record } of change.upsert) {
+      const pane = `${target.id} ${record.id}`;
+      const session = summaryKey(target.id, record);
+      const seq = record.seq;
       const old = seen.get(pane);
       if (old?.session === session && old.seq === seq) continue;
       seen.set(pane, { session, seq });
       queue.push({
         target,
-        agent: herdr,
+        agent: record,
         tasksOnly: false,
         changedAt: old?.session === session ? Date.now() : null,
       });
@@ -143,17 +143,17 @@ export function trackActivity(
     for (const info of store.state().targets) {
       const target = byId.get(info.id);
       if (!target || info.status !== "online") continue;
-      for (const { herdr } of info.agents) {
-        const pane = `${target.id} ${herdr.pane_id}`;
+      for (const { record } of info.agents) {
+        const pane = `${target.id} ${record.id}`;
         if (
-          herdr.agent_status !== "working" ||
-          herdr.agent_session?.agent !== "claude" ||
+          record.status !== "working" ||
+          record.conversation?.agent !== "claude" ||
           polling.has(pane)
         ) {
           continue;
         }
         polling.add(pane);
-        queue.push({ target, agent: herdr, tasksOnly: true, changedAt: null });
+        queue.push({ target, agent: record, tasksOnly: true, changedAt: null });
       }
     }
     pump();
