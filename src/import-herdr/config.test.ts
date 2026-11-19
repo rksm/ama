@@ -14,16 +14,20 @@ const machines = [
 // cl is an alias of a shell, no program.
 const isProgram = (word: string) => word !== "cl";
 
-test("agent-commands becomes profiles, and Herdr's machines machines", () => {
+test("agent-commands becomes profiles, Herdr's machines machines, and focus-hook and the keys of Focus and Show terminal go", () => {
   const { text: converted, notes } = convertConfig(text, machines, isProgram);
   expect(converted).toBe(`# My settings.
 open-links: desktop
-
 # Two shells' aliases and one program.
 labels:
   rules:
   - label: herdr
     folder: ~/projects/ai/herdr*
+
+keys:
+  overview:
+    refresh: [r]
+  conversation:
 
 # From agent-commands.
 profiles:

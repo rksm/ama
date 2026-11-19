@@ -1,8 +1,9 @@
 // `ama import-herdr config`: Robert's config.yaml for the runners. Herdr typed
 // agent-commands' lines into a shell, and the runners start profiles, so each
 // line that names a program becomes the profile of its harness. Herdr's
-// machine list becomes machines. The text stays as it is apart from that, so
-// the comments stay too.
+// machine list becomes machines. Focus is gone, so focus-hook goes, and so
+// do the keys of Focus and Show terminal. The text stays as it is apart from
+// that, so the comments stay too.
 
 import { parseConfig } from "../server/config.ts";
 
@@ -50,7 +51,10 @@ export function convertConfig(
     }
   }
 
-  let lines = withoutKey(text.split("\n"), "agent-commands");
+  let lines = withoutKey(
+    withoutKey(text.split("\n"), "agent-commands"),
+    "focus-hook",
+  ).filter((line) => !GONE_KEYS.test(line));
   if (lines.at(-1) === "") lines = lines.slice(0, -1);
   const add = (key: string, value: unknown, block: string[], what: string) => {
     if (block.length === 0) return;
@@ -92,6 +96,12 @@ export function convertConfig(
   }
   return { text: result, notes };
 }
+
+/**
+ * A binding of a command that is gone, in the keys section. No other
+ * section has a key of these names.
+ */
+const GONE_KEYS = /^\s+(focus|show-terminal):/;
 
 /**
  * The lines without the top-level key and its block: the lines after it
