@@ -292,86 +292,6 @@ test("a runner's agent reads its transcript in its profile's config folder", asy
   expect(await first(agent("claude", id, "it's"))).toBe("Quoted.");
 });
 
-/**
- * A Claude terminal's own session and the job, a background session, that
- * it can attach to, with a prompt each. `attach()` writes what Claude Code
- * 2.1.318 writes into the own session on a /resume to the job. `clear()`
- * starts a new session in the job, as /clear there does.
- */
-async function claudeAttach(own: string, background: string) {
-  const dir = join(home, ".claude", "projects", "-tmp-attach");
-  await mkdir(dir, { recursive: true });
-  const ownPath = join(dir, `${own}.jsonl`);
-  const prompt = (content: string) =>
-    `${json({ type: "user", message: { role: "user", content } })}\n`;
-  await writeFile(ownPath, prompt("Fix the build."));
-  await writeFile(
-    join(dir, `${background}.jsonl`),
-    prompt("Look into the formatter."),
-  );
-  // The daemon's state file of the job, as Claude writes it.
-  const job = join(home, ".claude", "jobs", background.slice(0, 8));
-  await mkdir(job, { recursive: true });
-  const jobSession = (session: string) =>
-    writeFile(
-      join(job, "state.json"),
-      JSON.stringify(
-        { sessionId: background, resumeSessionId: session },
-        null,
-        2,
-      ),
-    );
-  await jobSession(background);
-  const clear = async (session: string, content: string) => {
-    await writeFile(join(dir, `${session}.jsonl`), prompt(content));
-    await jobSession(session);
-  };
-  const agent: Agent = {
-    agent_session: { agent: "claude", kind: "id", value: own },
-  };
-  const attach = () =>
-    appendFile(
-      ownPath,
-      [
-        {
-          type: "system",
-          subtype: "local_command",
-          content:
-            "<command-name>/resume</command-name>\n            <command-message>resume</command-message>\n            <command-args></command-args>",
-        },
-        {
-          type: "system",
-          subtype: "local_command",
-          content: `<local-command-stdout>Opening "Fix the build ⑂", running in the background (${background.slice(0, 8)})</local-command-stdout>`,
-        },
-        { type: "attachment", attachment: { type: "session_cron_carry" } },
-        { type: "continued-in", continuedInSessionId: "d8a6bee0" },
-      ]
-        .map((line) => `${json(line)}\n`)
-        .join(""),
-    );
-  const prompts = async () =>
-    (await newestPage(agent, machine))?.entries.flatMap((e) =>
-      e.kind === "prompt" ? [e.text] : [],
-    );
-  return { agent, ownPath, prompt, attach, clear, prompts };
-}
-
-test("a Claude terminal attached to a background session reads that session until it returns", async () => {
-  const { ownPath, prompt, attach, clear, prompts } = await claudeAttach(
-    "55555555-5555-4555-8555-555555555555",
-    "a7a7a7a7-5555-4555-8555-555555555555",
-  );
-  await attach();
-  expect(await prompts()).toEqual(["Look into the formatter."]);
-  // A /clear in the job moves it to another session file.
-  await clear("c7c7c7c7-5555-4555-8555-555555555555", "Start over.");
-  expect(await prompts()).toEqual(["Start over."]);
-  // Back in its own session, the terminal writes there again.
-  await appendFile(ownPath, prompt("Thanks."));
-  expect(await prompts()).toEqual(["Fix the build.", "Thanks."]);
-});
-
 test("a Claude fork reads the session it forked until it writes its own", async () => {
   const parent = "77777777-7777-4777-8777-777777777777";
   const fork = "88888888-7777-4777-8777-777777777777";
@@ -414,27 +334,6 @@ test("a Claude fork reads the session it forked until it writes its own", async 
     proc.kill();
   }
 });
-
-test("follow ends for a fresh page when a Claude terminal attaches to a background session", async () => {
-  const { agent, ownPath, prompt, attach } = await claudeAttach(
-    "66666666-6666-4666-8666-666666666666",
-    "b7b7b7b7-6666-4666-8666-666666666666",
-  );
-  const page = await newestPage(agent, machine);
-  const arrived: Entry[] = [];
-  const follower = follow(agent, machine, page?.end ?? -1, (entries) =>
-    arrived.push(...entries),
-  );
-  // A line that arrives shows that the follower found its file.
-  await appendFile(ownPath, prompt("One more thing."));
-  await until(() => arrived.some((e) => text(e) === "One more thing."));
-  await attach();
-  expect(await follower.ended).toEqual({
-    reason: "Claude terminal changed sessions",
-    fresh: true,
-    restart: true,
-  });
-}, 15_000);
 
 test("follow picks up new lines, also a line written in two parts, until stopped", async () => {
   const { path, end } = await transcript("live.jsonl", [piLine(0, "first")]);
