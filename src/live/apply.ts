@@ -207,9 +207,14 @@ async function applyLocked(
   }
 
   const back =
-    (await restart(service, lastGood, env)) ??
-    (await health(service, lastGood, env)) ??
-    (await moveRunnersBack(commit, env));
+    [
+      (await restart(service, lastGood, env)) ??
+        (await health(service, lastGood, env)),
+      // Also when the server's way back failed.
+      await moveRunnersBack(commit, env),
+    ]
+      .filter(Boolean)
+      .join("; ") || null;
   await log(env, { ...entry, result: "health", detail: problem });
   say(`the health check failed: ${problem}`);
   say(

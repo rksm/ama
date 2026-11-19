@@ -75,27 +75,31 @@ async function reload(
   fits: (record: AgentRecord) => boolean,
 ): Promise<string | null> {
   const name = (r: AgentRecord) => `${r.session}/${r.id}`;
+  const deadline = Date.now() + HEALTH_MS;
+  // The holder's socket takes each connection and keeps it waiting, so a
+  // logic that hangs gives no answer and no error.
+  const call = (record: AgentRecord, type: string) =>
+    Promise.race([
+      send(sessionPaths(record.session, env), record.id, { type }).catch(
+        () => null,
+      ),
+      Bun.sleep(Math.max(0, deadline - Date.now())).then(() => null),
+    ]);
   const waiting = new Map<string, AgentRecord>();
   for (const record of records) {
-    const paths = sessionPaths(record.session, env);
-    const answer = await send(paths, record.id, { type: "reload" }).catch(
-      (err: Error) => ({ ok: false, message: err.message }),
-    );
-    if (answer.ok) waiting.set(name(record), record);
+    if ((await call(record, "reload"))?.ok) {
+      waiting.set(name(record), record);
+    }
   }
   const failed = records.filter((r) => !waiting.has(name(r)));
-  for (const deadline = Date.now() + HEALTH_MS; waiting.size > 0; ) {
+  while (waiting.size > 0 && Date.now() < deadline) {
     for (const [key, old] of waiting) {
       const now = await shownRecord(old.session, old.id, env).catch(() => null);
       const moved = now && !now.closed && now.run?.pid !== old.run?.pid;
-      if (!moved || !fits(now)) continue;
-      const paths = sessionPaths(old.session, env);
-      const answer = await send(paths, old.id, { type: "get" }).catch(
-        () => null,
-      );
-      if (answer?.ok) waiting.delete(key);
+      if (moved && fits(now) && (await call(old, "get"))?.ok) {
+        waiting.delete(key);
+      }
     }
-    if (Date.now() > deadline) break;
     await Bun.sleep(100);
   }
   const names = [...failed.map(name), ...waiting.keys()];
