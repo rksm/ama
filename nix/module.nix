@@ -1,18 +1,18 @@
-# A home-manager module that runs the dashboard as a user service
-# and puts its executable, with the CLI, on PATH.
+# A home-manager module that runs the dashboard as a user service and puts
+# ama on PATH, for the CLI and for the machine commands that start agents.
 #
-# The service takes herdr, codex, and ssh from PATH on purpose: they must
-# match Robert's running Herdr, his Codex setup, and his SSH config. NixOS
-# gives user services a PATH with the user's profile and the system's
-# packages, and a user service runs with Robert's HOME, so ssh reads
-# ~/.ssh/config and codex reads ~/.codex like in a terminal.
+# The service takes codex and ssh from PATH on purpose: they must match
+# Robert's Codex setup and his SSH config. NixOS gives user services a PATH
+# with the user's profile and the system's packages, and a user service runs
+# with Robert's HOME, so ssh reads ~/.ssh/config and codex reads ~/.codex
+# like in a terminal.
 self:
 {
   config,
   lib,
   pkgs,
   ...
-}:
+}@args:
 let
   cfg = config.services.all-my-agents;
   command = [
@@ -82,6 +82,21 @@ in
     # The same executable runs the CLI and the machine commands: `ama agents`,
     # `ama agent start`.
     home.packages = [ cfg.package ];
+
+    # Each agent's runner is a systemd user unit, and without lingering
+    # systemd stops them all at the user's last logout. Home-manager cannot
+    # turn lingering on, so the module warns when NixOS leaves it off.
+    warnings =
+      let
+        user = config.home.username;
+      in
+      lib.optional
+        (
+          pkgs.stdenv.hostPlatform.isLinux
+          && args ? osConfig
+          && (args.osConfig.users.users.${user}.linger or null) != true
+        )
+        "services.all-my-agents: lingering is off for ${user}, so every agent closes at the last logout. Set users.users.${user}.linger = true.";
 
     # The service starts and stops with the desktop session, because xdg-open
     # needs the session's WAYLAND_DISPLAY, DISPLAY, and XDG_CURRENT_DESKTOP.
