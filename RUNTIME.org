@@ -780,7 +780,7 @@ This project began from the branch ~runtime~ of ~herdr-dashboard~, at that branc
 - The names are the exception. The package, the executable, the service, the variables, and the folders have the new name (S7.5), since both projects run on one machine.
 - The steps that change many lines of shared code wait for the end of the cherry-picks: the view's field names and the removal of the Herdr code (S7.6), and the one spec (S7.7).
 
-* Steps [59/73]
+* Steps [60/73]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -1343,7 +1343,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] The Recently closed page's "R resumes" check runs with an entry of a fake agent.
 - [X] =test/skipped.ts= then lists only checks that a runner agent cannot have, for the cutover to delete.
 
-** Phase 7: a project of its own [5/12]
+** Phase 7: a project of its own [6/12]
 
 *** DONE S7.1 Port what main added [2/2]
 - Needs: phases 2 to 6
@@ -1437,14 +1437,14 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 - [ ] A private GitHub repo as ~origin~.
 - [X] ~just deploy~ deploys this project's pushed ~main~ through its own flake input in =/etc/nixos=.
 
-*** TODO S7.11 The import after the split [0/3]
+*** DONE S7.11 The import after the split [3/3]
 - Needs: S7.5
-- Who:
-- Result:
+- Who: Claude worker (Opus), 2026-11-19
+- Result: c139c17. ~ama import-herdr --from-herdr-dashboard OLD [--into-dashboard DIR]~ reads only OLD and copies its saved state and its closed list into DIR, by default the server's default state folder. A copy never replaces an entry that DIR holds. The closed list came along too, since it now lives only in the old folder: its entries keep their IDs and get the new machine IDs. On a copy of storm's state with storm's live snapshot, and a test session and folders of their own, the dry run listed 484 changes and wrote nothing. The real run wrote 85 agents and 31 workspaces, and copied the state of 93 agents and workspaces and 275 closed agents. The copy of the old folder kept its checksums, and a second run made 0 changes. agent-1 and tuxedo were not reached, by design of the check, so their saved state stayed behind, and only their closed agents' machine IDs changed.
 - Features: F93
-- [ ] ~ama import-herdr~ reads the state folder of a ~herdr-dashboard~ and writes into this project's dashboard's. It changes nothing in the old folder, so it needs no backup of it and no stop of the old dashboard.
-- [ ] It adds to a state that this project's dashboard already filled, and keeps what is there.
-- [ ] A dry run prints what it would write, and a second run changes nothing. Test it on a copy of storm's state.
+- [X] ~ama import-herdr~ reads the state folder of a ~herdr-dashboard~ and writes into this project's dashboard's. It changes nothing in the old folder, so it needs no backup of it and no stop of the old dashboard.
+- [X] It adds to a state that this project's dashboard already filled, and keeps what is there.
+- [X] A dry run prints what it would write, and a second run changes nothing. Test it on a copy of storm's state.
 
 *** TODO S7.12 The move from Herdr [0/5]
 - Needs: S7.9, S7.11
