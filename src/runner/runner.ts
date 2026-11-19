@@ -80,6 +80,9 @@ const ADAPTERS: { [H in Harness]?: StartAdapter } = {
 /** How long the runner takes a request, and keeps its answer for a repeat. */
 const MAX_AGE_MS = 10 * 60_000;
 
+/** How long an evaluation may hold the agent's requests. */
+const EVAL_MS = 60_000;
+
 /** How many notes the record keeps. */
 const MAX_NOTES = 50;
 
@@ -932,17 +935,26 @@ export async function startRunner(
         if (typeof r.file !== "string" || !isAbsolute(r.file)) {
           return refuse("bad_request", "eval needs a file's absolute path");
         }
-        // The logic's live object (LIVE.org, "Evaluation"). The module may
-        // change it, as the code that it runs in does.
+        // The logic's live object (LIVE.org, "Evaluation"), with the record
+        // as it may leave the machine: a profile's values can hold a key,
+        // and the answer lands in a transcript and in the log.
         const live = () => ({
-          record,
+          record: shareable(record),
           adapter,
           queue: record.queue,
           requests: record.requests,
         });
-        const answer = await evaluate(`runner/${id}`, r.file, env, (real) =>
-          importAnswer(real, live),
-        );
+        // The agent's requests wait behind it, so it waits as long as a
+        // page's evaluation, and the module may run on.
+        const answer = await Promise.race([
+          evaluate(`runner/${session}/${id}`, r.file, env, (real) =>
+            importAnswer(real, live),
+          ),
+          Bun.sleep(EVAL_MS).then(() => ({
+            ok: false as const,
+            error: `the module did not settle within ${EVAL_MS / 1000} s`,
+          })),
+        ]);
         return answer.ok
           ? ok({ result: answer.result })
           : refuse("failed", answer.error);
@@ -982,7 +994,8 @@ export async function startRunner(
       return refuse("unknown_request", `${type} takes no field ${unknown}`);
     }
     if (type === "get") return handler.run(request);
-    // Every other request changes something, so it runs once per ID.
+    // Every other request changes something, so it runs once per ID. An
+    // eval runs again, and keeps no answer, which could hold a key.
     const { id, at } = request;
     if (typeof id !== "string" || !id || !Number.isInteger(at)) {
       return refuse("bad_request", `${type} needs an ID and its time`);
