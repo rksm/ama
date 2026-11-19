@@ -27,16 +27,16 @@ The steps of one phase run in order unless a step's "Needs" says otherwise. [[*S
 
 Since 2026-11-19 this is a project of its own, in =~/projects/ai/all-my-agents=. It began from the branch ~runtime~ of ~herdr-dashboard~, with that branch's whole history. The dashboard runs agents through runners only, and no route calls Herdr. Claude, Codex, and Pi each passed a live pass through the dashboard: =docs/runtime/live-pass.org=. The feature matrix is =docs/runtime/MATRIX.md=. Two reviews by fresh workers found bugs, and the fixes are in: =docs/runtime/review-runner.org= and =docs/runtime/review-server.org=.
 
-Nothing is deployed. ~herdr-dashboard~ runs on as before and keeps getting features. [[*This project and herdr-dashboard]] says how its commits come over. [[*Phase 7: a project of its own]] has the steps that make this project stand alone, and the steps of the first deploy and of the move from Herdr.
+The project has its own names, service module, and deploy, and it is pushed to the private GitHub repo ~rksm/all-my-agents~. Nothing is deployed. ~herdr-dashboard~ runs on as before and keeps getting features. [[*This project and herdr-dashboard]] says how its commits come over. [[*Phase 7: a project of its own]] has the steps that make this project stand alone, and the steps of the first deploy and of the move from Herdr.
 
 These steps wait for Robert:
 
 - E5, last box :: Name a machine for the test of a logout and of a NixOS switch with a running agent.
 - S5.3 :: Look at the new Pi questionnaire in =docs/runtime/S5.3/= and install it. Without it, Pi's choice questions do not work for a runner agent.
 - S6.6 :: Say when the build may go to agent-1 for the test with a real second machine. Two dashboards on one session passed on storm.
-- S7.9 :: Say when to deploy for the first time.
+- S7.9 :: Look at the NixOS change (~git -C /etc/nixos diff main...all-my-agents~) and at =~/configs/all-my-agents/config.linux.yaml=. Then say when to deploy for the first time.
 - S7.12 :: Say when to move from Herdr, and when the cherry-picks end. S7.6 and S7.7 wait for that.
-- The skills :: The rewritten skills are on the branch ~ama~ of the skills repo, in =~/projects/ai/skillshare.ama=. They are not pushed and not merged, since the live skills link into that repo's ~main~.
+- The skills :: The rewritten skills are on the branch ~ama~ of the skills repo, in =~/projects/ai/skillshare.ama=. They are not pushed and not merged, since the live skills link into that repo's ~main~. S7.9 has the merge.
 - [[*Open points]] :: Each one is a choice of Robert's. The code has a default for each.
 
 * Goal
@@ -780,7 +780,7 @@ This project began from the branch ~runtime~ of ~herdr-dashboard~, at that branc
 - The names are the exception. The package, the executable, the service, the variables, and the folders have the new name (S7.5), since both projects run on one machine.
 - The steps that change many lines of shared code wait for the end of the cherry-picks: the view's field names and the removal of the Herdr code (S7.6), and the one spec (S7.7).
 
-* Steps [60/73]
+* Steps [62/73]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -1343,7 +1343,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] The Recently closed page's "R resumes" check runs with an entry of a fake agent.
 - [X] =test/skipped.ts= then lists only checks that a runner agent cannot have, for the cutover to delete.
 
-** Phase 7: a project of its own [6/12]
+** Phase 7: a project of its own [8/12]
 
 *** DONE S7.1 Port what main added [2/2]
 - Needs: phases 2 to 6
@@ -1408,33 +1408,33 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 - [ ] Rewrite =AGENTS.md=: the ground rules, the layout, and the lessons that still apply.
 - [ ] Move this file's steps and results to =docs/= as the record of the change.
 
-*** DOING S7.8 The service [1/3]
+*** DONE S7.8 The service [3/3]
 - Needs: S7.5
-- Who: Claude worker (Opus), 2026-11-19 (the first box)
-- Result: First box: aec19cf renamed the module to ~services.all-my-agents~, and 8439842 adds the check. When home-manager runs as a NixOS module and NixOS leaves ~users.users.<name>.linger~ off, the module adds a warning, which NixOS prints at every build and switch of that host. That is the moment a machine gets ~ama~, and it costs no runtime code. A standalone home-manager checks nothing, since it cannot read NixOS's setting. An evaluation with =/etc/nixos='s home-manager showed the warning for ~linger~ false and null, and none for true. The unit stays tied to ~graphical-session.target~.
+- Who: Claude worker (Opus), 2026-11-19 (the first box); Claude (the supervisor), 2026-11-19 (the second and third box)
+- Result: First box: aec19cf renamed the module to ~services.all-my-agents~, and 8439842 adds the check. When home-manager runs as a NixOS module and NixOS leaves ~users.users.<name>.linger~ off, the module adds a warning, which NixOS prints at every build and switch of that host. That is the moment a machine gets ~ama~, and it costs no runtime code. A standalone home-manager checks nothing, since it cannot read NixOS's setting. An evaluation with =/etc/nixos='s home-manager showed the warning for ~linger~ false and null, and none for true. The unit stays tied to ~graphical-session.target~. Second box: the commit c3b15b9 on the branch ~all-my-agents~ of =/etc/nixos=, not merged. Its new file =shared/linux/all-my-agents.nix= gives storm and tuxedo the user service, the tailnet address on port 8443, the link to the config, and ~herdr-dashboard~'s snippets. agent-1 gets only the package. Every machine sets ~AMA_SESSION~ to its name. The commit leaves =flake.lock= alone, since a lock change on a branch conflicts with each deploy of ~herdr-dashboard~: S7.9 locks. Checked without a switch: storm's config evaluates with the new file, with the service as ~ama --session=storm~ and ~herdr-dashboard~'s service unchanged, and agent-1's config evaluates from the branch. Nobody evaluated tuxedo's. =/etc/nixos= encrypts its secrets with git-crypt, so a linked worktree of it fails at checkout: the commit came from a temporary index. Third box: =~/configs/all-my-agents/config.linux.yaml=, a new file that is not committed. It is ~herdr-dashboard~'s file without ~agent-commands~ and with ~machines~ for agent-1 and tuxedo.
 - Features: F90
 - [X] The home-manager module under its new name, with a check that lingering is on.
-- [ ] The change in =/etc/nixos= for storm, agent-1, and tuxedo, on a branch that Robert merges. It adds this project's service next to ~herdr-dashboard~'s and changes nothing of that one. Show Robert the diff.
-- [ ] Robert's config for this project in his dotfiles, converted from ~herdr-dashboard~'s with ~ama import-herdr config~. Show Robert the file.
+- [X] The change in =/etc/nixos= for storm, agent-1, and tuxedo, on a branch that Robert merges. It adds this project's service next to ~herdr-dashboard~'s and changes nothing of that one. Show Robert the diff.
+- [X] Robert's config for this project in his dotfiles, converted from ~herdr-dashboard~'s with ~ama import-herdr config~. Show Robert the file.
 
 *** TODO S7.9 The first deploy [0/5]
 - Needs: S7.5, S7.8, S7.10
 - Who:
 - Result:
-- [ ] Robert merges the branch of =/etc/nixos= and says to deploy. Deploy storm, then agent-1 and tuxedo. ~herdr-dashboard~ keeps running.
+- [ ] Robert merges the branch ~all-my-agents~ of =/etc/nixos= and says to deploy. After the merge, run ~nix flake lock~ there and commit =flake.lock=, which the branch leaves alone. Then ~just deploy~ deploys storm, and after it agent-1 and tuxedo. ~herdr-dashboard~ keeps running.
 - [ ] ~ama~ is on the PATH of every machine, and lingering is on.
 - [ ] Start an agent of each harness from the deployed dashboard, and watch a day of real use.
 - [ ] Robert installs the page as a Chrome app if he wants one. Its ID goes into =/etc/nixos=.
 - [ ] Robert merges the branch ~ama~ of the skills repo when agents should delegate through ~ama~. The merge makes the new skills live at once.
 
-*** DOING S7.10 The new project [4/5]
+*** DONE S7.10 The new project [5/5]
 - Needs: S7.1
 - Who: Claude (the supervisor), 2026-11-19; Claude worker (Opus), 2026-11-19, the third and fifth box
-- Result: Third box: 8812c09 rewrote the opening, the ground rules, and the commands of =AGENTS.md=. Fifth box: c2d83e6 points =nix/deploy.sh= at the flake input ~all-my-agents~, the service ~all-my-agents~, =~/.config/all-my-agents/config.yaml=, =~/configs/all-my-agents=, and port 4781. It has not run, since the input does not exist in =/etc/nixos= yet; ~bash -n~ and shellcheck pass.
+- Result: First and second box: the repo began at 36439c4 of ~runtime~, and 3e1972a has the marker, fda2d8a, and the recipe. Fourth box: ~rksm/all-my-agents~ on GitHub, private, with ~main~ pushed. Third box: 8812c09 rewrote the opening, the ground rules, and the commands of =AGENTS.md=. Fifth box: c2d83e6 points =nix/deploy.sh= at the flake input ~all-my-agents~, the service ~all-my-agents~, =~/.config/all-my-agents/config.yaml=, =~/configs/all-my-agents=, and port 4781. It has not run, since the input does not exist in =/etc/nixos= yet; ~bash -n~ and shellcheck pass. 399b995 lets the deploy pass on a machine that gets only ~ama~, such as agent-1: there it checks that ~ama~ runs.
 - [X] The repo =~/projects/ai/all-my-agents=, from the branch ~runtime~ with its whole history, and with ~main~ as its branch.
 - [X] The sync with ~herdr-dashboard~: the marker in =justfile=, ~just herdr-dashboard-news~, and the steps in =AGENTS.md=.
 - [X] =AGENTS.md= describes this project: what it is, its ground rules, and its commands. Its layout and its lessons stay as they are until S7.7.
-- [ ] A private GitHub repo as ~origin~.
+- [X] A private GitHub repo as ~origin~.
 - [X] ~just deploy~ deploys this project's pushed ~main~ through its own flake input in =/etc/nixos=.
 
 *** DONE S7.11 The import after the split [3/3]
@@ -1507,6 +1507,8 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 - How long a closed agent's folder stays. Today's closed list keeps 365 days.
 - Whether bare ~ama~ should start the server. It does today, as bare ~herdr-dashboard~ did, so an agent that types ~ama~ for the help starts a second server. A command of its own, such as ~ama serve~, would avoid that.
 - The ports: 4781 on the machine and 8443 on the tailnet, next to ~herdr-dashboard~'s 4780 and 443.
+- =config.linux.yaml= is one file for storm and tuxedo, but its ~machines~ lists the other machines, so it differs for each. The file of S7.8 is right for storm. Either each desktop gets a file of its own, or the server skips the entry that names its own machine.
+- Whether the import should bring the old dashboard's closed list. It does (S7.11): without it, an agent that closed before the move would not show.
 - When the cherry-picks from ~herdr-dashboard~ end. S7.6 and S7.7 wait for that, and each cherry-pick costs more the further this project moves.
 - Whether "close" should also close an agent's sub-agents, now that the parent is a field.
 - The import gives a sub-agent a parent only when its workspace has one main agent: 3 of 25 on storm. The others show as closed agents of their own.
@@ -1520,6 +1522,7 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 
 * Log
 
+- [2026-11-19 Thu] :: The project stands alone: its names, its service module, its deploy, and its GitHub repo are in. The NixOS change waits on a branch of =/etc/nixos=, and Robert's converted config is in his dotfiles. The import reads the old dashboard's folder and adds to this project's. The first deploy and the move from Herdr wait for Robert.
 - [2026-11-19 Thu] :: Robert made this a project of its own. It began from the branch ~runtime~ at 36439c4, after the last three commits of ~herdr-dashboard~'s ~main~ came over by cherry-pick. Phase 7 changed with it: the project gets its names, its service, and its deploy now, and the import and the removal of the Herdr code wait for the move from Herdr.
 - [2026-11-18 Wed] :: Everything up to the cutover is done: 57 of 70 steps. The rest waits for Robert: see [[*Where it stands]]. storm's disk ran full in the evening. The browser checks had left Chrome's temp folders behind, which a fix now removes.
 - [2026-11-18 Wed] :: A second live pass ran two dashboards on one session, sub-agents, the folder's direnv environment, and a start on an existing conversation. Every row passed, two after a fix: a question now takes the focus from the prompt box, and the runner's log prints without Codex's colour codes. The result is in =docs/runtime/live-pass.org=.
