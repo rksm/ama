@@ -226,17 +226,20 @@ function remember(placeholder: string, resume: () => void): Resumable {
 
 /**
  * The index of the listed entry that shows as `entry` did: with the same
- * label and detail, or else the same label, as a prompt whose age changed.
- * Without one, the first entry.
+ * name and detail, or else the same name, as a prompt whose age changed.
+ * The name is what typed words match, or else the label, so a label with
+ * a count, as in the filter by label, keeps its name. Without one, the
+ * first entry.
  */
 function indexOf(entry: ShownEntry | undefined): number {
+  const name = (e: ShownEntry | undefined) => e?.match ?? e?.label;
   const same = matching.findIndex(
-    (e) => e.label === entry?.label && e.detail === entry?.detail,
+    (e) => name(e) === name(entry) && e.detail === entry?.detail,
   );
   if (same >= 0) return same;
   return Math.max(
     0,
-    matching.findIndex((e) => e.label === entry?.label),
+    matching.findIndex((e) => name(e) === name(entry)),
   );
 }
 

@@ -430,6 +430,42 @@ test("s-R opens the last list of M-x or M-j again with its typed words and entry
   await press("C-g");
 });
 
+test("s-R opens the filter lists of t g and t l again", async () => {
+  const activeLabel = () =>
+    js<string | null>(
+      `document.querySelector('#palette-list li[aria-selected="true"] .label')?.firstChild.textContent ?? null`,
+    );
+  const placeholder = () =>
+    js<string>(`document.getElementById("palette-input").placeholder`);
+  // "a" matches Workspace, Status, and Machine.
+  await press("t g");
+  await type("a");
+  await press("C-n");
+  await press("RET");
+  expect(await js<string>(`document.getElementById("group").value`)).toBe(
+    "status",
+  );
+  await press("s-R");
+  expect(await placeholder()).toBe("Group by");
+  expect(
+    await js<string>(`document.getElementById("palette-input").value`),
+  ).toBe("a");
+  expect(await activeLabel()).toBe("Status");
+  await press("C-g");
+
+  // RET turns the label on, and the list stays open.
+  await press("t l");
+  const label = await activeLabel();
+  await press("RET");
+  await press("C-g");
+  expect(await isOpen("palette")).toBe(false);
+  await press("s-R");
+  expect(await placeholder()).toBe("Filter by label");
+  expect(await activeLabel()).toBe(label);
+  await press("RET");
+  await press("C-g");
+});
+
 test("on a touch screen, a button opens the palette, and fields have 16 px text, so iOS does not zoom into them", async () => {
   const shown = () =>
     js<boolean>(

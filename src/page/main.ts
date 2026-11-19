@@ -1592,6 +1592,8 @@ function filterByLabel(start = 0): void {
       name,
       i,
       label,
+      // Without the count, which changes with the filter, so that resume-list finds the entry again.
+      match: name === NO_LABEL ? "No label" : name,
       checked: choice === "exclude" ? ("excluded" as const) : choice !== "off",
     };
   });
@@ -1615,7 +1617,7 @@ function filterByLabel(start = 0): void {
         run: flip("exclude"),
       },
     ],
-    { start },
+    { start, resume: () => filterByLabel() },
   );
 }
 
@@ -2027,7 +2029,10 @@ function pickOption(id: string, placeholder: string): void {
       field.dispatchEvent(new Event("change"));
     },
   }));
-  openPalette(entries, placeholder, { start: field.selectedIndex });
+  openPalette(entries, placeholder, {
+    start: field.selectedIndex,
+    resume: () => pickOption(id, placeholder),
+  });
 }
 
 /** The selected row's copy button, which then says "Copied". */
