@@ -388,17 +388,6 @@ export default (live) => ({ same: live.store instanceof Store, copy: live.store 
   const out = await live(repo, "eval", "server", file);
   expect(out.code, out.text).toBe(0);
   expect(JSON.parse(out.text)).toEqual({ same: true, copy: false });
-  // A throw that a module leaves in a timer keeps the server running.
-  await writeFile(
-    file,
-    "export default () => { setTimeout(() => { throw new Error('stray'); }, 10); return process.pid; };\n",
-  );
-  const before = await live(repo, "eval", "server", file);
-  await Bun.sleep(500);
-  await writeFile(file, "export default () => process.pid;\n");
-  const after = await live(repo, "eval", "server", file);
-  expect(after.code, after.text).toBe(0);
-  expect(after.text).toBe(before.text);
   const log = await live(repo, "log");
   expect(log.text).toContain(
     `eval  server ${file}  ok: {"same":true,"copy":false}`,

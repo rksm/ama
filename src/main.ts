@@ -121,14 +121,6 @@ try {
 } catch (err) {
   console.error(`ama: no live eval: ${errorMessage(err)}`);
 }
-// An evaluated module can leave a throw in a timer, which would end Bun
-// once the main module ran, or a promise that rejects with nobody to take
-// it. Such an error goes to the journal, and the server runs on.
-for (const event of ["uncaughtException", "unhandledRejection"] as const) {
-  process.on(event, (err) =>
-    console.error(`ama: ${event}: ${err instanceof Error ? err.stack : err}`),
-  );
-}
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, async () => {
