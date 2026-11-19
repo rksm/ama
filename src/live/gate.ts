@@ -1,6 +1,6 @@
 // The gate (LIVE.org, "Decisions"): the checks that a commit passes before an
 // apply makes it live. It runs in the worktree that holds the commit, with the
-// dev shell's tools: just, tsc, and biome.
+// dev shell's tools: bun, just, tsc, and biome.
 
 import { existsSync, readdirSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -33,7 +33,8 @@ export async function gate(
     .filter((file) => file.endsWith(".html"))
     .map((file) => join("src", "page", file));
   const out = await mkdtemp(join(tmpdir(), "ama-gate-"));
-  const bun = process.execPath;
+  // By name, not process.execPath: a compiled ama runs no Bun commands.
+  const bun = "bun";
   const steps: [string, string[]][] = [
     ["just check", ["just", "check"]],
     // In production mode, a page that does not build serves an empty body

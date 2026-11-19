@@ -118,9 +118,10 @@ async function installModules(
     );
   }
   // The flags of nix/package.nix: what the code needs to run, and no more.
+  // Bun by name: a compiled ama runs no Bun commands.
   await run(
     [
-      process.execPath,
+      "bun",
       "install",
       "--frozen-lockfile",
       "--production",
@@ -172,17 +173,24 @@ export async function tryRun(
   stderr: string;
   bytes: Uint8Array;
 }> {
-  const child = Bun.spawn(command, {
-    cwd,
-    env: env as Record<string, string>,
-    stdin: stdin ?? "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [bytes, stderr, code] = await Promise.all([
-    new Response(child.stdout).bytes(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  return { code, stdout: new TextDecoder().decode(bytes), stderr, bytes };
+  try {
+    const child = Bun.spawn(command, {
+      cwd,
+      env: env as Record<string, string>,
+      stdin: stdin ?? "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [bytes, stderr, code] = await Promise.all([
+      new Response(child.stdout).bytes(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    return { code, stdout: new TextDecoder().decode(bytes), stderr, bytes };
+  } catch (err) {
+    // Bun.spawn throws for a program that is not on the PATH, which a shell
+    // answers with 127.
+    const stderr = err instanceof Error ? err.message : String(err);
+    return { code: 127, stdout: "", stderr, bytes: new Uint8Array() };
+  }
 }

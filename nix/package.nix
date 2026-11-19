@@ -79,11 +79,13 @@ stdenvNoCC.mkDerivation {
       --subst-var-by build $out/libexec/all-my-agents/ama
     chmod +x $out/bin/ama
     # Transcript scripts use GNU options, including tail --pid and stat -c.
-    # The live code's scripts and apply need readlink, flock, and tar.
+    # The live code's scripts and apply need readlink, flock, tar, and the
+    # launcher's Bun, which the compiled build cannot stand in for.
     for program in $out/bin/ama $out/libexec/all-my-agents/rollback; do
       wrapProgram $program \
         --prefix PATH : ${
           lib.makeBinPath [
+            bun
             coreutils
             gnugrep
             findutils

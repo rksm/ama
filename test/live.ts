@@ -70,26 +70,31 @@ beforeAll(async () => {
   await git(repo, ["commit", "--quiet", "-m", "The worktree under check"], env);
   await git(repo, ["branch", "live"], env);
 
-  // The launcher as nix/package.nix installs it. The checkout stands in for
-  // the package's own build.
+  // The launcher as nix/package.nix installs it.
   await mkdir(bin);
   const launcher = await readFile(join(CHECKOUT, "nix", "launcher.sh"), "utf8");
   await writeFile(
     join(bin, "ama"),
     launcher.replace("@bun@", BUN).replace("@build@", join(bin, "build")),
   );
-  await writeFile(
+  // A compiled build, as the package's, since it runs no Bun commands.
+  await runCommand(
+    BUN,
+    "build",
+    join(CHECKOUT, "src", "main.ts"),
+    "--compile",
+    "--production",
+    "--outfile",
     join(bin, "build"),
-    `#!/bin/sh\nexec ${BUN} ${join(CHECKOUT, "src", "main.ts")} "$@"\n`,
   );
   await copyFile(join(CHECKOUT, "nix", "rollback.sh"), join(bin, "rollback"));
-  for (const file of ["ama", "build", "rollback"]) {
+  for (const file of ["ama", "rollback"]) {
     await chmod(join(bin, file), 0o755);
   }
   await writeFile(env.AMA_CONFIG as string, "summaries:\n  provider: none\n");
 
   // The service as nix/module.nix has it, with a quicker restart.
-  await systemctl(
+  await runCommand(
     "systemd-run",
     "--user",
     "--collect",
@@ -117,7 +122,10 @@ beforeAll(async () => {
     "--state-dir",
     join(root, "dashboard"),
   );
-  await waitFor(async () => (await serverCode()) === BUN, "the server");
+  await waitFor(
+    async () => (await serverCode()) === join(bin, "build"),
+    "the server",
+  );
   const workspace = Bun.spawn(
     [
       BUN,
@@ -140,10 +148,10 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
-  await systemctl("systemctl", "--user", "stop", service).catch(() => {});
+  await runCommand("systemctl", "--user", "stop", service).catch(() => {});
   for (const id of started) {
     // A unit that ended is gone already, since it ran with --collect.
-    await systemctl(
+    await runCommand(
       "systemctl",
       "--user",
       "kill",
@@ -156,6 +164,11 @@ afterAll(async () => {
 
 test("the first apply makes the live branch's head live, and the server serves its pages", async () => {
   const base = await head(repo);
+  const refused = await live(repo, "apply");
+  expect(refused.code, refused.text).toBe(1);
+  expect(refused.text).toContain("not of main");
+  await git(repo, ["switch", "--quiet", "-c", "meta"], env);
+  // The package's build runs this apply.
   const out = await live(repo, "apply");
   expect(out.code, out.text).toBe(0);
   expect(readPointer(env, "current")).toBe(base);
@@ -288,14 +301,14 @@ test("two applies at once: the second waits, and rebases onto the first", async 
 test("after a kill, and after a commit that crashes at its start, the service runs last-good", async () => {
   const good = readPointer(env, "last-good") as string;
   const pid = await mainPid();
-  await systemctl("systemctl", "--user", "kill", "--signal=KILL", service);
+  await runCommand("systemctl", "--user", "kill", "--signal=KILL", service);
   await waitFor(
     async () => (await mainPid()) !== pid && (await serverCode()) === good,
     "the server after a kill",
   );
   // No apply runs: the crashing commit's snapshot becomes current by hand.
   await movePointer(env, "current", crashing);
-  await systemctl("systemctl", "--user", "restart", service);
+  await runCommand("systemctl", "--user", "restart", service);
   await waitFor(
     async () =>
       readPointer(env, "current") === good && (await serverCode()) === good,
@@ -486,7 +499,7 @@ async function rev(dir: string, name: string): Promise<string> {
   return (await git(dir, ["rev-parse", name], env)).trim();
 }
 
-async function systemctl(...command: string[]): Promise<void> {
+async function runCommand(...command: string[]): Promise<void> {
   const child = Bun.spawn(command, { env, stdout: "ignore", stderr: "pipe" });
   if ((await child.exited) !== 0) {
     throw new Error(
