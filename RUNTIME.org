@@ -5,11 +5,11 @@
 
 * How to use this file
 
-This file is the spec and the plan of the branch ~runtime~. It holds the features, the facts, the design, and the steps. Where this file and =BRIEF.org= disagree, this file wins on this branch. =BRIEF.org= stays the spec of everything that this file does not name, such as the pages, the keys, the labels, the summaries, and the conversation page.
+This file is the spec and the plan of this project. It began as the plan of the branch ~runtime~ of ~herdr-dashboard~, and the results of its steps up to 2026-11-18 name that branch. It holds the features, the facts, the design, and the steps. Where this file and =BRIEF.org= disagree, this file wins. =BRIEF.org= stays the spec of everything that this file does not name, such as the pages, the keys, the labels, the summaries, and the conversation page.
 
 To track progress:
 
-1. Before you start a step, merge ~main~ into ~runtime~. Set the step to ~DOING~, and add your name and the date to its line "Who".
+1. Before you start a step, set it to ~DOING~, and add your name and the date to its line "Who".
 2. Tick each box when its part works and its check passes.
 3. After the last box, set the step to ~DONE~. Write the commit and what you found into its line "Result", in a few sentences.
 4. Put each new fact into [[*Facts]], with its source and date. Take a line out of [[*Not checked yet]] when a step settles it.
@@ -25,14 +25,17 @@ The steps of one phase run in order unless a step's "Needs" says otherwise. [[*S
 
 * Where it stands
 
-As of 2026-11-18, the branch ~runtime~ holds everything up to the cutover. The dashboard on it runs agents through runners only, and no route calls Herdr. Claude, Codex, and Pi each passed a live pass through the dashboard: =docs/runtime/live-pass.org=. The feature matrix of the new world is =docs/runtime/MATRIX.md=. Two reviews by fresh workers found bugs, and the fixes are in: =docs/runtime/review-runner.org= and =docs/runtime/review-server.org=. Nothing is deployed, and ~main~ is untouched.
+Since 2026-11-19 this is a project of its own, in =~/projects/ai/all-my-agents=. It began from the branch ~runtime~ of ~herdr-dashboard~, with that branch's whole history. The dashboard runs agents through runners only, and no route calls Herdr. Claude, Codex, and Pi each passed a live pass through the dashboard: =docs/runtime/live-pass.org=. The feature matrix is =docs/runtime/MATRIX.md=. Two reviews by fresh workers found bugs, and the fixes are in: =docs/runtime/review-runner.org= and =docs/runtime/review-server.org=.
+
+Nothing is deployed. ~herdr-dashboard~ runs on as before and keeps getting features. [[*This project and herdr-dashboard]] says how its commits come over. [[*Phase 7: a project of its own]] has the steps that make this project stand alone, and the steps of the first deploy and of the move from Herdr.
 
 These steps wait for Robert:
 
 - E5, last box :: Name a machine for the test of a logout and of a NixOS switch with a running agent.
 - S5.3 :: Look at the new Pi questionnaire in =docs/runtime/S5.3/= and install it. Without it, Pi's choice questions do not work for a runner agent.
-- S6.6 :: Say when the branch's build may go to agent-1 for the test with a real second machine. Two dashboards on one session passed on storm.
-- S7.5 to S7.9 :: Set the cutover day. The rename, the removal of the Herdr code, the one spec, the service, and the deploy start then, since each makes a merge from ~main~ costly. [[*Phase 7: the cutover]] has the day's order.
+- S6.6 :: Say when the build may go to agent-1 for the test with a real second machine. Two dashboards on one session passed on storm.
+- S7.9 :: Say when to deploy for the first time.
+- S7.12 :: Say when to move from Herdr, and when the cherry-picks end. S7.6 and S7.7 wait for that.
 - The skills :: The rewritten skills are on the branch ~ama~ of the skills repo, in =~/projects/ai/skillshare.ama=. They are not pushed and not merged, since the live skills link into that repo's ~main~.
 - [[*Open points]] :: Each one is a choice of Robert's. The code has a default for each.
 
@@ -46,7 +49,7 @@ Robert set these requirements:
 2. An agent runs on while no SSH connection, no dashboard server, and no page is there.
 3. A restart or a deploy of the dashboard does not disturb a running agent. The dashboard finds every agent again afterward, with its pending questions.
 
-The project gets a new name with this change: ~all-my-agents~, with the CLI ~ama~.
+The project has its own name: ~all-my-agents~, with the CLI ~ama~. Since 2026-11-19 it also has its own repo, and ~herdr-dashboard~ stays as it is.
 
 * Terms
 
@@ -60,17 +63,21 @@ The project gets a new name with this change: ~all-my-agents~, with the CLI ~ama
 - Workspace :: a group of agents in a session, with a name.
 - Request :: something an agent waits on from Robert: a choice question, a permission, a plan approval, or a form.
 - Record :: the file =agent.json= that holds everything the machine knows about an agent.
+- Cutover :: the day on which Robert moves from Herdr to this project (S7.12). Until 2026-11-19 the word meant the day on which the branch would replace ~herdr-dashboard~.
 
 * Decisions
 
-Robert made these on 2026-11-18, in a question round. Before it, a Codex worker (~gpt-6-astra~) and a Claude worker (~opus~) had reviewed the first idea. After it, both reviewed this plan's draft.
+Robert made these on 2026-11-18, in a question round. Before it, a Codex worker (~gpt-6-astra~) and a Claude worker (~opus~) had reviewed the first idea. After it, both reviewed this plan's draft. On 2026-11-19 Robert made this a project of its own. The rows with that date replace the struck ones.
 
 | Topic | Decision |
 |-------+----------|
-| Transition | Cut over in one go. No dashboard shows Herdr agents and runner agents side by side. |
-| Work location | A long branch ~runtime~ in the worktree =../herdr-dashboard.runtime=. Merge into ~main~ only when Robert says so. |
-| Main meanwhile | Feature work on ~main~ continues without a freeze. The branch ports what ~main~ adds. |
-| Spec | This file now. The cutover folds it and =BRIEF.org= into one new =BRIEF.org=. |
+| +Transition+ | +Cut over in one go. No dashboard shows Herdr agents and runner agents side by side.+ |
+| Transition | 2026-11-19: this project runs next to ~herdr-dashboard~, with its own service, port, config, and state. Robert moves from Herdr when he wants to. No dashboard shows Herdr agents and runner agents side by side. |
+| +Work location+ | +A long branch ~runtime~ in the worktree =../herdr-dashboard.runtime=. Merge into ~main~ only when Robert says so.+ |
+| Work location | 2026-11-19: a repo of its own, =~/projects/ai/all-my-agents=, begun from the branch ~runtime~ with its whole history. Work goes to its ~main~. |
+| +Main meanwhile+ | +Feature work on ~main~ continues without a freeze. The branch ports what ~main~ adds.+ |
+| herdr-dashboard meanwhile | 2026-11-19: ~herdr-dashboard~ keeps getting features. Robert takes some of them over by cherry-pick, and =justfile= names the last synced commit. |
+| Spec | This file now. After the cherry-picks end, it and =BRIEF.org= fold into one new =BRIEF.org=. |
 | Name | ~all-my-agents~, CLI ~ama~. New things use the name from the start. |
 | Process model | One runner per agent, as its own systemd unit. No daemon per machine, and no parking of idle agents. |
 | Claude | The Agent SDK package inside the runner. |
@@ -98,7 +105,7 @@ Robert made these on 2026-11-18, in a question round. Before it, a Codex worker 
 | Mid-turn send | Queue by default. A second key steers the running turn. |
 | Pi | Start with ~--approve~. Fix the questionnaire extension so that it works without Pi's terminal. |
 | Cutover scope | Every feature of =HARNESS-FEATURE-MATRIX.md=, apart from the terminal view, the keys field, and Focus. |
-| Old agents | A one-time import turns Herdr's agents into closed agents with their labels and summaries. |
+| Old agents | A one-time import turns Herdr's agents into closed agents with their labels and summaries. Since 2026-11-19 it runs when Robert moves from Herdr, not at the first deploy. |
 | Skills | The plan covers the rewrite of the delegation, overview, and cleanup skills. |
 
 Robert confirmed these defaults, which follow from the decisions:
@@ -541,7 +548,7 @@ The runner is a mode of the same executable. So one package brings the dashboard
 
 Only the runner writes the record. It writes to a temporary file and renames it, so a reader never sees half a record. A reader ignores a field that it does not know, and skips a record that it cannot read without stopping.
 
-A closed agent's record does not change until a runner opens it again. The import of [[*Phase 7: the cutover]] writes records for agents that never had a runner.
+A closed agent's record does not change until a runner opens it again. The import of [[*Phase 7: a project of its own]] writes records for agents that never had a runner.
 
 An agent's ID and a session's name are at most 32 lowercase letters, digits, and hyphens, and start with a letter or a digit. So they work as file names on macOS, and a socket's path stays short. The state folder is =~/.local/state/all-my-agents=, or ~AMA_STATE_DIR~. The socket folder is =$XDG_RUNTIME_DIR/ama=, or ~AMA_RUNTIME_DIR~. Times in a record are milliseconds since 1970.
 
@@ -763,22 +770,21 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 - A test names its own session and its own state and runtime folders, so it never reads or writes Robert's. It stops only the units that it started, by the names it gave them.
 - A live check runs a real harness in a scratch folder, with copies of the configs (~CLAUDE_CONFIG_DIR~, ~CODEX_HOME~, ~PI_CODING_AGENT_DIR~), in a session of its own.
 
-** The branch and main
+** This project and herdr-dashboard
 
-~main~ changes about twenty times a day, also in the files that this branch replaces. So:
+This project began from the branch ~runtime~ of ~herdr-dashboard~, at that branch's commit 36439c4, with its whole history. ~herdr-dashboard~ stays Robert's dashboard for Herdr and keeps getting features, about twenty commits a day. Robert takes some of them over by cherry-pick. So:
 
-- New code lives in new files: =src/runner/= for everything that runs on the agent's machine, and new server files next to the old ones.
-- The branch deletes and renames nothing that ~main~ still changes until the cutover. What a runner agent cannot do, the pages hide through a flag in the agent's view.
-- Each step starts with a merge of ~main~.
-- The cutover starts with a list of what ~main~ added to the old backend files since the branch began, and ports each item.
-- New things use the new name from the start: the ~ama~ executable, the state folder, the unit names, and the ~AMA_~ variables. The rest gets its new name in one mechanical commit at the cutover.
+- =justfile= names the commit of ~herdr-dashboard~'s ~main~ up to which this project took each commit or left it out on purpose. ~just herdr-dashboard-news~ lists the commits after it. =AGENTS.md= has the steps of a sync.
+- A cherry-pick conflicts where this project changed the same lines. Until Robert ends the cherry-picks, this project does not move, rename, or reformat code that ~herdr-dashboard~ still has. New code lives in new files: =src/runner/= for everything that runs on the agent's machine, and new server files next to the old ones. What a runner agent cannot do, the pages hide through a flag in the agent's view.
+- The names are the exception. The package, the executable, the service, the variables, and the folders have the new name (S7.5), since both projects run on one machine.
+- The steps that change many lines of shared code wait for the end of the cherry-picks: the view's field names and the removal of the Herdr code (S7.6), and the one spec (S7.7).
 
-* Steps [57/70]
+* Steps [58/73]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
 
-Phase 0 comes first, then phase 1. After that, the phases 2, 3, 4, and 5 can run side by side, since each has its own files. Phase 6 needs phase 3 and all three adapters. Phase 7 is the cutover.
+Phase 0 comes first, then phase 1. After that, the phases 2, 3, 4, and 5 can run side by side, since each has its own files. Phase 6 needs phase 3 and all three adapters. Phase 7 makes this a project of its own, deploys it, and moves Robert from Herdr.
 
 Each step has the lines "Needs", "Who", and "Result", and its boxes. "Features" names what it delivers.
 
@@ -1336,14 +1342,14 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] The Recently closed page's "R resumes" check runs with an entry of a fake agent.
 - [X] =test/skipped.ts= then lists only checks that a runner agent cannot have, for the cutover to delete.
 
-** Phase 7: the cutover [3/9]
+** Phase 7: a project of its own [4/12]
 
-*** TODO S7.1 Port what main added [0/2]
+*** DONE S7.1 Port what main added [2/2]
 - Needs: phases 2 to 6
-- Who:
-- Result:
-- [ ] List each commit on ~main~ since the branch began that changed an old backend file, with what it changed for Robert.
-- [ ] Port each item, or say why it no longer applies.
+- Who: Claude (the supervisor), 2026-11-19
+- Result: ~herdr-dashboard~'s ~main~ got ten commits between the branch's start (076ef41) and fda2d8a. None changed an old backend file: they change the pages, the key checks, =config.yaml=, and the docs, and one changes =test/browser.ts=. So nothing needed a port. Seven came with the merges of ~main~, and the last three by cherry-pick: 56a7e8e, b186ece, and 36439c4. ~just check~, ~just test~ (1000 pass), and ~just keys~ (116 pass, 4 skipped) passed after them.
+- [X] List each commit on ~main~ since the branch began that changed an old backend file, with what it changed for Robert.
+- [X] Port each item, or say why it no longer applies.
 
 *** DONE S7.2 The skills [3/3]
 - Needs: S6.7
@@ -1372,20 +1378,22 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] Run every row of the matrix for each harness with real programs, in scratch folders.
 - [X] Rewrite =HARNESS-FEATURE-MATRIX.md= for the runner.
 
-*** TODO S7.5 The rename [0/4]
-- Needs: S7.4
+*** TODO S7.5 The rename [0/3]
+- Needs: S7.10
 - Who:
 - Result:
 - Features: F74
-- [ ] The first mechanical commit renames the package, the executable, the flags' environment variables, the service, and the config and state folders to ~all-my-agents~ and ~ama~.
-- [ ] The second mechanical commit gives the view's fields the record's names inside the code. The JSON of the HTTP API keeps its names.
-- [ ] The start moves Robert's config folder and the dashboard's state folder once, when only the old ones exist.
-- [ ] Robert decides whether the GitHub repo gets the new name. =/etc/nixos= names its URL.
+- [ ] One mechanical commit renames the package, the executable, the flags' environment variables, the service, and the config and state folders to ~all-my-agents~ and ~ama~. The default port becomes 4781, so that the dashboard runs next to ~herdr-dashboard~'s on 4780.
+- [ ] The pages, the web app manifest, and the server's messages say the new name.
+- [ ] ~just check~, ~just test~, ~just units~, ~just smoke-machine~, ~just dashboard-units~, ~just smoke~, ~just keys~, and ~nix flake check~ pass.
 
-*** TODO S7.6 Delete the Herdr code [0/4]
-- Needs: S7.5
+The plan of 2026-11-18 had three more boxes here. The start no longer moves Robert's config folder and the old dashboard's state folder: ~herdr-dashboard~ keeps its folders, and the import copies what this project needs (S7.11). The view's field names moved to S7.6. The GitHub repo is a new one (S7.10).
+
+*** TODO S7.6 Delete the Herdr code [0/5]
+- Needs: S7.5, and the end of the cherry-picks (S7.12)
 - Who:
 - Result:
+- [ ] A mechanical commit gives the view's fields the record's names inside the code. The JSON of the HTTP API keeps its names.
 - [ ] =src/herdr/=, =src/server/live.ts=, =src/server/screen.ts=, the key sequences of =rewind.ts=, =answer.ts=, and =models.ts=, the paste flow of =prompt.ts=, the screen fixtures, and =test/session.ts=.
 - [ ] The terminal view, the keys field, and Focus, with their keys and their lines in =config.yaml=. ~agent-commands~.
 - [ ] The readers of Claude's attached session and of dialogs on the screen.
@@ -1405,22 +1413,47 @@ This phase runs with the fake harness, so it needs no adapter.
 - Result:
 - Features: F90
 - [ ] The home-manager module under its new name, with a check that lingering is on.
-- [ ] The change in =/etc/nixos= for storm, agent-1, and tuxedo. Show Robert the diff.
-- [ ] Take Herdr's hooks out of the harness configs, and the Pi extension =herdr-blocked.ts=.
+- [ ] The change in =/etc/nixos= for storm, agent-1, and tuxedo, on a branch that Robert merges. It adds this project's service next to ~herdr-dashboard~'s and changes nothing of that one. Show Robert the diff.
+- [ ] Robert's config for this project in his dotfiles, converted from ~herdr-dashboard~'s with ~ama import-herdr config~. Show Robert the file.
 
-*** TODO S7.9 The cutover day [0/9]
-- Needs: S7.2, S7.3, S7.7, S7.8
+*** TODO S7.9 The first deploy [0/5]
+- Needs: S7.5, S7.8, S7.10
 - Who:
 - Result:
-- [ ] Robert stops feature work on ~main~ for the day.
-- [ ] Merge ~main~ one last time, and run every check.
-- [ ] Robert says to merge. Merge ~runtime~ into ~main~.
-- [ ] Put ~ama~ on the PATH of every machine. Then Robert merges the branch ~ama~ of the skills repo, which makes the new skills live at once.
-- [ ] Stop the old dashboard on each machine first. It would save its own state over the import's moves, and it would add a second closed entry for each agent that Robert then closes in Herdr.
-- [ ] Run ~ama import-herdr --dry-run~ and then the import on each machine, with the session of that machine and the state folder of each dashboard. Put the output of ~ama import-herdr config~ into Robert's config file in his dotfiles.
-- [ ] Robert closes the agents in Herdr.
-- [ ] Robert says to deploy. Deploy storm, agent-1, and tuxedo.
-- [ ] Resume the agents that Robert wants, and watch a day of real use.
+- [ ] Robert merges the branch of =/etc/nixos= and says to deploy. Deploy storm, then agent-1 and tuxedo. ~herdr-dashboard~ keeps running.
+- [ ] ~ama~ is on the PATH of every machine, and lingering is on.
+- [ ] Start an agent of each harness from the deployed dashboard, and watch a day of real use.
+- [ ] Robert installs the page as a Chrome app if he wants one. Its ID goes into =/etc/nixos=.
+- [ ] Robert merges the branch ~ama~ of the skills repo when agents should delegate through ~ama~. The merge makes the new skills live at once.
+
+*** DOING S7.10 The new project [2/5]
+- Needs: S7.1
+- Who: Claude (the supervisor), 2026-11-19
+- Result:
+- [X] The repo =~/projects/ai/all-my-agents=, from the branch ~runtime~ with its whole history, and with ~main~ as its branch.
+- [X] The sync with ~herdr-dashboard~: the marker in =justfile=, ~just herdr-dashboard-news~, and the steps in =AGENTS.md=.
+- [ ] =AGENTS.md= describes this project: what it is, its ground rules, and its commands. Its layout and its lessons stay as they are until S7.7.
+- [ ] A private GitHub repo as ~origin~.
+- [ ] ~just deploy~ deploys this project's pushed ~main~ through its own flake input in =/etc/nixos=.
+
+*** TODO S7.11 The import after the split [0/3]
+- Needs: S7.5
+- Who:
+- Result:
+- Features: F93
+- [ ] ~ama import-herdr~ reads the state folder of a ~herdr-dashboard~ and writes into this project's dashboard's. It changes nothing in the old folder, so it needs no backup of it and no stop of the old dashboard.
+- [ ] It adds to a state that this project's dashboard already filled, and keeps what is there.
+- [ ] A dry run prints what it would write, and a second run changes nothing. Test it on a copy of storm's state.
+
+*** TODO S7.12 The move from Herdr [0/5]
+- Needs: S7.9, S7.11
+- Who:
+- Result:
+- [ ] Robert says when. Run ~ama import-herdr --dry-run~ and then the import on each machine, with the session of that machine and the state folder of each old dashboard. Stop this project's dashboard for the import, since it saves its own state over the import's. Its agents run on.
+- [ ] Robert closes the agents in Herdr, and resumes the ones that he wants from this project's dashboard.
+- [ ] Take Herdr's hooks out of the harness configs, and the Pi extension =herdr-blocked.ts=.
+- [ ] Robert says when the old dashboard's service and its lines in =/etc/nixos= go.
+- [ ] Robert says when the cherry-picks end. Then S7.6 and S7.7 start.
 
 ** Phase 8: after the cutover [0/4]
 
@@ -1459,7 +1492,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - A headless Claude may behave unlike the terminal's :: E1, E2, E3, and E9 found the questions, the permissions, the settings, the hooks, the transcripts, and the switches to work as the design needs. Commands that only the terminal has stay out, and Robert's own hooks next to the runner's requests are not checked.
 - A resume after a death may repeat a side effect :: Codex and Pi may run a cut-off tool call again, and Claude too when the death came in the call's first 0.1 s (E4). The record names the call, and the page says so (S6.9). Nothing stops the model from running it again.
 - A runner per agent costs memory :: Forty runners need about 0.8 GB, about a tenth of what their Claudes need (E8). Nobody measured a runner over a long, busy conversation.
-- The branch runs next to a fast main :: Each merge can break the branch, and the old backend keeps growing. The rules in [[*The branch and main]] and step S7.1 limit this. A cutover that takes months makes S7.1 large.
+- ~herdr-dashboard~ keeps changing :: Each cherry-pick can conflict, and the old backend there keeps growing. The rules in [[*This project and herdr-dashboard]] limit this. A cutover that takes months makes S7.1 large.
 - The protocols change :: An SDK update or a Codex release can change a message. The adapters' fixtures and the matrix's version table catch it, as the screen fixtures do today. A message changes less often than a screen.
 - Codex's experimental API :: The question tool needs it, and OpenAI can change it without notice. The adapter uses nothing else from it.
 - Pi's limits :: Pi's own questionnaire needs the terminal until S5.3 changes it. Pi tells the client nothing when a dialog goes away, so a request can stay on the page a moment too long.
@@ -1471,7 +1504,9 @@ This phase runs with the fake harness, so it needs no adapter.
 
 - The default session name for a machine without ~--session~ is ~default~ for now. Robert's machines can name another.
 - How long a closed agent's folder stays. Today's closed list keeps 365 days.
-- Whether the GitHub repo gets the new name (S7.5).
+- Whether bare ~ama~ should start the server. It does today, as bare ~herdr-dashboard~ did, so an agent that types ~ama~ for the help starts a second server. A command of its own, such as ~ama serve~, would avoid that.
+- The ports: 4781 on the machine and 8443 on the tailnet, next to ~herdr-dashboard~'s 4780 and 443.
+- When the cherry-picks from ~herdr-dashboard~ end. S7.6 and S7.7 wait for that, and each cherry-pick costs more the further this project moves.
 - Whether "close" should also close an agent's sub-agents, now that the parent is a field.
 - The import gives a sub-agent a parent only when its workspace has one main agent: 3 of 25 on storm. The others show as closed agents of their own.
 - Which session a shell outside any agent uses. Without ~AMA_SESSION~ it is ~default~, while a dashboard follows the session that its ~--session~ names, such as ~storm~. So Robert's shells need ~AMA_SESSION~, or the dashboards follow ~default~.
@@ -1484,6 +1519,7 @@ This phase runs with the fake harness, so it needs no adapter.
 
 * Log
 
+- [2026-11-19 Thu] :: Robert made this a project of its own. It began from the branch ~runtime~ at 36439c4, after the last three commits of ~herdr-dashboard~'s ~main~ came over by cherry-pick. Phase 7 changed with it: the project gets its names, its service, and its deploy now, and the import and the removal of the Herdr code wait for the move from Herdr.
 - [2026-11-18 Wed] :: Everything up to the cutover is done: 57 of 70 steps. The rest waits for Robert: see [[*Where it stands]]. storm's disk ran full in the evening. The browser checks had left Chrome's temp folders behind, which a fix now removes.
 - [2026-11-18 Wed] :: A second live pass ran two dashboards on one session, sub-agents, the folder's direnv environment, and a start on an existing conversation. Every row passed, two after a fix: a question now takes the focus from the prompt box, and the runner's log prints without Codex's colour codes. The result is in =docs/runtime/live-pass.org=.
 - [2026-11-18 Wed] :: The flaky tests have causes and fixes: a shared fake Codex log, parallel bun installs, a new-workspace race in dashboard-units, a glob over all nix shells, and Chrome temp folders that filled the disk. The reboot check's failure stays unproven.
