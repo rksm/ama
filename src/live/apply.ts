@@ -267,7 +267,7 @@ export async function health(
   for (const deadline = Date.now() + HEALTH_MS; Date.now() < deadline; ) {
     // nix/rollback.sh turned current back after the new code ended.
     if (readPointer(env, "current") !== commit) {
-      return "the server's new code ended, and the service went back to last-good";
+      return `the service went back to last-good: the new code ended, or the old server's stop failed (journalctl --user -u ${service.unit})`;
     }
     try {
       const res = await fetch(new URL("/api/state", service.url), {

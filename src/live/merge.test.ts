@@ -62,7 +62,7 @@ test("a merge whose push failed pushes main the next time", async () => {
   await commit("three");
   await git(repo, ["switch", "--quiet", "main"], env);
   await git(repo, ["remote", "set-url", "origin", join(root, "gone.git")], env);
-  await expect(merge(repo, env)).rejects.toThrow("push");
+  await expect(merge(repo, env)).rejects.toThrow("the push of main failed");
   await git(repo, ["remote", "set-url", "origin", origin], env);
   expect(await merge(repo, env)).toBeNull();
   expect(await git(origin, ["rev-parse", "main"], env)).toBe(

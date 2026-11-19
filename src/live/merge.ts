@@ -46,7 +46,16 @@ export async function merge(dir: string, env: Env): Promise<string | null> {
     (
       await tryRun(["git", "config", "branch.main.remote"], dir, env)
     ).stdout.trim() || "origin";
-  await git(dir, ["push", "--quiet", remote, "main"], env);
+  const push = await tryRun(
+    ["git", "push", "--quiet", remote, "main"],
+    dir,
+    env,
+  );
+  if (push.code !== 0) {
+    throw new LiveError(
+      `the push of main failed: ${push.stderr.trim()}. Fix that, and merge again.`,
+    );
+  }
   return merged.code === 0
     ? null
     : (await git(dir, ["rev-parse", "HEAD"], env)).trim();

@@ -127,9 +127,11 @@ async function status(
     `live      ${current ? short(current) : "none: the package's build runs"}`,
   );
   say(`last-good ${lastGood ? short(lastGood) : "none"}`);
+  // lessismore: after a reboot, the launcher runs such a commit too. Revisit
+  // when an apply that died meets a reboot.
   if (current !== lastGood) {
     say(
-      "An apply ended before its health check, so no check passed on the live commit. An apply of live's head checks it.",
+      "No health check passed on the live commit yet: an apply runs, or one ended early. An apply of live's head checks it.",
     );
   }
   let server: string;
