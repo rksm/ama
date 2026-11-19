@@ -140,6 +140,8 @@ let serverDown = false;
 let configError: string | null = null;
 /** The problem of each snippet file that the server skipped, as the server words it. */
 let snippetProblems: string[] = [];
+/** config.yaml's meta-repo: with it, the palette offers "Start meta agent". */
+let metaRepo: string | null = null;
 
 function apply(change: Change): void {
   if (change.type === "state") {
@@ -171,6 +173,7 @@ function apply(change: Change): void {
     view.completion = change.config.completion;
     view.emacsSelection = change.config.emacsSelection;
     showProfiles(change.config.profiles, change.config.defaultAgent);
+    metaRepo = change.config.metaRepo;
     configError = change.error;
   } else if (change.type === "snippets") {
     snippetProblems = change.problems;
@@ -1486,6 +1489,25 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
 });
 
 /**
+ * Starts a meta agent on this machine, in a worktree of config.yaml's
+ * meta-repo and a new workspace at the end (src/server/meta.ts), and opens
+ * its conversation as the Start dialog does.
+ */
+async function startMetaAgent(): Promise<void> {
+  echo("Starting a meta agent…");
+  try {
+    const body = { id: newId(), workspaceId: newId() };
+    const { pane } = await postJson<{ pane: string }>("/api/meta-agents", body);
+    started = { key: `agent local/${pane}`, until: Date.now() + 60_000 };
+    echo("Started a meta agent. Its conversation opens once its row shows.");
+    scheduleRender();
+  } catch (err) {
+    byId("notice").textContent =
+      `Starting a meta agent failed: ${(err as Error).message}`;
+  }
+}
+
+/**
  * After a render: once the watch shows the started agent, selects its row,
  * unfolds its group, and opens its conversation page. The overview saves
  * the selection when it goes, so Back returns to the row. Filters that hide
@@ -2085,6 +2107,9 @@ function paletteEntries(): PaletteEntry[] {
     [...t.agents.values()].some((a) => a.silenced),
   );
   if (silenced) entries.push({ label: "Unsilence all", run: unsilenceAll });
+  if (metaRepo) {
+    entries.push({ label: "Start meta agent", run: startMetaAgent });
+  }
   entries.push(
     {
       label: "Rename a label",

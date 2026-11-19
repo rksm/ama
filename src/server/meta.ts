@@ -1,0 +1,72 @@
+// The action "Start meta agent" (LIVE.org, "Meta agents"): POST
+// /api/meta-agents {id, workspaceId}. A meta agent changes this app while
+// it runs. It gets a git worktree of config.yaml's meta-repo at the head of
+// the branch live, the profile meta, and its instructions: the section
+// "Changing the running app" of the repo's AGENTS.md, which every harness
+// reads in the worktree.
+//
+// The worktree goes next to the repo, as <repo>.meta-<id>, on a new branch
+// meta-<id>, by the agent's ID. The agent starts in a new workspace of that
+// name, at the end. The action works for this machine only, since the repo
+// and its branch live are here. Nothing removes a worktree yet (LIVE.org,
+// "Open points").
+
+import { existsSync } from "node:fs";
+import { LiveError, liveHead } from "../live/apply.ts";
+import { git } from "../live/code.ts";
+import { isName } from "../runner/paths.ts";
+import { errorResponse } from "./checks.ts";
+import { errorMessage, type MachineClient, type Target } from "./machine.ts";
+import { startAgent } from "./start.ts";
+import type { Store } from "./state.ts";
+
+/** Answers a start of a meta agent. The caller has checked the request. */
+export async function startMetaAgent(
+  req: Request,
+  server: { timeout(req: Request, seconds: number): void },
+  store: Store,
+  targets: Target[],
+  machines: Map<string, MachineClient>,
+): Promise<Response> {
+  const { metaRepo: repo, profiles } = store.getConfig();
+  const here = targets.find((t) => t.ssh === null);
+  const machine = here && machines.get(here.id);
+  if (!repo || !profiles.meta || !machine) {
+    return errorResponse(
+      400,
+      "config.yaml names no meta-repo, so the dashboard starts no meta agent",
+    );
+  }
+  const body = await req.json().catch(() => undefined);
+  const { id, workspaceId } = body ?? {};
+  if (![id, workspaceId].every((v) => typeof v === "string" && isName(v))) {
+    return errorResponse(
+      400,
+      "id and workspaceId must be 1 to 32 lowercase letters, digits, and -",
+    );
+  }
+  // The worktree, the start, and the runner's first state can take longer
+  // than Bun's 10 s limit for a request without traffic.
+  server.timeout(req, 0);
+  const branch = `meta-${id}`;
+  const folder = `${repo}.${branch}`;
+  // A start that is sent again finds its worktree.
+  if (!existsSync(folder)) {
+    try {
+      const live = await liveHead(repo, process.env);
+      const add = ["worktree", "add", "--quiet", "-b", branch, folder, live];
+      await git(repo, add, process.env);
+    } catch (err) {
+      const status = err instanceof LiveError ? 400 : 502;
+      return errorResponse(status, `${repo}: ${errorMessage(err)}`);
+    }
+  }
+  return startAgent(machine, store, {
+    id,
+    name: "meta",
+    profile: profiles.meta,
+    cwd: folder,
+    workspace: workspaceId,
+    create: { name: branch },
+  });
+}

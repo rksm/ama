@@ -40,7 +40,7 @@ export async function startRoute(
   const machine = target && machines.get(target.id);
   if (!target || !machine) return errorResponse(404, "no such machine");
   const body = await req.json().catch(() => undefined);
-  const { profiles, agentModels } = store.getConfig();
+  const { profiles } = store.getConfig();
   const name = body?.profile;
   const profile =
     typeof name === "string" && Object.hasOwn(profiles, name)
@@ -112,23 +112,57 @@ export async function startRoute(
   } else if (labels.length > 0) {
     store.labelStarted(target.id, id, labels);
   }
+  return startAgent(machine, store, {
+    id,
+    name,
+    profile,
+    cwd,
+    workspace,
+    tabLabel,
+    ...(newWorkspace && {
+      create: {
+        name: workspaceLabel?.trim() || basename(cwd) || cwd,
+        // A workspace that went in the meantime leaves the new one last.
+        ...(listed.some((w) => w.id === after) && { after }),
+      },
+    }),
+  });
+}
+
+/**
+ * Starts the agent in the workspace, and makes the workspace first when
+ * `create` names it. Answers {workspace, pane}, or the reason of a failed
+ * start with the end of the runner's log.
+ */
+export async function startAgent(
+  machine: MachineClient,
+  store: Store,
+  start: {
+    id: string;
+    /** The profile's name in config.yaml. */
+    name: string;
+    profile: ProfileConfig;
+    cwd: string;
+    workspace: string;
+    tabLabel?: string;
+    /** A new workspace's name, and the workspace that it goes after. */
+    create?: { name: string; after?: string };
+  },
+): Promise<Response> {
+  const { id, name, profile, cwd, workspace, tabLabel, create } = start;
   // Words with any text go on stdin, which the machine client passes as it is.
   const json = (options: object) => JSON.stringify(options);
   try {
-    if (newWorkspace) {
+    if (create) {
       await machine.run(
         ["workspace", "create", "--json"],
-        json({
-          id: workspace,
-          name: workspaceLabel?.trim() || basename(cwd) || cwd,
-          folder: cwd,
-          // A workspace that went in the meantime leaves the new one last.
-          ...(listed.some((w) => w.id === after) && { after }),
-        }),
+        json({ id: workspace, folder: cwd, ...create }),
       );
     }
     const models =
-      profile.harness === "fake" ? null : agentModels[profile.harness];
+      profile.harness === "fake"
+        ? null
+        : store.getConfig().agentModels[profile.harness];
     await machine.run(
       ["agent", "start", "--json"],
       json({

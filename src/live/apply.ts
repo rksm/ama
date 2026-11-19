@@ -237,7 +237,7 @@ async function checkWorktree(dir: string, env: Env): Promise<void> {
 }
 
 /** The head of the branch live, which an apply needs. */
-async function liveHead(dir: string, env: Env): Promise<string> {
+export async function liveHead(dir: string, env: Env): Promise<string> {
   const head = await tryRun(
     ["git", "rev-parse", "--verify", "--quiet", "refs/heads/live^{commit}"],
     dir,

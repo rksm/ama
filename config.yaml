@@ -281,6 +281,14 @@ machines: []
 # closed" does that.
 resume-after-restart: false
 
+# The app's own git repo, for meta agents, which change this app while it
+# runs (LIVE.org). The overview's palette then offers "Start meta agent":
+# it makes a worktree of the repo at the head of its branch live, next to
+# the repo, and starts an agent there with the profile meta, which the
+# profiles below must hold. That profile can be any harness, such as
+# meta: {harness: claude}. null offers no meta agent.
+meta-repo: null
+
 # The model and the effort that each new agent starts with. Each goes by the
 # name that the agent's program takes on its command line: claude's --model
 # and --effort, codex's -m and model_reasoning_effort, and pi's --model and

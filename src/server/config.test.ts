@@ -520,6 +520,21 @@ test("resume-after-restart is off by default", () => {
   );
 });
 
+test("meta-repo names an absolute path and needs a profile meta", () => {
+  expect(DEFAULT_CONFIG.metaRepo).toBeNull();
+  const config = parseConfig(
+    "meta-repo: /src/ama\nprofiles:\n  meta: {harness: codex}\n",
+  );
+  expect(config.metaRepo).toBe("/src/ama");
+  expect(config.profiles.meta?.harness).toBe("codex");
+  expect(() => parseConfig("meta-repo: /src/ama\n")).toThrow(
+    "meta-repo needs a profile meta",
+  );
+  expect(() => parseConfig("meta-repo: src/ama\n")).toThrow(
+    "meta-repo must be the absolute path",
+  );
+});
+
 test("readConfig gives the defaults for a missing file and throws for a broken one", async () => {
   const dir = await mkdtemp(join(tmpdir(), "config-"));
   try {

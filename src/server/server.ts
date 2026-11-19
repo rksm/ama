@@ -63,6 +63,7 @@ import {
 } from "./files.ts";
 import { openLink } from "./links.ts";
 import type { MachineClient, Target } from "./machine.ts";
+import { startMetaAgent } from "./meta.ts";
 import { answerModels } from "./models.ts";
 import { PageStreams } from "./page-streams.ts";
 import { answerCommands, askProgram, type ProgramAsker } from "./programs.ts";
@@ -485,6 +486,10 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         start(req, server),
+      "/api/meta-agents": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        startMetaAgent(req, server, store, targets, machines),
       "/api/resume-after-restart": (req, server) => {
         const rejected =
           checkHost(req, server.port, tailnet) ?? checkAction(req);
