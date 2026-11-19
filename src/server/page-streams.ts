@@ -11,10 +11,12 @@
 // as a browser does, since Bun names a page's files only in its HTML.
 //
 // A page names the hash of the script that it runs in its stream's query,
-// `code`, and GET /api/pages lists the pages whose stream is open.
-// lessismore: a page names the hash of its script, not its commit. Revisit
-// when the server names its commit: the event "code" then names it too, and
-// a page names the commit of the event whose script it runs.
+// `code`, also when the browser connects again by itself. GET /api/pages
+// lists the pages whose stream is open, each with its commit: the server's
+// own when the page runs the script that the server serves, and none for a
+// page that runs older code until its next pause.
+
+import { runningCode } from "../live/code.ts";
 
 /** The pages, by the stream that each one opens. */
 export type PageName = "overview" | "conversation" | "closed";
@@ -34,6 +36,8 @@ export interface OpenPage {
   page: PageName;
   /** The hash of the script that the page runs, as the page names it, or null. */
   code: string | null;
+  /** The commit whose script the page runs, or null when it runs another. */
+  commit: string | null;
   /** When its stream opened, in ms since the epoch. */
   since: number;
 }
@@ -55,7 +59,7 @@ export class PageStreams {
   > | null>();
   /** What `code` resolved to, or null before. */
   private served: Record<PageName, PageCode> | null = null;
-  private readonly open = new Set<OpenPage>();
+  private readonly open = new Set<Omit<OpenPage, "commit">>();
 
   /** Reads the pages from the server at `origin`. Streams wait for it. */
   async read(origin: URL | string): Promise<void> {
@@ -84,7 +88,7 @@ export class PageStreams {
     req: Request,
     write: (text: string) => void,
   ): { end: () => void } {
-    const entry: OpenPage = {
+    const entry = {
       page,
       code: new URL(req.url).searchParams.get("code"),
       since: Date.now(),
@@ -100,7 +104,15 @@ export class PageStreams {
 
   /** GET /api/pages: the code that the server serves, and the open pages. */
   list(): { served: Record<PageName, PageCode> | null; open: OpenPage[] } {
-    return { served: this.served, open: [...this.open] };
+    const { served } = this;
+    const open = [...this.open].map((entry) => ({
+      ...entry,
+      commit:
+        entry.code !== null && entry.code === served?.[entry.page].script
+          ? runningCode
+          : null,
+    }));
+    return { served, open };
   }
 
   /**

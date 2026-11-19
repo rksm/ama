@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { runningCode } from "../live/code.ts";
 import { PageStreams } from "./page-streams.ts";
 
 let stop = () => {};
@@ -48,9 +49,21 @@ test("a stream names the retry time, then the code of its page, and lists the pa
   expect(listed.served?.conversation.script).toBe(
     sha256("bytes of conversation.js"),
   );
-  expect(listed.open).toMatchObject([{ page: "overview", code: "abc" }]);
+  // A page that runs other code has no commit, until its reload.
+  expect(listed.open).toMatchObject([
+    { page: "overview", code: "abc", commit: null },
+  ]);
+  const current = pages.start(
+    "closed",
+    new Request(
+      `http://127.0.0.1/api/code?code=${sha256("bytes of closed.js")}`,
+    ),
+    () => {},
+  );
+  expect(pages.list().open[1]?.commit).toBe(runningCode);
 
   stream.end();
+  current.end();
   expect(pages.list().open).toEqual([]);
 });
 
