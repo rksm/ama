@@ -2,7 +2,15 @@
 // SSH prefix (fixtures/bridge.ts), and writes into folders of its own.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { cp, mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LayoutSnapshot, Target } from "../herdr/client.ts";
@@ -11,13 +19,14 @@ import { fakeTools } from "../runner/fixtures/tools.ts";
 import { agentDir, type Env, sessionPaths } from "../runner/paths.ts";
 import { readRecord, readWorkspaces, writeRecord } from "../runner/record.ts";
 import { startRunner } from "../runner/runner.ts";
+import { loadClosed } from "../server/closed.ts";
 import { loadSaved } from "../server/saved.ts";
 import {
   agentId,
+  copySaved,
   type Imported,
   importAgents,
   importable,
-  moveSaved,
   recordOf,
   workspaceId,
 } from "./import.ts";
@@ -33,7 +42,9 @@ const snap: LayoutSnapshot = await Bun.file(fixture("snapshot.json")).json();
 
 let root: string;
 let env: Env;
-let stateDir: string;
+// The old dashboard's state folder, and this project's dashboard's.
+let old: string;
+let into: string;
 const session = `ama-test-${process.pid}`;
 const here: Target = {
   id: "local",
@@ -66,9 +77,34 @@ beforeEach(async () => {
     // No config.yaml: the default profiles.
     AMA_CONFIG: join(root, "none.yaml"),
   };
-  stateDir = join(root, "dashboard");
-  await mkdir(stateDir);
-  await cp(fixture("summaries.json"), join(stateDir, "summaries.json"));
+  old = join(root, "old");
+  into = join(root, "ama", "dashboard");
+  await mkdir(old);
+  await cp(fixture("summaries.json"), join(old, "summaries.json"));
+  await writeFile(
+    join(old, "closed.json"),
+    JSON.stringify([
+      closedEntry("c-local", "local"),
+      closedEntry("c-r", "rid"),
+    ]),
+  );
+});
+
+/** A closed agent of the old dashboard on the Herdr target `target`. */
+const closedEntry = (id: string, target: string) => ({
+  id,
+  closedAt: Date.now(),
+  closedBy: "herdr",
+  target,
+  machine: target,
+  herdr: { pane_id: "w1:p1", cwd: "/work/a" },
+  workspaceLabel: "main",
+  tabLabel: id,
+  labels: [],
+  summary: null,
+  manualStatus: null,
+  lastActivity: null,
+  outdated: false,
 });
 afterEach(async () => {
   await rm(root, { recursive: true });
@@ -81,7 +117,7 @@ async function run(
   const changes = await importAgents(here, machines, {
     session,
     env,
-    stateDir,
+    dashboards: { old, into },
     dryRun,
     now: 5000,
     readModel: async (agent) =>
@@ -111,21 +147,53 @@ test("imports the agents with a conversation, and skips the others with why", ()
   ]);
 });
 
-test("writes closed records and workspaces, and moves the saved state", async () => {
-  const before = await readFile(join(stateDir, "summaries.json"), "utf8");
+test("writes closed records and workspaces, and copies the old dashboard's state", async () => {
+  const oldFiles = async () =>
+    Promise.all(
+      ["summaries.json", "closed.json"].map((f) =>
+        readFile(join(old, f), "utf8"),
+      ),
+    );
+  const before = await oldFiles();
   const dry = await run(true);
   // A dry run writes nothing.
-  expect(await readdir(root)).toEqual(["dashboard"]);
-  expect(await readFile(join(stateDir, "summaries.json"), "utf8")).toBe(before);
+  expect(await readdir(root)).toEqual(["old"]);
+  expect(dry.lines).toContainEqual(
+    expect.stringContaining('would copy the closed agent "c-r" of rid,'),
+  );
 
+  // This project's dashboard holds state of its own.
+  const a = `local ${agentId("sess-a")}`;
+  const b = `local ${agentId("sess-b")}`;
+  await mkdir(into, { recursive: true });
+  const own = {
+    summaries: {},
+    lines: {},
+    manualStatuses: {},
+    silences: {},
+    labels: { [b]: ["mine"], "local ownagent": ["own"] },
+    removedLabels: {},
+  };
+  await writeFile(join(into, "summaries.json"), JSON.stringify(own));
+  await writeFile(
+    join(into, "closed.json"),
+    JSON.stringify([closedEntry("c-own", "local")]),
+  );
   const real = await run(false);
-  expect(real.changes).toBe(dry.changes);
+  // The label that the dashboard holds is not copied.
+  expect(real.changes).toBe(dry.changes - 1);
   expect(real.lines.filter((l) => l.startsWith("writes")).length).toBe(3 + 5);
   expect(real.lines).toContainEqual(
     expect.stringContaining(
-      "cannot read Herdr on tuxedo, so its saved state stays",
+      "cannot read Herdr on tuxedo, so its saved state stays behind",
     ),
   );
+  // The old dashboard's folder stays as it was.
+  expect(await oldFiles()).toEqual(before);
+  expect((await readdir(old)).sort()).toEqual([
+    "closed.json",
+    "summaries.json",
+  ]);
 
   const paths = sessionPaths(session, env);
   const workspaces = await readWorkspaces(paths.workspaces);
@@ -165,16 +233,16 @@ test("writes closed records and workspaces, and moves the saved state", async ()
     },
   });
 
-  // The dashboard reads the moved state as it reads its own.
-  const saved = await loadSaved(join(stateDir, "summaries.json"));
-  const a = `local ${agentId("sess-a")}`;
+  // The dashboard reads the copied state as it reads its own.
+  const saved = await loadSaved(join(into, "summaries.json"));
   expect(saved.summaries[a]).toMatchObject({
     conversation: "sess-a",
     stateChangeSeq: 0,
   });
   expect(saved.summaries[a]?.summary.work).toBe("works on a");
   expect(saved.silences[a]).toEqual({ at: 1000, stateChangeSeq: 0 });
-  expect(saved.labels[`local ${agentId("sess-b")}`]).toEqual(["review"]);
+  expect(saved.labels["local ownagent"]).toEqual(["own"]);
+  expect(saved.labels[b]).toEqual(["mine"]);
   expect(saved.manualStatuses[`local ${agentId("thread-c")}`]).toBe("done");
   expect(saved.removedLabels[`local ${agentId("sess-d")}`]).toEqual(["noise"]);
   expect(saved.labels[`local workspace ${workspaceId("w2")}`]).toEqual([
@@ -190,54 +258,47 @@ test("writes closed records and workspaces, and moves the saved state", async ()
   expect(saved.lines[`agent-1 workspace ${workspaceId("w1")}`]?.line).toBe(
     "far line",
   );
-  // What Herdr no longer lists stays where it was.
+  // What Herdr no longer lists stays behind.
   expect(Object.keys(saved.summaries).sort()).toEqual(
-    [
-      a,
-      `agent-1 ${agentId("sess-r")}`,
-      "gone session sess-q",
-      "local session sess-z",
-    ].sort(),
+    [a, `agent-1 ${agentId("sess-r")}`].sort(),
   );
-  expect(saved.labels["local session sess-z"]).toEqual(["old"]);
-  expect(saved.lines["local workspace w9"]?.line).toBe("gone");
-
-  // The state from before stays in a copy.
-  const backup = `${stateDir}.before-import-5000`;
-  expect(await readFile(join(backup, "summaries.json"), "utf8")).toBe(before);
+  // The closed list keeps its own entry, and gets the old dashboard's under
+  // the new machine IDs.
+  const closed = await loadClosed(join(into, "closed.json"));
+  expect(closed.map((e) => [e.id, e.target])).toEqual([
+    ["c-own", "local"],
+    ["c-local", "local"],
+    ["c-r", "agent-1"],
+  ]);
 
   // A second run finds everything in place.
-  const after = await readFile(join(stateDir, "summaries.json"), "utf8");
+  const after = await readFile(join(into, "summaries.json"), "utf8");
+  const afterClosed = await readFile(join(into, "closed.json"), "utf8");
   const again = await run(false);
   expect(again.changes).toBe(0);
-  expect(await readFile(join(stateDir, "summaries.json"), "utf8")).toBe(after);
+  expect(await readFile(join(into, "summaries.json"), "utf8")).toBe(after);
+  expect(await readFile(join(into, "closed.json"), "utf8")).toBe(afterClosed);
   expect((await readRecord(agentDir(paths, agentId("thread-c"))))?.rev).toBe(1);
-  expect((await readdir(root)).sort()).toEqual([
-    "ama",
-    "dashboard",
-    "dashboard.before-import-5000",
-  ]);
 });
 
-test("a move leaves what an earlier run moved as the dashboard changed it", () => {
-  const summary = { summary: {}, conversation: "sess-a", stateChangeSeq: 3 };
-  const saved = {
+test("a copy leaves what this project's dashboard holds", () => {
+  const old = {
     summaries: {
-      [`local ${agentId("sess-a")}`]: summary,
+      "local session sess-a": { summary: {}, stateChangeSeq: 5 },
       "local session sess-b": { summary: {}, stateChangeSeq: 7 },
     },
   };
-  expect(moveSaved(saved, "local", "local", snap)).toHaveLength(1);
-  expect(saved.summaries[`local ${agentId("sess-a")}`]).toEqual({
-    summary: {},
-    conversation: "sess-a",
-    stateChangeSeq: 3,
-  });
-  expect(saved.summaries[`local ${agentId("sess-b")}`]).toEqual({
+  const summary = { summary: {}, conversation: "sess-a", stateChangeSeq: 3 };
+  const into = { summaries: { [`local ${agentId("sess-a")}`]: summary } };
+  expect(copySaved(old, into, "local", "local", snap)).toHaveLength(1);
+  expect(into.summaries[`local ${agentId("sess-a")}`]).toBe(summary);
+  expect(into.summaries[`local ${agentId("sess-b")}`]).toEqual({
     summary: {},
     conversation: "sess-b",
     stateChangeSeq: 0,
   });
+  // The old state stays as it was.
+  expect(old.summaries["local session sess-b"].stateChangeSeq).toBe(7);
 });
 
 test("an imported record resumes as a runner's agent on its conversation", async () => {

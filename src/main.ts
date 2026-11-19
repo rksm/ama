@@ -1,15 +1,14 @@
 // Starts the dashboard server, or runs a CLI command against a running one
 // (see cli.ts). Each server flag also reads an environment variable.
 
-import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { COMMANDS, runCli, USAGE } from "./cli.ts";
 import { errorMessage, type Target } from "./herdr/client.ts";
 import { localTarget, sshPrefix } from "./herdr/targets.ts";
 import { machineCommand } from "./runner/commands.ts";
 import {
+  dashboardStateDir,
   configFile as machineConfigFile,
-  stateDir as machineStateDir,
   sessionName,
 } from "./runner/paths.ts";
 import { runCommand } from "./runner/runner.ts";
@@ -51,10 +50,7 @@ const staleDays = positiveInteger(
   values["stale-days"] ?? env.AMA_STALE_DAYS ?? "7",
 );
 // The dashboard's saved state, next to the machine's sessions.
-const stateDir =
-  values["state-dir"] ??
-  env.AMA_DASHBOARD_STATE_DIR ??
-  join(machineStateDir(env), "dashboard");
+const stateDir = values["state-dir"] ?? dashboardStateDir(env);
 // Robert's settings. Each key that the file leaves out keeps its default, which the repo's config.yaml lists.
 const configFile = values.config ?? machineConfigFile(env);
 const tailnetHost = values["tailnet-host"] ?? env.AMA_TAILNET_HOST;

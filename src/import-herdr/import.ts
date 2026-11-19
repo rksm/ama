@@ -1,17 +1,19 @@
 // `ama import-herdr`: the one-time import of the cutover day (RUNTIME.org,
-// S7.3). It turns the agents of this machine's Herdr session into closed
-// agents of the ama session of the same name, which Resume brings back, and
-// moves a dashboard's saved state from the Herdr agents and workspaces onto
-// them. `ama import-herdr config` prints config.yaml converted (config.ts).
-// The cutover deletes this folder after its use.
+// S7.3 and S7.11). It turns the agents of this machine's Herdr session into
+// closed agents of the ama session of the same name, which Resume brings
+// back, and copies an old herdr-dashboard's saved state from the Herdr agents
+// and workspaces onto them, and its closed list, into this project's
+// dashboard. It only reads the old dashboard's folder. `ama import-herdr
+// config` prints config.yaml converted (config.ts). The cutover deletes this
+// folder after its use.
 //
 // An imported agent's ID comes from its conversation, and a workspace's from
-// Herdr's workspace ID. So the import on each machine and the move in each
-// dashboard agree without knowing of each other, and a second run finds
-// everything in place and changes nothing.
+// Herdr's workspace ID. So the import on each machine and the copy for each
+// dashboard agree without knowing of each other. A copy never replaces what
+// this project's dashboard holds, so a second run changes nothing.
 
 import { createHash } from "node:crypto";
-import { cp, mkdir, readFile, stat } from "node:fs/promises";
+import { mkdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
@@ -31,6 +33,7 @@ import {
 import {
   agentDir,
   configFile,
+  dashboardStateDir,
   type Env,
   sessionName,
   sessionPaths,
@@ -46,13 +49,15 @@ import {
   writeWhole,
   writeWorkspace,
 } from "../runner/record.ts";
+import { type ClosedEntry, closedFile } from "../server/closed.ts";
 import { readConfig } from "../server/config.ts";
 import { savedFile } from "../server/saved.ts";
 import { isSubAgentTab, lineKey, summaryKey } from "../server/state.ts";
 import { convertConfig } from "./config.ts";
 
 const USAGE = `Usage:
-  ama import-herdr [--session NAME] [--state-dir DIR] [--dry-run]
+  ama import-herdr [--session NAME] [--from-herdr-dashboard OLD
+                   [--into-dashboard DIR]] [--dry-run]
   ama import-herdr config [--config FILE]
 
 The first form turns the agents of this machine's Herdr session NAME into
@@ -60,12 +65,17 @@ closed agents of the ama session NAME: one record for each agent with a
 conversation of Claude Code, Codex, or Pi, and one workspace file for each
 Herdr workspace. The session is NAME, or $AMA_SESSION, or else default.
 
-With --state-dir, it also moves the saved state of the dashboard in DIR:
-each agent's summary, labels, silence, and status set by hand, and each
-workspace's labels and summary line, from the Herdr agents and workspaces
-of this machine and of Herdr's machine list onto the imported ones. It
-copies DIR next to it first. Stop that dashboard before, since it saves its
-own state over the moves. The closed list stays as it is.
+With --from-herdr-dashboard, it also copies the saved state of the
+herdr-dashboard whose state folder is OLD, such as
+~/.local/state/herdr-dashboard, into this project's dashboard's state
+folder DIR, by default $AMA_DASHBOARD_STATE_DIR or else the folder
+dashboard in $AMA_STATE_DIR: each agent's summary, labels, silence, and
+status set by hand, and each workspace's labels and summary line, from the
+Herdr agents and workspaces of this machine and of Herdr's machine list
+onto the imported ones, and the closed list. It only reads OLD, so the old
+dashboard runs on. It keeps everything that DIR holds, and copies nothing
+over it. Stop this project's dashboard for the import, since it saves its
+own state over the import's. Its agents run on meanwhile.
 
 A second run changes nothing. --dry-run prints what a run would write.
 
@@ -243,35 +253,39 @@ const WORKSPACE_MAPS = ["lines", "labels"];
 type SavedMaps = Record<string, Record<string, Record<string, unknown>>>;
 
 /**
- * Moves the saved state of the snapshot's imported agents and workspaces
- * from the keys of the Herdr target `from` onto those of the machine `to`,
- * in place, and returns what moved, one line per agent or workspace. Keys of
- * agents that Herdr no longer lists stay, as they were.
+ * Copies the saved state of the snapshot's imported agents and workspaces
+ * from the keys of the Herdr target `from` in `old` onto those of the
+ * machine `to` in `into`, and returns what it copied, one line per agent or
+ * workspace. A key that `into` holds keeps its entry. Keys of agents that
+ * Herdr no longer lists stay behind, since their closed entries hold what
+ * the closed list shows.
  */
-export function moveSaved(
-  saved: SavedMaps,
+export function copySaved(
+  old: SavedMaps,
+  into: SavedMaps,
   from: string,
   to: string,
   snap: LayoutSnapshot,
 ): string[] {
-  const moved: string[] = [];
-  /** Moves the key in each of the maps that hold it, and returns those. */
-  const move = (maps: string[], old: string, key: string, what: string) => {
-    const names = maps.filter((m) => saved[m]?.[old] !== undefined);
+  const copied: string[] = [];
+  /** Copies the key in each of the maps that hold it, and returns those. */
+  const copy = (maps: string[], oldKey: string, key: string, what: string) => {
+    const names = maps.filter(
+      (m) => old[m]?.[oldKey] !== undefined && into[m]?.[key] === undefined,
+    );
     for (const m of names) {
-      const map = saved[m] as Record<string, Record<string, unknown>>;
-      map[key] = map[old] as Record<string, unknown>;
-      delete map[old];
+      into[m] ??= {};
+      into[m][key] = old[m]?.[oldKey] as Record<string, unknown>;
     }
     if (names.length) {
-      moved.push(`${what} ${old} -> ${key}: ${names.join(", ")}`);
+      copied.push(`${what} ${oldKey} -> ${key}: ${names.join(", ")}`);
     }
     return names;
   };
   for (const item of importable(snap).agents) {
     // summaryKey gives a runner's agent "<machine> <agent ID>".
     const key = `${to} ${item.id}`;
-    const names = move(
+    const names = copy(
       AGENT_MAPS,
       summaryKey(from, item.agent),
       key,
@@ -279,30 +293,37 @@ export function moveSaved(
     );
     // The record's status count starts at 0 (isOutdated, silenceHolds), and
     // a summary names its conversation.
-    const summary = saved.summaries?.[key];
-    if (summary && names.includes("summaries")) {
-      summary.conversation = item.agent.agent_session.value;
-      summary.stateChangeSeq = 0;
+    const { summaries, silences } = into;
+    if (summaries?.[key] && names.includes("summaries")) {
+      summaries[key] = {
+        ...summaries[key],
+        conversation: item.agent.agent_session.value,
+        stateChangeSeq: 0,
+      };
     }
-    const silence = saved.silences?.[key];
-    if (silence && names.includes("silences")) silence.stateChangeSeq = 0;
+    if (silences?.[key] && names.includes("silences")) {
+      silences[key] = { ...silences[key], stateChangeSeq: 0 };
+    }
   }
   for (const w of snap.workspaces) {
-    move(
+    copy(
       WORKSPACE_MAPS,
       lineKey(from, w.workspace_id),
       lineKey(to, workspaceId(w.workspace_id)),
       `workspace "${w.label}"`,
     );
   }
-  return moved;
+  return copied;
 }
 
 interface Options {
   session: string;
   env: Env;
-  /** The dashboard's state folder, or null to leave every dashboard alone. */
-  stateDir: string | null;
+  /**
+   * The old dashboard's state folder, which the import only reads, and this
+   * project's dashboard's, or null to leave every dashboard alone.
+   */
+  dashboards: { old: string; into: string } | null;
   dryRun: boolean;
   now: number;
   readModel: (agent: HerdrAgent) => Promise<ModelSetting>;
@@ -311,9 +332,9 @@ interface Options {
 
 /**
  * Imports the Herdr session of `here` into this machine's ama session, and
- * moves the dashboard's saved state of `here` and of each machine, each
- * under its new machine ID. Returns the number of changes it made, or would
- * make in a dry run.
+ * copies the old dashboard's saved state of `here` and of each machine, each
+ * under its new machine ID, and its closed list. Returns the number of
+ * changes it made, or would make in a dry run.
  */
 export async function importAgents(
   here: Target,
@@ -371,37 +392,65 @@ export async function importAgents(
     `${here.label}: ${agents.length} agents, ${present} of them imported before, ${skipped.length} skipped, ${workspaces.length} workspaces`,
   );
 
-  if (options.stateDir === null) return changes;
-  const file = savedFile(options.stateDir);
-  const saved: SavedMaps = JSON.parse(await readFile(file, "utf8"));
-  const moved: string[] = [];
+  if (options.dashboards === null) return changes;
+  const { old, into } = options.dashboards;
+  const oldSaved: SavedMaps = JSON.parse(
+    await readFile(savedFile(old), "utf8"),
+  );
+  const saved = await readJson<SavedMaps>(savedFile(into), {
+    summaries: {},
+    lines: {},
+  });
+  const copied: string[] = [];
+  const newIds = new Map<string, string>();
   for (const { target, id } of [{ target: here, id: "local" }, ...machines]) {
+    newIds.set(target.id, id);
     let snap: LayoutSnapshot;
     try {
       snap = target === here ? ownSnapshot : await snapshot(target);
     } catch (err) {
       print(
-        `cannot read Herdr on ${target.label}, so its saved state stays: ${errorMessage(err)}`,
+        `cannot read Herdr on ${target.label}, so its saved state stays behind: ${errorMessage(err)}`,
       );
       continue;
     }
-    moved.push(...moveSaved(saved, target.id, id, snap));
+    copied.push(...copySaved(oldSaved, saved, target.id, id, snap));
   }
-  const moves = dryRun ? "would move" : "moves";
-  for (const line of moved) print(`${moves} ${line}`);
+  const copies = dryRun ? "would copy" : "copies";
+  for (const line of copied) print(`${copies} ${line}`);
+
+  // The closed list keeps its IDs, so a closed agent that this project's
+  // dashboard holds is one that an earlier run copied.
+  const closed = await readJson<ClosedEntry[]>(closedFile(into), []);
+  const known = new Set(closed.map((e) => e.id));
+  const added = (await readJson<ClosedEntry[]>(closedFile(old), []))
+    .filter((e) => !known.has(e.id))
+    .map((e) => ({ ...e, target: newIds.get(e.target) ?? e.target }));
+  for (const e of added) {
+    print(
+      `${copies} the closed agent "${e.tabLabel}" of ${e.machine}, closed ${new Date(e.closedAt).toISOString()}`,
+    );
+  }
   print(
-    `${options.stateDir}: ${moves} the saved state of ${moved.length} agents and workspaces`,
+    `${into}: ${copies} the saved state of ${copied.length} agents and workspaces and ${added.length} closed agents from ${old}`,
   );
-  if (moved.length === 0 || dryRun) return changes + moved.length;
-  const backup = `${options.stateDir}.before-import-${options.now}`;
-  await cp(options.stateDir, backup, {
-    recursive: true,
-    errorOnExist: true,
-    force: false,
-  });
-  print(`copied ${options.stateDir} to ${backup}`);
-  await writeWhole(file, saved);
-  return changes + moved.length;
+  if (dryRun) return changes + copied.length + added.length;
+  if (copied.length || added.length) {
+    await mkdir(into, { recursive: true, mode: 0o700 });
+  }
+  if (copied.length) await writeWhole(savedFile(into), saved);
+  if (added.length) await writeWhole(closedFile(into), [...closed, ...added]);
+  return changes + copied.length + added.length;
+}
+
+/** A JSON file's data, or `empty` when the file is missing. */
+async function readJson<T>(file: string, empty: T): Promise<T> {
+  try {
+    return JSON.parse(await readFile(file, "utf8"));
+  } catch (err) {
+    if ((err as { code?: string }).code === "ENOENT") return empty;
+    throw err;
+  }
 }
 
 /** The command `ama import-herdr`. */
@@ -446,17 +495,23 @@ export async function importHerdr(args: string[], env: Env): Promise<number> {
     if (positionals.length > 0)
       throw new Error(`unexpected "${positionals[0]}"`);
     const session = sessionName(values.session, env);
-    const stateDir = values["state-dir"] ?? null;
-    // The dashboard followed these machines, and config.yaml's machines
+    const old = values["from-herdr-dashboard"];
+    if (!old && values["into-dashboard"]) {
+      throw new Error("--into-dashboard needs --from-herdr-dashboard");
+    }
+    const dashboards = old
+      ? { old, into: values["into-dashboard"] ?? dashboardStateDir(env) }
+      : null;
+    // The old dashboard followed these machines, and config.yaml's machines
     // name them by Herdr's label.
-    const machines = stateDir ? await savedMachineTargets() : [];
+    const machines = dashboards ? await savedMachineTargets() : [];
     const changes = await importAgents(
       localTarget(session),
       machines.map((target) => ({ target, id: target.label })),
       {
         session,
         env,
-        stateDir,
+        dashboards,
         dryRun: values["dry-run"] ?? false,
         now: Date.now(),
         // The import runs on the agents' machine.
@@ -481,7 +536,8 @@ function parse(args: string[]) {
     args,
     options: {
       session: { type: "string" },
-      "state-dir": { type: "string" },
+      "from-herdr-dashboard": { type: "string" },
+      "into-dashboard": { type: "string" },
       "dry-run": { type: "boolean" },
       config: { type: "string" },
       help: { type: "boolean", short: "h" },

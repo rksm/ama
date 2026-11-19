@@ -55,6 +55,11 @@ export function stateDir(env: Env): string {
   );
 }
 
+/** The dashboard's saved state: --state-dir's default. */
+export function dashboardStateDir(env: Env): string {
+  return env.AMA_DASHBOARD_STATE_DIR ?? join(stateDir(env), "dashboard");
+}
+
 /** The folder of all sessions on this machine, one folder per session. */
 export function sessionsDir(env: Env): string {
   return join(stateDir(env), "sessions");
