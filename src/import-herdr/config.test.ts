@@ -14,16 +14,20 @@ const machines = [
 // cl is an alias of a shell, no program.
 const isProgram = (word: string) => word !== "cl";
 
-test("agent-commands becomes profiles, and Herdr's machines machines", () => {
+test("agent-commands becomes profiles, Herdr's machines machines, and focus-hook and the keys of Focus and Show terminal go", () => {
   const { text: converted, notes } = convertConfig(text, machines, isProgram);
   expect(converted).toBe(`# My settings.
 open-links: desktop
-
 # Two shells' aliases and one program.
 labels:
   rules:
   - label: herdr
     folder: ~/projects/ai/herdr*
+
+keys:
+  overview:
+    refresh: [r]
+  conversation:
 
 # From agent-commands.
 profiles:
@@ -65,4 +69,12 @@ test("a file without agent-commands and no machines stays as it is", () => {
   );
   expect(converted).toBe("open-links: desktop\n");
   expect(notes).toEqual([]);
+});
+
+test("a line that names focus outside the keys section stays", () => {
+  const prompt =
+    "summaries:\n  prompt: |\n    focus: the work\nkeys:\n  overview:\n    focus: [F]\n";
+  expect(convertConfig(prompt, [], isProgram).text).toBe(
+    "summaries:\n  prompt: |\n    focus: the work\nkeys:\n  overview:\n",
+  );
 });

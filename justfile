@@ -61,10 +61,6 @@ check: install
 fmt:
     biome check --write .
 
-# Summarize agents with Codex, without the server. See src/summarize.ts.
-summarize *args: install
-    bun src/summarize.ts {{ args }}
-
 # Build one executable, dist/ama, with the server and the page in it.
 # A plain `--target bun` bundle finds the page's files only from inside dist/.
 build: install
@@ -77,13 +73,3 @@ deploy *hosts: install
 # Build, then run the executable.
 serve *args: build
     dist/ama {{ args }}
-
-# The commit of herdr-dashboard's main up to which this project took each commit
-# or left it out on purpose. AGENTS.md, "This project and herdr-dashboard", says
-# how a sync goes.
-herdr_dashboard_synced := "fda2d8a335b4a59b1f590c0e244bd5aab837302f"
-
-# List the commits that herdr-dashboard's main got since the last sync, oldest first.
-herdr-dashboard-news:
-    git fetch -q git@github.com:rksm/herdr-dashboard.git main
-    git log --oneline --reverse {{ herdr_dashboard_synced }}..FETCH_HEAD

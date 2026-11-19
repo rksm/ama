@@ -570,20 +570,6 @@ pre.output.error {
 }
 
 /* ---------------------------------------------------------------------------
-   The terminal block (terminal.ts). style.css holds its ANSI colors. */
-.terminal {
-  color: var(--ansi-fg);
-  background: var(--ansi-bg);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  /* Lines close together, so box-drawing characters join. */
-  line-height: 1.2;
-  margin: 12px 0 0;
-}
-.terminal:empty {
-  display: none;
-}
-
-/* ---------------------------------------------------------------------------
    The Subagents list (conversation.ts). It opens under its button, at the right edge of the bar's content, so it fits a phone's width too. conversation.ts sets top. */
 .subagents {
   position: fixed;

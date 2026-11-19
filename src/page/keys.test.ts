@@ -172,11 +172,11 @@ describe("configured keys", () => {
     expect(lookup(table, [], "j", ["list"])).toMatchObject({
       command: "next-row",
     });
-    expect(keyProblems(withKeys(OVERVIEW, { focus: ["n", "C-x"] }))).toEqual([
-      '"n" is bound twice, to next-row and focus',
-      '"C-x" (focus) starts "C-x n s" (narrow)',
-      '"C-x" (focus) starts "C-x n w" (widen)',
-      '"C-x" (focus) starts "C-x k" (close-window)',
+    expect(keyProblems(withKeys(OVERVIEW, { refresh: ["n", "C-x"] }))).toEqual([
+      '"n" is bound twice, to next-row and refresh',
+      '"C-x" (refresh) starts "C-x n s" (narrow)',
+      '"C-x" (refresh) starts "C-x n w" (widen)',
+      '"C-x" (refresh) starts "C-x k" (close-window)',
     ]);
   });
 

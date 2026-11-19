@@ -1,8 +1,9 @@
 // `ama import-herdr config`: Robert's config.yaml for the runners. Herdr typed
 // agent-commands' lines into a shell, and the runners start profiles, so each
 // line that names a program becomes the profile of its harness. Herdr's
-// machine list becomes machines. The text stays as it is apart from that, so
-// the comments stay too.
+// machine list becomes machines. Focus is gone, so focus-hook goes, and so
+// do the keys of Focus and Show terminal. The text stays as it is apart from
+// that, so the comments stay too.
 
 import { parseConfig } from "../server/config.ts";
 
@@ -50,7 +51,9 @@ export function convertConfig(
     }
   }
 
-  let lines = withoutKey(text.split("\n"), "agent-commands");
+  let lines = withoutGoneKeys(
+    withoutKey(withoutKey(text.split("\n"), "agent-commands"), "focus-hook"),
+  );
   if (lines.at(-1) === "") lines = lines.slice(0, -1);
   const add = (key: string, value: unknown, block: string[], what: string) => {
     if (block.length === 0) return;
@@ -94,13 +97,35 @@ export function convertConfig(
 }
 
 /**
- * The lines without the top-level key and its block: the lines after it
- * that are blank, indented, or list items, up to the next top-level line.
+ * The lines without the bindings of the commands that are gone, focus and
+ * show-terminal, in the keys section. A binding there is one line, such as
+ * `    focus: [f]`.
  */
+function withoutGoneKeys(lines: string[]): string[] {
+  const start = lines.findIndex((l) => l.startsWith("keys:"));
+  if (start < 0) return lines;
+  const end = blockEnd(lines, start);
+  const gone = /^\s+(focus|show-terminal):/;
+  return [
+    ...lines.slice(0, start),
+    ...lines.slice(start, end).filter((l) => !gone.test(l)),
+    ...lines.slice(end),
+  ];
+}
+
+/** The lines without the top-level key and its block. */
 function withoutKey(lines: string[], key: string): string[] {
   const start = lines.findIndex((l) => l.startsWith(`${key}:`));
   if (start < 0) return lines;
+  return [...lines.slice(0, start), ...lines.slice(blockEnd(lines, start))];
+}
+
+/**
+ * The end of the top-level key's block at `start`: the lines after it that
+ * are blank, indented, or list items, up to the next top-level line.
+ */
+function blockEnd(lines: string[], start: number): number {
   let end = start + 1;
   while (end < lines.length && /^(\s|- |-$|$)/.test(lines[end] ?? "")) end++;
-  return [...lines.slice(0, start), ...lines.slice(end)];
+  return end;
 }

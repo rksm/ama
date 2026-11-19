@@ -110,8 +110,9 @@ export function ruleLabels(
   return [...new Set(rules.filter(matches).map((r) => r.label))].sort();
 }
 
-/** An agent that the overview can start. */
-export type StartAgent = keyof Config["agentCommands"];
+/** The harnesses whose new agents config.yaml's agent-models sets. */
+const START_AGENTS = ["claude", "codex", "pi"] as const;
+export type StartAgent = (typeof START_AGENTS)[number];
 
 /** A machine that runs agents besides this one, and the session that the dashboard follows there. */
 export interface MachineConfig {
@@ -168,19 +169,12 @@ export interface Config {
   completion: CompletionSettings;
   /** The keys section: for each page and the palette, the commands that it rebinds, with those of keys.general that it has. The others keep their keys. */
   keys: Record<KeySection, KeyConfig>;
-  /** The command that runs after each focus (see actions.ts). Empty for none. */
-  focusHook: string[];
-  /**
-   * The agents that the overview can start, each with the line that the
-   * server types into a new shell to start it (see actions.ts).
-   */
-  agentCommands: { claude: string; codex: string; pi: string };
   /** The profile that RET starts in a text field of the Start dialog (see src/page/main.ts). */
   defaultAgent: string;
   /**
    * The model and the effort that each new agent starts with. Null leaves
    * the program's own. A resume and a fork start with those of their
-   * conversation instead (see actions.ts and closed.ts).
+   * conversation instead (see resume.ts).
    */
   agentModels: Record<StartAgent, ModelSetting>;
   /**
@@ -215,8 +209,6 @@ export const DEFAULT_CONFIG: Config = {
   autoSummaries: { onAtStart: false, delay: 30, lineQuiet: 300, lineMax: 1800 },
   completion: DEFAULT_COMPLETION,
   keys: { overview: {}, conversation: {}, closed: {}, palette: {} },
-  focusHook: [],
-  agentCommands: { claude: "claude", codex: "codex", pi: "pi" },
   defaultAgent: "claude",
   agentModels: {
     claude: { model: null, effort: null },
@@ -305,18 +297,6 @@ export function parseConfig(text: string): Config {
       config.completion = parseCompletion(value, problems);
     } else if (key === "keys") {
       config.keys = parseKeys(value, problems);
-    } else if (key === "focus-hook") {
-      if (
-        Array.isArray(value) &&
-        value.every((word) => typeof word === "string" && word)
-      )
-        config.focusHook = value;
-      else
-        problems.push(
-          "focus-hook must be a command as a list of words, such as [herdr-raise-terminal], or [] for none",
-        );
-    } else if (key === "agent-commands") {
-      config.agentCommands = parseAgentCommands(value, problems);
     } else if (key === "default-agent") {
       // Checked against the profiles below, which may come later in the file.
       config.defaultAgent = value;
@@ -647,40 +627,6 @@ function ruleProblem(rule: unknown): string | null {
   return null;
 }
 
-/** The agent-commands section: per agent, one line. A missing agent keeps its default. */
-function parseAgentCommands(
-  value: unknown,
-  problems: string[],
-): Config["agentCommands"] {
-  const commands = { ...DEFAULT_CONFIG.agentCommands };
-  if (value === null) return commands;
-  if (typeof value !== "object" || Array.isArray(value)) {
-    problems.push(
-      "agent-commands must map agents to commands, such as claude: cl",
-    );
-    return commands;
-  }
-  for (const [agent, line] of Object.entries(value)) {
-    if (!Object.hasOwn(commands, agent)) {
-      problems.push(
-        `unknown agent "agent-commands.${agent}": the agents are ${Object.keys(commands).join(", ")}`,
-      );
-    } else if (
-      typeof line === "string" &&
-      line.trim() &&
-      // biome-ignore lint/suspicious/noControlCharactersInRegex: the server types the line, so it must be one line without control keys
-      !/[\x00-\x1f\x7f]/.test(line)
-    ) {
-      commands[agent as keyof typeof commands] = line.trim();
-    } else {
-      problems.push(
-        `agent-commands.${agent} must be one command line, such as cl`,
-      );
-    }
-  }
-  return commands;
-}
-
 /**
  * The machines section: a list that replaces the default's. Each machine has
  * a label, an SSH target, and a session. The label names the machine in the
@@ -833,10 +779,11 @@ function parseProfiles(value: unknown, problems: string[]): Config["profiles"] {
   return profiles;
 }
 
-const START_AGENTS = Object.keys(DEFAULT_CONFIG.agentCommands);
-
 function isStartAgent(value: unknown): value is StartAgent {
-  return typeof value === "string" && START_AGENTS.includes(value);
+  return (
+    typeof value === "string" &&
+    (START_AGENTS as readonly string[]).includes(value)
+  );
 }
 
 /**

@@ -147,7 +147,7 @@ function apply(change: Change): void {
     for (const { agents, ...info } of change.state.targets) {
       targets.set(info.id, {
         info,
-        agents: new Map(agents.map((a) => [a.herdr.pane_id, a])),
+        agents: new Map(agents.map((a) => [a.record.id, a])),
       });
     }
   } else if (change.type === "target") {
@@ -175,7 +175,7 @@ function apply(change: Change): void {
     const target = targets.get(change.target);
     if (!target) return;
     for (const agent of change.upsert)
-      target.agents.set(agent.herdr.pane_id, agent);
+      target.agents.set(agent.record.id, agent);
     for (const paneId of change.remove) target.agents.delete(paneId);
   }
   // A saved filter for a machine or workspace that is gone would hide every
@@ -353,8 +353,7 @@ function save(): void {
 // Rendering
 
 /** An agent row's data-key. It names the row across renders. */
-const agentKey = (row: Row) =>
-  `agent ${row.target.id}/${row.agent.herdr.pane_id}`;
+const agentKey = (row: Row) => `agent ${row.target.id}/${row.agent.record.id}`;
 
 /**
  * The question that a blocked agent waits on, in one line, such as "Asks:
@@ -368,7 +367,7 @@ function asks({ questions }: Pick<PendingQuestion, "questions">): string {
 }
 
 function rowHtml(row: Row, group: string): string {
-  const { herdr, progress, error, outdated } = row.agent;
+  const { record, progress, error, outdated } = row.agent;
   const stored = row.agent.summary;
   const summary = stored?.summary;
   const stale = row.stale;
@@ -380,7 +379,7 @@ function rowHtml(row: Row, group: string): string {
   // Without a summary, the terminal title is the best hint: Claude sets it to the session's topic.
   const work = summary
     ? fmt(summary.work)
-    : `<span class="muted">${esc(herdr.terminal_title_stripped || "—")}</span>`;
+    : `<span class="muted">${esc(record.title || "—")}</span>`;
   const note = stored
     ? noteHtml(
         stored.summary.next,
@@ -395,13 +394,13 @@ function rowHtml(row: Row, group: string): string {
     ? `<div>${"kind" in question && question.kind === "plan" ? "Asks to approve its plan." : fmt(asks(question))}</div>`
     : "";
   // A runner's newest note, such as a request that it declined.
-  const told = herdr.runner?.notes.at(-1);
+  const told = record.runner?.notes.at(-1);
   const runnerNote = told
     ? `<div class="muted">Note, ${esc(age(told.at, Date.now()))}: ${esc(told.text)}</div>`
     : "";
   // A runner's agent whose permission mode may stop it for a permission.
-  const mode = herdr.runner?.asks
-    ? (herdr.runner.permissionMode ?? "default")
+  const mode = record.runner?.asks
+    ? (record.runner.permissionMode ?? "default")
     : null;
   const modeTag = mode
     ? `<span class="tag" title="The permission mode ${esc(mode)} may stop the agent to ask for a permission">${esc(mode)} mode</span>`
@@ -416,22 +415,22 @@ function rowHtml(row: Row, group: string): string {
     row.date === null
       ? `<span class="muted">—</span>`
       : `${when(row.date)}<br><span class="age">${age(row.date, Date.now())}</span>`;
-  const ids = `data-id="${esc(`${row.target.id}/${herdr.pane_id}`)}" data-machine="${esc(row.target.id)}" data-pane="${esc(herdr.pane_id)}"`;
+  const ids = `data-id="${esc(`${row.target.id}/${record.id}`)}" data-machine="${esc(row.target.id)}" data-pane="${esc(record.id)}"`;
   // A runner that was too old for an action, or did not answer.
   const restart = row.agent.restart
     ? `<div class="error">${esc(row.agent.restart)} <button type="button" class="button" data-act="restart" ${ids}>Restart</button></div>`
     : "";
   const answerOrPrompt =
-    herdr.agent_status === "blocked"
+    record.status === "blocked"
       ? "Answer this agent's question"
       : "Prompt this agent";
-  const id = `${row.target.id}/${herdr.pane_id}`;
-  const session = herdr.agent_session;
+  const id = `${row.target.id}/${record.id}`;
+  const session = record.conversation;
   // The session reference names the agent program, so the tag next to the pane ID shows only without one.
   const sessionRef = session
     ? `<span class="session">${copyButton("copy-session", id, `Copy session ${session.kind === "path" ? "file" : "ID"}\n${session.value}`, session.value, `${esc(session.agent)} ${esc(shortSession(session))}`)}</span>`
-    : herdr.agent && herdr.agent !== "claude"
-      ? `<span class="tag">${esc(herdr.agent)}</span>`
+    : record.harness && record.harness !== "claude"
+      ? `<span class="tag">${esc(record.harness)}</span>`
       : "";
   // In the workspace grouping, the group header names the workspace and its
   // machine. So the row leaves out the Workspace column, and the Pane column
@@ -440,8 +439,8 @@ function rowHtml(row: Row, group: string): string {
     ? `<span class="tab" title="Tab">${esc(row.agent.tabLabel)}</span>`
     : "";
   // A path breaks only after a slash.
-  const folder = herdr.cwd
-    ? `<span class="folder">${copyButton("copy-folder", id, `Copy the working directory\n${herdr.cwd}`, herdr.cwd, esc(shortFolder(herdr.cwd)).replaceAll("/", "/<wbr>"))}</span>`
+  const folder = record.cwd
+    ? `<span class="folder">${copyButton("copy-folder", id, `Copy the working directory\n${record.cwd}`, record.cwd, esc(shortFolder(record.cwd)).replaceAll("/", "/<wbr>"))}</span>`
     : "";
   // A workspace's header shows the labels that all its agents have.
   const byWorkspace = view.group === "workspace";
@@ -459,7 +458,7 @@ function rowHtml(row: Row, group: string): string {
   // one link to the conversation, and the age.
   if (view.compact) {
     const name = byWorkspace
-      ? row.agent.tabLabel || herdr.pane_id
+      ? row.agent.tabLabel || record.id
       : `${row.workspaceLabel}${row.agent.tabLabel ? ` · ${row.agent.tabLabel}` : ""}`;
     const label = STATUS[row.status].label;
     const ago =
@@ -471,11 +470,11 @@ function rowHtml(row: Row, group: string): string {
   return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}>
     <td data-label="Status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" popovertarget="status-menu" data-act="status" ${ids}>${STATUS[row.status].label}</button>${herdrTag(row.agent)}${modeTag}${row.agent.manualStatus && !row.agent.silenced ? setByHand("The next summary replaces it") : ""}${cleaning}${progressMark(progress)}${labels}</td>
     ${byWorkspace ? "" : `<td data-label="Workspace">${esc(row.workspaceLabel)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}${tab}${folder}</td>`}
-    <td data-label="Pane" class="pane">${byWorkspace ? tab : ""}${copyButton("copy-pane", id, "Copy pane ID", herdr.pane_id, `<code>${esc(herdr.pane_id)}</code>`)} ${sessionRef}${herdr.name ? `<span class="name">${esc(herdr.name)}</span>` : ""}${byWorkspace ? folder : ""}</td>
+    <td data-label="Pane" class="pane">${byWorkspace ? tab : ""}${copyButton("copy-pane", id, "Copy pane ID", record.id, `<code>${esc(record.id)}</code>`)} ${sessionRef}${record.name ? `<span class="name">${esc(record.name)}</span>` : ""}${byWorkspace ? folder : ""}</td>
     <td data-label="What it works on">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}</td>
     <td data-label="Last activity" class="when">${date}${stale ? `<span class="tag">stale</span>` : ""}</td>
     <td data-label="State and next step" class="note">${asked}${runnerNote}${restart}${tasks}${note}${failed}</td>
-    <td data-label="Actions" class="actions">${row.agent.terminal ? `${iconButton("focus", "Focus this agent in Herdr", `data-act="focus" ${ids}`)} ` : ""}${iconButton("prompt", answerOrPrompt, `data-act="open" ${ids}`)} ${iconButton("silence", "Silence this agent until it does something", `data-act="silence" ${ids}`)} ${iconButton("power", "Close this agent", `data-act="close" ${ids}`)}</td>
+    <td data-label="Actions" class="actions">${iconButton("prompt", answerOrPrompt, `data-act="open" ${ids}`)} ${iconButton("silence", "Silence this agent until it does something", `data-act="silence" ${ids}`)} ${iconButton("power", "Close this agent", `data-act="close" ${ids}`)}</td>
   </tr>`;
 }
 
@@ -504,9 +503,9 @@ function groupHtml(
   // group's agents in that state. The gray counts leave out Blocked and
   // Working, which the badges show.
   const inHerdr = (state: string) =>
-    rows.filter((r) => r.agent.herdr.agent_status === state).length;
+    rows.filter((r) => r.agent.record.status === state).length;
   const herdrStates = [
-    ["blocked", inHerdr("blocked"), "waits at a dialog in Herdr"],
+    ["blocked", inHerdr("blocked"), "waits for an answer"],
     ["working", inHerdr("working"), "runs a turn"],
     ["unread", countUnread(rows), "finished a turn that nobody has read since"],
   ] as const;
@@ -576,7 +575,7 @@ function groupHtml(
  */
 function workspaceParts(row: Row | undefined) {
   if (!row) return { buttons: "", progress: "", line: "", failed: "" };
-  const id = row.agent.herdr.workspace_id;
+  const id = row.agent.record.workspaceId;
   const { workspace } = row;
   const ids = `data-id="${esc(`${row.target.id}/${id}`)}" data-machine="${esc(row.target.id)}" data-workspace="${esc(id)}"`;
   return {
@@ -597,7 +596,7 @@ function shortAge(ms: number): string {
 }
 
 function conversationUrl(row: Row): string {
-  return `/agents/${encodeURIComponent(row.target.label)}/${encodeURIComponent(row.agent.herdr.pane_id)}`;
+  return `/agents/${encodeURIComponent(row.target.label)}/${encodeURIComponent(row.agent.record.id)}`;
 }
 
 /**
@@ -1069,20 +1068,19 @@ function updatePanel(): void {
   const target = targets.get(panel.machine);
   const agent = target?.agents.get(panel.pane);
   const workspace = target?.info.workspaces.find(
-    (w) => w.id === agent?.herdr.workspace_id,
+    (w) => w.id === agent?.record.workspaceId,
   );
-  const name = agent?.herdr.name ? ` (${agent.herdr.name})` : "";
+  const name = agent?.record.name ? ` (${agent.record.name})` : "";
   byId("panel-title").textContent =
     `${workspace?.label ?? target?.info.label ?? ""} · ${panel.pane}${name}`;
   byId("panel-sub").innerHTML = agent
     ? `${badge(statusOf(agent))}${herdrTag(agent)} ${esc(target?.info.label)}`
     : "This agent is gone.";
   agentPanel.update(
-    agent?.herdr.agent_status ?? null,
+    agent?.record.status ?? null,
     agent?.question ?? null,
-    agent?.herdr.agent,
-    agent?.herdr.runner?.queue ?? [],
-    agent?.terminal ?? true,
+    agent?.record.harness,
+    agent?.record.runner?.queue ?? [],
   );
 }
 
@@ -1123,14 +1121,7 @@ byId("rows").addEventListener("click", (e) => {
     const agent = targets.get(machine)?.agents.get(pane);
     return agent && restartAgent(machine, agent);
   }
-  return focusAgent(machine, pane);
 });
-
-async function focusAgent(machine: string, pane: string): Promise<void> {
-  const error = await act(machine, pane, "focus");
-  // A success leaves the notice alone: it may hold a failed send that Robert has not read yet.
-  if (error) byId("notice").textContent = `Focus failed: ${error}`;
-}
 
 /** Copies a value. A copy button (see copyButton) then says "Copied" for a second. */
 async function copy(value: string, button?: HTMLElement | null): Promise<void> {
@@ -1164,7 +1155,7 @@ byId("new-workspace").addEventListener("click", () => askNewWorkspace());
 // and S s set a status without the menu, also for a whole workspace. The
 // Silence buttons of an agent row and a workspace header silence the agent
 // or the workspace. The menu's Mark unread entry, and S u, mark the agent
-// unread in Herdr. While the agent works, its last entry, and C-c C-k, stop
+// unread. While the agent works, its last entry, and C-c C-k, stop
 // its turn in the agent panel.
 
 const statusMenu = byId("status-menu");
@@ -1203,7 +1194,7 @@ function placeStatusMenu(): void {
   }
   const agent = targets.get(statusFor.machine)?.agents.get(statusFor.pane);
   unreadEntry.disabled = !agent || !canMarkUnread(agent);
-  stopEntry.hidden = agent?.herdr.agent_status !== "working";
+  stopEntry.hidden = agent?.record.status !== "working";
   const rect = badge.getBoundingClientRect();
   statusMenu.style.top = `${rect.bottom + scrollY + 4}px`;
   statusMenu.style.left = `${rect.left + scrollX}px`;
@@ -1238,7 +1229,7 @@ function stopAgent(machine: string, pane: string): void {
   agentPanel.stop();
 }
 
-/** Marks an idle agent unread in Herdr, as Herdr's own key does. */
+/** Marks an idle agent unread. */
 async function markUnread(machine: string, pane: string): Promise<void> {
   const error = await act(machine, pane, "unread");
   if (error) byId("notice").textContent = `Marking unread failed: ${error}`;
@@ -1394,10 +1385,10 @@ function askStart(
 /** The new tab goes in the row's workspace, and starts in its agent's folder. */
 function askNewAgent(row: Row): void {
   askStart(
-    { machine: row.target.id, workspace: row.agent.herdr.workspace_id },
+    { machine: row.target.id, workspace: row.agent.record.workspaceId },
     "Start an agent in a new tab",
     `In workspace "${row.workspaceLabel}" on ${row.target.label}.`,
-    row.agent.herdr.cwd ?? "~",
+    row.agent.record.cwd ?? "~",
   );
 }
 
@@ -1415,12 +1406,12 @@ function askNewWorkspace(): void {
     return;
   }
   askStart(
-    { machine: machine.id, after: row?.agent.herdr.workspace_id ?? null },
+    { machine: machine.id, after: row?.agent.record.workspaceId ?? null },
     "Start an agent in a new workspace",
     row
       ? `On ${machine.label}, after workspace "${row.workspaceLabel}".`
       : `On ${machine.label}, at the end.`,
-    row?.agent.herdr.cwd ?? "~",
+    row?.agent.record.cwd ?? "~",
   );
 }
 
@@ -1477,7 +1468,7 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
 });
 
 /**
- * After a render: once Herdr sees the started agent, selects its row,
+ * After a render: once the watch shows the started agent, selects its row,
  * unfolds its group, and opens its conversation page. The overview saves
  * the selection when it goes, so Back returns to the row. Filters that hide
  * the row leave the selection alone.
@@ -1525,7 +1516,7 @@ function selectClosedIn(state: State, groups: RowGroup[]): void {
     g.rows.some(
       (r) =>
         r.target.id === found.target.id &&
-        r.agent.herdr.workspace_id === found.workspace.id,
+        r.agent.record.workspaceId === found.workspace.id,
     ),
   );
   if (group) select(`group ${group.key}`, true);
@@ -1659,7 +1650,7 @@ function withWorkspace(
 ): void {
   const row = selectedAgent() ?? selectedWorkspaceHeader();
   const all = row ? (targets.get(row.target.id)?.info.workspaces ?? []) : [];
-  const workspace = all.find((w) => w.id === row?.agent.herdr.workspace_id);
+  const workspace = all.find((w) => w.id === row?.agent.record.workspaceId);
   if (row && workspace) action(row.target.id, workspace, all);
   else echo("Select an agent or a workspace header first");
 }
@@ -1677,14 +1668,14 @@ function setSelectedStatus(status: ManualStatus | "silenced"): void {
   const workspace = selectedWorkspaceHeader();
   if (agent) {
     setStatus(
-      agentUrl(agent.target.id, agent.agent.herdr.pane_id, "status"),
+      agentUrl(agent.target.id, agent.agent.record.id, "status"),
       status,
     );
   } else if (workspace) {
     setStatus(
       workspaceStatusUrl(
         workspace.target.id,
-        workspace.agent.herdr.workspace_id,
+        workspace.agent.record.workspaceId,
       ),
       status,
     );
@@ -1745,7 +1736,7 @@ function stepPanel(how: "next-agent" | "previous-agent"): void {
     echo(how === "next-agent" ? "No next agent" : "No previous agent");
   else {
     select(to, true);
-    withAgent((r) => openPanel(r.target.id, r.agent.herdr.pane_id));
+    withAgent((r) => openPanel(r.target.id, r.agent.record.id));
   }
 }
 
@@ -1761,20 +1752,17 @@ function jump(): void {
       ? []
       : [{ key: `group ${group.key}`, label: group.label, group: null }]),
     ...group.rows.map((row) => {
-      const { herdr, summary } = row.agent;
+      const { record, summary } = row.agent;
       const where = [
         STATUS[row.status].label,
         row.target.label,
         row.workspaceLabel,
         row.agent.tabLabel,
-        herdr.pane_id,
+        record.id,
       ];
       return {
         key: agentKey(row),
-        label:
-          summary?.summary.work ||
-          herdr.terminal_title_stripped ||
-          herdr.pane_id,
+        label: summary?.summary.work || record.title || record.id,
         detail: where.filter(Boolean).join(" · "),
         group: group.key,
       };
@@ -1831,24 +1819,16 @@ const RUN: Run<typeof OVERVIEW> = {
 
   open: () => {
     if (selectedItem()?.header) foldGroup();
-    else withAgent((r) => openPanel(r.target.id, r.agent.herdr.pane_id));
+    else withAgent((r) => openPanel(r.target.id, r.agent.record.id));
   },
-  // A runner's agent has no terminal to focus: its conversation page takes
-  // Focus's place.
-  focus: () =>
-    withAgent((r) =>
-      r.agent.terminal
-        ? focusAgent(r.target.id, r.agent.herdr.pane_id)
-        : location.assign(conversationUrl(r)),
-    ),
   refresh: (force) => {
     const agent = selectedAgent();
     const workspace = selectedWorkspaceHeader();
     if (agent) {
-      const pane_id = agent.agent.herdr.pane_id;
+      const pane_id = agent.agent.record.id;
       refresh({ scope: "agent", machine: agent.target.id, pane_id }, force);
     } else if (workspace) {
-      const workspace_id = workspace.agent.herdr.workspace_id;
+      const workspace_id = workspace.agent.record.workspaceId;
       refresh(
         { scope: "workspace", machine: workspace.target.id, workspace_id },
         force,
@@ -1862,14 +1842,14 @@ const RUN: Run<typeof OVERVIEW> = {
   "status-done": () => setSelectedStatus("done"),
   "status-silenced": () => setSelectedStatus("silenced"),
   "mark-unread": () =>
-    withAgent((r) => markUnread(r.target.id, r.agent.herdr.pane_id)),
+    withAgent((r) => markUnread(r.target.id, r.agent.record.id)),
   "edit-labels": () => {
     const agent = selectedAgent();
     const row = agent ?? selectedWorkspaceHeader();
     if (!row) return echo("Select an agent or a workspace header first");
     const inWorkspace = (r: Row) =>
       r.target.id === row.target.id &&
-      r.agent.herdr.workspace_id === row.agent.herdr.workspace_id;
+      r.agent.record.workspaceId === row.agent.record.workspaceId;
     editLabels(
       row,
       agent ? null : listedRows.filter(inWorkspace),
@@ -1884,25 +1864,25 @@ const RUN: Run<typeof OVERVIEW> = {
   "new-workspace": () => askNewWorkspace(),
   close: () =>
     withAgent((r) =>
-      askClose(r.target.id, r.agent.herdr.pane_id, "close", r.target.label),
+      askClose(r.target.id, r.agent.record.id, "close", r.target.label),
     ),
   // The panel's agent while the focus is in the panel, else the selected one.
   stop: () => {
     if (byId("panel").contains(document.activeElement)) agentPanel.stop();
-    else withAgent((r) => stopAgent(r.target.id, r.agent.herdr.pane_id));
+    else withAgent((r) => stopAgent(r.target.id, r.agent.record.id));
   },
   fork: () =>
     withAgent((r) =>
       askFork(
         r.target.id,
-        r.agent.herdr,
+        r.agent.record,
         r.agent.tabLabel,
         `In workspace "${r.workspaceLabel}" on ${r.target.label}.`,
       ),
     ),
   resume: () =>
     withAgent((r) =>
-      resumeCommand(r.target.id, r.agent.herdr.pane_id, r.agent.herdr.agent),
+      resumeCommand(r.target.id, r.agent.record.id, r.agent.record.harness),
     ),
   restart: () => withAgent((r) => restartAgent(r.target.id, r.agent)),
   "rename-agent": () => withAgent((r) => renameAgent(r.target.id, r.agent)),
@@ -1916,25 +1896,20 @@ const RUN: Run<typeof OVERVIEW> = {
   "close-and-cleanup": () =>
     withAgent((r) =>
       r.agent.cleanup
-        ? cancelCleanup(r.target.id, r.agent.herdr.pane_id)
-        : askClose(
-            r.target.id,
-            r.agent.herdr.pane_id,
-            "cleanup",
-            r.target.label,
-          ),
+        ? cancelCleanup(r.target.id, r.agent.record.id)
+        : askClose(r.target.id, r.agent.record.id, "cleanup", r.target.label),
     ),
   "copy-pane": () =>
-    withAgent((r) => copy(r.agent.herdr.pane_id, copyButtonOf("copy-pane"))),
+    withAgent((r) => copy(r.agent.record.id, copyButtonOf("copy-pane"))),
   "copy-session": () =>
     withAgent((r) => {
-      const session = r.agent.herdr.agent_session;
+      const session = r.agent.record.conversation;
       if (session) copy(session.value, copyButtonOf("copy-session"));
       else echo("This agent has no session");
     }),
   "copy-folder": () =>
     withAgent((r) => {
-      const { cwd } = r.agent.herdr;
+      const { cwd } = r.agent.record;
       if (cwd) copy(cwd, copyButtonOf("copy-folder"));
       else echo("Herdr names no working directory for this agent");
     }),
@@ -1942,14 +1917,14 @@ const RUN: Run<typeof OVERVIEW> = {
     withAgent((r) => {
       const summary = r.agent.summary?.summary;
       const files = view.openFiles ? (summary?.files ?? []) : [];
-      const cwd = view.openFiles ? r.agent.herdr.cwd : null;
+      const cwd = view.openFiles ? r.agent.record.cwd : null;
       openLinks(summary?.links ?? [], files, cwd, r.target.label);
     }),
   conversation: () => withAgent((r) => location.assign(conversationUrl(r))),
   narrow: () => {
     const row = selectedAgent() ?? selectedWorkspaceHeader();
     if (!row) return echo("Select an agent or a workspace header first");
-    view.workspace = `${row.target.label}:${row.agent.herdr.workspace_id}`;
+    view.workspace = `${row.target.label}:${row.agent.record.workspaceId}`;
     render();
   },
   widen: () => {
@@ -1997,7 +1972,7 @@ const RUN: Run<typeof OVERVIEW> = {
   "answer-question": () => agentPanel.answerQuestion(),
   newline: () => agentPanel.newline(),
   ...agentPanel.immediateSend,
-  // C-g leaves the keys field of the answer view, as cancel does elsewhere.
+  // C-g opens the prompt in the editor, or cancels as elsewhere.
   edit: () => {
     if (!agentPanel.edit()) cancel();
   },

@@ -12,10 +12,17 @@
 
 import type { Item } from "./entries.ts";
 
+/** A question that an agent waits on. */
 /**
- * A question that an agent waits on: a choice question from its transcript,
- * or a dialog on its screen (DIALOG in src/server/answer.ts).
+ * The answer to one question: the indexes of the picked options, from 0,
+ * and the free text of "Other", or "". A single-select question takes one
+ * of the two, a multi-select question any of its options and the text.
  */
+export interface Answer {
+  picks: number[];
+  text: string;
+}
+
 export interface PendingQuestion {
   /** The agent whose dialog asks. */
   agent: "claude" | "codex" | "pi";

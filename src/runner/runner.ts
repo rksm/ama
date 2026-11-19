@@ -14,9 +14,9 @@ import {
   fieldError,
   offersChat,
   type Question,
+  type Answer as QuestionAnswer,
 } from "../conversation/question.ts";
 import { runningCode } from "../live/code.ts";
-import type { Answer as QuestionAnswer } from "../server/answer.ts";
 import type {
   Adapter,
   AdapterEvent,

@@ -1,10 +1,10 @@
 // The Fork dialog of the overview and the conversation page. A fork starts
-// a second agent from a copy of the agent's conversation, in a new tab of
-// its workspace (src/server/fork.ts). The dialog asks for the tab's name,
-// and the page then opens the new agent's conversation page. This module
+// a second agent from a copy of the agent's conversation, in its workspace
+// (forkRunner in src/server/resume.ts). The dialog asks for the new agent's
+// name, and the page then opens the new agent's conversation page. This module
 // adds the dialog to the page, so no page holds its markup.
 
-import type { HerdrAgent } from "../herdr/client.ts";
+import type { RecordView } from "../server/records.ts";
 import { agentUrl, postJson } from "./agent-panel.ts";
 import { echo } from "./keyboard.ts";
 
@@ -35,19 +35,19 @@ let forking: { machine: string; pane: string } | null = null;
  * Opens the Fork dialog for the agent, or says why it has nothing to fork.
  * `machine` is the machine's ID or label, and `tab` the name of the agent's
  * tab. The field holds that name with " fork", selected, so typing
- * replaces it. An empty name leaves Herdr's own.
+ * replaces it.
  */
 export function askFork(
   machine: string,
-  herdr: HerdrAgent,
+  record: RecordView,
   tab: string | null,
   where: string,
 ): void {
-  if (!herdr.agent_session) {
-    echo("Herdr knows no session of this agent to fork");
+  if (!record.conversation) {
+    echo("This agent has no conversation to fork yet");
     return;
   }
-  forking = { machine, pane: herdr.pane_id };
+  forking = { machine, pane: record.id };
   (forkDialog.querySelector("#fork-where") as HTMLElement).textContent = where;
   tabField.value = tab ? `${tab} fork` : "";
   forkDialog.showModal();

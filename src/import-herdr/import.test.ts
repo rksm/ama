@@ -13,14 +13,15 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { LayoutSnapshot, Target } from "../herdr/client.ts";
 import { FAKE_HARNESS } from "../runner/fake.ts";
 import { fakeTools } from "../runner/fixtures/tools.ts";
 import { agentDir, type Env, sessionPaths } from "../runner/paths.ts";
 import { readRecord, readWorkspaces, writeRecord } from "../runner/record.ts";
 import { startRunner } from "../runner/runner.ts";
 import { loadClosed } from "../server/closed.ts";
+import type { Target } from "../server/machine.ts";
 import { loadSaved } from "../server/saved.ts";
+import type { LayoutSnapshot } from "./herdr.ts";
 import {
   agentId,
   copySaved,

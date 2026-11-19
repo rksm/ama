@@ -19,23 +19,20 @@
 // adapters").
 
 import {
-  type AgentSession,
   CONFIG_VARIABLES,
+  type ConversationRef,
   configFolder,
   runScript,
   type Ssh,
-} from "../conversation/read.ts";
-import {
-  errorMessage,
-  type HerdrAgent,
   shellQuote,
-  type Target,
-} from "../herdr/client.ts";
+} from "../conversation/read.ts";
 import { CODEX_COMMANDS } from "../runner/codex.ts";
 import type { ProfileConfig } from "../runner/profiles.ts";
 import type { Harness } from "../runner/record.ts";
 import { findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
+import { errorMessage, type Target } from "./machine.ts";
+import type { RecordView } from "./records.ts";
 import { currentProfile } from "./start.ts";
 import type { Store } from "./state.ts";
 
@@ -93,8 +90,8 @@ type Probe = (
 export type Program = Exclude<Harness, "fake">;
 
 /** The agent's program, if the server knows how to ask it. */
-export function programOf(agent: HerdrAgent): Harness | null {
-  const program = agent.agent ?? "";
+export function programOf(agent: RecordView): Harness | null {
+  const program = agent.harness ?? "";
   return Object.hasOwn(PROBES, program) ? (program as Harness) : null;
 }
 
@@ -105,12 +102,12 @@ export function programOf(agent: HerdrAgent): Harness | null {
  * program runs by its name, as in a terminal.
  */
 export function programRun(
-  agent: HerdrAgent,
+  agent: RecordView,
   profiles: Record<string, ProfileConfig>,
 ): ProgramRun {
-  const program = agent.agent ?? "";
+  const program = agent.harness ?? "";
   const profile = agent.runner && currentProfile(agent, profiles);
-  const { configDir } = (agent.agent_session ?? {}) as Partial<AgentSession>;
+  const { configDir } = (agent.conversation ?? {}) as Partial<ConversationRef>;
   const variable = CONFIG_VARIABLES[program];
   return {
     command: profile?.command ?? program,
@@ -171,7 +168,7 @@ export async function answerCommands(
   const found = findAgent(path, store, targets);
   if (!found) return errorResponse(404, "no such agent");
   const { target, agent } = found;
-  const program = programOf(agent.herdr);
+  const program = programOf(agent.record);
   if (!program) return Response.json([]);
   // A first answer over SSH can outlast Bun's 10 s limit for a request without traffic.
   server.timeout(req, 0);
@@ -179,11 +176,11 @@ export async function answerCommands(
     const info = await ask(
       program,
       target,
-      agent.herdr.cwd,
-      programRun(agent.herdr, store.getConfig().profiles),
+      agent.record.cwd,
+      programRun(agent.record, store.getConfig().profiles),
     );
     return Response.json(
-      agent.herdr.runner
+      agent.record.runner
         ? info.commands.filter((c) => !c.terminal)
         : info.commands,
     );

@@ -762,7 +762,6 @@ export const OVERVIEW = [
         label: "Open the agent panel, or fold or unfold the group",
         keys: ["C-RET"],
       },
-      { name: "focus", label: "Focus the agent in Herdr", keys: ["f"] },
       {
         name: "refresh",
         label: "Refresh the agent's or the workspace's summary",
@@ -790,7 +789,7 @@ export const OVERVIEW = [
       },
       {
         name: "mark-unread",
-        label: "Mark the agent unread in Herdr",
+        label: "Mark the agent unread",
         keys: ["S u"],
       },
       EDIT_LABELS,
@@ -1040,11 +1039,6 @@ export const CONVERSATION = [
     context: "list",
     commands: [
       { name: "show-context", label: "Show context on or off", keys: ["t c"] },
-      {
-        name: "show-terminal",
-        label: "Show terminal on or off",
-        keys: ["t t"],
-      },
     ],
   },
   {
@@ -1054,10 +1048,9 @@ export const CONVERSATION = [
       {
         name: "prompt",
         label:
-          "Go to the prompt box, or to the keys field while the agent is blocked",
+          "Go to the prompt box, or to the question form while the agent is blocked",
         keys: ["RET"],
       },
-      { name: "focus", label: "Focus the agent in Herdr", keys: ["f"] },
       {
         name: "back",
         label:
@@ -1195,7 +1188,7 @@ export const CLOSED = [
     context: "list",
     commands: [
       { name: "refresh", label: "Refresh the agent's summary", keys: ["r"] },
-      { name: "resume", label: "Resume the agent in Herdr", keys: ["R"] },
+      { name: "resume", label: "Resume the agent", keys: ["R"] },
       { name: "copy-resume", label: "Copy the resume command", keys: ["w r"] },
       {
         name: "show-log",

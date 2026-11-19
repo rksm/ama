@@ -15,7 +15,7 @@
 
 import {
   type Agent,
-  type AgentSession,
+  type ConversationRef,
   findSubagent,
   findTranscript,
   piSessionsRoot,
@@ -68,7 +68,7 @@ interface Format {
    * with the lines that print the candidate's own tagged lines. It may
    * print records first.
    */
-  script(session: AgentSession, each: (lines: string) => string): string;
+  script(session: ConversationRef, each: (lines: string) => string): string;
   /** The fields of a found subagent that only the format knows, or null to leave it out. */
   subagent(found: Found, records: unknown[]): FormatFields | null;
 }
@@ -79,7 +79,7 @@ export async function listSubagents(
   ssh: Ssh,
   signal?: AbortSignal,
 ): Promise<Subagent[]> {
-  const session = agent.agent_session;
+  const session = agent.conversation;
   const find = session && findTranscript(session);
   const findChild = session && findSubagent(session);
   const format = session && FORMATS[session.agent];

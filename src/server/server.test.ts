@@ -3,14 +3,15 @@
 
 import { afterEach, expect, test } from "bun:test";
 import type { AgentSummary } from "../ai/summary.ts";
-import type { HerdrAgent, Target } from "../herdr/client.ts";
 import { parseSnippet } from "../view/snippets.ts";
 import type { AgentsJson } from "../view/view.ts";
-import type { ActionClient } from "./actions.ts";
 import { Cleaner } from "./cleanup.ts";
 import { ClosedList } from "./closed.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
 import type { ConversationReader } from "./conversation.ts";
+import { record } from "./fixtures/record.ts";
+import type { MachineClient, Target } from "./machine.ts";
+import { agentOf, type RecordView } from "./records.ts";
 import { type RefreshClient, Refresher } from "./refresh.ts";
 import { serve } from "./server.ts";
 import { Store } from "./state.ts";
@@ -19,20 +20,21 @@ const local: Target = { id: "local", label: "storm", ssh: null };
 const remote: Target = { id: "d8f90e", label: "agent-1", ssh: ["ssh"] };
 const tailnet = { host: "storm.example.ts.net", user: "robert@example.com" };
 
-function agent(pane: string, patch: Partial<HerdrAgent> = {}): HerdrAgent {
+function agent(pane: string, patch: Partial<RecordView> = {}): RecordView {
   return {
-    pane_id: pane,
-    workspace_id: pane.split(":")[0] ?? "w1",
-    tab_id: `${pane.split(":")[0]}:t1`,
-    agent: "claude",
-    agent_status: "idle",
-    agent_session: {
+    id: pane,
+    workspaceId: pane.split(":")[0] ?? "w1",
+    tabId: `${pane.split(":")[0]}:t1`,
+    harness: "claude",
+    status: "idle",
+    conversation: {
       source: "herdr:claude",
       agent: "claude",
       kind: "id",
       value: `session-${pane}`,
     },
-    state_change_seq: 1,
+    seq: 1,
+    runner: agentOf(record({ id: pane })).runner,
     ...patch,
   };
 }
@@ -59,16 +61,16 @@ function setup(waitMs = 5_000) {
   const store = new Store(7, [local, remote]);
   store.applySnapshot("local", {
     workspaces: [
-      { workspace_id: "w1", label: "alpha", number: 1 },
-      { workspace_id: "w2", label: "beta", number: 2 },
+      { id: "w1", label: "alpha", number: 1 },
+      { id: "w2", label: "beta", number: 2 },
     ],
     tabs: [
-      { tab_id: "w1:t1", label: "1" },
-      { tab_id: "w2:t1", label: "1" },
+      { id: "w1:t1", label: "1" },
+      { id: "w2:t1", label: "1" },
     ],
     agents: [
-      agent("w1:p1", { agent_status: "working" }),
-      agent("w2:p1", { agent_status: "blocked", name: "reviewer" }),
+      agent("w1:p1", { status: "working" }),
+      agent("w2:p1", { status: "blocked", name: "reviewer" }),
     ],
   });
   store.setStatus("d8f90e", "offline", "ssh: no route", Date.now() + 60_000);
@@ -80,11 +82,10 @@ function setup(waitMs = 5_000) {
       firstPrompt: null,
       context: null,
     }),
-    readRecent: async () => "",
     summarizeAgent: async (input): Promise<AgentSummary> => {
       await gate.wait();
       return {
-        work: `work of ${input.agent.pane_id}`,
+        work: `work of ${input.agent.id}`,
         status: "done",
         next: "Nothing.",
         links: [],
@@ -101,24 +102,30 @@ function setup(waitMs = 5_000) {
     save: () => {},
   });
   const saves = { count: 0 };
-  /** What the answer route sent to Herdr. */
-  const sent: unknown[][] = [];
-  const actions: Partial<ActionClient> = {
-    async sendKeys(target, pane, keys) {
-      sent.push(["keys", target.id, pane, keys]);
+  /** The requests that the agent routes sent to the runners. */
+  const sent: unknown[] = [];
+  const machine: MachineClient = {
+    async call(_id, request) {
+      sent.push(request);
+      return { ok: true };
     },
-    async pasteText(target, pane, text) {
-      sent.push(["paste", target.id, pane, text]);
+    async run() {
+      return "";
     },
+    stop() {},
   };
+  const machines = new Map([
+    ["local", machine],
+    ["d8f90e", machine],
+  ]);
   const server = serve({
     port: 0,
     tailnet,
     store,
     refresher,
     targets: [local, remote],
-    actions: actions as ActionClient,
-    cleaner: new Cleaner(store, {} as ActionClient),
+    machines,
+    cleaner: new Cleaner(store),
     conversations: {} as ConversationReader,
     save: () => saves.count++,
     closed: new ClosedList([]),
@@ -327,69 +334,6 @@ test("every route with data refuses another Host", async () => {
   }
 });
 
-/** Blocks agent w2:p1 on a question with options Echo and Reverse. */
-function ask(store: Store): void {
-  const blocked = store.agent("local", "w2:p1")?.herdr;
-  if (!blocked) throw new Error("no agent w2:p1");
-  store.setQuestion("local", blocked, {
-    agent: "claude",
-    callId: "toolu_ask",
-    tool: "AskUserQuestion",
-    questions: [
-      {
-        id: "Echo or reverse?",
-        header: "Mode",
-        question: "Echo or reverse?",
-        options: [
-          { label: "Echo", description: "", preview: "" },
-          { label: "Reverse", description: "", preview: "" },
-        ],
-        multiSelect: false,
-        other: true,
-      },
-    ],
-  });
-}
-
-test("POST answer sends the keys of the agent's dialog, one step at a time", async () => {
-  const { post, sent, store } = setup();
-  ask(store);
-  const answer = (answers: object[]) =>
-    post("/api/agents/local/w2:p1/answer", { callId: "toolu_ask", answers });
-  expect((await answer([{ picks: [1], text: "" }])).status).toBe(200);
-  expect(sent).toEqual([["keys", "local", "w2:p1", ["2"]]]);
-  sent.length = 0;
-  expect((await answer([{ picks: [], text: "Both" }])).status).toBe(200);
-  expect(sent).toEqual([
-    ["keys", "local", "w2:p1", ["3"]],
-    ["paste", "local", "w2:p1", "Both"],
-    ["keys", "local", "w2:p1", ["enter"]],
-  ]);
-});
-
-test("POST answer refuses a bad body with 400, and a question that the agent no longer waits on with 409", async () => {
-  const { post, sent, store } = setup();
-  ask(store);
-  const url = "/api/agents/local/w2:p1/answer";
-  for (const body of [
-    {},
-    { callId: 1, answers: [] },
-    { callId: "toolu_ask" },
-    { callId: "toolu_ask", answers: [{ picks: [2], text: "" }] },
-    { callId: "toolu_ask", answers: [{ picks: [0], text: "Both" }] },
-  ]) {
-    expect([body, (await post(url, body)).status]).toEqual([body, 400]);
-  }
-  const answers = [{ picks: [0], text: "" }];
-  expect((await post(url, { callId: "toolu_old", answers })).status).toBe(409);
-  // w1:p1 works, so it waits on no question.
-  const working = "/api/agents/local/w1:p1/answer";
-  expect((await post(working, { callId: "toolu_ask", answers })).status).toBe(
-    409,
-  );
-  expect(sent).toEqual([]);
-});
-
 test("POST prompt takes images of several MB, and only from the dashboard's own page", async () => {
   const { base, post, sent } = setup();
   const url = "/api/agents/local/w1:p1/prompt";
@@ -492,9 +436,9 @@ test("POST a workspace's status silences all its agents, only status=silenced li
 test("POST labels adds and removes labels of an agent and a workspace, and the filter reads them", async () => {
   const { store, get, post, saves } = setup();
   store.applyAgents("local", [
-    agent("w1:p1", { agent_status: "working" }),
+    agent("w1:p1", { status: "working" }),
     agent("w1:p2"),
-    agent("w2:p1", { agent_status: "blocked" }),
+    agent("w2:p1", { status: "blocked" }),
   ]);
   const labels = async (query = "") =>
     Object.fromEntries(
@@ -546,7 +490,7 @@ test("POST labels adds and removes labels of an agent and a workspace, and the f
     ]);
   }
   expect(store.saved().labels).toEqual({
-    "local session session-w1:p1": ["herdr"],
+    "local w1:p1": ["herdr"],
   });
 });
 
@@ -560,13 +504,13 @@ test("POST labels/rename and labels/remove change a label everywhere", async () 
   });
   expect(await renamed.json()).toEqual({ changed: 2 });
   expect(store.saved().labels).toEqual({
-    "local session session-w1:p1": ["herdr", "urgent"],
+    "local w1:p1": ["herdr", "urgent"],
     "local workspace w2": ["urgent"],
   });
   const removed = await post("/api/labels/remove", { label: "urgent" });
   expect(await removed.json()).toEqual({ changed: 2 });
   expect(store.saved().labels).toEqual({
-    "local session session-w1:p1": ["herdr"],
+    "local w1:p1": ["herdr"],
   });
   for (const [path, body, status] of [
     ["/api/labels/rename", { from: "herdr" }, 400],

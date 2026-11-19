@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { AgentSummary } from "../ai/summary.ts";
 import type { TaskStatus } from "../conversation/tasks.ts";
-import type { HerdrAgent } from "../herdr/client.ts";
+import type { RecordView } from "../server/records.ts";
 import type { AgentView, State, TargetView } from "../server/state.ts";
 import {
   buildView,
@@ -29,17 +29,17 @@ const HOUR = 3_600_000;
 
 function agent(
   pane: string,
-  patch: Partial<HerdrAgent> = {},
+  patch: Partial<RecordView> = {},
   extra: Partial<AgentView> = {},
 ): AgentView {
   return {
-    herdr: {
-      pane_id: pane,
-      workspace_id: pane.split(":")[0] ?? "w1",
-      tab_id: `${pane}-tab`,
-      agent: "claude",
-      agent_status: "idle",
-      state_change_seq: 1,
+    record: {
+      id: pane,
+      workspaceId: pane.split(":")[0] ?? "w1",
+      tabId: `${pane}-tab`,
+      harness: "claude",
+      status: "idle",
+      seq: 1,
       ...patch,
     },
     tabLabel: null,
@@ -57,7 +57,6 @@ function agent(
     tasks: null,
     cleanup: null,
     restart: null,
-    terminal: true,
     outdated: false,
     progress: null,
     error: null,
@@ -117,7 +116,7 @@ function state(): State {
     autoSummaries: false,
     targets: [
       target("local", "storm", [
-        agent("w1:p1", { agent_status: "working" }, { order: 1 }),
+        agent("w1:p1", { status: "working" }, { order: 1 }),
         agent(
           "w1:p2",
           {},
@@ -130,7 +129,7 @@ function state(): State {
         ),
         agent(
           "w2:p1",
-          { name: "reviewer", agent_status: "done" },
+          { name: "reviewer", status: "done" },
           {
             order: 0,
             summary: summary("needs_you", "Review the PR"),
@@ -147,14 +146,14 @@ function state(): State {
 
 const ids = (filters: Partial<Filters>) =>
   buildView(state(), { ...DEFAULT_FILTERS, ...filters }, NOW).shown.map(
-    (r) => `${r.target.label}:${r.agent.herdr.pane_id}`,
+    (r) => `${r.target.label}:${r.agent.record.id}`,
   );
 
 test("Herdr's blocked and working win over the AI status", () => {
-  expect(statusOf(agent("w1:p1", { agent_status: "blocked" }))).toBe("blocked");
+  expect(statusOf(agent("w1:p1", { status: "blocked" }))).toBe("blocked");
   expect(
     statusOf(
-      agent("w1:p1", { agent_status: "working" }, { summary: summary("done") }),
+      agent("w1:p1", { status: "working" }, { summary: summary("done") }),
     ),
   ).toBe("working");
   expect(statusOf(agent("w1:p1", {}, { summary: summary("done") }))).toBe(
@@ -168,7 +167,7 @@ test("a status set by hand wins over Herdr and the AI", () => {
     statusOf(
       agent(
         "w1:p1",
-        { agent_status: "blocked" },
+        { status: "blocked" },
         { summary: summary("needs_you"), manualStatus: "done" },
       ),
     ),
@@ -183,7 +182,7 @@ test("a silence wins over every status, and only status=silenced shows the agent
     statusOf(
       agent(
         "w1:p1",
-        { agent_status: "blocked" },
+        { status: "blocked" },
         { manualStatus: "done", silenced: true },
       ),
     ),
@@ -204,7 +203,7 @@ test("a silence wins over every status, and only status=silenced shows the agent
       s,
       parseFilters(new URLSearchParams(query)).filters,
       NOW,
-    ).shown.map((r) => r.agent.herdr.pane_id);
+    ).shown.map((r) => r.agent.record.id);
   expect(panes("")).toEqual(["w1:p2"]);
   expect(panes("show=all")).toEqual(["w1:p2"]);
   expect(panes("status=silenced")).toEqual(["w1:p1"]);
@@ -278,11 +277,11 @@ test("the sort by workspace activity keeps Herdr's order in a workspace", () => 
   ).toEqual(["agent-1:w1:p1", "storm:w2:p1", "storm:w1:p2"]);
   const s = state();
   // storm's w1:p2 is now its workspace's newest agent, but Herdr lists it after w1:p1.
-  const p2 = s.targets[0]?.agents.find((a) => a.herdr.pane_id === "w1:p2");
+  const p2 = s.targets[0]?.agents.find((a) => a.record.id === "w1:p2");
   if (p2) p2.lastActivity = NOW - HOUR / 2;
   const sorted = (filters: Partial<Filters>) =>
     buildView(s, { ...DEFAULT_FILTERS, ...filters }, NOW).shown.map(
-      (r) => `${r.target.label}:${r.agent.herdr.pane_id}`,
+      (r) => `${r.target.label}:${r.agent.record.id}`,
     );
   expect(sorted({ sort: "workspace-activity" })).toEqual([
     "storm:w1:p1",
@@ -553,7 +552,7 @@ test("the JSON carries the session reference without its source", () => {
     value: "0fb2158a-c705-4a0c-847a-16a289c3f979",
   };
   const s = state();
-  s.targets[0]?.agents.splice(0, 1, agent("w1:p1", { agent_session: session }));
+  s.targets[0]?.agents.splice(0, 1, agent("w1:p1", { conversation: session }));
   const json = viewJson(s, DEFAULT_FILTERS, NOW);
   const agents = json.groups.flatMap((g) => g.agents);
   expect(agents.find((a) => a.id === "storm:w1:p1")?.session).toEqual({
@@ -600,7 +599,7 @@ test("rows with equal keys come out in the same order from any input order", () 
     const s = state();
     s.targets = [target("local", "storm", list)];
     return buildView(s, { ...DEFAULT_FILTERS, sort }, NOW).shown.map(
-      (r) => r.agent.herdr.pane_id,
+      (r) => r.agent.record.id,
     );
   };
   for (const sort of [
@@ -681,28 +680,26 @@ function labeled(): State {
   storm.workspaces = [ws("w1", "alpha", ["herdr"]), ws("w2", "beta")];
   for (const a of storm.agents) {
     // A rule's label counts like the agent's own.
-    if (a.herdr.pane_id === "w1:p1") a.ruleLabels = ["urgent"];
-    if (a.herdr.pane_id === "w2:p1") a.labels = ["urgent"];
+    if (a.record.id === "w1:p1") a.ruleLabels = ["urgent"];
+    if (a.record.id === "w2:p1") a.labels = ["urgent"];
   }
   return s;
 }
 
 const panes = (s: State, query: string) =>
   buildView(s, parseFilters(new URLSearchParams(query)).filters, NOW)
-    .shown.map((row) => `${row.target.label}:${row.agent.herdr.pane_id}`)
+    .shown.map((row) => `${row.target.label}:${row.agent.record.id}`)
     .sort();
 
 test("an agent has its own labels and its workspace's, and the filter wants all of its labels", () => {
   const s = labeled();
   const view = buildView(s, DEFAULT_FILTERS, NOW);
-  expect(view.rows.map((row) => [row.agent.herdr.pane_id, row.labels])).toEqual(
-    [
-      ["w1:p1", ["herdr", "urgent"]],
-      ["w1:p2", ["herdr"]],
-      ["w2:p1", ["urgent"]],
-      ["w1:p1", []],
-    ],
-  );
+  expect(view.rows.map((row) => [row.agent.record.id, row.labels])).toEqual([
+    ["w1:p1", ["herdr", "urgent"]],
+    ["w1:p2", ["herdr"]],
+    ["w2:p1", ["urgent"]],
+    ["w1:p1", []],
+  ]);
   expect(panes(s, "label=herdr")).toEqual(["storm:w1:p1", "storm:w1:p2"]);
   expect(panes(s, "label=urgent,herdr")).toEqual(["storm:w1:p1"]);
   expect(panes(s, "label=none")).toEqual(["agent-1:w1:p1"]);
@@ -745,7 +742,7 @@ test("a workspace shows the labels that all its listed agents have", () => {
     "agent-1:w1": [],
   });
   // Every agent of w1 has "urgent" now, so the workspace shows it too.
-  const second = s.targets[0]?.agents.find((a) => a.herdr.pane_id === "w1:p2");
+  const second = s.targets[0]?.agents.find((a) => a.record.id === "w1:p2");
   if (second) second.labels = ["urgent"];
   expect(shows(s)["storm:w1"]).toEqual(["herdr", "urgent"]);
   // The filters do not change it: only one of w1's agents shows here.

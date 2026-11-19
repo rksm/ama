@@ -14,6 +14,7 @@ import {
   beforeEach,
   expect,
   setDefaultTimeout,
+  test,
 } from "bun:test";
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -38,9 +39,7 @@ import {
   until,
   untilClipboard,
 } from "./browser.ts";
-import { fakeConfigProfile, fakeSession } from "./fake-session.ts";
-import { waitFor } from "./session.ts";
-import { test } from "./skipped.ts";
+import { fakeConfigProfile, fakeSession, waitFor } from "./fake-session.ts";
 
 // The session's temp dir holds the dashboard's state and Chrome's profile.
 const session = fakeSession("keys");
@@ -1213,38 +1212,6 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   await control(false);
 });
 
-test("RET in the keys field sends the keys of a blocked agent, C-g there closes the panel, and a focused panel button keeps RET", async () => {
-  await select(agentKey(pane.blocked));
-  await press("C-RET");
-  expect(
-    await js<boolean>(
-      `document.activeElement.matches("#panel .keys-form input")`,
-    ),
-  ).toBe(true);
-  await type("y");
-  await press("RET");
-  await waitFor(
-    async () => (await text("#panel .sent-notice")) === "Sent y.",
-    "Sent y.",
-    3_000,
-  );
-  expect(await text(RESULT)).toBe("");
-  await waitFor(
-    async () => (await text("#panel .sent-notice")) === "",
-    "the sent notice to clear",
-    4_000,
-  );
-  // The answer view has no prompt to edit, so C-g cancels, as elsewhere.
-  await press("C-g");
-  expect(await isOpen("panel")).toBe(false);
-
-  await press("C-RET");
-  await js(`document.getElementById("panel-close").focus()`);
-  // RET presses the button, which closes the panel.
-  expect(await prevented("RET")).toBe(false);
-  expect(await isOpen("panel")).toBe(false);
-});
-
 test("C-g opens the prompt in the editor, and the box takes the edited text", async () => {
   const box = `document.querySelector("${PROMPT}")`;
   await select(agentKey(pane.idle));
@@ -1345,10 +1312,10 @@ test("A starts an agent in a new workspace after the row's workspace, with the n
   expect(created?.label).toBe("api");
   // The workspace has the labels.
   expect(created?.labels).toEqual(["docs", "urgent"]);
-  const started = agents.find((a) => a.herdr.workspace_id === created?.id);
-  expect([started?.herdr.name, started?.herdr.cwd]).toEqual(["cxp", folder]);
+  const started = agents.find((a) => a.record.workspaceId === created?.id);
+  expect([started?.record.name, started?.record.cwd]).toEqual(["cxp", folder]);
   // The other checks expect the four agents.
-  await session.ama(["agent", "close", started?.herdr.pane_id ?? ""]);
+  await session.ama(["agent", "close", started?.record.id ?? ""]);
 });
 
 test("The Start dialog's folder field lists the folders under the home folder that it matches", async () => {
@@ -1418,13 +1385,13 @@ test("config.yaml's default-agent puts its button first in the Start dialog, so 
     await press("RET");
     const startedOne = async () =>
       (await targetState()).agents.find(
-        (a) => !Object.values(pane).includes(a.herdr.pane_id),
+        (a) => !Object.values(pane).includes(a.record.id),
       );
     await waitFor(async () => !!(await startedOne()), "codex in the new tab");
     const started = await startedOne();
-    expect(started?.herdr.runner?.profile).toBe("codex");
+    expect(started?.record.runner?.profile).toBe("codex");
     // The other checks expect the four agents.
-    await session.ama(["agent", "close", started?.herdr.pane_id ?? ""]);
+    await session.ama(["agent", "close", started?.record.id ?? ""]);
   } finally {
     await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
     // The start opened the new agent's conversation page.
@@ -1491,9 +1458,9 @@ test("a and a workspace header's + button start an agent in a new tab, in the fo
     "the new agent's row, selected",
   );
   const shown = (await targetState()).agents.find(
-    (a) => a.herdr.pane_id === started,
-  )?.herdr;
-  expect([shown?.workspace_id, shown?.name, shown?.cwd]).toEqual([
+    (a) => a.record.id === started,
+  )?.record;
+  expect([shown?.workspaceId, shown?.name, shown?.cwd]).toEqual([
     frontend,
     "review",
     folder,

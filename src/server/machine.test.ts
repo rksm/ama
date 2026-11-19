@@ -8,7 +8,6 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Target } from "../herdr/client.ts";
 import { agentDir, sessionPaths, socketFile } from "../runner/paths.ts";
 import {
   type AgentRecord,
@@ -22,6 +21,7 @@ import {
   connectMachine,
   type MachineClient,
   type MachineEvent,
+  type Target,
   Unreachable,
 } from "./machine.ts";
 import { resumeAfterBoot } from "./reboot.ts";

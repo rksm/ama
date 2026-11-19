@@ -128,11 +128,8 @@ function openDashboard() {
         firstPrompt: null,
         context: null,
       }),
-      readRecent: async () => {
-        throw new Error("a runner's agent has no pane");
-      },
       async classifyCleanup({ agent }) {
-        cleanupChecks.push(agent.pane_id);
+        cleanupChecks.push(agent.id);
         return "CLEANUP_DONE";
       },
     },
@@ -157,8 +154,8 @@ async function get<T>(path: string): Promise<T> {
 const agents = async () =>
   (await get<State>("api/state")).targets[0]?.agents ?? [];
 const agentView = async (id: string) =>
-  (await agents()).find((a) => a.herdr.pane_id === id);
-const status = async (id: string) => (await agentView(id))?.herdr.agent_status;
+  (await agents()).find((a) => a.record.id === id);
+const status = async (id: string) => (await agentView(id))?.record.status;
 
 async function post(path: string, body: unknown): Promise<Response> {
   if (!dashboard) throw new Error("no dashboard");
@@ -220,8 +217,8 @@ profiles:
 
   await waitFor(
     async () =>
-      (await agents()).find((a) => a.herdr.pane_id === "blocked")?.herdr
-        .agent_status === "blocked",
+      (await agents()).find((a) => a.record.id === "blocked")?.record.status ===
+      "blocked",
     "the blocked agent",
   );
   const state = await get<State>("api/state");
@@ -233,16 +230,16 @@ profiles:
   ]);
   // The sub-agent stays hidden, and the others come in the workspaces' order.
   expect(
-    target?.agents.map((a) => [a.herdr.pane_id, a.herdr.agent_status, a.order]),
+    target?.agents.map((a) => [a.record.id, a.record.status, a.order]),
   ).toEqual([
     ["unread", "done", 0],
     ["blocked", "blocked", 1],
     ["working", "working", 2],
     ["idle", "idle", 3],
   ]);
-  const blocked = target?.agents[1]?.herdr;
+  const blocked = target?.agents[1]?.record;
   expect(blocked?.runner?.requests).toHaveLength(1);
-  expect(blocked?.agent_session?.agent).toBe("fake");
+  expect(blocked?.conversation?.agent).toBe("fake");
 
   const view = await get<AgentsJson>(
     "api/agents?show=all&sort=herdr&group=none",
@@ -290,7 +287,7 @@ profiles:
   }
   await waitFor(
     async () =>
-      (await agents()).find((a) => a.herdr.pane_id === "working")?.herdr.runner
+      (await agents()).find((a) => a.record.id === "working")?.record.runner
         ?.queue.length === 1,
     "the queued prompt",
   );
@@ -303,7 +300,7 @@ profiles:
   // A closed agent leaves the open agents, and its workspace with it.
   await ama(["agent", "close", "idle"]);
   await waitFor(
-    async () => !(await agents()).some((a) => a.herdr.pane_id === "idle"),
+    async () => !(await agents()).some((a) => a.record.id === "idle"),
     "the closed agent to go",
   );
   const after = (await get<State>("api/state")).targets[0];
@@ -354,10 +351,10 @@ test("the form answers the oldest request, and another dashboard's answer wins",
   await ama(["agent", "prompt", "working", "ask survey"]);
   await waitFor(
     async () =>
-      ((await agentView("working"))?.herdr.runner?.notes.length ?? 0) > 0,
+      ((await agentView("working"))?.record.runner?.notes.length ?? 0) > 0,
     "the note",
   );
-  expect((await agentView("working"))?.herdr.runner?.notes.at(-1)?.text).toBe(
+  expect((await agentView("working"))?.record.runner?.notes.at(-1)?.text).toBe(
     "declined a request of the kind survey, which no form shows",
   );
 }, 60_000);
@@ -567,7 +564,7 @@ test("Resume brings a closed agent back under its ID, with its labels and held p
   const back = await agentView("again");
   expect(back?.labels).toEqual(["keep"]);
   // The old queue does not run: it is held, and Take out moves it.
-  expect(back?.herdr.runner?.queue).toMatchObject([
+  expect(back?.record.runner?.queue).toMatchObject([
     { id: "held1", text: "after the turn", held: true },
   ]);
   // The answer can come while the watch still shows the runner's start.
@@ -575,10 +572,10 @@ test("Resume brings a closed agent back under its ID, with its labels and held p
   expect((await listed()).some((e) => e.name === "agent again")).toBe(false);
 
   // Restart runs the agent with a new runner.
-  const pid = back?.herdr.runner?.run?.pid;
+  const pid = back?.record.runner?.run?.pid;
   expect((await post("api/agents/box/again/restart", {})).status).toBe(200);
   await waitFor(
-    async () => (await agentView("again"))?.herdr.runner?.run?.pid !== pid,
+    async () => (await agentView("again"))?.record.runner?.run?.pid !== pid,
     "the new runner",
   );
   expect((await agentView("again"))?.labels).toEqual(["keep"]);
@@ -591,7 +588,7 @@ test("an open agent gets a new name and workspace through its runner, and a work
     (await post("api/agents/box/again/rename", { name: "renamed one" })).status,
   ).toBe(200);
   await waitFor(
-    async () => (await agentView("again"))?.herdr.name === "renamed one",
+    async () => (await agentView("again"))?.record.name === "renamed one",
     "the new name",
   );
   // The pick lists every workspace of the machine, also one without an open agent.
@@ -603,7 +600,7 @@ test("an open agent gets a new name and workspace through its runner, and a work
     (await post("api/agents/box/again/move", { workspace: "w2" })).status,
   ).toBe(200);
   await waitFor(
-    async () => (await agentView("again"))?.herdr.workspace_id === "w2",
+    async () => (await agentView("again"))?.record.workspaceId === "w2",
     "the move",
   );
   const record = JSON.parse(await ama(["agent", "get", "again"]));
@@ -642,8 +639,8 @@ test("Fork starts a new agent on a copy of the agent's conversation, in its work
   expect(workspace).toBe("w2");
   expect(conversation).toBe(`/agents/box/${pane}`);
   const fork = await agentView(pane);
-  expect(fork?.herdr).toMatchObject({ name: "forked", workspace_id: "w2" });
-  expect(fork?.herdr.runner?.profile).toBe("fake");
+  expect(fork?.record).toMatchObject({ name: "forked", workspaceId: "w2" });
+  expect(fork?.record.runner?.profile).toBe("fake");
   // The start asked for a fork of the agent's conversation, and the fake
   // harness names a new one for it.
   const params = JSON.parse(
@@ -654,16 +651,16 @@ test("Fork starts a new agent on a copy of the agent's conversation, in its work
   );
   expect(params.from).toEqual({
     conversation: expect.objectContaining({
-      value: source?.herdr.agent_session?.value,
+      value: source?.record.conversation?.value,
     }),
     fork: true,
   });
   await waitFor(
-    async () => !!(await agentView(pane))?.herdr.agent_session,
+    async () => !!(await agentView(pane))?.record.conversation,
     "the fork's conversation",
   );
-  expect((await agentView(pane))?.herdr.agent_session?.value).not.toBe(
-    source?.herdr.agent_session?.value,
+  expect((await agentView(pane))?.record.conversation?.value).not.toBe(
+    source?.record.conversation?.value,
   );
 }, 60_000);
 
@@ -774,7 +771,7 @@ test("an older runner's agent shows, offers Restart, and moves to the current co
   // Restart does not need the old runner's requests.
   expect((await post("api/agents/box/old/restart", {})).status).toBe(200);
   await waitFor(
-    async () => (await agentView("old"))?.herdr.runner?.proto === PROTO,
+    async () => (await agentView("old"))?.record.runner?.proto === PROTO,
     "the current runner",
   );
   expect((await agentView("old"))?.restart).toBeNull();

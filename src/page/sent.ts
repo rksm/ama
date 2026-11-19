@@ -6,7 +6,7 @@
 // (stopText).
 
 import type { Entry } from "../conversation/entries.ts";
-import type { AgentStatus } from "../herdr/client.ts";
+import type { AgentStatus } from "../server/records.ts";
 import { FOLDER, splitPlaceholders } from "../view/attachments.ts";
 import type { Prompt } from "./agent-panel.ts";
 

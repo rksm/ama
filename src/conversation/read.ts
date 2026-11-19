@@ -14,7 +14,6 @@ import { MESSAGE_LINES as CODEX_LINES, codexItems } from "./codex.ts";
 import { clip, type Entry, type Item, largeItem } from "./entries.ts";
 import { MESSAGE_LINES as GROK_LINES, grokItems } from "./grok.ts";
 import { activeBranch, piItems } from "./pi.ts";
-import { type PendingQuestion, pendingQuestion } from "./question.ts";
 import {
   type BackgroundTask,
   foldTasks,
@@ -60,13 +59,16 @@ export interface Follower {
  * The field of a Herdr agent entry (`agent.list`) that the readers read, and
  * the ID of one of the agent's subagents to read in place of the agent.
  */
-export type Agent = { agent_session?: AgentSession | null; subagent?: string };
+export type Agent = {
+  conversation?: ConversationRef | null;
+  subagent?: string;
+};
 
 /**
  * The agent's conversation. A runner's agent also names the config folder of
  * its profile, in which the harness keeps its files (configFolder).
  */
-export type AgentSession = {
+export type ConversationRef = {
   agent: string;
   kind: string;
   value: string;
@@ -125,7 +127,7 @@ export async function source(
   signal?: AbortSignal,
 ): Promise<Source | null> {
   const file = transcript(agent);
-  const session = agent.agent_session;
+  const session = agent.conversation;
   if (!file || !session) return null;
   const format = session.agent;
   if (format !== "codex")
@@ -728,29 +730,6 @@ export async function promptsWith(
 }
 
 /**
- * The choice question that the agent waits on, from the end of its
- * transcript, or null. While the agent waits, only bookkeeping lines follow
- * the question's call, so the last LINE_BYTES hold it.
- */
-export async function readQuestion(
-  agent: Agent,
-  ssh: Ssh,
-  signal?: AbortSignal,
-): Promise<PendingQuestion | null> {
-  const file = transcript(agent);
-  const format = agent.agent_session?.agent;
-  if (!file || !format) return null;
-  const text = await runScript(
-    `${file.find}\ntail -c ${LINE_BYTES} "$f"`,
-    ssh,
-    signal,
-  );
-  return text === null
-    ? null
-    : pendingQuestion(format, parseLines(text, format));
-}
-
-/**
  * Claude Code's task list and background tasks (tasks.ts). One grep on the
  * agent's machine finds the lines of the whole transcript that name them,
  * since a task can start long before its last update. It leaves out
@@ -766,7 +745,7 @@ export async function readTasks(
   signal?: AbortSignal,
 ): Promise<Tasks | null> {
   const file = transcript(agent);
-  if (!file || agent.agent_session?.agent !== "claude") return null;
+  if (!file || agent.conversation?.agent !== "claude") return null;
   const patterns = TASK_LINES.map((p) => `-e ${shellQuote(p)}`).join(" ");
   const text = await runScript(
     `${file.find}
@@ -957,8 +936,8 @@ export function follow(
       const last = file.parts.at(-1);
       // Base files no longer grow. Send their remaining bytes, then let tail
       // follow the newest file. Check for rotations on the same machine. A
-      // Claude terminal can attach to a background session and return, which
-      // moves the lookup to another file (claudeAttach).
+      // Claude fork writes its own file at its first prompt, which moves the
+      // lookup from its parent's file to it (claudeFork).
       const watched = last !== undefined || file.format === "claude";
       const liveFile = last ? shellQuote(last.path) : '"$f"';
       const liveFrom = last ? String(last.size + 1) : "$((size + 1))";
@@ -1043,7 +1022,7 @@ ${watch}`;
             }
           : // The other session's file has offsets of its own.
             {
-              reason: "Claude terminal changed sessions",
+              reason: "Claude changed sessions",
               fresh: true,
               restart: true,
             };
@@ -1121,7 +1100,7 @@ export function readsTranscript(agent: Agent): boolean {
 export function transcript(
   agent: Agent,
 ): { find: string; parse: Parse } | null {
-  const session = agent.agent_session;
+  const session = agent.conversation;
   const parse = session && PARSERS[session.agent];
   const find = session && findTranscript(session);
   if (!session || !parse || !find) return null;
@@ -1145,14 +1124,14 @@ export const SUBAGENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
  * dashboard knows. A Grok session is a folder of files: the readers read
  * its updates.jsonl.
  */
-export function findTranscript(session: AgentSession): string | null {
+export function findTranscript(session: ConversationRef): string | null {
   const paths = transcriptPaths(session);
   const { agent, value } = session;
   if (!paths.length) return null;
   if (agent !== "claude") return newest(paths, agent === "codex");
   const folder = configFolder(session);
   const fork = /^[0-9a-f-]{36}$/.test(value) ? claudeFork(value, folder) : "";
-  return `${newest(paths, false, fork)}\n${claudeAttach(folder)}`;
+  return newest(paths, false, fork);
 }
 
 /**
@@ -1160,7 +1139,7 @@ export function findTranscript(session: AgentSession): string | null {
  * None when the session reference fails the check, or when an ID names no
  * place the dashboard knows.
  */
-export function transcriptPaths(session: AgentSession): string[] {
+export function transcriptPaths(session: ConversationRef): string[] {
   // Agents report their own session reference to Herdr, so check it: a path
   // must be an absolute transcript path, and an ID must not leave its folder.
   const { kind, value } = session;
@@ -1200,43 +1179,6 @@ function claudeFork(id: string, folder: string): string {
 }
 
 /**
- * The script lines that move $f to the background session that a Claude
- * terminal shows. Claude's /resume can attach a terminal to a job, a
- * background session such as one that /fork started, and Herdr keeps
- * reporting the terminal's own session. That session then ends with the
- * attach's output, `Opening "<name>", running in the background (<job>)`.
- * The job's state file names the session that the job writes now, which a
- * /clear in the job changes. Claude writes nothing when the terminal
- * returns to its own session, but that session's next user, assistant, or
- * system line ends the attach. Bookkeeping lines do not count. See
- * BRIEF.org, "Agent sessions and transcripts".
- * lessismore: one attach only, not an attach from inside an attached
- * session. Without the job's state file, the lookup stays on the own
- * session, as before. A return shows only at the own session's next line.
- * A stream that reconnects after an attach or a return resumes its old
- * offset in the other file, which the line check refuses unless the offset
- * happens to start a line there. A summary stays until it is outdated,
- * which an attach alone does not make it. Revisit when Robert attaches to
- * a session from inside another, a Claude update moves the job state, or a
- * page or a summary shows the wrong session.
- */
-function claudeAttach(folder: string): string {
-  return `attach_line=$(tail -c ${64 * 1024} "$f" | LC_ALL=C grep -a -E '"type":"(user|assistant|system)"' | tail -n 1)
-case $attach_line in
-  *'"subtype":"local_command"'*)
-    attach_job=$(printf '%s\\n' "$attach_line" | LC_ALL=C sed -n -E 's#.*<local-command-stdout>Opening .*, running in the background \\(([0-9a-f]{8})\\)</local-command-stdout>.*#\\1#p')
-    if [ -n "$attach_job" ]; then
-      attach_session=$(LC_ALL=C grep -o -E '"resumeSessionId": *"[0-9a-f-]{36}"' ${folder}/jobs/"$attach_job"/state.json 2>/dev/null | LC_ALL=C grep -o -E '[0-9a-f-]{36}' | head -n 1)
-      if [ -n "$attach_session" ]; then
-        attach_file=$(ls -t ${folder}/projects/*/"$attach_session".jsonl 2>/dev/null | head -n 1)
-        [ -z "$attach_file" ] || [ ! -r "$attach_file" ] || f=$attach_file
-      fi
-    fi
-    ;;
-esac`;
-}
-
-/**
  * The script lines that set $f to the transcript of the agent's subagent
  * whose ID is in $id, or exit with 1 when the agent has no such subagent,
  * and with 3 when the user cannot read it. They run after the agent's own
@@ -1245,7 +1187,7 @@ esac`;
  * and Pi by the parent that the file's first line names. Null for a format
  * without subagents. See BRIEF.org, "Agent conversation page", Subagents.
  */
-export function findSubagent(session: AgentSession): string | null {
+export function findSubagent(session: ConversationRef): string | null {
   // The JSON of a field in the child's first line that names the parent.
   const names = (key: string) =>
     shellQuote(`"${key}":${JSON.stringify(session.value)}`);
@@ -1355,7 +1297,7 @@ base=\${base:-0}`;
  * whose ID is the shell word `id`, in its config folder. None for a format
  * without IDs.
  */
-function idPaths(session: AgentSession, id: string): string[] {
+function idPaths(session: ConversationRef, id: string): string[] {
   const folder = configFolder(session);
   switch (session.agent) {
     case "claude":

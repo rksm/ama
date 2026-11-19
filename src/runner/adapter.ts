@@ -6,7 +6,7 @@
 // A switch to another conversation stops the adapter and starts a new one,
 // so no adapter has a call of its own for it.
 
-import type { Answer } from "../server/answer.ts";
+import type { Answer } from "../conversation/question.ts";
 import type {
   Activity,
   Conversation,

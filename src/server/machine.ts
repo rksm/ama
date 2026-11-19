@@ -9,11 +9,79 @@
 // So a call that finds a runner's socket refusing starts a new watch, whose
 // snapshot shows that runner's agent as closed at once.
 
-import type { Target } from "../herdr/client.ts";
+import { mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { lines } from "../runner/lines.ts";
 import { PROTO } from "../runner/record.ts";
 import { SELF } from "../runner/units.ts";
 import type { WatchLine } from "../runner/watch.ts";
+
+/** A machine and the way to reach it. */
+export interface Target {
+  /** "local", or the label of a machine of config.yaml. */
+  id: string;
+  label: string;
+  /** The session that the dashboard follows there. */
+  session?: string;
+  /** For another machine, the SSH command prefix that runs a command there. Null for this machine. */
+  ssh: string[] | null;
+}
+
+/**
+ * The SSH command prefix for another machine. The machine client, the AI
+ * module, and `ama agent --machine` run their remote commands through it.
+ *
+ * BatchMode keeps SSH from ever prompting. Connection sharing lets every
+ * request reuse one login. The keepalive ends a watch when the machine
+ * goes away, so the dashboard notices and connects again.
+ */
+export function sshPrefix(sshTarget: string): string[] {
+  // A target that starts with "-" would turn into an SSH option.
+  if (!sshTarget || sshTarget.startsWith("-"))
+    throw new Error(`invalid SSH target: ${JSON.stringify(sshTarget)}`);
+  return [
+    "ssh",
+    "-T",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=10",
+    "-o",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=4",
+    "-o",
+    "ControlMaster=auto",
+    "-o",
+    `ControlPath=${controlDir()}/%C`,
+    "-o",
+    "ControlPersist=600",
+    sshTarget,
+  ];
+}
+
+/** Another machine's SSH target, which sshPrefix puts last. Null for this machine. */
+export function sshTarget(target: Target): string | null {
+  return target.ssh?.at(-1) ?? null;
+}
+
+/**
+ * Our own directory for SSH control sockets, so the dashboard never shares a
+ * master with Robert's SSH setup.
+ *
+ * macOS allows socket paths of at most 104 bytes, and SSH first binds the
+ * socket under a name 17 bytes longer than ControlPath. macOS has no
+ * XDG_RUNTIME_DIR, and its $TMPDIR is too long for that, so the sockets go
+ * into ~/.ssh there.
+ */
+function controlDir(): string {
+  const dir = process.env.XDG_RUNTIME_DIR
+    ? join(process.env.XDG_RUNTIME_DIR, "ama-ssh")
+    : join(homedir(), ".ssh", "ama");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
+}
 
 /** What the client reports of a machine, in order. */
 export type MachineEvent =
@@ -131,7 +199,7 @@ export function connectMachine(
         stderr: "pipe",
       });
     } catch (err) {
-      return { reason: message(err), online: false };
+      return { reason: errorMessage(err), online: false };
     }
     watch = child;
     const stderr = new Response(child.stderr).text();
@@ -149,7 +217,7 @@ export function connectMachine(
       }
     } catch (err) {
       child.kill();
-      return { reason: message(err), online };
+      return { reason: errorMessage(err), online };
     } finally {
       watch = null;
     }
@@ -280,6 +348,6 @@ function callerEnv(): Record<string, string> {
   ) as Record<string, string>;
 }
 
-export function message(err: unknown): string {
+export function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }

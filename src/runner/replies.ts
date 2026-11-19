@@ -23,10 +23,7 @@ export async function newestReplies(
   record: AgentRecord,
   turns: number,
 ): Promise<string | null> {
-  const items = await summaryItems(
-    { agent_session: record.conversation },
-    null,
-  );
+  const items = await summaryItems({ conversation: record.conversation }, null);
   if (!items) return null;
   // The entries that a rewind dropped are no longer part of the conversation.
   const ranges = rewindRanges(items.recent);

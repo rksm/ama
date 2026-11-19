@@ -268,33 +268,6 @@ test("the completion section sets the switches and the numbers", () => {
   );
 });
 
-test("focus-hook names a command as a list of words, and [] names none", () => {
-  expect(DEFAULT_CONFIG.focusHook).toEqual([]);
-  expect(
-    parseConfig("focus-hook: [herdr-raise-terminal, -v]\n").focusHook,
-  ).toEqual(["herdr-raise-terminal", "-v"]);
-  expect(parseConfig("focus-hook: []\n").focusHook).toEqual([]);
-  for (const bad of ["herdr-raise-terminal", "[1]", '[""]'])
-    expect(() => parseConfig(`focus-hook: ${bad}\n`)).toThrow(
-      "focus-hook must be a command as a list of words",
-    );
-});
-
-test("agent-commands sets the line that starts each agent, and a missing agent keeps its default", () => {
-  expect(parseConfig("agent-commands:\n  claude: cl\n").agentCommands).toEqual({
-    claude: "cl",
-    codex: "codex",
-    pi: "pi",
-  });
-  expect(() => parseConfig("agent-commands:\n  grok: grok\n")).toThrow(
-    'unknown agent "agent-commands.grok": the agents are claude, codex, pi',
-  );
-  for (const bad of ['""', "[cl]", '"cl\\nrm -rf ~"'])
-    expect(() => parseConfig(`agent-commands:\n  claude: ${bad}\n`)).toThrow(
-      "agent-commands.claude must be one command line",
-    );
-});
-
 test("default-agent names the profile that RET starts, and agent-models each new agent's model and effort", () => {
   expect(DEFAULT_CONFIG.defaultAgent).toBe("claude");
   expect(parseConfig("default-agent: codex\n").defaultAgent).toBe("codex");
@@ -381,7 +354,7 @@ test("a bad keys section is refused with each problem", () => {
     "    teleport: [j]",
     "    next-row: n",
     "    help: [?]",
-    "    focus: [S-f, Ctrl-x]",
+    "    edit-labels: [S-f, Ctrl-x]",
     "    refresh: [n]",
     "    palette: [x]",
     "  closed:",
@@ -406,7 +379,7 @@ test("a bad keys section is refused with each problem", () => {
     "keys.overview.next-row must be a list of keys",
     // YAML reads an unquoted ? as a map.
     "keys.overview.help must be a list of keys",
-    'keys.overview.focus: no keydown is named "S-f", "Ctrl-x"',
+    'keys.overview.edit-labels: no keydown is named "S-f", "Ctrl-x"',
     'keys.overview: "n" is bound twice, to next-row and refresh',
     'keys.overview: "x" (palette) applies in text fields',
     'keys.closed: "g" is bound twice, to reload and overview',

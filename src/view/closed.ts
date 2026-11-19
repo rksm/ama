@@ -111,8 +111,7 @@ export interface ClosedAgentJson {
   resume: string | null;
   /**
    * POST /api/closed/<id>/resume can start the agent again: a runner's
-   * agent, one of a harness that a runner continues, or config.yaml's
-   * agent-commands names its program.
+   * agent, or one of a harness that a runner continues.
    */
   resumable: boolean;
   /** The path of the end of the runner's log, for a runner's agent. */

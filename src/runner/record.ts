@@ -9,7 +9,6 @@
 import { open, readdir, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import type { PendingQuestion } from "../conversation/question.ts";
-import type { AgentSession } from "../herdr/client.ts";
 import type { HarnessRequest } from "./adapter.ts";
 
 /** The version of the record's format and of the runner's requests. */
@@ -92,12 +91,20 @@ export interface Workspace extends WorkspaceRef {
   order: number;
 }
 
+/** The harness's conversation: the harness's own ID of it, or the path of its file. */
+export interface ConversationRef {
+  source: string;
+  agent: string;
+  kind: "id" | "path";
+  value: string;
+}
+
 /**
- * The harness's conversation, in the shape of Herdr's agent_session, so that
- * the transcript readers take it as it is, with the harness's config folder,
+ * The harness's conversation, in the shape that the transcript readers
+ * take as it is, with the harness's config folder,
  * in which they look for the transcript.
  */
-export interface Conversation extends AgentSession {
+export interface Conversation extends ConversationRef {
   configDir: string;
   /**
    * A Claude rewind that no turn followed yet: the prompt that it went back

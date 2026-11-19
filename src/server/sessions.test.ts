@@ -9,15 +9,14 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { HerdrAgent, Target } from "../herdr/client.ts";
-import type { ActionClient } from "./actions.ts";
+import type { Target } from "./machine.ts";
+import type { RecordView } from "./records.ts";
 import {
   answerSessions,
   claudeProject,
   claudeSessions,
   codexSessions,
   listSessions,
-  resumeSession,
   type Session,
   type SessionLister,
 } from "./sessions.ts";
@@ -178,93 +177,36 @@ test("Codex's threads become sessions, without subagents' threads", () => {
 // The routes
 
 const local: Target = { id: "local", label: "storm", ssh: null };
-const FAST = { poll: 1, settle: 1, done: 50 };
 
-/** The screens of the live tests in docs/rewind.org. */
-const screen = (name: string) =>
-  readFileSync(
-    join(import.meta.dir, "fixtures/screens", `${name}.ansi`),
-    "utf8",
-  );
-const CLAUDE_BOX = screen("claude-box-cleared");
-const CODEX_BOX = screen("codex-box-cleared");
-const CLAUDE_TYPED = screen("claude-box-typed");
-
-/**
- * Agents in workspace w1 of this machine, in /work/app. Each read of a pane
- * gives the next of `screens`, and then the last one. The fake Herdr lists
- * the resumed session once the server reported it, or for a Claude agent,
- * once the /resume reached it, as Claude's hook does, unless `hook` is off.
- */
+/** Agents in workspace w1 of this machine, in /work/app. */
 function setup(
-  agents: Partial<HerdrAgent>[],
-  screens: string[] = [],
+  agents: Partial<RecordView>[],
   sessions: Session[] = [
     { id: A, title: "Older", prompt: "Older work", updatedAt: 1 },
     { id: B, title: null, prompt: "Newer work", updatedAt: 2 },
   ],
-  hook = true,
 ) {
-  const herdr: HerdrAgent[] = agents.map((patch, i) => ({
-    pane_id: `w1:p${i + 1}`,
-    workspace_id: "w1",
-    tab_id: "w1:t1",
-    agent: "claude",
-    agent_status: "idle",
-    state_change_seq: 1,
+  const record: RecordView[] = agents.map((patch, i) => ({
+    id: `w1:p${i + 1}`,
+    workspaceId: "w1",
+    tabId: "w1:t1",
+    harness: "claude",
+    status: "idle",
+    seq: 1,
     cwd: "/work/app",
     ...patch,
-  })) as HerdrAgent[];
+  })) as RecordView[];
   const store = new Store(7, [local]);
   store.applySnapshot("local", {
-    workspaces: [{ workspace_id: "w1", label: "alpha", number: 1 }],
-    tabs: [{ tab_id: "w1:t1", label: "1" }],
-    agents: herdr,
+    workspaces: [{ id: "w1", label: "alpha", number: 1 }],
+    tabs: [{ id: "w1:t1", label: "1" }],
+    agents: record,
   });
   const listed: string[] = [];
   const list: SessionLister = async (program, target, cwd) => {
     listed.push(`${target.id} ${program} ${cwd}`);
     return sessions;
   };
-  const calls: string[] = [];
-  /** The session that the fake Herdr reports next, by pane. */
-  const next = new Map<string, string>();
-  let read = 0;
-  const client = {
-    async readPane(_target: Target, pane: string) {
-      calls.push(`${pane} read`);
-      return screens[Math.min(read++, screens.length - 1)] ?? "";
-    },
-    async promptAgent(_target: Target, pane: string, text: string) {
-      calls.push(`${pane} ${text}`);
-      const agent = herdr.find((a) => a.pane_id === pane);
-      // Claude's hook reports the resumed session; Codex's does not.
-      if (hook && agent?.agent === "claude")
-        next.set(pane, text.replace("/resume ", ""));
-    },
-    async reportSession(
-      _target: Target,
-      pane: string,
-      agent: string,
-      session: string,
-    ) {
-      calls.push(`${pane} report ${agent} ${session}`);
-      next.set(pane, session);
-    },
-    async snapshot() {
-      return {
-        agents: herdr.map((a) => {
-          const value = next.get(a.pane_id);
-          return value
-            ? {
-                ...a,
-                agent_session: { agent: a.agent, kind: "id", value },
-              }
-            : a;
-        }),
-      };
-    },
-  } as unknown as ActionClient;
   const server = { timeout() {} };
   const get = (pane: string) =>
     answerSessions(
@@ -275,25 +217,11 @@ function setup(
       [local],
       list,
     );
-  const post = (pane: string, body: object) =>
-    resumeSession(
-      new Request("http://127.0.0.1/", {
-        method: "POST",
-        body: JSON.stringify(body),
-      }),
-      server,
-      { machine: "storm", pane },
-      store,
-      [local],
-      client,
-      list,
-      FAST,
-    );
-  return { get, post, listed, calls };
+  return { get, listed };
 }
 
-const session = (value: string): Partial<HerdrAgent> => ({
-  agent_session: { agent: "claude", kind: "id", value, source: "herdr:claude" },
+const session = (value: string): Partial<RecordView> => ({
+  conversation: { agent: "claude", kind: "id", value, source: "herdr:claude" },
 });
 
 test("GET sessions leaves out the agent's own session and marks one that another agent runs", async () => {
@@ -316,81 +244,8 @@ test("GET sessions leaves out the agent's own session and marks one that another
 });
 
 test("Only Claude and Codex agents resume sessions", async () => {
-  const { get, post, listed } = setup([{ agent: "pi" }]);
+  const { get, listed } = setup([{ harness: "pi" }]);
   expect((await get("w1:p1")).status).toBe(409);
-  expect((await post("w1:p1", { session: A })).status).toBe(409);
   expect((await get("w1:p9")).status).toBe(404);
   expect(listed).toEqual([]);
-});
-
-test("A Claude resume types /resume and answers once Herdr reports the session", async () => {
-  const { post, calls } = setup([session(B)], [CLAUDE_BOX]);
-  const res = await post("w1:p1", { session: A });
-  expect(res.status).toBe(200);
-  expect(await res.json()).toEqual({ session: A });
-  expect(calls).toEqual(["w1:p1 read", `w1:p1 /resume ${A}`]);
-});
-
-test("A Codex resume reports the session to Herdr once Codex shows its box", async () => {
-  const thread = "01a1c520-8191-7aa0-a046-6a4794955ac8";
-  const { post, calls } = setup(
-    [{ agent: "codex" }],
-    [CODEX_BOX],
-    [{ id: thread, title: null, prompt: null, updatedAt: 1 }],
-  );
-  const res = await post("w1:p1", { session: thread });
-  expect(res.status).toBe(200);
-  expect(calls).toEqual([
-    "w1:p1 read",
-    `w1:p1 /resume ${thread}`,
-    "w1:p1 read",
-    `w1:p1 report codex ${thread}`,
-  ]);
-});
-
-test("A Codex resume that finds no chat reports nothing", async () => {
-  const thread = "01a1c520-8191-7aa0-a046-6a4794955ac8";
-  const { post, calls } = setup(
-    [{ agent: "codex" }],
-    [CODEX_BOX, `■ No saved chat found matching '${thread}'.\n${CODEX_BOX}`],
-    [{ id: thread, title: null, prompt: null, updatedAt: 1 }],
-  );
-  const res = await post("w1:p1", { session: thread });
-  expect(res.status).toBe(409);
-  expect((await res.json()).error).toContain("no saved chat");
-  expect(calls.some((c) => c.includes("report"))).toBe(false);
-});
-
-test("A note from an earlier Codex resume does not fail the next one", async () => {
-  const thread = "01a1c520-8191-7aa0-a046-6a4794955ac8";
-  const old = `■ No saved chat found matching 'typo'.\n${CODEX_BOX}`;
-  const { post, calls } = setup(
-    [{ agent: "codex" }],
-    [old],
-    [{ id: thread, title: null, prompt: null, updatedAt: 1 }],
-  );
-  expect((await post("w1:p1", { session: thread })).status).toBe(200);
-  expect(calls).toContain(`w1:p1 report codex ${thread}`);
-});
-
-test("A resume needs an idle agent, a listed session, and an empty prompt box", async () => {
-  const { post, calls } = setup(
-    [{ agent_status: "working" }, session(A), {}],
-    [CLAUDE_TYPED],
-  );
-  expect((await post("w1:p1", { session: A })).status).toBe(409);
-  expect((await post("w1:p2", { session: A })).status).toBe(409);
-  expect((await post("w1:p3", { session: C })).status).toBe(400);
-  expect((await post("w1:p3", { session: "a b" })).status).toBe(400);
-  const held = await post("w1:p3", { session: A });
-  expect(held.status).toBe(409);
-  expect((await held.json()).error).toContain("holds text");
-  expect(calls).toEqual(["w1:p3 read"]);
-});
-
-test("A resume that Herdr never reports answers 409", async () => {
-  const { post } = setup([{}], [CLAUDE_BOX], undefined, false);
-  const res = await post("w1:p1", { session: B });
-  expect(res.status).toBe(409);
-  expect((await res.json()).error).toContain("check the terminal");
 });

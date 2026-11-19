@@ -9,7 +9,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { errorMessage } from "../herdr/client.ts";
 import {
   parseSnippet,
   type Snippet,
@@ -18,6 +17,7 @@ import {
 } from "../view/snippets.ts";
 import { errorResponse } from "./checks.ts";
 import { openInEditor } from "./edit.ts";
+import { errorMessage } from "./machine.ts";
 
 /** The folder's snippets, by name, and the problem of each file that was skipped, as a sentence without its period. */
 export interface Snippets {

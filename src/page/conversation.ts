@@ -129,7 +129,6 @@ import {
   showSavedTheme,
 } from "./start.ts";
 import { subagentRows } from "./subagents.ts";
-import { terminalBlock } from "./terminal.ts";
 
 refuseFrame();
 showSavedTheme();
@@ -193,7 +192,7 @@ let local: {
  * own rewind once the transcript's entries alone drop the picked prompt.
  */
 function settleLocal(): void {
-  const kept = agentMessage?.agent?.herdr.runner?.rewind;
+  const kept = agentMessage?.agent?.record.runner?.rewind;
   const prompt = [...entries.values()].find(
     (e) => e.kind === "prompt" && e.id === kept,
   );
@@ -227,7 +226,7 @@ let gone = false;
 let closeTaken = false;
 /** Herdr's state of the agent, or null before the page knows the agent and after it is gone. */
 const herdrStatus = () =>
-  gone ? null : (agentMessage?.agent?.herdr.agent_status ?? null);
+  gone ? null : (agentMessage?.agent?.record.status ?? null);
 let connected = true;
 /** A read error shows until the stream opens again. */
 let readFailed = false;
@@ -279,7 +278,6 @@ function receive(message: LiveMessage): void {
     pinned = true;
     root.scrollTop = root.scrollHeight;
     watchTop();
-    updateTerminal();
     // On a live agent's page, a page can hold calls that started subagents.
     // An empty page, as of an agent that has written no transcript yet,
     // comes again on each reconnect and has no subagents.
@@ -305,7 +303,6 @@ function receive(message: LiveMessage): void {
     }
     renderHeader();
     renderTasks();
-    updateTerminal();
     renderPanel();
     const shown = local;
     settleLocal();
@@ -324,20 +321,16 @@ function add(entry: Entry): void {
 }
 
 // ---------------------------------------------------------------------------
-// Unread in Herdr
+// Unread
 //
-// Robert reads the agent here, as he would in a Herdr tab on screen. So the
-// page marks an unread agent read when it opens, when Robert comes back to
-// its tab or clicks or types on it, and when a turn ends while the page is
-// in front. Each time the page must be visible. A turn that ends needs the
-// window's focus too: Robert may work in the terminal next to the page, and
-// the mark would move Herdr's view under him. Opening the page does not wait
-// for the focus: Firefox may focus a new page a moment after its first agent
-// message, without a focus event, and the agent then stayed unread.
-//
-// Herdr marks an agent read only when it focuses it, so the server focuses
-// the agent without the focus hook: Herdr's view moves to the agent, and the
-// terminal stays where it is.
+// Robert reads the agent here. So the page marks an unread agent read when
+// it opens, when Robert comes back to its tab or clicks or types on it, and
+// when a turn ends while the page is in front. Each time the page must be
+// visible. A turn that ends needs the window's focus too: Robert may work in
+// another window next to the page. Opening the page does not wait for the
+// focus: Firefox may focus a new page a moment after its first agent
+// message, without a focus event, and the agent then stayed unread. The
+// runner's read names the turns that the page showed.
 
 /** The server works on a mark. A second request would only focus again. */
 let marking = false;
@@ -352,7 +345,7 @@ async function markRead(needsFocus: boolean): Promise<void> {
   marking = true;
   // A runner's agent takes the turns that the page shows, so the mark never
   // covers a turn that ended after them.
-  const runner = agent.herdr.runner;
+  const runner = agent.record.runner;
   const error = await act(
     machine,
     pane,
@@ -425,7 +418,7 @@ function renderHeader(): void {
         workspace: agentMessage?.workspace ?? null,
         tab: agentMessage?.tab ?? null,
         pane,
-        name: agent?.herdr.name ?? null,
+        name: agent?.record.name ?? null,
         work: agent?.summary?.summary.work ?? null,
         next: agent?.summary?.summary.next ?? null,
       };
@@ -455,12 +448,12 @@ function renderHeader(): void {
     const status = statusOf(agent);
     state.push(el("span", `badge s-${status}`, STATUS[status].label));
     const unread = isUnread(agent);
-    const herdr = tag(
-      herdrLabel(agent.herdr.agent_status),
+    const stateTag = tag(
+      herdrLabel(agent.record.status),
       unread ? UNREAD_TITLE : "Herdr state",
     );
-    herdr.classList.toggle("unread", unread);
-    state.push(herdr);
+    stateTag.classList.toggle("unread", unread);
+    state.push(stateTag);
     if (agent.cleanup) {
       const { error } = agent.cleanup;
       const title = error
@@ -510,7 +503,7 @@ function renderHeader(): void {
     ? `<p class="work">${markdown.inline(shown.work)}</p>${shown.next ? `<p class="next">${markdown.inline(shown.next)}</p>` : ""}`
     : "";
 
-  const working = !gone && agent?.herdr.agent_status === "working";
+  const working = !gone && agent?.record.status === "working";
   const end = byId("end");
   end.textContent = gone
     ? "This agent is gone. The page keeps what it loaded."
@@ -697,33 +690,6 @@ setInterval(() => {
     }
   }
 }, OUTPUT_POLL_MS);
-
-// The pane's text, for agents without a transcript and behind the "Show
-// terminal" switch. See terminal.ts.
-const terminal = terminalBlock(
-  byId("terminal"),
-  byId<HTMLInputElement>("show-terminal"),
-  async (source) =>
-    (await getJson<{ text: string }>(api(`screen?source=${source}`))).text,
-);
-
-function updateTerminal(): void {
-  terminal.update({
-    transcript,
-    status: herdrStatus(),
-    remote: agentMessage?.remote ?? false,
-    pane: hasTerminal(),
-  });
-  // The label sets its own display, which would beat the hidden attribute.
-  // A read-only page has no switch (see openReadOnly).
-  const label = document.getElementById("show-terminal")?.closest("label");
-  if (label) label.style.display = hasTerminal() ? "" : "none";
-}
-
-/** The agent runs in a terminal of Herdr, as far as the page knows. A runner's agent does not. */
-function hasTerminal(): boolean {
-  return agentMessage?.agent?.terminal !== false;
-}
 
 // ---------------------------------------------------------------------------
 // Rendering the entries
@@ -1272,14 +1238,7 @@ function renderTop(): void {
   // list: the line at the end says so.
   if (transcript === undefined) top.replaceChildren(gone ? "" : "Loading…");
   else if (!transcript) {
-    top.replaceChildren(
-      // The dashboard does not read this agent's transcript, so the
-      // terminal block below shows the pane's recent lines. A closed agent
-      // and a subagent have no pane.
-      readOnly || !hasTerminal()
-        ? "No transcript to show."
-        : "No transcript to show. Below are the pane's recent lines.",
-    );
+    top.replaceChildren("No transcript to show.");
   } else if (before === null) {
     top.replaceChildren("The start of the conversation.");
   } else if (gone) {
@@ -1439,9 +1398,8 @@ function renderPanel(): void {
   agentPanel.update(
     status,
     agent?.question ?? null,
-    agent?.herdr.agent,
-    agent?.herdr.runner?.queue ?? [],
-    agent?.terminal ?? true,
+    agent?.record.harness,
+    agent?.record.runner?.queue ?? [],
   );
   document.body.toggleAttribute("data-rewind", canRewind());
   if (status !== null && focusPanel) {
@@ -1819,7 +1777,7 @@ const IN_EDITOR =
 function editRefusal(entry: { at: number; text: string }): string | null {
   const { at } = entry;
   if (readOnly) return "This conversation is read-only";
-  const program = agentMessage?.agent?.herdr.agent ?? "";
+  const program = agentMessage?.agent?.record.harness ?? "";
   if (gone || herdrStatus() === null)
     return "Only a live agent's conversation can change";
   if (!EDITS.includes(program))
@@ -2014,7 +1972,7 @@ async function editInEditor(editor: NonNullable<typeof blockEditor>) {
 function agentCwd(): string | null {
   return closedEntry
     ? closedEntry.cwd
-    : (agentMessage?.agent?.herdr.cwd ?? null);
+    : (agentMessage?.agent?.record.cwd ?? null);
 }
 
 /** Copies a short value, such as the pane ID, and names it in the echo area. */
@@ -2041,7 +1999,7 @@ async function copyCode(button: HTMLElement): Promise<void> {
 function copyFolder(): void {
   const cwd = agentCwd();
   if (cwd) void copyValue(cwd, "working directory");
-  else echo("Herdr names no working directory for this agent");
+  else echo("This agent names no working directory");
 }
 
 function selectedBlock(): HTMLElement | null {
@@ -2125,7 +2083,7 @@ async function pickLabels(): Promise<void> {
   const { rows } = buildView(state, DEFAULT_FILTERS, Date.now());
   const target = findMachine(state.targets, machine);
   const row = rows.find(
-    (r) => r.target.id === target?.id && r.agent.herdr.pane_id === pane,
+    (r) => r.target.id === target?.id && r.agent.record.id === pane,
   );
   if (!row) return echo("The agent is gone");
   editLabels(
@@ -2223,7 +2181,7 @@ const REWINDS = ["claude", "codex", "pi", "fake"];
 
 /** Whether the page offers Rewind: on a live agent's page, for Claude, Codex, and Pi. */
 function canRewind(): boolean {
-  const program = agentMessage?.agent?.herdr.agent ?? "";
+  const program = agentMessage?.agent?.record.harness ?? "";
   return !readOnly && herdrStatus() !== null && REWINDS.includes(program);
 }
 
@@ -2253,7 +2211,7 @@ function askRewind(at: number) {
   byId("rewind-prompt").textContent = `"${firstLine(prompt.text)}"${time}`;
   byId("rewind-drops").textContent =
     `The agent forgets this prompt and everything after it: ${countLabel(drops)}. The prompt goes back into the prompt box, so you can change it and send it again.`;
-  const claude = agentMessage?.agent?.herdr.agent === "claude";
+  const claude = agentMessage?.agent?.record.harness === "claude";
   byId("rewind-files").hidden = !claude;
   byId("rewind-files-note").hidden = claude;
   // Back to keeping the files.
@@ -2365,7 +2323,7 @@ function closeAgent(mode: CloseMode): void {
  */
 function leaveWhenClosed(): void {
   if (!closeTaken || !gone) return;
-  const workspace = `${machine}:${agentMessage?.agent?.herdr.workspace_id ?? ""}`;
+  const workspace = `${machine}:${agentMessage?.agent?.record.workspaceId ?? ""}`;
   location.replace(`/#${new URLSearchParams({ workspace })}`);
 }
 
@@ -2507,7 +2465,7 @@ const RUN: Run<typeof CONVERSATION> = {
   "copy-session": () => {
     const session = closedEntry
       ? closedEntry.session
-      : agentMessage?.agent?.herdr.agent_session;
+      : agentMessage?.agent?.record.conversation;
     if (session) void copyValue(session.value, "session ID");
     else echo("This agent has no session");
   },
@@ -2515,24 +2473,9 @@ const RUN: Run<typeof CONVERSATION> = {
   "view-block": () => void viewBlock(),
 
   "show-context": () => showContext.click(),
-  "show-terminal": () => {
-    // A read-only page removes the switch (see openReadOnly).
-    if (closedId !== null) echo("A closed agent has no terminal");
-    else if (subagentId !== null) echo("A subagent has no terminal");
-    else if (!hasTerminal()) echo("A runner's agent has no terminal");
-    else byId("show-terminal").click();
-  },
 
   // A closed or gone agent and a subagent have no panel, so RET does nothing there.
   prompt: () => agentPanel.focus(),
-  // As the overview's f does. A success leaves the notice alone.
-  focus: async () => {
-    if (closedId !== null) return echo("A closed agent has no pane");
-    if (!hasTerminal())
-      return echo("A runner's agent has no terminal to focus");
-    const error = await act(machine, pane, "focus");
-    if (error) notice(`Focus failed: ${error}`);
-  },
   back: () => location.assign(byId<HTMLAnchorElement>("back").href),
   "recently-closed": () => location.assign("/closed"),
   // Opening the list loads it again. An open list keeps all keys, so this
@@ -2567,7 +2510,7 @@ const RUN: Run<typeof CONVERSATION> = {
     const agent = gone ? null : agentMessage?.agent;
     if (readOnly || !agent)
       echo("Only a live agent's page resumes a conversation");
-    else resumeCommand(machine, pane, agent.herdr.agent);
+    else resumeCommand(machine, pane, agent.record.harness);
   },
   fork: () => {
     const message = gone ? null : agentMessage;
@@ -2576,7 +2519,7 @@ const RUN: Run<typeof CONVERSATION> = {
     else
       askFork(
         machine,
-        message.agent.herdr,
+        message.agent.record,
         message.tab,
         `In workspace "${message.workspace}" on ${message.machine}.`,
       );
@@ -2599,7 +2542,7 @@ const RUN: Run<typeof CONVERSATION> = {
   // else on the prompt box.
   newline: () => (focusedEditor()?.text ?? agentPanel).newline(),
   ...agentPanel.immediateSend,
-  // C-g leaves the keys field of the answer view, as cancel does elsewhere.
+  // C-g opens the prompt in the editor, or cancels as elsewhere.
   edit: () => {
     const editor = focusedEditor();
     if (editor) void editInEditor(editor);
@@ -2685,9 +2628,6 @@ if (subagentId !== null) void loadSubagents();
  * page shows no entries.
  */
 async function openReadOnly(): Promise<void> {
-  // Neither has a pane to show. The switch's label sets its own display,
-  // which would beat the hidden attribute.
-  byId("show-terminal").closest("label")?.remove();
   const back = byId<HTMLAnchorElement>("back");
   if (closedId === null) {
     back.href = agentPage();

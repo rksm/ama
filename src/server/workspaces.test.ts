@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
-import type { Target } from "../herdr/client.ts";
-import type { MachineClient } from "./machine.ts";
+import type { MachineClient, Target } from "./machine.ts";
 import { workspaceRoute } from "./workspaces.ts";
 
 const local: Target = { id: "local", label: "box", ssh: null, session: "s1" };

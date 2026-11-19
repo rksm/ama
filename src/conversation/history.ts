@@ -26,7 +26,7 @@ import type { Item } from "./entries.ts";
 import { grokItems } from "./grok.ts";
 import { piItems } from "./pi.ts";
 import {
-  type AgentSession,
+  type ConversationRef,
   LINE_BYTES,
   runScript,
   type Ssh,
@@ -46,7 +46,7 @@ export interface PastPrompt {
 
 /** A runner's agent: its conversation, with its config folder, and its working folder. */
 export interface RunnerConversation {
-  agent_session?: AgentSession | null;
+  conversation?: ConversationRef | null;
   cwd?: string;
 }
 
@@ -74,7 +74,7 @@ const RUNNER_PROMPTS: Record<
  */
 function runnerScript(runners: RunnerConversation[]): string {
   return runners
-    .flatMap(({ agent_session: session }, i) => {
+    .flatMap(({ conversation: session }, i) => {
       const prompts = session && RUNNER_PROMPTS[session.agent];
       const paths = prompts ? transcriptPaths(session) : [];
       if (!prompts || !paths.length) return [];
@@ -232,7 +232,7 @@ function parseHistory(
       }
     } else if (path.startsWith("runner ")) {
       const runner = runners[Number(path.slice("runner ".length))];
-      const harness = runner?.agent_session?.agent ?? "";
+      const harness = runner?.conversation?.agent ?? "";
       const prompts = RUNNER_PROMPTS[harness];
       if (!prompts) continue;
       for (const line of lines)

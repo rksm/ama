@@ -28,7 +28,7 @@ export function badge(status: Status): string {
 
 /** The tooltip of Herdr's state "unread" on the overview and the conversation page. */
 export const UNREAD_TITLE =
-  "Herdr state: the agent finished a turn that nobody has read since. Its conversation page and Focus mark it read.";
+  "Herdr state: the agent finished a turn that nobody has read since. Its conversation page marks it read.";
 
 /** The tooltip of a pending close-and-cleanup's tag, on the overview and the conversation page. */
 export const CLEANUP_TITLE = "The agent closes once its cleanup is done";
@@ -41,7 +41,7 @@ export function cleanupLabel(cleanup: Cleanup): string {
 /** The tag of the agent's Herdr state. An unread agent's tag stands out. */
 export function herdrTag(agent: AgentView): string {
   const unread = isUnread(agent);
-  return `<span class="tag${unread ? " unread" : ""}" title="${unread ? UNREAD_TITLE : "Herdr state"}">${esc(herdrLabel(agent.herdr.agent_status))}</span>`;
+  return `<span class="tag${unread ? " unread" : ""}" title="${unread ? UNREAD_TITLE : "Herdr state"}">${esc(herdrLabel(agent.record.status))}</span>`;
 }
 
 /** The mark next to a status that Robert set by hand. */
@@ -75,7 +75,6 @@ export function noteHtml(
 // Line icons drawn in the text color, so they follow the theme. style.css sizes and strokes them.
 export const ICONS = {
   refresh: `<path d="M20 12a8 8 0 1 1-2.34-5.66L20 9"/><path d="M20 4v5h-5"/>`,
-  focus: `<circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>`,
   prompt: `<path d="M4 5h16v11H9l-5 4z"/>`,
   close: `<path d="M6 6l12 12M18 6 6 18"/>`,
   // Ends a process, unlike the X, which only hides something.

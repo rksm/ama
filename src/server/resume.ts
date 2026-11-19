@@ -17,14 +17,14 @@
 // the agent's workspace, with its profile, model, and effort.
 
 import { basename } from "node:path";
-import type { HerdrAgent, Target } from "../herdr/client.ts";
 import { newId } from "../runner/paths.ts";
 import { type AgentRecord, HARNESSES } from "../runner/record.ts";
 import { findFolder } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
 import type { ClosedEntry } from "./closed.ts";
 import type { ConversationReader } from "./conversation.ts";
-import { type MachineClient, message } from "./machine.ts";
+import { errorMessage, type MachineClient, type Target } from "./machine.ts";
+import type { RecordView } from "./records.ts";
 import { currentProfile, failedStart, runnerProfile } from "./start.ts";
 import { type Store, summaryKey } from "./state.ts";
 import { machineWorkspaces } from "./workspaces.ts";
@@ -39,13 +39,13 @@ const LISTED_WAIT_MS = 10_000;
  */
 export async function reopenRunner(
   how: "resume" | "restart",
-  agent: HerdrAgent,
+  agent: RecordView,
   target: Target,
   machine: MachineClient,
   store: Store,
   save: () => void,
 ): Promise<Response> {
-  const id = agent.pane_id;
+  const id = agent.id;
   const key = summaryKey(target.id, agent);
   const silence = store.silenceOf(key);
   const name = agent.runner?.profile ?? "";
@@ -80,12 +80,12 @@ export async function continueClosed(
   store: Store,
   reader: Pick<ConversationReader, "readModel">,
 ): Promise<Response> {
-  const { herdr } = entry;
-  const session = herdr.agent_session;
+  const { record } = entry;
+  const session = record.conversation;
   const { profiles } = store.getConfig();
   if (
     !session ||
-    !herdr.cwd ||
+    !record.cwd ||
     !(HARNESSES as readonly string[]).includes(session.agent)
   ) {
     return errorResponse(409, "the dashboard cannot resume this agent");
@@ -100,12 +100,12 @@ export async function continueClosed(
   }
   let cwd: string | null;
   try {
-    cwd = await findFolder(target, herdr.cwd);
+    cwd = await findFolder(target, record.cwd);
   } catch (err) {
-    return errorResponse(502, message(err));
+    return errorResponse(502, errorMessage(err));
   }
   if (cwd === null) {
-    return errorResponse(409, `${target.label} has no folder ${herdr.cwd}`);
+    return errorResponse(409, `${target.label} has no folder ${record.cwd}`);
   }
   const id = newId();
   try {
@@ -115,7 +115,7 @@ export async function continueClosed(
       cwd,
     );
     // config.yaml's agent-models are for new agents only, as for Resume in Herdr.
-    const { model, effort } = await reader.readModel(herdr, target.ssh);
+    const { model, effort } = await reader.readModel(record, target.ssh);
     // Before the start: the watch can list the agent before it answers.
     if (entry.labels.length) store.labelStarted(target.id, id, entry.labels);
     await machine.run(
@@ -148,13 +148,13 @@ export async function continueClosed(
  * yet forks the whole conversation. Revisit when Robert forks such an agent.
  */
 export async function forkRunner(
-  agent: HerdrAgent,
+  agent: RecordView,
   name: string | null,
   target: Target,
   machine: MachineClient,
   store: Store,
 ): Promise<Response> {
-  const conversation = agent.agent_session?.value;
+  const conversation = agent.conversation?.value;
   if (!conversation || !agent.cwd) {
     return errorResponse(409, "the agent names no conversation to fork yet");
   }
@@ -163,7 +163,7 @@ export async function forkRunner(
   if (!profile) {
     return errorResponse(
       409,
-      `config.yaml no longer names the profile ${profileName} for ${agent.agent}`,
+      `config.yaml no longer names the profile ${profileName} for ${agent.harness}`,
     );
   }
   const id = newId();
@@ -175,7 +175,7 @@ export async function forkRunner(
         id,
         profile: runnerProfile(profileName, profile),
         folder: agent.cwd,
-        workspace: agent.workspace_id,
+        workspace: agent.workspaceId,
         ...(name && { name }),
         fork: conversation,
         ...(model && { model }),
@@ -188,7 +188,7 @@ export async function forkRunner(
   } catch (err) {
     return failedStart(machine, id, err);
   }
-  return started(store, target, agent.workspace_id, id);
+  return started(store, target, agent.workspaceId, id);
 }
 
 /** The ID of the machine's first workspace of the name, or of a new one at the end. */
@@ -229,7 +229,7 @@ async function started(
 }
 
 /** Whether the store lists an agent in the pane within `ms`. */
-export function listed(
+function listed(
   store: Store,
   targetId: string,
   pane: string,

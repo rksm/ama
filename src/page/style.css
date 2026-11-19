@@ -22,7 +22,7 @@
   --done: #2e7d4f;
   --done-bg: #e1f2e7;
   --stale: #8a8880;
-  /* The ANSI colors of pane text (ansi.ts). Red, green, yellow, blue, and
+  /* The ANSI colors of a background task's output (ansi.ts). Red, green, yellow, blue, and
      magenta are the status colors, so they follow the theme already. */
   --ansi-fg: var(--text);
   --ansi-bg: var(--code-bg);
@@ -833,7 +833,7 @@ tr.group .error {
 .agent-panel input {
   flex: 1 1 200px;
 }
-/* The prompt form and the answer view of agent-panel.ts, in the overview's panel and on the conversation page. */
+/* The prompt form and the question form of agent-panel.ts, in the overview's panel and on the conversation page. */
 .agent-panel input,
 #start-dialog input,
 #fork-dialog input {
@@ -1109,7 +1109,7 @@ tr.group .error {
     bottom: 54px;
   }
 }
-/* A stop waits for Herdr's state to change. The button is disabled, but keeps its look. */
+/* A stop waits for the agent's state to change. The button is disabled, but keeps its look. */
 .agent-panel .stop.waiting {
   opacity: 1;
 }
@@ -1125,17 +1125,6 @@ tr.group .error {
 .agent-panel .send.sent {
   background: var(--done);
   border-color: var(--done);
-}
-/* The screen's colors are the ANSI default colors, so inverse text with the default colors lines up with it. */
-.agent-panel .answer-screen {
-  color: var(--ansi-fg);
-  background: var(--ansi-bg);
-  border-radius: 6px;
-  padding: 8px;
-  margin: 0;
-  max-height: 40vh;
-  overflow: auto;
-  font-size: 12px;
 }
 .agent-panel .result:empty {
   display: none;
@@ -1171,7 +1160,7 @@ tr.group .error {
   content: "✓";
   color: var(--done);
 }
-/* Its own height limit, as the answer screen has, so the conversation page's panel leaves room for the conversation. */
+/* Its own height limit, so the conversation page's panel leaves room for the conversation. */
 .question-pages {
   display: grid;
   max-height: 50vh;

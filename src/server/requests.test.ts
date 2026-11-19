@@ -3,15 +3,14 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Entry } from "../conversation/entries.ts";
-import type { Target } from "../herdr/client.ts";
 import type { AgentRecord, Conversation } from "../runner/record.ts";
-import type { ActionClient } from "./actions.ts";
 import { Cleaner, type CleanupClient } from "./cleanup.ts";
 import { record } from "./fixtures/record.ts";
 import { until } from "./fixtures/until.ts";
 import {
   type MachineClient,
   type RunnerAnswer,
+  type Target,
   Unreachable,
 } from "./machine.ts";
 import type { ModelChoice } from "./programs.ts";
@@ -25,8 +24,8 @@ const server = { timeout() {} };
 
 /** The machine as a watch shows it, with the agent of `fields`. */
 const snapshot = (fields: Partial<AgentRecord>) => ({
-  workspaces: [{ workspace_id: "w1", label: "one", number: 1 }],
-  tabs: [{ tab_id: "a1", label: "agent a1" }],
+  workspaces: [{ id: "w1", label: "one", number: 1 }],
+  tabs: [{ id: "a1", label: "agent a1" }],
   agents: [agentOf(record(fields))],
 });
 
@@ -92,13 +91,9 @@ function setup(
       firstPrompt: null,
       context: null,
     }),
-    readRecent: async () => {
-      throw new Error("a runner's agent has no pane");
-    },
     classifyCleanup: async () => "CLEANUP_DONE",
   };
-  // No Herdr call may run for a runner's agent.
-  const cleaner = new Cleaner(store, {} as ActionClient, checks, machines);
+  const cleaner = new Cleaner(store, checks, machines);
   const route = (action: string, body: unknown = {}, method = "POST") =>
     runnerRoute(
       new Request("http://127.0.0.1/", {
@@ -162,52 +157,30 @@ test("a runner's refusal answers 409, and a bad request 400", async () => {
   expect((await bad.route("read", { turns: 0 }))?.status).toBe(400);
 });
 
-test("the screen, keys, and focus routes refuse a runner's agent, which has no terminal", async () => {
-  const { route, calls, runs } = setup({});
-  for (const [action, method] of [
-    ["screen", "GET"],
-    ["keys", "POST"],
-    ["focus", "POST"],
-  ] as const) {
-    const res = await route(action, { keys: ["enter"] }, method);
-    expect(res?.status).toBe(409);
-    expect((await res?.json())?.error).toContain("has no terminal");
+test("an unknown action or agent answers 404, and the cleanup's wait ends with cancel-cleanup", async () => {
+  const { route, calls, runs, store } = setup({});
+  for (const action of ["screen", "keys", "focus", "status"]) {
+    expect((await route(action))?.status).toBe(404);
   }
-  expect(calls).toEqual([]);
-  expect(runs).toEqual([]);
-});
-
-test("other actions, and agents of Herdr, go to the Herdr routes", async () => {
-  const { route } = setup({});
-  expect(await route("status")).toBeNull();
-  const store = new Store(7, [local]);
-  store.applySnapshot("local", {
-    workspaces: [],
-    tabs: [],
-    agents: [
-      {
-        pane_id: "a1",
-        workspace_id: "w1",
-        tab_id: "t1",
-        agent_status: "done",
-        state_change_seq: 1,
-      },
-    ],
-  });
-  const herdr = await runnerRoute(
+  const other = await runnerRoute(
     new Request("http://127.0.0.1/", { method: "POST" }),
     server,
-    { machine: "box", pane: "a1", action: "read" },
+    { machine: "box", pane: "a2", action: "read" },
     store,
     [local],
     new Map(),
-    new Cleaner(store, {} as ActionClient),
+    new Cleaner(store),
     () => {},
     { lineEntries: async () => null },
     async () => [],
     async () => ({ models: [], commands: [] }),
   );
-  expect(herdr).toBeNull();
+  expect(other.status).toBe(404);
+  expect((await route("cleanup"))?.status).toBe(200);
+  expect((await route("cancel-cleanup"))?.status).toBe(200);
+  expect(store.agent("local", "a1")?.cleanup).toBeNull();
+  expect(calls.map((c) => c.request.type)).toEqual(["prompt"]);
+  expect(runs).toEqual([]);
 });
 
 test("the Close dialog names the agent alone, and close sends close", async () => {
@@ -474,7 +447,7 @@ test("GET mode lists the harness's permission modes, and POST mode sends set", a
     asksNothing: "full-access",
   });
   // The row shows a mode that may ask.
-  expect(store.agent("local", "a1")?.herdr.runner).toMatchObject({
+  expect(store.agent("local", "a1")?.record.runner).toMatchObject({
     permissionMode: "auto",
     asks: true,
   });
@@ -491,7 +464,7 @@ test("GET mode lists the harness's permission modes, and POST mode sends set", a
   const pi = setup({ harness: "pi" });
   expect((await pi.route("mode", {}, "GET"))?.status).toBe(409);
   expect((await pi.route("mode", { mode: "auto" }))?.status).toBe(400);
-  expect(pi.store.agent("local", "a1")?.herdr.runner?.asks).toBe(false);
+  expect(pi.store.agent("local", "a1")?.record.runner?.asks).toBe(false);
 });
 
 const claude = (value: string, configDir = "/config"): Conversation => ({

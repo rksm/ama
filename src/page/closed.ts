@@ -265,8 +265,8 @@ byId("rows").addEventListener("click", (event) => {
 });
 
 /**
- * Starts the agent again in Herdr, in a new tab of its workspace, and opens
- * its conversation page. The server answers once Herdr lists the agent.
+ * Starts the agent again, in its workspace, and opens its conversation
+ * page. The server answers once the agent runs.
  */
 async function resume(
   button: HTMLButtonElement,
@@ -490,7 +490,7 @@ const RUN: Run<typeof CLOSED> = {
       const button = buttonOf(e.id, "resume");
       if (button) resume(button, e);
       else if (e.resume && !e.transcriptDeleted)
-        echo("config.yaml's agent-commands has no command for this program");
+        echo("No runner continues this program's conversations");
       else sayMissing(e, "resume command");
     }),
   "copy-resume": () =>
@@ -507,7 +507,7 @@ const RUN: Run<typeof CLOSED> = {
   "copy-folder": () =>
     withEntry((e) => {
       if (e.cwd) copy(e.cwd, "working directory");
-      else echo("Herdr named no working directory for this agent");
+      else echo("This agent names no working directory");
     }),
   conversation: () =>
     withEntry((e) => {

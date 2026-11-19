@@ -1,7 +1,6 @@
-// The Start dialog's routes for a machine of runners: they start an agent
-// with `ama agent start` through the machine's client (machine.ts), in place
-// of the Herdr calls of handleStartRequest in actions.ts, which documents
-// the routes. RUNTIME.org, "Profiles and the environment", is the design.
+// The Start dialog's routes: they start an agent with `ama agent start`
+// through the machine's client (machine.ts). RUNTIME.org, "Profiles and the
+// environment", is the design.
 //
 // - POST /api/workspaces/<machine>/<workspace>/agents {profile, id, folder,
 //   tabLabel, labels}: in the workspace
@@ -18,20 +17,16 @@
 // the runner's log.
 
 import { basename } from "node:path";
-import type { HerdrAgent, Target } from "../herdr/client.ts";
 import { isName } from "../runner/paths.ts";
 import type { ProfileConfig } from "../runner/profiles.ts";
 import { findMachine, labelError } from "../view/view.ts";
 import { findFolder, isFolder, isLabel, MAX_LABEL_LENGTH } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
-import { type MachineClient, message } from "./machine.ts";
+import { errorMessage, type MachineClient, type Target } from "./machine.ts";
+import type { RecordView } from "./records.ts";
 import { lineKey, type Store } from "./state.ts";
 
-/**
- * Answers a start on a machine of runners, or returns null for a machine
- * without a client, which the Herdr route handles. The caller has checked
- * the request.
- */
+/** Answers a start. The caller has checked the request. */
 export async function startRoute(
   req: Request,
   server: { timeout(req: Request, seconds: number): void },
@@ -40,10 +35,10 @@ export async function startRoute(
   targets: Target[],
   machines: Map<string, MachineClient>,
   save: () => void,
-): Promise<Response | null> {
+): Promise<Response> {
   const target = findMachine(targets, path.machine);
   const machine = target && machines.get(target.id);
-  if (!target || !machine) return null;
+  if (!target || !machine) return errorResponse(404, "no such machine");
   const body = await req.json().catch(() => undefined);
   const { profiles, agentModels } = store.getConfig();
   const name = body?.profile;
@@ -102,7 +97,7 @@ export async function startRoute(
   try {
     cwd = await findFolder(target, folder);
   } catch (err) {
-    return errorResponse(502, message(err));
+    return errorResponse(502, errorMessage(err));
   }
   if (cwd === null) {
     return errorResponse(400, `${target.label} has no folder ${folder}`);
@@ -161,12 +156,12 @@ export async function startRoute(
  * another harness cannot go on with the conversation.
  */
 export function currentProfile(
-  agent: HerdrAgent,
+  agent: RecordView,
   profiles: Record<string, ProfileConfig>,
 ): ProfileConfig | undefined {
   const name = agent.runner?.profile ?? "";
   const profile = Object.hasOwn(profiles, name) ? profiles[name] : undefined;
-  return profile?.harness === agent.agent ? profile : undefined;
+  return profile?.harness === agent.harness ? profile : undefined;
 }
 
 /** The whole profile, as `ama agent start --json` and `--profile -` take it. */
@@ -187,7 +182,7 @@ export async function failedStart(
 ): Promise<Response> {
   const log = await machine.run(["agent", "log", id]).catch(() => "");
   const tail = log.trim() ? `\n\nThe end of the runner's log:\n${log}` : "";
-  return errorResponse(502, `${explain(message(err))}${tail}`);
+  return errorResponse(502, `${explain(errorMessage(err))}${tail}`);
 }
 
 /**

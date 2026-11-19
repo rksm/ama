@@ -91,7 +91,7 @@ const LINES = 20;
 
 /** Reads the transcript's model and effort, on this machine or over SSH. */
 export async function readModel(agent: Agent, ssh: Ssh): Promise<ModelSetting> {
-  const format = FORMATS[agent.agent_session?.agent ?? ""];
+  const format = FORMATS[agent.conversation?.agent ?? ""];
   const file = transcript(agent);
   if (!format || !file) return UNKNOWN;
   // grep needs -a, or a file with a NUL byte counts as binary.
@@ -104,7 +104,7 @@ export async function readModel(agent: Agent, ssh: Ssh): Promise<ModelSetting> {
   );
   return text === null
     ? UNKNOWN
-    : modelSetting(agent.agent_session?.agent ?? "", text);
+    : modelSetting(agent.conversation?.agent ?? "", text);
 }
 
 /** The model and effort that the last of the lines in `text` name. */

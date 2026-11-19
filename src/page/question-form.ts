@@ -1,10 +1,7 @@
-// The question form of the agent panel (agent-panel.ts): the choice question
-// that a blocked agent waits on, read from its transcript or its screen,
-// with one tab per question, the options as cards, and an "Other" field. A
-// dialog's text and rows keep the line breaks of the screen. It collects
-// the answers and hands them to the panel, which sends them to the server.
-// The server turns them into the keys of the agent's dialog (answer.ts), so
-// the form knows no agent's keys. See BRIEF.org, "Agent actions".
+// The question form of the agent panel (agent-panel.ts): the request that a
+// blocked agent waits on, with one tab per question, the options as cards,
+// and an "Other" field. It collects the answers and hands them to the panel,
+// which sends them to the agent's runner. See BRIEF.org, "Agent actions".
 //
 // The form keeps its layout while Robert picks: all questions sit in one
 // grid cell, and only the current one shows, so the form is as tall as the
@@ -28,8 +25,7 @@
 // adapters"): a choice question, a permission whose options are the
 // harness's decisions, or a plan approval with the plan as Markdown. Its
 // free text is the reason of a deny, or what a plan should change. A request
-// that ends by itself, as Pi's dialogs can, shows the time that is left. It
-// has no terminal to fall back to.
+// that ends by itself, as Pi's dialogs can, shows the time that is left.
 //
 // An MCP server's form comes as one question per field (mcp-form.ts in
 // src/runner/): a text or a number to type, or options for a yes or no and
@@ -38,12 +34,12 @@
 // stops the turn.
 
 import {
+  type Answer,
   fieldError,
   offersChat,
   type PendingQuestion,
 } from "../conversation/question.ts";
 import type { RequestView } from "../runner/record.ts";
-import type { Answer } from "../server/answer.ts";
 import { esc, fmt } from "./html.ts";
 import * as markdown from "./markdown.ts";
 
@@ -84,8 +80,6 @@ export function createQuestionForm(options: {
   submit: (answers: Answer[]) => void;
   /** Picks the dialog's "Chat about this" (offersChat). */
   chat: () => void;
-  /** The "Show terminal" button. */
-  showTerminal: () => void;
   /** Shows a short reply in the panel's result line. */
   say: (text: string) => void;
 }): QuestionForm {
@@ -192,7 +186,6 @@ export function createQuestionForm(options: {
     const target = e.target as Element;
     const tab = target.closest<HTMLElement>(".question-tab");
     if (tab) goTo(Number(tab.dataset.index));
-    if (target.closest(".show-terminal")) options.showTerminal();
     if (target.closest("button.chat")) options.chat();
   });
 
@@ -343,7 +336,6 @@ export function createQuestionForm(options: {
         <div class="panel-row question-head">
           <strong>${esc(title)}</strong>
           <span class="question-ends muted"></span>
-          ${kind ? "" : `<button type="button" class="show-terminal">Show terminal</button>`}
         </div>
         ${tabRow}
         <div class="question-pages">${pageHtml.join("")}</div>

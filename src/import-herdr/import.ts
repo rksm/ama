@@ -19,18 +19,6 @@ import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import { type ModelSetting, readModel } from "../conversation/model.ts";
 import {
-  errorMessage,
-  type HerdrAgent,
-  type LayoutSnapshot,
-  snapshot,
-  type Target,
-} from "../herdr/client.ts";
-import {
-  localTarget,
-  savedMachineTargets,
-  sshTarget,
-} from "../herdr/targets.ts";
-import {
   agentDir,
   configFile,
   dashboardStateDir,
@@ -51,9 +39,17 @@ import {
 } from "../runner/record.ts";
 import { type ClosedEntry, closedFile } from "../server/closed.ts";
 import { readConfig } from "../server/config.ts";
+import { errorMessage, sshTarget, type Target } from "../server/machine.ts";
 import { savedFile } from "../server/saved.ts";
-import { isSubAgentTab, lineKey, summaryKey } from "../server/state.ts";
+import { isSubAgentTab, lineKey } from "../server/state.ts";
 import { convertConfig } from "./config.ts";
+import {
+  type HerdrAgent,
+  type LayoutSnapshot,
+  localTarget,
+  savedMachineTargets,
+  snapshot,
+} from "./herdr.ts";
 
 const USAGE = `Usage:
   ama import-herdr [--session NAME] [--from-herdr-dashboard OLD
@@ -283,11 +279,12 @@ export function copySaved(
     return names;
   };
   for (const item of importable(snap).agents) {
-    // summaryKey gives a runner's agent "<machine> <agent ID>".
+    // The old dashboard kept an agent's state under its session, and this
+    // project's keeps a runner's agent's under "<machine> <agent ID>".
     const key = `${to} ${item.id}`;
     const names = copy(
       AGENT_MAPS,
-      summaryKey(from, item.agent),
+      `${from} session ${item.agent.agent_session.value}`,
       key,
       `agent "${item.name}"`,
     );
@@ -515,7 +512,8 @@ export async function importHerdr(args: string[], env: Env): Promise<number> {
         dryRun: values["dry-run"] ?? false,
         now: Date.now(),
         // The import runs on the agents' machine.
-        readModel: (agent) => readModel(agent, null),
+        readModel: (agent) =>
+          readModel({ conversation: agent.agent_session }, null),
         print: (line) => console.log(line),
       },
     );

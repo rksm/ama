@@ -15,11 +15,12 @@ import {
   beforeEach,
   expect,
   setDefaultTimeout,
+  test,
 } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { HerdrAgent } from "../src/herdr/client.ts";
 import type { ClosedEntry } from "../src/server/closed.ts";
+import type { RecordView } from "../src/server/records.ts";
 import type { StoredSummary } from "../src/server/state.ts";
 import type { ClosedAgentsJson } from "../src/view/closed.ts";
 import type { AgentsJson } from "../src/view/view.ts";
@@ -39,9 +40,7 @@ import {
   until,
   untilClipboard,
 } from "./browser.ts";
-import { fakeConfigProfile, fakeSession } from "./fake-session.ts";
-import { waitFor } from "./session.ts";
-import { test } from "./skipped.ts";
+import { fakeConfigProfile, fakeSession, waitFor } from "./fake-session.ts";
 
 const session = fakeSession("keys");
 
@@ -65,7 +64,7 @@ const NOW = Date.now();
 function entry(
   id: string,
   minutes: number,
-  herdr: Partial<HerdrAgent> = {},
+  record: Partial<RecordView> = {},
   summary: StoredSummary | null = null,
 ): ClosedEntry {
   return {
@@ -74,15 +73,15 @@ function entry(
     closedBy: "herdr",
     target: "local",
     machine: "local",
-    herdr: {
-      pane_id: `w1:${id}`,
-      workspace_id: "w1",
-      tab_id: "w1:t1",
-      agent: "omp",
-      agent_status: "idle",
+    record: {
+      id: `w1:${id}`,
+      workspaceId: "w1",
+      tabId: "w1:t1",
+      harness: "omp",
+      status: "idle",
       cwd: "/tmp",
-      state_change_seq: 1,
-      ...herdr,
+      seq: 1,
+      ...record,
     },
     workspaceLabel: "keys",
     labels: [],
@@ -104,8 +103,8 @@ const ENTRIES = [
     "resumable",
     1,
     {
-      agent: "pi",
-      agent_session: {
+      harness: "pi",
+      conversation: {
         source: "herdr:pi",
         agent: "pi",
         kind: "path",
@@ -128,8 +127,8 @@ const ENTRIES = [
   ),
   entry("plain", 2),
   entry("fake", 3, {
-    agent: "fake",
-    agent_session: {
+    harness: "fake",
+    conversation: {
       source: "ama:fake",
       agent: "fake",
       kind: "id",
@@ -387,10 +386,6 @@ test("RET opens the entry's conversation, read-only, and q there goes back to it
   await until(`location.pathname === "/closed/resumable"`);
   // The conversation page, once it shows the transcript's entries.
   await until(`!!document.querySelector("#entries > [data-key]")`);
-  await press("t t");
-  expect(await text("#echo")).toBe("A closed agent has no terminal");
-  await press("f");
-  expect(await text("#echo")).toBe("A closed agent has no pane");
   // No panel: RET has nowhere to go.
   await press("RET");
   expect(await js<boolean>("document.activeElement === document.body")).toBe(

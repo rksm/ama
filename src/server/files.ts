@@ -11,13 +11,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findFiles } from "../conversation/files.ts";
 import { runScript, shellQuote } from "../conversation/read.ts";
-import { errorMessage, type Target } from "../herdr/client.ts";
-import { sshTarget } from "../herdr/targets.ts";
 import { findMachine } from "../view/view.ts";
 import { findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
 import { editorCommand } from "./edit.ts";
 import { runOpener } from "./links.ts";
+import { errorMessage, sshTarget, type Target } from "./machine.ts";
 import type { Store } from "./state.ts";
 
 /** The most paths that one check takes. The page sends the newest first. */
@@ -159,7 +158,7 @@ export async function listFiles(
       );
     return listFolder(req, folder, found.target);
   }
-  const { cwd } = found.agent.herdr;
+  const { cwd } = found.agent.record;
   if (!cwd) return Response.json([]);
   // core.quotePath=false keeps a path with letters such as "é" as it is.
   // lessismore: find stops after the first files in its walk, so in a large

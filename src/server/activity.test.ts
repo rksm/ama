@@ -2,25 +2,26 @@ import { expect, test } from "bun:test";
 import type { Transcript } from "../ai/transcript.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { Tasks } from "../conversation/tasks.ts";
-import type { HerdrAgent, Target } from "../herdr/client.ts";
 import { trackActivity } from "./activity.ts";
 import { until } from "./fixtures/until.ts";
+import type { Target } from "./machine.ts";
+import type { RecordView } from "./records.ts";
 import { Store } from "./state.ts";
 
 const local: Target = { id: "local", label: "storm", ssh: null };
 const tabs = [
-  { tab_id: "w1:t1", label: "1" },
-  { tab_id: "w1:t2", label: "[sub cl] worker" },
+  { id: "w1:t1", label: "1" },
+  { id: "w1:t2", label: "[sub cl] worker" },
 ];
 
-function agent(pane: string, patch: Partial<HerdrAgent> = {}): HerdrAgent {
+function agent(pane: string, patch: Partial<RecordView> = {}): RecordView {
   return {
-    pane_id: pane,
-    workspace_id: "w1",
-    tab_id: "w1:t1",
-    agent: "claude",
-    agent_status: "idle",
-    state_change_seq: 1,
+    id: pane,
+    workspaceId: "w1",
+    tabId: "w1:t1",
+    harness: "claude",
+    status: "idle",
+    seq: 1,
     ...patch,
   };
 }
@@ -44,9 +45,8 @@ const question: PendingQuestion = {
 function setup() {
   const store = new Store(7, [local]);
   const reads: string[] = [];
-  const asks: string[] = [];
-  const read = async (a: HerdrAgent): Promise<Transcript> => {
-    reads.push(a.pane_id);
+  const read = async (a: RecordView): Promise<Transcript> => {
+    reads.push(a.id);
     return {
       lastActivity: "2026-11-02T10:00:00.000Z",
       excerpt: null,
@@ -54,15 +54,11 @@ function setup() {
       context: { tokens: 420_000, window: 1_000_000 },
     };
   };
-  const ask = async (a: HerdrAgent) => {
-    asks.push(a.pane_id);
-    return question;
-  };
   const model = async () => ({ model: "claude-opus-5-5", effort: "high" });
-  const stop = trackActivity(store, [local], read, ask, undefined, model);
-  const snapshot = (agents: HerdrAgent[]) =>
+  const stop = trackActivity(store, [local], read, undefined, model);
+  const snapshot = (agents: RecordView[]) =>
     store.applySnapshot("local", { workspaces: [], tabs, agents });
-  return { store, reads, asks, stop, snapshot };
+  return { store, reads, stop, snapshot };
 }
 
 test("the transcript is read when an agent appears and after a status change only", async () => {
@@ -83,13 +79,11 @@ test("the transcript is read when an agent appears and after a status change onl
   });
 
   // A poll with a new title but the same status count reads nothing.
-  store.applyAgents("local", [
-    agent("w1:p1", { terminal_title_stripped: "x" }),
-  ]);
+  store.applyAgents("local", [agent("w1:p1", { title: "x" })]);
   await Bun.sleep(5);
   expect(reads).toEqual(["w1:p1"]);
 
-  store.applyAgents("local", [agent("w1:p1", { state_change_seq: 2 })]);
+  store.applyAgents("local", [agent("w1:p1", { seq: 2 })]);
   await Bun.sleep(5);
   expect(reads).toEqual(["w1:p1", "w1:p1"]);
   stop();
@@ -98,8 +92,8 @@ test("the transcript is read when an agent appears and after a status change onl
 test("a status change sets the last activity only for an agent whose transcript gives no time", async () => {
   const store = new Store(7, [local]);
   const message = "2026-11-02T10:00:00.000Z";
-  const read = async (a: HerdrAgent): Promise<Transcript> => ({
-    lastActivity: a.pane_id === "w1:p1" ? message : null,
+  const read = async (a: RecordView): Promise<Transcript> => ({
+    lastActivity: a.id === "w1:p1" ? message : null,
     excerpt: null,
     firstPrompt: null,
     context: null,
@@ -109,10 +103,7 @@ test("a status change sets the last activity only for an agent whose transcript 
     store.applySnapshot("local", {
       workspaces: [],
       tabs,
-      agents: [
-        agent("w1:p1", { state_change_seq: seq }),
-        agent("w1:p2", { state_change_seq: seq }),
-      ],
+      agents: [agent("w1:p1", { seq: seq }), agent("w1:p2", { seq: seq })],
     });
   snapshot(7);
   await Bun.sleep(5);
@@ -130,60 +121,9 @@ test("a status change sets the last activity only for an agent whose transcript 
   stop();
 });
 
-test("the question is read only for a blocked agent", async () => {
-  const { store, asks, stop, snapshot } = setup();
-  snapshot([agent("w1:p1")]);
-  await Bun.sleep(5);
-  expect(asks).toEqual([]);
-
-  store.applyAgents("local", [
-    agent("w1:p1", { agent_status: "blocked", state_change_seq: 2 }),
-  ]);
-  await Bun.sleep(5);
-  expect(asks).toEqual(["w1:p1"]);
-  expect(store.agent("local", "w1:p1")?.question).toEqual(question);
-  stop();
-});
-
-test("a blocked agent without a question is asked once more", async () => {
-  const store = new Store(7, [local]);
-  const read = async (): Promise<Transcript> => ({
-    lastActivity: null,
-    excerpt: null,
-    firstPrompt: null,
-    context: null,
-  });
-  // Claude writes the question's call after the first read.
-  const answers = [null, question, null];
-  let asks = 0;
-  const ask = async () => answers[asks++] ?? null;
-  const stop = trackActivity(
-    store,
-    [local],
-    read,
-    ask,
-    undefined,
-    undefined,
-    10_000,
-    10,
-  );
-  store.applySnapshot("local", {
-    workspaces: [],
-    tabs,
-    agents: [agent("w1:p1", { agent_status: "blocked" })],
-  });
-  await Bun.sleep(5);
-  expect(asks).toBe(1);
-  expect(store.agent("local", "w1:p1")?.question).toBeNull();
-  await Bun.sleep(40);
-  expect(asks).toBe(2);
-  expect(store.agent("local", "w1:p1")?.question).toEqual(question);
-  stop();
-});
-
 test("hidden sub-agents are never read", async () => {
   const { reads, stop, snapshot } = setup();
-  snapshot([agent("w1:p1"), agent("w1:p2", { tab_id: "w1:t2" })]);
+  snapshot([agent("w1:p1"), agent("w1:p2", { tabId: "w1:t2" })]);
   await Bun.sleep(5);
   expect(reads).toEqual(["w1:p1"]);
   stop();
@@ -193,8 +133,8 @@ test("queued reads of agents that left are dropped, and stop drops the rest", as
   const store = new Store(7, [local]);
   const reads: string[] = [];
   let release = () => {};
-  const read = async (a: HerdrAgent): Promise<Transcript> => {
-    reads.push(a.pane_id);
+  const read = async (a: RecordView): Promise<Transcript> => {
+    reads.push(a.id);
     await new Promise<void>((resolve) => {
       release = resolve;
     });
@@ -214,7 +154,7 @@ test("queued reads of agents that left are dropped, and stop drops the rest", as
   // w1:p4 leaves while its read waits; then tracking stops.
   store.applyAgents(
     "local",
-    agents.filter((a) => a.pane_id !== "w1:p4"),
+    agents.filter((a) => a.id !== "w1:p4"),
   );
   stop();
   release();
@@ -225,8 +165,8 @@ test("queued reads of agents that left are dropped, and stop drops the rest", as
 test("the tasks of a working Claude agent are read again while it works", async () => {
   const store = new Store(7, [local]);
   const polls: string[] = [];
-  const tasks = async (a: HerdrAgent): Promise<Tasks | null> => {
-    polls.push(a.pane_id);
+  const tasks = async (a: RecordView): Promise<Tasks | null> => {
+    polls.push(a.id);
     return {
       list: [{ id: "1", subject: "Build", active: null, status: "pending" }],
       background: [],
@@ -244,7 +184,6 @@ test("the tasks of a working Claude agent are read again while it works", async 
     store,
     [local],
     read,
-    undefined,
     tasks,
     async () => ({ model: null, effort: null }),
     10,
@@ -259,12 +198,12 @@ test("the tasks of a working Claude agent are read again while it works", async 
     workspaces: [],
     tabs,
     agents: [
-      agent("w1:p1", { agent_status: "working", agent_session: claude }),
-      agent("w1:p2", { agent_status: "idle", agent_session: claude }),
+      agent("w1:p1", { status: "working", conversation: claude }),
+      agent("w1:p2", { status: "idle", conversation: claude }),
       agent("w1:p3", {
-        agent: "codex",
-        agent_status: "working",
-        agent_session: { ...claude, agent: "codex", value: "t1" },
+        harness: "codex",
+        status: "working",
+        conversation: { ...claude, agent: "codex", value: "t1" },
       }),
     ],
   });
@@ -276,12 +215,12 @@ test("the tasks of a working Claude agent are read again while it works", async 
   expect(store.agent("local", "w1:p1")?.tasks?.list[0]?.subject).toBe("Build");
 });
 
-test("a runner's agent takes its request, context, and model from its record, and its screen stays unread", async () => {
-  const { store, reads, asks, stop, snapshot } = setup();
+test("a runner's agent takes its request, context, and model from its record", async () => {
+  const { store, reads, stop, snapshot } = setup();
   const runner = (seq: number, requests: unknown[]) =>
     agent("a1", {
-      agent_status: requests.length ? "blocked" : "idle",
-      state_change_seq: seq,
+      status: requests.length ? "blocked" : "idle",
+      seq: seq,
       runner: {
         requests: requests as never,
         queue: [],
@@ -308,7 +247,6 @@ test("a runner's agent takes its request, context, and model from its record, an
   );
   stop();
   expect(reads).toEqual(["a1"]);
-  expect(asks).toEqual([]);
   const view = store.agent("local", "a1");
   // The form names the request by its ID, and the record names the harness.
   expect(view?.question).toEqual({

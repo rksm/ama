@@ -4,35 +4,25 @@
 // - GET  /api/agents/<machine>/<pane>/sessions: the conversations that the
 //   agent's program can resume in the agent's folder, newest first
 //   (SessionsAnswer)
-// - POST /api/agents/<machine>/<pane>/resume {session}: resumes one of them
-//   in the idle agent. Answers {session} once Herdr reports it.
+// - POST /api/agents/<machine>/<pane>/resume {session}: switches the agent
+//   to one of them, through the runner's switch request (requests.ts)
 //
 // Claude Code keeps a folder's sessions in <config folder>/projects/<folder name>/,
 // and the server reads their titles and first prompts there. Codex's
 // app-server lists a folder's threads (thread/list), as Codex's own picker
-// does. Both programs take /resume <id>, so the server types that and never
-// drives their pickers. Herdr's Claude hook reports the resumed session at
-// once. Codex runs its SessionStart hooks only when a turn starts, so after
-// a Codex resume the server reports the session to Herdr itself, as Herdr's
-// hook would. See BRIEF.org, "Facts about the agents' programs".
+// does. See BRIEF.org, "Facts about the agents' programs".
 
 import {
   configFolder,
   parseLines,
   runScript,
   type Ssh,
+  shellQuote,
 } from "../conversation/read.ts";
-import { errorMessage, shellQuote, type Target } from "../herdr/client.ts";
-import {
-  type ActionClient,
-  Changed,
-  findAgent,
-  sendingTo,
-  waitsForPrompt,
-} from "./actions.ts";
+import { findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
-import { type Program, type ProgramRun, programRun, talk } from "./programs.ts";
-import { readScreen } from "./screen.ts";
+import { errorMessage, type Target } from "./machine.ts";
+import { type ProgramRun, programRun, talk } from "./programs.ts";
 import type { AgentView, Store } from "./state.ts";
 
 /** The programs whose sessions the server resumes. The fake harness of the checks keeps none. */
@@ -55,7 +45,7 @@ export interface SessionsAnswer {
   program: Resumer;
   /** The sessions other than the agent's own, newest first. */
   sessions: (Session & {
-    /** Whether another agent that Herdr lists runs this session now. */
+    /** Whether another open agent runs this session now. */
     running: boolean;
   })[];
 }
@@ -68,26 +58,10 @@ export type SessionLister = (
   run: ProgramRun,
 ) => Promise<Session[]>;
 
-/** The waits of a resume. Tests shorten them. */
-export const TIMING = {
-  /** Between two reads of the screen or of Herdr's agents. */
-  poll: 250,
-  /**
-   * How long Codex gets to say that it found no such chat. It looks the ID
-   * up in about 0.1 s, and its prompt box shows before the resume too.
-   */
-  settle: 1_000,
-  /** How long the server waits for the program to resume, and for Herdr to report the session. */
-  done: 10_000,
-};
-export type Timing = typeof TIMING;
-
 /** The most sessions in a list. Each program's own picker shows the newest ones first too. */
 const LIMIT = 100;
-/** IDs go into a typed command, so each must be one word. */
+/** A session's ID is one word. */
 export const ID = /^[A-Za-z0-9-]{1,100}$/;
-/** What Codex 0.167 shows when /resume finds no session. */
-const CODEX_NOT_FOUND = "No saved chat found matching";
 
 /** Handles GET sessions. The caller has checked the request's Host. */
 export async function answerSessions(
@@ -105,14 +79,14 @@ export async function answerSessions(
   // A first list over SSH can outlast Bun's 10 s limit for a request without traffic.
   server.timeout(req, 0);
   try {
-    const own = agent.herdr.agent_session?.value;
+    const own = agent.record.conversation?.value;
     const running = new Set(
       store
         .state()
         .targets.find((t) => t.id === target.id)
         ?.agents.flatMap((a) =>
-          a.herdr.pane_id !== agent.herdr.pane_id && a.herdr.agent_session
-            ? [a.herdr.agent_session.value]
+          a.record.id !== agent.record.id && a.record.conversation
+            ? [a.record.conversation.value]
             : [],
         ),
     );
@@ -123,128 +97,6 @@ export async function answerSessions(
   } catch (err) {
     return errorResponse(502, errorMessage(err));
   }
-}
-
-/** Handles POST resume {session}. The caller has checked the request's Host and Origin. */
-export async function resumeSession(
-  req: Request,
-  server: { timeout(req: Request, seconds: number): void },
-  path: { machine: string; pane: string },
-  store: Store,
-  targets: Target[],
-  client: ActionClient,
-  list: SessionLister,
-  timing = TIMING,
-): Promise<Response> {
-  const found = resumable(path, store, targets);
-  if (found instanceof Response) return found;
-  const { target, agent, program, cwd, run } = found;
-  // The fake harness runs only as a runner's agent, whose switch is the runner's.
-  if (program === "fake")
-    return errorResponse(409, "a fake agent has no terminal");
-  const pane = agent.herdr.pane_id;
-  const body = await req.json().catch(() => undefined);
-  const id = body?.session;
-  if (typeof id !== "string" || !ID.test(id)) {
-    return errorResponse(400, "session must be the ID of a session");
-  }
-  if (id === agent.herdr.agent_session?.value) {
-    return errorResponse(409, "the agent runs this session already");
-  }
-  server.timeout(req, 0);
-  try {
-    if (!(await list(program, target, cwd, run)).some((s) => s.id === id)) {
-      return errorResponse(400, `${program} has no session ${id} in ${cwd}`);
-    }
-    return await sendingTo(target, pane, async () => {
-      await waitsForPrompt(client, target, pane, "resume a session");
-      const before = await emptyBox(client, target, pane, program);
-      await client.promptAgent(target, pane, `/resume ${id}`);
-      if (program === "codex") {
-        await codexResumed(client, target, pane, before, id, timing);
-        await client.reportSession(target, pane, program, id);
-      }
-      await reported(client, target, pane, program, id, timing);
-      return Response.json({ session: id });
-    });
-  } catch (err) {
-    return errorResponse(err instanceof Changed ? 409 : 502, errorMessage(err));
-  }
-}
-
-/**
- * The program's screen, once it shows that its prompt box is empty. Herdr
- * pastes a prompt after the text in the program's box, which would make a
- * command such as /resume a prompt to the model.
- */
-export async function emptyBox(
-  client: ActionClient,
-  target: Target,
-  pane: string,
-  program: Program,
-): Promise<string> {
-  const screen = await client.readPane(target, pane, "visible");
-  const box = readScreen(program, screen);
-  if (box.kind !== "box") throw new Changed(`${program} shows no prompt box`);
-  if (box.text)
-    throw new Changed(
-      `the prompt box of ${program} holds text; send or clear it first`,
-    );
-  return screen;
-}
-
-/**
- * Waits until Codex shows its prompt box after /resume, and throws when it
- * says that it found no such chat. Codex adds that note to its history, so
- * a note from an earlier try counts only when a new one shows.
- * lessismore: a resume that takes Codex longer than `settle` to refuse
- * counts as done, and the server reports the session. The list check before
- * makes that unlikely. Revisit when Herdr shows a session that the agent
- * does not run.
- */
-export async function codexResumed(
-  client: ActionClient,
-  target: Target,
-  pane: string,
-  before: string,
-  id: string,
-  timing: Timing,
-): Promise<void> {
-  const notes = (screen: string) => screen.split(CODEX_NOT_FOUND).length;
-  await Bun.sleep(timing.settle);
-  const deadline = Date.now() + timing.done;
-  while (Date.now() < deadline) {
-    const screen = await client.readPane(target, pane, "visible");
-    if (notes(screen) > notes(before)) {
-      throw new Changed(`Codex found no saved chat ${id}`);
-    }
-    if (readScreen("codex", screen).kind === "box") return;
-    await Bun.sleep(timing.poll);
-  }
-  throw new Changed(
-    `Codex did not show its prompt box within ${timing.done / 1000} s; check the terminal`,
-  );
-}
-
-/** Waits until Herdr reports the session as the agent's. */
-export async function reported(
-  client: ActionClient,
-  target: Target,
-  pane: string,
-  program: string,
-  id: string,
-  timing: Timing,
-): Promise<void> {
-  const deadline = Date.now() + timing.done;
-  while (Date.now() < deadline) {
-    const { agents } = await client.snapshot(target);
-    const agent = agents.find((a) => a.pane_id === pane);
-    if (agent?.agent_session?.value === id) return;
-    await Bun.sleep(timing.poll);
-  }
-  throw new Changed(
-    `${program} did not report session ${id} to Herdr within ${timing.done / 1000} s; check the terminal`,
-  );
 }
 
 /** The listed agent at `path`, its program, its folder, and how to run the program, or the error answer. */
@@ -263,16 +115,16 @@ export function resumable(
   | Response {
   const found = findAgent(path, store, targets);
   if (!found) return errorResponse(404, "no such agent");
-  const program = found.agent.herdr.agent;
+  const program = found.agent.record.harness;
   if (program !== "claude" && program !== "codex" && program !== "fake") {
     return errorResponse(
       409,
       `the dashboard resumes sessions of claude and codex, not of ${program || "this agent"}`,
     );
   }
-  const cwd = found.agent.herdr.cwd;
-  if (!cwd) return errorResponse(409, "Herdr names no folder for the agent");
-  const run = programRun(found.agent.herdr, store.getConfig().profiles);
+  const cwd = found.agent.record.cwd;
+  if (!cwd) return errorResponse(409, "the agent names no folder");
+  const run = programRun(found.agent.record, store.getConfig().profiles);
   return { ...found, program, cwd, run };
 }
 

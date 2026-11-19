@@ -22,12 +22,12 @@ export async function restartAgent(
   machine: string,
   agent: AgentView,
 ): Promise<void> {
-  const pane = agent.herdr.pane_id;
-  if (!agent.herdr.runner) return echo("Only an agent of a runner restarts");
+  const pane = agent.record.id;
+  if (!agent.record.runner) return echo("Only an agent of a runner restarts");
   const key = `${machine}/${pane}`;
   if (restarting.has(key)) return echo("The restart runs already");
   restarting.add(key);
-  echo(`Restarting ${agent.herdr.name ?? pane}…`, true);
+  echo(`Restarting ${agent.record.name ?? pane}…`, true);
   const error = await post(agentUrl(machine, pane, "restart"), {});
   restarting.delete(key);
   echo(error ? "" : "Restarted");
@@ -61,13 +61,13 @@ export async function resumeAfterRestart(): Promise<void> {
 
 /** Asks for the agent's new name in the palette, and sends it. */
 export function renameAgent(machine: string, agent: AgentView): void {
-  if (!agent.herdr.runner) {
+  if (!agent.record.runner) {
     echo("Only an agent of a runner renames");
     return;
   }
-  const now = agent.herdr.name ?? agent.herdr.pane_id;
+  const now = agent.record.name ?? agent.record.id;
   askName(`Rename the agent (now ${now})`, "Rename the agent to", (name) =>
-    send(agentUrl(machine, agent.herdr.pane_id, "rename"), { name }, "Rename"),
+    send(agentUrl(machine, agent.record.id, "rename"), { name }, "Rename"),
   );
 }
 
@@ -76,8 +76,8 @@ export async function moveAgent(
   machine: string,
   agent: AgentView,
 ): Promise<void> {
-  if (!agent.herdr.runner) return echo("Only an agent of a runner moves");
-  const { pane_id: pane, workspace_id: current } = agent.herdr;
+  if (!agent.record.runner) return echo("Only an agent of a runner moves");
+  const { id: pane, workspaceId: current } = agent.record;
   let workspaces: { id: string; name: string }[];
   try {
     const res = await fetch(agentUrl(machine, pane, "move"));
@@ -112,10 +112,10 @@ export async function switchMode(
   machine: string,
   agent: AgentView,
 ): Promise<void> {
-  if (!agent.herdr.runner) {
+  if (!agent.record.runner) {
     return echo("Only an agent of a runner switches its permission mode");
   }
-  const pane = agent.herdr.pane_id;
+  const pane = agent.record.id;
   let modes: { current: string | null; modes: string[]; asksNothing: string };
   try {
     const res = await fetch(agentUrl(machine, pane, "mode"));

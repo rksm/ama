@@ -16,6 +16,7 @@ import {
   beforeEach,
   expect,
   setDefaultTimeout,
+  test,
 } from "bun:test";
 import {
   appendFileSync,
@@ -44,12 +45,9 @@ import {
   until,
   untilClipboard,
 } from "./browser.ts";
-import { fakeConfigProfile, fakeSession } from "./fake-session.ts";
-import { waitFor } from "./session.ts";
-import { test } from "./skipped.ts";
+import { fakeConfigProfile, fakeSession, waitFor } from "./fake-session.ts";
 
 const session = fakeSession("keys");
-const { herdr } = session;
 /** The config folder of the agent's Claude. */
 const CLAUDE_DIR = join(session.dir, "claude");
 const TRANSCRIPT_DIR = join(CLAUDE_DIR, "projects", `-tmp-${session.name}`);
@@ -1631,23 +1629,6 @@ test("a file other than an image, pasted or picked with the paperclip button, go
   await waitFor(async () => (await count(chips)) === 0, "no chip");
 });
 
-test("f focuses the agent in Herdr", async () => {
-  const other = await herdr(
-    "workspace",
-    "create",
-    "--cwd",
-    "/tmp",
-    "--label",
-    "other",
-  );
-  await herdr("workspace", "focus", other.result.workspace.workspace_id);
-  const focusedPane = async () =>
-    (await herdr("api", "snapshot")).result.snapshot.focused_pane_id;
-  expect(await focusedPane()).not.toBe(pane);
-  await press("f");
-  await waitFor(async () => (await focusedPane()) === pane, "the focus");
-});
-
 test("C-v, PgDn, and M-v scroll one screen, and a reply taller than the screen keeps the selection", async () => {
   const keys = await blocks();
   // At the end of the page, the selection stays.
@@ -2327,8 +2308,6 @@ test("a subagent's page is read-only, lists the agent's subagents, and q goes ba
     ),
   ).toBe(subagentPath());
 
-  await press("t t");
-  expect(await text("#echo")).toBe("A subagent has no terminal");
   await press("o");
   expect(await text("#echo")).toBe(
     "The loaded conversation has no link or file",
@@ -2584,8 +2563,12 @@ test("M-r lists the prompts of the agent's folder, M-r again those of all folder
     );
   const placeholder = () =>
     js<string>(`document.getElementById("palette-input").placeholder`);
+  // The search greps the machine's own history files too, such as Pi's
+  // sessions: on storm on 2026-11-19, 3.5 s without load.
+  const listed = (expression: string) =>
+    waitFor(() => js<boolean>(expression), expression, 30_000);
   await press("M-r");
-  await until(`document.getElementById("palette").open`);
+  await listed(`document.getElementById("palette").open`);
   expect(await placeholder()).toBe(`Prompts sent in ${folder}`);
   // Newest first. A prompt from below the folder names its folder.
   expect(await entries()).toEqual([
@@ -2603,7 +2586,7 @@ test("M-r lists the prompts of the agent's folder, M-r again those of all folder
   await type(marker);
   expect(await entries()).toEqual([[`First prompt ${marker}`, "2 h ago · pi"]]);
   await press("M-r");
-  await until(
+  await listed(
     `document.getElementById("palette-input").placeholder === "Prompts sent in all folders"`,
   );
   expect(
@@ -2613,7 +2596,7 @@ test("M-r lists the prompts of the agent's folder, M-r again those of all folder
     [`First prompt ${marker}`, `2 h ago · pi · ${folder}`],
   ]);
   await press("M-r");
-  await until(
+  await listed(
     `document.getElementById("palette-input").placeholder === ${JSON.stringify(`Prompts sent in ${folder}`)}`,
   );
 
@@ -2702,276 +2685,6 @@ test("an agent without a transcript has no Subagents button, and s says why", as
   expect(await listOpen()).toBe(false);
 });
 
-test("a blocked agent's question shows as a form, and its answer reaches the agent's dialog as keys", async () => {
-  const asker = (
-    await herdr("workspace", "create", "--cwd", "/tmp", "--label", "asks")
-  ).result.root_pane.pane_id;
-  await session.runStandIn(asker, "claude");
-  const view = async () => {
-    const res = await fetch(new URL("api/agents", base));
-    const agents = ((await res.json()) as AgentsJson).groups.flatMap(
-      (g) => g.agents,
-    );
-    return agents.find((a) => a.pane === asker);
-  };
-  await waitFor(async () => (await view())?.agent === "claude", "the agent");
-  const id = crypto.randomUUID();
-  const option = (label: string) => ({ label, description: `${label}.` });
-  const ask = line({
-    type: "assistant",
-    message: {
-      role: "assistant",
-      stop_reason: "tool_use",
-      content: [
-        {
-          type: "tool_use",
-          id: "toolu_keys_ask",
-          name: "AskUserQuestion",
-          input: {
-            questions: [
-              // Claude shows a question with previews in its preview
-              // layout, without "Other".
-              {
-                question: "Which style?",
-                header: "Style",
-                options: [
-                  { ...option("Tabs"), preview: "\tindent()" },
-                  { ...option("Spaces"), preview: "  indent()" },
-                ],
-                multiSelect: false,
-              },
-              {
-                question: "Which mode?",
-                header: "Mode",
-                options: [option("Echo"), option("Reverse")],
-                multiSelect: false,
-              },
-              {
-                question: "Which greetings?",
-                header: "Greetings",
-                options: [option("Hi"), option("Ho")],
-                multiSelect: true,
-              },
-            ],
-          },
-        },
-      ],
-    },
-  });
-  await Bun.write(join(TRANSCRIPT_DIR, `${id}.jsonl`), user("Ask me.") + ask);
-  await herdr(
-    "pane",
-    "report-agent-session",
-    asker,
-    "--source",
-    "herdr:claude",
-    "--agent",
-    "claude",
-    "--agent-session-id",
-    id,
-  );
-  await waitFor(
-    async () => (await view())?.session?.value === id,
-    "the session",
-  );
-  // Herdr reads a Claude stand-in's screen: a dialog's footer means blocked.
-  await herdr("pane", "send-text", asker, "Enter to confirm · Esc to cancel\n");
-  await waitFor(
-    async () => (await view())?.question?.callId === "toolu_keys_ask",
-    "the question",
-  );
-
-  await load(new URL(`agents/local/${encodeURIComponent(asker)}`, base).href);
-  await until(`!document.querySelector("#dock .question-form").hidden`);
-  expect(await text("#dock .question-head strong")).toBe(
-    "Claude asks · 3 questions",
-  );
-  // Claude's dialog has a row "Chat about this", so the form has its button.
-  expect(await text("#dock button.chat")).toBe("Chat about this");
-  // The focus is on the first option, so the form's keys apply.
-  await waitFor(() => isFocused("#dock input.pick"), "the focus in the form");
-  const block = await selected();
-  const tab = () => text('#dock .question-tab[aria-selected="true"]');
-  /** The focused row of the current question: an option's index, or "other". */
-  const focusedRow = () =>
-    js<string>(`(() => {
-      const el = document.activeElement;
-      if (!el.closest("#dock .current .option")) return "outside";
-      return el.matches(".other-text") ? "other" : el.value;
-    })()`);
-  // A single-select question starts with its first option picked.
-  expect(await tab()).toBe("Style");
-  expect(await isFocused('#dock .current input.pick[value="0"]:checked')).toBe(
-    true,
-  );
-  // ↓ picks in a single-select question, as radio buttons do, and RET goes
-  // on with the focus, also from a question with previews.
-  await press("<down>");
-  expect(await focusedRow()).toBe("1");
-  await press("RET");
-  expect(await tab()).toBe("Mode");
-  expect(await focusedRow()).toBe("0");
-  // A flicker of Herdr's status hides the form for a moment. When the same
-  // question comes back, the focus goes back to it.
-  await herdr("pane", "send-text", asker, "────────\n");
-  await until(`document.querySelector("#dock .question-form").hidden`);
-  await herdr("pane", "send-text", asker, "Enter to confirm · Esc to cancel\n");
-  await until(`!document.querySelector("#dock .question-form").hidden`);
-  expect(await tab()).toBe("Mode");
-  expect(await focusedRow()).toBe("0");
-  // ↓ and ↑ move between the options, with "Other" as the last row.
-  await press("<down>");
-  expect(await isFocused('#dock .current input.pick[value="1"]:checked')).toBe(
-    true,
-  );
-  await press("<down>");
-  await press("<down>");
-  expect(await focusedRow()).toBe("other");
-  await press("<up>");
-  await press("2");
-  expect(await isFocused('#dock .current input.pick[value="1"]:checked')).toBe(
-    true,
-  );
-  // RET goes on, and the focus goes along to the next question.
-  await press("RET");
-  expect(await tab()).toBe("Greetings");
-  expect(await text("#dock button.next")).toBe("Submit");
-  expect(await focusedRow()).toBe("0");
-  // In a multi-select question, ↓ and ↑ move without picking.
-  await press("<down>");
-  expect(await focusedRow()).toBe("1");
-  await press("<up>");
-  expect(await focusedRow()).toBe("0");
-  expect(await count("#dock .current input.pick:checked")).toBe(0);
-  // ← and → switch questions, and the focus goes along.
-  await press("<left>");
-  expect(await tab()).toBe("Mode");
-  expect(await focusedRow()).toBe("1");
-  await press("<left>");
-  expect(await tab()).toBe("Style");
-  expect(await focusedRow()).toBe("1");
-  await press("<right>");
-  await press("<right>");
-  expect(await tab()).toBe("Greetings");
-  expect(await focusedRow()).toBe("0");
-  // The form's keys leave the page's block selection alone.
-  expect(await selected()).toEqual(block);
-  // ESC leaves the form, also from a check box, and RET goes back to it.
-  await press("ESC");
-  expect(await isFocused("#dock input.pick")).toBe(false);
-  await press("RET");
-  expect(await focusedRow()).toBe("0");
-  // The number after the options goes to the "Other" field, where ← and →
-  // stay with the text.
-  await press("3");
-  expect(await isFocused("#dock .current input.other-text")).toBe(true);
-  await type("hello");
-  await press("<left>");
-  expect(await tab()).toBe("Greetings");
-  expect(await focusedRow()).toBe("other");
-  await press("RET");
-  // For Claude's dialog: "2" and Enter pick in the preview layout, "2"
-  // picks, the paste goes to "Other", Tab moves on to the Next row, and
-  // Enter twice goes on and submits. The stand-in's terminal echoes each
-  // line it read.
-  await waitFor(async () => {
-    const url = new URL(`api/agents/local/${asker}/screen?source=recent`, base);
-    const screen = (await (await fetch(url)).json()) as { text: string };
-    return /got: 2\s*\n[\s\S]*got: 2hello/.test(screen.text);
-  }, "the answer in the terminal");
-  await until(
-    `document.querySelector("#dock .sent-notice").textContent === "Sent the answer."`,
-  );
-  expect(await text("#dock .result")).toBe("");
-  expect(
-    await js<string>(
-      `getComputedStyle(document.querySelector("#dock .sent-notice")).position`,
-    ),
-  ).toBe("fixed");
-  // A rule line ends the dialog, and the prompt box comes back.
-  await herdr("pane", "send-text", asker, "────────\n");
-  await until(`!document.querySelector("#dock .prompt-form").hidden`);
-  expect(
-    await js<boolean>(`document.querySelector("#dock .question-form").hidden`),
-  ).toBe(true);
-});
-
-test("a dialog on a blocked agent's screen shows as a form, and its answer moves the dialog's mark and picks", async () => {
-  const pane = (
-    await herdr("workspace", "create", "--cwd", "/tmp", "--label", "permits")
-  ).result.root_pane.pane_id;
-  // A stand-in Claude without a transcript that shows a permission prompt.
-  // ↓ and ↑ move its mark, and Enter names the marked row.
-  const rows = ["Yes", "Yes, and don't ask again for touch commands", "No"];
-  for (const mark of rows.keys()) {
-    const lines = [
-      "─".repeat(40),
-      " Bash command",
-      "",
-      " touch notes.txt",
-      "",
-      " Do you want to proceed?",
-      ...rows.map((row, i) => ` ${i === mark ? "❯" : " "} ${i + 1}. ${row}`),
-      "",
-      " Enter to confirm · Esc to cancel",
-    ];
-    await Bun.write(join(session.dir, `dialog${mark}.txt`), lines.join("\n"));
-  }
-  const script = join(session.dir, "dialog.sh");
-  await Bun.write(
-    script,
-    `exec -a claude bash -c '
-at=0
-show() { printf "\\033[H\\033[2J"; cat ${session.dir}/dialog$at.txt; }
-show
-while IFS= read -rsn1 key; do
-  if [ "$key" = $(printf "\\033") ]; then
-    read -rsn2 rest
-    if [ "$rest" = "[B" ] && [ $at -lt 2 ]; then at=$((at + 1)); fi
-    if [ "$rest" = "[A" ] && [ $at -gt 0 ]; then at=$((at - 1)); fi
-    show
-  elif [ -z "$key" ]; then
-    printf "\\033[H\\033[2Jpicked %s\\n────────\\n" $((at + 1))
-  fi
-done'\n`,
-  );
-  await herdr("pane", "run", pane, `exec bash ${script}`);
-  const view = async () => {
-    const res = await fetch(new URL("api/agents", base));
-    const agents = ((await res.json()) as AgentsJson).groups.flatMap(
-      (g) => g.agents,
-    );
-    return agents.find((a) => a.pane === pane);
-  };
-  await waitFor(
-    async () => (await view())?.question?.tool === "dialog",
-    "the dialog",
-  );
-
-  await load(new URL(`agents/local/${encodeURIComponent(pane)}`, base).href);
-  await until(`!document.querySelector("#dock .question-form").hidden`);
-  expect(await text("#dock .question-head strong")).toBe("Claude asks");
-  // A dialog on the screen has no such row.
-  expect(await count("#dock button.chat")).toBe(0);
-  expect(await text("#dock .question-text")).toBe(
-    "Bash command\n\ntouch notes.txt\n\nDo you want to proceed?",
-  );
-  expect(await count("#dock .current .option")).toBe(3);
-  await waitFor(() => isFocused("#dock input.pick"), "the focus in the form");
-  // The server moves the mark down one row, sees it there, and sends Enter.
-  await press("2");
-  await press("RET");
-  await waitFor(async () => {
-    const url = new URL(`api/agents/local/${pane}/screen`, base);
-    const screen = (await (await fetch(url)).json()) as { text: string };
-    return screen.text.includes("picked 2");
-  }, "the pick in the terminal");
-  await until(
-    `document.querySelector("#dock .sent-notice").textContent === "Sent the answer."`,
-  );
-});
-
-// Last, since it adds a call to the transcript.
 test("a call that starts a subagent loads the list again, and the call links to its subagent", async () => {
   await until(
     `document.getElementById("subagents-button").textContent === "Subagents (1)"`,

@@ -1,7 +1,6 @@
 // A session of fake agents as real systemd user units, for the checks that
 // run a dashboard against agents: test/smoke.ts and the key checks,
-// test/keys*.ts. It takes the place of the throwaway Herdr session of
-// test/session.ts.
+// test/keys*.ts.
 //
 // The session is ama-test-<pid>-<n>, and its state and runtime folders sit
 // in the session's temp dir, so a check never sees Robert's agents. The
@@ -9,19 +8,33 @@
 // start() points AMA_STATE_DIR and AMA_RUNTIME_DIR of this process there.
 // stop() kills the unit of each agent in the session's folder by its name:
 // the agents that the check started, and those that its dashboard started.
-//
-// The checks of what a runner agent does not have stay in their files and
-// skip by test/skipped.ts.
 
 import { mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Target } from "../src/herdr/client.ts";
 import { FAKE_HARNESS } from "../src/runner/fake.ts";
 import { agentDir, sessionPaths } from "../src/runner/paths.ts";
 import { LOG } from "../src/runner/runner.ts";
 import { SELF, unitName } from "../src/runner/units.ts";
+import type { Target } from "../src/server/machine.ts";
+
+/** Waits until `check` holds. */
+export async function waitFor(
+  check: () => boolean | Promise<boolean>,
+  what: string,
+  ms = 15_000,
+) {
+  for (const deadline = Date.now() + ms; Date.now() < deadline; ) {
+    try {
+      if (await check()) return;
+    } catch {
+      // Not ready yet.
+    }
+    await Bun.sleep(100);
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
 
 /** Counts the sessions of this process, so each one has its own name. */
 let sessions = 0;
@@ -186,22 +199,6 @@ export function fakeSession(recipe: string) {
         at: Date.now(),
       };
       return ama(["agent", "call", id], JSON.stringify(read));
-    },
-
-    /**
-     * Herdr's CLI, for the checks that test/skipped.ts skips and that still
-     * name it. A check that runs and calls it fails here.
-     */
-    // biome-ignore lint/suspicious/noExplicitAny: Herdr's JSON, as test/session.ts has it
-    async herdr(...args: string[]): Promise<any> {
-      throw new Error(`a runner agent's check called herdr ${args.join(" ")}`);
-    },
-
-    /** Herdr's stand-in, for the same checks. */
-    async runStandIn(pane: string, agent: string): Promise<void> {
-      throw new Error(
-        `a runner agent's check ran a ${agent} stand-in in ${pane}`,
-      );
     },
 
     async stop() {

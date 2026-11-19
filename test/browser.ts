@@ -16,7 +16,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { startDashboard } from "../src/server/server.ts";
 import type { FakeSession } from "./fake-session.ts";
-import { waitFor } from "./session.ts";
+import { waitFor } from "./fake-session.ts";
 
 /** The dashboard for a check, on a free port, with its state in the session's temp dir. */
 export function startTestDashboard(session: FakeSession) {
@@ -45,7 +45,8 @@ export function startTestDashboard(session: FakeSession) {
       join(session.dir, "browsed"),
     ],
     // A stand-in, so that no check runs Claude. It names what it got.
-    writeReply: async ({ from, draft }) => `reply(${from}: ${draft})`,
+    writeReply: async ({ text, draft }) =>
+      `reply(${text ? "transcript" : "none"}: ${draft})`,
     // A stand-in, so that no check runs Copilot. It says whether it got the
     // conversation, and gives a second text when asked for more.
     askCopilot: async ({ before, more }) => {

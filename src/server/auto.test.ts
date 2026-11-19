@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
-import type { AgentStatus, HerdrAgent } from "../herdr/client.ts";
 import { startAutoSummaries } from "./auto.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
+import type { AgentStatus, RecordView } from "./records.ts";
 import type { RefreshRequest } from "./refresh.ts";
 import { Store, summaryKey } from "./state.ts";
 
@@ -15,14 +15,14 @@ const AGENT_MS = DEFAULT_CONFIG.autoSummaries.delay * 1000;
 const LINE_MS = DEFAULT_CONFIG.autoSummaries.lineQuiet * 1000;
 const LINE_MAX_MS = DEFAULT_CONFIG.autoSummaries.lineMax * 1000;
 
-function agent(pane: string, status: AgentStatus, seq: number): HerdrAgent {
+function agent(pane: string, status: AgentStatus, seq: number): RecordView {
   return {
-    pane_id: pane,
-    workspace_id: "w1",
-    tab_id: "w1:t1",
-    agent: "claude",
-    agent_status: status,
-    state_change_seq: seq,
+    id: pane,
+    workspaceId: "w1",
+    tabId: "w1:t1",
+    harness: "claude",
+    status: status,
+    seq: seq,
   };
 }
 
@@ -45,8 +45,8 @@ function setup(autoSummaries = true) {
     },
   });
   store.applySnapshot("local", {
-    workspaces: [{ workspace_id: "w1", label: "first", number: 1 }],
-    tabs: [{ tab_id: "w1:t1", label: "1" }],
+    workspaces: [{ id: "w1", label: "first", number: 1 }],
+    tabs: [{ id: "w1:t1", label: "1" }],
     agents: [agent("w1:p1", "idle", 1), agent("w1:p2", "idle", 1)],
   });
   let seq = 1;
@@ -96,11 +96,11 @@ test("a summary that is current by then is not run again", () => {
   const view = store.agent("local", "w1:p1");
   if (!view) throw new Error("no agent");
   // A Refresh click summarizes the agent during the delay.
-  store.setSummary(summaryKey("local", view.herdr), {
+  store.setSummary(summaryKey("local", view.record), {
     summary: { work: "Work", status: "in_progress", next: "Next.", links: [] },
     ranAt: Date.now(),
     lastActivity: view.lastActivity,
-    stateChangeSeq: view.herdr.state_change_seq,
+    stateChangeSeq: view.record.seq,
     effort: "low",
     runMs: 1,
   });
@@ -113,7 +113,7 @@ test("a summary waits while the agent's job runs, since that job may predate the
   set({ "w1:p1": "working" });
   const view = store.agent("local", "w1:p1");
   if (!view) throw new Error("no agent");
-  const key = summaryKey("local", view.herdr);
+  const key = summaryKey("local", view.record);
   // A job of an earlier request runs when the delay ends.
   store.setProgress(key, "running");
   wait(AGENT_MS);

@@ -9,7 +9,7 @@ import {
   rewindRanges,
 } from "../conversation/entries.ts";
 import {
-  type AgentSession,
+  type ConversationRef,
   piContextWindow,
   type Ssh,
   summaryItems,
@@ -17,13 +17,13 @@ import {
 
 /** The fields of a Herdr agent entry (`agent.list`) that the AI module reads. */
 export type Agent = {
-  agent?: string | null;
-  agent_session?: AgentSession | null;
-  pane_id: string;
+  harness?: string | null;
+  conversation?: ConversationRef | null;
+  id: string;
   cwd?: string | null;
-  agent_status: string;
+  status: string;
   /** The terminal title. Claude sets it to the session's topic. */
-  terminal_title_stripped?: string | null;
+  title?: string | null;
 };
 
 export type Transcript = {
@@ -94,7 +94,7 @@ async function contextUse(
   const usage = items.findLast((i) => i.kind === "usage");
   if (!usage) return null;
   const { tokens, window, model } = usage;
-  const session = agent.agent_session;
+  const session = agent.conversation;
   if (window === null && model !== null && session?.kind === "path") {
     const found = await piContextWindow(session.value, model, ssh, signal);
     return { tokens, window: found };

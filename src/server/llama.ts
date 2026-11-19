@@ -10,10 +10,10 @@
 // This file is the only one that calls llama-server. Tests and checks give the
 // dashboard a stand-in (`askCopilot` in startDashboard's options).
 
-import { errorMessage } from "../herdr/client.ts";
 import type { CompletionSettings } from "../page/completion.ts";
 import { nextPart } from "../page/copilot.ts";
 import type { CopilotInput } from "./copilot.ts";
+import { errorMessage } from "./machine.ts";
 
 /** A token of llama-server's answer: its bytes, since a token can hold part of a character, and its log probability. */
 export interface LlamaToken {

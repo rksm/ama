@@ -6,9 +6,9 @@
 
 import type { ReplyInput, ReplyOptions } from "../ai/reply.ts";
 import { readTranscript } from "../ai/transcript.ts";
-import { errorMessage, readRecentText, type Target } from "../herdr/client.ts";
 import { findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
+import { errorMessage, type Target } from "./machine.ts";
 import type { Store } from "./state.ts";
 
 /** Writes a reply. Tests pass a stand-in, so no harness runs. */
@@ -42,23 +42,19 @@ export async function recommendReply(
   server.timeout(req, 0);
   try {
     const transcript = await readTranscript(
-      agent.herdr,
+      agent.record,
       target.ssh,
       req.signal,
     );
-    // A runner's agent has no pane to read instead.
-    if (!transcript.excerpt && agent.herdr.runner) {
+    if (!transcript.excerpt) {
       return errorResponse(409, "the agent has no transcript yet");
     }
-    const text =
-      transcript.excerpt ?? (await readRecentText(target, agent.herdr.pane_id));
     const summary = agent.summary?.summary;
     const reply = await write(
       {
-        agent: agent.herdr,
+        agent: agent.record,
         summary: summary ? { ...summary, outdated: agent.outdated } : null,
-        text,
-        from: transcript.excerpt ? "transcript" : "pane",
+        text: transcript.excerpt,
         firstPrompt: transcript.firstPrompt,
         draft: body.draft,
       },

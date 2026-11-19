@@ -1,7 +1,6 @@
-// The agent routes of a runner's agent. Each sends one request to the
-// agent's runner through its machine's client (machine.ts), in place of the
-// Herdr calls of actions.ts, prompt.ts, answer.ts, and rewind.ts. RUNTIME.org, "The
-// dashboard server" and "The runner's requests", is the design.
+// The agent routes. Each sends one request to the agent's runner through
+// its machine's client (machine.ts). RUNTIME.org, "The dashboard server"
+// and "The runner's requests", is the design.
 //
 // GET close answers what the Close dialog names. A runner's agent has no
 // tab or workspace that could go with it, so the close takes nothing but the
@@ -16,9 +15,6 @@
 // The model switch sends set with a model and effort from the program's own
 // list (models.ts). GET mode lists the permission modes of the agent's
 // harness, and POST mode sends set with the picked one.
-//
-// A runner's agent has no terminal: the screen, keys, and focus routes
-// answer it with a refusal and call no Herdr.
 //
 // Rewind sends the runner's rewind with the harness's ID of the prompt at
 // the page's byte offset, which the transcript's parsers give. A working
@@ -42,7 +38,6 @@
 // changes nothing more.
 
 import { EditRefused, writeEditedCopy } from "../conversation/edited-copy.ts";
-import type { Target } from "../herdr/client.ts";
 import { PERMISSION_MODES } from "../runner/profiles.ts";
 import type {
   Conversation,
@@ -62,11 +57,11 @@ import {
 import { checkAction, errorResponse } from "./checks.ts";
 import type { Cleaner } from "./cleanup.ts";
 import type { ConversationReader } from "./conversation.ts";
-import { readEdit } from "./edit-block.ts";
 import {
+  errorMessage,
   type MachineClient,
-  message,
   type RunnerAnswer,
+  type Target,
   Unreachable,
 } from "./machine.ts";
 import { pickedModel, switchable } from "./models.ts";
@@ -96,19 +91,13 @@ const ACTIONS = new Set([
   "fork",
   "model",
   "mode",
+  "cancel-cleanup",
 ]);
 
 /** How long a rewind waits for a working agent to end its turn. */
 const STOP_WAIT_MS = 10_000;
 
-/** The actions of an agent in a terminal of Herdr, which a runner's agent refuses. */
-const TERMINAL_ACTIONS = new Set(["screen", "keys", "focus"]);
-
-/**
- * Answers the route for a runner's agent, or returns null for an action
- * that no runner takes and for an agent of Herdr, which the Herdr routes
- * handle. The caller has checked the request's Host.
- */
+/** Answers the route of an agent's action. The caller has checked the request's Host. */
 export async function runnerRoute(
   req: Request,
   server: { timeout(req: Request, seconds: number): void },
@@ -121,30 +110,25 @@ export async function runnerRoute(
   reader: Pick<ConversationReader, "lineEntries">,
   list: SessionLister,
   ask: ProgramAsker,
-): Promise<Response | null> {
+): Promise<Response> {
+  if (!ACTIONS.has(path.action)) return errorResponse(404, "no such action");
   const found = findAgent(path, store, targets);
-  const runner = found?.agent.herdr.runner;
-  if (found && runner && TERMINAL_ACTIONS.has(path.action)) {
-    return errorResponse(
-      409,
-      `a runner's agent has no terminal, so it has no ${path.action === "keys" ? "keys to send" : path.action === "focus" ? "tab to focus" : "screen to read"}`,
-    );
-  }
-  if (!found || !runner || !ACTIONS.has(path.action)) return null;
+  const runner = found?.agent.record.runner;
+  if (!found || !runner) return errorResponse(404, "no such agent");
   if (path.action === "close" && req.method === "GET") {
-    const { herdr, summary } = found.agent;
+    const { record, summary } = found.agent;
     const plan: ClosePlan = {
       runner: true,
-      agent: herdr.agent ?? null,
-      session: herdr.agent_session?.value ?? null,
+      agent: record.harness ?? null,
+      session: record.conversation?.value ?? null,
       tab: null,
       workspace: null,
-      pane: herdr.pane_id,
-      name: herdr.name ?? null,
+      pane: record.id,
+      name: record.name ?? null,
       work: summary?.summary.work ?? null,
       title: null,
-      tabLabel: herdr.name ?? null,
-      workspaceLabel: store.labels(found.target.id, herdr).workspace,
+      tabLabel: record.name ?? null,
+      workspaceLabel: store.labels(found.target.id, record).workspace,
     };
     return Response.json(plan);
   }
@@ -157,10 +141,10 @@ export async function runnerRoute(
         workspaces: workspaces.map(({ id, name }) => ({ id, name })),
       });
     } catch (err) {
-      return errorResponse(502, message(err));
+      return errorResponse(502, errorMessage(err));
     }
   }
-  const harness = found.agent.herdr.agent as Harness;
+  const harness = found.agent.record.harness as Harness;
   const modes = PERMISSION_MODES[harness];
   if (path.action === "mode" && req.method === "GET") {
     if (!modes) {
@@ -171,9 +155,13 @@ export async function runnerRoute(
   const rejected = checkAction(req);
   if (rejected) return rejected;
   const { pane } = path;
+  if (path.action === "cancel-cleanup") {
+    cleaner.cancel(found.target.id, pane);
+    return Response.json({ ok: true });
+  }
   const call = (request: Record<string, unknown>) =>
     callRunner(machine, pane, request, (reason) =>
-      store.offerRestart(found.target.id, found.agent.herdr, reason),
+      store.offerRestart(found.target.id, found.agent.record, reason),
     );
   const body = await req.json().catch(() => ({}));
   // The page's ID and time of a prompt or a stop, unless it sent none.
@@ -198,7 +186,7 @@ export async function runnerRoute(
           ),
         );
       } catch (err) {
-        return errorResponse(502, message(err));
+        return errorResponse(502, errorMessage(err));
       }
       // The harness takes the images apart from the text, which keeps
       // their placeholders. A file's path takes its placeholder's place.
@@ -258,7 +246,7 @@ export async function runnerRoute(
           (w) => w.id === body?.workspace,
         );
       } catch (err) {
-        return errorResponse(502, message(err));
+        return errorResponse(502, errorMessage(err));
       }
       if (!workspace) return errorResponse(404, "no such workspace");
       const { id, name, folder } = workspace;
@@ -274,7 +262,7 @@ export async function runnerRoute(
       try {
         picked = await pickedModel(body, program, target, agent, store, ask);
       } catch (err) {
-        return errorResponse(502, message(err));
+        return errorResponse(502, errorMessage(err));
       }
       if (picked instanceof Response) return picked;
       return call({ type: "set", ...picked });
@@ -299,10 +287,10 @@ export async function runnerRoute(
           "at must be the byte offset of a prompt, and files true or false",
         );
       }
-      const { herdr } = found.agent;
-      const conversation = herdr.agent_session?.value;
+      const { record } = found.agent;
+      const conversation = record.conversation?.value;
       const prompt = conversation
-        ? (await reader.lineEntries(herdr, found.target.ssh, at))?.find(
+        ? (await reader.lineEntries(record, found.target.ssh, at))?.find(
             (e) => e.kind === "prompt",
           )
         : undefined;
@@ -315,10 +303,7 @@ export async function runnerRoute(
       // The stop and the harness's rewind can take seconds.
       server.timeout(req, 0);
       let box: string | null = null;
-      if (
-        herdr.agent_status === "working" ||
-        herdr.agent_status === "blocked"
-      ) {
+      if (record.status === "working" || record.status === "blocked") {
         const stopped = await call({ type: "interrupt" });
         if (!stopped.ok) return stopped;
         box = boxText((await stopped.json()).prompts);
@@ -343,7 +328,7 @@ export async function runnerRoute(
       if (typeof id !== "string" || !SESSION_ID.test(id)) {
         return errorResponse(400, "session must be the ID of a session");
       }
-      const own = found.agent.herdr.agent_session as Conversation | undefined;
+      const own = found.agent.record.conversation as Conversation | undefined;
       if (id === own?.value) {
         return errorResponse(409, "the agent runs this session already");
       }
@@ -364,7 +349,7 @@ export async function runnerRoute(
           );
         }
       } catch (err) {
-        return errorResponse(502, message(err));
+        return errorResponse(502, errorMessage(err));
       }
       const switched = await call(switchTo(own, id));
       return switched.ok ? Response.json({ session: id }) : switched;
@@ -372,8 +357,8 @@ export async function runnerRoute(
     case "edit": {
       const edit = readEdit(body);
       if (typeof edit === "string") return errorResponse(400, edit);
-      const { herdr } = found.agent;
-      const own = herdr.agent_session as Conversation | undefined;
+      const { record } = found.agent;
+      const own = record.conversation as Conversation | undefined;
       if (!own || edit.session !== own.value) {
         return errorResponse(
           409,
@@ -384,11 +369,11 @@ export async function runnerRoute(
       server.timeout(req, 0);
       let copy: string;
       try {
-        copy = await writeEditedCopy(herdr, found.target.ssh, edit);
+        copy = await writeEditedCopy(record, found.target.ssh, edit);
       } catch (err) {
         return errorResponse(
           err instanceof EditRefused ? 409 : 502,
-          message(err),
+          errorMessage(err),
         );
       }
       const switched = await call(switchTo(own, copy));
@@ -405,7 +390,7 @@ export async function runnerRoute(
       // The answer waits for the new agent's first state.
       server.timeout(req, 0);
       return forkRunner(
-        found.agent.herdr,
+        found.agent.record,
         tabLabel?.trim() || null,
         found.target,
         machine,
@@ -417,7 +402,7 @@ export async function runnerRoute(
       server.timeout(req, 0);
       return reopenRunner(
         "restart",
-        found.agent.herdr,
+        found.agent.record,
         found.target,
         machine,
         store,
@@ -444,7 +429,7 @@ export async function runnerRoute(
   if (!canMarkUnread(found.agent)) {
     return errorResponse(
       409,
-      `only an idle agent can be marked unread; this one is ${found.agent.herdr.agent_status}`,
+      `only an idle agent can be marked unread; this one is ${found.agent.record.status}`,
     );
   }
   return call({ type: "unread" });
@@ -472,9 +457,10 @@ async function callRunner(
       ...request,
     });
   } catch (err) {
-    if (err instanceof Unreachable) return errorResponse(502, message(err));
+    if (err instanceof Unreachable)
+      return errorResponse(502, errorMessage(err));
     offerRestart("Its runner did not answer.");
-    return errorResponse(502, `${message(err)}\n\n${RESTART_HINT}`);
+    return errorResponse(502, `${errorMessage(err)}\n\n${RESTART_HINT}`);
   }
   if (answer.ok) {
     offerRestart(null);
@@ -494,6 +480,29 @@ async function callRunner(
       ? "The request is gone: another dashboard answered it, or the agent took it back."
       : `${answer.message ?? answer.error}`;
   return errorResponse(answer.error === "bad_request" ? 400 : 409, text);
+}
+
+/** The longest text that an edit takes. */
+const MAX_TEXT = 1024 * 1024;
+
+/** The body of POST edit, or why it is no edit. */
+function readEdit(
+  body: unknown,
+): { session: string; at: number; n: number; text: string } | string {
+  const { session, at, n, text } = (body ?? {}) as Record<string, unknown>;
+  if (
+    typeof session !== "string" ||
+    !Number.isSafeInteger(at) ||
+    (at as number) < 0 ||
+    !Number.isSafeInteger(n) ||
+    (n as number) < 0 ||
+    typeof text !== "string" ||
+    !text.trim() ||
+    text.length > MAX_TEXT
+  ) {
+    return `session, at, and n must name an entry, and text must hold up to ${MAX_TEXT} characters`;
+  }
+  return { session, at: at as number, n: n as number, text };
 }
 
 /**

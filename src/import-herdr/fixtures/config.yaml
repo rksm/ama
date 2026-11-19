@@ -1,5 +1,6 @@
 # My settings.
 open-links: desktop
+focus-hook: [herdr-raise-terminal]
 
 # Two shells' aliases and one program.
 agent-commands:
@@ -11,3 +12,10 @@ labels:
   rules:
   - label: herdr
     folder: ~/projects/ai/herdr*
+
+keys:
+  overview:
+    focus: [F]
+    refresh: [r]
+  conversation:
+    show-terminal: [t x]
