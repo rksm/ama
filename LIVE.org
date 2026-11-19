@@ -535,9 +535,9 @@ Phase L0 comes first. Then the phases run in the order of their numbers, since R
 
 ** Phase L5: evaluation and meta agents [0/3]
 
-*** TODO L5.1 Evaluation [0/4]
+*** DOING L5.1 Evaluation [0/4]
 - Needs: L4.4, L0.6
-- Who:
+- Who: Claude worker cl-meta-eval, 2026-11-19, on the branch ~meta-eval~ (the server's half; the runner's and the page's follow their branches)
 - Result:
 - Features: L12
 - [ ] Each component names its live object.
@@ -545,9 +545,9 @@ Phase L0 comes first. Then the phases run in the order of their numbers, since R
 - [ ] For a runner's logic, as a request, and for a page, over its stream.
 - [ ] Each evaluation goes into =log.jsonl= with its file and its result.
 
-*** TODO L5.2 The meta agent's start [0/3]
+*** DOING L5.2 The meta agent's start [0/3]
 - Needs: L1.5
-- Who:
+- Who: Claude worker cl-meta-eval, 2026-11-19, on the branch ~meta-eval~
 - Result:
 - Features: L13
 - [ ] =config.yaml=: the app's repo and the profile ~meta~.
