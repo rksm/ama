@@ -138,8 +138,12 @@ The reports in =docs/live/= hold each fact with its evidence. Their findings hav
 - A plain module reload does not reach a running agent, because the runner's state and its handlers are closures (runner F2).
 - Claude takes a new client on a running process. The SDK's ~spawnClaudeCodeProcess~ needs only pipes, so the logic can hand it a connection to a holder. A repeated ~initialize~ answers in 3 ms and brings the pending permissions back. Checked with a real Claude: the settings stayed, a pending permission reached the new logic, and a turn that ended while no logic ran reached the next one from the holder's buffer (runner F6).
 - The harness's command line stays as the first start built it (runner F6).
-- Codex refuses a second ~initialize~ and goes on serving the same pipes. ~thread/read~ works for the new client. Nobody checked a pending approval or a turn across an attach (runner F7).
-- Nobody checked Pi.
+- Codex refuses a second ~initialize~ and goes on serving the same pipes. ~thread/read~ works for the new client (runner F7).
+- Codex 0.170.0 takes a new logic across an attach. ~thread/resume~ on the app-server that holds the thread sends each pending server request again, with its old JSON-RPC ID, and the new logic answers it by that ID. Checked for a command approval, a file approval, and a question. A file approval comes back without its diff, which only the ~item/started~ before it held (E-codex F5 to F7).
+- After a Codex attach, a steer and an interrupt work with the turn ID from ~thread/turns/list~. During a turn, ~thread/read~ and ~thread/turns/list~ show the status and the turn, but not the items that run (E-codex F2, F4).
+- Pi 1.5.2 takes a new logic across an attach without a handshake. ~get_state~ gives the model, the thinking level, the session file, and ~isStreaming~. A steer, an abort, and the answer to a waiting dialog work from the new logic (E-pi F1 to F7).
+- Pi cannot list the dialogs that wait, and ~get_state~ does not show one. The new logic answers a dialog only by the ID that the old logic saved. A dialog's timeout counts from Pi's send, so a buffered dialog arrives late (E-pi F4, F5).
+- A turn that ended while no logic was attached reached the next logic from the holder's buffer, for Codex and for Pi. The answer to an old logic's request goes to the new logic, so each logic needs request IDs of its own (E-codex F3, F8; E-pi F3, F8).
 - Bun's ~process.execve~ keeps only stdin, stdout, and stderr (runner F5).
 - A Restart loses the harness's background tasks, its MCP connections, its session rules, and a tool call in flight (runner F9).
 - The record tolerates added fields (runner F11).
@@ -152,8 +156,8 @@ The reports in =docs/live/= hold each fact with its evidence. Their findings hav
 
 ** Not checked yet
 
-- Codex: a pending approval across an attach, a steer and an interrupt after an attach, and ~thread/read~ during a turn.
-- Pi: any attach.
+- Codex: a pending permissions request or MCP form, a plan item, and an async question across an attach (E-codex, "Not checked").
+- Pi: an abort while a shell command runs, across an attach (E-pi, "Not checked").
 - Claude: an MCP form across an attach, an attach while a Bash command runs, and Robert's own hooks at a repeated ~initialize~.
 - Whether a holder can hand the runner's listening socket to a logic process.
 - A newer SDK in =node_modules= against a running older ~claude~.

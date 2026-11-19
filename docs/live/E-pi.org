@@ -1,0 +1,282 @@
+#+TITLE: E-pi: Pi across an attach
+#+DATE: [2026-11-19 Thu]
+
+The experiment of step L0.4 in =LIVE.org=. It uses the holder of [[file:E-codex.org][E-codex.org]], and goes on from [[file:runner.org][runner.org]], which did not check Pi.
+
+* Question
+
+What does a new logic process find when it attaches to a ~pi --mode rpc~ that an earlier logic process started and then left? I checked an idle harness, a running turn, a turn that ended with no logic attached, and a dialog that waits for an answer. For each case, the report says what the new logic must know to go on, where it gets that, and what is lost.
+
+* Summary
+
+- Pi takes a new logic process. Its RPC has no handshake and no state per client: it reads commands from stdin and writes to stdout, and does not notice the change.
+- ~get_state~ gives the new logic the model, the thinking level, the session file, and whether a run goes on (~isStreaming~). ~get_entries~ gives the session's entries, including a tool call whose result has not come yet.
+- A steer and an abort from the new logic work during a turn that the old logic started. A turn that ended while no logic was attached reached the next logic through the holder's buffer.
+- A dialog that waits can be answered by the new logic, by the ID that Pi gave it. But Pi has no command that lists the dialogs that wait, and ~get_state~ does not show one. So the new logic must take each dialog's ID, method, and options from what the old logic saved.
+- A dialog's ~timeout~ counts from the moment Pi sent it. A dialog that the holder buffered reached the new logic 3.3 s late, so the holder or the old logic must keep the time.
+- The answer to a command of the old logic comes to the new logic, under the old logic's ID.
+- So Pi agents need no "needs Restart" for a change to the runner's logic.
+
+* What ran
+
+On storm, 2026-11-19: Pi 1.5.2 (~pi --version~: =1.5.2=), Bun 1.4.2. ~pi~ is Robert's Nix wrapper.
+
+The scratch folder was =/tmp/ama-exp-harness.4lD8w9/= (mode 700), removed at the end. Its Pi part:
+
+- =pi/agent/=: the scratch ~PI_CODING_AGENT_DIR~, as in =docs/runtime/E7.org=: copies of =auth.json= and =models-store.json= from =~/.pi/agent/=, and a short =settings.json=. I left out Robert's packages and extensions, since two of them report to Herdr and to his phone, and his sessions. The copy held credentials. I deleted it at the end.
+- =pi/proj/=: a git folder, the working folder.
+- =pi/ext/test.ts=: a test extension with a command ~/asktest~ and a tool ~ask_test~, both with dialogs.
+
+=pi/agent/settings.json=:
+
+#+BEGIN_EXAMPLE
+{
+  "defaultProvider": "openrouter",
+  "defaultModel": "qwen/qwen3.8-flash",
+  "enabledModels": ["openrouter/qwen/qwen3.8-flash"]
+}
+#+END_EXAMPLE
+
+~openrouter/qwen/qwen3.8-flash~ was the smallest model of Robert's ~enabledModels~. The test extension:
+
+#+BEGIN_SRC typescript
+// Dialogs for the attach experiment: a command (no model call) and a tool.
+import { Type } from "typebox";
+
+export default function (pi) {
+  pi.registerCommand("asktest", {
+    description: "Ask with select and confirm",
+    handler: async (args, ctx) => {
+      const timed = args.trim() === "timed" ? { timeout: 8000 } : {};
+      const select = await ctx.ui.select("Pick one", ["Alpha", "Beta"], timed);
+      const confirm = await ctx.ui.confirm("Proceed?", "Say yes or no", timed);
+      ctx.ui.notify(`asktest result ${JSON.stringify({ select, confirm })}`, "info");
+    },
+  });
+  pi.registerTool({
+    name: "ask_test",
+    label: "Ask test",
+    description: "Ask the user to pick a color. Returns the color the user picked.",
+    parameters: Type.Object({}),
+    async execute(_id, _params, signal, _onUpdate, ctx) {
+      const color = await ctx.ui.select("Pick a color", ["red", "blue"], { signal });
+      return { content: [{ type: "text", text: `user picked: ${color ?? "(nothing)"}` }], details: { color } };
+    },
+  });
+}
+#+END_SRC
+
+The holder ran with ~PI_CODING_AGENT_DIR~ set to the copy and without ~HERDR_*~. =L1= sent the spawn line with the arguments of =pi.ts=, plus ~--no-extensions --no-mcp~ as in E7:
+
+#+BEGIN_EXAMPLE
+pi --mode rpc --approve --no-extensions --no-mcp -e …/pi/ext/test.ts
+   --model openrouter/qwen/qwen3.8-flash --thinking off --session-id 7f6ff25f-b8a7-4083-a4e3-e75c4a9097b1
+#+END_EXAMPLE
+
+I sent 9 prompts to the model, one of them a steer. Three of them got only "I'm unable to assist with that request.": prompt 5 ("Run the shell command: sleep 30. …"), prompt 6 ("Use the bash tool to run: sleep 30 && echo late. …"), and prompt 8, the wording of prompts 2 and 4 with ~sleep 25~. So an abort during a shell command across an attach did not run, and I checked the abort during a tool's dialog instead. The two ~/asktest~ runs reached no model.
+
+** The holder and the logic stand-in
+
+The same two scripts as in [[file:E-codex.org][E-codex.org]], "The holder" and "The logic stand-in". The holder:
+
+#+BEGIN_SRC typescript
+// The holder: owns one harness process and relays its JSON lines to the
+// logic process that is attached on a Unix socket. bun holder.ts SOCKET LOG
+import { appendFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Socket } from "node:net";
+import { createInterface } from "node:readline";
+import { Readable } from "node:stream";
+
+const [path, logPath] = process.argv.slice(2) as [string, string];
+writeFileSync(`${path}.pid`, String(process.pid));
+const log = (dir: string, msg: unknown) =>
+  appendFileSync(logPath, `${JSON.stringify({ t: Date.now(), dir, msg })}\n`);
+let harness: ReturnType<typeof Bun.spawn> | null = null;
+let logic: Socket | null = null;
+const buffer: string[] = []; // the harness's lines while no logic is attached
+
+function fromHarness(line: string) {
+  log(logic ? "out" : "out-buffered", line);
+  if (logic) logic.write(`${line}\n`);
+  else buffer.push(line);
+}
+
+createServer((socket) => {
+  logic?.destroy(); // one logic at a time: the newest wins
+  logic = socket;
+  log("attach", { buffered: buffer.length });
+  for (const line of buffer.splice(0)) socket.write(`${line}\n`);
+  // readline hands on complete lines only, so a logic that dies in the middle
+  // of a line sends the harness nothing of it.
+  createInterface({ input: socket }).on("line", (line) => {
+    if (harness) {
+      log("in", line);
+      harness.stdin.write(`${line}\n`);
+      harness.stdin.flush();
+      return;
+    }
+    // The first line of the first logic names the harness's command line.
+    const { argv, cwd } = JSON.parse(line);
+    log("spawn", { argv, cwd });
+    harness = Bun.spawn(argv, { cwd, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    const child = harness;
+    createInterface({ input: Readable.fromWeb(child.stdout) }).on("line", fromHarness);
+    createInterface({ input: Readable.fromWeb(child.stderr) }).on("line", (l) => log("err", l));
+    void child.exited.then((code) => {
+      log("exit", { code, signal: child.signalCode });
+      process.exit(0);
+    });
+  });
+  // A closed connection never ends the harness.
+  socket.on("close", () => {
+    if (logic === socket) logic = null;
+    log("detach", {});
+  });
+  socket.on("error", () => {});
+}).listen(path);
+process.on("exit", () => rmSync(path, { force: true }));
+#+END_SRC
+
+Each logic process ran =logic.ts= of E-codex: it attaches, logs each line that it gets, and sends each line that I appended to its command file. I ended each logic with ~SIGKILL~ and started the next one, =L1= to =L11=. Each logic used IDs with its own prefix, such as ~"L7-1"~.
+
+* Findings
+
+All findings are verified by experiment unless they say otherwise. Times are the last six digits of the ms time stamps.
+
+** F1 An idle harness: no handshake, ~get_state~ and ~get_entries~
+
+After one turn, =L1= died and =L2= attached and sent commands at once:
+
+#+BEGIN_EXAMPLE
+get_state          {"thinkingLevel":"off","isStreaming":false,"isCompacting":false,"steeringMode":"one-at-a-time",
+                    "followUpMode":"one-at-a-time","sessionFile":"…/2026-11-19T13-21-13-365Z_7f6ff25f-….jsonl",
+                    "sessionId":"7f6ff25f-…","autoCompactionEnabled":true,"messageCount":3,"pendingMessageCount":0,
+                    "model":{"id":"qwen/qwen3.8-flash","provider":"openrouter",…}}
+get_entries        5 entries: model_change, thinking_level_change, message system, message user,
+                    message assistant; "leafId":"2bacd2f8"
+get_session_stats  answered, with the session file and the usage
+#+END_EXAMPLE
+
+** F2 A turn that runs, and a steer from the new logic
+
+=L2= sent a prompt with ~sleep 20~ and died at ~tool_execution_start~. =L3= attached 2 s later:
+
+#+BEGIN_EXAMPLE
+497270 get_state  {"isStreaming":true,"pendingMessageCount":0,"messageCount":5}
+498275 sent       {"id":"L3-2","type":"prompt","message":"Change of plan: after the sleep, reply with only the words done steered.",
+                   "streamingBehavior":"steer"}
+498275 got        {"type":"queue_update","steering":["Change of plan: …"],"followUp":[]}
+498275 got        {"id":"L3-2","type":"response","command":"prompt","success":true,"data":{"disposition":"queued"}}
+514685 got        tool_execution_end bash "(no output)"
+514686 got        turn_start, message user "Change of plan: …"
+517028 got        message_end assistant "done steered"
+517029 got        {"type":"agent_settled","aborted":false}
+#+END_EXAMPLE
+
+The tool call that =L2= saw start ended in =L3=.
+
+** F3 A turn that ends while no logic is attached
+
+=L3= sent a prompt with ~sleep 6~ and died at the tool's start. =L4= attached 20 s later. The holder logged ~{"buffered":13}~. =L4= got the lines in Pi's order, leaving out ~message_update~:
+
+#+BEGIN_EXAMPLE
+tool_execution_end, message_start/end toolResult, turn_end, turn_start,
+message_start/end assistant "ended", turn_end, agent_end, agent_settled
+#+END_EXAMPLE
+
+** F4 A command's dialog, answered by the new logic
+
+=L6= sent ~{"id":"prompt-1","type":"prompt","message":"/asktest"}~. This reaches no model. It got:
+
+#+BEGIN_EXAMPLE
+614531 {"type":"extension_ui_request","id":"3153e6a8-09a5-…","method":"select","title":"Pick one","options":["Alpha","Beta"]}
+#+END_EXAMPLE
+
+=L6= did not answer and died. =L7= attached. Its ~get_state~ said ~isStreaming: false~ and ~pendingMessageCount: 0~: nothing tells that a dialog waits. =L7= answered with the ID that =L6= got:
+
+#+BEGIN_EXAMPLE
+sent   {"type":"extension_ui_response","id":"3153e6a8-09a5-…","value":"Beta"}
+617345 {"type":"extension_ui_request","id":"81a08357-…","method":"confirm","title":"Proceed?","message":"Say yes or no"}
+sent   {"type":"extension_ui_response","id":"81a08357-…","confirmed":true}
+617646 {"type":"extension_ui_request","id":"fe8c075e-…","method":"notify","message":"asktest result {\"select\":\"Beta\",\"confirm\":true}"}
+617646 {"id":"prompt-1","type":"response","command":"prompt","success":true,"data":{"disposition":"handled"}}
+#+END_EXAMPLE
+
+The command took the answer, and its next dialog came to =L7=. The answer to =L6='s ~prompt-1~ came to =L7= too.
+
+** F5 A timed dialog while no logic is attached
+
+=L7= sent ~/asktest timed~, whose dialogs have ~"timeout":8000~. It got the ~select~ at 626121 and died. The ~select~ ran out with no line, as =docs/runtime/E7.org= found. Pi then sent the ~confirm~ while no logic was attached:
+
+#+BEGIN_EXAMPLE
+634129 holder out-buffered {"type":"extension_ui_request","id":"fc1bafb6-…","method":"confirm",…,"timeout":8000}
+637434 L8 got              the same line
+642137 L8 got              notify "asktest result {\"confirm\":false}", then the response to prompt-2
+#+END_EXAMPLE
+
+The ~confirm~ ran out 8 s after Pi sent it, at 642129 by the holder's clock, not 8 s after =L8= got it. A logic that counts from the line's arrival would think the dialog waits 3.3 s longer than it does.
+
+** F6 A tool's dialog during a turn, answered by the new logic
+
+=L8= sent "Call the ask_test tool, then reply with only the color the user picked." It got the dialog at 664022 (~"method":"select","title":"Pick a color","options":["red","blue"]~), and died. =L9= attached:
+
+#+BEGIN_EXAMPLE
+get_state    "isStreaming":true
+get_entries  since "2bacd2f8": the last two entries are the user's message and an assistant
+             message with only a toolCall, without its toolResult
+sent         {"type":"extension_ui_response","id":"822c8672-…","value":"blue"}
+667950 got   tool_execution_end {"content":[{"type":"text","text":"user picked: blue"}],"details":{"color":"blue"}}
+668888 got   message_end assistant "blue"
+668889 got   {"type":"agent_settled","aborted":false}
+#+END_EXAMPLE
+
+** F7 An abort from the new logic
+
+=L10= sent the same ~ask_test~ prompt, got the dialog at 693824, and died. =L11= attached and sent ~get_state~, ~clear_queue~, and ~abort~, as =pi.ts= interrupts:
+
+#+BEGIN_EXAMPLE
+696740 get_state  "isStreaming":true
+696742 response   clear_queue {"steering":[],"followUp":[]}
+696742 got        tool_execution_end "user picked: (nothing)"
+696751 got        message assistant, stopReason "aborted"; agent_end
+696751 got        {"type":"agent_settled","aborted":true}
+696751 response   abort, success
+#+END_EXAMPLE
+
+The dialog went away without a line, as in E7. An ~abort~ on an idle Pi answered ~success: true~ and sent no event.
+
+** F8 IDs across an attach
+
+- Pi echoes each command's ID and does not check it. So the answer to a command of an old logic comes to whatever logic is attached (F4, F5).
+- Today =pi.ts= counts its IDs from 1 at each start, and names a prompt that runs a command ~prompt-<n>~. Assumed, not caught in a run: a new logic that counts from 1 again would take an old logic's late answer as the answer to its own command of the same number.
+- A dialog's ID is Pi's own UUID, so it stays valid across an attach.
+
+** F9 What the holder can lose
+
+Assumed from how the holder works, not seen in a run: a line that the holder wrote to a logic just before it died is gone. For Pi nothing brings it back. A lost ~extension_ui_request~ leaves a dialog that no logic knows. A lost ~agent_settled~ leaves a logic that waits for a run's end. ~get_state~ covers the second case through ~isStreaming~. Nothing covers the first.
+
+* What a logic process must do at an attach
+
+1. Send no setup. Ask ~get_state~ for the session file, the model, the thinking level, and ~isStreaming~, which sets =pi.ts='s ~running~. Ask ~get_session_stats~ for the context, as at a start.
+2. Give its commands IDs that no earlier logic used, such as a prefix per logic start. Drop answers with an ID that it does not know. An answer to an old ~prompt-<n>~ means that the old logic's command ended, so the new logic treats it as =pi.ts='s ~onPromptResponse~ does.
+3. Take the dialogs that wait from the record: each one's ID, method, and options, and when it ends. Pi has no command that lists them (=rpc-commands.md= and =rpc-extension-ui.md= of 1.5.2), and ~get_state~ does not show them (F4).
+4. Count a timed dialog's end from the time Pi sent it. When the old logic got the line, the record's ~endsAt~ already counts from that time. For a line that the holder buffered, the holder must pass on the time when it got the line (F5).
+5. Drop the dialogs whose end passed, and the dialogs of a run that ended, as =pi.ts= does at ~agent_settled~.
+6. Read the running tool call from ~get_entries~ when it needs one: an assistant message with a ~toolCall~ and no ~toolResult~ after it (F6).
+7. Keep the extension that the first start loaded with ~-e~. The new logic cannot load another one into the running Pi.
+
+* What does not work
+
+- Pi cannot list the dialogs that wait. A dialog that the old logic never saved stays without an answer until its timeout, or for good. Only an ~abort~ ends it (F7).
+- ~get_state~ cannot tell that a command's dialog waits, since a command runs outside a run: ~isStreaming~ was ~false~ (F4).
+- A buffered timed dialog arrives late, and its line does not say when Pi sent it (F5).
+- In this run, qwen3.8-flash refused three prompts that asked for ~sleep~, so a shell command during an abort across an attach was not seen. E7 saw ~abort~ end a running shell with one client.
+
+* Not checked
+
+- An abort while a shell command runs, across an attach (see above).
+- A compaction, a retry, or a follow-up queue that Pi holds across an attach. ~pendingMessageCount~ in ~get_state~ should show the queue.
+- The runner's own extension command ~/ama-rewind~ across an attach.
+- Robert's packages and extensions, which the runner loads and this run left out.
+- Pi's behavior when its stdout is not read for a long time. =rpc.md= says that Pi honors stdout backpressure, so a holder must always read.
+- macOS, and Pi versions other than 1.5.2.
