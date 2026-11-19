@@ -18,6 +18,7 @@ import {
   tryRun,
 } from "./code.ts";
 import { gate } from "./gate.ts";
+import { moveRunners, moveRunnersBack } from "./runners.ts";
 
 /** Where an apply finds the service that it restarts and checks. */
 export interface Service {
@@ -195,7 +196,8 @@ async function applyLocked(
   say(`the server restarts on ${short(commit)}`);
   const problem =
     (await restart(service, commit, env)) ??
-    (await health(service, commit, env));
+    (await health(service, commit, env)) ??
+    (await moveRunners(commit, env, say));
   if (problem === null) {
     await git(dir, ["update-ref", "refs/heads/live", commit, live], env);
     await movePointer(env, "last-good", commit);
@@ -206,7 +208,8 @@ async function applyLocked(
 
   const back =
     (await restart(service, lastGood, env)) ??
-    (await health(service, lastGood, env));
+    (await health(service, lastGood, env)) ??
+    (await moveRunnersBack(commit, env));
   await log(env, { ...entry, result: "health", detail: problem });
   say(`the health check failed: ${problem}`);
   say(

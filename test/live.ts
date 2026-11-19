@@ -42,6 +42,8 @@ const port = freePort();
 const url = `http://127.0.0.1:${port}`;
 /** The agents that this check started, whose units it kills. */
 const started: string[] = [];
+/** The holder of the agent "old", which every apply keeps. */
+let holderOfOld = 0;
 
 // The caller's own agent variables would make a parent or pick a session.
 const own = Object.entries(process.env).filter(
@@ -145,6 +147,7 @@ beforeAll(async () => {
   );
   if ((await workspace.exited) !== 0) throw new Error("no workspace");
   await startAgent("old");
+  holderOfOld = (await record("old")).run?.holder?.pid as number;
 }, 60_000);
 
 afterAll(async () => {
@@ -202,6 +205,11 @@ test("the first apply makes the live branch's head live, and the server serves i
   const res = await fetch(`${url}${script}`);
   expect(res.ok).toBe(true);
   expect((await res.text()).length).toBeGreaterThan(1000);
+  // The runner from the checkout took the new logic, on the same holder.
+  const old = await record("old");
+  expect(old.run?.version).toBe(base);
+  expect(old.run?.holder?.pid).toBe(holderOfOld);
+  expect(old.closed).toBeNull();
   // Nothing new: nothing restarts.
   expect((await live(repo, "apply")).text).toContain("is live already");
 }, 600_000);
@@ -319,6 +327,57 @@ test("two applies at once: the second waits, and rebases onto the first", async 
   ).toContain("worker 1");
 }, 600_000);
 
+test("a change of the runner's logic reloads each runner, which keeps its holder", async () => {
+  await git(repo, ["reset", "--quiet", "--hard", "live"], env);
+  const before = await record("new");
+  // A file of the logic without tests of its own, so the gate stays short.
+  await replace(
+    repo,
+    "src/runner/held.ts",
+    "the holder sent no hello",
+    "the holder sent no hello line",
+  );
+  const commit = await commitAll(repo, "Change a line of the runner's log");
+  const out = await live(repo, "apply");
+  expect(out.code, out.text).toBe(0);
+  expect(out.text).toContain("2 runners take the new logic");
+  for (const id of ["old", "new"]) {
+    const now = await record(id);
+    expect(now.closed).toBeNull();
+    expect(now.run?.version).toBe(commit);
+  }
+  const now = await record("new");
+  expect(now.run?.holder?.pid).toBe(before.run?.holder?.pid as number);
+  expect(now.run?.pid).not.toBe(before.run?.pid as number);
+  expect((await record("old")).run?.holder?.pid).toBe(holderOfOld);
+}, 600_000);
+
+test("a runner whose new logic does not start makes the apply go back", async () => {
+  const good = await rev(repo, "live");
+  await git(repo, ["reset", "--quiet", "--hard", "live"], env);
+  // Only in this check's session, so that the gate's tests pass.
+  await change(
+    repo,
+    "src/runner/held.ts",
+    `  if (process.argv.includes("${session}")) {\n    throw new Error("a logic that does not start");\n  }\n`,
+    "  // Only the link writes to stdout.",
+  );
+  await commitAll(repo, "Break the runner's logic");
+  const out = await live(repo, "apply");
+  expect(out.code, out.text).toBe(1);
+  expect(out.text).toContain("these runners did not take the new logic");
+  expect(readPointer(env, "current")).toBe(good);
+  for (const id of ["old", "new"]) {
+    const now = await record(id);
+    expect(now.closed).toBeNull();
+    // The holder went back to the snapshot that ran before.
+    expect(now.run?.version).toBe(good);
+    expect(now.notes.at(-1)?.text).toContain("the new logic did not start");
+  }
+  expect((await record("old")).run?.holder?.pid).toBe(holderOfOld);
+  await git(repo, ["reset", "--quiet", "--hard", "live"], env);
+}, 600_000);
+
 test("after a kill, and after a commit that crashes at its start, the service runs last-good", async () => {
   const good = readPointer(env, "last-good") as string;
   const pid = await mainPid();
@@ -365,9 +424,14 @@ test("status names the code of the server and of each runner, and the log each a
   const out = await live(repo, "status");
   expect(out.code, out.text).toBe(0);
   expect(out.text).toContain(`server    ${current.slice(0, 7)}\n`);
-  expect(out.text).toContain(`${session}/old  ${BUN}  (not live)`);
+  // Each runner's logic took the live commit, and its holder keeps the
+  // code that it started with: the checkout's, or a snapshot's.
+  const now = current.slice(0, 7);
+  expect(out.text).toContain(
+    `${session}/old  ${now}  holder ${BUN}  (not live)`,
+  );
   expect(out.text).toMatch(
-    new RegExp(`${session}/new  [0-9a-f]{7}  \\(not live\\)`),
+    new RegExp(`${session}/new  ${now}  holder [0-9a-f]{7}  \\(not live\\)`),
   );
   const log = await live(repo, "log");
   expect(log.text.trim().split("\n")).toHaveLength((await readLog(env)).length);
@@ -508,6 +572,14 @@ async function mainPid(): Promise<string> {
     },
   );
   return (await new Response(child.stdout).text()).trim();
+}
+
+/** Replaces text in a file. */
+async function replace(dir: string, file: string, from: string, to: string) {
+  const path = join(dir, file);
+  const old = await readFile(path, "utf8");
+  if (!old.includes(from)) throw new Error(`${file} has no ${from}`);
+  await writeFile(path, old.replace(from, to));
 }
 
 /** Adds text to a file, at its end or before a line. */

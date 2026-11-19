@@ -16,6 +16,7 @@ import { appendFileSync } from "node:fs";
 import { chmod, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Subprocess } from "bun";
+import { runningCode } from "../live/code.ts";
 import { lines } from "./lines.ts";
 import { agentDir, type Env, sessionPaths, socketFile } from "./paths.ts";
 import { accepts } from "./units.ts";
@@ -195,7 +196,8 @@ export function createHolder(info: HolderInfo) {
  * its child with the socket as fd 3, again whenever the logic ends without
  * closing the agent. A logic that fails its health check, by its end or by
  * READY_MS without ready, gives way to the command of the last logic that
- * passed it, which is the code that ran before. Returns the exit code.
+ * passed it, which names the code that ran before: its snapshot, or the
+ * same build without one. Returns the exit code.
  */
 export async function hold(
   id: string,
@@ -220,7 +222,7 @@ export async function hold(
   const holder = createHolder({
     pid: process.pid,
     proto: HOLDER_PROTO,
-    version: process.execPath,
+    version: runningCode,
     startedAt: Date.now(),
   });
   log(`${process.pid} holds the agent ${id}`);

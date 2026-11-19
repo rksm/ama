@@ -22,12 +22,14 @@ import { merge } from "./merge.ts";
 export const USAGE = `Usage:
   ama live apply [--unit UNIT] [--url URL]
       Make the HEAD of the worktree here live: rebase it onto the branch live,
-      run the gate, restart the server on it, and check its health. A failed
-      check goes back to the last good commit.
+      run the gate, restart the server on it, reload each runner whose logic
+      changed, and check their health. A failed check goes back to the last
+      good commit.
   ama live undo [--unit UNIT] [--url URL]
       Revert the commits of the last apply with a new commit here, and apply it.
   ama live status [--url URL]
-      The live commit, and the code that the server and each runner run.
+      The live commit, and the code that the server and each runner's logic
+      and holder run.
   ama live eval COMPONENT FILE [--url URL]
       Import the module FILE in the server or in an open page, call its
       default export with that component's live object, and print the result
@@ -185,7 +187,11 @@ async function status(
     for (const id of await list(`${sessionsDir(env)}/${session}/agents`)) {
       const record = await shownRecord(session, id, env).catch(() => null);
       if (!record || record.closed) continue;
-      say(`${session}/${id}  ${shown(record.run?.version)}`);
+      // A runner from before the holder has none.
+      const holder = record.run?.holder;
+      say(
+        `${session}/${id}  ${shown(record.run?.version)}  holder ${holder ? shown(holder.version) : "none"}`,
+      );
     }
   }
 }

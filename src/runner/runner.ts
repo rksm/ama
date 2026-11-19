@@ -21,7 +21,7 @@ import {
   type Question,
   type Answer as QuestionAnswer,
 } from "../conversation/question.ts";
-import { runningCode } from "../live/code.ts";
+import { liveMain, runningCode } from "../live/code.ts";
 import type {
   Adapter,
   AdapterEvent,
@@ -140,10 +140,9 @@ export async function runCommand(args: string[], env: Env): Promise<number> {
   let runner: Runner;
   try {
     if (!values.logic) {
-      // lessismore: the logic runs the holder's own code. Revisit when the
-      // snapshots of LIVE.org's phase L1 name the code of current.
+      // The live commit at each start, or else the holder's own code.
       return await hold(id, session, env, () => [
-        ...SELF,
+        ...(liveMain(env) ?? SELF),
         "run",
         id,
         "--session",

@@ -984,7 +984,7 @@ function machineConfig(env: Env): Config {
  * refuses, or that is gone, answers not_open: the runner ended, or a busy
  * one has too many connections waiting.
  */
-async function send(
+export async function send(
   paths: SessionPaths,
   id: string,
   request: Record<string, unknown>,
