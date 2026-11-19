@@ -59,8 +59,8 @@ else
 fi
 
 # The new code's own config check, run on each host's config.yaml. A file
-# that fails it makes the new server run on the defaults: no auto summaries
-# and no focus hook. A config.yaml that is no longer home-manager's link holds
+# that fails it makes the new server run on the defaults: no auto summaries.
+# A config.yaml that is no longer home-manager's link holds
 # an edit that the switch would move aside to config.yaml.hm-backup.
 git -C "$repo" archive "$new" src | tar -x -C "$tmp"
 ln -s "$repo/node_modules" "$tmp/node_modules"

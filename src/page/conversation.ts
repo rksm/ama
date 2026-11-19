@@ -452,12 +452,12 @@ function renderHeader(): void {
     const status = statusOf(agent);
     state.push(el("span", `badge s-${status}`, STATUS[status].label));
     const unread = isUnread(agent);
-    const record = tag(
+    const stateTag = tag(
       herdrLabel(agent.record.status),
       unread ? UNREAD_TITLE : "Herdr state",
     );
-    record.classList.toggle("unread", unread);
-    state.push(record);
+    stateTag.classList.toggle("unread", unread);
+    state.push(stateTag);
     if (agent.cleanup) {
       const { error } = agent.cleanup;
       const title = error
@@ -2546,7 +2546,7 @@ const RUN: Run<typeof CONVERSATION> = {
   // else on the prompt box.
   newline: () => (focusedEditor()?.text ?? agentPanel).newline(),
   ...agentPanel.immediateSend,
-  // C-g leaves the keys field of the answer view, as cancel does elsewhere.
+  // C-g opens the prompt in the editor, or cancels as elsewhere.
   edit: () => {
     const editor = focusedEditor();
     if (editor) void editInEditor(editor);

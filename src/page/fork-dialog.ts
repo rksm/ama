@@ -35,7 +35,7 @@ let forking: { machine: string; pane: string } | null = null;
  * Opens the Fork dialog for the agent, or says why it has nothing to fork.
  * `machine` is the machine's ID or label, and `tab` the name of the agent's
  * tab. The field holds that name with " fork", selected, so typing
- * replaces it. An empty name leaves Herdr's own.
+ * replaces it.
  */
 export function askFork(
   machine: string,
@@ -44,7 +44,7 @@ export function askFork(
   where: string,
 ): void {
   if (!record.conversation) {
-    echo("Herdr knows no session of this agent to fork");
+    echo("This agent has no conversation to fork yet");
     return;
   }
   forking = { machine, pane: record.id };

@@ -157,7 +157,7 @@ function setup() {
       agent("w1:p3", "s3"),
     ]),
   );
-  // As live.ts does after a snapshot. agent-1 is still connecting.
+  // As a machine's watch does after a snapshot. agent-1 is still connecting.
   store.setStatus("local", "online");
   const { reader, pages, followers } = fakeReader();
   const refresher = new Refresher(store, [local, remote], {

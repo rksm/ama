@@ -2,8 +2,8 @@
 // /resume lists them (src/server/sessions.ts). Sending /resume alone from
 // the agent panel opens them in the palette, and so does R on the overview
 // and on the conversation page. A pick resumes the conversation in the
-// agent. The conversation page then shows it, once Herdr reports the
-// session, as it shows any new session.
+// agent. The conversation page then shows it, once the runner switched to
+// it, as it shows any new conversation.
 
 import type { SessionsAnswer } from "../server/sessions.ts";
 import { age } from "../view/view.ts";

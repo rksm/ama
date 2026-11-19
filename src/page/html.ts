@@ -28,7 +28,7 @@ export function badge(status: Status): string {
 
 /** The tooltip of Herdr's state "unread" on the overview and the conversation page. */
 export const UNREAD_TITLE =
-  "Herdr state: the agent finished a turn that nobody has read since. Its conversation page and Focus mark it read.";
+  "Herdr state: the agent finished a turn that nobody has read since. Its conversation page marks it read.";
 
 /** The tooltip of a pending close-and-cleanup's tag, on the overview and the conversation page. */
 export const CLEANUP_TITLE = "The agent closes once its cleanup is done";

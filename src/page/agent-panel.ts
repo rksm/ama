@@ -30,9 +30,8 @@
 // the box, an image as a thumbnail and another file by its name. The file
 // itself waits in IndexedDB with the draft, and goes with the prompt in its
 // placeholder's place (src/view/attachments.ts).
-// While Herdr says the agent works, a Stop button next to Send stops its
-// turn, and the text that the server takes out of the program's own prompt
-// box comes into this one (sent.ts). See docs/rewind.org.
+// While the agent works, a Stop button next to Send stops its turn, and the
+// prompts that its queue held come into the box.
 // While the agent is blocked on a request, such as a choice question or a
 // permission, it shows the question form (question-form.ts). See BRIEF.org,
 // "Agent actions".
@@ -409,8 +408,8 @@ export interface AgentPanel {
    */
   send(): void;
   /**
-   * Sends the prompt into the running turn of a runner's agent, where Send
-   * queues it for the turn's end. An agent of Herdr takes it as Send.
+   * Sends the prompt into the agent's running turn, where Send queues it
+   * for the turn's end.
    */
   steer(): void;
   /** Goes on to the question form's next question, or submits on the last. */
@@ -1026,8 +1025,8 @@ export function createAgentPanel(options: {
   /** Agents with a prompt on its way. A prompt runs code, so their Send button waits until it arrives. */
   const sending = new Set<string>();
   /**
-   * Agents whose stop waits for Herdr's state to change, with the timer that
-   * gives up. Their Stop button spins and sends no second Esc meanwhile.
+   * Agents whose stop waits for their state to change, with the timer that
+   * gives up. Their Stop button spins and sends no second stop meanwhile.
    */
   const stopping = new Map<string, ReturnType<typeof setTimeout>>();
   /** Agents whose rewind runs. Send and Stop wait meanwhile. */
@@ -1988,10 +1987,9 @@ export function createAgentPanel(options: {
       promptForm.hidden = status === null || blocked;
       // Two changes take the focus out of the form while Robert works in
       // it. A new question replaces its content: the agent can ask again
-      // before the dashboard sees it stop waiting. And a flicker of Herdr's
-      // status hides the form until the same question comes back, since the
-      // store drops the question at each status change and reads it again.
-      // The form takes the focus back, unless Robert moved it elsewhere.
+      // before the dashboard sees it stop waiting. And a flicker of the
+      // status hides the form until the same question comes back. The form
+      // takes the focus back, unless Robert moved it elsewhere.
       const form = questionForm.node;
       if (form.hidden) {
         if (focused) refocus = questionForm.callId();

@@ -789,7 +789,7 @@ export const OVERVIEW = [
       },
       {
         name: "mark-unread",
-        label: "Mark the agent unread in Herdr",
+        label: "Mark the agent unread",
         keys: ["S u"],
       },
       EDIT_LABELS,
@@ -1188,7 +1188,7 @@ export const CLOSED = [
     context: "list",
     commands: [
       { name: "refresh", label: "Refresh the agent's summary", keys: ["r"] },
-      { name: "resume", label: "Resume the agent in Herdr", keys: ["R"] },
+      { name: "resume", label: "Resume the agent", keys: ["R"] },
       { name: "copy-resume", label: "Copy the resume command", keys: ["w r"] },
       {
         name: "show-log",

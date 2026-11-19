@@ -1109,7 +1109,7 @@ tr.group .error {
     bottom: 54px;
   }
 }
-/* A stop waits for Herdr's state to change. The button is disabled, but keeps its look. */
+/* A stop waits for the agent's state to change. The button is disabled, but keeps its look. */
 .agent-panel .stop.waiting {
   opacity: 1;
 }

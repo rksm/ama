@@ -1972,7 +1972,7 @@ const RUN: Run<typeof OVERVIEW> = {
   "answer-question": () => agentPanel.answerQuestion(),
   newline: () => agentPanel.newline(),
   ...agentPanel.immediateSend,
-  // C-g leaves the keys field of the answer view, as cancel does elsewhere.
+  // C-g opens the prompt in the editor, or cancels as elsewhere.
   edit: () => {
     if (!agentPanel.edit()) cancel();
   },

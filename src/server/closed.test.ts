@@ -423,20 +423,27 @@ test("closed.json loads like the summaries file", async () => {
     ]);
 
     // An entry from before the rename names the agent under Herdr's names.
-    const { record, ...rest } = entry();
+    const runner = agentOf(
+      record({ id: "w1:p9", parent: null, name: "porter" }),
+    ).runner;
+    const { record: view, ...rest } = entry({}, { name: "porter", runner });
     const herdr = {
-      pane_id: record.id,
-      workspace_id: record.workspaceId,
-      tab_id: record.tabId,
-      agent: record.harness,
-      agent_status: record.status,
-      agent_session: record.conversation,
-      cwd: record.cwd,
-      terminal_title_stripped: record.title,
-      state_change_seq: record.seq,
+      pane_id: view.id,
+      workspace_id: view.workspaceId,
+      tab_id: view.tabId,
+      agent: view.harness,
+      name: view.name,
+      agent_status: view.status,
+      agent_session: view.conversation,
+      cwd: view.cwd,
+      terminal_title_stripped: view.title,
+      state_change_seq: view.seq,
+      runner: view.runner,
     };
     await writeFile(file, JSON.stringify([{ ...rest, herdr }]));
-    expect(await loadClosed(file)).toEqual([{ ...rest, record }]);
+    const [loaded] = await loadClosed(file);
+    expect(loaded).toEqual({ ...rest, record: view });
+    expect(loaded?.record.runner?.profile).toBe("fake");
 
     // A file that does not parse, or is no list, is moved aside.
     for (const text of ['[{"id": "half', '{"entries": []}']) {
@@ -628,7 +635,7 @@ function setup(
 ) {
   const closed = new ClosedList(entries);
   const store = new Store(7, targets, undefined, closed);
-  // As live.ts does after the first snapshot. agent-1 stays connecting.
+  // As a machine's watch does after the first snapshot. agent-1 stays connecting.
   store.setStatus(targets[0]?.id ?? "", "online");
   const refresher = new Refresher(store, targets, {
     client,
