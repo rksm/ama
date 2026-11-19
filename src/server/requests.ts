@@ -38,6 +38,7 @@
 // changes nothing more.
 
 import { EditRefused, writeEditedCopy } from "../conversation/edited-copy.ts";
+import { newId } from "../runner/paths.ts";
 import { PERMISSION_MODES } from "../runner/profiles.ts";
 import type {
   Conversation,
@@ -159,9 +160,18 @@ export async function runnerRoute(
     cleaner.cancel(found.target.id, pane);
     return Response.json({ ok: true });
   }
+  // Each call that the page's request makes runs once per page ID, also
+  // when the page sends the request again (postJson in agent-panel.ts). Its
+  // time is the call's: a rewind's `at` names a prompt.
   const call = (request: Record<string, unknown>) =>
-    callRunner(machine, pane, request, (reason) =>
-      store.offerRestart(found.target.id, found.agent.record, reason),
+    callRunner(
+      machine,
+      pane,
+      made.id === undefined
+        ? request
+        : { id: `${made.id} ${request.type}`, ...request },
+      (reason) =>
+        store.offerRestart(found.target.id, found.agent.record, reason),
     );
   const body = await req.json().catch(() => ({}));
   // The page's ID and time of a prompt or a stop, unless it sent none.
@@ -389,12 +399,18 @@ export async function runnerRoute(
       }
       // The answer waits for the new agent's first state.
       server.timeout(req, 0);
+      // The new agent's ID comes from the page's ID, as newId makes one.
+      const fromPage = String(made.id ?? "")
+        .replaceAll("-", "")
+        .slice(0, 12);
+      const id = /^[0-9a-f]{12}$/.test(fromPage) ? fromPage : newId();
       return forkRunner(
         found.agent.record,
         tabLabel?.trim() || null,
         found.target,
         machine,
         store,
+        id,
       );
     }
     case "restart":
@@ -410,7 +426,8 @@ export async function runnerRoute(
       );
     case "cleanup": {
       if (!codexOptions(store)) return errorResponse(409, SUMMARIES_OFF);
-      if (!cleaner.watch(found.target, found.agent)) {
+      const request = typeof made.id === "string" ? made.id : null;
+      if (!cleaner.watch(found.target, found.agent, request)) {
         return errorResponse(409, `${pane} already cleans up`);
       }
       // Into the queue, so a running turn ends first.

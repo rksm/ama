@@ -2321,14 +2321,14 @@ test("a subagent's page is read-only, lists the agent's subagents, and q goes ba
   // A subagent has no pane of its own, so k does not ask the server.
   await press("k");
   expect(await text("#echo")).toBe("Only a live agent's page closes its agent");
-  // Only the list and the subagent's newest page: no live stream, no pane
-  // read, and no action.
+  // Only the list, the subagent's newest page, and the stream that names
+  // new code: no live stream, no pane read, and no action. The page also
+  // reads its own script and stylesheet, to hash them (reload.ts).
   const api = `/api${new URL(page).pathname}/subagents`;
   const requested = await js<string[]>("window.requested");
-  expect([...new Set(requested)].sort()).toEqual([
-    `GET ${api}`,
-    `GET ${api}/a1/conversation`,
-  ]);
+  expect(
+    [...new Set(requested)].filter((r) => r.includes(" /api/")).sort(),
+  ).toEqual([`GET ${api}`, `GET ${api}/a1/conversation`, "SSE /api/code"]);
 
   await press("q");
   await until(

@@ -116,7 +116,7 @@ function setup(
       async () => sessions,
       async () => ({ models: MODELS, commands: [] }),
     );
-  return { calls, saved, runs, route, store };
+  return { calls, saved, runs, route, store, cleaner, checks, machines };
 }
 
 test("read sends the page's turn count with an ID and its time", async () => {
@@ -230,6 +230,49 @@ test("close-and-cleanup queues /cleanup, and closes through the runner once the 
     { type: "close" },
   ]);
   expect(store.agent("local", "a1")?.cleanup).toBeNull();
+});
+
+test("a close-and-cleanup that the page sends again under its ID sends /cleanup again, which the runner runs once", async () => {
+  const { calls, route } = setup({});
+  expect((await route("cleanup", { id: "c1" }))?.status).toBe(200);
+  expect((await route("cleanup", { id: "c1" }))?.status).toBe(200);
+  expect(calls.map((c) => c.request.id)).toEqual(["c1 prompt", "c1 prompt"]);
+  // Another request is another cleanup.
+  expect((await route("cleanup", { id: "c2" }))?.status).toBe(409);
+});
+
+test("a pending close-and-cleanup lasts through a restart of the server", async () => {
+  const { calls, route, cleaner, checks, machines } = setup({});
+  expect((await route("cleanup"))?.status).toBe(200);
+  const saved = cleaner.saved();
+  expect(saved).toMatchObject([
+    { target: "local", pane: "a1", turns: 0, check: false },
+  ]);
+  // A stop of the server keeps them for the next start.
+  cleaner.stop();
+  expect(cleaner.saved()).toEqual(saved);
+
+  /** The next server's store and cleaner, which wait again. */
+  const restart = (cleanups: typeof saved) => {
+    const store = new Store(7, [local]);
+    new Cleaner(store, checks, machines).restore(cleanups, [local]);
+    return store;
+  };
+  // The turn ended while the server was down, and its first sight shows it.
+  const after = restart(saved);
+  after.applySnapshot(
+    "local",
+    snapshot({ activity: "idle", turns: 1, seq: 2 }),
+  );
+  await until(() => calls.length === 2, "the close");
+  expect(calls.at(-1)?.request).toMatchObject({ type: "close" });
+  expect(after.agent("local", "a1")?.cleanup).toBeNull();
+
+  // A check that the restart cut runs again at the first sight.
+  const cut = restart([{ ...(saved[0] as (typeof saved)[0]), check: true }]);
+  cut.applySnapshot("local", snapshot({ activity: "idle", turns: 0, seq: 2 }));
+  await until(() => calls.length === 3, "the second close");
+  expect(calls.at(-1)?.request).toMatchObject({ type: "close" });
 });
 
 test("a cleanup that the runner refuses leaves the agent open, and needs the summaries", async () => {
@@ -555,6 +598,40 @@ test("rewind stops a working agent first, and the box gets the queued prompts", 
     error: "Claude refused",
     box: "next",
   });
+});
+
+test("each call of a request with the page's ID runs once per ID, also when the page sends it again", async () => {
+  const lines = new Map([[40, prompt(40, "u1")]]);
+  const working = {
+    harness: "claude" as const,
+    conversation: claude("c1"),
+    activity: "working" as const,
+  };
+  const { calls, route } = setup(
+    working,
+    {
+      interrupt: { ok: true, prompts: [] },
+      get: { ok: true, record: { activity: "idle" } },
+    },
+    lines,
+  );
+  const body = { id: "p1", at: 40, files: false };
+  await route("rewind", body);
+  await route("rewind", body);
+  // A get changes nothing, so it needs no ID.
+  const changes = calls.filter((c) => c.request.type !== "get");
+  expect(changes.map((c) => c.request.id)).toEqual([
+    "p1 interrupt",
+    "p1 rewind",
+    "p1 interrupt",
+    "p1 rewind",
+  ]);
+  // The time is the call's, not the prompt's offset.
+  expect(changes[1]?.request.at).toBeGreaterThan(40);
+  // A rename without the page's ID gets an ID of its own.
+  await route("rename", { name: "x" });
+  expect(calls.at(-1)?.request.id).toBeString();
+  expect(calls.at(-1)?.request.id).not.toStartWith("p1");
 });
 
 test("a resume list's pick switches the agent onto the conversation, in its config folder", async () => {

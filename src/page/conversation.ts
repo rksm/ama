@@ -98,6 +98,7 @@ import {
   openLinks,
   type Run,
   recenter,
+  restoreDialog,
   select,
   selectedItem,
   shownItems,
@@ -109,6 +110,7 @@ import { CONVERSATION, COPILOT, keyName } from "./keys.ts";
 import { editLabels } from "./labels.ts";
 import * as markdown from "./markdown.ts";
 import { openPalette } from "./palette.ts";
+import { restored, savedPart, saveOnReload } from "./reload.ts";
 import { openResume, resumeCommand } from "./resume.ts";
 import {
   moveAgent,
@@ -128,6 +130,7 @@ import {
   showSavedMaxWidth,
   showSavedTheme,
 } from "./start.ts";
+import { openStream } from "./stream.ts";
 import { subagentRows } from "./subagents.ts";
 
 refuseFrame();
@@ -285,6 +288,7 @@ function receive(message: LiveMessage): void {
       renderSubagents(null);
       if (listsSubagents() && entries.size > 0) void loadSubagents();
     }
+    void restoreOnce().finally(restored);
   } else if (message.type === "entries") {
     for (const entry of message.entries) add(entry);
     settle(message.entries);
@@ -298,6 +302,7 @@ function receive(message: LiveMessage): void {
     if (!message.agent) {
       gone = true;
       live?.close();
+      hearNewCode();
       renderTop();
       leaveWhenClosed();
     }
@@ -492,10 +497,7 @@ function renderHeader(): void {
   }
   // The server ends the stream on purpose to read again, so a closed
   // stream that the browser reopens is normal.
-  if (!connected && !gone) {
-    const stopped = live?.readyState === EventSource.CLOSED;
-    state.push(tag(stopped ? "stopped" : "reconnecting", "Live stream"));
-  }
+  if (!connected && !gone) state.push(tag("reconnecting", "Live stream"));
   byId("state").replaceChildren(...state);
   byId("model-button").hidden = readOnly || gone || !agent;
 
@@ -2021,6 +2023,97 @@ function hold(action: () => void): void {
 }
 
 /** The part of the window between the bar and the panel, as distances from the window's top. */
+// ---------------------------------------------------------------------------
+// A reload for new code (reload.ts) keeps the older pages that the page
+// loaded, the block at the top of the reading area, the open runs and
+// folds, the selection, and the block editor with its text.
+
+interface Saved {
+  session: string | null | undefined;
+  before: number | null;
+  opened: string[];
+  selected: string | undefined;
+  /** The first block in the reading area, and its distance from the window's top. Null while the page follows the bottom. */
+  top: { key: string; y: number } | null;
+  editor: { key: string; text: string } | null;
+}
+
+saveOnReload("conversation", (): Saved => {
+  const area = readingArea();
+  const first = [...document.querySelectorAll<HTMLElement>(BLOCKS)].find(
+    (node) => node.getBoundingClientRect().bottom > area.top,
+  );
+  const bottom = root.scrollTop + root.clientHeight >= root.scrollHeight - 40;
+  return {
+    session,
+    before,
+    opened: [...opened],
+    selected: selectedItem()?.key,
+    top:
+      bottom || !first?.dataset.key
+        ? null
+        : { key: first.dataset.key, y: first.getBoundingClientRect().top },
+    editor: blockEditor && {
+      key: blockEditor.key,
+      text: blockEditor.text.box.value,
+    },
+  };
+});
+
+let restoring: Promise<void> | undefined;
+/**
+ * Shows what the last reload saved, once the first page of its session
+ * came. Later calls wait for the first.
+ */
+function restoreOnce(): Promise<void> {
+  restoring ??= restore();
+  return restoring;
+}
+async function restore(): Promise<void> {
+  // Another session holds other blocks under the same keys.
+  const saved = savedPart<Saved>("conversation");
+  if (!saved || saved.session !== session) return restoreDialog();
+  const started = epoch;
+  // The first page built its folds closed. Older ones open as they build.
+  for (const key of saved.opened) opened.add(key);
+  for (const fold of container.querySelectorAll("details")) {
+    if (folds.get(fold)?.keys.some((key) => opened.has(key)))
+      setOpen(fold, true);
+  }
+  while (
+    before !== null &&
+    (saved.before === null || before > saved.before) &&
+    !olderError &&
+    !gone &&
+    started === epoch
+  ) {
+    if (loadingOlder) await new Promise((done) => setTimeout(done, 50));
+    else await loadOlder();
+  }
+  if (started !== epoch) return;
+  render();
+  // The editor takes the focus, which scrolls to its block, so the scroll comes after.
+  if (saved.editor) {
+    select(saved.editor.key);
+    openEditor();
+    blockEditor?.text.editor.setValue(saved.editor.text);
+  }
+  if (saved.selected) select(saved.selected);
+  await restoreDialog();
+  // Last, since the focus can scroll. A render in the next frame can still
+  // change what is above the block, so the block takes its place again then.
+  const { top } = saved;
+  const place = () => {
+    const node = top && nodes.get(top.key)?.node;
+    if (!top || !node || started !== epoch) return;
+    pinned = false;
+    keyScrolled = true;
+    root.scrollTop += node.getBoundingClientRect().top - top.y;
+  };
+  place();
+  requestAnimationFrame(() => requestAnimationFrame(place));
+}
+
 function readingArea(): { top: number; bottom: number } {
   return {
     top: Math.max(0, bar.getBoundingClientRect().bottom),
@@ -2591,30 +2684,37 @@ bindKeys(savedKeys("conversation"), savedKeys("palette"));
 
 renderTop();
 
-/** A listed agent's live stream. A read-only page has none. */
-const live = readOnly ? null : new EventSource(api("live"));
+/**
+ * A listed agent's live stream, which resumes after the last event ID. A
+ * read-only page has none, and hears of new code on a stream of its own.
+ */
+const live = readOnly
+  ? null
+  : openStream(api("live"), {
+      message: (e) => receive(JSON.parse(e.data) as LiveMessage),
+      state: (up) => {
+        connected = up;
+        // A failure shows until the stream works again. A new one sets it again.
+        if (up && readFailed) {
+          readFailed = false;
+          notice("");
+        }
+        renderHeader();
+      },
+    });
 if (live) {
   renderHeader();
-  live.onmessage = (e) => receive(JSON.parse(e.data) as LiveMessage);
-  live.onopen = () => {
-    connected = true;
-    // A failure shows until the stream works again. A new one sets it again.
-    if (readFailed) {
-      readFailed = false;
-      notice("");
-    }
-    renderHeader();
-  };
-  // EventSource reconnects by itself and resumes after the last event ID.
-  live.onerror = () => {
-    connected = false;
-    if (live.readyState === EventSource.CLOSED && !gone) {
-      notice("The live stream stopped. Reload the page to try again.", true);
-    }
-    renderHeader();
-  };
 } else {
+  hearNewCode();
   void openReadOnly();
+}
+
+/** Opens the stream that names new code, for a page without a live stream. */
+function hearNewCode(): void {
+  openStream("/api/code?page=conversation", {
+    message: () => {},
+    state: () => {},
+  });
 }
 // A subagent's page needs the agent's list for its header. A live agent's
 // page loads it with each page (see receive), and a closed agent's

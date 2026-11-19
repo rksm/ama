@@ -1,0 +1,604 @@
+// Key check of the pages across a restart of the server and across new code
+// (LIVE.org, phases L2 and L3). Run it with `just keys`.
+//
+// The dashboard runs as a process of its own (test/live-server.ts), from a
+// copy of src/ and test/ in the session's temp dir, in production mode as
+// the service runs. Chrome reaches it through a small proxy that answers 502
+// while the server is down, as `tailscale serve` does. A check stops the
+// server, may change the copy's code, and starts it again. Each changed page
+// script sets `codeVersion`, so the check sees which code a page runs. It
+// stops only its own units and processes.
+
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import {
+  appendFileSync,
+  cpSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import type { AgentsJson } from "../src/view/view.ts";
+import {
+  isOpen,
+  js,
+  load,
+  press,
+  selected,
+  startChrome,
+  stopChrome,
+  type,
+  until,
+} from "./browser.ts";
+import { fakeSession, waitFor } from "./fake-session.ts";
+
+setDefaultTimeout(60_000);
+
+const session = fakeSession("live");
+const ROOT = join(import.meta.dir, "..");
+/** The copy of the code that the server runs. */
+const COPY = join(session.dir, "code");
+const CLAUDE_DIR = join(session.dir, "claude");
+const sessionId = crypto.randomUUID();
+const TRANSCRIPT = join(
+  CLAUDE_DIR,
+  "projects",
+  `-tmp-${session.name}`,
+  `${sessionId}.jsonl`,
+);
+
+// ---------------------------------------------------------------------------
+// The server, its code, and the proxy
+
+let port = 0;
+let server: Bun.Subprocess | undefined;
+/** What the proxy saw, in order: "page <path>" for a page load, and "prompt answered". */
+const seen: string[] = [];
+/** The proxy holds the next prompt for 3 s before it passes it on. */
+let holdPrompt = false;
+
+function freePort(): number {
+  const probe = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => new Response(),
+  });
+  const free = probe.port as number;
+  probe.stop(true);
+  return free;
+}
+
+/** A JSON answer of the server itself, or null while it is down. */
+async function backend<T>(path: string): Promise<T | null> {
+  try {
+    return (await (await fetch(`http://127.0.0.1:${port}${path}`)).json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+interface Pages {
+  served: Record<string, { script: string }> | null;
+  open: { page: string; commit: string | null }[];
+}
+
+async function startServer(): Promise<void> {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) => !/^(AMA_AGENT|AMA_SESSION|AMA_WORKSPACE|HERDR_)/.test(key),
+    ),
+  );
+  server = Bun.spawn(
+    [
+      process.execPath,
+      join(COPY, "test", "live-server.ts"),
+      session.name,
+      session.dir,
+      String(port),
+    ],
+    {
+      cwd: COPY,
+      env: { ...env, NODE_ENV: "production" },
+      stdout: "ignore",
+      stderr: "inherit",
+    },
+  );
+  await waitFor(
+    async () => (await backend<Pages>("/api/pages"))?.served != null,
+    "the server",
+  );
+}
+
+async function stopServer(): Promise<void> {
+  server?.kill("SIGTERM");
+  await server?.exited;
+  server = undefined;
+}
+
+/** Restarts the server, after `change` changed its code, and `downMs` while it is down. */
+async function restart(change?: () => void, downMs = 0): Promise<void> {
+  await stopServer();
+  change?.();
+  if (downMs) await Bun.sleep(downMs);
+  await startServer();
+}
+
+const versions = new Map<string, number>();
+/** Changes a page's script: it sets codeVersion to the next number, which it returns. */
+function changeScript(file: string): number {
+  const version = (versions.get(file) ?? 0) + 1;
+  versions.set(file, version);
+  appendFileSync(
+    join(COPY, "src", "page", file),
+    `\n(globalThis as Record<string, unknown>).codeVersion = ${version};\n`,
+  );
+  return version;
+}
+
+const codeVersion = () => js<number | null>("globalThis.codeVersion ?? null");
+
+/**
+ * Waits until the server lists an open page of the kind, on the code that
+ * it serves, or with `older`, on other code.
+ */
+const untilPageOpen = (page: string, older = false) =>
+  waitFor(async () => {
+    const pages = await backend<Pages>("/api/pages");
+    return !!pages?.open.some(
+      (p) => p.page === page && (p.commit === null) === older,
+    );
+  }, `an open ${page} page`);
+
+const proxy = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  idleTimeout: 0,
+  async fetch(req, srv) {
+    srv.timeout(req, 0);
+    const url = new URL(req.url);
+    url.port = String(port);
+    if (req.headers.get("sec-fetch-mode") === "navigate")
+      seen.push(`page ${url.pathname}`);
+    const prompt = req.method === "POST" && url.pathname.endsWith("/prompt");
+    const body = req.method === "GET" ? undefined : await req.arrayBuffer();
+    if (prompt && holdPrompt) {
+      holdPrompt = false;
+      await Bun.sleep(3_000);
+    }
+    // As for tailscale serve's tailnet name, the server takes the proxy's
+    // requests as its own.
+    const headers = new Headers(req.headers);
+    headers.set("host", url.host);
+    if (headers.has("origin")) headers.set("origin", url.origin);
+    try {
+      const answer = await fetch(url, {
+        method: req.method,
+        headers,
+        body,
+        redirect: "manual",
+        timeout: false,
+      } as RequestInit);
+      if (prompt) seen.push("prompt answered");
+      return new Response(answer.body, {
+        status: answer.status,
+        headers: answer.headers,
+      });
+    } catch {
+      return new Response("Bad Gateway", { status: 502 });
+    }
+  },
+});
+const origin = `http://127.0.0.1:${proxy.port}`;
+
+// ---------------------------------------------------------------------------
+// The agents, their transcript, and the closed list
+
+const line = (record: object) =>
+  `${JSON.stringify({ timestamp: new Date().toISOString(), ...record })}\n`;
+const user = (content: unknown) =>
+  line({ type: "user", message: { role: "user", content } });
+const reply = (text: string) =>
+  line({
+    type: "assistant",
+    message: {
+      role: "assistant",
+      content: [{ type: "text", text }],
+      stop_reason: "end_turn",
+    },
+  });
+const call = (id: string) =>
+  line({
+    type: "assistant",
+    message: {
+      role: "assistant",
+      content: [
+        { type: "tool_use", id, name: "Bash", input: { command: "ls" } },
+      ],
+      stop_reason: "tool_use",
+    },
+  }) + user([{ type: "tool_result", tool_use_id: id, content: "a b" }]);
+
+/** Three pages of entries, the newest with a run of calls and a reply at its end. */
+const transcript = [
+  ...Array.from(
+    { length: 120 },
+    (_, i) => user(`Prompt ${i}.`) + reply(`Reply ${i}.`),
+  ),
+  call("t1"),
+  call("t2"),
+  reply("Last reply."),
+].join("");
+
+/** 150 closed agents: two pages of the closed list. */
+const closed = Array.from({ length: 150 }, (_, i) => ({
+  id: `c${i}`,
+  closedAt: Date.now() - (i + 1) * 60_000,
+  closedBy: "dashboard",
+  target: "local",
+  machine: "local",
+  herdr: {
+    pane_id: `p${i}`,
+    workspace_id: "w",
+    tab_id: "t",
+    agent: "claude",
+    agent_status: "idle",
+    state_change_seq: 1,
+  },
+  workspaceLabel: "old",
+  tabLabel: `closed ${i}`,
+  labels: [],
+  summary: null,
+  manualStatus: null,
+  lastActivity: null,
+  outdated: false,
+}));
+
+const BLOCKS = "#entries > [data-key]:not([hidden])";
+const blockCount = () =>
+  js<number>(`document.querySelectorAll(${JSON.stringify(BLOCKS)}).length`);
+/** The key of the first block in the reading area, below the bar. */
+const firstShown = () =>
+  js<string | undefined>(`(() => {
+    const bar = document.querySelector("header").getBoundingClientRect().bottom;
+    return [...document.querySelectorAll(${JSON.stringify(BLOCKS)})]
+      .find((b) => b.getBoundingClientRect().bottom > bar)?.dataset.key;
+  })()`);
+
+let chatPage = "";
+let plainPage = "";
+
+beforeAll(async () => {
+  await session.start();
+  // The copy holds the repo's code as it is in the worktree.
+  mkdirSync(COPY);
+  for (const part of ["src", "test", "package.json", "tsconfig.json"])
+    cpSync(join(ROOT, part), join(COPY, part), { recursive: true });
+  symlinkSync(join(ROOT, "node_modules"), join(COPY, "node_modules"));
+  mkdirSync(join(TRANSCRIPT, ".."), { recursive: true });
+  writeFileSync(TRANSCRIPT, transcript);
+  // Two snippets of one key, so that TAB lists them.
+  mkdirSync(join(session.dir, "snippets"));
+  for (const name of ["one", "two"])
+    writeFileSync(
+      join(session.dir, "snippets", name),
+      `# key: fx\n# --\nSnippet ${name}.`,
+    );
+  mkdirSync(join(session.dir, "state"));
+  writeFileSync(
+    join(session.dir, "state", "closed.json"),
+    JSON.stringify(closed),
+  );
+  const workspace = await session.workspace("live", "live", "/tmp");
+  await session.agent("chat", workspace, {
+    folder: "/tmp",
+    continue: sessionId,
+    transcript: { agent: "claude", configDir: CLAUDE_DIR },
+  });
+  await session.agent("plain", workspace);
+  chatPage = `${origin}/agents/local/chat`;
+  plainPage = `${origin}/agents/local/plain`;
+  port = freePort();
+  await startServer();
+  await waitFor(async () => {
+    const view = await backend<AgentsJson>("/api/agents");
+    const agents = view?.groups.flatMap((g) => g.agents) ?? [];
+    return agents.find((a) => a.pane === "chat")?.session?.agent === "claude";
+  }, "the chat agent's session");
+  await startChrome(join(session.dir, "chrome"), origin);
+}, 120_000);
+
+afterAll(async () => {
+  await stopChrome();
+  await stopServer();
+  proxy.stop(true);
+  await session.stop();
+});
+
+/** Loads the conversation page and waits for its blocks and its prompt box. */
+async function loadConversation(url: string, blocks: number): Promise<void> {
+  await load(url);
+  await waitFor(async () => (await blockCount()) >= blocks, "the blocks");
+  await waitFor(
+    () => js<boolean>(`document.activeElement?.matches("#dock textarea")`),
+    "the focus in the prompt box",
+  );
+}
+
+/** Scrolls the conversation page to its top until it loaded all older pages, and counts the blocks. */
+async function loadOlder(): Promise<number> {
+  await waitFor(async () => {
+    await js("scrollTo(0, 0)");
+    return js<boolean>(
+      `document.getElementById("top").textContent === "The start of the conversation."`,
+    );
+  }, "the older pages");
+  return blockCount();
+}
+
+// ---------------------------------------------------------------------------
+// Phase L2: the server's restart
+
+const DOWN_BANNER = "The dashboard server is unreachable";
+const downBanner = () =>
+  js<boolean>(
+    `document.body.textContent.includes(${JSON.stringify(DOWN_BANNER)})`,
+  );
+
+test("the overview stays across a restart behind a proxy that answers 502, and says the server is down only after 3 s", async () => {
+  await load(`${origin}/`);
+  await until(`document.querySelectorAll("#rows tr[data-key]").length >= 2`);
+  await untilPageOpen("overview");
+  await js("window.alive = true");
+  seen.length = 0;
+
+  // Chrome closes the stream at the first 502. The page opens a new one.
+  await stopServer();
+  await Bun.sleep(1_000);
+  expect(await downBanner()).toBe(false);
+  await startServer();
+  await untilPageOpen("overview");
+  expect(await downBanner()).toBe(false);
+
+  await stopServer();
+  await Bun.sleep(3_500);
+  expect(await downBanner()).toBe(true);
+  await startServer();
+  await until(
+    `!document.body.textContent.includes(${JSON.stringify(DOWN_BANNER)})`,
+  );
+  await untilPageOpen("overview");
+  expect(await js<boolean>("window.alive === true")).toBe(true);
+  expect(seen.filter((s) => s.startsWith("page "))).toEqual([]);
+});
+
+test("the conversation page resumes its stream after a restart behind the proxy, with the older pages that it loaded", async () => {
+  await loadConversation(chatPage, 10);
+  await press("ESC");
+  const loaded = await loadOlder();
+  await js("window.alive = true");
+  await restart(undefined, 1_000);
+  await untilPageOpen("conversation");
+  // A fresh page would have dropped the older pages.
+  await Bun.sleep(500);
+  expect(await blockCount()).toBe(loaded);
+  expect(await js<boolean>("window.alive === true")).toBe(true);
+  // The stream follows the transcript again.
+  appendFileSync(TRANSCRIPT, reply("After the restart."));
+  await until(
+    `document.querySelector("#entries").textContent.includes("After the restart.")`,
+  );
+});
+
+test("a prompt that the page sends while the server is down arrives once", async () => {
+  await loadConversation(plainPage, 0);
+  await stopServer();
+  await type("say once");
+  await press("RET");
+  await Bun.sleep(1_000);
+  await startServer();
+  await waitFor(
+    async () => (await session.log("plain")).includes("got: say once"),
+    "the prompt",
+  );
+  await Bun.sleep(1_000);
+  const got = (await session.log("plain")).match(/got: say once/g);
+  expect(got).toHaveLength(1);
+  await until(`document.querySelector("#dock textarea").value === ""`);
+});
+
+// ---------------------------------------------------------------------------
+// Phase L3: new code in the pages
+
+test("a change to the stylesheet alone shows without a reload", async () => {
+  await load(`${origin}/`);
+  await until(`document.querySelectorAll("#rows tr[data-key]").length >= 2`);
+  await js("window.alive = true");
+  // A change of a value. A change that adds rules can change the names in
+  // Bun's minified scripts too, and the page then reloads.
+  const style = join(COPY, "src", "page", "style.css");
+  await restart(() =>
+    writeFileSync(
+      style,
+      readFileSync(style, "utf8").replace("--bg: #f7f7f5;", "--bg: #123456;"),
+    ),
+  );
+  await until(
+    `getComputedStyle(document.body).backgroundColor === "rgb(18, 52, 86)"`,
+  );
+  expect(await js<boolean>("window.alive === true")).toBe(true);
+  expect(await codeVersion()).toBeNull();
+  expect(
+    await js<number>(
+      `document.querySelectorAll('link[rel="stylesheet"]').length`,
+    ),
+  ).toBe(1);
+});
+
+test("the overview takes new code only after a pause in the typing, and keeps the panel, the draft, and the cursor", async () => {
+  await load(`${origin}/`);
+  await until(`document.querySelectorAll("#rows tr[data-key]").length >= 2`);
+  // The first rows can be a workspace's: n moves down to an agent's.
+  await waitFor(async () => {
+    await press("n");
+    return (await selected())[0]?.startsWith("agent ") ?? false;
+  }, "an agent's row");
+  await press("C-RET");
+  expect(await isOpen("panel")).toBe(true);
+  const title = await js<string>(
+    `document.getElementById("panel-title").textContent`,
+  );
+  // The keys go on while the server restarts and the page hears of the
+  // new code, and the page keeps its code meanwhile.
+  let typed = "hello";
+  await type(typed);
+  const version = changeScript("main.ts");
+  let heard = false;
+  const restarted = restart()
+    .then(() => untilPageOpen("overview", true))
+    .then(() => {
+      heard = true;
+    });
+  for (let after = 0; after < 4; after += heard ? 1 : 0) {
+    const char = " word"[typed.length % 5] as string;
+    await type(char);
+    typed += char;
+    await Bun.sleep(250);
+    expect(await codeVersion()).toBeNull();
+  }
+  await restarted;
+  await press("<left> <left>");
+  await waitFor(async () => (await codeVersion()) === version, "the new code");
+  await until(`document.getElementById("panel")?.open`);
+  expect(
+    await js<string>(`document.getElementById("panel-title").textContent`),
+  ).toBe(title);
+  await until(`document.activeElement?.matches("#panel textarea")`);
+  expect(await js<string>("document.activeElement.value")).toBe(typed);
+  expect(await js<number>("document.activeElement.selectionStart")).toBe(
+    typed.length - 2,
+  );
+});
+
+test("the overview keeps an open palette with its typed words and its active entry across new code", async () => {
+  await load(`${origin}/`);
+  await until(`document.querySelectorAll("#rows tr[data-key]").length >= 2`);
+  await press("M-x");
+  await type("panel");
+  await press("<down>");
+  const active = () =>
+    js<string | undefined>(
+      `document.querySelector('#palette-list [aria-selected="true"]')?.textContent`,
+    );
+  const before = await active();
+  expect(before).toBeTruthy();
+  const version = changeScript("main.ts");
+  await restart();
+  await waitFor(async () => (await codeVersion()) === version, "the new code");
+  await until(`document.getElementById("palette")?.open`);
+  expect(
+    await js<string>(`document.getElementById("palette-input").value`),
+  ).toBe("panel");
+  expect(await active()).toBe(before);
+  await until(`document.activeElement?.id === "palette-input"`);
+  await press("ESC");
+});
+
+test("a page waits for a send to end before it takes new code", async () => {
+  await loadConversation(plainPage, 0);
+  holdPrompt = true;
+  seen.length = 0;
+  await type("say slowly");
+  await press("RET");
+  const version = changeScript("conversation.ts");
+  await restart();
+  await waitFor(async () => (await codeVersion()) === version, "the new code");
+  // The page loaded again only after the prompt's answer.
+  const answered = seen.indexOf("prompt answered");
+  const reloaded = seen.indexOf("page /agents/local/plain");
+  expect(answered).toBeGreaterThanOrEqual(0);
+  expect(reloaded).toBeGreaterThan(answered);
+  const got = (await session.log("plain")).match(/got: say slowly/g);
+  expect(got).toHaveLength(1);
+});
+
+test("a reload does not run the command of an earlier key, as for a list that TAB opened after a send", async () => {
+  await loadConversation(plainPage, 0);
+  await type("say before");
+  await press("RET");
+  await waitFor(
+    async () => (await session.log("plain")).includes("got: say before"),
+    "the prompt",
+  );
+  // The box reads the snippets when it gets the focus.
+  await js(`document.querySelector("#dock textarea").blur()`);
+  await js(`document.querySelector("#dock textarea").focus()`);
+  await Bun.sleep(300);
+  await type("fx");
+  await press("TAB");
+  await until(`document.getElementById("palette")?.open`);
+  const version = changeScript("conversation.ts");
+  await restart();
+  await waitFor(async () => (await codeVersion()) === version, "the new code");
+  await Bun.sleep(1_000);
+  const log = await session.log("plain");
+  expect(log.match(/got: say before/g)).toHaveLength(1);
+  expect(log).not.toContain("got: fx");
+  expect(
+    await js<string>(`document.querySelector("#dock textarea").value`),
+  ).toBe("fx");
+});
+
+test("the conversation page keeps its older pages, its open run, the block at the top, and the block editor across new code", async () => {
+  await loadConversation(chatPage, 10);
+  await press("ESC");
+  // The run of the two calls opens.
+  const run = await js<string>(`(() => {
+    const fold = document.querySelector("#entries details:not([open])");
+    fold.querySelector("summary").click();
+    return fold.closest("[data-key]").dataset.key;
+  })()`);
+  // The last block is a reply, which the editor takes.
+  await press("End e");
+  await until(`document.activeElement?.matches(".block-editor textarea")`);
+  await press("End");
+  await type(" More");
+  const edited = await js<string>("document.activeElement.value");
+  expect(edited).toEndWith(". More");
+  const loaded = await loadOlder();
+  await js("scrollTo(0, 600)");
+  await Bun.sleep(300);
+  const top = await firstShown();
+  const version = changeScript("conversation.ts");
+  await restart();
+  await waitFor(async () => (await codeVersion()) === version, "the new code");
+  await waitFor(async () => (await blockCount()) === loaded, "the older pages");
+  await until(`document.activeElement?.matches(".block-editor textarea")`);
+  expect(await js<string>("document.activeElement.value")).toBe(edited);
+  expect(
+    await js<boolean>(`(() => {
+      const block = document.querySelector('#entries > [data-key="${run}"]');
+      return (block.matches("details") ? block : block.querySelector("details")).open;
+    })()`),
+  ).toBe(true);
+  expect(await firstShown()).toBe(top);
+});
+
+test("the closed page keeps its older entries and its scroll position across new code", async () => {
+  await load(`${origin}/closed`);
+  const rows = () =>
+    js<number>(`document.querySelectorAll("#rows tr[data-key]").length`);
+  await waitFor(async () => (await rows()) > 0, "the closed agents");
+  const first = await rows();
+  await js(`document.getElementById("older").click()`);
+  await waitFor(async () => (await rows()) > first, "the older entries");
+  const all = await rows();
+  await js("scrollTo(0, document.body.scrollHeight)");
+  const scrolled = await js<number>("scrollY");
+  expect(scrolled).toBeGreaterThan(0);
+  const version = changeScript("closed.ts");
+  await restart();
+  await waitFor(async () => (await codeVersion()) === version, "the new code");
+  await waitFor(async () => (await rows()) === all, "the older entries");
+  await until(`scrollY === ${scrolled}`);
+});

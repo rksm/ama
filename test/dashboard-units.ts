@@ -632,10 +632,15 @@ test("an open agent gets a new name and workspace through its runner, and a work
 
 test("Fork starts a new agent on a copy of the agent's conversation, in its workspace", async () => {
   const source = await agentView("again");
-  const res = await post("api/agents/box/again/fork", { tabLabel: "forked" });
+  // The page sends a fork again under its ID when the answer got lost, as
+  // at a restart of the server: the second starts no second agent.
+  const body = { tabLabel: "forked", id: crypto.randomUUID() };
+  const res = await post("api/agents/box/again/fork", body);
   expect(res.status).toBe(200);
   const { workspace, pane, conversation } = await res.json();
   started.push(pane);
+  const again = await post("api/agents/box/again/fork", body);
+  expect((await again.json()).pane).toBe(pane);
   expect(workspace).toBe("w2");
   expect(conversation).toBe(`/agents/box/${pane}`);
   const fork = await agentView(pane);

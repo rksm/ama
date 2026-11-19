@@ -16,6 +16,7 @@ import type {
   TaskOutput,
 } from "./conversation.ts";
 import type { Target } from "./machine.ts";
+import { PageStreams } from "./page-streams.ts";
 import type { RecordView, Snapshot } from "./records.ts";
 import { type RefreshClient, Refresher } from "./refresh.ts";
 import { serve } from "./server.ts";
@@ -174,6 +175,8 @@ function setup() {
     conversations: reader,
     save: () => {},
     closed: new ClosedList([]),
+    // Its code stays unread, so the streams name only the retry time.
+    pages: new PageStreams(),
   });
   stop = () => server.stop(true);
   const base = `http://127.0.0.1:${server.port}/api/agents`;
@@ -182,7 +185,11 @@ function setup() {
   return { store, reader, pages, followers, server, get };
 }
 
-/** Reads a live stream one event at a time; null when the stream ended. */
+/**
+ * Reads a live stream one event at a time; null when the stream ended. A
+ * block without data, such as a retry time alone, gives its retry time to
+ * the next event.
+ */
 function events(res: Response) {
   if (!res.body) throw new Error("no body");
   const body = res.body.getReader();
@@ -193,18 +200,21 @@ function events(res: Response) {
     retry?: string;
     message: LiveMessage;
   } | null> => {
-    while (!buffer.includes("\n\n")) {
-      const { value, done } = await body.read();
-      if (done) return null;
-      buffer += decoder.decode(value, { stream: true });
+    let retry: string | undefined;
+    for (;;) {
+      while (!buffer.includes("\n\n")) {
+        const { value, done } = await body.read();
+        if (done) return null;
+        buffer += decoder.decode(value, { stream: true });
+      }
+      const end = buffer.indexOf("\n\n");
+      const lines = buffer.slice(0, end).split("\n");
+      buffer = buffer.slice(end + 2);
+      const id = lines.find((l) => l.startsWith("id: "))?.slice(4);
+      retry ??= lines.find((l) => l.startsWith("retry: "))?.slice(7);
+      const data = lines.find((l) => l.startsWith("data: "))?.slice(6);
+      if (data !== undefined) return { id, retry, message: JSON.parse(data) };
     }
-    const end = buffer.indexOf("\n\n");
-    const lines = buffer.slice(0, end).split("\n");
-    buffer = buffer.slice(end + 2);
-    const id = lines.find((l) => l.startsWith("id: "))?.slice(4);
-    const retry = lines.find((l) => l.startsWith("retry: "))?.slice(7);
-    const data = lines.find((l) => l.startsWith("data: "))?.slice(6) ?? "";
-    return { id, retry, message: JSON.parse(data) };
   };
 }
 
@@ -264,9 +274,9 @@ test("without a transcript that the dashboard reads, the reads answer 404 and th
 
   const next = events(await get("storm/w1:p2/live"));
   expect((await next())?.message.type).toBe("agent");
-  // An empty ID: a reconnect gets a fresh page.
+  // No ID: a reconnect gets a fresh page.
   expect(await next()).toEqual({
-    id: "",
+    id: "-",
     message: { type: "page", session: null, page: null },
   });
   expect(followers).toEqual([]);
@@ -321,7 +331,7 @@ test("a missing transcript sends an empty page and ends the stream, and a reconn
   const next = events(await get("storm/w1:p3/live"));
   expect((await next())?.message.type).toBe("agent");
   expect(await next()).toEqual({
-    id: "",
+    id: "-",
     message: {
       type: "page",
       session: "s3",
@@ -385,7 +395,7 @@ test("the live stream sends the agent, the newest page, and new entries with the
 
   const first = await next();
   expect(first?.id).toBeUndefined();
-  expect(first?.retry).toBe("5000");
+  expect(first?.retry).toBe("300");
   expect(first?.message).toMatchObject({
     type: "agent",
     agent: { record: { id: "w1:p1" } },
@@ -427,6 +437,22 @@ test("a reconnect with the session in Last-Event-ID follows on without a page", 
   await stale();
   expect((await stale())?.message.type).toBe("page");
   expect(followers[1]?.from).toBe(100);
+});
+
+test("a new stream resumes after the ID that its address names, and the header wins", async () => {
+  const { get, followers } = setup();
+  const next = events(await get("storm/w1:p1/live?last-event-id=s1%20150"));
+  expect((await next())?.message.type).toBe("agent");
+  expect(followers.map((f) => f.from)).toEqual([150]);
+
+  // The browser's own reconnect sends its newer ID as the header.
+  const again = events(
+    await get("storm/w1:p1/live?last-event-id=s1%20150", {
+      headers: { "Last-Event-ID": "s1 200" },
+    }),
+  );
+  expect((await again())?.message.type).toBe("agent");
+  expect(followers.map((f) => f.from)).toEqual([150, 200]);
 });
 
 test("a new session stops the follower and starts over with its newest page", async () => {
@@ -578,7 +604,7 @@ test("when its follower's cursor can never work again, the stream clears the eve
   });
   // Such as after a sync replaced the file under the same session.
   followers[0]?.end({ reason: "byte 150 does not start a line", fresh: true });
-  expect(await res.text()).toEndWith("\n\nid:\n\n");
+  expect(await res.text()).toEndWith("\n\nid: -\nretry: 5000\n\n");
 
   // Without an ID, the reconnect gets a fresh page.
   const next = events(await get("storm/w1:p1/live"));

@@ -14,6 +14,7 @@ import type { Tasks } from "../conversation/tasks.ts";
 import { PROTO, type RequestView } from "../runner/record.ts";
 import type { Snippet } from "../view/snippets.ts";
 import { labelsOf } from "../view/view.ts";
+import type { SavedCleanup } from "./cleanup.ts";
 import type { ClosedList } from "./closed.ts";
 import { type Config, DEFAULT_CONFIG, ruleLabels } from "./config.ts";
 import type {
@@ -97,6 +98,10 @@ export interface Saved {
   labels: Record<string, string[]>;
   /** By summary key: the labels of the AI that Robert took off the agent, so its next summary does not give them again. */
   removedLabels: Record<string, string[]>;
+  /** The "auto" switch as Robert left it. Files from before it have none, and config.yaml's on-at-start applies. */
+  autoSummaries?: boolean;
+  /** The pending close-and-cleanups (cleanup.ts). */
+  cleanups?: SavedCleanup[];
 }
 
 export interface WorkspaceView {
@@ -242,8 +247,9 @@ export interface TargetView extends TargetInfo {
 
 /**
  * The settings that the server owns. The page shows them as switches. Each
- * server start sets them anew: "Show sub-agents" off, and "Auto summaries"
- * as config.yaml's auto-summaries.on-at-start says.
+ * server start sets "Show sub-agents" off. "Auto summaries" stays as Robert
+ * left it, in the summaries file, and starts as config.yaml's
+ * auto-summaries.on-at-start says when the file names none.
  */
 export interface Settings {
   /** The "Show sub-agents" switch. */
@@ -391,8 +397,10 @@ export class Store {
     };
   }
 
+  /** The saved part of the store. The cleaner adds its own (cleanup.ts). */
   saved(): Saved {
     return {
+      autoSummaries: this.settings.autoSummaries,
       summaries: Object.fromEntries(this.summaries),
       lines: Object.fromEntries(this.lines),
       manualStatuses: Object.fromEntries(this.manualStatuses),

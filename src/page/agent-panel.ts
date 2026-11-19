@@ -73,6 +73,14 @@ import { echo, markInsertion, PASS } from "./keyboard.ts";
 import { type COPILOT, type IMMEDIATE_SEND, keyName } from "./keys.ts";
 import { openPalette, paletteDialog } from "./palette.ts";
 import { createQuestionForm } from "./question-form.ts";
+import {
+  type Field,
+  fieldsOf,
+  fillFields,
+  savedPart,
+  saveOnReload,
+  withoutReload,
+} from "./reload.ts";
 import { addText, createTurn, joinPrompts, stopText } from "./sent.ts";
 import { createSnippetFields } from "./snippets.ts";
 import type { PromptHeight } from "./start.ts";
@@ -313,26 +321,65 @@ async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   return reply;
 }
 
-/** POSTs a JSON body and returns the JSON reply. Throws with the server's error. */
-export async function postJson<T>(
+/** How long a POST that did not reach the server goes out again, as during the server's restart. */
+const RESEND_MS = 5_000;
+const RESEND_EVERY_MS = 250;
+
+/**
+ * POSTs a JSON body and returns the JSON reply. Throws with the server's
+ * error. The body carries an ID, unless it has one, and the server hands it
+ * to the runner, which runs a request once per ID. So a
+ * POST that may not have reached the server goes out again with the same
+ * body for RESEND_MS: after a network error, and after a 502 or a 503 that
+ * is not the server's own answer, as `tailscale serve` gives while the
+ * server restarts. The page does not reload meanwhile.
+ */
+export function postJson<T>(
   url: string,
   body: object,
   signal?: AbortSignal,
 ): Promise<T> {
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    signal,
+  const sent = JSON.stringify({ id: crypto.randomUUID(), ...body });
+  const until = Date.now() + RESEND_MS;
+  const again = () =>
+    Date.now() < until && !signal?.aborted
+      ? new Promise((resolve) => setTimeout(resolve, RESEND_EVERY_MS))
+      : null;
+  return withoutReload(async () => {
+    for (;;) {
+      let res: Response;
+      try {
+        res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: sent,
+          signal,
+        });
+      } catch (err) {
+        const wait = again();
+        if (!wait) throw err;
+        await wait;
+        continue;
+      }
+      // The server answers each error with JSON.
+      const reply = await res.json().catch(() => undefined);
+      const wait =
+        (res.status === 502 || res.status === 503) && reply === undefined
+          ? again()
+          : null;
+      if (wait) {
+        await wait;
+        continue;
+      }
+      if (!res.ok)
+        throw new AnswerError(
+          reply?.error ?? `HTTP ${res.status}`,
+          reply,
+          res.status,
+        );
+      return reply;
+    }
   });
-  const reply = await res.json().catch(() => undefined);
-  if (!res.ok)
-    throw new AnswerError(
-      reply?.error ?? `HTTP ${res.status}`,
-      reply,
-      res.status,
-    );
-  return reply;
 }
 
 /**
@@ -1066,6 +1113,23 @@ export function createAgentPanel(options: {
   let recommending = false;
 
   const agentKey = () => (agent ? `${agent.machine}/${agent.pane}` : "");
+  /** The answers that Robert began in the question form, which a reload keeps (reload.ts). */
+  interface Answers {
+    agent: string;
+    callId: string | null;
+    fields: Field[];
+  }
+  saveOnReload("answers", (): Answers | null =>
+    agent && !questionForm.node.hidden
+      ? {
+          agent: agentKey(),
+          callId: questionForm.callId(),
+          fields: fieldsOf(questionForm.node),
+        }
+      : null,
+  );
+  /** The answers of the last reload, until the form shows their question again. */
+  let begun = savedPart<Answers | null>("answers");
 
   /** The prompt box's padding on the right, clear of the buttons: Send and the paperclip, and Stop between them while it shows. */
   const paddingFor = (stop: boolean) =>
@@ -1975,6 +2039,9 @@ export function createAgentPanel(options: {
       if (next && next.callId !== questionForm.callId()) {
         typing = document.activeElement === promptBox;
         questionForm.show(next);
+        if (begun?.agent === agentKey() && begun.callId === next.callId)
+          fillFields(questionForm.node, begun.fields);
+        begun = null;
       }
       asked = next;
       agent.status = status;

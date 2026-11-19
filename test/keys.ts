@@ -772,22 +772,30 @@ test("a send whose answer got lost goes again under its ID only while the box ke
     (await screen(pane.other))
       .split("\n")
       .filter((l) => l.endsWith(" got: go on")).length;
-  // The runner takes the prompt, but its answer gets lost on the way back.
+  // The runner takes the prompt, but each answer gets lost on the way back.
+  // The page sends it again under its ID for 5 s, and the runner runs it once.
   await js(`{
-    const real = window.fetch;
+    window.realFetch = window.fetch;
     window.fetch = async (url, init) => {
-      const answer = await real(url, init);
-      if (String(url).endsWith("/prompt")) {
-        window.fetch = real;
+      const answer = await window.realFetch(url, init);
+      if (String(url).endsWith("/prompt"))
         throw new TypeError("the connection broke");
-      }
       return answer;
     };
   }`);
   await type("go on");
   await press("RET");
   await waitFor(async () => (await got()) === 1, "the first send");
-  await until(`document.querySelector("#panel .result").textContent !== ""`);
+  await waitFor(
+    () =>
+      js<boolean>(
+        `document.querySelector("#panel .result").textContent !== ""`,
+      ),
+    "the error",
+    8_000,
+  );
+  await js("window.fetch = window.realFetch");
+  expect(await got()).toBe(1);
   // Robert clears the box, and later sends the same words as a new prompt.
   await press("C-x h");
   await press("C-d");
@@ -1254,14 +1262,14 @@ test("g, C-u g, and r ask for summaries", async () => {
   refreshes.length = 0;
   await press("g");
   await waitFor(() => refreshes.length === 1, "g's refresh", 3_000);
-  expect(refreshes[0]).toEqual({ scope: "all", force: false });
+  expect(refreshes[0]).toMatchObject({ scope: "all", force: false });
   await press("C-u g");
   await waitFor(() => refreshes.length === 2, "C-u g's refresh", 3_000);
-  expect(refreshes[1]).toEqual({ scope: "all", force: true });
+  expect(refreshes[1]).toMatchObject({ scope: "all", force: true });
   await select(agentKey(pane.other));
   await press("r");
   await waitFor(() => refreshes.length === 3, "r's refresh", 3_000);
-  expect(refreshes[2]).toEqual({
+  expect(refreshes[2]).toMatchObject({
     scope: "agent",
     machine: "local",
     pane_id: pane.other,

@@ -44,6 +44,7 @@ import { findMachine } from "../view/view.ts";
 import { type AgentPath, findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
 import { errorMessage, type Target } from "./machine.ts";
+import type { PageStreams } from "./page-streams.ts";
 import type { AgentView, Store } from "./state.ts";
 
 /** A message on an agent's live stream. The page imports this type. */
@@ -139,11 +140,19 @@ const NO_STORE = { "Cache-Control": "no-store" };
 const STREAM_HEADERS = { "Content-Type": "text/event-stream", ...NO_STORE };
 
 /**
- * Starts each live stream. When the stream ends, the browser waits 5 s
- * before it connects again, so a page that waits for a transcript reads
- * at most every 5 s.
+ * Ends each live stream that ends on purpose. The browser then waits 5 s
+ * before it connects again, so a page that waits for a transcript reads at
+ * most every 5 s. A stream starts with the short retry of every page stream
+ * (page-streams.ts), so a page comes back right after a restart.
  */
-const RETRY = "retry: 5000\n";
+const RETRY_LATER = "retry: 5000\n";
+
+/**
+ * The event ID that names no place: the reconnect gets a fresh page. An
+ * empty ID would clear the browser's last event ID, and a reconnect would
+ * then resume after the ID that the stream's address names (resumeAfter).
+ */
+const NO_ID = "-";
 
 /** Handles one request for an action in CONVERSATION_ACTIONS. The caller has checked its Host header. */
 export async function handleConversationRequest(
@@ -153,6 +162,7 @@ export async function handleConversationRequest(
   store: Store,
   targets: Target[],
   reader: ConversationReader,
+  pages?: PageStreams,
 ): Promise<Response> {
   if (req.method !== "GET") return errorResponse(405, "use GET");
   const found = findAgent(path, store, targets);
@@ -163,7 +173,7 @@ export async function handleConversationRequest(
     // Before a machine's first snapshot, or while it is offline, a missing
     // agent may still be there. The browser tries again after RETRY.
     if (status && status !== "online") {
-      return new Response(RETRY, { headers: STREAM_HEADERS });
+      return new Response(RETRY_LATER, { headers: STREAM_HEADERS });
     }
     const gone: LiveMessage = {
       type: "agent",
@@ -173,12 +183,14 @@ export async function handleConversationRequest(
       tab: null,
       labels: [],
     };
-    return new Response(RETRY + event(gone), { headers: STREAM_HEADERS });
+    return new Response(RETRY_LATER + event(gone), {
+      headers: STREAM_HEADERS,
+    });
   }
   if (!found) return errorResponse(404, "no such agent");
   const { target, agent } = found;
   if (path.action === "live") {
-    return liveStream(req, server, store, target, agent, reader);
+    return liveStream(req, server, store, target, agent, reader, pages);
   }
   if (path.action === "subagents") {
     try {
@@ -320,15 +332,18 @@ export async function serveTranscript(
  *
  * The SSE ID is "<session> <end>", with the session URI-encoded, so that it
  * holds no space or line break. Without a session or without a page, the ID
- * is empty: the server cannot tell that a reconnect still reads the same
- * file, so the reconnect gets a fresh page.
+ * is NO_ID: the server cannot tell that a reconnect still reads the same
+ * file, so the reconnect gets a fresh page. A page that opens a new stream,
+ * as after a proxy's 502 (src/page/stream.ts), names its last event ID in
+ * the address, since it cannot send the header.
  *
  * The stream ends when a read fails, when following ends, and when an agent
  * whose transcript the dashboard reads has no file yet: Claude, for one,
  * writes it only at the first prompt. The browser then connects again after
- * RETRY, and the server reads again. Before the end, the stream sends the
- * error, or it clears the event ID when the cursor can never work again,
- * as after the file was replaced, so that the reconnect gets a fresh page.
+ * RETRY_LATER, and the server reads again. Before the end, the stream sends
+ * the error, or it sets the event ID to NO_ID when the cursor can never work
+ * again, as after the file was replaced, so that the reconnect gets a fresh
+ * page.
  */
 function liveStream(
   req: Request,
@@ -337,6 +352,7 @@ function liveStream(
   target: Target,
   first: AgentView,
   reader: ConversationReader,
+  pages: PageStreams | undefined,
 ): Response {
   // An agent can stay quiet for hours, so the connection must not time out while idle.
   server.timeout(req, 0);
@@ -353,7 +369,7 @@ function liveStream(
       let agentLabels = store.agentLabels(target.id, first);
       // Ends what reading the current session started: the page read and the follower.
       let reading: AbortController | undefined;
-      let cursor = resumeOffset(req.headers.get("last-event-id"), session);
+      let cursor = resumeOffset(resumeAfter(req), session);
 
       const write = (text: string) => {
         if (closed) return;
@@ -409,10 +425,10 @@ function liveStream(
                     ? { entries: [], before: null }
                     : null,
               },
-              page ? eventId(name, page.end) : "",
+              page ? eventId(name, page.end) : NO_ID,
             );
             if (!page) {
-              if (later) close();
+              if (later) end();
               return;
             }
             from = page.end;
@@ -441,14 +457,14 @@ function liveStream(
             // An empty ID line without data clears the browser's last event
             // ID and dispatches no event. After other ends, such as SSH
             // dropped, the browser resumes with Last-Event-ID.
-            if (fresh) write("id:\n\n");
+            if (fresh) write(`id: ${NO_ID}\n`);
             else send({ type: "error", error: reason });
-            close();
+            end();
           });
         } catch (err) {
           if (current.signal.aborted) return;
           send({ type: "error", error: errorMessage(err) });
-          close();
+          end();
         }
       };
 
@@ -479,10 +495,12 @@ function liveStream(
         }
       });
 
+      const page = pages?.start("conversation", req, write);
       close = () => {
         if (closed) return;
         closed = true;
         unlisten();
+        page?.end();
         reading?.abort();
         try {
           controller.close();
@@ -491,7 +509,12 @@ function liveStream(
         }
       };
 
-      write(RETRY);
+      /** Ends the stream on purpose: the browser connects again after RETRY_LATER. */
+      const end = () => {
+        write(`${RETRY_LATER}\n`);
+        close();
+      };
+
       sendAgent(agent);
       void read(cursor);
     },
@@ -525,7 +548,18 @@ function transcriptPlace(agent: AgentView): string {
 
 /** The SSE ID after the entries that end at byte `end`. See liveStream. */
 function eventId(session: string | null, end: number): string {
-  return session === null ? "" : `${encodeURIComponent(session)} ${end}`;
+  return session === null ? NO_ID : `${encodeURIComponent(session)} ${end}`;
+}
+
+/**
+ * The last event ID of a reconnect: the browser's header, or else the one
+ * that the address names, from a page that opened a new stream.
+ */
+function resumeAfter(req: Request): string | null {
+  return (
+    req.headers.get("last-event-id") ??
+    new URL(req.url).searchParams.get("last-event-id")
+  );
 }
 
 /** The byte offset in a Last-Event-ID that names `session`, or null. */

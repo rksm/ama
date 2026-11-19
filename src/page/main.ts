@@ -88,6 +88,7 @@ import {
   openLinks,
   type Run,
   recenter,
+  restoreDialog,
   select,
   selectedItem,
   shownItems,
@@ -98,6 +99,7 @@ import { type KeyConfig, type KeySection, move, OVERVIEW } from "./keys.ts";
 import { editLabels, removeLabel, renameLabel } from "./labels.ts";
 import { moves } from "./motion.ts";
 import { openActions, openPalette, type PaletteEntry } from "./palette.ts";
+import { restored, savedPart, saveOnReload } from "./reload.ts";
 import { openResume, resumeCommand } from "./resume.ts";
 import {
   moveAgent,
@@ -119,6 +121,7 @@ import {
   showMaxWidth,
   showTheme,
 } from "./start.ts";
+import { openStream } from "./stream.ts";
 
 refuseFrame();
 
@@ -198,17 +201,19 @@ function currentState(): State {
   };
 }
 
-const events = new EventSource("/api/events");
-events.onmessage = (e) => {
-  serverDown = false;
-  apply(JSON.parse(e.data) as Change);
-  scheduleRender();
-};
-// EventSource reconnects by itself. On reconnect, the server sends the full state again.
-events.onerror = () => {
-  serverDown = true;
-  scheduleRender();
-};
+// The stream comes back by itself, and the server then sends the full state again.
+openStream("/api/events", {
+  message: (e) => {
+    const change = JSON.parse(e.data) as Change;
+    apply(change);
+    scheduleRender();
+    if (change.type === "state") void restoreOnce().finally(restored);
+  },
+  state: (up) => {
+    serverDown = !up;
+    scheduleRender();
+  },
+});
 
 // ---------------------------------------------------------------------------
 // View settings: the filters, kept in the URL, in the tab's sessionStorage,
@@ -999,12 +1004,7 @@ for (const name of ["showSubAgents", "autoSummaries"] as const) {
     const on = (e.target as HTMLInputElement).checked;
     (e.target as HTMLInputElement).checked = settings[name];
     try {
-      const res = await fetch("/api/settings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ [name]: on }),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      await postJson("/api/settings", { [name]: on });
     } catch (err) {
       byId("notice").textContent = `Could not change the setting: ${err}`;
     }
@@ -1054,6 +1054,24 @@ function openPanel(machine: string, pane: string): void {
   byId<HTMLDialogElement>("panel").show();
   updatePanel();
   agentPanel.focus();
+}
+
+// A reload for new code keeps the open panel (reload.ts).
+saveOnReload("overview", () => panel);
+let restoring: Promise<void> | undefined;
+/**
+ * Opens what the last reload found open, once the page shows the first
+ * state. Later calls wait for the first.
+ */
+function restoreOnce(): Promise<void> {
+  restoring ??= restore();
+  return restoring;
+}
+async function restore(): Promise<void> {
+  render(false);
+  const saved = savedPart<typeof panel>("overview");
+  if (saved) openPanel(saved.machine, saved.pane);
+  await restoreDialog();
 }
 
 function closePanel(): void {
@@ -1536,16 +1554,10 @@ async function refresh(
   query = "",
 ): Promise<void> {
   try {
-    const res = await fetch(`/api/refresh${query}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        ...request,
-        force: force || byId<HTMLInputElement>("force").checked,
-      }),
+    await postJson(`/api/refresh${query}`, {
+      ...request,
+      force: force || byId<HTMLInputElement>("force").checked,
     });
-    const reply = await res.json().catch(() => undefined);
-    if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
   } catch (err) {
     byId("notice").textContent = `Refresh failed: ${err}`;
   }

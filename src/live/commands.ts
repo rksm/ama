@@ -6,6 +6,7 @@ import { parseArgs } from "node:util";
 import { DEFAULT_URL } from "../cli.ts";
 import { type Env, sessionsDir } from "../runner/paths.ts";
 import { shownRecord } from "../runner/units.ts";
+import type { OpenPage } from "../server/page-streams.ts";
 import {
   apply,
   LiveError,
@@ -144,6 +145,18 @@ async function status(
     server = `does not answer at ${service.url}: ${message(err)}`;
   }
   say(`server    ${server}`);
+  try {
+    const res = await fetch(new URL("/api/pages", service.url), {
+      signal: AbortSignal.timeout(2000),
+    });
+    const { open } = (await res.json()) as { open: OpenPage[] };
+    for (const { page, commit } of open) {
+      // A page that runs older code reloads at its next pause.
+      say(`page      ${page}  ${commit ? shown(commit) : "older code"}`);
+    }
+  } catch {
+    // The server does not answer, as the line above says.
+  }
   for (const session of await list(sessionsDir(env))) {
     for (const id of await list(`${sessionsDir(env)}/${session}/agents`)) {
       const record = await shownRecord(session, id, env).catch(() => null);
