@@ -38,7 +38,7 @@ import {
   linkToHolder,
   startsOtherwise,
 } from "./held.ts";
-import { type HarnessSpec, HOLDER_PROTO, hold } from "./holder.ts";
+import { type Exit, type HarnessSpec, HOLDER_PROTO, hold } from "./holder.ts";
 import {
   agentDir,
   type Env,
@@ -244,8 +244,15 @@ export async function startRunner(
   /** Set once the holder keeps the harness's lines for the next logic. */
   let detached = false;
   let saving: Promise<void> = Promise.resolve();
+  /**
+   * At an attach, no write until it succeeded: a logic that fails leaves
+   * the record, and the lines that it got, to the next one, and no reader
+   * takes it for the logic that answers.
+   */
+  let holdWrites = attaching;
   /** Writes the record, one write after the other. */
   const save = () => {
+    if (holdWrites) return saving;
     saving = saving.catch(() => {}).then(() => writeRecord(dir, record));
     return saving;
   };
@@ -479,7 +486,7 @@ export async function startRunner(
    */
   const holderTooOld =
     link.holder.proto < HOLDER_PROTO
-      ? `its holder is older than this code: protocol ${link.holder.proto}, not ${HOLDER_PROTO}`
+      ? `its holder is older than this code (protocol ${link.holder.proto}, not ${HOLDER_PROTO}): after a NixOS switch brings the new package, Restart the agent`
       : null;
   /** How the harness would start otherwise, until a harness starts anew. */
   let startsAnew: string | null = null;
@@ -524,11 +531,17 @@ export async function startRunner(
       const process = taken.process;
       taken = null;
       // An adapter's failed attach must not end the harness that the next
-      // logic goes on with.
+      // logic goes on with. Its end or kill then only tells the adapter
+      // that the harness ended, so that its error path goes on.
+      let gaveUp = () => {};
+      const exited = new Promise<Exit>((resolve) => {
+        gaveUp = () => resolve({ code: null, signal: "SIGKILL" });
+      });
       return {
         ...process,
-        end: () => attached && process.end(),
-        kill: (signal: string) => attached && process.kill(signal),
+        exited: Promise.race([process.exited, exited]),
+        end: () => (attached ? process.end() : gaveUp()),
+        kill: (signal: string) => (attached ? process.kill(signal) : gaveUp()),
       };
     };
     const startAdapter = ADAPTERS[record.harness];
@@ -966,6 +979,8 @@ export async function startRunner(
   if (attaching && !held?.exit) {
     await startHarness(own && { conversation: own, fork: false }, true);
   }
+  holdWrites = false;
+  await save();
   // Only now, so that a request finds every handler (E-socket, F4).
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);

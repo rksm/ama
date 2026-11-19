@@ -360,7 +360,7 @@ test("a runner whose new logic does not start makes the apply go back", async ()
   await change(
     repo,
     "src/runner/fake.ts",
-    `  if (attach && options.env.AMA_SESSION === "${session}") {\n    child.kill("SIGKILL");\n    throw new Error("an attach that fails");\n  }\n`,
+    `  if (attach && options.env.AMA_SESSION === "${session}") {\n    child.kill("SIGKILL");\n    await child.exited;\n    throw new Error("an attach that fails");\n  }\n`,
     "\n  /** The requests that wait",
   );
   await commitAll(repo, "Break the runner's attach");

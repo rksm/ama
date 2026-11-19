@@ -344,6 +344,8 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
   try {
     state = await call("get_state");
   } catch (err) {
+    // At an attach, the next logic goes on with Pi.
+    if (attach) throw err;
     child.kill("SIGTERM");
     await ended;
     const { code, signal } = await child.exited;

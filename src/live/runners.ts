@@ -96,9 +96,12 @@ async function reload(
     for (const [key, old] of waiting) {
       const now = await shownRecord(old.session, old.id, env).catch(() => null);
       const moved = now && !now.closed && now.run?.pid !== old.run?.pid;
-      if (moved && fits(now) && (await call(old, "get"))?.ok) {
-        waiting.delete(key);
-      }
+      if (!moved || !fits(now)) continue;
+      // That logic's answer: a caller that waited in the holder's socket
+      // can get the answer of the logic that ran before.
+      const answer = await call(old, "get");
+      const record = answer?.record as AgentRecord | undefined;
+      if (record?.run?.pid === now.run?.pid) waiting.delete(key);
     }
     await Bun.sleep(100);
   }

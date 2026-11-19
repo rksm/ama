@@ -225,8 +225,11 @@ function queue<T>() {
 
 /**
  * How the harness that runs would start otherwise, by the spec that a new
- * logic builds for it, or null when it would start the same: its program,
- * its arguments without the conversation and the settings, and its folder.
+ * logic builds for it from the running one's environment, or null when it
+ * would start the same: its program, its arguments without the
+ * conversation and the settings, its folder, and what the adapter adds to
+ * the environment. It names the variables, not their values, which can
+ * hold a key.
  */
 export function startsOtherwise(
   running: HarnessSpec,
@@ -237,6 +240,14 @@ export function startsOtherwise(
   }
   if (running.cwd !== built.cwd) {
     return `the harness would start in ${built.cwd}, not in ${running.cwd}`;
+  }
+  const names = new Set([
+    ...Object.keys(running.env),
+    ...Object.keys(built.env),
+  ]);
+  const changed = [...names].filter((n) => running.env[n] !== built.env[n]);
+  if (changed.length > 0) {
+    return `the harness would start with other values of ${changed.sort().join(", ")}`;
   }
   return null;
 }

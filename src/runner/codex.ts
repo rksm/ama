@@ -646,8 +646,11 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
     paginated = opened.thread.historyMode === "paginated";
     if (attach) await goOn(attach, opened.thread.status);
   } catch (err) {
-    child.kill("SIGKILL");
-    await child.exited;
+    // At an attach, the next logic goes on with the app-server.
+    if (!attach) {
+      child.kill("SIGKILL");
+      await child.exited;
+    }
     throw err;
   }
   started = true;
