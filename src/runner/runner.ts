@@ -569,7 +569,12 @@ export async function startRunner(
       effort: record.effort,
       permissionMode: record.permissionMode,
       onEvent: (event) => {
-        if (own === generation) onEvent(event);
+        // The exit of a failed attach is the adapter's own, made up above.
+        // A harness that ended meanwhile reaches the next logic's hello.
+        if (own !== generation || (!attached && event.type === "exit")) {
+          return;
+        }
+        onEvent(event);
       },
       log,
     });
@@ -611,7 +616,8 @@ export async function startRunner(
         finished(closed);
       });
       for (const conn of idle) conn.destroy();
-      await rm(socket, { force: true });
+      // A holder removes its socket's file itself, when it ends.
+      if (link.socket === null) await rm(socket, { force: true });
       return closed;
     })();
     return closing;

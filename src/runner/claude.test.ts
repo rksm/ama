@@ -1296,3 +1296,65 @@ test("an attach gets a pending permission back from Claude, and the new logic an
   await until(() => count(events, "turn-end") === 1);
   expect((await answered()).at(-1)).toMatchObject({ behavior: "allow" });
 });
+
+test("a Claude attach that fails leaves the agent and its Claude to the next logic", async () => {
+  // Claude refuses the second logic's initialize, as a newer SDK's might.
+  const refused = {
+    type: "control_response",
+    response: { subtype: "error", request_id: "recorded", error: "refused" },
+  };
+  const session = `ama-test-${process.pid}-1`;
+  const env = {
+    PATH: await fakeTools(root, {}),
+    AMA_STATE_DIR: join(root, "state"),
+    AMA_RUNTIME_DIR: join(root, "run"),
+    HOME: root,
+  };
+  const dir = agentDir(sessionPaths(session, env), "c1");
+  await mkdir(dir, { recursive: true });
+  const params: StartParams = {
+    harness: "claude",
+    profile: {
+      name: "claude",
+      command: process.execPath,
+      args: [FAKE_CLAUDE],
+      env: fakeEnv(await lines([[1, 1]], refused)),
+    },
+    cwd: root,
+    name: "claude agent",
+    workspace: { id: "w1", name: "tests", folder: root },
+    parent: null,
+    model: "claude-haiku-5-5",
+    effort: "low",
+    permissionMode: "bypassPermissions",
+    from: null,
+  };
+  await writeFile(join(dir, "start.json"), JSON.stringify(params));
+  const holder = holderHere();
+  const first = await startRunner("c1", session, env, holder.link());
+  await until(async () => (await readRecord(dir))?.activity === "idle");
+  const reload = { type: "reload", id: "r1", at: Date.now() };
+  await new Promise((resolve) => {
+    const conn = createConnection(socketFile(sessionPaths(session, env), "c1"));
+    conn.on("connect", () => conn.end(`${JSON.stringify(reload)}\n`));
+    // A socket ends only once its answer was read.
+    conn.resume();
+    conn.on("close", resolve);
+  });
+  await first.detached;
+
+  const second = holder.link();
+  await expect(startRunner("c1", session, env, second)).rejects.toThrow();
+  // The agent stays open, and its Claude runs on for the next logic.
+  await Bun.sleep(300);
+  expect((await readRecord(dir))?.closed).toBeNull();
+  // No close, which would tell its holder done, and so end Claude.
+  expect(await readFile(join(dir, "runner.log"), "utf8")).not.toContain(
+    "closed by",
+  );
+  const next = holder.link();
+  expect(next.held?.process.pid).toBe(second.held?.process.pid as number);
+  expect(next.held?.exit).toBeNull();
+  expect((await sent()).filter((l) => l.args)).toHaveLength(1);
+  await holder.end();
+});
