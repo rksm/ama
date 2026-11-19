@@ -64,7 +64,7 @@ beforeEach(async () => {
     AMA_STATE_DIR: join(root, "ama"),
     AMA_RUNTIME_DIR: join(root, "run"),
     // No config.yaml: the default profiles.
-    HERDR_DASHBOARD_CONFIG: join(root, "none.yaml"),
+    AMA_CONFIG: join(root, "none.yaml"),
   };
   stateDir = join(root, "dashboard");
   await mkdir(stateDir);

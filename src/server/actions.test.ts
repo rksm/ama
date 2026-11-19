@@ -213,9 +213,7 @@ test("a focus runs the focus hook, with the agent's session", async () => {
       { ...DEFAULT_CONFIG, focusHook: ["sh", "-c", script, out] },
       null,
     );
-  hook(
-    `printf '%s|%s' "$HERDR_DASHBOARD_SESSION" "$HERDR_DASHBOARD_SSH_TARGET" > "$0"`,
-  );
+  hook(`printf '%s|%s' "$AMA_SESSION" "$AMA_SSH_TARGET" > "$0"`);
   expect((await send("agent-1/wJ:pK/focus", {})).status).toBe(200);
   expect(readFileSync(out, "utf8")).toBe("agent-1|agent-1");
   // This machine's target follows Herdr's own choice of session here.

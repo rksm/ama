@@ -207,7 +207,7 @@ export async function askCopilot(
   const text = input.before + input.draft + input.after;
   const cursor = input.before.length + input.cursor;
   documents += 1;
-  const uri = `file:///herdr-dashboard/prompt-${documents}.md`;
+  const uri = `file:///all-my-agents/prompt-${documents}.md`;
   server.notify("textDocument/didOpen", {
     textDocument: { uri, languageId: "markdown", version: 1, text },
   });
@@ -329,7 +329,7 @@ function start(command: string[], line: string): Running {
     },
     ready: Promise.resolve(),
   };
-  const about = { name: "herdr-dashboard", version: "1" };
+  const about = { name: "all-my-agents", version: "1" };
   const late = new AbortController();
   const timer = setTimeout(
     () =>

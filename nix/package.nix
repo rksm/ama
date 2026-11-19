@@ -1,4 +1,5 @@
-# The dashboard as one executable, built like `just build`.
+# ama as one executable, built like `just build`: the runner, the machine
+# commands, the dashboard server, and its CLI.
 {
   lib,
   stdenvNoCC,
@@ -20,7 +21,7 @@ let
   # installs different files per platform.
   lockHash = builtins.substring 0 12 (builtins.hashFile "sha256" ../bun.lock);
   nodeModules = stdenvNoCC.mkDerivation {
-    name = "herdr-dashboard-node-modules-${lockHash}";
+    name = "all-my-agents-node-modules-${lockHash}";
     src = fs.toSource {
       root = ../.;
       fileset = fs.unions [
@@ -40,7 +41,7 @@ let
   };
 in
 stdenvNoCC.mkDerivation {
-  name = "herdr-dashboard";
+  name = "all-my-agents";
   src = fs.toSource {
     root = ../.;
     fileset = fs.unions [
@@ -60,14 +61,14 @@ stdenvNoCC.mkDerivation {
     # A copy, not a link: Bun resolves a package's own imports from its real
     # path, and a store path has no node_modules folder above the packages.
     cp -r ${nodeModules} node_modules
-    bun build src/main.ts --compile --production --outfile herdr-dashboard
+    bun build src/main.ts --compile --production --outfile ama
     runHook postBuild
   '';
   installPhase = ''
     runHook preInstall
-    install -D herdr-dashboard $out/bin/herdr-dashboard
+    install -D ama $out/bin/ama
     # Transcript scripts use GNU options, including tail --pid and stat -c.
-    wrapProgram $out/bin/herdr-dashboard \
+    wrapProgram $out/bin/ama \
       --prefix PATH : ${
         lib.makeBinPath [
           coreutils
@@ -75,15 +76,14 @@ stdenvNoCC.mkDerivation {
           findutils
         ]
       }
-    ln -s herdr-dashboard $out/bin/ama
     runHook postInstall
   '';
   # The server and the page sit in a bundle at the end of the executable.
   # Stripping would cut the bundle off and leave a plain bun.
   dontStrip = true;
   meta = {
-    description = "A live web dashboard of Herdr workspaces and coding agents";
-    mainProgram = "herdr-dashboard";
+    description = "Runs coding agents on several machines, with a live web dashboard";
+    mainProgram = "ama";
     platforms = lib.platforms.linux ++ lib.platforms.darwin;
   };
 }

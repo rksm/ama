@@ -1,9 +1,9 @@
-# The defaults of the Herdr dashboard's settings, with a comment for each
+# The defaults of the settings of All My Agents, with a comment for each
 # key. BRIEF.org's "Config file" section lists the keys. The code holds the
 # same defaults, and a unit test checks that this file says them.
 #
-# Your own settings go into ~/.config/herdr-dashboard/config.yaml, into
-# $XDG_CONFIG_HOME/herdr-dashboard/config.yaml when that variable is set, or
+# Your own settings go into ~/.config/all-my-agents/config.yaml, into
+# $XDG_CONFIG_HOME/all-my-agents/config.yaml when that variable is set, or
 # into the file that --config names. Each key there replaces its default
 # here, also inside a section such as summaries or keys.overview, and a key
 # left out keeps it. A list, such as a command's keys, replaces the whole
@@ -223,8 +223,8 @@ completion:
     Each section is one instruction that I typed for my coding agent, in my own words. The agent's replies are quoted for context.
 
 # A command that the server runs after f focused an agent in Herdr. It gets
-# the agent's Herdr session in HERDR_DASHBOARD_SESSION, and for a saved
-# machine its SSH target in HERDR_DASHBOARD_SSH_TARGET. [] runs none. The
+# the agent's Herdr session in AMA_SESSION, and for a saved machine its
+# SSH target in AMA_SSH_TARGET. [] runs none. The
 # command is a list of words, such as [herdr-raise-terminal].
 focus-hook: []
 

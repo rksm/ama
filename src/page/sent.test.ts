@@ -288,7 +288,7 @@ test("a prompt with files takes away its sent prompt, with the files' paths in t
   const pdf = { name: "report.pdf", url: "data:application/pdf;base64,JVBE" };
   const mine = sent("Read [File #1] and [Image #1]", [PNG], [pdf]);
   const recorded =
-    "Read /tmp/herdr-dashboard-files-1000/0a1b2c3d4e5f6a7b/report.pdf and [Image #6]";
+    "Read /tmp/ama-files-1000/0a1b2c3d4e5f6a7b/report.pdf and [Image #6]";
   expect(unrecorded([mine], [prompt(recorded)])).toEqual([]);
   // A runner agent keeps the files in its own folder.
   const runner =

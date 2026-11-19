@@ -308,7 +308,7 @@ async function askCodex(
       {
         id: 1,
         method: "initialize",
-        params: { clientInfo: { name: "herdr-dashboard", version: "1" } },
+        params: { clientInfo: { name: "all-my-agents", version: "1" } },
       },
       { method: "initialized" },
       // One page holds them all: Codex offers about ten.

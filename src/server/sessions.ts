@@ -409,7 +409,7 @@ async function listCodex(
       {
         id: 1,
         method: "initialize",
-        params: { clientInfo: { name: "herdr-dashboard", version: "1" } },
+        params: { clientInfo: { name: "all-my-agents", version: "1" } },
       },
       { method: "initialized" },
       // Without useStateDbOnly, the list scans the rollouts and repairs

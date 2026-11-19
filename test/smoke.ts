@@ -8,7 +8,7 @@
 //
 // It also runs the CLI against the dashboard: GET /api/agents, and a refresh
 // that waits for its summary. Then it closes agents through the dashboard
-// and finds them in GET /api/closed and in `herdr-dashboard closed`.
+// and finds them in GET /api/closed and in `ama closed`.
 //
 // Last, it follows a fake agent on its conversation page's live stream,
 // and finds the question that the agent waits on while blocked. The fake
@@ -411,7 +411,7 @@ async function cli(...args: string[]) {
   const proc = Bun.spawn(
     ["bun", join(import.meta.dir, "..", "src", "main.ts"), ...args],
     {
-      env: { ...process.env, HERDR_DASHBOARD_URL: base.origin },
+      env: { ...process.env, AMA_URL: base.origin },
       stdout: "pipe",
       stderr: "pipe",
     },

@@ -1,7 +1,7 @@
-// The command-line client: `herdr-dashboard agents` prints the page's view,
-// `herdr-dashboard refresh` asks for new summaries first,
-// `herdr-dashboard closed` prints the recently closed agents, and
-// `herdr-dashboard label` changes labels. They talk to
+// The command-line client: `ama agents` prints the page's view,
+// `ama refresh` asks for new summaries first,
+// `ama closed` prints the recently closed agents, and
+// `ama label` changes labels. They talk to
 // the running dashboard over HTTP, so the server's view and its request
 // checks stay the only ones. The filter flags pass on as query parameters,
 // and the server checks them.
@@ -21,48 +21,53 @@ import {
   when,
 } from "./view/view.ts";
 
-export const DEFAULT_URL = "http://127.0.0.1:4780";
+export const DEFAULT_URL = "http://127.0.0.1:4781";
 
 /** The CLI's commands. Without one, the executable runs the server. */
 export const COMMANDS = ["agents", "refresh", "closed", "label"] as const;
 
 export const USAGE = `Usage:
-  herdr-dashboard [--session NAME] [--port N] [--concurrency N]
-                  [--stale-days N] [--state-dir DIR]
-                  [--config FILE] [--tailnet-host HOST --tailnet-user LOGIN]
-      Runs the dashboard server on 127.0.0.1. It reads its settings from FILE,
-      by default ~/.config/herdr-dashboard/config.yaml, or that file under
-      $XDG_CONFIG_HOME when set, and reloads them when the file changes. A
-      key that the file leaves out keeps its default. It follows the agents
+  ama [--session NAME] [--port N] [--concurrency N]
+      [--stale-days N] [--state-dir DIR]
+      [--config FILE] [--tailnet-host HOST --tailnet-user LOGIN]
+      Runs the dashboard server on 127.0.0.1, by default on port 4781. It
+      keeps its saved state in DIR, by default in the folder dashboard of
+      $AMA_STATE_DIR or of ~/.local/state/all-my-agents. It reads its
+      settings from FILE, by default ~/.config/all-my-agents/config.yaml, or
+      that file under $XDG_CONFIG_HOME when set, and reloads them when the
+      file changes. A key that the file leaves out keeps its default. The
+      flags after --session, in their order, also read $AMA_PORT,
+      $AMA_CONCURRENCY, $AMA_STALE_DAYS, $AMA_DASHBOARD_STATE_DIR,
+      $AMA_CONFIG, $AMA_TAILNET_HOST, and $AMA_TAILNET_USER. It follows the agents
       of the session NAME on this machine, or of $AMA_SESSION, or of the
       session "default". With the tailnet flags, it also takes requests that
       \`tailscale serve\` forwards for HOST, but only from the Tailscale login
       LOGIN. C-g in the prompt box opens the prompt in $EDITOR on this
       machine.
 
-  herdr-dashboard agents [FILTERS] [--format md|json] [--url URL]
+  ama agents [FILTERS] [--format md|json] [--url URL]
       Prints the agents as the page shows them.
 
-  herdr-dashboard refresh [--workspace MACHINE:ID | --agent MACHINE:PANE]
-                          [--force] [--wait] [FILTERS] [--format md|json] [--url URL]
+  ama refresh [--workspace MACHINE:ID | --agent MACHINE:PANE]
+              [--force] [--wait] [FILTERS] [--format md|json] [--url URL]
       Asks for new AI summaries of all agents, of one workspace, or of one
       agent, then prints the agents. A refresh skips agents that did nothing
       since their last summary, unless --force. With --wait, it prints once
       the summaries are done, or after 5 minutes. Without --workspace and
       --agent, it refreshes the agents that the filters show.
 
-  herdr-dashboard closed [--machine NAME] [--search TEXT] [--format md|json]
-                         [--url URL]
+  ama closed [--machine NAME] [--search TEXT] [--format md|json]
+             [--url URL]
       Prints the newest 100 agents that closed in the last 365 days and
       match, with a resume command for each, in a table per day.
 
-  herdr-dashboard label add|remove (--agent MACHINE:PANE | --workspace MACHINE:ID)
-                         NAME... [--url URL]
+  ama label add|remove (--agent MACHINE:PANE | --workspace MACHINE:ID)
+            NAME... [--url URL]
       Adds labels to an agent or a workspace, or removes them, and prints
       the labels then stored on it. An agent also has its workspace's labels.
 
-  herdr-dashboard label rename OLD NEW [--url URL]
-  herdr-dashboard label delete NAME [--url URL]
+  ama label rename OLD NEW [--url URL]
+  ama label delete NAME [--url URL]
       Renames a label, or takes it off, on every agent, workspace, and
       closed agent.
 
@@ -83,7 +88,7 @@ Filters, as on the page and in GET /api/agents:
   --sort date-desc|date-asc|status|workspace|herdr|workspace-activity
   --group workspace|status|machine|none
 
---url defaults to $HERDR_DASHBOARD_URL, else ${DEFAULT_URL}.
+--url defaults to $AMA_URL, else ${DEFAULT_URL}.
 --format defaults to md, a Markdown table like the page.
 
 Exit codes: 0 done; 1 the dashboard failed or did not answer; 2 bad
@@ -142,7 +147,7 @@ export function parseCommand(
   const format = values.format ?? "md";
   if (format !== "md" && format !== "json")
     throw new Failure(`--format must be md or json, not "${format}"`, 2);
-  const urlText = values.url ?? env.HERDR_DASHBOARD_URL ?? DEFAULT_URL;
+  const urlText = values.url ?? env.AMA_URL ?? DEFAULT_URL;
   const url = URL.parse(urlText);
   if (!url || (url.protocol !== "http:" && url.protocol !== "https:"))
     throw new Failure(`--url needs an http URL, not "${urlText}"`, 2);
@@ -323,14 +328,13 @@ export async function runCli(
     print(command, reply.view);
     if (reply.done) return 0;
     console.error(
-      "The refresh still runs after the wait ran out. The output shows the summaries so far; run `herdr-dashboard agents` later for the rest.",
+      "The refresh still runs after the wait ran out. The output shows the summaries so far; run `ama agents` later for the rest.",
     );
     return 3;
   } catch (err) {
     if (!(err instanceof Failure)) throw err;
     console.error(err.message);
-    if (err.exitCode === 2)
-      console.error("Run herdr-dashboard --help for the usage.");
+    if (err.exitCode === 2) console.error("Run ama --help for the usage.");
     return err.exitCode;
   }
 }
@@ -357,7 +361,7 @@ async function call(
     });
   } catch (err) {
     throw new Failure(
-      `The dashboard at ${url.origin} does not answer: ${(err as Error).message}\nStart it with \`systemctl --user start herdr-dashboard\`, or name another one with --url.`,
+      `The dashboard at ${url.origin} does not answer: ${(err as Error).message}\nStart it with \`systemctl --user start all-my-agents\`, or name another one with --url.`,
       1,
     );
   }
@@ -393,7 +397,7 @@ function print(command: Command, view: AgentsJson): void {
 export function markdown(view: AgentsJson, base: URL, now: number): string {
   const page = new URL(`/?${view.query}`, base);
   const lines = [
-    `Herdr agents: ${view.shown} of ${view.total} shown. Page: ${page}`,
+    `All My Agents: ${view.shown} of ${view.total} shown. Page: ${page}`,
   ];
   for (const machine of view.machines) {
     if (machine.status === "offline")

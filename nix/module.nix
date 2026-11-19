@@ -14,7 +14,7 @@ self:
   ...
 }:
 let
-  cfg = config.services.herdr-dashboard;
+  cfg = config.services.all-my-agents;
   command = [
     (lib.getExe cfg.package)
   ]
@@ -26,33 +26,33 @@ let
   };
 in
 {
-  options.services.herdr-dashboard = {
-    enable = lib.mkEnableOption "the Herdr dashboard";
+  options.services.all-my-agents = {
+    enable = lib.mkEnableOption "All My Agents: ama and its dashboard";
     package = lib.mkOption {
       type = lib.types.package;
       default = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
-      defaultText = lib.literalExpression "herdr-dashboard.packages.\${system}.default";
-      description = "The herdr-dashboard package.";
+      defaultText = lib.literalExpression "all-my-agents.packages.\${system}.default";
+      description = "The all-my-agents package.";
     };
     # Null leaves the value to the dashboard and its own defaults.
     session = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
       example = "storm";
-      description = "The local Herdr session to follow. Null uses Herdr's own choice.";
+      description = "The session of this machine to follow. Null uses $AMA_SESSION, or else the session \"default\".";
     };
     port = lib.mkOption {
       type = lib.types.nullOr lib.types.port;
       default = null;
-      description = "The port on 127.0.0.1. Null uses the dashboard's default, 4780.";
+      description = "The port on 127.0.0.1. Null uses the dashboard's default, 4781.";
     };
     # A string, not a path: Nix would copy a path into the store, and edits to
     # the file would not reach the service.
     configFile = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
-      example = "/home/sample/herdr-dashboard.yaml";
-      description = "The config file, which the dashboard reloads when it changes. A key that it leaves out keeps its default. Null uses ~/.config/herdr-dashboard/config.yaml, or that file under $XDG_CONFIG_HOME when set.";
+      example = "/home/sample/all-my-agents.yaml";
+      description = "The config file, which the dashboard reloads when it changes. A key that it leaves out keeps its default. Null uses ~/.config/all-my-agents/config.yaml, or that file under $XDG_CONFIG_HOME when set.";
     };
     # `tailscale serve` needs root or the Tailscale operator, so the host's
     # NixOS config runs it, not this module.
@@ -79,16 +79,17 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    # The same executable runs the CLI for agents: `herdr-dashboard agents`.
+    # The same executable runs the CLI and the machine commands: `ama agents`,
+    # `ama agent start`.
     home.packages = [ cfg.package ];
 
     # The service starts and stops with the desktop session, because xdg-open
     # needs the session's WAYLAND_DISPLAY, DISPLAY, and XDG_CURRENT_DESKTOP.
     # A service keeps the environment that it started with, and with
     # lingering, default.target starts before the desktop exports them.
-    systemd.user.services.herdr-dashboard = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
+    systemd.user.services.all-my-agents = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
       Unit = {
-        Description = "Herdr dashboard";
+        Description = "All My Agents";
         PartOf = [ "graphical-session.target" ];
         After = [ "graphical-session.target" ];
       };
@@ -100,7 +101,7 @@ in
       Install.WantedBy = [ "graphical-session.target" ];
     };
 
-    launchd.agents.herdr-dashboard = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
+    launchd.agents.all-my-agents = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
       enable = true;
       config = {
         ProgramArguments = command;
@@ -126,8 +127,8 @@ in
         // lib.optionalAttrs (config.home.sessionVariables ? EDITOR) {
           inherit (config.home.sessionVariables) EDITOR;
         };
-        StandardOutPath = "${config.home.homeDirectory}/Library/Logs/herdr-dashboard.log";
-        StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/herdr-dashboard.log";
+        StandardOutPath = "${config.home.homeDirectory}/Library/Logs/all-my-agents.log";
+        StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/all-my-agents.log";
       };
     };
   };

@@ -198,7 +198,7 @@ test("POST /api/blocks/open writes the text to a read-only file, opens it with b
     const old = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
     await utimes(file, old, old);
     const second = await (await open({ text: "A prompt." })).json();
-    expect(await readdir(join(dir, "herdr-dashboard-blocks"))).toEqual([
+    expect(await readdir(join(dir, "ama-blocks"))).toEqual([
       second.file.split("/").at(-1),
     ]);
 

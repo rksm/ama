@@ -1,7 +1,6 @@
 // Starts the dashboard server, or runs a CLI command against a running one
 // (see cli.ts). Each server flag also reads an environment variable.
 
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { COMMANDS, runCli, USAGE } from "./cli.ts";
@@ -10,6 +9,7 @@ import { localTarget, sshPrefix } from "./herdr/targets.ts";
 import { machineCommand } from "./runner/commands.ts";
 import {
   configFile as machineConfigFile,
+  stateDir as machineStateDir,
   sessionName,
 } from "./runner/paths.ts";
 import { runCommand } from "./runner/runner.ts";
@@ -40,27 +40,25 @@ if (values.help) {
 
 const env = process.env;
 // This machine's session, by the rule of the machine commands.
-const session = sessionName(values.session ?? env.HERDR_DASHBOARD_SESSION, env);
-const port = positiveInteger(
-  "--port",
-  values.port ?? env.HERDR_DASHBOARD_PORT ?? "4780",
-);
+const session = sessionName(values.session, env);
+const port = positiveInteger("--port", values.port ?? env.AMA_PORT ?? "4781");
 const concurrency = positiveInteger(
   "--concurrency",
-  values.concurrency ?? env.HERDR_DASHBOARD_CONCURRENCY ?? "6",
+  values.concurrency ?? env.AMA_CONCURRENCY ?? "6",
 );
 const staleDays = positiveInteger(
   "--stale-days",
-  values["stale-days"] ?? env.HERDR_DASHBOARD_STALE_DAYS ?? "7",
+  values["stale-days"] ?? env.AMA_STALE_DAYS ?? "7",
 );
+// The dashboard's saved state, next to the machine's sessions.
 const stateDir =
   values["state-dir"] ??
-  env.HERDR_DASHBOARD_STATE_DIR ??
-  join(homedir(), ".local", "state", "herdr-dashboard");
+  env.AMA_DASHBOARD_STATE_DIR ??
+  join(machineStateDir(env), "dashboard");
 // Robert's settings. Each key that the file leaves out keeps its default, which the repo's config.yaml lists.
 const configFile = values.config ?? machineConfigFile(env);
-const tailnetHost = values["tailnet-host"] ?? env.HERDR_DASHBOARD_TAILNET_HOST;
-const tailnetUser = values["tailnet-user"] ?? env.HERDR_DASHBOARD_TAILNET_USER;
+const tailnetHost = values["tailnet-host"] ?? env.AMA_TAILNET_HOST;
+const tailnetUser = values["tailnet-user"] ?? env.AMA_TAILNET_USER;
 let tailnet: Tailnet | undefined;
 if (tailnetHost || tailnetUser) {
   if (!tailnetHost || !tailnetUser) {
@@ -112,7 +110,7 @@ const dashboard = await startDashboard({
         ],
 });
 console.log(
-  `herdr-dashboard: ${dashboard.url} (${targets.map((t) => t.label).join(", ")})`,
+  `ama: ${dashboard.url} (${targets.map((t) => t.label).join(", ")})`,
 );
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
@@ -149,9 +147,7 @@ function serverFlags(args: string[]) {
       },
     }).values;
   } catch (err) {
-    console.error(
-      `${errorMessage(err)}\nRun herdr-dashboard --help for the usage.`,
-    );
+    console.error(`${errorMessage(err)}\nRun ama --help for the usage.`);
     process.exit(2);
   }
 }

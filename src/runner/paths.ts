@@ -48,11 +48,16 @@ export function socketFile(paths: SessionPaths, id: string): string {
   return join(paths.sockets, `${id}.sock`);
 }
 
+/** This machine's state folder: the sessions and the dashboard's saved state. */
+export function stateDir(env: Env): string {
+  return (
+    env.AMA_STATE_DIR || join(homedir(), ".local", "state", "all-my-agents")
+  );
+}
+
 /** The folder of all sessions on this machine, one folder per session. */
 export function sessionsDir(env: Env): string {
-  const state =
-    env.AMA_STATE_DIR || join(homedir(), ".local", "state", "all-my-agents");
-  return join(state, "sessions");
+  return join(stateDir(env), "sessions");
 }
 
 /**
@@ -61,10 +66,10 @@ export function sessionsDir(env: Env): string {
  */
 export function configFile(env: Env): string {
   return (
-    env.HERDR_DASHBOARD_CONFIG ??
+    env.AMA_CONFIG ??
     join(
       env.XDG_CONFIG_HOME || join(homedir(), ".config"),
-      "herdr-dashboard",
+      "all-my-agents",
       "config.yaml",
     )
   );

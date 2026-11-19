@@ -50,7 +50,7 @@ export async function openInEditor(
 export async function editText(editor: string, text: string): Promise<string> {
   // In the user's runtime dir, which Robert's Emacs can read.
   const dir = await mkdtemp(
-    join(process.env.XDG_RUNTIME_DIR ?? tmpdir(), "herdr-dashboard-prompt-"),
+    join(process.env.XDG_RUNTIME_DIR ?? tmpdir(), "ama-prompt-"),
   );
   const file = join(dir, "prompt.md");
   try {

@@ -1,5 +1,5 @@
 {
-  "name": "herdr-dashboard",
+  "name": "all-my-agents",
   "private": true,
   "type": "module",
   "devDependencies": {

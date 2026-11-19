@@ -1017,13 +1017,13 @@ export function watchConfig(
 }
 
 /** What edit-config writes into a missing config file: comments alone, so it keeps the defaults. */
-export const CONFIG_TEMPLATE = `# Your settings of the Herdr dashboard, in YAML. Each key here replaces its
+export const CONFIG_TEMPLATE = `# Your settings of All My Agents, in YAML. Each key here replaces its
 # default, also inside a section such as summaries or keys.overview, and a
 # key left out keeps it. A list, such as a command's keys, replaces the
 # whole list. The server reloads this file within a second of a change.
 #
-# The defaults, with a comment for each key:
-# https://github.com/rksm/herdr-dashboard/blob/main/config.yaml
+# The defaults, with a comment for each key, are in the file config.yaml
+# at the root of the all-my-agents repo.
 #
 # For example:
 #

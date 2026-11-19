@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Herdr dashboard",
-  "short_name": "Herdr",
+  "name": "All My Agents",
+  "short_name": "Agents",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

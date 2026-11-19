@@ -388,7 +388,7 @@ exec "$LOGIN_SHELL" -c "$*"`,
     `machines:\n  - label: m1\n    ssh: m1\n    session: ${env.AMA_SESSION}\n`,
   );
   // The machine's session comes from config.yaml, not from this one's.
-  const here = { HERDR_DASHBOARD_CONFIG: config, AMA_SESSION: "elsewhere" };
+  const here = { AMA_CONFIG: config, AMA_SESSION: "elsewhere" };
 
   // The input reaches the runner there.
   const get = await ama(

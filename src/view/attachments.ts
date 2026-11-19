@@ -39,7 +39,7 @@ export interface SentFile {
  * folder and followed by "-<uid>". The "sent" marks know a file's path by
  * it.
  */
-export const FOLDER = "herdr-dashboard-files";
+export const FOLDER = "ama-files";
 
 /** The placeholder of an attachment. */
 export function placeholder({ kind, n }: Mark): string {

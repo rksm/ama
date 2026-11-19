@@ -1,5 +1,5 @@
 {
-  description = "herdr-dashboard: a live web dashboard of Herdr workspaces and coding agents";
+  description = "all-my-agents: runs coding agents on several machines, with a live web dashboard and the CLI ama";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
@@ -22,7 +22,7 @@
       # `nix flake check` builds the package and checks that it serves the page.
       checks = forAllSystems (system: {
         default = nixpkgs.legacyPackages.${system}.callPackage ./nix/check.nix {
-          herdr-dashboard = self.packages.${system}.default;
+          all-my-agents = self.packages.${system}.default;
         };
       });
 

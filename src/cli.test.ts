@@ -25,7 +25,7 @@ test("filters pass on as query parameters, and --url and the environment pick th
       "--format",
       "json",
     ],
-    { HERDR_DASHBOARD_URL: "http://localhost:4790" },
+    { AMA_URL: "http://localhost:4790" },
   );
   expect(command.name).toBe("agents");
   expect(command.format).toBe("json");
@@ -36,12 +36,12 @@ test("filters pass on as query parameters, and --url and the environment pick th
   expect(command.refresh).toBeUndefined();
   const defaults = parseCommand(["agents"], {});
   expect([defaults.url.origin, defaults.format]).toEqual([
-    "http://127.0.0.1:4780",
+    "http://127.0.0.1:4781",
     "md",
   ]);
   expect(
     parseCommand(["agents", "--url", "http://127.0.0.1:4791"], {
-      HERDR_DASHBOARD_URL: "http://127.0.0.1:4790",
+      AMA_URL: "http://127.0.0.1:4790",
     }).url.port,
   ).toBe("4791");
 });
@@ -332,7 +332,7 @@ test("Markdown shows the machines, then a table per group like the page", () => 
     });
   expect(text).toBe(
     [
-      "Herdr agents: 2 of 3 shown. Page: http://127.0.0.1:4780/?show=open",
+      "All My Agents: 2 of 3 shown. Page: http://127.0.0.1:4780/?show=open",
       "tuxedo is unreachable: ssh: connect timed out.",
       "Sub-agents are hidden.",
       "",
@@ -349,7 +349,7 @@ test("Markdown shows the machines, then a table per group like the page", () => 
   expect(
     markdown({ ...VIEW, groups: [], machines: [] }, new URL("http://h:1"), 0),
   ).toBe(
-    "Herdr agents: 2 of 3 shown. Page: http://h:1/?show=open\nSub-agents are hidden.\n\nNo agents match these filters.",
+    "All My Agents: 2 of 3 shown. Page: http://h:1/?show=open\nSub-agents are hidden.\n\nNo agents match these filters.",
   );
   const byHand = agentJson({
     status: "done",
@@ -458,7 +458,7 @@ function fakeDashboard(answer: (path: string) => Response) {
 
 async function run(args: string[], url: string) {
   const proc = Bun.spawn(["bun", MAIN, ...args], {
-    env: { ...process.env, HERDR_DASHBOARD_URL: url },
+    env: { ...process.env, AMA_URL: url },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -481,7 +481,7 @@ test("agents prints the view as JSON or Markdown", async () => {
   expect(fake.seen[0]?.path).toBe("/api/agents?show=open");
   const md = await run(["agents"], fake.url);
   expect(md.stdout).toStartWith(
-    `Herdr agents: 2 of 3 shown. Page: ${fake.url}/?show=open`,
+    `All My Agents: 2 of 3 shown. Page: ${fake.url}/?show=open`,
   );
 }, 15_000);
 
@@ -549,7 +549,7 @@ test("the server's errors and silence give clear messages and exit codes", async
   const badSort = await run(["agents", "--sort", "x"], bad.url);
   expect([badSort.code, badSort.stderr]).toEqual([
     2,
-    'sort must be one of …, not "x"\nRun herdr-dashboard --help for the usage.\n',
+    'sort must be one of …, not "x"\nRun ama --help for the usage.\n',
   ]);
   stopFake();
 
@@ -567,7 +567,7 @@ test("the server's errors and silence give clear messages and exit codes", async
   expect(down.stderr).toStartWith(
     `The dashboard at ${old.url} does not answer:`,
   );
-  expect(down.stderr).toContain("systemctl --user start herdr-dashboard");
+  expect(down.stderr).toContain("systemctl --user start all-my-agents");
 }, 20_000);
 
 // ---------------------------------------------------------------------------
@@ -696,7 +696,7 @@ test("closed prints the newest closed agents as JSON or Markdown", async () => {
   const badMachine = await run(["closed", "--machine", "tuxedo"], bad.url);
   expect([badMachine.code, badMachine.stderr]).toEqual([
     2,
-    'no machine "tuxedo"\nRun herdr-dashboard --help for the usage.\n',
+    'no machine "tuxedo"\nRun ama --help for the usage.\n',
   ]);
 }, 15_000);
 
@@ -745,6 +745,6 @@ test("label posts the change and prints what the server answers", async () => {
   );
   expect([badName.code, badName.stderr]).toEqual([
     2,
-    "a label holds …\nRun herdr-dashboard --help for the usage.\n",
+    "a label holds …\nRun ama --help for the usage.\n",
   ]);
 }, 15_000);

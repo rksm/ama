@@ -197,7 +197,7 @@ test("summarizeAgent runs an isolated codex and checks its answer", async () => 
   expect(calls).toContain(input);
   // It ran in a temporary directory, removed afterwards.
   const cwd = calls.match(/^cwd: (.*)$/m)?.[1] ?? "";
-  expect(cwd).toContain("herdr-dashboard-codex-");
+  expect(cwd).toContain("ama-codex-");
   expect(existsSync(cwd)).toBe(false);
 });
 

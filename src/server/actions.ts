@@ -356,8 +356,8 @@ export async function callHerdr(call: () => Promise<unknown>) {
 
 /**
  * Runs config.yaml's focus-hook, if it names one, with the agent's Herdr
- * session in HERDR_DASHBOARD_SESSION and a saved machine's SSH target in
- * HERDR_DASHBOARD_SSH_TARGET. The session is empty when this machine's
+ * session in AMA_SESSION and a saved machine's SSH target in
+ * AMA_SSH_TARGET. The session is empty when this machine's
  * target follows Herdr's own choice, and the SSH target is empty for this
  * machine. Throws with the hook's error output when it fails.
  */
@@ -367,8 +367,8 @@ async function runFocusHook(hook: string[], target: Target): Promise<void> {
     const proc = Bun.spawn(hook, {
       env: {
         ...process.env,
-        HERDR_DASHBOARD_SESSION: target.session ?? "",
-        HERDR_DASHBOARD_SSH_TARGET: sshTarget(target) ?? "",
+        AMA_SESSION: target.session ?? "",
+        AMA_SSH_TARGET: sshTarget(target) ?? "",
       },
       stdout: "ignore",
       stderr: "pipe",

@@ -736,7 +736,7 @@ export interface GroupJson {
 }
 
 export interface AgentJson {
-  /** "<machine>:<pane ID>", for `herdr-dashboard refresh --agent`. */
+  /** "<machine>:<pane ID>", for `ama refresh --agent`. */
   id: string;
   /** The machine's label. */
   machine: string;

@@ -1,6 +1,8 @@
 #+TITLE: herdr-dashboard: project brief
 #+DATE: [2026-11-02 Mon]
 
+This file still uses the old names for the program and its folders: ~herdr-dashboard~, its ~HERDR_DASHBOARD_*~ variables, port 4780, and =~/.config/herdr-dashboard= and =~/.local/state/herdr-dashboard=. The program is now ~ama~ of ~all-my-agents~. =AGENTS.md= and =RUNTIME.org= (S7.5) have the new names.
+
 * Goal
 
 Build a local web dashboard of all Herdr workspaces and coding agents. It shows live Herdr state. On request, or by itself while its "auto" switch is on, it also shows short AI summaries: what each agent works on, whether its work is done, and what it waits for.

@@ -318,10 +318,7 @@ export async function openBlock(
   if (!command)
     return errorResponse(409, "the server has no opener for blocks");
   // In the user's runtime dir, which Robert's Emacs can read.
-  const folder = join(
-    process.env.XDG_RUNTIME_DIR ?? tmpdir(),
-    "herdr-dashboard-blocks",
-  );
+  const folder = join(process.env.XDG_RUNTIME_DIR ?? tmpdir(), "ama-blocks");
   await mkdir(folder, { recursive: true, mode: 0o700 });
   for (const name of await readdir(folder)) {
     const old = join(folder, name);

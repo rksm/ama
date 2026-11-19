@@ -58,11 +58,10 @@ fmt:
 summarize *args: install
     bun src/summarize.ts {{ args }}
 
-# Build one executable with the server and the page in it, and dist/ama, a link to it.
+# Build one executable, dist/ama, with the server and the page in it.
 # A plain `--target bun` bundle finds the page's files only from inside dist/.
 build: install
-    bun build src/main.ts --compile --production --outfile dist/herdr-dashboard
-    ln -sf herdr-dashboard dist/ama
+    bun build src/main.ts --compile --production --outfile dist/ama
 
 # Deploy the pushed main to this machine or the named NixOS hosts, after Robert says so.
 deploy *hosts: install
@@ -70,7 +69,7 @@ deploy *hosts: install
 
 # Build, then run the executable.
 serve *args: build
-    dist/herdr-dashboard {{ args }}
+    dist/ama {{ args }}
 
 # The commit of herdr-dashboard's main up to which this project took each commit
 # or left it out on purpose. AGENTS.md, "This project and herdr-dashboard", says

@@ -12,6 +12,7 @@
 
 import { createHash } from "node:crypto";
 import { cp, mkdir, readFile, stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import { type ModelSetting, readModel } from "../conversation/model.ts";
@@ -68,8 +69,9 @@ own state over the moves. The closed list stays as it is.
 
 A second run changes nothing. --dry-run prints what a run would write.
 
-The second form prints config.yaml converted: agent-commands as profiles,
-and Herdr's machine list as machines. It writes nothing.`;
+The second form prints herdr-dashboard's config.yaml converted: FILE, by
+default ~/.config/herdr-dashboard/config.yaml. agent-commands become
+profiles, and Herdr's machine list becomes machines. It writes nothing.`;
 
 const HARNESSES: readonly Harness[] = ["claude", "codex", "pi"];
 
@@ -419,7 +421,14 @@ export async function importHerdr(args: string[], env: Env): Promise<number> {
   try {
     if (positionals[0] === "config") {
       const machines = await savedMachineTargets();
-      const file = values.config ?? configFile(env);
+      // The old dashboard's config.yaml, which keeps its folder.
+      const file =
+        values.config ??
+        join(
+          env.XDG_CONFIG_HOME || join(homedir(), ".config"),
+          "herdr-dashboard",
+          "config.yaml",
+        );
       const text = await readFile(file, "utf8").catch(() => "");
       const converted = convertConfig(
         text,

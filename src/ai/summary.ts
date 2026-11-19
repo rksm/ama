@@ -370,7 +370,7 @@ export async function runCodex(
   codex: CodexOptions,
   signal?: AbortSignal,
 ): Promise<unknown> {
-  const dir = await mkdtemp(join(tmpdir(), "herdr-dashboard-codex-"));
+  const dir = await mkdtemp(join(tmpdir(), "ama-codex-"));
   try {
     await Bun.write(join(dir, "schema.json"), JSON.stringify(schema));
     const env = envWithoutHerdr();

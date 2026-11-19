@@ -108,8 +108,8 @@ export function sshTarget(target: Target): string | null {
  */
 function controlDir(): string {
   const dir = process.env.XDG_RUNTIME_DIR
-    ? join(process.env.XDG_RUNTIME_DIR, "herdr-dashboard-ssh")
-    : join(homedir(), ".ssh", "herdr-dashboard");
+    ? join(process.env.XDG_RUNTIME_DIR, "ama-ssh")
+    : join(homedir(), ".ssh", "ama");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dir;
 }
