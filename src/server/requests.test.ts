@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Entry } from "../conversation/entries.ts";
-import type { Target } from "../herdr/client.ts";
 import type { AgentRecord, Conversation } from "../runner/record.ts";
 import { Cleaner, type CleanupClient } from "./cleanup.ts";
 import { record } from "./fixtures/record.ts";
@@ -11,6 +10,7 @@ import { until } from "./fixtures/until.ts";
 import {
   type MachineClient,
   type RunnerAnswer,
+  type Target,
   Unreachable,
 } from "./machine.ts";
 import type { ModelChoice } from "./programs.ts";

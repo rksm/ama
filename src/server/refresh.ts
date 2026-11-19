@@ -28,13 +28,9 @@ import {
   summarizeWorkspace,
 } from "../ai/summary.ts";
 import { readTranscript, type Transcript } from "../ai/transcript.ts";
-import {
-  errorMessage,
-  type HerdrAgent,
-  readRecentText,
-  type Target,
-} from "../herdr/client.ts";
 import { buildView, DEFAULT_FILTERS, type Filters } from "../view/view.ts";
+import { errorMessage, type Target } from "./machine.ts";
+import type { HerdrAgent } from "./records.ts";
 import {
   type AgentView,
   lineKey,
@@ -61,15 +57,12 @@ export interface RefreshClient {
     ssh: Target["ssh"],
     signal?: AbortSignal,
   ): Promise<Transcript>;
-  /** The pane's recent text, for an agent without a transcript. */
-  readRecent(target: Target, paneId: string): Promise<string>;
   summarizeAgent: typeof summarizeAgent;
   summarizeWorkspace: typeof summarizeWorkspace;
 }
 
 export const realClient: RefreshClient = {
   readTranscript,
-  readRecent: readRecentText,
   summarizeAgent,
   summarizeWorkspace,
 };
@@ -200,7 +193,6 @@ export class Refresher {
           agent,
           workspace,
           text: transcript.excerpt,
-          from: "transcript",
           firstPrompt: transcript.firstPrompt,
           nameFiles: this.store.getConfig().openFiles,
           instructions: this.store.getConfig().summaries.prompt,
@@ -307,10 +299,9 @@ export class Refresher {
       const checked = current(first.herdr);
       if (!checked) return;
       if (!job.force && checked.summary && !checked.outdated) return;
-      // A runner's agent has no pane: without a transcript, it gets no summary.
-      if (!transcript.excerpt && checked.herdr.runner) return;
-      const text =
-        transcript.excerpt ?? (await client.readRecent(target, paneId));
+      // Without a transcript, an agent gets no summary.
+      const text = transcript.excerpt;
+      if (!text) return;
       const view = current(first.herdr);
       const codex = this.codex();
       if (!view || !codex) return;
@@ -320,7 +311,6 @@ export class Refresher {
           agent,
           workspace: this.workspaceLabel(target.id, agent.workspace_id),
           text,
-          from: transcript.excerpt ? "transcript" : "pane",
           firstPrompt: transcript.firstPrompt,
           nameFiles: store.getConfig().openFiles,
           instructions: store.getConfig().summaries.prompt,

@@ -2,9 +2,9 @@
 // of the names and folders in a request. Every input is checked at the edge.
 // The machine and the pane must name an agent that the page lists.
 
-import { runScript } from "../conversation/read.ts";
-import { shellQuote, type Target } from "../herdr/client.ts";
+import { runScript, shellQuote } from "../conversation/read.ts";
 import { findMachine } from "../view/view.ts";
+import type { Target } from "./machine.ts";
 import type { AgentView, Store } from "./state.ts";
 
 /**

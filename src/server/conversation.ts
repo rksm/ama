@@ -40,10 +40,10 @@ import {
   SUBAGENT_ID,
 } from "../conversation/read.ts";
 import type { listSubagents, Subagent } from "../conversation/subagents.ts";
-import { errorMessage, type Target } from "../herdr/client.ts";
 import { findMachine } from "../view/view.ts";
 import { type AgentPath, findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
+import { errorMessage, type Target } from "./machine.ts";
 import type { AgentView, Store } from "./state.ts";
 
 /** A message on an agent's live stream. The page imports this type. */

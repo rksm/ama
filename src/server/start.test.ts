@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 import { tmpdir } from "node:os";
-import type { Target } from "../herdr/client.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
-import type { MachineClient } from "./machine.ts";
+import type { MachineClient, Target } from "./machine.ts";
 import { startRoute } from "./start.ts";
 import { Store } from "./state.ts";
 

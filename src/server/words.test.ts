@@ -2,9 +2,10 @@
 
 import { expect, test } from "bun:test";
 import type { Entry } from "../conversation/entries.ts";
-import type { HerdrAgent, Snapshot, Target } from "../herdr/client.ts";
 import { type ClosedEntry, ClosedList } from "./closed.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
+import type { Target } from "./machine.ts";
+import type { HerdrAgent, Snapshot } from "./records.ts";
 import { Store } from "./state.ts";
 import { type OtherMessages, otherWords } from "./words.ts";
 

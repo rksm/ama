@@ -17,14 +17,14 @@
 // the agent's workspace, with its profile, model, and effort.
 
 import { basename } from "node:path";
-import type { HerdrAgent, Target } from "../herdr/client.ts";
 import { newId } from "../runner/paths.ts";
 import { type AgentRecord, HARNESSES } from "../runner/record.ts";
 import { findFolder } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
 import type { ClosedEntry } from "./closed.ts";
 import type { ConversationReader } from "./conversation.ts";
-import { type MachineClient, message } from "./machine.ts";
+import { errorMessage, type MachineClient, type Target } from "./machine.ts";
+import type { HerdrAgent } from "./records.ts";
 import { currentProfile, failedStart, runnerProfile } from "./start.ts";
 import { type Store, summaryKey } from "./state.ts";
 import { machineWorkspaces } from "./workspaces.ts";
@@ -102,7 +102,7 @@ export async function continueClosed(
   try {
     cwd = await findFolder(target, herdr.cwd);
   } catch (err) {
-    return errorResponse(502, message(err));
+    return errorResponse(502, errorMessage(err));
   }
   if (cwd === null) {
     return errorResponse(409, `${target.label} has no folder ${herdr.cwd}`);

@@ -16,7 +16,6 @@ const input = {
     outdated: false,
   },
   text: "Agent:\nShall the toggle go in the header or the menu?",
-  from: "transcript" as const,
   draft: "",
 };
 
@@ -38,14 +37,8 @@ test("the prompt holds the summary, the messages, and a draft that is not blank"
   );
   expect(later).toMatch(/draft in the prompt box.*:\n-----\nthe menu\n-----$/);
 
-  const bare = replyPrompt({
-    ...input,
-    summary: null,
-    from: "pane",
-    draft: " \n",
-  });
+  const bare = replyPrompt({ ...input, summary: null, draft: " \n" });
   expect(bare).not.toContain("summary");
-  expect(bare).toContain("Recent terminal text of the agent's pane:");
   expect(bare).not.toContain("draft");
 });
 

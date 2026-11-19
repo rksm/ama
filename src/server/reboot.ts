@@ -9,9 +9,8 @@
 // - POST /api/resume-after-restart answers {machines: [{label, resumed, error}]}:
 //   the IDs of the agents that each machine resumed, and why some did not.
 
-import type { Target } from "../herdr/client.ts";
 import type { AgentRecord } from "../runner/record.ts";
-import { CommandFailed, type MachineClient } from "./machine.ts";
+import { CommandFailed, type MachineClient, type Target } from "./machine.ts";
 
 /**
  * Runs the resume on the machine, and returns the IDs of the agents that it

@@ -4,7 +4,7 @@
 // and the page then opens the new agent's conversation page. This module
 // adds the dialog to the page, so no page holds its markup.
 
-import type { HerdrAgent } from "../herdr/client.ts";
+import type { HerdrAgent } from "../server/records.ts";
 import { agentUrl, postJson } from "./agent-panel.ts";
 import { echo } from "./keyboard.ts";
 

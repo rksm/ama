@@ -5,7 +5,6 @@ import { afterEach, expect, test } from "bun:test";
 import type { Entry } from "../conversation/entries.ts";
 import type { Agent, Follower, Page } from "../conversation/read.ts";
 import type { Subagent } from "../conversation/subagents.ts";
-import type { HerdrAgent, Snapshot, Target } from "../herdr/client.ts";
 import { Cleaner } from "./cleanup.ts";
 import { ClosedList } from "./closed.ts";
 import type {
@@ -16,6 +15,8 @@ import type {
   SubagentList,
   TaskOutput,
 } from "./conversation.ts";
+import type { Target } from "./machine.ts";
+import type { HerdrAgent, Snapshot } from "./records.ts";
 import { type RefreshClient, Refresher } from "./refresh.ts";
 import { serve } from "./server.ts";
 import { Store } from "./state.ts";

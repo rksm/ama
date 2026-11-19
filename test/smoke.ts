@@ -19,9 +19,8 @@
 //
 // A fake agent writes each prompt that it gets into its runner's log as
 // "got: <text>". The test sets its status with session.reportAgent.
-// test/skipped.ts names the checks that skip, and why.
 
-import { afterAll, beforeAll, expect } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import {
   appendFileSync,
   mkdirSync,
@@ -35,12 +34,9 @@ import { startDashboard } from "../src/server/server.ts";
 import type { AgentView, Change, WorkspaceView } from "../src/server/state.ts";
 import type { ClosedAgentsJson } from "../src/view/closed.ts";
 import type { AgentsJson } from "../src/view/view.ts";
-import { fakeConfigProfile, fakeSession } from "./fake-session.ts";
-import { waitFor } from "./session.ts";
-import { test } from "./skipped.ts";
+import { fakeConfigProfile, fakeSession, waitFor } from "./fake-session.ts";
 
 const session = fakeSession("smoke");
-const { herdr } = session;
 const STATE_DIR = join(session.dir, "state");
 const CONFIG_FILE = join(session.dir, "config.yaml");
 /** The config folder of the fake agents' Claude transcripts. */
@@ -249,60 +245,6 @@ test("read and unread reach the runner through the HTTP API", async () => {
   await waitFor(() => herdrState()?.agent_status === "working", "working");
 }, 30_000);
 
-test("a stop sends Esc and waits for Herdr until the agent ends its turn", async () => {
-  const base = dashboard?.url;
-  if (!base) throw new Error("no dashboard");
-  const pane = (
-    await herdr("workspace", "create", "--cwd", "/tmp", "--label", "stop")
-  ).result.root_pane.pane_id;
-  // A stand-in pi that draws an empty prompt box between two rules, as Pi
-  // does, and ends its turn on Esc, as Pi's hook would report.
-  const script = join(session.dir, "stop.sh");
-  await Bun.write(
-    script,
-    `exec -a pi bash -c '
-rule=$(printf "─%.0s" $(seq 40))
-printf "%s\\n\\n%s\\n" "$rule" "$rule"
-while IFS= read -rsn1 key; do
-  [ "$key" = $(printf "\\033") ] || continue
-  echo "got: esc"
-  herdr --session ${session.name} pane report-agent ${pane} --source custom:smoke --agent pi --state idle
-done'\n`,
-  );
-  await herdr("pane", "run", pane, `exec bash ${script}`);
-  await waitFor(() => seen.agents.get(pane)?.herdr.agent === "pi", "the pi");
-  await session.reportAgent(pane, "pi", "working");
-  await waitFor(
-    () => seen.agents.get(pane)?.herdr.agent_status === "working",
-    "a working pi",
-  );
-  const stop = () =>
-    fetch(new URL(`api/agents/local/${pane}/stop`, base), {
-      method: "POST",
-      headers: { Origin: base.origin, "Content-Type": "application/json" },
-      body: "{}",
-    });
-
-  const stopped = await stop();
-  expect(await stopped.json()).toEqual({ box: null });
-  const screen = await fetch(new URL(`api/agents/local/${pane}/screen`, base));
-  const { text } = (await screen.json()) as { text: string };
-  expect(text.match(/got: esc/g)).toHaveLength(1);
-  // Now it does not work, so a second stop sends nothing.
-  expect((await stop()).status).toBe(409);
-}, 30_000);
-
-test("a tab rename hides and shows a sub-agent", async () => {
-  const tab = seen.agents.get(paneId)?.herdr.tab_id;
-  if (!tab) throw new Error("no agent tab");
-
-  await herdr("tab", "rename", tab, "[sub cl] smoke worker");
-  await waitFor(() => !seen.agents.has(paneId), "the sub-agent to go");
-
-  await herdr("tab", "rename", tab, "smoke worker");
-  await waitFor(() => seen.agents.has(paneId), "the agent to come back");
-}, 30_000);
-
 test("a refresh summarizes the agent and its workspace with Codex", async () => {
   const base = dashboard?.url;
   if (!base) throw new Error("no dashboard");
@@ -435,128 +377,6 @@ test("the CLI and GET /api/agents show the agent, and a refresh waits for its su
   expect(bad.code).toBe(2);
   expect(bad.stderr).toContain('no machine "nowhere"');
 }, 40_000);
-
-test("closing an agent closes its pane, and its tab when it was alone there", async () => {
-  const base = dashboard?.url;
-  if (!base) throw new Error("no dashboard");
-  const created = (
-    await herdr("workspace", "create", "--cwd", "/tmp", "--label", "close")
-  ).result;
-  const workspaceId = created.workspace.workspace_id;
-  const loneTab = created.tab.tab_id;
-  const lone = created.root_pane.pane_id;
-  const pairTab = (
-    await herdr(
-      "tab",
-      "create",
-      "--workspace",
-      workspaceId,
-      "--cwd",
-      "/tmp",
-      "--label",
-      "pair",
-      "--no-focus",
-    )
-  ).result;
-  const shell = pairTab.root_pane.pane_id;
-  const paired = (
-    await herdr("pane", "split", shell, "--direction", "right", "--no-focus")
-  ).result.pane.pane_id;
-  // Herdr takes a reported session only for an agent it knows, such as claude.
-  for (const pane of [lone, paired]) {
-    await session.runStandIn(pane, "claude");
-  }
-  await waitFor(
-    () =>
-      [lone, paired].every((p) => seen.agents.get(p)?.herdr.agent === "claude"),
-    "the stand-ins",
-  );
-  for (const pane of [lone, paired]) {
-    await herdr(
-      "pane",
-      "report-agent-session",
-      pane,
-      "--source",
-      "herdr:claude",
-      "--agent",
-      "claude",
-      "--agent-session-id",
-      `smoke-${pane}`,
-    );
-  }
-  await waitFor(
-    () =>
-      [lone, paired].every(
-        (p) => seen.agents.get(p)?.herdr.agent_session?.value === `smoke-${p}`,
-      ),
-    "the sessions",
-  );
-
-  const url = (pane: string) => new URL(`api/agents/local/${pane}/close`, base);
-  const ask = async (pane: string) => (await fetch(url(pane))).json();
-  const close = (pane: string, body: object) =>
-    fetch(url(pane), {
-      method: "POST",
-      headers: { Origin: base.origin, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-
-  // Alone in its tab: the tab goes too, and the workspace keeps its other tab.
-  const lonePlan = await ask(lone);
-  expect(lonePlan).toMatchObject({
-    agent: "claude",
-    session: `smoke-${lone}`,
-    tab: loneTab,
-    workspace: null,
-  });
-  const other = await close(lone, {
-    agent: "claude",
-    session: "someone-else",
-    tab: loneTab,
-    workspace: null,
-  });
-  expect(other.status).toBe(409);
-  const closed = await close(lone, {
-    agent: lonePlan.agent,
-    session: lonePlan.session,
-    tab: lonePlan.tab,
-    workspace: lonePlan.workspace,
-  });
-  expect(closed.status).toBe(200);
-
-  // Next to a shell: only the pane goes.
-  const pairPlan = await ask(paired);
-  expect([pairPlan.tab, pairPlan.workspace]).toEqual([null, null]);
-  const closedPair = await close(paired, {
-    agent: pairPlan.agent,
-    session: pairPlan.session,
-    tab: pairPlan.tab,
-    workspace: pairPlan.workspace,
-  });
-  expect(closedPair.status).toBe(200);
-
-  const snap = (await herdr("api", "snapshot")).result.snapshot as {
-    workspaces: { workspace_id: string }[];
-    tabs: { tab_id: string }[];
-    panes: { pane_id: string }[];
-  };
-  const panes = snap.panes.map((p) => p.pane_id);
-  expect(panes).toContain(shell);
-  expect(panes).not.toContain(lone);
-  expect(panes).not.toContain(paired);
-  const tabs = snap.tabs.map((t) => t.tab_id);
-  expect(tabs).toContain(pairTab.tab.tab_id);
-  expect(tabs).not.toContain(loneTab);
-  expect(snap.workspaces.map((w) => w.workspace_id)).toContain(workspaceId);
-  await waitFor(
-    () => !seen.agents.has(lone) && !seen.agents.has(paired),
-    "the closed agents to leave the page",
-  );
-  closedByDashboard.push(lone, paired);
-}, 40_000);
-
-/** The panes that the test above closed through the dashboard. */
-const closedByDashboard: string[] = [];
 
 test("closed agents show in GET /api/closed and in the CLI", async () => {
   const base = dashboard?.url;

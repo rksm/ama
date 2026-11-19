@@ -11,7 +11,6 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Target } from "../herdr/client.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
 import {
   checkFiles,
@@ -20,6 +19,7 @@ import {
   openBlock,
   openFile,
 } from "./files.ts";
+import type { Target } from "./machine.ts";
 import { Store } from "./state.ts";
 
 let dir: string;

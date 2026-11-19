@@ -9,10 +9,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { HerdrAgent, Target } from "../herdr/client.ts";
 import { FAKE_HARNESS } from "../runner/fake.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
 import { record } from "./fixtures/record.ts";
+import type { Target } from "./machine.ts";
 import {
   type AgentCommand,
   answerCommands,
@@ -25,7 +25,7 @@ import {
   talk,
   withBuiltIn,
 } from "./programs.ts";
-import { agentOf } from "./records.ts";
+import { agentOf, type HerdrAgent } from "./records.ts";
 import { Store } from "./state.ts";
 
 // The fixtures are the programs' real answers, cut down to a few models,

@@ -19,7 +19,6 @@ import {
   runScript,
   shellQuote,
 } from "../conversation/read.ts";
-import { errorMessage, type HerdrAgent, type Target } from "../herdr/client.ts";
 import { HARNESSES } from "../runner/record.ts";
 import {
   type ClosedAgentJson,
@@ -37,7 +36,8 @@ import {
 } from "../view/view.ts";
 import { checkAction, errorResponse } from "./checks.ts";
 import { type ConversationReader, serveTranscript } from "./conversation.ts";
-import type { MachineClient } from "./machine.ts";
+import { errorMessage, type MachineClient, type Target } from "./machine.ts";
+import type { HerdrAgent } from "./records.ts";
 import { type Refresher, SummariesOff } from "./refresh.ts";
 import { continueClosed, reopenRunner } from "./resume.ts";
 import { isManualStatus, isStoredSummary, isTime, loadJson } from "./saved.ts";

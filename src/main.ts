@@ -1,10 +1,9 @@
 // Starts the dashboard server, or runs a CLI command against a running one
 // (see cli.ts). Each server flag also reads an environment variable.
 
+import { hostname } from "node:os";
 import { parseArgs } from "node:util";
 import { COMMANDS, runCli, USAGE } from "./cli.ts";
-import { errorMessage, type Target } from "./herdr/client.ts";
-import { localTarget, sshPrefix } from "./herdr/targets.ts";
 import { machineCommand } from "./runner/commands.ts";
 import {
   dashboardStateDir,
@@ -14,6 +13,7 @@ import {
 import { runCommand } from "./runner/runner.ts";
 import type { Tailnet } from "./server/checks.ts";
 import { readConfig } from "./server/config.ts";
+import { errorMessage, sshPrefix, type Target } from "./server/machine.ts";
 import { startDashboard } from "./server/server.ts";
 
 const args = process.argv.slice(2);
@@ -78,7 +78,8 @@ try {
     `${configFile}: ${errorMessage(err)}; following only this machine`,
   );
 }
-const targets = [localTarget(session), ...machines];
+const here: Target = { id: "local", label: hostname(), session, ssh: null };
+const targets = [here, ...machines];
 const dashboard = await startDashboard({
   targets,
   port,

@@ -11,13 +11,17 @@ import type { ContextUse } from "../conversation/entries.ts";
 import type { ModelSetting } from "../conversation/model.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { Tasks } from "../conversation/tasks.ts";
-import type { HerdrAgent, HerdrWorkspace, Snapshot } from "../herdr/client.ts";
 import { PROTO, type RequestView } from "../runner/record.ts";
 import type { Snippet } from "../view/snippets.ts";
 import { labelsOf } from "../view/view.ts";
 import type { ClosedList } from "./closed.ts";
 import { type Config, DEFAULT_CONFIG, ruleLabels } from "./config.ts";
-import type { RunnerFields } from "./records.ts";
+import type {
+  HerdrAgent,
+  HerdrWorkspace,
+  RunnerFields,
+  Snapshot,
+} from "./records.ts";
 import type { Snippets } from "./snippets.ts";
 
 /**
@@ -278,8 +282,6 @@ interface TargetEntry {
   polled: HerdrAgent[];
   /** The workspaces of the last snapshot. */
   workspaces: HerdrWorkspace[];
-  /** The panes that the dashboard's Close action closes. */
-  closing: Set<string>;
   /** By pane: the labels for the agent that a start typed into the pane's shell, until Herdr lists it. */
   startLabels: Map<string, { labels: string[]; until: number }>;
 }
@@ -351,7 +353,6 @@ export class Store {
         tabs: new Map(),
         polled: [],
         workspaces: [],
-        closing: new Set(),
         startLabels: new Map(),
       });
     }
@@ -743,16 +744,6 @@ export class Store {
     this.updateInfo(id, { status, error, retryAt });
   }
 
-  /**
-   * Marks the pane as closed by the dashboard, before the Close action asks
-   * Herdr to close it, or drops the mark when that failed.
-   */
-  setClosing(targetId: string, paneId: string, closing: boolean): void {
-    const marks = this.entry(targetId).closing;
-    if (closing) marks.add(paneId);
-    else marks.delete(paneId);
-  }
-
   applySnapshot(id: string, snapshot: Snapshot, now = Date.now()): void {
     const target = this.entry(id);
     // Before the labels change, so that an entry keeps the labels of the
@@ -790,7 +781,7 @@ export class Store {
       if (labels.tab === null || isSubAgentTab(labels.tab)) continue;
       this.closed?.add({
         closedAt: now,
-        closedBy: target.closing.has(pane) ? "dashboard" : "herdr",
+        closedBy: "herdr",
         target: id,
         machine: target.info.label,
         herdr: view.herdr,
@@ -802,11 +793,6 @@ export class Store {
         lastActivity: view.lastActivity,
         outdated: view.outdated,
       });
-    }
-    // A mark ends with its pane, also when the store stopped showing the
-    // pane first, as when sub-agents were hidden again.
-    for (const pane of target.closing) {
-      if (!panes.has(pane)) target.closing.delete(pane);
     }
     this.closed?.reopened(id, agents);
   }

@@ -9,7 +9,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { HerdrAgent, Target } from "../herdr/client.ts";
+import type { Target } from "./machine.ts";
+import type { HerdrAgent } from "./records.ts";
 import {
   answerSessions,
   claudeProject,

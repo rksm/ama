@@ -14,7 +14,7 @@
 // the page's r key. It works from the store's changes, so it never sees hidden
 // sub-agents.
 
-import type { AgentStatus } from "../herdr/client.ts";
+import type { AgentStatus } from "./records.ts";
 import type { Refresher } from "./refresh.ts";
 import type { Store } from "./state.ts";
 

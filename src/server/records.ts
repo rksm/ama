@@ -20,23 +20,53 @@
 // old for this dashboard, and each record that the watch cannot read, such
 // as one of a newer runner. The overview shows it as a banner.
 
-import type {
-  AgentStatus,
-  HerdrAgent,
-  HerdrWorkspace,
-  Snapshot,
-  Target,
-} from "../herdr/client.ts";
 import { asksPermission } from "../runner/profiles.ts";
-import type { AgentRecord, Workspace } from "../runner/record.ts";
+import type { AgentRecord, AgentSession, Workspace } from "../runner/record.ts";
 import { type ClosedList, KEEP_MS } from "./closed.ts";
 import {
   connectMachine,
   type MachineClient,
   type MachineOptions,
+  type Target,
 } from "./machine.ts";
 import { resumeAfterBoot } from "./reboot.ts";
 import type { Store } from "./state.ts";
+
+export type AgentStatus = "idle" | "working" | "blocked" | "done" | "unknown";
+
+/** The agent that the view knows, under Herdr's field names. */
+export interface HerdrAgent {
+  pane_id: string;
+  workspace_id: string;
+  tab_id: string;
+  agent?: string;
+  name?: string;
+  agent_status: AgentStatus;
+  agent_session?: AgentSession;
+  cwd?: string;
+  terminal_title_stripped?: string;
+  state_change_seq: number;
+  /** The record's own fields. A closed agent from before the cutover has none. */
+  runner?: RunnerFields;
+}
+
+export interface HerdrWorkspace {
+  workspace_id: string;
+  label: string;
+  number: number;
+}
+
+export interface HerdrTab {
+  tab_id: string;
+  label: string;
+}
+
+/** A machine's open agents and their workspaces, as the store takes them. */
+export interface Snapshot {
+  workspaces: HerdrWorkspace[];
+  tabs: HerdrTab[];
+  agents: HerdrAgent[];
+}
 
 /** The fields of a runner's record that Herdr's agent has no name for. */
 export interface RunnerFields {

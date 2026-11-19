@@ -22,8 +22,8 @@ import {
   stripVTControlCharacters,
 } from "node:util";
 import type { Answer } from "../conversation/question.ts";
-import { sshPrefix } from "../herdr/targets.ts";
 import { type Config, readConfig } from "../server/config.ts";
+import { sshPrefix } from "../server/machine.ts";
 import {
   agentDir,
   checkName,

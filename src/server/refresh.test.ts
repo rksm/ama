@@ -5,9 +5,10 @@ import type {
   SummaryInput,
 } from "../ai/summary.ts";
 import type { Transcript } from "../ai/transcript.ts";
-import type { HerdrAgent, Target } from "../herdr/client.ts";
 import { DEFAULT_FILTERS } from "../view/view.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
+import type { Target } from "./machine.ts";
+import type { HerdrAgent } from "./records.ts";
 import {
   type RefreshClient,
   Refresher,
@@ -73,11 +74,6 @@ class FakeAi implements RefreshClient {
         context: null,
       }
     );
-  }
-
-  async readRecent(_target: Target, pane: string): Promise<string> {
-    this.calls.push(`pane ${pane}`);
-    return `screen of ${pane}`;
   }
 
   summarizeAgent = async (
@@ -452,26 +448,7 @@ test("the workspace line gets a status set by hand instead of the AI's", async (
   expect(store.agent("local", "w1:p1")?.manualStatus).toBe("needs_you");
 });
 
-test("an agent without a transcript is summarized from its pane", async () => {
-  const { ai, refresher } = setup([agent("w1:p1")]);
-  ai.transcripts.set("w1:p1", {
-    lastActivity: null,
-    excerpt: null,
-    firstPrompt: null,
-    context: null,
-  });
-  refresher.refresh({
-    scope: "agent",
-    machine: "local",
-    paneId: "w1:p1",
-    force: false,
-  });
-  await settle(ai);
-  expect(ai.calls).toContain("pane w1:p1");
-  expect(ai.inputs[0]).toMatchObject({ text: "screen of w1:p1", from: "pane" });
-});
-
-test("a runner's agent without a transcript gets no summary, and no pane read", async () => {
+test("an agent without a transcript gets no summary", async () => {
   const runner = {
     requests: [],
     queue: [],
@@ -687,7 +664,6 @@ test("a new session in the pane during the read stores nothing for the old one",
     force: false,
   });
   await settle(ai);
-  expect(ai.calls).not.toContain("pane w1:p1");
   expect(ai.calls).not.toContain("summarize w1:p1");
   expect(Object.keys(store.saved().summaries)).toEqual([]);
 });

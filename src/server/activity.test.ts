@@ -2,9 +2,10 @@ import { expect, test } from "bun:test";
 import type { Transcript } from "../ai/transcript.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { Tasks } from "../conversation/tasks.ts";
-import type { HerdrAgent, Target } from "../herdr/client.ts";
 import { trackActivity } from "./activity.ts";
 import { until } from "./fixtures/until.ts";
+import type { Target } from "./machine.ts";
+import type { HerdrAgent } from "./records.ts";
 import { Store } from "./state.ts";
 
 const local: Target = { id: "local", label: "storm", ssh: null };

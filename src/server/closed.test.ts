@@ -14,7 +14,6 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Entry } from "../conversation/entries.ts";
-import type { HerdrAgent, Target } from "../herdr/client.ts";
 import type { ClosedAgentJson, ClosedAgentsJson } from "../view/closed.ts";
 import { Cleaner } from "./cleanup.ts";
 import {
@@ -28,8 +27,8 @@ import { DEFAULT_CONFIG } from "./config.ts";
 import type { ConversationReader } from "./conversation.ts";
 import { record } from "./fixtures/record.ts";
 import { until } from "./fixtures/until.ts";
-import type { MachineClient } from "./machine.ts";
-import { agentOf } from "./records.ts";
+import type { MachineClient, Target } from "./machine.ts";
+import { agentOf, type HerdrAgent } from "./records.ts";
 import { type RefreshClient, Refresher } from "./refresh.ts";
 import { saver } from "./saved.ts";
 import { serve } from "./server.ts";
@@ -1074,9 +1073,6 @@ test("refresh summarizes a closed agent from its transcript and saves the summar
       firstPrompt: null,
       context: null,
     }),
-    readRecent: async () => {
-      throw new Error("a closed agent has no pane");
-    },
     summarizeAgent: async (input) => {
       asked.push({
         pane: input.agent.pane_id,

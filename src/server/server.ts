@@ -8,7 +8,6 @@ import { readPromptHistory } from "../conversation/history.ts";
 import { readModel } from "../conversation/model.ts";
 import * as transcripts from "../conversation/read.ts";
 import { listSubagents } from "../conversation/subagents.ts";
-import type * as herdr from "../herdr/client.ts";
 import closedPage from "../page/closed.html";
 import conversationPage from "../page/conversation.html";
 import page from "../page/index.html";
@@ -62,7 +61,7 @@ import {
   openFile,
 } from "./files.ts";
 import { openLink } from "./links.ts";
-import type { MachineClient } from "./machine.ts";
+import type { MachineClient, Target } from "./machine.ts";
 import { answerModels } from "./models.ts";
 import { answerCommands, askProgram, type ProgramAsker } from "./programs.ts";
 import { resumeAllRoute } from "./reboot.ts";
@@ -111,7 +110,7 @@ import { workspaceRoute } from "./workspaces.ts";
 const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#f2a93b"/><g fill="#1f1f1d"><rect x="29" y="14.5" width="21" height="7" rx="3.5"/><rect x="29" y="28.5" width="14" height="7" rx="3.5"/><rect x="29" y="42.5" width="18" height="7" rx="3.5"/><circle cx="18.5" cy="18" r="5.5"/><circle cx="18.5" cy="46" r="5.5"/></g><circle cx="18.5" cy="32" r="5.5" fill="#fff"/></svg>`;
 
 export interface DashboardOptions {
-  targets: herdr.Target[];
+  targets: Target[];
   port: number;
   staleDays: number;
   concurrency: number;
@@ -238,7 +237,7 @@ export interface ServeOptions {
   tailnet?: Tailnet;
   store: Store;
   refresher: Refresher;
-  targets: herdr.Target[];
+  targets: Target[];
   /** The machine clients by target ID, for the requests to runners (requests.ts). */
   machines?: Map<string, MachineClient>;
   /** The pending close-and-cleanups. */
@@ -552,7 +551,7 @@ async function startRefresh(
   server: Server<undefined>,
   store: Store,
   refresher: Refresher,
-  targets: herdr.Target[],
+  targets: Target[],
   waitMs: number,
 ): Promise<Response> {
   const filters = readFilters(req, store.state());
@@ -663,7 +662,7 @@ async function setManualStatus(
   req: Request,
   path: { machine: string; pane?: string; workspace?: string },
   store: Store,
-  targets: herdr.Target[],
+  targets: Target[],
   save: () => void,
 ): Promise<Response> {
   const status = (await req.json().catch(() => undefined))?.status;
@@ -704,7 +703,7 @@ async function changeLabels(
   req: Request,
   path: { machine: string; pane?: string; workspace?: string },
   store: Store,
-  targets: herdr.Target[],
+  targets: Target[],
   save: () => void,
 ): Promise<Response> {
   const body = await req.json().catch(() => undefined);

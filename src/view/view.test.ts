@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { AgentSummary } from "../ai/summary.ts";
 import type { TaskStatus } from "../conversation/tasks.ts";
-import type { HerdrAgent } from "../herdr/client.ts";
+import type { HerdrAgent } from "../server/records.ts";
 import type { AgentView, State, TargetView } from "../server/state.ts";
 import {
   buildView,

@@ -14,6 +14,7 @@ import {
   beforeEach,
   expect,
   setDefaultTimeout,
+  test,
 } from "bun:test";
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -38,9 +39,7 @@ import {
   until,
   untilClipboard,
 } from "./browser.ts";
-import { fakeConfigProfile, fakeSession } from "./fake-session.ts";
-import { waitFor } from "./session.ts";
-import { test } from "./skipped.ts";
+import { fakeConfigProfile, fakeSession, waitFor } from "./fake-session.ts";
 
 // The session's temp dir holds the dashboard's state and Chrome's profile.
 const session = fakeSession("keys");

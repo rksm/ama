@@ -23,7 +23,8 @@ import { readTranscript, type Transcript } from "../ai/transcript.ts";
 import { type ModelSetting, readModel } from "../conversation/model.ts";
 import { readTasks } from "../conversation/read.ts";
 import type { Tasks } from "../conversation/tasks.ts";
-import { errorMessage, type HerdrAgent, type Target } from "../herdr/client.ts";
+import { errorMessage, type Target } from "./machine.ts";
+import type { HerdrAgent } from "./records.ts";
 import { type Store, summaryKey } from "./state.ts";
 
 // A local read takes about 25 ms; a remote one costs an SSH round trip.

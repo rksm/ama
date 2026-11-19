@@ -19,9 +19,8 @@ export type ReplyInput = {
   agent: Agent;
   /** The agent's stored summary, or null when it has none. */
   summary: (AgentSummary & { outdated: boolean }) | null;
-  /** The transcript excerpt, or the pane's recent text without a transcript. */
+  /** The transcript excerpt. */
   text: string;
-  from: "transcript" | "pane";
   /** The session's first prompt, when the excerpt does not hold it. */
   firstPrompt?: string | null;
   /** The prompt box's text, which the reply goes into. */
@@ -181,7 +180,6 @@ export function replyPrompt({
   agent,
   summary,
   text,
-  from,
   firstPrompt,
   draft,
 }: ReplyInput): string {
@@ -214,7 +212,7 @@ Directory: ${agent.cwd ?? "unknown"}
 Terminal title: ${agent.terminal_title_stripped || "none"}
 Herdr state: ${agent.agent_status}
 
-${known}${first}${from === "transcript" ? 'Recent messages, oldest first. "[…]" marks left-out parts.' : "Recent terminal text of the agent's pane:"}
+${known}${first}Recent messages, oldest first. "[…]" marks left-out parts.
 -----
 ${text}
 -----${typed}`;

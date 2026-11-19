@@ -24,18 +24,15 @@ import {
   configFolder,
   runScript,
   type Ssh,
-} from "../conversation/read.ts";
-import {
-  errorMessage,
-  type HerdrAgent,
   shellQuote,
-  type Target,
-} from "../herdr/client.ts";
+} from "../conversation/read.ts";
 import { CODEX_COMMANDS } from "../runner/codex.ts";
 import type { ProfileConfig } from "../runner/profiles.ts";
 import type { Harness } from "../runner/record.ts";
 import { findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
+import { errorMessage, type Target } from "./machine.ts";
+import type { HerdrAgent } from "./records.ts";
 import { currentProfile } from "./start.ts";
 import type { Store } from "./state.ts";
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
-import type { AgentStatus, HerdrAgent } from "../herdr/client.ts";
 import { startAutoSummaries } from "./auto.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
+import type { AgentStatus, HerdrAgent } from "./records.ts";
 import type { RefreshRequest } from "./refresh.ts";
 import { Store, summaryKey } from "./state.ts";
 

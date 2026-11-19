@@ -38,7 +38,6 @@
 // changes nothing more.
 
 import { EditRefused, writeEditedCopy } from "../conversation/edited-copy.ts";
-import type { Target } from "../herdr/client.ts";
 import { PERMISSION_MODES } from "../runner/profiles.ts";
 import type {
   Conversation,
@@ -59,9 +58,10 @@ import { checkAction, errorResponse } from "./checks.ts";
 import type { Cleaner } from "./cleanup.ts";
 import type { ConversationReader } from "./conversation.ts";
 import {
+  errorMessage,
   type MachineClient,
-  message,
   type RunnerAnswer,
+  type Target,
   Unreachable,
 } from "./machine.ts";
 import { pickedModel, switchable } from "./models.ts";
@@ -141,7 +141,7 @@ export async function runnerRoute(
         workspaces: workspaces.map(({ id, name }) => ({ id, name })),
       });
     } catch (err) {
-      return errorResponse(502, message(err));
+      return errorResponse(502, errorMessage(err));
     }
   }
   const harness = found.agent.herdr.agent as Harness;
@@ -186,7 +186,7 @@ export async function runnerRoute(
           ),
         );
       } catch (err) {
-        return errorResponse(502, message(err));
+        return errorResponse(502, errorMessage(err));
       }
       // The harness takes the images apart from the text, which keeps
       // their placeholders. A file's path takes its placeholder's place.
@@ -246,7 +246,7 @@ export async function runnerRoute(
           (w) => w.id === body?.workspace,
         );
       } catch (err) {
-        return errorResponse(502, message(err));
+        return errorResponse(502, errorMessage(err));
       }
       if (!workspace) return errorResponse(404, "no such workspace");
       const { id, name, folder } = workspace;
@@ -262,7 +262,7 @@ export async function runnerRoute(
       try {
         picked = await pickedModel(body, program, target, agent, store, ask);
       } catch (err) {
-        return errorResponse(502, message(err));
+        return errorResponse(502, errorMessage(err));
       }
       if (picked instanceof Response) return picked;
       return call({ type: "set", ...picked });
@@ -352,7 +352,7 @@ export async function runnerRoute(
           );
         }
       } catch (err) {
-        return errorResponse(502, message(err));
+        return errorResponse(502, errorMessage(err));
       }
       const switched = await call(switchTo(own, id));
       return switched.ok ? Response.json({ session: id }) : switched;
@@ -376,7 +376,7 @@ export async function runnerRoute(
       } catch (err) {
         return errorResponse(
           err instanceof EditRefused ? 409 : 502,
-          message(err),
+          errorMessage(err),
         );
       }
       const switched = await call(switchTo(own, copy));
@@ -460,9 +460,10 @@ async function callRunner(
       ...request,
     });
   } catch (err) {
-    if (err instanceof Unreachable) return errorResponse(502, message(err));
+    if (err instanceof Unreachable)
+      return errorResponse(502, errorMessage(err));
     offerRestart("Its runner did not answer.");
-    return errorResponse(502, `${message(err)}\n\n${RESTART_HINT}`);
+    return errorResponse(502, `${errorMessage(err)}\n\n${RESTART_HINT}`);
   }
   if (answer.ok) {
     offerRestart(null);

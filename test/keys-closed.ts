@@ -15,11 +15,12 @@ import {
   beforeEach,
   expect,
   setDefaultTimeout,
+  test,
 } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { HerdrAgent } from "../src/herdr/client.ts";
 import type { ClosedEntry } from "../src/server/closed.ts";
+import type { HerdrAgent } from "../src/server/records.ts";
 import type { StoredSummary } from "../src/server/state.ts";
 import type { ClosedAgentsJson } from "../src/view/closed.ts";
 import type { AgentsJson } from "../src/view/view.ts";
@@ -39,9 +40,7 @@ import {
   until,
   untilClipboard,
 } from "./browser.ts";
-import { fakeConfigProfile, fakeSession } from "./fake-session.ts";
-import { waitFor } from "./session.ts";
-import { test } from "./skipped.ts";
+import { fakeConfigProfile, fakeSession, waitFor } from "./fake-session.ts";
 
 const session = fakeSession("keys");
 

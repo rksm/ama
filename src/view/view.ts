@@ -10,8 +10,7 @@ import type { Link } from "../ai/summary.ts";
 import type { ContextUse } from "../conversation/entries.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { Tasks } from "../conversation/tasks.ts";
-import type { AgentSession } from "../herdr/client.ts";
-import type { RequestView } from "../runner/record.ts";
+import type { AgentSession, RequestView } from "../runner/record.ts";
 import type {
   AgentView,
   Cleanup,

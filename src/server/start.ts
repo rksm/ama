@@ -17,13 +17,13 @@
 // the runner's log.
 
 import { basename } from "node:path";
-import type { HerdrAgent, Target } from "../herdr/client.ts";
 import { isName } from "../runner/paths.ts";
 import type { ProfileConfig } from "../runner/profiles.ts";
 import { findMachine, labelError } from "../view/view.ts";
 import { findFolder, isFolder, isLabel, MAX_LABEL_LENGTH } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
-import { type MachineClient, message } from "./machine.ts";
+import { errorMessage, type MachineClient, type Target } from "./machine.ts";
+import type { HerdrAgent } from "./records.ts";
 import { lineKey, type Store } from "./state.ts";
 
 /** Answers a start. The caller has checked the request. */
@@ -97,7 +97,7 @@ export async function startRoute(
   try {
     cwd = await findFolder(target, folder);
   } catch (err) {
-    return errorResponse(502, message(err));
+    return errorResponse(502, errorMessage(err));
   }
   if (cwd === null) {
     return errorResponse(400, `${target.label} has no folder ${folder}`);
@@ -182,7 +182,7 @@ export async function failedStart(
 ): Promise<Response> {
   const log = await machine.run(["agent", "log", id]).catch(() => "");
   const tail = log.trim() ? `\n\nThe end of the runner's log:\n${log}` : "";
-  return errorResponse(502, `${explain(message(err))}${tail}`);
+  return errorResponse(502, `${explain(errorMessage(err))}${tail}`);
 }
 
 /**

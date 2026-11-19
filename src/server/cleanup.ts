@@ -11,12 +11,8 @@
 // memory only, so a restart drops them and leaves their agents open.
 
 import { classifyCleanup } from "../ai/summary.ts";
-import {
-  type AgentStatus,
-  errorMessage,
-  type Target,
-} from "../herdr/client.ts";
-import type { MachineClient } from "./machine.ts";
+import { errorMessage, type MachineClient, type Target } from "./machine.ts";
+import type { AgentStatus } from "./records.ts";
 import {
   codexOptions,
   type RefreshClient,
@@ -170,7 +166,7 @@ export class Cleaner {
       throw new Error("the agent has no transcript yet");
     }
     const state = await this.client.classifyCleanup(
-      { agent: view.herdr, text: transcript.excerpt, from: "transcript" },
+      { agent: view.herdr, text: transcript.excerpt },
       codex,
       signal,
     );

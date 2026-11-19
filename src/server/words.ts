@@ -9,12 +9,13 @@
 // did something. A closed agent's conversation is read once.
 
 import type { Server } from "bun";
-import type { HerdrAgent, Target } from "../herdr/client.ts";
 import { recentMessages } from "../page/completion.ts";
 import { findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
 import type { ClosedList } from "./closed.ts";
 import type { ConversationReader } from "./conversation.ts";
+import type { Target } from "./machine.ts";
+import type { HerdrAgent } from "./records.ts";
 import type { Store } from "./state.ts";
 
 /** The answer of GET words. */

@@ -19,18 +19,6 @@ import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import { type ModelSetting, readModel } from "../conversation/model.ts";
 import {
-  errorMessage,
-  type HerdrAgent,
-  type LayoutSnapshot,
-  snapshot,
-  type Target,
-} from "../herdr/client.ts";
-import {
-  localTarget,
-  savedMachineTargets,
-  sshTarget,
-} from "../herdr/targets.ts";
-import {
   agentDir,
   configFile,
   dashboardStateDir,
@@ -51,9 +39,17 @@ import {
 } from "../runner/record.ts";
 import { type ClosedEntry, closedFile } from "../server/closed.ts";
 import { readConfig } from "../server/config.ts";
+import { errorMessage, sshTarget, type Target } from "../server/machine.ts";
+import type { HerdrAgent } from "../server/records.ts";
 import { savedFile } from "../server/saved.ts";
 import { isSubAgentTab, lineKey, summaryKey } from "../server/state.ts";
 import { convertConfig } from "./config.ts";
+import {
+  type LayoutSnapshot,
+  localTarget,
+  savedMachineTargets,
+  snapshot,
+} from "./herdr.ts";
 
 const USAGE = `Usage:
   ama import-herdr [--session NAME] [--from-herdr-dashboard OLD

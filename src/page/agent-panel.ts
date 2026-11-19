@@ -40,9 +40,9 @@
 import OverType, { type OverTypeInstance } from "overtype";
 import { type Entry, IMAGE_TYPES } from "../conversation/entries.ts";
 import type { Answer, PendingQuestion } from "../conversation/question.ts";
-import type { AgentStatus } from "../herdr/client.ts";
 import type { QueuedPrompt, RequestView } from "../runner/record.ts";
 import type { OlderPage, PromptHistory } from "../server/conversation.ts";
+import type { AgentStatus } from "../server/records.ts";
 import type { OtherMessages } from "../server/words.ts";
 import {
   type Attachment,

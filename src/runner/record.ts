@@ -9,7 +9,6 @@
 import { open, readdir, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import type { PendingQuestion } from "../conversation/question.ts";
-import type { AgentSession } from "../herdr/client.ts";
 import type { HarnessRequest } from "./adapter.ts";
 
 /** The version of the record's format and of the runner's requests. */
@@ -90,6 +89,14 @@ export interface WorkspaceRef {
 export interface Workspace extends WorkspaceRef {
   /** The place in the order. A move picks a number between the neighbors'. */
   order: number;
+}
+
+/** The harness's conversation: the harness's own ID of it, or the path of its file. */
+export interface AgentSession {
+  source: string;
+  agent: string;
+  kind: "id" | "path";
+  value: string;
 }
 
 /**

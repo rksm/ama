@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import type { HerdrAgent } from "../herdr/client.ts";
 import { ClosedList } from "./closed.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
+import type { HerdrAgent } from "./records.ts";
 import {
   type Change,
   isOutdated,
@@ -725,45 +725,6 @@ test("an agent whose session shows up again leaves the list, but not one without
   expect(closed.saved().map((e) => [e.target, e.herdr.pane_id])).toEqual([
     ["local", "w1:p2"],
     ["m1", "w1:p1"],
-  ]);
-});
-
-test("a close by the dashboard is marked, and the mark goes with it", () => {
-  const { store, closed } = storeWithClosed();
-  store.setClosing("local", "w1:p1", true);
-  store.setClosing("local", "w2:p1", true);
-  // The close of w2:p1 failed.
-  store.setClosing("local", "w2:p1", false);
-  store.applyAgents("local", []);
-  // A new agent in the same pane closes in Herdr.
-  store.applyAgents("local", [agent("w1:p1", s("s4"))]);
-  store.applyAgents("local", []);
-  expect(closed.saved().map((e) => [e.herdr.pane_id, e.closedBy])).toEqual([
-    ["w1:p1", "dashboard"],
-    ["w2:p1", "herdr"],
-    ["w1:p1", "herdr"],
-  ]);
-});
-
-test("a close mark ends with its pane, also when the store stopped showing the pane first", () => {
-  const { store, closed } = storeWithClosed();
-  const [main, sub, solo] = layout.agents as [
-    HerdrAgent,
-    HerdrAgent,
-    HerdrAgent,
-  ];
-  // The dashboard closes a shown sub-agent, and sub-agents hide again
-  // before the next poll.
-  store.setSettings({ showSubAgents: true });
-  store.setClosing("local", sub.pane_id, true);
-  store.setSettings({ showSubAgents: false });
-  store.applyAgents("local", [main, solo]);
-  // Later, another agent gets the pane ID and closes in Herdr.
-  const next = agent(sub.pane_id, s("s9"));
-  store.applyAgents("local", [main, solo, next]);
-  store.applyAgents("local", [main, solo]);
-  expect(closed.saved().map((e) => [e.herdr.pane_id, e.closedBy])).toEqual([
-    [sub.pane_id, "herdr"],
   ]);
 });
 

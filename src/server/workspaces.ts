@@ -10,13 +10,12 @@
 //
 // Both answer the workspace file as the machine wrote it.
 
-import type { Target } from "../herdr/client.ts";
 import { isName } from "../runner/paths.ts";
 import type { Workspace } from "../runner/record.ts";
 import { findMachine } from "../view/view.ts";
 import { isLabel, MAX_LABEL_LENGTH } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
-import type { MachineClient } from "./machine.ts";
+import type { MachineClient, Target } from "./machine.ts";
 
 /** All workspace files of the machine's session, in their order. */
 export async function machineWorkspaces(

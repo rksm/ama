@@ -82,9 +82,8 @@ export type AgentSummary = {
 export type SummaryInput = {
   agent: Agent;
   workspace: string;
-  /** The transcript excerpt, or the pane's recent text without a transcript. */
+  /** The transcript excerpt. */
   text: string;
-  from: "transcript" | "pane";
   /** The session's first prompt, when the excerpt does not hold it. */
   firstPrompt?: string | null;
   /** Whether the summary names files, as config.yaml's open-files says. */
@@ -190,7 +189,6 @@ export function agentPrompt({
   agent,
   workspace,
   text,
-  from,
   firstPrompt,
   nameFiles,
   instructions,
@@ -214,7 +212,7 @@ Directory: ${agent.cwd ?? "unknown"}
 Terminal title: ${agent.terminal_title_stripped || "none"}
 Herdr state: ${agent.agent_status}
 
-${first}${from === "transcript" ? 'Recent messages, oldest first. "[…]" marks left-out parts.' : "Recent terminal text of the agent's pane:"}
+${first}Recent messages, oldest first. "[…]" marks left-out parts.
 -----
 ${text}
 -----`;
@@ -306,7 +304,7 @@ const CLEANUP_SCHEMA = {
   properties: { state: { type: "string", enum: CLEANUP_STATES } },
 };
 
-export type CleanupInput = Pick<SummaryInput, "agent" | "text" | "from">;
+export type CleanupInput = Pick<SummaryInput, "agent" | "text">;
 
 /** Whether the agent finished the cleanup that Robert's "/cleanup" prompt started. */
 export async function classifyCleanup(
@@ -329,7 +327,7 @@ export async function classifyCleanup(
   return state as CleanupState;
 }
 
-export function cleanupPrompt({ agent, text, from }: CleanupInput) {
+export function cleanupPrompt({ agent, text }: CleanupInput) {
   return `Robert sent a coding agent the prompt "/cleanup". His dashboard closes the agent once the cleanup is done. Answer from the text below only. Do not run commands.
 
 The cleanup skill first asks the agent's workers, other agents that it supervises, to clean up. It waits for their reports and closes them. Then it removes temporary files, worktrees, and other resources, and it ends with a report of what it removed and kept. While it waits for its workers, the agent can sit at its input prompt with no turn running. A worker's report can arrive as a new prompt.
@@ -344,7 +342,7 @@ Agent: ${agent.agent ?? "unknown"}
 Directory: ${agent.cwd ?? "unknown"}
 Herdr state: ${agent.agent_status}
 
-${from === "transcript" ? 'Recent messages, oldest first. "[…]" marks left-out parts.' : "Recent terminal text of the agent's pane:"}
+Recent messages, oldest first. "[…]" marks left-out parts.
 -----
 ${text}
 -----`;

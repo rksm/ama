@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import type { HerdrAgent, Target } from "../herdr/client.ts";
 import { record } from "./fixtures/record.ts";
+import type { Target } from "./machine.ts";
 import { answerModels } from "./models.ts";
 import type { ModelChoice, ProgramAsker } from "./programs.ts";
-import { agentOf } from "./records.ts";
+import { agentOf, type HerdrAgent } from "./records.ts";
 import { Store } from "./state.ts";
 
 // The routes

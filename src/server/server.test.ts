@@ -3,7 +3,6 @@
 
 import { afterEach, expect, test } from "bun:test";
 import type { AgentSummary } from "../ai/summary.ts";
-import type { HerdrAgent, Target } from "../herdr/client.ts";
 import { parseSnippet } from "../view/snippets.ts";
 import type { AgentsJson } from "../view/view.ts";
 import { Cleaner } from "./cleanup.ts";
@@ -11,8 +10,8 @@ import { ClosedList } from "./closed.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
 import type { ConversationReader } from "./conversation.ts";
 import { record } from "./fixtures/record.ts";
-import type { MachineClient } from "./machine.ts";
-import { agentOf } from "./records.ts";
+import type { MachineClient, Target } from "./machine.ts";
+import { agentOf, type HerdrAgent } from "./records.ts";
 import { type RefreshClient, Refresher } from "./refresh.ts";
 import { serve } from "./server.ts";
 import { Store } from "./state.ts";
@@ -83,7 +82,6 @@ function setup(waitMs = 5_000) {
       firstPrompt: null,
       context: null,
     }),
-    readRecent: async () => "",
     summarizeAgent: async (input): Promise<AgentSummary> => {
       await gate.wait();
       return {
