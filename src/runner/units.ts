@@ -170,6 +170,12 @@ export async function startUnit(
  * Ends the agent's unit at once, with every process in it, and waits until
  * its name is free. A plain stop waits up to 90 s for leftovers that ignore
  * SIGTERM (E5). Does nothing when no unit is there.
+ *
+ * The name is free only once no task is left in the unit's cgroup either.
+ * systemd can collect the unit while a process in its cgroup is still
+ * dying, such as a logic that got SIGKILL together with the holder. A new
+ * run with the same name then joins that cgroup. In the journal, such a run
+ * died by SIGKILL at once.
  */
 export async function killUnit(
   session: string,
@@ -177,13 +183,38 @@ export async function killUnit(
   env: Env,
 ): Promise<void> {
   if ((await unitState(session, id, env)) === "inactive") return;
-  await systemctl(["kill", "--signal=KILL", unitName(session, id)], env);
+  const name = unitName(session, id);
+  const group = (
+    await systemctl(["show", "-p", "ControlGroup", "--value", name], env)
+  ).trim();
+  await systemctl(["kill", "--signal=KILL", name], env);
   const deadline = Date.now() + GONE_WAIT_MS;
-  while ((await unitState(session, id, env)) !== "inactive") {
+  while (
+    (await unitState(session, id, env)) !== "inactive" ||
+    (group && populated(group))
+  ) {
     if (Date.now() > deadline) {
-      throw new Error(`the unit ${unitName(session, id)} does not go away`);
+      throw new Error(
+        `the unit ${name}, or a process in its cgroup, does not go away`,
+      );
     }
     await Bun.sleep(20);
+  }
+}
+
+/**
+ * Whether a cgroup still holds a task, also a dying one, which cgroup.procs
+ * can leave out. The kernel and systemd tell an empty cgroup by this flag.
+ */
+function populated(group: string): boolean {
+  try {
+    return readFileSync(
+      `/sys/fs/cgroup${group}/cgroup.events`,
+      "utf8",
+    ).includes("populated 1");
+  } catch {
+    // The cgroup is gone.
+    return false;
   }
 }
 

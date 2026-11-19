@@ -767,9 +767,12 @@ async function resumeClosed(
   if (await runnerLives(session, id, env)) {
     throw new Error(`the agent ${id} runs: ama agent restart starts it again`);
   }
-  // An old unit that still stops the processes its harness left goes (E5).
-  // A unit that runs now is the runner of another resume.
-  if ((await unitState(session, id, env)) === "deactivating") {
+  // Kill an old unit that still stops the processes its harness left (E5),
+  // or one that failed while a process in its cgroup is still dying. Leave
+  // a unit that runs or is gone: either can be the runner of another
+  // resume.
+  const state = await unitState(session, id, env);
+  if (state === "deactivating" || state === "failed") {
     await killUnit(session, id, env);
   }
   return resumeAgent(paths, session, id, profileValue, env);
