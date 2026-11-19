@@ -1,0 +1,547 @@
+#+TITLE: Experiment L0.5: the runner's socket and the gap
+#+DATE: [2026-11-19 Thu]
+
+* Question
+
+A runner's unit will run a holder, which starts a logic process and starts it again at each reload. Today the runner's logic listens on the agent's Unix socket. This report answers three questions:
+
+1. Can a holder keep the listening socket and hand it to each logic process, in Bun 1.4.2? What does a caller see while no logic process runs?
+2. Without a hand-over, how long is the gap from the end of one logic process to the first answer of the next, with the real runner code and the fake harness? What do ~ama agent call~ and the server's machine client do when they hit the gap?
+3. Which of the two does this report recommend: the hand-over, or callers that try again?
+
+* Summary
+
+- The hand-over works in Bun 1.4.2. The holder keeps a listening Unix socket that it never accepts on, and passes it to each logic process as fd 3 through ~Bun.spawn~'s ~stdio~. The logic calls ~createServer().listen({ fd: 3 })~ of =node:net=, and its server accepts on that socket (F1).
+- While no logic process runs, a caller's connection succeeds and waits in the socket's queue. The next logic process answers it. Requests sent during a gap of 1 s got their answers 1.0 s to 1.2 s later, and none failed (F2, F5).
+- The holder gets the listening socket in one of two ways: from libc's ~socket~, ~bind~, and ~listen~ through =bun:ffi=, in 20 lines (F1), or from systemd, as a socket unit next to the runner's unit (F3). Bun's own listeners accept by themselves, so the holder cannot use them.
+- Without a hand-over, the real runner answers its first ~get~ 81 ms to 102 ms after the kill of the one before, when the next one starts at once (F4). In the gap, ~ama agent call~ prints ~not_open~ and exits with 1. The server then answers the page's action with 409 and starts a new watch. It does not try again (F6).
+- Today's runner has a bug: it listens before its request table exists. A request in the first few milliseconds after the socket opens gets ~failed: Cannot access 'REQUESTS' before initialization.~ This happened 3 to 4 times per start at a probe every 2 ms. With a hand-over, the next runner takes every waiting request in exactly that window, and every one of them failed (F4, F5).
+- I recommend the hand-over with the socket from =bun:ffi=, together with a fix of that bug. Callers then need no retry for a reload.
+
+* What ran
+
+On storm, on 2026-11-19, with Bun 1.4.2 from the worktree's dev shell, Linux 6.18.57, and systemd 260.5. The code was the worktree =all-my-agents.exp-plumbing= at commit =90aa7f0=. The scratch folder was =/tmp/ama-exp-plumbing.tH3VYo/=, with a clone of the worktree in =clone/= for the changed runner. No real harness ran. The runner ran the fake harness, as a plain process outside systemd, with its own ~AMA_STATE_DIR~ and ~AMA_RUNTIME_DIR~, in the session =ama-test-<pid>-1=. The one systemd unit was =ama-test-plumbing-sd-2657530=. I stopped every process by its PID or its unit name, and removed the scratch folder at the end. The machine's load was between 5 and 21 during the runs.
+
+** The holder's socket through =bun:ffi=: =listen-fd.ts=
+
+#+BEGIN_SRC typescript
+// A listening Unix socket that no event loop watches: socket, bind, and
+// listen from libc through bun:ffi. Returns its fd.
+import { dlopen, FFIType, ptr } from "bun:ffi";
+const libc = dlopen("libc.so.6", {
+  socket: { args: [FFIType.i32, FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+  bind: { args: [FFIType.i32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
+  listen: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+});
+export function listenFd(path: string, backlog = 511): number {
+  const fd = libc.symbols.socket(1 /* AF_UNIX */, 1 /* SOCK_STREAM */, 0);
+  if (fd < 0) throw new Error("socket failed");
+  const addr = new Uint8Array(110);
+  new DataView(addr.buffer).setUint16(0, 1, true);
+  addr.set(new TextEncoder().encode(path), 2);
+  if (libc.symbols.bind(fd, ptr(addr), 110) !== 0) throw new Error("bind failed");
+  if (libc.symbols.listen(fd, backlog) !== 0) throw new Error("listen failed");
+  return fd;
+}
+#+END_SRC
+
+** Which listeners give their fd: =probe.ts=
+
+#+BEGIN_SRC typescript
+// Which Bun APIs give the fd of a listening Unix socket, and take one.
+import { createServer } from "node:net";
+const path = `${import.meta.dir}/probe.sock`;
+const server = createServer(() => {});
+await new Promise<void>((r) => server.listen(path, r));
+const h = (server as any)._handle;
+console.log("node:net _handle", h && Object.keys(h), "fd" , h?.fd);
+const l = Bun.listen({ unix: `${path}2`, socket: { data() {} } });
+console.log("Bun.listen keys", Object.keys(l), (l as any).fd);
+server.close(); l.stop(true);
+const fs = await import("node:fs");
+console.log("after close, file exists:", fs.existsSync(path), fs.existsSync(`${path}2`));
+#+END_SRC
+
+#+BEGIN_EXAMPLE
+node:net _handle [ "onconnection" ] fd 7
+Bun.listen keys [] 8
+after close, file exists: false false
+#+END_EXAMPLE
+
+** A holder and a logic process: =holder.ts=, =logic.ts=, =client.ts=
+
+The holder starts the logic with the socket as fd 3. After each end it waits =GAP_MS= and starts the next logic. Each logic answers three requests and then ends: by ~SIGKILL~ in the mode =kill=, or by ~server.close()~ and ~exit~ in the mode =close=. The client sends a request every 50 ms.
+
+#+BEGIN_SRC typescript
+// A holder that keeps the listening socket and starts the logic with it as
+// fd 3, again and again. Usage: bun holder.ts SOCKET GAP_MS MODE
+import { rmSync } from "node:fs";
+import { listenFd } from "./listen-fd.ts";
+const [path, gapArg, mode] = process.argv.slice(2);
+rmSync(path, { force: true });
+const fd = listenFd(path);
+const t0 = performance.now();
+const ms = () => (performance.now() - t0).toFixed(1);
+console.log(`${ms()} holder ${process.pid} listens on fd ${fd}`);
+let n = 0;
+async function start() {
+  n += 1;
+  const logic = Bun.spawn(["bun", `${import.meta.dir}/logic.ts`, String(n), mode], {
+    stdio: ["ignore", "inherit", "inherit", fd],
+  });
+  console.log(`${ms()} holder started logic ${n} pid ${logic.pid}`);
+  const code = await logic.exited;
+  console.log(`${ms()} holder: logic ${n} ended with ${code} ${logic.signalCode ?? ""}`);
+  if (n >= 3) return process.exit(0);
+  await Bun.sleep(Number(gapArg));
+  start();
+}
+start();
+#+END_SRC
+
+#+BEGIN_SRC typescript
+// A logic process: takes the listening socket as fd 3, answers each line with
+// its own number, and ends after 3 answers, by close() or by a kill.
+import { createServer } from "node:net";
+const [n, mode] = process.argv.slice(2);
+let answers = 0;
+const server = createServer({ allowHalfOpen: true }, (conn) => {
+  conn.setEncoding("utf8");
+  conn.on("data", (line) => {
+    answers += 1;
+    conn.end(`logic ${n} answers ${String(line).trim()}\n`);
+    if (answers === 3) {
+      if (mode === "close") server.close(() => process.exit(0));
+      else process.kill(process.pid, "SIGKILL");
+    }
+  });
+});
+server.on("error", (e) => { console.log(`logic ${n} error`, e); process.exit(1); });
+server.listen({ fd: 3 }, () => console.log(`logic ${n} listens on fd 3:`, server.address()));
+#+END_SRC
+
+#+BEGIN_SRC typescript
+// Sends one request every 50 ms and prints how long each took and who answered.
+import { createConnection } from "node:net";
+const [path, count] = process.argv.slice(2);
+const t0 = performance.now();
+for (let i = 1; i <= Number(count); i++) {
+  const start = performance.now();
+  const answer = await new Promise<string>((resolve) => {
+    const c = createConnection(path);
+    let text = "";
+    c.setEncoding("utf8");
+    c.on("connect", () => c.end(`req ${i}\n`));
+    c.on("data", (d) => (text += d));
+    c.on("end", () => resolve(text.trim() || "(no answer)"));
+    c.on("error", (e: any) => resolve(`error ${e.code}`));
+  });
+  console.log(`${(start - t0).toFixed(0)} ms: req ${i} took ${(performance.now() - start).toFixed(1)} ms: ${answer}`);
+  await Bun.sleep(50);
+}
+#+END_SRC
+
+#+BEGIN_EXAMPLE
+bun holder.ts $PWD/h.sock 0 kill &  bun client.ts $PWD/h.sock 10
+bun holder.ts $PWD/h.sock 1000 kill &  bun client.ts $PWD/h.sock 8
+bun holder.ts $PWD/h.sock 1000 close &  bun client.ts $PWD/h.sock 8
+#+END_EXAMPLE
+
+** The socket from systemd: =holder-sd.ts=
+
+#+BEGIN_SRC typescript
+// A holder under systemd's socket activation: systemd passes the listening
+// socket as fd 3, and the holder hands it to each logic as fd 3. No FFI.
+console.log(`holder ${process.pid} LISTEN_FDS=${process.env.LISTEN_FDS} LISTEN_PID=${process.env.LISTEN_PID}`);
+let n = 0;
+async function start() {
+  n += 1;
+  const logic = Bun.spawn([process.execPath, `${import.meta.dir}/logic.ts`, String(n), "kill"], {
+    stdio: ["ignore", "inherit", "inherit", 3],
+  });
+  console.log(`holder started logic ${n} pid ${logic.pid}`);
+  await logic.exited;
+  console.log(`holder: logic ${n} ended`);
+  if (n < 3) { await Bun.sleep(1000); start(); }
+}
+start();
+#+END_SRC
+
+#+BEGIN_EXAMPLE
+systemd-run --user --unit=ama-test-plumbing-sd-2657530 \
+  --socket-property=ListenStream=$PWD/sd.sock --socket-property=SocketMode=0600 \
+  $BUN $PWD/holder-sd.ts
+bun client.ts $PWD/sd.sock 8
+systemctl --user kill --signal=SIGKILL ama-test-plumbing-sd-2657530.service
+bun client.ts $PWD/sd.sock 1
+systemctl --user stop ama-test-plumbing-sd-2657530.socket ama-test-plumbing-sd-2657530.service
+#+END_EXAMPLE
+
+** Today's gap with the real runner: =gap.ts=
+
+It writes the start parameters of a fake agent and runs ~bun src/main.ts run a1 --session …~ of the worktree. It kills that runner with ~SIGKILL~ five times. After the first kill it runs ~ama agent call~ while no runner runs. After each kill it starts the next runner at once, as a holder would, and probes the socket with ~get~ every 2 ms.
+
+#+BEGIN_SRC typescript
+// The gap of today's runner: start `ama run` from the worktree with the fake
+// harness, kill it with SIGKILL, start the next one at once (as a holder
+// would), and probe the socket every 2 ms until it answers `get`. Also runs
+// the real `ama agent call` once in the gap.
+// Usage: bun gap.ts WORKTREE ROUNDS
+import { createConnection } from "node:net";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const [tree, roundsArg] = process.argv.slice(2);
+const root = import.meta.dir;
+const session = `ama-test-${process.pid}-1`;
+const id = "a1";
+const env = {
+  ...process.env,
+  AMA_STATE_DIR: join(root, "state"),
+  AMA_RUNTIME_DIR: join(root, "run"),
+};
+const { sessionPaths, agentDir, socketFile } = await import(join(tree, "src/runner/paths.ts"));
+const { FAKE_HARNESS } = await import(join(tree, "src/runner/fake.ts"));
+const paths = sessionPaths(session, env);
+const dir = agentDir(paths, id);
+const socket = socketFile(paths, id);
+mkdirSync(join(root, "folder"), { recursive: true });
+mkdirSync(dir, { recursive: true });
+writeFileSync(join(dir, "start.json"), JSON.stringify({
+  harness: "fake",
+  profile: { name: "fake", command: process.execPath, args: [FAKE_HARNESS], env: {} },
+  cwd: join(root, "folder"),
+  name: "gap",
+  workspace: { id: "w1", name: "tests", folder: join(root, "folder") },
+  parent: null, model: "fake-1", effort: "low", permissionMode: "default", from: null,
+}));
+
+function get(): Promise<string> {
+  return new Promise((resolve) => {
+    const c = createConnection(socket);
+    let text = "";
+    c.setEncoding("utf8");
+    c.on("connect", () => c.end(`${JSON.stringify({ id: crypto.randomUUID(), at: Date.now(), type: "get" })}\n`));
+    c.on("data", (d) => (text += d));
+    c.on("end", () => {
+      if (!text) return resolve("no answer");
+      const a = JSON.parse(text);
+      resolve(a.ok ? "ok" : `${a.error}: ${a.message}`);
+    });
+    c.on("error", (e: any) => resolve(e.code));
+  });
+}
+const start = () =>
+  Bun.spawn([process.execPath, join(tree, "src/main.ts"), "run", id, "--session", session], {
+    env, stdout: "inherit", stderr: "inherit",
+  });
+async function untilOk(t0: number) {
+  const seen: Record<string, number> = {};
+  for (;;) {
+    const r = await get();
+    if (r === "ok") return { ms: performance.now() - t0, seen };
+    seen[r] = (seen[r] ?? 0) + 1;
+    await Bun.sleep(2);
+  }
+}
+
+// The harness children of a killed runner live on without a unit; kill them by PID at the end.
+const orphans: number[] = [];
+const children = (pid: number) =>
+  Bun.spawnSync(["ps", "-o", "pid=", "--ppid", String(pid)]).stdout.toString().split(/\s+/).filter(Boolean).map(Number);
+let runner = start();
+console.log("first start:", (await untilOk(performance.now())));
+for (let round = 1; round <= Number(roundsArg); round++) {
+  await Bun.sleep(500);
+  orphans.push(...children(runner.pid));
+  runner.kill("SIGKILL");
+  await runner.exited;
+  const t0 = performance.now();
+  if (round === 1) {
+    // The real CLI, in the gap.
+    const cli = Bun.spawn([process.execPath, join(tree, "src/main.ts"), "agent", "call", id, "--session", session], {
+      env, stdin: new TextEncoder().encode('{"type":"get"}'), stdout: "pipe", stderr: "pipe",
+    });
+    const [out, err, code] = await Promise.all([new Response(cli.stdout).text(), new Response(cli.stderr).text(), cli.exited]);
+    console.log(`ama agent call with no runner, after ${(performance.now() - t0).toFixed(0)} ms: exit ${code}`, out.trim().slice(0, 300), err.trim());
+  }
+  const t1 = performance.now();
+  runner = start();
+  const r = await untilOk(t1);
+  console.log(`round ${round}: first answer ${r.ms.toFixed(0)} ms after the kill`, JSON.stringify(r.seen));
+}
+runner.kill("SIGTERM");
+await runner.exited;
+console.log("orphaned harnesses", orphans);
+for (const pid of orphans) try { process.kill(pid, "SIGTERM"); } catch {}
+console.log("runner pid", runner.pid, "ended");
+#+END_SRC
+
+#+BEGIN_EXAMPLE
+nix develop -c bun gap/gap.ts $WORKTREE 5     # twice
+#+END_EXAMPLE
+
+** The real runner behind a holder: =handover.ts= and the clone's change
+
+The clone's runner takes the listening socket as fd 3 when the environment has ~AMA_LISTEN_FD~. The first run had only that change. The second change, which makes requests wait until the request table exists, came in for the runs after it.
+
+#+BEGIN_SRC diff
+diff --git i/src/runner/runner.ts w/src/runner/runner.ts
+index d571ee6..f38053f 100644
+--- i/src/runner/runner.ts
++++ w/src/runner/runner.ts
+@@ -194,11 +194,17 @@ export async function startRunner(
+   await chmod(paths.sockets, 0o700);
+   // A socket that takes connections belongs to a runner that lives, as when
+   // `ama run` runs by hand. Only one that refuses is an earlier runner's.
+-  if (await accepts(socket)) {
++  // Experiment: a holder hands the listening socket over as fd 3.
++  const handed = env.AMA_LISTEN_FD !== undefined;
++  if (!handed && (await accepts(socket))) {
+     throw new Error(`another runner listens on ${socket}`);
+   }
+-  await rm(socket, { force: true });
+-  let order: Promise<unknown> = Promise.resolve();
++  if (!handed) await rm(socket, { force: true });
++  // Experiment: requests wait until the handlers below exist.
++  let ready: () => void = () => {};
++  let order: Promise<unknown> = new Promise<void>((resolve) => {
++    ready = resolve;
++  });
+   /**
+    * Runs fn after all that came before: the requests, in the order they came,
+    * and the sends of the queue. So a request sees the queue as it is.
+@@ -237,7 +243,7 @@ export async function startRunner(
+   });
+   await new Promise<void>((resolve, reject) => {
+     server.once("error", reject);
+-    server.listen(socket, resolve);
++    server.listen(handed ? { fd: Number(env.AMA_LISTEN_FD) } : socket, resolve);
+   });
+   let finished: (closed: Closed) => void = () => {};
+   const done = new Promise<Closed>((resolve) => {
+@@ -770,6 +776,7 @@ export async function startRunner(
+       .catch((err) => accept(request, refuse("failed", message(err))));
+   }
+ 
++  ready();
+   // The rest of the start runs while the socket answers.
+   void (async () => {
+     const own = record.conversation;
+#+END_SRC
+
+#+BEGIN_SRC typescript
+// The real runner of the scratch clone behind a holder that keeps the
+// listening socket: the holder (this script) listens, starts `ama run` with
+// the socket as fd 3, kills it, waits GAP_MS, and starts the next one. A
+// client sends `get` and a `prompt` in the gap, and prints what each got.
+// Usage: bun handover.ts CLONE GAP_MS
+import { createConnection } from "node:net";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { listenFd } from "../listen-fd.ts";
+const [tree, gapArg] = process.argv.slice(2);
+const root = join(import.meta.dir, "h");
+const session = `ama-test-${process.pid}-1`;
+const id = "a1";
+const env = { ...process.env, AMA_STATE_DIR: join(root, "state"), AMA_RUNTIME_DIR: join(root, "run"), AMA_LISTEN_FD: "3" };
+const { sessionPaths, agentDir, socketFile } = await import(join(tree, "src/runner/paths.ts"));
+const { FAKE_HARNESS } = await import(join(tree, "src/runner/fake.ts"));
+const paths = sessionPaths(session, env);
+const dir = agentDir(paths, id);
+const socket = socketFile(paths, id);
+mkdirSync(join(root, "folder"), { recursive: true });
+mkdirSync(dir, { recursive: true });
+mkdirSync(paths.sockets, { recursive: true, mode: 0o700 });
+writeFileSync(join(dir, "start.json"), JSON.stringify({
+  harness: "fake",
+  profile: { name: "fake", command: process.execPath, args: [FAKE_HARNESS], env: {} },
+  cwd: join(root, "folder"), name: "handover",
+  workspace: { id: "w1", name: "tests", folder: join(root, "folder") },
+  parent: null, model: "fake-1", effort: "low", permissionMode: "default", from: null,
+}));
+const fd = listenFd(socket);
+const t0 = performance.now();
+const ms = () => (performance.now() - t0).toFixed(0).padStart(5);
+
+function call(request: object): Promise<string> {
+  const sent = performance.now();
+  return new Promise((resolve) => {
+    const c = createConnection(socket);
+    let text = "";
+    c.setEncoding("utf8");
+    c.on("connect", () => c.end(`${JSON.stringify({ id: crypto.randomUUID(), at: Date.now(), ...request })}\n`));
+    c.on("data", (d) => (text += d));
+    c.on("end", () => {
+      const took = (performance.now() - sent).toFixed(0);
+      if (!text) return resolve(`no answer after ${took} ms`);
+      const a = JSON.parse(text);
+      resolve(`${a.ok ? "ok" : `${a.error}: ${a.message}`} after ${took} ms`);
+    });
+    c.on("error", (e: any) => resolve(`${e.code}`));
+  });
+}
+const start = () =>
+  Bun.spawn([process.execPath, join(tree, "src/main.ts"), "run", id, "--session", session], {
+    env, stdio: ["ignore", "inherit", "inherit", fd],
+  });
+const orphans: number[] = [];
+const children = (pid: number) =>
+  Bun.spawnSync(["ps", "-o", "pid=", "--ppid", String(pid)]).stdout.toString().split(/\s+/).filter(Boolean).map(Number);
+
+let runner = start();
+console.log(ms(), "first get:", await call({ type: "get" }));
+for (const round of [1, 2]) {
+  await Bun.sleep(300);
+  orphans.push(...children(runner.pid));
+  runner.kill("SIGKILL");
+  await runner.exited;
+  console.log(ms(), `round ${round}: runner killed; sending in the gap`);
+  const pending = [
+    call({ type: "get" }),
+    call({ type: "prompt", text: `hello ${round}`, mode: "queue", images: [] }),
+    Bun.sleep(Number(gapArg) / 2).then(() => call({ type: "get" })),
+  ];
+  await Bun.sleep(Number(gapArg));
+  runner = start();
+  console.log(ms(), `round ${round}: next runner started`);
+  for (const p of pending) console.log(ms(), "  ", await p);
+  console.log(ms(), "   after the start:", await call({ type: "get" }));
+}
+orphans.push(...children(runner.pid));
+runner.kill("SIGKILL");
+await runner.exited;
+for (const pid of orphans) try { process.kill(pid, "SIGTERM"); } catch {}
+console.log("killed", runner.pid, "and harnesses", orphans);
+#+END_SRC
+
+#+BEGIN_EXAMPLE
+nix develop -c bun gap/handover.ts clone 1000   # without the wait, then with it
+nix develop -c bun gap/handover.ts clone 0      # with the wait
+#+END_EXAMPLE
+
+* Findings
+
+** F1. A Bun process accepts on a listening socket that it inherited
+
+Verified by experiment. The holder made the socket with =listen-fd.ts= and passed it as fd 3. Each logic process listened with ~createServer().listen({ fd: 3 })~ and answered the client's requests on the socket's path. ~server.address()~ said ~{}~. The holder restarted the logic at once after each kill:
+
+#+BEGIN_EXAMPLE
+0 ms: req 1 took 4.2 ms: logic 1 answers req 1
+…
+105 ms: req 3 took 2.4 ms: logic 1 answers req 3
+157 ms: req 4 took 1.5 ms: logic 2 answers req 4
+…
+311 ms: req 7 took 1.4 ms: logic 3 answers req 7
+#+END_EXAMPLE
+
+Bun's own listeners give their fd: ~server._handle.fd~ of =node:net= was 7, and ~Bun.listen({ unix })~ had ~fd~ 8. But both accept every connection in the holder's own event loop, so a holder that listens with them takes the logic's connections. A holder that never accepts needs a socket that no event loop watches. libc's calls through =bun:ffi= give one. Bun's docs say: "=bun:ffi= is *experimental*, with known bugs and limitations. Do not rely on it in production." (=node_modules/bun-types/docs/runtime/ffi.mdx=, Bun 1.4.2).
+
+** F2. A caller waits in the queue while no logic runs
+
+Verified by experiment, with a gap of 1 s between the logic processes:
+
+#+BEGIN_EXAMPLE
+104 ms: req 3 took 2.2 ms: logic 1 answers req 3
+156 ms: req 4 took 1009.5 ms: logic 2 answers req 4
+1216 ms: req 5 took 0.5 ms: logic 2 answers req 5
+#+END_EXAMPLE
+
+The connection succeeded at once, since the kernel puts it into the queue of the listening socket. The client's request waited there, and the next logic got it with its first accept. The same held when each logic ended with ~server.close()~ and ~exit~ instead of a kill (req 4 took 982.5 ms). ~close()~ of a server that listens on an fd left the socket file in place. ~close()~ of a server that listens on a path removes the file (=probe.ts=: "after close, file exists: false"). So a logic must never call ~listen(path)~ or remove the file.
+
+The queue holds up to the backlog that the holder gives ~listen~ (511 in =listen-fd.ts=), and the kernel caps it at ~net.core.somaxconn~, which is 4096 on storm. I did not fill it.
+
+The runner's ~accepts~ in =units.ts= counts a socket that takes a connection as a live runner. With the hand-over, the socket takes connections from the holder's start to its end, also in a gap.
+
+** F3. systemd can own the socket, but a socket unit starts a dead runner again
+
+Verified by experiment. Under ~systemd-run --socket-property=ListenStream=…~, systemd passed the socket to the holder as fd 3 (~LISTEN_FDS=1~), and the holder passed it on as in F1. A gap of 1 s gave the same waits as F2. The holder needs no FFI.
+
+But the socket unit outlives the service. After a ~SIGKILL~ of the holder, the service was =failed= and the socket =active=. The socket still took a connection, and that connection started a new holder:
+
+#+BEGIN_EXAMPLE
+failed                  <- the service
+active                  <- the socket
+0 ms: req 1 took 122.6 ms: logic 1 answers req 1
+holder 2669217 LISTEN_FDS=1 LISTEN_PID=2669217
+#+END_EXAMPLE
+
+The service also started only at the first connection, not when ~systemd-run~ returned. Both break rules of =RUNTIME.org=: a socket that takes connections means a live runner, and nothing starts an agent by itself. An agent whose holder died would come back on the next ~get~, with a new harness.
+
+** F4. Today's gap is about 80 to 100 ms, and its end has a bug
+
+Verified by experiment with =gap.ts=, two runs of five kills. Each line counts the probes, one every 2 ms, before the first good answer:
+
+#+BEGIN_EXAMPLE
+round 2: first answer 89 ms after the kill {"ECONNREFUSED":36,"failed":4}
+round 3: first answer 90 ms after the kill {"ECONNREFUSED":37,"failed":4}
+…
+round 1: first answer 82 ms after the kill {"ECONNREFUSED":34,"failed: Cannot access 'REQUESTS' before initialization.":3}
+round 4: first answer 84 ms after the kill {"ECONNREFUSED":36,"failed: Cannot access 'REQUESTS' before initialization.":3}
+round 5: first answer 84 ms after the kill {"ECONNREFUSED":35,"failed: Cannot access 'REQUESTS' before initialization.":4}
+#+END_EXAMPLE
+
+All ten rounds took 81 ms to 102 ms. Most of it is Bun's start and the load of =src/main.ts= and its imports.
+
+The refusals at the end come from the runner. ~startRunner~ in [[file:../../src/runner/runner.ts::240][runner.ts]] calls ~server.listen~, then awaits ~save()~ and ~rm(RESUME)~, and only then defines ~const REQUESTS~ (line 516). A request that arrives in between reaches ~answerLine~, which reads ~REQUESTS~ in its temporal dead zone. The ~catch~ of the connection handler answers ~failed~. The window was 6 ms to 8 ms here. A ~get~ in it fails, and so does a ~prompt~, whose page then shows the error. ~answerLine~ throws before ~accept~, so the request ID is not in ~handled~, and a repeat runs normally.
+
+** F5. With a hand-over, every request of the gap hits that bug, and with a fix none fails
+
+Verified by experiment with =handover.ts= and the real runner of the clone. A ~get~ and a ~prompt~ went out right after the kill, and another ~get~ 500 ms later. The next runner started 1 s after the kill. With only the hand-over:
+
+#+BEGIN_EXAMPLE
+ 1544    failed: Cannot access 'REQUESTS' before initialization. after 1225 ms
+ 1768    failed: Cannot access 'REQUESTS' before initialization. after 1225 ms
+ 1768    failed: Cannot access 'REQUESTS' before initialization. after 725 ms
+#+END_EXAMPLE
+
+The new runner accepts the waiting connections at its ~listen~, which is the start of the window in F4. So the hand-over turns a refused connection into a refusal by the runner. A caller can tell the first from an answer, but not the second.
+
+With the clone's second change, the requests wait on a promise that resolves after ~REQUESTS~ exists. Then every request of the gap got its answer, the ~prompt~ too:
+
+#+BEGIN_EXAMPLE
+gap 1000 ms:  ok after 1153 ms,  ok after 1164 ms,  ok after 663 ms
+gap 0 ms:     ok after 115 ms,   ok after 125 ms,   ok after 125 ms
+              ok after 117 ms,   ok after 129 ms,   ok after 129 ms
+#+END_EXAMPLE
+
+With the holder's restart at once, a caller waited 115 ms to 129 ms, at a load of 9 to 21. These waits include the resume of the fake harness, which a logic that attaches to a holder will not do.
+
+** F6. What the callers do in the gap today
+
+Verified by experiment for ~ama agent call~. With no runner, 80 ms after the kill, it printed this and exited with 1:
+
+#+BEGIN_EXAMPLE
+{
+ "ok": false,
+ "error": "not_open",
+ "message": "the agent a1 is not open: connect ECONNREFUSED /tmp/ama-exp-plumbing.tH3VYo/gap/run/ama-test-2623431-1/a1.sock"
+}
+#+END_EXAMPLE
+
+A runner that ended by ~SIGKILL~ leaves its socket file, so the error is ~ECONNREFUSED~. One that ended by itself removed its file, and the error is ~ENOENT~. ~send~ in [[file:../../src/runner/commands.ts::975][commands.ts]] maps both to ~not_open~ and does not try again.
+
+Read in the code for the server:
+
+- The machine client's ~call~ ([[file:../../src/server/machine.ts::176][machine.ts]]) returns the ~not_open~ answer and calls ~refresh()~, which ends the watch and starts a new one. The new snapshot asks ~runnerLives~ about each agent. With a holder, the unit runs, so the agent shows as alive.
+- ~callRunner~ in [[file:../../src/server/requests.ts::461][requests.ts]] answers the page with 409 and the runner's message. The page shows the error. A resend is by hand.
+- A runner that ends after it took a request but before it answered leaves the client without an answer. ~ama agent call~ then fails with "closed without an answer", and ~callRunner~ answers 502 and offers a Restart ("Its runner did not answer.") until the next good answer. A reload that ends the logic in the middle of a request causes this, with or without a hand-over.
+
+* Recommendation
+
+The hand-over, with three conditions:
+
+1. The holder makes the listening socket with libc's ~socket~, ~bind~, and ~listen~ through =bun:ffi= (F1), and passes it to each logic as fd 3. Not with a systemd socket unit, which starts a holder that died (F3). =bun:ffi= is experimental, but the holder uses three plain calls at its start only. The checks of the runner's units would show a break after a Bun update.
+2. The runner answers no request before its request table exists (F4, F5). This is a fix of today's code, needed also without a hand-over. The clone's change is one way: the chain ~order~ starts with a promise that resolves after the handlers.
+3. At a reload, the logic stops accepting with ~server.close()~, answers the requests that it took, and then exits. The holder starts the next logic only after that. Without this order, a request in flight gets no answer, and the page offers a Restart (F6).
+
+Then the queue covers the gap of about 0.1 s. No caller needs a retry for a reload. The plan's other choice, callers that try again, needs a retry loop for ~not_open~ in ~send~ or in the machine client. That loop must then tell a reload from a runner that died. The hand-over makes that question go away, and the watch already shows the agent as alive while its unit runs.
+
+The section "The runner: holder and logic" of =LIVE.org= says the socket belongs to the logic and callers try again. That text should change to: the holder owns the listening socket, and the logic takes it as fd 3.
+
+* Not checked
+
+- A full queue: 512 or more connections that wait during a gap.
+- The holder's start of the logic from a snapshot, and a logic that attaches to a running harness. The logic here was today's runner, which resumes the fake harness at each start.
+- The real harnesses. Only the fake harness ran.
+- macOS, where the runner runs without systemd. =listen-fd.ts= loads =libc.so.6= and uses Linux's ~sockaddr_un~, so it needs a variant there.
+- A logic process that ends by ~close()~ while it still answers a request. The order in the recommendation is an assumption.
