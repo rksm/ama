@@ -477,47 +477,59 @@ export async function startRunner(
    * Why the agent needs a Restart to take this code: what cannot go live
    * into the harness that runs. The record keeps it.
    */
-  const restartFor: string[] = [];
-  if (attaching && link.holder.proto < HOLDER_PROTO) {
-    restartFor.push(
-      `its holder is older than this code: protocol ${link.holder.proto}, not ${HOLDER_PROTO}`,
-    );
-  }
+  const holderTooOld =
+    link.holder.proto < HOLDER_PROTO
+      ? `its holder is older than this code: protocol ${link.holder.proto}, not ${HOLDER_PROTO}`
+      : null;
+  /** How the harness would start otherwise, until a harness starts anew. */
+  let startsAnew: string | null = null;
+  const needsRestart = () =>
+    [holderTooOld, startsAnew].filter(Boolean).join("; ") || null;
 
   /**
    * Starts the harness through its adapter, on a new or another
-   * conversation, or attaches to the harness that the holder holds.
+   * conversation, or attaches to the harness that the holder holds. An
+   * attach takes the harness's environment as it runs: a new one would run
+   * direnv, which can take longer than the holder waits.
    */
   async function startHarness(
     from: StartParams["from"],
     attach = false,
   ): Promise<void> {
     const own = ++generation;
-    const agentEnv = {
-      AMA_AGENT: record.id,
-      AMA_SESSION: record.session,
-      AMA_WORKSPACE: record.workspace.id,
-    };
-    const setup = await harnessSetup({
-      cwd: record.cwd,
-      unitEnv: env,
-      profile: record.profile,
-      agentEnv,
-      log,
-    }).catch((err) => {
-      // The harness runs anyway. Only a Restart would need the setup.
-      if (!attach || !held) throw err;
-      restartFor.push(`its environment cannot be built now: ${message(err)}`);
-      return { command: held.spec.argv[0] as string, env: held.spec.env };
-    });
+    const setup =
+      attach && held
+        ? { command: held.spec.argv[0] as string, env: held.spec.env }
+        : await harnessSetup({
+            cwd: record.cwd,
+            unitEnv: env,
+            profile: record.profile,
+            agentEnv: {
+              AMA_AGENT: record.id,
+              AMA_SESSION: record.session,
+              AMA_WORKSPACE: record.workspace.id,
+            },
+            log,
+          });
     let taken = attach ? held : null;
+    /** Until the attach is done, which a failure leaves to the next logic. */
+    let attached = !attach;
     const spawn = (spec: HarnessSpec) => {
-      if (!taken) return link.spawn(spec);
-      const why = startsOtherwise(taken.spec, spec);
-      if (why) restartFor.push(why);
+      if (!taken) {
+        startsAnew = null;
+        record.needsRestart = needsRestart();
+        return link.spawn(spec);
+      }
+      startsAnew = startsOtherwise(taken.spec, spec);
       const process = taken.process;
       taken = null;
-      return process;
+      // An adapter's failed attach must not end the harness that the next
+      // logic goes on with.
+      return {
+        ...process,
+        end: () => attached && process.end(),
+        kill: (signal: string) => attached && process.kill(signal),
+      };
     };
     const startAdapter = ADAPTERS[record.harness];
     if (!startAdapter) {
@@ -548,15 +560,14 @@ export async function startRunner(
       },
       log,
     });
+    attached = true;
     // A close or a switch during the start found no adapter to stop.
     if (closing || own !== generation) await started.stop();
     else adapter = started;
-    if (attach) {
-      record.needsRestart = restartFor.join("; ") || null;
-      if (record.needsRestart) log(`needs a Restart: ${record.needsRestart}`);
-      await saveAndLog();
-      pump();
-    }
+    record.needsRestart = needsRestart();
+    if (record.needsRestart) log(`needs a Restart: ${record.needsRestart}`);
+    await saveAndLog();
+    if (attach) pump();
   }
 
   /** Closes the agent once: ends the harness, writes closed, and stops listening. */
@@ -604,6 +615,9 @@ export async function startRunner(
       const answered = new Promise<void>((resolve) =>
         server.close(() => resolve()),
       );
+      // A connection that it took may still bring its request, which the
+      // next logic would not see.
+      for (let i = 0; i < 20 && idle.size > 0; i++) await Bun.sleep(50);
       for (const conn of idle) conn.destroy();
       await answered;
       await order;
@@ -944,8 +958,15 @@ export async function startRunner(
       .catch((err) => accept(request, refuse("failed", message(err))));
   }
 
-  // Only now, so that a request finds every handler (E-socket, F4). While
-  // no logic listens, the holder's socket keeps the connections waiting.
+  const own = record.conversation;
+  // Before the logic answers, so that a request finds the adapter. An
+  // attach that fails throws, and the holder starts the logic that ran
+  // before on the same harness. Meanwhile the holder's socket keeps the
+  // connections waiting.
+  if (attaching && !held?.exit) {
+    await startHarness(own && { conversation: own, fork: false }, true);
+  }
+  // Only now, so that a request finds every handler (E-socket, F4).
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(link.socket === null ? socket : { fd: link.socket }, resolve);
@@ -954,7 +975,6 @@ export async function startRunner(
 
   // The rest of the start runs while the socket answers.
   void (async () => {
-    const own = record.conversation;
     if (attaching && held?.exit) {
       const { code, signal } = held.exit;
       await close(
@@ -965,10 +985,7 @@ export async function startRunner(
       );
       return;
     }
-    if (attaching) {
-      await startHarness(own && { conversation: own, fork: false }, true);
-      return;
-    }
+    if (attaching) return;
     if (held) {
       // It never got past its start, so it starts again.
       held.process.kill("SIGKILL");
