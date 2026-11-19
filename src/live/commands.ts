@@ -28,9 +28,10 @@ export const USAGE = `Usage:
       Revert the commits of the last apply with a new commit here, and apply it.
   ama live status [--url URL]
       The live commit, and the code that the server and each runner run.
-  ama live eval server FILE [--url URL]
-      Import the module FILE in the server, call its default export with the
-      server's live object, and print the result as JSON.
+  ama live eval COMPONENT FILE [--url URL]
+      Import the module FILE in the server or in an open page, call its
+      default export with that component's live object, and print the result
+      as JSON. COMPONENT is server, or page/ID as ama live status lists it.
   ama live log
       Each apply, undo, and evaluation, with its result.
   ama live merge
@@ -173,9 +174,9 @@ async function status(
       signal: AbortSignal.timeout(2000),
     });
     const { open } = (await res.json()) as { open: OpenPage[] };
-    for (const { page, commit } of open) {
+    for (const { id, page, commit } of open) {
       // A page that runs older code reloads at its next pause.
-      say(`page      ${page}  ${commit ? shown(commit) : "older code"}`);
+      say(`page/${id} ${page}  ${commit ? shown(commit) : "older code"}`);
     }
   } catch {
     // The server does not answer, as the line above says.

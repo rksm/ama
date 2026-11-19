@@ -10,6 +10,7 @@ import {
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { PageStreams } from "../server/page-streams.ts";
 import { readLog } from "./apply.ts";
 import { evalCommand, serveEval, serverSocket } from "./eval.ts";
 
@@ -19,7 +20,7 @@ const env = {
   AMA_RUNTIME_DIR: join(root, "run"),
 };
 const service = { unit: "none.service", url: "http://127.0.0.1:4799" };
-const live = { hits: 41 };
+const live = { hits: 41, pages: new PageStreams() };
 const stop = await serveEval(serverSocket(env, "4799"), live, env);
 const file = join(root, "probe.ts");
 
@@ -28,15 +29,15 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-/** Runs ama live eval server on the file, and returns its exit code and output. */
-async function evaluate(source: string) {
+/** Runs ama live eval on the file, and returns its exit code and output. */
+async function evaluate(source: string, component = "server") {
   await writeFile(file, source);
   const lines: string[] = [];
   const errors = spyOn(console, "error").mockImplementation((line) => {
     lines.push(line);
   });
   try {
-    const code = await evalCommand("server", file, service, env, (line) =>
+    const code = await evalCommand(component, file, service, env, (line) =>
       lines.push(line),
     );
     return { code, text: lines.join("\n") };
@@ -112,10 +113,18 @@ test("the log keeps each evaluation with its file, its text, and its result", as
   expect((await readLog(env)).at(-1)).toMatchObject({ result: "error" });
 });
 
-test("eval takes only the server for now, and says when no server listens", async () => {
-  await expect(
-    evalCommand("page", file, service, env, () => {}),
-  ).rejects.toThrow("no component page");
+test("eval names an unknown component and a page that is not open, and says when no server listens", async () => {
+  const module = "export default () => 1;\n";
+  expect((await evaluate(module, "runner")).text).toContain(
+    "no component runner",
+  );
+  expect((await evaluate(module, "page/gone")).text).toContain(
+    "no open page gone",
+  );
+  expect((await readLog(env)).at(-1)).toMatchObject({
+    component: "page/gone",
+    result: "error",
+  });
   await expect(
     evalCommand(
       "server",

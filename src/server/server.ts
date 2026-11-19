@@ -239,6 +239,7 @@ export async function startDashboard(options: DashboardOptions) {
     refresher,
     cleaner,
     server,
+    pages,
     /** config.yaml's settings now. */
     get config() {
       return store.getConfig();
@@ -411,6 +412,12 @@ export function serve(options: ServeOptions): Server<undefined> {
         errorResponse(404, "Not found"),
       "/api/pages": (req, server) =>
         checkHost(req, server.port, tailnet) ?? Response.json(pages?.list()),
+      // A module that ama live eval sent to a page, and the page's answer.
+      "/api/eval/:token": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        (req.method === "GET" ? undefined : checkAction(req)) ??
+        pages?.evalRoute(req, req.params.token) ??
+        errorResponse(404, "Not found"),
       "/api/settings": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??

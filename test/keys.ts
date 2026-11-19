@@ -18,6 +18,8 @@ import {
 } from "bun:test";
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { evalCommand, serveEval, serverSocket } from "../src/live/eval.ts";
+import type { OpenPage } from "../src/server/page-streams.ts";
 import type { AgentView } from "../src/server/state.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
@@ -2363,4 +2365,57 @@ test("k asks before it closes an agent: n cancels, y closes", async () => {
     () => js<boolean>(`!document.querySelector('${rowOf(pane.closable)}')`),
     "the closed agent to leave the page",
   );
+});
+
+test("ama live eval page/<id> runs a module against the live object of the overview, the conversation page, and the closed page", async () => {
+  if (!dashboard) throw new Error("no dashboard");
+  const port = dashboard.url.port;
+  const stop = await serveEval(
+    serverSocket(process.env, port),
+    dashboard,
+    process.env,
+  );
+  const file = join(session.dir, "page-probe.ts");
+  // A page's module imports nothing but types.
+  await Bun.write(
+    file,
+    "import type { OpenPage } from './nowhere.ts';\nexport default (live: object) => ({ path: location.pathname, names: Object.keys(live) });\n",
+  );
+  try {
+    for (const [path, page, names] of [
+      ["/", "overview", ["view", "settings", "targets"]],
+      [
+        `/agents/local/${pane.idle}`,
+        "conversation",
+        ["machine", "pane", "closedId", "subagentId", "entries"],
+      ],
+      ["/closed", "closed", ["entries", "machines"]],
+    ] as const) {
+      const since = Date.now();
+      await load(new URL(path, base).href);
+      // The newest page of its kind, since the page before may still list.
+      let id = "";
+      await waitFor(async () => {
+        const { open } = (await (
+          await fetch(new URL("api/pages", base))
+        ).json()) as { open: OpenPage[] };
+        id =
+          open.findLast((p) => p.page === page && p.since >= since)?.id ?? "";
+        return id !== "";
+      }, `the open ${page} page`);
+      const lines: string[] = [];
+      const code = await evalCommand(
+        `page/${id}`,
+        file,
+        { unit: "", url: base },
+        process.env,
+        (line) => lines.push(line),
+      );
+      expect(code, lines.join("\n")).toBe(0);
+      expect(JSON.parse(lines.join("\n"))).toEqual({ path, names });
+    }
+  } finally {
+    stop();
+    await load(base);
+  }
 });

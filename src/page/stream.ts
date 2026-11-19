@@ -11,9 +11,10 @@
 // The page hears that the stream is down only after DOWN_MS without a
 // connection, so a restart of 0.2 s shows nowhere. Each stream names the
 // hash of the page's script to the server, and passes the server's event
-// "code" to reload.ts.
+// "code" to reload.ts and its event "eval" to eval.ts.
 
 import type { PageCode } from "../server/page-streams.ts";
+import { evaluate } from "./eval.ts";
 import { runningScript, takeCode } from "./reload.ts";
 
 const DOWN_MS = 3_000;
@@ -32,6 +33,8 @@ export function openStream(
     /** The stream opened (true), or it has been down for DOWN_MS (false). */
     state: (up: boolean) => void;
   },
+  /** The page's live object, which ama live eval hands to a module. */
+  live: () => unknown,
 ): PageStream {
   let source: EventSource | undefined;
   let lastId = "";
@@ -59,6 +62,9 @@ export function openStream(
       void takeCode(
         JSON.parse((event as MessageEvent<string>).data) as PageCode,
       );
+    });
+    opened.addEventListener("eval", (event) => {
+      void evaluate((event as MessageEvent<string>).data, live);
     });
     opened.onerror = () => {
       down ??= setTimeout(() => on.state(false), DOWN_MS);
