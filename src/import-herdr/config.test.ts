@@ -70,3 +70,11 @@ test("a file without agent-commands and no machines stays as it is", () => {
   expect(converted).toBe("open-links: desktop\n");
   expect(notes).toEqual([]);
 });
+
+test("a line that names focus outside the keys section stays", () => {
+  const prompt =
+    "summaries:\n  prompt: |\n    focus: the work\nkeys:\n  overview:\n    focus: [F]\n";
+  expect(convertConfig(prompt, [], isProgram).text).toBe(
+    "summaries:\n  prompt: |\n    focus: the work\nkeys:\n  overview:\n",
+  );
+});

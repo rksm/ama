@@ -51,10 +51,9 @@ export function convertConfig(
     }
   }
 
-  let lines = withoutKey(
-    withoutKey(text.split("\n"), "agent-commands"),
-    "focus-hook",
-  ).filter((line) => !GONE_KEYS.test(line));
+  let lines = withoutGoneKeys(
+    withoutKey(withoutKey(text.split("\n"), "agent-commands"), "focus-hook"),
+  );
   if (lines.at(-1) === "") lines = lines.slice(0, -1);
   const add = (key: string, value: unknown, block: string[], what: string) => {
     if (block.length === 0) return;
@@ -98,19 +97,35 @@ export function convertConfig(
 }
 
 /**
- * A binding of a command that is gone, in the keys section. No other
- * section has a key of these names.
+ * The lines without the bindings of the commands that are gone, focus and
+ * show-terminal, in the keys section. A binding there is one line, such as
+ * `    focus: [f]`.
  */
-const GONE_KEYS = /^\s+(focus|show-terminal):/;
+function withoutGoneKeys(lines: string[]): string[] {
+  const start = lines.findIndex((l) => l.startsWith("keys:"));
+  if (start < 0) return lines;
+  const end = blockEnd(lines, start);
+  const gone = /^\s+(focus|show-terminal):/;
+  return [
+    ...lines.slice(0, start),
+    ...lines.slice(start, end).filter((l) => !gone.test(l)),
+    ...lines.slice(end),
+  ];
+}
 
-/**
- * The lines without the top-level key and its block: the lines after it
- * that are blank, indented, or list items, up to the next top-level line.
- */
+/** The lines without the top-level key and its block. */
 function withoutKey(lines: string[], key: string): string[] {
   const start = lines.findIndex((l) => l.startsWith(`${key}:`));
   if (start < 0) return lines;
+  return [...lines.slice(0, start), ...lines.slice(blockEnd(lines, start))];
+}
+
+/**
+ * The end of the top-level key's block at `start`: the lines after it that
+ * are blank, indented, or list items, up to the next top-level line.
+ */
+function blockEnd(lines: string[], start: number): number {
   let end = start + 1;
   while (end < lines.length && /^(\s|- |-$|$)/.test(lines[end] ?? "")) end++;
-  return [...lines.slice(0, start), ...lines.slice(end)];
+  return end;
 }
