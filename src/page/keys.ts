@@ -170,6 +170,12 @@ export const EVERYWHERE = {
       keys: ["C-x k"],
     },
     {
+      name: "side-panel",
+      label:
+        "Open the side panel and focus it, or close it when it has the focus",
+      keys: ["C-x o"],
+    },
+    {
       name: "rename-tab",
       label: "Name the browser tab, or empty: the page's own title",
       keys: [],

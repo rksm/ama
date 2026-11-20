@@ -119,6 +119,7 @@ import {
   switchMode,
 } from "./runner-actions.ts";
 import { unrecorded } from "./sent.ts";
+import { goTo, inSidePanel } from "./side-panel.ts";
 import {
   refuseFrame,
   savedCompletion,
@@ -137,6 +138,12 @@ refuseFrame();
 showSavedTheme();
 showSavedMaxWidth("conversation");
 showEmacsSelection(savedEmacsSelection());
+// In the side panel, the back link leaves as the back command does.
+document.getElementById("back")?.addEventListener("click", (e) => {
+  if (!inSidePanel || !(e.currentTarget instanceof HTMLAnchorElement)) return;
+  e.preventDefault();
+  goTo(e.currentTarget.href);
+});
 
 const [section, ...names] = location.pathname
   .split("/")
@@ -2417,7 +2424,7 @@ function closeAgent(mode: CloseMode): void {
 function leaveWhenClosed(): void {
   if (!closeTaken || !gone) return;
   const workspace = `${machine}:${agentMessage?.agent?.record.workspaceId ?? ""}`;
-  location.replace(`/#${new URLSearchParams({ workspace })}`);
+  goTo(`/#${new URLSearchParams({ workspace })}`, true);
 }
 
 /** The texts of the loaded prompts and replies, oldest first. */
@@ -2569,8 +2576,8 @@ const RUN: Run<typeof CONVERSATION> = {
 
   // A closed or gone agent and a subagent have no panel, so RET does nothing there.
   prompt: () => agentPanel.focus(),
-  back: () => location.assign(byId<HTMLAnchorElement>("back").href),
-  "recently-closed": () => location.assign("/closed"),
+  back: () => goTo(byId<HTMLAnchorElement>("back").href),
+  "recently-closed": () => goTo("/closed"),
   // Opening the list loads it again. An open list keeps all keys, so this
   // runs only while it is closed.
   subagents: () => {

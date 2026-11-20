@@ -375,6 +375,7 @@ keys:
     cancel: [C-g, ESC]
     new-tab: [s-t]
     close-window: [C-x k]
+    side-panel: [C-x o]
     rename-tab: []
     edit-config: []
     edit-snippet: []

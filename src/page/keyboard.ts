@@ -10,7 +10,6 @@
 
 import type { Link } from "../ai/summary.ts";
 import { webLinks } from "../view/view.ts";
-import { floatEntries, startFloat } from "./float.ts";
 import { esc, iconButton } from "./html.ts";
 import {
   type Commands,
@@ -50,6 +49,7 @@ import {
   savedPart,
   saveOnReload,
 } from "./reload.ts";
+import { startSidePanel, toggleSidePanel } from "./side-panel.ts";
 import { savedEmacsSelection, savedLinksOnDesktop } from "./start.ts";
 
 /**
@@ -1929,6 +1929,10 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
       if (!window.closed) echo("The browser keeps this tab open");
     },
     "rename-tab": renameTab,
+    "side-panel": () => {
+      if (!toggleSidePanel())
+        echo("Pick the side panel's agent first, in the overview's M-x");
+    },
     "edit-config": () =>
       void openOnServer(
         "/api/config/edit",
@@ -1951,7 +1955,7 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
   document
     .getElementById("palette-button")
     ?.addEventListener("click", () => shared.palette(false));
-  startFloat();
+  startSidePanel();
   // The bound table has the same command names as the page's table. Each
   // run notes its command, for a dialog that it opens.
   const run: Record<string, (arg: boolean) => unknown> = Object.fromEntries(
@@ -1982,7 +1986,7 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
         });
       }
     }
-    return [...entries, ...(page.paletteEntries?.() ?? []), ...floatEntries()];
+    return [...entries, ...(page.paletteEntries?.() ?? [])];
   }
 
   /** The contexts of the bindings that apply where the focus is (see Context). */

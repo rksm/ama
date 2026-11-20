@@ -13,7 +13,7 @@ import type { KeyConfig, KeySection } from "./keys.ts";
  * clicking its buttons; the framed page's requests would pass the server's
  * Origin check. Every action needs the page's script, and a sandboxed frame
  * sends `Origin: null`, which the server refuses. A frame of this
- * dashboard's own page, the floating panel (float.ts), runs.
+ * dashboard's own page, the side panel (side-panel.ts), runs.
  */
 export function refuseFrame(): void {
   if (window.top === window.self || ownTop()) return;

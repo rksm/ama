@@ -64,7 +64,6 @@ import {
   completeFolders,
   DEFAULT_COMPLETION,
 } from "./completion.ts";
-import { floatConversation } from "./float.ts";
 import { askFork, forkDialogKey } from "./fork-dialog.ts";
 import {
   badge,
@@ -111,6 +110,7 @@ import {
   resumeAfterRestart,
   switchMode,
 } from "./runner-actions.ts";
+import { showInSidePanel } from "./side-panel.ts";
 import {
   DEFAULT_PROMPT_HEIGHT,
   type MaxWidth,
@@ -2112,20 +2112,20 @@ function paletteEntries(): PaletteEntry[] {
   if (metaRepo) {
     entries.push({ label: "Start meta agent", run: startMetaAgent });
   }
-  // The conversation page over the overview and the other pages (float.ts):
-  // each meta agent's, and the selected agent's.
-  const float = (label: string, row: Row) => {
+  // The side panel's agent (side-panel.ts): each meta agent, and the
+  // selected agent.
+  const side = (row: Row) => {
     const title = `${row.workspaceLabel} · ${row.agent.tabLabel || row.agent.record.id}`;
     entries.push({
-      label: `${label}${title}`,
-      run: () => floatConversation(conversationUrl(row), title),
+      label: `Show in the side panel: ${title}`,
+      run: () => showInSidePanel(conversationUrl(row), title),
     });
   };
-  for (const row of shownGroups.flatMap((g) => g.rows))
-    if (row.agent.record.runner?.profile === "meta")
-      float("Float meta agent ", row);
   const selected = selectedAgent();
-  if (selected) float("Float the conversation of ", selected);
+  if (selected) side(selected);
+  for (const row of shownGroups.flatMap((g) => g.rows))
+    if (row.agent.record.runner?.profile === "meta" && row !== selected)
+      side(row);
   entries.push(
     {
       label: "Rename a label",
