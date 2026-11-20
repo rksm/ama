@@ -25,7 +25,18 @@ export type Item = { time: string | null } & (
       id?: string;
     }
   /** Markdown. `final` is false for a progress note, such as Codex's commentary. */
-  | { kind: "reply"; text: string; final: boolean }
+  | {
+      kind: "reply";
+      text: string;
+      final: boolean;
+      /**
+       * The harness's own ID of the message, which the runner's stream of
+       * the running reply names too: Claude's message ID, Codex's item ID,
+       * or Pi's message time. So the page drops the streamed text once the
+       * transcript holds the reply (src/page/streamed.ts).
+       */
+      id?: string;
+    }
   /** Only thinking with text. Signature-only or encrypted thinking makes no item. */
   | { kind: "thinking"; text: string }
   /**

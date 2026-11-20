@@ -52,11 +52,13 @@ test("an assistant message: thinking with text, a reply, and a call", () => {
   // The redacted thinking block has no text, so it makes no item.
   expect(itemsAt(8)).toEqual([
     { kind: "thinking", text: "The logo may be scaled up.", time: time(8) },
+    // The message's time, which the RPC events of the reply name too.
     {
       kind: "reply",
       text: "I'll check the image size.",
       final: true,
       time: time(8),
+      id: "1793351280000",
     },
     {
       kind: "call",
@@ -207,7 +209,13 @@ test("an error and an interruption end with a divider", () => {
     },
   ]);
   expect(itemsAt(21)).toEqual([
-    { kind: "reply", text: "Let me also", final: true, time: time(21) },
+    {
+      kind: "reply",
+      text: "Let me also",
+      final: true,
+      time: time(21),
+      id: "1793352060000",
+    },
     { kind: "divider", label: "Interrupted", text: "", time: time(21) },
   ]);
 });

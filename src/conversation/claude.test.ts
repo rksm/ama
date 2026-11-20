@@ -88,12 +88,14 @@ test("thinking with text", () => {
 });
 
 test("text before a tool call is a progress note, text that ends the turn is final", () => {
+  // The message's ID, which the runner's stream of the reply names too.
   expect(items("progress")).toEqual([
     {
       kind: "reply",
       text: "I'll look at the recent commits first.",
       final: false,
       time: "2026-11-01T09:00:06.000Z",
+      id: "msg_demo_1",
     },
   ]);
   expect(items("final-reply")).toMatchObject([
@@ -336,6 +338,7 @@ test("a subagent's lines, all marked isSidechain, parse like the session's", () 
       text: "send() has two callers.",
       final: true,
       time: "2026-11-01T09:00:42.000Z",
+      id: "msg_demo_11",
     },
   ]);
 });

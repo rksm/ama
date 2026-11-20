@@ -303,7 +303,7 @@ function turnItems(
     case "AgentMessage":
       return item.delivery === "async" && Array.isArray(item.questions)
         ? asyncQuestions(id, item.questions, time)
-        : reply(textOf(item.content), item.phase, time);
+        : reply(textOf(item.content), item.phase, time, item.id);
     // A plan that the agent proposes in plan mode.
     case "Plan":
       return item.text
@@ -468,10 +468,19 @@ function turnItems(
   ];
 }
 
-/** A reply. Codex marks progress notes as commentary. */
-function reply(text: string, phase: string | undefined, time: Time): Item[] {
+/**
+ * A reply. Codex marks progress notes as commentary. Only an item has an ID,
+ * which the app-server's deltas name too: a legacy agent_message has none.
+ */
+function reply(
+  text: string,
+  phase: string | undefined,
+  time: Time,
+  id?: string,
+): Item[] {
   if (!text) return [];
-  return [{ kind: "reply", text, final: phase !== "commentary", time }];
+  const final = phase !== "commentary";
+  return [{ kind: "reply", text, final, time, ...(id && { id }) }];
 }
 
 // Codex's request_user_input_async asks without waiting: the agent goes on
