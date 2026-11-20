@@ -509,6 +509,63 @@ test("? opens the help, and ESC closes it", async () => {
   expect(await isOpen("help")).toBe(false);
 });
 
+test("the side panel docks a conversation page, C-x o opens and focuses it and closes it from inside, and q there closes it", async () => {
+  await select(agentKey(pane.idle));
+  await press("M-x");
+  await type("side panel idle");
+  await press("RET");
+  // The framed page runs its script, which adds the palette button, and it
+  // has the focus, so its keys work.
+  const frame = `document.querySelector("iframe.side-panel")`;
+  const inner = `${frame}?.contentDocument`;
+  const framed = () =>
+    until(`${inner}?.getElementById("palette-button") != null`);
+  await framed();
+  expect(await js<string>(`${frame}.src`)).toEndWith(
+    `/agents/local/${pane.idle}`,
+  );
+  expect(await js<boolean>(`document.activeElement === ${frame}`)).toBe(true);
+  expect(await js<string>(`getComputedStyle(document.body).marginRight`)).toBe(
+    "560px",
+  );
+  // As on its own, the page starts in its prompt box, which ESC leaves.
+  expect(await js<string>(`${inner}.activeElement.tagName`)).toBe("TEXTAREA");
+  await press("ESC");
+  await press("?");
+  await until(`${inner}.getElementById("help").open`);
+  await press("ESC");
+  await until(`!${inner}.getElementById("help").open`);
+
+  // C-x o inside closes the panel, also from the prompt box, and the page
+  // gets the keys again.
+  await js(`${inner}.querySelector("textarea").focus()`);
+  await press("C-x o");
+  await until(`${frame} === null`);
+  expect(await js<string>(`getComputedStyle(document.body).marginRight`)).toBe(
+    "0px",
+  );
+  await press("?");
+  expect(await isOpen("help")).toBe(true);
+  await press("ESC");
+
+  // C-x o opens it again, and q inside closes it and leaves the page as it is.
+  await press("C-x o");
+  await framed();
+  await until(`${inner}.activeElement?.tagName === "TEXTAREA"`);
+  await press("ESC");
+  await press("q");
+  await until(`${frame} === null`);
+  expect(await js<string>("location.pathname")).toBe("/");
+
+  // The flap follows to the next page, and a click opens the panel.
+  await cdp("Page.navigate", { url: new URL("closed", base).href });
+  await until(
+    `location.pathname === "/closed" && document.querySelector(".side-flap") !== null`,
+  );
+  await js(`document.querySelector(".side-flap").click()`);
+  await framed();
+});
+
 test("C-x n s narrows to the selected row's workspace, C-x n w widens, and reset-filters resets every filter", async () => {
   await select(agentKey(pane.idle));
   await press("C-x");

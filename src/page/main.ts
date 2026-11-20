@@ -110,6 +110,7 @@ import {
   resumeAfterRestart,
   switchMode,
 } from "./runner-actions.ts";
+import { showInSidePanel } from "./side-panel.ts";
 import {
   DEFAULT_PROMPT_HEIGHT,
   type MaxWidth,
@@ -2111,6 +2112,20 @@ function paletteEntries(): PaletteEntry[] {
   if (metaRepo) {
     entries.push({ label: "Start meta agent", run: startMetaAgent });
   }
+  // The side panel's agent (side-panel.ts): each meta agent, and the
+  // selected agent.
+  const side = (row: Row) => {
+    const title = `${row.workspaceLabel} · ${row.agent.tabLabel || row.agent.record.id}`;
+    entries.push({
+      label: `Show in the side panel: ${title}`,
+      run: () => showInSidePanel(conversationUrl(row), title),
+    });
+  };
+  const selected = selectedAgent();
+  if (selected) side(selected);
+  for (const row of shownGroups.flatMap((g) => g.rows))
+    if (row.agent.record.runner?.profile === "meta" && row !== selected)
+      side(row);
   entries.push(
     {
       label: "Rename a label",

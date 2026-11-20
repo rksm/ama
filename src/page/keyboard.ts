@@ -49,6 +49,7 @@ import {
   savedPart,
   saveOnReload,
 } from "./reload.ts";
+import { startSidePanel, toggleSidePanel } from "./side-panel.ts";
 import { savedEmacsSelection, savedLinksOnDesktop } from "./start.ts";
 
 /**
@@ -1928,6 +1929,10 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
       if (!window.closed) echo("The browser keeps this tab open");
     },
     "rename-tab": renameTab,
+    "side-panel": () => {
+      if (!toggleSidePanel())
+        echo("Pick the side panel's agent first, in the overview's M-x");
+    },
     "edit-config": () =>
       void openOnServer(
         "/api/config/edit",
@@ -1950,6 +1955,7 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
   document
     .getElementById("palette-button")
     ?.addEventListener("click", () => shared.palette(false));
+  startSidePanel();
   // The bound table has the same command names as the page's table. Each
   // run notes its command, for a dialog that it opens.
   const run: Record<string, (arg: boolean) => unknown> = Object.fromEntries(
