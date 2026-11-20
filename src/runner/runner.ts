@@ -553,8 +553,6 @@ export async function startRunner(
     if (!startAdapter) {
       throw new Error(`no adapter for the harness ${record.harness}`);
     }
-    // Also at an attach, so that the skills tell of this logic's commands.
-    await writeSkills(dir);
     log(
       `${attach ? "attaching to" : "starting"} ${setup.command} ${record.profile.args.join(" ")}`,
     );
@@ -1017,6 +1015,9 @@ export async function startRunner(
   }
 
   const own = record.conversation;
+  // Once per logic, before its harness starts or it attaches, so that the
+  // skills tell of this logic's commands.
+  await writeSkills(dir);
   // Before the logic answers, so that a request finds the adapter. An
   // attach that fails throws, and the holder starts the logic that ran
   // before on the same harness. Meanwhile the holder's socket keeps the

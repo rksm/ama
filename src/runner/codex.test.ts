@@ -816,11 +816,13 @@ test("a rewind of a thread from before Codex 0.147 is refused with a note", asyn
   await adapter.stop();
 });
 
-test("a start and an attach name the folder of the app's skills to Codex", async () => {
-  const named = (logs: string[]) =>
-    logs
-      .filter((line) => line.startsWith("codex: skills "))
-      .map((line) => JSON.parse(line.slice("codex: skills ".length)).params);
+/** The folders of skills that the adapter named to Codex. */
+const named = (logs: string[]) =>
+  logs
+    .filter((line) => line.startsWith("codex: skills "))
+    .map((line) => JSON.parse(line.slice("codex: skills ".length)).params);
+
+test("a start names the folder of the app's skills to Codex", async () => {
   const started = await replay("new-thread");
   expect(named(started.logs)).toEqual([
     { extraRoots: [join(tmpdir(), "plugin", "skills")] },
@@ -909,6 +911,10 @@ test("an attach skips initialize, and answers an approval that thread/resume sen
   });
   // The IDs of the two logics differ.
   expect(resume.id.split("-")[0]).not.toBe(first.sent()[0].id.split("-")[0]);
+  // The next logic names the app's skills again, for an agent from before them.
+  expect(named(second.logs)).toEqual([
+    { extraRoots: [join(tmpdir(), "plugin", "skills")] },
+  ]);
   expect(list).toMatchObject({
     method: "thread/turns/list",
     params: { threadId: thread, limit: 1 },
