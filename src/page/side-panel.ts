@@ -69,11 +69,8 @@ export function startSidePanel(): void {
     if (e.source !== frame?.contentWindow) return;
     if (e.data === "close-side-panel") setOpen(false);
     else if (e.data === "focus-main-window") takeFocusBack();
-    else if (typeof e.data?.title === "string" && state) {
-      state.title = e.data.title;
-      save();
-      render();
-    }
+    else if (typeof e.data?.url === "string" && isConversation(e.data.url))
+      show(e.data.url, String(e.data.title));
   });
   document.addEventListener("focusout", (e) => {
     if (e.relatedTarget === frame && e.target instanceof HTMLElement)
@@ -84,20 +81,19 @@ export function startSidePanel(): void {
 /** Opens an agent's conversation page in the panel, and focuses it. */
 export function showInSidePanel(url: string, title: string): void {
   if (inSidePanel) {
-    // The panel's page goes there itself, and keeps the focus. The page
-    // around it notes the new page's address when it loads.
-    window.parent.postMessage({ title }, location.origin);
-    location.assign(url);
+    // The page around the panel shows it, and the panel keeps the focus.
+    window.parent.postMessage({ url, title }, location.origin);
     return;
   }
-  if (state?.url !== url) {
-    frame?.remove();
-    frame = null;
-  }
+  show(url, title);
+  focusAfterKey();
+}
+
+function show(url: string, title: string): void {
+  if (frame && state?.url !== url) frame.src = url;
   state = { width: 560, ...state, url, title, open: true };
   save();
   render();
-  focusAfterKey();
 }
 
 /**
