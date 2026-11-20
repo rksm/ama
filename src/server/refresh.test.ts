@@ -445,6 +445,7 @@ test("the workspace line gets a status set by hand instead of the AI's", async (
 
 test("an agent without a transcript gets no summary", async () => {
   const runner = {
+    activity: "idle" as const,
     requests: [],
     queue: [],
     turns: 0,

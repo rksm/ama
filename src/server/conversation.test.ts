@@ -5,6 +5,7 @@ import { afterEach, expect, test } from "bun:test";
 import type { Entry } from "../conversation/entries.ts";
 import type { Agent, Follower, Page } from "../conversation/read.ts";
 import type { Subagent } from "../conversation/subagents.ts";
+import type { ReplyPart } from "../runner/runner.ts";
 import { Cleaner } from "./cleanup.ts";
 import { ClosedList } from "./closed.ts";
 import type {
@@ -15,9 +16,9 @@ import type {
   SubagentList,
   TaskOutput,
 } from "./conversation.ts";
-import type { Target } from "./machine.ts";
+import type { MachineClient, Target } from "./machine.ts";
 import { PageStreams } from "./page-streams.ts";
-import type { RecordView, Snapshot } from "./records.ts";
+import type { RecordView, RunnerFields, Snapshot } from "./records.ts";
 import { type RefreshClient, Refresher } from "./refresh.ts";
 import { serve } from "./server.ts";
 import { Store } from "./state.ts";
@@ -148,7 +149,7 @@ function fakeReader() {
 let stop = () => {};
 afterEach(() => stop());
 
-function setup() {
+function setup(machines?: Map<string, MachineClient>) {
   const store = new Store(7, [local, remote]);
   store.applySnapshot(
     "local",
@@ -177,6 +178,7 @@ function setup() {
     closed: new ClosedList([]),
     // Its code stays unread, so the streams name only the retry time.
     pages: new PageStreams(),
+    machines,
   });
   stop = () => server.stop(true);
   const base = `http://127.0.0.1:${server.port}/api/agents`;
@@ -418,6 +420,99 @@ test("the live stream sends the agent, the newest page, and new entries with the
     id: "s1 150",
     message: { type: "entries", entries: [reply(100, "more")] },
   });
+});
+
+/** A machine client whose streams of the reply the test drives. */
+function replyMachine() {
+  const streams: {
+    id: string;
+    send: (reply: ReplyPart | null) => void;
+    stopped: boolean;
+  }[] = [];
+  const client: MachineClient = {
+    call: async () => ({ ok: true }),
+    run: async () => "",
+    stream(id, onReply) {
+      const stream = { id, send: onReply, stopped: false };
+      streams.push(stream);
+      return {
+        stop() {
+          stream.stopped = true;
+        },
+      };
+    },
+    stop() {},
+  };
+  return { client, streams };
+}
+
+/** A runner's agent whose harness does `activity`. */
+const runnerAgent = (activity: RunnerFields["activity"]): RecordView => ({
+  ...agent("w1:p1", "s1"),
+  runner: {
+    activity,
+    requests: [],
+    queue: [],
+    turns: 0,
+    readTurns: 0,
+    parent: null,
+    profile: "claude",
+    notes: [],
+    closed: null,
+    model: null,
+    effort: null,
+    permissionMode: null,
+    asks: false,
+    context: null,
+    run: null,
+    rewind: null,
+    proto: 1,
+    needsRestart: null,
+  },
+});
+
+test("while a turn runs, the stream passes the runner's reply on, without an ID", async () => {
+  const { client, streams } = replyMachine();
+  const { get, store } = setup(new Map([["local", client]]));
+  store.applyAgents("local", [runnerAgent("working")]);
+  const next = events(await get("storm/w1:p1/live"));
+  await next();
+  await next();
+  expect(streams.map((s) => [s.id, s.stopped])).toEqual([["w1:p1", false]]);
+  const part = { id: "m1", at: 0, text: "Hel" };
+  streams[0]?.send(part);
+  // No ID: the browser's last event ID stays the transcript's place.
+  expect(await next()).toEqual({ message: { type: "reply", reply: part } });
+  streams[0]?.send(null);
+  expect(await next()).toEqual({ message: { type: "reply", reply: null } });
+
+  // The turn's end stops the stream, and the next turn starts another.
+  store.applyAgents("local", [runnerAgent("idle")]);
+  expect((await next())?.message.type).toBe("agent");
+  expect(streams[0]?.stopped).toBe(true);
+  store.applyAgents("local", [runnerAgent("working")]);
+  await next();
+  expect(streams.map((s) => s.stopped)).toEqual([true, false]);
+});
+
+test("an idle agent's page streams nothing, and a page that leaves stops its stream", async () => {
+  const { client, streams } = replyMachine();
+  const { get, store } = setup(new Map([["local", client]]));
+  store.applyAgents("local", [runnerAgent("idle")]);
+  const idle = events(await get("storm/w1:p1/live"));
+  await idle();
+  expect(streams).toEqual([]);
+
+  // Two pages stream each on their own.
+  store.applyAgents("local", [runnerAgent("working")]);
+  await idle();
+  const leave = new AbortController();
+  const other = events(await get("storm/w1:p1/live", { signal: leave.signal }));
+  await other();
+  expect(streams.map((s) => s.stopped)).toEqual([false, false]);
+  leave.abort();
+  await Bun.sleep(20);
+  expect(streams.map((s) => s.stopped)).toEqual([false, true]);
 });
 
 test("a reconnect with the session in Last-Event-ID follows on without a page", async () => {

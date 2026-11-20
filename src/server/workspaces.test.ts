@@ -13,6 +13,7 @@ function setup() {
       runs.push({ args, stdin });
       return JSON.stringify({ id: "w1", name: "one", folder: "/w", order: 0 });
     },
+    stream: () => ({ stop() {} }),
     stop() {},
   };
   const machines = new Map([["local", machine]]);

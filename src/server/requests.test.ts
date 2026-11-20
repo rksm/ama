@@ -81,6 +81,7 @@ function setup(
       saved.set(path, { args, bytes });
       return `${path}\n`;
     },
+    stream: () => ({ stop() {} }),
     stop() {},
   };
   const machines = new Map([["local", machine]]);

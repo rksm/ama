@@ -110,6 +110,7 @@ Robert made these on 2026-11-18, in a question round. Before it, a Codex worker 
 | Cutover scope | Every feature of =HARNESS-FEATURE-MATRIX.md=, apart from the terminal view, the keys field, and Focus. |
 | Old agents | A one-time import turns Herdr's agents into closed agents with their labels and summaries. Since 2026-11-19 it runs when Robert moves from Herdr, not at the first deploy. |
 | Skills | The plan covers the rewrite of the delegation, overview, and cleanup skills. |
+| Streamed reply | 2026-11-20: the runner streams the reply that its harness writes now to the conversation page, under the harness's ID of its message, and the transcript's entry of that message takes its place. The record and the transcript stay as they are. See [[*The streamed reply]]. |
 | Delegation | 2026-11-20: one skill ~spawn~ for every harness, which the app ships and each agent gets by itself, in place of a delegation skill per harness. It takes a model and an effort, and falls back to the caller's own. |
 
 Robert confirmed these defaults, which follow from the decisions:
@@ -202,6 +203,7 @@ Each feature has an ID. A step names the features that it delivers.
 - F74 :: The HTTP API and the CLI's view commands keep their shape and their JSON names.
 - F75 :: Forget a closed agent: its folder on the machine goes, so no dashboard lists it again.
 - F76 :: The prompt search (=M-r=) finds the prompts of runner agents.
+- F77 :: The conversation page shows the reply while the harness writes it, once, until the transcript holds it. Claude Code, Codex, and Pi stream.
 
 ** The CLI
 
@@ -233,7 +235,6 @@ Each feature has an ID. A step names the features that it delivers.
 ** What comes after the cutover
 
 - macOS machines.
-- The reply's text while it streams.
 - Rate-limit status.
 - Claude's suggested next prompt.
 - Deleting old closed agents by age.
@@ -530,7 +531,7 @@ The runner is a mode of the same executable. So one package brings the dashboard
 - A daemon per machine that owns all harness processes. A deploy restarts it, and then every agent dies. A drain before the restart never ends while an agent waits on a question.
 - Parking idle agents. A park kills background shells and MCP state, and no measurement asks for it.
 - A log of events for replay. The record plus a fresh snapshot at each connect is enough, as with Herdr today.
-- Taking the conversation from the runner's events. The transcript files already serve every harness, rewinds, sub-agents, and closed agents.
+- Taking the conversation from the runner's events. The transcript files already serve every harness, rewinds, sub-agents, and closed agents. Only the reply that the harness writes now comes from the runner, and only until its transcript line comes ([[*The streamed reply]]).
 - A network port on the tailnet. SSH already checks who connects.
 - Locks around the record. With one writer, no lock is needed.
 - Claude's own daemon, Codex's managed daemon, and Pi's in-process SDK. See [[*Facts]].
@@ -734,6 +735,10 @@ The runner keeps the text of the message that its harness writes now, under the 
 - The runner :: the logic keeps one reply in memory: the message's ID and its text so far, up to 1,000,000 characters. A text event of another message starts it anew. The reply goes when the activity leaves ~working~, as at a turn's end, a stop, or a failure, and when the conversation changes. The record never holds it, and a new logic starts without it.
 - The request ~stream~ :: its answer ~{"ok": true, "stream": true}~ comes first, and the connection stays. Then a line ~{"reply": null}~ or ~{"reply": {"id", "at", "text"}}~ says how the reply is, and each change sends what the stream lacks of it, at most every 100 ms: ~text~ goes in at character ~at~ of the reply's text, and ~at~ 0 starts a reply. A reload and a close end each stream. A client that ends its side ends its stream.
 - ~ama agent stream~ :: prints these lines without the answer. When the logic ends its stream, it connects again after 200 ms, and the holder's socket keeps the connection until the next logic answers. A refused or missing socket ends it: the agent closed. An older logic refuses the request with ~unknown_request~, and the command fails.
+- The server :: each live stream of a conversation page runs ~ama agent stream~ through the machine client, here or over SSH, while the record's activity is ~working~, and passes each part on as a message ~reply~ without an SSE ID. So two pages and two dashboards each have a stream of their own, an idle agent costs nothing, and a reconnect or a restart of the server gets how the reply is from a new stream. When the stream ends by itself, the page gets ~null~.
+- The page :: =src/page/streamed.ts= folds the parts. The page shows the reply below the entries while the activity is ~working~, and drops it when the activity leaves ~working~. It hides the reply once a loaded reply entry names its ID, in the render that adds that entry. So the reply shows once at every moment, and the entry takes its place at the same height.
+- What streams nothing :: a Claude that an older logic started, a Codex thread from before 0.147, a Codex async question, a sub-agent's text, a message whose start the logic did not see, and every closed agent. Their text comes with the transcript line, as before.
+- A known limit :: when a turn's end reaches the page before the transcript line of its last message, the reply disappears for that moment. The watch looks twice a second, so the line wins in most cases.
 
 ** Status and unread
 
@@ -800,7 +805,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 
 This project began from the branch ~runtime~ of ~herdr-dashboard~, at that branch's commit 36439c4, with its whole history. ~herdr-dashboard~ stays Robert's dashboard for Herdr and keeps getting features. Until 2026-11-19, Robert took some of them over by cherry-pick. The last commit of ~herdr-dashboard~'s ~main~ that this project took or left out on purpose is fda2d8a. The cherry-picks ended then (=LIVE.org=, L0.1), so a later feature of ~herdr-dashboard~ gets ported by hand, into this project's own code.
 
-* Steps [63/74]
+* Steps [64/74]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -1484,7 +1489,7 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 - [X] A new agent shows its model, its effort, and its context before its first prompt.
 - [X] An agent in ama can delegate. The delegation skills drive Herdr, which an ama agent is not in. Robert asked on 2026-11-20 for one skill ~spawn~ that every agent gets. =src/runner/skills.ts= writes it into each agent's folder, as a plugin. Claude takes the folder as a plugin (~ama:spawn~, with ~/spawn~ as its alias), Codex as an extra root of skills (~skills/extraRoots/set~, ~ama:spawn~), and Pi with ~--skill~ (~skill:spawn~). A real agent of each harness named the skill in a scratch session. The prompt box's completion does not list it yet, since the server asks a program of its own for the commands. A review by an Opus worker, which the skill itself started, found nothing blocking, one medium point, and eight low ones, and all nine are fixed: a meta agent's worker took the meta agent's profile and so its label, a worker's profile came by its name from =config.yaml= and not from the caller's record, and the skill's description let an agent spawn workers that nobody asked for. A Claude or Pi agent from before needs a Restart to get it, and a Codex agent gets it at its next reload.
 
-** Phase 8: after the cutover [0/4]
+** Phase 8: after the cutover [1/4]
 
 *** TODO S8.1 macOS [0/3]
 - Needs: S7.9
@@ -1495,12 +1500,13 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 - [ ] A socket path within the 104 characters that macOS allows.
 - [ ] Deploy both Macs, by hand, after Robert confirms.
 
-*** TODO S8.2 The reply while it streams [0/2]
+*** DONE S8.2 The reply while it streams [2/2]
 - Needs: S7.9
-- Who:
-- Result:
-- [ ] The adapters pass on the text of the running reply.
-- [ ] The conversation page shows it until the transcript holds the reply.
+- Who: Claude (Opus 5.5), 2026-11-20, in the worktree =all-my-agents.streaming=, on Robert's request before S7.9.
+- Result: Claude Code 2.1.329, Codex 0.170.0, and Pi 1.5.2 stream. The parsers name each reply's message, the adapters report the text of a message whose start they saw, the logic keeps it in memory and answers the request ~stream~, and the page shows the reply until an entry of the same message arrives ([[*The streamed reply]]). Claude agents that started before need a Restart to stream, since the option is a flag of Claude's command line.
+- Features: F77
+- [X] The adapters pass on the text of the running reply.
+- [X] The conversation page shows it until the transcript holds the reply.
 
 *** TODO S8.3 Rate limits and suggested prompts [0/2]
 - Needs: S7.9
@@ -1549,6 +1555,7 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 
 * Log
 
+- [2026-11-20 Fri] :: The conversation page shows the reply while the harness writes it, and the transcript's entry takes its place (S8.2, F77). Claude agents that started before need a Restart to stream.
 - [2026-11-20 Fri] :: Robert kept the "Show sub-agents" switch as the gate, over a label filter in its place. While it shows the sub-agents, each carries the label ~worker~, and ~ama agent start --standalone~ starts an agent of its own that runs as its caller does (F22).
 - [2026-11-20 Fri] :: An app's skill cannot replace a user's skill of the same name: with both, Claude Code 2.1.329 and Codex 0.170.0 list both (Claude drops the plugin skill's short alias), and Pi 1.5.2 keeps the user's and drops the app's. Checked without a prompt, with scratch configs. So ~ama skill NAME~ prints a skill's text, and the user's skill passes on to it.
 - [2026-11-20 Fri] :: Every agent gets a skill ~spawn~ for delegation, in any harness (F83). An agent that starts another passes on its profile, its folder, and for its own harness its model and effort.

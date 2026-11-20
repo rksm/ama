@@ -13,9 +13,9 @@ The transcript parsers match these versions. A newer version can change a format
 
 | Harness     | Kind     | Checked against                                                     | Date       |
 |-------------|----------|---------------------------------------------------------------------|------------|
-| Claude Code | `claude` | 2.1.318, 2.1.321 for `/resume`, 2.1.323 for the fork, 2.1.326 for "Chat about this" and the edit, and 2.1.327 for the model at a start, a resume, and a fork, and for the model switch | 2026-11-18 |
-| Codex       | `codex`  | 0.166.0, 0.167.0 for the dialogs, the async questions, and `/resume`, 0.167.2 for the fork, 0.169.0 for the edit, and 0.169.1 for the model at a start, a resume, and a fork | 2026-11-18 |
-| Pi          | `pi`     | 1.5.0, and 1.5.2 for the edit, its `/import` question, and the model at a start | 2026-11-18 |
+| Claude Code | `claude` | 2.1.318, 2.1.321 for `/resume`, 2.1.323 for the fork, 2.1.326 for "Chat about this" and the edit, 2.1.327 for the model at a start, a resume, and a fork, and for the model switch, and 2.1.329 for the streamed reply on 2026-11-20 | 2026-11-18 |
+| Codex       | `codex`  | 0.166.0, 0.167.0 for the dialogs, the async questions, and `/resume`, 0.167.2 for the fork, 0.169.0 for the edit, 0.169.1 for the model at a start, a resume, and a fork, and 0.170.0 for the streamed reply on 2026-11-20 | 2026-11-18 |
+| Pi          | `pi`     | 1.5.0, and 1.5.2 for the edit, its `/import` question, the model at a start, and the streamed reply on 2026-11-20 | 2026-11-18 |
 | Grok        | `grok`   | 1.0, transcripts only                                               | 2026-11-03 |
 
 ## Legend
@@ -53,6 +53,7 @@ The column "Other" stands for any other agent kind. It shows the baseline that a
 | Feature                                        | Claude | Codex   | Pi  | Grok | Other | Where                                                            |
 |------------------------------------------------|--------|---------|-----|------|-------|------------------------------------------------------------------|
 | Conversation from the transcript, live         | yes    | yes     | yes | yes  | no    | `PARSERS` in `read.ts`, `src/conversation/<harness>.ts`          |
+| The reply while the harness writes it          | partial | partial | yes | no  | no    | the adapters in `src/runner/`, reply `id` of the parsers, `src/page/streamed.ts` |
 | Prompts, replies, thinking, tool calls         | yes    | yes     | yes | yes  | no    | parsers                                                          |
 | Progress notes (replies that are not final)    | yes    | yes     | no  | no   | no    | parsers                                                          |
 | Absorbed prompts                               | yes    | no      | no  | no   | no    | `claude.ts`                                                      |
@@ -68,6 +69,7 @@ The column "Other" stands for any other agent kind. It shows the baseline that a
 | Subagents: list and read                       | yes    | yes     | yes | yes  | no    | `findSubagent`, `subagentBase` in `read.ts`, `subagents.ts`      |
 | Model and effort that the transcript names     | yes    | yes     | yes | no   | no    | `FORMATS` in `src/conversation/model.ts`, `activity.ts`          |
 
+- The reply while the harness writes it: the runner streams the text of the running message, and the page shows it until a reply entry of the same message arrives (`RUNTIME.org`, "The streamed reply"). The ID is Claude's message ID, the item ID of a paginated Codex rollout, and Pi's message time. A Claude agent streams only once it started with `--include-partial-messages`, which a start, a resume, a Restart, a rewind, and a switch with this code give it. A Codex thread from before 0.147 names no item, so it streams nothing, and neither does an async question. Checked live with Claude Code 2.1.329 and Codex 0.170.0, and with Pi 1.5.2's recorded RPC lines.
 - Progress notes: Claude's text before a tool call, and Codex's commentary.
 - Absorbed prompts: Claude records a prompt that it got during its turn with a tool result, and kept working.
 - Images in prompts: Codex keeps a prompt's images in the line before the prompt, and that line often passes the 1 MB cut. The page then loads it on a click.

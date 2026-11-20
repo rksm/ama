@@ -515,6 +515,80 @@ test("a prompt queued during a turn leaves its sent mark when M-↑ (Take out) o
   expect(await marks()).toEqual(["work 20000"]);
 });
 
+test("the reply shows while the agent writes it, and its transcript entry takes its place once, without a jump", async () => {
+  const words = "Alpha beta gamma delta epsilon zeta.";
+  const streamed = () =>
+    js<string>(`document.getElementById("streamed").textContent`);
+  // At each change of the page, how often the whole reply shows.
+  await js(`(() => {
+    window.copies = [];
+    const count = () => [...document.querySelectorAll("#entries .reply .markdown, #streamed .markdown")]
+      .filter((m) => m.textContent.includes(${JSON.stringify(words)})).length;
+    new MutationObserver(() => window.copies.push(count()))
+      .observe(document.body, { subtree: true, childList: true, characterData: true });
+  })()`);
+  const saved = await Bun.file(transcript).text();
+  try {
+    // The fake writes the message s1 word by word, then works on.
+    await session.prompt(pane, `say s1 1200 ${words}; work 20000`);
+    await waitFor(
+      async () => (await streamed()).includes("Alpha beta"),
+      "the reply while it grows",
+    );
+    expect(await text("#streamed .head")).toContain("writing");
+    await waitFor(
+      async () => (await streamed()).includes(words),
+      "the whole reply",
+    );
+    await nextFrames();
+    const fromBottom = () =>
+      js<number>(
+        "document.documentElement.scrollHeight - document.documentElement.scrollTop",
+      );
+    const before = await fromBottom();
+    // Claude writes the message's line with its ID.
+    appendFileSync(
+      transcript,
+      line({
+        type: "assistant",
+        message: {
+          id: "s1",
+          role: "assistant",
+          content: [{ type: "text", text: words }],
+          stop_reason: "end_turn",
+        },
+      }),
+    );
+    await waitFor(
+      async () => (await streamed()) === "",
+      "the entry in the reply's place",
+    );
+    await nextFrames();
+    expect(await fromBottom()).toBe(before);
+    const copies = await js<number[]>("window.copies");
+    expect(copies).toContain(1);
+    expect(copies.slice(copies.indexOf(1))).toEqual(
+      copies.slice(copies.indexOf(1)).map(() => 1),
+    );
+  } finally {
+    await session.reportAgent(pane, "claude", "idle");
+    await Bun.write(transcript, saved);
+  }
+});
+
+test("a stop drops the reply that the transcript does not hold", async () => {
+  const streamed = () =>
+    js<string>(`document.getElementById("streamed").textContent`);
+  await session.prompt(pane, "say s2 600 Never finished; work 20000");
+  await waitFor(
+    async () => (await streamed()).includes("Never finished"),
+    "the reply while it grows",
+  );
+  await session.reportAgent(pane, "claude", "idle");
+  await waitFor(async () => (await streamed()) === "", "no reply after a stop");
+  expect(await text("#entries")).not.toContain("Never finished");
+});
+
 test("a question that comes while Robert types in the prompt box takes the focus", async () => {
   await press("RET");
   await type("ask choice");

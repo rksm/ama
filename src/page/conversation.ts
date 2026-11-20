@@ -132,6 +132,7 @@ import {
   showSavedTheme,
 } from "./start.ts";
 import { openStream } from "./stream.ts";
+import { nextReply, type Streamed, shownReply } from "./streamed.ts";
 import { subagentRows } from "./subagents.ts";
 
 refuseFrame();
@@ -306,6 +307,12 @@ function receive(message: LiveMessage): void {
     // An agent that the server does not list never had a view: keep the
     // message anyway, for the machine's label.
     if (message.agent || !agentMessage) agentMessage = message;
+    // The streamed reply belongs to the turn: after it, the transcript decides.
+    // lessismore: a turn's end that comes before the transcript line of its
+    // last message hides that reply for the moment between. Revisit when the
+    // gap shows in use.
+    if (!working()) streamedReply = null;
+    renderStreamed();
     if (!message.agent) {
       gone = true;
       live?.close();
@@ -321,6 +328,9 @@ function receive(message: LiveMessage): void {
     if (local !== shown) scheduleRender();
     void markRead(pageOpened);
     pageOpened = true;
+  } else if (message.type === "reply") {
+    streamedReply = nextReply(streamedReply, message.reply);
+    scheduleStreamed();
   } else {
     readFailed = true;
     notice(`Could not read the transcript: ${message.error}`, true);
@@ -801,6 +811,9 @@ function render(): void {
   runs = nextRuns;
   if (mountLater) mountEditor();
   editorHadFocus = false;
+  // In the same frame as the entries, so the entry of a streamed reply
+  // takes its place without a moment of both or neither.
+  renderStreamed();
   renderTop();
   updateSelection();
 }
@@ -1460,6 +1473,56 @@ function renderSent(): void {
       return node;
     }),
   );
+}
+
+// ---------------------------------------------------------------------------
+// The reply that the agent's harness writes now, from its runner's stream
+// (streamed.ts). It shows below the entries while a turn runs, until the
+// transcript's entry of its message arrives.
+
+/** The running reply as the stream brought it, or null. */
+let streamedReply: Streamed | null = null;
+/** The text that the streamed reply's node shows, or null for none. */
+let streamedText: string | null = null;
+
+/** Whether the agent's harness runs a turn, also while a request waits. */
+const working = () =>
+  !gone && agentMessage?.agent?.record.runner?.activity === "working";
+
+function renderStreamed(): void {
+  const text =
+    shownReply(streamedReply, working(), entries.values())?.text ?? null;
+  if (text === streamedText) return;
+  streamedText = text;
+  if (text === null) {
+    byId("streamed").replaceChildren();
+    return;
+  }
+  // As a reply entry, so that the entry takes its place without a jump.
+  const node = el("article", "reply");
+  node.append(
+    head(
+      "Reply",
+      null,
+      tag(
+        "writing",
+        "The agent writes this reply now. Its entry takes its place once the transcript holds it.",
+      ),
+    ),
+    html("markdown", markdown.reply(text)),
+  );
+  byId("streamed").replaceChildren(node);
+}
+
+// The stream sends at most ten parts a second. They render once per frame.
+let streamedQueued = false;
+function scheduleStreamed(): void {
+  if (streamedQueued) return;
+  streamedQueued = true;
+  requestAnimationFrame(() => {
+    streamedQueued = false;
+    renderStreamed();
+  });
 }
 
 // ---------------------------------------------------------------------------
