@@ -14,9 +14,11 @@ install:
 dev *args: install
     bun --watch src/main.ts {{ args }}
 
-# Run the unit tests.
+# Run the unit tests. Each write of an agent's record syncs it to disk, which
+# took 5 ms on storm's disk and half the time of src/runner/runner.test.ts. So
+# the tests' temporary files go into the runtime folder, in RAM, if there is one.
 test *args: install
-    bun test {{ args }}
+    TMPDIR="${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}" bun test {{ args }}
 
 # Run the smoke test against fake agents as real units (test/fake-session.ts).
 # It runs without any HERDR_* variable, so nothing in it can reach Robert's session.
