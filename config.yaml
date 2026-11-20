@@ -387,6 +387,7 @@ keys:
     search-prompts: [M-r]
     stage-prompt: [C-M-s]
     pop-staged-prompt: [C-M-p]
+    take-out-queued: [M-↑]
     immediate-send: []
     immediate-send-on: []
     immediate-send-off: []
