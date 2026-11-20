@@ -247,6 +247,18 @@ export const STAGING = [
 ] as const;
 
 /**
+ * Takes the newest prompt of a runner's queue back into the prompt box, as
+ * its Take out button does, so that M-RET can steer it. M-↑ edits the last
+ * queued message in Codex's own screen too. The panel of the overview and
+ * of the conversation page bind it.
+ */
+export const TAKE_OUT = {
+  name: "take-out-queued",
+  label: "Take the newest queued prompt out of the queue, into the prompt box",
+  keys: ["M-↑"],
+} as const;
+
+/**
  * immediate-send, the mode of the prompt box in which RET sends
  * (agent-panel.ts). While it is off, RET starts a new line there, and
  * send's other keys send. The panel of the overview and of the conversation
@@ -941,6 +953,7 @@ export const OVERVIEW = [
       STOP,
       SEARCH_PROMPTS,
       ...STAGING,
+      TAKE_OUT,
       ...IMMEDIATE_SEND,
       { name: "next-agent", label: "Next agent", keys: ["M-n"] },
       { name: "previous-agent", label: "Previous agent", keys: ["M-p"] },
@@ -1134,6 +1147,7 @@ export const CONVERSATION = [
       },
       SEARCH_PROMPTS,
       ...STAGING,
+      TAKE_OUT,
       ...IMMEDIATE_SEND,
       {
         name: "scroll-down",

@@ -530,6 +530,8 @@ export interface AgentPanel {
    * its place on the stack.
    */
   popStagedPrompt(): void;
+  /** Takes the newest prompt of the runner's queue back into the box, as its Take out button does. */
+  takeOutQueued(): void;
   /**
    * What the copilot commands do in the prompt box (COPILOT in keys.ts). A
    * command that needs a suggestion returns PASS when none shows, so its
@@ -2139,6 +2141,11 @@ export function createAgentPanel(options: {
       else if (held.trim())
         echo("Staged the box's text in place of the newest one");
       else echo(`Took back the newest staged prompt. ${left} staged`);
+    },
+    takeOutQueued() {
+      const newest = queue.at(-1);
+      if (!newest) return echo("No queued prompt");
+      void takeOut(newest);
     },
     copilot: text.copilotCommands,
     setHeight(next) {

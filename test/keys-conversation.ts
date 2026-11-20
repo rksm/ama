@@ -449,7 +449,7 @@ test("RET goes to the prompt box, C-c C-c sends, and ESC leaves the box", async 
   expect(await selected()).toEqual([(await blocks())[LAST - 1]]);
 });
 
-test("a prompt queued during a turn leaves its sent mark when Take out or a stop moves it into the box", async () => {
+test("a prompt queued during a turn leaves its sent mark when M-↑ (Take out) or a stop moves it into the box", async () => {
   const box = "#dock textarea";
   const queued = () =>
     js<string[]>(
@@ -476,9 +476,8 @@ test("a prompt queued during a turn leaves its sent mark when Take out or a stop
     );
   }
   expect(await marks()).toEqual(["work 20000", "later one", "later two"]);
-  await js(
-    `[...document.querySelectorAll("#dock ul.queue li")].find((li) => li.textContent.includes("later two")).querySelector("button").click()`,
-  );
+  // M-↑ takes the newest one out, as its Take out button does.
+  await press("M-<up>");
   await waitFor(
     async () => (await queued()).length === 1,
     "the queue without later two",

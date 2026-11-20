@@ -2015,6 +2015,7 @@ const RUN: Run<typeof OVERVIEW> = {
   "search-prompts": () => agentPanel.searchPrompts(),
   "stage-prompt": () => agentPanel.stagePrompt(),
   "pop-staged-prompt": () => agentPanel.popStagedPrompt(),
+  "take-out-queued": () => agentPanel.takeOutQueued(),
   "complete-word": () => agentPanel.completeWord(),
   ...agentPanel.copilot,
   "insert-snippet": () => agentPanel.insertSnippet(),

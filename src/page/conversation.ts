@@ -2652,6 +2652,7 @@ const RUN: Run<typeof CONVERSATION> = {
   "search-prompts": () => agentPanel.searchPrompts(),
   "stage-prompt": () => agentPanel.stagePrompt(),
   "pop-staged-prompt": () => agentPanel.popStagedPrompt(),
+  "take-out-queued": () => agentPanel.takeOutQueued(),
   "complete-word": () => (focusedEditor()?.text ?? agentPanel).completeWord(),
   ...(Object.fromEntries(
     COPILOT.map(({ name }) => [
