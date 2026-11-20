@@ -2584,6 +2584,11 @@ const RUN: Run<typeof CONVERSATION> = {
 
   // A closed or gone agent and a subagent have no panel, so RET does nothing there.
   prompt: () => agentPanel.focus(),
+  // The focus is in the panel, whose prompt keeps its text, as at ESC.
+  "go-to-conversation": () => {
+    if (document.activeElement instanceof HTMLElement)
+      document.activeElement.blur();
+  },
   back: () => goTo(byId<HTMLAnchorElement>("back").href),
   "recently-closed": () => goTo("/closed"),
   // Opening the list loads it again. An open list keeps all keys, so this

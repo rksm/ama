@@ -1083,7 +1083,7 @@ export const CONVERSATION = [
         name: "prompt",
         label:
           "Go to the prompt box, or to the question form while the agent is blocked",
-        keys: ["RET"],
+        keys: ["RET", "s-n"],
       },
       {
         name: "back",
@@ -1173,6 +1173,11 @@ export const CONVERSATION = [
         name: "scroll-up",
         label: "Scroll the conversation one screen up",
         keys: ["PgUp"],
+      },
+      {
+        name: "go-to-conversation",
+        label: "Go to the conversation, and keep the prompt",
+        keys: ["s-p"],
       },
     ],
   },

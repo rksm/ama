@@ -506,7 +506,7 @@ keys:
     copy-block-part: [w b]
     view-block: [C-g]
     show-context: [t c]
-    prompt: [RET]
+    prompt: [RET, s-n]
     back: [q]
     subagents: [s]
     model: [m]
@@ -515,6 +515,7 @@ keys:
     generate-recommended-reply: [C-c C-r]
     scroll-down: [PgDn]
     scroll-up: [PgUp]
+    go-to-conversation: [s-p]
     save-edit: [C-c C-c]
     cancel-edit: [ESC, C-c k, C-c C-k]
   # The Recently closed page at /closed.
