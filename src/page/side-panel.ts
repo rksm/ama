@@ -117,9 +117,16 @@ export function focusMainWindow(): void {
 
 /** Takes the focus from the panel, back to what had it before, if anything. */
 function takeFocusBack(): void {
-  if (mainFocus?.isConnected) mainFocus.focus();
-  else frame?.blur();
+  mainFocus?.focus();
   mainFocus = null;
+  // What had the focus may take it no more, as the field of the palette that
+  // picked the panel's agent. Chrome leaves the focus in the frame on
+  // frame.blur() and on window.focus(), so the flap takes it and lets it go:
+  // then this page has the focus, and nothing in it.
+  if (document.activeElement === frame) {
+    flap?.focus();
+    flap?.blur();
+  }
 }
 
 /**
