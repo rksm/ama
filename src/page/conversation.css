@@ -395,6 +395,8 @@ pre.output.error {
   display: table-row;
   width: auto;
 }
+/* A cell keeps its words whole: with .markdown's overflow-wrap, the table
+   layout would shrink a column to a few letters. A wide table scrolls. */
 .markdown th,
 .markdown td {
   display: table-cell;
@@ -402,6 +404,7 @@ pre.output.error {
   position: static;
   border: 1px solid var(--border);
   padding: 4px 8px;
+  overflow-wrap: normal;
 }
 .markdown th {
   font-size: inherit;
