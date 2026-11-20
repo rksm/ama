@@ -6,8 +6,9 @@
 // reads in the worktree.
 //
 // The worktree goes next to the repo, as <repo>.meta-<id>, on a new branch
-// meta-<id>, by the agent's ID. The agent starts in a new workspace of that
-// name, at the end. The action works for this machine only, since the repo
+// meta-<id>, by the agent's ID. Every meta agent starts in the workspace
+// "ama meta", in a tab named for its branch. The first one makes the
+// workspace, at the end, with the repo as its folder. The action works for this machine only, since the repo
 // and its branch live are here. Nothing removes a worktree yet (LIVE.org,
 // "Open points").
 //
@@ -24,6 +25,9 @@ import { errorResponse } from "./checks.ts";
 import { errorMessage, type MachineClient, type Target } from "./machine.ts";
 import { startAgent } from "./start.ts";
 import type { Store } from "./state.ts";
+
+/** The workspace of every meta agent. */
+const WORKSPACE = "ama meta";
 
 /** Answers a start of a meta agent. The caller has checked the request. */
 export async function startMetaAgent(
@@ -68,13 +72,18 @@ export async function startMetaAgent(
   }
   // Also at a start that is sent again, whose first try may have ended here.
   await allowEnvrc(folder, process.env);
+  const shared = store
+    .state()
+    .targets.find((t) => t.id === here.id)
+    ?.workspaces.find((w) => w.label === WORKSPACE);
   return startAgent(machine, store, {
     id,
     name: "meta",
     profile: profiles.meta,
     cwd: folder,
-    workspace: workspaceId,
-    create: { name: branch },
+    workspace: shared?.id ?? workspaceId,
+    tabLabel: branch,
+    ...(!shared && { create: { name: WORKSPACE, folder: repo } }),
   });
 }
 

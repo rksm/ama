@@ -145,8 +145,8 @@ export async function startAgent(
     cwd: string;
     workspace: string;
     tabLabel?: string;
-    /** A new workspace's name, and the workspace that it goes after. */
-    create?: { name: string; after?: string };
+    /** A new workspace's name, the workspace that it goes after, and its folder, by default the agent's. */
+    create?: { name: string; after?: string; folder?: string };
   },
 ): Promise<Response> {
   const { id, name, profile, cwd, workspace, tabLabel, create } = start;
