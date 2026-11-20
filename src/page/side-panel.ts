@@ -9,6 +9,8 @@
 // (refuseFrame in start.ts lets it run). A closed panel holds no page, so
 // that its agent counts as read only while Robert sees it.
 
+import { watchInput } from "./reload.ts";
+
 const SAVED = "ama-side-panel";
 
 interface SidePanel {
@@ -50,8 +52,8 @@ function save(): void {
 export function startSidePanel(): void {
   if (inSidePanel) return;
   state = readSaved();
-  render(false);
-  window.addEventListener("resize", () => render(false));
+  render();
+  window.addEventListener("resize", render);
   window.addEventListener("message", (e) => {
     if (e.source === frame?.contentWindow && e.data === "close-side-panel")
       setOpen(false);
@@ -62,7 +64,8 @@ export function startSidePanel(): void {
 export function showInSidePanel(url: string, title: string): void {
   state = { width: 560, ...state, url, title, open: true };
   save();
-  render(true);
+  render();
+  focusAfterKey();
 }
 
 /**
@@ -75,10 +78,25 @@ export function toggleSidePanel(): boolean {
     return true;
   }
   if (!state) return false;
-  if (state.open && document.activeElement === frame) setOpen(false);
-  else if (state.open) frame?.focus();
-  else setOpen(true);
+  if (state.open && document.activeElement === frame) {
+    setOpen(false);
+  } else {
+    setOpen(true);
+    focusAfterKey();
+  }
   return true;
+}
+
+/**
+ * Focuses the frame once the key that asked for it is up. A frame that
+ * takes the focus during the keydown gets the key's character, such as the
+ * o of C-x o, in its prompt box.
+ */
+function focusAfterKey(): void {
+  addEventListener("keyup", () => frame?.focus(), {
+    once: true,
+    capture: true,
+  });
 }
 
 /** Asks the page around the panel to close it. */
@@ -102,11 +120,11 @@ function setOpen(open: boolean): void {
   if (!state) return;
   state.open = open;
   save();
-  render(open);
+  render();
 }
 
-/** Makes the flap and the frame match the state, and focuses the frame on request. */
-function render(focus: boolean): void {
+/** Makes the flap and the frame match the state. */
+function render(): void {
   if (!state) return;
   if (!flap) {
     flap = document.createElement("button");
@@ -127,11 +145,14 @@ function render(focus: boolean): void {
   }
   if (!frame) {
     frame = document.createElement("iframe");
+    // The ID lets a reload of the page give the focus back to the panel.
+    frame.id = "side-panel";
     frame.className = "side-panel";
     frame.title = state.title;
     frame.src = state.url;
     // The panel follows a link to another conversation, such as a subagent's.
     frame.addEventListener("load", () => {
+      if (frame?.contentWindow) watchInput(frame.contentWindow);
       const path = frame?.contentWindow?.location.pathname ?? "";
       if (state && isConversation(path)) {
         state.url = path + (frame?.contentWindow?.location.search ?? "");
@@ -140,7 +161,6 @@ function render(focus: boolean): void {
     });
     document.body.append(frame);
   }
-  if (focus) frame.focus();
 }
 
 /** A click opens or closes the panel; a drag of the open panel's flap resizes it. */
@@ -157,7 +177,7 @@ function wireFlap(flap: HTMLButtonElement): void {
       if (!state || Math.abs(e.clientX - down.clientX) < 4) return;
       dragged = true;
       state.width = innerWidth - e.clientX;
-      render(false);
+      render();
     };
     const up = () => {
       flap.removeEventListener("pointermove", move);
@@ -169,7 +189,11 @@ function wireFlap(flap: HTMLButtonElement): void {
     flap.addEventListener("pointercancel", up, { once: true });
   });
   flap.addEventListener("click", () => {
-    if (dragged) dragged = false;
-    else if (state) setOpen(!state.open);
+    if (dragged) {
+      dragged = false;
+    } else if (state) {
+      setOpen(!state.open);
+      if (state.open) frame?.focus();
+    }
   });
 }

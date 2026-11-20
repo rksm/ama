@@ -21,7 +21,9 @@
 import type { PageCode } from "../server/page-streams.ts";
 
 const VERSION = 1;
-const SNAPSHOT = "ama-reload";
+/** The page and the side panel's page in it share the tab's sessionStorage, so each has its own snapshot. */
+const SNAPSHOT =
+  window.top === window.self ? "ama-reload" : "ama-reload-side-panel";
 /**
  * How long a page waits without a key, a click, or input before it reloads.
  * Long enough for a pause between words, short enough that new code shows
@@ -105,15 +107,23 @@ function swapStylesheet(code: PageCode): void {
 // The pause
 
 let lastInput = performance.now();
-for (const type of ["keydown", "pointerdown", "input"]) {
-  addEventListener(
-    type,
-    () => {
-      lastInput = performance.now();
-    },
-    { capture: true, passive: true },
-  );
+
+/**
+ * Counts the keys, clicks, and input in a window as the page's own, also
+ * those in the side panel's frame: its reload would end the panel's page.
+ */
+export function watchInput(target: Window): void {
+  for (const type of ["keydown", "pointerdown", "input"]) {
+    target.addEventListener(
+      type,
+      () => {
+        lastInput = performance.now();
+      },
+      { capture: true, passive: true },
+    );
+  }
 }
+watchInput(window);
 /** The sends and restores that run: the page does not reload meanwhile. */
 let holds = 0;
 let reloading = false;
@@ -258,7 +268,8 @@ function focusPlace(): FocusPlace | null {
 /** Puts the focus and the cursor back where the last reload found them. */
 export function restoreFocus(): void {
   const place = savedPart<FocusPlace | null>("focus");
-  if (!place) return;
+  // The side panel's page takes no focus from the page around it.
+  if (!place || (window.top !== window.self && !document.hasFocus())) return;
   const anchor = document.getElementById(place.id);
   const target =
     place.index < 0 ? anchor : anchor?.querySelectorAll(place.tag)[place.index];
