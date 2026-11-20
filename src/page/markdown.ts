@@ -138,14 +138,16 @@ export function links(text: string): Link[] {
  * The paths that a prompt or a reply may name, in order, for o: the address
  * of each link that is not a web link, such as Codex's links to local files,
  * and each code span and each word of the text that may be a path: without
- * spaces, no URL, and with a "/" or a dot before a letter, as in WIP.org.
- * Most name no file: the server keeps those that name one on the agent's
- * machine (src/conversation/files.ts).
+ * spaces, no URL but a file URL, and with a "/" or a dot before a letter, as
+ * in WIP.org. Most name no file: the server keeps those that name one on the
+ * agent's machine (src/conversation/files.ts), and drops a file URL's file://.
  */
 export function paths(text: string): string[] {
   const found: string[] = [];
-  const mayBePath = (word: string) =>
-    !/\s|:\/\//.test(word) && /\/|\.[A-Za-z]/.test(word);
+  const mayBePath = (word: string) => {
+    const path = word.replace(/^file:\/\//, "");
+    return !/\s|:\/\//.test(path) && /\/|\.[A-Za-z]/.test(path);
+  };
   for (const block of replies.parse(text, {})) {
     let inLink = false;
     for (const token of block.children ?? []) {
