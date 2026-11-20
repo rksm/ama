@@ -509,7 +509,7 @@ test("? opens the help, and ESC closes it", async () => {
   expect(await isOpen("help")).toBe(false);
 });
 
-test("the side panel docks a conversation page, C-x w s opens and focuses it and closes it from inside, s-f and s-b move the focus, and q there closes it", async () => {
+test("the side panel docks a conversation page, C-x w s opens and focuses it and closes it from inside, s-f and s-b move the focus, q there closes it, and C-x w a picks its agent", async () => {
   await select(agentKey(pane.idle));
   await press("M-x");
   await type("side panel idle");
@@ -582,6 +582,26 @@ test("the side panel docks a conversation page, C-x w s opens and focuses it and
   );
   await js(`document.querySelector(".side-flap").click()`);
   await framed();
+
+  // C-x w a lists every agent, also inside the panel, and the panel shows
+  // the picked one.
+  const shows = (agent: string) =>
+    until(
+      `${frame}?.contentWindow.location.pathname === "/agents/local/${agent}" && document.querySelector(".side-flap").textContent.includes("${agent}")`,
+    );
+  await press("C-x w a");
+  await until(`${inner}.getElementById("palette").open`);
+  await type(pane.other);
+  await press("RET");
+  await shows(pane.other);
+  // From the page around the panel, the frame loads the picked agent's page.
+  await press("s-b");
+  await press("C-x w a");
+  await until(`document.getElementById("palette").open`);
+  await type(pane.idle);
+  await press("RET");
+  await shows(pane.idle);
+  await until(`document.activeElement === ${frame}`);
 });
 
 test("C-x n s narrows to the selected row's workspace, C-x n w widens, and reset-filters resets every filter", async () => {

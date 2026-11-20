@@ -176,6 +176,11 @@ export const EVERYWHERE = {
       keys: ["C-x w s"],
     },
     {
+      name: "side-panel-agent",
+      label: "Pick the agent that the side panel shows, from all agents",
+      keys: ["C-x w a"],
+    },
+    {
       name: "focus-side-panel",
       label: "Focus the side panel, and open it when it is closed",
       keys: ["s-f"],

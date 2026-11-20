@@ -1,6 +1,7 @@
 // The side panel: one agent's conversation page, docked at the right of
 // every page of the dashboard, such as a meta agent's while Robert looks at
-// the app that it changes. The overview's palette picks the agent. The flap
+// the app that it changes. side-panel-agent picks the agent from all agents,
+// and the overview's palette offers the selected one. The flap
 // at the panel's edge opens and closes it on a click and resizes it on a
 // drag, and the command side-panel opens and focuses it, or closes it from
 // inside. focus-side-panel and focus-main-window move the focus between the
@@ -11,6 +12,8 @@
 // (refuseFrame in start.ts lets it run). A closed panel holds no page, so
 // that its agent counts as read only while Robert sees it.
 
+import { type AgentsJson, ALL_STATUSES, STATUS } from "../view/view.ts";
+import { openPalette } from "./palette.ts";
 import { watchInput } from "./reload.ts";
 
 const SAVED = "ama-side-panel";
@@ -66,6 +69,11 @@ export function startSidePanel(): void {
     if (e.source !== frame?.contentWindow) return;
     if (e.data === "close-side-panel") setOpen(false);
     else if (e.data === "focus-main-window") takeFocusBack();
+    else if (typeof e.data?.title === "string" && state) {
+      state.title = e.data.title;
+      save();
+      render();
+    }
   });
   document.addEventListener("focusout", (e) => {
     if (e.relatedTarget === frame && e.target instanceof HTMLElement)
@@ -75,10 +83,50 @@ export function startSidePanel(): void {
 
 /** Opens an agent's conversation page in the panel, and focuses it. */
 export function showInSidePanel(url: string, title: string): void {
+  if (inSidePanel) {
+    // The panel's page goes there itself, and keeps the focus. The page
+    // around it notes the new page's address when it loads.
+    window.parent.postMessage({ title }, location.origin);
+    location.assign(url);
+    return;
+  }
+  if (state?.url !== url) {
+    frame?.remove();
+    frame = null;
+  }
   state = { width: 560, ...state, url, title, open: true };
   save();
   render();
   focusAfterKey();
+}
+
+/**
+ * The command side-panel-agent: lists every agent in the palette, and shows
+ * the picked one in the panel. Returns why it lists none.
+ */
+export async function pickSidePanelAgent(): Promise<string | null> {
+  const all = new URLSearchParams({
+    status: ALL_STATUSES.join(","),
+    stale: "show",
+  });
+  const res = await fetch(`/api/agents?${all}`);
+  if (!res.ok) return `Could not list the agents: ${await res.text()}`;
+  const { groups } = (await res.json()) as AgentsJson;
+  const agents = groups.flatMap((group) => group.agents);
+  if (!agents.length) return "No agents";
+  const entries = agents.map((agent) => {
+    const title = `${agent.workspaceLabel} · ${agent.tabLabel || agent.pane}`;
+    const url = `/agents/${encodeURIComponent(agent.machine)}/${encodeURIComponent(agent.pane)}`;
+    return {
+      label: title,
+      detail: [STATUS[agent.status].label, agent.machine, agent.work]
+        .filter(Boolean)
+        .join(" · "),
+      run: () => showInSidePanel(url, title),
+    };
+  });
+  openPalette(entries, "Show an agent in the side panel");
+  return null;
 }
 
 /**
@@ -190,7 +238,6 @@ function render(): void {
     // The ID lets a reload of the page give the focus back to the panel.
     frame.id = "side-panel";
     frame.className = "side-panel";
-    frame.title = state.title;
     frame.src = state.url;
     // The panel follows a link to another conversation, such as a subagent's.
     frame.addEventListener("load", () => {
@@ -203,6 +250,7 @@ function render(): void {
     });
     document.body.append(frame);
   }
+  frame.title = state.title;
 }
 
 /** A click opens or closes the panel; a drag of the open panel's flap resizes it. */

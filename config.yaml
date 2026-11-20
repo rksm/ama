@@ -376,6 +376,7 @@ keys:
     new-tab: [s-t]
     close-window: [C-x k]
     side-panel: [C-x w s]
+    side-panel-agent: [C-x w a]
     focus-side-panel: [s-f]
     focus-main-window: [s-b]
     rename-tab: []

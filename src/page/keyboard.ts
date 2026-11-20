@@ -52,6 +52,7 @@ import {
 import {
   focusMainWindow,
   focusSidePanel,
+  pickSidePanelAgent,
   startSidePanel,
   toggleSidePanel,
 } from "./side-panel.ts";
@@ -1938,6 +1939,10 @@ export function startKeys<T extends Table>(page: KeyPage<T>): void {
     "rename-tab": renameTab,
     "side-panel": () => {
       if (!toggleSidePanel()) echoNoSidePanel();
+    },
+    "side-panel-agent": async () => {
+      const problem = await pickSidePanelAgent();
+      if (problem) echo(problem);
     },
     "focus-side-panel": () => {
       if (!focusSidePanel()) echoNoSidePanel();

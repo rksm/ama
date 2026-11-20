@@ -178,6 +178,7 @@ describe("configured keys", () => {
       '"C-x" (refresh) starts "C-x n w" (widen)',
       '"C-x" (refresh) starts "C-x k" (close-window)',
       '"C-x" (refresh) starts "C-x w s" (side-panel)',
+      '"C-x" (refresh) starts "C-x w a" (side-panel-agent)',
     ]);
   });
 
