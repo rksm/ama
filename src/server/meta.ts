@@ -10,11 +10,16 @@
 // name, at the end. The action works for this machine only, since the repo
 // and its branch live are here. Nothing removes a worktree yet (LIVE.org,
 // "Open points").
+//
+// direnv has not allowed a new worktree's .envrc, and a start refuses such a
+// folder (src/runner/environment.ts). The .envrc is the one of the code that
+// already runs live as Robert, so the action allows it.
 
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { LiveError, liveHead } from "../live/apply.ts";
-import { git } from "../live/code.ts";
-import { isName } from "../runner/paths.ts";
+import { git, tryRun } from "../live/code.ts";
+import { type Env, isName } from "../runner/paths.ts";
 import { errorResponse } from "./checks.ts";
 import { errorMessage, type MachineClient, type Target } from "./machine.ts";
 import { startAgent } from "./start.ts";
@@ -61,6 +66,8 @@ export async function startMetaAgent(
       return errorResponse(status, `${repo}: ${errorMessage(err)}`);
     }
   }
+  // Also at a start that is sent again, whose first try may have ended here.
+  await allowEnvrc(folder, process.env);
   return startAgent(machine, store, {
     id,
     name: "meta",
@@ -69,4 +76,14 @@ export async function startMetaAgent(
     workspace: workspaceId,
     create: { name: branch },
   });
+}
+
+/**
+ * Lets direnv load the folder's .envrc, when it has one. A failure shows in
+ * the start, which names the file that is not allowed.
+ */
+export async function allowEnvrc(folder: string, env: Env): Promise<void> {
+  if (!existsSync(join(folder, ".envrc"))) return;
+  const direnv = Bun.which("direnv", { PATH: env.PATH ?? "" });
+  if (direnv) await tryRun([direnv, "allow"], folder, env);
 }
