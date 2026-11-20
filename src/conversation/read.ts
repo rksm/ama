@@ -909,7 +909,8 @@ ${tail} | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
 /**
  * Follows the transcript from byte `from`, a line start. Calls `onEntries`
  * with the clipped entries of each batch of new complete lines and the byte
- * offset after them.
+ * offset after them. A newer transcript file ends the follower, which looks
+ * for one every `lookEvery` seconds, shorter only in the tests.
  */
 export function follow(
   agent: Agent,
@@ -917,6 +918,7 @@ export function follow(
   from: number,
   onEntries: (entries: Entry[], end: number) => void,
   chain?: readonly string[],
+  lookEvery = 3,
 ): Follower {
   if (!isOffset(from)) throw new Error(`not a byte offset: ${from}`);
   const controller = new AbortController();
@@ -953,7 +955,7 @@ while kill -0 "$tail_pid" 2>/dev/null; do
   kill -0 "$PPID" 2>/dev/null || exit 0
   ${transcript(agent)?.find}
   [ "$f" = "$followed" ] || exit 4
-  sleep 3 & sleep_pid=$!
+  sleep ${lookEvery} & sleep_pid=$!
   wait "$sleep_pid"
   sleep_pid=''
 done
