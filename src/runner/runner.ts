@@ -97,6 +97,12 @@ const REPLY_MS = 100;
 const MAX_REPLY = 1_000_000;
 
 /**
+ * The most bytes that a stream's client may leave unread. A client that
+ * reads slower loses its stream, so that it cannot grow the logic's memory.
+ */
+const MAX_UNREAD = 8_000_000;
+
+/**
  * How long the runner waits for the harness to stop or to end a turn, so that
  * a harness that hangs cannot hold the requests behind it, a close too.
  */
@@ -286,9 +292,10 @@ export async function startRunner(
   /**
    * The reply that the harness writes now, which the request stream sends
    * to the conversation pages. Only here: the transcript records the reply,
-   * and a new logic starts without it.
+   * and a new logic starts without it. `done` once a tool call started
+   * after it, which ends its message.
    */
-  let reply: { id: string; text: string } | null = null;
+  let reply: { id: string; text: string; done: boolean } | null = null;
   /** The connections of the request stream, each with what it has of the reply. */
   const streams = new Map<Socket, { id: string; length: number } | null>();
   /** The next send of the reply to the streams, or null. */
@@ -392,28 +399,39 @@ export async function startRunner(
 
   /**
    * Keeps the connection of a stream, and sends it the answer and the reply
-   * as it is. A stream ends when the logic leaves, or when its client ends
-   * its side.
+   * as it is. A reply whose message ended goes to no new stream: the
+   * transcript holds it, also where its line lies beyond the newest entries
+   * that a page loads. Such a stream counts as having it. A stream ends when
+   * the logic leaves, when its client ends its side, and when its client
+   * reads too slowly.
    */
   function follow(conn: Socket, answer: Answer): void {
+    // Its client connects again, and the next logic answers.
     if (closing || reloading) {
-      conn.end(`${JSON.stringify(refuse("closed", "the logic leaves"))}\n`);
+      conn.destroy();
       return;
     }
     conn.write(`${JSON.stringify(answer)}\n`);
-    streams.set(conn, null);
+    // A client that ended its side while the request waited for its turn,
+    // as `ama agent call` does, gets only the answer.
+    if (conn.readableEnded || conn.destroyed) {
+      conn.end();
+      return;
+    }
     conn.on("end", () => conn.end());
     conn.on("close", () => streams.delete(conn));
-    const line: ReplyLine = { reply: replyPart(reply, null) ?? null };
-    sendReply(conn, line);
+    sendReply(conn, replyPart(reply?.done ? null : reply, null) ?? null);
   }
 
-  function sendReply(conn: Socket, line: ReplyLine): void {
+  /** Sends a stream a part of the reply, and notes that it has all of it. */
+  function sendReply(conn: Socket, part: ReplyPart | null): void {
+    if (conn.writableLength > MAX_UNREAD) {
+      conn.destroy();
+      return;
+    }
+    const line: ReplyLine = { reply: part };
     conn.write(`${JSON.stringify(line)}\n`);
-    streams.set(
-      conn,
-      reply && line.reply ? { id: reply.id, length: reply.text.length } : null,
-    );
+    streams.set(conn, reply && { id: reply.id, length: reply.text.length });
   }
 
   /** Sends each stream what it lacks of the reply, at most every REPLY_MS. */
@@ -423,13 +441,14 @@ export async function startRunner(
       replyTimer = null;
       for (const [conn, had] of streams) {
         const part = replyPart(reply, had);
-        if (part !== undefined) sendReply(conn, { reply: part });
+        if (part !== undefined) sendReply(conn, part);
       }
     }, REPLY_MS);
   }
 
+  /** Ends each stream, also one whose client does not answer. */
   function endStreams(): void {
-    for (const conn of streams.keys()) conn.end();
+    for (const conn of streams.keys()) conn.destroy();
     streams.clear();
   }
 
@@ -438,8 +457,10 @@ export async function startRunner(
     switch (event.type) {
       case "text":
         if (record.activity !== "working") return;
-        if (reply?.id !== event.id) reply = { id: event.id, text: "" };
-        if (reply.text.length < MAX_REPLY) reply.text += event.text;
+        if (reply?.id !== event.id) {
+          reply = { id: event.id, text: "", done: false };
+        }
+        reply.text += event.text.slice(0, MAX_REPLY - reply.text.length);
         replyChanged();
         return;
       case "activity":
@@ -476,6 +497,8 @@ export async function startRunner(
       }
       case "call-start":
         calls.push(event.call);
+        // The reply's message ended before the call (follow).
+        if (reply) reply.done = true;
         return;
       case "call-end": {
         const i = calls.findIndex((c) => c.harnessId === event.harnessId);

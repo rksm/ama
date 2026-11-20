@@ -257,6 +257,8 @@ function receive(message: LiveMessage): void {
     if (session !== undefined && message.session !== session) {
       notice("A new session started. The page shows it from here on.");
       local = null;
+      // The old session's reply would lose the entry that hides it.
+      streamedReply = null;
       // The page starts over, and so do the prompts it sent and the list of
       // subagents. Closing the list first gives the focus back.
       sent = [];
@@ -307,12 +309,6 @@ function receive(message: LiveMessage): void {
     // An agent that the server does not list never had a view: keep the
     // message anyway, for the machine's label.
     if (message.agent || !agentMessage) agentMessage = message;
-    // The streamed reply belongs to the turn: after it, the transcript decides.
-    // lessismore: a turn's end that comes before the transcript line of its
-    // last message hides that reply for the moment between. Revisit when the
-    // gap shows in use.
-    if (!working()) streamedReply = null;
-    renderStreamed();
     if (!message.agent) {
       gone = true;
       live?.close();
@@ -320,6 +316,13 @@ function receive(message: LiveMessage): void {
       renderTop();
       leaveWhenClosed();
     }
+    // The streamed reply belongs to the turn: after it, and after the agent
+    // went, as after a death, the transcript decides.
+    // lessismore: a turn's end that comes before the transcript line of its
+    // last message hides that reply for the moment between. Revisit when the
+    // gap shows in use.
+    if (!working()) streamedReply = null;
+    renderStreamed();
     renderHeader();
     renderTasks();
     renderPanel();
@@ -331,7 +334,7 @@ function receive(message: LiveMessage): void {
   } else if (message.type === "reply") {
     streamedReply = nextReply(streamedReply, message.reply);
     scheduleStreamed();
-  } else {
+  } else if (message.type === "error") {
     readFailed = true;
     notice(`Could not read the transcript: ${message.error}`, true);
   }
@@ -1498,19 +1501,13 @@ function renderStreamed(): void {
     byId("streamed").replaceChildren();
     return;
   }
-  // As a reply entry, so that the entry takes its place without a jump.
+  // As a reply entry, so that the entry takes its place without a jump. It
+  // may turn out a progress note, so it claims no "Reply" yet.
   const node = el("article", "reply");
-  node.append(
-    head(
-      "Reply",
-      null,
-      tag(
-        "writing",
-        "The agent writes this reply now. Its entry takes its place once the transcript holds it.",
-      ),
-    ),
-    html("markdown", markdown.reply(text)),
-  );
+  const top = head("Writing", null);
+  top.title =
+    "The agent writes this now. Its entry takes its place once the transcript holds it.";
+  node.append(top, html("markdown", markdown.reply(text)));
   byId("streamed").replaceChildren(node);
 }
 

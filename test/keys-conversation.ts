@@ -535,17 +535,23 @@ test("the reply shows while the agent writes it, and its transcript entry takes 
       async () => (await streamed()).includes("Alpha beta"),
       "the reply while it grows",
     );
-    expect(await text("#streamed .head")).toContain("writing");
+    // It may turn out a progress note, so it claims no "Reply" yet.
+    expect(await text("#streamed .head")).toBe("Writing");
     await waitFor(
       async () => (await streamed()).includes(words),
       "the whole reply",
     );
+    // Robert reads further up, so the page does not follow the bottom.
+    await js("document.documentElement.scrollTop -= 100");
     await nextFrames();
-    const fromBottom = () =>
-      js<number>(
-        "document.documentElement.scrollHeight - document.documentElement.scrollTop",
-      );
-    const before = await fromBottom();
+    /** Where the reply's block lies, and how the page scrolls. */
+    const place = (block: string) =>
+      js<number[]>(`(() => {
+        const { top, height } = ${block}.getBoundingClientRect();
+        const root = document.documentElement;
+        return [top, height, root.scrollTop, root.scrollHeight];
+      })()`);
+    const before = await place(`document.querySelector("#streamed article")`);
     // Claude writes the message's line with its ID.
     appendFileSync(
       transcript,
@@ -564,7 +570,11 @@ test("the reply shows while the agent writes it, and its transcript entry takes 
       "the entry in the reply's place",
     );
     await nextFrames();
-    expect(await fromBottom()).toBe(before);
+    expect(
+      await place(
+        `[...document.querySelectorAll("#entries article.reply")].at(-1)`,
+      ),
+    ).toEqual(before);
     const copies = await js<number[]>("window.copies");
     expect(copies).toContain(1);
     expect(copies.slice(copies.indexOf(1))).toEqual(
@@ -587,6 +597,28 @@ test("a stop drops the reply that the transcript does not hold", async () => {
   await session.reportAgent(pane, "claude", "idle");
   await waitFor(async () => (await streamed()) === "", "no reply after a stop");
   expect(await text("#entries")).not.toContain("Never finished");
+});
+
+test("an agent that closes in the middle of a reply leaves no reply behind", async () => {
+  // An agent of its own, since the close ends it.
+  const closing = await session.agent("streamer", workspace, {
+    folder: "/tmp",
+  });
+  await waitFor(async () => {
+    const res = await fetch(new URL("api/agents", base));
+    const view = (await res.json()) as AgentsJson;
+    return view.groups.some((g) => g.agents.some((a) => a.pane === closing));
+  }, "the agent on the list");
+  await load(new URL(`agents/local/${closing}`, base).href);
+  await session.prompt(closing, "say s3 5000 Cut off in the middle of it");
+  const streamed = async () => (await text("#streamed")) ?? "";
+  await waitFor(
+    async () => (await streamed()).includes("Cut off"),
+    "the reply while it grows",
+  );
+  // As a death, a close by another dashboard takes the agent off the list.
+  await session.ama(["agent", "close", closing]);
+  await waitFor(async () => (await streamed()) === "", "no reply");
 });
 
 test("a question that comes while Robert types in the prompt box takes the focus", async () => {

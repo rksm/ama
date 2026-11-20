@@ -308,21 +308,18 @@ const AGENT_COMMANDS: Record<string, Command> = {
       if (!open) return 0;
       // The client keeps its side open: its end would end the stream.
       conn.write(`${JSON.stringify({ type: "stream" })}\n`);
-      let answered = false;
+      let answer: RunnerAnswer | null = null;
       try {
         for await (const line of lines(conn)) {
-          if (answered) {
-            console.log(line);
-            continue;
-          }
-          const answer: RunnerAnswer = JSON.parse(line);
-          if (!answer.ok) throw new Error(String(answer.message));
-          answered = true;
+          if (answer) console.log(line);
+          else answer = JSON.parse(line) as RunnerAnswer;
+          if (!answer.ok) break;
         }
-      } catch (err) {
-        if (stopped) return 0;
-        throw err;
+      } catch {
+        // A broken connection, as when the holder exits: connect again.
       }
+      // An older logic has no stream.
+      if (answer?.ok === false) throw new Error(String(answer.message));
       // Without a pause, a logic that ends each stream at once would spin.
       await Bun.sleep(200);
     }

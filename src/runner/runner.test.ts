@@ -1203,6 +1203,33 @@ test("a stream follows the running reply, and ends it with the turn", async () =
   late.close();
 });
 
+test("a reply whose message ended goes to no new stream, and an open one keeps it", async () => {
+  const { agent } = await idleAgent();
+  const open = openStream(agent);
+  await open.until((line) => "reply" in line);
+  // A tool call after the reply ends its message.
+  await call(agent, { type: "prompt", text: "say m1 200 one two; work 800" });
+  await until(agent, (r) => r.activity === "working");
+  await open.until((line) => line.reply?.text.endsWith("two") ?? false);
+  for (let i = 0; i < 100; i++) {
+    const log = await readFile(join(agent.dir, "runner.log"), "utf8");
+    if (log.includes("fake: call fake-2 starts")) break;
+    await Bun.sleep(10);
+  }
+  // Its transcript line may lie beyond a new page's newest entries.
+  const late = openStream(agent);
+  const lines = await late.until((line) => "reply" in line);
+  expect(lines.at(-1)).toEqual({ reply: null });
+  await until(agent, (r) => r.activity === "idle");
+  await open.until((line) => line.reply === null);
+  // It never got the reply, only that none runs.
+  expect(late.lines.every((line) => (line as ReplyLine).reply === null)).toBe(
+    true,
+  );
+  open.close();
+  late.close();
+});
+
 /**
  * Leaves the agent to a new logic on the same holder, as the holder does
  * after a reload, and returns it with the link that it got.
