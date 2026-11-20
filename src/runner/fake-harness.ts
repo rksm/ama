@@ -20,6 +20,9 @@
 //   exit <code> [<command>]
 //                      ends the process with the code, or by a signal such
 //                      as KILL; with a command, while a tool call of it runs
+//   say <id> <ms> <text>
+//                      writes a reply as the message <id>, word by word, over
+//                      that long, as a real harness streams its reply
 //
 // Other text does nothing, so a plain prompt ends its turn at once. The
 // program ends when its stdin closes.
@@ -97,6 +100,14 @@ async function runStep(words: string[], stop: AbortSignal): Promise<void> {
     ]);
     waiting.delete(id);
     send({ type: "gone", id });
+  } else if (verb === "say") {
+    const said = words.slice(3);
+    send({ type: "message-start", id: arg });
+    for (const [i, word] of said.entries()) {
+      if (stop.aborted) break;
+      send({ type: "text", id: arg, text: i === 0 ? word : ` ${word}` });
+      await wait(Number(ms) / said.length, stop);
+    }
   } else if (verb === "exit") {
     const command = words.slice(2).join(" ");
     if (command) {

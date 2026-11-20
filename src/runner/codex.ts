@@ -105,6 +105,12 @@ export async function startCodex(
   /** The plan of the running turn, which asks for its approval at the end. */
   let plan: { id: string; text: string } | null = null;
   /**
+   * The reply item that Codex writes now, whose start this logic saw, so
+   * that its deltas count. Only a paginated rollout names a reply's item,
+   * and an async question shows as a question, not as a reply.
+   */
+  let writing: string | null = null;
+  /**
    * The open requests by their harness ID, each with the way to answer it.
    * A request that came from an item, not from a server request, ends with
    * the next prompt that is no answer to it.
@@ -191,6 +197,13 @@ export async function startCodex(
       case "item/started": {
         const item = params.item;
         if (item.type === "fileChange") fileChanges.set(item.id, item.changes);
+        if (
+          item.type === "agentMessage" &&
+          item.delivery !== "async" &&
+          paginated
+        ) {
+          writing = item.id;
+        }
         const call = toolCall(item);
         if (call) onEvent({ type: "call-start", call });
         return;
@@ -205,6 +218,11 @@ export async function startCodex(
         if (toolCall(item)) onEvent({ type: "call-end", harnessId: item.id });
         return;
       }
+      case "item/agentMessage/delta":
+        if (writing !== null && params.itemId === writing) {
+          onEvent({ type: "text", id: writing, text: params.delta });
+        }
+        return;
       case "serverRequest/resolved":
         gone(String(params.requestId));
         return;

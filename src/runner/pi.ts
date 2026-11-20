@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { piMessageId } from "../conversation/pi.ts";
 import type { Answer } from "../conversation/question.ts";
 import type {
   Adapter,
@@ -73,6 +74,8 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
   let exited = false;
   /** Between agent_start and agent_settled. */
   let running = false;
+  /** The assistant message that Pi writes now, whose start this logic saw. */
+  let writing: string | null = null;
   let thinking = options.effort;
   /** The dialogs that wait for an answer, by Pi's ID. */
   const dialogs = new Map<
@@ -274,6 +277,20 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
       case "agent_start":
         running = true;
         return onEvent({ type: "activity", activity: "working" });
+      // The reply while Pi writes it. A text delta counts only in a message
+      // whose start this logic saw.
+      case "message_start": {
+        const m = line.message as Line | undefined;
+        writing = m?.role === "assistant" ? piMessageId(m) : null;
+        return;
+      }
+      case "message_update": {
+        const delta = line.assistantMessageEvent as Line | undefined;
+        if (delta?.type === "text_delta" && writing !== null) {
+          onEvent({ type: "text", id: writing, text: String(delta.delta) });
+        }
+        return;
+      }
       // agent_end can be followed by retries, steers, and follow-ups.
       case "agent_settled":
         running = false;

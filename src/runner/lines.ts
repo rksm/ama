@@ -2,7 +2,7 @@
 // tests. It splits on LF only, as Pi's framing asks, since a JSON string may
 // hold U+2028, and drops a CR before the LF.
 
-export async function* lines(stream: ReadableStream<Uint8Array>) {
+export async function* lines(stream: AsyncIterable<Uint8Array>) {
   const decoder = new TextDecoder();
   let text = "";
   for await (const chunk of stream) {

@@ -463,6 +463,13 @@ test("the questionnaire asks one question at a time", async () => {
       .filter((l) => l.type === "extension_ui_response")
       .map((l) => l.value),
   ).toEqual(["Type something.", "mango", "2. large (A large size)"]);
+  // The reply after the questions streamed under its message's time, which
+  // the session file names too. The prompt, the call, and its result did not.
+  const texts = pi.events.flatMap((e) => (e.type === "text" ? [e] : []));
+  expect(new Set(texts.map((e) => e.id))).toEqual(new Set(["1795012774738"]));
+  expect(texts.map((e) => e.text).join("")).toBe(
+    "Q1: user wrote: mango\nQ2: user selected: 2. large",
+  );
   await pi.adapter.stop();
 });
 
