@@ -1413,9 +1413,17 @@ function renderPanel(): void {
   document.body.toggleAttribute("data-rewind", canRewind());
   if (status !== null && focusPanel) {
     focusPanel = false;
-    agentPanel.focus();
+    // In the side panel only while it has the focus: else the prompt box
+    // would take the keys from the page around the panel.
+    if (!inSidePanel || document.hasFocus()) agentPanel.focus();
   }
 }
+
+// The side panel takes the focus later: its prompt box gets it, as at a load.
+window.addEventListener("focus", () => {
+  if (inSidePanel && document.activeElement === document.body)
+    agentPanel.focus();
+});
 
 /**
  * Takes away the sent prompts that entries from the live stream record.

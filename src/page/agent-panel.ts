@@ -1140,6 +1140,8 @@ export function createAgentPanel(options: {
   let pageEntries: readonly Entry[] = [];
   /** The load of that page. Another agent's ends it, so stepping with M-n leaves no reads behind. */
   let pageLoad = new AbortController();
+  /** While the box takes a draft that another page stored, which it does not store again. */
+  let fromOtherPage = false;
   const text = createTextEditor({
     parent: part("div.prompt-editor"),
     label: "Prompt",
@@ -1147,7 +1149,7 @@ export function createAgentPanel(options: {
     padding: paddingFor(false),
     // Also learns of OverType's own edits, such as a continued list.
     onChange: (value) => {
-      if (agent) saveDraft(agentKey(), value);
+      if (agent && !fromOtherPage) saveDraft(agentKey(), value);
       // Only a Send of the unchanged box tries the lost send again.
       if (agent && retries.get(agentKey())?.typed !== value)
         retries.delete(agentKey());
@@ -1187,8 +1189,14 @@ export function createAgentPanel(options: {
   // event never reaches the tab that wrote the draft. The images follow
   // likewise.
   window.addEventListener("storage", (e) => {
-    if (agent && e.key === draftItem(agentKey()))
+    // The other page stored the draft already. Storing it again here would
+    // put back an older text while typing goes on there, since its changes
+    // come one by one: the other page then took that older text.
+    if (agent && e.key === draftItem(agentKey())) {
+      fromOtherPage = true;
       editor.setValue(e.newValue ?? "");
+      fromOtherPage = false;
+    }
     if (agent && e.key === stagedItem(agentKey())) showStaged();
     if (e.key === IMMEDIATE_SEND_MODE) showImmediateSend();
   });
