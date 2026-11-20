@@ -568,12 +568,15 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
     });
   }
 
-  /** Resolves at the running turn's end, or after 2 s. */
+  /**
+   * Resolves at the running turn's end, at the app-server's end, which ends
+   * no turn, or after 2 s.
+   */
   function nextTurnEnd(): Promise<unknown> {
     const end = new Promise<void>((resolve) => {
       turnEnded = resolve;
     });
-    return Promise.race([end, Bun.sleep(2000)]);
+    return Promise.race([end, child.exited, Bun.sleep(2000)]);
   }
 
   // The exit comes after the last line, so that no event follows it.
