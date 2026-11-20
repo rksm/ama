@@ -84,9 +84,11 @@ export const USAGE = `Usage:
       command, args, and env. With --json, the options come from stdin as
       one JSON object, keyed as the flags, and its profile can be such a
       profile.
-      An agent that starts another can leave out --profile and --folder,
-      which then are its own, and for a worker of its own harness --model
-      and --effort, which then are its own too.
+      An agent that starts another can leave out --folder, which then is
+      its own, and --profile: the worker then runs as the agent does, with
+      its profile and permission mode. Such a worker also gets the agent's
+      model and effort, unless the start names a model, which comes with its
+      own effort, or a conversation.
       The workspace defaults to $AMA_WORKSPACE and the parent to $AMA_AGENT,
       which an agent's runner sets. CONVERSATION is the conversation's ID, or
       the path of a Pi session file.
@@ -656,21 +658,22 @@ async function startParams(
     throw new UsageError("give --continue or --fork, not both");
   }
   // An agent that starts another passes itself on, without an argument: as
-  // the parent, and for what the start leaves out.
+  // the parent, and for what the start leaves out. Without a profile, the
+  // worker runs as the caller does: with the profile and the permission mode
+  // of the caller's record, and with its model. A named model comes without
+  // the caller's effort, which that model may not know, and a conversation
+  // keeps the model that it has.
   const parent = values.parent || env.AMA_AGENT || null;
-  const caller = parent
-    ? await readRecord(agentDir(paths, parent)).catch(() => null)
-    : null;
-  const profileOf = profileValue ?? caller?.profile.name;
-  if (!profileOf) throw new UsageError("start needs --profile");
+  const caller = parent ? await readRecord(agentDir(paths, parent)) : null;
+  const twin = profileValue ? null : caller;
+  if (!profileValue && !twin) throw new UsageError("start needs --profile");
   const folderOf = values.folder ?? caller?.cwd;
   if (!folderOf) throw new UsageError("start needs --folder");
-  const { harness, profile, permissionMode } = await readProfile(
-    profileOf,
-    env,
-  );
-  // Another harness knows neither the caller's model nor its effort.
-  const own = caller?.harness === harness ? caller : null;
+  const { harness, profile, permissionMode } = twin
+    ? twin
+    : await readProfile(profileValue, env);
+  const from = values.continue ?? values.fork;
+  const own = twin && from === undefined && values.model === undefined;
   const cwd = resolve(folderOf);
   await checkFolder(cwd);
   const workspaceId = values.workspace || env.AMA_WORKSPACE;
@@ -681,7 +684,6 @@ async function startParams(
     await readWorkspaces(paths.workspaces),
     workspaceId,
   );
-  const from = values.continue ?? values.fork;
   return {
     harness,
     profile,
@@ -689,8 +691,8 @@ async function startParams(
     name: values.name || basename(cwd),
     workspace: { id, name, folder },
     parent,
-    model: values.model ?? own?.model ?? null,
-    effort: values.effort ?? own?.effort ?? null,
+    model: values.model ?? (own ? twin.model : null),
+    effort: values.effort ?? (own ? twin.effort : null),
     permissionMode: values["permission-mode"] ?? permissionMode,
     from:
       from === undefined

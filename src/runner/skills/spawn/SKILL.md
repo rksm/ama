@@ -1,6 +1,6 @@
 ---
 name: spawn
-description: Start another agent with ama and give it a task. Use when the user asks to spawn, delegate to, or start an agent, a worker, a reviewer, or a sub-agent, with or without a model and an effort, and when work should run in parallel or get a second opinion from another model.
+description: Start another agent with ama and give it a task. Use when the user, or the task that you got, asks to spawn, delegate to, or start another agent, a worker, a reviewer, or a sub-agent, with or without a model and an effort.
 argument-hint: "[model] [effort] [task]"
 ---
 
@@ -10,14 +10,17 @@ You run as an agent of all-my-agents (`ama`). You can start other agents, give t
 
 You are the **caller**, and the agent that you start is the **worker**. Run these steps yourself, with your shell tool. Do not use a built-in subagent in their place. If a step fails, report the failure. Do not do the worker's task yourself, and do not switch to another model without a word.
 
+Spawn only when the user or your task asks for another agent. A worker starts no agents of its own unless its prompt says so.
+
 `ama agent --help` prints every command with its options.
 
 ## 1. Pick the model and the effort
 
 The request may name a model and an effort, as in "spawn opus high" or "spawn gpt-6-luna, low, to review the diff".
 
-- **The request names neither:** leave `--profile`, `--model`, and `--effort` out. The worker then gets your own profile, model, and effort.
-- **The request names a model:** the model decides the profile, which is the worker's program.
+- **The request names neither:** leave `--profile`, `--model`, and `--effort` out. The worker then runs as you do: with your profile, your permission mode, your model, and your effort.
+- **The request names a model of your own program:** pass it with `--model`, as the user named it, and leave `--profile` out. The worker keeps your profile, such as your account.
+- **The request names a model of another program:** pass the model with `--model` and the program's profile with `--profile`.
 
   | The model | `--profile` |
   |---|---|
@@ -25,8 +28,8 @@ The request may name a model and an effort, as in "spawn opus high" or "spawn gp
   | An OpenAI model, such as `gpt-…` | `codex` |
   | A model as `provider/model`, or the user says Pi | `pi` |
 
-  Pass the model with `--model`, as the user named it. When the user names only a program, such as "spawn a Codex agent", pass its profile without `--model`.
-- **The request names an effort:** pass it with `--effort`. Without one, a worker of your own program gets your effort, and a worker of another program gets that program's default.
+  When the user names only a program, such as "spawn a Codex agent", pass its profile without `--model`.
+- **The request names an effort:** pass it with `--effort`. A named model without an effort runs with that model's own default, not with yours.
 
 The user's `config.yaml` can hold more profiles, such as a second account. Use one when the user names it.
 
@@ -44,10 +47,12 @@ For code, describe the behavior and its limits, not the code. Give workers that 
 ## 3. Start the worker
 
 ```bash
-ama agent start --name 'TASK NAME' [--profile PROFILE] [--model MODEL] [--effort EFFORT] [--folder DIR]
+ama agent start --id 'ID' --name 'TASK NAME' [--profile PROFILE] [--model MODEL] [--effort EFFORT] [--folder DIR]
 ```
 
-- The command waits until the worker's program runs, and prints the worker's record as JSON. Keep its `id`. Check that `model` and `effort` are what you asked for.
+- Pick the ID: up to 32 lowercase letters, digits, and hyphens, new in your session, such as `review-login-1`.
+- The command waits until the worker's program runs, which can take two minutes, and prints the worker's record as JSON. Check that `model` and `effort` are what you asked for.
+- If your shell tool's time limit ends the command first, run it again with the same ID. It then starts nothing new and prints the worker that exists.
 - Without `--folder`, the worker starts in your folder.
 - The worker joins your workspace and names you as its parent, so the dashboard lists it as your sub-agent.
 - For a worker that the user follows alone, start it with `env -u AMA_AGENT ama agent start …`, and give it `--profile` and `--folder`, since nothing comes from you then. Report its ID and leave it open.

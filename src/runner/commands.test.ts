@@ -232,18 +232,25 @@ test("a start writes the parameters, and a second start finds the agent", async 
   expect(again.json().profile.env).toEqual({ KEY: "" });
 });
 
-test("an agent that starts another passes on its profile, its folder, and for its own harness its model and effort", async () => {
+test("an agent that starts another without a profile gets a worker that runs as it does", async () => {
   const fake = await startAgent("a1");
   const paths = sessionPaths(env.AMA_SESSION as string, env);
-  // A Claude agent's record, as the caller of the starts below.
+  // A Claude agent's record, as the caller of the starts below. Its
+  // profile is not one of this machine's config.yaml.
   const caller: AgentRecord = {
     ...fake,
     id: "caller",
     harness: "claude",
-    profile: { name: "claude", command: "claude", args: [], env: {} },
+    profile: {
+      name: "second-account",
+      command: "claude",
+      args: ["--flag"],
+      env: { KEY: "secret" },
+    },
     cwd: folder,
     model: "claude-opus-x",
     effort: "high",
+    permissionMode: "default",
   };
   await mkdir(agentDir(paths, "caller"), { recursive: true });
   await writeFile(
@@ -260,28 +267,51 @@ test("an agent that starts another passes on its profile, its folder, and for it
   };
   expect(await started("twin", [])).toMatchObject({
     harness: "claude",
-    profile: { name: "claude" },
+    profile: caller.profile,
     cwd: folder,
     parent: "caller",
     model: "claude-opus-x",
     effort: "high",
+    permissionMode: "default",
   });
+  // A named model comes without the caller's effort, on the caller's profile.
   expect(await started("model", ["--model", "sonnet"])).toMatchObject({
-    harness: "claude",
+    profile: caller.profile,
     model: "sonnet",
-    effort: "high",
+    effort: null,
   });
-  // Another harness knows neither.
+  // A conversation keeps its own model.
+  expect(await started("goes-on", ["--continue", "c1"])).toMatchObject({
+    profile: caller.profile,
+    model: null,
+    effort: null,
+  });
+  // A named profile takes nothing from the caller but its folder.
   expect(await started("codex", ["--profile", "codex"])).toMatchObject({
     harness: "codex",
+    profile: { name: "codex", env: {} },
     cwd: folder,
     model: null,
     effort: null,
+    permissionMode: "full-access",
+  });
+  expect(await started("claude", ["--profile", "claude"])).toMatchObject({
+    profile: { name: "claude", args: [] },
+    model: null,
+    permissionMode: "bypassPermissions",
   });
   // Without a caller, a start names both.
   const alone = await ama(["agent", "start", "--workspace", "w1"]);
   expect(alone.code).toBe(2);
   expect(alone.stderr).toContain("start needs --profile");
+  // A caller's record that cannot be read says so.
+  await writeFile(join(agentDir(paths, "caller"), RECORD), "{");
+  const broken = await ama(["agent", "start", "--id", "b1"], "", {
+    AMA_AGENT: "caller",
+    AMA_WORKSPACE: "w1",
+  });
+  expect(broken.code).not.toBe(0);
+  expect(broken.stderr).toContain(join(agentDir(paths, "caller"), RECORD));
 });
 
 test("--json takes the options of a start and a create from stdin, with any text", async () => {
