@@ -84,6 +84,9 @@ export const USAGE = `Usage:
       command, args, and env. With --json, the options come from stdin as
       one JSON object, keyed as the flags, and its profile can be such a
       profile.
+      An agent that starts another can leave out --profile and --folder,
+      which then are its own, and for a worker of its own harness --model
+      and --effort, which then are its own too.
       The workspace defaults to $AMA_WORKSPACE and the parent to $AMA_AGENT,
       which an agent's runner sets. CONVERSATION is the conversation's ID, or
       the path of a Pi session file.
@@ -649,16 +652,26 @@ async function startParams(
   paths: SessionPaths,
   env: Env,
 ): Promise<StartParams> {
-  if (!profileValue) throw new UsageError("start needs --profile");
-  if (!values.folder) throw new UsageError("start needs --folder");
   if (values.continue !== undefined && values.fork !== undefined) {
     throw new UsageError("give --continue or --fork, not both");
   }
+  // An agent that starts another passes itself on, without an argument: as
+  // the parent, and for what the start leaves out.
+  const parent = values.parent || env.AMA_AGENT || null;
+  const caller = parent
+    ? await readRecord(agentDir(paths, parent)).catch(() => null)
+    : null;
+  const profileOf = profileValue ?? caller?.profile.name;
+  if (!profileOf) throw new UsageError("start needs --profile");
+  const folderOf = values.folder ?? caller?.cwd;
+  if (!folderOf) throw new UsageError("start needs --folder");
   const { harness, profile, permissionMode } = await readProfile(
-    profileValue,
+    profileOf,
     env,
   );
-  const cwd = resolve(values.folder);
+  // Another harness knows neither the caller's model nor its effort.
+  const own = caller?.harness === harness ? caller : null;
+  const cwd = resolve(folderOf);
   await checkFolder(cwd);
   const workspaceId = values.workspace || env.AMA_WORKSPACE;
   if (!workspaceId) {
@@ -675,10 +688,9 @@ async function startParams(
     cwd,
     name: values.name || basename(cwd),
     workspace: { id, name, folder },
-    // An agent that starts another passes itself on, without an argument.
-    parent: values.parent || env.AMA_AGENT || null,
-    model: values.model ?? null,
-    effort: values.effort ?? null,
+    parent,
+    model: values.model ?? own?.model ?? null,
+    effort: values.effort ?? own?.effort ?? null,
     permissionMode: values["permission-mode"] ?? permissionMode,
     from:
       from === undefined

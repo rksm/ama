@@ -232,6 +232,58 @@ test("a start writes the parameters, and a second start finds the agent", async 
   expect(again.json().profile.env).toEqual({ KEY: "" });
 });
 
+test("an agent that starts another passes on its profile, its folder, and for its own harness its model and effort", async () => {
+  const fake = await startAgent("a1");
+  const paths = sessionPaths(env.AMA_SESSION as string, env);
+  // A Claude agent's record, as the caller of the starts below.
+  const caller: AgentRecord = {
+    ...fake,
+    id: "caller",
+    harness: "claude",
+    profile: { name: "claude", command: "claude", args: [], env: {} },
+    cwd: folder,
+    model: "claude-opus-x",
+    effort: "high",
+  };
+  await mkdir(agentDir(paths, "caller"), { recursive: true });
+  await writeFile(
+    join(agentDir(paths, "caller"), RECORD),
+    JSON.stringify(caller),
+  );
+  // Each start writes its parameters, and then finds no systemd-run.
+  const started = async (id: string, args: string[]): Promise<StartParams> => {
+    await ama(["agent", "start", "--id", id, ...args], "", {
+      AMA_AGENT: "caller",
+      AMA_WORKSPACE: "w1",
+    });
+    return JSON.parse(await readFile(join(agentDir(paths, id), START), "utf8"));
+  };
+  expect(await started("twin", [])).toMatchObject({
+    harness: "claude",
+    profile: { name: "claude" },
+    cwd: folder,
+    parent: "caller",
+    model: "claude-opus-x",
+    effort: "high",
+  });
+  expect(await started("model", ["--model", "sonnet"])).toMatchObject({
+    harness: "claude",
+    model: "sonnet",
+    effort: "high",
+  });
+  // Another harness knows neither.
+  expect(await started("codex", ["--profile", "codex"])).toMatchObject({
+    harness: "codex",
+    cwd: folder,
+    model: null,
+    effort: null,
+  });
+  // Without a caller, a start names both.
+  const alone = await ama(["agent", "start", "--workspace", "w1"]);
+  expect(alone.code).toBe(2);
+  expect(alone.stderr).toContain("start needs --profile");
+});
+
 test("--json takes the options of a start and a create from stdin, with any text", async () => {
   const name = "a 'name' with $(spaces)";
   const created = await ama(
