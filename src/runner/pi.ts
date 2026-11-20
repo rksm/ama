@@ -15,6 +15,7 @@ import type {
   Prompt,
   Settings,
 } from "./adapter.ts";
+import { skillsDir } from "./skills.ts";
 
 type Line = Record<string, unknown>;
 
@@ -45,7 +46,9 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
   const extension = join(options.dir, "pi-extension.ts");
   // The Pi that runs loaded the extension at its start.
   if (!attach) await writeFile(extension, EXTENSION);
-  const own = ["--mode", "rpc", "--approve", "-e", extension];
+  // The app's own skills, as skill:spawn (skills.ts).
+  const skills = ["--skill", skillsDir(options.dir)];
+  const own = ["--mode", "rpc", "--approve", "-e", extension, ...skills];
   const fixed = [options.command, ...options.args, ...own];
   const child = options.spawn({
     argv: [...fixed, ...piArgs(options)],

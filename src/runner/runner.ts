@@ -68,6 +68,7 @@ import {
   type WorkspaceRef,
   writeRecord,
 } from "./record.ts";
+import { writeSkills } from "./skills.ts";
 import { accepts, bootId, runnerLives, SELF } from "./units.ts";
 
 const ADAPTERS: { [H in Harness]?: StartAdapter } = {
@@ -552,6 +553,8 @@ export async function startRunner(
     if (!startAdapter) {
       throw new Error(`no adapter for the harness ${record.harness}`);
     }
+    // Also at an attach, so that the skills tell of this logic's commands.
+    await writeSkills(dir);
     log(
       `${attach ? "attaching to" : "starting"} ${setup.command} ${record.profile.args.join(" ")}`,
     );

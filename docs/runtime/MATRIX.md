@@ -41,6 +41,7 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 | Start on an existing conversation          | yes     | yes         | not checked | `ama agent start --continue`                                             |
 | The folder's direnv environment            | yes     | not checked | not checked | `harnessSetup` in `src/runner/environment.ts`                            |
 | A sub-agent names its parent               | yes     | not checked | not checked | `AMA_AGENT` in the harness's environment, `--parent` of `ama agent start` |
+| The app's skill `spawn`                    | yes     | yes         | yes     | `src/runner/skills.ts`; Claude: a plugin, `ama:spawn`; Codex: `skills/extraRoots/set`, `ama:spawn`; Pi: `--skill`, `skill:spawn` |
 | Fork into a new agent                      | yes     | yes         | yes     | Claude's `forkSession`, Codex's `thread/fork`, Pi's `--fork`             |
 | Prompt with text                           | yes     | yes         | yes     | Claude's `send`, Codex's `turn/start`, `sendPrompt` in `pi.ts`           |
 | Images in a prompt                         | yes     | yes         | yes     | image blocks; a `localImage` item per image; `readImage` in `pi.ts`      |
