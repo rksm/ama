@@ -8,21 +8,20 @@ import { EventEmitter } from "node:events";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
-import {
-  type CanUseTool,
-  type EffortLevel,
-  type ElicitationResult,
-  type OnElicitation,
-  type Options,
-  type PermissionMode,
-  type PermissionResult,
-  type PermissionUpdate,
-  type Query,
-  query,
-  type SDKMessage,
-  type SDKUserMessage,
-  type SpawnedProcess,
-  type SpawnOptions,
+import type {
+  CanUseTool,
+  EffortLevel,
+  ElicitationResult,
+  OnElicitation,
+  Options,
+  PermissionMode,
+  PermissionResult,
+  PermissionUpdate,
+  Query,
+  SDKMessage,
+  SDKUserMessage,
+  SpawnedProcess,
+  SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
 import { type Answer, pendingQuestion } from "../conversation/question.ts";
 import type {
@@ -53,6 +52,9 @@ export const CLAUDE_MODE_ASKS_NOTHING =
   "bypassPermissions" satisfies PermissionMode;
 
 export async function startClaude(options: AdapterOptions): Promise<Adapter> {
+  // Loaded here, since loading it takes about 40 ms, and every ama command
+  // imports this module, but only a Claude agent's runner needs the SDK.
+  const { query } = await import("@anthropic-ai/claude-agent-sdk");
   const { from, env, log, attach } = options;
   const configDir = env.CLAUDE_CONFIG_DIR || join(env.HOME ?? "", ".claude");
   // A new conversation and a fork get their ID from here, so that the record

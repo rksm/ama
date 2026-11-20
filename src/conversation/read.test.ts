@@ -1266,8 +1266,14 @@ test("Codex detects a terminal rewind without another SSH call and keeps old off
   );
   const ssh = [...machine, wrapper];
   const arrived: Entry[] = [];
-  let follower = follow(agent, ssh, original.end, (items) =>
-    arrived.push(...items),
+  // It looks for a newer file every 0.1 s, not every 3 s.
+  let follower = follow(
+    agent,
+    ssh,
+    original.end,
+    (items) => arrived.push(...items),
+    undefined,
+    0.1,
   );
   try {
     await until(
@@ -1354,7 +1360,8 @@ test("two Codex rewinds without a turn replace the chain even at the same cursor
     arrived.push(...entries);
     cursor = end;
   };
-  let follower = follow(agent, machine, 0, receive, page?.chain);
+  // Each follower looks for a newer file every 0.1 s, not every 3 s.
+  let follower = follow(agent, machine, 0, receive, page?.chain, 0.1);
   try {
     await until(() => arrived.length === 2);
     arrived.length = 0;
@@ -1365,7 +1372,14 @@ test("two Codex rewinds without a turn replace the chain even at the same cursor
     );
     const firstRotation = await follower.ended;
     expect(firstRotation).toMatchObject({ restart: true, fresh: false });
-    follower = follow(agent, machine, cursor, receive, firstRotation.chain);
+    follower = follow(
+      agent,
+      machine,
+      cursor,
+      receive,
+      firstRotation.chain,
+      0.1,
+    );
     await until(() => arrived.length > 0);
     expect(arrived).toMatchObject([
       {
