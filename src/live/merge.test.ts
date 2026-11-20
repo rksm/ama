@@ -70,7 +70,10 @@ test("a merge whose push failed pushes main the next time", async () => {
   );
 });
 
-test("merge refuses a worktree of main with changes", async () => {
+test("merge refuses a worktree of main with changes, but not with an untracked file", async () => {
+  await writeFile(join(repo, "untracked"), "a tool's file\n");
+  expect(await merge(repo, env)).toBeNull();
+  await rm(join(repo, "untracked"));
   await writeFile(join(repo, "base"), "changed\n");
   await expect(merge(repo, env)).rejects.toThrow(
     "changes that no commit holds",

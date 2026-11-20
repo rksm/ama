@@ -18,7 +18,9 @@ export async function merge(dir: string, env: Env): Promise<string | null> {
       `merge runs in the worktree of main, not of ${branch || "a detached HEAD"}`,
     );
   }
-  if ((await git(dir, ["status", "--porcelain"], env)).trim()) {
+  // An untracked file, such as a tool's folder, cannot change the merge.
+  const status = ["status", "--porcelain", "--untracked-files=no"];
+  if ((await git(dir, status, env)).trim()) {
     throw new LiveError(
       "the worktree of main has changes that no commit holds",
     );
