@@ -17,31 +17,35 @@ const THREAD = "01a1eefd-94cb-74a2-aa66-9ab4023ca743";
 async function replay(
   recording: string,
   options: Partial<AdapterOptions> = {},
+  turnEndWait?: number,
 ) {
   const events: AdapterEvent[] = [];
   const logs: string[] = [];
-  const adapter = await startCodex({
-    command: process.execPath,
-    dir: tmpdir(),
-    args: [
-      REPLAY,
-      recording.startsWith("/")
-        ? recording
-        : new URL(`fixtures/codex/${recording}.jsonl`, import.meta.url)
-            .pathname,
-    ],
-    cwd: tmpdir(),
-    env: { HOME: tmpdir(), CODEX_HOME: "/codex-home" },
-    from: null,
-    model: null,
-    effort: null,
-    permissionMode: null,
-    onEvent: (event) => events.push(event),
-    log: (line) => logs.push(line),
-    spawn: holderHere().link().spawn,
-    attach: null,
-    ...options,
-  });
+  const adapter = await startCodex(
+    {
+      command: process.execPath,
+      dir: tmpdir(),
+      args: [
+        REPLAY,
+        recording.startsWith("/")
+          ? recording
+          : new URL(`fixtures/codex/${recording}.jsonl`, import.meta.url)
+              .pathname,
+      ],
+      cwd: tmpdir(),
+      env: { HOME: tmpdir(), CODEX_HOME: "/codex-home" },
+      from: null,
+      model: null,
+      effort: null,
+      permissionMode: null,
+      onEvent: (event) => events.push(event),
+      log: (line) => logs.push(line),
+      spawn: holderHere().link().spawn,
+      attach: null,
+      ...options,
+    },
+    turnEndWait,
+  );
   /** The lines that the adapter sent, as the replay saw them. */
   const sent = () =>
     logs
@@ -189,16 +193,16 @@ test("stop interrupts the running turn first", async () => {
 // gets no answer then, as from an app-server that hangs.
 test("an interrupt and a stop end also when Codex answers no interrupt", async () => {
   for (const call of ["interrupt", "stop"] as const) {
-    const { adapter, until } = await replay("hung-interrupt");
+    const { adapter, until } = await replay("hung-interrupt", {}, 200);
     await adapter.prompt({ text: "Run `sleep 20`.", images: [] });
     await until((e) => e.type === "call-start");
     const before = Date.now();
     await adapter[call]();
-    // The wait for the turn's end gives up after 2 s.
-    expect(Date.now() - before).toBeLessThan(3000);
+    // The wait for the turn's end gives up after 200 ms here, 2 s in use.
+    expect(Date.now() - before).toBeLessThan(1200);
     if (call === "interrupt") await adapter.stop();
   }
-}, 10_000);
+});
 
 test("a death in a turn reports the signal", async () => {
   const { adapter, until } = await replay("dies-in-call");

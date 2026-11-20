@@ -53,7 +53,14 @@ interface Message {
   error?: { message?: string };
 }
 
-export async function startCodex(options: AdapterOptions): Promise<Adapter> {
+/**
+ * Starts the adapter. `turnEndWait` is how long a stop or an interrupt waits
+ * for the running turn's end, shorter only in the tests.
+ */
+export async function startCodex(
+  options: AdapterOptions,
+  turnEndWait = 2000,
+): Promise<Adapter> {
   const { from, onEvent, log, cwd, attach } = options;
   let { permissionMode } = options;
   checkMode(permissionMode);
@@ -570,13 +577,13 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
 
   /**
    * Resolves at the running turn's end, at the app-server's end, which ends
-   * no turn, or after 2 s.
+   * no turn, or after turnEndWait.
    */
   function nextTurnEnd(): Promise<unknown> {
     const end = new Promise<void>((resolve) => {
       turnEnded = resolve;
     });
-    return Promise.race([end, child.exited, Bun.sleep(2000)]);
+    return Promise.race([end, child.exited, Bun.sleep(turnEndWait)]);
   }
 
   // The exit comes after the last line, so that no event follows it.
@@ -774,8 +781,8 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
     },
     async interrupt() {
       if (!turnId) return;
-      // An app-server that hangs answers no interrupt, but the turn's end
-      // gives up after 2 s.
+      // An app-server that hangs answers no interrupt, but the wait for the
+      // turn's end gives up.
       await Promise.race([
         request("turn/interrupt", { threadId, turnId }),
         nextTurnEnd(),
