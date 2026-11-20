@@ -1120,6 +1120,34 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   expect(await value()).toBe("onethree");
   await press("C-y");
   await untilValue("onecthree");
+  // Text that another program copied goes into the ring when the page gets
+  // the focus back, so a kill, which replaces the clipboard, keeps it.
+  await press("C-x h");
+  await press("C-d");
+  await type("word");
+  await js(`navigator.clipboard.writeText("quota")`);
+  await js(`window.dispatchEvent(new FocusEvent("focus"))`);
+  await until(
+    `JSON.parse(localStorage.getItem("kill-ring")).kills[0] === "quota"`,
+  );
+  await press("M-Backspace");
+  await untilClipboard("word");
+  await press("M-y");
+  await until(`document.getElementById("palette").open`);
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll("#palette-list li")].slice(0, 3).map((li) => li.textContent)`,
+    ),
+  ).toEqual(["word", "quota", "x"]);
+  await press("C-g");
+  // So does text that the browser copied from the page.
+  await type("copied");
+  await js(
+    `(t => { t.select(); document.execCommand("copy"); t.setSelectionRange(6, 6); })(document.querySelector("${PROMPT}"))`,
+  );
+  await until(
+    `JSON.parse(localStorage.getItem("kill-ring")).kills[0] === "copied"`,
+  );
   // s-D puts a copy of the line below it, with the cursor at the same
   // column, and a copy of the selected text before that text, with the
   // cursor between the two.

@@ -1064,6 +1064,37 @@ function keepKill(kill: typeof killed, append: boolean): void {
   });
 }
 
+/** Puts the clipboard's text at the front of the ring, unless it is there already. */
+function keepCopy(text: string): void {
+  const { kills } = killRing();
+  if (text && text !== kills[0]) saveKillRing([text, ...kills], 0);
+}
+
+/**
+ * The clipboard's text goes to the front of the ring when it may come from
+ * elsewhere: when the page gets the focus back, as after a copy in another
+ * program, and after a copy or a cut in the page. So a kill, which replaces
+ * the clipboard's text, does not lose it, as with Emacs's
+ * save-interprogram-paste-before-kill. Only where the page may read the
+ * clipboard without asking, as Chrome lets it after the first C-y: Firefox
+ * would show its Paste button each time.
+ * lessismore: text that a program copies while the page keeps the focus,
+ * such as a clipboard manager's, is lost at the next kill. Revisit when
+ * that shows up in use.
+ */
+async function keepClipboard(): Promise<void> {
+  const allowed = await navigator.permissions
+    // TypeScript's DOM types lack Chrome's name, and Firefox refuses it.
+    .query({ name: "clipboard-read" as PermissionName })
+    .then((permission) => permission.state === "granted")
+    .catch(() => false);
+  if (allowed) keepCopy(await navigator.clipboard.readText().catch(() => ""));
+}
+addEventListener("focus", () => void keepClipboard());
+// The browser writes the clipboard after the event.
+for (const type of ["copy", "cut"])
+  document.addEventListener(type, () => setTimeout(keepClipboard));
+
 /**
  * Deletes the text from `start` to `end` and keeps it for C-y. A kill after
  * the last one adds its text at the end, and a kill before it, such as
@@ -1107,8 +1138,7 @@ async function readClipboard(): Promise<File[]> {
       else if (type.startsWith("image/"))
         images.push(new File([blob], "clipboard", { type }));
     }
-  const { kills } = killRing();
-  if (text && text !== kills[0]) saveKillRing([text, ...kills], 0);
+  keepCopy(text);
   return images;
 }
 
