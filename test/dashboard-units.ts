@@ -15,7 +15,7 @@ import { FAKE_HARNESS } from "../src/runner/fake.ts";
 import { agentDir, sessionPaths } from "../src/runner/paths.ts";
 import { PROTO } from "../src/runner/record.ts";
 import { START } from "../src/runner/runner.ts";
-import { unitName } from "../src/runner/units.ts";
+import { unitName, unitState } from "../src/runner/units.ts";
 import type { ClosePlan } from "../src/server/actions.ts";
 import { startDashboard } from "../src/server/server.ts";
 import type { State } from "../src/server/state.ts";
@@ -738,6 +738,12 @@ test("an older runner's agent shows, offers Restart, and moves to the current co
   await start("old", "w1");
   await ama(["agent", "close", "old"]);
   await waitFor(async () => !(await agentView("old")), "the close");
+  // The record shows the close before the runner's unit ends, and the older
+  // runner takes the unit's name.
+  await waitFor(
+    async () => (await unitState(session, "old", env)) === "inactive",
+    "the end of the unit",
+  );
   // An older runner opens the agent again, as its unit.
   const unit = Bun.spawn(
     [
