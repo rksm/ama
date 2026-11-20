@@ -4,7 +4,7 @@
 // holds both, joined by "_", which neither can hold. RUNTIME.org, "The runner", says who lives, and docs/runtime/E5.org
 // holds the facts about units.
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmdirSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { join } from "node:path";
@@ -131,6 +131,9 @@ export async function startUnit(
 ): Promise<void> {
   const systemdRun = Bun.which("systemd-run", { PATH: env.PATH ?? "" });
   if (!systemdRun) throw new Error("systemd-run is not in the PATH");
+  // A runner of another start or resume keeps the name, and systemd-run
+  // fails for it below.
+  await cgroupFree(session, id, env);
   const vars = [
     "AMA_STATE_DIR",
     "AMA_RUNTIME_DIR",
@@ -145,6 +148,8 @@ export async function startUnit(
       "--collect",
       "--quiet",
       `--unit=${unitName(session, id)}`,
+      // Where cgroupFree looks for the cgroup of an earlier run.
+      "--slice=app.slice",
       `--working-directory=${cwd}`,
       ...vars,
       // The holder, from the package's build that the launcher names, so
@@ -168,14 +173,9 @@ export async function startUnit(
 
 /**
  * Ends the agent's unit at once, with every process in it, and waits until
- * its name is free. A plain stop waits up to 90 s for leftovers that ignore
- * SIGTERM (E5). Does nothing when no unit is there.
- *
- * The name is free only once no task is left in the unit's cgroup either.
- * systemd can collect the unit while a process in its cgroup is still
- * dying, such as a logic that got SIGKILL together with the holder. A new
- * run with the same name then joins that cgroup. In the journal, such a run
- * died by SIGKILL at once.
+ * systemd has let it go. A start waits for its cgroup (cgroupFree). A plain
+ * stop waits up to 90 s for leftovers that ignore SIGTERM (E5). Does
+ * nothing when no unit is there.
  */
 export async function killUnit(
   session: string,
@@ -183,38 +183,52 @@ export async function killUnit(
   env: Env,
 ): Promise<void> {
   if ((await unitState(session, id, env)) === "inactive") return;
-  const name = unitName(session, id);
-  const group = (
-    await systemctl(["show", "-p", "ControlGroup", "--value", name], env)
-  ).trim();
-  await systemctl(["kill", "--signal=KILL", name], env);
+  await systemctl(["kill", "--signal=KILL", unitName(session, id)], env);
   const deadline = Date.now() + GONE_WAIT_MS;
-  while (
-    (await unitState(session, id, env)) !== "inactive" ||
-    (group && populated(group))
-  ) {
+  while ((await unitState(session, id, env)) !== "inactive") {
     if (Date.now() > deadline) {
-      throw new Error(
-        `the unit ${name}, or a process in its cgroup, does not go away`,
-      );
+      throw new Error(`the unit ${unitName(session, id)} does not go away`);
     }
     await Bun.sleep(20);
   }
 }
 
 /**
- * Whether a cgroup still holds a task, also a dying one, which cgroup.procs
- * can leave out. The kernel and systemd tell an empty cgroup by this flag.
+ * Waits until the cgroup of an earlier run of the unit is gone, so that a
+ * new run gets a cgroup of its own. When a task in the cgroup is still
+ * dying as systemd removes it, as a logic that got SIGKILL together with the
+ * holder can be, systemd leaves the cgroup behind, also after it forgot the
+ * unit. A new run with the same name joins that cgroup. In the journal,
+ * such a run died by SIGKILL at once, with the old run's CPU time. This
+ * removes an empty one. The unit starts in app.slice (startUnit's --slice),
+ * so the path of its cgroup holds also after systemd has forgotten the unit.
  */
-function populated(group: string): boolean {
-  try {
-    return readFileSync(
-      `/sys/fs/cgroup${group}/cgroup.events`,
-      "utf8",
-    ).includes("populated 1");
-  } catch {
-    // The cgroup is gone.
-    return false;
+async function cgroupFree(
+  session: string,
+  id: string,
+  env: Env,
+): Promise<void> {
+  const slice = (
+    await systemctl(["show", "-p", "ControlGroup", "--value", "app.slice"], env)
+  ).trim();
+  if (!slice) return;
+  const group = `/sys/fs/cgroup${slice}/${unitName(session, id)}`;
+  const deadline = Date.now() + GONE_WAIT_MS;
+  // A run of another start or resume may take the name meanwhile.
+  while (existsSync(group) && !(await unitRuns(session, id, env))) {
+    if (Date.now() > deadline) {
+      throw new Error(
+        `the cgroup of an earlier run of ${unitName(session, id)} does not go away`,
+      );
+    }
+    // The kernel refuses to remove a cgroup that holds a task.
+    try {
+      rmdirSync(group);
+      continue;
+    } catch {
+      // A task in it still dies, or it is gone.
+    }
+    await Bun.sleep(20);
   }
 }
 
