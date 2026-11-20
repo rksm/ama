@@ -65,6 +65,7 @@ Robert made these on 2026-11-19, in three question rounds, with the research at 
 | Trigger | A change goes live on an explicit apply, not on a file save. |
 | Unit | An apply takes a commit. Uncommitted work does not go live. |
 | Gate | The type check, the lint, the build of the pages, and the unit tests next to the changed files. Not the whole test suite. |
+| Full tests | On 2026-11-20: speed matters in live development. A meta agent applies after the checks of the gate, and runs the whole test suite and the browser checks after the apply: in the background, or after several small and simple changes, such as UI tweaks. Everything passes before a merge into ~main~. |
 | Protection | The gate before an apply, and an automatic return to the last good commit. No canary runner, and no rescue build as a feature of its own. |
 | +Branches+ | +An apply puts its commit on the branch ~live~. That branch merges into ~main~ with a merge commit (~--no-ff~), only on Robert's word.+ |
 | Branches | Later on 2026-11-19: an apply puts its commit on the branch ~live~, and a meta agent's work stays there by default. A meta agent may merge ~live~ into ~main~ with a merge commit (~--no-ff~) when that makes sense, such as before a NixOS switch. |
@@ -605,10 +606,10 @@ Not planned in steps yet. It needs the first five phases in real use, and S6.6 o
 - How many snapshots stay, and for how long.
 - What ~just deploy~ means on storm once the service runs the live commit: it then moves only Bun, the launcher, and the unit.
 - Whether a meta agent's worktree goes away by itself when the agent closes and an apply took its work.
-- Whether an apply should run the whole test suite in the background after it went live, and tell the meta agent the result.
 
 * Log
 
+- [2026-11-20 Fri] :: A small change took a meta agent 3.3 min, and a UI change 10.7 min. About half of it was the agent's own work between steps, and the rest mostly the full tests before each apply: 59 s for ~just test~, 45 s of it from four files, and 120 s for ~just keys~. The apply took 4 s. Robert decided that the full tests run after the apply (see [[*Decisions]], "Full tests"), and a worker speeds up the four slow test files.
 - [2026-11-19 Thu] :: The meta agent's start would have failed on storm, since direnv had not allowed the new worktree. Found by a check against the real setup, fixed with dc25d14, and shown in a scratch session.
 - [2026-11-19 Thu] :: The last worker's fixes went live through an apply from its worktree: the limit of a runner's evaluation, and the start of a unit only once its old cgroup is gone. All workers are done. 24 of 26 steps are done, and the two that are left need real use.
 - [2026-11-19 Thu] :: Robert said to deploy. storm runs main at 480096e through the launcher, the branch ~live~ exists, and the first apply made 480096e the live commit. From here on, every change goes through an apply.

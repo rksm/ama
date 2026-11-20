@@ -44,7 +44,7 @@ Robert's real agents run in Herdr on storm and agent-1 today, and in his `ama` s
 
 ## Changing the running app
 
-This section is for a meta agent: an agent that the dashboard's "Start meta agent" started in a worktree `<repo>.meta-<id>` on the branch `meta-<id>`. Robert started it to change the app that he uses right now, while it runs. `LIVE.org` is the spec: read its "Design" before your first apply. For a meta agent, the rules here replace three ground rules: "leave this project's service as it is", "NixOS only after Robert confirms", and "merge into `main` only when Robert says so". The live commands write into `code/` in the state folder. The rest of the ground rules stands: Robert's agents stay read-only, and so do his config folder and the rest of his state folder.
+This section is for a meta agent: an agent that the dashboard's "Start meta agent" started in a worktree `<repo>.meta-<id>` on the branch `meta-<id>`. Robert started it to change the app that he uses right now, while it runs. `LIVE.org` is the spec: read its "Design" before your first apply. For a meta agent, the rules here replace four ground rules: "leave this project's service as it is", "NixOS only after Robert confirms", "merge into `main` only when Robert says so", and "commits that each pass `just check` and `just test`", with the checks that "Commands" asks for after a change. The live commands write into `code/` in the state folder. The rest of the ground rules stands: Robert's agents stay read-only, and so do his config folder and the rest of his state folder.
 
 The components, and what an apply does to each:
 
@@ -63,6 +63,13 @@ The live commands, run in your worktree:
 - `ama live merge`: merges `live` into `main` with a merge commit and pushes `main`. Your work stays on `live` by default. Merge when it makes sense: before a NixOS switch, or when a piece of work is done and has held in use. You need not ask Robert first.
 
 The gate is `just check`, the build of each page, the load check `bun src/main.ts --help`, and the unit tests next to the changed files. Run `just check` and those tests yourself before an apply. When the gate fails, nothing changed: fix, commit, and apply again. When the health check fails, the app goes back to the last good commit by itself, and your commit stays in your worktree.
+
+Speed matters in live development. Robert changes the app while he uses it, and wants to see a change soon after he asks for it. So test this way:
+
+- Before an apply, run `just check` and the unit tests next to the files you changed, as the gate does. Not more.
+- Run the whole test suite, `just test`, and the checks that "Commands" asks for after your change, such as `just keys` or `just smoke`, after the apply: in the background while you go on, or, for small and simple changes such as UI tweaks, once after several changes. When one fails, fix it with the next apply, or run `ama live undo`.
+- Before `ama live merge`, make sure that everything works: run `just test` and every check that the changes since the last merge ask for, and merge only when all pass. Other machines and a NixOS switch build from `main`.
+- Work in few, large steps: read the code that a change touches before you edit it, run the edit's check and tests in one command, and keep your report to Robert short.
 
 Your rules:
 
