@@ -492,6 +492,8 @@ test("typing in the side panel holds the page's new code back, and the panel kee
   await until(
     `document.querySelector("iframe.side-panel").contentDocument.activeElement === ${box}`,
   );
+  // An earlier check may have changed the overview's script already.
+  const before = await codeVersion();
   let typed = "hello";
   await type(typed);
   const version = changeScript("main.ts");
@@ -509,7 +511,7 @@ test("typing in the side panel holds the page's new code back, and the panel kee
     await type(char);
     typed += char;
     await Bun.sleep(250);
-    expect(await codeVersion()).toBeNull();
+    expect(await codeVersion()).toBe(before);
   }
   await restarted;
   await waitFor(async () => (await codeVersion()) === version, "the new code");
