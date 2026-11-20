@@ -447,6 +447,23 @@ test("RET goes to the prompt box, C-c C-c sends, and ESC leaves the box", async 
   // The keys act on the blocks again.
   await press("p");
   expect(await selected()).toEqual([(await blocks())[LAST - 1]]);
+  // s-n goes down to the prompt box, and s-p up to the conversation, also
+  // with selected text, which stays in the box.
+  await press("s-n");
+  expect(await isFocused("#dock textarea")).toBe(true);
+  await type("keep me");
+  await press("C-x h");
+  await press("s-p");
+  expect(await isFocused("#dock textarea")).toBe(false);
+  expect(
+    await js<string>(`document.querySelector("#dock textarea").value`),
+  ).toBe("keep me");
+  await press("n");
+  expect(await selected()).toEqual([(await blocks())[LAST]]);
+  await press("s-n");
+  await press("C-x h");
+  await press("C-w");
+  await press("ESC");
 });
 
 test("a prompt queued during a turn leaves its sent mark when M-↑ (Take out) or a stop moves it into the box", async () => {

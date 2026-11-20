@@ -83,6 +83,19 @@ test("paths lists what may name a file: link addresses, and code spans and words
   ]);
 });
 
+test("Org links and Markdown links with spaces in the address show their text, with the address as the title", () => {
+  const text =
+    "See [`a()` fails](~/n/F.org::*=a= fails) and [[file:~/n/F.org::*Next][the next one]], [[~/n/G.org]], [[https://x.org/p][the page]], and `[[kept]]`.";
+  expect(reply(text)).toBe(
+    '<p>See <span title="~/n/F.org::*=a= fails"><code>a()</code> fails</span> and <span title="~/n/F.org::*Next">the next one</span>, <span title="~/n/G.org">~/n/G.org</span>, <a href="https://x.org/p" target="_blank" rel="noopener noreferrer">the page</a>, and <code>[[kept]]</code>.</p>\n',
+  );
+  expect(paths(text)).toEqual([
+    "~/n/F.org::*=a= fails",
+    "~/n/F.org::*Next",
+    "~/n/G.org",
+  ]);
+});
+
 test("each code block gets a copy button", () => {
   for (const text of ["```ts\nconst a = 1;\n```", "    indented"]) {
     expect(reply(text)).toStartWith(

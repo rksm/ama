@@ -45,7 +45,7 @@ test("finds absolute, home, and relative paths, as full paths in order", async (
   ]);
 });
 
-test("drops a line or a file URL's scheme, and ignores relative paths without a directory", async () => {
+test("drops a line, a file URL's scheme, or an Org search option, and ignores relative paths without a directory", async () => {
   const repo = join(home, "repo");
   expect(
     await findFiles(
@@ -56,6 +56,7 @@ test("drops a line or a file URL's scheme, and ignores relative paths without a 
         "src/postgres.rs:12-30",
         "WIP.org#L3C2",
         "WIP.org#L10C1-L12C4",
+        "WIP.org::*A heading: with a colon",
         "2026-11-06.md",
       ],
       repo,

@@ -2113,24 +2113,16 @@ function paletteEntries(): PaletteEntry[] {
   if (metaRepo) {
     entries.push({ label: "Start meta agent", run: startMetaAgent });
   }
-  // The side panel's agent (side-panel.ts): each meta agent, and the
-  // selected agent.
-  const side = (row: Row) => {
-    const title = `${row.workspaceLabel} · ${row.agent.tabLabel || row.agent.record.id}`;
+  // The selected agent for the side panel (side-panel.ts), whose
+  // side-panel-agent lists all agents.
+  const selected = selectedAgent();
+  if (selected) {
+    const title = `${selected.workspaceLabel} · ${selected.agent.tabLabel || selected.agent.record.id}`;
     entries.push({
       label: `Show in the side panel: ${title}`,
-      run: () => showInSidePanel(conversationUrl(row), title),
+      run: () => showInSidePanel(conversationUrl(selected), title),
     });
-  };
-  const selected = selectedAgent();
-  if (selected) side(selected);
-  for (const row of shownGroups.flatMap((g) => g.rows))
-    if (
-      row.agent.record.runner?.profile === "meta" &&
-      row.agent.record.runner.parent === null &&
-      row !== selected
-    )
-      side(row);
+  }
   entries.push(
     {
       label: "Rename a label",

@@ -148,7 +148,7 @@ Each feature has an ID. A step names the features that it delivers.
 - F19 :: Hand an agent to a terminal: a closed agent shows the command that resumes its conversation by its ID. Claude's own ~/resume~ list does not show a runner's conversation.
 - F20 :: Fork an agent into a new agent.
 - F21 :: Start an agent on an existing conversation, by the conversation's ID.
-- F22 :: An agent that another agent started names its parent. The "Show sub-agents" switch hides agents with a parent.
+- F22 :: An agent that another agent started names its parent. The "Show sub-agents" switch hides agents with a parent, and while it shows them, each carries the label ~worker~. A start with ~--standalone~ names no parent: the new agent runs as its caller does and shows as an agent of its own.
 - F23 :: Rename an open agent. Move it to another workspace.
 - F24 :: An agent's program runs with the folder's direnv environment when the folder has one.
 - F25 :: Profiles: several setups of one harness, such as a second Claude account. Everything that reads the harness's files reads the profile's folder.
@@ -1530,6 +1530,7 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 
 * Log
 
+- [2026-11-20 Fri] :: Robert kept the "Show sub-agents" switch as the gate, over a label filter in its place. While it shows the sub-agents, each carries the label ~worker~, and ~ama agent start --standalone~ starts an agent of its own that runs as its caller does (F22).
 - [2026-11-20 Fri] :: An app's skill cannot replace a user's skill of the same name: with both, Claude Code 2.1.329 and Codex 0.170.0 list both (Claude drops the plugin skill's short alias), and Pi 1.5.2 keeps the user's and drops the app's. Checked without a prompt, with scratch configs. So ~ama skill NAME~ prints a skill's text, and the user's skill passes on to it.
 - [2026-11-20 Fri] :: Every agent gets a skill ~spawn~ for delegation, in any harness (F83). An agent that starts another passes on its profile, its folder, and for its own harness its model and effort.
 - [2026-11-19 Thu] :: The Herdr code is gone (S7.6): the client, the screen readers, the key sequences, the terminal view, the keys field, and Focus. The import keeps its own read of a Herdr session.

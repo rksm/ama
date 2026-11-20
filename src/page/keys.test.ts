@@ -177,7 +177,8 @@ describe("configured keys", () => {
       '"C-x" (refresh) starts "C-x n s" (narrow)',
       '"C-x" (refresh) starts "C-x n w" (widen)',
       '"C-x" (refresh) starts "C-x k" (close-window)',
-      '"C-x" (refresh) starts "C-x o" (side-panel)',
+      '"C-x" (refresh) starts "C-x w s" (side-panel)',
+      '"C-x" (refresh) starts "C-x w a" (side-panel-agent)',
     ]);
   });
 
@@ -324,11 +325,7 @@ describe("lookup", () => {
       next: [
         { key: "n", label: "+prefix" },
         { key: "k", label: "Close the tab or window" },
-        {
-          key: "o",
-          label:
-            "Open the side panel and focus it, or close it when it has the focus",
-        },
+        { key: "w", label: "+prefix" },
       ],
     });
     expect(lookup(OVERVIEW, ["C-x"], "n", LIST)).toEqual({

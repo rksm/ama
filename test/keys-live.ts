@@ -488,7 +488,7 @@ test("typing in the side panel holds the page's new code back, and the panel kee
   await js("location.reload()");
   const box = `document.querySelector("iframe.side-panel")?.contentDocument?.querySelector("#dock textarea")`;
   await until(`${box} != null`);
-  await press("C-x o");
+  await press("C-x w s");
   await until(
     `document.querySelector("iframe.side-panel").contentDocument.activeElement === ${box}`,
   );

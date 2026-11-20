@@ -62,6 +62,61 @@ function setUp(breaks: boolean) {
   // addresses. Others, such as the local file paths that Codex writes, show
   // their text with the address as its title.
   md.validateLink = () => true;
+  // Links from Emacs that CommonMark does not take: Org links, as
+  // [[file:~/a.org::*Heading][Text]] or [[target]], and Markdown links whose
+  // address holds spaces, as [Text](~/a.org::*A heading), which it takes only
+  // as (<…>). They become links as the parser's own.
+  md.inline.ruler.before("link", "org_link", (state, silent) => {
+    const match = /^\[\[([^\]\n]+)\](?:\[([^\]\n]+)\])?\]/.exec(
+      state.src.slice(state.pos, state.posMax),
+    );
+    if (!match) return false;
+    const [whole, target = "", text] = match;
+    if (!silent) {
+      state.push("link_open", "a", 1).attrs = [
+        // file: is Org's own default for a path.
+        ["href", md.normalizeLink(target.replace(/^file:/, ""))],
+      ];
+      state.push("text", "", 0).content = text ?? target;
+      state.push("link_close", "a", -1);
+    }
+    state.pos += whole.length;
+    return true;
+  });
+  md.inline.ruler.after("link", "spaced_link", (state, silent) => {
+    if (state.src[state.pos] !== "[") return false;
+    const labelEnd = md.helpers.parseLinkLabel(state, state.pos, true);
+    if (labelEnd < 0 || state.src[labelEnd + 1] !== "(") return false;
+    // The address runs on one line to the ")" that closes its "(".
+    let end = labelEnd + 2;
+    let depth = 0;
+    for (; end < state.posMax; end++) {
+      const char = state.src[end];
+      if (char === "\n") return false;
+      if (char === "(") depth++;
+      if (char === ")") {
+        if (depth === 0) break;
+        depth--;
+      }
+    }
+    const address = state.src.slice(labelEnd + 2, end).trim();
+    if (end >= state.posMax || !address) return false;
+    if (!silent) {
+      const max = state.posMax;
+      state.pos += 1;
+      state.posMax = labelEnd;
+      state.push("link_open", "a", 1).attrs = [
+        ["href", md.normalizeLink(address)],
+      ];
+      state.linkLevel++;
+      state.md.inline.tokenize(state);
+      state.linkLevel--;
+      state.push("link_close", "a", -1);
+      state.posMax = max;
+    }
+    state.pos = end + 1;
+    return true;
+  });
   const { escapeHtml } = md.utils;
   const titleOf = (url: string) =>
     `title="${escapeHtml(md.normalizeLinkText(url))}"`;

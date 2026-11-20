@@ -173,7 +173,22 @@ export const EVERYWHERE = {
       name: "side-panel",
       label:
         "Open the side panel and focus it, or close it when it has the focus",
-      keys: ["C-x o"],
+      keys: ["C-x w s"],
+    },
+    {
+      name: "side-panel-agent",
+      label: "Pick the agent that the side panel shows, from all agents",
+      keys: ["C-x w a"],
+    },
+    {
+      name: "focus-side-panel",
+      label: "Focus the side panel, and open it when it is closed",
+      keys: ["s-f"],
+    },
+    {
+      name: "focus-main-window",
+      label: "Focus the main window, and keep the side panel open",
+      keys: ["s-b"],
     },
     {
       name: "rename-tab",
@@ -1068,7 +1083,7 @@ export const CONVERSATION = [
         name: "prompt",
         label:
           "Go to the prompt box, or to the question form while the agent is blocked",
-        keys: ["RET"],
+        keys: ["RET", "s-n"],
       },
       {
         name: "back",
@@ -1158,6 +1173,11 @@ export const CONVERSATION = [
         name: "scroll-up",
         label: "Scroll the conversation one screen up",
         keys: ["PgUp"],
+      },
+      {
+        name: "go-to-conversation",
+        label: "Go to the conversation, and keep the prompt",
+        keys: ["s-p"],
       },
     ],
   },

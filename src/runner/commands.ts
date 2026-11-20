@@ -72,8 +72,8 @@ import { closedAgents, watch } from "./watch.ts";
 
 export const USAGE = `Usage:
   ama agent start --profile NAME|- --folder DIR [--id ID] [--name NAME]
-                  [--workspace ID] [--parent ID] [--model M] [--effort E]
-                  [--permission-mode MODE]
+                  [--workspace ID] [--parent ID] [--standalone] [--model M]
+                  [--effort E] [--permission-mode MODE]
                   [--continue CONVERSATION | --fork CONVERSATION]
       Starts an agent as the systemd user unit ama-agent-SESSION_ID, waits
       until its harness runs, and prints its record. A start with the ID of
@@ -90,8 +90,10 @@ export const USAGE = `Usage:
       model and effort, unless the start names a model, which comes with its
       own effort, or a conversation.
       The workspace defaults to $AMA_WORKSPACE and the parent to $AMA_AGENT,
-      which an agent's runner sets. CONVERSATION is the conversation's ID, or
-      the path of a Pi session file.
+      which an agent's runner sets. With --standalone, the new agent takes
+      the same from the agent that starts it, and names no parent: the
+      dashboard lists it as an agent of its own, not as a sub-agent.
+      CONVERSATION is the conversation's ID, or the path of a Pi session file.
 
   ama agent call ID
       Sends the request on stdin to the agent's runner, and prints its answer.
@@ -226,11 +228,13 @@ const AGENT_COMMANDS: Record<string, Command> = {
       "permission-mode": { type: "string" },
       continue: { type: "string" },
       fork: { type: "string" },
+      standalone: { type: "boolean" },
       json: { type: "boolean" },
     } as const;
     const flags = parse(args, options);
     noPositionals(flags.positionals);
     const { values, profile } = await jsonOptions(flags.values, options);
+    const standalone = flags.values.standalone === true;
     const { session, paths } = sessionOf(values, env);
     const id = values.id ?? newId();
     const dir = agentDir(paths, id);
@@ -239,7 +243,13 @@ const AGENT_COMMANDS: Record<string, Command> = {
     if (!(await readRecord(dir))) {
       const startFile = join(dir, START);
       if (!(await exists(startFile))) {
-        const params = await startParams(values, profile, paths, env);
+        const params = await startParams(
+          values,
+          standalone,
+          profile,
+          paths,
+          env,
+        );
         await mkdir(dir, { recursive: true, mode: 0o700 });
         await writeWhole(startFile, params);
       }
@@ -650,6 +660,7 @@ async function jsonOptions(
 /** The start parameters of a new agent, from the flags. */
 async function startParams(
   values: Record<string, string | undefined>,
+  standalone: boolean,
   profileValue: unknown,
   paths: SessionPaths,
   env: Env,
@@ -662,9 +673,10 @@ async function startParams(
   // worker runs as the caller does: with the profile and the permission mode
   // of the caller's record, and with its model. A named model comes without
   // the caller's effort, which that model may not know, and a conversation
-  // keeps the model that it has.
-  const parent = values.parent || env.AMA_AGENT || null;
-  const caller = parent ? await readRecord(agentDir(paths, parent)) : null;
+  // keeps the model that it has. A standalone agent takes the same from its
+  // caller, and names no parent.
+  const callerId = values.parent || env.AMA_AGENT || null;
+  const caller = callerId ? await readRecord(agentDir(paths, callerId)) : null;
   const twin = profileValue ? null : caller;
   if (!profileValue && !twin) throw new UsageError("start needs --profile");
   const folderOf = values.folder ?? caller?.cwd;
@@ -690,7 +702,7 @@ async function startParams(
     cwd,
     name: values.name || basename(cwd),
     workspace: { id, name, folder },
-    parent,
+    parent: standalone ? null : callerId,
     model: values.model ?? (own ? twin.model : null),
     effort: values.effort ?? (own ? twin.effort : null),
     permissionMode: values["permission-mode"] ?? permissionMode,
