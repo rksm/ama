@@ -20,7 +20,8 @@ const MAX_CHECKS = 5000;
  * ~/notes/plan.org and then the plan.org next to it. It also counts from a
  * folder whose name is the path's first part, so that a/b.md and ~/x/a/c
  * name ~/x/a/b.md. Agents add a line to a path, as in src/main.ts:42-50 or
- * main.ts#L42, and Codex writes a file URL: these name the file. With
+ * main.ts#L42, Codex writes a file URL, and an Org link adds a search
+ * option, as in a.org::*Heading: these name the file. With
  * `folders`, a folder counts too, as the working directory that o offers.
  */
 export async function findFiles(
@@ -33,6 +34,7 @@ export async function findFiles(
   const written = paths.map((path) => {
     const bare = path
       .replace(/^file:\/\//, "")
+      .replace(/::.*$/, "")
       .replace(/(:\d+(-\d+)?){1,2}$|#L\d+(C\d+)?(-L?\d+(C\d+)?)?$/, "");
     // A line break would split the script's output, and the shell takes no NUL.
     // biome-ignore lint/suspicious/noControlCharactersInRegex: this regex finds control characters
