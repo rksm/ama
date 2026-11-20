@@ -13,6 +13,7 @@ import {
   sessionName,
 } from "./runner/paths.ts";
 import { runCommand } from "./runner/runner.ts";
+import { SKILLS } from "./runner/skills.ts";
 import type { Tailnet } from "./server/checks.ts";
 import { readConfig } from "./server/config.ts";
 import { errorMessage, sshPrefix, type Target } from "./server/machine.ts";
@@ -27,6 +28,15 @@ if (args[0] === "agent" || args[0] === "workspace") {
 }
 if (args[0] === "live") {
   process.exit(await liveCommand(args.slice(1), process.env));
+}
+if (args[0] === "skill") {
+  const text = Object.hasOwn(SKILLS, args[1] ?? "") && SKILLS[args[1] ?? ""];
+  if (!text || args.length !== 2) {
+    console.error(`ama skill: give one of ${Object.keys(SKILLS).join(", ")}`);
+    process.exit(2);
+  }
+  process.stdout.write(text);
+  process.exit(0);
 }
 if (args[0] === "import-herdr") {
   // The cutover's one-time import, loaded only here.

@@ -70,6 +70,10 @@ export const USAGE = `Usage:
   ama label delete NAME [--url URL]
       Renames a label, or takes it off, on every agent, workspace, and
       closed agent.
+  ama skill NAME
+      Prints the text of one of the app's own skills, as the code that runs
+      has it. spawn says how an agent starts another agent. A skill of the
+      same name in the user's own skills can pass on to it this way.
 
 Filters, as on the page and in GET /api/agents:
   --show all|open|done|you|turn
