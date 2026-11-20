@@ -884,7 +884,7 @@ test("a rule's label follows the agent's folder, its workspace's name, and confi
   expect(labels()).toEqual(["", ""]);
 });
 
-test("a meta agent carries the label meta, besides the labels of the rules", () => {
+test("a meta agent carries the label meta and a worker the label worker, besides the labels of the rules", () => {
   const { store } = storeWithLog();
   store.setConfig(
     {
@@ -918,10 +918,12 @@ test("a meta agent carries the label meta, besides the labels of the rules", () 
   });
   expect(store.agent("local", "w1:p1")?.ruleLabels).toEqual(["ama", "meta"]);
   expect(store.agent("local", "w1:p2")?.ruleLabels).toEqual(["ama"]);
-  // Its worker shows only with the sub-agents, and then without the label.
+  // Its worker shows only with the sub-agents, as a worker and no meta agent.
   expect(store.agent("local", "w1:p3")).toBeUndefined();
   store.setSettings({ showSubAgents: true });
-  expect(store.agent("local", "w1:p3")?.ruleLabels).toEqual(["ama"]);
+  expect(store.agent("local", "w1:p3")?.ruleLabels).toEqual(["ama", "worker"]);
+  // A summary picks neither of the store's own labels for another agent.
+  expect(store.labelChoices("any")).toEqual(["ama"]);
 });
 
 test("a label of the AI stays off once taken off, comes back when added by hand, and follows a rename", () => {

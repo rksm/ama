@@ -34,6 +34,9 @@ export function isSubAgentTab(label: string): boolean {
   return /^\[sub(\s[^\]]*)?\]/.test(label);
 }
 
+/** The labels that the store gives by what an agent's record says (Store.ruleLabels). */
+const OWN_LABELS = ["meta", "worker"];
+
 export type TargetStatus = "connecting" | "online" | "offline";
 
 /** A stored agent summary, with what BRIEF.org's "Storage" asks to keep. */
@@ -597,13 +600,18 @@ export class Store {
 
   /**
    * The labels that the summary of the agent with this key may pick from:
-   * those that a listed agent carries, without config.yaml's ai-exclude and
-   * those that Robert took off this agent. None while labels.ai is off.
+   * those that a listed agent carries, without the store's own, config.yaml's
+   * ai-exclude, and those that Robert took off this agent. None while
+   * labels.ai is off.
    */
   labelChoices(key: string): string[] {
     const { ai, aiExclude } = this.config.labels;
     if (!ai) return [];
-    const not = [...aiExclude, ...(this.removedLabels.get(key) ?? [])];
+    const not = [
+      ...OWN_LABELS,
+      ...aiExclude,
+      ...(this.removedLabels.get(key) ?? []),
+    ];
     const inUse = new Set<string>();
     for (const [id, target] of this.targets) {
       for (const view of target.agents.values()) {
@@ -998,8 +1006,10 @@ export class Store {
   }
 
   /**
-   * The labels of config.yaml's rules, and the label meta of a meta agent,
-   * which "Start meta agent" starts with the profile meta (meta.ts).
+   * The labels of config.yaml's rules, and the store's own (OWN_LABELS):
+   * worker for an agent that another agent started, which the page lists
+   * only with the sub-agents, and meta for a meta agent, which "Start meta
+   * agent" starts with the profile meta (meta.ts).
    */
   private ruleLabels(targetId: string, record: RecordView): string[] {
     const workspace = this.entry(targetId).workspaces.find(
@@ -1011,9 +1021,8 @@ export class Store {
       workspace?.label,
     );
     // A worker that a meta agent started has its profile, and is none.
-    if (record.runner?.profile === "meta" && record.runner.parent === null) {
-      labels.push("meta");
-    }
+    if ((record.runner?.parent ?? null) !== null) labels.push("worker");
+    else if (record.runner?.profile === "meta") labels.push("meta");
     return [...new Set(labels)].sort();
   }
 

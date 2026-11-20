@@ -274,6 +274,15 @@ test("an agent that starts another without a profile gets a worker that runs as 
     effort: "high",
     permissionMode: "default",
   });
+  // A standalone agent runs as the caller does, and names no parent.
+  expect(await started("alone", ["--standalone"])).toMatchObject({
+    profile: caller.profile,
+    cwd: folder,
+    parent: null,
+    model: "claude-opus-x",
+    effort: "high",
+    permissionMode: "default",
+  });
   // A named model comes without the caller's effort, on the caller's profile.
   expect(await started("model", ["--model", "sonnet"])).toMatchObject({
     profile: caller.profile,

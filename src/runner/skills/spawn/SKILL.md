@@ -57,8 +57,8 @@ ama agent start --id 'ID' --name 'TASK NAME' [--profile PROFILE] [--model MODEL]
 - The command waits until the worker's program runs, which can take two minutes, and prints the worker's record as JSON. Check that `model` and `effort` are what you asked for.
 - If your shell tool's time limit ends the command first, run it again with the same ID. It then starts nothing new and prints the worker that exists.
 - Without `--folder`, the worker starts in your folder.
-- The worker joins your workspace and names you as its parent, so the dashboard lists it as your sub-agent.
-- For a worker that the user follows alone, start it with `env -u AMA_AGENT ama agent start …`, and give it `--profile` and `--folder`, since nothing comes from you then. Report its ID and leave it open.
+- The worker joins your workspace and names you as its parent, so the dashboard lists it as your sub-agent, with the label `worker`.
+- **Standalone:** when the user asks for a standalone or independent agent, which they follow themselves, add `--standalone`. Step 1 holds for it too, and it joins your workspace, but the dashboard lists it as an agent of its own. Send its task as in step 4, check with `ama agent get 'ID'` that the prompt arrived, and report its name and ID. Then you are done: skip steps 5 and 6, and leave it open, unless the user asks for a part of them, such as a report when it finishes.
 - With `--machine LABEL`, the worker starts on that machine of `config.yaml`. Give it `--profile`, `--folder`, and `--workspace` there, and add `--machine LABEL` to each later command.
 
 ## 4. Send the task
