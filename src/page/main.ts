@@ -2125,7 +2125,11 @@ function paletteEntries(): PaletteEntry[] {
   const selected = selectedAgent();
   if (selected) side(selected);
   for (const row of shownGroups.flatMap((g) => g.rows))
-    if (row.agent.record.runner?.profile === "meta" && row !== selected)
+    if (
+      row.agent.record.runner?.profile === "meta" &&
+      row.agent.record.runner.parent === null &&
+      row !== selected
+    )
       side(row);
   entries.push(
     {

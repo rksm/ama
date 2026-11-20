@@ -896,12 +896,12 @@ test("a meta agent carries the label meta, besides the labels of the rules", () 
     },
     null,
   );
-  const runner = (profile: string) => {
+  const runner = (profile: string, parent: string | null = null) => {
     // The fields that the store reads.
     const fields: Partial<RunnerFields> = {
       requests: [],
       queue: [],
-      parent: null,
+      parent,
       profile,
       closed: null,
     };
@@ -912,10 +912,16 @@ test("a meta agent carries the label meta, besides the labels of the rules", () 
     agents: [
       agent("w1:p1", { cwd: "/src/ama.meta-x", runner: runner("meta") }),
       agent("w1:p2", { cwd: "/src/ama", runner: runner("claude") }),
+      // A worker that the meta agent started, with its profile and folder.
+      agent("w1:p3", { cwd: "/src/ama.meta-x", runner: runner("meta", "p1") }),
     ],
   });
   expect(store.agent("local", "w1:p1")?.ruleLabels).toEqual(["ama", "meta"]);
   expect(store.agent("local", "w1:p2")?.ruleLabels).toEqual(["ama"]);
+  // Its worker shows only with the sub-agents, and then without the label.
+  expect(store.agent("local", "w1:p3")).toBeUndefined();
+  store.setSettings({ showSubAgents: true });
+  expect(store.agent("local", "w1:p3")?.ruleLabels).toEqual(["ama"]);
 });
 
 test("a label of the AI stays off once taken off, comes back when added by hand, and follows a rename", () => {

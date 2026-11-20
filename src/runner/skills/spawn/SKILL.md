@@ -1,0 +1,98 @@
+---
+name: spawn
+description: Start another agent with ama and give it a task. Use when the user, or the task that you got, asks to spawn, delegate to, or start another agent, a worker, a reviewer, or a sub-agent, with or without a model and an effort.
+argument-hint: "[model] [effort] [task]"
+---
+
+# Spawn an agent
+
+You run as an agent of all-my-agents (`ama`). You can start other agents, give them tasks, and read their replies. Each one runs in a runner of its own, and the dashboard shows it. The steps are the same in Claude Code, Codex, and Pi.
+
+You are the **caller**, and the agent that you start is the **worker**. Run these steps yourself, with your shell tool. Do not use a built-in subagent in their place. If a step fails, report the failure. Do not do the worker's task yourself, and do not switch to another model without a word.
+
+Spawn only when the user or your task asks for another agent. A worker starts no agents of its own unless its prompt says so.
+
+`ama agent --help` prints every command with its options.
+
+## 1. Pick the model and the effort
+
+The request may name a model and an effort, as in "spawn opus high" or "spawn gpt-6-luna, low, to review the diff".
+
+Each program has a profile of its name, and runs its own models. Your own program is the `harness` in your record, which `ama agent get "$AMA_AGENT"` prints.
+
+| Program | `--profile` | Its models |
+|---|---|---|
+| Claude Code | `claude` | Claude models, such as `opus`, `sonnet`, `haiku`, `fable`, or `claude-…` |
+| Codex | `codex` | OpenAI models, such as `gpt-…` |
+| Pi | `pi` | Models as `provider/model` |
+
+Pass `--profile` only for another program than your own. Without it, the worker keeps your profile, such as your account, and your permission mode.
+
+- **The request names no model and no program:** leave `--profile`, `--model`, and `--effort` out. The worker then runs as you do, also with your model and your effort.
+- **It names a model of your own program:** pass the model with `--model`, as the user named it, and no `--profile`.
+- **It names a model of another program:** pass the model with `--model`, and that program's profile with `--profile`.
+- **It names only another program,** such as "spawn a Codex agent": pass that program's profile, without `--model`.
+- **It names an effort:** pass it with `--effort`. A named model without an effort runs with that model's own default, not with yours.
+
+The user's `config.yaml` can hold more profiles, such as a second account. Use one when the user names it.
+
+## 2. Write the prompt
+
+The worker knows nothing of your conversation. It has its own instructions, skills, and tools, and it reads the same files as you. So the prompt holds everything that it needs:
+
+- the goal, the scope, and what counts as done
+- the folder to work in, the files to read, and the user's decisions, each as settled or as tentative as the user made it
+- what it may change, and what it must leave alone: "Do not edit files" for a task that only reads
+- the checks to run, and what to report in its reply
+
+For code, describe the behavior and its limits, not the code. Give workers that run side by side separate files to change, or a git worktree each.
+
+## 3. Start the worker
+
+```bash
+ama agent start --id 'ID' --name 'TASK NAME' [--profile PROFILE] [--model MODEL] [--effort EFFORT] [--folder DIR]
+```
+
+- Pick the ID: up to 32 lowercase letters, digits, and hyphens, new in your session, such as `review-login-1`.
+- The command waits until the worker's program runs, which can take two minutes, and prints the worker's record as JSON. Check that `model` and `effort` are what you asked for.
+- If your shell tool's time limit ends the command first, run it again with the same ID. It then starts nothing new and prints the worker that exists.
+- Without `--folder`, the worker starts in your folder.
+- The worker joins your workspace and names you as its parent, so the dashboard lists it as your sub-agent.
+- For a worker that the user follows alone, start it with `env -u AMA_AGENT ama agent start …`, and give it `--profile` and `--folder`, since nothing comes from you then. Report its ID and leave it open.
+- With `--machine LABEL`, the worker starts on that machine of `config.yaml`. Give it `--profile`, `--folder`, and `--workspace` there, and add `--machine LABEL` to each later command.
+
+## 4. Send the task
+
+```bash
+ama agent prompt 'ID' <<'PROMPT'
+Goal: …
+…
+Reply with …
+PROMPT
+```
+
+A quoted heredoc passes quotes, backticks, and `$` as they are. Send each prompt once. If the command fails, look at `ama agent get 'ID'` first: a prompt in `queue`, or the `activity` `working`, means that it arrived.
+
+Send every task of a parallel run before you wait on one.
+
+## 5. Wait, read, and answer
+
+```bash
+ama agent wait 'ID' --timeout 60
+ama agent read 'ID'
+```
+
+- `wait` ends with code 3 when the time ran out and the worker still works. Wait again, and tell the user where things stand in between. `read` shows the running turn's progress notes meanwhile.
+- `wait` ends with code 0 and prints the record when the turn is over (`activity` is `idle`, and `queue` is empty), when the worker waits on a request (`requests` holds one), or when it closed (`closed` says why).
+- `read` prints the newest turn's final reply. `--turns 3` adds the turns before it.
+- A request shows after the reply in `read`, with its options numbered. Answer it with `ama agent answer 'ID' 2`, or with a text. Answer from what you know and may decide. Ask the user for the rest.
+- `ama agent prompt --steer 'ID'` corrects a running turn. A prompt without `--steer` waits until the turn ends. `ama agent stop 'ID'` ends the turn.
+
+## 6. Follow up, check, and close
+
+- Send a follow-up to the same worker, as in step 4, with only what is new.
+- Check the worker's result before you pass it on: read the files that it changed, and run the checks that matter. Say what you checked and what you did not.
+- After you checked its work, close it: `ama agent close 'ID'`. Its record stays, and `ama agent resume 'ID'` brings it back with its conversation.
+- Leave it open when the user asks, or when a problem remains. Then report its ID.
+
+Close only workers that you started. Never close, stop, or restart another agent of the user's.

@@ -36,6 +36,7 @@ import type {
 import type { HarnessProcess } from "./held.ts";
 import { formQuestions } from "./mcp-form.ts";
 import type { Conversation, RequestQuestion } from "./record.ts";
+import { pluginDir } from "./skills.ts";
 
 /** The permission modes of a Claude agent, which are the SDK's. */
 export const CLAUDE_MODES = [
@@ -350,6 +351,8 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
         env,
         // As a terminal has them: CLAUDE.md, skills, hooks, and MCP servers (E1).
         settingSources: ["user", "project", "local"],
+        // The app's own skills, as ama:spawn (skills.ts).
+        plugins: [{ type: "local", path: pluginDir(options.dir) }],
         systemPrompt: { type: "preset", preset: "claude_code" },
         // The settings files may not hold the effort that the record names (E1).
         model: known.model ?? undefined,

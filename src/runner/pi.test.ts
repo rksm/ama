@@ -90,19 +90,22 @@ test("a new session: image, steer, skill, interrupt, and a stop in a turn", asyn
   const pi = await start(fixture("new-session"));
 
   const own = args(pi.logs);
-  expect(own.slice(0, 9)).toEqual([
+  expect(own.slice(0, 11)).toEqual([
     "--mode",
     "rpc",
     "--approve",
     "-e",
     join(root, "pi-extension.ts"),
+    // The app's own skills.
+    "--skill",
+    join(root, "plugin", "skills"),
     "--model",
     "openrouter/z-ai/glm-5.3-flash",
     "--thinking",
     "low",
   ]);
-  expect(own[9]).toBe("--session-id");
-  expect(own[10]).toMatch(/^[0-9a-f-]{36}$/);
+  expect(own[11]).toBe("--session-id");
+  expect(own[12]).toMatch(/^[0-9a-f-]{36}$/);
   expect(await Bun.file(join(root, "pi-extension.ts")).text()).toContain(
     'registerCommand("ama-rewind"',
   );

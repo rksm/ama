@@ -35,6 +35,17 @@ let at = 0;
 for await (const line of console) {
   if (!line) continue;
   const got = JSON.parse(line);
+  // The recordings are from before the adapter named the folder of the
+  // app's skills. Codex answers that request with an empty result.
+  // "skills", not "in": the tests count the recording's lines by "in".
+  if (got.method === "skills/extraRoots/set") {
+    console.error(`skills ${line}`);
+    await Bun.write(
+      Bun.stdout,
+      `${JSON.stringify({ id: got.id, result: {} })}\n`,
+    );
+    continue;
+  }
   const want = recording[at];
   if (want?.dir !== "in" || want.msg.method !== got.method) {
     console.error(

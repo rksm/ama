@@ -68,6 +68,7 @@ import {
   type WorkspaceRef,
   writeRecord,
 } from "./record.ts";
+import { writeSkills } from "./skills.ts";
 import { accepts, bootId, runnerLives, SELF } from "./units.ts";
 
 const ADAPTERS: { [H in Harness]?: StartAdapter } = {
@@ -1014,6 +1015,9 @@ export async function startRunner(
   }
 
   const own = record.conversation;
+  // Once per logic, before its harness starts or it attaches, so that the
+  // skills tell of this logic's commands.
+  await writeSkills(dir);
   // Before the logic answers, so that a request finds the adapter. An
   // attach that fails throws, and the holder starts the logic that ran
   // before on the same harness. Meanwhile the holder's socket keeps the

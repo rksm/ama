@@ -110,6 +110,7 @@ Robert made these on 2026-11-18, in a question round. Before it, a Codex worker 
 | Cutover scope | Every feature of =HARNESS-FEATURE-MATRIX.md=, apart from the terminal view, the keys field, and Focus. |
 | Old agents | A one-time import turns Herdr's agents into closed agents with their labels and summaries. Since 2026-11-19 it runs when Robert moves from Herdr, not at the first deploy. |
 | Skills | The plan covers the rewrite of the delegation, overview, and cleanup skills. |
+| Delegation | 2026-11-20: one skill ~spawn~ for every harness, which the app ships and each agent gets by itself, in place of a delegation skill per harness. It takes a model and an effort, and falls back to the caller's own. |
 
 Robert confirmed these defaults, which follow from the decisions:
 
@@ -207,6 +208,7 @@ Each feature has an ID. A step names the features that it delivers.
 - F80 :: ~ama agent~ starts, lists, prompts, waits for, reads, answers, stops, closes, resumes, and restarts agents on a machine, without a dashboard server.
 - F81 :: The same commands reach another machine with ~--machine~.
 - F82 :: The delegation, overview, and cleanup skills work on these commands.
+- F83 :: Every agent has the skill ~spawn~, in any harness, without a change to Robert's own skills. It says how the agent starts another agent with a model and an effort, gives it a task, and reads its reply. A start by an agent that names no profile gives a worker that runs as the agent does: with the profile and the permission mode of its record, and with its model and effort. A named model comes with that model's own effort.
 
 ** Operation
 
@@ -1456,11 +1458,12 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 - [ ] Robert says when the old dashboard's service and its lines in =/etc/nixos= go.
 - [X] Robert says when the cherry-picks end. He did on 2026-11-19: before the live work of =LIVE.org=, whose step L0.1 takes the last ones.
 
-*** DOING S7.13 What the first real use found [1/1]
+*** DOING S7.13 What the first real use found [2/2]
 - Needs: S7.9
 - Who: Claude (the supervisor), 2026-11-19
 - Result: Robert started a first Claude agent on storm on 2026-11-19. Each finding gets a box here. First box: edce2be and 165a88a. A new agent's page showed neither its model nor its context before the first prompt. Claude's adapter now reads the model, the effort, and the context once Claude runs, and Codex's start reports the model and the effort. Pi did both already. Checked live without a prompt, in a scratch session: a Claude agent's record held ~claude-fable-5-2~, the effort, and 15,515 of 1,000,000 tokens right after the start, and a Codex agent's its model. Codex shows its context only after the first turn.
 - [X] A new agent shows its model, its effort, and its context before its first prompt.
+- [X] An agent in ama can delegate. The delegation skills drive Herdr, which an ama agent is not in. Robert asked on 2026-11-20 for one skill ~spawn~ that every agent gets. =src/runner/skills.ts= writes it into each agent's folder, as a plugin. Claude takes the folder as a plugin (~ama:spawn~, with ~/spawn~ as its alias), Codex as an extra root of skills (~skills/extraRoots/set~, ~ama:spawn~), and Pi with ~--skill~ (~skill:spawn~). A real agent of each harness named the skill in a scratch session. The prompt box's completion does not list it yet, since the server asks a program of its own for the commands. A review by an Opus worker, which the skill itself started, found nothing blocking, one medium point, and eight low ones, and all nine are fixed: a meta agent's worker took the meta agent's profile and so its label, a worker's profile came by its name from =config.yaml= and not from the caller's record, and the skill's description let an agent spawn workers that nobody asked for. A Claude or Pi agent from before needs a Restart to get it, and a Codex agent gets it at its next reload.
 
 ** Phase 8: after the cutover [0/4]
 
@@ -1527,6 +1530,7 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 
 * Log
 
+- [2026-11-20 Fri] :: Every agent gets a skill ~spawn~ for delegation, in any harness (F83). An agent that starts another passes on its profile, its folder, and for its own harness its model and effort.
 - [2026-11-19 Thu] :: The Herdr code is gone (S7.6): the client, the screen readers, the key sequences, the terminal view, the keys field, and Focus. The import keeps its own read of a Herdr session.
 - [2026-11-19 Thu] :: Robert asked for an app that takes code changes while it runs, with meta agents that make them. The plan is =LIVE.org=. The cherry-picks from ~herdr-dashboard~ end before that work.
 - [2026-11-19 Thu] :: The first real use found that a new agent's page lacked its model and its context until the first prompt. The Claude and Codex adapters now report them at the start (S7.13).

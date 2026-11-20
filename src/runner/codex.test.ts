@@ -63,7 +63,7 @@ async function replay(
     }
     return sent().slice(before);
   }
-  return { adapter, events, sent, sentAfter, until };
+  return { adapter, events, logs, sent, sentAfter, until };
 }
 
 const from = (fork: boolean) => ({
@@ -789,7 +789,7 @@ test("a rewind reverts the thread before the prompt's turn", async () => {
   await adapter.rewind(turn, false);
   expect(await sentAfter(before)).toEqual([
     {
-      id: expect.stringMatching(/-5$/),
+      id: expect.stringMatching(/-6$/),
       method: "thread/revert",
       params: {
         threadId: "01a1ef1c-b81d-7a11-9212-78cbd8fd88b9",
@@ -814,6 +814,20 @@ test("a rewind of a thread from before Codex 0.147 is refused with a note", asyn
   expect(events).toContainEqual({ type: "note", text });
   expect(sent().map((m) => m.method)).not.toContain("thread/revert");
   await adapter.stop();
+});
+
+/** The folders of skills that the adapter named to Codex. */
+const named = (logs: string[]) =>
+  logs
+    .filter((line) => line.startsWith("codex: skills "))
+    .map((line) => JSON.parse(line.slice("codex: skills ".length)).params);
+
+test("a start names the folder of the app's skills to Codex", async () => {
+  const started = await replay("new-thread");
+  expect(named(started.logs)).toEqual([
+    { extraRoots: [join(tmpdir(), "plugin", "skills")] },
+  ]);
+  await started.adapter.stop();
 });
 
 test("an attach skips initialize, and answers an approval that thread/resume sends again", async () => {
@@ -897,6 +911,10 @@ test("an attach skips initialize, and answers an approval that thread/resume sen
   });
   // The IDs of the two logics differ.
   expect(resume.id.split("-")[0]).not.toBe(first.sent()[0].id.split("-")[0]);
+  // The next logic names the app's skills again, for an agent from before them.
+  expect(named(second.logs)).toEqual([
+    { extraRoots: [join(tmpdir(), "plugin", "skills")] },
+  ]);
   expect(list).toMatchObject({
     method: "thread/turns/list",
     params: { threadId: thread, limit: 1 },

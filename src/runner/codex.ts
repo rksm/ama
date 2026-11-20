@@ -15,6 +15,7 @@ import type {
 } from "./adapter.ts";
 import { formQuestions } from "./mcp-form.ts";
 import type { ToolCall } from "./record.ts";
+import { skillsDir } from "./skills.ts";
 
 /**
  * The permission modes of a Codex agent: Codex's own three presets, and its
@@ -622,6 +623,12 @@ export async function startCodex(options: AdapterOptions): Promise<Adapter> {
       });
       send({ method: "initialized" });
     }
+    // The app's own skills, as ama:spawn (skills.ts). Also at an attach, for
+    // an agent from before them. A Codex without the request runs on
+    // without them.
+    await request("skills/extraRoots/set", {
+      extraRoots: [skillsDir(options.dir)],
+    }).catch((err: Error) => log(`codex: no skills of ama: ${err.message}`));
     // The page reads the rollout itself, so a resume and a fork load no
     // turns. An undefined model leaves the field out: Codex keeps its own.
     // On the app-server that holds the thread, a resume changes nothing and
