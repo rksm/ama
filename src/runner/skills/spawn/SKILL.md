@@ -18,18 +18,21 @@ Spawn only when the user or your task asks for another agent. A worker starts no
 
 The request may name a model and an effort, as in "spawn opus high" or "spawn gpt-6-luna, low, to review the diff".
 
-- **The request names neither:** leave `--profile`, `--model`, and `--effort` out. The worker then runs as you do: with your profile, your permission mode, your model, and your effort.
-- **The request names a model of your own program:** pass it with `--model`, as the user named it, and leave `--profile` out. The worker keeps your profile, such as your account.
-- **The request names a model of another program:** pass the model with `--model` and the program's profile with `--profile`.
+Each program has a profile of its name, and runs its own models. Your own program is the `harness` in your record, which `ama agent get "$AMA_AGENT"` prints.
 
-  | The model | `--profile` |
-  |---|---|
-  | A Claude model, such as `opus`, `sonnet`, `haiku`, `fable`, or `claude-…` | `claude` |
-  | An OpenAI model, such as `gpt-…` | `codex` |
-  | A model as `provider/model`, or the user says Pi | `pi` |
+| Program | `--profile` | Its models |
+|---|---|---|
+| Claude Code | `claude` | Claude models, such as `opus`, `sonnet`, `haiku`, `fable`, or `claude-…` |
+| Codex | `codex` | OpenAI models, such as `gpt-…` |
+| Pi | `pi` | Models as `provider/model` |
 
-  When the user names only a program, such as "spawn a Codex agent", pass its profile without `--model`.
-- **The request names an effort:** pass it with `--effort`. A named model without an effort runs with that model's own default, not with yours.
+Pass `--profile` only for another program than your own. Without it, the worker keeps your profile, such as your account, and your permission mode.
+
+- **The request names no model and no program:** leave `--profile`, `--model`, and `--effort` out. The worker then runs as you do, also with your model and your effort.
+- **It names a model of your own program:** pass the model with `--model`, as the user named it, and no `--profile`.
+- **It names a model of another program:** pass the model with `--model`, and that program's profile with `--profile`.
+- **It names only another program,** such as "spawn a Codex agent": pass that program's profile, without `--model`.
+- **It names an effort:** pass it with `--effort`. A named model without an effort runs with that model's own default, not with yours.
 
 The user's `config.yaml` can hold more profiles, such as a second account. Use one when the user names it.
 
