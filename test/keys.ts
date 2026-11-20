@@ -509,7 +509,7 @@ test("? opens the help, and ESC closes it", async () => {
   expect(await isOpen("help")).toBe(false);
 });
 
-test("the side panel docks a conversation page, C-x o opens and focuses it and closes it from inside, and q there closes it", async () => {
+test("the side panel docks a conversation page, C-x w s opens and focuses it and closes it from inside, s-f and s-b move the focus, and q there closes it", async () => {
   await select(agentKey(pane.idle));
   await press("M-x");
   await type("side panel idle");
@@ -536,10 +536,28 @@ test("the side panel docks a conversation page, C-x o opens and focuses it and c
   await press("ESC");
   await until(`!${inner}.getElementById("help").open`);
 
-  // C-x o inside closes the panel, also from the prompt box, and the page
+  // s-b gives the page the keys, and the panel stays open.
+  await press("s-b");
+  await until(`document.activeElement !== ${frame}`);
+  await press("?");
+  expect(await isOpen("help")).toBe(true);
+  await press("ESC");
+  expect(await js<boolean>(`${frame} !== null`)).toBe(true);
+  // s-f focuses the panel, and s-b gives the focus back to what had it.
+  await press("/");
+  await press("s-f");
+  await until(`document.activeElement === ${frame}`);
+  await press("s-b");
+  await until(`document.activeElement?.id === "q"`);
+  await press("ESC");
+  // The panel's page gives the focus to its prompt box, as at a load.
+  await press("s-f");
+  await until(`${inner}.activeElement?.tagName === "TEXTAREA"`);
+
+  // C-x w s inside closes the panel, also from the prompt box, and the page
   // gets the keys again.
   await js(`${inner}.querySelector("textarea").focus()`);
-  await press("C-x o");
+  await press("C-x w s");
   await until(`${frame} === null`);
   expect(await js<string>(`getComputedStyle(document.body).marginRight`)).toBe(
     "0px",
@@ -548,8 +566,8 @@ test("the side panel docks a conversation page, C-x o opens and focuses it and c
   expect(await isOpen("help")).toBe(true);
   await press("ESC");
 
-  // C-x o opens it again, and q inside closes it and leaves the page as it is.
-  await press("C-x o");
+  // C-x w s opens it again, and q inside closes it and leaves the page as it is.
+  await press("C-x w s");
   await framed();
   await until(`${inner}.activeElement?.tagName === "TEXTAREA"`);
   await press("ESC");

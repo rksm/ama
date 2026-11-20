@@ -3,7 +3,9 @@
 // the app that it changes. The overview's palette picks the agent. The flap
 // at the panel's edge opens and closes it on a click and resizes it on a
 // drag, and the command side-panel opens and focuses it, or closes it from
-// inside. localStorage carries the panel from page to page.
+// inside. focus-side-panel and focus-main-window move the focus between the
+// panel and the page around it, as between two windows, and keep the panel
+// open. localStorage carries the panel from page to page.
 //
 // The panel frames the conversation page, which works there as on its own
 // (refuseFrame in start.ts lets it run). A closed panel holds no page, so
@@ -27,6 +29,12 @@ export const inSidePanel = window.top !== window.self;
 let state: SidePanel | null = null;
 let flap: HTMLButtonElement | null = null;
 let frame: HTMLIFrameElement | null = null;
+/**
+ * What had the focus on the page around the panel when the panel took it,
+ * such as the prompt box, which focus-main-window gives it back to. The
+ * panel's own page keeps its focus by itself.
+ */
+let mainFocus: HTMLElement | null = null;
 
 /** The saved panel, or null for one that is missing or names no conversation page. */
 function readSaved(): SidePanel | null {
@@ -55,8 +63,13 @@ export function startSidePanel(): void {
   render();
   window.addEventListener("resize", render);
   window.addEventListener("message", (e) => {
-    if (e.source === frame?.contentWindow && e.data === "close-side-panel")
-      setOpen(false);
+    if (e.source !== frame?.contentWindow) return;
+    if (e.data === "close-side-panel") setOpen(false);
+    else if (e.data === "focus-main-window") takeFocusBack();
+  });
+  document.addEventListener("focusout", (e) => {
+    if (e.relatedTarget === frame && e.target instanceof HTMLElement)
+      mainFocus = e.target;
   });
 }
 
@@ -77,20 +90,42 @@ export function toggleSidePanel(): boolean {
     leaveSidePanel();
     return true;
   }
-  if (!state) return false;
-  if (state.open && document.activeElement === frame) {
+  if (state?.open && document.activeElement === frame) {
     setOpen(false);
-  } else {
-    setOpen(true);
-    focusAfterKey();
+    return true;
   }
+  return focusSidePanel();
+}
+
+/**
+ * The command focus-side-panel: opens the panel when it is closed, and
+ * focuses it. Returns false when no agent has been picked.
+ */
+export function focusSidePanel(): boolean {
+  if (inSidePanel) return true;
+  if (!state) return false;
+  setOpen(true);
+  focusAfterKey();
   return true;
+}
+
+/** The command focus-main-window: gives the focus to the page around the panel. */
+export function focusMainWindow(): void {
+  if (inSidePanel)
+    window.parent.postMessage("focus-main-window", location.origin);
+}
+
+/** Takes the focus from the panel, back to what had it before, if anything. */
+function takeFocusBack(): void {
+  if (mainFocus?.isConnected) mainFocus.focus();
+  else frame?.blur();
+  mainFocus = null;
 }
 
 /**
  * Focuses the frame once the key that asked for it is up. A frame that
  * takes the focus during the keydown gets the key's character, such as the
- * o of C-x o, in its prompt box.
+ * s of C-x w s, in its prompt box.
  */
 function focusAfterKey(): void {
   addEventListener("keyup", () => frame?.focus(), {
