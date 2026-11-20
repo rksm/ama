@@ -1010,7 +1010,10 @@ export class Store {
       record.cwd,
       workspace?.label,
     );
-    if (record.runner?.profile === "meta") labels.push("meta");
+    // A worker that a meta agent started has its profile, and is none.
+    if (record.runner?.profile === "meta" && record.runner.parent === null) {
+      labels.push("meta");
+    }
     return [...new Set(labels)].sort();
   }
 
