@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { ClosedList } from "./closed.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
-import type { RecordView } from "./records.ts";
+import type { RecordView, RunnerFields } from "./records.ts";
 import {
   type Change,
   isOutdated,
@@ -882,6 +882,40 @@ test("a rule's label follows the agent's folder, its workspace's name, and confi
     agents: [agent("w1:p1", { cwd: "/tmp" }), agents[1] as RecordView],
   });
   expect(labels()).toEqual(["", ""]);
+});
+
+test("a meta agent carries the label meta, besides the labels of the rules", () => {
+  const { store } = storeWithLog();
+  store.setConfig(
+    {
+      ...DEFAULT_CONFIG,
+      labels: {
+        ...DEFAULT_CONFIG.labels,
+        rules: [{ label: "ama", folder: "/src/ama*" }],
+      },
+    },
+    null,
+  );
+  const runner = (profile: string) => {
+    // The fields that the store reads.
+    const fields: Partial<RunnerFields> = {
+      requests: [],
+      queue: [],
+      parent: null,
+      profile,
+      closed: null,
+    };
+    return fields as RunnerFields;
+  };
+  store.applySnapshot("local", {
+    ...snapshot,
+    agents: [
+      agent("w1:p1", { cwd: "/src/ama.meta-x", runner: runner("meta") }),
+      agent("w1:p2", { cwd: "/src/ama", runner: runner("claude") }),
+    ],
+  });
+  expect(store.agent("local", "w1:p1")?.ruleLabels).toEqual(["ama", "meta"]);
+  expect(store.agent("local", "w1:p2")?.ruleLabels).toEqual(["ama"]);
 });
 
 test("a label of the AI stays off once taken off, comes back when added by hand, and follows a rename", () => {

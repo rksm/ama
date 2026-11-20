@@ -609,6 +609,7 @@ Not planned in steps yet. It needs the first five phases in real use, and S6.6 o
 
 * Log
 
+- [2026-11-20 Fri] :: Robert asked that all meta agents use one workspace, ~ama meta~. The first meta agent makes it, at the end, and each gets a tab named for its branch. The meta agents that ran before keep their own workspaces.
 - [2026-11-20 Fri] :: A small change took a meta agent 3.3 min, and a UI change 10.7 min. About half of it was the agent's own work between steps, and the rest mostly the full tests before each apply: 59 s for ~just test~, 45 s of it from four files, and 120 s for ~just keys~. The apply took 4 s. Robert decided that the full tests run after the apply (see [[*Decisions]], "Full tests"), and a worker speeds up the four slow test files.
 - [2026-11-19 Thu] :: The meta agent's start would have failed on storm, since direnv had not allowed the new worktree. Found by a check against the real setup, fixed with dc25d14, and shown in a scratch session.
 - [2026-11-19 Thu] :: The last worker's fixes went live through an apply from its worktree: the limit of a runner's evaluation, and the start of a unit only once its old cgroup is gone. All workers are done. 24 of 26 steps are done, and the two that are left need real use.
