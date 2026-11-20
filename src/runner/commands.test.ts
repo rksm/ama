@@ -633,6 +633,12 @@ test("the stream prints the running reply, ends with its input, and ends when th
     }
     return { child, until };
   };
+  // Its answer goes on line after line, which call does not print.
+  const call = await ama(["agent", "call", "a1"], '{"type":"stream"}');
+  expect([call.code, call.stderr]).toEqual([
+    2,
+    expect.stringContaining("ama agent stream follows the reply"),
+  ]);
   const first = stream();
   // How the reply is, before any change.
   expect(await first.until(() => true)).toEqual([{ reply: null }]);

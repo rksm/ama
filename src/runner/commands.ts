@@ -278,6 +278,10 @@ const AGENT_COMMANDS: Record<string, Command> = {
       throw new UsageError("the request on stdin is no JSON");
     }
     if (!isObject(request)) throw new UsageError("the request is no object");
+    // Its answer goes on line after line.
+    if (request.type === "stream") {
+      throw new UsageError("ama agent stream follows the reply");
+    }
     return printAnswer(await send(paths, oneId(positionals), request));
   },
 
@@ -312,7 +316,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
       try {
         for await (const line of lines(conn)) {
           if (answer) console.log(line);
-          else answer = JSON.parse(line) as RunnerAnswer;
+          else answer = firstAnswer(line);
           if (!answer.ok) break;
         }
       } catch {
@@ -1098,6 +1102,15 @@ export async function send(
   });
   if (!text) throw new Error(`the agent ${id} closed without an answer`);
   return JSON.parse(text);
+}
+
+/** The runner's answer on its first line, or a refusal when it is no JSON. */
+function firstAnswer(line: string): RunnerAnswer {
+  try {
+    return JSON.parse(line);
+  } catch {
+    return { ok: false, message: `the runner's answer is no JSON: ${line}` };
+  }
 }
 
 async function recordOf(paths: SessionPaths, id: string): Promise<AgentRecord> {
