@@ -208,7 +208,7 @@ Each feature has an ID. A step names the features that it delivers.
 - F80 :: ~ama agent~ starts, lists, prompts, waits for, reads, answers, stops, closes, resumes, and restarts agents on a machine, without a dashboard server.
 - F81 :: The same commands reach another machine with ~--machine~.
 - F82 :: The delegation, overview, and cleanup skills work on these commands.
-- F83 :: Every agent has the skill ~spawn~, in any harness, without a change to Robert's own skills. It says how the agent starts another agent with a model and an effort, gives it a task, and reads its reply. A start by an agent that names no profile gives a worker that runs as the agent does: with the profile and the permission mode of its record, and with its model and effort. A named model comes with that model's own effort.
+- F83 :: Every agent has the skill ~spawn~, in any harness, without a change to Robert's own skills. It says how the agent starts another agent with a model and an effort, gives it a task, and reads its reply. A start by an agent that names no profile gives a worker that runs as the agent does: with the profile and the permission mode of its record, and with its model and effort. A named model comes with that model's own effort. ~ama skill spawn~ prints the skill's text, so that a skill ~spawn~ among Robert's own can pass on to it.
 
 ** Operation
 
@@ -1530,6 +1530,7 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 
 * Log
 
+- [2026-11-20 Fri] :: An app's skill cannot replace a user's skill of the same name: with both, Claude Code 2.1.329 and Codex 0.170.0 list both (Claude drops the plugin skill's short alias), and Pi 1.5.2 keeps the user's and drops the app's. Checked without a prompt, with scratch configs. So ~ama skill NAME~ prints a skill's text, and the user's skill passes on to it.
 - [2026-11-20 Fri] :: Every agent gets a skill ~spawn~ for delegation, in any harness (F83). An agent that starts another passes on its profile, its folder, and for its own harness its model and effort.
 - [2026-11-19 Thu] :: The Herdr code is gone (S7.6): the client, the screen readers, the key sequences, the terminal view, the keys field, and Focus. The import keeps its own read of a Herdr session.
 - [2026-11-19 Thu] :: Robert asked for an app that takes code changes while it runs, with meta agents that make them. The plan is =LIVE.org=. The cherry-picks from ~herdr-dashboard~ end before that work.

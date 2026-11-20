@@ -5,10 +5,18 @@
 // harness's life. Each adapter names the folder to its harness: Claude Code
 // takes it as a plugin, Codex as an extra root of skills, and Pi as a skill
 // on its command line.
+//
+// A skill of the same name among the user's own does not go away: Claude
+// Code and Codex list both, and Pi keeps the user's and drops this one. So
+// `ama skill NAME` prints a skill's text, and the user's skill can pass on
+// to it for an agent that runs here.
 
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import spawn from "./skills/spawn/SKILL.md" with { type: "text" };
+
+/** The app's skills by name, each as its SKILL.md. `ama skill NAME` prints one. */
+export const SKILLS: Record<string, string> = { spawn };
 
 /** The plugin's name, which Claude Code and Codex put before a skill's: ama:spawn. */
 const PLUGIN = "ama";
@@ -18,7 +26,12 @@ const FILES: Record<string, string> = {
     name: PLUGIN,
     description: "The skills of all-my-agents, for the agents that it runs.",
   })}\n`,
-  "skills/spawn/SKILL.md": spawn,
+  ...Object.fromEntries(
+    Object.entries(SKILLS).map(([name, text]) => [
+      `skills/${name}/SKILL.md`,
+      text,
+    ]),
+  ),
 };
 
 /** The plugin with the app's skills in the agent's folder. */

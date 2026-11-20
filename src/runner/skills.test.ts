@@ -52,3 +52,29 @@ test("the skill names only commands and options that ama has", async () => {
     if (option !== "--help") expect(USAGE).toContain(option);
   }
 });
+
+test("ama skill prints a skill's text, and names the skills for another name", async () => {
+  const main = new URL("../main.ts", import.meta.url).pathname;
+  const run = async (...args: string[]) => {
+    const child = Bun.spawn([process.execPath, main, "skill", ...args], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [out, err, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    return { out, err, code };
+  };
+  await writeSkills(dir);
+  const written = readFileSync(
+    join(skillsDir(dir), "spawn", "SKILL.md"),
+    "utf8",
+  );
+  expect(await run("spawn")).toEqual({ out: written, err: "", code: 0 });
+  const other = await run("no-such-skill");
+  expect(other.code).toBe(2);
+  expect(other.out).toBe("");
+  expect(other.err).toContain("spawn");
+});
