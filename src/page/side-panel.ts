@@ -46,15 +46,9 @@ function save(): void {
   localStorage.setItem(SAVED, JSON.stringify(state));
 }
 
-/**
- * Shows the saved panel's flap, and the panel when it is open. Call it once
- * per page. Inside the panel, it marks the page for style.css.
- */
+/** Shows the saved panel's flap, and the panel when it is open. Call it once per page. */
 export function startSidePanel(): void {
-  if (inSidePanel) {
-    document.documentElement.classList.add("in-side-panel");
-    return;
-  }
+  if (inSidePanel) return;
   state = readSaved();
   render(false);
   window.addEventListener("resize", () => render(false));

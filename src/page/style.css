@@ -1721,7 +1721,3 @@ iframe.side-panel {
 :root:has(iframe.side-panel) .side-flap {
   cursor: ew-resize;
 }
-/* Inside the panel, the page has no room to spare. */
-.in-side-panel body {
-  margin-right: 0;
-}

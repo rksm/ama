@@ -8,9 +8,9 @@
 // The worktree goes next to the repo, as <repo>.meta-<id>, on a new branch
 // meta-<id>, by the agent's ID. Every meta agent starts in the workspace
 // "ama meta", in a tab named for its branch. The first one makes the
-// workspace, at the end, with the repo as its folder. The action works for this machine only, since the repo
-// and its branch live are here. Nothing removes a worktree yet (LIVE.org,
-// "Open points").
+// workspace, at the end, with the repo as its folder. The action works for
+// this machine only, since the repo and its branch live are here. Nothing
+// removes a worktree yet (LIVE.org, "Open points").
 //
 // direnv has not allowed a new worktree's .envrc, and a start refuses such a
 // folder (src/runner/environment.ts). The .envrc is the one of the code that

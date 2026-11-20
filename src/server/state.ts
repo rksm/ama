@@ -1010,9 +1010,8 @@ export class Store {
       record.cwd,
       workspace?.label,
     );
-    if (record.runner?.profile !== "meta" || labels.includes("meta"))
-      return labels;
-    return [...labels, "meta"].sort();
+    if (record.runner?.profile === "meta") labels.push("meta");
+    return [...new Set(labels)].sort();
   }
 
   private workspaceViews(targetId: string): WorkspaceView[] {
