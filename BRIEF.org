@@ -520,6 +520,7 @@ Robert sorts agents and workspaces with labels, such as =herdr=, =urgent=, or =i
 
 Rules:
 - =config.yaml='s ~labels.rules~ lists rules. Each rule has a ~label~ and a ~folder~, a ~workspace~, or both, and gives its label to every agent that it matches. A rule with both must match both.
+- A built-in rule gives the label ~meta~ to every meta agent: an agent with the profile ~meta~, as "Start meta agent" starts it. It counts as a rule's label in all that follows.
 - ~folder~ matches when the agent's working directory is that folder or lies under it. A folder that starts with =~= counts from the home folder on any machine, as the page shows a working directory. =*= stands for any text within one folder name, so =~/projects/*/herdr= matches =~/projects/ai/herdr/src=.
 - ~workspace~ matches the whole name of the agent's workspace, without regard to case. =*= stands for any text, as in =infra*=.
 - The server computes a rule's labels and stores none of them. They follow the agent's folder, the workspace's name, and each change of =config.yaml= at once.

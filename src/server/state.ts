@@ -136,7 +136,7 @@ export interface AgentView {
   silenced: boolean;
   /** The agent's own labels, set by hand. Its workspace's labels come on top: labelsOf in view.ts. */
   labels: string[];
-  /** The labels that config.yaml's rules give the agent. Nobody removes them by hand. */
+  /** The labels that config.yaml's rules give the agent, and meta to a meta agent. Nobody removes them by hand. */
   ruleLabels: string[];
   /** The labels that the agent's summary gave it and that Robert did not take off. */
   aiLabels: string[];
@@ -997,11 +997,22 @@ export class Store {
     };
   }
 
+  /**
+   * The labels of config.yaml's rules, and the label meta of a meta agent,
+   * which "Start meta agent" starts with the profile meta (meta.ts).
+   */
   private ruleLabels(targetId: string, record: RecordView): string[] {
     const workspace = this.entry(targetId).workspaces.find(
       (w) => w.id === record.workspaceId,
     );
-    return ruleLabels(this.config.labels.rules, record.cwd, workspace?.label);
+    const labels = ruleLabels(
+      this.config.labels.rules,
+      record.cwd,
+      workspace?.label,
+    );
+    if (record.runner?.profile !== "meta" || labels.includes("meta"))
+      return labels;
+    return [...labels, "meta"].sort();
   }
 
   private workspaceViews(targetId: string): WorkspaceView[] {
