@@ -515,10 +515,15 @@ async function writeScript(file: string, body: string): Promise<void> {
   await chmod(file, 0o755);
 }
 
-/** Runs `ama agent watch`, and reads its lines. */
+/**
+ * Runs `ama agent watch`, which looks every 50 ms here, and reads its lines.
+ * A runner can write its record twice for one change, and a look between
+ * the writes prints a line for each, so a check skips the lines that it
+ * does not wait for.
+ */
 function startWatch() {
   const child = Bun.spawn([process.execPath, MAIN, "agent", "watch"], {
-    env: env as Record<string, string>,
+    env: { ...env, AMA_WATCH_MS: "50" } as Record<string, string>,
     stdin: "pipe",
     stdout: "pipe",
     stderr: "ignore",
@@ -558,15 +563,16 @@ test("the watch prints a snapshot and each change, and ends with its input", asy
     workspaces: [{ id: "w1", name: "w", folder, order: 0 }],
   });
 
-  // The watch prints the state that it finds twice a second, not each write.
-  await ama(["agent", "prompt", "a1", "work 1500"]);
+  // The watch prints the state that it finds at each look, not each write.
+  // The turn lasts long enough that a slow look still sees it.
+  await ama(["agent", "prompt", "a1", "work 1000"]);
   const isAgent = (activity: string) => (line: WatchLine) =>
     line.type === "agent" && line.agent.activity === activity;
   await next(isAgent("working"));
   expect((await next(isAgent("idle"))).agent.turns).toBe(1);
 
   await ama(["workspace", "rename", "w1", "renamed"]);
-  expect(await next(() => true)).toEqual({
+  expect(await next((line) => line.type === "workspace")).toEqual({
     type: "workspace",
     workspace: { id: "w1", name: "renamed", folder, order: 0 },
   });
@@ -574,7 +580,10 @@ test("the watch prints a snapshot and each change, and ends with its input", asy
   await ama(["agent", "close", "a1"]);
   expect((await next(isAgent("closed"))).agent.closed.by).toBe("request");
   await ama(["agent", "forget", "a1"]);
-  expect(await next(() => true)).toEqual({ type: "agent-gone", id: "a1" });
+  expect(await next((line) => line.type === "agent-gone")).toEqual({
+    type: "agent-gone",
+    id: "a1",
+  });
 
   // The list is the snapshot alone, and a closed agent is not in it.
   const list = await ama(["agent", "list"]);
@@ -620,7 +629,7 @@ test("under a newer record, the watch takes what it knows, says which record it 
   await write("a4", { ...live, id: "a4", proto: PROTO + 1, closed });
   await next((line) => line.type === "agent" && line.agent.id === "a4");
   await write("a4", { ...live, id: "a4", rev: 9, requests: "new" });
-  expect(await next(() => true)).toEqual({
+  expect(await next((line) => line.type === "unreadable")).toEqual({
     type: "unreadable",
     id: "a4",
     reason: expect.stringContaining("bad fields: requests"),
@@ -628,7 +637,10 @@ test("under a newer record, the watch takes what it knows, says which record it 
   await ama(["agent", "prompt", "a1", "work 10"]);
   await next((line) => line.type === "agent" && line.agent.turns === 1);
   await rm(agentDir(paths, "a3"), { recursive: true });
-  expect(await next(() => true)).toEqual({ type: "agent-gone", id: "a3" });
+  expect(await next((line) => line.type === "agent-gone")).toEqual({
+    type: "agent-gone",
+    id: "a3",
+  });
   child.stdin.end();
   expect(await child.exited).toBe(0);
 }, 15_000);

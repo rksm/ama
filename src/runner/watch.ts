@@ -59,6 +59,10 @@ export interface Unreadable {
   reason: string;
 }
 
+/**
+ * How often the watch looks at the folder. AMA_WATCH_MS takes its place, so
+ * that a test need not wait half a second for each change.
+ */
 const LOOK_MS = 500;
 const LIVES_MS = 30_000;
 
@@ -187,7 +191,7 @@ export async function watch(
   })();
   let checked = Date.now();
   while (!ended) {
-    await Bun.sleep(LOOK_MS);
+    await Bun.sleep(Number(env.AMA_WATCH_MS) || LOOK_MS);
     // The check of the runners first: a runner writes its close before it
     // removes its socket, so the look after it reads that close, and the
     // agent shows closed with its true reason, not as a runner that died.
