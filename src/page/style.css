@@ -1776,9 +1776,12 @@ tr.compact .line .dot {
 #agents .flags .tag {
   margin-left: 0;
 }
-/* Wide enough for a name and a label, such as "storm upgrade :urgent:". */
+/* Wide enough for a name of about 14 characters and a label, such as
+   "storm upgrade :urgent:". The minimum keeps the table from taking the room
+   for the work and the next step, whose prose wraps. */
 #agents td.pane {
   width: 27ch;
+  min-width: 27ch;
 }
 #agents td.pane .tab {
   font-weight: 600;
@@ -2008,6 +2011,7 @@ tr.group .error {
   #agents td.pane {
     grid-area: name;
     width: auto;
+    min-width: 0;
   }
   #agents td.when {
     grid-area: when;
