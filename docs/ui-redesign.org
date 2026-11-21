@@ -1,0 +1,301 @@
+#+title: UI redesign: Segments in mixed pitch
+#+date: 2026-11-21
+
+* Goal
+
+The overview, the conversation page, and the closed pages get a new look and
+new chrome. The idea of the chrome comes from the mockup "Segments":
+
+#+begin_quote
+Every segment of the mode line is a labeled button that opens or toggles what
+it names, and the filter is a row of chips that you can type, tap, or remove.
+#+end_quote
+
+The look comes from the mockup "13 Mixed pitch": the page reads like Emacs with
+=mixed-pitch-mode= on. Iosevka sets the chrome, code, and tables, Iosevka Aile
+sets prose, and Iosevka Etoile sets names and headings.
+
+Everything that works today keeps working: every command, every key, and every
+control that the mouse reaches today. A control may move into a menu, but the
+frequent ones stay one click or one key away.
+
+* The mockups
+
+Robert picked these after five rounds of mockups. They are static HTML in
+=/tmp/ama-ui-designs/= on storm. Look at the HTML and the PNGs in =shots/=
+before you build. The mockups show the look, not the code: build it into the
+real pages, with their real data.
+
+- =round4/13-mixed-pitch/=: the look, with =NOTES.md= for the type system.
+  Its HTML has the chrome of Segments in mixed pitch.
+- =round2/6-segments/=: the chrome, with =DIRECTION.md= and =NOTES.md= for the
+  mouse, touch, and phone concepts.
+- =round5/SHARED-FIXES.md=: four fixes that a review found for every design.
+  They apply here too.
+
+* Decisions
+
+** Fonts
+
+- Iosevka, Iosevka Aile, and Iosevka Etoile ship with the app as woff2 files
+  in =src/page/fonts/=, cut down to Latin, punctuation, arrows, and box
+  drawing, with the OFL license next to them. The pages load only files from
+  their own server, so the fonts must be bundled.
+- A note in =src/page/fonts/= says where the files come from and the command
+  that cut them, so that a later version can be cut the same way.
+- Only the weights and styles that the pages use. About 300 to 700 KB in all.
+
+** Type
+
+| Family         | Role                                                                      | Size and line height                       |
+|----------------+---------------------------------------------------------------------------+--------------------------------------------|
+| Iosevka        | Chrome: mode lines, chips, menus, keys, the echo area                     | 14/21; meta lines and keys 13; phone 15    |
+| Iosevka        | The gutter, times, IDs, paths, models, tool runs, code, inline code, tables | 14/21                                    |
+| Iosevka Aile   | Prose: prompts, replies, the summary, the question, the prompt box        | 16/25; phone 16/24                         |
+| Iosevka Aile   | The overview's work and next step                                         | 15/22; phone 16/24                         |
+| Iosevka Etoile | Names: workspace headings, the agent's name in the mode line              | 16 semibold; 15 bold                       |
+| Iosevka Etoile | Headings in replies                                                       | =#= 21, =##= 18 semibold, =###= 16 semibold |
+
+- The conversation's text column is =80ch= of Iosevka 14, which is 560 px or
+  about 68 characters of Aile 16. Prose, code blocks, and tables share it.
+- A prompt keeps the mark of today: a rule above the turn, in Aile Medium
+  (500). The gutter names who speaks, as =12:34 claude=.
+- No other family is left. Monospace for code-like things, proportional for
+  prose.
+
+** Colors and themes
+
+The palette of the mockup: slate in dark, cool grey in light. Both themes, and
+the theme setting (auto, light, dark) stays. The tokens, from the mockup:
+
+| Token     | Dark      | Light     | Use                                 |
+|-----------+-----------+-----------+-------------------------------------|
+| bg        | =#1F2329= | =#F7F8FA= | Page                                |
+| text      | =#D5DBE2= | =#1C222A= | Text                                |
+| dim       | =#868F9B= | =#5F6874= | Meta lines                          |
+| ml        | =#2E4057= | =#C8D6E6= | Mode line                           |
+| ml-text   | =#E8EEF5= | =#14202E= | Mode line text                      |
+| ml-sep    | =#46607F= | =#9DB3CB= | Separator between segments          |
+| ml-hover  | =#37506D= | =#B8CBE0= | Segment under the pointer           |
+| ml-press  | =#1B2938= | =#9FB6D0= | A pressed segment or an open menu   |
+| hdr       | =#272C33= | =#E8ECF1= | Chip line, workspace headings       |
+| sel       | =#2A3441= | =#E1E8F1= | The selected row or block           |
+| rule      | =#2E343C= | =#DCE1E7= | Rules between rows                  |
+| edge      | =#4E5864= | =#A3ADB9= | Chip and button edges               |
+| menu      | =#262C34= | =#FFFFFF= | Menus                               |
+| blocked   | =#F2777A= | =#B3352A= | Status                              |
+| needs you | =#F0B35C= | =#8F5200= | Status                              |
+| working   | =#6CB6FF= | =#1A65A8= | Status                              |
+| progress  | =#B79CF7= | =#5F45B8= | Status                              |
+| done      | =#8CCB7E= | =#276B43= | Status                              |
+
+The light mode line must look as strong as the dark one; the mockup's light
+band is too pale against the page.
+
+** Names
+
+- The Show preset that holds Blocked and Needs you is now named *Needs
+  attention*. The status keeps the name *Needs you*. The preset's URL value
+  stays =you=, so links, the API, and the CLI do not change.
+- Everywhere else, names stay as today.
+
+** Menus
+
+- A segment or chip with =▾= opens a small menu under itself. A menu lists
+  choices, each with its key at the right where it has one, and checkmarks for
+  toggles. It closes on a pick, on =Esc= or =C-g=, and on a click outside, and
+  gives the focus back to its segment. Arrow keys, =C-n=, and =C-p= move in it,
+  and =RET= picks.
+- No large panel or sheet for frequent controls. A menu stays short; a long
+  list (labels, workspaces) scrolls inside the menu.
+- On the phone, a menu opens as a bottom sheet of at most half the screen,
+  with 44 px rows, and it never covers the list for more than that.
+
+** The overview
+
+*** Mode line
+
+One line at the top, in two zones that look different.
+
+- Left zone, attention: =ama ▾=, then the status counts, then unread.
+  - =ama ▾= opens a menu: the connection state, Theme, Compact rows, Recently
+    closed, and Keys.
+  - The status counts =■ 1 blocked=, =■ 1 needs you=, =■ 2 working=,
+    =■ 2 in progress=, =■ 3 done= toggle their statuses, as today's chips do: a
+    filled square is in the filter, a hollow one is out. Not summarized and
+    Silenced show only while their count is not zero or they are in the
+    filter.
+  - =2 unread= toggles Unread only.
+- Right zone, machines and summaries:
+  - =Refresh all g=, with a =▾= that opens its options: also without new
+    activity (force, =C-u g=), Auto summaries, the summaries' age, and the
+    progress while a refresh runs ("3 of 9").
+  - The machine segment, one for all machines, with a dynamic label: "3
+    machines", "2 of 3 machines" with a small dim "mbp offline", "storm
+    reconnecting…", or "agent-1 only" while the machine filter is on, with a
+    warning mark if another machine is offline. Its menu: All machines, then
+    each machine with its state ("online", "offline since 09:12") and its
+    agent count; a click filters to it; an offline machine's error, such as
+    =ssh: no route to host=, shows there. Machine errors no longer show as
+    banners. Other warnings stay banners.
+  - The connection state: =live=, or =reconnecting…= while the stream is down.
+
+*** Chip line
+
+The line under the mode line holds the filter and the page's commands.
+
+- =+ filter= comes first, with a dashed edge, and never moves. It opens a menu
+  of the filter words that are not in the line yet: status, machine,
+  workspace, label, stale, unread, sub-agents. A pick adds the word's chip and
+  opens its menu.
+- Then the chips. =show: all ▾=, =group: workspace ▾=, and =sort: newest ▾=
+  are always there. A filter that is on shows as a chip with =×=, such as
+  =machine: agent-1 ×=, =label: urgent ×=, =stale: hide ×=, =unread ×=,
+  =sub-agents ×=. A chip's =▾= opens its values; =×= removes it.
+  - =show:= lists the presets: All, Not done, Your turn, Done, Needs
+    attention, with their keys =1= to =5=. A key hint must not look like a
+    count.
+  - =group:= lists Workspace, Status, Machine, None, and Collapse all or
+    Expand all (=S-TAB=).
+  - =label:= lists every label with its count, and No label; a click cycles
+    a label through on, excluded, and off, as the label chips do today.
+- After the chips, a text field: "type a filter word or search". A word
+  =name:value= with the URL's query names (=show=, =status=, =machine=,
+  =workspace=, =stale=, =unread=, =label=, =sort=, =group=) becomes a chip
+  when it is complete; other text is the search. The words parse with the
+  view module's =parseFilters=, so the page, the API, and the CLI share one
+  vocabulary.
+- At the right: =New workspace A=, =Commands M-x=, =Keys ?=.
+
+*** Workspace headings and rows
+
+- A workspace heading is a small mode line: the fold mark and the name in
+  Etoile, the machine, the counts by status, the workspace's labels, the last
+  activity, =+ agent=, and =silence=. Its buttons are always visible.
+- A row keeps today's columns and facts, set as in the mockup: the status in
+  its color with the harness state and =unread= under it; the name, its
+  labels as =:ama:=, and its ID; the work in Aile with the model and folder
+  under it; the next step in Aile with "summarized 13:18, outdated" under it;
+  the time and its age.
+- Each row gets a =⋯= button with its actions: Prompt, Set status, Silence,
+  Mark unread, Close. It shows at the selected row and under the pointer on
+  the desktop, and always on the phone. A click on the status word still
+  opens the status menu.
+- The status menu offers only the statuses that can be set by hand: Needs
+  you, In progress, Done, plus Silence and Mark unread. It says that a status
+  set by hand lasts until the next summary, and that it ends a silence.
+  Blocked and Working come from the harness.
+
+** The conversation page
+
+*** Mode line
+
+- =◀ All agents=, then =all-my-agents / scroll fix ▾= with the name in Etoile.
+  Its menu holds the details: workspace, tab, ID, machine, the folder with
+  copy, the labels (=l=), and copy the IDs (=w p=, =w s=).
+- =Done ▾= with the harness state and unread after it, as =Done idle,
+  unread ▾=: the status menu of the overview.
+- =opus 5.5 high ▾=: the model and effort menu of today's Model button.
+- =context ▰▰▰▱▱ 61% ▾=: a gauge, and a menu or title with "122k of 200k".
+- =2 subagents ▾=: today's list of subagents.
+- At the right: the machine and folder, =storm:~/projects/ai/all-my-agents=,
+  with =copy=.
+- A closed agent's page shows Closed and when, as today; a gone agent shows
+  Gone.
+
+*** Header line
+
+Under the mode line: the summary (the work in Aile semibold, the next step in
+Aile) with "summary 13:18" in the gutter, and the toggles =Show context t c=
+and =Expand all S-TAB= (or Collapse all) at the right.
+
+*** Transcript and prompt box
+
+As in the mockup: the gutter with time and speaker in Iosevka, prose in Aile,
+headings in Etoile, code and tables in Iosevka in the 560 px column. The
+prompt box in Aile 16/25, with the line of key hints under it and =Commands
+M-x= and =Keys ?= at its right.
+
+** The closed pages
+
+=/closed= and =/closed/<id>= get the same chrome: a mode line with =◀ All
+agents= and the page's own segments, the same type, and the same colors.
+
+** The side panel
+
+The conversation page in the side panel (520 px) keeps every segment. Its mode
+line wraps to at most two lines, and nothing in it covers the transcript.
+
+** The phone
+
+At 390 px:
+
+- Overview: the mode line becomes a thumb bar at the bottom, with
+  =Needs attention 2=, =Filters=, =Search=, and =Commands=, each 44 px. A thin
+  top line keeps the machine segment and the connection state. The chips
+  scroll sideways under it. Rows stack: name and time, status with unread,
+  next step, then the work dim. Every menu is a bottom sheet.
+- Conversation: a top line with back, the name =▾=, the status =▾=, and
+  Commands, plus the machine segment and the connection state when they fit.
+  The model, the context, and the subagents sit in a line above the prompt
+  box, which hides while the on-screen keyboard is open. The summary scrolls
+  away with the transcript.
+- The question form's choices are 44 px or more.
+- Every row flag with an action gets a 44 px target.
+
+** Keys
+
+Every key of today works as today. A new control needs no new key when a key
+or a palette command already does its job. A new command goes into the key
+tables of =src/page/keys.ts= and, with its keys, into =config.yaml=, whose unit
+test checks that it says exactly the code's defaults.
+
+* Out of scope
+
+- A mark for unsent drafts on the overview.
+- Keeping rows in place while the pointer is on the list.
+- A switcher between recently opened agents.
+- Any change to the server, the API, or the CLI, except for what the page
+  needs to show machine errors in the machine menu.
+
+* Work plan
+
+The work happens on the branch =ui-redo= in the worktree
+=~/projects/ai/all-my-agents.ui-redo=, without a live apply and without a
+merge into =main=, until Robert says so. Workers branch from =ui-redo= in
+worktrees of their own, and the lead merges their branches back.
+
+1. *Foundation* (one worker): the fonts, the type, and the colors for all
+   pages in both themes, without new chrome yet; and the shared pieces: the
+   CSS of mode lines, segments, chips, and menus, and the menu component of
+   [[*Menus][Menus]] in =src/page/menu.ts=, which the old status menu and
+   the subagents list may move onto.
+2. *Overview* and *Conversation* (two workers, side by side, on top of the
+   foundation): the chrome of [[*The overview][The overview]] and of [[*The
+   conversation page][The conversation page]] for the desktop and the side
+   panel, their key checks, and their sections of BRIEF.org.
+3. *Phone and closed pages* (one worker, after the lead merged step 2): [[*The
+   phone][The phone]], [[*The closed pages][The closed pages]], and a last
+   pass over the side panel.
+
+* Rules for the workers
+
+- Work only in your own worktree and branch. Commit in small steps, each of
+  which passes =just check= and =just test=. Stage files by name. Do not push,
+  do not merge into =main= or =live=, and run no =ama live= command.
+- Run the browser checks (=just keys=, =just smoke=) and screenshots one at a
+  time, never side by side with another worker's: prefix them with
+  =flock /tmp/ama-ui-redo-browser.lock=. Run each check once after a change,
+  not in a loop.
+- Preview your branch on fake agents with
+  =bun /tmp/ama-ui-designs/tools/preview.ts <your worktree> <your port>=, in
+  the dev shell and in the background, on the port that your task names. It
+  prints =READY <url>=. Stop it at the end by the PID that =ss -ltnp 'sport =
+  :<port>'= shows, and only that one.
+- Screenshot it with =flock /tmp/ama-ui-redo-browser.lock bun
+  /tmp/ama-ui-designs/tools/shoot-live.ts <worktree> <url> <out dir> [paths]=,
+  in the dev shell, and compare the shots with the mockups. Look at each shot.
+- Never open a page of Robert's dashboards (ports 4780 and 4781), and never
+  touch his agents, sessions, services, or config.
+- Update BRIEF.org where it describes what you changed, and AGENTS.md's
+  "Layout" for a new file.
