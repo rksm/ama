@@ -90,6 +90,7 @@ import {
   cancel,
   keyOf as commandKey,
   echo,
+  keysOf,
   moveSelection,
   openLinks,
   type Run,
@@ -656,7 +657,7 @@ byId("status").addEventListener("click", () =>
   toggleMenu("status", showStatusMenu),
 );
 byId("model").addEventListener("click", () =>
-  toggleMenu("model", () => void pickModel()),
+  toggleMenu("model", () => void pickModel("menu")),
 );
 byId("folder").addEventListener("click", copyFolder);
 
@@ -1546,8 +1547,27 @@ let sent: Prompt[] = [];
 
 /** config.yaml's completion section, as the overview saw it last. */
 const completionSettings = savedCompletion();
+/** Whether RET in the prompt box sends now (immediate-send), as the panel says. */
+let retSends = true;
+/**
+ * The hint line's keys to send and to start a new line: with immediate-send
+ * off, RET starts a new line, and send's other keys send.
+ */
+function showSendHints(): void {
+  const send = keysOf("send");
+  byId("send-key").textContent =
+    (retSends ? send[0] : send.find((k) => k !== "RET")) ?? "";
+  byId("newline-key").textContent = retSends
+    ? (commandKey("newline") ?? "")
+    : "RET";
+}
+
 const agentPanel = createAgentPanel({
   notice,
+  onImmediateSend: (on) => {
+    retSends = on;
+    showSendHints();
+  },
   onPrompt: async (mark, error) => {
     sentFrom.set(mark, lastAt());
     sent = [...sent, mark];
@@ -2472,11 +2492,43 @@ async function pickLabels(): Promise<void> {
 
 // ---------------------------------------------------------------------------
 // The model switch: m and the model's segment. The server asks the agent's
-// program for its models (src/server/models.ts). The segment's menu picks a
-// model, then one of its efforts, and the server types the program's own
-// slash commands. Each list starts on what the transcript names now.
+// program for its models (src/server/models.ts). m lists them in the palette,
+// where typing filters them, and a click on the segment in its menu. Either
+// picks a model, then one of its efforts, and the server types the program's
+// own slash commands. Each list starts on what the transcript names now.
 
-async function pickModel(): Promise<void> {
+/** Where the model switch lists its choices: the palette (m) or the segment's menu (a click). */
+type ListIn = "palette" | "menu";
+
+/** Lists `items` in the palette or in the model segment's menu, the current one checked. */
+function listModelChoices(
+  listIn: ListIn,
+  items: { label: string; current: boolean; run: () => void }[],
+  note: string,
+  start: number,
+): void {
+  if (listIn === "palette")
+    openPalette(
+      items.map(({ label, current, run }) => ({
+        label: current ? `${label} · current` : label,
+        run,
+      })),
+      note,
+      { start },
+    );
+  else
+    showMenu(
+      byId("model"),
+      items.map(({ label, current, run }) => ({
+        label,
+        checked: current,
+        run,
+      })),
+      { note, start },
+    );
+}
+
+async function pickModel(listIn: ListIn): Promise<void> {
   if (closedId !== null) return echo("A closed agent has no model to switch");
   if (subagentId !== null) return echo("Switch the model on the agent's page");
   if (herdrStatus() === null) return echo("The agent is gone");
@@ -2497,28 +2549,35 @@ async function pickModel(): Promise<void> {
   );
   const items = models.map((m, i) => ({
     label: m.id === m.model ? m.id : `${m.id} (${m.model})`,
-    checked: i === now,
-    run: () => pickEffort(m, current.effort),
+    current: i === now,
+    run: () => pickEffort(listIn, m, current.effort),
   }));
-  showMenu(byId("model"), items, {
-    note: `Switch ${program} to a model`,
-    start: Math.max(0, now),
-  });
+  listModelChoices(
+    listIn,
+    items,
+    `Switch ${program} to a model`,
+    Math.max(0, now),
+  );
 }
 
 /** Picks an effort of the model, starting on the agent's effort now, or else on the model's default. */
-function pickEffort(model: ModelChoice, effort: string | null): void {
+function pickEffort(
+  listIn: ListIn,
+  model: ModelChoice,
+  effort: string | null,
+): void {
   const { efforts, defaultEffort } = model;
   if (!efforts.length) return void switchModel(model, null);
-  const start = [effort, defaultEffort]
-    .map((e) => efforts.indexOf(e ?? ""))
-    .find((i) => i >= 0);
+  const start =
+    [effort, defaultEffort]
+      .map((e) => efforts.indexOf(e ?? ""))
+      .find((i) => i >= 0) ?? 0;
   const items = efforts.map((e) => ({
     label: e === defaultEffort ? `${e} · default` : e,
-    checked: e === effort,
+    current: e === effort,
     run: () => void switchModel(model, e),
   }));
-  showMenu(byId("model"), items, { note: `Effort for ${model.id}`, start });
+  listModelChoices(listIn, items, `Effort for ${model.id}`, start);
 }
 
 async function switchModel(
@@ -2863,7 +2922,7 @@ const RUN: Run<typeof CONVERSATION> = {
     }
   },
   "open-link": () => void openConversationLinks(),
-  model: () => void pickModel(),
+  model: () => void pickModel("palette"),
   "edit-labels": () => void pickLabels(),
   stop: () => {
     if (readOnly) echo("Only a live agent's page stops its agent");
@@ -2965,6 +3024,7 @@ bindKeys(savedKeys("conversation"), savedKeys("palette"));
 // commands run them as their keys do.
 for (const kbd of document.querySelectorAll<HTMLElement>("kbd[data-key]"))
   kbd.textContent = commandKey(kbd.dataset.key ?? "") ?? "";
+showSendHints();
 for (const button of document.querySelectorAll<HTMLElement>("[data-command]"))
   button.addEventListener("click", () =>
     runCommand(button.dataset.command ?? ""),

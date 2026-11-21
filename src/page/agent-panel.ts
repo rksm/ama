@@ -964,6 +964,11 @@ export function createAgentPanel(options: {
    */
   onTakenBack?: (prompts: Prompt[]) => void;
   /**
+   * Learns whether RET sends (immediate-send), at the start and at each
+   * change, so a page can name RET's job next to the box.
+   */
+  onImmediateSend?: (on: boolean) => void;
+  /**
    * What the transcript says after a stop or a rewind (stopText): which of
    * the turn's prompts it has not recorded, and the newest prompt, given the
    * last prompt that the panel sent. The conversation page reads them from
@@ -1240,11 +1245,13 @@ export function createAgentPanel(options: {
     immediateSend() ? "Send (RET)" : "Send (RET starts a new line)";
   /**
    * The Send button is filled while RET presses it, and only an outline
-   * while immediate-send is off (style.css). Its title says what RET does.
+   * while immediate-send is off (style.css). Its title says what RET does,
+   * and so does the page (onImmediateSend).
    */
   function showImmediateSend(): void {
     sendButton.classList.toggle("outline", !immediateSend());
     if (!sendButton.classList.contains("sent")) sendButton.title = sendTitle();
+    options.onImmediateSend?.(immediateSend());
   }
   showImmediateSend();
   function setImmediateSend(on: boolean): void {

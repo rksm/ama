@@ -56,9 +56,9 @@
     </main>
     <!-- The prompt form or the question form of agent-panel.ts. It shows while the agent lives. -->
     <div id="dock" class="dock" hidden>
-      <!-- The keys of the prompt box, and the page's commands and keys. conversation.ts names the keys as they bind. -->
+      <!-- The keys of the prompt box, and the page's commands and keys. conversation.ts names the keys as they bind, and RET's as immediate-send has it. -->
       <div class="hints">
-        <span class="keys"><kbd data-key="send"></kbd> send <span class="wide"><kbd data-key="newline"></kbd> newline</span> <kbd data-key="generate-recommended-reply"></kbd> reply <span class="wide"><kbd data-key="search-prompts"></kbd> history</span></span>
+        <span class="keys"><kbd id="send-key"></kbd> send <span class="wide"><kbd id="newline-key"></kbd> newline</span> <kbd data-key="generate-recommended-reply"></kbd> reply <span class="wide"><kbd data-key="search-prompts"></kbd> history</span></span>
         <span class="commands">
           <button type="button" class="hint" data-command="palette" title="The command palette">Commands <kbd data-key="palette"></kbd></button>
           <button type="button" class="hint" data-command="help" title="All keys of this page">Keys <kbd data-key="help"></kbd></button>

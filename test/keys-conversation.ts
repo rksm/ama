@@ -695,7 +695,7 @@ test("a question that comes while Robert types in the prompt box takes the focus
   await until(`document.querySelector("#dock .question-form").hidden`);
 });
 
-test("with immediate-send off, RET starts a new line, C-RET sends, and the Send button is an outline", async () => {
+test("with immediate-send off, RET starts a new line, C-RET sends, the Send button is an outline, and the line under the box says so", async () => {
   const box = "#dock textarea";
   const prompt = () => js<string>(`document.querySelector("${box}").value`);
   const outline = () =>
@@ -718,6 +718,9 @@ test("with immediate-send off, RET starts a new line, C-RET sends, and the Send 
     "immediate-send is off: RET starts a new line",
   );
   expect(await outline()).toBe(true);
+  expect(await text("#dock .hints .keys")).toBe(
+    "C-RET send RET newline C-c C-r reply M-r history",
+  );
   await press("RET");
   await type("two");
   expect(await prompt()).toBe("one\ntwo");
@@ -731,6 +734,9 @@ test("with immediate-send off, RET starts a new line, C-RET sends, and the Send 
   );
   await run("immediate-send on", "immediate-send is on: RET sends the prompt");
   expect(await outline()).toBe(false);
+  expect(await text("#dock .hints .keys")).toBe(
+    "RET send C-j newline C-c C-r reply M-r history",
+  );
   await type("three");
   await press("RET");
   await waitFor(async () => (await prompt()) === "", "the sent prompt");
@@ -2595,7 +2601,7 @@ test("the page marks an unread agent read when it opens, on a key, and when a tu
   await waitFor(async () => (await herdrStatus()) === "idle", "read again");
 });
 
-test("m and a click on the model's segment pick a model and then its effort in its menu, and the agent gets its commands", async () => {
+test("a click on the model's segment picks a model and then its effort in its menu, the agent gets its commands, and m lists the models in the palette", async () => {
   await session.workspace("switcher", "switcher", "/tmp");
   const switcher = await session.agent("switcher", "switcher", {
     folder: "/tmp",
@@ -2628,7 +2634,7 @@ test("m and a click on the model's segment pick a model and then its effort in i
   await js(`document.getElementById("model").click()`);
   expect(await menuOpen()).toBe(false);
   // The agent's record names no model yet, so the list starts at its top.
-  await press("m");
+  await js(`document.getElementById("model").click()`);
   await until(`document.querySelector(".menu:popover-open")`);
   expect(await items()).toEqual([
     "opus (claude-opus-5-5)",
@@ -2653,6 +2659,25 @@ test("m and a click on the model's segment pick a model and then its effort in i
     await session.ama(["agent", "call", switcher], '{"type":"get"}'),
   ).record;
   expect([record.model, record.effort]).toEqual(["opus", "high"]);
+
+  // m lists the models in the palette, where typing filters them.
+  const entries = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#palette-list li")].map((li) => li.textContent)`,
+    );
+  await press("m");
+  await until(`document.getElementById("palette").open`);
+  await waitFor(async () => (await entries()).length === 2, "the models");
+  expect(await entries()).toEqual([
+    "opus (claude-opus-5-5) · current",
+    "haiku (claude-haiku-5-5)",
+  ]);
+  await type("haiku");
+  expect(await entries()).toEqual(["haiku (claude-haiku-5-5)"]);
+  await press("C-g");
+  expect(await js<boolean>(`document.getElementById("palette").open`)).toBe(
+    false,
+  );
 });
 
 test("l labels the agent in the palette, and the mode line shows its labels", async () => {

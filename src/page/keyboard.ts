@@ -1904,9 +1904,15 @@ export function runCommand(name: string): void {
 
 /** The first key of the page's command `name`, with config.yaml's keys, as a menu shows it. */
 export function keyOf(name: string): string | undefined {
-  return table
-    .flatMap((section) => section.commands)
-    .find((c) => c.name === name)?.keys[0];
+  return keysOf(name)[0];
+}
+
+/** All keys that bind the command `name` now, first the one that the page names. */
+export function keysOf(name: string): readonly string[] {
+  return (
+    table.flatMap((section) => section.commands).find((c) => c.name === name)
+      ?.keys ?? []
+  );
 }
 
 /**
