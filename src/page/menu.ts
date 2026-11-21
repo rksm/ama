@@ -19,8 +19,18 @@ export interface MenuItem {
   label: string;
   /** The key of the command that the item runs, as the help names it. */
   key?: string;
-  /** Whether a toggle is on. Only a toggle has it. */
-  checked?: boolean;
+  /**
+   * Whether a toggle is on. Only a toggle has it. "excluded" is a third
+   * state, such as a label that the filter hides, and shows a minus.
+   */
+  checked?: boolean | "excluded";
+  /** A second, dim line under the label, such as a machine's error. */
+  detail?: string;
+  /**
+   * The menu stays open after a pick, for a choice that cycles, such as a
+   * label of the filter. The page shows the menu again with its new state.
+   */
+  keepOpen?: boolean;
   disabled?: boolean;
   /** Says more, as the item's title. */
   title?: string;
@@ -75,7 +85,7 @@ function menu(): HTMLElement {
     const button = (e.target as Element).closest(".menu-item");
     const item = shown[buttons().indexOf(button as HTMLButtonElement)];
     if (!item || item.disabled) return;
-    closeMenu();
+    if (!item.keepOpen) closeMenu();
     item.run();
   });
   made.addEventListener("keydown", (e) => {
@@ -176,14 +186,23 @@ function itemButton(item: MenuItem): HTMLButtonElement {
   if (item.checked === undefined) button.setAttribute("role", "menuitem");
   else {
     button.setAttribute("role", "menuitemcheckbox");
-    button.setAttribute("aria-checked", String(item.checked));
+    button.setAttribute(
+      "aria-checked",
+      item.checked === "excluded" ? "mixed" : String(item.checked),
+    );
   }
   const check = document.createElement("span");
   check.className = "check";
-  check.textContent = item.checked ? "✓" : "";
+  check.textContent =
+    item.checked === "excluded" ? "−" : item.checked ? "✓" : "";
   const label = document.createElement("span");
   label.className = "label";
   label.textContent = item.label;
+  if (item.detail) {
+    const detail = document.createElement("small");
+    detail.textContent = item.detail;
+    label.append(detail);
+  }
   button.append(check, label);
   if (item.key) {
     const key = document.createElement("kbd");
