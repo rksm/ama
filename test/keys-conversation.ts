@@ -524,6 +524,28 @@ test("t c shows the context, and the selection stays", async () => {
   expect(await blocks()).toHaveLength(6);
 });
 
+test("nothing of the transcript draws over the head while the page scrolls up", async () => {
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width: 1060,
+    height: 700,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  try {
+    // #top's line starts 10 px from the window's top, under the head.
+    const covered = await js<boolean>(`(() => {
+      const top = document.getElementById("top");
+      scrollTo(0, top.getBoundingClientRect().top + scrollY - 10);
+      const box = top.getBoundingClientRect();
+      const at = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      return Boolean(at?.closest("header"));
+    })()`);
+    expect(covered).toBe(true);
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
+});
+
 test("RET goes to the prompt box, C-c C-c sends, and ESC leaves the box", async () => {
   await press("RET");
   expect(await isFocused("#dock textarea")).toBe(true);
