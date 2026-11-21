@@ -1644,7 +1644,11 @@ let focusPanel = !matchMedia("(pointer: coarse)").matches;
 const phone = matchMedia("(max-width: 480px)");
 function placeFacts(): void {
   const facts = [byId("model"), byId("context"), byId("subagents-button")];
-  if (phone.matches && !byId("dock").hidden) byId("dock-line").append(...facts);
+  const line = byId("dock-line");
+  const below = phone.matches && !byId("dock").hidden;
+  // A move takes the focus from a segment, so they move only when their place changes.
+  if (below === line.contains(facts[0] ?? null)) return;
+  if (below) line.append(...facts);
   else document.querySelector(".mode-line .facts .spacer")?.before(...facts);
 }
 phone.addEventListener("change", placeFacts);
