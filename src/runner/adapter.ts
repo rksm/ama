@@ -86,6 +86,12 @@ export type AdapterEvent =
   | { type: "call-start"; call: ToolCall }
   | { type: "call-end"; harnessId: string }
   | { type: "context"; tokens: number; window: number }
+  /**
+   * What the harness runs in the background, all of it after each change:
+   * the descriptions of the tasks whose end starts a turn of their own, such
+   * as Claude's background shells and subagents.
+   */
+  | { type: "background"; tasks: string[] }
   /** A setting that the harness changed by itself, such as Claude's mode after a plan. */
   | { type: "settings"; settings: Settings }
   /**

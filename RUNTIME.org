@@ -556,6 +556,7 @@ The runner is a mode of the same executable. So one package brings the dashboard
 - ~context~: the tokens in use and the window.
 - ~notes~: what Robert should know, such as a request that the runner declined. The record keeps the newest 50.
 - ~run~: the newest runner's process ID, version, start time, and the machine's boot ID. It stays after the runner ends.
+- ~background~: the descriptions of what the harness runs in the background and starts a turn for when it ends, such as Claude's background shells and subagents. An idle agent with tasks here is not done, so ~ama agent wait~ waits for them too. Only Claude reports them. An added field, which older records lack.
 - ~closed~: when, by what (~request~, ~exit~, ~error~, ~signal~, ~shutdown~, ~import~), and the reason. Also whether a turn ran then, and the tool call that ran then, since a transcript can miss both. Null while the agent is open.
 
 Only the runner writes the record. It writes to a temporary file and renames it, so a reader never sees half a record. A reader ignores a field that it does not know, and skips a record that it cannot read without stopping.
@@ -700,7 +701,7 @@ A stand-in program for the tests. It speaks a few JSON lines: it takes a prompt,
 | ~ama agent call <id>~ | Sends one request from stdin to the runner and prints the answer. |
 | ~ama agent stream <id>~ | Prints the lines of the runner's ~stream~, until its input closes or the agent closes. After a reload of the logic, it connects again. |
 | ~ama agent prompt~, ~stop~, ~answer~, ~close~ | Short forms of ~call~ for people and skills. |
-| ~ama agent wait <id>~ | Waits until the agent is idle with an empty queue, waits on a request, or closes. |
+| ~ama agent wait <id>~ | Waits until the agent is idle with an empty queue and no task in the background, for a second, waits on a request, or closes. |
 | ~ama agent read <id>~ | Prints the newest replies from the transcript, through =src/conversation/=. |
 | ~ama agent log <id>~ | Prints the end of the runner's log. |
 | ~ama agent resume <id>~ | Starts a runner for a closed agent. It kills an old unit of that name that still stops its leftover processes. |

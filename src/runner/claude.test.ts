@@ -600,6 +600,12 @@ test("a task notification starts a turn without a prompt", async () => {
     { type: "turn-end" },
   ]);
   expect(await prompts()).toHaveLength(2);
+  // The shell runs in the background from its turn until just before the
+  // turn of its notification.
+  expect(events.filter((e) => e.type === "background")).toEqual([
+    { type: "background", tasks: ["Sleep 3 seconds then echo hi"] },
+    { type: "background", tasks: [] },
+  ]);
 });
 
 test("a Claude that dies reports its signal after its last message, and takes no prompt", async () => {

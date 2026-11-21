@@ -83,7 +83,8 @@ ama agent read 'ID'
 ```
 
 - `wait` ends with code 3 when the time ran out and the worker still works. Wait again, and tell the user where things stand in between. `read` shows the running turn's progress notes meanwhile.
-- `wait` ends with code 0 and prints the record when the turn is over (`activity` is `idle`, and `queue` is empty), when the worker waits on a request (`requests` holds one), or when it closed (`closed` says why).
+- `wait` ends with code 0 and prints the record when the turn is over (`activity` is `idle`, `queue` is empty, and `background` lists no task), when the worker waits on a request (`requests` holds one), or when it closed (`closed` says why).
+- A worker can leave tasks in the background, such as a shell or an agent of its own. The end of each one starts a turn of its own, so `wait` waits for them too. When `wait` ends with code 3 while `activity` is `idle` and `background` lists tasks, read the reply: the worker may have left a task running for good, such as a server.
 - `read` prints the newest turn's final reply. `--turns 3` adds the turns before it.
 - A request shows after the reply in `read`, with its options numbered. Answer it with `ama agent answer 'ID' 2`, or with a text. Answer from what you know and may decide. Ask the user for the rest.
 - `ama agent prompt --steer 'ID'` corrects a running turn. A prompt without `--steer` waits until the turn ends. `ama agent stop 'ID'` ends the turn.

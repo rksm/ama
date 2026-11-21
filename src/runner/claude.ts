@@ -222,6 +222,10 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
 
   /** Starts a query, on the conversation that `where` names. */
   function open(where: Partial<Options>): Run {
+    // Claude names its background tasks only when they change, and to a
+    // query that goes on with the Claude that runs, at once. So the list
+    // starts empty with each query. The runner empties it for a new harness.
+    onEvent({ type: "background", tasks: [] });
     // The prompts, as the SDK reads them. Each one is taken once the SDK asks
     // for the next one, which it does after it wrote this one to Claude's
     // stdin. One that Claude never took fails, so that the runner keeps it in
@@ -431,6 +435,17 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
           // makes itself, as after a plan (E2, E9).
           if (message.subtype === "status") {
             report({ permissionMode: message.permissionMode });
+          }
+          // All the background tasks after each change. The end of one
+          // starts a turn for its notice. An ambient one, such as a
+          // watcher, is no work of the agent's.
+          if (message.subtype === "background_tasks_changed") {
+            onEvent({
+              type: "background",
+              tasks: message.tasks
+                .filter((task) => !task.ambient)
+                .map((task) => task.description),
+            });
           }
           return;
         case "stream_event": {

@@ -125,9 +125,12 @@ export const USAGE = `Usage:
   ama agent get ID
       Prints the agent's record, also of a closed agent.
   ama agent wait ID [--timeout SECONDS]
-      Waits until the agent is idle with no prompt queued, waits on a
-      request, or closes, and prints its record. When the time runs out
-      first, it prints the record and exits with 3.
+      Waits until the agent is idle with no prompt queued and no task in
+      the background, for a second, waits on a request, or closes, and
+      prints its record. When the time runs out first, it prints the record
+      and exits with 3. An idle agent whose record lists tasks under
+      background resumes by itself when they end, unless one runs for good,
+      such as a server.
   ama agent read ID [--turns N]
       Prints the final replies of the newest turn, or of the newest N turns,
       from the transcript, and the requests that the agent waits on. A turn
@@ -174,6 +177,9 @@ the session that config.yaml names for it. Folders and files are then the
 other machine's.
 Exit codes: 0 done; 1 refused or failed; 2 bad arguments; 3 the wait ran
 out; 255 SSH failed.`;
+
+/** How long an agent must stay done before a wait ends. */
+const SETTLE_MS = 1000;
 
 /** How long a start waits for the harness's first state. direnv can take half a minute (E10). */
 const START_WAIT_MS = 120_000;
@@ -437,23 +443,35 @@ const AGENT_COMMANDS: Record<string, Command> = {
       values.timeout === undefined
         ? Infinity
         : Date.now() + 1000 * positiveNumber("--timeout", values.timeout);
+    /** Since when the agent is idle, with nothing queued or in the background. */
+    let doneSince: number | null = null;
     for (;;) {
       // As all readers show it: a runner that died writes nothing, and its
       // agent shows as closed.
       const record = await shownRecord(session, id, env);
       if (!record) throw new Error(`no agent ${id}`);
+      if (record.closed || record.requests.length > 0) {
+        printRecord(record);
+        return 0;
+      }
       const queued = record.queue.some((prompt) => !prompt.held);
-      if (
-        record.closed ||
-        record.requests.length > 0 ||
-        (record.activity === "idle" && !queued)
-      ) {
+      const background = record.background ?? [];
+      const done =
+        record.activity === "idle" && !queued && background.length === 0;
+      doneSince = done ? (doneSince ?? Date.now()) : null;
+      // Claude can name a background task as ended a moment before the
+      // turn that its notice starts, so done must hold a while.
+      if (doneSince !== null && Date.now() - doneSince >= SETTLE_MS) {
         printRecord(record);
         return 0;
       }
       if (Date.now() > deadline) {
         printRecord(record);
-        console.error(`the agent ${id} still works`);
+        console.error(
+          record.activity === "idle" && background.length > 0
+            ? `the agent ${id} is idle, but its background tasks still run: ${background.join("; ")}`
+            : `the agent ${id} still works`,
+        );
         return 3;
       }
       await Bun.sleep(200);

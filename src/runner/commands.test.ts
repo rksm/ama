@@ -461,6 +461,24 @@ test("get, a wait that runs out, and read with a request", async () => {
   expect((await ama(["agent", "get", "a2"])).stderr).toContain("no agent a2");
 });
 
+test("wait waits for an idle agent's background tasks, and for the turn that their end starts", async () => {
+  const id = "a1";
+  await startAgent(id);
+  const started = Date.now();
+  await ama(["agent", "prompt", id, "background 1500"]);
+  // The turn ends at once, and the task runs on.
+  await until(id, (r) => r.turns === 1 && r.background?.length === 1);
+  const early = await ama(["agent", "wait", id, "--timeout", "0.3"]);
+  expect(early.code).toBe(3);
+  expect(early.stderr).toContain("its background tasks still run: sleep 1500");
+  expect((await ama(["agent", "wait", id])).json()).toMatchObject({
+    activity: "idle",
+    turns: 2,
+    background: [],
+  });
+  expect(Date.now() - started).toBeGreaterThanOrEqual(1500);
+});
+
 test("--machine runs a command on a machine of config.yaml, over SSH", async () => {
   await startAgent("a1");
   const bin = env.PATH as string;
