@@ -25,6 +25,8 @@
             <span class="drop">▾</span>
           </button>
           <button type="button" class="segment status" id="status" aria-haspopup="menu" aria-expanded="false" title="Set the status" disabled></button>
+          <!-- On a phone only (conversation.css): the hints under the prompt box hide there. -->
+          <button type="button" class="segment" id="commands" data-command="palette" title="The command palette">Commands</button>
         </div>
         <div class="zone quiet facts">
           <button type="button" class="segment" id="model" aria-haspopup="menu" aria-expanded="false" title="Switch the model and the effort (m)" hidden></button>
@@ -56,6 +58,8 @@
     </main>
     <!-- The prompt form or the question form of agent-panel.ts. It shows while the agent lives. -->
     <div id="dock" class="dock" hidden>
+      <!-- On a phone, the model, the context, and the subagents move here, above the prompt box (placeFacts in conversation.ts). -->
+      <nav class="mode-line" id="dock-line" aria-label="Model and context"></nav>
       <!-- The keys of the prompt box, and the page's commands and keys. conversation.ts names the keys as they bind, and RET's as immediate-send has it. -->
       <div class="hints">
         <span class="keys"><kbd id="send-key"></kbd> send <span class="wide"><kbd id="newline-key"></kbd> newline</span> <kbd data-key="generate-recommended-reply"></kbd> reply <span class="wide"><kbd data-key="search-prompts"></kbd> history</span></span>

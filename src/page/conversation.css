@@ -195,6 +195,7 @@ main {
   }
   .mode-line .segment {
     height: 32px;
+    padding: 0 1ch;
   }
   .mode-line .name {
     flex: 1;
@@ -214,23 +215,78 @@ main {
     flex-direction: row;
   }
 }
-/* On a phone the head would take a third of the screen, so it scrolls away. */
+/* The phone's Commands segment, and the line above the prompt box while it holds nothing. */
+#commands,
+#dock-line:empty {
+  display: none;
+}
+/*
+ * On a phone (docs/ui-redesign.org, "The phone"), the mode line is one top
+ * line that stays: back, the name, the status, and Commands, and under it
+ * the connection while it is down.
+ * The folder is in the name's menu. The summary scrolls away. The model, the
+ * context, and the subagents sit in a line above the prompt box (placeFacts
+ * in conversation.ts), which hides while the on-screen keyboard is open. The
+ * keys' hints hide: Commands moved to the top line. A live agent's status
+ * leaves out the harness's state, so the name keeps its room; a closed
+ * agent's keeps when it closed.
+ */
 @media (max-width: 480px) {
   .page-head {
-    position: static;
+    display: contents;
   }
-  #entries > * {
-    scroll-margin-top: 0;
+  .page-head > .mode-line {
+    position: sticky;
+    top: 0;
+    z-index: 2;
   }
-  .roomy {
+  .mode-line > .zone {
+    display: contents;
+  }
+  #commands {
+    display: flex;
+  }
+  /* A closed, a gone, or a subagent's status says more, on a line of its own. */
+  .page-head #status:disabled {
+    order: 1;
+    flex-basis: 100%;
+    border-left: 0;
+    border-top: 1px solid var(--ml-sep);
+  }
+  .page-head #connection {
+    order: 1;
+    flex-basis: 100%;
+    border-left: 0;
+    border-top: 1px solid var(--ml-sep);
+  }
+  #folder,
+  #dock .hints,
+  #status:enabled .muted {
     display: none;
   }
-  .mode-line .zone {
-    flex-wrap: wrap;
+  #entries > * {
+    scroll-margin-top: 40px;
+  }
+  #dock-line {
+    flex-wrap: nowrap;
+    max-width: none;
+    margin: -8px calc(-1 * var(--page-inset)) 8px
+      calc(-1 * (var(--page-inset) + var(--gutter)));
+  }
+  #dock-line .segment {
+    flex: 1 1 auto;
+    justify-content: center;
+    height: 44px;
+  }
+  .keyboard-open #dock-line {
+    display: none;
+  }
+  .dock {
+    padding-bottom: calc(8px + env(safe-area-inset-bottom));
   }
 }
-/* Room for the palette's button at the top right (style.css). */
-@media (pointer: coarse) {
+/* Room for the palette's button at the top right (style.css), which a phone does not show. */
+@media (pointer: coarse) and (min-width: 481px) {
   .mode-line {
     padding-right: 52px;
   }

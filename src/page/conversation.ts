@@ -606,7 +606,8 @@ function renderHeader(): void {
   if (use) {
     context.title = contextTitle(use);
     const k = (tokens: number) => `${Math.round(tokens / 1000)}k`;
-    const parts: (Node | string)[] = [el("span", "roomy", "context")];
+    // Narrower than 900 px, the gauge says it alone, so the line fits.
+    const parts: (Node | string)[] = [el("span", "wide", "context")];
     if (use.window) {
       const percent = Math.round((100 * use.tokens) / use.window);
       const gauge = el("span", "gauge");
@@ -1607,7 +1608,7 @@ const agentPanel = createAgentPanel({
   recommendButton: true,
   resume: openResume,
 });
-byId("dock").prepend(agentPanel.node);
+byId("dock-line").after(agentPanel.node);
 
 /** Where the transcript stood when the page sent each prompt: the offset of the last loaded entry. */
 const sentFrom = new WeakMap<Prompt, number>();
@@ -1635,10 +1636,24 @@ agentPanel.open(readOnly ? null : { machine, pane });
  */
 let focusPanel = !matchMedia("(pointer: coarse)").matches;
 
+/**
+ * On a phone, the model, the context, and the subagents sit in a line above
+ * the prompt box while it shows (docs/ui-redesign.org, "The phone"), and
+ * otherwise in the mode line.
+ */
+const phone = matchMedia("(max-width: 480px)");
+function placeFacts(): void {
+  const facts = [byId("model"), byId("context"), byId("subagents-button")];
+  if (phone.matches && !byId("dock").hidden) byId("dock-line").append(...facts);
+  else document.querySelector(".mode-line .facts .spacer")?.before(...facts);
+}
+phone.addEventListener("change", placeFacts);
+
 /** Shows the prompt form or the answer view by the agent's status, and no panel while there is no agent. */
 function renderPanel(): void {
   const status = herdrStatus();
   byId("dock").hidden = status === null;
+  placeFacts();
   const agent = agentMessage?.agent;
   agentPanel.update(
     status,
@@ -1772,6 +1787,17 @@ new ResizeObserver(() => {
   }
   glide = false;
 }).observe(document.body);
+
+// The line above the prompt box hides while a phone's on-screen keyboard is
+// open (conversation.css), which leaves the visual viewport shorter than the
+// window. The scale keeps a pinch zoom from counting as the keyboard.
+const viewport = window.visualViewport;
+viewport?.addEventListener("resize", () =>
+  root.classList.toggle(
+    "keyboard-open",
+    innerHeight - viewport.height * viewport.scale > 100,
+  ),
+);
 
 // The bar and the panel stay in view over the entries. Their heights set the
 // page's scroll padding (see conversation.css), so a key move scrolls the
