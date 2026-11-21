@@ -48,6 +48,7 @@ export function openStream(
     const script = await runningScript;
     if (script) url.searchParams.set("code", script);
     url.searchParams.set("page-id", pageId);
+    url.searchParams.set("page-path", location.pathname);
     if (lastId) url.searchParams.set("last-event-id", lastId);
     if (closed) return;
     const opened = new EventSource(url);
