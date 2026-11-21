@@ -88,7 +88,7 @@ Tools belong in `flake.nix`. `package.json` holds only libraries and type packag
 
 ## Layout
 
-- `src/main.ts`: the entry point. Without a command, it reads the server flags and their environment variables and starts the server. The commands `agents`, `refresh`, `closed`, and `label` run the CLI in `src/cli.ts`.
+- `src/main.ts`: the entry point. `ama serve` reads the server flags and their environment variables and starts the server, which fails on a port that another process holds. A bare `ama` starts nothing and exits with 2. Flags without a command still start the server, as the service units from before `ama serve` do. The commands `agents`, `refresh`, `closed`, and `label` run the CLI in `src/cli.ts`.
 - `src/view/view.ts`: the view. See [The view, the API, and the CLI](#the-view-the-api-and-the-cli).
 - `src/view/closed.ts`: what the server, the page, and the CLI share about the closed agents: the query parameters of `GET /api/closed` and their checks, its JSON, and the day groups.
 - `src/view/snippets.ts`: the prompt snippets, which the server and the prompt box share: the file format and the body's fields (`parseSnippet`), a snippet's text with the places of its fields (`expand`), and how these places follow an edit (`trackEdit`). BRIEF.org's "Snippets" section holds the rules.

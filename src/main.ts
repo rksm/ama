@@ -1,5 +1,6 @@
-// Starts the dashboard server, or runs a CLI command against a running one
-// (see cli.ts). Each server flag also reads an environment variable.
+// Runs a command: `ama serve` starts the dashboard server, and the others
+// run the CLI (cli.ts), the machine commands, the runner, and the live
+// commands. Each server flag also reads an environment variable.
 
 import { hostname } from "node:os";
 import { parseArgs } from "node:util";
@@ -46,7 +47,17 @@ if (args[0] === "import-herdr") {
 if (COMMANDS.some((command) => command === args[0])) {
   process.exit(await runCli(args, process.env));
 }
-const values = serverFlags(args);
+// A bare ama starts nothing: a command that lost its words, as one that SSH
+// joined for a shell, would start a second server.
+if (args.length === 0) {
+  console.error(
+    "ama: give a command, such as ama serve or ama agents. Run ama --help for the usage.",
+  );
+  process.exit(2);
+}
+// lessismore: flags without a command start the server too, as the units
+// from before ama serve do. Revisit when every machine's unit runs ama serve.
+const values = serverFlags(args[0] === "serve" ? args.slice(1) : args);
 if (values.help) {
   console.log(USAGE);
   process.exit(0);
@@ -148,7 +159,7 @@ function positiveInteger(flag: string, value: string): number {
   return n;
 }
 
-/** The server's flags. Without a command, the binary runs the server, as the systemd unit expects. */
+/** The server's flags, after `ama serve`. */
 function serverFlags(args: string[]) {
   try {
     return parseArgs({

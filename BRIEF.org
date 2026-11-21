@@ -961,7 +961,7 @@ Filters, the same in the page's URL, in ~GET /api/agents~, in ~POST /api/refresh
 
 ** CLI
 
-The executable that runs the server is also the CLI for agents. Without a command, it runs the server, so the systemd unit stays as it is.
+The executable that runs the server, as ~ama serve~, is also the CLI for agents. A bare ~ama~ starts nothing, since a command that lost its words, as one that SSH joined for a shell, would start a second server. Flags without a command still start the server, as the systemd units from before ~ama serve~ do.
 
 - ~herdr-dashboard agents [filters] [--format md|json]~ prints the view. ~md~, the default, prints a Markdown table per group, like the page. A blocked agent's question starts its next-step cell, with every question and its options. The agent cell says how full the context is, as the page does, and lists the agent's labels, as =#herdr #urgent=. A workspace's heading lists the workspace's labels the same way.
 - ~herdr-dashboard refresh [--workspace W | --agent A] [--force] [--wait] [filters] [--format md|json]~ starts a refresh of the agents that the filters show, of one workspace, or of one agent, then prints the view. With ~--workspace~ or ~--agent~, the other filters narrow only the output.

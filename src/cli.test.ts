@@ -3,6 +3,8 @@
 // against the real server.
 
 import { afterEach, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { closedMarkdown, markdown, parseCommand } from "./cli.ts";
 import type { ClosedAgentJson, ClosedAgentsJson } from "./view/closed.ts";
@@ -748,3 +750,98 @@ test("label posts the change and prints what the server answers", async () => {
     "a label holds …\nRun ama --help for the usage.\n",
   ]);
 }, 15_000);
+
+/**
+ * Runs `ama` with the args and folders of its own, without an agent's
+ * variables, until it exits or `ms` passed, and keeps it running then.
+ */
+async function startAma(args: string[], dir: string, ms: number) {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith("AMA_")),
+  );
+  const proc = Bun.spawn(["bun", MAIN, ...args], {
+    env: {
+      ...env,
+      HOME: dir,
+      AMA_STATE_DIR: join(dir, "state"),
+      AMA_RUNTIME_DIR: join(dir, "run"),
+      // As the service runs it: in development, Bun refused a taken port
+      // also before reusePort: false.
+      NODE_ENV: "production",
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const code = await Promise.race([
+    proc.exited,
+    Bun.sleep(ms).then(() => null),
+  ]);
+  return {
+    proc,
+    code,
+    stderr: code === null ? "" : await new Response(proc.stderr).text(),
+  };
+}
+
+test("a bare ama starts no server, and a second server fails on a taken port", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ama-serve-"));
+  /** Every ama that the check starts, which it ends, also when it fails. */
+  const started: Bun.Subprocess[] = [];
+  const ama = async (args: string[], ms: number) => {
+    const run = await startAma(args, dir, ms);
+    started.push(run.proc);
+    return run;
+  };
+  try {
+    // A command that lost its words, as one that SSH joined for a shell.
+    const bare = await ama([], 10_000);
+    expect(bare.code).toBe(2);
+    expect(bare.stderr).toContain("give a command, such as ama serve");
+
+    const probe = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => new Response(),
+    });
+    const port = String(probe.port);
+    probe.stop(true);
+    const flags = [
+      "--port",
+      port,
+      "--session",
+      `ama-test-${process.pid}-serve`,
+      "--config",
+      join(dir, "none.yaml"),
+    ];
+    await ama(["serve", ...flags], 1_500);
+    await waitForServer(port);
+    // Without reusePort: false, Bun let the second one share the port.
+    const second = await ama(
+      ["serve", ...flags, "--state-dir", join(dir, "second")],
+      10_000,
+    );
+    expect(second.code).not.toBeNull();
+    expect(second.code).not.toBe(0);
+    expect(second.stderr).toContain(`Is port ${port} in use?`);
+    // The first one still has it.
+    const state = await fetch(`http://127.0.0.1:${port}/api/state`);
+    expect(state.status).toBe(200);
+  } finally {
+    for (const proc of started) {
+      proc.kill();
+      await proc.exited;
+    }
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+async function waitForServer(port: string): Promise<void> {
+  for (let i = 0; i < 100; i++) {
+    const res = await fetch(`http://127.0.0.1:${port}/api/state`).catch(
+      () => null,
+    );
+    if (res?.ok) return;
+    await Bun.sleep(100);
+  }
+  throw new Error(`no server on ${port}`);
+}

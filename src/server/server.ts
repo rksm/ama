@@ -383,6 +383,10 @@ export function serve(options: ServeOptions): Server<undefined> {
   return Bun.serve({
     hostname: "127.0.0.1",
     port: options.port,
+    // Bun lets this server share a taken port by default, and then a stray
+    // second server takes some of the first one's requests. So a second one
+    // fails instead.
+    reusePort: false,
     // `bun build --production` sets NODE_ENV. A built server then serves the bundled page.
     development: process.env.NODE_ENV !== "production",
     // The largest body is a prompt with up to 32 MB of images, which take
