@@ -503,51 +503,6 @@ kbd {
   gap: 8px;
 }
 
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px 20px;
-  align-items: center;
-  --dim: var(--dim-raised);
-  background: var(--hdr);
-  border: 1px solid var(--hdr-sep);
-  border-radius: 3px;
-  padding: 12px;
-  margin-bottom: 16px;
-}
-/* A field stays within the toolbar, and a select in it shrinks (below), as
-   on a phone, whose fields have 16 px text. */
-.field {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-}
-.field > span {
-  color: var(--dim);
-}
-select,
-input[type="search"] {
-  font: inherit;
-  color: var(--text);
-  background: var(--bg);
-  border: 1px solid var(--edge);
-  border-radius: 3px;
-  padding: 2px 1ch;
-}
-input[type="search"] {
-  min-width: 200px;
-}
-.field select {
-  min-width: 0;
-}
-label.check {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-}
-
 table {
   width: 100%;
   border-collapse: separate;
@@ -1609,9 +1564,6 @@ footer {
   input[type="search"] {
     min-width: 0;
     width: 100%;
-  }
-  .field.search {
-    flex: 1 1 100%;
   }
   table,
   tbody,

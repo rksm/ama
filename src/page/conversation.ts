@@ -96,9 +96,9 @@ import {
   type Run,
   recenter,
   restoreDialog,
-  runCommand,
   select,
   selectedItem,
+  showCommandKeys,
   shownItems,
   showTitle,
   startKeys,
@@ -3046,15 +3046,8 @@ startKeys({
 // The page does not follow config.yaml live: it takes the keys that the
 // overview saw last.
 bindKeys(savedKeys("conversation"), savedKeys("palette"));
-// The page names its commands' keys as they bind now, and its buttons of
-// commands run them as their keys do.
-for (const kbd of document.querySelectorAll<HTMLElement>("kbd[data-key]"))
-  kbd.textContent = commandKey(kbd.dataset.key ?? "") ?? "";
+showCommandKeys();
 showSendHints();
-for (const button of document.querySelectorAll<HTMLElement>("[data-command]"))
-  button.addEventListener("click", () =>
-    runCommand(button.dataset.command ?? ""),
-  );
 
 renderTop();
 

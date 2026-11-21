@@ -29,10 +29,12 @@ import {
   type Run,
   restoreDialog,
   selectedItem,
+  showCommandKeys,
   startKeys,
   updateSelection,
 } from "./keyboard.ts";
 import { CLOSED } from "./keys.ts";
+import { closeMenu, menuAnchor, showMenu } from "./menu.ts";
 import type { PaletteEntry } from "./palette.ts";
 import { restored, savedPart, saveOnReload } from "./reload.ts";
 import {
@@ -51,7 +53,7 @@ showSavedMaxWidth("overview");
 const byId = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
 const searchBox = byId<HTMLInputElement>("q");
-const machineSelect = byId<HTMLSelectElement>("machine");
+const machineButton = byId<HTMLButtonElement>("machine");
 const olderButton = byId<HTMLButtonElement>("older");
 
 // ---------------------------------------------------------------------------
@@ -218,16 +220,7 @@ function render(): void {
         )
         .join("")
     : `<tr><td colspan="7" class="empty">${empty}</td></tr>`;
-  // A filter for a machine that the server does not list still shows, so "All" can clear it.
-  const names = ["all", ...machines];
-  if (!names.includes(filters.machine)) names.push(filters.machine);
-  machineSelect.innerHTML = names
-    .map(
-      (name) =>
-        `<option value="${esc(name)}">${name === "all" ? "All" : esc(name)}</option>`,
-    )
-    .join("");
-  machineSelect.value = filters.machine;
+  machineButton.innerHTML = `${filters.machine === "all" ? "all machines" : `${esc(filters.machine)} only`} <span class="drop">▾</span>`;
   byId("count").textContent = countText();
   olderButton.hidden = before === null;
   olderButton.disabled = loading;
@@ -245,9 +238,32 @@ searchBox.addEventListener("input", () => {
     filtersChanged();
   }, 250);
 });
-machineSelect.addEventListener("change", () => {
-  filters.machine = machineSelect.value;
+/** The machine filter's choices: all machines, then each that the server lists, and the filter's own. */
+function machineChoices(): { label: string; machine: string }[] {
+  // A filter for a machine that the server does not list still shows, so "All machines" can clear it.
+  const names = ["all", ...machines];
+  if (!names.includes(filters.machine)) names.push(filters.machine);
+  return names.map((machine) => ({
+    machine,
+    label: machine === "all" ? "All machines" : machine,
+  }));
+}
+
+function setMachine(machine: string): void {
+  filters.machine = machine;
   filtersChanged();
+}
+
+machineButton.addEventListener("click", () => {
+  if (menuAnchor() === machineButton) return closeMenu();
+  showMenu(
+    machineButton,
+    machineChoices().map(({ label, machine }) => ({
+      label,
+      checked: machine === filters.machine,
+      run: () => setMachine(machine),
+    })),
+  );
 });
 olderButton.addEventListener("click", loadOlder);
 
@@ -537,13 +553,12 @@ const RUN: Run<typeof CLOSED> = {
 
 /** The palette's entries after the commands. A choice works as if Robert made it on the page. */
 function paletteEntries(): PaletteEntry[] {
-  const choices: PaletteEntry[] = [...machineSelect.options].map((option) => ({
-    label: `Machine: ${option.text}`,
-    run: () => {
-      machineSelect.value = option.value;
-      machineSelect.dispatchEvent(new Event("change"));
-    },
-  }));
+  const choices: PaletteEntry[] = machineChoices().map(
+    ({ label, machine }) => ({
+      label: `Machine: ${label}`,
+      run: () => setMachine(machine),
+    }),
+  );
   if (before !== null) choices.push({ label: "Load older", run: loadOlder });
   return choices;
 }
@@ -559,6 +574,7 @@ startKeys({
 // The page does not follow config.yaml live: it takes the keys that the
 // overview saw last.
 bindKeys(savedKeys("closed"), savedKeys("palette"));
+showCommandKeys();
 
 searchBox.value = filters.search;
 void restore().finally(restored);

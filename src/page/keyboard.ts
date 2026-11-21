@@ -1902,6 +1902,20 @@ export function runCommand(name: string): void {
   commands[name]?.(false);
 }
 
+/**
+ * Names the keys of the page's commands in each kbd[data-key], as they bind
+ * now, and lets each button with data-command run its command as its key
+ * does. Call it once, after bindKeys.
+ */
+export function showCommandKeys(): void {
+  for (const kbd of document.querySelectorAll<HTMLElement>("kbd[data-key]"))
+    kbd.textContent = keyOf(kbd.dataset.key ?? "") ?? "";
+  for (const button of document.querySelectorAll<HTMLElement>("[data-command]"))
+    button.addEventListener("click", () =>
+      runCommand(button.dataset.command ?? ""),
+    );
+}
+
 /** The first key of the page's command `name`, with config.yaml's keys, as a menu shows it. */
 export function keyOf(name: string): string | undefined {
   return keysOf(name)[0];
