@@ -135,13 +135,14 @@ export const menuAnchor = (): HTMLElement | null =>
 /**
  * Shows `items` in the menu under `at`, with a `note` above them. When the
  * menu shows already, it takes the new items and moves under `at`, and the
- * focus stays on the same place in the list. Else the first item that is not
- * disabled takes the focus. `onClose` runs when the menu closes.
+ * focus stays on the same place in the list. Else the item at `start` takes
+ * the focus, or the first item that is not disabled. `onClose` runs when the
+ * menu closes.
  */
 export function showMenu(
   at: HTMLElement,
   items: readonly MenuItem[],
-  options: { note?: string; onClose?: () => void } = {},
+  options: { note?: string; start?: number; onClose?: () => void } = {},
 ): void {
   const box = menu();
   const open = menuOpen();
@@ -170,7 +171,13 @@ export function showMenu(
   place(box, at);
   const all = buttons();
   const disabled = all.map((b) => b.disabled);
-  if (!open) all[nextItem(disabled, -1, 1)]?.focus();
+  const { start } = options;
+  if (!open)
+    all[
+      start !== undefined && disabled[start] === false
+        ? start
+        : nextItem(disabled, -1, 1)
+    ]?.focus();
   else if (focused >= 0)
     all[
       disabled[focused] === false ? focused : nextItem(disabled, focused, 1)
@@ -212,15 +219,34 @@ function itemButton(item: MenuItem): HTMLButtonElement {
   return button;
 }
 
-/** Puts the menu under its anchor, within the window's width. */
+/**
+ * Puts the menu under its anchor, within the window's width. Under an
+ * anchor that stays in the window as the page scrolls, such as a segment of
+ * a sticky mode line, the menu stays in the window too. Else it scrolls with
+ * the page.
+ */
 function place(box: HTMLElement, at: HTMLElement): void {
   const rect = at.getBoundingClientRect();
   const left = Math.max(
     0,
     Math.min(rect.left, document.documentElement.clientWidth - box.offsetWidth),
   );
-  box.style.setProperty("--menu-top", `${rect.bottom + scrollY}px`);
-  box.style.setProperty("--menu-left", `${left + scrollX}px`);
+  const fixed = stays(at);
+  box.classList.toggle("fixed", fixed);
+  box.style.setProperty(
+    "--menu-top",
+    `${rect.bottom + (fixed ? 0 : scrollY)}px`,
+  );
+  box.style.setProperty("--menu-left", `${left + (fixed ? 0 : scrollX)}px`);
+}
+
+/** Whether the element sits in a sticky or fixed box. */
+function stays(at: HTMLElement): boolean {
+  for (let node: HTMLElement | null = at; node; node = node.parentElement) {
+    const { position } = getComputedStyle(node);
+    if (position === "sticky" || position === "fixed") return true;
+  }
+  return false;
 }
 
 /**

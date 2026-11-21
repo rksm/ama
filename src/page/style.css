@@ -400,6 +400,10 @@ kbd {
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.3);
   font: 400 14px / 21px var(--mono);
 }
+/* Under an anchor that stays in the window, such as a segment of a sticky mode line (menu.ts). */
+.menu.fixed {
+  position: fixed;
+}
 /* Not on .menu itself: that would beat the browser's rule that hides a closed popover. */
 .menu:popover-open {
   display: flex;
