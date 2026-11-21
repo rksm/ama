@@ -540,12 +540,12 @@ Phase L0 comes first. Then the phases run in the order of their numbers, since R
 - [X] "needs Restart" on the row, with the reason, for what cannot go live.
 - [X] ~ama live status~ lists each runner's logic and holder with their commits.
 
-*** DOING L4.5 The live pass of the runner [1/3]
+*** DOING L4.5 The live pass of the runner [2/3]
 - Needs: L4.4
 - Who: Claude worker cl-runner-holder, 2026-11-19, on the branch ~runner-holder~ (the first box)
-- Result: First box: with Claude Code 2.1.328, Codex 0.170.0, and Pi 1.5.2, each in a scratch folder, twice: once before the review's fixes and once on the final code. Each harness kept its process through a reload while idle, in a turn, and with a pending request, and Claude also with a background command. A reload takes about 0.65 s, and a Codex reload in a turn took 2.3 s. The switch on storm and the week of use wait for Robert. Second box, in part: storm has the holder with the deploy of 480096e. Robert's three agents from before it run on without one, and each needs his Restart. Robert restarted two of the three that evening and closed two. The one that stayed, a Codex agent, has a holder and took the applies that followed.
+- Result: First box: with Claude Code 2.1.328, Codex 0.170.0, and Pi 1.5.2, each in a scratch folder, twice: once before the review's fixes and once on the final code. Each harness kept its process through a reload while idle, in a turn, and with a pending request, and Claude also with a background command. A reload takes about 0.65 s, and a Codex reload in a turn took 2.3 s. The switch on storm and the week of use wait for Robert. Second box, in part: storm has the holder with the deploy of 480096e. Robert's three agents from before it run on without one, and each needs his Restart. Robert restarted two of the three that evening and closed two. The one that stayed, a Codex agent, has a holder and took the applies that followed. On 2026-11-21 every open agent's runner on storm has a holder, as ~ama live status~ shows, after Robert's Restarts of the Claude agents.
 - [X] With a real Claude, Codex, and Pi in scratch folders: an apply while a turn runs, with a pending request, and with a background task.
-- [ ] Robert says when storm gets the holder. One NixOS switch, and each agent's Restart.
+- [X] Robert says when storm gets the holder. One NixOS switch, and each agent's Restart.
 - [ ] A week of real use, with the count of reloads and of fallbacks.
 
 ** Phase L5: evaluation and meta agents [2/3]
