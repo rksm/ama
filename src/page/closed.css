@@ -4,14 +4,14 @@
 
 /* A day's header row. */
 tr.day td {
-  background: var(--surface-2);
+  background: var(--hdr);
   font-weight: 600;
 }
 /* The smaller lines under a cell's first line, such as the tab, the session, and the cwd. */
 .detail {
   display: block;
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--dim);
+  font: 13px / 1.5 var(--mono);
   overflow-wrap: anywhere;
 }
 footer {

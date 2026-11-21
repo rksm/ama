@@ -97,37 +97,42 @@ declare module "overtype" {
 /**
  * The prompt box's colors are the page's, so they follow its light and dark
  * theme. OverType puts a theme's colors into CSS variables on its container,
- * and three of its names are the page's own with the same meaning: --text,
- * --border, and --code-bg. The theme leaves them out, so the box inherits
- * the page's. `--text: var(--text)` would refer to itself and be invalid.
+ * and one of its names is the page's own with the same meaning: --text.
+ * The theme leaves it out, so the box inherits the page's: `--text:
+ * var(--text)` would refer to itself and be invalid. OverType's --code is
+ * the color of inline code's text, not the page's code background.
  */
 const PAGE_THEME = {
   name: "page",
   colors: {
     bgSecondary: "transparent",
-    h1: "var(--accent)",
-    h2: "var(--accent)",
-    h3: "var(--accent)",
+    h1: "var(--text)",
+    h2: "var(--text)",
+    h3: "var(--text)",
     strong: "var(--text)",
     em: "var(--text)",
-    del: "var(--muted)",
-    link: "var(--accent)",
+    del: "var(--dim)",
+    link: "var(--text)",
     code: "var(--text)",
-    blockquote: "var(--muted)",
-    hr: "var(--muted)",
-    syntaxMarker: "var(--muted)",
-    listMarker: "var(--muted)",
+    codeBg: "var(--inline)",
+    blockquote: "var(--dim)",
+    hr: "var(--dim)",
+    syntaxMarker: "var(--dim)",
+    listMarker: "var(--dim)",
     cursor: "var(--text)",
-    selection: "color-mix(in srgb, var(--accent) 30%, transparent)",
-    placeholder: "var(--muted)",
+    selection: "color-mix(in srgb, var(--working) 30%, transparent)",
+    placeholder: "var(--dim)",
   },
 };
-const LINE_HEIGHT = 1.45;
-// A touch screen gets 16 px text, since iOS Safari zooms into a text field
-// with smaller text, and a larger Send button. The text keeps clear of the
-// button on the right: style.css sizes it as an icon button, 22 or 44 px.
+// The box holds prose, in Aile 16/25, or 16/24 on a touch screen. At 16 px,
+// iOS Safari does not zoom in when the box takes the focus. Aile's letters
+// keep their widths in every weight and in italic, so OverType's bold and
+// italic copy of the text stays in line with the textarea. A touch screen
+// gets a larger Send button. The text keeps clear of the button on the
+// right: style.css sizes it as an icon button, 22 or 44 px.
 const touch = matchMedia("(pointer: coarse)").matches;
-const fontSize = touch ? 16 : 13;
+const fontSize = 16;
+const LINE_HEIGHT = touch ? 1.5 : 25 / 16;
 const padding = touch ? 8 : 6;
 const RECOMMEND = "Insert a recommended reply";
 /**
@@ -621,7 +626,7 @@ export function createTextEditor(options: {
   let drawLayers = () => {};
   OverType.setTheme(PAGE_THEME);
   const [editor] = new OverType(options.parent, {
-    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+    fontFamily: "var(--prose)",
     fontSize: `${fontSize}px`,
     lineHeight: LINE_HEIGHT,
     padding: options.padding ?? `${padding}px ${padding + 2}px`,

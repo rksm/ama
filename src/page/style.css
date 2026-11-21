@@ -1,120 +1,132 @@
-/* Ported from the one-off page (~/Documents/workspace/reports/2026-10-31_herdr-agents.html). */
+/*
+ * The palette of docs/ui-redesign.org: cool grey in light, slate in dark.
+ * Each color holds its light and its dark value. The theme that the overview
+ * saves sets data-theme, and without it the page follows the system's.
+ */
 :root {
-  --bg: #f7f7f5;
-  --surface: #ffffff;
-  --surface-2: #f0efeb;
-  --border: #dddbd4;
-  --text: #1f1f1d;
-  --muted: #6b6a64;
-  --accent: #2f5fd0;
-  --code-bg: #ecebe6;
-  --blocked: #c0392b;
-  --blocked-bg: #fbe4e1;
-  --working: #1d6fb8;
-  --working-bg: #e0eefa;
-  --waiting: #a35d00;
-  --waiting-bg: #fbeed9;
-  /* Herdr's yellow for a working agent, for the badge in group headers. The
-     Working status keeps --working. */
-  --herdr-working: #7d6b00;
-  --progress: #6a4fc4;
-  --progress-bg: #ece7fa;
-  --done: #2e7d4f;
-  --done-bg: #e1f2e7;
-  --stale: #8a8880;
-  /* The ANSI colors of a background task's output (ansi.ts). Red, green, yellow, blue, and
-     magenta are the status colors, so they follow the theme already. */
+  color-scheme: light dark;
+  --bg: light-dark(#f7f8fa, #1f2329);
+  --text: light-dark(#1c222a, #d5dbe2);
+  /* Meta lines. On a raised surface (--hdr, --sel, --menu), --dim-raised keeps 4.5:1. */
+  --dim: light-dark(#5f6874, #868f9b);
+  --dim-raised: light-dark(#5f6874, #959eaa);
+  /* The mode line, its separators, and a segment under the pointer and pressed. */
+  --ml: light-dark(#a6bcd5, #2e4057);
+  --ml-text: light-dark(#0f1a26, #e8eef5);
+  --ml-dim: light-dark(#27384b, #b4c1d0);
+  --ml-sep: light-dark(#859fbe, #46607f);
+  --ml-hover: light-dark(#b6c8dd, #37506d);
+  --ml-press: light-dark(#8da7c5, #1b2938);
+  /* The chip line and the headings, such as a workspace's. */
+  --hdr: light-dark(#e8ecf1, #272c33);
+  --hdr-sep: light-dark(#cdd4dd, #3a424c);
+  --sel: light-dark(#e1e8f1, #2a3441);
+  --rule: light-dark(#dce1e7, #2e343c);
+  /* The edges of chips, buttons, and fields. */
+  --edge: light-dark(#a3adb9, #4e5864);
+  --menu: light-dark(#ffffff, #262c34);
+  --focus: light-dark(#14202e, #e8eef5);
+  --code: light-dark(#edf0f4, #181c21);
+  --inline: light-dark(#e2e7ee, #2e353e);
+  --blocked: light-dark(#b3352a, #f2777a);
+  --needs: light-dark(#8f5200, #f0b35c);
+  --working: light-dark(#1a65a8, #6cb6ff);
+  --progress: light-dark(#5f45b8, #b79cf7);
+  --done: light-dark(#276b43, #8ccb7e);
+  /* The ANSI colors of a background task's output (ansi.ts). Red, green,
+     yellow, blue, and magenta are the status colors. */
   --ansi-fg: var(--text);
-  --ansi-bg: var(--code-bg);
-  --ansi-0: #1f1f1d;
+  --ansi-bg: var(--code);
+  --ansi-0: light-dark(#1c222a, #5c636d);
   --ansi-1: var(--blocked);
   --ansi-2: var(--done);
-  --ansi-3: var(--waiting);
+  --ansi-3: var(--needs);
   --ansi-4: var(--working);
   --ansi-5: var(--progress);
-  --ansi-6: #0f7c86;
-  --ansi-7: #6b6a64;
-  --ansi-8: #8a8880;
-  --ansi-9: #e0533f;
-  --ansi-10: #3c9a60;
-  --ansi-11: #c27a00;
-  --ansi-12: #2f5fd0;
-  --ansi-13: #8a6ee0;
-  --ansi-14: #1a98a3;
-  --ansi-15: #a09e96;
-  /* The selected item (see keyboard.ts). Both follow the theme's accent. */
-  --selected-bg: color-mix(in srgb, var(--accent) 12%, transparent);
-  --selected-bar: var(--accent);
+  --ansi-6: light-dark(#0f7c86, #6fd3dc);
+  --ansi-7: light-dark(#5f6874, #d5dbe2);
+  --ansi-8: light-dark(#868f9b, #868f9b);
+  --ansi-9: light-dark(#d9503f, #ffa3a0);
+  --ansi-10: light-dark(#3c9a60, #a8e09b);
+  --ansi-11: light-dark(#b87400, #ffd08f);
+  --ansi-12: light-dark(#2f7fd0, #a6d4ff);
+  --ansi-13: light-dark(#8a6ee0, #d2c6ff);
+  --ansi-14: light-dark(#1a98a3, #9be6ec);
+  --ansi-15: light-dark(#a3adb9, #ffffff);
+  /* The bar of the selected item (see keyboard.ts). */
+  --selected-bar: var(--focus);
+  /* The three families. Iosevka sets the chrome and everything code-like,
+     Aile prose, and Etoile names and headings. */
+  --mono: "Iosevka", ui-monospace, monospace;
+  --prose: "Iosevka Aile", system-ui, sans-serif;
+  --names: "Iosevka Etoile", Georgia, serif;
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #161615;
-    --surface: #1f1f1d;
-    --surface-2: #2a2a27;
-    --border: #3a3935;
-    --text: #ecebe6;
-    --muted: #a09e96;
-    --accent: #7fa4ff;
-    --code-bg: #2f2e2b;
-    --blocked: #ff8a7a;
-    --blocked-bg: #4a221d;
-    --working: #7cc0ff;
-    --working-bg: #1b3348;
-    --waiting: #f2b866;
-    --waiting-bg: #47331a;
-    --herdr-working: #e8d44d;
-    --progress: #b9a6ff;
-    --progress-bg: #312a4d;
-    --done: #7fd6a0;
-    --done-bg: #1d3a28;
-    --stale: #8f8d85;
-    /* The ANSI colors that are not status colors. */
-    --ansi-0: #5c5b56;
-    --ansi-6: #6fd3dc;
-    --ansi-7: #d6d4cd;
-    --ansi-8: #8f8d85;
-    --ansi-9: #ffaa9e;
-    --ansi-10: #a3e8bd;
-    --ansi-11: #ffd08f;
-    --ansi-12: #a6d4ff;
-    --ansi-13: #d2c6ff;
-    --ansi-14: #9be6ec;
-    --ansi-15: #ffffff;
-  }
+:root[data-theme="light"] {
+  color-scheme: light;
 }
 :root[data-theme="dark"] {
-  --bg: #161615;
-  --surface: #1f1f1d;
-  --surface-2: #2a2a27;
-  --border: #3a3935;
-  --text: #ecebe6;
-  --muted: #a09e96;
-  --accent: #7fa4ff;
-  --code-bg: #2f2e2b;
-  --blocked: #ff8a7a;
-  --blocked-bg: #4a221d;
-  --working: #7cc0ff;
-  --working-bg: #1b3348;
-  --waiting: #f2b866;
-  --waiting-bg: #47331a;
-  --herdr-working: #e8d44d;
-  --progress: #b9a6ff;
-  --progress-bg: #312a4d;
-  --done: #7fd6a0;
-  --done-bg: #1d3a28;
-  --stale: #8f8d85;
-  /* The ANSI colors that are not status colors. */
-  --ansi-0: #5c5b56;
-  --ansi-6: #6fd3dc;
-  --ansi-7: #d6d4cd;
-  --ansi-8: #8f8d85;
-  --ansi-9: #ffaa9e;
-  --ansi-10: #a3e8bd;
-  --ansi-11: #ffd08f;
-  --ansi-12: #a6d4ff;
-  --ansi-13: #d2c6ff;
-  --ansi-14: #9be6ec;
-  --ansi-15: #ffffff;
+  color-scheme: dark;
+}
+/* The fonts ship with the app (fonts/README.org). */
+@font-face {
+  font-family: "Iosevka";
+  src: url("./fonts/iosevka-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+}
+@font-face {
+  font-family: "Iosevka";
+  src: url("./fonts/iosevka-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+}
+@font-face {
+  font-family: "Iosevka";
+  src: url("./fonts/iosevka-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+}
+@font-face {
+  font-family: "Iosevka Aile";
+  src: url("./fonts/iosevka-aile-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+}
+@font-face {
+  font-family: "Iosevka Aile";
+  src: url("./fonts/iosevka-aile-400-italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+}
+@font-face {
+  font-family: "Iosevka Aile";
+  src: url("./fonts/iosevka-aile-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+}
+@font-face {
+  font-family: "Iosevka Aile";
+  src: url("./fonts/iosevka-aile-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+}
+@font-face {
+  font-family: "Iosevka Etoile";
+  src: url("./fonts/iosevka-etoile-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+}
+@font-face {
+  font-family: "Iosevka Etoile";
+  src: url("./fonts/iosevka-etoile-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+}
+@font-face {
+  font-family: "Iosevka Etoile";
+  src: url("./fonts/iosevka-etoile-700.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
 }
 * {
   box-sizing: border-box;
@@ -123,12 +135,20 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font:
-    14px / 1.45 system-ui,
-    -apple-system,
-    "Segoe UI",
-    Roboto,
-    sans-serif;
+  font: 14px / 21px var(--mono);
+}
+/* Iosevka is narrow, so the phone's chrome is a size larger. */
+@media (max-width: 480px) {
+  body {
+    font-size: 15px;
+  }
+}
+/* Form controls take the page's font, not the browser's. */
+button,
+input,
+select,
+textarea {
+  font: inherit;
 }
 /* Each page sets --max-width from config.yaml (showMaxWidth in start.ts). */
 main {
@@ -137,31 +157,49 @@ main {
   padding: 24px 16px 48px;
 }
 h1 {
-  font-size: 22px;
+  font: 600 21px / 1.3 var(--names);
   margin: 0 0 4px;
 }
 .sub {
-  color: var(--muted);
+  color: var(--dim);
   margin: 0 0 16px;
 }
 code {
-  background: var(--code-bg);
-  padding: 0 4px;
-  border-radius: 4px;
-  font-size: 0.92em;
+  font-family: var(--mono);
+  background: var(--inline);
+  padding: 0 0.3ch;
+  border-radius: 2px;
 }
+/* Links read as text, underlined, as file names do on the overview. */
 a {
-  color: var(--accent);
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--dim);
+  text-underline-offset: 3px;
+}
+a:hover {
+  text-decoration-color: currentColor;
+}
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 .muted {
-  color: var(--muted);
+  color: var(--dim);
 }
-
+kbd {
+  font: 13px var(--mono);
+  color: var(--dim);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  padding: 0 0.4ch;
+  white-space: nowrap;
+}
 .banner {
   border: 1px solid var(--blocked);
-  background: var(--blocked-bg);
+  background: color-mix(in srgb, var(--blocked) 12%, var(--bg));
   color: var(--text);
-  border-radius: 10px;
+  border-radius: 3px;
   padding: 8px 12px;
   margin-bottom: 12px;
   display: flex;
@@ -172,8 +210,8 @@ a {
 .show-warnings {
   display: block;
   font: inherit;
-  font-size: 12px;
-  color: var(--muted);
+  font-size: 13px;
+  color: var(--dim);
   background: none;
   border: 0;
   padding: 0;
@@ -187,9 +225,10 @@ a {
   flex-wrap: wrap;
   gap: 12px 20px;
   align-items: center;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  --dim: var(--dim-raised);
+  background: var(--hdr);
+  border: 1px solid var(--hdr-sep);
+  border-radius: 3px;
   padding: 12px;
   margin-bottom: 16px;
 }
@@ -202,19 +241,16 @@ a {
   max-width: 100%;
 }
 .field > span {
-  color: var(--muted);
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  color: var(--dim);
 }
 select,
 input[type="search"] {
   font: inherit;
   color: var(--text);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 5px 8px;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  padding: 2px 1ch;
 }
 input[type="search"] {
   min-width: 200px;
@@ -224,25 +260,26 @@ input[type="search"] {
 }
 .seg {
   display: inline-flex;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  border: 1px solid var(--edge);
+  border-radius: 3px;
   overflow: hidden;
 }
 .seg button {
   font: inherit;
   border: 0;
-  background: var(--surface-2);
+  background: var(--bg);
   color: var(--text);
-  padding: 5px 10px;
+  padding: 2px 1ch;
   cursor: pointer;
-  border-right: 1px solid var(--border);
+  border-right: 1px solid var(--edge);
 }
 .seg button:last-child {
   border-right: 0;
 }
 .seg button[aria-pressed="true"] {
-  background: var(--accent);
-  color: var(--surface);
+  background: var(--ml);
+  color: var(--ml-text);
+  font-weight: 600;
 }
 .chips {
   display: flex;
@@ -251,10 +288,10 @@ input[type="search"] {
 }
 .chip {
   font: inherit;
-  font-size: 13px;
   cursor: pointer;
-  border-radius: 999px;
-  padding: 3px 10px;
+  background: none;
+  border-radius: 3px;
+  padding: 1px 1ch;
   border: 1px solid transparent;
   opacity: 0.45;
 }
@@ -278,9 +315,9 @@ table {
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
   overflow: hidden;
 }
 th,
@@ -288,14 +325,12 @@ td {
   text-align: left;
   vertical-align: top;
   padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--rule);
 }
 th {
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--muted);
-  background: var(--surface-2);
+  font-weight: 400;
+  color: var(--dim);
+  background: var(--bg);
   position: sticky;
   top: 0;
   z-index: 1;
@@ -315,7 +350,9 @@ th .arrow {
    color of the group's first status in the status order. */
 tr.group td {
   position: relative;
-  background: var(--surface-2);
+  --dim: var(--dim-raised);
+  background: var(--hdr);
+  border-bottom-color: var(--hdr-sep);
   font-weight: 600;
   padding: 12px 12px 10px 16px;
   cursor: pointer;
@@ -333,7 +370,7 @@ tr.group .mark.s-working {
   background: var(--working);
 }
 tr.group .mark.s-needs_you {
-  background: var(--waiting);
+  background: var(--needs);
 }
 tr.group .mark.s-in_progress {
   background: var(--progress);
@@ -342,13 +379,14 @@ tr.group .mark.s-done {
   background: var(--done);
 }
 tr.group .mark.s-unsummarized {
-  background: var(--stale);
+  background: var(--dim);
 }
 tr.group .mark.s-silenced {
-  background: var(--border);
+  background: var(--edge);
 }
 .group-toggle {
-  font: inherit;
+  /* A workspace's name, in the face of names. */
+  font: 600 16px / 1.3 var(--names);
   color: inherit;
   background: none;
   border: 0;
@@ -359,24 +397,24 @@ tr.group .mark.s-silenced {
   content: "▸";
   display: inline-block;
   width: 14px;
-  color: var(--muted);
+  color: var(--dim);
 }
 .group-toggle[aria-expanded="true"]::before {
   transform: rotate(90deg);
 }
 tr.group .meta {
-  font-weight: 400;
-  color: var(--muted);
+  font: 400 14px var(--mono);
+  color: var(--dim);
   margin-left: 8px;
 }
 tr.stale td,
 tr.offline td {
-  color: var(--muted);
+  color: var(--dim);
 }
-/* The selected item on any page (see keyboard.ts): a light tint, and a bar
-   in the accent color on its left edge. */
+/* The selected item on any page (see keyboard.ts): the selection's tint,
+   and a bar on its left edge. */
 .selected {
-  background-image: linear-gradient(var(--selected-bg), var(--selected-bg));
+  background-image: linear-gradient(var(--sel), var(--sel));
   box-shadow: inset 3px 0 var(--selected-bar);
 }
 /* A table row paints its cells over itself, so the cells carry the tint, and
@@ -386,7 +424,7 @@ tr.selected {
   box-shadow: none;
 }
 tr.selected td {
-  background-image: linear-gradient(var(--selected-bg), var(--selected-bg));
+  background-image: linear-gradient(var(--sel), var(--sel));
 }
 tr.selected td:first-child {
   box-shadow: inset 3px 0 var(--selected-bar);
@@ -401,13 +439,31 @@ tr.group.selected td {
 /* While the keys go to the agent panel or a text field, the bar turns gray,
    like the cursor of an inactive Emacs window. */
 body.keys-elsewhere {
-  --selected-bar: var(--muted);
+  --selected-bar: var(--dim);
 }
 /* An agent's work text links to its conversation. It reads as text. */
 a.work {
   display: block;
   color: inherit;
   text-decoration: none;
+}
+/* What an agent works on and its next step are prose. The lines under them,
+   such as when the summary ran, stay in the face of the chrome. */
+td.work,
+td.note {
+  font: 15px / 22px var(--prose);
+}
+@media (max-width: 480px) {
+  td.work,
+  td.note {
+    font-size: 16px;
+    line-height: 24px;
+  }
+}
+.note .links,
+.note .ran,
+.note .tasks {
+  font: 13px / 1.5 var(--mono);
 }
 a.work:hover {
   text-decoration: underline;
@@ -416,8 +472,8 @@ td.when {
   white-space: nowrap;
 }
 td.when .age {
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--dim);
+  font-size: 13px;
 }
 td.pane {
   white-space: nowrap;
@@ -432,7 +488,7 @@ button.copy {
   cursor: copy;
 }
 button.copy:hover code {
-  outline: 1px solid var(--border);
+  outline: 1px solid var(--edge);
 }
 /* A long working directory wraps inside its copy button. */
 td .folder button.copy {
@@ -442,19 +498,19 @@ td .folder button.copy {
 button[data-copied]::after {
   content: "Copied";
   margin-left: 4px;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--done);
 }
 td.pane .session {
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--dim);
+  font-size: 13px;
 }
 td.pane .name,
 td .folder,
 td .tab {
   display: block;
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--dim);
+  font-size: 13px;
   /* A tab label is free text: a long word must not widen the table. */
   overflow-wrap: anywhere;
   /* In the workspace grouping, they sit in the Pane column, which does not wrap. */
@@ -464,46 +520,40 @@ td .tab {
    agent there, so it reads as text, apart from the pane ID and the session. */
 td.pane .tab {
   color: var(--text);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
 }
+/* A status is a word in its color. */
 .badge {
   display: inline-block;
-  border-radius: 999px;
-  padding: 1px 8px;
-  font-size: 12px;
-  font-weight: 600;
+  border-radius: 3px;
+  padding: 0 0.4ch;
+  font: 600 14px / 21px var(--mono);
   white-space: nowrap;
+  background: none;
 }
 .s-blocked {
   color: var(--blocked);
-  background: var(--blocked-bg);
 }
 .s-working {
   color: var(--working);
-  background: var(--working-bg);
 }
 .s-needs_you {
-  color: var(--waiting);
-  background: var(--waiting-bg);
+  color: var(--needs);
 }
 .s-in_progress {
   color: var(--progress);
-  background: var(--progress-bg);
 }
 .s-done {
   color: var(--done);
-  background: var(--done-bg);
 }
 .s-unsummarized {
-  color: var(--muted);
-  background: var(--surface-2);
+  color: var(--dim);
 }
-/* Out of sight: no fill, only an outline. */
+/* Out of sight: dim, in an outline. */
 .s-silenced {
-  color: var(--muted);
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--dim);
+  box-shadow: inset 0 0 0 1px var(--edge);
 }
 /* A row's status badge opens the status menu. */
 button.badge {
@@ -512,7 +562,7 @@ button.badge {
   cursor: pointer;
 }
 button.badge:hover {
-  outline: 1px solid currentColor;
+  background: var(--sel);
 }
 /* Above the table. main.ts sets top and left. */
 .status-menu {
@@ -521,10 +571,10 @@ button.badge:hover {
   margin: 0;
   padding: 6px;
   color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
+  background: var(--menu);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.3);
 }
 /* Not on .status-menu itself: that would beat the browser's rule that hides a closed popover. */
 .status-menu:popover-open {
@@ -539,7 +589,7 @@ button.badge:hover {
 /* Not a status: an outline in the color of the unread tag, or, in the blocked color, for Stop of a working agent. */
 .status-menu .mark-unread,
 .status-menu .stop-turn {
-  color: var(--accent);
+  color: var(--text);
   background: transparent;
   box-shadow: inset 0 0 0 1px currentColor;
 }
@@ -550,7 +600,7 @@ button.badge:hover {
   display: none;
 }
 .status-menu .mark-unread:disabled {
-  color: var(--muted);
+  color: var(--dim);
   cursor: default;
   outline: none;
 }
@@ -562,10 +612,10 @@ button.badge:hover {
 
 .tag {
   display: inline-block;
-  font-size: 11px;
-  color: var(--stale);
-  border: 1px solid var(--border);
-  border-radius: 4px;
+  font: 400 13px / 1.4 var(--mono);
+  color: var(--dim);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
   padding: 0 5px;
   margin-left: 4px;
 }
@@ -574,10 +624,9 @@ button.badge:hover {
    in both themes. */
 .label-chip {
   display: inline-block;
-  font-size: 11px;
-  font-weight: 400;
-  border-radius: 999px;
-  padding: 0 7px;
+  font: 400 13px / 1.4 var(--mono);
+  border-radius: 3px;
+  padding: 0 0.6ch;
   white-space: nowrap;
   color: color-mix(in srgb, hsl(var(--hue) 75% 45%) 65%, var(--text));
   background: color-mix(in srgb, hsl(var(--hue) 75% 50%) 16%, transparent);
@@ -590,8 +639,8 @@ button.badge:hover {
 }
 /* The label filter's chips are as large as the status chips. */
 .chip.label-chip {
-  font-size: 13px;
-  padding: 3px 10px;
+  font-size: 14px;
+  padding: 1px 1ch;
 }
 #label-chips {
   margin: -6px 0 16px;
@@ -621,13 +670,13 @@ td .labels {
   content: "● ";
 }
 .tag.unread {
-  color: var(--accent);
+  color: var(--text);
 }
 .tag.blocked {
   color: var(--blocked);
 }
 .tag.working {
-  color: var(--herdr-working);
+  color: var(--working);
 }
 /* After a group's name, as far from it as the counts. */
 tr.group .group-toggle + .tag {
@@ -639,7 +688,6 @@ tr.group .group-toggle + .tag {
 /* A Claude agent's open tasks and background tasks (tasksLine in view.ts). */
 .note .tasks {
   color: var(--working);
-  font-size: 12px;
   margin-bottom: 2px;
 }
 .note .links a {
@@ -649,7 +697,7 @@ tr.group .group-toggle + .tag {
 .empty {
   padding: 24px;
   text-align: center;
-  color: var(--muted);
+  color: var(--dim);
 }
 td.actions {
   white-space: nowrap;
@@ -661,13 +709,16 @@ button.refresh,
 .button,
 .icon {
   font: inherit;
-  font-size: 13px;
   color: var(--text);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 2px 8px;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  padding: 0 1ch;
   cursor: pointer;
+}
+:is(.panel, .agent-panel, .modal) button:hover:not(:disabled),
+:is(button.refresh, .button, .icon):hover:not(:disabled) {
+  background: var(--sel);
 }
 /* Icon buttons fit a line of text. On a touch screen they grow to a size a finger can hit. */
 .icon {
@@ -715,7 +766,7 @@ button:disabled {
   display: inline-flex;
   vertical-align: middle;
   margin-left: 6px;
-  color: var(--muted);
+  color: var(--dim);
 }
 .progress-mark[data-progress="running"] {
   color: var(--progress);
@@ -735,7 +786,7 @@ button:disabled {
 }
 button:focus-visible,
 a.work:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 #refreshing {
@@ -745,20 +796,17 @@ a.work:focus-visible {
 }
 /* The AI line belongs to the header above: indented under the name, smaller, and muted. */
 .ws-line {
-  font-weight: 400;
-  font-size: 13px;
-  line-height: 1.35;
-  color: var(--muted);
+  font: 400 15px / 22px var(--prose);
+  color: var(--dim);
   margin: 2px 0 0 14px;
 }
 .note .ran {
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--dim);
   margin-top: 2px;
 }
 .error {
   color: var(--blocked);
-  font-size: 12px;
+  font: 13px / 1.5 var(--mono);
   font-weight: 400;
   margin-top: 2px;
 }
@@ -787,9 +835,9 @@ tr.group .error {
   max-width: min(420px, calc(100vw - 32px));
   margin: 0;
   padding: 10px 14px;
-  background: var(--surface);
+  background: var(--menu);
   border: 1px solid var(--blocked);
-  border-radius: 8px;
+  border-radius: 3px;
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
   overflow-wrap: anywhere;
 }
@@ -809,10 +857,11 @@ tr.group .error {
   max-height: calc(100vh - 32px);
   overflow: auto;
   z-index: 10;
-  background: var(--surface);
+  --dim: var(--dim-raised);
+  background: var(--menu);
   color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  border: 1px solid var(--edge);
+  border-radius: 3px;
   padding: 12px;
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
 }
@@ -839,28 +888,29 @@ tr.group .error {
 #fork-dialog input {
   font: inherit;
   color: var(--text);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 5px 8px;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  padding: 2px 1ch;
 }
 /*
  * The prompt box frames OverType's editor and the Send button in its
- * bottom-right corner. agent-panel.ts keeps the text clear of the button. Its
- * background is the panel's, so code blocks stand out in --code-bg.
+ * bottom-right corner. agent-panel.ts keeps the text clear of the button.
+ * It holds prose, in Aile (agent-panel.ts).
  */
 .agent-panel .prompt-box,
 .block-editor .prompt-box {
   position: relative;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  background: var(--bg);
+  border: 1px solid var(--dim);
+  border-radius: 3px;
 }
 .agent-panel .prompt-box:focus-within,
 .block-editor .prompt-box:focus-within {
-  border-color: var(--accent);
+  outline: 2px solid var(--focus);
+  outline-offset: -1px;
 }
-/* With emacs-selection, the cursor is a block in the accent color that does
+/* With emacs-selection, the cursor is a block in the focus color that does
    not blink, as in Emacs. Chrome 155 draws it; Firefox 158 knows no
    caret-shape and keeps its line. The prompt box draws its text behind a
    transparent field, so a solid block would hide the character under it.
@@ -870,7 +920,7 @@ tr.group .error {
   :root[data-emacs-selection] .block-editor textarea {
     caret-shape: block;
     caret-animation: manual;
-    --cursor: color-mix(in srgb, var(--accent) 70%, transparent);
+    --cursor: color-mix(in srgb, var(--focus) 70%, transparent);
     caret-color: var(--cursor);
   }
 }
@@ -887,11 +937,11 @@ tr.group .error {
   overflow: auto;
   margin-bottom: 4px;
   padding: 4px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
+  --dim: var(--dim-raised);
+  background: var(--menu);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  font: 13px / 1.5 var(--mono);
 }
 .agent-panel .completion [role="option"],
 .block-editor .completion [role="option"],
@@ -899,14 +949,14 @@ tr.group .error {
   display: flex;
   gap: 12px;
   padding: 3px 6px;
-  border-radius: 4px;
+  border-radius: 3px;
   cursor: pointer;
   white-space: nowrap;
 }
 .agent-panel .completion [aria-selected="true"],
 .block-editor .completion [aria-selected="true"],
 #start-dialog .completion [aria-selected="true"] {
-  background: var(--selected-bg);
+  background: var(--sel);
 }
 .agent-panel .completion .name,
 .block-editor .completion .name,
@@ -918,7 +968,7 @@ tr.group .error {
 #start-dialog .completion .description {
   overflow: hidden;
   text-overflow: ellipsis;
-  color: var(--muted);
+  color: var(--dim);
 }
 /*
  * Copilot's suggestion (copilot.ts) sits in OverType's copy of the box's
@@ -927,7 +977,7 @@ tr.group .error {
 .agent-panel .overtype-preview .copilot,
 .block-editor .overtype-preview .copilot {
   /* biome-ignore lint/complexity/noImportantStyles: OverType's theme colors the copy's elements with !important */
-  color: var(--muted) !important;
+  color: var(--dim) !important;
   font-weight: normal;
   font-style: normal;
   white-space: pre-wrap;
@@ -954,15 +1004,15 @@ tr.group .error {
 .agent-panel .overtype-preview .snippet-field,
 .block-editor .overtype-preview .snippet-field {
   border-radius: 2px;
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  outline: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--working) 18%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--working) 45%, transparent);
 }
 /* The prompts that a runner's agent queued, one line each (agent-panel.ts). */
 .agent-panel .queue {
   margin: 4px 0 0;
   padding: 0;
   list-style: none;
-  font-size: 12px;
+  font-size: 13px;
 }
 .agent-panel .queue li {
   display: flex;
@@ -979,7 +1029,7 @@ tr.group .error {
 /* How many prompts the agent has staged (agent-panel.ts). */
 .agent-panel .staged {
   margin: 2px 0 0;
-  font-size: 12px;
+  font-size: 13px;
 }
 /*
  * The images of the prompt (agent-panel.ts): thumbnails above the box, each
@@ -1002,8 +1052,8 @@ tr.group .error {
   height: 64px;
   max-width: 160px;
   object-fit: cover;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  border: 1px solid var(--edge);
+  border-radius: 3px;
 }
 .agent-panel .prompt-image .icon {
   position: absolute;
@@ -1019,9 +1069,9 @@ tr.group .error {
   max-width: 160px;
   padding: 0 26px 0 8px;
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  font-size: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
 /* The attachment's number in its placeholder, such as [Image #2]. */
@@ -1030,10 +1080,10 @@ tr.group .error {
   bottom: 3px;
   left: 3px;
   padding: 0 4px;
-  border-radius: 4px;
+  border-radius: 3px;
   background: var(--bg);
   color: var(--text);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
 }
 /* Room for the 44 px button. */
@@ -1085,15 +1135,22 @@ tr.group .error {
     display: none;
   }
 }
-.agent-panel .send {
-  color: var(--surface);
-  background: var(--accent);
-  border-color: var(--accent);
+.agent-panel .send,
+.agent-panel button.next {
+  color: var(--ml-text);
+  background: var(--ml);
+  border-color: var(--ml-sep);
+  font-weight: 600;
+}
+.agent-panel .send:hover:not(:disabled),
+.agent-panel button.next:hover:not(:disabled) {
+  background: var(--ml-hover);
 }
 /* With immediate-send off, RET does not press Send, so the button is only an outline (agent-panel.ts). */
 .agent-panel .send.outline:not(.sent) {
-  color: var(--accent);
+  color: var(--text);
   background: none;
+  border-color: var(--edge);
 }
 /* Above Send on the conversation page: inserts a recommended reply (agent-panel.ts). */
 .agent-panel .recommend {
@@ -1123,6 +1180,7 @@ tr.group .error {
 }
 /* A prompt went out: the button shows a check for a moment (agent-panel.ts). */
 .agent-panel .send.sent {
+  color: var(--bg);
   background: var(--done);
   border-color: var(--done);
 }
@@ -1145,8 +1203,8 @@ tr.group .error {
   margin: 6px 0;
 }
 .agent-panel .question-tab[aria-selected="true"] {
-  border-color: var(--accent);
-  background: var(--selected-bg);
+  border-color: var(--focus);
+  background: var(--sel);
 }
 /* A circle until the question has an answer, then a check, in the same width. */
 .question-tab::before {
@@ -1154,7 +1212,7 @@ tr.group .error {
   display: inline-block;
   width: 1em;
   margin-right: 2px;
-  color: var(--muted);
+  color: var(--dim);
 }
 .question-tab.answered::before {
   content: "✓";
@@ -1184,15 +1242,31 @@ tr.group .error {
   margin: 6px 0 8px;
   font-weight: 600;
 }
+/* The question and its choices are prose. */
+.question-text,
+.question-plan,
+.option-body {
+  font: 16px / 25px var(--prose);
+}
+.question-text {
+  font-weight: 600;
+}
+@media (max-width: 480px) {
+  .question-text,
+  .question-plan,
+  .option-body {
+    line-height: 24px;
+  }
+}
 /* A runner's plan approval: the plan's Markdown, framed. The overview has no conversation.css, so it gets the few rules that a plan needs here. */
 .question-plan {
   margin: 6px 0 8px;
   padding: 6px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
 }
 .question-plan :is(h1, h2, h3, h4) {
-  font-size: 15px;
+  font: 600 16px / 1.4 var(--names);
   margin: 10px 0 6px;
 }
 .question-plan :is(p, ul, ol, pre) {
@@ -1207,8 +1281,8 @@ tr.group .error {
 .question-plan pre {
   padding: 6px 8px;
   overflow: auto;
-  background: var(--code-bg);
-  border-radius: 4px;
+  background: var(--code);
+  border-radius: 3px;
 }
 /* The conversation page copies code from its entries only. */
 .question-plan [data-copy-code] {
@@ -1220,19 +1294,19 @@ tr.group .error {
   gap: 8px;
   margin: 4px 0;
   padding: 6px 8px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
   cursor: pointer;
 }
 .option:has(.pick:checked) {
-  border-color: var(--accent);
-  background: var(--selected-bg);
+  border-color: var(--focus);
+  background: var(--sel);
 }
 .option .pick {
   flex: none;
-  margin: 3px 0 0;
-  accent-color: var(--accent);
+  margin: 6px 0 0;
+  accent-color: var(--focus);
 }
 .option-body {
   flex: 1;
@@ -1242,29 +1316,26 @@ tr.group .error {
   gap: 2px;
 }
 .option-description {
-  color: var(--muted);
-  font-size: 13px;
+  color: var(--dim);
+  font-size: 15px;
 }
 .option-preview {
   margin: 4px 0 0;
   padding: 6px 8px;
   max-height: 12em;
   overflow: auto;
-  font-size: 12px;
-  background: var(--code-bg);
-  border-radius: 4px;
+  font: 13px / 1.5 var(--mono);
+  background: var(--code);
+  border-radius: 3px;
 }
 .option-key {
   flex: none;
-  padding: 0 5px;
-  font:
-    11px / 18px ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    monospace;
-  color: var(--muted);
-  border: 1px solid var(--border);
-  border-radius: 4px;
+  margin-top: 2px;
+  padding: 0 0.4ch;
+  font: 13px / 20px var(--mono);
+  color: var(--dim);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
 }
 .agent-panel .option .other-text {
   flex: none;
@@ -1275,11 +1346,6 @@ tr.group .error {
 .question-form .question-foot {
   justify-content: flex-end;
   margin-bottom: 0;
-}
-.agent-panel button.next {
-  color: var(--surface);
-  background: var(--accent);
-  border-color: var(--accent);
 }
 /* A finger needs larger targets, and digits need a keyboard. */
 @media (pointer: coarse) {
@@ -1308,10 +1374,11 @@ tr.group .error {
 
 .modal {
   width: min(480px, calc(100vw - 32px));
-  background: var(--surface);
+  --dim: var(--dim-raised);
+  background: var(--menu);
   color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  border: 1px solid var(--edge);
+  border-radius: 3px;
   padding: 16px;
 }
 .modal::backdrop {
@@ -1334,7 +1401,7 @@ tr.group .error {
   display: none;
 }
 .confirm button.danger {
-  color: var(--surface);
+  color: var(--bg);
   background: var(--blocked);
   border-color: var(--blocked);
 }
@@ -1348,13 +1415,12 @@ tr.group .error {
   max-width: calc(100vw - 32px);
   margin: 0;
   padding: 4px 10px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  --dim: var(--dim-raised);
+  background: var(--menu);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
   box-shadow: 0 4px 12px rgb(0 0 0 / 0.15);
-  font:
-    13px / 1.4 ui-monospace,
-    monospace;
+  font: 13px / 1.5 var(--mono);
   white-space: pre-wrap;
 }
 #echo:empty {
@@ -1370,22 +1436,13 @@ tr.group .error {
   right: max(8px, env(safe-area-inset-right));
   z-index: 9;
   border-radius: 50%;
-  background: var(--surface);
+  background: var(--menu);
   box-shadow: 0 4px 12px rgb(0 0 0 / 0.15);
 }
 @media not (pointer: coarse) {
   #palette-button {
     display: none;
   }
-}
-kbd {
-  font:
-    12px ui-monospace,
-    monospace;
-  background: var(--code-bg);
-  border-radius: 4px;
-  padding: 0 4px;
-  white-space: nowrap;
 }
 
 .modal.help {
@@ -1399,10 +1456,9 @@ kbd {
   break-inside: avoid;
 }
 #help-sections h3 {
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--dim);
   margin: 12px 0 4px;
 }
 #help-sections dl {
@@ -1424,10 +1480,10 @@ kbd {
   width: 100%;
   font: inherit;
   color: var(--text);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 6px 8px;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  padding: 4px 1ch;
 }
 #palette-list {
   list-style: none;
@@ -1441,11 +1497,11 @@ kbd {
   justify-content: space-between;
   gap: 12px;
   padding: 4px 8px;
-  border-radius: 6px;
+  border-radius: 3px;
   cursor: pointer;
 }
 #palette-list li[aria-selected="true"] {
-  background: var(--selected-bg);
+  background: var(--sel);
 }
 /* An entry that is on or off, as in the label pickers: a check mark leads it. */
 #palette-list li[aria-checked] {
@@ -1480,15 +1536,15 @@ kbd {
 }
 #palette-list .label small {
   display: block;
-  color: var(--muted);
+  color: var(--dim);
 }
 #palette-more {
   margin: 6px 8px 0;
 }
 
 footer {
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--dim);
+  font-size: 13px;
   margin-top: 16px;
 }
 
@@ -1512,7 +1568,7 @@ footer {
     display: none;
   }
   tr.agent {
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--rule);
     padding: 8px 0;
   }
   tr.agent td {
@@ -1536,17 +1592,15 @@ footer {
   tr.agent td::before {
     content: attr(data-label);
     display: block;
-    font-size: 11px;
-    color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    font: 13px var(--mono);
+    color: var(--dim);
   }
   tr.group td {
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--rule);
   }
   /* A card stacks its cells, so the card itself carries the selection. */
   tr.agent.selected {
-    background-image: linear-gradient(var(--selected-bg), var(--selected-bg));
+    background-image: linear-gradient(var(--sel), var(--sel));
     box-shadow: inset 3px 0 var(--selected-bar);
   }
   tr.agent.selected td {
@@ -1589,16 +1643,13 @@ tr.compact .line .what {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* The dot shows the status, so an unread agent's mark is its name's color. */
-tr.compact.unread .line .who {
-  color: var(--accent);
-}
+/* The dot shows the status, so an unread agent's mark is its bold work. */
 tr.compact.unread .line .what {
   font-weight: 600;
 }
 tr.compact .line .age {
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--dim);
+  font-size: 13px;
   text-align: right;
 }
 tr.compact .line .dot {
@@ -1644,9 +1695,9 @@ tr.group.compact .counts {
   gap: 4px;
 }
 tr.group.compact .count {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
-  border-radius: 999px;
+  border-radius: 3px;
   padding: 0 6px;
 }
 tr.group.compact .head > :not(.group-toggle) {
@@ -1654,9 +1705,8 @@ tr.group.compact .head > :not(.group-toggle) {
 }
 tr.group.compact .age {
   margin-left: auto;
-  font-weight: 400;
-  font-size: 12px;
-  color: var(--muted);
+  font: 400 13px var(--mono);
+  color: var(--dim);
 }
 tr.group.compact .counts .tag {
   margin-left: 0;
@@ -1691,7 +1741,7 @@ iframe.side-panel {
   width: var(--side-panel);
   height: 100%;
   border: 0;
-  border-left: 1px solid var(--border);
+  border-left: 1px solid var(--edge);
   background: var(--bg);
 }
 .side-panel-drag iframe.side-panel {
@@ -1709,10 +1759,10 @@ iframe.side-panel {
   transform: translateY(-50%) rotate(180deg);
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 12px;
-  color: var(--muted);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--dim-raised);
+  background: var(--hdr);
+  border: 1px solid var(--edge);
   border-left: 0;
   border-radius: 0 6px 6px 0;
   cursor: pointer;

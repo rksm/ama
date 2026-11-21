@@ -30,11 +30,13 @@ main {
   align-items: center;
   gap: 6px 10px;
   padding: 8px max(16px, calc((100% - var(--max-width)) / 2 + 16px));
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
+  --dim: var(--dim-raised);
+  background: var(--hdr);
+  border-bottom: 1px solid var(--hdr-sep);
 }
+/* The agent's name, in the face of names. */
 .bar h1 {
-  font-size: 16px;
+  font: 700 16px / 1.3 var(--names);
   margin: 0;
   overflow-wrap: anywhere;
 }
@@ -103,7 +105,7 @@ html {
   font-weight: 600;
 }
 .summary .next {
-  color: var(--muted);
+  color: var(--dim);
 }
 .summary:not(:empty) {
   margin-bottom: 12px;
@@ -116,7 +118,7 @@ html {
   overflow-anchor: none;
 }
 .top {
-  color: var(--muted);
+  color: var(--dim);
   font-size: 13px;
   text-align: center;
   padding: 4px 0 16px;
@@ -137,28 +139,25 @@ html {
 }
 
 .head {
-  font-size: 12px;
-  color: var(--muted);
+  font-size: 13px;
+  color: var(--dim);
   margin-bottom: 2px;
 }
 .head .who {
   font-weight: 600;
   color: var(--text);
 }
-/* The background color only, so the selection's tint (a background image) shows. */
+/* A prompt starts a turn: a rule above it, and its text a little heavier. */
 .prompt {
-  background-color: var(--surface);
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--accent);
-  border-radius: 8px;
-  padding: 8px 12px;
+  border-top: 1px solid var(--rule);
+  padding: 12px 4px 4px 15px;
   margin-top: 16px;
 }
 .reply {
   padding: 4px 4px 4px 15px;
 }
 .reply.progress {
-  color: var(--muted);
+  color: var(--dim);
 }
 
 /* Collapsed blocks: one line each, with a turning arrow like the overview's group headers. */
@@ -171,7 +170,7 @@ html {
   white-space: nowrap;
   text-overflow: ellipsis;
   padding: 3px 6px;
-  border-radius: 6px;
+  border-radius: 3px;
   cursor: pointer;
   list-style: none;
 }
@@ -185,7 +184,7 @@ html {
   content: "▸";
   display: inline-block;
   width: 14px;
-  color: var(--muted);
+  color: var(--dim);
 }
 #entries details[open] > summary::before,
 #tasks details[open] > summary::before,
@@ -195,17 +194,17 @@ html {
 #entries summary:hover,
 #tasks summary:hover,
 .run-toggle:hover {
-  background: var(--surface-2);
+  background: var(--hdr);
 }
 #entries summary:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
 /* A run's label is all it shows, so it wraps instead of being cut. */
 .run-toggle {
   white-space: normal;
   font: inherit;
-  color: var(--muted);
+  color: var(--dim);
   text-align: left;
   background: none;
   border: 0;
@@ -227,8 +226,6 @@ details > .body {
 }
 .call .title {
   margin-left: 8px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12.5px;
 }
 .call .failed {
   color: var(--blocked);
@@ -236,7 +233,7 @@ details > .body {
   margin-left: 8px;
 }
 .preview {
-  color: var(--muted);
+  color: var(--dim);
 }
 details[open] > summary .preview {
   display: none;
@@ -246,8 +243,8 @@ details[open] > summary .preview {
 .divider .text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  color: var(--muted);
-  font-size: 13px;
+  color: var(--dim);
+  font: 15px / 22px var(--prose);
 }
 
 .divider {
@@ -257,41 +254,40 @@ details[open] > summary .preview {
   display: flex;
   align-items: center;
   gap: 8px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 .divider > .head::before,
 .divider > .head::after {
   content: "";
   flex: 1;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--rule);
 }
 #entries .divider summary {
   text-align: center;
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--dim);
+  font-size: 13px;
 }
 
 .large {
-  border: 1px dashed var(--border);
-  border-radius: 8px;
+  border: 1px dashed var(--edge);
+  border-radius: 3px;
   padding: 6px 10px;
-  color: var(--muted);
+  color: var(--dim);
 }
 
+/* Code stays in Iosevka 14/21, also inside prose. */
 pre {
-  background: var(--code-bg);
-  border-radius: 6px;
-  padding: 8px 10px;
-  margin: 0 0 8px;
+  background: var(--code);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  padding: 9px 1.5ch;
+  margin: 0 0 12px;
   overflow-x: auto;
-  font-size: 12.5px;
-  line-height: 1.4;
+  font: 14px / 21px var(--mono);
 }
 pre code {
   background: none;
   padding: 0;
-  font-size: inherit;
+  font: inherit;
 }
 /* A code block's Copy button sits at its top right. It shows on hover, and always on a touch screen. */
 .code-block {
@@ -322,7 +318,7 @@ pre.diff {
 /* A call's input is framed, its output filled, so the two read apart. */
 pre.input {
   background: none;
-  border: 1px solid var(--border);
+  border-color: var(--edge);
 }
 pre.output.error {
   box-shadow: inset 3px 0 var(--blocked);
@@ -338,15 +334,15 @@ pre.output.error {
 }
 .diff .file {
   font-weight: 600;
-  color: var(--muted);
+  color: var(--dim);
 }
 #entries img,
 #sent img {
   display: block;
   max-width: 100%;
   max-height: 480px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  border: 1px solid var(--edge);
+  border-radius: 3px;
   margin: 4px 0 8px;
 }
 
@@ -359,23 +355,63 @@ pre.output.error {
 .markdown > :last-child {
   margin-bottom: 0;
 }
+/* The summary, the prompts, and the replies are prose. */
+.summary,
+.prompt > .markdown,
+.reply > .markdown,
+.block-editor {
+  font: 16px / 25px var(--prose);
+}
+@media (max-width: 480px) {
+  .summary,
+  .prompt > .markdown,
+  .reply > .markdown,
+  .block-editor {
+    line-height: 24px;
+  }
+}
+/* The text column: 80ch of Iosevka 14, which holds about 68 characters of
+   Aile 16. Prose, code blocks, and tables share it. */
+.summary,
+.prompt > .markdown,
+.reply > .markdown {
+  max-width: 560px;
+}
+/* A prompt's text is a little heavier than a reply's. */
+.prompt > .markdown {
+  font-weight: 500;
+}
+/* Blocks sit half a line apart. */
 .markdown p,
 .markdown ul,
 .markdown ol,
 .markdown blockquote {
-  margin: 0 0 8px;
+  margin: 0 0 12px;
 }
-.markdown h1,
-.markdown h2,
-.markdown h3,
-.markdown h4 {
-  font-size: 15px;
-  margin: 12px 0 6px;
+/* Numerals stand inside the column, and items follow each other without a gap. */
+.markdown :is(ul, ol) {
+  padding-left: 2.5ch;
+}
+/* Headings are Etoile: the size alone shows the level. A heading gets a
+   line of space above it and none below. */
+.markdown :is(h1, h2, h3, h4) {
+  font-family: var(--names);
+  font-weight: 600;
+  line-height: 1.3;
+  margin: 25px 0 0;
+}
+.markdown h1 {
+  font-size: 21px;
+}
+.markdown h2 {
+  font-size: 18px;
+}
+.markdown :is(h3, h4) {
+  font-size: 16px;
 }
 .markdown blockquote {
-  border-left: 3px solid var(--border);
-  padding-left: 10px;
-  color: var(--muted);
+  padding-left: 2.5ch;
+  font-style: italic;
 }
 /* style.css styles the overview's table, and turns it into cards on narrow screens. Tables in Markdown stay plain tables. */
 .markdown table {
@@ -399,29 +435,35 @@ pre.output.error {
   display: table-row;
   width: auto;
 }
-/* A cell keeps its words whole: with .markdown's overflow-wrap, the table
-   layout would shrink a column to a few letters. A wide table scrolls. */
+/* A table stays in Iosevka, as in an Org table: a rule at each column's
+   edge, and one under the head. A cell keeps its words whole: with
+   .markdown's overflow-wrap, the table layout would shrink a column to a few
+   letters. A wide table scrolls. */
+.markdown table {
+  font: 14px / 21px var(--mono);
+}
 .markdown th,
 .markdown td {
   display: table-cell;
   width: auto;
   position: static;
-  border: 1px solid var(--border);
-  padding: 4px 8px;
+  border: 0;
+  border-inline: 1px solid var(--edge);
+  padding: 2px 1.5ch;
   overflow-wrap: normal;
+  vertical-align: baseline;
 }
 .markdown th {
-  font-size: inherit;
-  text-transform: none;
-  letter-spacing: normal;
+  font-weight: 600;
   color: var(--text);
+  border-bottom: 1px solid var(--edge);
 }
 
 /* A Claude agent's task list and background tasks, above the end line. */
 .tasks-panel:not(:empty) {
   margin-top: 12px;
   padding-top: 8px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--rule);
 }
 .tasks-panel ol {
   list-style: none;
@@ -433,7 +475,7 @@ pre.output.error {
 }
 .task.pending::before {
   content: "○";
-  color: var(--muted);
+  color: var(--dim);
 }
 .task.in_progress {
   font-weight: 600;
@@ -443,7 +485,7 @@ pre.output.error {
   color: var(--working);
 }
 .task.completed {
-  color: var(--muted);
+  color: var(--dim);
 }
 .task.completed::before {
   content: "✓";
@@ -452,12 +494,8 @@ pre.output.error {
   font-weight: 600;
   margin-right: 8px;
 }
-.bg-task .title {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12.5px;
-}
 .bg-task .state {
-  color: var(--muted);
+  color: var(--dim);
   margin-left: 8px;
 }
 .bg-task.running .state {
@@ -472,15 +510,15 @@ pre.output.error {
   overflow: auto;
   margin: 4px 0 8px 20px;
   padding: 6px 8px;
-  border-radius: 6px;
-  background: var(--surface);
+  border-radius: 3px;
+  background: var(--code);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .end {
-  color: var(--muted);
+  color: var(--dim);
   margin: 12px 0 0;
 }
 .end:empty {
@@ -512,8 +550,7 @@ pre.output.error {
 
 /* A prompt sent from this page that the transcript has not recorded yet. */
 .prompt.sent {
-  border-style: dashed;
-  border-left-style: solid;
+  border-top-style: dashed;
 }
 
 /*
@@ -530,8 +567,8 @@ pre.output.error {
   overflow-y: auto;
   overflow-anchor: none;
   padding: 8px max(16px, calc((100% - var(--max-width)) / 2 + 16px));
-  background: var(--surface);
-  border-top: 1px solid var(--border);
+  background: var(--bg);
+  border-top: 1px solid var(--rule);
 }
 .dock .result {
   margin: 6px 0 0;
@@ -555,7 +592,7 @@ pre.output.error {
 .hljs-template-variable,
 .hljs-type,
 .hljs-built_in {
-  color: var(--waiting);
+  color: var(--needs);
 }
 .hljs-title,
 .hljs-section,
@@ -570,7 +607,7 @@ pre.output.error {
 .hljs-comment,
 .hljs-quote,
 .hljs-meta {
-  color: var(--muted);
+  color: var(--dim);
 }
 .hljs-deletion {
   color: var(--blocked);
@@ -587,11 +624,11 @@ pre.output.error {
   max-height: 70vh;
   overflow-y: auto;
   padding: 6px;
+  --dim: var(--dim-raised);
   color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
+  background: var(--menu);
+  border: 1px solid var(--ml-sep);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.3);
 }
 /* Not on .subagents itself: that would beat the browser's rule that hides a closed popover. */
 .subagents:popover-open {
@@ -604,15 +641,15 @@ pre.output.error {
   display: flex;
   flex-direction: column;
   padding: 5px 8px 5px calc(8px + var(--level, 0) * 20px);
-  border-radius: 6px;
+  border-radius: 3px;
   color: var(--text);
   text-decoration: none;
 }
 .subagent:hover {
-  background: var(--surface-2);
+  background: var(--sel);
 }
 .subagent[aria-current="page"] {
-  background: var(--selected-bg);
+  background: var(--sel);
   box-shadow: inset 3px 0 var(--selected-bar);
 }
 .subagent .label {
@@ -623,8 +660,8 @@ pre.output.error {
   overflow-wrap: anywhere;
 }
 .subagent .facts {
-  font-size: 12px;
-  color: var(--muted);
+  font-size: 13px;
+  color: var(--dim);
 }
 .subagents .error {
   margin: 4px 8px;
@@ -646,7 +683,7 @@ pre.output.error {
  */
 .prompt .rewind {
   float: right;
-  font-size: 12px;
+  font-size: 13px;
   visibility: hidden;
 }
 .prompt:hover .rewind,
@@ -686,7 +723,7 @@ body:not([data-rewind]) .prompt .rewind {
   align-items: center;
   gap: 8px;
   margin-top: 6px;
-  font-size: 12px;
+  font: 13px / 1.5 var(--mono);
 }
 .editor-bar .muted {
   flex: 1;

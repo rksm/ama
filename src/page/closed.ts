@@ -192,7 +192,7 @@ function rowHtml(e: ClosedAgentJson, now: number): string {
     <td data-label="Closed" class="when">${time} ${how}<br><span class="age">${age(closedAt, now)}</span></td>
     <td data-label="Workspace">${esc(e.workspaceLabel ?? "—")}<span class="tag">${esc(e.machine)}</span><span class="detail">tab ${esc(e.tabLabel)}</span></td>
     <td data-label="Agent">${agent}</td>
-    <td data-label="What it worked on">${work}</td>
+    <td data-label="What it worked on" class="work">${work}</td>
     <td data-label="Last activity" class="when">${last}</td>
     <td data-label="State and next step" class="note">${note}</td>
     <td data-label="Actions" class="actions">${reopen} ${iconButton("close", "Forget this agent", `data-act="forget" ${id}`)}</td>
