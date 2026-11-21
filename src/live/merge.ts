@@ -2,6 +2,7 @@
 // with a merge commit and pushes main, on Robert's word. Nothing pushes live,
 // which stays on this machine.
 
+import { existsSync } from "node:fs";
 import type { Env } from "../runner/paths.ts";
 import { LiveError } from "./apply.ts";
 import { git, tryRun } from "./code.ts";
@@ -60,19 +61,16 @@ export async function merge(from: string, env: Env): Promise<string | null> {
 
 /**
  * The worktree of the repo at `dir` that has main checked out, but not one
- * whose folder is gone. NULs part the fields, since a path may hold a line
- * break.
+ * whose folder is gone. NULs separate the fields, since a path may hold a
+ * line break.
  */
 async function mainWorktree(dir: string, env: Env): Promise<string> {
   const list = await git(dir, ["worktree", "list", "--porcelain", "-z"], env);
   for (const entry of list.split("\0\0")) {
     const fields = entry.split("\0");
     const path = fields.find((f) => f.startsWith("worktree "))?.slice(9);
-    if (
-      path &&
-      fields.includes("branch refs/heads/main") &&
-      !fields.some((f) => f.startsWith("prunable"))
-    )
+    // Git marks a worktree whose folder is gone as prunable, but not a locked one.
+    if (path && fields.includes("branch refs/heads/main") && existsSync(path))
       return path;
   }
   throw new LiveError(
