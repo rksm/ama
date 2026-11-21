@@ -435,7 +435,7 @@ function rowHtml(row: Row, group: string): string {
   const date =
     row.date === null
       ? `<span class="muted">—</span>`
-      : `${when(row.date)}<span class="meta age">${age(row.date, Date.now())}</span>`;
+      : `<span class="date">${when(row.date)}</span><span class="meta age">${age(row.date, Date.now())}</span>`;
   const id = `${row.target.id}/${record.id}`;
   const ids = `data-id="${esc(id)}" data-machine="${esc(row.target.id)}" data-pane="${esc(record.id)}"`;
   // A runner that was too old for an action, or did not answer.
@@ -506,7 +506,7 @@ function rowHtml(row: Row, group: string): string {
       : "";
   return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}>
     <td data-label="Status" class="status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" ${statusMenu}>${status}</button><span class="meta">${harness}</span>${flags ? `<span class="flags">${flags}</span>` : ""}</td>
-    ${byWorkspace ? "" : `<td data-label="Workspace">${esc(row.workspaceLabel)}<span class="meta">${esc(row.target.label)}</span></td>`}
+    ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}<span class="meta">${esc(row.target.label)}</span></td>`}
     <td data-label="Agent" class="pane"><span class="tab" title="Tab">${esc(name)}</span>${labels}<span class="meta">${copyButton("copy-pane", id, "Copy pane ID", record.id, esc(record.id))}${otherName}</span></td>
     <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
     <td data-label="State and next step" class="note">${asked}${runnerNote}${restart}${tasks}${note}${failed}</td>
@@ -741,6 +741,19 @@ function modeLineHtml(): string {
   return `<span class="zone">${menuSegment("app", `<span class="title">ama</span>`, "The connection, the theme, compact rows, Recently closed, and the keys")}${statuses.join("")}<button type="button" class="segment toggle" data-ctl="unread" aria-pressed="${view.unreadOnly}" title="Show only the unread agents${unreadKey ? ` (${unreadKey})` : ""}">${unread} unread</button></span><span class="spacer"></span><span class="zone quiet"><button type="button" class="segment" data-ctl="refresh-all" title="Ask for new summaries of the agents that the filters show">Refresh all${refreshKey ? ` <kbd>${esc(refreshKey)}</kbd>` : ""}</button>${menuSegment("refresh-options", summaries, "Refresh also without new activity, auto summaries, and the summaries' age")}${menuSegment("machines", machineLabel(), "The machines, their state, and the machine filter")}${connection}</span>`;
 }
 
+/**
+ * The phone's thumb bar, which takes the mode line's place at the bottom
+ * (style.css): the agents that need attention, which toggles that preset,
+ * the filter words, the search, and the palette.
+ */
+function thumbBarHtml(): string {
+  const { counts } = shownState;
+  const waiting = counts.blocked + counts.needs_you;
+  const on = presetOf(view.statuses) === "you";
+  const status = counts.blocked ? "blocked" : "needs_you";
+  return `<button type="button" class="segment toggle" data-ctl="attention" aria-pressed="${on}" title="Show only the agents that need attention, or all again"><span class="square s-${status}${waiting ? "" : " off"}"></span>Needs attention ${waiting}</button><button type="button" class="segment" data-ctl="filters" aria-haspopup="menu" aria-expanded="false" title="The filter words">Filters</button><button type="button" class="segment" data-ctl="search" title="Type a filter word or search">Search</button><button type="button" class="segment" data-ctl="commands" title="The command palette">Commands</button>`;
+}
+
 /** The names of the sorts: short in the sort chip, long in its menu and the palette. */
 const SORT_NAMES: Record<Sort, [short: string, long: string]> = {
   "date-desc": ["newest", "Newest activity first"],
@@ -973,6 +986,7 @@ function render(animate = false): void {
   setHtml(byId("mode-line"), modeLineHtml());
   setHtml(byId("chips"), chipsHtml());
   setHtml(byId("tools"), toolsHtml());
+  setHtml(byId("thumb-bar"), thumbBarHtml());
   // A menu follows its anchor's new element.
   showOpenMenu();
   document.body.classList.toggle("compact", view.compact);
@@ -1359,7 +1373,51 @@ function addFilterItems(): MenuItem[] {
   return items;
 }
 
-/** The menus of the mode line and the chip line, by their anchors' data-ctl. */
+/**
+ * The phone's Filters: every filter word. A word with values opens its
+ * chip's menu, adding the chip first, as "+ filter" does; a switch turns on
+ * or off.
+ */
+function filterItems(): MenuItem[] {
+  const open = (word: string, run?: () => void) => ({
+    label: word,
+    run: () => {
+      run?.();
+      openChip(word);
+    },
+  });
+  const add = (word: "machine" | "workspace" | "label") =>
+    open(word, () => {
+      added.add(word);
+      render();
+    });
+  return [
+    open("show"),
+    open("group"),
+    open("sort"),
+    add("machine"),
+    add("workspace"),
+    add("label"),
+    {
+      label: `stale: hide the agents idle over ${staleDays} days`,
+      checked: view.hideStale,
+      run: () => setView({ hideStale: !view.hideStale }),
+    },
+    {
+      label: "unread: only the unread agents",
+      key: keyOf("unread-only"),
+      checked: view.unreadOnly,
+      run: () => setView({ unreadOnly: !view.unreadOnly }),
+    },
+    {
+      label: "sub-agents: show them",
+      checked: settings.showSubAgents,
+      run: () => setSetting("showSubAgents", !settings.showSubAgents),
+    },
+  ];
+}
+
+/** The menus of the mode line, the chip line, and the thumb bar, by their anchors' data-ctl. */
 const MENUS: Record<string, PageMenu> = {
   app: { items: appItems, note: connectionNote },
   "refresh-options": { items: refreshItems, note: refreshNote },
@@ -1375,6 +1433,7 @@ const MENUS: Record<string, PageMenu> = {
   group: { items: groupItems },
   sort: { items: sortItems },
   "add-filter": { items: addFilterItems },
+  filters: { items: filterItems },
 };
 
 function openChip(ctl: string): void {
@@ -1404,11 +1463,15 @@ const CONTROLS: Record<string, () => void> = {
   "new-workspace": () => askNewWorkspace(),
   commands: () => runCommand("palette"),
   keys: () => runCommand("help"),
+  attention: () =>
+    showPreset(presetOf(view.statuses) === "you" ? "all" : "you"),
+  // The text field sits in the chip line, which scrolls sideways on a
+  // phone: the focus brings it into view.
+  search: () => byId("q").focus(),
 };
 
-document
-  .querySelector<HTMLElement>("header.top")
-  ?.addEventListener("click", (e) => {
+for (const bar of [byId("top"), byId("thumb-bar")])
+  bar.addEventListener("click", (e) => {
     const control = (e.target as Element).closest<HTMLElement>("[data-ctl]");
     const ctl = control?.dataset.ctl;
     if (!ctl) return;

@@ -15,7 +15,7 @@
   <body>
     <!-- The mode line and the chip line (docs/ui-redesign.org, "The overview"). main.ts renders their
          segments and chips. The text field stays, so live updates keep its typed text and focus. -->
-    <header class="top">
+    <header class="top" id="top">
       <nav class="mode-line" id="mode-line" aria-label="State"></nav>
       <search class="chip-line">
         <span class="chips" id="chips"></span>
@@ -52,6 +52,8 @@
 
       <footer id="footer"></footer>
     </main>
+    <!-- On a phone, the thumb bar at the bottom takes the mode line's place (style.css). main.ts renders it. -->
+    <nav class="mode-line thumb-bar" id="thumb-bar" aria-label="Commands"></nav>
 
     <!-- The dialog that starts an agent: in a new tab of a workspace, or in a new workspace, which also asks
          for its name and folder. Empty names leave Herdr's. The labels go on the new workspace, or on the new

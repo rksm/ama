@@ -137,10 +137,14 @@ body {
   color: var(--text);
   font: 14px / 21px var(--mono);
 }
-/* Iosevka is narrow, so the phone's chrome is a size larger. */
+/* Iosevka is narrow, so the phone's chrome is a size larger. A .roomy
+   part of a segment, such as "All agents" after the back arrow, leaves room. */
 @media (max-width: 480px) {
   body {
     font-size: 15px;
+  }
+  .roomy {
+    display: none;
   }
 }
 /* Form controls take the page's font, not the browser's. */
@@ -466,6 +470,7 @@ kbd {
   .menu {
     position: fixed;
     inset: auto 0 0;
+    width: 100%;
     max-width: none;
     max-height: 50vh;
     padding-bottom: env(safe-area-inset-bottom);
@@ -1405,6 +1410,11 @@ tr.group .error {
     min-height: 44px;
   }
 }
+@media (max-width: 480px) {
+  .option {
+    min-height: 44px;
+  }
+}
 /* iOS Safari zooms into a field whose text is under 16 px when the field
    takes the focus. So on a touch screen every field's text is 16 px, over
    each field's own size, and pinch zoom still works. The prompt box sets
@@ -1864,7 +1874,7 @@ tr.agent:is(:hover, .selected, :focus-within) button.more,
 button.more[aria-expanded="true"] {
   visibility: visible;
 }
-@media (pointer: coarse) {
+@media (pointer: coarse), (max-width: 480px) {
   button.more {
     visibility: visible;
     width: 44px;
@@ -1939,6 +1949,178 @@ tr.group .error {
     right: 12px;
     width: auto;
     padding: 0;
+  }
+}
+/* The phone's thumb bar (thumbBarHtml in main.ts) shows only on a phone. */
+.thumb-bar {
+  display: none;
+}
+/*
+ * The overview on a phone (docs/ui-redesign.org, "The phone"). The mode
+ * line's counts and summaries go under the thumb, into the thumb bar, the
+ * show chip, and the palette. A thin top line keeps ama, the machines, and
+ * the connection, and stays in view. The chips scroll sideways under it.
+ * Each agent stacks: its name and age, its status, its next step, then its
+ * work, dim.
+ */
+@media (max-width: 480px) {
+  .top {
+    display: contents;
+  }
+  #mode-line {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+  }
+  #mode-line .segment {
+    height: 32px;
+  }
+  #mode-line
+    :is(
+      .count,
+      [data-ctl="unread"],
+      [data-ctl="refresh-all"],
+      [data-ctl="refresh-options"]
+    ) {
+    display: none;
+  }
+  .chip-line {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .chip-line :is(.filter-chip, .tool, .tools, .filter-text) {
+    flex: none;
+  }
+  .filter-chip,
+  .tool,
+  .chip-line .filter-text {
+    height: 44px;
+  }
+  .chip-line .filter-text {
+    width: 34ch;
+  }
+  .chip-line .tools {
+    flex-wrap: nowrap;
+  }
+  /* The thumb bar has Commands. */
+  .chip-line .tool[data-ctl="commands"] {
+    display: none;
+  }
+  .thumb-bar {
+    display: flex;
+    flex-wrap: nowrap;
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 8;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  #thumb-bar .segment {
+    flex: 1 1 auto;
+    justify-content: center;
+    height: 44px;
+    padding: 0 1ch;
+  }
+  .top + main {
+    padding-bottom: calc(68px + env(safe-area-inset-bottom));
+  }
+  #echo {
+    bottom: calc(52px + env(safe-area-inset-bottom));
+  }
+  /* A heading spans the width. */
+  #agents tr.group td {
+    padding-inline: 0;
+  }
+  #agents tr.agent:not(.compact) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "name when more"
+      "status status more"
+      "workspace workspace workspace"
+      "note note note"
+      "work work work";
+    column-gap: 1ch;
+    padding: 10px 2ch 12px;
+  }
+  .top + main #agents tr.agent:not(.compact) td {
+    padding: 0;
+  }
+  #agents tr.agent td::before {
+    content: none;
+  }
+  /* The row carries the selection's bar, not its first cell, which is the status's line. */
+  #agents tr.agent.selected td:first-child {
+    box-shadow: none;
+  }
+  #agents td.pane {
+    grid-area: name;
+    width: auto;
+  }
+  #agents td.when {
+    grid-area: when;
+  }
+  .top + main #agents td.more {
+    grid-area: more;
+    position: static;
+  }
+  #agents td.status {
+    grid-area: status;
+    white-space: normal;
+  }
+  #agents td.workspace {
+    grid-area: workspace;
+  }
+  #agents td.note {
+    grid-area: note;
+  }
+  #agents td.work {
+    grid-area: work;
+    color: var(--dim);
+  }
+  /* The ID follows the name, and the harness's state the status, on their lines. */
+  #agents :is(td.pane, td.status) .meta {
+    display: inline;
+    margin-left: 1ch;
+  }
+  #agents td.when .date {
+    display: none;
+  }
+  #agents td.status .flags {
+    display: inline-flex;
+    margin: 0 0 0 1ch;
+    vertical-align: middle;
+  }
+  /* A finger hits the status, the heading's buttons, and Restart. The
+     status's target reaches into the lines above and below it, which keep
+     their places. */
+  #agents td.status .badge {
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin: -11px 0;
+    vertical-align: middle;
+  }
+  #agents .mode-line.heading .segment {
+    height: 44px;
+  }
+  #agents .error .button {
+    min-height: 44px;
+  }
+  /* The compact row's dot keeps its size, and a finger hits 44 px around it. */
+  tr.compact .line .dot {
+    position: relative;
+  }
+  tr.compact .line .dot::after {
+    content: "";
+    position: absolute;
+    inset: -17px;
+  }
+  /* Each page has its own Commands on a phone. */
+  #palette-button {
+    display: none;
   }
 }
 /* The side panel (side-panel.ts): an agent's conversation page docked at the
