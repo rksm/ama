@@ -1897,6 +1897,11 @@ export function bindKeys(keys: KeyConfig, paletteKeys: KeyConfig): void {
   bindPaletteKeys(paletteKeys);
 }
 
+/** Runs the page's command `name`, as its key does, such as for a button of the chip line. */
+export function runCommand(name: string): void {
+  commands[name]?.(false);
+}
+
 /** The first key of the page's command `name`, with config.yaml's keys, as a menu shows it. */
 export function keyOf(name: string): string | undefined {
   return table

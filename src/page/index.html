@@ -13,97 +13,38 @@
     <script type="module" src="./main.ts"></script>
   </head>
   <body>
+    <!-- The mode line and the chip line (docs/ui-redesign.org, "The overview"). main.ts renders their
+         segments and chips. The text field stays, so live updates keep its typed text and focus. -->
+    <header class="top">
+      <nav class="mode-line" id="mode-line" aria-label="State"></nav>
+      <search class="chip-line">
+        <span class="chips" id="chips"></span>
+        <input
+          type="search"
+          id="q"
+          class="filter-text"
+          placeholder="type a filter word or search"
+          aria-label="Filter words and search"
+          spellcheck="false"
+          autocomplete="off"
+        />
+        <span class="tools" id="tools"></span>
+      </search>
+    </header>
     <main>
-      <h1>All My Agents</h1>
-      <p class="sub" id="sub">Connecting…</p>
       <div id="banners"></div>
       <p id="notice" class="notice" role="status"></p>
 
-      <div class="toolbar">
-        <div class="field">
-          <button type="button" id="refresh-all" class="refresh">Refresh all</button>
-          <label class="check" title="Also summarize agents that did nothing since their last summary"
-            ><input type="checkbox" id="force" /> force</label
-          >
-          <label class="check" title="Summarize each agent by itself when it starts or ends a turn"
-            ><input type="checkbox" id="autoSummaries" /> auto</label
-          >
-          <span id="refreshing" class="muted"></span>
-        </div>
-        <div class="field">
-          <button type="button" id="new-workspace" class="button" title="Start an agent in a new workspace, after the selected row's workspace">New workspace</button>
-        </div>
-        <div class="field">
-          <span>Show</span>
-          <div class="seg" id="preset">
-            <button type="button" data-preset="all">All</button>
-            <button type="button" data-preset="open">Not done</button>
-            <button type="button" data-preset="turn">Your turn</button>
-            <button type="button" data-preset="done">Done</button>
-            <button type="button" data-preset="you">Needs you</button>
-          </div>
-        </div>
-        <div class="chips" id="chips"></div>
-        <div class="field">
-          <span>Group</span>
-          <select id="group">
-            <option value="workspace">Workspace</option>
-            <option value="status">Status</option>
-            <option value="machine">Machine</option>
-            <option value="none">None</option>
-          </select>
-          <!-- main.ts sets its label, Collapse all or Expand all, and hides it when the view has no groups. -->
-          <button type="button" id="fold-all" class="button">Collapse all</button>
-        </div>
-        <div class="field">
-          <span>Sort</span>
-          <select id="sort">
-            <option value="date-desc">Newest activity first</option>
-            <option value="date-asc">Oldest activity first</option>
-            <option value="status">Status</option>
-            <option value="workspace">Workspace</option>
-            <option value="herdr">Herdr's order</option>
-            <option value="workspace-activity">Workspace activity, then Herdr's order</option>
-          </select>
-        </div>
-        <div class="field">
-          <span>Machine</span>
-          <select id="machine"></select>
-        </div>
-        <div class="field">
-          <span>Workspace</span>
-          <select id="workspace"></select>
-        </div>
-        <label class="check"
-          ><input type="checkbox" id="hideStale" /> Hide stale (idle &gt; <span id="staleDays">7</span> days)</label
-        >
-        <label class="check"><input type="checkbox" id="unreadOnly" /> <span>Unread only (<span id="unreadCount">0</span>)</span></label>
-        <label class="check"><input type="checkbox" id="showSubAgents" /> Show sub-agents</label>
-        <label class="check" title="One line per agent"><input type="checkbox" id="compact" /> Compact</label>
-        <div class="field search"><input type="search" id="q" placeholder="Search work, notes, pane…" /></div>
-        <div class="field">
-          <span>Theme</span>
-          <select id="theme">
-            <option value="auto">Auto</option>
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
-          </select>
-        </div>
-        <a href="/closed">Recently closed</a>
-      </div>
-      <!-- The label filter: one chip per label that an agent has, and "No label". main.ts hides it without labels. -->
-      <div class="chips" id="label-chips" hidden></div>
-
-      <table>
+      <table id="agents">
         <thead>
           <tr>
             <th class="sortable" data-sort="status">Status</th>
             <th class="sortable" data-sort="workspace">Workspace</th>
-            <th>Pane</th>
+            <th>Agent</th>
             <th>What it works on</th>
-            <th class="sortable" data-sort="date">Last activity</th>
             <th>State and next step</th>
-            <th>Actions</th>
+            <th class="sortable when" data-sort="date" title="The newest message of each transcript, or, without one, the last status change this server saw">Last activity</th>
+            <th aria-label="Actions"></th>
           </tr>
         </thead>
         <tbody id="rows"></tbody>

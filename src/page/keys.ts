@@ -894,7 +894,7 @@ export const OVERVIEW = [
       { name: "show-open", label: "Show not done", keys: ["2"] },
       { name: "show-turn", label: "Show your turn", keys: ["3"] },
       { name: "show-done", label: "Show done", keys: ["4"] },
-      { name: "show-you", label: "Show needs you", keys: ["5"] },
+      { name: "show-you", label: "Show needs attention", keys: ["5"] },
       {
         name: "chip-blocked",
         label: `Toggle ${STATUS.blocked.label}`,

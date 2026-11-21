@@ -74,6 +74,27 @@ const rowOf = (pane: string) => `#rows tr[data-key="${agentKey(pane)}"]`;
 /** The prompts that an agent got, as its runner's log has them (test/fake-session.ts). */
 const screen = (pane: string) => session.log(pane);
 
+/** Whether a menu (src/page/menu.ts) shows. */
+const MENU_OPEN = `document.querySelector(".menu")?.matches(":popover-open") ?? false`;
+/** Clicks the control of the mode line, the chip line, or a row with this data-ctl. */
+const clickCtl = (ctl: string) =>
+  js(`document.querySelector('[data-ctl="${ctl}"]').click()`);
+/** Clicks the control with this data-ctl, and waits for its menu. */
+async function openMenuOf(ctl: string) {
+  await clickCtl(ctl);
+  await until(MENU_OPEN);
+}
+/** The open menu's entries, each as its label, with "✓ " or "− " before a toggle that is on or excluded. */
+const menuItems = () =>
+  js<string[]>(
+    `[...document.querySelectorAll(".menu .menu-item")].map((b) => (b.querySelector(".check").textContent ? b.querySelector(".check").textContent + " " : "") + b.querySelector(".label").firstChild.textContent)`,
+  );
+/** Clicks the open menu's entry whose label starts with `label`. */
+const pick = (label: string) =>
+  js(
+    `[...document.querySelectorAll(".menu .menu-item")].find((b) => b.querySelector(".label").textContent.startsWith(${JSON.stringify(label)})).click()`,
+  );
+
 /** The test session's target in GET /api/state: its workspaces and agents. */
 const targetState = async () =>
   (
@@ -273,13 +294,25 @@ test("M-j lists the headers and agents from the selected row, words filter them,
   expect(await agentPanes()).toEqual(panes.slice(2));
 });
 
-test("the toolbar's Collapse all folds all groups, then says Expand all and unfolds them", async () => {
-  expect(await text("#fold-all")).toBe("Collapse all");
-  await js(`document.getElementById("fold-all").click()`);
+test("the group chip's Collapse all folds all groups, then says Expand all and unfolds them", async () => {
+  await openMenuOf("group");
+  expect(await menuItems()).toEqual([
+    "✓ Workspace",
+    "Status",
+    "Machine",
+    "None",
+    "Collapse all",
+  ]);
+  await pick("Collapse all");
   expect(await agentPanes()).toHaveLength(0);
-  expect(await text("#fold-all")).toBe("Expand all");
-  await js(`document.getElementById("fold-all").click()`);
+  await openMenuOf("group");
+  await pick("Expand all");
   expect(await agentPanes()).toHaveLength(4);
+  // A grouping goes into the URL and the chip.
+  await openMenuOf("group");
+  await pick("Status");
+  await until(`location.search.includes("group=status")`);
+  expect(await text('[data-ctl="group"]')).toBe("group:status ▾");
 });
 
 test("C-RET opens the panel, M-n moves it to the next agent, and ESC closes it", async () => {
@@ -341,9 +374,7 @@ test("M-x opens the palette, words filter it, RET runs an entry, PgDn and PgUp p
   ).toContain("Group by status");
   await press("RET");
   expect(await isOpen("palette")).toBe(false);
-  expect(await js<string>(`document.getElementById("group").value`)).toBe(
-    "status",
-  );
+  await until(`location.search.includes("group=status")`);
 
   await press("M-x");
   expect(await isOpen("palette")).toBe(true);
@@ -443,9 +474,7 @@ test("s-R opens the filter lists of t g and t l again", async () => {
   await type("a");
   await press("C-n");
   await press("RET");
-  expect(await js<string>(`document.getElementById("group").value`)).toBe(
-    "status",
-  );
+  await until(`location.search.includes("group=status")`);
   await press("s-R");
   expect(await placeholder()).toBe("Group by");
   expect(
@@ -480,9 +509,9 @@ test("on a touch screen, a button opens the palette, and fields have 16 px text,
     expect(await isOpen("palette")).toBe(true);
     expect(
       await js<string[]>(
-        `["palette-input", "q", "group"].map((id) => getComputedStyle(document.getElementById(id)).fontSize)`,
+        `["palette-input", "q"].map((id) => getComputedStyle(document.getElementById(id)).fontSize)`,
       ),
-    ).toEqual(["16px", "16px", "16px"]);
+    ).toEqual(["16px", "16px"]);
     await press("C-g");
     // The larger text still fits a phone's width.
     await cdp("Emulation.setDeviceMetricsOverride", {
@@ -683,28 +712,28 @@ test("a tab keeps its own filters, folds, and compact switch at /, a new tab sta
   expect(await compact()).toBe(false);
 });
 
-test("a tab saves only the settings it changed, so an older tab keeps another tab's theme and hidden warnings", async () => {
+test("a tab saves only the settings it changed, so an older tab keeps another tab's theme", async () => {
   const stored = () =>
-    js<{ sort: string; theme: string; hiddenWarnings: string[] }>(
+    js<{ sort: string; theme: string }>(
       `JSON.parse(localStorage.getItem("herdr-dashboard-view"))`,
     );
-  const sortBy = (sort: string) =>
-    js(
-      `{ const s = document.getElementById("sort"); s.value = "${sort}"; s.dispatchEvent(new Event("change")); }`,
-    );
+  const sortBy = async (label: string) => {
+    await openMenuOf("sort");
+    await pick(label);
+  };
   const before = await stored();
-  // Another tab changes the theme and hides a warning.
+  // Another tab changes the theme.
   await js(
-    `localStorage.setItem("herdr-dashboard-view", JSON.stringify({ ...JSON.parse(localStorage.getItem("herdr-dashboard-view")), theme: "dark", hiddenWarnings: ["elsewhere"] }))`,
+    `localStorage.setItem("herdr-dashboard-view", JSON.stringify({ ...JSON.parse(localStorage.getItem("herdr-dashboard-view")), theme: "dark" }))`,
   );
-  await sortBy("status");
+  await sortBy("Status");
   const after = await stored();
   expect(after.sort).toBe("status");
   expect(after.theme).toBe("dark");
-  expect(after.hiddenWarnings).toEqual(["elsewhere"]);
-  await sortBy(before.sort);
+  await sortBy("Newest activity first");
+  expect((await stored()).sort).toBe("date-desc");
   await js(
-    `localStorage.setItem("herdr-dashboard-view", JSON.stringify({ ...JSON.parse(localStorage.getItem("herdr-dashboard-view")), theme: ${JSON.stringify(before.theme)}, hiddenWarnings: [] }))`,
+    `localStorage.setItem("herdr-dashboard-view", JSON.stringify({ ...JSON.parse(localStorage.getItem("herdr-dashboard-view")), theme: ${JSON.stringify(before.theme)} }))`,
   );
 });
 
@@ -719,30 +748,59 @@ test("C-x k closes the tab, also from a text field, and says so when the browser
   expect(await js<number>("window.closes")).toBe(2);
 });
 
-test("1 to 5 switch the presets, and t d toggles the Done chip", async () => {
-  const preset = () =>
-    js<string | null>(
-      `document.querySelector('#preset button[aria-pressed="true"]')?.dataset.preset ?? null`,
-    );
+test("1 to 5 switch the presets, and t d and the mode line's count toggle Done", async () => {
+  const shown = () => text('[data-ctl="show"]');
   const presets: [string, string][] = [
-    ["2", "open"],
-    ["3", "turn"],
+    ["2", "not done"],
+    ["3", "your turn"],
     ["4", "done"],
-    ["5", "you"],
+    ["5", "needs attention"],
     ["1", "all"],
   ];
   for (const [key, name] of presets) {
     await press(key);
-    expect(await preset(), `after ${key}`).toBe(name);
+    expect(await shown(), `after ${key}`).toBe(`show:${name} ▾`);
   }
+  await until(`location.search.includes("show=all")`);
   const done = () =>
     js<string | null>(
-      `document.querySelector('#chips [data-status="done"]').getAttribute("aria-pressed")`,
+      `document.querySelector('[data-ctl="status-done"]').getAttribute("aria-pressed")`,
     );
   await press("t d");
   expect(await done()).toBe("false");
+  expect(await shown()).not.toContain("show:all");
   await press("t d");
   expect(await done()).toBe("true");
+  // A click on the count toggles it too, and ctrl-click shows only it.
+  await clickCtl("status-done");
+  expect(await done()).toBe("false");
+  await js(
+    `document.querySelector('[data-ctl="status-blocked"]').dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }))`,
+  );
+  await until(`location.search.includes("status=blocked")`);
+  expect(await agentPanes()).toEqual([pane.blocked]);
+  // The show chip's menu lists the presets with their keys, then the statuses.
+  await openMenuOf("show");
+  const items = await menuItems();
+  expect(items.slice(0, 5)).toEqual([
+    "All",
+    "Not done",
+    "Your turn",
+    "Done",
+    "Needs attention",
+  ]);
+  expect(items).toContain("✓ Blocked");
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll(".menu .menu-item kbd")].slice(0, 5).map((k) => k.textContent)`,
+    ),
+  ).toEqual(["1", "2", "3", "4", "5"]);
+  // A status stays in the open menu; a preset closes it.
+  await pick("In progress");
+  expect(await js<boolean>(MENU_OPEN)).toBe(true);
+  await pick("All");
+  await until(`!(${MENU_OPEN})`);
+  expect(await shown()).toBe("show:all ▾");
 });
 
 test("w p copies the pane ID", async () => {
@@ -982,7 +1040,9 @@ test("Back from the conversation page selects the row again, and scrolls to wher
 });
 
 test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send a prompt, C-j and S-RET start a new line and continue a list, C-b makes no bold, and the Emacs keys move, edit, and kill", async () => {
-  await js(`getSelection().selectAllChildren(document.querySelector("h1"))`);
+  await js(
+    `getSelection().selectAllChildren(document.getElementById("footer"))`,
+  );
   expect(await prevented("C-c")).toBe(false);
 
   await select(agentKey(pane.idle));
@@ -1454,6 +1514,148 @@ test("g, C-u g, and r ask for summaries", async () => {
   });
 });
 
+test("Refresh all and its menu ask for summaries, also without new activity, and the force switch forces the next ones", async () => {
+  refreshes.length = 0;
+  await clickCtl("refresh-all");
+  await waitFor(() => refreshes.length === 1, "the refresh", 3_000);
+  expect(refreshes[0]).toMatchObject({ scope: "all", force: false });
+  await openMenuOf("refresh-options");
+  expect(await menuItems()).toEqual([
+    "Refresh all",
+    "Refresh all, also without new activity",
+    "Force every refresh",
+    "Auto summaries",
+  ]);
+  expect(await text(".menu-note")).toContain("summary");
+  await pick("Refresh all, also");
+  await waitFor(() => refreshes.length === 2, "the forced refresh", 3_000);
+  expect(refreshes[1]).toMatchObject({ scope: "all", force: true });
+  await openMenuOf("refresh-options");
+  await pick("Force every refresh");
+  await press("g");
+  await waitFor(() => refreshes.length === 3, "g's refresh", 3_000);
+  expect(refreshes[2]).toMatchObject({ scope: "all", force: true });
+});
+
+test("the machine segment names the machines, and its menu and the machine chip filter by machine", async () => {
+  expect(await text('[data-ctl="machines"]')).toBe("1 machine ▾");
+  expect(await text("#mode-line [role=status]")).toBe("live");
+  await openMenuOf("machines");
+  expect(await menuItems()).toEqual(["✓ All machines", "local"]);
+  expect(await text(".menu .menu-item small")).toBe("online, 4 agents");
+  await pick("local");
+  await until(`location.search.includes("machine=local")`);
+  expect(await text('[data-ctl="machines"]')).toBe("local only ▾");
+  expect(await text('[data-ctl="machine"]')).toBe("machine:local ▾");
+  await clickCtl("remove-machine");
+  await until(`!location.search.includes("machine=")`);
+  expect(
+    await js<boolean>(`!document.querySelector('[data-ctl="machine"]')`),
+  ).toBe(true);
+});
+
+test("a typed filter word becomes a chip, a wrong one stays and says why, and other text searches", async () => {
+  const field = () => js<string>(`document.getElementById("q").value`);
+  await press("/");
+  await type("unread:only ");
+  await until(`location.search.includes("unread=only")`);
+  expect(await field()).toBe("");
+  expect(await text('[data-ctl="remove-unread"]')).toBe("×");
+  await type("sort:nope ");
+  expect(await field()).toBe("sort:nope ");
+  expect(await text("#echo")).toContain("sort must be one of");
+  await js(
+    `document.getElementById("q").select(); document.execCommand("delete")`,
+  );
+  // RET completes the last word.
+  await type("group:status");
+  await press("RET");
+  await until(`location.search.includes("group=status")`);
+  expect(await field()).toBe("");
+  // Other text is the search, and a word in it still becomes a chip.
+  await press("/");
+  await type("other label:urgent ");
+  await until(`location.search.includes("label=urgent")`);
+  expect(await field()).toBe("other ");
+  expect(await text('[data-ctl="label"]')).toBe("label:urgent ▾");
+  await clickCtl("remove-unread");
+  await until(`!location.search.includes("unread=")`);
+});
+
+test("+ filter lists the words that the chip line lacks, and turns a switch on", async () => {
+  await openMenuOf("add-filter");
+  expect(await menuItems()).toEqual([
+    "status",
+    "machine",
+    "workspace",
+    "label",
+    "stale: hide the agents idle over 7 days",
+    "unread: only the unread agents",
+    "sub-agents: show them",
+  ]);
+  await pick("stale");
+  await until(`location.search.includes("stale=hide")`);
+  await openMenuOf("add-filter");
+  expect(await menuItems()).not.toContain(
+    "stale: hide the agents idle over 7 days",
+  );
+  await press("C-g");
+  await clickCtl("remove-stale");
+  await until(`!location.search.includes("stale=")`);
+  // A word with values adds its chip and opens its menu.
+  await openMenuOf("add-filter");
+  await pick("workspace");
+  await until(MENU_OPEN);
+  expect((await menuItems())[0]).toBe("✓ All workspaces");
+  await pick("local · backend");
+  await until(`location.search.includes("workspace=local")`);
+  expect((await agentPanes()).sort()).toEqual(
+    [pane.closable, pane.other].sort(),
+  );
+  expect(await text('[data-ctl="workspace"]')).toBe(
+    "workspace:local · backend ▾",
+  );
+  await clickCtl("remove-workspace");
+  await until(`!location.search.includes("workspace=")`);
+});
+
+test("ama's menu switches the theme and compact rows, the chip line's buttons open the palette and the keys, and ⋯ opens the panel", async () => {
+  await openMenuOf("app");
+  expect(await text(".menu-note")).toMatch(/^Live: 4 agents on local\./);
+  expect(await menuItems()).toEqual([
+    "✓ Theme: auto",
+    "Theme: light",
+    "Theme: dark",
+    "Compact rows",
+    "Recently closed",
+    "Keys",
+  ]);
+  await pick("Theme: dark");
+  expect(await js<string>("document.documentElement.dataset.theme")).toBe(
+    "dark",
+  );
+  await openMenuOf("app");
+  await pick("Theme: auto");
+  await openMenuOf("app");
+  await pick("Compact rows");
+  await until(`!!document.querySelector("#rows tr.compact")`);
+  await openMenuOf("app");
+  await pick("Compact rows");
+  await until(`!document.querySelector("#rows tr.compact")`);
+  await clickCtl("commands");
+  expect(await isOpen("palette")).toBe(true);
+  await press("C-g");
+  await clickCtl("keys");
+  expect(await isOpen("help")).toBe(true);
+  await press("C-g");
+  // The ⋯ menu's first entry opens the agent panel.
+  await openMenuOf(`more local/${pane.idle}`);
+  await pick("Prompt the agent");
+  expect(await isOpen("panel")).toBe(true);
+  expect(await text("#panel-title")).toContain(pane.idle);
+  await press("ESC");
+});
+
 test("A starts an agent in a new workspace after the row's workspace, with the names, the folder, and the labels typed in the dialog", async () => {
   await select(agentKey(pane.other));
   await press("A");
@@ -1712,7 +1914,7 @@ test("a and a workspace header's + button start an agent in a new tab, in the fo
     folder,
   ]);
   // The agent has the label, and the workspace's other agents do not.
-  expect(await text(`${rowOf(started)} .labels`)).toBe("today");
+  expect(await text(`${rowOf(started)} .labels`)).toBe(":today:");
   expect(
     await js<boolean>(
       `!document.querySelector('${rowOf(pane.idle)} .label-chip')`,
@@ -2172,7 +2374,7 @@ test("the chords v m and d h expand and contract the selection by units of text,
 
 // Sets statuses by hand, so it runs after the tests that expect none. It
 // ends the silences again: the last test expects all four stand-ins.
-test("a group header shows Herdr's blocked and working in badges, and its counts leave them out", async () => {
+test("a group heading counts its agents by status", async () => {
   const header = async (pane: string) => {
     const group = await js<string>(
       `document.querySelector('${rowOf(pane)}').dataset.group`,
@@ -2180,22 +2382,22 @@ test("a group header shows Herdr's blocked and working in badges, and its counts
     return `tr.group[data-group="${group}"]`;
   };
   const frontend = await header(pane.blocked);
-  expect(await text(`${frontend} .tag.blocked`)).toBe("1 blocked");
-  expect(await text(`${frontend} .meta`)).not.toContain("blocked");
+  expect(await text(`${frontend} [data-count="blocked"]`)).toBe("1 blocked");
 
   const backend = await header(pane.other);
+  const working = `${backend} [data-count="working"]`;
   await session.reportAgent(pane.other, "omp", "working");
   try {
-    await until(`!!document.querySelector('${backend} .tag.working')`);
-    expect(await text(`${backend} .tag.working`)).toBe("1 working");
+    await until(`!!document.querySelector('${working}')`);
+    expect(await text(working)).toBe("1 working");
   } finally {
     await session.reportAgent(pane.other, "omp", "idle");
   }
-  await until(`!document.querySelector('${backend} .tag.working')`);
+  await until(`!document.querySelector('${working}')`);
 });
 
 test("S u marks an agent unread, t r shows only the unread agents, t c shows them in one line each, and t g and t o pick the grouping and the sort", async () => {
-  const unread = `${rowOf(pane.idle)} .tag.unread`;
+  const unread = `${rowOf(pane.idle)} .unread`;
   // Earlier tests may leave an agent unread: its runner marks it read.
   await session.reportAgent(pane.idle, "omp", "idle");
   await select(agentKey(pane.idle));
@@ -2207,7 +2409,7 @@ test("S u marks an agent unread, t r shows only the unread agents, t c shows the
     `document.querySelector('${rowOf(pane.idle)}').dataset.group`,
   );
   await until(
-    `!!document.querySelector('tr.group[data-group="${group}"] .tag.unread')`,
+    `!!document.querySelector('tr.group[data-group="${group}"] .unread')`,
   );
   await until(
     `document.getElementById("echo").textContent === "Marked ${pane.idle} unread"`,
@@ -2220,7 +2422,7 @@ test("S u marks an agent unread, t r shows only the unread agents, t c shows the
   expect(shown).not.toContain(pane.blocked);
   expect(
     await js<boolean>(
-      `[...document.querySelectorAll('#rows tr[data-key^="agent "]')].every((tr) => tr.querySelector(".tag.unread"))`,
+      `[...document.querySelectorAll('#rows tr[data-key^="agent "]')].every((tr) => tr.querySelector(".unread"))`,
     ),
   ).toBe(true);
   await press("t r");
@@ -2255,9 +2457,9 @@ test("S u marks an agent unread, t r shows only the unread agents, t c shows the
       `document.querySelector('${rowOf(pane.blocked)} .line').getBoundingClientRect().height`,
     ),
   ).toBeLessThan(30);
-  // A compact workspace header: one line without this machine's name, and
-  // a count per status.
-  const header = `#rows tr.group.compact[data-group="${await js<string>(`document.querySelector('${rowOf(pane.blocked)}').dataset.group`)}"]`;
+  // A workspace heading stays one line, without this machine's name, and
+  // with a count per status.
+  const header = `#rows tr.group[data-group="${await js<string>(`document.querySelector('${rowOf(pane.blocked)}').dataset.group`)}"]`;
   expect(
     await js<string>(
       `document.querySelector('${header} .group-toggle').textContent`,
@@ -2329,10 +2531,16 @@ test("S d sets an agent's status, S s on a workspace header silences its agents,
   ).toBe(true);
 });
 
-test("an agent's Silence button hides it, and Unsilence all brings it back", async () => {
-  await js(
-    `document.querySelector('${rowOf(pane.closable)} [data-act="silence"]').click()`,
-  );
+test("an agent's ⋯ menu silences it, and Unsilence all brings it back", async () => {
+  await openMenuOf(`more local/${pane.closable}`);
+  expect(await menuItems()).toEqual([
+    "Prompt the agent",
+    "Set the status…",
+    "Silence",
+    "Mark unread",
+    "Close",
+  ]);
+  await pick("Silence");
   await until(`!document.querySelector('${rowOf(pane.closable)}')`);
   await press("M-x");
   await type("unsilence all");
@@ -2340,7 +2548,7 @@ test("an agent's Silence button hides it, and Unsilence all brings it back", asy
   await until(`!!document.querySelector('${rowOf(pane.closable)}')`);
 });
 
-test("l labels an agent and a workspace, the chips and t l filter by label, and the palette renames and removes a label", async () => {
+test("l labels an agent and a workspace, the label chip's menu and t l filter by label, and the palette renames and removes a label", async () => {
   const entries = () =>
     js<string[]>(
       `[...document.querySelectorAll("#palette-list li")].map((li) => ("excluded" in li.dataset ? "− " : li.ariaChecked === "true" ? "✓ " : "") + li.textContent)`,
@@ -2349,12 +2557,11 @@ test("l labels an agent and a workspace, the chips and t l filter by label, and 
     js<string[]>(
       `[...document.querySelectorAll(${JSON.stringify(selector)})].map((chip) => chip.textContent)`,
     );
-  const pressed = () => chips('#label-chips [aria-pressed="true"]');
+  const noChip = `!document.querySelector('[data-ctl="label"]')`;
+  const labelFilter = () => text('[data-ctl="label"]');
   const echoed = () => text("#echo");
   const header = "#rows tr.group.selected";
-  expect(
-    await js<boolean>(`document.getElementById("label-chips").hidden`),
-  ).toBe(true);
+  expect(await js<boolean>(noChip)).toBe(true);
 
   // An agent: a typed name makes the label, in lowercase, and the picker stays.
   await js(`document.querySelector('${rowOf(pane.idle)}').click()`);
@@ -2367,7 +2574,7 @@ test("l labels an agent and a workspace, the chips and t l filter by label, and 
   expect(await isOpen("palette")).toBe(true);
   expect(await entries()).toEqual(["✓ urgent"]);
   await until(
-    `document.querySelector('${rowOf(pane.idle)} .labels')?.textContent === "urgent"`,
+    `document.querySelector('${rowOf(pane.idle)} .labels')?.textContent === ":urgent:"`,
   );
   // A name with a space is no label.
   await type("a b");
@@ -2376,7 +2583,6 @@ test("l labels an agent and a workspace, the chips and t l filter by label, and 
   expect(await entries()).toEqual(["✓ urgent"]);
   await press("ESC");
   expect(await isOpen("palette")).toBe(false);
-  expect(await chips("#label-chips .chip")).toEqual(["urgent 1", "No label 3"]);
 
   // A workspace: its header shows the label, and its agents cannot drop it.
   await press("u");
@@ -2399,32 +2605,42 @@ test("l labels an agent and a workspace, the chips and t l filter by label, and 
   expect(await entries()).toEqual(["✓ frontfrom the workspace", "✓ urgent"]);
   await press("ESC");
 
-  // A chip filters, and the URL names the filter.
-  await js(
-    `document.querySelector('#label-chips [data-label="urgent"]').click()`,
-  );
+  // + filter adds the label chip and opens its menu. A click on a label
+  // shows only its agents, and the URL names the filter. The menu stays.
+  await openMenuOf("add-filter");
+  await pick("label");
+  await until(MENU_OPEN);
+  expect(await labelFilter()).toBe("label:any ▾");
+  expect(await menuItems()).toEqual([
+    "front · 2",
+    "urgent · 1",
+    "No label · 2",
+  ]);
+  await pick("urgent");
   expect(await agentPanes()).toEqual([pane.idle]);
   expect(await js<string>("location.search")).toBe("?show=all&label=urgent");
-  // A second click hides the agents with the label, and a third turns the chip off.
-  await js(
-    `document.querySelector('#label-chips [data-label="urgent"]').click()`,
-  );
+  // A second click hides the agents with the label, and a third turns it off.
+  await pick("urgent");
   expect((await agentPanes()).sort()).toEqual(
     [pane.blocked, pane.other, pane.closable].sort(),
   );
   expect(await js<string>("location.search")).toBe("?show=all&label=%21urgent");
-  expect(await chips("#label-chips .excluded")).toEqual(["−urgent 1"]);
-  await js(
-    `document.querySelector('#label-chips [data-label="urgent"]').click()`,
-  );
+  expect(await menuItems()).toContain("− urgent · 1");
+  expect(await labelFilter()).toBe("label:−urgent ▾");
+  await pick("urgent");
   expect((await agentPanes()).length).toBe(4);
+  await press("C-g");
+  await until(`!(${MENU_OPEN})`);
+  // × removes the chip.
+  await clickCtl("remove-label");
+  await until(noChip);
   // t l: "No label" and the labels turn each other off.
   await press("t l");
   expect(await entries()).toEqual(["front · 2", "urgent · 1", "No label · 2"]);
   await type("no");
   await press("RET");
   expect(await isOpen("palette")).toBe(true);
-  expect(await pressed()).toEqual(["No label 2"]);
+  expect(await labelFilter()).toBe("label:no label ▾");
   expect((await agentPanes()).sort()).toEqual(
     [pane.other, pane.closable].sort(),
   );
@@ -2454,7 +2670,7 @@ test("l labels an agent and a workspace, the chips and t l filter by label, and 
     "No label · 2",
   ]);
   await press("ESC");
-  expect(await pressed()).toEqual(["front 2"]);
+  expect(await labelFilter()).toBe("label:front ▾");
 
   // A rename changes the label everywhere, and in the filter.
   await press("M-x");
@@ -2472,7 +2688,7 @@ test("l labels an agent and a workspace, the chips and t l filter by label, and 
   await until(
     `document.querySelector('${header} .label-chip')?.textContent === "fe"`,
   );
-  expect(await pressed()).toEqual(["fe 2"]);
+  expect(await labelFilter()).toBe("label:fe ▾");
 
   // A removal asks once more, and the filter drops the label.
   for (const label of ["fe", "urgent"]) {
@@ -2488,13 +2704,11 @@ test("l labels an agent and a workspace, the chips and t l filter by label, and 
     await press("C-n");
     await press("RET");
     await until(
-      `!document.querySelector('#label-chips [data-label="${label}"]')`,
+      `![...document.querySelectorAll("#rows .label-chip")].some((chip) => chip.textContent === "${label}")`,
     );
   }
   expect(await js<string>("location.search")).toBe("?show=all");
-  expect(
-    await js<boolean>(`document.getElementById("label-chips").hidden`),
-  ).toBe(true);
+  expect(await js<boolean>(noChip)).toBe(true);
   expect(await chips("#rows .label-chip")).toEqual([]);
 });
 
