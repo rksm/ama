@@ -1,10 +1,21 @@
-/* The conversation page. style.css holds the colors, themes, badges, tags, and buttons it shares with the overview.
+/* The conversation page. style.css holds the colors, themes, badges, tags, buttons, mode lines, and menus it shares with the overview.
    The import puts it first, so the rules here win over it. */
 @import "./style.css";
 
 /* config.yaml's max-width.conversation replaces this default (showMaxWidth in start.ts). */
 :root {
   --max-width: 1100px;
+  /*
+   * The transcript's columns (docs/ui-redesign.org): the gutter with the
+   * time and who speaks, 13ch of Iosevka 14 after the 15 px of the selected
+   * block's bar, then a gap of 2.5ch, and the text column of 80ch. The
+   * header line and the dock share them.
+   */
+  --gutter-start: 15px;
+  --gutter: calc(var(--gutter-start) + 91px + 18px);
+  --column: 560px;
+  /* Where the page's content starts and ends: within max-width, and 16 px from the window's edges. */
+  --page-inset: max(16px, calc((100% - var(--max-width)) / 2 + 16px));
 }
 /* main fills the window, so the panel at the bottom sits at the window's bottom even when the conversation is short. */
 body {
@@ -20,100 +31,213 @@ main {
   padding-bottom: 16px;
 }
 
-/* The bar stays on top. Its padding lines its content up with main's. */
-.bar {
+/* The mode line and the header line stay on top. */
+.page-head {
   position: sticky;
   top: 0;
   z-index: 2;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
-  padding: 8px max(16px, calc((100% - var(--max-width)) / 2 + 16px));
+}
+/* A segment's display would show it while hidden. */
+.mode-line .segment[hidden] {
+  display: none;
+}
+/* The zone of the agent's state and its facts takes the rest of the line, and its spacer pushes the folder to the right. */
+.mode-line .facts {
+  flex: 1;
+}
+.mode-line h1 {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mode-line .name {
+  min-width: 0;
+}
+.mode-line .workspace {
+  font-family: var(--names);
+  color: var(--dim);
+}
+.mode-line .labels {
+  color: var(--dim);
+  font-weight: 400;
+}
+.mode-line .status .word {
+  font-weight: 600;
+}
+.mode-line .muted {
+  font-weight: 400;
+}
+/* A closed agent's, a gone agent's, and a subagent's status has no menu. */
+.mode-line .segment:disabled {
+  cursor: default;
+}
+.mode-line .segment:disabled:hover {
+  background: none;
+}
+/* How full the context is, as a gauge. */
+.gauge {
+  display: inline-block;
+  width: 8ch;
+  height: 8px;
+  background: var(--ml-sep);
+}
+.gauge > span {
+  display: block;
+  height: 100%;
+  background: var(--ml-text);
+}
+.mode-line .folder {
+  min-width: 0;
+}
+.mode-line .folder .path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mode-line .connection {
+  color: var(--needs);
+}
+
+/* The name's menu lists the agent's details in lines, as a table. */
+.menu-note {
+  white-space: pre-wrap;
+}
+
+/* The header line: the summary in the text column, when it ran in the gutter, and the toggles at the right. */
+.header-line {
+  display: grid;
+  grid-template-columns: calc(var(--gutter) - var(--gutter-start)) minmax(
+      0,
+      var(--column)
+    ) 1fr;
+  align-items: baseline;
+  padding: 10px var(--page-inset) 11px
+    calc(var(--page-inset) + var(--gutter-start));
   --dim: var(--dim-raised);
   background: var(--hdr);
   border-bottom: 1px solid var(--hdr-sep);
 }
-/* The agent's name, in the face of names. */
-.bar h1 {
-  font: 700 16px / 1.3 var(--names);
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.bar .back {
+.header-line .gutter {
+  color: var(--dim);
   white-space: nowrap;
 }
-.bar .tag {
-  margin-left: 0;
+.summary .work {
+  font-weight: 600;
 }
-/* The working directory's tag copies it on a click. */
-.bar button.tag {
-  font-family: inherit;
-  background: none;
-  cursor: copy;
-}
-#state {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
+.toggles {
+  justify-self: end;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
   gap: 4px;
 }
+.toggles .toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1ch;
+  height: 26px;
+  padding: 0 1ch;
+  font: inherit;
+  color: inherit;
+  white-space: nowrap;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.toggles .toggle:hover {
+  background: var(--sel);
+}
+.toggles input {
+  margin: 0;
+}
+
 /*
- * A key move scrolls the selected block clear of the bar and the panel at the
- * bottom. conversation.ts measures them. The panel's room is the blocks'
+ * A key move scrolls the selected block clear of the head and the panel at
+ * the bottom. conversation.ts measures them. Their room is the blocks'
  * margin, not the page's padding: Chrome keeps the caret clear of the page's
  * padding too, and the caret in the panel never is, so each key in the
- * prompt box would scroll the page down.
+ * prompt box would scroll the page down. And a focused button in the head
+ * would scroll the page to its top.
  */
-html {
-  scroll-padding-top: var(--bar-height, 0px);
-}
 #entries > * {
+  scroll-margin-top: var(--bar-height, 0px);
   scroll-margin-bottom: var(--dock-height, 0px);
 }
 /* The echo area (see style.css) sits above the panel, so it covers no part of the prompt box. */
 #echo {
   bottom: calc(var(--dock-height, 0px) + 16px);
 }
-/* On a phone the bar would take a sixth of the screen, so it scrolls away. */
-@media (max-width: 600px) {
-  .bar {
+
+/* Every block of the transcript starts at the text column. A prompt's and a reply's head stand in the gutter. */
+#entries > *,
+#streamed > *,
+#sent > *,
+#top,
+#tasks,
+#end {
+  padding-left: var(--gutter);
+}
+
+/* Narrower than the three columns, as in the side panel, the mode line takes two lines and the head of an entry its own line. */
+@media (max-width: 900px) {
+  :root {
+    --gutter: var(--gutter-start);
+  }
+  .mode-line > .zone {
+    flex-basis: 100%;
+  }
+  .mode-line > .zone + .zone {
+    border-left: 0;
+    border-top: 1px solid var(--ml-sep);
+  }
+  .mode-line .segment {
+    height: 32px;
+  }
+  .mode-line .name {
+    flex: 1;
+  }
+  .wide,
+  .header-line .gutter,
+  .toggles kbd {
+    display: none;
+  }
+  .header-line {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 6px;
+    padding-left: calc(var(--page-inset) + var(--gutter-start));
+  }
+  .toggles {
+    justify-self: start;
+    flex-direction: row;
+  }
+}
+/* On a phone the head would take a third of the screen, so it scrolls away. */
+@media (max-width: 480px) {
+  .page-head {
     position: static;
   }
-  html {
-    scroll-padding-top: 0;
+  #entries > * {
+    scroll-margin-top: 0;
+  }
+  .roomy {
+    display: none;
+  }
+  .mode-line .zone {
+    flex-wrap: wrap;
   }
 }
 /* Room for the palette's button at the top right (style.css). */
 @media (pointer: coarse) {
-  .bar {
-    padding-right: max(60px, calc((100% - var(--max-width)) / 2 + 16px));
+  .mode-line {
+    padding-right: 52px;
   }
-}
-.bar .controls {
-  margin-left: auto;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.summary p {
-  margin: 0 0 2px;
-}
-.summary .work {
-  font-weight: 600;
-}
-.summary .next {
-  color: var(--dim);
-}
-.summary:not(:empty) {
-  margin-bottom: 12px;
 }
 
 /* Older entries go in below everything above the entries, so the scroll anchor must be an entry. */
-.bar,
-.summary,
+.page-head,
 .top {
   overflow-anchor: none;
 }
@@ -146,6 +270,34 @@ html {
 .head .who {
   font-weight: 600;
   color: var(--text);
+}
+/* A prompt's and a reply's head stand in the gutter, with its marks under them. */
+.prompt,
+.reply {
+  position: relative;
+}
+.prompt > .head,
+.reply > .head {
+  position: absolute;
+  left: var(--gutter-start);
+  width: 13ch;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 1ch;
+  font-size: 14px;
+  line-height: 25px;
+}
+/* The agent's replies name its harness, which the page learns from the agent's view (renderHeader). */
+.head .harness::before {
+  content: var(--harness);
+}
+@media (max-width: 900px) {
+  .prompt > .head,
+  .reply > .head {
+    position: static;
+    width: auto;
+  }
 }
 /* A prompt starts a turn: a rule above it, and its text a little heavier. */
 .prompt {
@@ -555,7 +707,7 @@ pre.output.error {
 
 /*
  * The prompt and answer panel (agent-panel.ts) stays at the bottom, like the
- * bar at the top, and lines its content up with main's. The prompt box and
+ * head at the top, and keeps to the text column. The prompt box and
  * the answer screen limit their own heights. The panel's limit only keeps it
  * inside a short window.
  */
@@ -566,9 +718,38 @@ pre.output.error {
   max-height: 100vh;
   overflow-y: auto;
   overflow-anchor: none;
-  padding: 8px max(16px, calc((100% - var(--max-width)) / 2 + 16px));
+  padding: 8px var(--page-inset) 0 calc(var(--page-inset) + var(--gutter));
   background: var(--bg);
   border-top: 1px solid var(--rule);
+}
+#dock > * {
+  max-width: var(--column);
+}
+/* The line of key hints under the prompt box, with the page's commands and keys at its right. */
+.hints {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 3ch;
+  padding: 5px 0 7px;
+  font-size: 13px;
+  color: var(--dim);
+}
+.hints .commands {
+  display: flex;
+  gap: 2ch;
+  margin-left: auto;
+}
+.hints .hint {
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.hints .hint:hover {
+  color: var(--text);
 }
 .dock .result {
   margin: 6px 0 0;
@@ -614,11 +795,10 @@ pre.output.error {
 }
 
 /* ---------------------------------------------------------------------------
-   The Subagents list (conversation.ts). It opens under its button, at the right edge of the bar's content, so it fits a phone's width too. conversation.ts sets top. */
+   The list of subagents (conversation.ts). It opens under its segment, within the window. conversation.ts sets top and left. */
 .subagents {
   position: fixed;
   inset: auto;
-  right: max(16px, calc((100% - var(--max-width)) / 2 + 16px));
   margin: 0;
   width: min(560px, calc(100vw - 32px));
   max-height: 70vh;

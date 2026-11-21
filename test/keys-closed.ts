@@ -386,6 +386,16 @@ test("RET opens the entry's conversation, read-only, and q there goes back to it
   await until(`location.pathname === "/closed/resumable"`);
   // The conversation page, once it shows the transcript's entries.
   await until(`!!document.querySelector("#entries > [data-key]")`);
+  // The mode line says that the agent closed, and offers no status menu
+  // and no model.
+  expect(await text("#back")).toBe("◀ Recently closed");
+  expect(await text("#status .word")).toBe("Closed");
+  expect(await js<boolean>(`document.getElementById("status").disabled`)).toBe(
+    true,
+  );
+  expect(await js<boolean>(`document.getElementById("model").hidden`)).toBe(
+    true,
+  );
   // No panel: RET has nowhere to go.
   await press("RET");
   expect(await js<boolean>("document.activeElement === document.body")).toBe(

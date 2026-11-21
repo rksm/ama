@@ -251,14 +251,13 @@ afterAll(async () => {
 }, 30_000);
 
 // The stand-in runs in the folder of its workspace.
-test("the header names the working directory, and a click or w d copies it", async () => {
+test("the mode line names the machine and the working directory, and a click or w d copies it", async () => {
   const cwd = realpathSync("/tmp");
-  const folder = `[...document.querySelectorAll("#state button.tag")].find((t) => t.textContent === ${JSON.stringify(cwd)})`;
   await until(
-    `${folder}?.title === ${JSON.stringify(`Copy the working directory\n${cwd}`)}`,
+    `document.getElementById("folder-path").textContent === ${JSON.stringify(`local:${cwd}`)}`,
   );
   await js(`navigator.clipboard.writeText("")`);
-  await js(`${folder}.click()`);
+  await js(`document.getElementById("folder").click()`);
   await untilClipboard(cwd);
   await js(`navigator.clipboard.writeText("")`);
   await press("w d");
@@ -270,6 +269,61 @@ test("w p copies the pane ID, and w s the session ID", async () => {
   await untilClipboard(pane);
   await press("w s");
   await untilClipboard(sessionId);
+});
+
+test("the name's menu lists the agent's details and copies its IDs, with the keys of those commands", async () => {
+  await js(`document.getElementById("name").click()`);
+  await until(`document.querySelector(".menu")?.matches(":popover-open")`);
+  expect(await text(".menu-note")).toContain(`ID        ${pane}`);
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll(".menu-item")].map((b) => b.textContent)`,
+    ),
+  ).toEqual([
+    "Labels…l",
+    "Copy the pane IDw p",
+    "Copy the session IDw s",
+    "Copy the folderw d",
+  ]);
+  await js(`navigator.clipboard.writeText("")`);
+  await press("C-n");
+  await press("RET");
+  await untilClipboard(pane);
+  expect(await isFocused("#name")).toBe(true);
+  await js(`document.activeElement.blur()`);
+});
+
+test("the status's menu sets the status by hand and says how long that lasts", async () => {
+  await js(`document.getElementById("status").click()`);
+  await until(`document.querySelector(".menu")?.matches(":popover-open")`);
+  expect(await text(".menu-note")).toBe(
+    "A status set by hand lasts until the next summary, and ends a silence.",
+  );
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll(".menu-item")].map((b) => b.textContent)`,
+    ),
+  ).toEqual(["Needs you", "In progress", "Done", "Silence"]);
+  await press("C-n");
+  await press("RET");
+  await until(
+    `document.querySelector("#status .word").textContent === "In progress"`,
+  );
+  await js(`document.activeElement.blur()`);
+});
+
+test("the line under the prompt box names its keys, and its Commands and Keys open the palette and the help", async () => {
+  expect(await text("#dock .hints .keys")).toBe(
+    "RET send C-j newline C-c C-r reply M-r history",
+  );
+  await js(`document.querySelector('#dock [data-command="palette"]').click()`);
+  await until(`document.getElementById("palette").open`);
+  await press("C-g");
+  expect(await isOpen("palette")).toBe(false);
+  await js(`document.querySelector('#dock [data-command="help"]').click()`);
+  expect(await isOpen("help")).toBe(true);
+  await press("ESC");
+  expect(await isOpen("help")).toBe(false);
 });
 
 // ---------------------------------------------------------------------------
@@ -398,9 +452,17 @@ test("S-TAB expands all when all blocks are folded, and else collapses all", asy
   // p goes from the last block to the run's last call. When the run folds,
   // its header takes the selection.
   await press("p");
+  expect(await text("#fold-all-label")).toBe("Collapse all");
   await press("S-TAB");
   expect(await count("#entries details[open]")).toBe(0);
   expect(await selected()).toEqual([run]);
+  // The header line's button does the same.
+  expect(await text("#fold-all-label")).toBe("Expand all");
+  await js(`document.getElementById("fold-all").click()`);
+  expect(await count("#entries details:not([open])")).toBe(0);
+  expect(await text("#fold-all-label")).toBe("Collapse all");
+  await js(`document.getElementById("fold-all").click()`);
+  expect(await count("#entries details[open]")).toBe(0);
 });
 
 test("t c shows the context, and the selection stays", async () => {
@@ -535,8 +597,7 @@ test("the reply shows while the agent writes it, and its transcript entry takes 
       async () => (await streamed()).includes("Alpha beta"),
       "the reply while it grows",
     );
-    // It may turn out a progress note, so it claims no "Reply" yet.
-    expect(await text("#streamed .head")).toBe("Writing");
+    expect(await text("#streamed .head")).toBe("writing");
     await waitFor(
       async () => (await streamed()).includes(words),
       "the whole reply",
@@ -1923,12 +1984,12 @@ test("e opens the selected prompt in the block editor, the prompt box's own edit
   const shortText = await js<string>(`${editor}.value`);
   await js(`(() => {
     const field = ${editor};
-    field.value = "line\\n".repeat(6);
+    field.value = "line\\n".repeat(4);
     field.dispatchEvent(new Event("input", { bubbles: true }));
   })()`);
   // Taller than OverType's default of 100 px, at 25 px a line. The headless
-  // window is short.
-  await until(`${editor}.clientHeight > 150`);
+  // window is short, and the mode line and the header line take their part.
+  await until(`${editor}.clientHeight > 120`);
   expect(await fits()).toBe(true);
   await js(`(() => {
     const field = ${editor};
@@ -2424,7 +2485,12 @@ test("a subagent's page is read-only, lists the agent's subagents, and q goes ba
   expect(
     await js<string>(`document.querySelector("#summary a").pathname`),
   ).toBe(new URL(page).pathname);
-  expect(await text("#subagents-button")).toBe("Subagents (1)");
+  expect(await text("#subagents-button")).toBe("1 subagent ▾");
+  expect(await text("#status")).toBe("Subagent");
+  expect(await js<boolean>(`document.getElementById("status").disabled`)).toBe(
+    true,
+  );
+  expect(await text("#back")).toBe("◀ Parent agent");
   expect(
     await js<string>(
       `document.querySelector('#subagents [aria-current="page"]').pathname`,
@@ -2529,7 +2595,7 @@ test("the page marks an unread agent read when it opens, on a key, and when a tu
   await waitFor(async () => (await herdrStatus()) === "idle", "read again");
 });
 
-test("m picks a model and then its effort in the palette, and the agent gets its commands", async () => {
+test("m and a click on the model's segment pick a model and then its effort in its menu, and the agent gets its commands", async () => {
   await session.workspace("switcher", "switcher", "/tmp");
   const switcher = await session.agent("switcher", "switcher", {
     folder: "/tmp",
@@ -2546,18 +2612,25 @@ test("m picks a model and then its effort in the palette, and the agent gets its
     new URL(`agents/local/${encodeURIComponent(switcher)}`, base).href,
   );
   await leavePromptBox();
-  const entries = () =>
+  const items = () =>
     js<string[]>(
-      `[...document.querySelectorAll("#palette-list li")].map((li) => li.textContent)`,
+      `[...document.querySelectorAll(".menu-item .label")].map((l) => l.textContent)`,
     );
   const active = () =>
     js<string | null>(
-      `document.querySelector('#palette-list li[aria-selected="true"]')?.textContent ?? null`,
+      `document.activeElement.closest(".menu-item")?.querySelector(".label").textContent ?? null`,
     );
+  const menuOpen = () =>
+    js<boolean>(`!!document.querySelector(".menu:popover-open")`);
+  // A click opens the menu under the segment, and a second click closes it.
+  await js(`document.getElementById("model").click()`);
+  await until(`document.querySelector(".menu:popover-open")`);
+  await js(`document.getElementById("model").click()`);
+  expect(await menuOpen()).toBe(false);
   // The agent's record names no model yet, so the list starts at its top.
   await press("m");
-  await until(`document.getElementById("palette").open`);
-  expect(await entries()).toEqual([
+  await until(`document.querySelector(".menu:popover-open")`);
+  expect(await items()).toEqual([
     "opus (claude-opus-5-5)",
     "haiku (claude-haiku-5-5)",
   ]);
@@ -2565,14 +2638,16 @@ test("m picks a model and then its effort in the palette, and the agent gets its
   // The efforts start on the model's default.
   await press("RET");
   await until(
-    `document.querySelector("#palette-list li")?.textContent === "low"`,
+    `document.querySelector(".menu-item .label")?.textContent === "low"`,
   );
-  expect(await entries()).toEqual(["low", "high · default"]);
+  expect(await items()).toEqual(["low", "high · default"]);
   expect(await active()).toBe("high · default");
   await press("RET");
   await until(
     `document.getElementById("echo").textContent === "Switched to opus with high"`,
   );
+  expect(await menuOpen()).toBe(false);
+  expect(await isFocused("#model")).toBe(true);
   // The runner sets them, and its record names them.
   const record = JSON.parse(
     await session.ama(["agent", "call", switcher], '{"type":"get"}'),
@@ -2580,7 +2655,7 @@ test("m picks a model and then its effort in the palette, and the agent gets its
   expect([record.model, record.effort]).toEqual(["opus", "high"]);
 });
 
-test("l labels the agent in the palette, and the header shows its labels", async () => {
+test("l labels the agent in the palette, and the mode line shows its labels", async () => {
   const entries = () =>
     js<string[]>(
       `[...document.querySelectorAll("#palette-list li")].map((li) => (li.ariaChecked === "true" ? "✓ " : "") + li.textContent)`,
@@ -2591,32 +2666,28 @@ test("l labels the agent in the palette, and the header shows its labels", async
   expect(await entries()).toEqual(["Create review"]);
   await press("RET");
   expect(await entries()).toEqual(["✓ review"]);
-  await until(
-    `document.querySelector("#state .label-chip")?.textContent === "review"`,
-  );
+  await until(`document.getElementById("labels").textContent === ":review:"`);
   // RET turns the label off again, and the picker stays open.
   await press("RET");
   expect(await entries()).toEqual(["review"]);
-  await until(`!document.querySelector("#state .label-chip")`);
+  await until(`document.getElementById("labels").textContent === ""`);
   await press("ESC");
   expect(await isOpen("palette")).toBe(false);
 
-  // The header shows a label of the agent's workspace too, and the picker
+  // The mode line shows a label of the agent's workspace too, and the picker
   // says where it comes from.
   const change = (body: object) =>
     js<number>(
       `fetch("/api/workspaces/local/${workspace}/labels", { method: "POST", headers: { "Content-Type": "application/json" }, body: ${JSON.stringify(JSON.stringify(body))} }).then((res) => res.status)`,
     );
   expect(await change({ add: ["chat"] })).toBe(200);
-  await until(
-    `document.querySelector("#state .label-chip")?.textContent === "chat"`,
-  );
+  await until(`document.getElementById("labels").textContent === ":chat:"`);
   await press("l");
   await until(`document.getElementById("palette").open`);
   expect(await entries()).toEqual(["✓ chatfrom the workspace"]);
   await press("ESC");
   expect(await change({ remove: ["chat"] })).toBe(200);
-  await until(`!document.querySelector("#state .label-chip")`);
+  await until(`document.getElementById("labels").textContent === ""`);
 });
 
 test("M-r lists the prompts of the agent's folder, M-r again those of all folders, and RET puts one in the box", async () => {
@@ -2810,7 +2881,7 @@ test("an agent without a transcript has no Subagents button, and s says why", as
 
 test("a call that starts a subagent loads the list again, and the call links to its subagent", async () => {
   await until(
-    `document.getElementById("subagents-button").textContent === "Subagents (1)"`,
+    `document.getElementById("subagents-button").textContent === "1 subagent ▾"`,
   );
   await writeSubagent("a2", {
     agentType: "general-purpose",
@@ -2820,7 +2891,7 @@ test("a call that starts a subagent loads the list again, and the call links to 
   });
   appendFileSync(transcript, call("t9", "Agent"));
   await until(
-    `document.getElementById("subagents-button").textContent === "Subagents (2)"`,
+    `document.getElementById("subagents-button").textContent === "2 subagents ▾"`,
   );
   await until(
     `document.querySelector(".open-subagent")?.pathname === ${JSON.stringify(`${new URL(page).pathname}/subagents/a2`)}`,
