@@ -241,18 +241,19 @@ kbd {
 :is(button, a).segment {
   cursor: pointer;
 }
-.mode-line :is(.segment, .zone) + :is(.segment, .zone) {
+.mode-line :is(.segment, .zone, .spacer) + :is(.segment, .zone) {
   border-left: 1px solid var(--ml-sep);
 }
 .mode-line :is(button, a).segment:hover {
   background: var(--ml-hover);
 }
-/* A toggle that is on, or a segment whose menu is open. */
-.mode-line .segment:is([aria-pressed="true"], [aria-expanded="true"]) {
+/* A .toggle that is on, or a segment whose menu is open. A status count
+   shows whether it is on with its square instead. */
+.mode-line .segment:is(.toggle[aria-pressed="true"], [aria-expanded="true"]) {
   background: var(--ml-press);
   box-shadow: inset 0 -2px 0 var(--ml-text);
 }
-/* A toggle that is off reads quieter. */
+/* A toggle or a count that is off reads quieter. */
 .mode-line .segment[aria-pressed="false"] {
   color: var(--ml-dim);
   font-weight: 400;
@@ -275,7 +276,7 @@ kbd {
 .mode-line.heading .segment {
   height: 32px;
 }
-.mode-line.heading :is(.segment, .zone) + :is(.segment, .zone) {
+.mode-line.heading :is(.segment, .zone, .spacer) + :is(.segment, .zone) {
   border-left-color: var(--hdr-sep);
 }
 .mode-line.heading :is(button, a).segment:hover {
