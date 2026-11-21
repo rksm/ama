@@ -40,7 +40,7 @@ export const USAGE = `Usage:
       Each apply, undo, and evaluation, with its result.
   ama live merge
       Merge the branch live into main with a merge commit, and push main.
-      Runs in the worktree of main.
+      The merge runs in the repo's worktree of main, from any of its worktrees.
 
 --unit defaults to $AMA_UNIT, else all-my-agents.service.
 --url defaults to $AMA_URL, else ${DEFAULT_URL}.`;

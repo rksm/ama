@@ -7,17 +7,12 @@ import { LiveError } from "./apply.ts";
 import { git, tryRun } from "./code.ts";
 
 /**
- * Merges live into main in `dir`, a clean worktree on main, and pushes main
- * to its remote. Returns the merge commit, or null when main had live
- * already.
+ * Merges live into main in the worktree of main of the repo that holds
+ * `from`, and pushes main to its remote. That worktree must be clean.
+ * Returns the merge commit, or null when main had live already.
  */
-export async function merge(dir: string, env: Env): Promise<string | null> {
-  const branch = (await git(dir, ["branch", "--show-current"], env)).trim();
-  if (branch !== "main") {
-    throw new LiveError(
-      `merge runs in the worktree of main, not of ${branch || "a detached HEAD"}`,
-    );
-  }
+export async function merge(from: string, env: Env): Promise<string | null> {
+  const dir = await mainWorktree(from, env);
   // An untracked file, such as a tool's folder, cannot change the merge.
   const status = ["status", "--porcelain", "--untracked-files=no"];
   if ((await git(dir, status, env)).trim()) {
@@ -61,4 +56,16 @@ export async function merge(dir: string, env: Env): Promise<string | null> {
   return merged.code === 0
     ? null
     : (await git(dir, ["rev-parse", "HEAD"], env)).trim();
+}
+
+/** The worktree of the repo at `dir` that has main checked out. */
+async function mainWorktree(dir: string, env: Env): Promise<string> {
+  const list = await git(dir, ["worktree", "list", "--porcelain"], env);
+  for (const entry of list.split("\n\n")) {
+    const path = /^worktree (.+)$/m.exec(entry)?.[1];
+    if (path && /^branch refs\/heads\/main$/m.test(entry)) return path;
+  }
+  throw new LiveError(
+    "no worktree of this repo has main checked out; check it out in one, and merge again",
+  );
 }
