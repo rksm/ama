@@ -27,6 +27,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { summaryKey } from "../src/server/state.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
   cdp,
@@ -36,6 +37,7 @@ import {
   load,
   press,
   prevented,
+  refreshes,
   selected,
   startChrome,
   startTestDashboard,
@@ -284,6 +286,7 @@ test("the name's menu lists the agent's details and copies its IDs, with the key
     "Copy the pane IDw p",
     "Copy the session IDw s",
     "Copy the folderw d",
+    "Refresh the summaryg",
   ]);
   await js(`navigator.clipboard.writeText("")`);
   await press("C-n");
@@ -522,6 +525,45 @@ test("t c shows the context, and the selection stays", async () => {
   expect(await selected()).toEqual(before);
   await press("t c");
   expect(await blocks()).toHaveLength(6);
+});
+
+test("g and the summary's time ask for a new summary, also without new activity, and the time shows its progress", async () => {
+  refreshes.length = 0;
+  const request = {
+    scope: "agent",
+    machine: "local",
+    pane_id: pane,
+    force: true,
+  };
+  await press("g");
+  await waitFor(() => refreshes.length === 1, "g's refresh", 3_000);
+  expect(refreshes[0]).toMatchObject(request);
+  expect(await text("#summary-time")).toBe("summarize");
+  await js(`document.getElementById("summary-time").click()`);
+  await waitFor(() => refreshes.length === 2, "the click's refresh", 3_000);
+  expect(refreshes[1]).toMatchObject(request);
+  // The server shows the summary's progress, as on the overview.
+  const store = dashboard?.store;
+  const agent = store
+    ?.state()
+    .targets[0]?.agents?.find((a) => a.record.id === pane);
+  if (!store || !agent) throw new Error("no agent");
+  const key = summaryKey("local", agent.record);
+  try {
+    store.setProgress(key, "queued");
+    await until(
+      `document.getElementById("summary-time").textContent === "waiting…"`,
+    );
+    store.setProgress(key, "running");
+    await until(
+      `document.getElementById("summary-time").textContent === "summarizing…"`,
+    );
+  } finally {
+    store.setProgress(key, null);
+  }
+  await until(
+    `document.getElementById("summary-time").textContent === "summarize"`,
+  );
 });
 
 test("nothing of the transcript draws over the head while the page scrolls up", async () => {

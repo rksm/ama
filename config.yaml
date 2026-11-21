@@ -511,6 +511,7 @@ keys:
     back: [q]
     subagents: [s]
     model: [m]
+    refresh-summary: [g]
     edit-block: [e]
     rewind: [r]
     generate-recommended-reply: [C-c C-r]

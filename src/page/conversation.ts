@@ -632,10 +632,7 @@ function renderHeader(): void {
     `${shown.machine}:${cwd ? shortFolder(cwd) : ""}`;
 
   byId("summary").replaceChildren(...shown.summary);
-  const time = byId("summary-time");
-  time.textContent =
-    shown.summarized === null ? "" : `summary ${clock(shown.summarized)}`;
-  time.title = shown.summarized === null ? "" : when(shown.summarized);
+  renderSummaryTime(shown.summarized, agent);
 
   const working = !gone && agentMessage?.agent?.record.status === "working";
   const end = byId("end");
@@ -649,6 +646,59 @@ function renderHeader(): void {
   if (menuAnchor() === status) showStatusMenu();
   else if (menuAnchor() === byId("name")) showDetails();
 }
+
+/**
+ * The summary's time in the gutter: a button that refreshes the summary, as
+ * g does, which shows the summary's progress as the overview does. A closed
+ * agent, a gone agent, and a subagent have no refresh.
+ */
+function renderSummaryTime(
+  summarized: number | null,
+  agent: AgentView | null,
+): void {
+  const time = byId<HTMLButtonElement>("summary-time");
+  const ran = summarized === null ? "" : when(summarized);
+  const key = commandKey("refresh-summary");
+  const refresh = `Refresh the summary${key ? ` (${key})` : ""}`;
+  time.disabled = !agent;
+  if (agent?.progress) {
+    time.textContent =
+      agent.progress === "running" ? "summarizing…" : "waiting…";
+    time.title =
+      agent.progress === "running" ? "Summarizing…" : "Waiting to summarize";
+  } else if (agent?.error) {
+    time.textContent = "refresh failed";
+    time.title = `The last refresh failed: ${agent.error}. ${refresh}.`;
+  } else if (agent) {
+    time.textContent =
+      summarized === null ? "summarize" : `summary ${clock(summarized)}`;
+    time.title = ran ? `${refresh}. It ran ${ran}.` : refresh;
+  } else {
+    time.textContent =
+      summarized === null ? "" : `summary ${clock(summarized)}`;
+    time.title = ran;
+  }
+}
+
+/** Asks the server for a new summary of the agent, also without new activity. The gutter shows its progress. */
+async function refreshSummary(): Promise<void> {
+  if (readOnly || gone || !agentMessage?.agent) {
+    echo("Only an open agent's page refreshes its summary");
+    return;
+  }
+  try {
+    await postJson("/api/refresh", {
+      scope: "agent",
+      machine,
+      pane_id: pane,
+      force: true,
+    });
+    echo("Asked for a new summary");
+  } catch (err) {
+    notice(`Refresh failed: ${errorMessage(err)}`);
+  }
+}
+byId("summary-time").addEventListener("click", () => void refreshSummary());
 
 // ---------------------------------------------------------------------------
 // The mode line's menus: the details under the name, and the status.
@@ -703,6 +753,10 @@ function showDetails(): void {
       command("copy-pane", "Copy the pane ID", closedId !== null),
       command("copy-session", "Copy the session ID", !session),
       command("copy-folder", "Copy the folder", !agentCwd()),
+      // A closed agent and a subagent have no refresh.
+      ...(readOnly
+        ? []
+        : [command("refresh-summary", "Refresh the summary", gone)]),
     ],
     { note },
   );
@@ -2929,6 +2983,7 @@ const RUN: Run<typeof CONVERSATION> = {
   "view-block": () => void viewBlock(),
 
   "show-context": () => showContext.click(),
+  "refresh-summary": () => void refreshSummary(),
 
   // A closed or gone agent and a subagent have no panel, so RET does nothing there.
   prompt: () => agentPanel.focus(),

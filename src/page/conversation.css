@@ -120,9 +120,23 @@ main {
   background: var(--hdr);
   border-bottom: 1px solid var(--hdr-sep);
 }
+/* The summary's time, or its progress, is a button that refreshes it. */
 .header-line .gutter {
+  justify-self: start;
+  padding: 0;
+  font: inherit;
   color: var(--dim);
   white-space: nowrap;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.header-line .gutter:enabled:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+.header-line .gutter:disabled {
+  cursor: default;
 }
 .summary .work {
   font-weight: 600;
@@ -203,18 +217,27 @@ main {
     flex: 1;
   }
   .wide,
-  .header-line .gutter,
   .toggles kbd {
     display: none;
   }
+  /* The summary takes the first line, and its time and the toggles the second. */
   .header-line {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 2ch;
     row-gap: 6px;
     padding-left: calc(var(--page-inset) + var(--gutter-start));
+  }
+  .summary {
+    grid-column: 1 / -1;
+    order: -1;
+  }
+  .header-line .gutter {
+    align-self: center;
   }
   .toggles {
     justify-self: start;
     flex-direction: row;
+    flex-wrap: wrap;
   }
 }
 /* The phone's Commands segment, and the line above the prompt box while it holds nothing. */

@@ -1119,6 +1119,11 @@ export const CONVERSATION = [
         label: "Switch the agent's model and effort",
         keys: ["m"],
       },
+      {
+        name: "refresh-summary",
+        label: "Refresh the summary, also without new activity",
+        keys: ["g"],
+      },
       STOP,
       {
         name: "edit-block",
