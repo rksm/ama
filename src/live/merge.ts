@@ -69,7 +69,8 @@ async function mainWorktree(dir: string, env: Env): Promise<string> {
   for (const entry of list.split("\0\0")) {
     const fields = entry.split("\0");
     const path = fields.find((f) => f.startsWith("worktree "))?.slice(9);
-    // Git marks a worktree whose folder is gone as prunable, but not a locked one.
+    // Git marks a worktree whose folder is gone as prunable, but not a
+    // locked one.
     if (path && fields.includes("branch refs/heads/main") && existsSync(path))
       return path;
   }
