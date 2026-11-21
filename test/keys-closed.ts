@@ -235,6 +235,31 @@ test("/ goes to the search field and selects its text, RET leaves it, ESC emptie
   expect(await selected()).toEqual(["resumable"]);
 });
 
+test("the machine segment's menu filters by machine, and the chip line's Commands and Keys open the palette and the help", async () => {
+  const items = () =>
+    js<string[]>(
+      `[...document.querySelectorAll(".menu .menu-item .label")].map((l) => l.textContent)`,
+    );
+  expect(await text("#machine")).toBe("all machines ▾");
+  await js(`document.getElementById("machine").click()`);
+  await until(`document.querySelector(".menu:popover-open")`);
+  expect(await items()).toEqual(["All machines", "local"]);
+  await press("C-n");
+  await press("RET");
+  await until(`location.search.includes("machine=local")`);
+  expect(await text("#machine")).toBe("local only ▾");
+  await js(`document.getElementById("machine").click()`);
+  await until(`document.querySelector(".menu:popover-open")`);
+  await press("RET");
+  await until(`!location.search.includes("machine=")`);
+  await js(`document.querySelector('[data-command="palette"]').click()`);
+  await until(`document.getElementById("palette").open`);
+  await press("C-g");
+  await js(`document.querySelector('[data-command="help"]').click()`);
+  expect(await isOpen("help")).toBe(true);
+  await press("ESC");
+});
+
 test("w r copies the resume command, or says that the entry has none, and w d the working directory", async () => {
   const [entry] = (await closedJson()).entries;
   expect(entry?.resume).toContain("pi --session");

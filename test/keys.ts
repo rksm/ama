@@ -531,6 +531,77 @@ test("on a touch screen, a button opens the palette, and fields have 16 px text,
   }
 });
 
+test("on a phone, a thumb bar takes the mode line's counts: Needs attention shows that preset, Filters lists the filter words in a bottom sheet, and Search goes to the search", async () => {
+  const shown = (selector: string) =>
+    js<boolean>(
+      `getComputedStyle(document.querySelector('${selector}')).display !== "none"`,
+    );
+  const attention = () =>
+    js<string | null>(
+      `document.querySelector('[data-ctl="attention"]').getAttribute("aria-pressed")`,
+    );
+  await press("1");
+  expect(await shown("#thumb-bar")).toBe(false);
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width: 390,
+    height: 844,
+    deviceScaleFactor: 1,
+    mobile: true,
+  });
+  try {
+    expect(await shown("#thumb-bar")).toBe(true);
+    // The thin top line keeps the machines and the connection.
+    expect(await shown('#mode-line [data-ctl="status-done"]')).toBe(false);
+    expect(await shown('#mode-line [data-ctl="refresh-all"]')).toBe(false);
+    expect(await shown('#mode-line [data-ctl="machines"]')).toBe(true);
+    expect(await text('[data-ctl="attention"]')).toBe("Needs attention 1");
+    await clickCtl("attention");
+    expect(await text('[data-ctl="show"]')).toBe("show:needs attention ▾");
+    expect(await attention()).toBe("true");
+    await clickCtl("attention");
+    expect(await text('[data-ctl="show"]')).toBe("show:all ▾");
+    expect(await attention()).toBe("false");
+    // A menu is a bottom sheet across the screen, with rows a finger hits.
+    await openMenuOf("filters");
+    expect((await menuItems()).slice(0, 6)).toEqual([
+      "show",
+      "group",
+      "sort",
+      "machine",
+      "workspace",
+      "label",
+    ]);
+    const sheet = await js<{ width: number; bottom: number; rows: number[] }>(
+      `(() => { const r = document.querySelector(".menu").getBoundingClientRect(); return { width: r.width, bottom: r.bottom, rows: [...document.querySelectorAll(".menu .menu-item")].map((b) => b.offsetHeight) }; })()`,
+    );
+    expect(sheet.width).toBe(390);
+    expect(sheet.bottom).toBe(844);
+    expect(Math.min(...sheet.rows)).toBeGreaterThanOrEqual(44);
+    // A word with values opens its chip's menu.
+    await pick("group");
+    await until(
+      `document.querySelector('[data-ctl="group"]').getAttribute("aria-expanded") === "true"`,
+    );
+    await press("ESC");
+    await clickCtl("search");
+    expect(await focused()).toBe("q");
+    await js(`document.activeElement.blur()`);
+    // A row's status and actions take 44 px targets.
+    expect(
+      await js<number[]>(
+        `[...document.querySelectorAll("#rows tr.agent")].slice(0, 1).flatMap((tr) => [tr.querySelector("button.badge"), tr.querySelector("button.more")].map((b) => b.getBoundingClientRect().height))`,
+      ),
+    ).toEqual([44, 44]);
+    expect(
+      await js<boolean>(
+        "document.documentElement.scrollWidth <= document.documentElement.clientWidth",
+      ),
+    ).toBe(true);
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
+});
+
 test("? opens the help, and ESC closes it", async () => {
   await press("?");
   expect(await isOpen("help")).toBe(true);

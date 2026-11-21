@@ -326,6 +326,51 @@ test("the line under the prompt box names its keys, and its Commands and Keys op
   expect(await isOpen("help")).toBe(false);
 });
 
+test("on a phone, the top line holds back, the name, the status, and Commands, and the model and the subagents sit above the prompt box", async () => {
+  const parent = (id: string) =>
+    js<string>(
+      `document.getElementById("${id}").parentElement.closest("[id], .zone").id || "mode line"`,
+    );
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width: 390,
+    height: 844,
+    deviceScaleFactor: 1,
+    mobile: true,
+  });
+  try {
+    await waitFor(
+      async () => (await parent("model")) === "dock-line",
+      "the line above the box",
+    );
+    expect(await parent("subagents-button")).toBe("dock-line");
+    expect(
+      await js<string[]>(
+        `["back", "name", "status", "commands", "folder"].map((id) => getComputedStyle(document.getElementById(id)).display)`,
+      ),
+    ).toEqual(["flex", "flex", "flex", "flex", "none"]);
+    // One top line, which stays as the transcript scrolls.
+    expect(
+      await js<number>(
+        `document.querySelector(".page-head .mode-line").getBoundingClientRect().height`,
+      ),
+    ).toBeLessThan(40);
+    await js(`document.getElementById("commands").click()`);
+    await until(`document.getElementById("palette").open`);
+    await press("C-g");
+    expect(
+      await js<boolean>(
+        "document.documentElement.scrollWidth <= document.documentElement.clientWidth",
+      ),
+    ).toBe(true);
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
+  await waitFor(
+    async () => (await parent("model")) !== "dock-line",
+    "the mode line",
+  );
+});
+
 // ---------------------------------------------------------------------------
 // The keys
 
