@@ -81,3 +81,13 @@ test("merge refuses a worktree of main with changes, but not with an untracked f
   );
   await git(repo, ["checkout", "--", "base"], env);
 });
+
+test("merge skips a worktree of main whose folder is gone", async () => {
+  const gone = join(root, "gone-main");
+  await git(repo, ["switch", "--quiet", "--detach"], env);
+  await git(repo, ["worktree", "add", "--quiet", gone, "main"], env);
+  await rm(gone, { recursive: true, force: true });
+  await expect(merge(repo, env)).rejects.toThrow("no worktree of this repo");
+  await git(repo, ["worktree", "prune"], env);
+  await git(repo, ["switch", "--quiet", "main"], env);
+});

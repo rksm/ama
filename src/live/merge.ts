@@ -58,12 +58,22 @@ export async function merge(from: string, env: Env): Promise<string | null> {
     : (await git(dir, ["rev-parse", "HEAD"], env)).trim();
 }
 
-/** The worktree of the repo at `dir` that has main checked out. */
+/**
+ * The worktree of the repo at `dir` that has main checked out, but not one
+ * whose folder is gone. NULs part the fields, since a path may hold a line
+ * break.
+ */
 async function mainWorktree(dir: string, env: Env): Promise<string> {
-  const list = await git(dir, ["worktree", "list", "--porcelain"], env);
-  for (const entry of list.split("\n\n")) {
-    const path = /^worktree (.+)$/m.exec(entry)?.[1];
-    if (path && /^branch refs\/heads\/main$/m.test(entry)) return path;
+  const list = await git(dir, ["worktree", "list", "--porcelain", "-z"], env);
+  for (const entry of list.split("\0\0")) {
+    const fields = entry.split("\0");
+    const path = fields.find((f) => f.startsWith("worktree "))?.slice(9);
+    if (
+      path &&
+      fields.includes("branch refs/heads/main") &&
+      !fields.some((f) => f.startsWith("prunable"))
+    )
+      return path;
   }
   throw new LiveError(
     "no worktree of this repo has main checked out; check it out in one, and merge again",

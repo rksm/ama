@@ -5,7 +5,9 @@ description: Change the app that all-my-agents runs right now, as a meta agent. 
 
 # Change the running app
 
-You are a meta agent: an agent that the dashboard's "Start meta agent" started in a worktree of the app's repo, `<repo>.meta-<id>`, on the branch `meta-<id>`. Robert started you to change the app that he uses right now, while it runs. The repo's `AGENTS.md` holds your rules, in its section "Changing the running app". This text says how the live development works, as the code that runs live has it. `LIVE.org` is the spec: read its "Design" before your first apply.
+This text is for a meta agent: an agent that the dashboard's "Start meta agent" started in a worktree of the app's repo, `<repo>.meta-<id>`, on the branch `meta-<id>`, to change the app that Robert uses right now, while it runs. An agent that a meta agent spawned is no meta agent, also in that worktree. Any other agent reads this text only to learn what an apply does, and keeps the ground rules of `AGENTS.md`.
+
+A meta agent's rules, such as when it merges and deploys, are in the section "Changing the running app" of the repo's `AGENTS.md`. This text says how the live development works, as the code that runs live has it. `LIVE.org` is the spec: read its "Design" before your first apply.
 
 ## What an apply does
 
@@ -23,7 +25,7 @@ Run them in your worktree. `ama live --help` prints them with their options.
 - `ama live eval server FILE`: imports FILE in the running server and prints what its default export returns, as JSON. The export gets the value that `startDashboard` returns (type `Dashboard` in `src/server/server.ts`): the store, the machine clients, the refresher, the cleaner, the config, and the stop. Each evaluation runs again from the file as it is now, and goes into the log with its text. What the default export throws or rejects with comes back as the answer. Await every promise that the module starts, and leave no timer behind: a stray throw or rejection ends the server, as a bug of its own does, so that systemd starts it again and a broken commit goes back to the last good one. That costs Robert about 5 s of a dead dashboard, and during another agent's apply it undoes that apply. The file's own imports load once per server run. `import type` from your worktree is free. To get the running modules themselves, import them by the snapshot's path, `code/<commit>/src/...`, with the commit from `ama live status`: an import from your worktree loads a second copy with its own state. When no snapshot runs, the package's build runs, and a module reaches its state only through the value it gets.
 - `ama live eval page/ID FILE`: runs FILE in an open page, with an ID from `ama live status`, which lasts until the page loads again, and goes into the log too. The page imports the module from the server, so the module imports only types. Its default export gets the page's live object: the overview's view, settings, and agents, the conversation page's agent, its names, and its loaded entries, or the closed page's entries. The command waits until the page answers, for 60 s at most.
 - `ama live eval runner/SESSION/ID FILE`, or `runner/ID` in this machine's session: imports FILE in the agent's runner logic, as the server does, and goes into the log too. Its default export gets the logic's live object: the record without the profile's values, the adapter, the queue, and the requests. The agent's requests wait while it runs, for 60 s at most. A stray throw or rejection ends the logic, and its holder starts it again after a pause, while the harness runs on.
-- `ama live merge`: merges `live` into `main` with a merge commit and pushes `main`. It runs in the repo's worktree of `main`, from any of its worktrees. Your work stays on `live` by default. Merge when it makes sense: before a NixOS switch, or when a piece of work is done and has held in use. You need not ask Robert first.
+- `ama live merge`: merges `live` into `main` with a merge commit and pushes `main`. It runs in the repo's worktree of `main`, from any of its worktrees. Your work stays on `live` by default. `AGENTS.md` says when to merge.
 
 ## The gate and the tests
 
@@ -32,7 +34,7 @@ The gate is `just check`, the build of each page, the load check `bun src/main.t
 Speed matters in live development. Robert changes the app while he uses it, and wants to see a change soon after he asks for it. So test this way:
 
 - Before an apply, run `just check` and the unit tests next to the files you changed, as the gate does. Not more.
-- Run the whole test suite, `just test`, and the checks that the section "Commands" of `AGENTS.md` asks for after your change, such as `just keys` or `just smoke`, after the apply: in the background while you go on, or, for small and simple changes such as UI tweaks, once after several changes. When one fails, fix it with the next apply, or run `ama live undo`. `just keys ./test/keys.ts -t NAME` runs only the browser checks whose names hold NAME.
+- Run the whole test suite, `just test`, and the checks that the section "Commands" of `AGENTS.md` asks for after your change, such as `just keys` or `just smoke`, after the apply: in the background while you go on, or, for small and simple changes such as UI tweaks, once after several changes. When one fails, fix it with the next apply, or run `ama live undo`.
 - Before `ama live merge`, make sure that everything works: run `just test` and every check that the changes since the last merge ask for, and merge only when all pass. `git log main..live` shows what the merge carries, other meta agents' commits too. Other machines and a NixOS switch build from `main`.
 - Work in few, large steps: read the code that a change touches before you edit it, run the edit's check and tests in one command, and keep your report to Robert short.
 
@@ -40,6 +42,6 @@ Speed matters in live development. Robert changes the app while he uses it, and 
 
 `LIVE.org`, "What needs more than an apply", is the spec.
 
-- A new Bun, the launcher (`nix/launcher.sh`), the service's unit (`nix/module.nix`), or the holder needs a NixOS switch on storm, which restarts the server. The holder also needs each agent's Restart. The switch builds the package from the pushed `main`. So run `ama live merge` first, and then `just deploy` on storm, both without asking. `just deploy` commits `flake.lock` in `/etc/nixos` and does not push it, which is as Robert wants it.
+- A new Bun, the launcher (`nix/launcher.sh`), the service's unit (`nix/module.nix`), or the holder needs a NixOS switch on storm, which restarts the server. The holder also needs each agent's Restart. The switch builds the package from the pushed `main`. So it needs `ama live merge` first, and then `just deploy` on storm. `just deploy` commits `flake.lock` in `/etc/nixos` and does not push it, which is as Robert wants it.
 - A new version of `claude`, `codex`, `pi`, or an SDK that the running harness cannot take, and a change to a harness's command line, need each agent's Restart. Tell Robert which agents and why.
 - A record field only gets added. A renamed or removed field needs a new `proto`, as `RUNTIME.org` says.

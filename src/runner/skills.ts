@@ -2,10 +2,10 @@
 // harness, which says how an agent starts another one. The logic writes it
 // into the agent's folder at each start and attach, so that it describes the
 // commands of the code that runs, and the path stays the same for the
-// harness's life. `live` says how a meta agent changes the running app, and
-// only `ama skill live` prints it. Each adapter names the folder to its harness: Claude Code
+// harness's life. Each adapter names the folder to its harness: Claude Code
 // takes it as a plugin, Codex as an extra root of skills, and Pi as a skill
-// on its command line.
+// on its command line. `live` says how a meta agent changes the running app.
+// It stays out of the plugin, and only `ama skill live` prints it.
 //
 // A skill of the same name among the user's own does not go away: Claude
 // Code and Codex list both, and Pi keeps the user's and drops this one. So
