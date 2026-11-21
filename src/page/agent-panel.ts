@@ -677,10 +677,16 @@ export function createTextEditor(options: {
   // puts it in its block. So it measures again when it shows, which changes
   // its width from 0, and when a new width wraps the text anew.
   let width = 0;
+  // The box fits at the next frame: a new height inside the observer's
+  // callback resizes the box and the panel around it in the same frame, which
+  // Firefox reports as a ResizeObserver loop, as when the web font loads after
+  // the first layout and widens the text column.
+  let fitting = 0;
   const resized = new ResizeObserver(([entry]) => {
     if (!entry || entry.contentRect.width === width) return;
     width = entry.contentRect.width;
-    fit();
+    cancelAnimationFrame(fitting);
+    fitting = requestAnimationFrame(fit);
   });
   resized.observe(editor.container);
   fit();
@@ -845,6 +851,7 @@ export function createTextEditor(options: {
     destroy() {
       ended.abort();
       resized.disconnect();
+      cancelAnimationFrame(fitting);
       editor.destroy();
     },
     reset() {
