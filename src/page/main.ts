@@ -719,11 +719,10 @@ function menuSegment(ctl: string, content: string, title: string): string {
  */
 function modeLineHtml(): string {
   const { counts, unread, newest, running, queued } = shownState;
+  // Not summarized and Silenced show only while an agent has them; the
+  // show chip's menu toggles them always.
   const statuses = ALL_STATUSES.filter(
-    (s) =>
-      (s !== "unsummarized" && s !== "silenced") ||
-      counts[s] ||
-      view.statuses.includes(s),
+    (s) => (s !== "unsummarized" && s !== "silenced") || counts[s],
   ).map((s) => {
     const on = view.statuses.includes(s);
     const key = keyOf(`chip-${s}`);

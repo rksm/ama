@@ -123,8 +123,8 @@ One line at the top, in two zones that look different.
   - The status counts =■ 1 blocked=, =■ 1 needs you=, =■ 2 working=,
     =■ 2 in progress=, =■ 3 done= toggle their statuses, as today's chips do: a
     filled square is in the filter, a hollow one is out. Not summarized and
-    Silenced show only while their count is not zero or they are in the
-    filter.
+    Silenced show only while their count is not zero; the five others
+    always show.
   - =2 unread= toggles Unread only.
 - Right zone, machines and summaries:
   - =Refresh all g=, with a =▾= that opens its options: also without new
