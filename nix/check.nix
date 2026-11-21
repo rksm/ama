@@ -16,7 +16,7 @@ runCommand "all-my-agents-check"
   }
   ''
     export HOME=$TMPDIR
-    ama --port 4791 &
+    ama serve --port 4791 &
     url=http://127.0.0.1:4791
     curl -sSf --retry 30 --retry-connrefused --retry-delay 1 $url/ > page.html
     grep '<title>All My Agents</title>' page.html

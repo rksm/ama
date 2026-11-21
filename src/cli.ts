@@ -27,10 +27,11 @@ export const DEFAULT_URL = "http://127.0.0.1:4781";
 export const COMMANDS = ["agents", "refresh", "closed", "label"] as const;
 
 export const USAGE = `Usage:
-  ama [--session NAME] [--port N] [--concurrency N]
-      [--stale-days N] [--state-dir DIR]
-      [--config FILE] [--tailnet-host HOST --tailnet-user LOGIN]
-      Runs the dashboard server on 127.0.0.1, by default on port 4781. It
+  ama serve [--session NAME] [--port N] [--concurrency N]
+            [--stale-days N] [--state-dir DIR]
+            [--config FILE] [--tailnet-host HOST --tailnet-user LOGIN]
+      Runs the dashboard server on 127.0.0.1, by default on port 4781, and
+      fails when another process holds the port. It
       keeps its saved state in DIR, by default in the folder dashboard of
       $AMA_STATE_DIR or of ~/.local/state/all-my-agents. It reads its
       settings from FILE, by default ~/.config/all-my-agents/config.yaml, or

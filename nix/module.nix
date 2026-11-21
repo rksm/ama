@@ -17,6 +17,7 @@ let
   cfg = config.services.all-my-agents;
   command = [
     (lib.getExe cfg.package)
+    "serve"
   ]
   ++ lib.cli.toCommandLineGNU { } {
     inherit (cfg) session port;

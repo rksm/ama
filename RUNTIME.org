@@ -111,6 +111,7 @@ Robert made these on 2026-11-18, in a question round. Before it, a Codex worker 
 | Old agents | A one-time import turns Herdr's agents into closed agents with their labels and summaries. Since 2026-11-19 it runs when Robert moves from Herdr, not at the first deploy. |
 | Skills | The plan covers the rewrite of the delegation, overview, and cleanup skills. |
 | Streamed reply | 2026-11-20: the runner streams the reply that its harness writes now to the conversation page, under the harness's ID of its message, and the transcript's entry of that message takes its place. The record and the transcript stay as they are. See [[*The streamed reply]]. |
+| Server command | 2026-11-21: ~ama serve~ starts the dashboard server, and a bare ~ama~ starts nothing. A server fails on a port that another process holds. The service's unit runs ~ama serve~ after the next NixOS switch, and until then the flags alone start the server. |
 | Delegation | 2026-11-20: one skill ~spawn~ for every harness, which the app ships and each agent gets by itself, in place of a delegation skill per harness. It takes a model and an effort, and falls back to the caller's own. |
 
 Robert confirmed these defaults, which follow from the decisions:
@@ -463,6 +464,7 @@ Checked on 2026-11-18 with Bun 1.4.2 while S1.3 was built.
 - A server of =node:net= with ~allowHalfOpen: true~ keeps a connection whose client ended its side until the server ends it. A client that connects and ends without a request, as a check whether a runner lives does, left one connection open in the runner per check (S1.7, 2026-11-18).
 - ~bun test~ runs a check's body on after the check timed out. A key check that times out so presses keys and reads the page during the next check's ~beforeEach~, which then times out too (S3.14, 2026-11-18).
 - In a compiled executable, ~import.meta.path~ starts with =/$bunfs/=, and ~process.execPath~ is the executable's own path. Under ~bun main.ts~, ~process.execPath~ is Bun. So a unit runs the compiled ~ama~ alone, and a checkout's code as Bun with =main.ts= (S1.6, 2026-11-18).
+- Checked on 2026-11-21 with Bun 1.4.2: the dashboard's ~Bun.serve~ shared its port with a second server that started on it, and the kernel split the requests between the two. The compiled build did so in production and in development mode, and ~bun src/main.ts~ in production mode. Only ~bun src/main.ts~ in development mode refused the second one. A plain ~Bun.serve~ refused the second one, as its typings say, and ~reusePort: false~ makes the dashboard's refuse it too. A test with ~NODE_ENV=production~ shows it (=src/cli.test.ts=).
 
 ** The dashboard on the machine layer
 
@@ -1539,7 +1541,6 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 
 - The default session name for a machine without ~--session~ is ~default~ for now. Robert's machines can name another.
 - How long a closed agent's folder stays. Today's closed list keeps 365 days.
-- Whether bare ~ama~ should start the server. It does today, as bare ~herdr-dashboard~ did, so an agent that types ~ama~ for the help starts a second server. A command of its own, such as ~ama serve~, would avoid that.
 - The ports: 4781 on the machine and 8443 on the tailnet, next to ~herdr-dashboard~'s 4780 and 443.
 - =config.linux.yaml= is one file for storm and tuxedo, but its ~machines~ lists the other machines, so it differs for each. The file of S7.8 is right for storm. Either each desktop gets a file of its own, or the server skips the entry that names its own machine.
 - Whether the import should bring the old dashboard's closed list. It does (S7.11): without it, an agent that closed before the move would not show.
@@ -1555,6 +1556,7 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 
 * Log
 
+- [2026-11-21 Sat] :: A test command over SSH lost its words and ran a bare ~ama~ on tuxedo, which started a second server on port 4781 next to Robert's for 11 minutes, and the kernel split the requests between them. Robert decided: ~ama serve~ starts the server, a bare ~ama~ starts nothing, and a server fails on a taken port.
 - [2026-11-20 Fri] :: The conversation page shows the reply while the harness writes it, and the transcript's entry takes its place (S8.2, F77). Claude agents that started before need a Restart to stream.
 - [2026-11-20 Fri] :: Robert kept the "Show sub-agents" switch as the gate, over a label filter in its place. While it shows the sub-agents, each carries the label ~worker~, and ~ama agent start --standalone~ starts an agent of its own that runs as its caller does (F22).
 - [2026-11-20 Fri] :: An app's skill cannot replace a user's skill of the same name: with both, Claude Code 2.1.329 and Codex 0.170.0 list both (Claude drops the plugin skill's short alias), and Pi 1.5.2 keeps the user's and drops the app's. Checked without a prompt, with scratch configs. So ~ama skill NAME~ prints a skill's text, and the user's skill passes on to it.

@@ -115,6 +115,7 @@ beforeAll(async () => {
     ),
     "--setenv=NODE_ENV=production",
     join(bin, "ama"),
+    "serve",
     "--port",
     String(port),
     "--session",

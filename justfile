@@ -12,7 +12,7 @@ install:
 
 # Run the server and restart it on changes.
 dev *args: install
-    bun --watch src/main.ts {{ args }}
+    bun --watch src/main.ts serve {{ args }}
 
 # Run the unit tests. Each write of an agent's record syncs it to disk, which
 # took 5 ms on storm's disk and half the time of src/runner/runner.test.ts. So
@@ -78,4 +78,4 @@ deploy *hosts: install
 
 # Build, then run the executable.
 serve *args: build
-    dist/ama {{ args }}
+    dist/ama serve {{ args }}
