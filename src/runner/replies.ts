@@ -16,8 +16,9 @@ import type { AgentRecord, AgentRequest } from "./record.ts";
  * turn without a final reply, such as one that still runs. Null while the
  * agent has no transcript that the readers know.
  * lessismore: reads the transcript's last 8 MB, as the summaries do, so a
- * turn that started before them shows only the replies within them. Revisit
- * when a skill misses a reply.
+ * turn that started before them shows only the replies within them, as in
+ * a transcript full of screenshots, or turns that background tasks started.
+ * Revisit when a skill misses a reply.
  */
 export async function newestReplies(
   record: AgentRecord,
@@ -30,7 +31,11 @@ export async function newestReplies(
   const kept = items.recent.filter(
     (i) => !ranges.some((r) => r.after < i.at && i.at < r.at),
   );
-  const replies: { final: string[]; notes: string[] }[] = [];
+  // The first entry holds the replies of a turn that started before the
+  // window, and counts only when it holds one.
+  const replies: { final: string[]; notes: string[] }[] = [
+    { final: [], notes: [] },
+  ];
   for (const item of kept) {
     if (item.kind === "prompt" && !item.absorbed) {
       replies.push({ final: [], notes: [] });
@@ -38,6 +43,9 @@ export async function newestReplies(
     if (item.kind === "reply") {
       replies.at(-1)?.[item.final ? "final" : "notes"].push(item.text);
     }
+  }
+  if (replies[0]?.final.length === 0 && replies[0].notes.length === 0) {
+    replies.shift();
   }
   return replies
     .slice(-turns)
