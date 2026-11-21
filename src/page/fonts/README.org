@@ -1,0 +1,50 @@
+#+title: The pages' fonts
+
+Iosevka sets the chrome, code, and tables, Iosevka Aile sets prose, and
+Iosevka Etoile sets names and headings (=docs/ui-redesign.org=). The pages
+load only files from their own server, so the fonts ship with the app.
+=style.css= declares them. Bun inlines files this small into the stylesheet
+as =data:= URLs, so the pages' CSP allows =data:= fonts.
+
+The files are cut from =iosevka-bin= 34.3.0 of nixpkgs and its variants Aile
+and Etoile, the release builds of [[https://github.com/be5invis/Iosevka][Iosevka]]
+by Renzhi Li. They are under the SIL Open Font License 1.1, which
+=LICENSE.md= holds, copied from the tag =v34.3.0=.
+
+Each file holds one weight and style, cut down to Latin, punctuation, arrows,
+box drawing, geometric shapes, and a few signs such as ✓, ⋯, and ✕. Iosevka has
+no ✎, so the browser takes it from a system font. The pages use these faces:
+
+| Family         | Weights            | Italic |
+|----------------+--------------------+--------|
+| Iosevka        | 400, 500, 600      | no     |
+| Iosevka Aile   | 400, 500, 600      | 400    |
+| Iosevka Etoile | 400, 600, 700      | no     |
+
+To cut them again, from a newer =iosevka-bin=, run this from the repo's root
+and update the version above:
+
+#+begin_src sh
+cd src/page/fonts || exit 1
+unicodes='U+0020-007E,U+00A0-017F,U+0192,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2190-21FF,U+2212,U+2260,U+2264-2265,U+22EF,U+2500-257F,U+25A0-25FF,U+2713,U+270E,U+2715'
+# Each line: file, variant (- for Iosevka itself), weight file, font number in the TTC (0 upright, the last italic).
+while read -r file variant weight number; do
+  variant=${variant//-/}
+  store=$(nix build --impure --no-link --print-out-paths --expr \
+    "((builtins.getFlake \"nixpkgs\").legacyPackages.x86_64-linux.iosevka-bin.override { variant = \"$variant\"; })")
+  nix shell --impure --expr "(builtins.getFlake \"nixpkgs\").legacyPackages.x86_64-linux.python3.withPackages (p: [ p.fonttools p.brotli ])" -c \
+    pyftsubset "$store/share/fonts/truetype/Iosevka$variant-$weight.ttc" --font-number="$number" \
+    --unicodes="$unicodes" --flavor=woff2 --no-hinting --desubroutinize --output-file="$file"
+done <<'LIST'
+iosevka-400.woff2 - Regular 0
+iosevka-500.woff2 - Medium 0
+iosevka-600.woff2 - SemiBold 0
+iosevka-aile-400.woff2 Aile Regular 0
+iosevka-aile-400-italic.woff2 Aile Regular 2
+iosevka-aile-500.woff2 Aile Medium 0
+iosevka-aile-600.woff2 Aile SemiBold 0
+iosevka-etoile-400.woff2 Etoile Regular 0
+iosevka-etoile-600.woff2 Etoile SemiBold 0
+iosevka-etoile-700.woff2 Etoile Bold 0
+LIST
+#+end_src

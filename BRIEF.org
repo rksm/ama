@@ -794,7 +794,7 @@ Reading:
 Guards, on top of [[*HTTP API]]'s:
 - The client never names a file or a path. The server finds the file from the agent it lists, and checks that each offset is a whole number.
 - The page renders Markdown with HTML off and allows only ~http~, ~https~, and ~mailto~ links. Another link, such as a link to a local file, shows its text with its address as the title. The page also takes two forms of link that Markdown does not: an Org link, as =[[file:~/a.org::*Heading][Text]]= or =[[target]]=, and a Markdown link whose address holds spaces, as =[Text](~/a.org::*A heading)=. Markdown images render as links, so a transcript cannot make the page load a remote URL. Everything else goes in as text.
-- Both pages carry a Content Security Policy in a meta tag: scripts and connections from the page's own origin only, images from it or from ~data:~ URLs.
+- Both pages carry a Content Security Policy in a meta tag: scripts and connections from the page's own origin only, images and fonts from it or from ~data:~ URLs. The fonts come as ~data:~ URLs inside the page's own stylesheet, since Bun's bundler inlines assets that small.
 - Images show only as PNG, JPEG, GIF, or WebP data URLs in an ~<img>~.
 - Transcript routes send ~Cache-Control: no-store~.
 
