@@ -450,6 +450,11 @@ kbd {
 .menu-item .label {
   flex: 1;
 }
+/* The first item of a part of a menu, such as the View part of the conversation page's name menu. */
+.menu-item.part {
+  margin-top: 4px;
+  border-top: 1px solid var(--rule);
+}
 /* A menu entry's second line, such as a machine's state and error. */
 .menu-item small {
   display: block;

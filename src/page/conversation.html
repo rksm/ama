@@ -37,13 +37,14 @@
           <button type="button" class="segment folder" id="folder" title="Copy the folder (w d)" hidden><span class="path" id="folder-path"></span><span class="dim">copy</span></button>
         </div>
       </nav>
-      <!-- The header line: the summary, with its time in the gutter, which refreshes it, and the view's toggles. -->
-      <section class="header-line" aria-label="Summary">
+      <!-- The header line: the summary, with its time in the gutter, which refreshes it, and the view's toggles. t s hides it all. -->
+      <section class="header-line" id="header-line" aria-label="Summary">
         <button type="button" class="gutter" id="summary-time"></button>
         <div id="summary" class="summary"></div>
         <div class="toggles">
           <label class="toggle" title="Show system reminders and other context entries"><input type="checkbox" id="show-context" autocomplete="off" /> Show context <kbd data-key="show-context"></kbd></label>
           <button type="button" class="toggle" id="fold-all" title="Expand every block, or collapse them when one is open"><span id="fold-all-label">Expand all</span> <kbd data-key="toggle-fold-all"></kbd></button>
+          <button type="button" class="toggle" id="hide-summary" title="Hide this line. The name's menu shows it again.">Hide summary <kbd data-key="show-summary"></kbd></button>
         </div>
       </section>
       <p id="notice" class="notice toast" role="status"></p>

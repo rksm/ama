@@ -700,6 +700,29 @@ async function refreshSummary(): Promise<void> {
 }
 byId("summary-time").addEventListener("click", () => void refreshSummary());
 
+/** The localStorage key that holds "hidden" while t s hides the header line, on every conversation page. */
+const SUMMARY_HIDDEN = "herdr-dashboard-summary";
+function summaryHidden(): boolean {
+  try {
+    return localStorage.getItem(SUMMARY_HIDDEN) === "hidden";
+  } catch {
+    return false;
+  }
+}
+/** Shows or hides the header line, and keeps the choice for every conversation page. */
+function showSummary(show: boolean): void {
+  try {
+    if (show) localStorage.removeItem(SUMMARY_HIDDEN);
+    else localStorage.setItem(SUMMARY_HIDDEN, "hidden");
+  } catch {
+    // Without storage, the choice lasts until the page loads again.
+  }
+  byId("header-line").hidden = !show;
+}
+byId("header-line").hidden = summaryHidden();
+const summaryShows = () => !byId("header-line").hidden;
+byId("hide-summary").addEventListener("click", () => showSummary(false));
+
 // ---------------------------------------------------------------------------
 // The mode line's menus: the details under the name, and the status.
 
@@ -746,6 +769,10 @@ function showDetails(): void {
     disabled,
     run: () => RUN[name](false),
   });
+  const toggle = (name: keyof typeof RUN, label: string, on: boolean) => ({
+    ...command(name, label),
+    checked: on,
+  });
   showMenu(
     byId("name"),
     [
@@ -757,6 +784,13 @@ function showDetails(): void {
       ...(readOnly
         ? []
         : [command("refresh-summary", "Refresh the summary", gone)]),
+      { label: "View", className: "part", disabled: true, run: () => {} },
+      toggle("show-summary", "Show summary", summaryShows()),
+      toggle("show-context", "Show context", showContext.checked),
+      command(
+        "toggle-fold-all",
+        container.querySelector(OPEN_BLOCK) ? "Collapse all" : "Expand all",
+      ),
     ],
     { note },
   );
@@ -2982,6 +3016,7 @@ const RUN: Run<typeof CONVERSATION> = {
   "copy-folder": copyFolder,
   "view-block": () => void viewBlock(),
 
+  "show-summary": () => showSummary(!summaryShows()),
   "show-context": () => showContext.click(),
   "refresh-summary": () => void refreshSummary(),
 

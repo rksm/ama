@@ -1077,6 +1077,11 @@ export const CONVERSATION = [
     title: "The view",
     context: "list",
     commands: [
+      {
+        name: "show-summary",
+        label: "Show the summary on or off",
+        keys: ["t s"],
+      },
       { name: "show-context", label: "Show context on or off", keys: ["t c"] },
     ],
   },

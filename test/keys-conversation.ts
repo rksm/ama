@@ -287,6 +287,10 @@ test("the name's menu lists the agent's details and copies its IDs, with the key
     "Copy the session IDw s",
     "Copy the folderw d",
     "Refresh the summaryg",
+    "View",
+    "✓Show summaryt s",
+    "Show contextt c",
+    "Expand allS-TAB",
   ]);
   await js(`navigator.clipboard.writeText("")`);
   await press("C-n");
@@ -564,6 +568,52 @@ test("g and the summary's time ask for a new summary, also without new activity,
   await until(
     `document.getElementById("summary-time").textContent === "summarize"`,
   );
+});
+
+test("t s hides the header line on every conversation page, and the name's menu shows it again with the view's other toggles", async () => {
+  const shows = () =>
+    js<boolean>(`!document.getElementById("header-line").hidden`);
+  const headHeight = () =>
+    js<number>(`document.querySelector("header").offsetHeight`);
+  const pick = async (label: string) => {
+    await js(`document.getElementById("name").click()`);
+    await until(`document.querySelector(".menu")?.matches(":popover-open")`);
+    await js(
+      `[...document.querySelectorAll(".menu-item")].find((b) => b.querySelector(".label").textContent === ${JSON.stringify(label)}).click()`,
+    );
+  };
+  expect(await text("#hide-summary")).toBe("Hide summary t s");
+  const tall = await headHeight();
+  await press("t s");
+  expect(await shows()).toBe(false);
+  expect(await headHeight()).toBeLessThan(tall - 20);
+  // The choice holds over a reload, for every conversation page.
+  await js("window.beforeReload = true");
+  await cdp("Page.reload");
+  await waitFor(
+    () =>
+      js<boolean>("!window.beforeReload && document.readyState === 'complete'"),
+    "the reload",
+  );
+  await waitFor(async () => (await blocks()).length >= 6, "the blocks");
+  expect(await shows()).toBe(false);
+  await leavePromptBox();
+  // The view's toggles stay in the name's menu.
+  await pick("Show context");
+  expect(
+    await js<boolean>(`document.getElementById("show-context").checked`),
+  ).toBe(true);
+  await pick("Expand all");
+  expect(await count("#entries details:not([open])")).toBe(0);
+  await pick("Show summary");
+  expect(await shows()).toBe(true);
+  await js(`document.getElementById("hide-summary").click()`);
+  expect(await shows()).toBe(false);
+  await press("t s");
+  expect(await shows()).toBe(true);
+  expect(
+    await js<string | null>(`localStorage.getItem("herdr-dashboard-summary")`),
+  ).toBe(null);
 });
 
 test("nothing of the transcript draws over the head while the page scrolls up", async () => {

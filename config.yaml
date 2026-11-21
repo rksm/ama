@@ -506,6 +506,7 @@ keys:
     copy-block: [w w]
     copy-block-part: [w b]
     view-block: [C-g]
+    show-summary: [t s]
     show-context: [t c]
     prompt: [RET, s-n]
     back: [q]

@@ -120,6 +120,10 @@ main {
   background: var(--hdr);
   border-bottom: 1px solid var(--hdr-sep);
 }
+/* t s hides the line (conversation.ts), and its display would show it. */
+.header-line[hidden] {
+  display: none;
+}
 /* The summary's time, or its progress, is a button that refreshes it. */
 .header-line .gutter {
   justify-self: start;
