@@ -21,6 +21,11 @@ type Content = string | Block[] | undefined;
 type Message = {
   role?: string;
   content?: Content;
+  /**
+   * When Pi made the message, in ms. An assistant message has it from its
+   * start, so the RPC events of a running reply name it too.
+   */
+  timestamp?: number;
   // assistant
   stopReason?: string;
   errorMessage?: string;
@@ -108,6 +113,17 @@ export function activeBranch(lines: unknown[]): unknown[] {
   return [...branch].reverse();
 }
 
+/**
+ * The ID of an assistant message, which the session file and the RPC events
+ * of the running reply both name: the time that Pi made it, in ms. Pi makes
+ * one message at a time, so no two share it.
+ */
+export function piMessageId(message: { timestamp?: unknown }): string | null {
+  return typeof message.timestamp === "number"
+    ? String(message.timestamp)
+    : null;
+}
+
 /** A tree line has an `id` and a `parentId`. The session header has only an `id`. */
 function isTree(line: PiLine | undefined): line is PiLine {
   return typeof line?.id === "string" && line.parentId !== undefined;
@@ -140,9 +156,16 @@ function messageItems(m: Message, id: string, time: string | null): Item[] {
     }
     case "assistant": {
       const items: Item[] = [];
+      const message = piMessageId(m);
       for (const b of Array.isArray(m.content) ? m.content : []) {
         if (b.type === "text" && b.text?.trim()) {
-          items.push({ kind: "reply", text: b.text, final: true, time });
+          items.push({
+            kind: "reply",
+            text: b.text,
+            final: true,
+            time,
+            ...(message && { id: message }),
+          });
         } else if (b.type === "thinking" && b.thinking?.trim()) {
           items.push({ kind: "thinking", text: b.thinking, time });
         } else if (b.type === "toolCall") {

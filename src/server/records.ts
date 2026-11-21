@@ -74,6 +74,12 @@ export interface Snapshot {
 
 /** The fields of a runner's record that Herdr's agent has no name for. */
 export interface RunnerFields {
+  /**
+   * What the harness does. Unlike the status, it says whether a turn runs
+   * also while a request waits, so the conversation page streams the reply
+   * of a working agent only (RUNTIME.org, "The streamed reply").
+   */
+  activity: AgentRecord["activity"];
   /** The pending requests, oldest first. The form shows the oldest. */
   requests: AgentRecord["requests"];
   queue: AgentRecord["queue"];
@@ -285,6 +291,7 @@ export function agentOf(record: AgentRecord): RecordView {
     cwd: record.cwd,
     seq: record.seq,
     runner: {
+      activity: record.activity,
       requests: record.requests,
       queue: record.queue,
       turns: record.turns,

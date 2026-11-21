@@ -222,6 +222,7 @@ test("a runner's agent takes its request, context, and model from its record", a
       status: requests.length ? "blocked" : "idle",
       seq: seq,
       runner: {
+        activity: "working",
         requests: requests as never,
         queue: [],
         turns: 1,

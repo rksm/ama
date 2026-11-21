@@ -218,6 +218,55 @@ test("a call passes the page's request on, and a refusing socket brings a fresh 
   expect(events.some((e) => e.type === "offline")).toBe(false);
 });
 
+test("a stream passes each part of the reply on, connects again after a reload, and ends with null", async () => {
+  const target = await machine();
+  const paths = sessionPaths(target.session as string, env());
+  await mkdir(paths.sockets, { recursive: true });
+  // A runner's logic that sends two lines and leaves, as at a reload, and
+  // then the next one, which ends its stream as the agent closes.
+  let logic = 0;
+  const lines = [
+    [
+      { ok: true, stream: true },
+      { reply: { id: "m1", at: 0, text: "Hel" } },
+      { reply: { id: "m1", at: 3, text: "lo" } },
+    ],
+    [{ ok: true, stream: true }, { odd: 1 }, { reply: null }],
+  ];
+  const server = createServer({ allowHalfOpen: true }, (conn) => {
+    conn.once("data", () => {
+      const own = lines[logic++] ?? [];
+      conn.end(own.map((line) => `${JSON.stringify(line)}\n`).join(""));
+      if (logic === lines.length) server.close();
+    });
+  });
+  servers.push(server);
+  await new Promise<void>((resolve) =>
+    server.listen(socketFile(paths, "a1"), resolve),
+  );
+  const { client } = follow(target);
+  const parts: unknown[] = [];
+  client.stream("a1", (part) => parts.push(part));
+  for (let i = 0; i < 300 && parts.length < 4; i++) await Bun.sleep(20);
+  // A line of another shape goes nowhere. The closed socket ends the
+  // stream, which says that no reply runs.
+  expect(parts).toEqual([
+    { id: "m1", at: 0, text: "Hel" },
+    { id: "m1", at: 3, text: "lo" },
+    null,
+    null,
+  ]);
+});
+
+test("a stopped stream passes nothing on", async () => {
+  const target = await machine("sleep 5");
+  const { client } = follow(target);
+  const parts: unknown[] = [];
+  client.stream("a1", (part) => parts.push(part)).stop();
+  await Bun.sleep(100);
+  expect(parts).toEqual([]);
+});
+
 test("a call that SSH could not bring to the machine throws Unreachable, and one that ama failed does not", async () => {
   // ssh ends with 255 when it cannot reach the machine.
   const offline = await machine('echo "ssh: connect timed out" >&2; exit 255');

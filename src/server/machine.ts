@@ -13,7 +13,8 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { lines } from "../runner/lines.ts";
-import { PROTO } from "../runner/record.ts";
+import { isObject, PROTO } from "../runner/record.ts";
+import type { ReplyLine, ReplyPart } from "../runner/runner.ts";
 import { SELF } from "../runner/units.ts";
 import type { WatchLine } from "../runner/watch.ts";
 
@@ -103,6 +104,16 @@ export interface MachineClient {
   call(id: string, request: Record<string, unknown>): Promise<RunnerAnswer>;
   /** Runs another machine command, such as `agent start`, and returns its output. Throws with its error. */
   run(args: string[], stdin?: string | Uint8Array): Promise<string>;
+  /**
+   * Follows the reply that the agent's harness writes now, through `ama
+   * agent stream`, until stop. `onReply` gets each part of the runner's
+   * stream, and null when the stream ends by itself: the agent closed, the
+   * connection broke, or the machine's ama or the runner has no stream.
+   */
+  stream(
+    id: string,
+    onReply: (reply: ReplyPart | null) => void,
+  ): { stop(): void };
   stop(): void;
 }
 
@@ -280,12 +291,55 @@ export function connectMachine(
       }
       return stdout;
     },
+    stream(id, onReply) {
+      let ended = false;
+      // stdin stays open: its end ends the stream on the machine.
+      const child = Bun.spawn(amaCommand(target, ["agent", "stream", id]), {
+        env: callerEnv(),
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "ignore",
+      });
+      void (async () => {
+        try {
+          for await (const line of lines(child.stdout)) {
+            const parsed = parseReply(line);
+            if (!ended && parsed) onReply(parsed.reply);
+          }
+        } catch {
+          // A broken connection ends the stream as its end does.
+        }
+        if (!ended) onReply(null);
+        ended = true;
+      })();
+      return {
+        stop() {
+          ended = true;
+          child.stdin.end();
+          child.kill();
+        },
+      };
+    },
     stop() {
       stopped = true;
       watch?.kill();
       wake();
     },
   };
+}
+
+/** A line of `ama agent stream`, or null for one of another shape. */
+function parseReply(text: string): ReplyLine | null {
+  const line: unknown = JSON.parse(text);
+  if (!isObject(line)) return null;
+  const reply = line.reply;
+  if (reply === null) return { reply };
+  return isObject(reply) &&
+    typeof reply.id === "string" &&
+    Number.isSafeInteger(reply.at) &&
+    typeof reply.text === "string"
+    ? { reply: { id: reply.id, at: reply.at as number, text: reply.text } }
+    : null;
 }
 
 /** Why a machine's ama is too old for this dashboard, or null. */

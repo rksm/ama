@@ -1,6 +1,6 @@
 // The Claude adapter against fixtures/claude/fake-claude.ts, which replays
-// the lines that a real Claude Code 2.1.327 wrote in a live run. No test
-// starts a real Claude.
+// the lines that a real Claude Code 2.1.327 wrote in a live run, and 2.1.329
+// in stream.jsonl. No test starts a real Claude.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import {
@@ -24,6 +24,7 @@ import type {
 import { startClaude } from "./claude.ts";
 import { fakeTools } from "./fixtures/tools.ts";
 import { holderHere } from "./held.ts";
+import type { HarnessSpec } from "./holder.ts";
 import { agentDir, sessionPaths, socketFile } from "./paths.ts";
 import { type Conversation, readRecord } from "./record.ts";
 import { type Runner, type StartParams, startRunner } from "./runner.ts";
@@ -392,6 +393,82 @@ test("each turn works from its init to its result, with the main thread's tool c
     expect(prompt.origin).toEqual({ kind: "human" });
     expect(prompt.uuid).toMatch(/^[0-9a-f-]{36}$/);
   }
+});
+
+/** The text of each streamed message, by its ID, from the text events. */
+function streamed(events: AdapterEvent[]): Record<string, string> {
+  const texts: Record<string, string> = {};
+  for (const e of events) {
+    if (e.type === "text") texts[e.id] = (texts[e.id] ?? "") + e.text;
+  }
+  return texts;
+}
+
+/** The text of each message of the main thread in a recording, by its ID. */
+async function recordedTexts(name: string): Promise<Record<string, string>> {
+  const texts: Record<string, string> = {};
+  const all = await readFile(join(FIXTURES, `${name}.jsonl`), "utf8");
+  for (const line of all.split("\n").filter(Boolean)) {
+    const m = JSON.parse(line);
+    if (m.type !== "assistant" || m.parent_tool_use_id) continue;
+    for (const block of m.message.content) {
+      if (block.type === "text") texts[m.message.id] = block.text;
+    }
+  }
+  return texts;
+}
+
+test("the reply streams as its text grows, by message, and no sub-agent's", async () => {
+  // A live run of Claude Code 2.1.329 with partial messages: text and a
+  // sub-agent's call, a reply after it, and a turn that the sub-agent's
+  // notification starts, with a Bash call and a reply.
+  const specs: HarnessSpec[] = [];
+  const link = holderHere().link();
+  const { adapter, events } = await start(
+    await recorded("stream", [[1, 140]]),
+    null,
+    "bypassPermissions",
+    {
+      spawn: (spec) => {
+        specs.push(spec);
+        return link.spawn(spec);
+      },
+    },
+  );
+  await adapter.prompt(text("First write one short sentence about the sea …"));
+  await until(() => count(events, "turn-end") === 2);
+  // The flag that streams counts as none of the profile's: an older Claude
+  // without it works on.
+  expect(specs[0]?.argv).toContain("--include-partial-messages");
+  expect(specs[0]?.fixed).not.toContain("--include-partial-messages");
+  // Each message's text is the text that its transcript line holds, under
+  // the same ID. The sub-agent's message streams nothing.
+  expect(streamed(events)).toEqual(await recordedTexts("stream"));
+  expect(Object.keys(streamed(events))).toHaveLength(3);
+  // Each text comes in a turn, before its end.
+  const kinds = events.map((e) => e.type).filter((t) => t !== "settings");
+  for (const [i, kind] of kinds.entries()) {
+    if (kind !== "text") continue;
+    const before = kinds.slice(0, i);
+    expect(before.lastIndexOf("activity")).toBeGreaterThan(
+      before.lastIndexOf("turn-end"),
+    );
+  }
+});
+
+test("a message whose start the adapter did not see streams nothing", async () => {
+  // Line 7 starts the first message, as a new logic after an attach misses it.
+  const { adapter, events } = await start(
+    await recorded("stream", [
+      [1, 6],
+      [8, 140],
+    ]),
+  );
+  await adapter.prompt(text("First write one short sentence about the sea …"));
+  await until(() => count(events, "turn-end") === 2);
+  const texts = await recordedTexts("stream");
+  delete texts.msg_011ChEe1iFdkJCYgdacwFeLL;
+  expect(streamed(events)).toEqual(texts);
 });
 
 test("after /clear the conversation has the new session ID", async () => {

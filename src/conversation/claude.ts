@@ -65,6 +65,8 @@ type Line = {
   /** A system line's text. */
   content?: string;
   message?: {
+    /** The API's ID of the message, which every line of its blocks names. */
+    id?: string;
     model?: string;
     stop_reason?: string | null;
     content?: Content;
@@ -135,9 +137,12 @@ function assistantItems(e: Line, time: string | null): Item[] {
   // line carries the stop reason of the whole message. Text in a message that
   // goes on to call a tool is a progress note.
   const final = e.message?.stop_reason !== "tool_use";
+  const id = e.message?.id;
   const items = blocks.flatMap((b): Item[] => {
     if (b.type === "text" && b.text.trim()) {
-      return [{ kind: "reply", text: b.text.trim(), final, time }];
+      return [
+        { kind: "reply", text: b.text.trim(), final, time, ...(id && { id }) },
+      ];
     }
     // Most thinking blocks hold only a signature.
     if (b.type === "thinking" && b.thinking.trim()) {

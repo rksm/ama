@@ -46,6 +46,8 @@ export interface OpenPage {
   /** The page's ID for ama live eval, while its stream stays open. */
   id: string;
   page: PageName;
+  /** The page's path, such as /agents/storm/abc, as the page names it, or null. */
+  path: string | null;
   /** The hash of the script that the page runs, as the page names it, or null. */
   code: string | null;
   /** The commit whose script the page runs, or null when it runs another. */
@@ -111,6 +113,7 @@ export class PageStreams {
     const entry: OpenEntry = {
       id: pageId(req),
       page,
+      path: pagePath(req),
       code: new URL(req.url).searchParams.get("code"),
       since: Date.now(),
       write,
@@ -255,6 +258,15 @@ function pageId(req: Request): string {
   return id && /^[a-z0-9-]{1,36}$/.test(id)
     ? id
     : crypto.randomUUID().slice(0, 8);
+}
+
+/**
+ * The path that the page names in its stream's query, or null. ama live
+ * status prints it, so it holds no space and no control character.
+ */
+function pagePath(req: Request): string | null {
+  const path = new URL(req.url).searchParams.get("page-path");
+  return path && /^\/[\x21-\x7e]{0,300}$/.test(path) ? path : null;
 }
 
 /** An open page, with the writer of its stream. */

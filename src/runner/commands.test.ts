@@ -602,6 +602,61 @@ test("the watch prints a snapshot and each change, and ends with its input", asy
   expect(await child.exited).toBe(0);
 }, 15_000);
 
+test("the stream prints the running reply, ends with its input, and ends when the agent closes", async () => {
+  await startAgent("a1");
+  const stream = () => {
+    const child = Bun.spawn([process.execPath, MAIN, "agent", "stream", "a1"], {
+      env: env as Record<string, string>,
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const reader = child.stdout
+      .pipeThrough(new TextDecoderStream())
+      .getReader();
+    let text = "";
+    /** The lines up to the next that fits. */
+    async function until(fits: (line: WatchLine) => boolean) {
+      const got: WatchLine[] = [];
+      for (;;) {
+        const end = text.indexOf("\n");
+        if (end >= 0) {
+          got.push(JSON.parse(text.slice(0, end)));
+          text = text.slice(end + 1);
+          if (fits(got.at(-1))) return got;
+          continue;
+        }
+        const { value, done } = await reader.read();
+        if (done) throw new Error("the stream ended");
+        text += value;
+      }
+    }
+    return { child, until };
+  };
+  // Its answer goes on line after line, which call does not print.
+  const call = await ama(["agent", "call", "a1"], '{"type":"stream"}');
+  expect([call.code, call.stderr]).toEqual([
+    2,
+    expect.stringContaining("ama agent stream follows the reply"),
+  ]);
+  const first = stream();
+  // How the reply is, before any change.
+  expect(await first.until(() => true)).toEqual([{ reply: null }]);
+  await ama(["agent", "prompt", "a1", "say m1 300 one two three; work 300"]);
+  const lines = await first.until((line) => line.reply?.text.endsWith("three"));
+  expect(lines.map((line) => line.reply.text).join("")).toBe("one two three");
+  expect(lines[0].reply).toMatchObject({ id: "m1", at: 0 });
+  await first.until((line) => line.reply === null);
+  first.child.stdin.end();
+  expect(await first.child.exited).toBe(0);
+
+  // A close ends the stream, and the socket that is gone ends the command.
+  const second = stream();
+  await second.until(() => true);
+  await ama(["agent", "close", "a1"]);
+  expect(await second.child.exited).toBe(0);
+}, 15_000);
+
 test("under a newer record, the watch takes what it knows, says which record it cannot read, and goes on", async () => {
   const live = await startAgent("a1");
   const paths = sessionPaths(env.AMA_SESSION as string, env);

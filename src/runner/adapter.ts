@@ -75,6 +75,14 @@ export type AdapterEvent =
   | { type: "request"; request: HarnessRequest }
   /** A request went away: answered, taken back, or ended by the harness. */
   | { type: "request-gone"; harnessId: string }
+  /**
+   * The reply that the harness writes now grew by `text`. `id` is the
+   * harness's ID of the message, which its transcript line names too
+   * (Entry's reply). An adapter reports only a message of the agent's own
+   * whose start it saw, so that no reply shows from its middle on, as after
+   * an attach.
+   */
+  | { type: "text"; id: string; text: string }
   | { type: "call-start"; call: ToolCall }
   | { type: "call-end"; harnessId: string }
   | { type: "context"; tokens: number; window: number }

@@ -110,10 +110,12 @@ test("a new thread is named before the first prompt, and a turn ends", async () 
   expect(events.slice(3).map((e) => e.type)).toEqual([
     "activity",
     "activity",
+    "text",
     "context",
     "turn-end",
   ]);
   expect(events[3]).toEqual({ type: "activity", activity: "working" });
+  expect(events[5]).toMatchObject({ type: "text", text: "one" });
 
   await adapter.stop();
   await until((e) => e.type === "exit");
@@ -758,6 +760,90 @@ test("a steer goes into the running turn, and an interrupt ends it", async () =>
   expect(sent().at(-1).method).toBe("turn/interrupt");
   await until((e) => e.type === "turn-end", 2);
   await adapter.stop();
+});
+
+/** The text of each streamed reply, by its item's ID. */
+function streamed(events: AdapterEvent[]): Record<string, string> {
+  const texts: Record<string, string> = {};
+  for (const e of events) {
+    if (e.type === "text") texts[e.id] = (texts[e.id] ?? "") + e.text;
+  }
+  return texts;
+}
+
+/** The text of each reply that Codex completed in a recording, by its item's ID. */
+async function completedReplies(file: string): Promise<Record<string, string>> {
+  const texts: Record<string, string> = {};
+  for (const line of (await readFile(file, "utf8")).split("\n")) {
+    const item = line && JSON.parse(line).msg?.params?.item;
+    if (
+      JSON.parse(line || "{}").msg?.method === "item/completed" &&
+      item?.type === "agentMessage" &&
+      item.delivery !== "async"
+    ) {
+      texts[item.id] = item.text;
+    }
+  }
+  return texts;
+}
+
+/** Steers the turn of steer-interrupt.jsonl, and interrupts the next one. */
+async function steerAndInterrupt(run: Awaited<ReturnType<typeof replay>>) {
+  const { adapter, until } = run;
+  await adapter.prompt({ text: "Run `sleep 6`.", images: [] });
+  await until((e) => e.type === "call-start");
+  await adapter.steer({ text: "Also add the word beta.", images: [] });
+  await until((e) => e.type === "turn-end");
+  await adapter.prompt({ text: "Run `sleep 30`.", images: [] });
+  await until((e) => e.type === "call-start", 2);
+  await adapter.interrupt();
+  await until((e) => e.type === "turn-end", 2);
+  await adapter.stop();
+}
+
+test("a reply streams under its item's ID, as the rollout names it", async () => {
+  const file = new URL("fixtures/codex/steer-interrupt.jsonl", import.meta.url)
+    .pathname;
+  const run = await replay(file);
+  await steerAndInterrupt(run);
+  const texts = await completedReplies(file);
+  expect(Object.keys(texts)).toHaveLength(2);
+  expect(streamed(run.events)).toEqual(texts);
+});
+
+test("a legacy thread's reply streams nothing, since its rollout names no item", async () => {
+  // The same lines, from an app-server that opened a thread of Codex 0.140.
+  const file = join(
+    await mkdtemp(join(tmpdir(), "ama-codex-")),
+    "legacy.jsonl",
+  );
+  const lines = await readFile(
+    new URL("fixtures/codex/steer-interrupt.jsonl", import.meta.url),
+    "utf8",
+  );
+  await writeFile(
+    file,
+    lines.replaceAll('"historyMode":"paginated"', '"historyMode":"legacy"'),
+  );
+  const run = await replay(file);
+  await steerAndInterrupt(run);
+  expect(streamed(run.events)).toEqual({});
+  await rm(join(file, ".."), { recursive: true });
+});
+
+test("an async question's text streams nothing: it shows as its question", async () => {
+  const { adapter, events, until } = await replay("async-question");
+  await adapter.prompt({ text: "Ask me for a fruit.", images: [] });
+  await until((e) => e.type === "call-start");
+  await adapter.answer("call_01859b3cf58e44509ee960b8280b4241", [
+    { picks: [1], text: "" },
+  ]);
+  await until((e) => e.type === "turn-end");
+  await adapter.stop();
+  // Only the reply after the answer streams.
+  expect(Object.keys(streamed(events))).toEqual([
+    "msg_0669fe0824e64303016afdb87d5b6087d2896249d1b8af1945",
+  ]);
 });
 
 // steer-after-end.jsonl joins two recorded turns with the refusal that Codex

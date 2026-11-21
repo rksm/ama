@@ -366,6 +366,10 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
         allowDangerouslySkipPermissions: true,
         // For the rewind with the files (E9).
         enableFileCheckpointing: true,
+        // The reply while Claude writes it, as stream_event messages. A
+        // Claude that an older logic started has no such flag, and streams
+        // nothing (OWN_FLAGS).
+        includePartialMessages: true,
         // Without it Claude has no AskUserQuestion and no plan mode (E2).
         canUseTool,
         onElicitation,
@@ -375,6 +379,11 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
 
     /** The tool calls of the main thread that run, by their IDs. */
     const calls = new Set<string>();
+    /**
+     * The message that Claude writes now, whose start this query saw, so
+     * that its text deltas count.
+     */
+    let writing: string | null = null;
     /** Claude's reason when it refuses to start, as for a rewind (E9). */
     let refusal: string | null = null;
     function onMessage(message: SDKMessage) {
@@ -424,6 +433,18 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
             report({ permissionMode: message.permissionMode });
           }
           return;
+        case "stream_event": {
+          const event = message.event;
+          if (event.type === "message_start") writing = event.message.id;
+          if (
+            event.type === "content_block_delta" &&
+            event.delta.type === "text_delta" &&
+            writing !== null
+          ) {
+            onEvent({ type: "text", id: writing, text: event.delta.text });
+          }
+          return;
+        }
         case "assistant":
           for (const block of message.message.content) {
             if (block.type !== "tool_use") continue;
@@ -711,12 +732,15 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
 
 /**
  * The SDK's flags that name the conversation or a setting, which a new logic
- * leaves out when it compares how Claude would start (held.ts).
+ * leaves out when it compares how Claude would start (held.ts). So is the
+ * flag of the streamed reply: a Claude that started without it works on,
+ * and streams no reply until its next start.
  */
 const OWN_FLAGS = [
   "--continue",
   "--effort",
   "--fork-session",
+  "--include-partial-messages",
   "--model",
   "--permission-mode",
   "--resume",

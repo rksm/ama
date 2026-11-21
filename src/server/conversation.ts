@@ -1,7 +1,8 @@
 // The agent conversation routes behind /api/agents/<machine>/<pane>/<action>:
 //
 // - GET live: Server-Sent Events. The newest page of entries, then each new
-//   entry, the agent's view, and session changes. See LiveMessage.
+//   entry, the agent's view, session changes, and the reply that the harness
+//   writes now. See LiveMessage.
 // - GET conversation?before=<offset>: the page of entries that ends before
 //   the offset, or the newest page without it.
 // - GET entry?at=<offset>&previous=<offset>: the entries of one transcript
@@ -40,10 +41,11 @@ import {
   SUBAGENT_ID,
 } from "../conversation/read.ts";
 import type { listSubagents, Subagent } from "../conversation/subagents.ts";
+import type { ReplyPart } from "../runner/runner.ts";
 import { findMachine } from "../view/view.ts";
 import { type AgentPath, findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
-import { errorMessage, type Target } from "./machine.ts";
+import { errorMessage, type MachineClient, type Target } from "./machine.ts";
 import type { PageStreams } from "./page-streams.ts";
 import type { AgentView, Store } from "./state.ts";
 
@@ -77,6 +79,13 @@ export type LiveMessage =
       /** All the agent's labels: its own and its workspace's. */
       labels: string[];
     }
+  /**
+   * The reply that the agent's harness writes now, from its runner, while a
+   * turn runs: a part, or null when none runs or the runner's stream ended.
+   * It has no SSE ID: a reconnect starts a new stream, whose first part says
+   * how the reply is. See RUNTIME.org, "The streamed reply".
+   */
+  | { type: "reply"; reply: ReplyPart | null }
   /** Reading the transcript failed. The page shows it; the stream then ends. */
   | { type: "error"; error: string };
 
@@ -163,6 +172,7 @@ export async function handleConversationRequest(
   targets: Target[],
   reader: ConversationReader,
   pages?: PageStreams,
+  machines?: Map<string, MachineClient>,
 ): Promise<Response> {
   if (req.method !== "GET") return errorResponse(405, "use GET");
   const found = findAgent(path, store, targets);
@@ -190,7 +200,17 @@ export async function handleConversationRequest(
   if (!found) return errorResponse(404, "no such agent");
   const { target, agent } = found;
   if (path.action === "live") {
-    return liveStream(req, server, store, target, agent, reader, pages);
+    const machine = machines?.get(target.id) ?? null;
+    return liveStream(
+      req,
+      server,
+      store,
+      target,
+      agent,
+      reader,
+      pages,
+      machine,
+    );
   }
   if (path.action === "subagents") {
     try {
@@ -337,6 +357,9 @@ export async function serveTranscript(
  * as after a proxy's 502 (src/page/stream.ts), names its last event ID in
  * the address, since it cannot send the header.
  *
+ * While the agent's harness runs a turn, the stream also follows the reply
+ * that it writes, through the runner's stream, and passes each part on.
+ *
  * The stream ends when a read fails, when following ends, and when an agent
  * whose transcript the dashboard reads has no file yet: Claude, for one,
  * writes it only at the first prompt. The browser then connects again after
@@ -353,6 +376,7 @@ function liveStream(
   first: AgentView,
   reader: ConversationReader,
   pages: PageStreams | undefined,
+  machine: MachineClient | null,
 ): Response {
   // An agent can stay quiet for hours, so the connection must not time out while idle.
   server.timeout(req, 0);
@@ -395,6 +419,20 @@ function liveStream(
           ...labels,
           labels: agentLabels,
         });
+      };
+
+      /** The runner's stream of the reply, while a turn runs. */
+      let replies: { stop(): void } | null = null;
+      const followReply = (view: AgentView) => {
+        const turn = view.record.runner?.activity === "working";
+        if (turn && !replies && machine) {
+          replies = machine.stream(pane, (reply) =>
+            send({ type: "reply", reply }),
+          );
+        } else if (!turn && replies) {
+          replies.stop();
+          replies = null;
+        }
       };
 
       /** Sends the current session's newest page, unless `from` resumes it, and follows on. */
@@ -487,6 +525,7 @@ function liveStream(
         if (!updated) return;
         agent = updated;
         sendAgent(updated);
+        followReply(updated);
         if (transcriptPlace(updated) !== place) {
           session = sessionOf(updated);
           place = transcriptPlace(updated);
@@ -502,6 +541,7 @@ function liveStream(
         unlisten();
         page?.end();
         reading?.abort();
+        replies?.stop();
         try {
           controller.close();
         } catch {
@@ -516,6 +556,7 @@ function liveStream(
       };
 
       sendAgent(agent);
+      followReply(agent);
       void read(cursor);
     },
     cancel() {

@@ -892,6 +892,7 @@ test("a runner's closed agent resumes under its ID, shows its log, and forget de
       if (args[1] === "log") return "the log\n";
       return args[1] === "resume" ? JSON.stringify(record({ seq: 5 })) : "";
     },
+    stream: () => ({ stop() {} }),
     stop() {},
   };
   const { get, post, store } = setup(
@@ -1014,6 +1015,7 @@ test("an agent from before the cutover resumes as a new runner agent on its conv
         "Cannot change this thread's model provider from `openai` to `cli_proxy_api` on resume.",
       );
     },
+    stream: () => ({ stop() {} }),
     stop() {},
   };
   const { post } = setup(
@@ -1071,6 +1073,7 @@ test("an agent from before the cutover keeps its labels when the watch lists it 
       });
       return JSON.stringify(started);
     },
+    stream: () => ({ stop() {} }),
     stop() {},
   };
   const set = setup(

@@ -2,7 +2,6 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LiveError } from "./apply.ts";
 import { git } from "./code.ts";
 import { merge } from "./merge.ts";
 
@@ -39,10 +38,12 @@ test("merge puts live into main with a merge commit and pushes main, but not liv
   await commit("one");
   await commit("two");
 
-  // Only the worktree of main merges.
-  await expect(merge(repo, env)).rejects.toThrow(LiveError);
+  // The merge needs a worktree of main, and runs there from any worktree.
+  await expect(merge(repo, env)).rejects.toThrow("no worktree of this repo");
   await git(repo, ["switch", "--quiet", "main"], env);
-  const merged = await merge(repo, env);
+  const other = join(root, "other");
+  await git(repo, ["worktree", "add", "--quiet", "--detach", other], env);
+  const merged = await merge(other, env);
   expect(merged).not.toBeNull();
   const parents = await git(repo, ["log", "-1", "--format=%P", "main"], env);
   const live = (await git(repo, ["rev-parse", "live"], env)).trim();
@@ -79,4 +80,17 @@ test("merge refuses a worktree of main with changes, but not with an untracked f
     "changes that no commit holds",
   );
   await git(repo, ["checkout", "--", "base"], env);
+});
+
+test("merge skips a worktree of main whose folder is gone, also a locked one", async () => {
+  const gone = join(root, "gone-main");
+  await git(repo, ["switch", "--quiet", "--detach"], env);
+  await git(repo, ["worktree", "add", "--quiet", gone, "main"], env);
+  // Git then does not mark it as prunable.
+  await git(repo, ["worktree", "lock", gone], env);
+  await rm(gone, { recursive: true, force: true });
+  await expect(merge(repo, env)).rejects.toThrow("no worktree of this repo");
+  await git(repo, ["worktree", "unlock", gone], env);
+  await git(repo, ["worktree", "prune"], env);
+  await git(repo, ["switch", "--quiet", "main"], env);
 });

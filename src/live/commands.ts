@@ -28,8 +28,8 @@ export const USAGE = `Usage:
   ama live undo [--unit UNIT] [--url URL]
       Revert the commits of the last apply with a new commit here, and apply it.
   ama live status [--url URL]
-      The live commit, and the code that the server and each runner's logic
-      and holder run.
+      The live commit, and the code that the server, each open page, and each
+      runner's logic and holder run. A page shows its path.
   ama live eval COMPONENT FILE [--url URL]
       Import the module FILE in the server, an open page, or a runner's
       logic, call its default export with that component's live object, and
@@ -40,7 +40,7 @@ export const USAGE = `Usage:
       Each apply, undo, and evaluation, with its result.
   ama live merge
       Merge the branch live into main with a merge commit, and push main.
-      Runs in the worktree of main.
+      The merge runs in the repo's worktree of main, from any of its worktrees.
 
 --unit defaults to $AMA_UNIT, else all-my-agents.service.
 --url defaults to $AMA_URL, else ${DEFAULT_URL}.`;
@@ -178,9 +178,11 @@ async function status(
       signal: AbortSignal.timeout(2000),
     });
     const { open } = (await res.json()) as { open: OpenPage[] };
-    for (const { id, page, commit } of open) {
+    for (const { id, page, path, commit } of open) {
       // A page that runs older code reloads at its next pause.
-      say(`page/${id} ${page}  ${commit ? shown(commit) : "older code"}`);
+      say(
+        `page/${id} ${page} ${path ?? "-"}  ${commit ? shown(commit) : "older code"}`,
+      );
     }
   } catch {
     // The server does not answer, as the line above says.

@@ -81,11 +81,14 @@ test("paginated: a prompt whose image line the reader cut names that line", () =
 });
 
 test("paginated: commentary is a progress note, a final answer is final", () => {
-  expect(items(paginated, "commentary")).toMatchObject([
+  // The item's ID, which the app-server's deltas of the reply name too.
+  expect(items(paginated, "commentary")).toEqual([
     {
       kind: "reply",
       text: "I'll look for the badge styles first.",
       final: false,
+      time: expect.any(String),
+      id: "msg_a1",
     },
   ]);
   expect(items(paginated, "final")).toMatchObject([
@@ -436,6 +439,8 @@ test("legacy: prompts with images, replies, reasoning, and plans", () => {
   expect(items(legacy, "commentary")).toMatchObject([
     { kind: "reply", text: "I'll find the checkout form.", final: false },
   ]);
+  // A legacy event names no item.
+  expect(items(legacy, "commentary")[0]).not.toHaveProperty("id");
   expect(items(legacy, "final")).toMatchObject([
     { kind: "reply", final: true },
   ]);

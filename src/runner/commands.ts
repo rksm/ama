@@ -5,6 +5,7 @@
 // commands", is the spec. A record that they print has no values of the
 // profile's environment.
 
+import { once } from "node:events";
 import {
   link,
   mkdir,
@@ -14,7 +15,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { createConnection } from "node:net";
+import { createConnection, type Socket } from "node:net";
 import { basename, join, resolve } from "node:path";
 import {
   type ParseArgsConfig,
@@ -24,6 +25,7 @@ import {
 import type { Answer } from "../conversation/question.ts";
 import { type Config, readConfig } from "../server/config.ts";
 import { sshPrefix } from "../server/machine.ts";
+import { lines } from "./lines.ts";
 import {
   agentDir,
   checkName,
@@ -97,6 +99,13 @@ export const USAGE = `Usage:
 
   ama agent call ID
       Sends the request on stdin to the agent's runner, and prints its answer.
+  ama agent stream ID
+      Prints the reply that the agent's harness writes now, as JSON lines,
+      until stdin closes or the agent closes: first how the reply is, then
+      what each change adds. Each line is {"reply": null} or {"reply": {"id":
+      MESSAGE, "at": N, "text": TEXT}}, where TEXT goes in at character N of
+      the reply's text, and N is 0 for a reply that starts. After a reload of
+      the runner's logic, it starts over with how the reply is.
   ama agent prompt ID [--steer] [--image FILE]... [TEXT...]
       Sends TEXT, or stdin without TEXT. It waits in the queue for the turn's
       end, or with --steer goes into the running turn.
@@ -269,7 +278,56 @@ const AGENT_COMMANDS: Record<string, Command> = {
       throw new UsageError("the request on stdin is no JSON");
     }
     if (!isObject(request)) throw new UsageError("the request is no object");
+    // Its answer goes on line after line.
+    if (request.type === "stream") {
+      throw new UsageError("ama agent stream follows the reply");
+    }
     return printAnswer(await send(paths, oneId(positionals), request));
+  },
+
+  async stream(args, env) {
+    const { values, positionals } = parse(args, {});
+    const { paths } = sessionOf(values, env);
+    const id = oneId(positionals);
+    // Typed by a cast: TypeScript narrows a plain null to it for good.
+    let conn = null as Socket | null;
+    let stopped = false;
+    void (async () => {
+      for await (const _ of Bun.stdin.stream());
+      stopped = true;
+      conn?.destroy();
+    })();
+    // A reload of the logic ends the stream, and the next logic answers a
+    // new one. A socket that refuses ends it for good: the agent closed.
+    while (!stopped) {
+      conn = createConnection(socketFile(paths, id));
+      const open = await once(conn, "connect").then(
+        () => true,
+        (err) => {
+          const code = (err as { code?: string }).code;
+          if (code === "ECONNREFUSED" || code === "ENOENT") return false;
+          throw err;
+        },
+      );
+      if (!open) return 0;
+      // The client keeps its side open: its end would end the stream.
+      conn.write(`${JSON.stringify({ type: "stream" })}\n`);
+      let answer: RunnerAnswer | null = null;
+      try {
+        for await (const line of lines(conn)) {
+          if (answer) console.log(line);
+          else answer = firstAnswer(line);
+          if (!answer.ok) break;
+        }
+      } catch {
+        // A broken connection, as when the holder exits: connect again.
+      }
+      // An older logic has no stream.
+      if (answer?.ok === false) throw new Error(String(answer.message));
+      // Without a pause, a logic that ends each stream at once would spin.
+      await Bun.sleep(200);
+    }
+    return 0;
   },
 
   async prompt(args, env) {
@@ -1044,6 +1102,15 @@ export async function send(
   });
   if (!text) throw new Error(`the agent ${id} closed without an answer`);
   return JSON.parse(text);
+}
+
+/** The runner's answer on its first line, or a refusal when it is no JSON. */
+function firstAnswer(line: string): RunnerAnswer {
+  try {
+    return JSON.parse(line);
+  } catch {
+    return { ok: false, message: `the runner's answer is no JSON: ${line}` };
+  }
 }
 
 async function recordOf(paths: SessionPaths, id: string): Promise<AgentRecord> {

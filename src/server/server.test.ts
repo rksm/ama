@@ -112,6 +112,7 @@ function setup(waitMs = 5_000) {
     async run() {
       return "";
     },
+    stream: () => ({ stop() {} }),
     stop() {},
   };
   const machines = new Map([

@@ -132,6 +132,7 @@ import {
   showSavedTheme,
 } from "./start.ts";
 import { openStream } from "./stream.ts";
+import { nextReply, type Streamed, shownReply } from "./streamed.ts";
 import { subagentRows } from "./subagents.ts";
 
 refuseFrame();
@@ -256,6 +257,8 @@ function receive(message: LiveMessage): void {
     if (session !== undefined && message.session !== session) {
       notice("A new session started. The page shows it from here on.");
       local = null;
+      // The old session's reply would lose the entry that hides it.
+      streamedReply = null;
       // The page starts over, and so do the prompts it sent and the list of
       // subagents. Closing the list first gives the focus back.
       sent = [];
@@ -313,6 +316,13 @@ function receive(message: LiveMessage): void {
       renderTop();
       leaveWhenClosed();
     }
+    // The streamed reply belongs to the turn: after it, and after the agent
+    // went, as after a death, the transcript decides.
+    // lessismore: a turn's end that comes before the transcript line of its
+    // last message hides that reply for the moment between. Revisit when the
+    // gap shows in use.
+    if (!working()) streamedReply = null;
+    renderStreamed();
     renderHeader();
     renderTasks();
     renderPanel();
@@ -321,7 +331,10 @@ function receive(message: LiveMessage): void {
     if (local !== shown) scheduleRender();
     void markRead(pageOpened);
     pageOpened = true;
-  } else {
+  } else if (message.type === "reply") {
+    streamedReply = nextReply(streamedReply, message.reply);
+    scheduleStreamed();
+  } else if (message.type === "error") {
     readFailed = true;
     notice(`Could not read the transcript: ${message.error}`, true);
   }
@@ -801,6 +814,9 @@ function render(): void {
   runs = nextRuns;
   if (mountLater) mountEditor();
   editorHadFocus = false;
+  // In the same frame as the entries, so the entry of a streamed reply
+  // takes its place without a moment of both or neither.
+  renderStreamed();
   renderTop();
   updateSelection();
 }
@@ -1460,6 +1476,50 @@ function renderSent(): void {
       return node;
     }),
   );
+}
+
+// ---------------------------------------------------------------------------
+// The reply that the agent's harness writes now, from its runner's stream
+// (streamed.ts). It shows below the entries while a turn runs, until the
+// transcript's entry of its message arrives.
+
+/** The running reply as the stream brought it, or null. */
+let streamedReply: Streamed | null = null;
+/** The text that the streamed reply's node shows, or null for none. */
+let streamedText: string | null = null;
+
+/** Whether the agent's harness runs a turn, also while a request waits. */
+const working = () =>
+  !gone && agentMessage?.agent?.record.runner?.activity === "working";
+
+function renderStreamed(): void {
+  const text =
+    shownReply(streamedReply, working(), entries.values())?.text ?? null;
+  if (text === streamedText) return;
+  streamedText = text;
+  if (text === null) {
+    byId("streamed").replaceChildren();
+    return;
+  }
+  // As a reply entry, so that the entry takes its place without a jump. It
+  // may turn out a progress note, so it claims no "Reply" yet.
+  const node = el("article", "reply");
+  const top = head("Writing", null);
+  top.title =
+    "The agent writes this now. Its entry takes its place once the transcript holds it.";
+  node.append(top, html("markdown", markdown.reply(text)));
+  byId("streamed").replaceChildren(node);
+}
+
+// The stream sends at most ten parts a second. They render once per frame.
+let streamedQueued = false;
+function scheduleStreamed(): void {
+  if (streamedQueued) return;
+  streamedQueued = true;
+  requestAnimationFrame(() => {
+    streamedQueued = false;
+    renderStreamed();
+  });
 }
 
 // ---------------------------------------------------------------------------

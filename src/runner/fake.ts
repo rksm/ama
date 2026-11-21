@@ -31,6 +31,8 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
 
   /** The requests that wait, as the record and the events say. */
   const open = new Set(attach?.requests.map((r) => r.harnessId));
+  /** The message that the fake writes now, whose start this logic saw. */
+  let writing: string | null = null;
   let stated = () => {};
 
   function onLine(line: Record<string, unknown>, at: number) {
@@ -55,6 +57,12 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
         return onEvent({ type: "activity", activity: "working" });
       case "turn-end":
         return onEvent({ type: "turn-end" });
+      case "message-start":
+        writing = id;
+        return;
+      case "text":
+        if (id !== writing) return;
+        return onEvent({ type: "text", id, text: String(line.text) });
       case "context":
         return onEvent({
           type: "context",

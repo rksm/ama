@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createConnection, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { nextReply, type Streamed } from "../page/streamed.ts";
 import { FAKE_HARNESS } from "./fake.ts";
 import { fakeTools, type Tools } from "./fixtures/tools.ts";
 import { type HolderLink, holderHere } from "./held.ts";
@@ -23,7 +24,13 @@ import {
   type QueuedPrompt,
   readRecord,
 } from "./record.ts";
-import { type Runner, type StartParams, startRunner } from "./runner.ts";
+import {
+  type ReplyLine,
+  type Runner,
+  replyPart,
+  type StartParams,
+  startRunner,
+} from "./runner.ts";
 
 let root: string;
 let count = 0;
@@ -1084,6 +1091,146 @@ test("a switch starts Codex again on the other thread", async () => {
 });
 
 /**
+ * Opens the request stream as `ama agent stream` does, without ending its
+ * side, and keeps the lines that come.
+ */
+function openStream(agent: TestAgent) {
+  const conn = createConnection(agent.socket);
+  const lines: unknown[] = [];
+  let ended = false;
+  let text = "";
+  conn.setEncoding("utf8");
+  conn.on("connect", () =>
+    conn.write(`${JSON.stringify({ type: "stream" })}\n`),
+  );
+  conn.on("data", (chunk) => {
+    const parts = (text + chunk).split("\n");
+    text = parts.pop() ?? "";
+    for (const part of parts) lines.push(JSON.parse(part));
+  });
+  conn.on("close", () => {
+    ended = true;
+  });
+  return {
+    /** Waits for a line that fits, and takes the lines up to it. */
+    async until(fits: (line: ReplyLine) => boolean): Promise<ReplyLine[]> {
+      for (let i = 0; i < 500; i++) {
+        const at = lines.findIndex((line) => fits(line as ReplyLine));
+        if (at >= 0) return lines.splice(0, at + 1) as ReplyLine[];
+        if (ended) break;
+        await Bun.sleep(10);
+      }
+      throw new Error(`no such line came: ${JSON.stringify(lines)}`);
+    },
+    lines,
+    ended: () => ended,
+    close: () => conn.destroy(),
+  };
+}
+
+/** The reply that a stream's lines make, as the page folds them. */
+const folded = (lines: ReplyLine[]) =>
+  lines.reduce<Streamed | null>(
+    (reply, line) => nextReply(reply, line.reply),
+    null,
+  );
+
+test("replyPart gives a stream what it lacks of the reply", () => {
+  const reply = { id: "m1", text: "hello world" };
+  expect(replyPart(null, null)).toBeUndefined();
+  expect(replyPart(null, { id: "m1", length: 5 })).toBeNull();
+  expect(replyPart(reply, null)).toEqual({
+    id: "m1",
+    at: 0,
+    text: "hello world",
+  });
+  expect(replyPart(reply, { id: "m1", length: 5 })).toEqual({
+    id: "m1",
+    at: 5,
+    text: " world",
+  });
+  expect(replyPart(reply, { id: "m1", length: 11 })).toBeUndefined();
+  // Another message starts anew.
+  expect(replyPart(reply, { id: "m0", length: 3 })).toEqual({
+    id: "m1",
+    at: 0,
+    text: "hello world",
+  });
+});
+
+test("a stream follows the running reply, and ends it with the turn", async () => {
+  const { agent } = await idleAgent();
+  const stream = openStream(agent);
+  await stream.until((line) => "stream" in line);
+  // The first line says how the reply is: none runs.
+  expect(await stream.until(() => true)).toEqual([{ reply: null }]);
+  await call(agent, {
+    type: "prompt",
+    text: "say m1 400 one two three four five six seven eight; work 300",
+  });
+  // A page that opens during the reply gets what the harness wrote so far.
+  const grown = await stream.until((line) => (line.reply?.at ?? 0) > 0);
+  const late = openStream(agent);
+  const [, first] = await late.until((line) => "reply" in line);
+  expect(first?.reply).toMatchObject({ id: "m1", at: 0 });
+  // The reply grows by parts, at most one per REPLY_MS.
+  const all = [
+    ...grown,
+    ...(await stream.until(
+      (line) => line.reply?.text.endsWith("eight") ?? false,
+    )),
+  ];
+  expect(folded(all)).toEqual({
+    id: "m1",
+    text: "one two three four five six seven eight",
+  });
+  expect(all.length).toBeLessThan(8);
+  // The turn's end drops it: the transcript holds the reply now.
+  expect(await stream.until((line) => line.reply === null)).toEqual([
+    { reply: null },
+  ]);
+  expect(
+    folded([
+      first as ReplyLine,
+      ...(await late.until((l) => l.reply === null)),
+    ]),
+  ).toBeNull();
+  await until(agent, (r) => r.activity === "idle");
+  // No line goes to the record.
+  const record = await readFile(join(agent.dir, "agent.json"), "utf8");
+  expect(record).not.toContain("eight");
+  stream.close();
+  late.close();
+});
+
+test("a reply whose message ended goes to no new stream, and an open one keeps it", async () => {
+  const { agent } = await idleAgent();
+  const open = openStream(agent);
+  await open.until((line) => "reply" in line);
+  // A tool call after the reply ends its message.
+  await call(agent, { type: "prompt", text: "say m1 200 one two; work 800" });
+  await until(agent, (r) => r.activity === "working");
+  await open.until((line) => line.reply?.text.endsWith("two") ?? false);
+  for (let i = 0; i < 100; i++) {
+    const log = await readFile(join(agent.dir, "runner.log"), "utf8");
+    if (log.includes("fake: call fake-2 starts")) break;
+    await Bun.sleep(10);
+  }
+  // Its transcript line may lie beyond a new page's newest entries.
+  const late = openStream(agent);
+  const lines = await late.until((line) => "reply" in line);
+  expect(lines.at(-1)).toEqual({ reply: null });
+  await until(agent, (r) => r.activity === "idle");
+  await open.until((line) => line.reply === null);
+  // It never got the reply, only that none runs.
+  expect(late.lines.every((line) => (line as ReplyLine).reply === null)).toBe(
+    true,
+  );
+  open.close();
+  late.close();
+});
+
+/**
  * Leaves the agent to a new logic on the same holder, as the holder does
  * after a reload, and returns it with the link that it got.
  */
@@ -1158,6 +1305,35 @@ test("a reload goes on with the harness: idle, in a turn, and with a request", a
   );
   expect(done.requests).toEqual([]);
   runners.push(runner);
+});
+
+test("a reload ends the streams, and the next logic shows no reply from its middle", async () => {
+  const agent = await newAgent();
+  const holder = holderHere();
+  const first = await startRunner(
+    agent.id,
+    agent.session,
+    agent.env,
+    holder.link(),
+  );
+  await until(agent, (r) => r.activity === "idle");
+  const stream = openStream(agent);
+  await call(agent, {
+    type: "prompt",
+    text: "say m1 600 one two three four five six; work 200",
+  });
+  await stream.until((line) => (line.reply?.text.length ?? 0) > 0);
+  const { runner } = await reload(agent, first, holder);
+  runners.push(runner);
+  for (let i = 0; i < 100 && !stream.ended(); i++) await Bun.sleep(10);
+  expect(stream.ended()).toBe(true);
+  // The new logic saw no start of the message, so its deltas show nothing.
+  const next = openStream(agent);
+  const lines = await next.until((line) => "reply" in line);
+  expect(lines.at(-1)).toEqual({ reply: null });
+  await until(agent, (r) => r.turns === 1 && r.activity === "idle");
+  expect(next.lines).toEqual([]);
+  next.close();
 });
 
 test("an attach tells what needs a Restart: an older holder, another command line", async () => {

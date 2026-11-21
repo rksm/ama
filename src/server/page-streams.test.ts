@@ -33,7 +33,12 @@ test("a stream names the retry time, then the code of its page, and lists the pa
   const server = pagesServer();
   const pages = new PageStreams();
   const written: string[] = [];
-  const req = new Request("http://127.0.0.1/api/events?code=abc");
+  // As stream.ts names it: location.pathname, in the query.
+  const query = new URLSearchParams({
+    code: "abc",
+    "page-path": "/agents/storm/a%20b",
+  });
+  const req = new Request(`http://127.0.0.1/api/events?${query}`);
   const stream = pages.start("overview", req, (text) => written.push(text));
   expect(written).toEqual(["retry: 300\n\n"]);
 
@@ -51,16 +56,25 @@ test("a stream names the retry time, then the code of its page, and lists the pa
   );
   // A page that runs other code has no commit, until its reload.
   expect(listed.open).toMatchObject([
-    { page: "overview", code: "abc", commit: null },
+    {
+      page: "overview",
+      path: "/agents/storm/a%20b",
+      code: "abc",
+      commit: null,
+    },
   ]);
+  // A path that a terminal would not print as it is counts as none.
   const current = pages.start(
     "closed",
     new Request(
-      `http://127.0.0.1/api/code?code=${sha256("bytes of closed.js")}`,
+      `http://127.0.0.1/api/code?code=${sha256("bytes of closed.js")}&page-path=/a%1Bb`,
     ),
     () => {},
   );
-  expect(pages.list().open[1]?.commit).toBe(runningCode);
+  expect(pages.list().open[1]).toMatchObject({
+    path: null,
+    commit: runningCode,
+  });
 
   stream.end();
   current.end();

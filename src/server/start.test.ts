@@ -51,6 +51,7 @@ function setup(fail: (args: string[]) => string | null = () => null) {
       if (error) throw new Error(error);
       return args[1] === "log" ? "starting\nthe harness ended\n" : "{}";
     },
+    stream: () => ({ stop() {} }),
     stop() {},
   };
   let saves = 0;

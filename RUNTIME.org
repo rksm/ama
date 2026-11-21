@@ -110,6 +110,7 @@ Robert made these on 2026-11-18, in a question round. Before it, a Codex worker 
 | Cutover scope | Every feature of =HARNESS-FEATURE-MATRIX.md=, apart from the terminal view, the keys field, and Focus. |
 | Old agents | A one-time import turns Herdr's agents into closed agents with their labels and summaries. Since 2026-11-19 it runs when Robert moves from Herdr, not at the first deploy. |
 | Skills | The plan covers the rewrite of the delegation, overview, and cleanup skills. |
+| Streamed reply | 2026-11-20: the runner streams the reply that its harness writes now to the conversation page, under the harness's ID of its message, and the transcript's entry of that message takes its place. The record and the transcript stay as they are. See [[*The streamed reply]]. |
 | Delegation | 2026-11-20: one skill ~spawn~ for every harness, which the app ships and each agent gets by itself, in place of a delegation skill per harness. It takes a model and an effort, and falls back to the caller's own. |
 
 Robert confirmed these defaults, which follow from the decisions:
@@ -202,6 +203,7 @@ Each feature has an ID. A step names the features that it delivers.
 - F74 :: The HTTP API and the CLI's view commands keep their shape and their JSON names.
 - F75 :: Forget a closed agent: its folder on the machine goes, so no dashboard lists it again.
 - F76 :: The prompt search (=M-r=) finds the prompts of runner agents.
+- F77 :: The conversation page shows the reply while the harness writes it, once, until the transcript holds it. Claude Code, Codex, and Pi stream.
 
 ** The CLI
 
@@ -233,7 +235,6 @@ Each feature has an ID. A step names the features that it delivers.
 ** What comes after the cutover
 
 - macOS machines.
-- The reply's text while it streams.
 - Rate-limit status.
 - Claude's suggested next prompt.
 - Deleting old closed agents by age.
@@ -323,6 +324,7 @@ From the typings of =@anthropic-ai/claude-agent-sdk= 0.3.327 and the docs under 
   - ~rewindFiles(<prompt uuid>)~ needs ~enableFileCheckpointing~ and restores the files as they were before that prompt's turn, also from a new query. Claude keeps the versions in =<config folder>/file-history/<session ID>/=.
   - Claude Code 2.1.327 refuses a long foreground ~sleep~ in its Bash tool.
 - Found by a live check on 2026-11-18: Claude 2.1.327 lists =/config=, =/mcp=, =/model=, =/agents=, and =/color= to an SDK host. Whether they work through the runner is not checked.
+- Checked on 2026-11-20 with Claude Code 2.1.329 and the SDK 0.3.327, in a scratch config: with ~includePartialMessages~, the ~message_start~ of each ~stream_event~ names the message ID that the transcript's lines of that message name, and Claude writes a text block's line as the block ends, before its ~content_block_stop~. A sub-agent sends no ~stream_event~ at all, only its whole messages with their ~parent_tool_use_id~. The live run is =src/runner/fixtures/claude/stream.jsonl=.
 - Found by a live check on 2026-11-18: Claude resumes and forks the branch that the transcript's newest ~last-prompt~ line names, and a running Claude writes that line only with its next prompt or at its exit. ~resumeSessionAt~ looks only inside that branch. Claude writes a fork's transcript only with its first prompt.
 - Found by a live check on 2026-11-18: under the SDK, Claude writes no transcript before the first prompt, and a resume of such a conversation fails with "No conversation found". So the adapter resumes only when the transcript is there, and else starts again under the same ID.
 - Found by the adapter's live pass on 2026-11-18: Claude refuses ~resumeDropsTurn~ when a turn from a task notification followed the prompt. A rewind writes nothing into the transcript until the next prompt. A prompt typed in the terminal also carries a human origin. Without a permission mode, an agent runs in ~default~, which asks. A question with several picks works.
@@ -368,6 +370,7 @@ From the CLI's help, the schema that ~codex app-server generate-json-schema --ex
   - An idle app-server held 149 MB, and 187 to 234 MB after some turns. Of that, 25 to 79 MB were its own, and the rest is shared between app-servers.
 - Found by a live run on 2026-11-18: in the mode ~auto~, Codex asks before an MCP tool runs, through a form without fields. In ~full-access~ it declines every MCP form itself and never asks. Codex sorts a form's fields by name, and Claude keeps the server's order.
 - Found by the adapter's live pass on 2026-11-18: ~acceptWithExecpolicyAmendment~ writes a rule into =$CODEX_HOME/rules/default.rules=. ~set~ takes an unknown model, and the next turn then fails with a note. ~gpt-6-luna~ asks for a command approval only when it is told to.
+- Checked on 2026-11-20 with Codex 0.170.0, in a scratch home: the ~itemId~ of ~item/agentMessage/delta~ is the ~id~ of the paginated rollout's ~AgentMessage~ item. Codex sends the deltas to every client, without an option.
 - Found by the adapter's live runs on 2026-11-18: an async question's answer works as a steer during the turn. ~decline~ and ~acceptForSession~ work. ~item/permissions/requestApproval~ needs the feature ~request_permissions_tool~.
 - Found by the adapter's live runs on 2026-11-18: a JSON-RPC error as the answer to an approval works as a decline. The app-server exits about 10 ms after its input closes. An interrupt before that makes Codex write the turn's end into the rollout.
 - ~@openai/codex-sdk~ wraps ~codex exec~: one process per turn, without steering and without approvals. It does not fit.
@@ -401,6 +404,7 @@ From Pi 1.5.2's docs in its package (=docs/rpc.md=, =rpc-commands.md=, =json.md=
   - Without extensions and MCP, Pi answered its first request after about 0.3 s on storm.
 - Found by a live check on 2026-11-18: Pi's ~get_commands~ lists =/llama= and =/mcp= also without packages, so the completion offers them. Whether they work over RPC is not checked.
 - Found by the adapter's live runs on 2026-11-18: ~--session-id <id>~ starts a new session under that ID, and both session flags together fail. An extension that fails to load under ~-e~ ends Pi with code 1 before its first answer.
+- In E7's recording, Pi 1.5.2's ~message_start~ of an assistant message names its ~timestamp~, which its session file keeps, and each ~message_update~ with a ~text_delta~ adds the reply's text. Pi sends them to every RPC client.
 - Found by the adapter's live runs on 2026-11-18: ~followUp~ or ~steer~ on an idle Pi starts a run. ~set_model~ resets the thinking level. A command of an extension that fails gives an ~extension_error~ before the ~prompt~'s answer.
 - ~pi~ on PATH is a Nix wrapper that sets ~NPM_CONFIG_PREFIX~ and ~PI_CODING_AGENT_DIR~. Pi took 2 to 10 s to start on agent-1.
 
@@ -527,7 +531,7 @@ The runner is a mode of the same executable. So one package brings the dashboard
 - A daemon per machine that owns all harness processes. A deploy restarts it, and then every agent dies. A drain before the restart never ends while an agent waits on a question.
 - Parking idle agents. A park kills background shells and MCP state, and no measurement asks for it.
 - A log of events for replay. The record plus a fresh snapshot at each connect is enough, as with Herdr today.
-- Taking the conversation from the runner's events. The transcript files already serve every harness, rewinds, sub-agents, and closed agents.
+- Taking the conversation from the runner's events. The transcript files already serve every harness, rewinds, sub-agents, and closed agents. Only the reply that the harness writes now comes from the runner, and only until its transcript line comes ([[*The streamed reply]]).
 - A network port on the tailnet. SSH already checks who connects.
 - Locks around the record. With one writer, no lock is needed.
 - Claude's own daemon, Codex's managed daemon, and Pi's in-process SDK. See [[*Facts]].
@@ -593,6 +597,7 @@ One JSON line per connection, and one JSON line back, as Herdr's socket does tod
 | Request | Does |
 |---------+------|
 | ~get~ | Returns the record. |
+| ~stream~ | Keeps the connection, and sends the reply that the harness writes now: how it is, and then what each change adds, at most every 100 ms. See [[*The streamed reply]]. |
 | ~prompt~ | Sends text, images, and files. The mode ~queue~ waits for the turn's end, and ~steer~ goes into the running turn. An idle agent starts a turn either way. |
 | ~dequeue~ | Takes a prompt out of the queue. |
 | ~interrupt~ | Empties the queue first and returns its prompts, then ends the turn. So the turn's end cannot send a prompt that was just stopped. |
@@ -615,7 +620,7 @@ Rules for all of them:
 
 ** The harness adapters
 
-An adapter starts one harness process and speaks its protocol. All adapters offer the same calls to the runner: start (new, on a conversation, or as a fork), prompt, steer, interrupt, answer, set, rewind, stop. All report the same events: activity, conversation, a new request, a request that went away, the tool call that runs, a turn's end, the context, and the exit with its code or signal. The three harnesses and the fake harness of the tests share this one interface.
+An adapter starts one harness process and speaks its protocol. All adapters offer the same calls to the runner: start (new, on a conversation, or as a fork), prompt, steer, interrupt, answer, set, rewind, stop. All report the same events: activity, conversation, a new request, a request that went away, the tool call that runs, the text of the reply that the harness writes, a turn's end, the context, and the exit with its code or signal. The three harnesses and the fake harness of the tests share this one interface.
 
 A switch stops the harness process and starts a new one on the other conversation, for every harness. So no adapter needs a call of its own for it.
 
@@ -628,6 +633,8 @@ An adapter turns each thing that its harness asks into a ~PendingQuestion~, so t
 - Anything else gets declined, with a note in the record.
 
 An adapter also turns a command or a skill at the start of a prompt into what its protocol takes.
+
+An adapter reports the reply's text only for a message of the agent's own whose start it saw, under the harness's ID of that message, which the transcript line names too. So a logic that attaches in the middle of a message shows nothing of it.
 
 *** Claude
 
@@ -648,11 +655,13 @@ An adapter also turns a command or a skill at the start of a prompt into what it
 - A rewind to the first prompt starts a new conversation, since the first prompt has no parent to resume at.
 - "Deny with a reason" is a deny with ~interrupt~ and then the reason as the next prompt. A deny's message is not used for it, since Claude ignores an instruction there.
 - A command goes in as the prompt's text. The SDK runs the commands that work without the terminal.
+- ~includePartialMessages~ makes Claude send the reply's text as ~stream_event~ messages: a ~message_start~ names the message's ID, and each ~text_delta~ adds to it. The option is the flag ~--include-partial-messages~ on Claude's command line, so a Claude that an older logic started streams nothing until its next start. A new logic does not count the flag when it compares how Claude would start, so such an agent shows no "needs Restart".
 
 *** Codex
 
 - The runner starts ~codex app-server~ with the profile's arguments, turns the experimental API on, and holds one thread. It resumes a thread with ~excludeTurns~, since the page reads the rollout itself.
 - ~turn/start~ carries the model and the effort of each turn. ~turn/steer~ steers, and ~turn/interrupt~ stops.
+- ~item/agentMessage/delta~ gives the reply's text, under the item's ID. Only a paginated rollout names the item, so a thread from before 0.147 streams nothing, and neither does an async question, which shows as its question.
 - The start reports the model and the effort that the thread's start answers, so a new agent shows them before its first prompt. Codex knows no context before its first turn.
 - The server's requests become requests in the record: the approvals with their decisions, ~requestUserInput~, and MCP forms. A request ends with ~serverRequest/resolved~, and the adapter then answers ~request_gone~ itself.
 - Two kinds of request come from items, not from the server's requests. An async question comes from an ~agentMessage~ item with ~delivery: "async"~. Its answer goes in as a prompt, and it ends with its answer or with the next prompt that is no answer, as =src/conversation/question.ts= has it today. A plan approval comes from a ~plan~ item at a turn's end. "Yes" sends "Implement the plan." in the mode ~default~, and a text answer goes in as a prompt in plan mode.
@@ -668,6 +677,7 @@ An adapter also turns a command or a skill at the start of a prompt into what it
 - ~agent_settled~ ends a turn, not ~agent_end~.
 - ~extension_ui_request~ with ~select~, ~confirm~, ~input~, or ~editor~ makes a request, with the time it ends when the dialog has a timeout. Pi does not say when a dialog goes away, so the runner drops the request when its time has passed, when the run settles, and when the ~prompt~ that ran its extension command answers.
 - ~prompt~ with ~steer~ steers. An interrupt calls ~clear_queue~ and then ~abort~. ~set_model~ and ~set_thinking_level~ change the settings. ~get_session_stats~ gives the context.
+- ~message_update~ with a ~text_delta~ gives the reply's text. Its ID is the ~timestamp~ that ~message_start~ names, which the session file keeps.
 - Pi has no permission modes, so its agents have none.
 - The package brings a small Pi extension of its own, which the runner loads with ~-e~. Its command rewinds with ~navigateTree~ and a label, in the same session file.
 - A fork starts Pi with ~--fork <path>~, which writes the whole session into a new file. The RPC ~fork~ needs an entry and drops that prompt.
@@ -686,6 +696,7 @@ A stand-in program for the tests. It speaks a few JSON lines: it takes a prompt,
 | ~ama agent start~ | Writes the start parameters, starts the runner's unit, waits for the first state, and prints the record. The caller can name the agent's ID, so a start that is tried again finds the agent and starts no second one. Takes the profile, folder, name, workspace, parent, model, effort, permission mode, and a conversation to continue or to fork. |
 | ~ama agent watch~ | Prints a snapshot of the open agents and the workspaces, and then a line for each change. It ends when its input closes. With ~--once~ it prints the snapshot only, and ~ama agent list~ is that. |
 | ~ama agent call <id>~ | Sends one request from stdin to the runner and prints the answer. |
+| ~ama agent stream <id>~ | Prints the lines of the runner's ~stream~, until its input closes or the agent closes. After a reload of the logic, it connects again. |
 | ~ama agent prompt~, ~stop~, ~answer~, ~close~ | Short forms of ~call~ for people and skills. |
 | ~ama agent wait <id>~ | Waits until the agent is idle with an empty queue, waits on a request, or closes. |
 | ~ama agent read <id>~ | Prints the newest replies from the transcript, through =src/conversation/=. |
@@ -715,6 +726,19 @@ The commands of today's CLI stay: ~ama agents~, ~ama refresh~, ~ama closed~, and
 - Profiles :: every reader of a harness's files takes the agent's config folder: the transcript lookup, the asks of =programs.ts=, the resume list, the prompt search, the edit's copy, the closed list's transcript check, and the resume command for a terminal.
 
 New server code that replaces a file of keys and screens goes into its own new file. The old file stays until the cutover deletes it. A file that calls Herdr in a few places changes in place.
+
+** The streamed reply
+
+The runner keeps the text of the message that its harness writes now, under the harness's own ID of that message, and streams it to each open conversation page while a turn runs. The transcript's parsers give each reply entry the same ID, and the page shows the streamed text only while no loaded reply entry has that ID. So the transcript stays the one source of the conversation, and the streamed text only fills the time until its line comes.
+
+- The ID :: Claude's message ID, a paginated Codex rollout's item ID, and for Pi the ~timestamp~ of the message, in ms. The parsers of =src/conversation/= name it in ~Entry~'s reply as ~id~.
+- The runner :: the logic keeps one reply in memory: the message's ID and its text so far, up to 1,000,000 characters. A text event of another message starts it anew. The reply goes when the activity leaves ~working~, as at a turn's end, a stop, or a failure, and when the conversation changes. A tool call that starts after it ends its message: the reply is done then, and a stream that starts later does not get it, since its transcript line may lie beyond the newest entries that a page loads. The record never holds the reply, and a new logic starts without it.
+- The request ~stream~ :: its answer ~{"ok": true, "stream": true}~ comes first, and the connection stays. Then a line ~{"reply": null}~ or ~{"reply": {"id", "at", "text"}}~ says how the reply is, and each change sends what the stream lacks of it, at most every 100 ms: ~text~ goes in at character ~at~ of the reply's text, and ~at~ 0 starts a reply. A reload and a close end each stream, also one whose client does not answer. A client that ends its side ends its stream, and so does a client that leaves 8 MB unread.
+- ~ama agent stream~ :: prints these lines without the answer. When the logic ends its stream or the connection breaks, it connects again after 200 ms, and the holder's socket keeps the connection until the next logic answers. A refused or missing socket ends it: the agent closed. An older logic refuses the request with ~unknown_request~, and the command fails.
+- The server :: each live stream of a conversation page runs ~ama agent stream~ through the machine client, here or over SSH, while the record's activity is ~working~, and passes each part on as a message ~reply~ without an SSE ID. So two pages and two dashboards each have a stream of their own, an idle agent costs nothing, and a reconnect or a restart of the server gets how the reply is from a new stream. When the stream ends by itself, the page gets ~null~.
+- The page :: =src/page/streamed.ts= folds the parts. The page shows the reply below the entries while the activity is ~working~, and drops it when the activity leaves ~working~. It hides the reply once a loaded reply entry names its ID, in the render that adds that entry. So the reply shows once at every moment, and the entry takes its place at the same height.
+- What streams nothing :: a Claude that an older logic started, a Codex thread from before 0.147, a Codex async question, a sub-agent's text, a message whose start the logic did not see, and every closed agent. Their text comes with the transcript line, as before.
+- Known limits :: when a turn's end reaches the page before the transcript line of its last message, the reply disappears for that moment. The watch looks twice a second, so the line wins in most cases. When a page's stream ends by itself during a turn, it starts again only after the agent stopped working. A lost SSH connection also ends the transcript's follower, so the page connects again and gets a new stream then. Claude's partial messages add a line per delta to the holder's buffer while no logic runs: a later change of the holder could drop ~stream_event~ lines there, since a new logic shows no reply from the middle of a message anyway.
 
 ** Status and unread
 
@@ -781,7 +805,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 
 This project began from the branch ~runtime~ of ~herdr-dashboard~, at that branch's commit 36439c4, with its whole history. ~herdr-dashboard~ stays Robert's dashboard for Herdr and keeps getting features. Until 2026-11-19, Robert took some of them over by cherry-pick. The last commit of ~herdr-dashboard~'s ~main~ that this project took or left out on purpose is fda2d8a. The cherry-picks ended then (=LIVE.org=, L0.1), so a later feature of ~herdr-dashboard~ gets ported by hand, into this project's own code.
 
-* Steps [63/74]
+* Steps [64/74]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -1465,7 +1489,7 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 - [X] A new agent shows its model, its effort, and its context before its first prompt.
 - [X] An agent in ama can delegate. The delegation skills drive Herdr, which an ama agent is not in. Robert asked on 2026-11-20 for one skill ~spawn~ that every agent gets. =src/runner/skills.ts= writes it into each agent's folder, as a plugin. Claude takes the folder as a plugin (~ama:spawn~, with ~/spawn~ as its alias), Codex as an extra root of skills (~skills/extraRoots/set~, ~ama:spawn~), and Pi with ~--skill~ (~skill:spawn~). A real agent of each harness named the skill in a scratch session. The prompt box's completion does not list it yet, since the server asks a program of its own for the commands. A review by an Opus worker, which the skill itself started, found nothing blocking, one medium point, and eight low ones, and all nine are fixed: a meta agent's worker took the meta agent's profile and so its label, a worker's profile came by its name from =config.yaml= and not from the caller's record, and the skill's description let an agent spawn workers that nobody asked for. A Claude or Pi agent from before needs a Restart to get it, and a Codex agent gets it at its next reload.
 
-** Phase 8: after the cutover [0/4]
+** Phase 8: after the cutover [1/4]
 
 *** TODO S8.1 macOS [0/3]
 - Needs: S7.9
@@ -1476,12 +1500,13 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 - [ ] A socket path within the 104 characters that macOS allows.
 - [ ] Deploy both Macs, by hand, after Robert confirms.
 
-*** TODO S8.2 The reply while it streams [0/2]
+*** DONE S8.2 The reply while it streams [2/2]
 - Needs: S7.9
-- Who:
-- Result:
-- [ ] The adapters pass on the text of the running reply.
-- [ ] The conversation page shows it until the transcript holds the reply.
+- Who: Claude (Opus 5.5), 2026-11-20, in the worktree =all-my-agents.streaming=, on Robert's request before S7.9.
+- Result: Claude Code 2.1.329, Codex 0.170.0, and Pi 1.5.2 stream. The parsers name each reply's message, the adapters report the text of a message whose start they saw, the logic keeps it in memory and answers the request ~stream~, and the page shows the reply until an entry of the same message arrives ([[*The streamed reply]]). Claude agents that started before need a Restart to stream, since the option is a flag of Claude's command line.
+- Features: F77
+- [X] The adapters pass on the text of the running reply.
+- [X] The conversation page shows it until the transcript holds the reply.
 
 *** TODO S8.3 Rate limits and suggested prompts [0/2]
 - Needs: S7.9
@@ -1530,6 +1555,7 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 
 * Log
 
+- [2026-11-20 Fri] :: The conversation page shows the reply while the harness writes it, and the transcript's entry takes its place (S8.2, F77). Claude agents that started before need a Restart to stream.
 - [2026-11-20 Fri] :: Robert kept the "Show sub-agents" switch as the gate, over a label filter in its place. While it shows the sub-agents, each carries the label ~worker~, and ~ama agent start --standalone~ starts an agent of its own that runs as its caller does (F22).
 - [2026-11-20 Fri] :: An app's skill cannot replace a user's skill of the same name: with both, Claude Code 2.1.329 and Codex 0.170.0 list both (Claude drops the plugin skill's short alias), and Pi 1.5.2 keeps the user's and drops the app's. Checked without a prompt, with scratch configs. So ~ama skill NAME~ prints a skill's text, and the user's skill passes on to it.
 - [2026-11-20 Fri] :: Every agent gets a skill ~spawn~ for delegation, in any harness (F83). An agent that starts another passes on its profile, its folder, and for its own harness its model and effort.

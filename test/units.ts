@@ -281,6 +281,56 @@ test("a logic that dies comes back to the harness: idle, in a turn, and with a r
   );
 }, 30_000);
 
+test("ama agent stream goes on across a reload, without the reply from before, and ends with the agent", async () => {
+  const agent = await start();
+  const child = Bun.spawn(
+    [process.execPath, MAIN, "agent", "stream", agent.id],
+    {
+      env,
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  const lines: { reply: { id: string; at: number; text: string } | null }[] =
+    [];
+  void (async () => {
+    let text = "";
+    for await (const chunk of child.stdout.pipeThrough(
+      new TextDecoderStream(),
+    )) {
+      const parts = (text + chunk).split("\n");
+      text = parts.pop() ?? "";
+      for (const part of parts) lines.push(JSON.parse(part));
+    }
+  })();
+  const seen = async (fits: (line: (typeof lines)[number]) => boolean) => {
+    for (let i = 0; i < 500 && !lines.some(fits); i++) await Bun.sleep(20);
+    expect(lines.some(fits)).toBe(true);
+  };
+  await seen(() => true);
+  await ama([
+    "agent",
+    "prompt",
+    agent.id,
+    "say m1 3000 one two three four five six seven eight nine ten; work 1000",
+  ]);
+  await seen((line) => (line.reply?.text ?? "").includes("two"));
+  const before = lines.length;
+  const logic = (await recordOf(agent.id))?.run?.pid;
+  expect((await ama(["agent", "reload", agent.id])).json()).toEqual({
+    ok: true,
+  });
+  await until(agent.id, (r) => r.run?.pid !== logic);
+  // The next logic answers the stream again, and saw no start of m1.
+  await seen((line) => lines.indexOf(line) >= before && line.reply === null);
+  expect((await ama(["agent", "wait", agent.id])).json().turns).toBe(1);
+  expect(lines.slice(before).every((line) => line.reply === null)).toBe(true);
+  // A close ends the agent's socket, and so the stream.
+  await ama(["agent", "close", agent.id]);
+  expect(await child.exited).toBe(0);
+}, 30_000);
+
 test("ama live eval runner/ID runs a module in the agent's logic", async () => {
   const agent = await start();
   const file = join(root, "probe.ts");

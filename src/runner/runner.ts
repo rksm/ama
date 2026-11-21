@@ -87,6 +87,21 @@ const EVAL_MS = 60_000;
 /** How many notes the record keeps. */
 const MAX_NOTES = 50;
 
+/** How often a stream gets the running reply's new text, at most. */
+const REPLY_MS = 100;
+
+/**
+ * The most characters of a running reply that the runner keeps. A longer
+ * reply grows no more on the page until its transcript line comes.
+ */
+const MAX_REPLY = 1_000_000;
+
+/**
+ * The most bytes that a stream's client may leave unread. A client that
+ * reads slower loses its stream, so that it cannot grow the logic's memory.
+ */
+const MAX_UNREAD = 8_000_000;
+
 /**
  * How long the runner waits for the harness to stop or to end a turn, so that
  * a harness that hangs cannot hold the requests behind it, a close too.
@@ -112,6 +127,37 @@ export interface StartParams {
   permissionMode: string | null;
   /** A conversation to continue or to fork, or null for a new one. */
   from: { conversation: Conversation; fork: boolean } | null;
+}
+
+/**
+ * A line of the request `stream` after its answer: the reply that the harness
+ * writes now, or null while it writes none. `text` goes in at `at` of the
+ * reply's text, so a part with `at` 0 starts the reply, and each later part
+ * of the same `id` adds to it. The first line after the answer always comes,
+ * and starts the reply or says that none runs.
+ */
+export interface ReplyLine {
+  reply: ReplyPart | null;
+}
+export interface ReplyPart {
+  /** The harness's ID of the message, which its transcript line names too. */
+  id: string;
+  at: number;
+  text: string;
+}
+
+/**
+ * What a stream that has `had` of the reply needs, now that the reply is
+ * `now`: a part, null when the reply went, or undefined when it has all.
+ */
+export function replyPart(
+  now: { id: string; text: string } | null,
+  had: { id: string; length: number } | null,
+): ReplyPart | null | undefined {
+  if (now === null) return had === null ? undefined : null;
+  if (had?.id !== now.id) return { id: now.id, at: 0, text: now.text };
+  if (had.length === now.text.length) return undefined;
+  return { id: now.id, at: had.length, text: now.text.slice(had.length) };
 }
 
 export interface Runner {
@@ -243,6 +289,17 @@ export async function startRunner(
   let generation = 0;
   /** The tool calls that run, oldest first. */
   const calls: ToolCall[] = [];
+  /**
+   * The reply that the harness writes now, which the request stream sends
+   * to the conversation pages. Only here: the transcript records the reply,
+   * and a new logic starts without it. `done` once a tool call started
+   * after it, which ends its message.
+   */
+  let reply: { id: string; text: string; done: boolean } | null = null;
+  /** The connections of the request stream, each with what it has of the reply. */
+  const streams = new Map<Socket, { id: string; length: number } | null>();
+  /** The next send of the reply to the streams, or null. */
+  let replyTimer: ReturnType<typeof setTimeout> | null = null;
   let closing: Promise<Closed> | null = null;
   /** A reload: the logic answers no more, and ends once its work is saved. */
   let reloading: Promise<void> | null = null;
@@ -308,7 +365,10 @@ export async function startRunner(
       conn.removeAllListeners("data");
       inOrder(() => answerLine(text.slice(0, end)))
         .catch((err) => refuse("failed", message(err)))
-        .then((a) => conn.end(`${JSON.stringify(a)}\n`));
+        .then((a) => {
+          if (a.ok && a.stream === true) follow(conn, a);
+          else conn.end(`${JSON.stringify(a)}\n`);
+        });
     });
   });
   let finished: (closed: Closed) => void = () => {};
@@ -337,9 +397,72 @@ export async function startRunner(
     record.seq += 1;
   }
 
+  /**
+   * Keeps the connection of a stream, and sends it the answer and the reply
+   * as it is. A reply whose message ended goes to no new stream: the
+   * transcript holds it, also where its line lies beyond the newest entries
+   * that a page loads. Such a stream counts as having it. A stream ends when
+   * the logic leaves, when its client ends its side, and when its client
+   * reads too slowly.
+   */
+  function follow(conn: Socket, answer: Answer): void {
+    // Its client connects again, and the next logic answers.
+    if (closing || reloading) {
+      conn.destroy();
+      return;
+    }
+    conn.write(`${JSON.stringify(answer)}\n`);
+    // A client that ended its side while the request waited for its turn,
+    // as `ama agent call` does, gets only the answer.
+    if (conn.readableEnded || conn.destroyed) {
+      conn.end();
+      return;
+    }
+    conn.on("end", () => conn.end());
+    conn.on("close", () => streams.delete(conn));
+    sendReply(conn, replyPart(reply?.done ? null : reply, null) ?? null);
+  }
+
+  /** Sends a stream a part of the reply, and notes that it has all of it. */
+  function sendReply(conn: Socket, part: ReplyPart | null): void {
+    if (conn.writableLength > MAX_UNREAD) {
+      conn.destroy();
+      return;
+    }
+    const line: ReplyLine = { reply: part };
+    conn.write(`${JSON.stringify(line)}\n`);
+    streams.set(conn, reply && { id: reply.id, length: reply.text.length });
+  }
+
+  /** Sends each stream what it lacks of the reply, at most every REPLY_MS. */
+  function replyChanged(): void {
+    if (streams.size === 0 || replyTimer !== null) return;
+    replyTimer = setTimeout(() => {
+      replyTimer = null;
+      for (const [conn, had] of streams) {
+        const part = replyPart(reply, had);
+        if (part !== undefined) sendReply(conn, part);
+      }
+    }, REPLY_MS);
+  }
+
+  /** Ends each stream, also one whose client does not answer. */
+  function endStreams(): void {
+    for (const conn of streams.keys()) conn.destroy();
+    streams.clear();
+  }
+
   function onEvent(event: AdapterEvent) {
     if (closing || detached) return;
     switch (event.type) {
+      case "text":
+        if (record.activity !== "working") return;
+        if (reply?.id !== event.id) {
+          reply = { id: event.id, text: "", done: false };
+        }
+        reply.text += event.text.slice(0, MAX_REPLY - reply.text.length);
+        replyChanged();
+        return;
       case "activity":
         setActivity(event.activity);
         break;
@@ -374,6 +497,8 @@ export async function startRunner(
       }
       case "call-start":
         calls.push(event.call);
+        // The reply's message ended before the call (follow).
+        if (reply) reply.done = true;
         return;
       case "call-end": {
         const i = calls.findIndex((c) => c.harnessId === event.harnessId);
@@ -411,6 +536,14 @@ export async function startRunner(
             : `the harness ended by the signal ${event.signal}`,
         );
         return;
+    }
+    // A reply belongs to the turn that runs, in its conversation.
+    if (
+      reply &&
+      (record.activity !== "working" || event.type === "conversation")
+    ) {
+      reply = null;
+      replyChanged();
     }
     void saveAndLog();
     pump();
@@ -615,7 +748,9 @@ export async function startRunner(
       await saveAndLog();
       log(`closed by ${by}: ${reason}`);
       // Done once the requests in flight, this close's too, have their
-      // answers. A connection that sent no request yet gets none.
+      // answers. A connection that sent no request yet gets none, and a
+      // stream ends.
+      endStreams();
       server.close(() => {
         link.done();
         finished(closed);
@@ -639,6 +774,8 @@ export async function startRunner(
       const answered = new Promise<void>((resolve) =>
         server.close(() => resolve()),
       );
+      // Its client connects again, and the next logic answers.
+      endStreams();
       // A connection that it took may still bring its request, which the
       // next logic would not see.
       for (let i = 0; i < 20 && idle.size > 0; i++) await Bun.sleep(50);
@@ -718,6 +855,8 @@ export async function startRunner(
   // One handler per request. RUNTIME.org, "The runner's requests".
   const REQUESTS: Record<string, Handler> = {
     get: { fields: [], run: async () => ok({ record: shareable(record) }) },
+    // The connection stays, with a ReplyLine for each change (follow).
+    stream: { fields: [], run: async () => ok({ stream: true }) },
     prompt: {
       fields: ["text", "mode", "images"],
       run: async (r) => {
@@ -994,7 +1133,7 @@ export async function startRunner(
     if (unknown !== undefined) {
       return refuse("unknown_request", `${type} takes no field ${unknown}`);
     }
-    if (type === "get") return handler.run(request);
+    if (type === "get" || type === "stream") return handler.run(request);
     // Every other request changes something, so it runs once per ID. An
     // eval runs again, and keeps no answer, which could hold a key.
     const { id, at } = request;

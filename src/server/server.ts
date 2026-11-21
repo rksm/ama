@@ -433,6 +433,7 @@ export function serve(options: ServeOptions): Server<undefined> {
               targets,
               conversations,
               pages,
+              machines,
             )
           : runner(req, server, req.params.action)),
       "/api/agents/:machine/:pane/subagents/:id/:action": (req, server) =>
