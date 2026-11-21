@@ -420,7 +420,10 @@ test("a change to the stylesheet alone shows without a reload", async () => {
   await restart(() =>
     writeFileSync(
       style,
-      readFileSync(style, "utf8").replace("--bg: #f7f7f5;", "--bg: #123456;"),
+      readFileSync(style, "utf8").replace(
+        "--bg: light-dark(#f7f8fa, #1f2329);",
+        "--bg: #123456;",
+      ),
     ),
   );
   await until(

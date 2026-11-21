@@ -405,8 +405,9 @@ test("rename-tab names the browser tab on each page of the tab, and an empty nam
   await type("Reviews");
   await press("RET");
   expect(await title()).toBe("Reviews");
-  await js("location.reload()");
-  await until(`!!document.querySelector("#rows tr[data-key]")`);
+  // The old page's rows do not count: the new page shows its own title until its script runs.
+  await js("window.old = true; location.reload()");
+  await until(`!window.old && !!document.querySelector("#rows tr[data-key]")`);
   expect(await title()).toBe("Reviews");
   // The conversation page sets its own title after it loads.
   await press("n");

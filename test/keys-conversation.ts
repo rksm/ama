@@ -1923,10 +1923,11 @@ test("e opens the selected prompt in the block editor, the prompt box's own edit
   const shortText = await js<string>(`${editor}.value`);
   await js(`(() => {
     const field = ${editor};
-    field.value = "line\\n".repeat(10);
+    field.value = "line\\n".repeat(6);
     field.dispatchEvent(new Event("input", { bubbles: true }));
   })()`);
-  // Taller than OverType's default of 100 px. The headless window is short.
+  // Taller than OverType's default of 100 px, at 25 px a line. The headless
+  // window is short.
   await until(`${editor}.clientHeight > 150`);
   expect(await fits()).toBe(true);
   await js(`(() => {
