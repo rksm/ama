@@ -3,7 +3,8 @@
 // it runs. It gets a git worktree of config.yaml's meta-repo at the head of
 // the branch live, the profile meta, and its instructions: the section
 // "Changing the running app" of the repo's AGENTS.md, which every harness
-// reads in the worktree.
+// reads in the worktree, and the app's skill live, which that section has it
+// read through `ama skill live`.
 //
 // The worktree goes next to the repo, as <repo>.meta-<id>, on a new branch
 // meta-<id>, by the agent's ID. Every meta agent starts in the workspace

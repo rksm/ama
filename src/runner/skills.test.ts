@@ -2,8 +2,9 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { USAGE as LIVE_USAGE } from "../live/commands.ts";
 import { USAGE } from "./commands.ts";
-import { pluginDir, skillsDir, writeSkills } from "./skills.ts";
+import { pluginDir, SKILLS, skillsDir, writeSkills } from "./skills.ts";
 
 let dir: string;
 
@@ -53,6 +54,23 @@ test("the skill names only commands and options that ama has", async () => {
   }
 });
 
+test("the skill live names only commands that ama live has", () => {
+  const commands = new Set(
+    [...(SKILLS.live ?? "").matchAll(/ama live ([a-z]+)/g)].map((m) => m[1]),
+  );
+  expect([...commands].sort()).toEqual([
+    "apply",
+    "eval",
+    "log",
+    "merge",
+    "status",
+    "undo",
+  ]);
+  for (const command of commands) {
+    expect(LIVE_USAGE).toMatch(new RegExp(`^  ama live ${command}\\b`, "m"));
+  }
+});
+
 test("ama skill prints a skill's text, and names the skills for another name", async () => {
   const main = new URL("../main.ts", import.meta.url).pathname;
   const run = async (...args: string[]) => {
@@ -73,6 +91,12 @@ test("ama skill prints a skill's text, and names the skills for another name", a
     "utf8",
   );
   expect(await run("spawn")).toEqual({ out: written, err: "", code: 0 });
+  // Only ama skill prints live: the plugin holds spawn alone.
+  expect(await run("live")).toEqual({
+    out: SKILLS.live ?? "",
+    err: "",
+    code: 0,
+  });
   const other = await run("no-such-skill");
   expect(other.code).toBe(2);
   expect(other.out).toBe("");

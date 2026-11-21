@@ -1,8 +1,9 @@
-// The app's own skills, which every agent of a runner gets, in any harness:
-// `spawn` says how an agent starts another one. The logic writes them into
-// the agent's folder at each start and attach, so that they describe the
+// The app's own skills. Every agent of a runner gets `spawn`, in any
+// harness, which says how an agent starts another one. The logic writes it
+// into the agent's folder at each start and attach, so that it describes the
 // commands of the code that runs, and the path stays the same for the
-// harness's life. Each adapter names the folder to its harness: Claude Code
+// harness's life. `live` says how a meta agent changes the running app, and
+// only `ama skill live` prints it. Each adapter names the folder to its harness: Claude Code
 // takes it as a plugin, Codex as an extra root of skills, and Pi as a skill
 // on its command line.
 //
@@ -13,10 +14,11 @@
 
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import live from "./skills/live/SKILL.md" with { type: "text" };
 import spawn from "./skills/spawn/SKILL.md" with { type: "text" };
 
 /** The app's skills by name, each as its SKILL.md. `ama skill NAME` prints one. */
-export const SKILLS: Record<string, string> = { spawn };
+export const SKILLS: Record<string, string> = { spawn, live };
 
 /** The plugin's name, which Claude Code and Codex put before a skill's: ama:spawn. */
 const PLUGIN = "ama";
@@ -26,12 +28,9 @@ const FILES: Record<string, string> = {
     name: PLUGIN,
     description: "The skills of all-my-agents, for the agents that it runs.",
   })}\n`,
-  ...Object.fromEntries(
-    Object.entries(SKILLS).map(([name, text]) => [
-      `skills/${name}/SKILL.md`,
-      text,
-    ]),
-  ),
+  // Every agent gets spawn. Only a meta agent needs live, and the repo's
+  // AGENTS.md has it read `ama skill live`.
+  "skills/spawn/SKILL.md": spawn,
 };
 
 /** The plugin with the app's skills in the agent's folder. */
