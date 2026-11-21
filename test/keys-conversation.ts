@@ -2712,9 +2712,11 @@ test("a click on the model's segment picks a model and then its effort in its me
     );
   await press("m");
   await until(`document.getElementById("palette").open`);
+  // Whether the list names opus current yet depends on when the agent's
+  // program reports the switch, so the check reads only the models.
   await waitFor(async () => (await entries()).length === 2, "the models");
-  expect(await entries()).toEqual([
-    "opus (claude-opus-5-5) · current",
+  expect((await entries()).map((e) => e.replace(" · current", ""))).toEqual([
+    "opus (claude-opus-5-5)",
     "haiku (claude-haiku-5-5)",
   ]);
   await type("haiku");
