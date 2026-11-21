@@ -195,6 +195,278 @@ kbd {
   padding: 0 0.4ch;
   white-space: nowrap;
 }
+/* ---------------------------------------------------------------------------
+   The chrome of docs/ui-redesign.org: the mode line and its segments, the
+   chip line and its chips, and the menus of menu.ts. */
+
+/*
+ * The mode line: one band, of segments. A segment is a button or a link that
+ * opens or toggles what it names. Its zones sit side by side and look apart:
+ * a plain .zone is loud, a .zone.quiet is not, and a .spacer pushes the
+ * zones after it to the right. A .mode-line.heading is a small one on a
+ * raised surface, such as a workspace's heading.
+ */
+.mode-line {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  --dim: var(--ml-dim);
+  background: var(--ml);
+  color: var(--ml-text);
+  font-weight: 500;
+}
+.mode-line .zone {
+  display: flex;
+  min-width: 0;
+}
+.mode-line .zone.quiet {
+  font-weight: 400;
+}
+.mode-line .spacer {
+  flex: 1;
+}
+.segment {
+  display: flex;
+  align-items: center;
+  gap: 0.8ch;
+  height: 36px;
+  padding: 0 1.4ch;
+  white-space: nowrap;
+  font: inherit;
+  color: inherit;
+  text-decoration: none;
+  background: none;
+  border: 0;
+}
+:is(button, a).segment {
+  cursor: pointer;
+}
+.mode-line :is(.segment, .zone) + :is(.segment, .zone) {
+  border-left: 1px solid var(--ml-sep);
+}
+.mode-line :is(button, a).segment:hover {
+  background: var(--ml-hover);
+}
+/* A toggle that is on, or a segment whose menu is open. */
+.mode-line .segment:is([aria-pressed="true"], [aria-expanded="true"]) {
+  background: var(--ml-press);
+  box-shadow: inset 0 -2px 0 var(--ml-text);
+}
+/* A toggle that is off reads quieter. */
+.mode-line .segment[aria-pressed="false"] {
+  color: var(--ml-dim);
+  font-weight: 400;
+}
+.mode-line kbd {
+  color: var(--ml-dim);
+  border-color: var(--ml-sep);
+}
+/* The name in a mode line, such as the agent's, in the face of names. */
+.mode-line .title {
+  font: 700 15px / 1 var(--names);
+}
+.mode-line.heading {
+  --dim: var(--dim-raised);
+  background: var(--hdr);
+  color: var(--text);
+  font-weight: 400;
+  border-block: 1px solid var(--hdr-sep);
+}
+.mode-line.heading .segment {
+  height: 32px;
+}
+.mode-line.heading :is(.segment, .zone) + :is(.segment, .zone) {
+  border-left-color: var(--hdr-sep);
+}
+.mode-line.heading :is(button, a).segment:hover {
+  background: var(--sel);
+}
+.mode-line.heading .title {
+  font: 600 16px / 1 var(--names);
+}
+/* The mark of a segment or chip that opens a menu. */
+.drop {
+  font-size: 11px;
+  line-height: 1;
+  color: var(--dim);
+}
+/* A status's square, in the status's color (.s-*): filled while the status
+   is in the filter, hollow while it is out. */
+.square {
+  display: inline-block;
+  flex: none;
+  width: 0.8em;
+  height: 0.8em;
+  background: currentColor;
+}
+.square.off {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+}
+
+/*
+ * The chip line: the filter as words, and the page's commands. A
+ * .filter-chip holds one button, or two: the word with its value and ▾,
+ * which opens the word's menu, and × (.remove), which removes it. The
+ * .filter-chip.add, "+ filter", has a dashed edge.
+ */
+.chip-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 1ch;
+  min-height: 40px;
+  padding: 6px 2ch;
+  --dim: var(--dim-raised);
+  background: var(--hdr);
+  border-bottom: 1px solid var(--hdr-sep);
+}
+.filter-chip {
+  display: inline-flex;
+  align-items: stretch;
+  height: 26px;
+  white-space: nowrap;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+}
+.filter-chip > button {
+  display: flex;
+  align-items: center;
+  gap: 0.7ch;
+  padding: 0 1ch;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: 2px;
+  cursor: pointer;
+}
+.filter-chip > button:is(:hover, [aria-expanded="true"]) {
+  background: var(--sel);
+}
+.filter-chip .word,
+.filter-chip .remove {
+  color: var(--dim);
+}
+.filter-chip .remove {
+  border-left: 1px solid var(--edge);
+  border-radius: 0;
+}
+.filter-chip.add {
+  color: var(--dim);
+  border-style: dashed;
+}
+/* The text field after the chips, for a filter word or a search. */
+.chip-line .filter-text {
+  flex: 1;
+  min-width: 14ch;
+  height: 26px;
+  padding: 0 0.5ch;
+  color: var(--text);
+  background: none;
+  border: 0;
+  outline: 0;
+}
+.chip-line .filter-text::placeholder {
+  color: var(--dim);
+}
+
+/*
+ * A menu (menu.ts), under its anchor. menu.ts sets --menu-top and
+ * --menu-left. A long list scrolls inside it. The check marks' column shows
+ * only in a menu with toggles.
+ */
+.menu {
+  position: absolute;
+  inset: auto;
+  top: var(--menu-top, 0);
+  left: var(--menu-left, 0);
+  min-width: 24ch;
+  max-width: min(60ch, 100vw);
+  max-height: min(60vh, 32rem);
+  margin: 0;
+  padding: 4px 0;
+  overflow-y: auto;
+  --dim: var(--dim-raised);
+  color: var(--text);
+  background: var(--menu);
+  border: 1px solid var(--ml-sep);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.3);
+  font: 400 14px / 21px var(--mono);
+}
+/* Not on .menu itself: that would beat the browser's rule that hides a closed popover. */
+.menu:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+.menu-note {
+  max-width: 40ch;
+  margin: 0 0 4px;
+  padding: 2px 2ch 6px;
+  font-size: 13px;
+  color: var(--dim);
+  border-bottom: 1px solid var(--rule);
+}
+.menu-item {
+  display: flex;
+  align-items: baseline;
+  gap: 1ch;
+  width: 100%;
+  padding: 3px 2ch;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.menu-item:is(:hover, :focus) {
+  background: var(--sel);
+  outline: 0;
+}
+.menu-item:focus-visible {
+  box-shadow: inset 3px 0 var(--focus);
+}
+.menu-item:disabled {
+  color: var(--dim);
+  background: none;
+  cursor: default;
+}
+.menu-item .label {
+  flex: 1;
+}
+.menu-item .check {
+  display: none;
+  width: 1.5ch;
+}
+.menu.toggles .menu-item .check {
+  display: inline-block;
+}
+/* On a phone, a menu is a bottom sheet of at most half the screen, with rows a finger can hit. */
+@media (max-width: 480px) {
+  .menu {
+    position: fixed;
+    inset: auto 0 0;
+    max-width: none;
+    max-height: 50vh;
+    padding-bottom: env(safe-area-inset-bottom);
+    border: 0;
+    border-top: 2px solid var(--ml-sep);
+    box-shadow: none;
+  }
+  .menu-note {
+    max-width: none;
+  }
+  .menu-item {
+    align-items: center;
+    min-height: 44px;
+  }
+  .menu-item kbd {
+    display: none;
+  }
+}
+
 .banner {
   border: 1px solid var(--blocked);
   background: color-mix(in srgb, var(--blocked) 12%, var(--bg));
@@ -564,52 +836,6 @@ button.badge {
 button.badge:hover {
   background: var(--sel);
 }
-/* Above the table. main.ts sets top and left. */
-.status-menu {
-  position: absolute;
-  inset: auto;
-  margin: 0;
-  padding: 6px;
-  color: var(--text);
-  background: var(--menu);
-  border: 1px solid var(--edge);
-  border-radius: 3px;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.3);
-}
-/* Not on .status-menu itself: that would beat the browser's rule that hides a closed popover. */
-.status-menu:popover-open {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-}
-.status-menu .badge {
-  padding: 3px 10px;
-}
-/* Not a status: an outline in the color of the unread tag, or, in the blocked color, for Stop of a working agent. */
-.status-menu .mark-unread,
-.status-menu .stop-turn {
-  color: var(--text);
-  background: transparent;
-  box-shadow: inset 0 0 0 1px currentColor;
-}
-.status-menu .stop-turn {
-  color: var(--blocked);
-}
-.status-menu .stop-turn[hidden] {
-  display: none;
-}
-.status-menu .mark-unread:disabled {
-  color: var(--dim);
-  cursor: default;
-  outline: none;
-}
-@media (pointer: coarse) {
-  .status-menu .badge {
-    min-height: 44px;
-  }
-}
-
 .tag {
   display: inline-block;
   font: 400 13px / 1.4 var(--mono);

@@ -1897,6 +1897,13 @@ export function bindKeys(keys: KeyConfig, paletteKeys: KeyConfig): void {
   bindPaletteKeys(paletteKeys);
 }
 
+/** The first key of the page's command `name`, with config.yaml's keys, as a menu shows it. */
+export function keyOf(name: string): string | undefined {
+  return table
+    .flatMap((section) => section.commands)
+    .find((c) => c.name === name)?.keys[0];
+}
+
 /**
  * Starts the page's keys with the table's keys, until bindKeys. Call it
  * once, before the page's first render. The page takes a key only where its

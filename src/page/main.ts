@@ -85,6 +85,7 @@ import {
   bindKeys,
   cancel,
   echo,
+  keyOf,
   moveSelection,
   openLinks,
   type Run,
@@ -98,6 +99,7 @@ import {
 } from "./keyboard.ts";
 import { type KeyConfig, type KeySection, move, OVERVIEW } from "./keys.ts";
 import { editLabels, removeLabel, renameLabel } from "./labels.ts";
+import { closeMenu, type MenuItem, menuOpen, showMenu } from "./menu.ts";
 import { moves } from "./motion.ts";
 import { openActions, openPalette, type PaletteEntry } from "./palette.ts";
 import { restored, savedPart, saveOnReload } from "./reload.ts";
@@ -476,10 +478,10 @@ function rowHtml(row: Row, group: string): string {
       row.date === null
         ? ""
         : `<span title="${esc(when(row.date))}">${shortAge(row.date)}</span>`;
-    return `<tr class="${classes} compact${isUnread(row.agent) ? " unread" : ""}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}><td colspan="${columnCount()}"><div class="line"><button type="button" class="dot s-${row.status}" title="${label}. Set the status by hand, until the next summary." aria-label="${label}" popovertarget="status-menu" data-act="status" ${ids}></button>${workLink(conversationUrl(row), `<span class="who">${esc(name)}</span><span class="what">${work}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${ago}</span></div></td></tr>`;
+    return `<tr class="${classes} compact${isUnread(row.agent) ? " unread" : ""}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}><td colspan="${columnCount()}"><div class="line"><button type="button" class="dot s-${row.status}" title="${label}. Set the status by hand, until the next summary." aria-label="${label}" aria-haspopup="menu" data-act="status" ${ids}></button>${workLink(conversationUrl(row), `<span class="who">${esc(name)}</span><span class="what">${work}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${ago}</span></div></td></tr>`;
   }
   return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}>
-    <td data-label="Status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" popovertarget="status-menu" data-act="status" ${ids}>${STATUS[row.status].label}</button>${herdrTag(row.agent)}${modeTag}${row.agent.manualStatus && !row.agent.silenced ? setByHand("The next summary replaces it") : ""}${cleaning}${progressMark(progress)}${labels}</td>
+    <td data-label="Status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" aria-haspopup="menu" data-act="status" ${ids}>${STATUS[row.status].label}</button>${herdrTag(row.agent)}${modeTag}${row.agent.manualStatus && !row.agent.silenced ? setByHand("The next summary replaces it") : ""}${cleaning}${progressMark(progress)}${labels}</td>
     ${byWorkspace ? "" : `<td data-label="Workspace">${esc(row.workspaceLabel)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}${tab}${folder}</td>`}
     <td data-label="Pane" class="pane">${byWorkspace ? tab : ""}${copyButton("copy-pane", id, "Copy pane ID", record.id, `<code>${esc(record.id)}</code>`)} ${sessionRef}${record.name ? `<span class="name">${esc(record.name)}</span>` : ""}${byWorkspace ? folder : ""}</td>
     <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}</td>
@@ -761,7 +763,7 @@ function render(animate = false): void {
     const selector = `[data-act="${CSS.escape(focused.act)}"][data-id="${CSS.escape(focused.id)}"]`;
     byId("rows").querySelector<HTMLElement>(selector)?.focus();
   }
-  placeStatusMenu();
+  showStatusMenu();
   updateSelection();
   shownGroups = table.groups;
   listedRows = table.rows;
@@ -1140,7 +1142,7 @@ byId("rows").addEventListener("click", (e) => {
   if (action === "silence") {
     return setStatus(agentUrl(machine, pane, "status"), "silenced");
   }
-  if (action === "status") return aimStatusMenu(machine, pane);
+  if (action === "status") return toggleStatusMenu(machine, pane);
   if (action === "restart") {
     const agent = targets.get(machine)?.agents.get(pane);
     return agent && restartAgent(machine, agent);
@@ -1171,9 +1173,8 @@ byId("fold-all").addEventListener("click", foldAll);
 byId("new-workspace").addEventListener("click", () => askNewWorkspace());
 
 // ---------------------------------------------------------------------------
-// Setting a status by hand. A click on a row's status badge opens a menu of
-// the statuses the AI gives, and Silenced. The badge is the menu's
-// popovertarget, so the browser opens and closes the menu. The menu lives
+// Setting a status by hand. A click on a row's status badge opens a menu
+// (menu.ts) of the statuses the AI gives, and Silence. The menu lives
 // outside the table, like the panel, so a live update does not close it;
 // each render moves it under its agent's new badge. The keys S y, S i, S d,
 // and S s set a status without the menu, also for a whole workspace. The
@@ -1182,66 +1183,61 @@ byId("new-workspace").addEventListener("click", () => askNewWorkspace());
 // unread. While the agent works, its last entry, and C-c C-k, stop
 // its turn in the agent panel.
 
-const statusMenu = byId("status-menu");
-const statusEntries = MANUAL_STATUSES.map(
-  (s) =>
-    `<button type="button" class="badge s-${s}" data-status="${s}">${STATUS[s].label}</button>`,
-).join("");
-statusMenu.innerHTML = `${statusEntries}<button type="button" class="badge mark-unread" data-unread title="Only an idle agent can be marked unread">Mark unread</button><button type="button" class="badge stop-turn" data-stop title="Stop the agent's turn">Stop</button>`;
-const unreadEntry = statusMenu.querySelector(
-  "[data-unread]",
-) as HTMLButtonElement;
-const stopEntry = statusMenu.querySelector("[data-stop]") as HTMLButtonElement;
 /** The agent whose status the open menu sets. */
 let statusFor: { machine: string; pane: string } | null = null;
 
-/**
- * Runs on a badge click, before the browser toggles the menu. A click while
- * the menu is open only closes it, as with a select.
- */
-function aimStatusMenu(machine: string, pane: string): void {
-  if (statusMenu.matches(":popover-open")) return;
-  statusFor = { machine, pane };
-  placeStatusMenu();
-}
-
-/** Puts the open menu under its agent's badge, or closes it when the badge is gone. */
-function placeStatusMenu(): void {
-  if (!statusFor) return;
-  const id = `${statusFor.machine}/${statusFor.pane}`;
-  const badge = byId("rows").querySelector(
-    `[data-act="status"][data-id="${CSS.escape(id)}"]`,
-  );
-  if (!badge) {
-    statusMenu.hidePopover();
+/** Opens the status menu of an agent, or closes it when it is open on that agent. */
+function toggleStatusMenu(machine: string, pane: string): void {
+  const open = statusFor?.machine === machine && statusFor.pane === pane;
+  if (open && menuOpen()) {
+    closeMenu();
     return;
   }
-  const agent = targets.get(statusFor.machine)?.agents.get(statusFor.pane);
-  unreadEntry.disabled = !agent || !canMarkUnread(agent);
-  stopEntry.hidden = agent?.record.status !== "working";
-  const rect = badge.getBoundingClientRect();
-  statusMenu.style.top = `${rect.bottom + scrollY + 4}px`;
-  statusMenu.style.left = `${rect.left + scrollX}px`;
+  statusFor = { machine, pane };
+  showStatusMenu();
 }
 
-statusMenu.addEventListener("toggle", (e) => {
-  if ((e as ToggleEvent).newState === "closed") statusFor = null;
-  // A render puts the focus on a new badge, so keyboard users start in the menu.
-  else statusMenu.querySelector("button")?.focus();
-});
-
-statusMenu.addEventListener("click", (e) => {
-  const button = (e.target as Element).closest<HTMLElement>("button");
-  if (!button || !statusFor) return;
+/** Shows the status menu under its agent's badge, or closes it when the badge is gone. */
+function showStatusMenu(): void {
+  if (!statusFor) return;
   const { machine, pane } = statusFor;
-  statusMenu.hidePopover();
-  if (button.dataset.unread !== undefined) return markUnread(machine, pane);
-  if (button.dataset.stop !== undefined) return stopAgent(machine, pane);
-  setStatus(
-    agentUrl(machine, pane, "status"),
-    button.dataset.status as ManualStatus | "silenced",
+  const badge = byId("rows").querySelector<HTMLElement>(
+    `[data-act="status"][data-id="${CSS.escape(`${machine}/${pane}`)}"]`,
   );
-});
+  if (!badge) {
+    closeMenu(false);
+    return;
+  }
+  const agent = targets.get(machine)?.agents.get(pane);
+  const url = agentUrl(machine, pane, "status");
+  const items: MenuItem[] = MANUAL_STATUSES.map((status) => ({
+    label: status === "silenced" ? "Silence" : STATUS[status].label,
+    key: keyOf(`status-${status}`),
+    className: status === "silenced" ? undefined : `s-${status}`,
+    run: () => setStatus(url, status),
+  }));
+  items.push({
+    label: "Mark unread",
+    key: keyOf("mark-unread"),
+    disabled: !agent || !canMarkUnread(agent),
+    title: "Only an idle agent can be marked unread",
+    run: () => markUnread(machine, pane),
+  });
+  if (agent?.record.status === "working")
+    items.push({
+      label: "Stop",
+      key: keyOf("stop"),
+      className: "s-blocked",
+      title: "Stop the agent's turn",
+      run: () => stopAgent(machine, pane),
+    });
+  showMenu(badge, items, {
+    note: "A status set by hand lasts until the next summary, and ends a silence.",
+    onClose: () => {
+      statusFor = null;
+    },
+  });
+}
 
 /**
  * Stops an agent's turn in the agent panel, which shows how the stop goes

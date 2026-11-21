@@ -803,20 +803,19 @@ test("a click selects its row, and the selection survives a live update", async 
 });
 
 test("while an agent works, its status menu offers Stop, and C-c C-k stops it in the panel", async () => {
-  const STOP_ENTRY = "#status-menu [data-stop]";
+  const hasStop = () =>
+    js<boolean>(
+      `[...document.querySelectorAll(".menu .menu-item")].some((b) => b.textContent.startsWith("Stop"))`,
+    );
   const openMenu = async (id: string) => {
     await js(
       `document.querySelector('${rowOf(id)} [data-act="status"]').click()`,
     );
-    await until(
-      `document.getElementById("status-menu").matches(":popover-open")`,
-    );
+    await until(`document.querySelector(".menu").matches(":popover-open")`);
   };
   await openMenu(pane.idle);
-  expect(
-    await js<boolean>(`document.querySelector('${STOP_ENTRY}').hidden`),
-  ).toBe(true);
-  await js(`document.getElementById("status-menu").hidePopover()`);
+  expect(await hasStop()).toBe(false);
+  await press("C-g");
 
   // The agent to stop gets a workspace of its own, which closes at the
   // end, since the other checks count four agents.
@@ -828,10 +827,8 @@ test("while an agent works, its status menu offers Stop, and C-c C-k stops it in
     await session.reportAgent(pi, "pi", "working");
     await until(`!!document.querySelector('${rowOf(pi)} .s-working')`);
     await openMenu(pi);
-    expect(
-      await js<boolean>(`document.querySelector('${STOP_ENTRY}').hidden`),
-    ).toBe(false);
-    await js(`document.getElementById("status-menu").hidePopover()`);
+    expect(await hasStop()).toBe(true);
+    await press("C-g");
 
     // The click on its badge selected the row.
     expect(await selected()).toEqual([agentKey(pi)]);
@@ -862,6 +859,59 @@ test("while an agent works, its status menu offers Stop, and C-c C-k stops it in
     await session.ama(["agent", "close", pi]);
   }
   await until(`!document.querySelector('${rowOf(pi)}')`);
+});
+
+test("a status menu moves with C-n, C-p, and the arrows, RET picks, and C-g and a click outside close it", async () => {
+  const badge = `${rowOf(pane.closable)} [data-act="status"]`;
+  const open = `document.querySelector(".menu").matches(":popover-open")`;
+  const active = () =>
+    js<string>(
+      `document.activeElement.closest(".menu-item")?.querySelector(".label").textContent ?? ""`,
+    );
+  const click = () => js(`document.querySelector('${badge}').click()`);
+  await click();
+  await until(open);
+  expect(
+    await js<string>(`document.querySelector('${badge}').ariaExpanded`),
+  ).toBe("true");
+  expect(await active()).toBe("Needs you");
+  await press("C-n");
+  await press("<down>");
+  expect(await active()).toBe("Done");
+  await press("C-p");
+  expect(await active()).toBe("In progress");
+  await press("<up>");
+  expect(await active()).toBe("Needs you");
+  // C-g closes it and gives the focus back to the badge.
+  await press("C-g");
+  await until(`!${open}`);
+  expect(await js<boolean>(`document.activeElement.matches('${badge}')`)).toBe(
+    true,
+  );
+  // A second click on the badge closes it, and so does a click outside.
+  await click();
+  await until(open);
+  await click();
+  await until(`!${open}`);
+  await click();
+  await until(open);
+  for (const type of ["mousePressed", "mouseReleased"])
+    await cdp("Input.dispatchMouseEvent", {
+      type,
+      x: 4,
+      y: 4,
+      button: "left",
+      clickCount: 1,
+    });
+  await until(`!${open}`);
+  // RET picks the item with the focus.
+  await click();
+  await until(open);
+  await press("C-n");
+  await press("C-n");
+  await press("RET");
+  await until(`!${open}`);
+  await until(`!!document.querySelector('${rowOf(pane.closable)} .s-done')`);
 });
 
 test("a send whose answer got lost goes again under its ID only while the box keeps its text", async () => {

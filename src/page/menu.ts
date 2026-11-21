@@ -1,0 +1,220 @@
+// The menu that a segment or a chip with ▾ opens under itself
+// (docs/ui-redesign.org, "Menus"). It lists choices, each with its key at
+// the right where it has one, and a check mark for a toggle. It closes on a
+// pick, on ESC or C-g, and on a click outside, and gives the focus back to
+// its anchor. ↓ and C-n, ↑ and C-p, and TAB and S-TAB move in it, and RET
+// picks. A long list scrolls inside the menu, and on a phone the menu is a
+// bottom sheet (style.css).
+//
+// One menu shows at a time. It is a manual popover: the page's keys stay off
+// while a popover is open (keyboard.ts), and the menu does its own light
+// dismiss, so that a click on its anchor can close it instead of opening it
+// again. The anchor's aria-expanded says whether its menu is open. The page
+// owns what a menu shows: it calls showMenu again after a render, with the
+// anchor's new element and the items as they are now.
+
+import { keyName } from "./keys.ts";
+
+export interface MenuItem {
+  label: string;
+  /** The key of the command that the item runs, as the help names it. */
+  key?: string;
+  /** Whether a toggle is on. Only a toggle has it. */
+  checked?: boolean;
+  disabled?: boolean;
+  /** Says more, as the item's title. */
+  title?: string;
+  /** The item's classes, such as a status's color. */
+  className?: string;
+  run: () => void;
+}
+
+/** How far a key moves the focus in the menu, or undefined for another key. */
+export function menuStep(key: string | undefined): 1 | -1 | undefined {
+  if (key === "↓" || key === "C-n" || key === "TAB") return 1;
+  if (key === "↑" || key === "C-p" || key === "S-TAB") return -1;
+  return undefined;
+}
+
+/**
+ * The index of the next item that is not disabled, `step` away from `from`,
+ * around the ends. With no such item, it stays at `from`. From -1, which
+ * is no item, it starts at the first item or at the last one.
+ */
+export function nextItem(
+  disabled: readonly boolean[],
+  from: number,
+  step: 1 | -1,
+): number {
+  const n = disabled.length;
+  // Before the first item, or after the last one going up.
+  const base = from < 0 && step < 0 ? n : from;
+  for (let i = 1; i <= n; i++) {
+    const at = (((base + step * i) % n) + n) % n;
+    if (!disabled[at]) return at;
+  }
+  return from;
+}
+
+let element: HTMLElement | undefined;
+let anchor: HTMLElement | null = null;
+let shown: readonly MenuItem[] = [];
+let closed: (() => void) | undefined;
+
+const buttons = (): HTMLButtonElement[] =>
+  element ? [...element.querySelectorAll<HTMLButtonElement>(".menu-item")] : [];
+
+/** The menu's element, made at its first use, so that a test can import the module. */
+function menu(): HTMLElement {
+  if (element) return element;
+  const made = document.createElement("div");
+  made.className = "menu";
+  made.popover = "manual";
+  made.setAttribute("role", "menu");
+  made.addEventListener("click", (e) => {
+    const button = (e.target as Element).closest(".menu-item");
+    const item = shown[buttons().indexOf(button as HTMLButtonElement)];
+    if (!item || item.disabled) return;
+    closeMenu();
+    item.run();
+  });
+  made.addEventListener("keydown", (e) => {
+    const key = keyName(e, false);
+    const step = menuStep(key);
+    if (step) {
+      const all = buttons();
+      const at = all.indexOf(document.activeElement as HTMLButtonElement);
+      all[
+        nextItem(
+          all.map((b) => b.disabled),
+          at,
+          step,
+        )
+      ]?.focus();
+    } else if (key === "ESC" || key === "C-g") closeMenu();
+    // RET clicks the item that has the focus, as on any button.
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  // A press outside the menu and its anchor closes it. The anchor's own
+  // click decides, so that it can close the menu.
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      const target = e.target as Node;
+      if (!menuOpen() || made.contains(target) || anchor?.contains(target))
+        return;
+      closeMenu(false);
+    },
+    true,
+  );
+  document.body.append(made);
+  element = made;
+  return made;
+}
+
+/** Whether the menu shows. */
+export const menuOpen = (): boolean =>
+  element?.matches(":popover-open") ?? false;
+
+/** The element that the open menu hangs from, or null. */
+export const menuAnchor = (): HTMLElement | null =>
+  menuOpen() ? anchor : null;
+
+/**
+ * Shows `items` in the menu under `at`, with a `note` above them. When the
+ * menu shows already, it takes the new items and moves under `at`, and the
+ * focus stays on the same place in the list. Else the first item that is not
+ * disabled takes the focus. `onClose` runs when the menu closes.
+ */
+export function showMenu(
+  at: HTMLElement,
+  items: readonly MenuItem[],
+  options: { note?: string; onClose?: () => void } = {},
+): void {
+  const box = menu();
+  const open = menuOpen();
+  const focused = buttons().indexOf(
+    document.activeElement as HTMLButtonElement,
+  );
+  anchor?.setAttribute("aria-expanded", "false");
+  anchor = at;
+  anchor.setAttribute("aria-expanded", "true");
+  shown = items;
+  closed = options.onClose;
+  const note = options.note
+    ? [
+        Object.assign(document.createElement("p"), {
+          className: "menu-note",
+          textContent: options.note,
+        }),
+      ]
+    : [];
+  box.classList.toggle(
+    "toggles",
+    items.some((i) => i.checked !== undefined),
+  );
+  box.replaceChildren(...note, ...items.map(itemButton));
+  if (!open) box.showPopover();
+  place(box, at);
+  const all = buttons();
+  const disabled = all.map((b) => b.disabled);
+  if (!open) all[nextItem(disabled, -1, 1)]?.focus();
+  else if (focused >= 0)
+    all[
+      disabled[focused] === false ? focused : nextItem(disabled, focused, 1)
+    ]?.focus();
+}
+
+function itemButton(item: MenuItem): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = `menu-item ${item.className ?? ""}`.trim();
+  button.disabled = item.disabled ?? false;
+  if (item.title) button.title = item.title;
+  if (item.checked === undefined) button.setAttribute("role", "menuitem");
+  else {
+    button.setAttribute("role", "menuitemcheckbox");
+    button.setAttribute("aria-checked", String(item.checked));
+  }
+  const check = document.createElement("span");
+  check.className = "check";
+  check.textContent = item.checked ? "✓" : "";
+  const label = document.createElement("span");
+  label.className = "label";
+  label.textContent = item.label;
+  button.append(check, label);
+  if (item.key) {
+    const key = document.createElement("kbd");
+    key.textContent = item.key;
+    button.append(key);
+  }
+  return button;
+}
+
+/** Puts the menu under its anchor, within the window's width. */
+function place(box: HTMLElement, at: HTMLElement): void {
+  const rect = at.getBoundingClientRect();
+  const left = Math.max(
+    0,
+    Math.min(rect.left, document.documentElement.clientWidth - box.offsetWidth),
+  );
+  box.style.setProperty("--menu-top", `${rect.bottom + scrollY}px`);
+  box.style.setProperty("--menu-left", `${left + scrollX}px`);
+}
+
+/**
+ * Closes the menu. With `refocus`, as after a pick or a key, the focus goes
+ * back to the anchor; a click outside leaves it where the click puts it.
+ */
+export function closeMenu(refocus = true): void {
+  if (!element || !menuOpen()) return;
+  element.hidePopover();
+  const done = closed;
+  closed = undefined;
+  anchor?.setAttribute("aria-expanded", "false");
+  if (refocus && anchor?.isConnected) anchor.focus();
+  anchor = null;
+  done?.();
+}
