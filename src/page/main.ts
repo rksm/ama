@@ -2304,17 +2304,17 @@ const RUN: Run<typeof OVERVIEW> = {
     if (selectedItem()?.header) foldGroup();
     else withAgent((r) => openPanel(r.target.id, r.agent.record.id));
   },
-  refresh: (force) => {
+  refresh: (forced) => {
     const agent = selectedAgent();
     const workspace = selectedWorkspaceHeader();
     if (agent) {
       const pane_id = agent.agent.record.id;
-      refresh({ scope: "agent", machine: agent.target.id, pane_id }, force);
+      refresh({ scope: "agent", machine: agent.target.id, pane_id }, forced);
     } else if (workspace) {
       const workspace_id = workspace.agent.record.workspaceId;
       refresh(
         { scope: "workspace", machine: workspace.target.id, workspace_id },
-        force,
+        forced,
       );
     } else if (selectedItem())
       echo("Only agents and workspace headers refresh");
@@ -2419,11 +2419,12 @@ const RUN: Run<typeof OVERVIEW> = {
   },
   "reset-filters": () => {
     view = { ...view, ...DEFAULT_FILTERS };
+    added.clear();
     byId<HTMLInputElement>("q").value = "";
     render();
   },
 
-  "refresh-all": (force) => refreshShown(force),
+  "refresh-all": (forced) => refreshShown(forced),
   "show-all": () => showPreset("all"),
   "show-open": () => showPreset("open"),
   "show-turn": () => showPreset("turn"),

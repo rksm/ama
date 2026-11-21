@@ -339,11 +339,9 @@ async function loadOlder(): Promise<number> {
 // ---------------------------------------------------------------------------
 // Phase L2: the server's restart
 
-const DOWN_BANNER = "The dashboard server is unreachable";
-const downBanner = () =>
-  js<boolean>(
-    `document.body.textContent.includes(${JSON.stringify(DOWN_BANNER)})`,
-  );
+/** Whether the overview's mode line says "reconnecting…". */
+const DOWN = `document.querySelector("#mode-line .down")?.textContent === "reconnecting…"`;
+const isDown = () => js<boolean>(DOWN);
 
 test("the overview stays across a restart behind a proxy that answers 502, and says the server is down only after 3 s", async () => {
   await load(`${origin}/`);
@@ -355,18 +353,16 @@ test("the overview stays across a restart behind a proxy that answers 502, and s
   // Chrome closes the stream at the first 502. The page opens a new one.
   await stopServer();
   await Bun.sleep(1_000);
-  expect(await downBanner()).toBe(false);
+  expect(await isDown()).toBe(false);
   await startServer();
   await untilPageOpen("overview");
-  expect(await downBanner()).toBe(false);
+  expect(await isDown()).toBe(false);
 
   await stopServer();
   await Bun.sleep(3_500);
-  expect(await downBanner()).toBe(true);
+  expect(await isDown()).toBe(true);
   await startServer();
-  await until(
-    `!document.body.textContent.includes(${JSON.stringify(DOWN_BANNER)})`,
-  );
+  await until(`!(${DOWN})`);
   await untilPageOpen("overview");
   expect(await js<boolean>("window.alive === true")).toBe(true);
   expect(seen.filter((s) => s.startsWith("page "))).toEqual([]);
