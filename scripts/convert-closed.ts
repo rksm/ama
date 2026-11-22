@@ -16,7 +16,8 @@
 // use by a running dashboard.
 //
 // An entry keeps its closed time, last activity, name, summary, status, and
-// labels: the closed list keeps the entry, whose time is the record's. The
+// labels: the closed list keeps the entry, whose time is the record's. A
+// name that is only Herdr's tab number gives way to the terminal title. The
 // summary, the status, and the labels also go into summaries.json under the
 // agent's key, as for any closed agent of a runner, so a Resume keeps them.
 // A record that exists wins: an entry whose ID or conversation a record of
@@ -173,6 +174,22 @@ function workspaceOf(machine: Machine, e: ClosedEntry, cwd: string) {
   };
 }
 
+/**
+ * The agent's name: its tab label, or its terminal title when Herdr's tab
+ * had only a number and the title names more than the program or the folder.
+ */
+function nameOf(e: ClosedEntry): string {
+  const title = (e.record.title ?? "")
+    .replace(/^[\p{So}\p{Sm}\u2800-\u28ff\s]+/u, "")
+    .trim();
+  const generic =
+    title === "" ||
+    title === "Claude Code" ||
+    title.startsWith("π - ") ||
+    /^[\w.-]+:[~/]/.test(title);
+  return /^\d+$/.test(e.tabLabel) && !generic ? title : e.tabLabel;
+}
+
 const converted: { entry: ClosedEntry; record: AgentRecord; new: boolean }[] =
   [];
 for (const e of newest.values()) {
@@ -222,7 +239,7 @@ for (const e of newest.values()) {
       env: profile.env,
     },
     cwd,
-    name: e.tabLabel,
+    name: nameOf(e),
     workspace,
     parent: null,
     createdAt: e.closedAt,
@@ -267,7 +284,8 @@ const after = entries
   .filter((e) => !gone.has(e.id))
   .map((e) => {
     const c = byEntry.get(e.id);
-    return c ? { ...e, record: agentOf(c.record) } : e;
+    // The page shows the record's name, as the tab label too.
+    return c ? { ...e, tabLabel: c.record.name, record: agentOf(c.record) } : e;
   });
 
 // The saved state under each agent's key, unless the key has some already.
@@ -294,6 +312,14 @@ for (const { entry, record } of converted) {
 }
 
 const report = {
+  names: {
+    fromTitle: converted.filter((c) => c.record.name !== c.entry.tabLabel)
+      .length,
+  },
+  closedBy: {
+    request: converted.filter((c) => c.record.closed?.by === "request").length,
+    exit: converted.filter((c) => c.record.closed?.by === "exit").length,
+  },
   before: {
     entries: entries.length,
     runner: entries.length - old.length,
