@@ -562,9 +562,9 @@ function groupHtml(
   const machine = workspace
     ? ` <span class="machine">${esc(workspace.target.label)}</span>`
     : "";
-  const toggle = `<button type="button" class="segment group-toggle" data-act="toggle" data-id="${esc(key)}" aria-expanded="${open}" title="Fold or unfold. Alt-click: all groups."><span class="fold-mark" aria-hidden="true">${open ? "▼" : "▶"}</span><span class="title">${esc(name)}</span>${machine}</button>`;
+  const toggle = `<button type="button" class="segment group-toggle" data-act="toggle" data-id="${esc(key)}" aria-expanded="${open}" title="Fold or unfold. Alt-click: all groups."><span class="fold-mark" aria-hidden="true">${open ? "▼" : "▶"}</span><span class="title clip" title="${esc(name)}">${esc(name)}</span>${machine}</button>`;
   const labels = workspace?.workspaceLabels.length
-    ? `<span class="segment">${labelTags(workspace.workspaceLabels)}</span>`
+    ? `<span class="segment"><span class="clip" title="${esc(`:${workspace.workspaceLabels.join(":")}:`)}">${labelTags(workspace.workspaceLabels)}</span></span>`
     : "";
   const last =
     date === null

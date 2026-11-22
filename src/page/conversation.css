@@ -43,18 +43,14 @@ main {
 .mode-line .segment[hidden] {
   display: none;
 }
-/* The zone of the agent's state and its facts takes the rest of the line, and its spacer pushes the folder to the right. */
+/* The zone of the agent's state and its facts takes the rest of the line,
+   and its spacer pushes the folder to the right. Where the line has too
+   little room left for the facts, they take a line of their own. */
 .mode-line .facts {
-  flex: 1;
+  flex: 1 1 auto;
 }
 .mode-line h1 {
   margin: 0;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.mode-line .name {
-  min-width: 0;
 }
 .mode-line .workspace {
   font-family: var(--prose);
@@ -88,14 +84,6 @@ main {
   display: block;
   height: 100%;
   background: var(--ml-text);
-}
-.mode-line .folder {
-  min-width: 0;
-}
-.mode-line .folder .path {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .mode-line .connection {
   color: var(--needs);

@@ -270,6 +270,17 @@ kbd {
   color: var(--ml-dim);
   border-color: var(--ml-sep);
 }
+/* A long part of a segment, such as a name, a model, or a folder, shortens
+   with an ellipsis, and its segment shrinks for it, so that no mode line
+   is wider than the page. Its title shows it in full. */
+.mode-line .segment:has(> .clip) {
+  min-width: 0;
+}
+.mode-line .clip {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 /* The name in a mode line, such as the agent's, in Ama Sans semibold. */
 .mode-line .title {
   font: 600 15px / 1 var(--prose);
@@ -1851,11 +1862,6 @@ button.more[aria-expanded="true"] {
 .heading .group-toggle {
   gap: 1ch;
   padding-left: 2ch;
-  min-width: 0;
-}
-.heading .group-toggle .title {
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .heading .fold-mark {
   width: 14px;

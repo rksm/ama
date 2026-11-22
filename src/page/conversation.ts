@@ -570,11 +570,13 @@ function renderHeader(): void {
       .filter((part) => part)
       .join(" · "),
   );
-  byId("workspace").textContent = shown.workspace ? `${shown.workspace} /` : "";
-  byId("title").textContent = shown.name;
-  byId("labels").textContent = shown.labels.length
-    ? `:${shown.labels.join(":")}:`
-    : "";
+  // The mode line may shorten these (.clip), so their titles say them in full.
+  showFull(byId("workspace"), shown.workspace ? `${shown.workspace} /` : "");
+  showFull(byId("title"), shown.name);
+  showFull(
+    byId("labels"),
+    shown.labels.length ? `:${shown.labels.join(":")}:` : "",
+  );
   // The replies' gutter names the harness (see head).
   document.body.style.setProperty(
     "--harness",
@@ -594,11 +596,12 @@ function renderHeader(): void {
   const model = byId<HTMLButtonElement>("model");
   model.hidden = !agent;
   const setting = agent?.model;
-  model.replaceChildren(
+  const modelText = el("span", "clip");
+  showFull(
+    modelText,
     [setting?.model ?? "model", setting?.effort].filter((p) => p).join(" "),
-    " ",
-    el("span", "drop", "▾"),
   );
+  model.replaceChildren(modelText, el("span", "drop", "▾"));
 
   const context = byId("context");
   const use = agent?.context;
@@ -628,8 +631,9 @@ function renderHeader(): void {
   byId("connection").hidden = connected || gone || readOnly;
   const cwd = agentCwd();
   byId("folder").hidden = !cwd;
-  byId("folder-path").textContent =
-    `${shown.machine}:${cwd ? shortFolder(cwd) : ""}`;
+  const path = byId("folder-path");
+  path.textContent = `${shown.machine}:${cwd ? shortFolder(cwd) : ""}`;
+  path.title = `${shown.machine}:${cwd ?? ""}`;
 
   byId("summary").replaceChildren(...shown.summary);
   renderSummaryTime(shown.summarized, agent);
@@ -1387,6 +1391,12 @@ function size(bytes: number): string {
   if (bytes < 1000) return `${bytes} B`;
   if (bytes < 1e6) return `${Math.round(bytes / 1000)} kB`;
   return `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
+}
+
+/** Sets a part's text, and its title to the same, which shows the text in full where the line shortens it. */
+function showFull(part: HTMLElement, text: string): void {
+  part.textContent = text;
+  part.title = text;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(

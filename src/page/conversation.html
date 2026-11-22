@@ -19,9 +19,9 @@
         <div class="zone where">
           <a href="/" class="segment back" id="back" title="Back (q)">◀ <span class="roomy" id="back-label">All agents</span></a>
           <button type="button" class="segment name" id="name" aria-haspopup="menu" aria-expanded="false" title="Details: workspace, tab, ID, machine, folder, and labels">
-            <span class="workspace wide" id="workspace"></span>
-            <h1 class="title" id="title">Agent conversation</h1>
-            <span class="labels wide" id="labels"></span>
+            <span class="workspace wide clip" id="workspace"></span>
+            <h1 class="title clip" id="title">Agent conversation</h1>
+            <span class="labels wide clip" id="labels"></span>
             <span class="drop">▾</span>
           </button>
           <button type="button" class="segment status" id="status" aria-haspopup="menu" aria-expanded="false" title="Set the status" disabled></button>
@@ -34,7 +34,7 @@
           <button type="button" class="segment" id="subagents-button" popovertarget="subagents" aria-haspopup="menu" title="List the subagents (s)" hidden></button>
           <span class="spacer"></span>
           <span class="segment connection" id="connection" title="The live stream is down. The page opens it again." hidden>reconnecting…</span>
-          <button type="button" class="segment folder" id="folder" title="Copy the folder (w d)" hidden><span class="path" id="folder-path"></span><span class="dim">copy</span></button>
+          <button type="button" class="segment folder" id="folder" title="Copy the folder (w d)" hidden><span class="path clip" id="folder-path"></span><span class="dim">copy</span></button>
         </div>
       </nav>
       <!-- The header line: the summary, with its time in the gutter, which refreshes it, and the view's toggles. t s hides it all. -->
