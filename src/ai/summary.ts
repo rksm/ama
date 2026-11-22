@@ -36,10 +36,10 @@ export const DEFAULT_CODEX: CodexOptions = {
  * files field, when config.yaml's open-files is on, and what the dashboard
  * knows about the agent follow them (see agentPrompt).
  */
-export const DEFAULT_SUMMARY_PROMPT = `You write the status of one coding agent for Robert's dashboard. Robert runs many coding agents in Herdr, a terminal multiplexer. Answer from the text below only. Do not run commands.
+export const DEFAULT_SUMMARY_PROMPT = `You write the status of one coding agent for Robert's dashboard. Robert runs many coding agents at once. Answer from the text below only. Do not run commands.
 
 Fields:
-- work: what the agent works on, in one line of at most 80 characters. Name the task, not the agent. The recent messages may cover only one step of a larger task, which the first prompt and the terminal title show: name the larger task. When the session moved on to another task, name both, such as "Tax advisor handover; now the AWS support case".
+- work: what the agent works on, in one line of at most 80 characters. Name the task, not the agent. The recent messages may cover only one step of a larger task, which the first prompt shows: name the larger task. When the session moved on to another task, name both, such as "Tax advisor handover; now the AWS support case".
 - status: one of these:
   - needs_you: the agent waits for Robert: a question, an approval, a review, a merge, a deploy, or something Robert must do by hand.
   - in_progress: the work continues without Robert, for example a PR that waits for CI or workers that the agent started and that still run, or the agent stopped in the middle of a task.
