@@ -783,7 +783,8 @@ pre.output.error {
 
 /*
  * The prompt and answer panel (agent-panel.ts) stays at the bottom, like the
- * head at the top, and keeps to the text column. The prompt box and
+ * head at the top. It starts at the text column and ends where the blocks of
+ * the transcript end, so it is as wide as the conversation. The prompt box and
  * the answer screen limit their own heights. The panel's limit only keeps it
  * inside a short window.
  */
@@ -797,9 +798,6 @@ pre.output.error {
   padding: 8px var(--page-inset) 0 calc(var(--page-inset) + var(--gutter));
   background: var(--bg);
   border-top: 1px solid var(--rule);
-}
-#dock > * {
-  max-width: var(--column);
 }
 /* The line of key hints under the prompt box, with the page's commands and keys at its right. */
 .hints {
