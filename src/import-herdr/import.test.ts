@@ -132,17 +132,15 @@ async function run(
 
 test("imports the agents with a conversation, and skips the others with why", () => {
   const { agents, skipped } = importable(snap);
-  expect(agents.map((a) => [a.name, a.harness, a.parent])).toEqual([
-    ["lead", "claude", null],
-    // The one other agent of its workspace.
-    ["[sub cl] review", "claude", agentId("sess-a")],
-    ["two", "codex", null],
-    ["three", "claude", null],
-    // Two other agents: the parent cannot be told.
-    ["[sub] x", "claude", null],
+  expect(agents.map((a) => [a.name, a.harness])).toEqual([
+    ["lead", "claude"],
+    ["two", "codex"],
+    ["three", "claude"],
   ]);
   expect(skipped.map((s) => [s.agent.pane_id, s.reason])).toEqual([
+    ["w1:p2", 'its tab "[sub cl] review" is a sub-agent\'s'],
     ["w1:p4", '"lead" holds the same conversation'],
+    ["w2:p3", 'its tab "[sub] x" is a sub-agent\'s'],
     ["w2:p4", "no runner runs grok"],
     ["w2:p5", "it has no conversation"],
   ]);
@@ -165,14 +163,14 @@ test("writes closed records and workspaces, and copies the old dashboard's state
 
   // This project's dashboard holds state of its own.
   const a = `local ${agentId("sess-a")}`;
-  const b = `local ${agentId("sess-b")}`;
+  const w2 = `local workspace ${workspaceId("w2")}`;
   await mkdir(into, { recursive: true });
   const own = {
     summaries: {},
     lines: {},
     manualStatuses: {},
     silences: {},
-    labels: { [b]: ["mine"], "local ownagent": ["own"] },
+    labels: { [w2]: ["mine"], "local ownagent": ["own"] },
     removedLabels: {},
   };
   await writeFile(join(into, "summaries.json"), JSON.stringify(own));
@@ -183,7 +181,7 @@ test("writes closed records and workspaces, and copies the old dashboard's state
   const real = await run(false);
   // The label that the dashboard holds is not copied.
   expect(real.changes).toBe(dry.changes - 1);
-  expect(real.lines.filter((l) => l.startsWith("writes")).length).toBe(3 + 5);
+  expect(real.lines.filter((l) => l.startsWith("writes")).length).toBe(3 + 3);
   expect(real.lines).toContainEqual(
     expect.stringContaining(
       "cannot read Herdr on tuxedo, so its saved state stays behind",
@@ -243,12 +241,11 @@ test("writes closed records and workspaces, and copies the old dashboard's state
   expect(saved.summaries[a]?.summary.work).toBe("works on a");
   expect(saved.silences[a]).toEqual({ at: 1000, stateChangeSeq: 0 });
   expect(saved.labels["local ownagent"]).toEqual(["own"]);
-  expect(saved.labels[b]).toEqual(["mine"]);
+  expect(saved.labels[w2]).toEqual(["mine"]);
+  // The label of the agent in a sub-agent's tab stays behind.
+  expect(saved.labels[`local ${agentId("sess-b")}`]).toBeUndefined();
   expect(saved.manualStatuses[`local ${agentId("thread-c")}`]).toBe("done");
   expect(saved.removedLabels[`local ${agentId("sess-d")}`]).toEqual(["noise"]);
-  expect(saved.labels[`local workspace ${workspaceId("w2")}`]).toEqual([
-    "infra",
-  ]);
   expect(saved.lines[`local workspace ${workspaceId("w1")}`]?.line).toBe(
     "main does things",
   );
@@ -286,20 +283,20 @@ test("a copy leaves what this project's dashboard holds", () => {
   const old = {
     summaries: {
       "local session sess-a": { summary: {}, stateChangeSeq: 5 },
-      "local session sess-b": { summary: {}, stateChangeSeq: 7 },
+      "local session sess-d": { summary: {}, stateChangeSeq: 7 },
     },
   };
   const summary = { summary: {}, conversation: "sess-a", stateChangeSeq: 3 };
   const into = { summaries: { [`local ${agentId("sess-a")}`]: summary } };
   expect(copySaved(old, into, "local", "local", snap)).toHaveLength(1);
   expect(into.summaries[`local ${agentId("sess-a")}`]).toBe(summary);
-  expect(into.summaries[`local ${agentId("sess-b")}`]).toEqual({
+  expect(into.summaries[`local ${agentId("sess-d")}`]).toEqual({
     summary: {},
-    conversation: "sess-b",
+    conversation: "sess-d",
     stateChangeSeq: 0,
   });
   // The old state stays as it was.
-  expect(old.summaries["local session sess-b"].stateChangeSeq).toBe(7);
+  expect(old.summaries["local session sess-d"].stateChangeSeq).toBe(7);
 });
 
 test("an imported record resumes as a runner's agent on its conversation", async () => {

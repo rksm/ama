@@ -216,7 +216,7 @@ Each feature has an ID. A step names the features that it delivers.
 - F90 :: Linux machines with systemd user units. macOS after the cutover.
 - F91 :: The dashboard tells when a machine's package or an agent's runner is older than an action needs.
 - F92 :: After a reboot, the agents that were open show as closed by the restart. One action resumes them all. A setting resumes them without the action, once per boot.
-- F93 :: A one-time import turns Herdr's open agents into closed agents, with their saved state, and converts Robert's =config.yaml=.
+- F93 :: A one-time import turns Herdr's open agents into closed agents, with their saved state, and converts Robert's =config.yaml=. It leaves out the agents in a sub-agent's tab.
 - F94 :: Tests and checks touch no agent of Robert's sessions.
 
 ** What goes away
@@ -1544,7 +1544,6 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 - =config.linux.yaml= is one file for storm and tuxedo, but its ~machines~ lists the other machines, so it differs for each. The file of S7.8 is right for storm. Either each desktop gets a file of its own, or the server skips the entry that names its own machine.
 - Whether the import should bring the old dashboard's closed list. It does (S7.11): without it, an agent that closed before the move would not show.
 - Whether "close" should also close an agent's sub-agents, now that the parent is a field.
-- The import gives a sub-agent a parent only when its workspace has one main agent: 3 of 25 on storm. The others show as closed agents of their own.
 - Which session a shell outside any agent uses. Without ~AMA_SESSION~ it is ~default~, while a dashboard follows the session that its ~--session~ names, such as ~storm~. So Robert's shells need ~AMA_SESSION~, or the dashboards follow ~default~.
 - Flags for one start only, such as Codex's ~--search~. Today a flag needs a profile of its own in =config.yaml=.
 - Whether a worker on another machine should get its caller as parent. The variables do not cross machines, so today it has none, and the "Show sub-agents" switch does not hide it.
