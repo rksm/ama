@@ -36,22 +36,22 @@ import {
 import { resumeAfterBoot } from "./reboot.ts";
 import type { Store } from "./state.ts";
 
-export type AgentStatus = "idle" | "working" | "blocked" | "done" | "unknown";
+export type AgentStatus = "idle" | "working" | "blocked";
 
 /** The agent that the view knows, from its record. */
 export interface RecordView {
   id: string;
   workspaceId: string;
-  tabId: string;
   harness?: string;
   name?: string;
   status: AgentStatus;
+  /** The agent is idle, and finished a turn that nobody has read since. */
+  unread: boolean;
   conversation?: ConversationRef;
   cwd?: string;
-  title?: string;
   seq: number;
-  /** The record's own fields. A closed agent from before the cutover has none. */
-  runner?: RunnerFields;
+  /** The record's own fields. */
+  runner: RunnerFields;
 }
 
 export interface SnapshotWorkspace {
@@ -60,19 +60,13 @@ export interface SnapshotWorkspace {
   number: number;
 }
 
-export interface SnapshotTab {
-  id: string;
-  label: string;
-}
-
 /** A machine's open agents and their workspaces, as the store takes them. */
 export interface Snapshot {
   workspaces: SnapshotWorkspace[];
-  tabs: SnapshotTab[];
   agents: RecordView[];
 }
 
-/** The fields of a runner's record that Herdr's agent has no name for. */
+/** The record's own fields, which the view keeps apart from its names. */
 export interface RunnerFields {
   /**
    * What the harness does. Unlike the status, it says whether a turn runs
@@ -155,7 +149,7 @@ export function followMachine(
     const since = String(Date.now() - KEEP_MS);
     // An entry that a close or a resume replaces or drops meanwhile is
     // newer than the listing, so only these can go.
-    const known = closed.runners(target.id);
+    const known = closed.ofMachine(target.id);
     const gone = new Set<string>();
     listings.add(gone);
     let output: string;
@@ -230,7 +224,7 @@ export function followMachine(
           if (unreadable.delete(event.id)) showProblems();
           records.delete(event.id);
           for (const gone of listings) gone.add(event.id);
-          for (const entry of closed.runners(target.id)) {
+          for (const entry of closed.ofMachine(target.id)) {
             if (entry.record.id === event.id) closed.forget(entry.id);
           }
           return apply();
@@ -250,10 +244,9 @@ export function followMachine(
 }
 
 /**
- * The machine's open agents and workspaces as a Herdr snapshot. Agents come
+ * The machine's open agents and workspaces as a snapshot. Agents come
  * in the order of their workspaces, and in a workspace by their start. A
- * workspace shows while it has an open agent. Each agent has a tab of its
- * own, named as the agent.
+ * workspace shows while it has an open agent.
  */
 export function machineSnapshot(
   records: Map<string, AgentRecord>,
@@ -274,19 +267,19 @@ export function machineSnapshot(
     .filter((w) => used.has(w.id))
     .sort((a, b) => a.order - b.order)
     .map((w, i) => ({ id: w.id, label: w.name, number: i + 1 }));
-  const tabs = open.map((r) => ({ id: r.id, label: r.name }));
-  return { workspaces: shown, tabs, agents };
+  return { workspaces: shown, agents };
 }
 
 /** The record as the agent that the view knows. */
 export function agentOf(record: AgentRecord): RecordView {
+  const status = statusOf(record);
   return {
     id: record.id,
     workspaceId: record.workspace.id,
-    tabId: record.id,
     harness: record.harness,
     name: record.name,
-    status: statusOf(record),
+    status,
+    unread: status === "idle" && record.turns > record.readTurns,
     ...(record.conversation && { conversation: record.conversation }),
     cwd: record.cwd,
     seq: record.seq,
@@ -313,11 +306,11 @@ export function agentOf(record: AgentRecord): RecordView {
   };
 }
 
-/** The status of RUNTIME.org's "Status and unread", with Herdr's "done" for unread. */
+/** The status of RUNTIME.org's "Status and unread". */
 function statusOf(record: AgentRecord): AgentStatus {
   if (record.requests.length > 0) return "blocked";
   if (record.activity === "starting" || record.activity === "working") {
     return "working";
   }
-  return record.turns > record.readTurns ? "done" : "idle";
+  return "idle";
 }

@@ -78,41 +78,46 @@ export function presetOf(statuses: readonly Status[]): Preset | undefined {
 
 /**
  * A silence wins until the agent does something. A status set by hand wins
- * until the agent's next summary. Then Herdr's state wins while it is
+ * until the agent's next summary. Then the agent's state wins while it is
  * blocked or working. Otherwise the AI status shows.
  */
 export function statusOf(agent: AgentView): Status {
   if (agent.silenced) return "silenced";
   if (agent.manualStatus) return agent.manualStatus;
-  const herdrStatus = agent.record.status;
-  if (herdrStatus === "blocked" || herdrStatus === "working")
-    return herdrStatus;
+  const state = agent.record.status;
+  if (state === "blocked" || state === "working") return state;
   return agent.summary?.summary.status ?? "unsummarized";
 }
 
-/**
- * Herdr's state "done" is an idle agent with a turn that nobody has read
- * since: Robert reads it in Herdr, or on its conversation page.
- */
-export const isUnread = (agent: AgentView) => agent.record.status === "done";
+/** An idle agent with a turn that nobody has read since. Its conversation page marks it read. */
+export const isUnread = (agent: AgentView) => agent.record.unread;
 
-/** Herdr marks only an idle agent unread. An unread agent is unread already. */
+/** Only an idle agent is marked unread. An unread agent is unread already. */
 export const canMarkUnread = (agent: AgentView) =>
-  agent.record.status === "idle";
+  agent.record.status === "idle" && !agent.record.unread;
 
-/** Herdr's state as the page and the CLI name it: "done" is "unread". */
-export const herdrLabel = (herdrStatus: string) =>
-  herdrStatus === "done" ? "unread" : herdrStatus;
+/** The agent's state as the page and the CLI name it: an unread agent is "unread". */
+export const stateLabel = (state: string, unread: boolean) =>
+  unread ? "unread" : state;
 
 export const SORTS = [
   "date-desc",
   "date-asc",
   "status",
   "workspace",
-  "herdr",
+  "workspace-order",
   "workspace-activity",
 ] as const;
 export type Sort = (typeof SORTS)[number];
+
+/**
+ * A sort by its name. Links and saved views from before 2026-11-22 name
+ * workspace-order "herdr".
+ */
+export function readSort(name: unknown): Sort | undefined {
+  if (name === "herdr") return "workspace-order";
+  return SORTS.find((s) => s === name);
+}
 export const GROUPS = ["workspace", "status", "machine", "none"] as const;
 export type Group = (typeof GROUPS)[number];
 
@@ -203,10 +208,10 @@ export interface Filters {
   machine: string;
   /** "all", or "<machine>:<workspace ID>", such as "storm:w1". */
   workspace: string;
-  /** Text to find in the agent's workspace, tab, pane, name, title, directory, work, or next step. */
+  /** Text to find in the agent's workspace, ID, name, directory, work, or next step. */
   search: string;
   hideStale: boolean;
-  /** Only the agents that are unread in Herdr. */
+  /** Only the unread agents. */
   unreadOnly: boolean;
   /**
    * The agent has every one of these labels, and none of those after
@@ -235,8 +240,8 @@ export const DEFAULT_FILTERS: Filters = {
 //
 // The API, the CLI, and the page's URL name a machine by its ID or its label,
 // since saved machines have long hexadecimal IDs. A workspace is
-// "<machine>:<workspace ID>" and an agent "<machine>:<pane ID>". Pane IDs
-// hold a colon themselves, so a name splits at its first colon.
+// "<machine>:<workspace ID>" and an agent "<machine>:<agent ID>". A name
+// splits at its first colon.
 
 /** A machine by its ID or, failing that, its label. */
 export function findMachine<T extends { id: string; label: string }>(
@@ -274,8 +279,8 @@ export function findWorkspace(
  * after its first snapshot, so a workspace on a machine without a list
  * stands until the list arrives. Then a bookmark survives a restart of the
  * dashboard.
- * lessismore: a machine whose snapshot lists no workspaces, which Herdr
- * allows, also keeps a workspace filter, and the page shows it as not
+ * lessismore: a machine whose snapshot lists no workspaces, as one without
+ * open agents does, also keeps a workspace filter, and the page shows it as not
  * listed. Revisit when that confuses someone, or when the store marks a
  * machine's first snapshot.
  */
@@ -372,7 +377,12 @@ export function parseFilters(params: URLSearchParams): {
   } else if (new Set(terms.map((t) => t.label)).size < terms.length) {
     errors.push(`give a label either with "${EXCLUDE}" or without, not both`);
   } else filters.labels = labels;
-  filters.sort = choose("sort", SORTS) ?? filters.sort;
+  const sort = params.get("sort");
+  if (sort !== null) {
+    const known = readSort(sort);
+    if (known) filters.sort = known;
+    else errors.push(`sort must be one of ${SORTS.join(", ")}, not "${sort}"`);
+  }
   filters.group = choose("group", GROUPS) ?? filters.group;
   return { filters, errors };
 }
@@ -496,8 +506,8 @@ const byPane = (a: Row, b: Row) =>
 const byDateDesc = (a: Row, b: Row) =>
   (b.date ?? -Infinity) - (a.date ?? -Infinity) || byPane(a, b);
 
-/** In Herdr's own order, one machine after another by label. */
-const byHerdr = (a: Row, b: Row) =>
+/** By workspace, then by start, one machine after another by label. */
+const byWorkspaceOrder = (a: Row, b: Row) =>
   a.target.label.localeCompare(b.target.label) ||
   a.agent.order - b.agent.order ||
   byPane(a, b);
@@ -520,18 +530,18 @@ const COMPARE: Record<
     a.target.label.localeCompare(b.target.label) ||
     a.workspaceLabel.localeCompare(b.workspaceLabel) ||
     byDateDesc(a, b),
-  herdr: byHerdr,
+  "workspace-order": byWorkspaceOrder,
 };
 
 /**
  * Workspaces by their last activity, newest first, and each workspace's
- * agents in Herdr's order. A workspace's last activity is that of its newest
+ * agents in workspace order. A workspace's last activity is that of its newest
  * shown agent, as in its group header. Workspaces without a known last
- * activity come last, in Herdr's order.
+ * activity come last, in workspace order.
  */
 function byWorkspaceActivity(rows: Row[]): Row[] {
   const workspaces = Map.groupBy(
-    rows.sort(byHerdr),
+    rows.sort(byWorkspaceOrder),
     (row) => GROUP.workspace(row).id,
   );
   return [...workspaces.values()]
@@ -651,11 +661,9 @@ function searchText({ agent, workspaceLabel, labels }: Row): string {
   const summary = agent.summary?.summary;
   return [
     workspaceLabel,
-    agent.tabLabel,
     record.id,
     record.name,
     record.harness,
-    record.title,
     record.cwd,
     summary?.work,
     summary?.next,
@@ -726,7 +734,7 @@ export interface GroupJson {
   key: string;
   label: string | null;
   counts: Record<Status, number>;
-  /** How many of the group's agents are unread in Herdr. */
+  /** How many of the group's agents are unread. */
   unread: number;
   /** The newest last activity of the group's agents. */
   lastActivity: string | null;
@@ -734,17 +742,16 @@ export interface GroupJson {
 }
 
 export interface AgentJson {
-  /** "<machine>:<pane ID>", for `ama refresh --agent`. */
+  /** "<machine>:<agent ID>", for `ama refresh --agent`. */
   id: string;
   /** The machine's label. */
   machine: string;
   /** "<machine>:<workspace ID>". */
   workspace: string;
   workspaceLabel: string;
-  /** The label of the agent's tab. */
-  tabLabel: string | null;
-  pane: string;
-  /** The agent's name in Herdr. */
+  /** The agent's ID on its machine. */
+  agentId: string;
+  /** The agent's name. */
   name: string | null;
   /** The agent program, such as claude or codex. */
   agent: string | null;
@@ -752,26 +759,25 @@ export interface AgentJson {
   labels: string[];
   /** Those of the labels that only the AI's summary gives the agent. */
   aiLabels: string[];
-  /** The merged status: the status set by hand, else Herdr's state while blocked or working, else the AI status. */
+  /** The merged status: the status set by hand, else the agent's state while blocked or working, else the AI status. */
   status: Status;
   /** The status Robert set by hand, until the agent's next summary. */
   manualStatus: ManualStatus | null;
   /** A close-and-cleanup that waits for the agent's cleanup. */
   cleanup: Cleanup | null;
-  herdrStatus: string;
+  /** The agent's state: idle, working, or blocked. */
+  state: string;
   /** The question that the blocked agent waits on, from its transcript or its screen, or a runner's oldest request. */
   question: PendingQuestion | RequestView | null;
   /** How full the model's context was after its newest call, from its transcript. */
   context: ContextUse | null;
   /** Claude's task list and background tasks, from its transcript. Null for other agents. */
   tasks: Tasks | null;
-  /** Herdr's state is "done": the agent finished a turn that nobody has read since. */
+  /** The agent is idle, and finished a turn that nobody has read since. */
   unread: boolean;
-  /** The terminal title. Claude sets it to the session's topic. */
-  title: string | null;
   /** The agent's session reference, such as Claude's session UUID or the path of Pi's session file. */
   session: SessionJson | null;
-  /** The working directory, as Herdr reports it. */
+  /** The working directory. */
   cwd: string | null;
   work: string | null;
   next: string | null;
@@ -938,8 +944,7 @@ function agentJson(row: Row): AgentJson {
     machine: row.target.label,
     workspace: `${row.target.label}:${record.workspaceId}`,
     workspaceLabel: row.workspaceLabel,
-    tabLabel: row.agent.tabLabel,
-    pane: record.id,
+    agentId: record.id,
     name: record.name ?? null,
     agent: record.harness ?? null,
     labels: row.labels,
@@ -947,12 +952,11 @@ function agentJson(row: Row): AgentJson {
     status: row.status,
     manualStatus: row.agent.manualStatus,
     cleanup: row.agent.cleanup,
-    herdrStatus: record.status,
+    state: record.status,
     question: row.agent.question,
     context: row.agent.context,
     tasks: row.agent.tasks,
     unread: isUnread(row.agent),
-    title: record.title || null,
     session: sessionJson(record.conversation),
     cwd: record.cwd ?? null,
     work: summary?.summary.work ?? null,

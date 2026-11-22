@@ -31,7 +31,6 @@ import {
   findWorkspace,
   GROUPS,
   type Group,
-  herdrLabel,
   isUnread,
   labelError,
   MANUAL_STATUSES,
@@ -43,6 +42,7 @@ import {
   type Row,
   type RowGroup,
   readLabelTerm,
+  readSort,
   SORTS,
   type Sort,
   STATUS,
@@ -76,11 +76,11 @@ import {
   cleanupLabel,
   esc,
   fmt,
-  herdrTag,
   ICONS,
   labelChip,
   noteHtml,
   setByHand,
+  stateTag,
   UNREAD_TITLE,
   workLink,
 } from "./html.ts";
@@ -289,7 +289,10 @@ const DEFAULTS: View = {
 let view: View = { ...DEFAULTS };
 try {
   const saved = JSON.parse(localStorage.getItem(SAVED_VIEW) ?? "null");
-  if (saved) view = { ...DEFAULTS, ...saved, search: "" };
+  if (saved) {
+    view = { ...DEFAULTS, ...saved, search: "" };
+    view.sort = readSort(saved.sort) ?? DEFAULTS.sort;
+  }
 } catch {
   // Storage is unavailable: use the defaults.
 }
@@ -403,10 +406,7 @@ function rowHtml(row: Row, group: string): string {
     stale ? "stale" : "",
     row.target.status === "offline" ? "offline" : "",
   ].join(" ");
-  // Without a summary, the terminal title is the best hint: Claude sets it to the session's topic.
-  const work = summary
-    ? fmt(summary.work)
-    : `<span class="muted">${esc(record.title || "—")}</span>`;
+  const work = summary ? fmt(summary.work) : `<span class="muted">—</span>`;
   const note = stored
     ? noteHtml(
         stored.summary.next,
@@ -421,12 +421,12 @@ function rowHtml(row: Row, group: string): string {
     ? `<div>${"kind" in question && question.kind === "plan" ? "Asks to approve its plan." : fmt(asks(question))}</div>`
     : "";
   // A runner's newest note, such as a request that it declined.
-  const told = record.runner?.notes.at(-1);
+  const told = record.runner.notes.at(-1);
   const runnerNote = told
     ? `<div class="meta">Note, ${esc(age(told.at, Date.now()))}: ${esc(told.text)}</div>`
     : "";
   // A runner's agent whose permission mode may stop it for a permission.
-  const mode = record.runner?.asks
+  const mode = record.runner.asks
     ? (record.runner.permissionMode ?? "default")
     : null;
   const modeTag = mode
@@ -461,7 +461,7 @@ function rowHtml(row: Row, group: string): string {
     : record.harness
       ? esc(record.harness)
       : "";
-  const model = [record.runner?.model, record.runner?.effort]
+  const model = [record.runner.model, record.runner.effort]
     .filter(Boolean)
     .join(" ");
   // A path breaks only after a slash.
@@ -483,19 +483,19 @@ function rowHtml(row: Row, group: string): string {
   // one link to the conversation, and the age.
   if (view.compact) {
     const name = byWorkspace
-      ? row.agent.tabLabel || record.id
-      : `${row.workspaceLabel}${row.agent.tabLabel ? ` · ${row.agent.tabLabel}` : ""}`;
+      ? record.name || record.id
+      : `${row.workspaceLabel}${record.name ? ` · ${record.name}` : ""}`;
     const ago =
       row.date === null
         ? ""
         : `<span title="${esc(when(row.date))}">${shortAge(row.date)}</span>`;
     return `<tr class="${classes} compact${unread ? " unread" : ""}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}><td colspan="${columnCount()}"><div class="line"><button type="button" class="dot s-${row.status}" title="${status}. Set the status by hand, until the next summary." aria-label="${status}" ${statusMenu}></button>${workLink(conversationUrl(row), `<span class="who">${esc(name)}</span><span class="what">${work}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${ago}</span></div></td></tr>`;
   }
-  // Under the status, the harness's state, as Herdr names it: "unread" is
-  // an idle agent with a turn that nobody has read.
+  // Under the status, the agent's state: "unread" is an idle agent with a
+  // turn that nobody has read.
   const harness = unread
     ? `idle, <b class="unread" title="${esc(UNREAD_TITLE)}">unread</b>`
-    : esc(herdrLabel(record.status));
+    : esc(record.status);
   const flags = [
     modeTag,
     row.agent.manualStatus && !row.agent.silenced
@@ -504,16 +504,11 @@ function rowHtml(row: Row, group: string): string {
     cleaning,
     progressMark(progress),
   ].join("");
-  // The agent's name: its tab, or else its runner's name or its ID.
-  const name = row.agent.tabLabel || record.name || record.id;
-  const otherName =
-    record.name && record.name !== name
-      ? ` <span class="name">${esc(record.name)}</span>`
-      : "";
+  const name = record.name || record.id;
   return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}>
     <td data-label="Status" class="status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" ${statusMenu}>${status}</button><span class="meta">${harness}</span>${flags ? `<span class="flags">${flags}</span>` : ""}</td>
     ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}<span class="meta">${esc(row.target.label)}</span></td>`}
-    <td data-label="Agent" class="pane"><span class="tab" title="Tab">${esc(name)}</span>${labels}<span class="meta">${copyButton("copy-pane", id, "Copy pane ID", record.id, esc(record.id))}${otherName}</span></td>
+    <td data-label="Agent" class="pane"><span class="name">${esc(name)}</span>${labels}<span class="meta">${copyButton("copy-pane", id, "Copy the agent's ID", record.id, esc(record.id))}</span></td>
     <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
     <td data-label="State and next step" class="note">${asked}${runnerNote}${restart}${tasks}${note}${failed}</td>
     <td data-label="Last activity" class="when">${date}${stale ? `<span class="meta">stale</span>` : ""}</td>
@@ -771,10 +766,10 @@ const SORT_NAMES: Record<Sort, [short: string, long: string]> = {
   "date-asc": ["oldest", "Oldest activity first"],
   status: ["status", "Status"],
   workspace: ["workspace", "Workspace"],
-  herdr: ["Herdr's order", "Herdr's order"],
+  "workspace-order": ["workspace order", "Workspace order"],
   "workspace-activity": [
     "workspace activity",
-    "Workspace activity, then Herdr's order",
+    "Workspace activity, then workspace order",
   ],
 };
 const GROUP_NAMES: Record<Group, string> = {
@@ -1635,13 +1630,13 @@ function updatePanel(): void {
   byId("panel-title").textContent =
     `${workspace?.label ?? target?.info.label ?? ""} · ${panel.pane}${name}`;
   byId("panel-sub").innerHTML = agent
-    ? `${badge(statusOf(agent))}${herdrTag(agent)} ${esc(target?.info.label)}`
+    ? `${badge(statusOf(agent))}${stateTag(agent)} ${esc(target?.info.label)}`
     : "This agent is gone.";
   agentPanel.update(
     agent?.record.status ?? null,
     agent?.question ?? null,
     agent?.record.harness,
-    agent?.record.runner?.queue ?? [],
+    agent?.record.runner.queue ?? [],
   );
 }
 
@@ -1978,7 +1973,7 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
             profile: agent,
             id: start.id,
             folder,
-            tabLabel: tabField.value,
+            name: tabField.value,
             labels,
           },
         ]
@@ -1991,13 +1986,13 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
             folder,
             after: start.after,
             workspaceLabel: workspaceField.value,
-            tabLabel: tabField.value,
+            name: tabField.value,
             labels,
           },
         ];
   echo(`Starting ${agent}…`);
   try {
-    const { pane } = await postJson<{ pane: string }>(url, body);
+    const { agentId: pane } = await postJson<{ agentId: string }>(url, body);
     started = {
       key: `agent ${start.machine}/${pane}`,
       until: Date.now() + 60_000,
@@ -2020,7 +2015,10 @@ async function startMetaAgent(): Promise<void> {
   echo("Starting a meta agent…");
   try {
     const body = { id: agentId("", { meta: true }), workspaceId: randomId() };
-    const { pane } = await postJson<{ pane: string }>("/api/meta-agents", body);
+    const { agentId: pane } = await postJson<{ agentId: string }>(
+      "/api/meta-agents",
+      body,
+    );
     started = { key: `agent local/${pane}`, until: Date.now() + 60_000 };
     echo("Started a meta agent. Its conversation opens once its row shows.");
     scheduleRender();
@@ -2314,12 +2312,12 @@ function jump(): void {
         STATUS[row.status].label,
         row.target.label,
         row.workspaceLabel,
-        row.agent.tabLabel,
+        record.name,
         record.id,
       ];
       return {
         key: agentKey(row),
-        label: summary?.summary.work || record.title || record.id,
+        label: summary?.summary.work || record.name || record.id,
         detail: where.filter(Boolean).join(" · "),
         group: group.key,
       };
@@ -2382,8 +2380,8 @@ const RUN: Run<typeof OVERVIEW> = {
     const agent = selectedAgent();
     const workspace = selectedWorkspaceHeader();
     if (agent) {
-      const pane_id = agent.agent.record.id;
-      refresh({ scope: "agent", machine: agent.target.id, pane_id }, forced);
+      const agent_id = agent.agent.record.id;
+      refresh({ scope: "agent", machine: agent.target.id, agent_id }, forced);
     } else if (workspace) {
       const workspace_id = workspace.agent.record.workspaceId;
       refresh(
@@ -2433,7 +2431,7 @@ const RUN: Run<typeof OVERVIEW> = {
       askFork(
         r.target.id,
         r.agent.record,
-        r.agent.tabLabel,
+        r.agent.record.name ?? null,
         `In workspace "${r.workspaceLabel}" on ${r.target.label}.`,
       ),
     ),
@@ -2468,7 +2466,7 @@ const RUN: Run<typeof OVERVIEW> = {
     withAgent((r) => {
       const { cwd } = r.agent.record;
       if (cwd) copy(cwd, copyButtonOf("copy-folder"));
-      else echo("Herdr names no working directory for this agent");
+      else echo("The agent names no working directory");
     }),
   "open-link": () =>
     withAgent((r) => {
@@ -2644,7 +2642,7 @@ function paletteEntries(): PaletteEntry[] {
   // side-panel-agent lists all agents.
   const selected = selectedAgent();
   if (selected) {
-    const title = `${selected.workspaceLabel} · ${selected.agent.tabLabel || selected.agent.record.id}`;
+    const title = `${selected.workspaceLabel} · ${selected.agent.record.name || selected.agent.record.id}`;
     entries.push({
       label: `Show in the side panel: ${title}`,
       run: () => showInSidePanel(conversationUrl(selected), title),

@@ -56,7 +56,7 @@ export const DEFAULT_REPLY: ReplyOptions = {
   model: "haiku",
   effort: "medium",
   fast: false,
-  prompt: `You write the next prompt that Robert sends to one of his coding agents. Robert runs many coding agents in Herdr, a terminal multiplexer, and watches them on a dashboard. The message holds what the dashboard knows about one agent: its summary, which can be outdated, and its recent messages, which are current.
+  prompt: `You write the next prompt that Robert sends to one of his coding agents. Robert runs many coding agents and watches them on a dashboard. The message holds what the dashboard knows about one agent: its summary, which can be outdated, and its recent messages, which are current.
 
 Write the reply that moves the work forward: answer the agent's question, approve or turn down what it proposes, or give it the next step.
 - Write as Robert, to the agent, in the language and tone of his earlier prompts. Keep it short and plain.
@@ -209,8 +209,7 @@ ${draft}
     : "";
   return `Agent: ${agent.harness ?? "unknown"}
 Directory: ${agent.cwd ?? "unknown"}
-Terminal title: ${agent.title || "none"}
-Herdr state: ${agent.status}
+State: ${agent.status}
 
 ${known}${first}Recent messages, oldest first. "[…]" marks left-out parts.
 -----

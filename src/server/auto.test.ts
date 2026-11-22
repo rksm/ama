@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { startAutoSummaries } from "./auto.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
-import type { AgentStatus, RecordView } from "./records.ts";
+import { record } from "./fixtures/record.ts";
+import { type AgentStatus, agentOf, type RecordView } from "./records.ts";
 import type { RefreshRequest } from "./refresh.ts";
 import { Store, type StoredSummary, summaryKey } from "./state.ts";
 
@@ -19,10 +20,11 @@ function agent(pane: string, status: AgentStatus, seq: number): RecordView {
   return {
     id: pane,
     workspaceId: "w1",
-    tabId: "w1:t1",
     harness: "claude",
     status: status,
     seq: seq,
+    unread: false,
+    runner: agentOf(record({})).runner,
   };
 }
 
@@ -56,11 +58,10 @@ function setup(
   });
   store.applySnapshot("local", {
     workspaces: [{ id: "w1", label: "first", number: 1 }],
-    tabs: [{ id: "w1:t1", label: "1" }],
     agents: [agent("w1:p1", "idle", 1), agent("w1:p2", "idle", 1)],
   });
   let seq = 1;
-  /** Sets both agents' statuses, idle unless named. Each call counts up Herdr's status count. */
+  /** Sets both agents' statuses, idle unless named. Each call counts up the status count. */
   const set = (statuses: Record<string, AgentStatus>) => {
     seq++;
     store.applyAgents(
@@ -86,7 +87,7 @@ test("a turn's start and its end each summarize the agent once, after the delay"
   wait(AGENT_MS);
   expect(calls).toEqual(["summarize w1:p1"]);
 
-  set({ "w1:p1": "done" });
+  set({ "w1:p1": "idle" });
   wait(AGENT_MS);
   expect(calls).toEqual(["summarize w1:p1", "summarize w1:p1"]);
 });
@@ -102,8 +103,8 @@ test("an agent whose summary is outdated when the server first sees it gets a su
     runMs: 1,
   });
   const summaries = {
-    "local pane w1:p1": summary(0),
-    "local pane w1:p2": summary(1),
+    "local w1:p1": summary(0),
+    "local w1:p2": summary(1),
   };
   const on = setup(true, summaries);
   wait(AGENT_MS);
@@ -237,7 +238,7 @@ test("an agent that leaves, and stop, cancel what waits", () => {
   wait(AGENT_MS);
   expect(calls).toEqual(["summarize w1:p2"]);
 
-  set({ "w1:p2": "done" });
+  set({ "w1:p2": "idle" });
   stop();
   wait(LINE_MS);
   expect(calls).toEqual(["summarize w1:p2"]);

@@ -24,7 +24,6 @@ function agent(pane: string, patch: Partial<RecordView> = {}): RecordView {
   return {
     id: pane,
     workspaceId: pane.split(":")[0] ?? "w1",
-    tabId: `${pane.split(":")[0]}:t1`,
     harness: "claude",
     status: "idle",
     conversation: {
@@ -34,6 +33,7 @@ function agent(pane: string, patch: Partial<RecordView> = {}): RecordView {
       value: `session-${pane}`,
     },
     seq: 1,
+    unread: false,
     runner: agentOf(record({ id: pane })).runner,
     ...patch,
   };
@@ -63,10 +63,6 @@ function setup(waitMs = 5_000) {
     workspaces: [
       { id: "w1", label: "alpha", number: 1 },
       { id: "w2", label: "beta", number: 2 },
-    ],
-    tabs: [
-      { id: "w1:t1", label: "1" },
-      { id: "w2:t1", label: "1" },
     ],
     agents: [
       agent("w1:p1", { status: "working" }),
@@ -200,7 +196,7 @@ test("bad filters get a 400 that names them", async () => {
     return ((await res.json()) as { error: string }).error;
   };
   expect(await error("sort=newest")).toBe(
-    'sort must be one of date-desc, date-asc, status, workspace, herdr, workspace-activity, not "newest"',
+    'sort must be one of date-desc, date-asc, status, workspace, workspace-order, workspace-activity, not "newest"',
   );
   expect(await error("machine=tuxedo&statuss=done")).toBe(
     'unknown parameter "statuss"; use show, status, machine, workspace, search, stale, unread, label, sort, group; no machine "tuxedo"; the machines are storm, agent-1',
@@ -390,7 +386,7 @@ test("POST status sets a status by hand, also over Herdr's, and saves it", async
   const row = view.groups
     .flatMap((g) => g.agents)
     .find((a) => a.id === "storm:w1:p1");
-  expect([row?.status, row?.manualStatus, row?.herdrStatus]).toEqual([
+  expect([row?.status, row?.manualStatus, row?.state]).toEqual([
     "done",
     "done",
     "working",
@@ -573,7 +569,7 @@ test("a wait that runs out answers 202 with the view so far, and the refresh goe
   const res = await post("/api/refresh", {
     scope: "agent",
     machine: "storm", // a label works like the ID
-    pane_id: "w1:p1",
+    agent_id: "w1:p1",
     wait: true,
   });
   expect(res.status).toBe(202);
@@ -595,7 +591,7 @@ test("a refresh goes on when its waiting client leaves", async () => {
   const leave = new AbortController();
   const pending = post(
     "/api/refresh",
-    { scope: "agent", machine: "local", pane_id: "w2:p1", wait: true },
+    { scope: "agent", machine: "local", agent_id: "w2:p1", wait: true },
     leave.signal,
   ).catch(() => "left");
   await Bun.sleep(20);
@@ -643,7 +639,7 @@ test("a refresh with bad filters or a bad body starts nothing", async () => {
   const noAgent = await post("/api/refresh", {
     scope: "agent",
     machine: "storm",
-    pane_id: "w9:p9",
+    agent_id: "w9:p9",
   });
   expect(noAgent.status).toBe(404);
   await Bun.sleep(10);

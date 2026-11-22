@@ -15,15 +15,13 @@ import {
   summaryItems,
 } from "../conversation/read.ts";
 
-/** The fields of a Herdr agent entry (`agent.list`) that the AI module reads. */
+/** The fields of the agent that the AI module reads, under the view's names. */
 export type Agent = {
   harness?: string | null;
   conversation?: ConversationRef | null;
   id: string;
   cwd?: string | null;
   status: string;
-  /** The terminal title. Claude sets it to the session's topic. */
-  title?: string | null;
 };
 
 export type Transcript = {

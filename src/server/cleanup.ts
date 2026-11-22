@@ -15,7 +15,6 @@
 import { classifyCleanup } from "../ai/summary.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { MachineClient, Target } from "./machine.ts";
-import type { AgentStatus } from "./records.ts";
 import {
   codexOptions,
   type RefreshClient,
@@ -68,9 +67,6 @@ interface Pending {
   again: boolean;
 }
 
-/** The states in which the agent waits for input: its turn is over. */
-const TURN_OVER: readonly AgentStatus[] = ["idle", "done"];
-
 export class Cleaner {
   /** By "<target ID> <pane ID>". */
   private readonly pending = new Map<string, Pending>();
@@ -106,7 +102,7 @@ export class Cleaner {
       pane: view.record.id,
       key,
       request,
-      turns: view.record.runner?.turns ?? 0,
+      turns: view.record.runner.turns,
       session: view.record.conversation?.value ?? null,
       check: null,
       again: false,
@@ -186,11 +182,12 @@ export class Cleaner {
       return;
     }
     const turns = p.turns;
-    p.turns = view.record.runner?.turns ?? 0;
+    p.turns = view.record.runner.turns;
     // The watch looks twice a second, so it can miss a short turn's
     // working. The record counts the turns that ended instead.
     const ended = p.again || p.turns > turns;
-    if (!ended || !TURN_OVER.includes(view.record.status)) return;
+    // An idle agent waits for input: its turn is over.
+    if (!ended || view.record.status !== "idle") return;
     if (p.check) p.again = true;
     else void this.check(p);
   }

@@ -156,6 +156,7 @@ const agents = async () =>
 const agentView = async (id: string) =>
   (await agents()).find((a) => a.record.id === id);
 const status = async (id: string) => (await agentView(id))?.record.status;
+const unread = async (id: string) => (await agentView(id))?.record.unread;
 
 async function post(path: string, body: unknown): Promise<Response> {
   if (!dashboard) throw new Error("no dashboard");
@@ -230,19 +231,24 @@ profiles:
   ]);
   // The sub-agent stays hidden, and the others come in the workspaces' order.
   expect(
-    target?.agents.map((a) => [a.record.id, a.record.status, a.order]),
+    target?.agents.map((a) => [
+      a.record.id,
+      a.record.status,
+      a.record.unread,
+      a.order,
+    ]),
   ).toEqual([
-    ["unread", "done", 0],
-    ["blocked", "blocked", 1],
-    ["working", "working", 2],
-    ["idle", "idle", 3],
+    ["unread", "idle", true, 0],
+    ["blocked", "blocked", false, 1],
+    ["working", "working", false, 2],
+    ["idle", "idle", false, 3],
   ]);
   const blocked = target?.agents[1]?.record;
   expect(blocked?.runner?.requests).toHaveLength(1);
   expect(blocked?.conversation?.agent).toBe("fake");
 
   const view = await get<AgentsJson>(
-    "api/agents?show=all&sort=herdr&group=none",
+    "api/agents?show=all&sort=workspace-order&group=none",
   );
   expect(
     view.groups[0]?.agents.map((a) => [
@@ -275,7 +281,7 @@ profiles:
   );
   await waitFor(async () => (await status("unread")) === "idle", "read");
   expect((await post("api/agents/box/unread/unread", {})).status).toBe(200);
-  await waitFor(async () => (await status("unread")) === "done", "unread");
+  await waitFor(async () => (await unread("unread")) === true, "unread");
 
   // A prompt during the turn waits in the queue, and its retry under the
   // same ID runs once. A stop returns it.
@@ -295,7 +301,7 @@ profiles:
   expect((await stop.json()).prompts.map((p: { id: string }) => p.id)).toEqual([
     "p1",
   ]);
-  await waitFor(async () => (await status("working")) === "done", "the stop");
+  await waitFor(async () => (await unread("working")) === true, "the stop");
 
   // A closed agent leaves the open agents, and its workspace with it.
   await ama(["agent", "close", "idle"]);
@@ -368,14 +374,14 @@ test("the Start routes start a profile's agent, also in a new workspace after th
     folder,
     after: "w1",
     workspaceLabel: "third",
-    tabLabel: "started one",
+    name: "started one",
     labels: ["mine"],
   };
   // A start that is sent twice starts one agent.
   for (const _ of [1, 2]) {
     const res = await post("api/workspaces/box", first);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ workspace: "w3", pane: "s1" });
+    expect(await res.json()).toEqual({ workspace: "w3", agentId: "s1" });
   }
   // The route starts only in a workspace that the dashboard lists, and the
   // watch can bring the new one after the start answered, as the page sees.
@@ -420,15 +426,9 @@ test("the Start routes start a profile's agent, also in a new workspace after th
 }, 60_000);
 
 test("Close closes an agent through its runner, and close-and-cleanup once its cleanup is done", async () => {
-  // The dialog names the agent alone: it has no tab or workspace to take along.
+  // The dialog names the agent and its workspace.
   const plan = await get<ClosePlan>("api/agents/box/s2/close");
-  expect(plan).toMatchObject({
-    runner: true,
-    pane: "s2",
-    tab: null,
-    workspace: null,
-    workspaceLabel: "third",
-  });
+  expect(plan).toMatchObject({ agentId: "s2", workspaceLabel: "third" });
   expect((await post("api/agents/box/s2/close", plan)).status).toBe(200);
   await waitFor(async () => !(await agentView("s2")), "the closed agent");
   expect(JSON.parse(await ama(["agent", "get", "s2"])).closed).toMatchObject({
@@ -555,7 +555,7 @@ test("Resume brings a closed agent back under its ID, with its labels and held p
   expect(resumed.status).toBe(200);
   expect(await resumed.json()).toEqual({
     workspace: "w1",
-    pane: "again",
+    agentId: "again",
     conversation: "/agents/box/again",
   });
   // The silence comes back too, but the fake writes no transcript, so the
@@ -634,13 +634,13 @@ test("Fork starts a new agent on a copy of the agent's conversation, in its work
   const source = await agentView("again");
   // The page sends a fork again under its ID when the answer got lost, as
   // at a restart of the server: the second starts no second agent.
-  const body = { tabLabel: "forked", id: crypto.randomUUID() };
+  const body = { name: "forked", id: crypto.randomUUID() };
   const res = await post("api/agents/box/again/fork", body);
   expect(res.status).toBe(200);
-  const { workspace, pane, conversation } = await res.json();
+  const { workspace, agentId: pane, conversation } = await res.json();
   started.push(pane);
   const again = await post("api/agents/box/again/fork", body);
-  expect((await again.json()).pane).toBe(pane);
+  expect((await again.json()).agentId).toBe(pane);
   expect(workspace).toBe("w2");
   expect(conversation).toBe(`/agents/box/${pane}`);
   const fork = await agentView(pane);

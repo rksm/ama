@@ -87,7 +87,7 @@ type Probe = (
   cwd: string | undefined,
   run: ProgramRun,
 ) => Promise<ProgramInfo>;
-/** A program that runs in a terminal of Herdr, whose screen the server reads. The fake never does. */
+/** A program that the server asks for its models and commands: every harness but the fake. */
 export type Program = Exclude<Harness, "fake">;
 
 /** The agent's program, if the server knows how to ask it. */
@@ -97,17 +97,16 @@ export function programOf(agent: RecordView): Harness | null {
 }
 
 /**
- * How to run the agent's program. A runner's agent runs its profile as
- * config.yaml has it, and any agent runs with the config folder that its
- * conversation names, so the program reads the agent's own files. Else the
- * program runs by its name, as in a terminal.
+ * How to run the agent's program: its profile as config.yaml has it, or
+ * else the program by its name, as in a terminal, and with the config folder
+ * that its conversation names, so the program reads the agent's own files.
  */
 export function programRun(
   agent: RecordView,
   profiles: Record<string, ProfileConfig>,
 ): ProgramRun {
   const program = agent.harness ?? "";
-  const profile = agent.runner && currentProfile(agent, profiles);
+  const profile = currentProfile(agent, profiles);
   const { configDir } = (agent.conversation ?? {}) as Partial<ConversationRef>;
   const variable = CONFIG_VARIABLES[program];
   return {
@@ -180,11 +179,7 @@ export async function answerCommands(
       agent.record.cwd,
       programRun(agent.record, store.getConfig().profiles),
     );
-    return Response.json(
-      agent.record.runner
-        ? info.commands.filter((c) => !c.terminal)
-        : info.commands,
-    );
+    return Response.json(info.commands.filter((c) => !c.terminal));
   } catch (err) {
     return errorResponse(502, errorMessage(err));
   }

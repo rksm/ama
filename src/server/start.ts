@@ -3,17 +3,17 @@
 // environment", is the design.
 //
 // - POST /api/workspaces/<machine>/<workspace>/agents {profile, id, folder,
-//   tabLabel, labels}: in the workspace
+//   name, labels}: in the workspace
 // - POST /api/workspaces/<machine> {profile, id, workspaceId, folder, after,
-//   workspaceLabel, tabLabel, labels}: in a new workspace, right after the
+//   workspaceLabel, name, labels}: in a new workspace, right after the
 //   workspace `after`, or at the end when `after` is null or gone
 //
 // The page names the agent's ID and a new workspace's ID, so a start that is
 // tried again starts no second agent and makes no second workspace.
-// `tabLabel` names the agent, which has a tab of its own in the view. The
+// `name` names the agent. The
 // start sends the whole profile of config.yaml, with its permission mode
 // and the model and effort of config.yaml's agent-models. Both routes
-// answer {workspace, pane}, or the reason of a failed start with the end of
+// answer {workspace, agentId}, or the reason of a failed start with the end of
 // the runner's log.
 
 import { basename } from "node:path";
@@ -53,7 +53,8 @@ export async function startRoute(
       `profile must be ${Object.keys(profiles).join(", ")}`,
     );
   }
-  const { id, workspaceId, tabLabel, workspaceLabel, folder, after } = body;
+  const { id, workspaceId, workspaceLabel, folder, after } = body;
+  const agentName = body.name;
   const newWorkspace = path.workspace === undefined;
   const badId = [id, ...(newWorkspace ? [workspaceId] : [])].find(
     (v) => typeof v !== "string" || !isName(v),
@@ -64,10 +65,10 @@ export async function startRoute(
       "id and workspaceId must be 1 to 32 lowercase letters, digits, and -",
     );
   }
-  if (!isLabel(tabLabel) || !isLabel(workspaceLabel)) {
+  if (!isLabel(agentName) || !isLabel(workspaceLabel)) {
     return errorResponse(
       400,
-      `tabLabel and workspaceLabel must be at most ${MAX_LABEL_LENGTH} characters, without control characters`,
+      `name and workspaceLabel must be at most ${MAX_LABEL_LENGTH} characters, without control characters`,
     );
   }
   const labels: unknown = body.labels ?? [];
@@ -119,7 +120,7 @@ export async function startRoute(
     profile,
     cwd,
     workspace,
-    tabLabel,
+    agentName,
     ...(newWorkspace && {
       create: {
         name: workspaceLabel?.trim() || basename(cwd) || cwd,
@@ -145,12 +146,13 @@ export async function startAgent(
     profile: ProfileConfig;
     cwd: string;
     workspace: string;
-    tabLabel?: string;
+    /** The agent's own name. Without one, the machine names it. */
+    agentName?: string;
     /** A new workspace's name, the workspace that it goes after, and its folder, by default the agent's. */
     create?: { name: string; after?: string; folder?: string };
   },
 ): Promise<Response> {
-  const { id, name, profile, cwd, workspace, tabLabel, create } = start;
+  const { id, name, profile, cwd, workspace, agentName, create } = start;
   // Words with any text go on stdin, which the machine client passes as it is.
   const json = (options: object) => JSON.stringify(options);
   try {
@@ -171,7 +173,7 @@ export async function startAgent(
         profile: runnerProfile(name, profile),
         folder: cwd,
         workspace,
-        ...(tabLabel?.trim() && { name: tabLabel.trim() }),
+        ...(agentName?.trim() && { name: agentName.trim() }),
         ...(models?.model && { model: models.model }),
         ...(models?.effort && { effort: models.effort }),
         ...(profile.permissionMode && {
@@ -182,7 +184,7 @@ export async function startAgent(
   } catch (err) {
     return failedStart(machine, id, err);
   }
-  return Response.json({ workspace, pane: id });
+  return Response.json({ workspace, agentId: id });
 }
 
 /**
@@ -194,7 +196,7 @@ export function currentProfile(
   agent: RecordView,
   profiles: Record<string, ProfileConfig>,
 ): ProfileConfig | undefined {
-  const name = agent.runner?.profile ?? "";
+  const name = agent.runner.profile;
   const profile = Object.hasOwn(profiles, name) ? profiles[name] : undefined;
   return profile?.harness === agent.harness ? profile : undefined;
 }

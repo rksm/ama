@@ -144,12 +144,7 @@ function rowHtml(e: ClosedAgentJson, now: number): string {
     hour: "2-digit",
     minute: "2-digit",
   });
-  const how =
-    e.reason !== null
-      ? `<span class="detail" title="Why its runner closed it.">${breakPaths(e.reason)}</span>`
-      : e.closedBy === "dashboard"
-        ? `<span class="detail" title="The dashboard's Close action closed it.">dashboard</span>`
-        : `<span class="detail" title="It closed in Herdr, or its program ended.">herdr</span>`;
+  const how = `<span class="detail" title="Why the agent closed.">${breakPaths(e.reason)}</span>`;
   const agent = [
     esc(e.agent ?? "—"),
     e.name ? `<span class="detail">${esc(e.name)}</span>` : "",
@@ -162,10 +157,7 @@ function rowHtml(e: ClosedAgentJson, now: number): string {
       ? `<span class="detail">${e.labels.map((l) => labelChip(l)).join(" ")}</span>`
       : "",
   ].join("");
-  // Without a summary, the terminal title is the best hint, as on the overview.
-  const workText = e.work
-    ? `${fmt(e.work)}${e.title ? `<span class="detail">${esc(e.title)}</span>` : ""}`
-    : `<span class="muted">${esc(e.title ?? "—")}</span>`;
+  const workText = e.work ? fmt(e.work) : `<span class="muted">—</span>`;
   const work =
     e.conversation && !e.transcriptDeleted
       ? workLink(e.conversation, workText)
@@ -197,7 +189,7 @@ function rowHtml(e: ClosedAgentJson, now: number): string {
       }`;
   return `<tr class="agent" data-key="${esc(e.id)}">
     <td data-label="Closed" class="closed">${time}<br><span class="age">${age(closedAt, now)}</span>${how}</td>
-    <td data-label="Workspace">${esc(e.workspaceLabel ?? "—")}<span class="tag">${esc(e.machine)}</span><span class="detail">tab ${esc(e.tabLabel)}</span></td>
+    <td data-label="Workspace">${esc(e.workspaceLabel ?? "—")}<span class="tag">${esc(e.machine)}</span></td>
     <td data-label="Agent" class="pane">${agent}</td>
     <td data-label="What it worked on" class="work">${work}</td>
     <td data-label="State and next step" class="note">${note}</td>
@@ -333,7 +325,7 @@ async function showLog(entry: ClosedAgentJson): Promise<void> {
     const res = await fetch(entry.log ?? "");
     const reply = await res.json().catch(() => undefined);
     if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
-    shown.textContent = `The end of the runner's log of ${entry.name ?? entry.tabLabel}:\n${reply.log}`;
+    shown.textContent = `The end of the runner's log of ${entry.name ?? entry.agent ?? "the agent"}:\n${reply.log}`;
   } catch (err) {
     shown.textContent = `Could not read the runner's log: ${err instanceof Error ? err.message : err}`;
   }

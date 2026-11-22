@@ -223,9 +223,10 @@ test("A runner's agent asks its profile's command, with its arguments and variab
   const agent = (patch: Partial<RecordView>): RecordView => ({
     id: "a1",
     workspaceId: "w1",
-    tabId: "a1",
     status: "idle",
     seq: 1,
+    unread: false,
+    runner: agentOf(record({})).runner,
     ...patch,
   });
   const runner = (profile: string): RecordView =>
@@ -251,7 +252,7 @@ test("A runner's agent asks its profile's command, with its arguments and variab
     args: [],
     env: { CLAUDE_CONFIG_DIR: "/home/r/.claude-work" },
   });
-  // A terminal's agent runs the program as before.
+  // So does an agent whose profile config.yaml never named.
   expect(programRun(agent({ harness: "codex" }), profiles)).toEqual({
     command: "codex",
     args: [],
@@ -299,15 +300,15 @@ function setup(agents: Partial<RecordView>[]) {
   const store = new Store(7, [local]);
   store.applySnapshot("local", {
     workspaces: [{ id: "w1", label: "alpha", number: 1 }],
-    tabs: [{ id: "w1:t1", label: "1" }],
     agents: agents.map((patch, i) => ({
       id: `w1:p${i + 1}`,
       workspaceId: "w1",
-      tabId: "w1:t1",
       harness: "claude",
       status: "idle",
       seq: 1,
       cwd: "/home/sample/project",
+      unread: false,
+      runner: agentOf(record({})).runner,
       ...patch,
     })),
   });
@@ -334,17 +335,12 @@ function setup(agents: Partial<RecordView>[]) {
   return { get, asked };
 }
 
-test("GET commands answers the commands of the agent's program in its folder", async () => {
+test("GET commands answers the commands of the agent's program in its folder that work without the terminal UI", async () => {
   const { get, asked } = setup([{}]);
   const res = await get("w1:p1");
   expect(res.status).toBe(200);
-  expect(names(await res.json())).toEqual(["/compact", "/status"]);
+  expect(names(await res.json())).toEqual(["/compact"]);
   expect(asked).toEqual(["local claude /home/sample/project"]);
-});
-
-test("A runner's agent gets only the commands that work without the terminal UI", async () => {
-  const { get } = setup([agentOf(record({ id: "w1:p1", harness: "claude" }))]);
-  expect(names(await (await get("w1:p1")).json())).toEqual(["/compact"]);
 });
 
 test("The tables mark the commands of the terminal UI, all but what a runner's adapter takes", () => {

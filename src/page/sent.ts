@@ -64,7 +64,7 @@ function spaced(text: string): string {
  * The prompts that the agent panel sent while its agent worked, oldest
  * first: what a stop may find in the program's prompt box. A prompt counts
  * once its send sets off, and leaves again when the send fails. The list
- * clears when the turn ends: when Herdr's state becomes idle or done, or the
+ * clears when the turn ends: when the agent's state becomes idle, or the
  * agent goes. A dialog in the middle of a turn (blocked) does not end it.
  */
 export function createTurn() {
@@ -74,8 +74,7 @@ export function createTurn() {
     prompts: () => prompts,
     status(status: AgentStatus | null): void {
       working = status === "working";
-      if (status === "idle" || status === "done" || status === null)
-        prompts = [];
+      if (status === "idle" || status === null) prompts = [];
     },
     sent(prompt: Prompt): void {
       if (working) prompts = [...prompts, prompt];

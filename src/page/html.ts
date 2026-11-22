@@ -1,14 +1,14 @@
 // The HTML pieces that the overview and the page of closed agents share, and
 // texts that the conversation page shares too.
-// Text from Herdr, a transcript, or a summary goes in through esc or fmt.
+// Text from a record, a transcript, or a summary goes in through esc or fmt.
 
 import type { Link } from "../ai/summary.ts";
 import type { AgentView, Cleanup } from "../server/state.ts";
 import {
-  herdrLabel,
   isUnread,
   STATUS,
   type Status,
+  stateLabel,
   webLinks,
 } from "../view/view.ts";
 
@@ -26,9 +26,9 @@ export function badge(status: Status): string {
   return `<span class="badge s-${status}">${STATUS[status].label}</span>`;
 }
 
-/** The tooltip of Herdr's state "unread" on the overview and the conversation page. */
+/** The tooltip of the state "unread" on the overview and the conversation page. */
 export const UNREAD_TITLE =
-  "Herdr state: the agent finished a turn that nobody has read since. Its conversation page marks it read.";
+  "The agent finished a turn that nobody has read since. Its conversation page marks it read.";
 
 /** The tooltip of a pending close-and-cleanup's tag, on the overview and the conversation page. */
 export const CLEANUP_TITLE = "The agent closes once its cleanup is done";
@@ -38,10 +38,10 @@ export function cleanupLabel(cleanup: Cleanup): string {
   return cleanup.checking ? "checking cleanup" : "cleaning up";
 }
 
-/** The tag of the agent's Herdr state. An unread agent's tag stands out. */
-export function herdrTag(agent: AgentView): string {
+/** The tag of the agent's state. An unread agent's tag stands out. */
+export function stateTag(agent: AgentView): string {
   const unread = isUnread(agent);
-  return `<span class="tag${unread ? " unread" : ""}" title="${unread ? UNREAD_TITLE : "Herdr state"}">${esc(herdrLabel(agent.record.status))}</span>`;
+  return `<span class="tag${unread ? " unread" : ""}" title="${unread ? UNREAD_TITLE : "The agent's state"}">${esc(stateLabel(agent.record.status, unread))}</span>`;
 }
 
 /** The mark next to a status that Robert set by hand. */

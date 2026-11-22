@@ -192,7 +192,7 @@ test("summarizeAgent runs an isolated codex and checks its answer", async () => 
   expect(calls).not.toContain('"files"');
   expect(calls).not.toContain("- files:");
   expect(calls).toContain("Workspace: demo\n");
-  expect(calls).toContain("Herdr state: idle\n");
+  expect(calls).toContain("State: idle\n");
   expect(calls).toContain(input);
   // It ran in a temporary directory, removed afterwards.
   const cwd = calls.match(/^cwd: (.*)$/m)?.[1] ?? "";
@@ -270,13 +270,8 @@ test("a failed codex run throws with its error output", async () => {
   ).rejects.toThrow("codex failed (exit 3): fake codex error");
 });
 
-test("the prompt carries the first prompt and the terminal title", () => {
-  const agent = {
-    harness: "claude",
-    id: "w1:p1",
-    status: "idle",
-    title: "GmbH seat move to Berlin",
-  };
+test("the prompt carries the first prompt", () => {
+  const agent = { harness: "claude", id: "w1:p1", status: "idle" };
   const input = {
     agent,
     workspace: "GmbH Move",
@@ -289,7 +284,6 @@ test("the prompt carries the first prompt and the terminal title", () => {
     ...input,
     firstPrompt: "Move the GmbH seat to Berlin.",
   });
-  expect(withFirst).toContain("Terminal title: GmbH seat move to Berlin\n");
   expect(withFirst).toContain(
     "The session's first prompt:\n-----\nMove the GmbH seat to Berlin.\n-----",
   );
@@ -298,12 +292,7 @@ test("the prompt carries the first prompt and the terminal title", () => {
     withFirst.indexOf("Book the notary"),
   );
 
-  const without = agentPrompt({
-    ...input,
-    agent: { ...agent, title: null },
-    firstPrompt: null,
-  });
-  expect(without).toContain("Terminal title: none\n");
+  const without = agentPrompt({ ...input, firstPrompt: null });
   expect(without).not.toContain("first prompt:");
 });
 
@@ -318,7 +307,7 @@ test("the instructions lead the prompt, and the files field follows them while o
     "Say what the agent does.\n\nFields:\n- work: the task.\n- files: up to five files",
   );
   expect(agentPrompt({ ...input, nameFiles: false, labels: [] })).toStartWith(
-    "Say what the agent does.\n\nFields:\n- work: the task.\n\nHerdr state is",
+    "Say what the agent does.\n\nFields:\n- work: the task.\n\nState is",
   );
 });
 

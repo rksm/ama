@@ -15,7 +15,7 @@ export const CLOSED_PARAMS = ["machine", "search", "before"] as const;
 export interface ClosedQuery {
   /** "all", or a machine's ID or label. */
   machine: string;
-  /** Text to find, ignoring case, in the work, next step, title, name, workspace, tab, cwd, and labels. */
+  /** Text to find, ignoring case, in the work, next step, name, workspace, cwd, and labels. */
   search: string;
   /** The page starts after this place in the list, or with the newest entry when null. */
   before: Cursor | null;
@@ -76,20 +76,15 @@ export interface ClosedAgentsJson {
 export interface ClosedAgentJson {
   id: string;
   closedAt: string;
-  /** "dashboard" when the dashboard's Close action closed it. */
-  closedBy: "dashboard" | "herdr";
-  /** Why a runner's agent closed, from its record, such as "the runner died". Null for an agent of Herdr. */
-  reason: string | null;
+  /** Why the agent closed, from its record, such as "the runner died". */
+  reason: string;
   /** The machine's label. */
   machine: string;
   workspaceLabel: string | null;
-  tabLabel: string;
   /** The agent program, such as claude or codex. */
   agent: string | null;
-  /** The agent's name in Herdr. */
+  /** The agent's name. */
   name: string | null;
-  /** The terminal title. Claude sets it to the session's topic. */
-  title: string | null;
   cwd: string | null;
   /** The labels the agent had when it closed: its own and its workspace's. */
   labels: string[];
@@ -122,8 +117,7 @@ export interface ClosedAgentJson {
   transcriptDeleted: boolean;
   /**
    * The turn that ran when a runner's agent closed, with the tool call that
-   * ran then, from its record. Null when no turn ran, and for an agent of
-   * Herdr.
+   * ran then, from its record. Null when no turn ran.
    */
   cutOff: { call: ToolCall | null } | null;
 }

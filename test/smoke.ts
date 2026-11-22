@@ -220,29 +220,26 @@ test("read and unread reach the runner through the HTTP API", async () => {
       headers: { Origin: base.origin, "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-  const herdrState = () => seen.agents.get(paneId)?.record;
+  const recordView = () => seen.agents.get(paneId)?.record;
 
   // A turn that ends while no page shows the agent stays unread.
   await session.ama(["agent", "stop", paneId]);
-  await waitFor(() => herdrState()?.status === "done", "an unread agent");
-  const seq = herdrState()?.seq;
+  await waitFor(() => recordView()?.unread === true, "an unread agent");
+  const seq = recordView()?.seq;
 
   // The page names the turns that it showed.
-  const turns = herdrState()?.runner?.turns;
+  const turns = recordView()?.runner?.turns;
   expect((await post("read", { turns })).status).toBe(200);
-  await waitFor(() => herdrState()?.status === "idle", "a read agent");
+  await waitFor(() => recordView()?.status === "idle", "a read agent");
   // A read changes no status count, so it ends no silence.
-  expect(herdrState()?.seq).toBe(seq);
+  expect(recordView()?.seq).toBe(seq);
 
   expect((await post("unread")).status).toBe(200);
-  await waitFor(
-    () => herdrState()?.status === "done",
-    "an agent marked unread",
-  );
+  await waitFor(() => recordView()?.unread === true, "an agent marked unread");
 
   // The next tests start from a working agent, as the tests before left it.
   await session.reportAgent(paneId, "omp", "working");
-  await waitFor(() => herdrState()?.status === "working", "working");
+  await waitFor(() => recordView()?.status === "working", "working");
 }, 30_000);
 
 test("a refresh summarizes the agent and its workspace with Codex", async () => {
@@ -273,7 +270,7 @@ test("a refresh summarizes the agent and its workspace with Codex", async () => 
   const res = await refresh({
     scope: "agent",
     machine: "local",
-    pane_id: paneId,
+    agent_id: paneId,
   });
   expect(res.status).toBe(202);
   await waitFor(
@@ -427,7 +424,7 @@ test("closed agents show in GET /api/closed and in the CLI", async () => {
   const md = await cli("closed", "--search", "smoke-2");
   expect(md.code).toBe(0);
   expect(md.stdout).toContain("## Today");
-  expect(md.stdout).toContain(`${MACHINE} · smoke-2 · other`);
+  expect(md.stdout).toContain(`${MACHINE} · smoke-2 | fake, other`);
   expect(md.stdout).not.toContain("smoke worker");
   const json = await cli("closed", "--machine", MACHINE, "--format", "json");
   expect(JSON.parse(json.stdout)).toEqual(answer);
@@ -563,12 +560,15 @@ test("the dashboard starts an agent in a new workspace, after another one or at 
       after,
     });
     expect(res.status).toBe(200);
-    const started = (await res.json()) as { workspace: string; pane: string };
+    const started = (await res.json()) as {
+      workspace: string;
+      agentId: string;
+    };
     await waitFor(
-      () => seen.agents.get(started.pane)?.record.harness === "fake",
+      () => seen.agents.get(started.agentId)?.record.harness === "fake",
       "the started agent",
     );
-    expect(seen.agents.get(started.pane)?.record.cwd).toBe(session.dir);
+    expect(seen.agents.get(started.agentId)?.record.cwd).toBe(session.dir);
     return started;
   };
 
@@ -592,14 +592,14 @@ test("the dashboard starts an agent in a new workspace, after another one or at 
     folder: "~",
   });
   expect(tab.status).toBe(200);
-  const { pane } = (await tab.json()) as { pane: string };
+  const { agentId: pane } = (await tab.json()) as { agentId: string };
   await waitFor(
     () => seen.agents.get(pane)?.record.harness === "fake",
     "the agent in the new tab",
   );
   const agent = seen.agents.get(pane)?.record;
   expect(agent?.workspaceId).toBe(second.workspace);
-  expect(agent?.tabId).not.toBe(seen.agents.get(second.pane)?.record.tabId);
+  expect(pane).not.toBe(second.agentId);
 
   const missing = await post("", {
     profile: "pi",
@@ -666,9 +666,9 @@ test("the dashboard starts a meta agent in a worktree at the head of the repo's 
   await configure(repo);
   const res = await startMeta("meta1");
   expect(res.status).toBe(200);
-  const { workspace, pane } = (await res.json()) as {
+  const { workspace, agentId: pane } = (await res.json()) as {
     workspace: string;
-    pane: string;
+    agentId: string;
   };
   const folder = `${repo}.meta-meta1`;
   await waitFor(
@@ -679,7 +679,7 @@ test("the dashboard starts a meta agent in a worktree at the head of the repo's 
   expect(seen.workspaces.find((w) => w.id === workspace)?.label).toBe(
     "ama meta",
   );
-  expect(seen.agents.get(pane)?.tabLabel).toBe("meta-meta1");
+  expect(seen.agents.get(pane)?.record.name).toBe("meta-meta1");
   expect((await git(folder, "rev-parse", "HEAD")).trim()).toBe(
     (await git(repo, "rev-parse", "live")).trim(),
   );
@@ -689,7 +689,7 @@ test("the dashboard starts a meta agent in a worktree at the head of the repo's 
   // A start sent again starts no second agent.
   const again = await startMeta("meta1");
   expect(again.status).toBe(200);
-  expect(await again.json()).toEqual({ workspace, pane });
+  expect(await again.json()).toEqual({ workspace, agentId: pane });
   expect(
     [...seen.agents.values()].filter((a) => a.record.cwd === folder),
   ).toHaveLength(1);

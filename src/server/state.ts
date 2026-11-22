@@ -1,7 +1,7 @@
 // The dashboard's view of all targets. The live loops, the activity tracker,
 // and the refreshes write into the store; the store tells its listeners (the
 // SSE streams, the activity tracker) what changed. It also records the agents
-// that leave Herdr in the closed list.
+// that close in the closed list.
 //
 // The page imports these types, so this file is the contract between the
 // server and the page.
@@ -24,15 +24,6 @@ import type {
   SnapshotWorkspace,
 } from "./records.ts";
 import type { Snippets } from "./snippets.ts";
-
-/**
- * A sub-agent runs in a tab whose label starts with a tag in brackets whose
- * first word is "sub", such as "[sub cl] review" or "[sub]". Delegation
- * workers use these labels. "[subway]" and "[sub-cl]" are not such tags.
- */
-export function isSubAgentTab(label: string): boolean {
-  return /^\[sub(\s[^\]]*)?\]/.test(label);
-}
 
 /** The labels that the store gives by what an agent's record says (Store.ruleLabels). */
 const OWN_LABELS = ["meta", "worker"];
@@ -80,7 +71,7 @@ export interface Cleanup {
 export type ManualStatus = AgentSummary["status"];
 
 /**
- * Robert silenced the agent at `at`, when Herdr's status count was
+ * Robert silenced the agent at `at`, when the agent's status count was
  * `stateChangeSeq`. It holds until the agent does something: see
  * silenceHolds.
  */
@@ -121,11 +112,9 @@ export interface WorkspaceView {
 }
 
 export interface AgentView {
-  /** The agent's fields as Herdr reports them. The AI module takes this object as its input. */
+  /** The agent's fields from its record. The AI module takes this object as its input. */
   record: RecordView;
-  /** The label of the agent's tab, from the last snapshot. */
-  tabLabel: string | null;
-  /** The agent's place in Herdr's agent list, which follows Herdr's sidebar. The "herdr" sort uses it. */
+  /** The agent's place in its machine's list: by workspace, then by start. The sort "workspace-order" uses it. */
   order: number;
   /**
    * When the agent last did something, in ms since the epoch: its newest
@@ -162,18 +151,9 @@ export interface AgentView {
   error: string | null;
 }
 
-/**
- * Stored summaries and runs belong to an agent session, so they follow a
- * session that Herdr restores into another pane. An agent without a session
- * reference has only its pane. A runner's agent keeps its ID for life, so
- * its saved state hangs on that.
- */
+/** An agent keeps its ID for life, so its saved state hangs on that. */
 export function summaryKey(targetId: string, agent: RecordView): string {
-  if (agent.runner) return `${targetId} ${agent.id}`;
-  const session = agent.conversation?.value;
-  return session
-    ? `${targetId} session ${session}`
-    : `${targetId} pane ${agent.id}`;
+  return `${targetId} ${agent.id}`;
 }
 
 /**
@@ -198,8 +178,7 @@ export function lineKey(targetId: string, workspaceId: string): string {
 /**
  * BRIEF.org: a summary is outdated when the agent's last activity is newer.
  * A different status count also counts: it catches work while the server was
- * down for an agent without transcript times. Herdr resets the count when
- * its own server restarts, which costs one extra summary.
+ * down for an agent without transcript times.
  */
 export function isOutdated(
   summary: StoredSummary | null,
@@ -215,20 +194,17 @@ export function isOutdated(
 
 /**
  * BRIEF.org: a silence holds until the agent does something after it: a
- * newer last activity or, as for isOutdated, a different status count. A
- * runner's count only grows, so a lower one is an older state, such as the
- * record before a resume that carried the silence (carrySilence).
+ * newer last activity or, as for isOutdated, a higher status count. The
+ * count only grows, so a lower one is an older state, such as the record
+ * before a resume that carried the silence (carrySilence).
  */
 function silenceHolds(
   silence: Silence,
   lastActivity: number | null,
   agent: RecordView,
 ): boolean {
-  const seq = agent.seq;
   return (
-    (agent.runner
-      ? seq <= silence.stateChangeSeq
-      : seq === silence.stateChangeSeq) &&
+    agent.seq <= silence.stateChangeSeq &&
     (lastActivity === null || lastActivity <= silence.at)
   );
 }
@@ -285,13 +261,11 @@ interface TargetEntry {
    * step 5's refreshes and transcript reads.
    */
   agents: Map<string, AgentView>;
-  /** Tab labels by tab ID, from the last snapshot. */
-  tabs: Map<string, string>;
-  /** The last agent list from Herdr, hidden sub-agents included, so the switch can apply at once. */
+  /** The machine's last list of open agents, hidden sub-agents included, so the switch can apply at once. */
   polled: RecordView[];
   /** The workspaces of the last snapshot. */
   workspaces: SnapshotWorkspace[];
-  /** By pane: the labels for the agent that a start typed into the pane's shell, until Herdr lists it. */
+  /** By agent ID: the labels of a start, until the machine lists the agent. */
   startLabels: Map<string, { labels: string[]; until: number }>;
 }
 
@@ -310,8 +284,6 @@ export class Store {
   private readonly storedLabels: Map<string, string[]>;
   /** By summary key. No entry is empty. */
   private readonly removedLabels: Map<string, string[]>;
-  /** By summary key. The activity tracker reads them. */
-  private readonly contexts = new Map<string, ContextUse>();
   /** By summary key. The activity tracker reads them. */
   private readonly models = new Map<string, ModelSetting>();
   /** By summary key. The activity tracker reads them. */
@@ -359,7 +331,6 @@ export class Store {
       this.targets.set(id, {
         info,
         agents: new Map(),
-        tabs: new Map(),
         polled: [],
         workspaces: [],
         startLabels: new Map(),
@@ -387,17 +358,14 @@ export class Store {
     return labelsOf(agent, workspace);
   }
 
-  /** The labels of the agent's workspace and tab, from the last snapshot. */
+  /** The label of the agent's workspace, from the last snapshot, and the agent's name. */
   labels(
     targetId: string,
     agent: RecordView,
-  ): { workspace: string | null; tab: string | null } {
+  ): { workspace: string | null; name: string | null } {
     const target = this.entry(targetId);
     const workspace = target.workspaces.find((w) => w.id === agent.workspaceId);
-    return {
-      workspace: workspace?.label ?? null,
-      tab: target.tabs.get(agent.tabId) ?? null,
-    };
+    return { workspace: workspace?.label ?? null, name: agent.name ?? null };
   }
 
   /** The saved part of the store. The cleaner adds its own (cleanup.ts). */
@@ -414,8 +382,8 @@ export class Store {
   }
 
   /**
-   * Moves the agent's last activity forward to `time`, if the pane still
-   * holds the same agent session.
+   * Moves the agent's last activity forward to `time`, if the agent still
+   * holds the same conversation.
    */
   addActivity(targetId: string, agent: RecordView, time: number): void {
     const target = this.entry(targetId);
@@ -433,26 +401,19 @@ export class Store {
   }
 
   /**
-   * Sets how full the agent's context is and the model and effort it uses,
-   * if the pane still holds the same agent session.
+   * Sets the model and effort that the agent's transcript names, if the
+   * agent still holds the same conversation.
    */
-  setModelUse(
-    targetId: string,
-    agent: RecordView,
-    context: ContextUse | null,
-    model: ModelSetting,
-  ): void {
+  setModel(targetId: string, agent: RecordView, model: ModelSetting): void {
     const key = summaryKey(targetId, agent);
     const view = this.entry(targetId).agents.get(agent.id);
     if (!view || !sameConversation(targetId, view.record, agent)) return;
-    if (context) this.contexts.set(key, context);
-    else this.contexts.delete(key);
     if (model.model || model.effort) this.models.set(key, model);
     else this.models.delete(key);
     this.rebuild(key);
   }
 
-  /** Sets the agent's tasks, if the pane still holds the same agent session. */
+  /** Sets the agent's tasks, if the agent still holds the same conversation. */
   setTasks(targetId: string, agent: RecordView, tasks: Tasks | null): void {
     const key = summaryKey(targetId, agent);
     const view = this.entry(targetId).agents.get(agent.id);
@@ -486,7 +447,7 @@ export class Store {
     agent: RecordView,
     reason: string | null,
   ): void {
-    const pid = agent.runner?.run?.pid;
+    const pid = agent.runner.run?.pid;
     if (pid === undefined) return;
     const key = summaryKey(targetId, agent);
     if (reason !== null) this.restarts.set(key, { reason, pid });
@@ -500,12 +461,12 @@ export class Store {
    */
   private restartOffer(key: string, record: RecordView): string | null {
     const offer = this.restarts.get(key);
-    if (offer && offer.pid === record.runner?.run?.pid) return offer.reason;
-    const proto = record.runner?.proto ?? PROTO;
+    if (offer && offer.pid === record.runner.run?.pid) return offer.reason;
+    const proto = record.runner.proto;
     if (proto < PROTO) {
       return `Its runner is older than the dashboard: protocol ${proto}, not ${PROTO}.`;
     }
-    const why = record.runner?.needsRestart;
+    const why = record.runner.needsRestart;
     return why ? `A code change needs a Restart: ${why}.` : null;
   }
 
@@ -520,6 +481,18 @@ export class Store {
   /** Puts back a silence that a resume carried, at the resumed agent's status count. */
   carrySilence(key: string, silence: Silence, stateChangeSeq: number): void {
     this.silences.set(key, { ...silence, stateChangeSeq });
+    this.rebuild(key);
+  }
+
+  /**
+   * Keeps a summary that was up to date before a resume up to date after
+   * it: the runner counts its resume as status changes, which would make the
+   * summary outdated, and the "auto" switch would ask Codex for a new one.
+   */
+  carrySummary(key: string, stateChangeSeq: number): void {
+    const summary = this.summaries.get(key);
+    if (!summary) return;
+    this.summaries.set(key, { ...summary, stateChangeSeq });
     this.rebuild(key);
   }
 
@@ -583,19 +556,17 @@ export class Store {
   }
 
   /**
-   * Gives the agent that a start typed into the pane's shell these labels,
-   * once Herdr lists it. Herdr needs some seconds to see a started agent, and
-   * a command that fails starts none, so the wait ends after a minute: Herdr
-   * can give a later pane the same ID.
+   * Gives the agent that a start names these labels, once its machine lists
+   * it. A start that fails starts none, so the wait ends after a minute.
    */
   labelStarted(
     targetId: string,
-    paneId: string,
+    id: string,
     labels: string[],
     now = Date.now(),
   ): void {
     const until = now + 60_000;
-    this.entry(targetId).startLabels.set(paneId, { labels, until });
+    this.entry(targetId).startLabels.set(id, { labels, until });
   }
 
   /**
@@ -623,7 +594,7 @@ export class Store {
 
   /**
    * Gives the label `from` the name `to` wherever it is stored, also on
-   * sessions and workspaces that are gone, or with `to` null takes it off.
+   * agents and workspaces that are gone, or with `to` null takes it off.
    * Returns how many agents and workspaces had it.
    */
   renameLabel(from: string, to: string | null): number {
@@ -762,62 +733,24 @@ export class Store {
 
   applySnapshot(id: string, snapshot: Snapshot, now = Date.now()): void {
     const target = this.entry(id);
-    // Before the labels change, so that an entry keeps the labels of the
-    // last snapshot that held its agent.
-    this.recordClosed(id, snapshot.agents, now);
     target.workspaces = snapshot.workspaces;
     this.updateInfo(id, { workspaces: this.workspaceViews(id) });
-    target.tabs = new Map(snapshot.tabs.map((tab) => [tab.id, tab.label]));
-    this.movePaneLabels(id, snapshot.agents, now);
-    this.replaceAgents(id, snapshot.agents);
+    this.applyAgents(id, snapshot.agents, now);
   }
 
-  /** Applies Herdr's agent list, hidden sub-agents included. */
+  /** Applies the machine's open agents, hidden sub-agents included. */
   applyAgents(id: string, agents: RecordView[], now = Date.now()): void {
-    this.recordClosed(id, agents, now);
-    this.movePaneLabels(id, agents, now);
-    this.replaceAgents(id, agents);
-  }
-
-  /**
-   * Records the agents that the store shows and whose pane holds no agent in
-   * Herdr's list any more: closed, or exited to a shell. Sub-agents never
-   * count, nor do agents in a tab that no snapshot has named, since it may be
-   * a sub-agent's. A runner's agent comes with its final record instead
-   * (recordClosedRunner). Then drops the entries of the agents that the list
-   * holds again. Pane IDs can repeat, so entries without a session stay.
-   */
-  private recordClosed(id: string, agents: RecordView[], now: number): void {
-    const target = this.entry(id);
-    const panes = new Set(agents.map((a) => a.id));
-    for (const view of target.agents.values()) {
-      const pane = view.record.id;
-      if (panes.has(pane) || view.record.runner) continue;
-      const labels = this.labels(id, view.record);
-      if (labels.tab === null || isSubAgentTab(labels.tab)) continue;
-      this.closed?.add({
-        closedAt: now,
-        closedBy: "herdr",
-        target: id,
-        machine: target.info.label,
-        record: view.record,
-        workspaceLabel: labels.workspace,
-        tabLabel: labels.tab,
-        labels: this.agentLabels(id, view),
-        summary: view.summary,
-        manualStatus: view.manualStatus,
-        lastActivity: view.lastActivity,
-        outdated: view.outdated,
-      });
-    }
+    // A resumed agent leaves the closed list.
     this.closed?.reopened(id, agents);
+    this.applyStartLabels(id, agents, now);
+    this.replaceAgents(id, agents);
   }
 
   /**
    * Records a runner's agent that closed, from its final record, with what
    * the store knows about it: its view while the store shows it, or else
    * its saved state, as for a close that the dashboard did not see. Then
-   * its last activity is unknown. Sub-agents never count, as with Herdr.
+   * its last activity is unknown. Sub-agents never count.
    */
   recordClosedRunner(
     targetId: string,
@@ -825,19 +758,16 @@ export class Store {
     workspaceLabel: string,
   ): void {
     const runner = record.runner;
-    if (!runner?.closed || runner.parent !== null) return;
+    if (!runner.closed || runner.parent !== null) return;
     const target = this.entry(targetId);
     const view =
       target.agents.get(record.id) ?? this.agentView(targetId, record, 0, null);
     this.closed?.add({
       closedAt: runner.closed.at,
-      // A close request comes from a dashboard or from ama agent close.
-      closedBy: runner.closed.by === "request" ? "dashboard" : "herdr",
       target: targetId,
       machine: target.info.label,
       record,
       workspaceLabel,
-      tabLabel: record.name ?? record.id,
       labels: this.agentLabels(targetId, view),
       summary: view.summary,
       manualStatus: view.manualStatus,
@@ -851,9 +781,9 @@ export class Store {
    * The prompt search reads their prompts from their transcripts.
    */
   runnerAgents(targetId: string): RecordView[] {
-    const closed = this.closed?.runners(targetId).map((e) => e.record) ?? [];
+    const closed = this.closed?.ofMachine(targetId).map((e) => e.record) ?? [];
     return [...this.entry(targetId).polled, ...closed].filter(
-      (a) => a.runner?.parent === null,
+      (a) => a.runner.parent === null,
     );
   }
 
@@ -861,25 +791,16 @@ export class Store {
   private replaceAgents(id: string, agents: RecordView[]): void {
     const target = this.entry(id);
     target.polled = agents;
-    // A tab that no snapshot has named yet might be a sub-agent's. The event
-    // for the new tab brings a snapshot a moment later.
     const shown = this.settings.showSubAgents
       ? agents
-      : agents.filter((a) => {
-          if (a.runner) return a.runner.parent === null;
-          const label = target.tabs.get(a.tabId);
-          return label !== undefined && !isSubAgentTab(label);
-        });
+      : agents.filter((a) => a.runner.parent === null);
     const next = new Map<string, AgentView>();
     const upsert: AgentView[] = [];
-    for (const [order, raw] of shown.entries()) {
-      const record = pickAgent(raw);
-      const tabLabel = target.tabs.get(record.tabId) ?? null;
+    for (const [order, record] of shown.entries()) {
       const old = target.agents.get(record.id);
       if (
         old &&
         Bun.deepEquals(old.record, record) &&
-        old.tabLabel === tabLabel &&
         old.order === order &&
         // A new workspace name or new rules can change them.
         Bun.deepEquals(old.ruleLabels, this.ruleLabels(id, record))
@@ -887,7 +808,7 @@ export class Store {
         next.set(record.id, old);
         continue;
       }
-      // Another agent session in the same pane starts without a last activity.
+      // Another conversation of the agent starts without a last activity.
       // A status change alone sets none: the activity tracker reads the
       // transcript after it (activity.ts).
       const same =
@@ -906,26 +827,21 @@ export class Store {
   }
 
   /**
-   * An agent without a session keeps its labels with its pane. They move to
-   * its session once Herdr reports one, as for a Codex agent at its first
-   * prompt. They end when the pane holds no agent any more, since Herdr can
-   * give a later pane the same ID. So `agents` is Herdr's own list, never
-   * the store's copy, which is empty before the first one arrives.
-   * A started agent gets the labels of its start first (labelStarted).
-   * lessismore: the labels of a start, the move, and the end reach
-   * summaries.json only with the next save, and a start's labels that still
-   * wait end with the server. Revisit when such labels go missing or come
-   * back after a server restart.
+   * Gives a started agent the labels of its start once the machine lists it
+   * (labelStarted).
+   * lessismore: the labels reach summaries.json only with the next save, and
+   * labels that still wait end with the server. Revisit when such labels go
+   * missing or come back after a server restart.
    */
-  private movePaneLabels(
+  private applyStartLabels(
     targetId: string,
     agents: RecordView[],
     now: number,
   ): void {
     const { startLabels } = this.entry(targetId);
-    for (const [pane, { labels, until }] of [...startLabels]) {
-      const agent = agents.find((a) => a.id === pane);
-      if (agent || now > until) startLabels.delete(pane);
+    for (const [id, { labels, until }] of [...startLabels]) {
+      const agent = agents.find((a) => a.id === id);
+      if (agent || now > until) startLabels.delete(id);
       if (!agent) continue;
       const key = summaryKey(targetId, agent);
       const merged = new Set([
@@ -933,21 +849,6 @@ export class Store {
         ...labels,
       ]);
       this.storedLabels.set(key, [...merged].sort());
-    }
-    const prefix = `${targetId} pane `;
-    // The labels that Robert took off the agent go the same way.
-    for (const map of [this.storedLabels, this.removedLabels]) {
-      for (const [key, labels] of [...map]) {
-        if (!key.startsWith(prefix)) continue;
-        const pane = key.slice(prefix.length);
-        const agent = agents.find((a) => a.id === pane);
-        if (agent && !agent.conversation) continue;
-        map.delete(key);
-        if (!agent) continue;
-        const session = summaryKey(targetId, agent);
-        const merged = new Set([...(map.get(session) ?? []), ...labels]);
-        map.set(session, [...merged].sort());
-      }
     }
   }
 
@@ -971,14 +872,13 @@ export class Store {
     const silence = this.silences.get(key);
     if (
       silence &&
-      !record.runner?.closed &&
+      !record.runner.closed &&
       !silenceHolds(silence, lastActivity, record)
     ) {
       this.silences.delete(key);
     }
     return {
       record,
-      tabLabel: this.entry(targetId).tabs.get(record.tabId) ?? null,
       order,
       lastActivity,
       summary,
@@ -989,13 +889,7 @@ export class Store {
       aiLabels: (summary?.summary.labels ?? []).filter(
         (l) => !this.removedLabels.get(key)?.includes(l),
       ),
-      ...(record.runner
-        ? runnerUse(record, record.runner, this.models.get(key))
-        : {
-            question: null,
-            context: this.contexts.get(key) ?? null,
-            model: this.models.get(key) ?? null,
-          }),
+      ...runnerUse(record, record.runner, this.models.get(key)),
       tasks: this.tasks.get(key) ?? null,
       cleanup: this.cleanups.get(key) ?? null,
       restart: this.restartOffer(key, record),
@@ -1021,8 +915,8 @@ export class Store {
       workspace?.label,
     );
     // A worker that a meta agent started has its profile, and is none.
-    if ((record.runner?.parent ?? null) !== null) labels.push("worker");
-    else if (record.runner?.profile === "meta") labels.push("meta");
+    if (record.runner.parent !== null) labels.push("worker");
+    else if (record.runner.profile === "meta") labels.push("meta");
     return [...new Set(labels)].sort();
   }
 
@@ -1098,10 +992,6 @@ function setOrDelete(
 }
 
 /**
- * Copies the fields the dashboard uses. Leaving out fields that change often
- * but do not show, such as `revision` and `focused`, keeps quiet agents quiet.
- */
-/**
  * A runner's agent: its oldest request, its context, and its model and
  * effort come from the record. The transcript's model and effort fill in
  * only what the record does not name.
@@ -1127,21 +1017,5 @@ function runnerUse(
       : null,
     context: runner.context,
     model: model || effort ? { model, effort } : null,
-  };
-}
-
-function pickAgent(a: RecordView): RecordView {
-  return {
-    id: a.id,
-    workspaceId: a.workspaceId,
-    tabId: a.tabId,
-    harness: a.harness,
-    name: a.name,
-    status: a.status,
-    conversation: a.conversation,
-    cwd: a.cwd,
-    title: a.title,
-    seq: a.seq,
-    ...(a.runner && { runner: a.runner }),
   };
 }

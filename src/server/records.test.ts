@@ -71,8 +71,17 @@ test("a record's status follows RUNTIME.org's Status and unread", () => {
   expect(status({ activity: "idle", requests: [request] })).toBe("blocked");
   expect(status({ activity: "starting" })).toBe("working");
   expect(status({ activity: "working", turns: 2 })).toBe("working");
-  expect(status({ activity: "idle", turns: 2, readTurns: 1 })).toBe("done");
+  expect(status({ activity: "idle", turns: 2, readTurns: 1 })).toBe("idle");
   expect(status({ activity: "idle", turns: 2, readTurns: 2 })).toBe("idle");
+  // Unread is an idle agent with a turn that nobody has read.
+  const unread = (fields: Partial<AgentRecord>) =>
+    agentOf(record("a1", fields)).unread;
+  expect(unread({ activity: "idle", turns: 2, readTurns: 1 })).toBe(true);
+  expect(unread({ activity: "idle", turns: 2, readTurns: 2 })).toBe(false);
+  expect(unread({ activity: "working", turns: 2, readTurns: 1 })).toBe(false);
+  expect(
+    unread({ activity: "idle", turns: 2, readTurns: 1, requests: [request] }),
+  ).toBe(false);
 });
 
 test("a record becomes the agent that the view knows, under the record's names", () => {
@@ -130,7 +139,6 @@ test("the snapshot orders agents by workspace and start, and lists the workspace
     { id: "w2", label: "space w2", number: 1 },
     { id: "w1", label: "space w1", number: 2 },
   ]);
-  expect(snapshot.tabs).toContainEqual({ id: "late", label: "agent late" });
 });
 
 function storeWith(records: AgentRecord[]): Store {
@@ -294,7 +302,7 @@ esac
   const client = followMachine(target, store, list, { retryMs: 1_000 });
   await Bun.sleep(1_000);
   client.stop();
-  expect(list.runners("box")).toEqual([]);
+  expect(list.ofMachine("box")).toEqual([]);
   await rm(dir, { recursive: true });
 });
 
@@ -339,6 +347,8 @@ esac
   const client = followMachine(target, store, list, { retryMs: 1_000 });
   await Bun.sleep(600);
   client.stop();
-  expect(list.runners("box").map((e) => e.workspaceLabel)).toEqual(["renamed"]);
+  expect(list.ofMachine("box").map((e) => e.workspaceLabel)).toEqual([
+    "renamed",
+  ]);
   await rm(dir, { recursive: true });
 });

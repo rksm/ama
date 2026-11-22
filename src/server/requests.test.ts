@@ -25,7 +25,6 @@ const server = { timeout() {} };
 /** The machine as a watch shows it, with the agent of `fields`. */
 const snapshot = (fields: Partial<AgentRecord>) => ({
   workspaces: [{ id: "w1", label: "one", number: 1 }],
-  tabs: [{ id: "a1", label: "agent a1" }],
   agents: [agentOf(record(fields))],
 });
 
@@ -188,21 +187,15 @@ test("the Close dialog names the agent alone, and close sends close", async () =
   const { calls, route } = setup({});
   const plan = await route("close", {}, "GET");
   expect(await plan?.json()).toEqual({
-    runner: true,
     agent: "fake",
     session: null,
-    tab: null,
-    workspace: null,
-    pane: "a1",
+    agentId: "a1",
     name: "agent a1",
     work: null,
-    title: null,
-    tabLabel: "agent a1",
     workspaceLabel: "one",
   });
-  // What the dialog named comes back; the agent's ID is all that counts.
-  const body = { agent: "fake", session: null, tab: null, workspace: null };
-  expect((await route("close", body))?.status).toBe(200);
+  // The agent's ID in the path is all that counts.
+  expect((await route("close", {}))?.status).toBe(200);
   expect(calls.map((c) => c.request)).toMatchObject([{ type: "close" }]);
 });
 
@@ -413,23 +406,45 @@ test("a machine that SSH cannot reach makes no offer of Restart", async () => {
   expect(offline.store.agent("local", "a1")?.restart).toBeNull();
 });
 
-test("Restart sends the profile as config.yaml has it now, and keeps a silence", async () => {
+const summary = (stateChangeSeq: number) => ({
+  summary: { work: "w", status: "done" as const, next: "n", links: [] },
+  ranAt: 1,
+  lastActivity: null,
+  stateChangeSeq,
+  effort: "low",
+  runMs: 1,
+});
+
+test("Restart sends the profile as config.yaml has it now, and keeps a silence and a summary that was up to date", async () => {
   const { route, runs, store } = setup({ seq: 4 });
+  store.setSummary("local a1", summary(4));
   const view = store.agent("local", "a1");
   if (!view) throw new Error("no agent");
+  expect(view.outdated).toBe(false);
   store.silence("local a1", view);
   const res = await route("restart");
   expect(res?.status).toBe(200);
   expect(await res?.json()).toEqual({
     workspace: "w1",
-    pane: "a1",
+    agentId: "a1",
     conversation: "/agents/box/a1",
   });
   // The default config has no profile "fake", so the record's own stays.
   expect(runs).toEqual([{ args: ["agent", "restart", "a1"], stdin: "" }]);
-  // The runner counts the restart as status changes; the silence moves on.
+  // The runner counts the restart as status changes; the silence and the
+  // summary move on.
   store.applySnapshot("local", snapshot({ seq: 9 }));
   expect(store.agent("local", "a1")?.silenced).toBe(true);
+  expect(store.agent("local", "a1")?.outdated).toBe(false);
+});
+
+test("a summary that was outdated before a restart stays outdated", async () => {
+  const { route, store } = setup({ seq: 4 });
+  store.setSummary("local a1", summary(3));
+  expect(store.agent("local", "a1")?.outdated).toBe(true);
+  expect((await route("restart"))?.status).toBe(200);
+  store.applySnapshot("local", snapshot({ seq: 9 }));
+  expect(store.agent("local", "a1")?.outdated).toBe(true);
 });
 
 test("rename and move send the runner's set request, and GET move lists the machine's workspaces", async () => {

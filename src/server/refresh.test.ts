@@ -7,8 +7,9 @@ import type {
 import type { Transcript } from "../ai/transcript.ts";
 import { DEFAULT_FILTERS } from "../view/view.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
+import { record } from "./fixtures/record.ts";
 import type { Target } from "./machine.ts";
-import type { RecordView } from "./records.ts";
+import { agentOf, type RecordView } from "./records.ts";
 import {
   type RefreshClient,
   Refresher,
@@ -23,7 +24,6 @@ function agent(pane: string, patch: Partial<RecordView> = {}): RecordView {
   return {
     id: pane,
     workspaceId: "w1",
-    tabId: "w1:t1",
     harness: "claude",
     status: "idle",
     conversation: {
@@ -33,6 +33,8 @@ function agent(pane: string, patch: Partial<RecordView> = {}): RecordView {
       value: `session-${pane}`,
     },
     seq: 1,
+    unread: false,
+    runner: agentOf(record({})).runner,
     ...patch,
   };
 }
@@ -132,11 +134,6 @@ function setup(agents: RecordView[], concurrency = 6) {
       { id: "w1", label: "first", number: 1 },
       { id: "w2", label: "second", number: 2 },
     ],
-    tabs: [
-      { id: "w1:t1", label: "1" },
-      { id: "w2:t1", label: "1" },
-      { id: "w2:t2", label: "[sub cl] worker" },
-    ],
     agents,
   });
   const ai = new FakeAi();
@@ -234,7 +231,7 @@ test("with the provider none, a refresh is refused, and waiting jobs make no Cod
 test("refresh all with filters refreshes only the shown agents and their workspaces", async () => {
   const { ai, refresher } = setup([
     agent("w1:p1"),
-    agent("w2:p2", { workspaceId: "w2", tabId: "w2:t1" }),
+    agent("w2:p2", { workspaceId: "w2" }),
   ]);
   const filters = { ...DEFAULT_FILTERS, workspace: "storm:w2" };
   expect(refresher.refresh({ scope: "all", filters, force: true }).queued).toBe(
@@ -273,7 +270,7 @@ test("refresh all skips agents without new activity, unless forced", async () =>
 test("a single agent always runs, and a workspace refresh covers only its agents", async () => {
   const { ai, refresher } = setup([
     agent("w1:p1"),
-    agent("w2:p1", { workspaceId: "w2", tabId: "w2:t1" }),
+    agent("w2:p1", { workspaceId: "w2" }),
   ]);
   refresher.refresh({ scope: "all", force: false });
   await settle(ai);
@@ -368,7 +365,7 @@ test("a status change during the transcript read leaves the summary outdated", a
   const read = ai.readTranscript.bind(ai);
   ai.readTranscript = async (a) => {
     // The turn ends while the read is on its way back.
-    store.applyAgents("local", [agent("w1:p1", { status: "done", seq: 2 })]);
+    store.applyAgents("local", [agent("w1:p1", { unread: true, seq: 2 })]);
     return read(a);
   };
   refresher.refresh({
@@ -482,10 +479,8 @@ test("an agent without a transcript gets no summary", async () => {
   expect(store.agent("local", "w1:p1")?.summary).toBeNull();
 });
 
-test("the summary gets the first prompt and the agent's terminal title", async () => {
-  const { ai, refresher } = setup([
-    agent("w1:p1", { title: "GmbH seat move" }),
-  ]);
+test("the summary gets the first prompt", async () => {
+  const { ai, refresher } = setup([agent("w1:p1")]);
   ai.transcripts.set("w1:p1", {
     lastActivity: null,
     excerpt: "User:\nBook the photo test.",
@@ -500,7 +495,6 @@ test("the summary gets the first prompt and the agent's terminal title", async (
   });
   await settle(ai);
   expect(ai.inputs[0]?.firstPrompt).toBe("Move the GmbH seat to Berlin.");
-  expect(ai.inputs[0]?.agent.title).toBe("GmbH seat move");
   expect(ai.inputs[0]?.workspace).toBe("first");
 });
 
@@ -565,7 +559,10 @@ test("an agent that left before its turn is skipped", async () => {
 test("hidden sub-agents take no part in a refresh", async () => {
   const { ai, refresher } = setup([
     agent("w1:p1"),
-    agent("w2:p2", { workspaceId: "w2", tabId: "w2:t2" }),
+    agent("w2:p2", {
+      workspaceId: "w2",
+      runner: agentOf(record({ parent: "w2:p1" })).runner,
+    }),
   ]);
   refresher.refresh({ scope: "all", force: true });
   await settle(ai);
@@ -766,7 +763,7 @@ test("a stopped refresher ends the waits", async () => {
 test("a summary picks from the labels in use, without the excluded ones and those taken off the agent", async () => {
   const { store, ai, refresher } = setup([
     agent("w1:p1"),
-    agent("w2:p1", { workspaceId: "w2", tabId: "w2:t1" }),
+    agent("w2:p1", { workspaceId: "w2" }),
   ]);
   const key = summaryKey("local", agent("w1:p1"));
   const refresh = async () => {
@@ -820,7 +817,7 @@ test("a summary picks from the labels in use, without the excluded ones and thos
 test("a summary keeps only the labels that are still a choice when it ends", async () => {
   const { store, ai, refresher } = setup([
     agent("w1:p1"),
-    agent("w2:p1", { workspaceId: "w2", tabId: "w2:t1" }),
+    agent("w2:p1", { workspaceId: "w2" }),
   ]);
   store.changeLabels(lineKey("local", "w2"), ["herdr", "old"], []);
   ai.labels = ["herdr", "old"];

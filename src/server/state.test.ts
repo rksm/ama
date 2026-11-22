@@ -1,11 +1,10 @@
 import { expect, test } from "bun:test";
-import { ClosedList } from "./closed.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
-import type { RecordView, RunnerFields } from "./records.ts";
+import { record } from "./fixtures/record.ts";
+import { agentOf, type RecordView, type RunnerFields } from "./records.ts";
 import {
   type Change,
   isOutdated,
-  isSubAgentTab,
   lineKey,
   Store,
   summaryKey,
@@ -15,21 +14,18 @@ function agent(paneId: string, patch: Partial<RecordView> = {}): RecordView {
   return {
     id: paneId,
     workspaceId: "w1",
-    tabId: "w1:t1",
     harness: "claude",
     status: "idle",
-    title: "Some task",
     seq: 1,
+    unread: false,
+    runner: agentOf(record({})).runner,
     ...patch,
   };
 }
 
-/** Every agent's tab, w1:t1, as a snapshot names it. */
-const TABS = [{ id: "w1:t1", label: "1" }];
-
 function storeWithLog() {
   const store = new Store(7, [{ id: "local", label: "storm" }]);
-  store.applySnapshot("local", { workspaces: [], tabs: TABS, agents: [] });
+  store.applySnapshot("local", { workspaces: [], agents: [] });
   const changes: Change[] = [];
   store.listen((change) => changes.push(change));
   return { store, changes };
@@ -40,7 +36,6 @@ const snapshot = {
     { id: "w2", label: "second", number: 2 },
     { id: "w1", label: "first", number: 1 },
   ],
-  tabs: TABS,
   agents: [agent("w1:p1"), agent("w2:p1", { workspaceId: "w2" })],
 };
 
@@ -55,40 +50,19 @@ test("a snapshot fills the target's workspaces in order and its agents", () => {
   expect(changes.map((c) => c.type)).toEqual(["target", "agents"]);
 });
 
-test("the same agents again push nothing, even when unused fields change", () => {
+test("the same agents again push nothing", () => {
   const { store, changes } = storeWithLog();
   store.applySnapshot("local", snapshot);
   changes.length = 0;
 
-  const noisy = snapshot.agents.map((a) => ({
-    ...a,
-    revision: 99,
-    focused: true,
-  }));
-  store.applySnapshot("local", { ...snapshot, agents: noisy });
-  store.applyAgents("local", noisy);
+  const same = snapshot.agents.map((a) => ({ ...a }));
+  store.applySnapshot("local", { ...snapshot, agents: same });
+  store.applyAgents("local", same);
 
   expect(changes).toEqual([]);
 });
 
-test("a tab rename pushes the agents in the tab with its new label", () => {
-  const { store, changes } = storeWithLog();
-  store.applySnapshot("local", snapshot);
-  expect(store.agent("local", "w1:p1")?.tabLabel).toBe("1");
-  changes.length = 0;
-
-  const tabs = [{ id: "w1:t1", label: "parser" }];
-  store.applySnapshot("local", { ...snapshot, tabs });
-
-  const [change] = changes;
-  if (change?.type !== "agents") throw new Error("expected an agents change");
-  expect(change.upsert.map((a) => [a.record.id, a.tabLabel])).toEqual([
-    ["w1:p1", "parser"],
-    ["w2:p1", "parser"],
-  ]);
-});
-
-test("a move in Herdr's list pushes the agents with their new places", () => {
+test("a move in the machine's list pushes the agents with their new places", () => {
   const { store, changes } = storeWithLog();
   store.applySnapshot("local", snapshot);
   expect(store.agent("local", "w2:p1")?.order).toBe(1);
@@ -128,7 +102,7 @@ test("a poll pushes only the agent whose status changed, without a last activity
   expect(change.remove).toEqual([]);
 });
 
-test("a new title pushes the agent but keeps its last activity", () => {
+test("a changed record pushes the agent but keeps its last activity", () => {
   const { store, changes } = storeWithLog();
   store.applyAgents("local", [agent("w1:p1")], 1_000);
   store.addActivity("local", agent("w1:p1"), 2_000);
@@ -136,7 +110,7 @@ test("a new title pushes the agent but keeps its last activity", () => {
 
   store.applyAgents(
     "local",
-    [agent("w1:p1", { seq: 2, title: "Other" })],
+    [agent("w1:p1", { seq: 2, name: "Other" })],
     3_000,
   );
 
@@ -174,47 +148,18 @@ test("a status is pushed once, until it changes", () => {
   });
 });
 
-test("a sub-agent tab starts with [sub and a closing bracket", () => {
-  for (const label of [
-    "[sub cl] dashboard core",
-    "[sub cx] review",
-    "[sub]",
-    "[sub cl]",
-    "[sub  cl] two spaces",
-  ]) {
-    expect(isSubAgentTab(label)).toBe(true);
-  }
-  for (const label of [
-    "[subway] trip",
-    "[sub-cl] review",
-    "[subcl] review",
-    "[sub cl review", // no closing bracket
-    "sub cl] review",
-    "sub cl review",
-    "[Sub cl] review",
-    " [sub cl] review",
-    "review [sub cl]",
-    "[su] review",
-    "",
-  ]) {
-    expect(isSubAgentTab(label)).toBe(false);
-  }
-});
+/** The record's fields of an agent that w1:p1 started. */
+const sub = { runner: agentOf(record({ parent: "w1:p1" })).runner };
 
 const withSubAgents = {
   workspaces: [
     { id: "w1", label: "main", number: 1 },
     { id: "w2", label: "only sub-agents", number: 2 },
   ],
-  tabs: [
-    { id: "w1:t1", label: "1" },
-    { id: "w1:t2", label: "[sub cl] worker" },
-    { id: "w2:t1", label: "[sub cx] review" },
-  ],
   agents: [
     agent("w1:p1"),
-    agent("w1:p2", { tabId: "w1:t2" }),
-    agent("w2:p1", { workspaceId: "w2", tabId: "w2:t1" }),
+    agent("w1:p2", sub),
+    agent("w2:p1", { ...sub, workspaceId: "w2" }),
   ],
 };
 
@@ -230,12 +175,8 @@ test("hidden sub-agents are not in the state, and their changes push nothing", (
 
   store.applyAgents("local", [
     agent("w1:p1"),
-    agent("w1:p2", {
-      tabId: "w1:t2",
-      status: "working",
-      seq: 2,
-    }),
-    agent("w2:p1", { workspaceId: "w2", tabId: "w2:t1" }),
+    agent("w1:p2", { ...sub, status: "working", seq: 2 }),
+    agent("w2:p1", { ...sub, workspaceId: "w2" }),
   ]);
 
   expect(changes).toEqual([]);
@@ -248,8 +189,8 @@ test("the switch shows and hides sub-agents at once, with no old activity", () =
   // A status change while hidden leaves no last activity behind.
   store.applyAgents("local", [
     agent("w1:p1"),
-    agent("w1:p2", { tabId: "w1:t2", seq: 2 }),
-    agent("w2:p1", { workspaceId: "w2", tabId: "w2:t1" }),
+    agent("w1:p2", { ...sub, seq: 2 }),
+    agent("w2:p1", { ...sub, workspaceId: "w2" }),
   ]);
   changes.length = 0;
 
@@ -275,40 +216,6 @@ test("the switch shows and hides sub-agents at once, with no old activity", () =
   expect(shownPanes(store)).toEqual(["w1:p1"]);
 });
 
-test("a tab rename moves an agent in or out of the sub-agents", () => {
-  const { store, changes } = storeWithLog();
-  store.applySnapshot("local", withSubAgents);
-  changes.length = 0;
-
-  const renamed = withSubAgents.tabs.map((t) =>
-    t.id === "w1:t2" ? { ...t, label: "worker" } : t,
-  );
-  store.applySnapshot("local", { ...withSubAgents, tabs: renamed });
-  expect(shownPanes(store)).toEqual(["w1:p1", "w1:p2"]);
-
-  store.applySnapshot("local", withSubAgents);
-  expect(shownPanes(store)).toEqual(["w1:p1"]);
-  expect(changes.map((c) => c.type === "agents" && c.remove)).toEqual([
-    [],
-    ["w1:p2"],
-  ]);
-});
-
-test("an agent in a tab that no snapshot has named yet waits for one", () => {
-  const { store } = storeWithLog();
-  store.applySnapshot("local", withSubAgents);
-  store.applyAgents("local", [agent("w3:p1", { tabId: "w3:t1" })]);
-  expect(shownPanes(store)).toEqual([]);
-
-  const tabs = [...withSubAgents.tabs, { id: "w3:t1", label: "new" }];
-  store.applySnapshot("local", {
-    ...withSubAgents,
-    tabs,
-    agents: [agent("w3:p1", { tabId: "w3:t1" })],
-  });
-  expect(shownPanes(store)).toEqual(["w3:p1"]);
-});
-
 const stored = (lastActivity: number | null, ranAt = 1_000) => ({
   summary: { work: "w", status: "done" as const, next: "n", links: [] },
   ranAt,
@@ -329,14 +236,9 @@ test("a summary is outdated when the agent did something after it ran", () => {
   expect(isOutdated(stored(null), null, 2)).toBe(true);
 });
 
-test("a saved summary follows its agent session, also into another pane", () => {
-  const session = {
-    source: "herdr:claude",
-    agent: "claude",
-    kind: "id" as const,
-    value: "abc",
-  };
-  const key = summaryKey("local", agent("w1:p1", { conversation: session }));
+test("a saved summary hangs on its agent's ID", () => {
+  const key = summaryKey("local", agent("w1:p9"));
+  expect(key).toBe("local w1:p9");
   const store = new Store(7, [{ id: "local", label: "storm" }], {
     summaries: { [key]: stored(5) },
     lines: {},
@@ -345,14 +247,8 @@ test("a saved summary follows its agent session, also into another pane", () => 
     labels: {},
     removedLabels: {},
   });
-  store.applySnapshot("local", {
-    workspaces: [],
-    tabs: TABS,
-    agents: [agent("w1:p9", { conversation: session })],
-  });
+  store.applySnapshot("local", { workspaces: [], agents: [agent("w1:p9")] });
   expect(store.agent("local", "w1:p9")?.summary?.summary.work).toBe("w");
-  // Without a session reference, the pane is the key.
-  expect(summaryKey("local", agent("w1:p9"))).toBe("local pane w1:p9");
 });
 
 test("a status set by hand shows until the next summary, and is saved", () => {
@@ -405,10 +301,10 @@ test("a silence holds through a summary and ends with newer activity", () => {
 
 test("a new status count ends a silence, and so does a status set by hand", () => {
   const { store } = storeWithLog();
-  store.applyAgents("local", [agent("w1:p1", { status: "done" })], 1_000);
+  store.applyAgents("local", [agent("w1:p1", { unread: true })], 1_000);
   silence(store, 2_000);
-  // Robert looks at the finished agent in Herdr, which turns it idle. The
-  // poll's clock runs behind the silence, so only the count ends it.
+  // Robert reads the finished agent, which turns it idle. The watch's
+  // clock runs behind the silence, so only the count ends it.
   store.applyAgents("local", [agent("w1:p1", { seq: 2 })], 1_500);
   expect(silenced(store)).toBe(false);
 
@@ -432,7 +328,6 @@ test("a saved silence holds after a restart until the agent did something", () =
     });
     store.applySnapshot("local", {
       workspaces: [],
-      tabs: TABS,
       agents: [agent("w1:p1", { seq: seq })],
     });
     return store;
@@ -442,7 +337,7 @@ test("a saved silence holds after a restart until the agent did something", () =
   // The activity tracker reads a message from after the silence.
   store.addActivity("local", agent("w1:p1"), 2_500);
   expect(silenced(store)).toBe(false);
-  // Herdr counted a status change while the server was down.
+  // The record counted a status change while the server was down.
   expect(silenced(restart(3))).toBe(false);
 });
 
@@ -523,7 +418,7 @@ test("progress, errors, and lines reach the views and the SSE stream", () => {
   expect(Object.keys(store.saved().lines)).toEqual(["local workspace w1"]);
 });
 
-test("another agent session in a pane starts without the old last activity", () => {
+test("another conversation of the agent starts without the old last activity", () => {
   const { store } = storeWithLog();
   store.applyAgents("local", [agent("w1:p1")], 1_000);
   store.addActivity("local", agent("w1:p1"), 5_000);
@@ -537,205 +432,9 @@ test("another agent session in a pane starts without the old last activity", () 
   expect(store.agent("local", "w1:p1")?.lastActivity).toBeNull();
 });
 
-// ---------------------------------------------------------------------------
-// Closed agents
-
-const s = (value: string) => ({
-  conversation: {
-    source: "herdr:claude",
-    agent: "claude",
-    kind: "id" as const,
-    value,
-  },
-});
-
-/** Workspace w1 with tab w1:t1 and sub-agent tab w1:t2, and workspace w2 with one tab and one agent. */
-const layout = {
-  workspaces: [
-    { id: "w1", label: "first", number: 1 },
-    { id: "w2", label: "second", number: 2 },
-  ],
-  tabs: [
-    { id: "w1:t1", label: "1" },
-    { id: "w1:t2", label: "[sub cl] worker" },
-    { id: "w2:t1", label: "solo" },
-  ],
-  agents: [
-    agent("w1:p1", s("s1")),
-    agent("w1:p2", { ...s("s2"), tabId: "w1:t2" }),
-    agent("w2:p1", { ...s("s3"), workspaceId: "w2", tabId: "w2:t1" }),
-  ],
-};
-
-function storeWithClosed() {
-  const closed = new ClosedList([]);
-  const store = new Store(
-    7,
-    [{ id: "local", label: "storm" }],
-    undefined,
-    closed,
-  );
-  store.applySnapshot("local", layout, 1_000);
-  const panes = () => closed.saved().map((e) => e.record.id);
-  return { store, closed, panes };
-}
-
-test("an agent whose pane holds no agent any more is recorded with what the store knew", async () => {
-  const { store, closed } = storeWithClosed();
-  const key = summaryKey("local", agent("w1:p1", s("s1")));
-  store.setSummary(key, stored(null, 2_000));
-  store.addActivity("local", agent("w1:p1", s("s1")), 3_000);
-  store.changeLabels(key, ["urgent"], []);
-  store.changeLabels(lineKey("local", "w1"), ["herdr"], []);
-
-  // The agent exited and left a shell, or its pane closed: either way,
-  // Herdr's list no longer has an agent in the pane.
-  store.applyAgents("local", layout.agents.slice(1), 9_000);
-
-  const [entry, ...rest] = closed.saved();
-  expect(rest).toEqual([]);
-  expect(entry).toEqual({
-    id: expect.any(String),
-    closedAt: 9_000,
-    closedBy: "herdr",
-    target: "local",
-    machine: "storm",
-    record: agent("w1:p1", s("s1")),
-    workspaceLabel: "first",
-    tabLabel: "1",
-    summary: stored(null, 2_000),
-    manualStatus: null,
-    // Its own label and its workspace's.
-    labels: ["herdr", "urgent"],
-    lastActivity: 3_000,
-    outdated: true,
-  });
-  // Once gone, it is recorded once.
-  store.applyAgents("local", layout.agents.slice(1), 10_000);
-  expect(closed.saved()).toHaveLength(1);
-});
-
-test("an entry keeps the status set by hand, with or without a summary", () => {
-  const { store, closed } = storeWithClosed();
-  const [main, , solo] = layout.agents as [RecordView, RecordView, RecordView];
-  store.setSummary(summaryKey("local", main), stored(null));
-  store.setManualStatus(summaryKey("local", main), "done");
-  store.setManualStatus(summaryKey("local", solo), "in_progress");
-  store.applyAgents("local", []);
-  expect(
-    closed
-      .saved()
-      .map((e) => [e.record.id, e.summary !== null, e.manualStatus]),
-  ).toEqual([
-    ["w1:p1", true, "done"],
-    ["w2:p1", false, "in_progress"],
-  ]);
-});
-
-test("an entry keeps the labels of the last snapshot that held its agent", () => {
-  const { store, closed } = storeWithClosed();
-  // A rename while the agent runs shows in its entry.
-  const renamed = layout.tabs.map((t) =>
-    t.id === "w2:t1" ? { ...t, label: "renamed" } : t,
-  );
-  store.applySnapshot("local", { ...layout, tabs: renamed });
-  // Its pane was the workspace's last, so the next snapshot has neither the
-  // tab nor the workspace.
-  store.applySnapshot("local", {
-    workspaces: layout.workspaces.slice(0, 1),
-    tabs: layout.tabs.slice(0, 2),
-    agents: layout.agents.slice(0, 2),
-  });
-  expect(
-    closed.saved().map((e) => [e.workspaceLabel, e.tabLabel, e.record.id]),
-  ).toEqual([["second", "renamed", "w2:p1"]]);
-});
-
-test("sub-agents never count as closed, shown or hidden", () => {
-  const { store, panes } = storeWithClosed();
-  const [main, sub, solo] = layout.agents as [
-    RecordView,
-    RecordView,
-    RecordView,
-  ];
-  // A hidden sub-agent leaves.
-  store.applyAgents("local", [main, solo]);
-  // A shown one leaves.
-  store.applyAgents("local", [main, sub, solo]);
-  store.setSettings({ showSubAgents: true });
-  expect(store.agent("local", sub.id)).toBeDefined();
-  store.applyAgents("local", [main, solo]);
-  expect(panes()).toEqual([]);
-});
-
-test("hiding sub-agents, a rename into a sub-agent tab, and a new session in the pane are no closes", () => {
-  const { store, panes } = storeWithClosed();
-  store.setSettings({ showSubAgents: true });
-  store.setSettings({ showSubAgents: false });
-  const tabs = layout.tabs.map((t) =>
-    t.id === "w2:t1" ? { ...t, label: "[sub] solo" } : t,
-  );
-  store.applySnapshot("local", { ...layout, tabs });
-  expect(store.agent("local", "w2:p1")).toBeUndefined();
-  // As after Claude's /clear.
-  store.applyAgents("local", [
-    agent("w1:p1", s("s1-cleared")),
-    ...layout.agents.slice(1),
-  ]);
-  expect(panes()).toEqual([]);
-});
-
-test("an agent in a tab that no snapshot named is not recorded", () => {
-  const { store, panes } = storeWithClosed();
-  store.setSettings({ showSubAgents: true });
-  store.applyAgents("local", [
-    ...layout.agents,
-    agent("w3:p1", { tabId: "w3:t1" }),
-  ]);
-  expect(store.agent("local", "w3:p1")).toBeDefined();
-  store.applyAgents("local", layout.agents);
-  expect(panes()).toEqual([]);
-});
-
-test("an agent whose session shows up again leaves the list, but not one without a session", () => {
-  const closed = new ClosedList([]);
-  const store = new Store(
-    7,
-    [
-      { id: "local", label: "storm" },
-      { id: "m1", label: "agent-1" },
-    ],
-    undefined,
-    closed,
-  );
-  const tabs = [{ id: "w1:t1", label: "1" }];
-  const snap = (agents: RecordView[]) => ({ workspaces: [], tabs, agents });
-  store.applySnapshot("local", snap([agent("w1:p1", s("s1")), agent("w1:p2")]));
-  store.applySnapshot("m1", snap([agent("w1:p1", s("s1"))]));
-  store.applySnapshot("local", snap([]));
-  store.applySnapshot("m1", snap([]));
-  expect(closed.saved()).toHaveLength(3);
-
-  // After a Herdr restart: the session is back, in another pane. A new agent
-  // without a session in the old pane is not the same agent.
-  store.applySnapshot("local", snap([agent("w1:p7", s("s1")), agent("w1:p2")]));
-  expect(closed.saved().map((e) => [e.target, e.record.id])).toEqual([
-    ["local", "w1:p2"],
-    ["m1", "w1:p1"],
-  ]);
-});
-
-test("labels stay with an agent's session and with a workspace, and a rename reaches sessions that are gone", () => {
+test("labels stay with an agent and with a workspace, and a rename reaches agents that are gone", () => {
   const { store, changes } = storeWithLog();
-  const session = (value: string) => ({
-    conversation: {
-      source: "herdr:claude",
-      agent: "claude",
-      kind: "id" as const,
-      value,
-    },
-  });
-  const first = agent("w1:p1", session("one"));
+  const first = agent("w1:p1");
   store.applySnapshot("local", { ...snapshot, agents: [first] });
   const key = summaryKey("local", first);
   changes.length = 0;
@@ -757,10 +456,8 @@ test("labels stay with an agent's session and with a workspace, and a rename rea
   };
   expect(labels()).toEqual([["herdr", "urgent"], ["topic"]]);
 
-  // Another session in the pane, as after /clear, has none of the agent's.
-  store.applyAgents("local", [agent("w1:p1", session("two"))]);
-  expect(labels()).toEqual([[], ["topic"]]);
-  // A rename also reaches the first session, which is gone. Onto a label that exists, it merges.
+  // A rename also reaches an agent that is gone. Onto a label that exists, it merges.
+  store.applyAgents("local", []);
   expect(store.renameLabel("urgent", "herdr")).toBe(1);
   expect(store.renameLabel("topic", "herdr")).toBe(1);
   store.applyAgents("local", [first]);
@@ -772,62 +469,12 @@ test("labels stay with an agent's session and with a workspace, and a rename rea
   expect(store.saved().labels).toEqual({});
 });
 
-test("an agent without a session keeps its labels with its pane, until its session shows up or it leaves", () => {
-  const { store } = storeWithLog();
-  const session = {
-    conversation: {
-      source: "herdr:codex",
-      agent: "codex",
-      kind: "id" as const,
-      value: "s1",
-    },
-  };
-  const labels = () => store.state().targets[0]?.agents[0]?.labels;
-  store.applySnapshot("local", { ...snapshot, agents: [agent("w1:p1")] });
-  store.changeLabels(summaryKey("local", agent("w1:p1")), ["urgent"], []);
-  // After a restart, a settings change before the first snapshot builds the
-  // views from the store's own, empty list. That is no news from Herdr, so
-  // the labels stay.
-  const restarted = new Store(
-    7,
-    [{ id: "local", label: "storm" }],
-    store.saved(),
-  );
-  restarted.setSettings({ showSubAgents: true });
-  restarted.applySnapshot("local", { ...snapshot, agents: [agent("w1:p1")] });
-  expect(restarted.state().targets[0]?.agents[0]?.labels).toEqual(["urgent"]);
-
-  store.changeLabels(summaryKey("local", agent("w1:p1")), [], ["today"]);
-  // Herdr reports the session at the agent's first prompt. The labels that
-  // Robert took off move too.
-  store.applyAgents("local", [agent("w1:p1", session)]);
-  expect(labels()).toEqual(["urgent"]);
-  expect(store.saved().labels).toEqual({ "local session s1": ["urgent"] });
-  expect(store.saved().removedLabels).toEqual({
-    "local session s1": ["today"],
-  });
-
-  // An agent that leaves without a session takes its labels along: a later
-  // agent in a pane of the same ID has none.
-  store.applyAgents("local", [agent("w1:p2")]);
-  store.changeLabels(summaryKey("local", agent("w1:p2")), ["herdr"], []);
-  store.applyAgents("local", []);
-  store.applyAgents("local", [agent("w1:p2")]);
-  expect(labels()).toEqual([]);
-  expect(store.saved().labels).toEqual({ "local session s1": ["urgent"] });
-  // A workspace's key remembers no removal.
-  store.changeLabels(lineKey("local", "w1"), [], ["herdr"]);
-  expect(Object.keys(store.saved().removedLabels)).toEqual([
-    "local session s1",
-  ]);
-});
-
-test("a started agent gets its start's labels once Herdr lists it, for a minute at most", () => {
+test("a started agent gets its start's labels once its machine lists it, for a minute at most", () => {
   const { store } = storeWithLog();
   const labels = () => store.state().targets[0]?.agents[0]?.labels;
   store.labelStarted("local", "w1:p1", ["urgent"], 0);
   store.labelStarted("local", "w1:p2", ["herdr"], 0);
-  // The pane holds a shell until the agent's process runs.
+  // The machine lists the agent only once its runner wrote the record.
   store.applyAgents("local", [], 1000);
   store.applyAgents("local", [agent("w1:p1")], 2000);
   expect(labels()).toEqual(["urgent"]);
@@ -836,7 +483,7 @@ test("a started agent gets its start's labels once Herdr lists it, for a minute 
   store.applyAgents("local", [agent("w1:p1")], 3000);
   expect(labels()).toEqual([]);
 
-  // No agent came, and a later pane can have the same ID.
+  // No agent came within the minute.
   store.applyAgents("local", [], 61_000);
   store.applyAgents("local", [agent("w1:p2")], 62_000);
   expect(labels()).toEqual([]);

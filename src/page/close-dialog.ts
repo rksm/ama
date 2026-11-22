@@ -92,7 +92,7 @@ export async function askClose(
   const who = `${plan.agent ?? "unknown"} agent${plan.name ? ` "${plan.name}"` : ""}`;
   byId("close-work").textContent = plan.work ?? "";
   byId("close-where").textContent =
-    `The ${who} in workspace "${plan.workspaceLabel ?? "?"}", ID ${plan.pane} on ${machineLabel}.`;
+    `The ${who} in workspace "${plan.workspaceLabel ?? "?"}", ID ${plan.agentId} on ${machineLabel}.`;
   closeDialog.returnValue = "";
   closeDialog.showModal();
 }

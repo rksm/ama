@@ -228,7 +228,7 @@ beforeAll(async () => {
   const agent = async () => {
     const res = await fetch(new URL("api/agents", base));
     const view = (await res.json()) as AgentsJson;
-    return view.groups.flatMap((g) => g.agents).find((a) => a.pane === pane);
+    return view.groups.flatMap((g) => g.agents).find((a) => a.agentId === pane);
   };
   await waitFor(
     // Until the harness runs, the record names the session as the start had it.
@@ -550,7 +550,7 @@ test("g and the summary's time ask for a new summary, also without new activity,
   const request = {
     scope: "agent",
     machine: "local",
-    pane_id: pane,
+    agent_id: pane,
     force: true,
   };
   await press("g");
@@ -841,7 +841,7 @@ test("an agent that closes in the middle of a reply leaves no reply behind", asy
   await waitFor(async () => {
     const res = await fetch(new URL("api/agents", base));
     const view = (await res.json()) as AgentsJson;
-    return view.groups.some((g) => g.agents.some((a) => a.pane === closing));
+    return view.groups.some((g) => g.agents.some((a) => a.agentId === closing));
   }, "the agent on the list");
   await load(new URL(`agents/local/${closing}`, base).href);
   await session.prompt(closing, "say s3 5000 Cut off in the middle of it");
@@ -1065,7 +1065,7 @@ test("an @ lists the files and folders in the agent's folder, and a folder goes 
   await waitFor(async () => {
     const res = await fetch(new URL("api/agents", base));
     const view = (await res.json()) as AgentsJson;
-    return view.groups.some((g) => g.agents.some((a) => a.pane === filer));
+    return view.groups.some((g) => g.agents.some((a) => a.agentId === filer));
   }, "the agent");
   await load(new URL(`agents/local/${encodeURIComponent(filer)}`, base).href);
   const box = "#dock textarea";
@@ -2724,13 +2724,13 @@ test("s opens the list of subagents with the focus on its first row, and RET ope
 test("the page marks an unread agent read when it opens, on a key, and when a turn ends while it has the focus", async () => {
   await session.workspace("unread", "unread", "/tmp");
   const omp = await session.agent("unread", "unread", { folder: "/tmp" });
-  const herdrStatus = async () => {
+  const unread = async () => {
     const res = await fetch(new URL("api/agents", base));
     const view = (await res.json()) as AgentsJson;
-    return view.groups.flatMap((g) => g.agents).find((a) => a.pane === omp)
-      ?.herdrStatus;
+    return view.groups.flatMap((g) => g.agents).find((a) => a.agentId === omp)
+      ?.unread;
   };
-  await waitFor(async () => (await herdrStatus()) !== undefined, "omp");
+  await waitFor(async () => (await unread()) !== undefined, "omp");
   // A turn that ends while no page shows the agent stays unread.
   const endTurn = () => session.prompt(omp, "hello");
 
@@ -2749,20 +2749,17 @@ test("the page marks an unread agent read when it opens, on a key, and when a tu
   try {
     await cdp("Page.navigate", { url: new URL("/not-a-page", base).href });
     await endTurn();
-    await waitFor(async () => (await herdrStatus()) === "done", "unread");
+    await waitFor(async () => (await unread()) === true, "unread");
     await load(ompPage);
-    await waitFor(async () => (await herdrStatus()) === "idle", "read on open");
+    await waitFor(async () => (await unread()) === false, "read on open");
     expect(await js<boolean>("document.hasFocus()")).toBe(false);
 
     await endTurn();
-    await waitFor(async () => (await herdrStatus()) === "done", "unread");
+    await waitFor(async () => (await unread()) === true, "unread");
     await Bun.sleep(1000);
-    expect(await herdrStatus()).toBe("done");
+    expect(await unread()).toBe(true);
     await press("n");
-    await waitFor(
-      async () => (await herdrStatus()) === "idle",
-      "read on a key",
-    );
+    await waitFor(async () => (await unread()) === false, "read on a key");
   } finally {
     await cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier });
     await cdp("Page.disable");
@@ -2771,7 +2768,7 @@ test("the page marks an unread agent read when it opens, on a key, and when a tu
   // With the focus, a turn that ends is read at once.
   await load(ompPage);
   await endTurn();
-  await waitFor(async () => (await herdrStatus()) === "idle", "read again");
+  await waitFor(async () => (await unread()) === false, "read again");
 });
 
 test("a click on the model's segment picks a model and then its effort in its menu, the agent gets its commands, and m lists the models in the palette", async () => {
@@ -2782,8 +2779,9 @@ test("a click on the model's segment picks a model and then its effort in its me
   const herdrStatus = async () => {
     const res = await fetch(new URL("api/agents", base));
     const view = (await res.json()) as AgentsJson;
-    return view.groups.flatMap((g) => g.agents).find((a) => a.pane === switcher)
-      ?.herdrStatus;
+    return view.groups
+      .flatMap((g) => g.agents)
+      .find((a) => a.agentId === switcher)?.state;
   };
   await waitFor(async () => (await herdrStatus()) === "idle", "an idle agent");
 
@@ -2937,7 +2935,7 @@ test("M-r lists the prompts of the agent's folder, M-r again those of all folder
     const res = await fetch(new URL("api/agents", base));
     const view = (await res.json()) as AgentsJson;
     return view.groups.some((g) =>
-      g.agents.some((a) => a.pane === searcher && a.session?.agent === "pi"),
+      g.agents.some((a) => a.agentId === searcher && a.session?.agent === "pi"),
     );
   }, "the agent");
 
@@ -3010,12 +3008,11 @@ test("/resume and R list the conversations to resume, and a pick sends /resume w
   const agent = async () => {
     const res = await fetch(new URL("api/agents", base));
     const view = (await res.json()) as AgentsJson;
-    return view.groups.flatMap((g) => g.agents).find((a) => a.pane === resumer);
+    return view.groups
+      .flatMap((g) => g.agents)
+      .find((a) => a.agentId === resumer);
   };
-  await waitFor(
-    async () => (await agent())?.herdrStatus === "idle",
-    "an idle agent",
-  );
+  await waitFor(async () => (await agent())?.state === "idle", "an idle agent");
   await load(new URL(`agents/local/${encodeURIComponent(resumer)}`, base).href);
   const entries = () =>
     js<string[]>(
@@ -3062,7 +3059,7 @@ test("an agent without a transcript has no Subagents button, and s says why", as
   await waitFor(async () => {
     const res = await fetch(new URL("api/agents", base));
     const view = (await res.json()) as AgentsJson;
-    return view.groups.some((g) => g.agents.some((a) => a.pane === plain));
+    return view.groups.some((g) => g.agents.some((a) => a.agentId === plain));
   }, "the omp agent");
   await load(new URL(`agents/local/${encodeURIComponent(plain)}`, base).href);
   await until(
@@ -3160,7 +3157,7 @@ test("F asks for a tab name, forks the agent into a new tab of its workspace, an
   );
   expect(fork).not.toBe(pane);
   // A new agent of the workspace, named as typed.
-  const forked = (await agents()).find((a) => a.pane === fork);
+  const forked = (await agents()).find((a) => a.agentId === fork);
   expect([forked?.workspace, forked?.name]).toEqual([
     `local:${workspace}`,
     "branch",
@@ -3176,7 +3173,7 @@ test("K and k ask before they close the agent, n cancels, and y closes it and re
   await waitFor(async () => {
     const res = await fetch(new URL("api/agents", base));
     const view = (await res.json()) as AgentsJson;
-    return view.groups.some((g) => g.agents.some((a) => a.pane === other));
+    return view.groups.some((g) => g.agents.some((a) => a.agentId === other));
   }, "the second agent");
 
   await press("K");

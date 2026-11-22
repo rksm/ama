@@ -19,6 +19,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import type { AgentRecord } from "../src/runner/record.ts";
+import type { ClosedEntry } from "../src/server/closed.ts";
+import { record } from "../src/server/fixtures/record.ts";
+import { agentOf } from "../src/server/records.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
   isOpen,
@@ -230,23 +234,29 @@ const transcript = [
   reply("Last reply."),
 ].join("");
 
-/** 150 closed agents: two pages of the closed list. */
-const closed = Array.from({ length: 150 }, (_, i) => ({
-  id: `c${i}`,
-  closedAt: Date.now() - (i + 1) * 60_000,
-  closedBy: "dashboard",
+/** 150 closed agents, two pages of the closed list: their records, which the check writes into its session, and their entries. */
+const closedRecords: AgentRecord[] = Array.from({ length: 150 }, (_, i) =>
+  record({
+    id: `c${i}`,
+    session: session.name,
+    name: `closed ${i}`,
+    activity: "closed",
+    closed: {
+      at: Date.now() - (i + 1) * 60_000,
+      by: "request",
+      reason: "closed on request",
+      turn: false,
+      call: null,
+    },
+  }),
+);
+const closed: ClosedEntry[] = closedRecords.map((r) => ({
+  id: r.id,
+  closedAt: r.closed?.at ?? 0,
   target: "local",
   machine: "local",
-  herdr: {
-    pane_id: `p${i}`,
-    workspace_id: "w",
-    tab_id: "t",
-    agent: "claude",
-    agent_status: "idle",
-    state_change_seq: 1,
-  },
+  record: agentOf(r),
   workspaceLabel: "old",
-  tabLabel: `closed ${i}`,
   labels: [],
   summary: null,
   manualStatus: null,
@@ -285,6 +295,7 @@ beforeAll(async () => {
       `# key: fx\n# --\nSnippet ${name}.`,
     );
   mkdirSync(join(session.dir, "state"));
+  for (const r of closedRecords) await session.closedRecord(r);
   writeFileSync(
     join(session.dir, "state", "closed.json"),
     JSON.stringify(closed),
@@ -303,7 +314,9 @@ beforeAll(async () => {
   await waitFor(async () => {
     const view = await backend<AgentsJson>("/api/agents");
     const agents = view?.groups.flatMap((g) => g.agents) ?? [];
-    return agents.find((a) => a.pane === "chat")?.session?.agent === "claude";
+    return (
+      agents.find((a) => a.agentId === "chat")?.session?.agent === "claude"
+    );
   }, "the chat agent's session");
   await startChrome(join(session.dir, "chrome"), origin);
 }, 120_000);

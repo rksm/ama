@@ -76,7 +76,7 @@ export type LiveMessage =
       /** The machine's label. */
       machine: string;
       workspace: string | null;
-      tab: string | null;
+      name: string | null;
       /** All the agent's labels: its own and its workspace's. */
       labels: string[];
     }
@@ -107,7 +107,7 @@ export interface SubagentList {
   /** The machine's label. */
   machine: string;
   workspace: string | null;
-  tab: string | null;
+  name: string | null;
   subagents: Subagent[];
 }
 
@@ -191,7 +191,7 @@ export async function handleConversationRequest(
       agent: null,
       machine: target?.label ?? path.machine,
       workspace: null,
-      tab: null,
+      name: null,
       labels: [],
     };
     return new Response(RETRY_LATER + event(gone), {
@@ -230,7 +230,7 @@ export async function handleConversationRequest(
     }
   }
   if (path.action === "prompts") {
-    // Without a folder from Herdr, the search lists all folders.
+    // Without the agent's folder, the search lists all folders.
     const all = new URL(req.url).searchParams.has("all");
     const folder = all ? null : (agent.record.cwd ?? null);
     try {
@@ -425,7 +425,7 @@ function liveStream(
       /** The runner's stream of the reply, while a turn runs. */
       let replies: { stop(): void } | null = null;
       const followReply = (view: AgentView) => {
-        const turn = view.record.runner?.activity === "working";
+        const turn = view.record.runner.activity === "working";
         if (turn && !replies && machine) {
           replies = machine.stream(pane, (reply) =>
             send({ type: "reply", reply }),

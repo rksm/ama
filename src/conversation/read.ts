@@ -56,8 +56,8 @@ export interface Follower {
 }
 
 /**
- * The field of a Herdr agent entry (`agent.list`) that the readers read, and
- * the ID of one of the agent's subagents to read in place of the agent.
+ * The field of the agent that the readers read, and the ID of one of the
+ * agent's subagents to read in place of the agent.
  */
 export type Agent = {
   conversation?: ConversationRef | null;
@@ -1142,8 +1142,8 @@ export function findTranscript(session: ConversationRef): string | null {
  * place the dashboard knows.
  */
 export function transcriptPaths(session: ConversationRef): string[] {
-  // Agents report their own session reference to Herdr, so check it: a path
-  // must be an absolute transcript path, and an ID must not leave its folder.
+  // A harness reports its own session reference, so check it: a path must be
+  // an absolute transcript path, and an ID must not leave its folder.
   const { kind, value } = session;
   if (kind === "path") {
     return value.startsWith("/") && value.endsWith(".jsonl")
@@ -1338,9 +1338,10 @@ const DEFAULT_FOLDERS: Record<string, string> = {
  * machine, as a shell word for a script there: the config folder that a
  * runner's agent names with its conversation, or else the harness's default.
  * Every reader of a harness's files starts from here.
- * lessismore: a terminal's agent always gets the default, also when its
- * program ran with CLAUDE_CONFIG_DIR, CODEX_HOME, or GROK_HOME. Revisit when
- * Herdr reports a config folder.
+ * lessismore: an agent whose conversation names no config folder, as those
+ * that moved from Herdr, gets the default, also when its program ran with
+ * CLAUDE_CONFIG_DIR, CODEX_HOME, or GROK_HOME. Revisit when such an agent's
+ * transcript goes missing.
  */
 export function configFolder(session: {
   agent: string;

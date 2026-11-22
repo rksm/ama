@@ -9,12 +9,19 @@
 // stop() kills the unit of each agent in the session's folder by its name:
 // the agents that the check started, and those that its dashboard started.
 
-import { mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+} from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE_HARNESS } from "../src/runner/fake.ts";
 import { agentDir, sessionPaths } from "../src/runner/paths.ts";
+import { type AgentRecord, writeRecord } from "../src/runner/record.ts";
 import { LOG } from "../src/runner/runner.ts";
 import { SELF, unitName } from "../src/runner/units.ts";
 import type { Target } from "../src/server/machine.ts";
@@ -164,6 +171,13 @@ export function fakeSession(recipe: string) {
         JSON.stringify(fakeProfile(options.transcript)),
       );
       return id;
+    },
+
+    /** Writes the record of an agent that closed, as its runner leaves it. */
+    async closedRecord(record: AgentRecord) {
+      const folder = agentDir(paths, record.id);
+      mkdirSync(folder, { recursive: true, mode: 0o700 });
+      await writeRecord(folder, record);
     },
 
     /** Sends a fake agent a prompt, which the fake takes as its script. */

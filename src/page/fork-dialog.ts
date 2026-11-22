@@ -33,14 +33,13 @@ let forking: { machine: string; pane: string } | null = null;
 
 /**
  * Opens the Fork dialog for the agent, or says why it has nothing to fork.
- * `machine` is the machine's ID or label, and `tab` the name of the agent's
- * tab. The field holds that name with " fork", selected, so typing
- * replaces it.
+ * `machine` is the machine's ID or label, and `name` the agent's name. The
+ * field holds that name with " fork", selected, so typing replaces it.
  */
 export function askFork(
   machine: string,
   record: RecordView,
-  tab: string | null,
+  name: string | null,
   where: string,
 ): void {
   if (!record.conversation) {
@@ -49,7 +48,7 @@ export function askFork(
   }
   forking = { machine, pane: record.id };
   (forkDialog.querySelector("#fork-where") as HTMLElement).textContent = where;
-  tabField.value = tab ? `${tab} fork` : "";
+  tabField.value = name ? `${name} fork` : "";
   forkDialog.showModal();
   tabField.select();
 }
@@ -71,7 +70,7 @@ forkDialog.querySelector("form")?.addEventListener("submit", async (e) => {
     // The server answers once it lists the new agent.
     const { conversation } = await postJson<{ conversation: string | null }>(
       agentUrl(fork.machine, fork.pane, "fork"),
-      { tabLabel: tabField.value },
+      { name: tabField.value },
     );
     // A runner's fork that closed at once has no page.
     if (conversation) return location.assign(conversation);

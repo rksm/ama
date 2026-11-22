@@ -4,8 +4,9 @@ import { expect, test } from "bun:test";
 import type { Entry } from "../conversation/entries.ts";
 import { type ClosedEntry, ClosedList } from "./closed.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
+import { record } from "./fixtures/record.ts";
 import type { Target } from "./machine.ts";
-import type { RecordView, Snapshot } from "./records.ts";
+import { agentOf, type RecordView, type Snapshot } from "./records.ts";
 import { Store } from "./state.ts";
 import { type OtherMessages, otherWords } from "./words.ts";
 
@@ -18,7 +19,6 @@ function agent(pane: string, session: string | null, cwd: string): RecordView {
   return {
     id: pane,
     workspaceId: "w1",
-    tabId: "w1:t1",
     harness: "claude",
     status: "idle",
     conversation: session
@@ -26,13 +26,14 @@ function agent(pane: string, session: string | null, cwd: string): RecordView {
       : undefined,
     cwd,
     seq: 1,
+    unread: false,
+    runner: agentOf(record({})).runner,
   };
 }
 
 function snapshot(agents: RecordView[]): Snapshot {
   return {
     workspaces: [{ id: "w1", label: "alpha", number: 1 }],
-    tabs: [{ id: "w1:t1", label: "main" }],
     agents,
   };
 }
@@ -41,12 +42,10 @@ function closedEntry(session: string, cwd: string, daysAgo: number) {
   return {
     id: session,
     closedAt: NOW - daysAgo * DAY,
-    closedBy: "herdr",
     target: "local",
     machine: "storm",
     record: agent(`gone:${session}`, session, cwd),
     workspaceLabel: null,
-    tabLabel: "main",
     labels: [],
     summary: null,
     manualStatus: null,

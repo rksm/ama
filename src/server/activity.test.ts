@@ -3,25 +3,25 @@ import type { Transcript } from "../ai/transcript.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { Tasks } from "../conversation/tasks.ts";
 import { trackActivity } from "./activity.ts";
+import { record } from "./fixtures/record.ts";
 import { until } from "./fixtures/until.ts";
 import type { Target } from "./machine.ts";
-import type { RecordView } from "./records.ts";
+import { agentOf, type RecordView } from "./records.ts";
 import { Store } from "./state.ts";
 
 const local: Target = { id: "local", label: "storm", ssh: null };
-const tabs = [
-  { id: "w1:t1", label: "1" },
-  { id: "w1:t2", label: "[sub cl] worker" },
-];
+/** The record's fields of an agent that another agent started. */
+const subAgent = { runner: agentOf(record({ parent: "w1:p1" })).runner };
 
 function agent(pane: string, patch: Partial<RecordView> = {}): RecordView {
   return {
     id: pane,
     workspaceId: "w1",
-    tabId: "w1:t1",
     harness: "claude",
     status: "idle",
     seq: 1,
+    unread: false,
+    runner: agentOf(record({})).runner,
     ...patch,
   };
 }
@@ -57,7 +57,7 @@ function setup() {
   const model = async () => ({ model: "claude-opus-5-5", effort: "high" });
   const stop = trackActivity(store, [local], read, undefined, model);
   const snapshot = (agents: RecordView[]) =>
-    store.applySnapshot("local", { workspaces: [], tabs, agents });
+    store.applySnapshot("local", { workspaces: [], agents });
   return { store, reads, stop, snapshot };
 }
 
@@ -69,17 +69,13 @@ test("the transcript is read when an agent appears and after a status change onl
   expect(store.agent("local", "w1:p1")?.lastActivity).toBe(
     Date.parse("2026-11-02T10:00:00.000Z"),
   );
-  expect(store.agent("local", "w1:p1")?.context).toEqual({
-    tokens: 420_000,
-    window: 1_000_000,
-  });
   expect(store.agent("local", "w1:p1")?.model).toEqual({
     model: "claude-opus-5-5",
     effort: "high",
   });
 
-  // A poll with a new title but the same status count reads nothing.
-  store.applyAgents("local", [agent("w1:p1", { title: "x" })]);
+  // A change with a new name but the same status count reads nothing.
+  store.applyAgents("local", [agent("w1:p1", { name: "x" })]);
   await Bun.sleep(5);
   expect(reads).toEqual(["w1:p1"]);
 
@@ -102,7 +98,6 @@ test("a status change sets the last activity only for an agent whose transcript 
   const snapshot = (seq: number) =>
     store.applySnapshot("local", {
       workspaces: [],
-      tabs,
       agents: [agent("w1:p1", { seq: seq }), agent("w1:p2", { seq: seq })],
     });
   snapshot(7);
@@ -123,7 +118,7 @@ test("a status change sets the last activity only for an agent whose transcript 
 
 test("hidden sub-agents are never read", async () => {
   const { reads, stop, snapshot } = setup();
-  snapshot([agent("w1:p1"), agent("w1:p2", { tabId: "w1:t2" })]);
+  snapshot([agent("w1:p1"), agent("w1:p2", subAgent)]);
   await Bun.sleep(5);
   expect(reads).toEqual(["w1:p1"]);
   stop();
@@ -147,7 +142,7 @@ test("queued reads of agents that left are dropped, and stop drops the rest", as
   };
   const stop = trackActivity(store, [local], read);
   const agents = Array.from({ length: 6 }, (_, i) => agent(`w1:p${i}`));
-  store.applySnapshot("local", { workspaces: [], tabs, agents });
+  store.applySnapshot("local", { workspaces: [], agents });
   await Bun.sleep(1);
   expect(reads).toHaveLength(4);
 
@@ -196,7 +191,6 @@ test("the tasks of a working Claude agent are read again while it works", async 
   };
   store.applySnapshot("local", {
     workspaces: [],
-    tabs,
     agents: [
       agent("w1:p1", { status: "working", conversation: claude }),
       agent("w1:p2", { status: "idle", conversation: claude }),

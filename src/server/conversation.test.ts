@@ -16,9 +16,15 @@ import type {
   SubagentList,
   TaskOutput,
 } from "./conversation.ts";
+import { record } from "./fixtures/record.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import { PageStreams } from "./page-streams.ts";
-import type { RecordView, RunnerFields, Snapshot } from "./records.ts";
+import {
+  agentOf,
+  type RecordView,
+  type RunnerFields,
+  type Snapshot,
+} from "./records.ts";
 import { type RefreshClient, Refresher } from "./refresh.ts";
 import { serve } from "./server.ts";
 import { Store } from "./state.ts";
@@ -30,13 +36,15 @@ function agent(pane: string, session: string | null): RecordView {
   return {
     id: pane,
     workspaceId: "w1",
-    tabId: "w1:t1",
     harness: "claude",
+    name: "main",
     status: "working",
     conversation: session
       ? { source: "herdr:claude", agent: "claude", kind: "id", value: session }
       : undefined,
     seq: 1,
+    unread: false,
+    runner: agentOf(record({})).runner,
   };
 }
 
@@ -47,7 +55,6 @@ function reply(at: number, text: string): Entry {
 function snapshot(agents: RecordView[]): Snapshot {
   return {
     workspaces: [{ id: "w1", label: "alpha", number: 1 }],
-    tabs: [{ id: "w1:t1", label: "main" }],
     agents,
   };
 }
@@ -297,7 +304,7 @@ test("the stream for an agent that the server does not list says it is gone and 
     agent: null,
     machine,
     workspace: null,
-    tab: null,
+    name: null,
     labels: [],
   });
   const res = await get("local/w9:p9/live");
@@ -403,7 +410,7 @@ test("the live stream sends the agent, the newest page, and new entries with the
     agent: { record: { id: "w1:p1" } },
     machine: "storm",
     workspace: "alpha",
-    tab: "main",
+    name: "main",
     labels: [],
   });
   expect(await next()).toEqual({
@@ -673,7 +680,7 @@ test("when the agent leaves, the stream sends null and ends", async () => {
     agent: null,
     machine: "storm",
     workspace: "alpha",
-    tab: "main",
+    name: "main",
     labels: [],
   });
   expect(await next()).toBeNull();
@@ -740,7 +747,7 @@ test("GET subagents lists the agent's subagents with the agent's names", async (
   expect((await res.json()) as SubagentList).toEqual({
     machine: "storm",
     workspace: "alpha",
-    tab: "main",
+    name: "main",
     subagents: [subagent],
   });
   const none = await get("local/w1:p2/subagents");

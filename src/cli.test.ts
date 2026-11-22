@@ -72,7 +72,7 @@ test("refresh picks its scope from --workspace or --agent", () => {
   ).toEqual({
     scope: "agent",
     machine: "agent-1",
-    pane_id: "w5G:p2",
+    agent_id: "w5G:p2",
     force: false,
     wait: false,
   });
@@ -93,7 +93,7 @@ test("bad arguments fail with exit code 2", () => {
     ],
     [
       ["refresh", "--agent", "storm"],
-      "--agent takes MACHINE:PANE, such as storm:w1:p1",
+      "--agent takes MACHINE:ID, such as storm:quiet-otter-k7m2x",
     ],
     [
       ["closed", "--show", "done"],
@@ -184,8 +184,7 @@ const agentJson = (patch: Partial<AgentJson>): AgentJson => ({
   machine: "storm",
   workspace: "storm:w1",
   workspaceLabel: "alpha",
-  tabLabel: null,
-  pane: "w1:p1",
+  agentId: "w1:p1",
   name: null,
   agent: "claude",
   labels: [],
@@ -193,12 +192,11 @@ const agentJson = (patch: Partial<AgentJson>): AgentJson => ({
   status: "done",
   manualStatus: null,
   cleanup: null,
-  herdrStatus: "idle",
+  state: "idle",
   question: null,
   context: null,
   tasks: null,
   unread: false,
-  title: null,
   session: null,
   cwd: null,
   work: "Ship the | parser",
@@ -288,8 +286,7 @@ const VIEW: AgentsJson = {
       agents: [
         agentJson({
           status: "working",
-          herdrStatus: "working",
-          tabLabel: "parser",
+          state: "working",
           cwd: "/home/sample/alpha",
           progress: "running",
           links: [{ label: "PR 12", url: "https://github.com/o/r/pull/12" }],
@@ -298,16 +295,15 @@ const VIEW: AgentsJson = {
         }),
         agentJson({
           id: "storm:w1:p2",
-          pane: "w1:p2",
+          agentId: "w1:p2",
           agent: "codex",
           name: "reviewer",
           labels: ["herdr", "urgent"],
           status: "unsummarized",
-          herdrStatus: "done",
+          state: "done",
           unread: true,
           work: null,
           next: null,
-          title: "Review PR 12",
           lastActivity: "2026-10-20T12:00:00.000Z",
           stale: true,
           error: "codex failed",
@@ -342,10 +338,10 @@ test("Markdown shows the machines, then a table per group like the page", () => 
       "",
       "Alpha ships the parser.",
       "",
-      "| Status | Workspace · tab · folder | Agent | What it works on | Last activity | State and next step |",
+      "| Status | Workspace · folder | Agent | What it works on | Last activity | State and next step |",
       "|---|---|---|---|---|---|",
-      `| Working, refreshing | alpha · parser · \`/home/sample/alpha\` | \`storm:w1:p1\` | Ship the \\| parser | ${at("2026-11-02T11:00:00.000Z")} (1 h ago) | Nothing. [PR 12](https://github.com/o/r/pull/12) \`/tmp/pr-12-comment.md\` (outdated) |`,
-      `| Not summarized (unread) | alpha | \`storm:w1:p2\` (codex, reviewer) #herdr #urgent | _Review PR 12_ | ${at("2026-10-20T12:00:00.000Z")} (13 d ago, stale) | not summarized Refresh failed: codex failed |`,
+      `| Working, refreshing | alpha · \`/home/sample/alpha\` | \`storm:w1:p1\` | Ship the \\| parser | ${at("2026-11-02T11:00:00.000Z")} (1 h ago) | Nothing. [PR 12](https://github.com/o/r/pull/12) \`/tmp/pr-12-comment.md\` (outdated) |`,
+      `| Not summarized (unread) | alpha | \`storm:w1:p2\` (codex, reviewer) #herdr #urgent | — | ${at("2026-10-20T12:00:00.000Z")} (13 d ago, stale) | not summarized Refresh failed: codex failed |`,
     ].join("\n"),
   );
   expect(
@@ -356,7 +352,7 @@ test("Markdown shows the machines, then a table per group like the page", () => 
   const byHand = agentJson({
     status: "done",
     manualStatus: "done",
-    herdrStatus: "working",
+    state: "working",
   });
   expect(
     markdown(
@@ -389,7 +385,7 @@ test("Markdown shows the machines, then a table per group like the page", () => 
   });
   const asking = agentJson({
     status: "blocked",
-    herdrStatus: "blocked",
+    state: "blocked",
     next: "Waits for the auth choice.",
     question: {
       agent: "claude",
@@ -513,7 +509,7 @@ test("refresh --wait sends the server's required Origin and JSON, and prints the
   expect(request?.body).toEqual({
     scope: "agent",
     machine: "storm",
-    pane_id: "w1:p1",
+    agent_id: "w1:p1",
     force: true,
     wait: true,
   });
@@ -578,15 +574,12 @@ test("the server's errors and silence give clear messages and exit codes", async
 const closedJson = (patch: Partial<ClosedAgentJson>): ClosedAgentJson => ({
   id: "c1",
   closedAt: new Date(2026, 10, 2, 9, 5).toISOString(),
-  closedBy: "herdr",
-  reason: null,
+  reason: "closed on request",
   log: null,
   machine: "storm",
   workspaceLabel: "alpha",
-  tabLabel: "review",
   agent: "claude",
   name: null,
-  title: "Fix the build",
   cwd: "/tmp",
   labels: [],
   session: { agent: "claude", kind: "id", value: "s1" },
@@ -610,9 +603,10 @@ const closedJson = (patch: Partial<ClosedAgentJson>): ClosedAgentJson => ({
 const CLOSED: ClosedAgentsJson = {
   machines: ["storm", "agent-1"],
   entries: [
-    closedJson({ closedBy: "dashboard" }),
+    closedJson({}),
     closedJson({
       id: "c2",
+      reason: "closed in Herdr",
       closedAt: new Date(2026, 9, 30, 18, 0).toISOString(),
       machine: "agent-1",
       workspaceLabel: null,
@@ -645,13 +639,13 @@ test("closed Markdown shows a table per day", () => {
       "",
       "| Closed | Where | Agent | What it worked on | State and next step | Resume |",
       "|---|---|---|---|---|---|",
-      "| 09:05, by the dashboard | storm · alpha · review | claude | _Fix the build_ | not summarized | `cd '/tmp' && claude --resume 's1'` |",
+      "| 09:05, closed on request | storm · alpha | claude | — | not summarized | `cd '/tmp' && claude --resume 's1'` |",
       "",
       "## Fri 30 Oct",
       "",
       "| Closed | Where | Agent | What it worked on | State and next step | Resume |",
       "|---|---|---|---|---|---|",
-      "| 18:00 | agent-1 · review | claude, porter #herdr #urgent | Port the \\| page | Needs you: Merge it. [PR 7](https://github.com/o/r/pull/7) `/home/sample/notes.org` (outdated) | transcript deleted |",
+      "| 18:00, closed in Herdr | agent-1 | claude, porter #herdr #urgent | Port the \\| page | Needs you: Merge it. [PR 7](https://github.com/o/r/pull/7) `/home/sample/notes.org` (outdated) | transcript deleted |",
     ].join("\n"),
   );
   // A status set by hand shows in place of the summary's, also without one.

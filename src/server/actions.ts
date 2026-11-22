@@ -7,24 +7,15 @@ import { findMachine } from "../view/view.ts";
 import type { Target } from "./machine.ts";
 import type { AgentView, Store } from "./state.ts";
 
-/**
- * The answer of GET close: what the confirmation shows. Its JSON keeps the
- * fields of a close through Herdr, which an agent no longer has: `tab`,
- * `workspace`, and `title` are null, and `runner` is true.
- */
+/** The answer of GET close: what the confirmation shows. */
 export interface ClosePlan {
-  runner: true;
   /** The agent's harness. */
   agent: string | null;
   session: string | null;
-  tab: null;
-  workspace: null;
-  pane: string;
+  agentId: string;
   name: string | null;
   /** The work line of the agent's summary, as the page shows it. */
   work: string | null;
-  title: null;
-  tabLabel: string | null;
   workspaceLabel: string | null;
 }
 
