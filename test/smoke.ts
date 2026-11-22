@@ -424,7 +424,7 @@ test("closed agents show in GET /api/closed and in the CLI", async () => {
   const md = await cli("closed", "--search", "smoke-2");
   expect(md.code).toBe(0);
   expect(md.stdout).toContain("## Today");
-  expect(md.stdout).toContain(`${MACHINE} · smoke-2 · other`);
+  expect(md.stdout).toContain(`${MACHINE} · smoke-2 | fake, other`);
   expect(md.stdout).not.toContain("smoke worker");
   const json = await cli("closed", "--machine", MACHINE, "--format", "json");
   expect(JSON.parse(json.stdout)).toEqual(answer);
@@ -666,9 +666,9 @@ test("the dashboard starts a meta agent in a worktree at the head of the repo's 
   await configure(repo);
   const res = await startMeta("meta1");
   expect(res.status).toBe(200);
-  const { workspace, pane } = (await res.json()) as {
+  const { workspace, agentId: pane } = (await res.json()) as {
     workspace: string;
-    pane: string;
+    agentId: string;
   };
   const folder = `${repo}.meta-meta1`;
   await waitFor(
@@ -689,7 +689,7 @@ test("the dashboard starts a meta agent in a worktree at the head of the repo's 
   // A start sent again starts no second agent.
   const again = await startMeta("meta1");
   expect(again.status).toBe(200);
-  expect(await again.json()).toEqual({ workspace, pane });
+  expect(await again.json()).toEqual({ workspace, agentId: pane });
   expect(
     [...seen.agents.values()].filter((a) => a.record.cwd === folder),
   ).toHaveLength(1);

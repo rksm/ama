@@ -374,6 +374,7 @@ test("the Start routes start a profile's agent, also in a new workspace after th
     folder,
     after: "w1",
     workspaceLabel: "third",
+    name: "started one",
     labels: ["mine"],
   };
   // A start that is sent twice starts one agent.
