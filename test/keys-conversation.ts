@@ -2724,13 +2724,13 @@ test("s opens the list of subagents with the focus on its first row, and RET ope
 test("the page marks an unread agent read when it opens, on a key, and when a turn ends while it has the focus", async () => {
   await session.workspace("unread", "unread", "/tmp");
   const omp = await session.agent("unread", "unread", { folder: "/tmp" });
-  const herdrStatus = async () => {
+  const unread = async () => {
     const res = await fetch(new URL("api/agents", base));
     const view = (await res.json()) as AgentsJson;
     return view.groups.flatMap((g) => g.agents).find((a) => a.pane === omp)
-      ?.herdrStatus;
+      ?.unread;
   };
-  await waitFor(async () => (await herdrStatus()) !== undefined, "omp");
+  await waitFor(async () => (await unread()) !== undefined, "omp");
   // A turn that ends while no page shows the agent stays unread.
   const endTurn = () => session.prompt(omp, "hello");
 
@@ -2749,18 +2749,18 @@ test("the page marks an unread agent read when it opens, on a key, and when a tu
   try {
     await cdp("Page.navigate", { url: new URL("/not-a-page", base).href });
     await endTurn();
-    await waitFor(async () => (await herdrStatus()) === "done", "unread");
+    await waitFor(async () => (await unread()) === true, "unread");
     await load(ompPage);
-    await waitFor(async () => (await herdrStatus()) === "idle", "read on open");
+    await waitFor(async () => (await unread()) === false, "read on open");
     expect(await js<boolean>("document.hasFocus()")).toBe(false);
 
     await endTurn();
-    await waitFor(async () => (await herdrStatus()) === "done", "unread");
+    await waitFor(async () => (await unread()) === true, "unread");
     await Bun.sleep(1000);
-    expect(await herdrStatus()).toBe("done");
+    expect(await unread()).toBe(true);
     await press("n");
     await waitFor(
-      async () => (await herdrStatus()) === "idle",
+      async () => (await unread()) === false,
       "read on a key",
     );
   } finally {
@@ -2771,7 +2771,7 @@ test("the page marks an unread agent read when it opens, on a key, and when a tu
   // With the focus, a turn that ends is read at once.
   await load(ompPage);
   await endTurn();
-  await waitFor(async () => (await herdrStatus()) === "idle", "read again");
+  await waitFor(async () => (await unread()) === false, "read again");
 });
 
 test("a click on the model's segment picks a model and then its effort in its menu, the agent gets its commands, and m lists the models in the palette", async () => {

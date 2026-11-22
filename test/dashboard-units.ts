@@ -231,12 +231,17 @@ profiles:
   ]);
   // The sub-agent stays hidden, and the others come in the workspaces' order.
   expect(
-    target?.agents.map((a) => [a.record.id, a.record.status, a.order]),
+    target?.agents.map((a) => [
+      a.record.id,
+      a.record.status,
+      a.record.unread,
+      a.order,
+    ]),
   ).toEqual([
-    ["unread", "done", 0],
-    ["blocked", "blocked", 1],
-    ["working", "working", 2],
-    ["idle", "idle", 3],
+    ["unread", "idle", true, 0],
+    ["blocked", "blocked", false, 1],
+    ["working", "working", false, 2],
+    ["idle", "idle", false, 3],
   ]);
   const blocked = target?.agents[1]?.record;
   expect(blocked?.runner?.requests).toHaveLength(1);
