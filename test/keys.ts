@@ -2501,11 +2501,15 @@ test("S u marks an agent unread, t r shows only the unread agents, t c shows the
     `document.querySelectorAll('#rows tr[data-key^="agent "]').length === 4`,
   );
 
-  // t a turns the server's Show sub-agents on and off, as its switch does.
+  // t a turns the server's Show sub-agents on and off: the chip line shows it as a chip.
   await press("t a");
-  await until(`document.getElementById("showSubAgents").checked`);
+  await until(
+    `document.querySelector('[data-ctl="remove-sub-agents"]') !== null`,
+  );
   await press("t a");
-  await until(`!document.getElementById("showSubAgents").checked`);
+  await until(
+    `document.querySelector('[data-ctl="remove-sub-agents"]') === null`,
+  );
 
   // Compact rows keep their keys, links, and the unread mark.
   await press("t c");

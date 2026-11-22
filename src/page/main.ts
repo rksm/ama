@@ -2504,7 +2504,7 @@ const RUN: Run<typeof OVERVIEW> = {
     render();
   },
   // The server owns the switch, which its checkbox sends.
-  "sub-agents": () => byId<HTMLInputElement>("showSubAgents").click(),
+  "sub-agents": () => void setSetting("showSubAgents", !settings.showSubAgents),
   compact: () => {
     view.compact = !view.compact;
     render();
