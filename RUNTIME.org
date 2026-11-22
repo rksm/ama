@@ -36,7 +36,7 @@ These steps wait for Robert:
 - E5, last box :: Name a machine for the test of a logout and of a NixOS switch with a running agent.
 - S5.3 :: Look at the new Pi questionnaire in =docs/runtime/S5.3/= and install it. Without it, Pi's choice questions do not work for a runner agent.
 - S7.9 :: Use the dashboard on storm for a day. =~/configs/all-my-agents/= is in use and not committed.
-- S7.12 :: Say when to move from Herdr. The import still works without the Herdr code (=LIVE.org=, L0.2).
+- S7.12 :: The import ran on storm and agent-1 on 2026-11-22. Say which workspace moves next: its agents close in Herdr, and Resume brings them back here.
 - [[*Open points]] :: Each one is a choice of Robert's. The code has a default for each.
 
 * Goal
@@ -1473,11 +1473,11 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 - [X] It adds to a state that this project's dashboard already filled, and keeps what is there.
 - [X] A dry run prints what it would write, and a second run changes nothing. Test it on a copy of storm's state.
 
-*** TODO S7.12 The move from Herdr [1/5]
+*** DOING S7.12 The move from Herdr [2/5]
 - Needs: S7.9, S7.11
-- Who:
-- Result:
-- [ ] Robert says when. Run ~ama import-herdr --dry-run~ and then the import on each machine, with the session of that machine and the state folder of each old dashboard. Stop this project's dashboard for the import, since it saves its own state over the import's. Its agents run on.
+- Who: Claude (the supervisor), 2026-11-22
+- Result: Robert said to start on 2026-11-22: skip the agents in sub-agent tabs, skip tuxedo, and move the agents by workspace. A rehearsal with copies of both dashboards' state passed first. On storm the import wrote 62 agents and 31 workspaces, skipped 18 sub-agent tabs, and copied the saved state of 95 agents and workspaces and 293 closed agents. On agent-1 it wrote 2 agents and 1 workspace, and its 2 sub-agent tabs were left out by hand, since agent-1's build was older. Each of the 64 agents shows on the Recently closed page with its summary, and Resume is offered. The dashboard dropped one old closed entry by itself: the conversation that already runs here. A copy of the dashboard's state from before is in =~/.local/state/all-my-agents/backup-2026-11-22-import/=. An agent that starts in Herdr after this needs a second run, which changes nothing else.
+- [X] Robert says when. Run ~ama import-herdr --dry-run~ and then the import on each machine, with the session of that machine and the state folder of each old dashboard. Stop this project's dashboard for the import, since it saves its own state over the import's. Its agents run on.
 - [ ] Robert closes the agents in Herdr, and resumes the ones that he wants from this project's dashboard.
 - [ ] Take Herdr's hooks out of the harness configs, and the Pi extension =herdr-blocked.ts=.
 - [ ] Robert says when the old dashboard's service and its lines in =/etc/nixos= go.
@@ -1554,6 +1554,7 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 
 * Log
 
+- [2026-11-22 Sun] :: The import ran on storm and agent-1 (S7.12): 64 of Herdr's agents are closed agents here, with their summaries and labels. The agents in sub-agent tabs stayed out, and tuxedo too, both by Robert's word. The agents move by workspace.
 - [2026-11-21 Sat] :: S6.6 passed with tuxedo as the second machine. ~just deploy storm tuxedo agent-1~ brought cb07376 to all three, and the skills repo took what it still needed of its branch ~ama~ (S7.9).
 - [2026-11-21 Sat] :: A test command over SSH lost its words and ran a bare ~ama~ on tuxedo, which started a second server on port 4781 next to Robert's for 11 minutes, and the kernel split the requests between them. Robert decided: ~ama serve~ starts the server, a bare ~ama~ starts nothing, and a server fails on a taken port.
 - [2026-11-20 Fri] :: The conversation page shows the reply while the harness writes it, and the transcript's entry takes its place (S8.2, F77). Claude agents that started before need a Restart to stream.
