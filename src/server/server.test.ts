@@ -24,7 +24,6 @@ function agent(pane: string, patch: Partial<RecordView> = {}): RecordView {
   return {
     id: pane,
     workspaceId: pane.split(":")[0] ?? "w1",
-    tabId: `${pane.split(":")[0]}:t1`,
     harness: "claude",
     status: "idle",
     conversation: {
@@ -63,10 +62,6 @@ function setup(waitMs = 5_000) {
     workspaces: [
       { id: "w1", label: "alpha", number: 1 },
       { id: "w2", label: "beta", number: 2 },
-    ],
-    tabs: [
-      { id: "w1:t1", label: "1" },
-      { id: "w2:t1", label: "1" },
     ],
     agents: [
       agent("w1:p1", { status: "working" }),

@@ -3,15 +3,13 @@
 // store first shows an agent and after each status change, not on every
 // poll. Only when the transcript gives no time does a status change count,
 // with the time the tracker saw it. A status change alone is no activity: a
-// Herdr restart resets every agent's status count and detects each restored
-// agent anew, and a mark unread changes the status too. The same read says
-// how full the agent's context is, and a grep of the transcript gives the
+// mark unread changes the status too. A grep of the transcript gives the
 // model and effort that it names last (src/conversation/model.ts).
 //
 // The same reads give a Claude agent's task list and background tasks
-// (src/conversation/tasks.ts). Herdr's status stays "working" through a
-// whole turn, while the agent works through its tasks, so the tracker also
-// reads the tasks of each working Claude agent every TASKS_POLL_MS.
+// (src/conversation/tasks.ts). The status stays "working" through a whole
+// turn, while the agent works through its tasks, so the tracker also reads
+// the tasks of each working Claude agent every TASKS_POLL_MS.
 //
 // An agent's seq counts the changes of its activity and requests, and its
 // record names the requests, the context, and the model and effort, which
@@ -64,11 +62,11 @@ export function trackActivity(
   pollMs = TASKS_POLL_MS,
 ): () => void {
   const byId = new Map(targets.map((t) => [t.id, t]));
-  /** The agent session and status count each pane had at its last read. */
+  /** The key and status count that each agent had at its last read. */
   const seen = new Map<string, { session: string; seq: number }>();
   const queue: Job[] = [];
   let reading = 0;
-  /** The panes whose task poll waits or runs, so a slow read does not pile up polls. */
+  /** The agents whose task poll waits or runs, so a slow read does not pile up polls. */
   const polling = new Set<string>();
 
   async function update({
@@ -78,13 +76,13 @@ export function trackActivity(
     changedAt,
   }: Job): Promise<void> {
     if (!tasksOnly) {
-      const [{ lastActivity, context }, setting] = await Promise.all([
+      const [{ lastActivity }, setting] = await Promise.all([
         read(agent, target.ssh),
         model(agent, target.ssh),
       ]);
       const time = lastActivity ? Date.parse(lastActivity) : changedAt;
       if (time !== null) store.addActivity(target.id, agent, time);
-      store.setModelUse(target.id, agent, context, setting);
+      store.setModel(target.id, agent, setting);
     }
     store.setTasks(target.id, agent, await tasks(agent, target.ssh));
   }

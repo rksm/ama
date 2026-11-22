@@ -76,7 +76,6 @@ function entry(
     record: {
       id: `w1:${id}`,
       workspaceId: "w1",
-      tabId: "w1:t1",
       harness: "omp",
       status: "idle",
       cwd: "/tmp",

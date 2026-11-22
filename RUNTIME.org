@@ -111,6 +111,7 @@ Robert made these on 2026-11-18, in a question round. Before it, a Codex worker 
 | Streamed reply | 2026-11-20: the runner streams the reply that its harness writes now to the conversation page, under the harness's ID of its message, and the transcript's entry of that message takes its place. The record and the transcript stay as they are. See [[*The streamed reply]]. |
 | Server command | 2026-11-21: ~ama serve~ starts the dashboard server, and a bare ~ama~ starts nothing. A server fails on a port that another process holds. The service's unit runs ~ama serve~ after the next NixOS switch, and until then the flags alone start the server. |
 | Delegation | 2026-11-20: one skill ~spawn~ for every harness, which the app ships and each agent gets by itself, in place of a delegation skill per harness. It takes a model and an effort, and falls back to the caller's own. |
+| Herdr leftovers | 2026-11-22: the data model keeps only what a record says. The closed agents from before the move become closed records once, and =src/import-herdr/= goes, since no machine needs another import. The HTTP API, the pages' JSON, and the CLI take new names in place of "pane" and "tab" (Phase 9). |
 
 Robert confirmed these defaults, which follow from the decisions:
 
@@ -806,7 +807,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 
 This project began from the branch ~runtime~ of ~herdr-dashboard~, at that branch's commit 36439c4, with its whole history. ~herdr-dashboard~ stays Robert's dashboard for Herdr and keeps getting features. Until 2026-11-19, Robert took some of them over by cherry-pick. The last commit of ~herdr-dashboard~'s ~main~ that this project took or left out on purpose is fda2d8a. The cherry-picks ended then (=LIVE.org=, L0.1), so a later feature of ~herdr-dashboard~ gets ported by hand, into this project's own code.
 
-* Steps [65/74]
+* Steps [65/79]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -1523,6 +1524,48 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 - [ ] ~ama agent prune~ deletes the folders of agents that closed long ago, with their prompt files.
 - [ ] The dashboard runs it once a day per machine.
 
+** Phase 9: the Herdr leftovers [0/5]
+
+The dashboard took over Herdr's data model and put the runners' records into it. Since the move of 2026-11-22 (S7.12), no agent comes from Herdr, so the model keeps only what a record says. Robert decided this on 2026-11-22, and an agent that he named oversees the steps. They run in order. S9.5 can run at any time.
+
+*** DOING S9.1 The tab becomes the name, and the dead code goes [0/2]
+- Needs: S7.12
+- Who: Claude (meta agent e1ff0222fd72), 2026-11-22
+- Result:
+- [ ] The view, the pages, and the CLI read the agent's name from its record. The snapshot has no tabs, and an agent has no tab ID. The JSON keeps its names until S9.4.
+- [ ] The code that only an open agent without a record ran goes: the keys by session and by pane, the move of a pane's labels, Herdr's closes, the sub-agent tabs, the context from the transcript, and the copy of Herdr's fields.
+
+*** TODO S9.2 The old closed entries become closed records [0/4]
+- Needs: S9.1
+- Who:
+- Result:
+- [ ] A one-time conversion writes a closed record on its machine for each closed agent from before the move that has a conversation. The record keeps the closed time, the last activity, the name, the summary, the status, and the labels. A record that exists wins, and of several entries with one conversation the newest stays. A rehearsal on copies comes first, and the supervisor checks it.
+- [ ] Resume of such an agent still finds the first workspace of its old name, or makes a new one.
+- [ ] The closed list, the store, and the view drop the branches for agents without a record, and a record's fields are required.
+- [ ] =src/import-herdr/= and the conversion go.
+
+*** TODO S9.3 The status words [0/3]
+- Needs: S9.2
+- Who:
+- Result:
+- [ ] Status and unread are apart: a record's status is idle, working, or blocked, and ~unread~ says whether Robert read its last turn.
+- [ ] A closed entry says why the agent closed from its record, without ~closedBy~.
+- [ ] The AI prompts no longer name Herdr.
+
+*** TODO S9.4 The names [0/3]
+- Needs: S9.3
+- Who:
+- Result:
+- [ ] The HTTP API, the pages' JSON, and the CLI name the agent's ID and its name without "pane" and "tab", and F74 says so.
+- [ ] The sort ~herdr~ gets a name of its own.
+- [ ] A saved view with an old name, such as the sort ~herdr~, still loads.
+
+*** TODO S9.5 A resume keeps an up-to-date summary [0/1]
+- Needs: S7.12
+- Who:
+- Result:
+- [ ] A resume carries over a summary that was up to date, as it carries over a silence, so the "auto" switch asks for no new summary.
+
 * Risks
 
 - A headless Claude may behave unlike the terminal's :: E1, E2, E3, and E9 found the questions, the permissions, the settings, the hooks, the transcripts, and the switches to work as the design needs. Commands that only the terminal has stay out, and Robert's own hooks next to the runner's requests are not checked.
@@ -1554,6 +1597,7 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 
 * Log
 
+- [2026-11-22 Sun] :: Robert decided that the data model drops what only Herdr needed (Phase 9).
 - [2026-11-22 Sun] :: The import ran on storm and agent-1 (S7.12), and then all 64 of Herdr's agents moved here: closed in Herdr, resumed from this dashboard, each with its last activity as before. The agents in sub-agent tabs stayed out, and tuxedo too, both by Robert's word.
 - [2026-11-21 Sat] :: S6.6 passed with tuxedo as the second machine. ~just deploy storm tuxedo agent-1~ brought cb07376 to all three, and the skills repo took what it still needed of its branch ~ama~ (S7.9).
 - [2026-11-21 Sat] :: A test command over SSH lost its words and ran a bare ~ama~ on tuxedo, which started a second server on port 4781 next to Robert's for 11 minutes, and the kernel split the requests between them. Robert decided: ~ama serve~ starts the server, a bare ~ama~ starts nothing, and a server fails on a taken port.

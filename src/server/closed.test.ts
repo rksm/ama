@@ -76,7 +76,6 @@ function entry(
     record: {
       id: `w1:p${count}`,
       workspaceId: "w1",
-      tabId: "w1:t1",
       harness: "claude",
       status: "idle",
       conversation: session("claude", "kept"),
@@ -189,13 +188,12 @@ test("the store records a runner's close with its view, or else with its saved s
   const open = agentOf(record({ id: "a1", name: "agent a1" }));
   store.applySnapshot("local", {
     workspaces: [{ id: "w1", label: "one", number: 1 }],
-    tabs: [{ id: "a1", label: "agent a1" }],
     agents: [open],
   });
   store.changeLabels("local a1", ["mine"], []);
   store.setManualStatus("local a1", "done");
   // The agent leaves the open agents. Only its final record makes an entry.
-  store.applySnapshot("local", { workspaces: [], tabs: [], agents: [] });
+  store.applySnapshot("local", { workspaces: [], agents: [] });
   expect(closed.saved()).toEqual([]);
 
   store.recordClosedRunner("local", closedRunner(NOW - 1_000), "one");
@@ -430,7 +428,6 @@ test("closed.json loads like the summaries file", async () => {
     const herdr = {
       pane_id: view.id,
       workspace_id: view.workspaceId,
-      tab_id: view.tabId,
       agent: view.harness,
       name: view.name,
       agent_status: view.status,
@@ -931,7 +928,6 @@ test("a runner's closed agent resumes under its ID, shows its log, and forget de
   expect(answered).toBe(false);
   store.applySnapshot("local", {
     workspaces: [{ id: "w1", label: "one", number: 1 }],
-    tabs: [],
     agents: [agentOf(record({ seq: 5 }))],
   });
   expect(await (await resumed).json()).toEqual({
@@ -1069,7 +1065,6 @@ test("an agent from before the cutover keeps its labels when the watch lists it 
       // A quiet machine brings no later snapshot.
       store?.applySnapshot("local", {
         workspaces: [{ id: "w7", label: "demo", number: 1 }],
-        tabs: [],
         agents: [agentOf(started)],
       });
       return JSON.stringify(started);

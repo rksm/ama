@@ -34,7 +34,6 @@ function setup(fail: (args: string[]) => string | null = () => null) {
   );
   store.applySnapshot("local", {
     workspaces: [{ id: "w1", label: "one", number: 1 }],
-    tabs: [],
     agents: [],
   });
   const runs: { args: string[]; stdin: unknown }[] = [];

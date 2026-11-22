@@ -42,7 +42,6 @@ export type AgentStatus = "idle" | "working" | "blocked" | "done" | "unknown";
 export interface RecordView {
   id: string;
   workspaceId: string;
-  tabId: string;
   harness?: string;
   name?: string;
   status: AgentStatus;
@@ -60,15 +59,9 @@ export interface SnapshotWorkspace {
   number: number;
 }
 
-export interface SnapshotTab {
-  id: string;
-  label: string;
-}
-
 /** A machine's open agents and their workspaces, as the store takes them. */
 export interface Snapshot {
   workspaces: SnapshotWorkspace[];
-  tabs: SnapshotTab[];
   agents: RecordView[];
 }
 
@@ -252,8 +245,7 @@ export function followMachine(
 /**
  * The machine's open agents and workspaces as a Herdr snapshot. Agents come
  * in the order of their workspaces, and in a workspace by their start. A
- * workspace shows while it has an open agent. Each agent has a tab of its
- * own, named as the agent.
+ * workspace shows while it has an open agent.
  */
 export function machineSnapshot(
   records: Map<string, AgentRecord>,
@@ -274,8 +266,7 @@ export function machineSnapshot(
     .filter((w) => used.has(w.id))
     .sort((a, b) => a.order - b.order)
     .map((w, i) => ({ id: w.id, label: w.name, number: i + 1 }));
-  const tabs = open.map((r) => ({ id: r.id, label: r.name }));
-  return { workspaces: shown, tabs, agents };
+  return { workspaces: shown, agents };
 }
 
 /** The record as the agent that the view knows. */
@@ -283,7 +274,6 @@ export function agentOf(record: AgentRecord): RecordView {
   return {
     id: record.id,
     workspaceId: record.workspace.id,
-    tabId: record.id,
     harness: record.harness,
     name: record.name,
     status: statusOf(record),

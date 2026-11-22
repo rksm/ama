@@ -25,7 +25,6 @@ const server = { timeout() {} };
 /** The machine as a watch shows it, with the agent of `fields`. */
 const snapshot = (fields: Partial<AgentRecord>) => ({
   workspaces: [{ id: "w1", label: "one", number: 1 }],
-  tabs: [{ id: "a1", label: "agent a1" }],
   agents: [agentOf(record(fields))],
 });
 

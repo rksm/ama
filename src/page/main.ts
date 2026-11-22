@@ -483,8 +483,8 @@ function rowHtml(row: Row, group: string): string {
   // one link to the conversation, and the age.
   if (view.compact) {
     const name = byWorkspace
-      ? row.agent.tabLabel || record.id
-      : `${row.workspaceLabel}${row.agent.tabLabel ? ` · ${row.agent.tabLabel}` : ""}`;
+      ? record.name || record.id
+      : `${row.workspaceLabel}${record.name ? ` · ${record.name}` : ""}`;
     const ago =
       row.date === null
         ? ""
@@ -504,16 +504,11 @@ function rowHtml(row: Row, group: string): string {
     cleaning,
     progressMark(progress),
   ].join("");
-  // The agent's name: its tab, or else its runner's name or its ID.
-  const name = row.agent.tabLabel || record.name || record.id;
-  const otherName =
-    record.name && record.name !== name
-      ? ` <span class="name">${esc(record.name)}</span>`
-      : "";
+  const name = record.name || record.id;
   return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}>
     <td data-label="Status" class="status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" ${statusMenu}>${status}</button><span class="meta">${harness}</span>${flags ? `<span class="flags">${flags}</span>` : ""}</td>
     ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}<span class="meta">${esc(row.target.label)}</span></td>`}
-    <td data-label="Agent" class="pane"><span class="tab" title="Tab">${esc(name)}</span>${labels}<span class="meta">${copyButton("copy-pane", id, "Copy pane ID", record.id, esc(record.id))}${otherName}</span></td>
+    <td data-label="Agent" class="pane"><span class="name">${esc(name)}</span>${labels}<span class="meta">${copyButton("copy-pane", id, "Copy the agent's ID", record.id, esc(record.id))}</span></td>
     <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
     <td data-label="State and next step" class="note">${asked}${runnerNote}${restart}${tasks}${note}${failed}</td>
     <td data-label="Last activity" class="when">${date}${stale ? `<span class="meta">stale</span>` : ""}</td>
@@ -2314,7 +2309,7 @@ function jump(): void {
         STATUS[row.status].label,
         row.target.label,
         row.workspaceLabel,
-        row.agent.tabLabel,
+        record.name,
         record.id,
       ];
       return {
@@ -2433,7 +2428,7 @@ const RUN: Run<typeof OVERVIEW> = {
       askFork(
         r.target.id,
         r.agent.record,
-        r.agent.tabLabel,
+        r.agent.record.name ?? null,
         `In workspace "${r.workspaceLabel}" on ${r.target.label}.`,
       ),
     ),
@@ -2644,7 +2639,7 @@ function paletteEntries(): PaletteEntry[] {
   // side-panel-agent lists all agents.
   const selected = selectedAgent();
   if (selected) {
-    const title = `${selected.workspaceLabel} · ${selected.agent.tabLabel || selected.agent.record.id}`;
+    const title = `${selected.workspaceLabel} · ${selected.agent.record.name || selected.agent.record.id}`;
     entries.push({
       label: `Show in the side panel: ${title}`,
       run: () => showInSidePanel(conversationUrl(selected), title),

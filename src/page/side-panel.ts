@@ -111,7 +111,7 @@ export async function pickSidePanelAgent(): Promise<string | null> {
   const agents = groups.flatMap((group) => group.agents);
   if (!agents.length) return "No agents";
   const entries = agents.map((agent) => {
-    const title = `${agent.workspaceLabel} · ${agent.tabLabel || agent.pane}`;
+    const title = `${agent.workspaceLabel} · ${agent.name || agent.pane}`;
     const url = `/agents/${encodeURIComponent(agent.machine)}/${encodeURIComponent(agent.pane)}`;
     return {
       label: title,

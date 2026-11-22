@@ -19,7 +19,6 @@ function agent(pane: string, status: AgentStatus, seq: number): RecordView {
   return {
     id: pane,
     workspaceId: "w1",
-    tabId: "w1:t1",
     harness: "claude",
     status: status,
     seq: seq,
@@ -56,7 +55,6 @@ function setup(
   });
   store.applySnapshot("local", {
     workspaces: [{ id: "w1", label: "first", number: 1 }],
-    tabs: [{ id: "w1:t1", label: "1" }],
     agents: [agent("w1:p1", "idle", 1), agent("w1:p2", "idle", 1)],
   });
   let seq = 1;
@@ -102,8 +100,8 @@ test("an agent whose summary is outdated when the server first sees it gets a su
     runMs: 1,
   });
   const summaries = {
-    "local pane w1:p1": summary(0),
-    "local pane w1:p2": summary(1),
+    "local w1:p1": summary(0),
+    "local w1:p2": summary(1),
   };
   const on = setup(true, summaries);
   wait(AGENT_MS);

@@ -1802,12 +1802,9 @@ tr.compact .line .dot {
   width: 27ch;
   min-width: 27ch;
 }
-#agents td.pane .tab {
+#agents td.pane .name {
   font-weight: 600;
   overflow-wrap: anywhere;
-}
-#agents td.pane .name {
-  color: var(--dim);
 }
 /* An agent's labels, as Org writes tags: ":ama:urgent:". */
 #agents .labels {

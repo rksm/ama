@@ -41,11 +41,12 @@ import { type ClosedEntry, closedFile } from "../server/closed.ts";
 import { readConfig } from "../server/config.ts";
 import { sshTarget, type Target } from "../server/machine.ts";
 import { savedFile } from "../server/saved.ts";
-import { isSubAgentTab, lineKey } from "../server/state.ts";
+import { lineKey } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { convertConfig } from "./config.ts";
 import {
   type HerdrAgent,
+  isSubAgentTab,
   type LayoutSnapshot,
   localTarget,
   savedMachineTargets,

@@ -8,6 +8,15 @@ import { hostname } from "node:os";
 import { sshPrefix, type Target } from "../server/machine.ts";
 import { errorMessage } from "../shared/errors.ts";
 
+/**
+ * A sub-agent runs in a tab whose label starts with a tag in brackets whose
+ * first word is "sub", such as "[sub cl] review" or "[sub]". Delegation
+ * workers use these labels. "[subway]" and "[sub-cl]" are not such tags.
+ */
+export function isSubAgentTab(label: string): boolean {
+  return /^\[sub(\s[^\]]*)?\]/.test(label);
+}
+
 /** An entry of the snapshot's `agents`: the fields that the import reads, under Herdr's names. */
 export interface HerdrAgent {
   pane_id: string;

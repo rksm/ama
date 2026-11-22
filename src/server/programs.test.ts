@@ -223,7 +223,6 @@ test("A runner's agent asks its profile's command, with its arguments and variab
   const agent = (patch: Partial<RecordView>): RecordView => ({
     id: "a1",
     workspaceId: "w1",
-    tabId: "a1",
     status: "idle",
     seq: 1,
     ...patch,
@@ -299,11 +298,9 @@ function setup(agents: Partial<RecordView>[]) {
   const store = new Store(7, [local]);
   store.applySnapshot("local", {
     workspaces: [{ id: "w1", label: "alpha", number: 1 }],
-    tabs: [{ id: "w1:t1", label: "1" }],
     agents: agents.map((patch, i) => ({
       id: `w1:p${i + 1}`,
       workspaceId: "w1",
-      tabId: "w1:t1",
       harness: "claude",
       status: "idle",
       seq: 1,

@@ -599,7 +599,7 @@ test("the dashboard starts an agent in a new workspace, after another one or at 
   );
   const agent = seen.agents.get(pane)?.record;
   expect(agent?.workspaceId).toBe(second.workspace);
-  expect(agent?.tabId).not.toBe(seen.agents.get(second.pane)?.record.tabId);
+  expect(pane).not.toBe(second.pane);
 
   const missing = await post("", {
     profile: "pi",
@@ -679,7 +679,7 @@ test("the dashboard starts a meta agent in a worktree at the head of the repo's 
   expect(seen.workspaces.find((w) => w.id === workspace)?.label).toBe(
     "ama meta",
   );
-  expect(seen.agents.get(pane)?.tabLabel).toBe("meta-meta1");
+  expect(seen.agents.get(pane)?.record.name).toBe("meta-meta1");
   expect((await git(folder, "rev-parse", "HEAD")).trim()).toBe(
     (await git(repo, "rev-parse", "live")).trim(),
   );

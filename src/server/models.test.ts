@@ -18,7 +18,6 @@ function setup(agents: Partial<RecordView>[]) {
     (patch, i): RecordView => ({
       id: `w1:p${i + 1}`,
       workspaceId: "w1",
-      tabId: "w1:t1",
       harness: "claude",
       status: "idle",
       seq: 1,
@@ -28,7 +27,6 @@ function setup(agents: Partial<RecordView>[]) {
   );
   store.applySnapshot("local", {
     workspaces: [{ id: "w1", label: "alpha", number: 1 }],
-    tabs: [{ id: "w1:t1", label: "1" }],
     agents: record,
   });
   const models: ModelChoice[] = [

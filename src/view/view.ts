@@ -651,7 +651,6 @@ function searchText({ agent, workspaceLabel, labels }: Row): string {
   const summary = agent.summary?.summary;
   return [
     workspaceLabel,
-    agent.tabLabel,
     record.id,
     record.name,
     record.harness,
@@ -741,10 +740,10 @@ export interface AgentJson {
   /** "<machine>:<workspace ID>". */
   workspace: string;
   workspaceLabel: string;
-  /** The label of the agent's tab. */
+  /** The agent's name, the same as `name`. */
   tabLabel: string | null;
   pane: string;
-  /** The agent's name in Herdr. */
+  /** The agent's name. */
   name: string | null;
   /** The agent program, such as claude or codex. */
   agent: string | null;
@@ -938,7 +937,7 @@ function agentJson(row: Row): AgentJson {
     machine: row.target.label,
     workspace: `${row.target.label}:${record.workspaceId}`,
     workspaceLabel: row.workspaceLabel,
-    tabLabel: row.agent.tabLabel,
+    tabLabel: record.name ?? null,
     pane: record.id,
     name: record.name ?? null,
     agent: record.harness ?? null,

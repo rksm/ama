@@ -80,7 +80,6 @@ const CLOSED: ClosedEntry = {
   record: {
     id: "w1:long-closed",
     workspaceId: "w1",
-    tabId: "w1:t1",
     harness: "omp",
     status: "idle",
     cwd: FOLDER,

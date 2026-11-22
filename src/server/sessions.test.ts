@@ -189,7 +189,6 @@ function setup(
   const record: RecordView[] = agents.map((patch, i) => ({
     id: `w1:p${i + 1}`,
     workspaceId: "w1",
-    tabId: "w1:t1",
     harness: "claude",
     status: "idle",
     seq: 1,
@@ -199,7 +198,6 @@ function setup(
   const store = new Store(7, [local]);
   store.applySnapshot("local", {
     workspaces: [{ id: "w1", label: "alpha", number: 1 }],
-    tabs: [{ id: "w1:t1", label: "1" }],
     agents: record,
   });
   const listed: string[] = [];

@@ -240,11 +240,9 @@ test("GET files lists the files in the agent's folder, and their folders, as git
   const store = new Store(7, targets);
   const snapshot = (cwds: string[]) => ({
     workspaces: [{ id: "w1", label: "alpha", number: 1 }],
-    tabs: [{ id: "w1:t1", label: "1" }],
     agents: cwds.map((cwd, i) => ({
       id: `w1:p${i + 1}`,
       workspaceId: "w1",
-      tabId: "w1:t1",
       harness: "claude",
       status: "idle" as const,
       seq: 1,
@@ -280,12 +278,10 @@ test("GET files?folder= lists what an absolute folder holds, hidden files too", 
   const store = new Store(7, targets);
   store.applySnapshot("local", {
     workspaces: [{ id: "w1", label: "alpha", number: 1 }],
-    tabs: [{ id: "w1:t1", label: "1" }],
     agents: [
       {
         id: "w1:p1",
         workspaceId: "w1",
-        tabId: "w1:t1",
         harness: "claude",
         status: "idle" as const,
         seq: 1,
@@ -335,12 +331,10 @@ test("GET files?folder= expands ~/ and environment variables, and $ lists the va
   const store = new Store(7, [machine]);
   store.applySnapshot("m3", {
     workspaces: [{ id: "w1", label: "alpha", number: 1 }],
-    tabs: [{ id: "w1:t1", label: "1" }],
     agents: [
       {
         id: "w1:p1",
         workspaceId: "w1",
-        tabId: "w1:t1",
         harness: "claude",
         status: "idle" as const,
         seq: 1,

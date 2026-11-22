@@ -130,7 +130,6 @@ test("the snapshot orders agents by workspace and start, and lists the workspace
     { id: "w2", label: "space w2", number: 1 },
     { id: "w1", label: "space w1", number: 2 },
   ]);
-  expect(snapshot.tabs).toContainEqual({ id: "late", label: "agent late" });
 });
 
 function storeWith(records: AgentRecord[]): Store {

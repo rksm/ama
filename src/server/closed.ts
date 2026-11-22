@@ -283,7 +283,6 @@ function renamed(value: unknown): unknown {
     record: {
       id: old.pane_id,
       workspaceId: old.workspace_id,
-      tabId: old.tab_id,
       harness: old.agent,
       name: old.name,
       status: old.agent_status,

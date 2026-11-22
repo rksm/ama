@@ -30,8 +30,8 @@ function agent(pane: string, session: string | null): RecordView {
   return {
     id: pane,
     workspaceId: "w1",
-    tabId: "w1:t1",
     harness: "claude",
+    name: "main",
     status: "working",
     conversation: session
       ? { source: "herdr:claude", agent: "claude", kind: "id", value: session }
@@ -47,7 +47,6 @@ function reply(at: number, text: string): Entry {
 function snapshot(agents: RecordView[]): Snapshot {
   return {
     workspaces: [{ id: "w1", label: "alpha", number: 1 }],
-    tabs: [{ id: "w1:t1", label: "main" }],
     agents,
   };
 }

@@ -36,13 +36,11 @@ function agent(
     record: {
       id: pane,
       workspaceId: pane.split(":")[0] ?? "w1",
-      tabId: `${pane}-tab`,
       harness: "claude",
       status: "idle",
       seq: 1,
       ...patch,
     },
-    tabLabel: null,
     order: 0,
     lastActivity: NOW - HOUR,
     summary: null,
@@ -105,7 +103,7 @@ const ws = (id: string, label: string, labels: string[] = []) => ({
 });
 
 /**
- * storm: w1:p1 working, w1:p2 done (10 days idle, tab "release notes"), w2:p1
+ * storm: w1:p1 working, w1:p2 done (10 days idle, named "release notes"), w2:p1
  * needs you and unread. Herdr lists w2:p1 first. agent-1: w1:p1 not
  * summarized.
  */
@@ -119,9 +117,8 @@ function state(): State {
         agent("w1:p1", { status: "working" }, { order: 1 }),
         agent(
           "w1:p2",
-          {},
+          { name: "release notes" },
           {
-            tabLabel: "release notes",
             order: 2,
             summary: summary("done"),
             lastActivity: NOW - 240 * HOUR,
@@ -505,7 +502,7 @@ test("the JSON names agents and workspaces by machine label", () => {
     workspaceLabel: "alpha",
     tabLabel: "release notes",
     pane: "w1:p2",
-    name: null,
+    name: "release notes",
     agent: "claude",
     labels: [],
     aiLabels: [],
