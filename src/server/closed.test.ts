@@ -70,7 +70,6 @@ function entry(
   return {
     id: `id-${String(count).padStart(4, "0")}`,
     closedAt: NOW - count * 1_000,
-    closedBy: "herdr",
     target: "local",
     machine: "storm",
     record: {
@@ -81,7 +80,19 @@ function entry(
       conversation: session("claude", "kept"),
       cwd: "/home/sample/projects/demo",
       seq: 3,
-      runner: agentOf(record({})).runner,
+      unread: false,
+      runner: agentOf(
+        record({
+          activity: "closed",
+          closed: {
+            at: NOW - count * 1_000,
+            by: "request",
+            reason: "closed on request",
+            turn: false,
+            call: null,
+          },
+        }),
+      ).runner,
       ...fields,
     },
     workspaceLabel: "demo",
@@ -203,7 +214,6 @@ test("the store records a runner's close with its view, or else with its saved s
     {
       id: expect.any(String),
       closedAt: NOW - 1_000,
-      closedBy: "dashboard",
       target: "local",
       machine: "storm",
       record: closedRunner(NOW - 1_000),
@@ -367,7 +377,7 @@ test("closed.json loads like the summaries file", async () => {
 
     // Entries of the wrong shape are dropped.
     const bad = [
-      { ...entry(), closedBy: "someone" },
+      { ...entry(), target: 7 },
       { ...entry(), closedAt: "yesterday" },
       entry({}, { cwd: 7 as unknown as string }),
       entry(
@@ -663,7 +673,6 @@ const error = async (res: Response) => [
 test("GET /api/closed lists the entries with their actions", async () => {
   const kept = entry(
     {
-      closedBy: "dashboard",
       labels: ["herdr"],
       lastActivity: Date.UTC(2026, 10, 2, 9),
       outdated: true,
@@ -703,7 +712,7 @@ test("GET /api/closed lists the entries with their actions", async () => {
     id: kept.id,
     closedAt: new Date(kept.closedAt).toISOString(),
     closedBy: "dashboard",
-    reason: null,
+    reason: "closed on request",
     machine: "storm",
     workspaceLabel: "demo",
     tabLabel: "1",

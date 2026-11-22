@@ -230,7 +230,7 @@ export async function handleConversationRequest(
     }
   }
   if (path.action === "prompts") {
-    // Without a folder from Herdr, the search lists all folders.
+    // Without the agent's folder, the search lists all folders.
     const all = new URL(req.url).searchParams.has("all");
     const folder = all ? null : (agent.record.cwd ?? null);
     try {

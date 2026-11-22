@@ -46,11 +46,11 @@ import {
   countLabels,
   DEFAULT_FILTERS,
   findMachine,
-  herdrLabel,
   isUnread,
   MANUAL_STATUSES,
   STATUS,
   shortFolder,
+  stateLabel,
   statusOf,
   when,
 } from "../view/view.ts";
@@ -241,8 +241,8 @@ let agentMessage: AgentMessage | null = null;
 let gone = false;
 /** Whether the server took a close or a close-and-cleanup that this page asked for (see leaveWhenClosed). */
 let closeTaken = false;
-/** Herdr's state of the agent, or null before the page knows the agent and after it is gone. */
-const herdrStatus = () =>
+/** The agent's state, or null before the page knows the agent and after it is gone. */
+const agentState = () =>
   gone ? null : (agentMessage?.agent?.record.status ?? null);
 let connected = true;
 /** A read error shows until the stream opens again. */
@@ -484,9 +484,7 @@ function shownAgent(): Shown {
     };
   }
   if (closedEntry) {
-    const how =
-      closedEntry.reason ??
-      (closedEntry.closedBy === "dashboard" ? "by the dashboard" : "in Herdr");
+    const how = closedEntry.reason;
     const at = closedEntry.summarizedAt && Date.parse(closedEntry.summarizedAt);
     return {
       machine: closedEntry.machine,
@@ -508,9 +506,10 @@ function shownAgent(): Shown {
   }
   const agent = agentMessage?.agent;
   const status = agent && !gone ? statusOf(agent) : null;
-  // Herdr's state, unless the status says it already, as Blocked and Working do.
-  const herdr = agent && !gone ? herdrLabel(agent.record.status) : "";
-  const details = herdr && herdr !== status ? [herdr] : [];
+  // The agent's state, unless the status says it already, as Blocked and Working do.
+  const state =
+    agent && !gone ? stateLabel(agent.record.status, agent.record.unread) : "";
+  const details = state && state !== status ? [state] : [];
   if (agent?.cleanup && !gone) details.push(cleanupLabel(agent.cleanup));
   const title = !agent
     ? ""
@@ -1747,7 +1746,7 @@ phone.addEventListener("change", placeFacts);
 
 /** Shows the prompt form or the answer view by the agent's status, and no panel while there is no agent. */
 function renderPanel(): void {
-  const status = herdrStatus();
+  const status = agentState();
   byId("dock").hidden = status === null;
   placeFacts();
   const agent = agentMessage?.agent;
@@ -2206,7 +2205,7 @@ function editRefusal(entry: { at: number; text: string }): string | null {
   const { at } = entry;
   if (readOnly) return "This conversation is read-only";
   const program = agentMessage?.agent?.record.harness ?? "";
-  if (gone || herdrStatus() === null)
+  if (gone || agentState() === null)
     return "Only a live agent's conversation can change";
   if (!EDITS.includes(program))
     return "Only Claude, Codex, and Pi conversations can change";
@@ -2591,7 +2590,7 @@ function scrollScreen(direction: 1 | -1): void {
 // lists the labels of all agents, which only the server's state holds.
 
 async function pickLabels(): Promise<void> {
-  if (readOnly || herdrStatus() === null)
+  if (readOnly || agentState() === null)
     return echo("Only a live agent's page edits labels");
   let state: State;
   try {
@@ -2653,7 +2652,7 @@ function listModelChoices(
 async function pickModel(listIn: ListIn): Promise<void> {
   if (closedId !== null) return echo("A closed agent has no model to switch");
   if (subagentId !== null) return echo("Switch the model on the agent's page");
-  if (herdrStatus() === null) return echo("The agent is gone");
+  if (agentState() === null) return echo("The agent is gone");
   echo("Asking the agent's program for its models…");
   let answer: ModelsAnswer;
   try {
@@ -2733,7 +2732,7 @@ const REWINDS = ["claude", "codex", "pi", "fake"];
 /** Whether the page offers Rewind: on a live agent's page, for Claude, Codex, and Pi. */
 function canRewind(): boolean {
   const program = agentMessage?.agent?.record.harness ?? "";
-  return !readOnly && herdrStatus() !== null && REWINDS.includes(program);
+  return !readOnly && agentState() !== null && REWINDS.includes(program);
 }
 
 const rewindDialog = byId<HTMLDialogElement>("rewind-dialog");
@@ -2743,7 +2742,7 @@ let rewinding: { at: number; claude: boolean } | null = null;
 function askRewind(at: number) {
   if (!canRewind())
     return echo(
-      readOnly || herdrStatus() === null
+      readOnly || agentState() === null
         ? "Only a live agent rewinds"
         : "Only Claude, Codex, and Pi agents rewind",
     );
@@ -2767,7 +2766,7 @@ function askRewind(at: number) {
   byId("rewind-files-note").hidden = claude;
   // Back to keeping the files.
   rewindDialog.querySelector("form")?.reset();
-  byId("rewind-stop").hidden = herdrStatus() !== "working";
+  byId("rewind-stop").hidden = agentState() !== "working";
   rewinding = { at, claude };
   rewindDialog.returnValue = "";
   rewindDialog.showModal();

@@ -225,6 +225,7 @@ test("A runner's agent asks its profile's command, with its arguments and variab
     workspaceId: "w1",
     status: "idle",
     seq: 1,
+    unread: false,
     runner: agentOf(record({})).runner,
     ...patch,
   });
@@ -306,6 +307,7 @@ function setup(agents: Partial<RecordView>[]) {
       status: "idle",
       seq: 1,
       cwd: "/home/sample/project",
+      unread: false,
       runner: agentOf(record({})).runner,
       ...patch,
     })),

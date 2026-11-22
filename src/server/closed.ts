@@ -43,19 +43,17 @@ import { reopenRunner } from "./resume.ts";
 import { isManualStatus, isStoredSummary, isTime, loadJson } from "./saved.ts";
 import type { ManualStatus, Store, StoredSummary } from "./state.ts";
 
-/** An agent that left Herdr, with what the store knew about it then. */
+/** An agent that closed, with what the store knew about it then. */
 export interface ClosedEntry {
   /** Random, from crypto.randomUUID(). */
   id: string;
   /** When the store saw the agent leave, in ms since the epoch. */
   closedAt: number;
-  /** "dashboard" when the dashboard's Close action closed it. */
-  closedBy: "dashboard" | "herdr";
   /** The machine's ID, as in Target.id. */
   target: string;
   /** The machine's label then. */
   machine: string;
-  /** The agent's fields as Herdr last reported them. */
+  /** The agent's fields from its final record. */
   record: RecordView;
   workspaceLabel: string | null;
   tabLabel: string;
@@ -256,7 +254,6 @@ function isClosedEntry(value: unknown): value is ClosedEntry {
   return (
     typeof v?.id === "string" &&
     isTime(v.closedAt) &&
-    (v.closedBy === "dashboard" || v.closedBy === "herdr") &&
     typeof v.target === "string" &&
     typeof v.machine === "string" &&
     (v.workspaceLabel === null || typeof v.workspaceLabel === "string") &&
@@ -566,7 +563,7 @@ async function runnerLog(
 /**
  * The entries as JSON, with the transcript check. The check skips a remote
  * machine that is not online, since it would most likely use up the whole
- * deadline. This machine always answers, even while its Herdr is down.
+ * deadline. This machine always answers.
  */
 async function entriesJson(
   entries: ClosedEntry[],
@@ -591,13 +588,14 @@ async function entriesJson(
     return {
       id: e.id,
       closedAt: new Date(e.closedAt).toISOString(),
-      closedBy: e.closedBy,
+      // S9.4 drops it.
+      closedBy: record.runner.closed?.by === "request" ? "dashboard" : "herdr",
       // A runner that wrote shutdown, or that died before the machine's
       // last boot (units.ts), closed for the restart.
       reason:
         record.runner.closed?.by === "shutdown"
           ? "closed by the restart"
-          : (record.runner.closed?.reason ?? null),
+          : (record.runner.closed?.reason ?? "closed"),
       machine: target?.label ?? e.machine,
       workspaceLabel: e.workspaceLabel,
       tabLabel: e.tabLabel,

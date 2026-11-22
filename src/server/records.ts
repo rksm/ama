@@ -36,7 +36,7 @@ import {
 import { resumeAfterBoot } from "./reboot.ts";
 import type { Store } from "./state.ts";
 
-export type AgentStatus = "idle" | "working" | "blocked" | "done" | "unknown";
+export type AgentStatus = "idle" | "working" | "blocked";
 
 /** The agent that the view knows, from its record. */
 export interface RecordView {
@@ -45,6 +45,8 @@ export interface RecordView {
   harness?: string;
   name?: string;
   status: AgentStatus;
+  /** The agent is idle, and finished a turn that nobody has read since. */
+  unread: boolean;
   conversation?: ConversationRef;
   cwd?: string;
   seq: number;
@@ -242,7 +244,7 @@ export function followMachine(
 }
 
 /**
- * The machine's open agents and workspaces as a Herdr snapshot. Agents come
+ * The machine's open agents and workspaces as a snapshot. Agents come
  * in the order of their workspaces, and in a workspace by their start. A
  * workspace shows while it has an open agent.
  */
@@ -270,12 +272,14 @@ export function machineSnapshot(
 
 /** The record as the agent that the view knows. */
 export function agentOf(record: AgentRecord): RecordView {
+  const status = statusOf(record);
   return {
     id: record.id,
     workspaceId: record.workspace.id,
     harness: record.harness,
     name: record.name,
-    status: statusOf(record),
+    status,
+    unread: status === "idle" && record.turns > record.readTurns,
     ...(record.conversation && { conversation: record.conversation }),
     cwd: record.cwd,
     seq: record.seq,
@@ -302,11 +306,11 @@ export function agentOf(record: AgentRecord): RecordView {
   };
 }
 
-/** The status of RUNTIME.org's "Status and unread", with Herdr's "done" for unread. */
+/** The status of RUNTIME.org's "Status and unread". */
 function statusOf(record: AgentRecord): AgentStatus {
   if (record.requests.length > 0) return "blocked";
   if (record.activity === "starting" || record.activity === "working") {
     return "working";
   }
-  return record.turns > record.readTurns ? "done" : "idle";
+  return "idle";
 }

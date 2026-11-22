@@ -578,15 +578,15 @@ test("the server's errors and silence give clear messages and exit codes", async
 const closedJson = (patch: Partial<ClosedAgentJson>): ClosedAgentJson => ({
   id: "c1",
   closedAt: new Date(2026, 10, 2, 9, 5).toISOString(),
-  closedBy: "herdr",
-  reason: null,
+  closedBy: "dashboard",
+  reason: "closed on request",
   log: null,
   machine: "storm",
   workspaceLabel: "alpha",
   tabLabel: "review",
   agent: "claude",
   name: null,
-  title: "Fix the build",
+  title: null,
   cwd: "/tmp",
   labels: [],
   session: { agent: "claude", kind: "id", value: "s1" },
@@ -610,9 +610,11 @@ const closedJson = (patch: Partial<ClosedAgentJson>): ClosedAgentJson => ({
 const CLOSED: ClosedAgentsJson = {
   machines: ["storm", "agent-1"],
   entries: [
-    closedJson({ closedBy: "dashboard" }),
+    closedJson({}),
     closedJson({
       id: "c2",
+      closedBy: "herdr",
+      reason: "closed in Herdr",
       closedAt: new Date(2026, 9, 30, 18, 0).toISOString(),
       machine: "agent-1",
       workspaceLabel: null,
@@ -645,13 +647,13 @@ test("closed Markdown shows a table per day", () => {
       "",
       "| Closed | Where | Agent | What it worked on | State and next step | Resume |",
       "|---|---|---|---|---|---|",
-      "| 09:05, by the dashboard | storm · alpha · review | claude | _Fix the build_ | not summarized | `cd '/tmp' && claude --resume 's1'` |",
+      "| 09:05, closed on request | storm · alpha · review | claude | — | not summarized | `cd '/tmp' && claude --resume 's1'` |",
       "",
       "## Fri 30 Oct",
       "",
       "| Closed | Where | Agent | What it worked on | State and next step | Resume |",
       "|---|---|---|---|---|---|",
-      "| 18:00 | agent-1 · review | claude, porter #herdr #urgent | Port the \\| page | Needs you: Merge it. [PR 7](https://github.com/o/r/pull/7) `/home/sample/notes.org` (outdated) | transcript deleted |",
+      "| 18:00, closed in Herdr | agent-1 · review | claude, porter #herdr #urgent | Port the \\| page | Needs you: Merge it. [PR 7](https://github.com/o/r/pull/7) `/home/sample/notes.org` (outdated) | transcript deleted |",
     ].join("\n"),
   );
   // A status set by hand shows in place of the summary's, also without one.

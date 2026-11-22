@@ -92,7 +92,6 @@ const CLOSED_RECORD = recordOf({
 const CLOSED: ClosedEntry = {
   id: "long-closed",
   closedAt: CLOSED_AT,
-  closedBy: "dashboard",
   target: "local",
   machine: "local",
   record: agentOf(CLOSED_RECORD),

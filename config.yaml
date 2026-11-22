@@ -58,7 +58,7 @@ summaries:
   # work, status (needs_you, in_progress, or done), next, and links. After
   # them come, as a list item, the files field while open-files is on, and
   # then what the dashboard knows about the agent: its workspace, program,
-  # folder, terminal title, Herdr state, first prompt, and recent messages.
+  # folder, state, first prompt, and recent messages.
   # The workspace lines and the cleanup checks keep their own prompts.
   prompt: |
     You write the status of one coding agent for Robert's dashboard. Robert runs many coding agents in Herdr, a terminal multiplexer. Answer from the text below only. Do not run commands.
@@ -92,9 +92,8 @@ reply:
   # fast: true
   # The instructions, as the system prompt. codex has none, so there they
   # start the prompt. The message after them holds what the dashboard knows
-  # about the agent: its program, folder, terminal title, Herdr state,
-  # summary, first prompt, and recent messages, and the draft in the prompt
-  # box.
+  # about the agent: its program, folder, state, summary, first prompt, and
+  # recent messages, and the draft in the prompt box.
   prompt: |
     You write the next prompt that Robert sends to one of his coding agents. Robert runs many coding agents in Herdr, a terminal multiplexer, and watches them on a dashboard. The message holds what the dashboard knows about one agent: its summary, which can be outdated, and its recent messages, which are current.
 

@@ -752,8 +752,6 @@ export class Store {
       target.agents.get(record.id) ?? this.agentView(targetId, record, 0, null);
     this.closed?.add({
       closedAt: runner.closed.at,
-      // A close request comes from a dashboard or from ama agent close.
-      closedBy: runner.closed.by === "request" ? "dashboard" : "herdr",
       target: targetId,
       machine: target.info.label,
       record,

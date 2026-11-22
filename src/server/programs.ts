@@ -87,7 +87,7 @@ type Probe = (
   cwd: string | undefined,
   run: ProgramRun,
 ) => Promise<ProgramInfo>;
-/** A program that runs in a terminal of Herdr, whose screen the server reads. The fake never does. */
+/** A program that the server asks for its models and commands: every harness but the fake. */
 export type Program = Exclude<Harness, "fake">;
 
 /** The agent's program, if the server knows how to ask it. */

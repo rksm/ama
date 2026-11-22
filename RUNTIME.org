@@ -744,16 +744,17 @@ The runner keeps the text of the message that its harness writes now, under the 
 
 ** Status and unread
 
-The view derives today's statuses from the record:
+The view derives an agent's state and whether it is unread from the record (S9.3):
 
-| Status | When |
-|--------+------|
+| State | When |
+|-------+------|
 | blocked | A request is pending. |
 | working | The activity is ~starting~ or ~working~, and no request is pending. |
-| done (unread) | The activity is ~idle~, and ~turns~ is greater than ~readTurns~. |
-| idle | The activity is ~idle~, and nothing is unread. |
+| idle | The activity is ~idle~, and no request is pending. |
 
-A Codex agent with an async question keeps working and shows as blocked, as Herdr shows it today. The status ~unknown~ no longer occurs.
+An idle agent is unread when ~turns~ is greater than ~readTurns~. The page and the CLI call such an agent "unread". Until S9.3 the view named it ~done~, as Herdr did.
+
+A Codex agent with an async question keeps working and shows as blocked, as Herdr showed it.
 
 An open conversation page sends ~read~ with the turn count of the state that it shows. So an old page cannot mark a newer turn.
 
@@ -1544,17 +1545,17 @@ The dashboard took over Herdr's data model and put the runners' records into it.
 - [X] The closed list, the store, and the view drop the branches for agents without a record, and a record's fields are required.
 - [X] =src/import-herdr/= and the conversion go.
 
-*** DOING S9.3 The status words [0/3]
+*** DOING S9.3 The status words [2/3]
 - Needs: S9.2
 - Who: Claude (meta agent e1ff0222fd72), 2026-11-22
-- Result:
-- [ ] Status and unread are apart: a record's status is idle, working, or blocked, and ~unread~ says whether Robert read its last turn.
-- [ ] A closed entry says why the agent closed from its record, without ~closedBy~.
+- Result: S9.2's last commits were d5c459d and 012f7d4. A record view's ~status~ is idle, working, or blocked, and ~unread~ is a field of its own. The page, the CLI, the cleanup, and the automatic summaries follow, and "Herdr state" is "the agent's state". A closed entry keeps no ~closedBy~: the page, the CLI, and the conversation page show the record's reason, and the JSON's ~closedBy~ comes from the record until S9.4 drops it. The summary, cleanup, and reply prompts give the state without Herdr's words and without the terminal title, which no record has. The default instructions of the summary and the reply, in the code and in =config.yaml=, still say that Robert runs his agents in Herdr, and the summary's still names the terminal title. The runner's logic bundles these defaults through =config.ts=, so their change reloads the logic of every agent. It waits for the supervisor's word.
+- [X] Status and unread are apart: a record's status is idle, working, or blocked, and ~unread~ says whether Robert read its last turn.
+- [X] A closed entry says why the agent closed from its record, without ~closedBy~.
 - [ ] The AI prompts no longer name Herdr.
 
-*** TODO S9.4 The names [0/3]
+*** DOING S9.4 The names [0/3]
 - Needs: S9.3
-- Who:
+- Who: Claude (meta agent e1ff0222fd72), 2026-11-22
 - Result:
 - [ ] The HTTP API, the pages' JSON, and the CLI name the agent's ID and its name without "pane" and "tab", and F74 says so.
 - [ ] The sort ~herdr~ gets a name of its own.

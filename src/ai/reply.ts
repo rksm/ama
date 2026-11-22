@@ -209,8 +209,7 @@ ${draft}
     : "";
   return `Agent: ${agent.harness ?? "unknown"}
 Directory: ${agent.cwd ?? "unknown"}
-Terminal title: ${agent.title || "none"}
-Herdr state: ${agent.status}
+State: ${agent.status}
 
 ${known}${first}Recent messages, oldest first. "[…]" marks left-out parts.
 -----

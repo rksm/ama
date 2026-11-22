@@ -96,7 +96,6 @@ function entry(
   return {
     id,
     closedAt,
-    closedBy: "dashboard",
     target: "local",
     machine: "local",
     record: agentOf(closed),

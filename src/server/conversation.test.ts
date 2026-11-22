@@ -43,6 +43,7 @@ function agent(pane: string, session: string | null): RecordView {
       ? { source: "herdr:claude", agent: "claude", kind: "id", value: session }
       : undefined,
     seq: 1,
+    unread: false,
     runner: agentOf(record({})).runner,
   };
 }

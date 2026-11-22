@@ -17,6 +17,7 @@ function agent(paneId: string, patch: Partial<RecordView> = {}): RecordView {
     harness: "claude",
     status: "idle",
     seq: 1,
+    unread: false,
     runner: agentOf(record({})).runner,
     ...patch,
   };
@@ -300,7 +301,7 @@ test("a silence holds through a summary and ends with newer activity", () => {
 
 test("a new status count ends a silence, and so does a status set by hand", () => {
   const { store } = storeWithLog();
-  store.applyAgents("local", [agent("w1:p1", { status: "done" })], 1_000);
+  store.applyAgents("local", [agent("w1:p1", { unread: true })], 1_000);
   silence(store, 2_000);
   // Robert reads the finished agent, which turns it idle. The watch's
   // clock runs behind the silence, so only the count ends it.

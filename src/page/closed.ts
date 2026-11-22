@@ -144,12 +144,7 @@ function rowHtml(e: ClosedAgentJson, now: number): string {
     hour: "2-digit",
     minute: "2-digit",
   });
-  const how =
-    e.reason !== null
-      ? `<span class="detail" title="Why its runner closed it.">${breakPaths(e.reason)}</span>`
-      : e.closedBy === "dashboard"
-        ? `<span class="detail" title="The dashboard's Close action closed it.">dashboard</span>`
-        : `<span class="detail" title="It closed in Herdr, or its program ended.">herdr</span>`;
+  const how = `<span class="detail" title="Why the agent closed.">${breakPaths(e.reason)}</span>`;
   const agent = [
     esc(e.agent ?? "—"),
     e.name ? `<span class="detail">${esc(e.name)}</span>` : "",

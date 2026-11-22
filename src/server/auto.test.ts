@@ -23,6 +23,7 @@ function agent(pane: string, status: AgentStatus, seq: number): RecordView {
     harness: "claude",
     status: status,
     seq: seq,
+    unread: false,
     runner: agentOf(record({})).runner,
   };
 }
@@ -60,7 +61,7 @@ function setup(
     agents: [agent("w1:p1", "idle", 1), agent("w1:p2", "idle", 1)],
   });
   let seq = 1;
-  /** Sets both agents' statuses, idle unless named. Each call counts up Herdr's status count. */
+  /** Sets both agents' statuses, idle unless named. Each call counts up the status count. */
   const set = (statuses: Record<string, AgentStatus>) => {
     seq++;
     store.applyAgents(
@@ -86,7 +87,7 @@ test("a turn's start and its end each summarize the agent once, after the delay"
   wait(AGENT_MS);
   expect(calls).toEqual(["summarize w1:p1"]);
 
-  set({ "w1:p1": "done" });
+  set({ "w1:p1": "idle" });
   wait(AGENT_MS);
   expect(calls).toEqual(["summarize w1:p1", "summarize w1:p1"]);
 });
@@ -237,7 +238,7 @@ test("an agent that leaves, and stop, cancel what waits", () => {
   wait(AGENT_MS);
   expect(calls).toEqual(["summarize w1:p2"]);
 
-  set({ "w1:p2": "done" });
+  set({ "w1:p2": "idle" });
   stop();
   wait(LINE_MS);
   expect(calls).toEqual(["summarize w1:p2"]);

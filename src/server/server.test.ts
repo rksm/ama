@@ -33,6 +33,7 @@ function agent(pane: string, patch: Partial<RecordView> = {}): RecordView {
       value: `session-${pane}`,
     },
     seq: 1,
+    unread: false,
     runner: agentOf(record({ id: pane })).runner,
     ...patch,
   };

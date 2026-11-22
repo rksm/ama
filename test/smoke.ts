@@ -220,29 +220,26 @@ test("read and unread reach the runner through the HTTP API", async () => {
       headers: { Origin: base.origin, "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-  const herdrState = () => seen.agents.get(paneId)?.record;
+  const recordView = () => seen.agents.get(paneId)?.record;
 
   // A turn that ends while no page shows the agent stays unread.
   await session.ama(["agent", "stop", paneId]);
-  await waitFor(() => herdrState()?.status === "done", "an unread agent");
-  const seq = herdrState()?.seq;
+  await waitFor(() => recordView()?.unread === true, "an unread agent");
+  const seq = recordView()?.seq;
 
   // The page names the turns that it showed.
-  const turns = herdrState()?.runner?.turns;
+  const turns = recordView()?.runner?.turns;
   expect((await post("read", { turns })).status).toBe(200);
-  await waitFor(() => herdrState()?.status === "idle", "a read agent");
+  await waitFor(() => recordView()?.status === "idle", "a read agent");
   // A read changes no status count, so it ends no silence.
-  expect(herdrState()?.seq).toBe(seq);
+  expect(recordView()?.seq).toBe(seq);
 
   expect((await post("unread")).status).toBe(200);
-  await waitFor(
-    () => herdrState()?.status === "done",
-    "an agent marked unread",
-  );
+  await waitFor(() => recordView()?.unread === true, "an agent marked unread");
 
   // The next tests start from a working agent, as the tests before left it.
   await session.reportAgent(paneId, "omp", "working");
-  await waitFor(() => herdrState()?.status === "working", "working");
+  await waitFor(() => recordView()?.status === "working", "working");
 }, 30_000);
 
 test("a refresh summarizes the agent and its workspace with Codex", async () => {

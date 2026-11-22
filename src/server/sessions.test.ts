@@ -194,6 +194,7 @@ function setup(
     status: "idle",
     seq: 1,
     cwd: "/work/app",
+    unread: false,
     runner: agentOf(record({})).runner,
     ...patch,
   })) as RecordView[];

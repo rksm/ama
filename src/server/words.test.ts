@@ -26,6 +26,7 @@ function agent(pane: string, session: string | null, cwd: string): RecordView {
       : undefined,
     cwd,
     seq: 1,
+    unread: false,
     runner: agentOf(record({})).runner,
   };
 }
@@ -41,7 +42,6 @@ function closedEntry(session: string, cwd: string, daysAgo: number) {
   return {
     id: session,
     closedAt: NOW - daysAgo * DAY,
-    closedBy: "herdr",
     target: "local",
     machine: "storm",
     record: agent(`gone:${session}`, session, cwd),

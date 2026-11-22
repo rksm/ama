@@ -1,7 +1,7 @@
 // Automatic summaries. While the page's "Auto summaries" switch is on, an
-// agent gets a summary when it starts or ends a turn: when Herdr's status
-// changes from idle or done to working or blocked (a new prompt), or back
-// (the turn ended). The summary waits a delay after the first such change,
+// agent gets a summary when it starts or ends a turn: when the agent's state
+// changes from idle to working or blocked (a new prompt), or back (the turn
+// ended). The summary waits a delay after the first such change,
 // so that the transcript catches up, and the changes in that time join it.
 // While a summary job of the agent runs, it waits another delay. A
 // workspace's line waits for a quiet spell without an automatic summary of
@@ -24,19 +24,16 @@ import type { Refresher } from "./refresh.ts";
 import type { Store } from "./state.ts";
 
 /**
- * Whether a Herdr status means a running turn or waiting for input. Unknown
- * means neither.
- * lessismore: a turn that starts and ends between two polls of agent.list
- * shows no change and gets no summary. Herdr's idle to done can reveal such
- * a turn. Revisit when Robert sees a finished agent on agent-1 without a
- * summary of its last turn.
+ * Whether a state means a running turn or waiting for input.
+ * lessismore: a turn that starts and ends between two looks of the
+ * machine's watch, twice a second, shows no change and gets no summary.
+ * Revisit when Robert sees a finished agent without a summary of its last
+ * turn.
  */
-const PHASE: Record<AgentStatus, "turn" | "waiting" | null> = {
+const PHASE: Record<AgentStatus, "turn" | "waiting"> = {
   working: "turn",
   blocked: "turn",
   idle: "waiting",
-  done: "waiting",
-  unknown: null,
 };
 
 /** Starts the automatic summaries. Returns the function that stops them. */
@@ -120,8 +117,8 @@ export function startAutoSummaries(
       const key = `${change.target} ${record.id}`;
       const phase = PHASE[record.status];
       const before = phases.get(key);
-      if (phase) phases.set(key, phase);
-      const changed = phase && before && phase !== before;
+      phases.set(key, phase);
+      const changed = before && phase !== before;
       const first = !before && outdated;
       if ((changed || first) && store.getSettings().autoSummaries)
         schedule(change.target, record.id);

@@ -76,17 +76,17 @@ export interface ClosedAgentsJson {
 export interface ClosedAgentJson {
   id: string;
   closedAt: string;
-  /** "dashboard" when the dashboard's Close action closed it. */
+  /** "dashboard" when a close request closed it, else "herdr". S9.4 drops it: the reason says more. */
   closedBy: "dashboard" | "herdr";
   /** Why the agent closed, from its record, such as "the runner died". */
-  reason: string | null;
+  reason: string;
   /** The machine's label. */
   machine: string;
   workspaceLabel: string | null;
   tabLabel: string;
   /** The agent program, such as claude or codex. */
   agent: string | null;
-  /** The agent's name in Herdr. */
+  /** The agent's name. */
   name: string | null;
   /** The terminal title. Claude sets it to the session's topic. */
   title: string | null;
@@ -122,8 +122,7 @@ export interface ClosedAgentJson {
   transcriptDeleted: boolean;
   /**
    * The turn that ran when a runner's agent closed, with the tool call that
-   * ran then, from its record. Null when no turn ran, and for an agent of
-   * Herdr.
+   * ran then, from its record. Null when no turn ran.
    */
   cutOff: { call: ToolCall | null } | null;
 }

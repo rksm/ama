@@ -13,10 +13,10 @@ import {
   type AgentsJson,
   age,
   contextLabel,
-  herdrLabel,
   PARAMS,
   STATUS,
   splitName,
+  stateLabel,
   tasksLine,
   when,
 } from "./view/view.ts";
@@ -90,7 +90,7 @@ Filters, as on the page and in GET /api/agents:
                                without a label; "!L": those without L, as in
                                'herdr,!urgent' (quote it for the shell)
   --stale show|hide
-  --unread all|only            "only": the agents that are unread in Herdr
+  --unread all|only            "only": the unread agents
   --sort date-desc|date-asc|status|workspace|herdr|workspace-activity
   --group workspace|status|machine|none
 
@@ -471,12 +471,12 @@ const hashtags = (labels: readonly string[]) =>
 
 function statusCell(agent: AgentJson): string {
   const label = STATUS[agent.status].label;
-  // Herdr's state shows when the AI status, or one set by hand, stands in for
-  // it. Herdr's "done" is no AI Done, but an unread agent.
+  // The agent's state shows when the AI status, or one set by hand, stands
+  // in for it. An unread agent is no AI Done.
   const state =
     agent.status === "blocked" || agent.status === "working"
       ? ""
-      : ` (${herdrLabel(agent.herdrStatus)})`;
+      : ` (${stateLabel(agent.herdrStatus, agent.unread)})`;
   const manual =
     agent.manualStatus && agent.status !== "silenced" ? ", set by hand" : "";
   const progress =
@@ -557,14 +557,10 @@ export function closedMarkdown(
       for (const file of e.files) next.push(`\`${file}\``);
       if (e.outdated) next.push("(outdated)");
       const row = [
-        e.reason !== null
-          ? `${time}, ${e.reason}`
-          : e.closedBy === "dashboard"
-            ? `${time}, by the dashboard`
-            : time,
+        `${time}, ${e.reason}`,
         [e.machine, e.workspaceLabel, e.tabLabel].filter(Boolean).join(" · "),
         `${[e.agent, e.name].filter(Boolean).join(", ") || "—"}${hashtags(e.labels)}`,
-        e.work ?? (e.title ? `_${e.title}_` : "—"),
+        e.work ?? "—",
         next.join(" "),
         e.transcriptDeleted
           ? "transcript deleted"

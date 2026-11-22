@@ -15,7 +15,6 @@
 import { classifyCleanup } from "../ai/summary.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { MachineClient, Target } from "./machine.ts";
-import type { AgentStatus } from "./records.ts";
 import {
   codexOptions,
   type RefreshClient,
@@ -67,9 +66,6 @@ interface Pending {
   /** A turn ended that no check saw yet: during the running check, or before the server's restart. */
   again: boolean;
 }
-
-/** The states in which the agent waits for input: its turn is over. */
-const TURN_OVER: readonly AgentStatus[] = ["idle", "done"];
 
 export class Cleaner {
   /** By "<target ID> <pane ID>". */
@@ -190,7 +186,8 @@ export class Cleaner {
     // The watch looks twice a second, so it can miss a short turn's
     // working. The record counts the turns that ended instead.
     const ended = p.again || p.turns > turns;
-    if (!ended || !TURN_OVER.includes(view.record.status)) return;
+    // An idle agent waits for input: its turn is over.
+    if (!ended || view.record.status !== "idle") return;
     if (p.check) p.again = true;
     else void this.check(p);
   }

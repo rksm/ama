@@ -204,13 +204,12 @@ ${firstPrompt}
     : "";
   return `${instructions}
 ${nameFiles ? "- files: up to five files that the work is about and that Robert may want to open, such as a draft, a plan, notes, a report, or the source file at the center of a change. Copy each path exactly as it appears below, without a line number. Leave the list empty when there are none.\n" : ""}${labels.length ? `- labels: the labels from this list that clearly fit the work: ${labels.join(", ")}. Robert sorts his agents with them, by topic, priority, or stage of the work. Pick none when in doubt, and leave the list empty when none fits.\n` : ""}
-Herdr state is what Herdr sees in the terminal now: working (the agent runs a turn), blocked (an approval or question dialog is open), idle or done (the agent waits for input), or unknown.
+State is what the agent does now: working (it runs a turn), blocked (a question or an approval waits for Robert), or idle (it waits for input).
 
 Workspace: ${workspace}
 Agent: ${agent.harness ?? "unknown"}
 Directory: ${agent.cwd ?? "unknown"}
-Terminal title: ${agent.title || "none"}
-Herdr state: ${agent.status}
+State: ${agent.status}
 
 ${first}Recent messages, oldest first. "[…]" marks left-out parts.
 -----
@@ -336,11 +335,11 @@ state:
 - CLEANUP_DONE: the agent finished the cleanup that the latest "/cleanup" prompt started. Its last reply is the cleanup report, failures included, and it waits for no worker and asks Robert nothing.
 - CLEANUP_IN_PROGRESS: anything else: the cleanup has not started or not ended, the agent waits for workers, it asks a question, or the text does not show the end of the cleanup. When in doubt, answer CLEANUP_IN_PROGRESS: a close that comes too early stops the workers' cleanup.
 
-Herdr state is what Herdr sees in the terminal now: working (the agent runs a turn), blocked (an approval or question dialog is open), idle or done (the agent waits for input), or unknown.
+State is what the agent does now: working (it runs a turn), blocked (a question or an approval waits for Robert), or idle (it waits for input).
 
 Agent: ${agent.harness ?? "unknown"}
 Directory: ${agent.cwd ?? "unknown"}
-Herdr state: ${agent.status}
+State: ${agent.status}
 
 Recent messages, oldest first. "[…]" marks left-out parts.
 -----

@@ -78,31 +78,27 @@ export function presetOf(statuses: readonly Status[]): Preset | undefined {
 
 /**
  * A silence wins until the agent does something. A status set by hand wins
- * until the agent's next summary. Then Herdr's state wins while it is
+ * until the agent's next summary. Then the agent's state wins while it is
  * blocked or working. Otherwise the AI status shows.
  */
 export function statusOf(agent: AgentView): Status {
   if (agent.silenced) return "silenced";
   if (agent.manualStatus) return agent.manualStatus;
-  const herdrStatus = agent.record.status;
-  if (herdrStatus === "blocked" || herdrStatus === "working")
-    return herdrStatus;
+  const state = agent.record.status;
+  if (state === "blocked" || state === "working") return state;
   return agent.summary?.summary.status ?? "unsummarized";
 }
 
-/**
- * Herdr's state "done" is an idle agent with a turn that nobody has read
- * since: Robert reads it in Herdr, or on its conversation page.
- */
-export const isUnread = (agent: AgentView) => agent.record.status === "done";
+/** An idle agent with a turn that nobody has read since. Its conversation page marks it read. */
+export const isUnread = (agent: AgentView) => agent.record.unread;
 
-/** Herdr marks only an idle agent unread. An unread agent is unread already. */
+/** Only an idle agent is marked unread. An unread agent is unread already. */
 export const canMarkUnread = (agent: AgentView) =>
-  agent.record.status === "idle";
+  agent.record.status === "idle" && !agent.record.unread;
 
-/** Herdr's state as the page and the CLI name it: "done" is "unread". */
-export const herdrLabel = (herdrStatus: string) =>
-  herdrStatus === "done" ? "unread" : herdrStatus;
+/** The agent's state as the page and the CLI name it: an unread agent is "unread". */
+export const stateLabel = (state: string, unread: boolean) =>
+  unread ? "unread" : state;
 
 export const SORTS = [
   "date-desc",
@@ -206,7 +202,7 @@ export interface Filters {
   /** Text to find in the agent's workspace, tab, pane, name, title, directory, work, or next step. */
   search: string;
   hideStale: boolean;
-  /** Only the agents that are unread in Herdr. */
+  /** Only the unread agents. */
   unreadOnly: boolean;
   /**
    * The agent has every one of these labels, and none of those after
@@ -274,8 +270,8 @@ export function findWorkspace(
  * after its first snapshot, so a workspace on a machine without a list
  * stands until the list arrives. Then a bookmark survives a restart of the
  * dashboard.
- * lessismore: a machine whose snapshot lists no workspaces, which Herdr
- * allows, also keeps a workspace filter, and the page shows it as not
+ * lessismore: a machine whose snapshot lists no workspaces, as one without
+ * open agents does, also keeps a workspace filter, and the page shows it as not
  * listed. Revisit when that confuses someone, or when the store marks a
  * machine's first snapshot.
  */
@@ -724,7 +720,7 @@ export interface GroupJson {
   key: string;
   label: string | null;
   counts: Record<Status, number>;
-  /** How many of the group's agents are unread in Herdr. */
+  /** How many of the group's agents are unread. */
   unread: number;
   /** The newest last activity of the group's agents. */
   lastActivity: string | null;
@@ -750,12 +746,13 @@ export interface AgentJson {
   labels: string[];
   /** Those of the labels that only the AI's summary gives the agent. */
   aiLabels: string[];
-  /** The merged status: the status set by hand, else Herdr's state while blocked or working, else the AI status. */
+  /** The merged status: the status set by hand, else the agent's state while blocked or working, else the AI status. */
   status: Status;
   /** The status Robert set by hand, until the agent's next summary. */
   manualStatus: ManualStatus | null;
   /** A close-and-cleanup that waits for the agent's cleanup. */
   cleanup: Cleanup | null;
+  /** The agent's state: idle, working, or blocked. */
   herdrStatus: string;
   /** The question that the blocked agent waits on, from its transcript or its screen, or a runner's oldest request. */
   question: PendingQuestion | RequestView | null;
@@ -763,13 +760,13 @@ export interface AgentJson {
   context: ContextUse | null;
   /** Claude's task list and background tasks, from its transcript. Null for other agents. */
   tasks: Tasks | null;
-  /** Herdr's state is "done": the agent finished a turn that nobody has read since. */
+  /** The agent is idle, and finished a turn that nobody has read since. */
   unread: boolean;
   /** The terminal title. Claude sets it to the session's topic. */
   title: string | null;
   /** The agent's session reference, such as Claude's session UUID or the path of Pi's session file. */
   session: SessionJson | null;
-  /** The working directory, as Herdr reports it. */
+  /** The working directory. */
   cwd: string | null;
   work: string | null;
   next: string | null;

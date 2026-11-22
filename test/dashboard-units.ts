@@ -156,6 +156,7 @@ const agents = async () =>
 const agentView = async (id: string) =>
   (await agents()).find((a) => a.record.id === id);
 const status = async (id: string) => (await agentView(id))?.record.status;
+const unread = async (id: string) => (await agentView(id))?.record.unread;
 
 async function post(path: string, body: unknown): Promise<Response> {
   if (!dashboard) throw new Error("no dashboard");
@@ -275,7 +276,7 @@ profiles:
   );
   await waitFor(async () => (await status("unread")) === "idle", "read");
   expect((await post("api/agents/box/unread/unread", {})).status).toBe(200);
-  await waitFor(async () => (await status("unread")) === "done", "unread");
+  await waitFor(async () => (await unread("unread")) === true, "unread");
 
   // A prompt during the turn waits in the queue, and its retry under the
   // same ID runs once. A stop returns it.
@@ -295,7 +296,7 @@ profiles:
   expect((await stop.json()).prompts.map((p: { id: string }) => p.id)).toEqual([
     "p1",
   ]);
-  await waitFor(async () => (await status("working")) === "done", "the stop");
+  await waitFor(async () => (await unread("working")) === true, "the stop");
 
   // A closed agent leaves the open agents, and its workspace with it.
   await ama(["agent", "close", "idle"]);

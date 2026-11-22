@@ -253,7 +253,6 @@ const closedRecords: AgentRecord[] = Array.from({ length: 150 }, (_, i) =>
 const closed: ClosedEntry[] = closedRecords.map((r) => ({
   id: r.id,
   closedAt: r.closed?.at ?? 0,
-  closedBy: "dashboard",
   target: "local",
   machine: "local",
   record: agentOf(r),

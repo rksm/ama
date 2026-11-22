@@ -22,6 +22,7 @@ function setup(agents: Partial<RecordView>[]) {
       status: "idle",
       seq: 1,
       cwd: "/home/sample/project",
+      unread: false,
       runner: agentOf(record({})).runner,
       ...patch,
     }),

@@ -33,6 +33,7 @@ function agent(pane: string, patch: Partial<RecordView> = {}): RecordView {
       value: `session-${pane}`,
     },
     seq: 1,
+    unread: false,
     runner: agentOf(record({})).runner,
     ...patch,
   };
@@ -364,7 +365,7 @@ test("a status change during the transcript read leaves the summary outdated", a
   const read = ai.readTranscript.bind(ai);
   ai.readTranscript = async (a) => {
     // The turn ends while the read is on its way back.
-    store.applyAgents("local", [agent("w1:p1", { status: "done", seq: 2 })]);
+    store.applyAgents("local", [agent("w1:p1", { unread: true, seq: 2 })]);
     return read(a);
   };
   refresher.refresh({

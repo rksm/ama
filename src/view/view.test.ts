@@ -13,11 +13,11 @@ import {
   type Filters,
   filtersQuery,
   findMachine,
-  herdrLabel,
   labelError,
   parseFilters,
   shortFolder,
   shortSession,
+  stateLabel,
   statusOf,
   tasksLine,
   unknownNames,
@@ -40,6 +40,7 @@ function agent(
       harness: "claude",
       status: "idle",
       seq: 1,
+      unread: false,
       runner: agentOf(record({})).runner,
       ...patch,
     },
@@ -128,7 +129,7 @@ function state(): State {
         ),
         agent(
           "w2:p1",
-          { name: "reviewer", status: "done" },
+          { name: "reviewer", unread: true },
           {
             order: 0,
             summary: summary("needs_you", "Review the PR"),
@@ -412,11 +413,11 @@ test("Herdr's done is unread, and Unread only shows just those agents", () => {
   const reviewer = json.groups[0]?.agents.find((a) => a.id === "storm:w2:p1");
   expect([reviewer?.status, reviewer?.herdrStatus, reviewer?.unread]).toEqual([
     "needs_you",
-    "done",
+    "idle",
     true,
   ]);
-  expect(herdrLabel("done")).toBe("unread");
-  expect(herdrLabel("idle")).toBe("idle");
+  expect(stateLabel("idle", true)).toBe("unread");
+  expect(stateLabel("idle", false)).toBe("idle");
 });
 
 test("names of machines and workspaces must exist", () => {

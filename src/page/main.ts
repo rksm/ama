@@ -31,7 +31,6 @@ import {
   findWorkspace,
   GROUPS,
   type Group,
-  herdrLabel,
   isUnread,
   labelError,
   MANUAL_STATUSES,
@@ -76,11 +75,11 @@ import {
   cleanupLabel,
   esc,
   fmt,
-  herdrTag,
   ICONS,
   labelChip,
   noteHtml,
   setByHand,
+  stateTag,
   UNREAD_TITLE,
   workLink,
 } from "./html.ts";
@@ -488,11 +487,11 @@ function rowHtml(row: Row, group: string): string {
         : `<span title="${esc(when(row.date))}">${shortAge(row.date)}</span>`;
     return `<tr class="${classes} compact${unread ? " unread" : ""}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}><td colspan="${columnCount()}"><div class="line"><button type="button" class="dot s-${row.status}" title="${status}. Set the status by hand, until the next summary." aria-label="${status}" ${statusMenu}></button>${workLink(conversationUrl(row), `<span class="who">${esc(name)}</span><span class="what">${work}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${ago}</span></div></td></tr>`;
   }
-  // Under the status, the harness's state, as Herdr names it: "unread" is
-  // an idle agent with a turn that nobody has read.
+  // Under the status, the agent's state: "unread" is an idle agent with a
+  // turn that nobody has read.
   const harness = unread
     ? `idle, <b class="unread" title="${esc(UNREAD_TITLE)}">unread</b>`
-    : esc(herdrLabel(record.status));
+    : esc(record.status);
   const flags = [
     modeTag,
     row.agent.manualStatus && !row.agent.silenced
@@ -1627,7 +1626,7 @@ function updatePanel(): void {
   byId("panel-title").textContent =
     `${workspace?.label ?? target?.info.label ?? ""} · ${panel.pane}${name}`;
   byId("panel-sub").innerHTML = agent
-    ? `${badge(statusOf(agent))}${herdrTag(agent)} ${esc(target?.info.label)}`
+    ? `${badge(statusOf(agent))}${stateTag(agent)} ${esc(target?.info.label)}`
     : "This agent is gone.";
   agentPanel.update(
     agent?.record.status ?? null,
@@ -2460,7 +2459,7 @@ const RUN: Run<typeof OVERVIEW> = {
     withAgent((r) => {
       const { cwd } = r.agent.record;
       if (cwd) copy(cwd, copyButtonOf("copy-folder"));
-      else echo("Herdr names no working directory for this agent");
+      else echo("The agent names no working directory");
     }),
   "open-link": () =>
     withAgent((r) => {
