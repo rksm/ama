@@ -1724,7 +1724,8 @@ tr.compact .line .dot {
   gap: 6px 1ch;
   margin-left: auto;
 }
-.tool {
+/* Only the chip line's buttons: a call's tool name on the conversation page is a .tool too. */
+.tools > .tool {
   display: flex;
   align-items: center;
   gap: 1ch;
@@ -1736,7 +1737,7 @@ tr.compact .line .dot {
   border-radius: 3px;
   cursor: pointer;
 }
-.tool:hover {
+.tools > .tool:hover {
   background: var(--sel);
 }
 /* The overview's table and the closed page's share their columns' widths
@@ -1970,7 +1971,7 @@ tr.group .error {
     flex: none;
   }
   .filter-chip,
-  .tool,
+  .tools > .tool,
   .chip-line .filter-text {
     height: 44px;
   }
