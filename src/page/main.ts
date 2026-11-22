@@ -1993,6 +1993,8 @@ const RUN: Run<typeof OVERVIEW> = {
     view.unreadOnly = !view.unreadOnly;
     render();
   },
+  // The server owns the switch, which its checkbox sends.
+  "sub-agents": () => byId<HTMLInputElement>("showSubAgents").click(),
   compact: () => {
     view.compact = !view.compact;
     render();

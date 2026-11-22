@@ -485,6 +485,7 @@ keys:
     chip-unsummarized: [t u]
     chip-silenced: [t s]
     unread-only: [t r]
+    sub-agents: [t a]
     compact: [t c]
     filter-label: [t l]
     group-by: [t g]

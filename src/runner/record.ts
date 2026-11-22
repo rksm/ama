@@ -67,6 +67,14 @@ export interface AgentRecord {
    * needs one too (restartReason).
    */
   needsRestart?: string | null;
+  /**
+   * The descriptions of what the harness runs in the background, whose end
+   * starts a turn of its own, such as Claude's background shells and
+   * subagents. So an idle agent with tasks here is not done, and `ama agent
+   * wait` waits for them too. Only Claude reports them. Absent in a record
+   * of an older runner.
+   */
+  background?: string[];
   /** Null while the agent is open. */
   closed: Closed | null;
 }
@@ -423,6 +431,7 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
   ),
   // An added field: a record of an older runner has none.
   needsRestart: (v) => v === undefined || v === null || isText(v),
+  background: (v) => v === undefined || isTextList(v),
   closed: orNull(
     hasFields({
       at: isTime,

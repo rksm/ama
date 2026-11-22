@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentRecord, AgentRequest } from "./record.ts";
@@ -25,6 +25,57 @@ test("the replies of the newest turns come whole, and progress notes only while 
     "The answer is 42.\n\n---\n\nSecond reply.\n\nWith two paragraphs.\n\n---\n\nStill looking.";
   expect(await newestReplies(record, 3)).toBe(all);
   expect(await newestReplies(record, 5)).toBe(all);
+});
+
+test("a turn whose prompt lies before the transcript's last 8 MB shows the replies after it", async () => {
+  // As in a transcript full of screenshots: the prompt, a large tool
+  // result, and a turn that a background task's notification started.
+  const folder = mkdtempSync(join(tmpdir(), "ama-replies-"));
+  const line = (e: object) => `${JSON.stringify(e)}\n`;
+  const text = (uuid: string, said: string) =>
+    line({
+      type: "assistant",
+      message: {
+        role: "assistant",
+        content: [{ type: "text", text: said }],
+        stop_reason: "end_turn",
+      },
+      uuid,
+      timestamp: "2026-11-21T10:00:01.000Z",
+    });
+  const user = (uuid: string, content: unknown) =>
+    line({
+      type: "user",
+      message: { role: "user", content },
+      uuid,
+      timestamp: "2026-11-21T10:00:00.000Z",
+      origin: { kind: "human" },
+    });
+  const file = join(folder, "claude.jsonl");
+  writeFileSync(
+    file,
+    user("u1", "Build the three designs.") +
+      text("a1", "The builders run in the background.") +
+      user("r1", [
+        { type: "tool_result", tool_use_id: "t1", content: "x".repeat(8.1e6) },
+      ]) +
+      line({
+        type: "user",
+        message: {
+          role: "user",
+          content: "<task-notification>\n<task-id>b1</task-id>",
+        },
+        uuid: "n1",
+        timestamp: "2026-11-21T10:05:00.000Z",
+        origin: { kind: "task-notification" },
+      }) +
+      text("a2", "All three designs are built."),
+  );
+  const big = {
+    conversation: { ...record.conversation, value: file },
+  } as AgentRecord;
+  expect(await newestReplies(big, 1)).toBe("All three designs are built.");
+  rmSync(folder, { recursive: true });
 });
 
 test("a conversation by its ID comes from the config folder that the record names", async () => {

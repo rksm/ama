@@ -57,6 +57,8 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
         return onEvent({ type: "activity", activity: "working" });
       case "turn-end":
         return onEvent({ type: "turn-end" });
+      case "background":
+        return onEvent({ type: "background", tasks: line.tasks as string[] });
       case "message-start":
         writing = id;
         return;

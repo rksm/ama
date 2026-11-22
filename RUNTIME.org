@@ -35,10 +35,8 @@ These steps wait for Robert:
 
 - E5, last box :: Name a machine for the test of a logout and of a NixOS switch with a running agent.
 - S5.3 :: Look at the new Pi questionnaire in =docs/runtime/S5.3/= and install it. Without it, Pi's choice questions do not work for a runner agent.
-- S6.6 :: Say when the build may go to agent-1 for the test with a real second machine. Two dashboards on one session passed on storm.
-- S7.9 :: Say when agent-1 and tuxedo get the deploy. Start agents from the dashboard on storm and use it for a day. Install the page as a Chrome app if you want one, and name its ID. =~/configs/all-my-agents/config.linux.yaml= is in use and not committed.
+- S7.9 :: Use the dashboard on storm for a day. =~/configs/all-my-agents/= is in use and not committed.
 - S7.12 :: Say when to move from Herdr. The import still works without the Herdr code (=LIVE.org=, L0.2).
-- The skills :: The rewritten skills are on the branch ~ama~ of the skills repo, in =~/projects/ai/skillshare.ama=. They are not pushed and not merged, since the live skills link into that repo's ~main~. S7.9 has the merge.
 - [[*Open points]] :: Each one is a choice of Robert's. The code has a default for each.
 
 * Goal
@@ -556,6 +554,7 @@ The runner is a mode of the same executable. So one package brings the dashboard
 - ~context~: the tokens in use and the window.
 - ~notes~: what Robert should know, such as a request that the runner declined. The record keeps the newest 50.
 - ~run~: the newest runner's process ID, version, start time, and the machine's boot ID. It stays after the runner ends.
+- ~background~: the descriptions of what the harness runs in the background and starts a turn for when it ends, such as Claude's background shells and subagents. An idle agent with tasks here is not done, so ~ama agent wait~ waits for them too. Only Claude reports them. An added field, which older records lack.
 - ~closed~: when, by what (~request~, ~exit~, ~error~, ~signal~, ~shutdown~, ~import~), and the reason. Also whether a turn ran then, and the tool call that ran then, since a transcript can miss both. Null while the agent is open.
 
 Only the runner writes the record. It writes to a temporary file and renames it, so a reader never sees half a record. A reader ignores a field that it does not know, and skips a record that it cannot read without stopping.
@@ -700,7 +699,7 @@ A stand-in program for the tests. It speaks a few JSON lines: it takes a prompt,
 | ~ama agent call <id>~ | Sends one request from stdin to the runner and prints the answer. |
 | ~ama agent stream <id>~ | Prints the lines of the runner's ~stream~, until its input closes or the agent closes. After a reload of the logic, it connects again. |
 | ~ama agent prompt~, ~stop~, ~answer~, ~close~ | Short forms of ~call~ for people and skills. |
-| ~ama agent wait <id>~ | Waits until the agent is idle with an empty queue, waits on a request, or closes. |
+| ~ama agent wait <id>~ | Waits until the agent is idle with an empty queue and no task in the background, for a second, waits on a request, or closes. |
 | ~ama agent read <id>~ | Prints the newest replies from the transcript, through =src/conversation/=. |
 | ~ama agent log <id>~ | Prints the end of the runner's log. |
 | ~ama agent resume <id>~ | Starts a runner for a closed agent. It kills an old unit of that name that still stops its leftover processes. |
@@ -807,7 +806,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 
 This project began from the branch ~runtime~ of ~herdr-dashboard~, at that branch's commit 36439c4, with its whole history. ~herdr-dashboard~ stays Robert's dashboard for Herdr and keeps getting features. Until 2026-11-19, Robert took some of them over by cherry-pick. The last commit of ~herdr-dashboard~'s ~main~ that this project took or left out on purpose is fda2d8a. The cherry-picks ended then (=LIVE.org=, L0.1), so a later feature of ~herdr-dashboard~ gets ported by hand, into this project's own code.
 
-* Steps [64/74]
+* Steps [65/74]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -1274,7 +1273,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] Each feature once with a real Pi in a scratch folder.
 - [X] Pi's column of the new matrix, with the version.
 
-** Phase 6: the rest of the features [9/10]
+** Phase 6: the rest of the features [10/10]
 
 *** DONE S6.1 Fork, resume, rewind, and edit on the page [6/6]
 - Needs: S3.4, S2.6, S4.5, S5.4
@@ -1323,13 +1322,13 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] The palette's "Resume all that the restart closed", and ~resume-after-restart~.
 - [X] A test of an orderly stop and of a kill, with a faked boot ID.
 
-*** TODO S6.6 Other machines for real [1/3]
+*** DONE S6.6 Other machines for real [3/3]
 - Needs: S3.2
-- Who:
-- Result: The third box ran on storm only, on 2026-11-18: two test dashboards of one build followed one local test session, with fake agents and one real Claude agent, and agreed on agents, statuses, requests, queues, and read marks. Labels, silences, summaries, and the sub-agents switch stayed each dashboard's own. Results in =docs/runtime/live-pass.org=, "Second pass". The boxes with agent-1 wait for Robert.
+- Who: Claude (Opus 5.5), 2026-11-21, on tuxedo by Robert's word
+- Result: The third box ran on storm only, on 2026-11-18: two test dashboards of one build followed one local test session, with fake agents and one real Claude agent, and agreed on agents, statuses, requests, queues, and read marks. Labels, silences, summaries, and the sub-agents switch stayed each dashboard's own. Results in =docs/runtime/live-pass.org=, "Second pass". On 2026-11-21, by Robert's word, the first two boxes ran with tuxedo in agent-1's place. The build of dad23fb went over by ~nix copy~, with Bun 1.4.2 for the fake harness, and ran by its store path in a test session with folders of its own there. A test dashboard on storm followed that session over SSH, with a control socket of its own: a start, a streamed reply in 6 parts, a question and its answer, a break of the SSH connection in a turn, and a close. After the break the dashboard showed tuxedo offline within 0.1 s and online 0.7 s later, then the turn's end and a prompt that came in on tuxedo meanwhile. A mistake in the check's script ran a bare ~ama~ on tuxedo, which started a second server on its port for 11 minutes. 7aef053 makes a bare ~ama~ start nothing, and a server refuse a taken port.
 - Features: F1, F6, F81
-- [ ] Tell Robert first. Then copy the branch's build to agent-1 with ~nix copy~ and call it by its store path. No NixOS change is needed for that.
-- [ ] A test dashboard on storm follows a test session on agent-1: start, prompt, answer, close, with a break of the SSH connection in between.
+- [X] Tell Robert first. Then copy the branch's build to agent-1 with ~nix copy~ and call it by its store path. No NixOS change is needed for that.
+- [X] A test dashboard on storm follows a test session on agent-1: start, prompt, answer, close, with a break of the SSH connection in between.
 - [X] Two test dashboards follow the same session and agree.
 
 *** DONE S6.7 The CLI for skills [3/3]
@@ -1444,16 +1443,16 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 - [X] The change in =/etc/nixos= for storm, agent-1, and tuxedo, on a branch that Robert merges. It adds this project's service next to ~herdr-dashboard~'s and changes nothing of that one. Show Robert the diff.
 - [X] Robert's config for this project in his dotfiles, converted from ~herdr-dashboard~'s with ~ama import-herdr config~. Show Robert the file.
 
-*** DOING S7.9 The first deploy [2/6]
+*** DOING S7.9 The first deploy [5/6]
 - Needs: S7.5, S7.8, S7.10
 - Who: Claude (the supervisor), 2026-11-19
-- Result: Robert said to deploy on 2026-11-19. =/etc/nixos='s ~main~ got the branch's commit c3b15b9 by fast-forward, and 258159c locks the input at 6fb8c9d. No other input's lock changed. ~just deploy~ switched storm in about a minute and passed its checks. The service ~all-my-agents~ runs ~ama --session=storm~ on port 4781, and the tailnet serves it at =https://storm.example.ts.net:8443=. The page, ~/api/state~, and ~ama agents~ answer, with no agents yet. ~herdr-dashboard~'s service did not restart and still answers on 4780. The dashboard shows agent-1 and tuxedo as unreachable: agent-1 has no ~ama~ yet, and tuxedo was off. A shell that was open before the switch has no ~AMA_SESSION~ yet, so ~ama agent start~ there uses the session ~default~. Robert installed the page as a Chrome app on storm the same day, and 255c461 in =/etc/nixos= adds its ID and the command ~all-my-agents-app~, switched on storm.
+- Result: Robert said to deploy on 2026-11-19. =/etc/nixos='s ~main~ got the branch's commit c3b15b9 by fast-forward, and 258159c locks the input at 6fb8c9d. No other input's lock changed. ~just deploy~ switched storm in about a minute and passed its checks. The service ~all-my-agents~ runs ~ama --session=storm~ on port 4781, and the tailnet serves it at =https://storm.example.ts.net:8443=. The page, ~/api/state~, and ~ama agents~ answer, with no agents yet. ~herdr-dashboard~'s service did not restart and still answers on 4780. The dashboard shows agent-1 and tuxedo as unreachable: agent-1 has no ~ama~ yet, and tuxedo was off. A shell that was open before the switch has no ~AMA_SESSION~ yet, so ~ama agent start~ there uses the session ~default~. Robert installed the page as a Chrome app on storm the same day, and 255c461 in =/etc/nixos= adds its ID and the command ~all-my-agents-app~, switched on storm. On 2026-11-21, by Robert's word, ~just deploy storm tuxedo agent-1~ brought cb07376 to all three (3a08bcf in =/etc/nixos=). ~ama~ is on each machine's PATH, and lingering is on. tuxedo's ~machines~ still names tuxedo itself, which its dashboard shows offline, so that open point stays. The skills repo took its branch ~ama~ into its ~main~ as d49f542 with only the overview of both dashboards and cleanup's lookup of its workers, since its ~main~ had replaced the rest with ~spawn~.
 - [X] Robert says to deploy. =/etc/nixos='s ~main~ takes the branch ~all-my-agents~, ~nix flake lock~ there adds the input, and =flake.lock= gets its commit. Then ~just deploy~ deploys storm. ~herdr-dashboard~ keeps running.
-- [ ] Robert says when agent-1 and tuxedo get it: ~just deploy agent-1 tuxedo~. Before tuxedo, settle its ~machines~ list ([[*Open points]]).
-- [ ] ~ama~ is on the PATH of every machine, and lingering is on.
+- [X] Robert says when agent-1 and tuxedo get it: ~just deploy agent-1 tuxedo~. Before tuxedo, settle its ~machines~ list ([[*Open points]]).
+- [X] ~ama~ is on the PATH of every machine, and lingering is on.
 - [ ] Start an agent of each harness from the deployed dashboard, and watch a day of real use.
 - [X] Robert installs the page as a Chrome app if he wants one. Its ID goes into =/etc/nixos=.
-- [ ] Robert merges the branch ~ama~ of the skills repo when agents should delegate through ~ama~. The merge makes the new skills live at once.
+- [X] Robert merges the branch ~ama~ of the skills repo when agents should delegate through ~ama~. The merge makes the new skills live at once.
 
 *** DONE S7.10 The new project [5/5]
 - Needs: S7.1
@@ -1556,6 +1555,7 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 
 * Log
 
+- [2026-11-21 Sat] :: S6.6 passed with tuxedo as the second machine. ~just deploy storm tuxedo agent-1~ brought cb07376 to all three, and the skills repo took what it still needed of its branch ~ama~ (S7.9).
 - [2026-11-21 Sat] :: A test command over SSH lost its words and ran a bare ~ama~ on tuxedo, which started a second server on port 4781 next to Robert's for 11 minutes, and the kernel split the requests between them. Robert decided: ~ama serve~ starts the server, a bare ~ama~ starts nothing, and a server fails on a taken port.
 - [2026-11-20 Fri] :: The conversation page shows the reply while the harness writes it, and the transcript's entry takes its place (S8.2, F77). Claude agents that started before need a Restart to stream.
 - [2026-11-20 Fri] :: Robert kept the "Show sub-agents" switch as the gate, over a label filter in its place. While it shows the sub-agents, each carries the label ~worker~, and ~ama agent start --standalone~ starts an agent of its own that runs as its caller does (F22).

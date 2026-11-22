@@ -595,7 +595,9 @@ test("the side panel docks a conversation page, C-x w s opens and focuses it and
   await press("RET");
   await shows(pane.other);
   // From the page around the panel, the frame loads the picked agent's page.
+  // The focus leaves the panel once its message arrives.
   await press("s-b");
+  await until(`document.activeElement !== ${frame}`);
   await press("C-x w a");
   await until(`document.getElementById("palette").open`);
   await type(pane.idle);
@@ -2175,6 +2177,12 @@ test("S u marks an agent unread, t r shows only the unread agents, t c shows the
   await until(
     `document.querySelectorAll('#rows tr[data-key^="agent "]').length === 4`,
   );
+
+  // t a turns the server's Show sub-agents on and off, as its switch does.
+  await press("t a");
+  await until(`document.getElementById("showSubAgents").checked`);
+  await press("t a");
+  await until(`!document.getElementById("showSubAgents").checked`);
 
   // Compact rows keep their keys, links, and the unread mark.
   await press("t c");

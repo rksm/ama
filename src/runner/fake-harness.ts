@@ -23,6 +23,9 @@
 //   say <id> <ms> <text>
 //                      writes a reply as the message <id>, word by word, over
 //                      that long, as a real harness streams its reply
+//   background <ms>    a task that runs that long in the background, as
+//                      Claude's background shells do: the turn goes on, and
+//                      the task's end starts a turn of its own
 //
 // Other text does nothing, so a plain prompt ends its turn at once. The
 // program ends when its stdin closes.
@@ -49,6 +52,8 @@ const { values } = parseArgs({
 let turn = null as { steps: string[]; stop: AbortController } | null;
 /** The open requests, with their kind and what ends their wait. */
 const waiting = new Map<string, { kind: string; answered: () => void }>();
+/** The descriptions of the tasks that run in the background. */
+const background = new Set<string>();
 let next = 0;
 let turns = 0;
 
@@ -100,6 +105,17 @@ async function runStep(words: string[], stop: AbortSignal): Promise<void> {
     ]);
     waiting.delete(id);
     send({ type: "gone", id });
+  } else if (verb === "background") {
+    const task = `sleep ${arg} (${id})`;
+    background.add(task);
+    send({ type: "background", tasks: [...background] });
+    setTimeout(() => {
+      background.delete(task);
+      send({ type: "background", tasks: [...background] });
+      // As Claude does, a moment after it named the task as ended: a turn
+      // for the task's notice.
+      setTimeout(() => void runTurn([]), 100);
+    }, Number(arg));
   } else if (verb === "say") {
     const said = words.slice(3);
     send({ type: "message-start", id: arg });

@@ -274,6 +274,8 @@ export async function startRunner(
           seq: old.seq + 1,
           run,
           needsRestart: null,
+          // A new harness runs nothing in the background yet.
+          background: [],
           closed: null,
         }
       : newRecord(id, session, params as StartParams, run);
@@ -510,6 +512,15 @@ export async function startRunner(
         break;
       case "settings":
         Object.assign(record, event.settings);
+        break;
+      case "background":
+        if (
+          JSON.stringify(record.background ?? []) ===
+          JSON.stringify(event.tasks)
+        ) {
+          return;
+        }
+        record.background = event.tasks;
         break;
       case "state": {
         if (event.working === true) setActivity("working");

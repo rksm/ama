@@ -367,6 +367,7 @@ In the list:
 | =1= =2= =3= =4= =5=                  | the presets All, Not done, Your turn, Done, Needs you                                                                 |
 | =t= then =b= =w= =y= =i= =d= =u= =s= | turn a status chip on or off: Blocked, Working, Needs you, In progress, Done, Not summarized, Silenced                |
 | =t= then =r=                         | Unread only on or off                                                                                                 |
+| =t= then =a=                         | Show sub-agents on or off, for every page of the dashboard, as its switch does                                        |
 | =t= then =c=                         | Compact on or off                                                                                                     |
 | =t= then =l=                         | filter by label: the label chips in the palette (see [[*Labels]])                                                     |
 | =t= then =g=                         | group by: pick Workspace, Status, Machine, or None in the palette, with the current one checked                       |
