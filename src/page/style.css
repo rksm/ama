@@ -55,12 +55,11 @@
   --ansi-15: light-dark(#a3adb9, #ffffff);
   /* The bar of the selected item (see keyboard.ts). */
   --selected-bar: var(--focus);
-  /* The three families. Iosevka sets the chrome and everything code-like,
-     Ama Sans (IBM Plex Sans, renamed: fonts/README.org) prose, names, and
-     headings, and Aile the text editors (agent-panel.ts). */
+  /* The two families. Iosevka sets the chrome, everything code-like, and
+     every text field and editor, and Ama Sans (IBM Plex Sans, renamed:
+     fonts/README.org) prose, names, and headings. */
   --mono: "Iosevka", ui-monospace, monospace;
   --prose: "Ama Sans", system-ui, sans-serif;
-  --editor: "Iosevka Aile", system-ui, sans-serif;
 }
 :root[data-theme="light"] {
   color-scheme: light;
@@ -87,25 +86,7 @@
   font-weight: 600;
   font-style: normal;
 }
-@font-face {
-  font-family: "Iosevka Aile";
-  src: url("./fonts/iosevka-aile-400.woff2") format("woff2");
-  font-weight: 400;
-  font-style: normal;
-}
-@font-face {
-  font-family: "Iosevka Aile";
-  src: url("./fonts/iosevka-aile-400-italic.woff2") format("woff2");
-  font-weight: 400;
-  font-style: italic;
-}
-@font-face {
-  font-family: "Iosevka Aile";
-  src: url("./fonts/iosevka-aile-600.woff2") format("woff2");
-  font-weight: 600;
-  font-style: normal;
-}
-/* Ama Sans grows to Aile's x-height, 0.52 of the font size, from its own
+/* Ama Sans grows to Iosevka's x-height, 0.52 of the font size, from its own
    0.516, so that prose reads at the size of the text that the editors show. */
 @font-face {
   font-family: "Ama Sans";
@@ -154,12 +135,18 @@ body {
     display: none;
   }
 }
-/* Form controls take the page's font, not the browser's. */
+/* Form controls take the page's font, not the browser's. Every text field
+   and editor sets its text and its placeholder in Iosevka, so that a block
+   cursor is as wide as the letter under it. */
 button,
 input,
 select,
 textarea {
   font: inherit;
+}
+input,
+textarea {
+  font-family: var(--mono);
 }
 /* Each page sets --max-width from config.yaml (showMaxWidth in start.ts). */
 main {
@@ -909,7 +896,6 @@ tr.group .error {
 .agent-panel input,
 #start-dialog input,
 #fork-dialog input {
-  font: inherit;
   color: var(--text);
   background: var(--bg);
   border: 1px solid var(--edge);
@@ -919,7 +905,7 @@ tr.group .error {
 /*
  * The prompt box frames OverType's editor and the Send button in its
  * bottom-right corner. agent-panel.ts keeps the text clear of the button.
- * It holds prose, in Aile (agent-panel.ts).
+ * It holds its text in Iosevka (agent-panel.ts).
  */
 .agent-panel .prompt-box,
 .block-editor .prompt-box {
@@ -1506,7 +1492,6 @@ tr.group .error {
 }
 #palette-input {
   width: 100%;
-  font: inherit;
   color: var(--text);
   background: var(--bg);
   border: 1px solid var(--edge);

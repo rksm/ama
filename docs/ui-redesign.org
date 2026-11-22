@@ -12,9 +12,9 @@ it names, and the filter is a row of chips that you can type, tap, or remove.
 #+end_quote
 
 The look comes from the mockup "13 Mixed pitch": the page reads like Emacs with
-=mixed-pitch-mode= on. Iosevka sets the chrome, code, and tables, and IBM
-Ama Sans sets prose, names, and headings. The prompt box and the block
-editor stay in Iosevka Aile.
+=mixed-pitch-mode= on. Iosevka sets the chrome, code, tables, and every text
+field and editor, and Ama Sans (IBM Plex Sans) sets prose, names, and
+headings.
 
 Everything that works today keeps working: every command, every key, and every
 control that the mouse reaches today. A control may move into a menu, but the
@@ -38,19 +38,23 @@ real pages, with their real data.
 
 ** Fonts
 
-- Iosevka, Iosevka Aile, and Ama Sans ship with the app as woff2 files
+- Iosevka and Ama Sans ship with the app as woff2 files
   in =src/page/fonts/=, cut down to Latin, punctuation, arrows, and box
   drawing, with the OFL license next to them. The pages load only files from
   their own server, so the fonts must be bundled.
 - A note in =src/page/fonts/= says where the files come from and the command
   that cut them, so that a later version can be cut the same way.
 - Only the weights and styles that the pages use. About 300 to 700 KB in all.
-- Robert compared five prose faces with Aile on the branch =ui-fonts= and
-  picked IBM Plex Sans, also for names and headings. It ships as Ama Sans: IBM
-  reserves the name "Plex", so our cut of it has a name of its own
-  (=src/page/fonts/README.org=). The editors keep Aile: they draw a styled
-  copy of the text over the textarea, and only a face whose letters keep
-  their widths in bold and italic keeps that copy in line.
+- Robert compared five prose faces on the branch =ui-fonts= and picked IBM
+  Plex Sans, also for names and headings. It ships as Ama Sans: IBM reserves
+  the name "Plex", so our cut of it has a name of its own
+  (=src/page/fonts/README.org=).
+- Every text field and editor sets its text and its placeholder in Iosevka
+  (decided on 2026-11-22). The editors draw a styled copy of the text over
+  the textarea, and only a face whose letters keep their widths in bold and
+  italic keeps that copy in line. And a block cursor takes the width of the
+  letter under it, and in an empty field the width of a space: only in a
+  monospace face does it cover the placeholder's first letter.
 
 ** Type
 
@@ -58,11 +62,12 @@ real pages, with their real data.
 |---------------+-----------------------------------------------------------------------------+------------------------------------------|
 | Iosevka       | Chrome: mode lines, chips, menus, keys, the echo area                       | 14/21; meta lines and keys 13; phone 15  |
 | Iosevka       | The gutter, times, IDs, paths, models, tool runs, code, inline code, tables | 14/21                                    |
-| Ama Sans      | Prose: prompts, replies, the summary, the question, its answer field        | 16/25; phone 16/24                       |
+| Ama Sans      | Prose: prompts, replies, the summary, the question                          | 16/25; phone 16/24                       |
 | Ama Sans      | The overview's work and next step                                           | 15/22; phone 16/24                       |
 | Ama Sans      | Names: workspace headings, the agent's name in the mode line                | 16 and 15 semibold                       |
 | Ama Sans      | Headings in replies                                                         | =#= 21, =##= 18, =###= 16, all semibold  |
-| Iosevka Aile  | The prompt box and the block editor                                         | 16/25; touch screen 16/24                |
+| Iosevka       | The prompt box and the block editor                                         | 16/25; touch screen 16/24                |
+| Iosevka       | Every other text field, such as the question's answer field                 | as the text around it; touch screen 16   |
 
 - The conversation's text column is =80ch= of Iosevka 14, which is 560 px or
   about 68 characters of Ama Sans 16. Prose, code blocks, and tables share it.
@@ -223,7 +228,7 @@ runs out.
 
 As in the mockup: the gutter with time and speaker in Iosevka, prose in Ama Sans,
 headings in Ama Sans semibold, code and tables in Iosevka in the 560 px column. The
-prompt box in Aile 16/25, with the line of key hints under it and =Commands
+prompt box in Iosevka 16/25, with the line of key hints under it and =Commands
 M-x= and =Keys ?= at its right.
 
 ** The closed pages

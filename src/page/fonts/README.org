@@ -1,20 +1,20 @@
 #+title: The pages' fonts
 
-Iosevka sets the chrome, code, and tables, Ama Sans sets prose, names, and
-headings, and Iosevka Aile sets the text in the prompt box and the block
-editor (=docs/ui-redesign.org=). The pages load only files from their own
+Iosevka sets the chrome, code, tables, and the text of every field and
+editor, and Ama Sans sets prose, names, and headings
+(=docs/ui-redesign.org=). The pages load only files from their own
 server, so the fonts ship with the app. =style.css= declares them. Bun
 inlines files this small into the stylesheet as =data:= URLs, so the pages'
 CSP allows =data:= fonts.
 
-The editors draw a styled copy of their text over the textarea. Aile's letters
-keep their widths in every weight and in italic, so bold, italic, and headings
-in the copy stay in line with the text that Robert types. Ama Sans's letters
-do not, so the editors keep Aile.
+The editors draw a styled copy of their text over the textarea. Iosevka's
+letters keep their widths in every weight, and the browser slants them for
+italic, so bold, italic, and headings in the copy stay in line with the text
+that Robert types. In a field, a block cursor is as wide as the letter under
+it, also over the placeholder of an empty field.
 
-Iosevka and Aile are cut from =iosevka-bin= 34.3.0 of nixpkgs and its
-variant Aile, the release builds of [[https://github.com/be5invis/Iosevka][Iosevka]]
-by Renzhi Li. Ama Sans is a subset of IBM Plex Sans, cut from =ibm-plex=
+Iosevka is cut from =iosevka-bin= 34.3.0 of nixpkgs, the release build of
+[[https://github.com/be5invis/Iosevka][Iosevka]] by Renzhi Li. Ama Sans is a subset of IBM Plex Sans, cut from =ibm-plex=
 1.1.0 of nixpkgs, [[https://github.com/IBM/plex][IBM Plex]] by IBM Corp. Both
 are under the SIL Open Font License 1.1. =LICENSE.md= holds it, with both
 copyright lines.
@@ -32,7 +32,6 @@ no ✎, so the browser takes it from a system font. The pages use these faces:
 | Family        | Weights       | Italic |
 |---------------+---------------+--------|
 | Iosevka       | 400, 500, 600 | no     |
-| Iosevka Aile  | 400, 600      | 400    |
 | Ama Sans      | 400, 500, 600 | 400    |
 
 To cut them again, from a newer =iosevka-bin= or =ibm-plex=, run this from the
@@ -85,9 +84,6 @@ done <<'LIST'
 iosevka-400.woff2 iosevka-bin truetype/Iosevka-Regular.ttc 0
 iosevka-500.woff2 iosevka-bin truetype/Iosevka-Medium.ttc 0
 iosevka-600.woff2 iosevka-bin truetype/Iosevka-SemiBold.ttc 0
-iosevka-aile-400.woff2 iosevka-bin.override{variant="Aile";} truetype/IosevkaAile-Regular.ttc 0
-iosevka-aile-400-italic.woff2 iosevka-bin.override{variant="Aile";} truetype/IosevkaAile-Regular.ttc 2
-iosevka-aile-600.woff2 iosevka-bin.override{variant="Aile";} truetype/IosevkaAile-SemiBold.ttc 0
 ama-sans-400.woff2 ibm-plex truetype/IBMPlexSans-Regular.ttf 0 Regular
 ama-sans-400-italic.woff2 ibm-plex truetype/IBMPlexSans-Italic.ttf 0 Italic
 ama-sans-500.woff2 ibm-plex truetype/IBMPlexSans-Medium.ttf 0 Medium

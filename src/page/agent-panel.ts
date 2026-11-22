@@ -124,10 +124,10 @@ const PAGE_THEME = {
     placeholder: "var(--dim)",
   },
 };
-// The box holds prose, in Aile 16/25, or 16/24 on a touch screen. At 16 px,
-// iOS Safari does not zoom in when the box takes the focus. Aile's letters
-// keep their widths in every weight and in italic, so OverType's bold and
-// italic copy of the text stays in line with the textarea. A touch screen
+// The box sets its text in Iosevka 16/25, or 16/24 on a touch screen. At
+// 16 px, iOS Safari does not zoom in when the box takes the focus. Iosevka's
+// letters keep their widths in every weight and in italic, so OverType's
+// bold and italic copy of the text stays in line with the textarea. A touch screen
 // gets a larger Send button. The text keeps clear of the button on the
 // right: style.css sizes it as an icon button, 22 or 44 px.
 const touch = matchMedia("(pointer: coarse)").matches;
@@ -626,7 +626,7 @@ export function createTextEditor(options: {
   let drawLayers = () => {};
   OverType.setTheme(PAGE_THEME);
   const [editor] = new OverType(options.parent, {
-    fontFamily: "var(--editor)",
+    fontFamily: "var(--mono)",
     fontSize: `${fontSize}px`,
     lineHeight: LINE_HEIGHT,
     padding: options.padding ?? `${padding}px ${padding + 2}px`,

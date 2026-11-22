@@ -1,4 +1,4 @@
-Iosevka and Iosevka Aile, the files `iosevka-*`:
+Iosevka, the files `iosevka-*`:
 Copyright (c) 2015-2026, Renzhi Li (aka. Belleve Invis, belleve@typeof.net)
 
 Ama Sans, the files `ama-sans-*`, a subset of IBM Plex Sans renamed
