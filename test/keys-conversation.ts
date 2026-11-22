@@ -143,6 +143,19 @@ async function writeSubagent(id: string, meta: object) {
 
 /** The data-keys of the blocks that show, in order. */
 const blocks = () => keysOf("#entries > [data-key]:not([hidden])");
+/** Opens the name's menu. */
+const openNameMenu = async () => {
+  await js(`document.getElementById("name").click()`);
+  await until(`document.querySelector(".menu")?.matches(":popover-open")`);
+};
+/** The name's menu's item with the label, as a JS expression. */
+const nameMenuItem = (label: string) =>
+  `[...document.querySelectorAll(".menu-item")].find((b) => b.querySelector(".label").textContent === ${JSON.stringify(label)})`;
+/** Picks an item of the name's menu by its label. */
+const pickFromName = async (label: string) => {
+  await openNameMenu();
+  await js(`${nameMenuItem(label)}.click()`);
+};
 // The places of some blocks while the context and the run's calls do not show.
 const CALL = 1;
 const REPLY = 2;
@@ -511,16 +524,13 @@ test("S-TAB expands all when all blocks are folded, and else collapses all", asy
   // p goes from the last block to the run's last call. When the run folds,
   // its header takes the selection.
   await press("p");
-  expect(await text("#fold-all-label")).toBe("Collapse all");
   await press("S-TAB");
   expect(await count("#entries details[open]")).toBe(0);
   expect(await selected()).toEqual([run]);
-  // The header line's button does the same.
-  expect(await text("#fold-all-label")).toBe("Expand all");
-  await js(`document.getElementById("fold-all").click()`);
+  // The name's menu does the same, and names what it does now.
+  await pickFromName("Expand all");
   expect(await count("#entries details:not([open])")).toBe(0);
-  expect(await text("#fold-all-label")).toBe("Collapse all");
-  await js(`document.getElementById("fold-all").click()`);
+  await pickFromName("Collapse all");
   expect(await count("#entries details[open]")).toBe(0);
 });
 
@@ -529,9 +539,6 @@ test("t c shows the context, and the selection stays", async () => {
   await press("t");
   expect(await text("#echo")).toContain("t-");
   await press("c");
-  expect(
-    await js<boolean>(`document.getElementById("show-context").checked`),
-  ).toBe(true);
   expect(await blocks()).toHaveLength(7);
   expect(await selected()).toEqual(before);
   await press("t c");
@@ -582,14 +589,6 @@ test("t s hides the header line on every conversation page, and the name's menu 
     js<boolean>(`!document.getElementById("header-line").hidden`);
   const headHeight = () =>
     js<number>(`document.querySelector("header").offsetHeight`);
-  const pick = async (label: string) => {
-    await js(`document.getElementById("name").click()`);
-    await until(`document.querySelector(".menu")?.matches(":popover-open")`);
-    await js(
-      `[...document.querySelectorAll(".menu-item")].find((b) => b.querySelector(".label").textContent === ${JSON.stringify(label)}).click()`,
-    );
-  };
-  expect(await text("#hide-summary")).toBe("Hide summary t s");
   const tall = await headHeight();
   await press("t s");
   expect(await shows()).toBe(false);
@@ -605,16 +604,24 @@ test("t s hides the header line on every conversation page, and the name's menu 
   await waitFor(async () => (await blocks()).length >= 6, "the blocks");
   expect(await shows()).toBe(false);
   await leavePromptBox();
-  // The view's toggles stay in the name's menu.
-  await pick("Show context");
+  // The view's toggles are in the name's menu, with a check mark while on.
+  const shown = (await blocks()).length;
+  await pickFromName("Show context");
+  expect(await blocks()).toHaveLength(shown + 1);
+  await openNameMenu();
   expect(
-    await js<boolean>(`document.getElementById("show-context").checked`),
-  ).toBe(true);
-  await pick("Expand all");
+    await js<string>(
+      `${nameMenuItem("Show context")}.getAttribute("aria-checked")`,
+    ),
+  ).toBe("true");
+  await press("ESC");
+  await pickFromName("Show context");
+  expect(await blocks()).toHaveLength(shown);
+  await pickFromName("Expand all");
   expect(await count("#entries details:not([open])")).toBe(0);
-  await pick("Show summary");
+  await pickFromName("Show summary");
   expect(await shows()).toBe(true);
-  await js(`document.getElementById("hide-summary").click()`);
+  await pickFromName("Show summary");
   expect(await shows()).toBe(false);
   await press("t s");
   expect(await shows()).toBe(true);

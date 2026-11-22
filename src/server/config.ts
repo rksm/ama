@@ -43,6 +43,8 @@ import {
   withKeys,
 } from "../page/keys.ts";
 import {
+  type Column,
+  DEFAULT_COLUMN,
   DEFAULT_PROMPT_HEIGHT,
   type MaxWidth,
   type PromptHeight,
@@ -125,6 +127,8 @@ export interface MachineConfig {
 export interface Config {
   /** The widest each page gets, in pixels. The closed page follows the overview's. */
   maxWidth: MaxWidth;
+  /** The conversation page's column of text and the margin at each side of it, in pixels. */
+  column: Column;
   /** The height limits of the agent panel's prompt box: the lines of an empty box, and the tallest it grows, in percent of the window's height. */
   promptHeight: PromptHeight;
   /** The AI summaries: the provider, how Codex runs, and the instructions that lead an agent's summary prompt (see src/ai/summary.ts). */
@@ -198,6 +202,7 @@ export interface Config {
 /** The defaults. The repo's config.yaml says the same, and a unit test checks that. */
 export const DEFAULT_CONFIG: Config = {
   maxWidth: { overview: 1600, conversation: 1100 },
+  column: DEFAULT_COLUMN,
   promptHeight: DEFAULT_PROMPT_HEIGHT,
   summaries: {
     provider: "codex",
@@ -240,6 +245,8 @@ export function parseConfig(text: string): Config {
   for (const [key, value] of Object.entries(data)) {
     if (key === "max-width") {
       config.maxWidth = parseMaxWidth(value, problems);
+    } else if (key === "conversation-column") {
+      config.column = parseColumn(value, problems);
     } else if (key === "prompt-min-height") {
       if (
         typeof value === "number" &&
@@ -367,6 +374,27 @@ function parseMaxWidth(value: unknown, problems: string[]): MaxWidth {
       );
   }
   return maxWidth;
+}
+
+/** The conversation-column section: whole numbers of pixels. A missing key keeps its default. */
+function parseColumn(value: unknown, problems: string[]): Column {
+  const column = { ...DEFAULT_CONFIG.column };
+  if (value === null) return column;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    problems.push("conversation-column must hold keys, such as width: 680");
+    return column;
+  }
+  for (const [key, v] of Object.entries(value)) {
+    if (key !== "width" && key !== "margin")
+      problems.push(`unknown key "conversation-column.${key}"`);
+    else if (typeof v === "number" && Number.isInteger(v) && v > 0)
+      column[key] = v;
+    else
+      problems.push(
+        `conversation-column.${key} must be a whole number of pixels, such as ${DEFAULT_COLUMN[key]}, not ${JSON.stringify(v)}`,
+      );
+  }
+  return column;
 }
 
 /** The summaries section. A missing key keeps its default. */

@@ -127,7 +127,7 @@ import {
   savedOpenFiles,
   savedPromptHeight,
   showEmacsSelection,
-  showSavedMaxWidth,
+  showSavedColumn,
   showSavedTheme,
 } from "./start.ts";
 import { openStream } from "./stream.ts";
@@ -136,7 +136,14 @@ import { subagentRows } from "./subagents.ts";
 
 refuseFrame();
 showSavedTheme();
-showSavedMaxWidth("conversation");
+// Narrower than the frame of the gutter, the column, and the right margin,
+// the column takes the room: each entry's head goes above it, and the right
+// margin goes (conversation.css).
+const narrow = matchMedia(`(width < ${showSavedColumn()}px)`);
+const showNarrow = () =>
+  document.documentElement.classList.toggle("narrow", narrow.matches);
+narrow.addEventListener("change", showNarrow);
+showNarrow();
 showEmacsSelection(savedEmacsSelection());
 // In the side panel, the back link leaves as the back command does.
 document.getElementById("back")?.addEventListener("click", (e) => {
@@ -609,7 +616,7 @@ function renderHeader(): void {
   if (use) {
     context.title = contextTitle(use);
     const k = (tokens: number) => `${Math.round(tokens / 1000)}k`;
-    // Narrower than 900 px, the gauge says it alone, so the line fits.
+    // Narrower than the frame, the gauge says it alone, so the line fits.
     const parts: (Node | string)[] = [el("span", "wide", "context")];
     if (use.window) {
       const percent = Math.round((100 * use.tokens) / use.window);
@@ -725,7 +732,6 @@ function showSummary(show: boolean): void {
 }
 byId("header-line").hidden = summaryHidden();
 const summaryShows = () => !byId("header-line").hidden;
-byId("hide-summary").addEventListener("click", () => showSummary(false));
 
 // ---------------------------------------------------------------------------
 // The mode line's menus: the details under the name, and the status.
@@ -790,7 +796,7 @@ function showDetails(): void {
         : [command("refresh-summary", "Refresh the summary", gone)]),
       { label: "View", className: "part", disabled: true, run: () => {} },
       toggle("show-summary", "Show summary", summaryShows()),
-      toggle("show-context", "Show context", showContext.checked),
+      toggle("show-context", "Show context", showContext),
       command(
         "toggle-fold-all",
         container.querySelector(OPEN_BLOCK) ? "Collapse all" : "Expand all",
@@ -1036,7 +1042,7 @@ function render(): void {
     else delete node.dataset.group;
     const context = block.kind === "entry" && block.entry.kind === "context";
     node.hidden =
-      (run !== null && !isExpanded(run)) || (context && !showContext.checked);
+      (run !== null && !isExpanded(run)) || (context && !showContext);
     order.add(node);
   };
   for (const block of blocks(sorted)) {
@@ -1090,7 +1096,6 @@ function render(): void {
   renderStreamed();
   renderTop();
   updateSelection();
-  showFoldAll();
 }
 
 let cutOff: HTMLElement | null = null;
@@ -1465,7 +1470,6 @@ container.addEventListener(
   (e) => {
     const node = e.target as HTMLDetailsElement;
     setOpen(node, node.open);
-    showFoldAll();
   },
   true,
 );
@@ -1512,21 +1516,11 @@ function setAll(open: boolean): void {
   for (const node of container.querySelectorAll("details")) setOpen(node, open);
   render();
 }
-/** What S-TAB and the header line's button match: an open block. */
+/** What S-TAB matches: an open block. */
 const OPEN_BLOCK = "details[open], .run-toggle[aria-expanded=true]";
-/** The header line's button says what it and S-TAB do now. */
-function showFoldAll(): void {
-  byId("fold-all-label").textContent = container.querySelector(OPEN_BLOCK)
-    ? "Collapse all"
-    : "Expand all";
-}
-byId("fold-all").addEventListener("click", () =>
-  setAll(!container.querySelector(OPEN_BLOCK)),
-);
 
-// Context blocks show only with the switch on (see render).
-const showContext = byId<HTMLInputElement>("show-context");
-showContext.addEventListener("change", () => render());
+/** Whether context blocks show (see render): t c and the name's menu switch it, and each load starts without. */
+let showContext = false;
 
 /**
  * Loads one transcript line in full and puts its entries in place of the
@@ -2093,7 +2087,7 @@ function selectedEntries(): Entry[] | null {
     : [...runs].filter(([, run]) => run.dataset.key === key).map(([i]) => i);
   return items
     .flatMap((item) => nodes.get(item)?.shows ?? [])
-    .filter((entry) => entry.kind !== "context" || showContext.checked);
+    .filter((entry) => entry.kind !== "context" || showContext);
 }
 
 /**
@@ -3027,7 +3021,10 @@ const RUN: Run<typeof CONVERSATION> = {
   "view-block": () => void viewBlock(),
 
   "show-summary": () => showSummary(!summaryShows()),
-  "show-context": () => showContext.click(),
+  "show-context": () => {
+    showContext = !showContext;
+    render();
+  },
   "refresh-summary": () => void refreshSummary(),
 
   // A closed or gone agent and a subagent have no panel, so RET does nothing there.

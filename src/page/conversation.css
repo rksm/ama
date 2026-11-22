@@ -2,20 +2,29 @@
    The import puts it first, so the rules here win over it. */
 @import "./style.css";
 
-/* config.yaml's max-width.conversation replaces this default (showMaxWidth in start.ts). */
+/*
+ * The frame (docs/ui-redesign.org): the gutter with the time and who speaks,
+ * after the 15 px of the selected block's bar, the column of text, and the
+ * right margin with the selected block's commands, centered in the window. The header line, the transcript, and the
+ * dock share it. config.yaml's conversation-column and max-width.conversation
+ * replace these defaults (showSavedColumn in start.ts).
+ */
 :root {
-  --max-width: 1100px;
-  /*
-   * The transcript's columns (docs/ui-redesign.org): the gutter with the
-   * time and who speaks, 13ch of Iosevka 14 after the 15 px of the selected
-   * block's bar, then a gap of 2.5ch, and the text column of 80ch. The
-   * header line and the dock share them.
-   */
+  --frame: 928px;
+  --margin: 124px;
   --gutter-start: 15px;
-  --gutter: calc(var(--gutter-start) + 91px + 18px);
-  --column: 560px;
-  /* Where the page's content starts and ends: within max-width, and 16 px from the window's edges. */
-  --page-inset: max(16px, calc((100% - var(--max-width)) / 2 + 16px));
+  --gutter: var(--margin);
+  --end: var(--margin);
+  /* Where the frame starts, and where it ends at the right. */
+  --page-inset: max(0px, calc((100% - var(--frame)) / 2));
+  /* The gap between the column and what stands in a margin beside it. */
+  --head-gap: 18px;
+}
+/* Narrower than the frame (conversation.ts), the column takes the room, 16 px from the window's edges. */
+.narrow {
+  --gutter: var(--gutter-start);
+  --end: 4px;
+  --page-inset: 16px;
 }
 /* main fills the window, so the panel at the bottom sits at the window's bottom even when the conversation is short. */
 body {
@@ -27,7 +36,9 @@ body {
 main {
   flex: 1;
   width: 100%;
+  max-width: var(--frame);
   margin: 0 auto;
+  padding-inline: 0;
   padding-top: 12px;
   padding-bottom: 16px;
   isolation: isolate;
@@ -94,13 +105,12 @@ main {
   white-space: pre-wrap;
 }
 
-/* The header line: the summary in the text column, when it ran in the gutter, and the toggles at the right. */
+/* The header line: the summary in the column, and when it ran in the gutter. */
 .header-line {
   display: grid;
-  grid-template-columns: calc(var(--gutter) - var(--gutter-start)) minmax(
-      0,
-      var(--column)
-    ) 1fr;
+  grid-template-columns:
+    calc(var(--gutter) - var(--gutter-start)) minmax(0, 1fr)
+    var(--end);
   align-items: baseline;
   padding: 10px var(--page-inset) 11px
     calc(var(--page-inset) + var(--gutter-start));
@@ -112,9 +122,14 @@ main {
 .header-line[hidden] {
   display: none;
 }
-/* The summary's time, or its progress, is a button that refreshes it. */
+/* The summary's time, or its progress, is a button that refreshes it. It
+   stands where an entry's head does. */
 .header-line .gutter {
   justify-self: start;
+  margin-left: max(
+    0px,
+    calc(var(--gutter) - var(--gutter-start) - var(--head-gap) - 13ch)
+  );
   padding: 0;
   font: inherit;
   color: var(--dim);
@@ -132,37 +147,6 @@ main {
 }
 .summary .work {
   font-weight: 600;
-}
-/* The toggles sit side by side, and wrap onto more lines only where the
-   room runs out. */
-.toggles {
-  justify-self: end;
-  align-self: start;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 4px;
-}
-.toggles .toggle {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1ch;
-  height: 26px;
-  padding: 0 1ch;
-  font: inherit;
-  color: inherit;
-  white-space: nowrap;
-  background: var(--bg);
-  border: 1px solid var(--edge);
-  border-radius: 3px;
-  cursor: pointer;
-}
-.toggles .toggle:hover {
-  background: var(--sel);
-}
-.toggles input {
-  margin: 0;
 }
 
 /*
@@ -182,7 +166,7 @@ main {
   bottom: calc(var(--dock-height, 0px) + 16px);
 }
 
-/* Every block of the transcript starts at the text column. A prompt's and a reply's head stand in the gutter. */
+/* Every block of the transcript fills the column. A prompt's and a reply's head stand in the gutter. */
 #entries > *,
 #streamed > *,
 #sent > *,
@@ -190,49 +174,86 @@ main {
 #tasks,
 #end {
   padding-left: var(--gutter);
+  padding-right: var(--end);
 }
 
-/* Narrower than the three columns, as in the side panel, the mode line takes two lines and the head of an entry its own line. */
-@media (max-width: 900px) {
-  :root {
-    --gutter: var(--gutter-start);
+/*
+ * The selected block's commands, in the right margin beside its top. Where
+ * the browser cannot place them, or narrower than the frame, they do not
+ * show: their keys and the palette still work. Edit works on a prompt and a
+ * reply only.
+ */
+.block-commands {
+  display: none;
+}
+@supports (anchor-name: --a) {
+  #entries > .selected {
+    anchor-name: --selected-block;
   }
-  .mode-line > .zone {
-    flex-basis: 100%;
+  :root:not(.narrow) main:has(#entries > .selected) .block-commands {
+    position: absolute;
+    position-anchor: --selected-block;
+    top: calc(anchor(top) + 4px);
+    left: calc(anchor(right) - var(--end));
+    width: var(--end);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 0 8px 0 var(--head-gap);
+    font-size: 13px;
   }
-  .mode-line > .zone + .zone {
-    border-left: 0;
-    border-top: 1px solid var(--ml-sep);
-  }
-  .mode-line .segment {
-    height: 32px;
-    padding: 0 1ch;
-  }
-  .mode-line .name {
-    flex: 1;
-  }
-  .wide,
-  .toggles kbd {
+  main:not(:has(#entries > :is(.prompt, .reply).selected))
+    .block-commands
+    .edit {
     display: none;
   }
-  /* The summary takes the first line, and its time and the toggles the second. */
-  .header-line {
-    grid-template-columns: auto minmax(0, 1fr);
-    column-gap: 2ch;
-    row-gap: 6px;
-    padding-left: calc(var(--page-inset) + var(--gutter-start));
-  }
-  .summary {
-    grid-column: 1 / -1;
-    order: -1;
-  }
-  .header-line .gutter {
-    align-self: center;
-  }
-  .toggles {
-    justify-self: start;
-    justify-content: flex-start;
-  }
+}
+.block-commands button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1ch;
+  padding: 2px 0;
+  font: inherit;
+  color: var(--dim);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.block-commands button:hover {
+  color: var(--text);
+}
+
+/* Narrower than the frame, as in the side panel, the mode line takes two lines and the head of an entry its own line. */
+.narrow .mode-line > .zone {
+  flex-basis: 100%;
+}
+.narrow .mode-line > .zone + .zone {
+  border-left: 0;
+  border-top: 1px solid var(--ml-sep);
+}
+.narrow .mode-line .segment {
+  height: 32px;
+  padding: 0 1ch;
+}
+.narrow .mode-line .name {
+  flex: 1;
+}
+.narrow .wide {
+  display: none;
+}
+/* The summary takes the first line, and its time the second. */
+.narrow .header-line {
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 2ch;
+  row-gap: 6px;
+}
+:where(.narrow) .summary {
+  grid-column: 1 / -1;
+  order: -1;
+}
+.narrow .header-line .gutter {
+  align-self: center;
 }
 /* The phone's Commands segment, and the line above the prompt box while it holds nothing. */
 #commands,
@@ -289,7 +310,7 @@ main {
   #dock-line {
     flex-wrap: nowrap;
     max-width: none;
-    margin: -8px calc(-1 * var(--page-inset)) 8px
+    margin: -8px calc(-1 * (var(--page-inset) + var(--end))) 8px
       calc(-1 * (var(--page-inset) + var(--gutter)));
   }
   #dock-line .segment {
@@ -347,7 +368,7 @@ main {
   font-weight: 600;
   color: var(--text);
 }
-/* A prompt's and a reply's head stand in the gutter, with its marks under them. */
+/* A prompt's and a reply's head stand in the gutter, next to the column, with its marks under them. */
 .prompt,
 .reply {
   position: relative;
@@ -355,7 +376,7 @@ main {
 .prompt > .head,
 .reply > .head {
   position: absolute;
-  left: var(--gutter-start);
+  left: max(var(--gutter-start), calc(var(--gutter) - var(--head-gap) - 13ch));
   width: 13ch;
   display: flex;
   flex-wrap: wrap;
@@ -368,12 +389,9 @@ main {
 .head .harness::before {
   content: var(--harness);
 }
-@media (max-width: 900px) {
-  .prompt > .head,
-  .reply > .head {
-    position: static;
-    width: auto;
-  }
+:where(.narrow) :is(.prompt, .reply) > .head {
+  position: static;
+  width: auto;
 }
 /* A prompt starts a turn: a rule above it, and its text a little heavier. */
 .prompt {
@@ -598,13 +616,6 @@ pre.output.error {
     line-height: 24px;
   }
 }
-/* The text column: 80ch of Iosevka 14, which holds about 68 characters of
-   Ama Sans 16. Prose, code blocks, and tables share it. */
-.summary,
-.prompt > .markdown,
-.reply > .markdown {
-  max-width: 560px;
-}
 /* A prompt's text is a little heavier than a reply's. */
 .prompt > .markdown {
   font-weight: 500;
@@ -783,8 +794,8 @@ pre.output.error {
 
 /*
  * The prompt and answer panel (agent-panel.ts) stays at the bottom, like the
- * head at the top. It starts at the text column and ends where the blocks of
- * the transcript end, so it is as wide as the conversation. The prompt box and
+ * head at the top. It starts and ends at the column's edges, as the prose of
+ * the transcript does. The prompt box and
  * the answer screen limit their own heights. The panel's limit only keeps it
  * inside a short window.
  */
@@ -795,7 +806,8 @@ pre.output.error {
   max-height: 100vh;
   overflow-y: auto;
   overflow-anchor: none;
-  padding: 8px var(--page-inset) 0 calc(var(--page-inset) + var(--gutter));
+  padding: 8px calc(var(--page-inset) + var(--end)) 0
+    calc(var(--page-inset) + var(--gutter));
   background: var(--bg);
   border-top: 1px solid var(--rule);
 }

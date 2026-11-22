@@ -1,6 +1,7 @@
 // What every page does first: it refuses to run in a frame, and it shows the
 // theme that the overview saved. Every page also shares config.yaml's
-// max-width, the overview and the conversation page its prompt
+// max-width, the conversation page its column, the overview and the
+// conversation page their prompt
 // height, its completion settings, and its emacs-selection, and every page
 // its keys, its open-files, and its open-links.
 
@@ -69,6 +70,42 @@ export function showSavedMaxWidth(page: keyof MaxWidth): void {
   const saved = savedView().maxWidth;
   if (typeof saved === "object" && saved !== null)
     showMaxWidth((saved as Partial<MaxWidth>)[page]);
+}
+
+/**
+ * config.yaml's conversation-column: the conversation page's column of
+ * text, and the margin at each side of it, in pixels. The left margin is
+ * the gutter, with each entry's time and who speaks, and the right one holds
+ * the selected block's commands.
+ */
+export interface Column {
+  width: number;
+  margin: number;
+}
+
+export const DEFAULT_COLUMN: Column = { width: 680, margin: 124 };
+
+/**
+ * Lays the conversation page out as the overview saw config.yaml last: sets
+ * the CSS variables --frame, the width of the margins and the column, which
+ * max-width.conversation caps, and --margin. Returns the frame's width.
+ */
+export function showSavedColumn(): number {
+  const view = savedView();
+  const saved = (view.column ?? {}) as Partial<Column>;
+  const width =
+    typeof saved.width === "number" ? saved.width : DEFAULT_COLUMN.width;
+  const margin =
+    typeof saved.margin === "number" ? saved.margin : DEFAULT_COLUMN.margin;
+  const cap = (view.maxWidth as Partial<MaxWidth> | undefined)?.conversation;
+  const frame = Math.min(
+    width + 2 * margin,
+    typeof cap === "number" ? cap : Infinity,
+  );
+  const root = document.documentElement.style;
+  root.setProperty("--frame", `${frame}px`);
+  root.setProperty("--margin", `${margin}px`);
+  return frame;
 }
 
 /**
@@ -147,6 +184,7 @@ export function savedCompletion(): CompletionSettings {
 function savedView(): {
   theme?: unknown;
   maxWidth?: unknown;
+  column?: unknown;
   promptHeight?: unknown;
   keys?: unknown;
   openFiles?: unknown;

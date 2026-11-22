@@ -119,6 +119,8 @@ import {
 } from "./runner-actions.ts";
 import { showInSidePanel } from "./side-panel.ts";
 import {
+  type Column,
+  DEFAULT_COLUMN,
   DEFAULT_PROMPT_HEIGHT,
   type MaxWidth,
   type PromptHeight,
@@ -171,6 +173,7 @@ function apply(change: Change): void {
     settings = { showSubAgents, autoSummaries };
   } else if (change.type === "config") {
     view.maxWidth = change.config.maxWidth;
+    view.column = change.config.column;
     view.promptHeight = change.config.promptHeight;
     agentPanel.setHeight(view.promptHeight);
     view.keys = change.config.keys;
@@ -245,6 +248,8 @@ interface View extends Filters {
    * instead of jumping.
    */
   maxWidth: MaxWidth | null;
+  /** config.yaml's conversation-column, as the server last sent it. Kept here for the conversation page (see showSavedColumn). */
+  column: Column;
   /** config.yaml's prompt-min-height and prompt-max-height, as the server last sent them. Kept here for the next load and the conversation page. */
   promptHeight: PromptHeight;
   /**
@@ -271,6 +276,7 @@ const DEFAULTS: View = {
   theme: "auto",
   collapsed: [],
   maxWidth: null,
+  column: DEFAULT_COLUMN,
   promptHeight: DEFAULT_PROMPT_HEIGHT,
   keys: null,
   openFiles: true,
