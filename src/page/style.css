@@ -1859,6 +1859,19 @@ button.more[aria-expanded="true"] {
 #agents tr.group:first-child td {
   padding-top: 8px;
 }
+/* Folded workspaces stack: one folded heading right under another. */
+#agents tr.group.folded + tr.group.folded td {
+  padding-top: 0;
+}
+/* A folded workspace's AI line sits in its heading, on one line, and ends in
+   "…" where the room runs out. Its title holds the whole line. */
+.heading .ws-line {
+  flex: 0 1 auto;
+  margin: 0;
+  padding: 0 2ch;
+  white-space: nowrap;
+  font-size: 14px;
+}
 .heading .group-toggle {
   gap: 1ch;
   padding-left: 2ch;

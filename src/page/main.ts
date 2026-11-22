@@ -572,15 +572,21 @@ function groupHtml(
       : `<span class="segment when" title="last activity ${esc(age(date, Date.now()))}">${when(date)}</span>`;
   let buttons = "";
   let below = "";
+  // A folded workspace shows its AI line in the heading, so that folded
+  // workspaces stack one line each.
+  let inline = "";
   if (workspace) {
     const id = workspace.agent.record.workspaceId;
     const ids = `data-id="${esc(`${workspace.target.id}/${id}`)}" data-machine="${esc(workspace.target.id)}" data-workspace="${esc(id)}"`;
     const { workspace: shown } = workspace;
     const progress = progressMark(shown?.progress);
     buttons = `${progress ? `<span class="segment">${progress}</span>` : ""}<button type="button" class="segment" title="Start an agent in a new tab of this workspace" data-act="new-agent" ${ids}>+ agent</button><button type="button" class="segment" title="Silence this workspace's agents until they do something" data-act="silence-workspace" ${ids}>silence</button>`;
-    below = `${shown?.line ? `<div class="ws-line">${fmt(shown.line.line)}</div>` : ""}${shown?.error ? `<div class="error">Refresh failed: ${esc(shown.error)}</div>` : ""}`;
+    const line = shown?.line?.line;
+    if (line && !open)
+      inline = `<span class="ws-line clip" title="${esc(line)}">${fmt(line)}</span>`;
+    below = `${line && open ? `<div class="ws-line">${fmt(line)}</div>` : ""}${shown?.error ? `<div class="error">Refresh failed: ${esc(shown.error)}</div>` : ""}`;
   }
-  return `<tr class="group" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="${columnCount()}"><div class="mode-line heading head">${toggle}<span class="segment counts">${counts.join("")}</span>${labels}<span class="spacer"></span>${last}${buttons}</div>${below}</td></tr>`;
+  return `<tr class="group${open ? "" : " folded"}" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="${columnCount()}"><div class="mode-line heading head">${toggle}<span class="segment counts">${counts.join("")}</span>${labels}${inline}<span class="spacer"></span>${last}${buttons}</div>${below}</td></tr>`;
 }
 
 /** An age without "ago", such as "3 h" or "now", for the compact view. */
