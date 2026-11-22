@@ -81,11 +81,11 @@ test("a start in a new workspace creates it after the selected one, and starts t
     folder,
     after: "w1",
     workspaceLabel: "two",
-    tabLabel: " my agent ",
+    name: " my agent ",
     labels: ["urgent"],
   });
   expect(res?.status).toBe(200);
-  expect(await res?.json()).toEqual({ workspace: "w2", pane: "a1" });
+  expect(await res?.json()).toEqual({ workspace: "w2", agentId: "a1" });
   expect(runs).toEqual([
     {
       args: ["workspace", "create", "--json"],

@@ -49,7 +49,7 @@ export const USAGE = `Usage:
   ama agents [FILTERS] [--format md|json] [--url URL]
       Prints the agents as the page shows them.
 
-  ama refresh [--workspace MACHINE:ID | --agent MACHINE:PANE]
+  ama refresh [--workspace MACHINE:ID | --agent MACHINE:ID]
               [--force] [--wait] [FILTERS] [--format md|json] [--url URL]
       Asks for new AI summaries of all agents, of one workspace, or of one
       agent, then prints the agents. A refresh skips agents that did nothing
@@ -62,7 +62,7 @@ export const USAGE = `Usage:
       Prints the newest 100 agents that closed in the last 365 days and
       match, with a resume command for each, in a table per day.
 
-  ama label add|remove (--agent MACHINE:PANE | --workspace MACHINE:ID)
+  ama label add|remove (--agent MACHINE:ID | --workspace MACHINE:ID)
             NAME... [--url URL]
       Adds labels to an agent or a workspace, or removes them, and prints
       the labels then stored on it. An agent also has its workspace's labels.
@@ -91,7 +91,7 @@ Filters, as on the page and in GET /api/agents:
                                'herdr,!urgent' (quote it for the shell)
   --stale show|hide
   --unread all|only            "only": the unread agents
-  --sort date-desc|date-asc|status|workspace|herdr|workspace-activity
+  --sort date-desc|date-asc|status|workspace|workspace-order|workspace-activity
   --group workspace|status|machine|none
 
 --url defaults to $AMA_URL, else ${DEFAULT_URL}.
@@ -125,7 +125,7 @@ export interface Command {
     scope: "all" | "workspace" | "agent";
     machine?: string;
     workspace_id?: string;
-    pane_id?: string;
+    agent_id?: string;
     force: boolean;
     wait: boolean;
   };
@@ -199,10 +199,13 @@ export function parseCommand(
   if (values.agent !== undefined && values.workspace !== undefined)
     throw new Failure("give --workspace or --agent, not both", 2);
   if (values.agent !== undefined) {
-    const [machine, pane_id] = splitName(values.agent) ?? [];
+    const [machine, agent_id] = splitName(values.agent) ?? [];
     if (!machine)
-      throw new Failure("--agent takes MACHINE:PANE, such as storm:w1:p1", 2);
-    command.refresh = { scope: "agent", machine, pane_id, ...flags };
+      throw new Failure(
+        "--agent takes MACHINE:ID, such as storm:quiet-otter-k7m2x",
+        2,
+      );
+    command.refresh = { scope: "agent", machine, agent_id, ...flags };
   } else if (values.workspace !== undefined) {
     const [machine, workspace_id] = splitName(values.workspace) ?? [];
     if (!machine)
@@ -246,7 +249,7 @@ function labelRequest(
   if (!machine || !id)
     throw new Failure(
       agent !== undefined
-        ? "--agent takes MACHINE:PANE, such as storm:w1:p1"
+        ? "--agent takes MACHINE:ID, such as storm:quiet-otter-k7m2x"
         : "--workspace takes MACHINE:ID, such as storm:w1",
       2,
     );
@@ -442,17 +445,17 @@ export function markdown(view: AgentsJson, base: URL, now: number): string {
       if (workspace?.line) lines.push(workspace.line, "");
     }
     lines.push(
-      "| Status | Workspace · tab · folder | Agent | What it works on | Last activity | State and next step |",
+      "| Status | Workspace · folder | Agent | What it works on | Last activity | State and next step |",
       "|---|---|---|---|---|---|",
     );
     for (const agent of group.agents) {
       const row = [
         statusCell(agent),
-        [agent.workspaceLabel, agent.tabLabel, agent.cwd && `\`${agent.cwd}\``]
+        [agent.workspaceLabel, agent.cwd && `\`${agent.cwd}\``]
           .filter(Boolean)
           .join(" · "),
         agentCell(agent),
-        agent.work ?? (agent.title ? `_${agent.title}_` : "—"),
+        agent.work ?? "—",
         activityCell(agent, now),
         nextCell(agent),
       ];
@@ -476,7 +479,7 @@ function statusCell(agent: AgentJson): string {
   const state =
     agent.status === "blocked" || agent.status === "working"
       ? ""
-      : ` (${stateLabel(agent.herdrStatus, agent.unread)})`;
+      : ` (${stateLabel(agent.state, agent.unread)})`;
   const manual =
     agent.manualStatus && agent.status !== "silenced" ? ", set by hand" : "";
   const progress =
@@ -558,7 +561,7 @@ export function closedMarkdown(
       if (e.outdated) next.push("(outdated)");
       const row = [
         `${time}, ${e.reason}`,
-        [e.machine, e.workspaceLabel, e.tabLabel].filter(Boolean).join(" · "),
+        [e.machine, e.workspaceLabel].filter(Boolean).join(" · "),
         `${[e.agent, e.name].filter(Boolean).join(", ") || "—"}${hashtags(e.labels)}`,
         e.work ?? "—",
         next.join(" "),

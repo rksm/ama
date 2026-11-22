@@ -42,6 +42,7 @@ import {
   type Row,
   type RowGroup,
   readLabelTerm,
+  readSort,
   SORTS,
   type Sort,
   STATUS,
@@ -288,7 +289,10 @@ const DEFAULTS: View = {
 let view: View = { ...DEFAULTS };
 try {
   const saved = JSON.parse(localStorage.getItem(SAVED_VIEW) ?? "null");
-  if (saved) view = { ...DEFAULTS, ...saved, search: "" };
+  if (saved) {
+    view = { ...DEFAULTS, ...saved, search: "" };
+    view.sort = readSort(saved.sort) ?? DEFAULTS.sort;
+  }
 } catch {
   // Storage is unavailable: use the defaults.
 }
@@ -762,10 +766,10 @@ const SORT_NAMES: Record<Sort, [short: string, long: string]> = {
   "date-asc": ["oldest", "Oldest activity first"],
   status: ["status", "Status"],
   workspace: ["workspace", "Workspace"],
-  herdr: ["Herdr's order", "Herdr's order"],
+  "workspace-order": ["workspace order", "Workspace order"],
   "workspace-activity": [
     "workspace activity",
-    "Workspace activity, then Herdr's order",
+    "Workspace activity, then workspace order",
   ],
 };
 const GROUP_NAMES: Record<Group, string> = {
@@ -1969,7 +1973,7 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
             profile: agent,
             id: start.id,
             folder,
-            tabLabel: tabField.value,
+            name: tabField.value,
             labels,
           },
         ]
@@ -1982,13 +1986,13 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
             folder,
             after: start.after,
             workspaceLabel: workspaceField.value,
-            tabLabel: tabField.value,
+            name: tabField.value,
             labels,
           },
         ];
   echo(`Starting ${agent}…`);
   try {
-    const { pane } = await postJson<{ pane: string }>(url, body);
+    const { agentId: pane } = await postJson<{ agentId: string }>(url, body);
     started = {
       key: `agent ${start.machine}/${pane}`,
       until: Date.now() + 60_000,
@@ -2011,7 +2015,10 @@ async function startMetaAgent(): Promise<void> {
   echo("Starting a meta agent…");
   try {
     const body = { id: agentId("", { meta: true }), workspaceId: randomId() };
-    const { pane } = await postJson<{ pane: string }>("/api/meta-agents", body);
+    const { agentId: pane } = await postJson<{ agentId: string }>(
+      "/api/meta-agents",
+      body,
+    );
     started = { key: `agent local/${pane}`, until: Date.now() + 60_000 };
     echo("Started a meta agent. Its conversation opens once its row shows.");
     scheduleRender();
@@ -2373,8 +2380,8 @@ const RUN: Run<typeof OVERVIEW> = {
     const agent = selectedAgent();
     const workspace = selectedWorkspaceHeader();
     if (agent) {
-      const pane_id = agent.agent.record.id;
-      refresh({ scope: "agent", machine: agent.target.id, pane_id }, forced);
+      const agent_id = agent.agent.record.id;
+      refresh({ scope: "agent", machine: agent.target.id, agent_id }, forced);
     } else if (workspace) {
       const workspace_id = workspace.agent.record.workspaceId;
       refresh(

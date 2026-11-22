@@ -96,7 +96,6 @@ function entry(
       ...fields,
     },
     workspaceLabel: "demo",
-    tabLabel: "1",
     labels: [],
     summary: null,
     manualStatus: null,
@@ -218,7 +217,6 @@ test("the store records a runner's close with its view, or else with its saved s
       machine: "storm",
       record: closedRunner(NOW - 1_000),
       workspaceLabel: "one",
-      tabLabel: "agent a1",
       labels: ["mine"],
       summary: null,
       manualStatus: "done",
@@ -265,10 +263,7 @@ test("the query filters by machine and by search text, newest first", () => {
       runMs: 1,
     },
   });
-  const remote = entry(
-    { target: "m1", tabLabel: "[review]" },
-    { name: "Blake" },
-  );
+  const remote = entry({ target: "m1" }, { name: "Blake [review]" });
   const plain = entry(
     { workspaceLabel: null, labels: ["in-review"] },
     {
@@ -711,14 +706,11 @@ test("GET /api/closed lists the entries with their actions", async () => {
   expect(answer.entries[0]).toEqual({
     id: kept.id,
     closedAt: new Date(kept.closedAt).toISOString(),
-    closedBy: "dashboard",
     reason: "closed on request",
     machine: "storm",
     workspaceLabel: "demo",
-    tabLabel: "1",
     agent: "claude",
     name: "porter",
-    title: null,
     cwd: "/home/sample/projects/demo",
     labels: ["herdr"],
     session: { agent: "claude", kind: "id", value: "kept" },
@@ -904,7 +896,6 @@ test("a runner's closed agent resumes under its ID, shows its log, and forget de
   ).json()) as ClosedAgentJson;
   expect(json).toMatchObject({
     reason: `reason ${NOW - 1_000}`,
-    tabLabel: "1",
     resumable: true,
     log: `/api/closed/${runner.id}/log`,
     cutOff: null,
@@ -933,7 +924,7 @@ test("a runner's closed agent resumes under its ID, shows its log, and forget de
   });
   expect(await (await resumed).json()).toEqual({
     workspace: "w1",
-    pane: "a1",
+    agentId: "a1",
     conversation: "/agents/storm/a1",
   });
   // A workspace that is gone comes back under its ID, with the old name.

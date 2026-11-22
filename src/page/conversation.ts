@@ -433,7 +433,6 @@ async function getJson<T>(url: string): Promise<T> {
 interface Shown {
   machine: string;
   workspace: string | null;
-  tab: string | null;
   pane: string | null;
   name: string;
   /** Who speaks in the replies, such as claude. */
@@ -453,7 +452,7 @@ function shownAgent(): Shown {
     const parent = el(
       "a",
       "",
-      [list?.workspace, list?.tab, pane].filter((part) => part).join(" · "),
+      [list?.workspace, list?.name, pane].filter((part) => part).join(" · "),
     );
     parent.href = agentPage();
     const of = el("p", "next");
@@ -462,7 +461,6 @@ function shownAgent(): Shown {
     return {
       machine: list?.machine ?? machine,
       workspace: list?.workspace ?? null,
-      tab: list?.tab ?? null,
       pane,
       name: subagent?.label || subagentId,
       harness: null,
@@ -489,9 +487,8 @@ function shownAgent(): Shown {
     return {
       machine: closedEntry.machine,
       workspace: closedEntry.workspaceLabel,
-      tab: closedEntry.tabLabel,
       pane: null,
-      name: closedEntry.name || closedEntry.tabLabel,
+      name: closedEntry.name || closedEntry.agent || "agent",
       harness: closedEntry.agent,
       labels: closedEntry.labels,
       status: {
@@ -518,13 +515,11 @@ function shownAgent(): Shown {
       : isUnread(agent)
         ? UNREAD_TITLE
         : "Set the status";
-  const tab = agentMessage?.tab ?? null;
   return {
     machine: agentMessage?.machine ?? machine,
     workspace: agentMessage?.workspace ?? null,
-    tab,
     pane,
-    name: agent?.record.name || tab || pane,
+    name: agent?.record.name || agentMessage?.name || pane,
     harness: agent?.record.harness ?? null,
     labels: agentMessage?.labels ?? [],
     status: status
@@ -700,7 +695,7 @@ async function refreshSummary(): Promise<void> {
     await postJson("/api/refresh", {
       scope: "agent",
       machine,
-      pane_id: pane,
+      agent_id: pane,
       force: true,
     });
     echo("Asked for a new summary");
@@ -758,7 +753,6 @@ function showDetails(): void {
     : agentMessage?.agent?.record.conversation;
   const facts: [string, string | null][] = [
     ["workspace", shown.workspace],
-    ["tab", shown.tab],
     ["ID", subagentId ?? shown.pane],
     ["machine", shown.machine],
     ["folder", agentCwd()],
@@ -3077,7 +3071,7 @@ const RUN: Run<typeof CONVERSATION> = {
       askFork(
         machine,
         message.agent.record,
-        message.tab,
+        message.name,
         `In workspace "${message.workspace}" on ${message.machine}.`,
       );
   },

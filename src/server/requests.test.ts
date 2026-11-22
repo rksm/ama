@@ -187,21 +187,15 @@ test("the Close dialog names the agent alone, and close sends close", async () =
   const { calls, route } = setup({});
   const plan = await route("close", {}, "GET");
   expect(await plan?.json()).toEqual({
-    runner: true,
     agent: "fake",
     session: null,
-    tab: null,
-    workspace: null,
-    pane: "a1",
+    agentId: "a1",
     name: "agent a1",
     work: null,
-    title: null,
-    tabLabel: "agent a1",
     workspaceLabel: "one",
   });
-  // What the dialog named comes back; the agent's ID is all that counts.
-  const body = { agent: "fake", session: null, tab: null, workspace: null };
-  expect((await route("close", body))?.status).toBe(200);
+  // The agent's ID in the path is all that counts.
+  expect((await route("close", {}))?.status).toBe(200);
   expect(calls.map((c) => c.request)).toMatchObject([{ type: "close" }]);
 });
 
@@ -421,7 +415,7 @@ test("Restart sends the profile as config.yaml has it now, and keeps a silence",
   expect(res?.status).toBe(200);
   expect(await res?.json()).toEqual({
     workspace: "w1",
-    pane: "a1",
+    agentId: "a1",
     conversation: "/agents/box/a1",
   });
   // The default config has no profile "fake", so the record's own stays.

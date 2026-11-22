@@ -114,7 +114,7 @@ export interface WorkspaceView {
 export interface AgentView {
   /** The agent's fields from its record. The AI module takes this object as its input. */
   record: RecordView;
-  /** The agent's place in its machine's list: by workspace, then by start. The "herdr" sort uses it. */
+  /** The agent's place in its machine's list: by workspace, then by start. The sort "workspace-order" uses it. */
   order: number;
   /**
    * When the agent last did something, in ms since the epoch: its newest
@@ -362,10 +362,10 @@ export class Store {
   labels(
     targetId: string,
     agent: RecordView,
-  ): { workspace: string | null; tab: string | null } {
+  ): { workspace: string | null; name: string | null } {
     const target = this.entry(targetId);
     const workspace = target.workspaces.find((w) => w.id === agent.workspaceId);
-    return { workspace: workspace?.label ?? null, tab: agent.name ?? null };
+    return { workspace: workspace?.label ?? null, name: agent.name ?? null };
   }
 
   /** The saved part of the store. The cleaner adds its own (cleanup.ts). */
@@ -756,7 +756,6 @@ export class Store {
       machine: target.info.label,
       record,
       workspaceLabel,
-      tabLabel: record.name ?? record.id,
       labels: this.agentLabels(targetId, view),
       summary: view.summary,
       manualStatus: view.manualStatus,

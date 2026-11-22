@@ -200,7 +200,7 @@ Each feature has an ID. A step names the features that it delivers.
 - F71 :: The conversation page works as today, for open and closed agents.
 - F72 :: Claude's task list and background tasks show as today.
 - F73 :: The Recently closed page lists the closed agents of every followed session, with search, as today.
-- F74 :: The HTTP API and the CLI's view commands keep their shape and their JSON names.
+- F74 :: The HTTP API and the CLI's view commands keep their shape. +And their JSON names.+ Since S9.4 (2026-11-22) the names say what a runner's agent has: ~agentId~ and ~name~ in place of Herdr's pane and tab, ~state~ in place of ~herdrStatus~, and ~agent_id~ in ~POST /api/refresh~. ~title~, ~tabLabel~, and ~closedBy~ are gone, and so are the close plan's Herdr fields. The sort ~herdr~ is ~workspace-order~, and a link or a saved view with the old name still loads.
 - F75 :: Forget a closed agent: its folder on the machine goes, so no dashboard lists it again.
 - F76 :: The prompt search (=M-r=) finds the prompts of runner agents.
 - F77 :: The conversation page shows the reply while the harness writes it, once, until the transcript holds it. Claude Code, Codex, and Pi stream.
@@ -808,7 +808,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 
 This project began from the branch ~runtime~ of ~herdr-dashboard~, at that branch's commit 36439c4, with its whole history. ~herdr-dashboard~ stays Robert's dashboard for Herdr and keeps getting features. Until 2026-11-19, Robert took some of them over by cherry-pick. The last commit of ~herdr-dashboard~'s ~main~ that this project took or left out on purpose is fda2d8a. The cherry-picks ended then (=LIVE.org=, L0.1), so a later feature of ~herdr-dashboard~ gets ported by hand, into this project's own code.
 
-* Steps [67/79]
+* Steps [68/79]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -1525,7 +1525,7 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 - [ ] ~ama agent prune~ deletes the folders of agents that closed long ago, with their prompt files.
 - [ ] The dashboard runs it once a day per machine.
 
-** Phase 9: the Herdr leftovers [2/5]
+** Phase 9: the Herdr leftovers [3/5]
 
 The dashboard took over Herdr's data model and put the runners' records into it. Since the move of 2026-11-22 (S7.12), no agent comes from Herdr, so the model keeps only what a record says. Robert decided this on 2026-11-22, and an agent that he named oversees the steps. They run in order. S9.5 can run at any time.
 
@@ -1553,13 +1553,13 @@ The dashboard took over Herdr's data model and put the runners' records into it.
 - [X] A closed entry says why the agent closed from its record, without ~closedBy~.
 - [ ] The AI prompts no longer name Herdr.
 
-*** DOING S9.4 The names [0/3]
+*** DONE S9.4 The names [3/3]
 - Needs: S9.3
 - Who: Claude (meta agent e1ff0222fd72), 2026-11-22
-- Result:
-- [ ] The HTTP API, the pages' JSON, and the CLI name the agent's ID and its name without "pane" and "tab", and F74 says so.
-- [ ] The sort ~herdr~ gets a name of its own.
-- [ ] A saved view with an old name, such as the sort ~herdr~, still loads.
+- Result: The JSON of ~GET /api/agents~ names the agent's ID ~agentId~ and its state ~state~, and drops ~tabLabel~ and ~title~. ~GET /api/closed~ drops ~closedBy~, ~tabLabel~, and ~title~, and closed.json keeps no tab label. The close plan is ~{agent, session, agentId, name, work, workspaceLabel}~. The start, fork, and resume routes take ~name~ and answer ~agentId~, the live stream and the subagent list name the agent ~name~, and ~POST /api/refresh~ takes ~agent_id~. The CLI's tables lose the tab, which the name repeated, and its help names ~MACHINE:ID~. The sort ~herdr~ is ~workspace-order~: ~readSort~ in =src/view/view.ts= reads the old name for a link, the tab's query, and the saved view. The code's own variables still say pane in places: they are no part of the API. BRIEF.org's HTTP API follows, without the routes screen, keys, and focus, which went with Herdr.
+- [X] The HTTP API, the pages' JSON, and the CLI name the agent's ID and its name without "pane" and "tab", and F74 says so.
+- [X] The sort ~herdr~ gets a name of its own.
+- [X] A saved view with an old name, such as the sort ~herdr~, still loads.
 
 *** TODO S9.5 A resume keeps an up-to-date summary [0/1]
 - Needs: S7.12

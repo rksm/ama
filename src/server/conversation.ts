@@ -76,7 +76,7 @@ export type LiveMessage =
       /** The machine's label. */
       machine: string;
       workspace: string | null;
-      tab: string | null;
+      name: string | null;
       /** All the agent's labels: its own and its workspace's. */
       labels: string[];
     }
@@ -107,7 +107,7 @@ export interface SubagentList {
   /** The machine's label. */
   machine: string;
   workspace: string | null;
-  tab: string | null;
+  name: string | null;
   subagents: Subagent[];
 }
 
@@ -191,7 +191,7 @@ export async function handleConversationRequest(
       agent: null,
       machine: target?.label ?? path.machine,
       workspace: null,
-      tab: null,
+      name: null,
       labels: [],
     };
     return new Response(RETRY_LATER + event(gone), {

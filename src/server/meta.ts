@@ -84,7 +84,7 @@ export async function startMetaAgent(
     profile: profiles.meta,
     cwd: folder,
     workspace: shared?.id ?? workspaceId,
-    tabLabel: branch,
+    agentName: branch,
     ...(!shared && { create: { name: WORKSPACE, folder: repo } }),
   });
 }

@@ -617,7 +617,7 @@ function readFilters(req: Request, state: State): Filters | Response {
 
 /**
  * Starts a refresh: `{scope: "all" | "workspace" | "agent", machine,
- * workspace_id, pane_id, force, wait}`. A machine is its ID or its label.
+ * workspace_id, agent_id, force, wait}`. A machine is its ID or its label.
  * Without "wait", it answers at once with the number of queued agents; the
  * SSE stream shows the progress. With "wait", it answers when the refresh is
  * done, or after `waitMs`, with the view for the filters in the query. The
@@ -636,7 +636,7 @@ async function startRefresh(
   if (filters instanceof Response) return filters;
   const body = await req.json().catch(() => undefined);
   const scope = body?.scope;
-  const strings = [body?.machine, body?.workspace_id, body?.pane_id];
+  const strings = [body?.machine, body?.workspace_id, body?.agent_id];
   const flags = [body?.force, body?.wait];
   if (
     !["all", "workspace", "agent"].includes(scope) ||
@@ -645,7 +645,7 @@ async function startRefresh(
   ) {
     return errorResponse(
       400,
-      'send {scope: "all" | "workspace" | "agent", machine, workspace_id, pane_id, force, wait}',
+      'send {scope: "all" | "workspace" | "agent", machine, workspace_id, agent_id, force, wait}',
     );
   }
   const request: RefreshRequest = {
@@ -655,7 +655,7 @@ async function startRefresh(
         ? undefined
         : (findMachine(targets, body.machine)?.id ?? body.machine),
     workspaceId: body.workspace_id,
-    paneId: body.pane_id,
+    paneId: body.agent_id,
     filters,
     force: body.force ?? false,
   };

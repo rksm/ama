@@ -15,7 +15,7 @@ export const CLOSED_PARAMS = ["machine", "search", "before"] as const;
 export interface ClosedQuery {
   /** "all", or a machine's ID or label. */
   machine: string;
-  /** Text to find, ignoring case, in the work, next step, title, name, workspace, tab, cwd, and labels. */
+  /** Text to find, ignoring case, in the work, next step, name, workspace, cwd, and labels. */
   search: string;
   /** The page starts after this place in the list, or with the newest entry when null. */
   before: Cursor | null;
@@ -76,20 +76,15 @@ export interface ClosedAgentsJson {
 export interface ClosedAgentJson {
   id: string;
   closedAt: string;
-  /** "dashboard" when a close request closed it, else "herdr". S9.4 drops it: the reason says more. */
-  closedBy: "dashboard" | "herdr";
   /** Why the agent closed, from its record, such as "the runner died". */
   reason: string;
   /** The machine's label. */
   machine: string;
   workspaceLabel: string | null;
-  tabLabel: string;
   /** The agent program, such as claude or codex. */
   agent: string | null;
   /** The agent's name. */
   name: string | null;
-  /** The terminal title. Claude sets it to the session's topic. */
-  title: string | null;
   cwd: string | null;
   /** The labels the agent had when it closed: its own and its workspace's. */
   labels: string[];

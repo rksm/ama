@@ -304,7 +304,7 @@ test("the stream for an agent that the server does not list says it is gone and 
     agent: null,
     machine,
     workspace: null,
-    tab: null,
+    name: null,
     labels: [],
   });
   const res = await get("local/w9:p9/live");
@@ -410,7 +410,7 @@ test("the live stream sends the agent, the newest page, and new entries with the
     agent: { record: { id: "w1:p1" } },
     machine: "storm",
     workspace: "alpha",
-    tab: "main",
+    name: "main",
     labels: [],
   });
   expect(await next()).toEqual({
@@ -680,7 +680,7 @@ test("when the agent leaves, the stream sends null and ends", async () => {
     agent: null,
     machine: "storm",
     workspace: "alpha",
-    tab: "main",
+    name: "main",
     labels: [],
   });
   expect(await next()).toBeNull();
@@ -747,7 +747,7 @@ test("GET subagents lists the agent's subagents with the agent's names", async (
   expect((await res.json()) as SubagentList).toEqual({
     machine: "storm",
     workspace: "alpha",
-    tab: "main",
+    name: "main",
     subagents: [subagent],
   });
   const none = await get("local/w1:p2/subagents");

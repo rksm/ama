@@ -257,7 +257,6 @@ const closed: ClosedEntry[] = closedRecords.map((r) => ({
   machine: "local",
   record: agentOf(r),
   workspaceLabel: "old",
-  tabLabel: r.name ?? r.id,
   labels: [],
   summary: null,
   manualStatus: null,
@@ -315,7 +314,9 @@ beforeAll(async () => {
   await waitFor(async () => {
     const view = await backend<AgentsJson>("/api/agents");
     const agents = view?.groups.flatMap((g) => g.agents) ?? [];
-    return agents.find((a) => a.pane === "chat")?.session?.agent === "claude";
+    return (
+      agents.find((a) => a.agentId === "chat")?.session?.agent === "claude"
+    );
   }, "the chat agent's session");
   await startChrome(join(session.dir, "chrome"), origin);
 }, 120_000);

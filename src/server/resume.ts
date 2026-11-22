@@ -123,7 +123,7 @@ async function started(
   const shown = await listed(store, target.id, id, LISTED_WAIT_MS);
   return Response.json({
     workspace,
-    pane: id,
+    agentId: id,
     conversation: shown
       ? `/agents/${encodeURIComponent(target.label)}/${encodeURIComponent(id)}`
       : null,

@@ -56,7 +56,6 @@ export interface ClosedEntry {
   /** The agent's fields from its final record. */
   record: RecordView;
   workspaceLabel: string | null;
-  tabLabel: string;
   /** The labels the agent had, its workspace's included, in the order of their names. */
   labels: string[];
   summary: StoredSummary | null;
@@ -215,7 +214,6 @@ function searchText(e: ClosedEntry): string {
     summary?.next,
     e.record.name,
     e.workspaceLabel,
-    e.tabLabel,
     e.record.cwd,
     e.record.conversation?.value,
     ...e.labels,
@@ -257,7 +255,6 @@ function isClosedEntry(value: unknown): value is ClosedEntry {
     typeof v.target === "string" &&
     typeof v.machine === "string" &&
     (v.workspaceLabel === null || typeof v.workspaceLabel === "string") &&
-    typeof v.tabLabel === "string" &&
     typeof v.record?.id === "string" &&
     typeof v.record.runner === "object" &&
     v.record.runner !== null &&
@@ -588,8 +585,6 @@ async function entriesJson(
     return {
       id: e.id,
       closedAt: new Date(e.closedAt).toISOString(),
-      // S9.4 drops it.
-      closedBy: record.runner.closed?.by === "request" ? "dashboard" : "herdr",
       // A runner that wrote shutdown, or that died before the machine's
       // last boot (units.ts), closed for the restart.
       reason:
@@ -598,11 +593,8 @@ async function entriesJson(
           : (record.runner.closed?.reason ?? "closed"),
       machine: target?.label ?? e.machine,
       workspaceLabel: e.workspaceLabel,
-      tabLabel: e.tabLabel,
       agent: record.harness ?? null,
       name: record.name ?? null,
-      // A record has no title. S9.4 drops the field.
-      title: null,
       cwd: record.cwd ?? null,
       labels: e.labels,
       session: sessionJson(record.conversation),

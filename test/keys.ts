@@ -1580,7 +1580,7 @@ test("g, C-u g, and r ask for summaries", async () => {
   expect(refreshes[2]).toMatchObject({
     scope: "agent",
     machine: "local",
-    pane_id: pane.other,
+    agent_id: pane.other,
     force: false,
   });
 });
@@ -2573,9 +2573,9 @@ test("S u marks an agent unread, t r shows only the unread agents, t c shows the
   expect(await text("#palette-list li[aria-checked=true]")).toBe(
     "Newest activity first",
   );
-  await type("herdr");
+  await type("workspace order");
   await press("RET");
-  await until(`location.search.includes("sort=herdr")`);
+  await until(`location.search.includes("sort=workspace-order")`);
   await press("t o");
   await type("newest");
   await press("RET");

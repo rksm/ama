@@ -105,10 +105,19 @@ export const SORTS = [
   "date-asc",
   "status",
   "workspace",
-  "herdr",
+  "workspace-order",
   "workspace-activity",
 ] as const;
 export type Sort = (typeof SORTS)[number];
+
+/**
+ * A sort by its name. Links and saved views from before 2026-11-22 name
+ * workspace-order "herdr".
+ */
+export function readSort(name: unknown): Sort | undefined {
+  if (name === "herdr") return "workspace-order";
+  return SORTS.find((s) => s === name);
+}
 export const GROUPS = ["workspace", "status", "machine", "none"] as const;
 export type Group = (typeof GROUPS)[number];
 
@@ -199,7 +208,7 @@ export interface Filters {
   machine: string;
   /** "all", or "<machine>:<workspace ID>", such as "storm:w1". */
   workspace: string;
-  /** Text to find in the agent's workspace, tab, pane, name, title, directory, work, or next step. */
+  /** Text to find in the agent's workspace, ID, name, directory, work, or next step. */
   search: string;
   hideStale: boolean;
   /** Only the unread agents. */
@@ -231,8 +240,8 @@ export const DEFAULT_FILTERS: Filters = {
 //
 // The API, the CLI, and the page's URL name a machine by its ID or its label,
 // since saved machines have long hexadecimal IDs. A workspace is
-// "<machine>:<workspace ID>" and an agent "<machine>:<pane ID>". Pane IDs
-// hold a colon themselves, so a name splits at its first colon.
+// "<machine>:<workspace ID>" and an agent "<machine>:<agent ID>". A name
+// splits at its first colon.
 
 /** A machine by its ID or, failing that, its label. */
 export function findMachine<T extends { id: string; label: string }>(
@@ -368,7 +377,12 @@ export function parseFilters(params: URLSearchParams): {
   } else if (new Set(terms.map((t) => t.label)).size < terms.length) {
     errors.push(`give a label either with "${EXCLUDE}" or without, not both`);
   } else filters.labels = labels;
-  filters.sort = choose("sort", SORTS) ?? filters.sort;
+  const sort = params.get("sort");
+  if (sort !== null) {
+    const known = readSort(sort);
+    if (known) filters.sort = known;
+    else errors.push(`sort must be one of ${SORTS.join(", ")}, not "${sort}"`);
+  }
   filters.group = choose("group", GROUPS) ?? filters.group;
   return { filters, errors };
 }
@@ -492,8 +506,8 @@ const byPane = (a: Row, b: Row) =>
 const byDateDesc = (a: Row, b: Row) =>
   (b.date ?? -Infinity) - (a.date ?? -Infinity) || byPane(a, b);
 
-/** In Herdr's own order, one machine after another by label. */
-const byHerdr = (a: Row, b: Row) =>
+/** By workspace, then by start, one machine after another by label. */
+const byWorkspaceOrder = (a: Row, b: Row) =>
   a.target.label.localeCompare(b.target.label) ||
   a.agent.order - b.agent.order ||
   byPane(a, b);
@@ -516,18 +530,18 @@ const COMPARE: Record<
     a.target.label.localeCompare(b.target.label) ||
     a.workspaceLabel.localeCompare(b.workspaceLabel) ||
     byDateDesc(a, b),
-  herdr: byHerdr,
+  "workspace-order": byWorkspaceOrder,
 };
 
 /**
  * Workspaces by their last activity, newest first, and each workspace's
- * agents in Herdr's order. A workspace's last activity is that of its newest
+ * agents in workspace order. A workspace's last activity is that of its newest
  * shown agent, as in its group header. Workspaces without a known last
- * activity come last, in Herdr's order.
+ * activity come last, in workspace order.
  */
 function byWorkspaceActivity(rows: Row[]): Row[] {
   const workspaces = Map.groupBy(
-    rows.sort(byHerdr),
+    rows.sort(byWorkspaceOrder),
     (row) => GROUP.workspace(row).id,
   );
   return [...workspaces.values()]
@@ -728,16 +742,15 @@ export interface GroupJson {
 }
 
 export interface AgentJson {
-  /** "<machine>:<pane ID>", for `ama refresh --agent`. */
+  /** "<machine>:<agent ID>", for `ama refresh --agent`. */
   id: string;
   /** The machine's label. */
   machine: string;
   /** "<machine>:<workspace ID>". */
   workspace: string;
   workspaceLabel: string;
-  /** The agent's name, the same as `name`. */
-  tabLabel: string | null;
-  pane: string;
+  /** The agent's ID on its machine. */
+  agentId: string;
   /** The agent's name. */
   name: string | null;
   /** The agent program, such as claude or codex. */
@@ -753,7 +766,7 @@ export interface AgentJson {
   /** A close-and-cleanup that waits for the agent's cleanup. */
   cleanup: Cleanup | null;
   /** The agent's state: idle, working, or blocked. */
-  herdrStatus: string;
+  state: string;
   /** The question that the blocked agent waits on, from its transcript or its screen, or a runner's oldest request. */
   question: PendingQuestion | RequestView | null;
   /** How full the model's context was after its newest call, from its transcript. */
@@ -762,8 +775,6 @@ export interface AgentJson {
   tasks: Tasks | null;
   /** The agent is idle, and finished a turn that nobody has read since. */
   unread: boolean;
-  /** The terminal title. Claude sets it to the session's topic. */
-  title: string | null;
   /** The agent's session reference, such as Claude's session UUID or the path of Pi's session file. */
   session: SessionJson | null;
   /** The working directory. */
@@ -933,8 +944,7 @@ function agentJson(row: Row): AgentJson {
     machine: row.target.label,
     workspace: `${row.target.label}:${record.workspaceId}`,
     workspaceLabel: row.workspaceLabel,
-    tabLabel: record.name ?? null,
-    pane: record.id,
+    agentId: record.id,
     name: record.name ?? null,
     agent: record.harness ?? null,
     labels: row.labels,
@@ -942,13 +952,11 @@ function agentJson(row: Row): AgentJson {
     status: row.status,
     manualStatus: row.agent.manualStatus,
     cleanup: row.agent.cleanup,
-    herdrStatus: record.status,
+    state: record.status,
     question: row.agent.question,
     context: row.agent.context,
     tasks: row.agent.tasks,
     unread: isUnread(row.agent),
-    // A record has no title. S9.4 drops the field.
-    title: null,
     session: sessionJson(record.conversation),
     cwd: record.cwd ?? null,
     work: summary?.summary.work ?? null,

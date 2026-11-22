@@ -101,7 +101,6 @@ function entry(
     record: agentOf(closed),
     workspaceLabel: "keys",
     labels: [],
-    tabLabel: id,
     summary,
     manualStatus: null,
     lastActivity: null,
@@ -315,7 +314,7 @@ test("R resumes the agent in a new workspace of its old name and opens its conve
   const agents = ((await res.json()) as AgentsJson).groups.flatMap(
     (g) => g.agents,
   );
-  const resumed = agents.find((a) => a.pane === pane);
+  const resumed = agents.find((a) => a.agentId === pane);
   expect([resumed?.workspaceLabel, resumed?.name]).toEqual(["keys", "fake"]);
   expect(resumed?.session?.value).toBe("4c1f0e7a-5b2d-4e8a-9f3c-6d7e8f9a0b1c");
 }, 45_000);

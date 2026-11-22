@@ -119,16 +119,11 @@ export async function runnerRoute(
   if (path.action === "close" && req.method === "GET") {
     const { record, summary } = found.agent;
     const plan: ClosePlan = {
-      runner: true,
       agent: record.harness ?? null,
       session: record.conversation?.value ?? null,
-      tab: null,
-      workspace: null,
-      pane: record.id,
+      agentId: record.id,
       name: record.name ?? null,
       work: summary?.summary.work ?? null,
-      title: null,
-      tabLabel: record.name ?? null,
       workspaceLabel: store.labels(found.target.id, record).workspace,
     };
     return Response.json(plan);
@@ -390,21 +385,21 @@ export async function runnerRoute(
       return switched.ok ? Response.json({ session: copy }) : switched;
     }
     case "fork": {
-      const tabLabel = body?.tabLabel;
-      if (!isLabel(tabLabel)) {
+      const name = body?.name;
+      if (!isLabel(name)) {
         return errorResponse(
           400,
-          `tabLabel must be at most ${MAX_LABEL_LENGTH} characters, without control characters`,
+          `name must be at most ${MAX_LABEL_LENGTH} characters, without control characters`,
         );
       }
       // The answer waits for the new agent's first state.
       server.timeout(req, 0);
       // The request's ID seeds the new agent's ID, so a fork that is sent
       // twice starts one agent.
-      const id = agentId(tabLabel ?? "", { seed: String(made.id ?? "") });
+      const id = agentId(name ?? "", { seed: String(made.id ?? "") });
       return forkRunner(
         found.agent.record,
-        tabLabel?.trim() || null,
+        name?.trim() || null,
         found.target,
         machine,
         store,

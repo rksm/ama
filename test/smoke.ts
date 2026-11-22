@@ -270,7 +270,7 @@ test("a refresh summarizes the agent and its workspace with Codex", async () => 
   const res = await refresh({
     scope: "agent",
     machine: "local",
-    pane_id: paneId,
+    agent_id: paneId,
   });
   expect(res.status).toBe(202);
   await waitFor(
@@ -560,12 +560,15 @@ test("the dashboard starts an agent in a new workspace, after another one or at 
       after,
     });
     expect(res.status).toBe(200);
-    const started = (await res.json()) as { workspace: string; pane: string };
+    const started = (await res.json()) as {
+      workspace: string;
+      agentId: string;
+    };
     await waitFor(
-      () => seen.agents.get(started.pane)?.record.harness === "fake",
+      () => seen.agents.get(started.agentId)?.record.harness === "fake",
       "the started agent",
     );
-    expect(seen.agents.get(started.pane)?.record.cwd).toBe(session.dir);
+    expect(seen.agents.get(started.agentId)?.record.cwd).toBe(session.dir);
     return started;
   };
 
@@ -589,14 +592,14 @@ test("the dashboard starts an agent in a new workspace, after another one or at 
     folder: "~",
   });
   expect(tab.status).toBe(200);
-  const { pane } = (await tab.json()) as { pane: string };
+  const { agentId: pane } = (await tab.json()) as { agentId: string };
   await waitFor(
     () => seen.agents.get(pane)?.record.harness === "fake",
     "the agent in the new tab",
   );
   const agent = seen.agents.get(pane)?.record;
   expect(agent?.workspaceId).toBe(second.workspace);
-  expect(pane).not.toBe(second.pane);
+  expect(pane).not.toBe(second.agentId);
 
   const missing = await post("", {
     profile: "pi",

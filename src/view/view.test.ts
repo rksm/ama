@@ -15,6 +15,7 @@ import {
   findMachine,
   labelError,
   parseFilters,
+  readSort,
   shortFolder,
   shortSession,
   stateLabel,
@@ -258,7 +259,7 @@ test("sorts by oldest activity, status, workspace, and Herdr's order", () => {
     "storm:w1:p2",
     "storm:w2:p1",
   ]);
-  expect(ids({ sort: "herdr" })).toEqual([
+  expect(ids({ sort: "workspace-order" })).toEqual([
     "agent-1:w1:p1",
     "storm:w2:p1",
     "storm:w1:p1",
@@ -289,10 +290,10 @@ test("the sort by workspace activity keeps Herdr's order in a workspace", () => 
     "agent-1:w1:p1",
     "storm:w2:p1",
   ]);
-  // Workspaces without a known last activity come last, in Herdr's order.
+  // Workspaces without a known last activity come last, in workspace order.
   for (const t of s.targets) for (const a of t.agents) a.lastActivity = null;
   expect(sorted({ sort: "workspace-activity" })).toEqual(
-    sorted({ sort: "herdr" }),
+    sorted({ sort: "workspace-order" }),
   );
 });
 
@@ -375,6 +376,16 @@ test("query parameters round-trip, and only the statuses always show", () => {
   );
 });
 
+test("the sort herdr of an old link or saved view reads as workspace-order", () => {
+  expect(parseFilters(new URLSearchParams("sort=herdr"))).toEqual({
+    filters: { ...DEFAULT_FILTERS, sort: "workspace-order" },
+    errors: [],
+  });
+  expect(readSort("herdr")).toBe("workspace-order");
+  expect(readSort("status")).toBe("status");
+  expect(readSort("sideways")).toBeUndefined();
+});
+
 test("bad parameters give one error each and keep their defaults", () => {
   const { filters, errors } = parseFilters(
     new URLSearchParams(
@@ -387,7 +398,7 @@ test("bad parameters give one error each and keep their defaults", () => {
     'show must be one of all, open, done, you, turn, not "mine"',
     'stale must be one of show, hide, not "yes"',
     'unread must be one of all, only, not "yes"',
-    'sort must be one of date-desc, date-asc, status, workspace, herdr, workspace-activity, not "new"',
+    'sort must be one of date-desc, date-asc, status, workspace, workspace-order, workspace-activity, not "new"',
     'group must be one of workspace, status, machine, none, not "x"',
   ]);
   // "status" still applies, since "show" was invalid.
@@ -411,7 +422,7 @@ test("Herdr's done is unread, and Unread only shows just those agents", () => {
     ["agent-1", 0],
   ]);
   const reviewer = json.groups[0]?.agents.find((a) => a.id === "storm:w2:p1");
-  expect([reviewer?.status, reviewer?.herdrStatus, reviewer?.unread]).toEqual([
+  expect([reviewer?.status, reviewer?.state, reviewer?.unread]).toEqual([
     "needs_you",
     "idle",
     true,
@@ -503,8 +514,7 @@ test("the JSON names agents and workspaces by machine label", () => {
     machine: "storm",
     workspace: "storm:w1",
     workspaceLabel: "alpha",
-    tabLabel: "release notes",
-    pane: "w1:p2",
+    agentId: "w1:p2",
     name: "release notes",
     agent: "claude",
     labels: [],
@@ -512,12 +522,11 @@ test("the JSON names agents and workspaces by machine label", () => {
     status: "done",
     manualStatus: null,
     cleanup: null,
-    herdrStatus: "idle",
+    state: "idle",
     question: null,
     context: null,
     tasks: null,
     unread: false,
-    title: null,
     session: null,
     cwd: null,
     work: "Some work",

@@ -46,7 +46,6 @@ function closedEntry(session: string, cwd: string, daysAgo: number) {
     machine: "storm",
     record: agent(`gone:${session}`, session, cwd),
     workspaceLabel: null,
-    tabLabel: "main",
     labels: [],
     summary: null,
     manualStatus: null,

@@ -97,7 +97,6 @@ const CLOSED: ClosedEntry = {
   record: agentOf(CLOSED_RECORD),
   workspaceLabel: WORKSPACE,
   labels: LABELS,
-  tabLabel: NAME,
   summary: null,
   manualStatus: null,
   lastActivity: null,
