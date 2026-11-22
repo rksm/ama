@@ -1882,8 +1882,7 @@ tr.group.folded .mode-line.heading {
   /* Its text must not widen the table's column: it fills only the room left. */
   contain: inline-size;
 }
-/* tr.group, to win over the padding of the AI line under an open heading. */
-tr.group .heading .ws-line {
+.heading .ws-line {
   margin: 0;
   padding: 0;
   white-space: nowrap;
@@ -1916,7 +1915,7 @@ tr.group .heading .ws-line {
 .heading .progress-mark {
   margin: 0;
 }
-tr.group .ws-line,
+tr.group td > .ws-line,
 tr.group .error {
   padding-bottom: 6px;
 }
