@@ -213,7 +213,9 @@ The line under the mode line holds the filter and the page's commands.
 
 Under the mode line: the summary (the work in Plex Sans semibold, the next
 step in Plex Sans) with "summary 13:18" in the gutter, and the toggles =Show
-context t c= and =Expand all S-TAB= (or Collapse all) at the right.
+context t c=, =Expand all S-TAB= (or Collapse all), and =Hide summary t s= at
+the right, side by side while they fit, and on more lines only where the room
+runs out.
 
 *** Transcript and prompt box
 

@@ -145,11 +145,14 @@ main {
 .summary .work {
   font-weight: 600;
 }
+/* The toggles sit side by side, and wrap onto more lines only where the
+   room runs out. */
 .toggles {
   justify-self: end;
   align-self: start;
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 4px;
 }
 .toggles .toggle {
@@ -240,8 +243,7 @@ main {
   }
   .toggles {
     justify-self: start;
-    flex-direction: row;
-    flex-wrap: wrap;
+    justify-content: flex-start;
   }
 }
 /* The phone's Commands segment, and the line above the prompt box while it holds nothing. */
