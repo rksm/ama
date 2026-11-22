@@ -239,8 +239,9 @@ agents= and the page's own segments, the same type, and the same colors.
 
 ** The side panel
 
-The conversation page in the side panel (520 px) keeps every segment. Its mode
-line wraps to at most two lines, and nothing in it covers the transcript.
+The side panel was removed on 2026-11-22. A later feature replaces it: windows
+and buffers in one page, as in Emacs. The work plan below still names the
+panel.
 
 ** The phone
 

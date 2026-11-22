@@ -25,6 +25,7 @@ import { record } from "../src/server/fixtures/record.ts";
 import { agentOf } from "../src/server/records.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
+  cdp,
   isOpen,
   js,
   load,
@@ -492,63 +493,22 @@ test("the overview takes new code only after a pause in the typing, and keeps th
   );
 });
 
-test("typing in the side panel holds the page's new code back, and the panel keeps its draft and the focus", async () => {
-  await load(`${origin}/`);
-  await js(
-    `localStorage.setItem("ama-side-panel", JSON.stringify({ url: "/agents/local/plain", title: "plain", open: true, width: 500 }))`,
-  );
-  await js("location.reload()");
-  const box = `document.querySelector("iframe.side-panel")?.contentDocument?.querySelector("#dock textarea")`;
-  await until(`${box} != null`);
-  await press("C-x w s");
-  await until(
-    `document.querySelector("iframe.side-panel").contentDocument.activeElement === ${box}`,
-  );
-  // An earlier check may have changed the overview's script already.
-  const before = await codeVersion();
-  let typed = "hello";
-  await type(typed);
-  const version = changeScript("main.ts");
-  changeScript("conversation.ts");
-  let heard = false;
-  const restarted = restart()
-    .then(() => untilPageOpen("overview", true))
-    .then(() => {
-      heard = true;
-    });
-  // Typing goes on for 3 s after the page heard of the new code, longer
-  // than the pause that a reload waits for.
-  for (let after = 0; after < 12; after += heard ? 1 : 0) {
-    const char = " word"[typed.length % 5] as string;
-    await type(char);
-    typed += char;
-    await Bun.sleep(250);
-    expect(await codeVersion()).toBe(before);
-  }
-  await restarted;
-  await waitFor(async () => (await codeVersion()) === version, "the new code");
-  await until(`${box}?.value === ${JSON.stringify(typed)}`);
-  await until(
-    `document.activeElement === document.querySelector("iframe.side-panel") && document.querySelector("iframe.side-panel").contentDocument.activeElement === ${box}`,
-  );
-  await js(`localStorage.removeItem("ama-side-panel")`);
-});
-
 test("two pages of one agent keep the text that is typed in one, also while the other takes new code", async () => {
   await loadConversation(plainPage, 0);
-  // The side panel shows the same agent, so its page shares the draft.
-  await js(
-    `localStorage.setItem("ama-side-panel", JSON.stringify({ url: "/agents/local/plain", title: "plain", open: true, width: 500 }))`,
-  );
-  await js("location.reload()");
-  const frame = `document.querySelector("iframe.side-panel")`;
-  const other = `${frame}?.contentDocument?.querySelector("#dock textarea")`;
+  // A second tab shows the same agent, so its page shares the draft. The
+  // check reads that page through the window that opened it, and a popup
+  // needs a user gesture.
+  await cdp("Runtime.evaluate", {
+    expression: `window.other = window.open(${JSON.stringify(plainPage)})`,
+    userGesture: true,
+  });
+  const other = `window.other?.document.querySelector("#dock textarea")`;
   await until(`${other} != null`);
   const box = `document.querySelector("#dock textarea")`;
   await js(`${box}.focus()`);
   let typed = "hello";
   await type(typed);
-  // Only the panel's page takes new code, as the overview does not run here.
+  // Only the other tab's page takes new code: the typing holds this one back.
   const version = changeScript("conversation.ts");
   const restarted = restart();
   for (let i = 0; i < 16; i++) {
@@ -559,10 +519,10 @@ test("two pages of one agent keep the text that is typed in one, also while the 
     expect(await js<string>(`${box}.value`)).toBe(typed);
   }
   await restarted;
-  await until(`${frame}.contentWindow.codeVersion === ${version}`);
+  await until(`window.other.codeVersion === ${version}`);
   await until(`${other}?.value === ${JSON.stringify(typed)}`);
   expect(await js<string>(`${box}.value`)).toBe(typed);
-  await js(`localStorage.removeItem("ama-side-panel")`);
+  await js("window.other.close()");
 });
 
 test("the overview keeps an open palette with its typed words and its active entry across new code", async () => {

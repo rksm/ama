@@ -9,26 +9,16 @@ import { type CompletionSettings, DEFAULT_COMPLETION } from "./completion.ts";
 import type { KeyConfig, KeySection } from "./keys.ts";
 
 /**
- * Stops the page's script when the page runs inside another site's frame.
- * Another site could load a page in an invisible frame and trick Robert into
- * clicking its buttons; the framed page's requests would pass the server's
- * Origin check. Every action needs the page's script, and a sandboxed frame
- * sends `Origin: null`, which the server refuses. A frame of this
- * dashboard's own page, the side panel (side-panel.ts), runs.
+ * Stops the page's script when the page runs inside a frame. Another site
+ * could load a page in an invisible frame and trick Robert into clicking its
+ * buttons; the framed page's requests would pass the server's Origin check.
+ * Every action needs the page's script, and a sandboxed frame sends
+ * `Origin: null`, which the server refuses.
  */
 export function refuseFrame(): void {
-  if (window.top === window.self || ownTop()) return;
+  if (window.top === window.self) return;
   document.body.textContent = `This page does not run inside a frame. Open ${location.href} directly.`;
   throw new Error("the page refuses to run inside a frame");
-}
-
-/** Whether the top page is of this dashboard. Another site's throws on the read. */
-function ownTop(): boolean {
-  try {
-    return window.top?.location.origin === location.origin;
-  } catch {
-    return false;
-  }
 }
 
 /** The localStorage key of the overview's saved view, which holds the theme. */

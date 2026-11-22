@@ -118,7 +118,6 @@ import {
   switchMode,
 } from "./runner-actions.ts";
 import { unrecorded } from "./sent.ts";
-import { goTo, inSidePanel } from "./side-panel.ts";
 import {
   refuseFrame,
   savedCompletion,
@@ -145,12 +144,6 @@ const showNarrow = () =>
 narrow.addEventListener("change", showNarrow);
 showNarrow();
 showEmacsSelection(savedEmacsSelection());
-// In the side panel, the back link leaves as the back command does.
-document.getElementById("back")?.addEventListener("click", (e) => {
-  if (!inSidePanel || !(e.currentTarget instanceof HTMLAnchorElement)) return;
-  e.preventDefault();
-  goTo(e.currentTarget.href);
-});
 
 const [section, ...names] = location.pathname
   .split("/")
@@ -1753,17 +1746,9 @@ function renderPanel(): void {
   document.body.toggleAttribute("data-rewind", canRewind());
   if (status !== null && focusPanel) {
     focusPanel = false;
-    // In the side panel only while it has the focus: else the prompt box
-    // would take the keys from the page around the panel.
-    if (!inSidePanel || document.hasFocus()) agentPanel.focus();
+    agentPanel.focus();
   }
 }
-
-// The side panel takes the focus later: its prompt box gets it, as at a load.
-window.addEventListener("focus", () => {
-  if (inSidePanel && document.activeElement === document.body)
-    agentPanel.focus();
-});
 
 /**
  * Takes away the sent prompts that entries from the live stream record.
@@ -2868,7 +2853,7 @@ function closeAgent(mode: CloseMode): void {
 function leaveWhenClosed(): void {
   if (!closeTaken || !gone) return;
   const workspace = `${machine}:${agentMessage?.agent?.record.workspaceId ?? ""}`;
-  goTo(`/#${new URLSearchParams({ workspace })}`, true);
+  location.replace(`/#${new URLSearchParams({ workspace })}`);
 }
 
 /** The texts of the loaded prompts and replies, oldest first. */
@@ -3027,8 +3012,8 @@ const RUN: Run<typeof CONVERSATION> = {
     if (document.activeElement instanceof HTMLElement)
       document.activeElement.blur();
   },
-  back: () => goTo(byId<HTMLAnchorElement>("back").href),
-  "recently-closed": () => goTo("/closed"),
+  back: () => location.assign(byId<HTMLAnchorElement>("back").href),
+  "recently-closed": () => location.assign("/closed"),
   // Opening the list loads it again. An open list keeps all keys, so this
   // runs only while it is closed.
   subagents: () => {

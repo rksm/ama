@@ -170,27 +170,6 @@ export const EVERYWHERE = {
       keys: ["C-x k"],
     },
     {
-      name: "side-panel",
-      label:
-        "Open the side panel and focus it, or close it when it has the focus",
-      keys: ["C-x w s"],
-    },
-    {
-      name: "side-panel-agent",
-      label: "Pick the agent that the side panel shows, from all agents",
-      keys: ["C-x w a"],
-    },
-    {
-      name: "focus-side-panel",
-      label: "Focus the side panel, and open it when it is closed",
-      keys: ["s-f"],
-    },
-    {
-      name: "focus-main-window",
-      label: "Focus the main window, and keep the side panel open",
-      keys: ["s-b"],
-    },
-    {
       name: "rename-tab",
       label: "Name the browser tab, or empty: the page's own title",
       keys: [],

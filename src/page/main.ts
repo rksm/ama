@@ -117,7 +117,6 @@ import {
   resumeAfterRestart,
   switchMode,
 } from "./runner-actions.ts";
-import { showInSidePanel } from "./side-panel.ts";
 import {
   type Column,
   DEFAULT_COLUMN,
@@ -2637,16 +2636,6 @@ function paletteEntries(): PaletteEntry[] {
   if (silenced) entries.push({ label: "Unsilence all", run: unsilenceAll });
   if (metaRepo) {
     entries.push({ label: "Start meta agent", run: startMetaAgent });
-  }
-  // The selected agent for the side panel (side-panel.ts), whose
-  // side-panel-agent lists all agents.
-  const selected = selectedAgent();
-  if (selected) {
-    const title = `${selected.workspaceLabel} · ${selected.agent.record.name || selected.agent.record.id}`;
-    entries.push({
-      label: `Show in the side panel: ${title}`,
-      run: () => showInSidePanel(conversationUrl(selected), title),
-    });
   }
   entries.push(
     {

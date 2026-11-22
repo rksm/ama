@@ -51,7 +51,7 @@ live: install
 # Press the pages' keys in headless Chrome, against fake agents as real units
 # (test/fake-session.ts), each file in a session and folders of its own. It runs
 # every check in test/keys*.ts, or with ARGS what bun test picks from them. Name
-# the file, as in `just keys ./test/keys.ts -t "side panel"`: with only -t, bun
+# the file, as in `just keys ./test/keys.ts -t "narrows"`: with only -t, bun
 # test searches the unit tests instead. Like smoke, it runs without any HERDR_*
 # variable.
 [positional-arguments]

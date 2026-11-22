@@ -224,7 +224,7 @@ main {
   color: var(--text);
 }
 
-/* Narrower than the frame, as in the side panel, the mode line takes two lines and the head of an entry its own line. */
+/* Narrower than the frame, as on a phone, the mode line takes two lines and the head of an entry its own line. */
 .narrow .mode-line > .zone {
   flex-basis: 100%;
 }
