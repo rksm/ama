@@ -56,10 +56,10 @@
   /* The bar of the selected item (see keyboard.ts). */
   --selected-bar: var(--focus);
   /* The three families. Iosevka sets the chrome and everything code-like,
-     Plex Sans prose, names, and headings, and Aile the text editors
-     (agent-panel.ts). */
+     Ama Sans (IBM Plex Sans, renamed: fonts/README.org) prose, names, and
+     headings, and Aile the text editors (agent-panel.ts). */
   --mono: "Iosevka", ui-monospace, monospace;
-  --prose: "IBM Plex Sans", system-ui, sans-serif;
+  --prose: "Ama Sans", system-ui, sans-serif;
   --editor: "Iosevka Aile", system-ui, sans-serif;
 }
 :root[data-theme="light"] {
@@ -105,32 +105,32 @@
   font-weight: 600;
   font-style: normal;
 }
-/* Plex Sans grows to Aile's x-height, 0.52 of the font size, from its own
+/* Ama Sans grows to Aile's x-height, 0.52 of the font size, from its own
    0.516, so that prose reads at the size of the text that the editors show. */
 @font-face {
-  font-family: "IBM Plex Sans";
-  src: url("./fonts/plex-sans-400.woff2") format("woff2");
+  font-family: "Ama Sans";
+  src: url("./fonts/ama-sans-400.woff2") format("woff2");
   font-weight: 400;
   font-style: normal;
   size-adjust: 100.8%;
 }
 @font-face {
-  font-family: "IBM Plex Sans";
-  src: url("./fonts/plex-sans-400-italic.woff2") format("woff2");
+  font-family: "Ama Sans";
+  src: url("./fonts/ama-sans-400-italic.woff2") format("woff2");
   font-weight: 400;
   font-style: italic;
   size-adjust: 100.8%;
 }
 @font-face {
-  font-family: "IBM Plex Sans";
-  src: url("./fonts/plex-sans-500.woff2") format("woff2");
+  font-family: "Ama Sans";
+  src: url("./fonts/ama-sans-500.woff2") format("woff2");
   font-weight: 500;
   font-style: normal;
   size-adjust: 100.8%;
 }
 @font-face {
-  font-family: "IBM Plex Sans";
-  src: url("./fonts/plex-sans-600.woff2") format("woff2");
+  font-family: "Ama Sans";
+  src: url("./fonts/ama-sans-600.woff2") format("woff2");
   font-weight: 600;
   font-style: normal;
   size-adjust: 100.8%;
@@ -181,7 +181,7 @@ code {
   padding: 0 0.3ch;
   border-radius: 2px;
 }
-/* Iosevka's ascent and descent differ from Plex Sans's, so inline code with
+/* Iosevka's ascent and descent differ from Ama Sans's, so inline code with
    the line's height would make a line of prose taller. */
 :not(pre) > code {
   line-height: 1;
@@ -283,7 +283,7 @@ kbd {
   color: var(--ml-dim);
   border-color: var(--ml-sep);
 }
-/* The name in a mode line, such as the agent's, in Plex Sans semibold. */
+/* The name in a mode line, such as the agent's, in Ama Sans semibold. */
 .mode-line .title {
   font: 600 15px / 1 var(--prose);
 }

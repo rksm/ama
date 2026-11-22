@@ -611,7 +611,7 @@ pre.output.error {
   }
 }
 /* The text column: 80ch of Iosevka 14, which holds about 68 characters of
-   Plex Sans 16. Prose, code blocks, and tables share it. */
+   Ama Sans 16. Prose, code blocks, and tables share it. */
 .summary,
 .prompt > .markdown,
 .reply > .markdown {
@@ -632,7 +632,7 @@ pre.output.error {
 .markdown :is(ul, ol) {
   padding-left: 2.5ch;
 }
-/* Headings are Plex Sans semibold: the size alone shows the level. A
+/* Headings are Ama Sans semibold: the size alone shows the level. A
    heading gets a line of space above it and none below. */
 .markdown :is(h1, h2, h3, h4) {
   font-family: var(--prose);
