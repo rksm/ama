@@ -1,4 +1,8 @@
+Iosevka and Iosevka Aile, the files `iosevka-*`:
 Copyright (c) 2015-2026, Renzhi Li (aka. Belleve Invis, belleve@typeof.net)
+
+IBM Plex Sans, the files `plex-sans-*`:
+Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 

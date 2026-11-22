@@ -1,50 +1,58 @@
 #+title: The pages' fonts
 
-Iosevka sets the chrome, code, and tables, Iosevka Aile sets prose, and
-Iosevka Etoile sets names and headings (=docs/ui-redesign.org=). The pages
-load only files from their own server, so the fonts ship with the app.
-=style.css= declares them. Bun inlines files this small into the stylesheet
-as =data:= URLs, so the pages' CSP allows =data:= fonts.
+Iosevka sets the chrome, code, and tables, IBM Plex Sans sets prose, names,
+and headings, and Iosevka Aile sets the text in the prompt box and the block
+editor (=docs/ui-redesign.org=). The pages load only files from their own
+server, so the fonts ship with the app. =style.css= declares them. Bun
+inlines files this small into the stylesheet as =data:= URLs, so the pages'
+CSP allows =data:= fonts.
 
-The files are cut from =iosevka-bin= 34.3.0 of nixpkgs and its variants Aile
-and Etoile, the release builds of [[https://github.com/be5invis/Iosevka][Iosevka]]
-by Renzhi Li. They are under the SIL Open Font License 1.1, which
-=LICENSE.md= holds, copied from the tag =v34.3.0=.
+The editors draw a styled copy of their text over the textarea. Aile's letters
+keep their widths in every weight and in italic, so bold, italic, and headings
+in the copy stay in line with the text that Robert types. Plex Sans's letters
+do not, so the editors keep Aile.
+
+Iosevka and Aile are cut from =iosevka-bin= 34.3.0 of nixpkgs and its
+variant Aile, the release builds of [[https://github.com/be5invis/Iosevka][Iosevka]]
+by Renzhi Li. Plex Sans is cut from =ibm-plex= 1.1.0 of nixpkgs,
+[[https://github.com/IBM/plex][IBM Plex]] by IBM Corp. Both are under the SIL
+Open Font License 1.1. =LICENSE.md= holds it, with both copyright lines.
 
 Each file holds one weight and style, cut down to Latin, punctuation, arrows,
 box drawing, geometric shapes, and a few signs such as ✓, ⋯, and ✕. Iosevka has
 no ✎, so the browser takes it from a system font. The pages use these faces:
 
-| Family         | Weights            | Italic |
-|----------------+--------------------+--------|
-| Iosevka        | 400, 500, 600      | no     |
-| Iosevka Aile   | 400, 500, 600      | 400    |
-| Iosevka Etoile | 400, 600, 700      | no     |
+| Family        | Weights       | Italic |
+|---------------+---------------+--------|
+| Iosevka       | 400, 500, 600 | no     |
+| Iosevka Aile  | 400, 600      | 400    |
+| IBM Plex Sans | 400, 500, 600 | 400    |
 
-To cut them again, from a newer =iosevka-bin=, run this from the repo's root
-and update the version above:
+To cut them again, from a newer =iosevka-bin= or =ibm-plex=, run this from the
+repo's root and update the versions above:
 
 #+begin_src sh
 cd src/page/fonts || exit 1
 unicodes='U+0020-007E,U+00A0-017F,U+0192,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2190-21FF,U+2212,U+2260,U+2264-2265,U+22EF,U+2500-257F,U+25A0-25FF,U+2713,U+270E,U+2715'
-# Each line: file, variant (- for Iosevka itself), weight file, font number in the TTC (0 upright, the last italic).
-while read -r file variant weight number; do
-  variant=${variant//-/}
+python='(builtins.getFlake "nixpkgs").legacyPackages.x86_64-linux.python3.withPackages (p: [ p.fonttools p.brotli ])'
+# Each line: file, nixpkgs package, font file under share/fonts, and the font
+# number in a TTC (0 upright, the last italic).
+while read -r file package font number; do
   store=$(nix build --impure --no-link --print-out-paths --expr \
-    "((builtins.getFlake \"nixpkgs\").legacyPackages.x86_64-linux.iosevka-bin.override { variant = \"$variant\"; })")
-  nix shell --impure --expr "(builtins.getFlake \"nixpkgs\").legacyPackages.x86_64-linux.python3.withPackages (p: [ p.fonttools p.brotli ])" -c \
-    pyftsubset "$store/share/fonts/truetype/Iosevka$variant-$weight.ttc" --font-number="$number" \
-    --unicodes="$unicodes" --flavor=woff2 --no-hinting --desubroutinize --output-file="$file"
+    "(builtins.getFlake \"nixpkgs\").legacyPackages.x86_64-linux.$package")
+  nix shell --impure --expr "$python" -c \
+    pyftsubset "$store/share/fonts/$font" --font-number="$number" \
+    --unicodes="$unicodes" --flavor=woff2 --no-hinting --desubroutinize --output-file="$file" || exit 1
 done <<'LIST'
-iosevka-400.woff2 - Regular 0
-iosevka-500.woff2 - Medium 0
-iosevka-600.woff2 - SemiBold 0
-iosevka-aile-400.woff2 Aile Regular 0
-iosevka-aile-400-italic.woff2 Aile Regular 2
-iosevka-aile-500.woff2 Aile Medium 0
-iosevka-aile-600.woff2 Aile SemiBold 0
-iosevka-etoile-400.woff2 Etoile Regular 0
-iosevka-etoile-600.woff2 Etoile SemiBold 0
-iosevka-etoile-700.woff2 Etoile Bold 0
+iosevka-400.woff2 iosevka-bin truetype/Iosevka-Regular.ttc 0
+iosevka-500.woff2 iosevka-bin truetype/Iosevka-Medium.ttc 0
+iosevka-600.woff2 iosevka-bin truetype/Iosevka-SemiBold.ttc 0
+iosevka-aile-400.woff2 iosevka-bin.override{variant="Aile";} truetype/IosevkaAile-Regular.ttc 0
+iosevka-aile-400-italic.woff2 iosevka-bin.override{variant="Aile";} truetype/IosevkaAile-Regular.ttc 2
+iosevka-aile-600.woff2 iosevka-bin.override{variant="Aile";} truetype/IosevkaAile-SemiBold.ttc 0
+plex-sans-400.woff2 ibm-plex truetype/IBMPlexSans-Regular.ttf 0
+plex-sans-400-italic.woff2 ibm-plex truetype/IBMPlexSans-Italic.ttf 0
+plex-sans-500.woff2 ibm-plex truetype/IBMPlexSans-Medium.ttf 0
+plex-sans-600.woff2 ibm-plex truetype/IBMPlexSans-SemiBold.ttf 0
 LIST
 #+end_src

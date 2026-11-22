@@ -12,8 +12,9 @@ it names, and the filter is a row of chips that you can type, tap, or remove.
 #+end_quote
 
 The look comes from the mockup "13 Mixed pitch": the page reads like Emacs with
-=mixed-pitch-mode= on. Iosevka sets the chrome, code, and tables, Iosevka Aile
-sets prose, and Iosevka Etoile sets names and headings.
+=mixed-pitch-mode= on. Iosevka sets the chrome, code, and tables, and IBM
+Plex Sans sets prose, names, and headings. The prompt box and the block
+editor stay in Iosevka Aile.
 
 Everything that works today keeps working: every command, every key, and every
 control that the mouse reaches today. A control may move into a menu, but the
@@ -37,28 +38,33 @@ real pages, with their real data.
 
 ** Fonts
 
-- Iosevka, Iosevka Aile, and Iosevka Etoile ship with the app as woff2 files
+- Iosevka, Iosevka Aile, and IBM Plex Sans ship with the app as woff2 files
   in =src/page/fonts/=, cut down to Latin, punctuation, arrows, and box
   drawing, with the OFL license next to them. The pages load only files from
   their own server, so the fonts must be bundled.
 - A note in =src/page/fonts/= says where the files come from and the command
   that cut them, so that a later version can be cut the same way.
 - Only the weights and styles that the pages use. About 300 to 700 KB in all.
+- Robert compared five prose faces with Aile on the branch =ui-fonts= and
+  picked Plex Sans, also for names and headings. The editors keep Aile: they
+  draw a styled copy of the text over the textarea, and only a face whose
+  letters keep their widths in bold and italic keeps that copy in line.
 
 ** Type
 
-| Family         | Role                                                                      | Size and line height                       |
-|----------------+---------------------------------------------------------------------------+--------------------------------------------|
-| Iosevka        | Chrome: mode lines, chips, menus, keys, the echo area                     | 14/21; meta lines and keys 13; phone 15    |
-| Iosevka        | The gutter, times, IDs, paths, models, tool runs, code, inline code, tables | 14/21                                    |
-| Iosevka Aile   | Prose: prompts, replies, the summary, the question, the prompt box        | 16/25; phone 16/24                         |
-| Iosevka Aile   | The overview's work and next step                                         | 15/22; phone 16/24                         |
-| Iosevka Etoile | Names: workspace headings, the agent's name in the mode line              | 16 semibold; 15 bold                       |
-| Iosevka Etoile | Headings in replies                                                       | =#= 21, =##= 18 semibold, =###= 16 semibold |
+| Family        | Role                                                                        | Size and line height                     |
+|---------------+-----------------------------------------------------------------------------+------------------------------------------|
+| Iosevka       | Chrome: mode lines, chips, menus, keys, the echo area                       | 14/21; meta lines and keys 13; phone 15  |
+| Iosevka       | The gutter, times, IDs, paths, models, tool runs, code, inline code, tables | 14/21                                    |
+| IBM Plex Sans | Prose: prompts, replies, the summary, the question, its answer field        | 16/25; phone 16/24                       |
+| IBM Plex Sans | The overview's work and next step                                           | 15/22; phone 16/24                       |
+| IBM Plex Sans | Names: workspace headings, the agent's name in the mode line                | 16 and 15 semibold                       |
+| IBM Plex Sans | Headings in replies                                                         | =#= 21, =##= 18, =###= 16, all semibold  |
+| Iosevka Aile  | The prompt box and the block editor                                         | 16/25; touch screen 16/24                |
 
 - The conversation's text column is =80ch= of Iosevka 14, which is 560 px or
-  about 68 characters of Aile 16. Prose, code blocks, and tables share it.
-- A prompt keeps the mark of today: a rule above the turn, in Aile Medium
+  about 68 characters of Plex Sans 16. Prose, code blocks, and tables share it.
+- A prompt keeps the mark of today: a rule above the turn, in Plex Sans Medium
   (500). The gutter names who speaks, as =12:34 claude=.
 - No other family is left. Monospace for code-like things, proportional for
   prose.
@@ -170,12 +176,12 @@ The line under the mode line holds the filter and the page's commands.
 *** Workspace headings and rows
 
 - A workspace heading is a small mode line: the fold mark and the name in
-  Etoile, the machine, the counts by status, the workspace's labels, the last
+  Plex Sans semibold, the machine, the counts by status, the workspace's labels, the last
   activity, =+ agent=, and =silence=. Its buttons are always visible.
 - A row keeps today's columns and facts, set as in the mockup: the status in
   its color with the harness state and =unread= under it; the name, its
-  labels as =:ama:=, and its ID; the work in Aile with the model and folder
-  under it; the next step in Aile with "summarized 13:18, outdated" under it;
+  labels as =:ama:=, and its ID; the work in Plex Sans with the model and folder
+  under it; the next step in Plex Sans with "summarized 13:18, outdated" under it;
   the time and its age.
 - Each row gets a =⋯= button with its actions: Prompt, Set status, Silence,
   Mark unread, Close. It shows at the selected row and under the pointer on
@@ -190,7 +196,7 @@ The line under the mode line holds the filter and the page's commands.
 
 *** Mode line
 
-- =◀ All agents=, then =all-my-agents / scroll fix ▾= with the name in Etoile.
+- =◀ All agents=, then =all-my-agents / scroll fix ▾= with the name in Plex Sans semibold.
   Its menu holds the details: workspace, tab, ID, machine, the folder with
   copy, the labels (=l=), and copy the IDs (=w p=, =w s=).
 - =Done ▾= with the harness state and unread after it, as =Done idle,
@@ -205,14 +211,14 @@ The line under the mode line holds the filter and the page's commands.
 
 *** Header line
 
-Under the mode line: the summary (the work in Aile semibold, the next step in
-Aile) with "summary 13:18" in the gutter, and the toggles =Show context t c=
-and =Expand all S-TAB= (or Collapse all) at the right.
+Under the mode line: the summary (the work in Plex Sans semibold, the next
+step in Plex Sans) with "summary 13:18" in the gutter, and the toggles =Show
+context t c= and =Expand all S-TAB= (or Collapse all) at the right.
 
 *** Transcript and prompt box
 
-As in the mockup: the gutter with time and speaker in Iosevka, prose in Aile,
-headings in Etoile, code and tables in Iosevka in the 560 px column. The
+As in the mockup: the gutter with time and speaker in Iosevka, prose in Plex Sans,
+headings in Plex Sans semibold, code and tables in Iosevka in the 560 px column. The
 prompt box in Aile 16/25, with the line of key hints under it and =Commands
 M-x= and =Keys ?= at its right.
 

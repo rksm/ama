@@ -626,7 +626,7 @@ export function createTextEditor(options: {
   let drawLayers = () => {};
   OverType.setTheme(PAGE_THEME);
   const [editor] = new OverType(options.parent, {
-    fontFamily: "var(--prose)",
+    fontFamily: "var(--editor)",
     fontSize: `${fontSize}px`,
     lineHeight: LINE_HEIGHT,
     padding: options.padding ?? `${padding}px ${padding + 2}px`,
