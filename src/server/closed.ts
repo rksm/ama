@@ -10,7 +10,7 @@
 // the dashboard knew about it. records.ts feeds it from the watch and from
 // `ama agent closed` at each connect. Forget deletes the agent's folder.
 
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { Server } from "bun";
 import {
   CONFIG_VARIABLES,
@@ -377,9 +377,28 @@ export async function resumeClosed(
   if (!machine) return errorResponse(502, "the machine has no client");
   // ama agent start waits for direnv and the harness.
   server.timeout(req, 0);
-  return entry.record.runner
-    ? reopenRunner("resume", entry.record, target, machine, store, save)
-    : continueClosed(entry, target, machine, store, reader);
+  if (!entry.record.runner) {
+    return continueClosed(entry, target, machine, store, reader);
+  }
+  // A record can name a workspace whose file is gone, as those of Herdr's
+  // closed agents do. Then the agent resumes in a new workspace of the old
+  // name. A create with the ID of a workspace that exists changes nothing.
+  const { workspaceId, cwd } = entry.record;
+  if (cwd) {
+    try {
+      await machine.run(
+        ["workspace", "create", "--json"],
+        JSON.stringify({
+          id: workspaceId,
+          name: entry.workspaceLabel ?? basename(cwd),
+          folder: cwd,
+        }),
+      );
+    } catch (err) {
+      return errorResponse(502, errorMessage(err));
+    }
+  }
+  return reopenRunner("resume", entry.record, target, machine, store, save);
 }
 
 /**

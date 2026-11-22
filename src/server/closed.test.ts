@@ -880,12 +880,14 @@ test("a runner's closed agent resumes under its ID, shows its log, and forget de
     record: closedRunner(NOW - 3_000, "request", "a3"),
   });
   const runs: string[][] = [];
+  const creates: unknown[] = [];
   let fails: string | null = null;
   const client: MachineClient = {
     call: async () => ({ ok: true }),
-    async run(args) {
+    async run(args, stdin) {
       runs.push(args);
       if (fails) throw new Error(fails);
+      if (args[0] === "workspace") creates.push(JSON.parse(String(stdin)));
       if (args[1] === "log") return "the log\n";
       return args[1] === "resume" ? JSON.stringify(record({ seq: 5 })) : "";
     },
@@ -935,10 +937,13 @@ test("a runner's closed agent resumes under its ID, shows its log, and forget de
     pane: "a1",
     conversation: "/agents/storm/a1",
   });
+  // A workspace that is gone comes back under its ID, with the old name.
   expect(runs).toEqual([
     ["agent", "log", "a1"],
+    ["workspace", "create", "--json"],
     ["agent", "resume", "a1"],
   ]);
+  expect(creates).toEqual([{ id: "w1", name: "demo", folder: "/work" }]);
   // The open agent leaves the closed list.
   expect((await get(`/api/closed/${runner.id}`)).status).toBe(404);
 

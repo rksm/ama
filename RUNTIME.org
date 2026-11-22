@@ -807,7 +807,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 
 This project began from the branch ~runtime~ of ~herdr-dashboard~, at that branch's commit 36439c4, with its whole history. ~herdr-dashboard~ stays Robert's dashboard for Herdr and keeps getting features. Until 2026-11-19, Robert took some of them over by cherry-pick. The last commit of ~herdr-dashboard~'s ~main~ that this project took or left out on purpose is fda2d8a. The cherry-picks ended then (=LIVE.org=, L0.1), so a later feature of ~herdr-dashboard~ gets ported by hand, into this project's own code.
 
-* Steps [65/79]
+* Steps [66/79]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -1524,23 +1524,23 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 - [ ] ~ama agent prune~ deletes the folders of agents that closed long ago, with their prompt files.
 - [ ] The dashboard runs it once a day per machine.
 
-** Phase 9: the Herdr leftovers [0/5]
+** Phase 9: the Herdr leftovers [1/5]
 
 The dashboard took over Herdr's data model and put the runners' records into it. Since the move of 2026-11-22 (S7.12), no agent comes from Herdr, so the model keeps only what a record says. Robert decided this on 2026-11-22, and an agent that he named oversees the steps. They run in order. S9.5 can run at any time.
 
-*** DOING S9.1 The tab becomes the name, and the dead code goes [0/2]
+*** DONE S9.1 The tab becomes the name, and the dead code goes [2/2]
 - Needs: S7.12
 - Who: Claude (meta agent e1ff0222fd72), 2026-11-22
-- Result:
-- [ ] The view, the pages, and the CLI read the agent's name from its record. The snapshot has no tabs, and an agent has no tab ID. The JSON keeps its names until S9.4.
-- [ ] The code that only an open agent without a record ran goes: the keys by session and by pane, the move of a pane's labels, Herdr's closes, the sub-agent tabs, the context from the transcript, and the copy of Herdr's fields.
+- Result: ccb2c31. The overview shows an agent's name once. The JSON's ~tabLabel~ holds the name until S9.4. The store's tests of Herdr's behavior went, and the others make a sub-agent by its parent. ~just test~, ~just dashboard-units~, ~just smoke~, and ~just keys~ passed after the apply.
+- [X] The view, the pages, and the CLI read the agent's name from its record. The snapshot has no tabs, and an agent has no tab ID. The JSON keeps its names until S9.4.
+- [X] The code that only an open agent without a record ran goes: the keys by session and by pane, the move of a pane's labels, Herdr's closes, the sub-agent tabs, the context from the transcript, and the copy of Herdr's fields.
 
-*** TODO S9.2 The old closed entries become closed records [0/4]
+*** DOING S9.2 The old closed entries become closed records [0/4]
 - Needs: S9.1
-- Who:
+- Who: Claude (meta agent e1ff0222fd72), 2026-11-22
 - Result:
 - [ ] A one-time conversion writes a closed record on its machine for each closed agent from before the move that has a conversation. The record keeps the closed time, the last activity, the name, the summary, the status, and the labels. A record that exists wins, and of several entries with one conversation the newest stays. A rehearsal on copies comes first, and the supervisor checks it.
-- [ ] Resume of such an agent still finds the first workspace of its old name, or makes a new one.
+- [ ] Resume of such an agent still finds the first workspace of its old name, or makes a new one. The conversion names the first workspace of the old name that the machine has, or a new ID without a file. Resume makes a workspace that is gone, under its ID and with its old name.
 - [ ] The closed list, the store, and the view drop the branches for agents without a record, and a record's fields are required.
 - [ ] =src/import-herdr/= and the conversion go.
 
