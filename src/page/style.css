@@ -1739,27 +1739,28 @@ tr.compact .line .dot {
 .tool:hover {
   background: var(--sel);
 }
-/* Without the table's overflow, its column names stick to the window. */
-#agents {
+/* The overview's table and the closed page's share their columns' widths
+   and alignment. Without the table's overflow, its column names stick to the
+   window. */
+:is(#agents, #closed) {
   overflow: visible;
   border: 0;
   border-radius: 0;
 }
-#agents th {
+:is(#agents, #closed) th {
   top: var(--top-height, 0px);
   padding: 4px 1ch;
 }
-#agents td {
+:is(#agents, #closed) td {
   padding: 8px 1ch;
 }
-#agents :is(th, td):first-child {
+:is(#agents, #closed) :is(th, td):first-child {
   padding-left: 2ch;
 }
-#agents :is(th, td):last-child {
+:is(#agents, #closed) :is(th, td):last-child {
   padding-right: 2ch;
 }
-#agents th.when,
-#agents td.when {
+:is(#agents, #closed) :is(th, td).when {
   text-align: right;
 }
 /* The lines under a cell's first line: the harness's state, the agent's ID,
@@ -1792,7 +1793,7 @@ tr.compact .line .dot {
 /* Wide enough for a name of about 14 characters and a label, such as
    "storm upgrade :urgent:". The minimum keeps the table from taking the room
    for the work and the next step, whose prose wraps. */
-#agents td.pane {
+:is(#agents, #closed) td.pane {
   width: 27ch;
   min-width: 27ch;
 }
@@ -1912,7 +1913,7 @@ tr.group .error {
   .heading .when {
     display: none;
   }
-  .top + main #agents tr.agent td {
+  .top + main :is(#agents, #closed) tr.agent td {
     padding: 3px 12px;
   }
   /* The ⋯ button sits at the card's top right. */

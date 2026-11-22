@@ -133,6 +133,11 @@ async function load(older: boolean): Promise<void> {
 // ---------------------------------------------------------------------------
 // Rendering
 
+/** Escapes a text, such as a folder or a close reason that names one, so that its paths break only after a slash. */
+function breakPaths(text: string): string {
+  return esc(text).replaceAll("/", "/<wbr>");
+}
+
 function rowHtml(e: ClosedAgentJson, now: number): string {
   const closedAt = Date.parse(e.closedAt);
   const time = new Date(closedAt).toLocaleTimeString("en-GB", {
@@ -141,17 +146,17 @@ function rowHtml(e: ClosedAgentJson, now: number): string {
   });
   const how =
     e.reason !== null
-      ? `<span class="tag" title="Why its runner closed it.">${esc(e.reason)}</span>`
+      ? `<span class="detail" title="Why its runner closed it.">${breakPaths(e.reason)}</span>`
       : e.closedBy === "dashboard"
-        ? `<span class="tag" title="The dashboard's Close action closed it.">dashboard</span>`
-        : `<span class="tag" title="It closed in Herdr, or its program ended.">herdr</span>`;
+        ? `<span class="detail" title="The dashboard's Close action closed it.">dashboard</span>`
+        : `<span class="detail" title="It closed in Herdr, or its program ended.">herdr</span>`;
   const agent = [
     esc(e.agent ?? "—"),
     e.name ? `<span class="detail">${esc(e.name)}</span>` : "",
     e.session
       ? `<span class="detail" title="${esc(`Session ${e.session.kind === "path" ? "file" : "ID"}: ${e.session.value}`)}">session ${esc(shortSession(e.session))}</span>`
       : "",
-    e.cwd ? `<span class="detail">${esc(e.cwd)}</span>` : "",
+    e.cwd ? `<span class="detail">${breakPaths(e.cwd)}</span>` : "",
     // Under the working directory, as on the overview.
     e.labels.length
       ? `<span class="detail">${e.labels.map((l) => labelChip(l)).join(" ")}</span>`
@@ -191,12 +196,12 @@ function rowHtml(e: ClosedAgentJson, now: number): string {
           : ""
       }`;
   return `<tr class="agent" data-key="${esc(e.id)}">
-    <td data-label="Closed" class="when">${time} ${how}<br><span class="age">${age(closedAt, now)}</span></td>
+    <td data-label="Closed" class="closed">${time}<br><span class="age">${age(closedAt, now)}</span>${how}</td>
     <td data-label="Workspace">${esc(e.workspaceLabel ?? "—")}<span class="tag">${esc(e.machine)}</span><span class="detail">tab ${esc(e.tabLabel)}</span></td>
-    <td data-label="Agent">${agent}</td>
+    <td data-label="Agent" class="pane">${agent}</td>
     <td data-label="What it worked on" class="work">${work}</td>
-    <td data-label="Last activity" class="when">${last}</td>
     <td data-label="State and next step" class="note">${note}</td>
+    <td data-label="Last activity" class="when">${last}</td>
     <td data-label="Actions" class="actions">${reopen} ${iconButton("close", "Forget this agent", `data-act="forget" ${id}`)}</td>
   </tr>`;
 }

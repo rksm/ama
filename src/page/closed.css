@@ -2,12 +2,36 @@
    The import puts it first, so the rules here win over it. */
 @import "./style.css";
 
-/* The list keeps a margin under the chrome, unlike the overview's table. */
+/* The table spans the width, as the overview's does. */
 .top + main {
-  padding: 12px 2ch 48px;
+  padding-top: 12px;
+}
+.top + main .sub {
+  margin-inline: 2ch;
 }
 .mode-line h1 {
   margin: 0;
+}
+
+/* The column names stick only on the overview, which keeps them under its chrome (main.ts). */
+#closed th {
+  position: static;
+}
+/* When and how an agent closed: a close reason wraps under the time. */
+#closed td.closed {
+  width: 24ch;
+  min-width: 16ch;
+}
+#closed td.actions {
+  width: 1%;
+  white-space: nowrap;
+}
+/* Where the agents are cards, each cell takes the card's width. */
+@media (max-width: 1050px) {
+  #closed :is(td.closed, td.pane) {
+    width: auto;
+    min-width: 0;
+  }
 }
 
 /* A day's header row. */
