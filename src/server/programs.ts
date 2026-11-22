@@ -29,9 +29,10 @@ import {
 import { CODEX_COMMANDS } from "../runner/codex.ts";
 import type { ProfileConfig } from "../runner/profiles.ts";
 import type { Harness } from "../runner/record.ts";
+import { errorMessage } from "../shared/errors.ts";
 import { findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
-import { errorMessage, type Target } from "./machine.ts";
+import type { Target } from "./machine.ts";
 import type { RecordView } from "./records.ts";
 import { currentProfile } from "./start.ts";
 import type { Store } from "./state.ts";

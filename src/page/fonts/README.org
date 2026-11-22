@@ -1,0 +1,92 @@
+#+title: The pages' fonts
+
+Iosevka sets the chrome, code, tables, and the text of every field and
+editor, and Ama Sans sets prose, names, and headings
+(=docs/ui-redesign.org=). The pages load only files from their own
+server, so the fonts ship with the app. =style.css= declares them. Bun
+inlines files this small into the stylesheet as =data:= URLs, so the pages'
+CSP allows =data:= fonts.
+
+The editors draw a styled copy of their text over the textarea. Iosevka's
+letters keep their widths in every weight, and the browser slants them for
+italic, so bold, italic, and headings in the copy stay in line with the text
+that Robert types. In a field, a block cursor is as wide as the letter under
+it, also over the placeholder of an empty field.
+
+Iosevka is cut from =iosevka-bin= 34.3.0 of nixpkgs, the release build of
+[[https://github.com/be5invis/Iosevka][Iosevka]] by Renzhi Li. Ama Sans is a subset of IBM Plex Sans, cut from =ibm-plex=
+1.1.0 of nixpkgs, [[https://github.com/IBM/plex][IBM Plex]] by IBM Corp. Both
+are under the SIL Open Font License 1.1. =LICENSE.md= holds it, with both
+copyright lines.
+
+IBM reserves the name "Plex" under the OFL, and the OFL counts a subset as a
+modified version, which may not use a reserved name. So the cut names the
+subset of Plex Sans Ama Sans in its family, style, full, unique, and
+PostScript names, leaves out IBM's trademark line, and keeps its copyright
+and license records. The pages call it Ama Sans too.
+
+Each file holds one weight and style, cut down to Latin, punctuation, arrows,
+box drawing, geometric shapes, and a few signs such as ✓, ⋯, and ✕. Iosevka has
+no ✎, so the browser takes it from a system font. The pages use these faces:
+
+| Family        | Weights       | Italic |
+|---------------+---------------+--------|
+| Iosevka       | 400, 500, 600 | no     |
+| Ama Sans      | 400, 500, 600 | 400    |
+
+To cut them again, from a newer =iosevka-bin= or =ibm-plex=, run this from the
+repo's root and update the versions above:
+
+#+begin_src sh
+cd src/page/fonts || exit 1
+unicodes='U+0020-007E,U+00A0-017F,U+0192,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2190-21FF,U+2212,U+2260,U+2264-2265,U+22EF,U+2500-257F,U+25A0-25FF,U+2713,U+270E,U+2715'
+python='(builtins.getFlake "nixpkgs").legacyPackages.x86_64-linux.python3.withPackages (p: [ p.fonttools p.brotli ])'
+# Gives a cut of IBM Plex Sans the names of Ama Sans, and fails if a name
+# still holds "Plex". It keeps the copyright and the license (IDs 0, 13, 14).
+rename='
+import sys
+from fontTools.ttLib import TTFont
+file, style = sys.argv[1:]
+font = TTFont(file, recalcTimestamp=False)
+name = font["name"]
+ribbi = style in ("Regular", "Italic")
+postscript = "AmaSans-" + style
+names = {
+    1: "Ama Sans" if ribbi else "Ama Sans " + style,
+    2: style if ribbi else "Regular",
+    3: name.getDebugName(5) + ";" + postscript,
+    4: "Ama Sans " + style,
+    6: postscript,
+}
+if not ribbi:
+    names.update({16: "Ama Sans", 17: style})
+for record in list(name.names):
+    if record.nameID in names:
+        name.removeNames(nameID=record.nameID)
+for nameID, text in names.items():
+    name.setName(text, nameID, 3, 1, 0x409)
+if any("Plex" in record.toUnicode() for record in name.names):
+    sys.exit(file + ": a name still holds Plex")
+font.save(file)
+'
+# Each line: file, nixpkgs package, font file under share/fonts, the font
+# number in a TTC (0 upright, the last italic), and for Ama Sans its style.
+while read -r file package font number style; do
+  store=$(nix build --impure --no-link --print-out-paths --expr \
+    "(builtins.getFlake \"nixpkgs\").legacyPackages.x86_64-linux.$package")
+  nix shell --impure --expr "$python" -c \
+    pyftsubset "$store/share/fonts/$font" --font-number="$number" ${style:+--name-IDs=0,1,2,3,4,5,6,13,14} \
+    --unicodes="$unicodes" --flavor=woff2 --no-hinting --desubroutinize --output-file="$file" || exit 1
+  if [ -n "$style" ]; then
+    nix shell --impure --expr "$python" -c python3 -I -c "$rename" "$file" "$style" || exit 1
+  fi
+done <<'LIST'
+iosevka-400.woff2 iosevka-bin truetype/Iosevka-Regular.ttc 0
+iosevka-500.woff2 iosevka-bin truetype/Iosevka-Medium.ttc 0
+iosevka-600.woff2 iosevka-bin truetype/Iosevka-SemiBold.ttc 0
+ama-sans-400.woff2 ibm-plex truetype/IBMPlexSans-Regular.ttf 0 Regular
+ama-sans-400-italic.woff2 ibm-plex truetype/IBMPlexSans-Italic.ttf 0 Italic
+ama-sans-500.woff2 ibm-plex truetype/IBMPlexSans-Medium.ttf 0 Medium
+ama-sans-600.woff2 ibm-plex truetype/IBMPlexSans-SemiBold.ttf 0 SemiBold
+LIST
+#+end_src

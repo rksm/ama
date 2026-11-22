@@ -42,10 +42,11 @@ import {
 } from "../conversation/read.ts";
 import type { listSubagents, Subagent } from "../conversation/subagents.ts";
 import type { ReplyPart } from "../runner/runner.ts";
+import { errorMessage } from "../shared/errors.ts";
 import { findMachine } from "../view/view.ts";
 import { type AgentPath, findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
-import { errorMessage, type MachineClient, type Target } from "./machine.ts";
+import type { MachineClient, Target } from "./machine.ts";
 import type { PageStreams } from "./page-streams.ts";
 import type { AgentView, Store } from "./state.ts";
 

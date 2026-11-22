@@ -1,120 +1,120 @@
-/* Ported from the one-off page (~/Documents/workspace/reports/2026-10-31_herdr-agents.html). */
+/*
+ * The palette of docs/ui-redesign.org: cool grey in light, slate in dark.
+ * Each color holds its light and its dark value. The theme that the overview
+ * saves sets data-theme, and without it the page follows the system's.
+ */
 :root {
-  --bg: #f7f7f5;
-  --surface: #ffffff;
-  --surface-2: #f0efeb;
-  --border: #dddbd4;
-  --text: #1f1f1d;
-  --muted: #6b6a64;
-  --accent: #2f5fd0;
-  --code-bg: #ecebe6;
-  --blocked: #c0392b;
-  --blocked-bg: #fbe4e1;
-  --working: #1d6fb8;
-  --working-bg: #e0eefa;
-  --waiting: #a35d00;
-  --waiting-bg: #fbeed9;
-  /* Herdr's yellow for a working agent, for the badge in group headers. The
-     Working status keeps --working. */
-  --herdr-working: #7d6b00;
-  --progress: #6a4fc4;
-  --progress-bg: #ece7fa;
-  --done: #2e7d4f;
-  --done-bg: #e1f2e7;
-  --stale: #8a8880;
-  /* The ANSI colors of a background task's output (ansi.ts). Red, green, yellow, blue, and
-     magenta are the status colors, so they follow the theme already. */
+  color-scheme: light dark;
+  --bg: light-dark(#f7f8fa, #1f2329);
+  --text: light-dark(#1c222a, #d5dbe2);
+  /* Meta lines. On a raised surface (--hdr, --sel, --menu), --dim-raised keeps 4.5:1. */
+  --dim: light-dark(#5f6874, #868f9b);
+  --dim-raised: light-dark(#5f6874, #959eaa);
+  /* The mode line, its separators, and a segment under the pointer and pressed. */
+  --ml: light-dark(#a6bcd5, #2e4057);
+  --ml-text: light-dark(#0f1a26, #e8eef5);
+  --ml-dim: light-dark(#27384b, #b4c1d0);
+  --ml-sep: light-dark(#859fbe, #46607f);
+  --ml-hover: light-dark(#b6c8dd, #37506d);
+  --ml-press: light-dark(#8da7c5, #1b2938);
+  /* The chip line and the headings, such as a workspace's. */
+  --hdr: light-dark(#e8ecf1, #272c33);
+  --hdr-sep: light-dark(#cdd4dd, #3a424c);
+  --sel: light-dark(#e1e8f1, #2a3441);
+  --rule: light-dark(#dce1e7, #2e343c);
+  /* The edges of chips, buttons, and fields. */
+  --edge: light-dark(#a3adb9, #4e5864);
+  --menu: light-dark(#ffffff, #262c34);
+  --focus: light-dark(#14202e, #e8eef5);
+  --code: light-dark(#edf0f4, #181c21);
+  --inline: light-dark(#e2e7ee, #2e353e);
+  --blocked: light-dark(#b3352a, #f2777a);
+  --needs: light-dark(#8f5200, #f0b35c);
+  --working: light-dark(#1a65a8, #6cb6ff);
+  --progress: light-dark(#5f45b8, #b79cf7);
+  --done: light-dark(#276b43, #8ccb7e);
+  /* The ANSI colors of a background task's output (ansi.ts). Red, green,
+     yellow, blue, and magenta are the status colors. */
   --ansi-fg: var(--text);
-  --ansi-bg: var(--code-bg);
-  --ansi-0: #1f1f1d;
+  --ansi-bg: var(--code);
+  --ansi-0: light-dark(#1c222a, #5c636d);
   --ansi-1: var(--blocked);
   --ansi-2: var(--done);
-  --ansi-3: var(--waiting);
+  --ansi-3: var(--needs);
   --ansi-4: var(--working);
   --ansi-5: var(--progress);
-  --ansi-6: #0f7c86;
-  --ansi-7: #6b6a64;
-  --ansi-8: #8a8880;
-  --ansi-9: #e0533f;
-  --ansi-10: #3c9a60;
-  --ansi-11: #c27a00;
-  --ansi-12: #2f5fd0;
-  --ansi-13: #8a6ee0;
-  --ansi-14: #1a98a3;
-  --ansi-15: #a09e96;
-  /* The selected item (see keyboard.ts). Both follow the theme's accent. */
-  --selected-bg: color-mix(in srgb, var(--accent) 12%, transparent);
-  --selected-bar: var(--accent);
+  --ansi-6: light-dark(#0f7c86, #6fd3dc);
+  --ansi-7: light-dark(#5f6874, #d5dbe2);
+  --ansi-8: light-dark(#868f9b, #868f9b);
+  --ansi-9: light-dark(#d9503f, #ffa3a0);
+  --ansi-10: light-dark(#3c9a60, #a8e09b);
+  --ansi-11: light-dark(#b87400, #ffd08f);
+  --ansi-12: light-dark(#2f7fd0, #a6d4ff);
+  --ansi-13: light-dark(#8a6ee0, #d2c6ff);
+  --ansi-14: light-dark(#1a98a3, #9be6ec);
+  --ansi-15: light-dark(#a3adb9, #ffffff);
+  /* The bar of the selected item (see keyboard.ts). */
+  --selected-bar: var(--focus);
+  /* The two families. Iosevka sets the chrome, everything code-like, and
+     every text field and editor, and Ama Sans (IBM Plex Sans, renamed:
+     fonts/README.org) prose, names, and headings. */
+  --mono: "Iosevka", ui-monospace, monospace;
+  --prose: "Ama Sans", system-ui, sans-serif;
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #161615;
-    --surface: #1f1f1d;
-    --surface-2: #2a2a27;
-    --border: #3a3935;
-    --text: #ecebe6;
-    --muted: #a09e96;
-    --accent: #7fa4ff;
-    --code-bg: #2f2e2b;
-    --blocked: #ff8a7a;
-    --blocked-bg: #4a221d;
-    --working: #7cc0ff;
-    --working-bg: #1b3348;
-    --waiting: #f2b866;
-    --waiting-bg: #47331a;
-    --herdr-working: #e8d44d;
-    --progress: #b9a6ff;
-    --progress-bg: #312a4d;
-    --done: #7fd6a0;
-    --done-bg: #1d3a28;
-    --stale: #8f8d85;
-    /* The ANSI colors that are not status colors. */
-    --ansi-0: #5c5b56;
-    --ansi-6: #6fd3dc;
-    --ansi-7: #d6d4cd;
-    --ansi-8: #8f8d85;
-    --ansi-9: #ffaa9e;
-    --ansi-10: #a3e8bd;
-    --ansi-11: #ffd08f;
-    --ansi-12: #a6d4ff;
-    --ansi-13: #d2c6ff;
-    --ansi-14: #9be6ec;
-    --ansi-15: #ffffff;
-  }
+:root[data-theme="light"] {
+  color-scheme: light;
 }
 :root[data-theme="dark"] {
-  --bg: #161615;
-  --surface: #1f1f1d;
-  --surface-2: #2a2a27;
-  --border: #3a3935;
-  --text: #ecebe6;
-  --muted: #a09e96;
-  --accent: #7fa4ff;
-  --code-bg: #2f2e2b;
-  --blocked: #ff8a7a;
-  --blocked-bg: #4a221d;
-  --working: #7cc0ff;
-  --working-bg: #1b3348;
-  --waiting: #f2b866;
-  --waiting-bg: #47331a;
-  --herdr-working: #e8d44d;
-  --progress: #b9a6ff;
-  --progress-bg: #312a4d;
-  --done: #7fd6a0;
-  --done-bg: #1d3a28;
-  --stale: #8f8d85;
-  /* The ANSI colors that are not status colors. */
-  --ansi-0: #5c5b56;
-  --ansi-6: #6fd3dc;
-  --ansi-7: #d6d4cd;
-  --ansi-8: #8f8d85;
-  --ansi-9: #ffaa9e;
-  --ansi-10: #a3e8bd;
-  --ansi-11: #ffd08f;
-  --ansi-12: #a6d4ff;
-  --ansi-13: #d2c6ff;
-  --ansi-14: #9be6ec;
-  --ansi-15: #ffffff;
+  color-scheme: dark;
+}
+/* The fonts ship with the app (fonts/README.org). */
+@font-face {
+  font-family: "Iosevka";
+  src: url("./fonts/iosevka-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+}
+@font-face {
+  font-family: "Iosevka";
+  src: url("./fonts/iosevka-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+}
+@font-face {
+  font-family: "Iosevka";
+  src: url("./fonts/iosevka-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+}
+/* Ama Sans grows to Iosevka's x-height, 0.52 of the font size, from its own
+   0.516, so that prose reads at the size of the text that the editors show. */
+@font-face {
+  font-family: "Ama Sans";
+  src: url("./fonts/ama-sans-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  size-adjust: 100.8%;
+}
+@font-face {
+  font-family: "Ama Sans";
+  src: url("./fonts/ama-sans-400-italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  size-adjust: 100.8%;
+}
+@font-face {
+  font-family: "Ama Sans";
+  src: url("./fonts/ama-sans-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  size-adjust: 100.8%;
+}
+@font-face {
+  font-family: "Ama Sans";
+  src: url("./fonts/ama-sans-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  size-adjust: 100.8%;
 }
 * {
   box-sizing: border-box;
@@ -123,12 +123,30 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font:
-    14px / 1.45 system-ui,
-    -apple-system,
-    "Segoe UI",
-    Roboto,
-    sans-serif;
+  font: 14px / 21px var(--mono);
+}
+/* Iosevka is narrow, so the phone's chrome is a size larger. A .roomy
+   part of a segment, such as "All agents" after the back arrow, leaves room. */
+@media (max-width: 480px) {
+  body {
+    font-size: 15px;
+  }
+  .roomy {
+    display: none;
+  }
+}
+/* Form controls take the page's font, not the browser's. Every text field
+   and editor sets its text and its placeholder in Iosevka, so that a block
+   cursor is as wide as the letter under it. */
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+input,
+textarea {
+  font-family: var(--mono);
 }
 /* Each page sets --max-width from config.yaml (showMaxWidth in start.ts). */
 main {
@@ -137,31 +155,365 @@ main {
   padding: 24px 16px 48px;
 }
 h1 {
-  font-size: 22px;
+  font: 600 21px / 1.3 var(--prose);
   margin: 0 0 4px;
 }
 .sub {
-  color: var(--muted);
+  color: var(--dim);
   margin: 0 0 16px;
 }
 code {
-  background: var(--code-bg);
-  padding: 0 4px;
-  border-radius: 4px;
-  font-size: 0.92em;
+  font-family: var(--mono);
+  background: var(--inline);
+  padding: 0 0.3ch;
+  border-radius: 2px;
 }
+/* Iosevka's ascent and descent differ from Ama Sans's, so inline code with
+   the line's height would make a line of prose taller. */
+:not(pre) > code {
+  line-height: 1;
+}
+/* Links read as text, underlined, as file names do on the overview. */
 a {
-  color: var(--accent);
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--dim);
+  text-underline-offset: 3px;
+}
+a:hover {
+  text-decoration-color: currentColor;
+}
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 .muted {
-  color: var(--muted);
+  color: var(--dim);
+}
+kbd {
+  font: 13px var(--mono);
+  color: var(--dim);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  padding: 0 0.4ch;
+  white-space: nowrap;
+}
+/* ---------------------------------------------------------------------------
+   The chrome of docs/ui-redesign.org: the mode line and its segments, the
+   chip line and its chips, and the menus of menu.ts. */
+
+/*
+ * The mode line: one band, of segments. A segment is a button or a link that
+ * opens or toggles what it names. Its zones sit side by side and look apart:
+ * a plain .zone is loud, a .zone.quiet is not, and a .spacer pushes the
+ * zones after it to the right. A .mode-line.heading is a small one on a
+ * raised surface, such as a workspace's heading.
+ */
+.mode-line {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  --dim: var(--ml-dim);
+  background: var(--ml);
+  color: var(--ml-text);
+  font-weight: 500;
+}
+.mode-line .zone {
+  display: flex;
+  min-width: 0;
+}
+.mode-line .zone.quiet {
+  font-weight: 400;
+}
+.mode-line .spacer {
+  flex: 1;
+}
+.segment {
+  display: flex;
+  align-items: center;
+  gap: 0.8ch;
+  height: 36px;
+  padding: 0 1.4ch;
+  white-space: nowrap;
+  font: inherit;
+  color: inherit;
+  text-decoration: none;
+  background: none;
+  border: 0;
+}
+:is(button, a).segment {
+  cursor: pointer;
+}
+.mode-line :is(.segment, .zone, .spacer) + :is(.segment, .zone) {
+  border-left: 1px solid var(--ml-sep);
+}
+.mode-line :is(button, a).segment:hover {
+  background: var(--ml-hover);
+}
+/* A .toggle that is on, or a segment whose menu is open. A status count
+   shows whether it is on with its square instead, and a fold mark whether
+   its group is open. */
+.mode-line
+.segment:is(
+  .toggle[aria-pressed="true"],
+  [aria-haspopup][aria-expanded="true"]
+) {
+  background: var(--ml-press);
+  box-shadow: inset 0 -2px 0 var(--ml-text);
+}
+/* A toggle or a count that is off reads quieter. */
+.mode-line .segment[aria-pressed="false"] {
+  color: var(--ml-dim);
+  font-weight: 400;
+}
+.mode-line kbd {
+  color: var(--ml-dim);
+  border-color: var(--ml-sep);
+}
+/* A long part of a segment, such as a name, a model, or a folder, shortens
+   with an ellipsis, and its segment shrinks for it, so that no mode line
+   is wider than the page. Its title shows it in full. */
+.mode-line .segment:has(> .clip) {
+  min-width: 0;
+}
+.mode-line .clip {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The name in a mode line, such as the agent's, in Ama Sans semibold. */
+.mode-line .title {
+  font: 600 15px / 1 var(--prose);
+}
+.mode-line.heading {
+  --dim: var(--dim-raised);
+  background: var(--hdr);
+  color: var(--text);
+  font-weight: 400;
+  border-block: 1px solid var(--hdr-sep);
+}
+.mode-line.heading .segment {
+  height: 32px;
+}
+.mode-line.heading :is(.segment, .zone, .spacer) + :is(.segment, .zone) {
+  border-left-color: var(--hdr-sep);
+}
+.mode-line.heading :is(button, a).segment:hover {
+  background: var(--sel);
+}
+.mode-line.heading .title {
+  font: 600 16px / 1 var(--prose);
+}
+/* The mark of a segment or chip that opens a menu. */
+.drop {
+  font-size: 11px;
+  line-height: 1;
+  color: var(--dim);
+}
+/* A status's square, in the status's color (.s-*): filled while the status
+   is in the filter, hollow while it is out. */
+.square {
+  display: inline-block;
+  flex: none;
+  width: 0.8em;
+  height: 0.8em;
+  background: currentColor;
+}
+.square.off {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+}
+
+/*
+ * The chip line: the filter as words, and the page's commands. A
+ * .filter-chip holds one button, or two: the word with its value and ▾,
+ * which opens the word's menu, and × (.remove), which removes it. The
+ * .filter-chip.add, "+ filter", has a dashed edge.
+ */
+.chip-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 1ch;
+  min-height: 40px;
+  padding: 6px 2ch;
+  --dim: var(--dim-raised);
+  background: var(--hdr);
+  border-bottom: 1px solid var(--hdr-sep);
+}
+.filter-chip {
+  display: inline-flex;
+  align-items: stretch;
+  height: 26px;
+  white-space: nowrap;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+}
+.filter-chip > button {
+  display: flex;
+  align-items: center;
+  gap: 0.7ch;
+  padding: 0 1ch;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: 2px;
+  cursor: pointer;
+}
+.filter-chip > button:is(:hover, [aria-expanded="true"]) {
+  background: var(--sel);
+}
+.filter-chip .word,
+.filter-chip .remove {
+  color: var(--dim);
+}
+.filter-chip .remove {
+  border-left: 1px solid var(--edge);
+  border-radius: 0;
+}
+.filter-chip.add {
+  color: var(--dim);
+  border-style: dashed;
+}
+/* The text field after the chips, for a filter word or a search. */
+.chip-line .filter-text {
+  flex: 1;
+  min-width: 14ch;
+  height: 26px;
+  padding: 0 0.5ch;
+  color: var(--text);
+  background: none;
+  border: 0;
+  outline: 0;
+}
+.chip-line .filter-text::placeholder {
+  color: var(--dim);
+}
+
+/*
+ * A menu (menu.ts), under its anchor. menu.ts sets --menu-top and
+ * --menu-left. A long list scrolls inside it. The check marks' column shows
+ * only in a menu with toggles.
+ */
+.menu {
+  position: absolute;
+  inset: auto;
+  top: var(--menu-top, 0);
+  left: var(--menu-left, 0);
+  min-width: 24ch;
+  max-width: min(60ch, 100vw);
+  max-height: min(60vh, 32rem);
+  margin: 0;
+  padding: 4px 0;
+  overflow-y: auto;
+  --dim: var(--dim-raised);
+  color: var(--text);
+  background: var(--menu);
+  border: 1px solid var(--ml-sep);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.3);
+  font: 400 14px / 21px var(--mono);
+}
+/* Under an anchor that stays in the window, such as a segment of a sticky mode line (menu.ts). */
+.menu.fixed {
+  position: fixed;
+}
+/* Not on .menu itself: that would beat the browser's rule that hides a closed popover.
+   A closed menu never shows, also when another rule of a page matches it. */
+.menu:not(:popover-open) {
+  display: none;
+}
+.menu:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+.menu-note {
+  max-width: 40ch;
+  margin: 0 0 4px;
+  padding: 2px 2ch 6px;
+  font-size: 13px;
+  color: var(--dim);
+  border-bottom: 1px solid var(--rule);
+}
+.menu-item {
+  display: flex;
+  align-items: baseline;
+  gap: 1ch;
+  width: 100%;
+  padding: 3px 2ch;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.menu-item:is(:hover, :focus) {
+  background: var(--sel);
+  outline: 0;
+}
+.menu-item:focus-visible {
+  box-shadow: inset 3px 0 var(--focus);
+}
+.menu-item:disabled {
+  color: var(--dim);
+  background: none;
+  cursor: default;
+}
+.menu-item .label {
+  flex: 1;
+}
+/* The first item of a part of a menu, such as the View part of the conversation page's name menu. */
+.menu-item.part {
+  margin-top: 4px;
+  border-top: 1px solid var(--rule);
+}
+/* A menu entry's second line, such as a machine's state and error. */
+.menu-item small {
+  display: block;
+  max-width: 56ch;
+  font-size: 13px;
+  color: var(--dim);
+  white-space: normal;
+}
+.menu-item .check {
+  display: none;
+  width: 1.5ch;
+}
+.menu.checks .menu-item .check {
+  display: inline-block;
+}
+/* On a phone, a menu is a bottom sheet of at most half the screen, with rows a finger can hit. */
+@media (max-width: 480px) {
+  .menu {
+    position: fixed;
+    inset: auto 0 0;
+    width: 100%;
+    max-width: none;
+    max-height: 50vh;
+    padding-bottom: env(safe-area-inset-bottom);
+    border: 0;
+    border-top: 2px solid var(--ml-sep);
+    box-shadow: none;
+  }
+  .menu-note {
+    max-width: none;
+  }
+  .menu-item {
+    align-items: center;
+    min-height: 44px;
+  }
+  .menu-item kbd {
+    display: none;
+  }
 }
 
 .banner {
   border: 1px solid var(--blocked);
-  background: var(--blocked-bg);
+  background: color-mix(in srgb, var(--blocked) 12%, var(--bg));
   color: var(--text);
-  border-radius: 10px;
+  border-radius: 3px;
   padding: 8px 12px;
   margin-bottom: 12px;
   display: flex;
@@ -169,118 +521,14 @@ a {
   justify-content: space-between;
   gap: 8px;
 }
-.show-warnings {
-  display: block;
-  font: inherit;
-  font-size: 12px;
-  color: var(--muted);
-  background: none;
-  border: 0;
-  padding: 0;
-  margin: 0 0 12px;
-  text-decoration: underline;
-  cursor: pointer;
-}
-
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px 20px;
-  align-items: center;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 12px;
-  margin-bottom: 16px;
-}
-/* A field stays within the toolbar, and a select in it shrinks (below), as
-   on a phone, whose fields have 16 px text. */
-.field {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-}
-.field > span {
-  color: var(--muted);
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-select,
-input[type="search"] {
-  font: inherit;
-  color: var(--text);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 5px 8px;
-}
-input[type="search"] {
-  min-width: 200px;
-}
-.field select {
-  min-width: 0;
-}
-.seg {
-  display: inline-flex;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  overflow: hidden;
-}
-.seg button {
-  font: inherit;
-  border: 0;
-  background: var(--surface-2);
-  color: var(--text);
-  padding: 5px 10px;
-  cursor: pointer;
-  border-right: 1px solid var(--border);
-}
-.seg button:last-child {
-  border-right: 0;
-}
-.seg button[aria-pressed="true"] {
-  background: var(--accent);
-  color: var(--surface);
-}
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.chip {
-  font: inherit;
-  font-size: 13px;
-  cursor: pointer;
-  border-radius: 999px;
-  padding: 3px 10px;
-  border: 1px solid transparent;
-  opacity: 0.45;
-}
-.chip[aria-pressed="true"] {
-  opacity: 1;
-  border-color: currentColor;
-}
-/* A label chip that hides the agents with its label. */
-.chip.excluded {
-  border-style: dashed;
-  text-decoration: line-through;
-}
-label.check {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-}
 
 table {
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
   overflow: hidden;
 }
 th,
@@ -288,14 +536,12 @@ td {
   text-align: left;
   vertical-align: top;
   padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--rule);
 }
 th {
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--muted);
-  background: var(--surface-2);
+  font-weight: 400;
+  color: var(--dim);
+  background: var(--bg);
   position: sticky;
   top: 0;
   z-index: 1;
@@ -310,73 +556,14 @@ th.sortable:hover {
 th .arrow {
   margin-left: 4px;
 }
-/* A group header reads as one block: its name line and its AI line sit close
-   together, with more space around the block, and a bar on the left in the
-   color of the group's first status in the status order. */
-tr.group td {
-  position: relative;
-  background: var(--surface-2);
-  font-weight: 600;
-  padding: 12px 12px 10px 16px;
-  cursor: pointer;
-}
-tr.group .mark {
-  position: absolute;
-  inset: 6px auto 6px 5px;
-  width: 4px;
-  border-radius: 2px;
-}
-tr.group .mark.s-blocked {
-  background: var(--blocked);
-}
-tr.group .mark.s-working {
-  background: var(--working);
-}
-tr.group .mark.s-needs_you {
-  background: var(--waiting);
-}
-tr.group .mark.s-in_progress {
-  background: var(--progress);
-}
-tr.group .mark.s-done {
-  background: var(--done);
-}
-tr.group .mark.s-unsummarized {
-  background: var(--stale);
-}
-tr.group .mark.s-silenced {
-  background: var(--border);
-}
-.group-toggle {
-  font: inherit;
-  color: inherit;
-  background: none;
-  border: 0;
-  padding: 0;
-  cursor: pointer;
-}
-.group-toggle::before {
-  content: "▸";
-  display: inline-block;
-  width: 14px;
-  color: var(--muted);
-}
-.group-toggle[aria-expanded="true"]::before {
-  transform: rotate(90deg);
-}
-tr.group .meta {
-  font-weight: 400;
-  color: var(--muted);
-  margin-left: 8px;
-}
 tr.stale td,
 tr.offline td {
-  color: var(--muted);
+  color: var(--dim);
 }
-/* The selected item on any page (see keyboard.ts): a light tint, and a bar
-   in the accent color on its left edge. */
+/* The selected item on any page (see keyboard.ts): the selection's tint,
+   and a bar on its left edge. */
 .selected {
-  background-image: linear-gradient(var(--selected-bg), var(--selected-bg));
+  background-image: linear-gradient(var(--sel), var(--sel));
   box-shadow: inset 3px 0 var(--selected-bar);
 }
 /* A table row paints its cells over itself, so the cells carry the tint, and
@@ -386,22 +573,25 @@ tr.selected {
   box-shadow: none;
 }
 tr.selected td {
-  background-image: linear-gradient(var(--selected-bg), var(--selected-bg));
+  background-image: linear-gradient(var(--sel), var(--sel));
 }
 tr.selected td:first-child {
   box-shadow: inset 3px 0 var(--selected-bar);
 }
-/* The overview's group header has its status mark on its left edge, so it
-   gets an outline instead of the bar. */
+/* The overview's selected group heading gets an outline instead of the
+   bar, on the heading itself, not on the space above it. */
 tr.group.selected td {
+  background-image: none;
   box-shadow: none;
+}
+tr.group.selected .heading {
   outline: 2px solid var(--selected-bar);
   outline-offset: -2px;
 }
 /* While the keys go to the agent panel or a text field, the bar turns gray,
    like the cursor of an inactive Emacs window. */
 body.keys-elsewhere {
-  --selected-bar: var(--muted);
+  --selected-bar: var(--dim);
 }
 /* An agent's work text links to its conversation. It reads as text. */
 a.work {
@@ -409,17 +599,28 @@ a.work {
   color: inherit;
   text-decoration: none;
 }
+/* What an agent works on and its next step are prose. The lines under them,
+   such as when the summary ran, stay in the face of the chrome. */
+td.work,
+td.note {
+  font: 15px / 22px var(--prose);
+}
+@media (max-width: 480px) {
+  td.work,
+  td.note {
+    font-size: 16px;
+    line-height: 24px;
+  }
+}
+.note .links,
+.note .ran,
+.note .tasks {
+  font: 13px / 1.5 var(--mono);
+}
 a.work:hover {
   text-decoration: underline;
 }
 td.when {
-  white-space: nowrap;
-}
-td.when .age {
-  color: var(--muted);
-  font-size: 12px;
-}
-td.pane {
   white-space: nowrap;
 }
 /* The pane ID copies itself on click. It still reads as text. */
@@ -431,8 +632,9 @@ button.copy {
   padding: 0;
   cursor: copy;
 }
-button.copy:hover code {
-  outline: 1px solid var(--border);
+button.copy:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--dim);
 }
 /* A long working directory wraps inside its copy button. */
 td .folder button.copy {
@@ -442,68 +644,40 @@ td .folder button.copy {
 button[data-copied]::after {
   content: "Copied";
   margin-left: 4px;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--done);
 }
-td.pane .session {
-  color: var(--muted);
-  font-size: 12px;
-}
-td.pane .name,
-td .folder,
-td .tab {
-  display: block;
-  color: var(--muted);
-  font-size: 12px;
-  /* A tab label is free text: a long word must not widen the table. */
-  overflow-wrap: anywhere;
-  /* In the workspace grouping, they sit in the Pane column, which does not wrap. */
-  white-space: normal;
-}
-/* In the workspace grouping, the tab heads the Pane column. It names the
-   agent there, so it reads as text, apart from the pane ID and the session. */
-td.pane .tab {
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 600;
-}
+/* A status is a word in its color. */
 .badge {
   display: inline-block;
-  border-radius: 999px;
-  padding: 1px 8px;
-  font-size: 12px;
-  font-weight: 600;
+  border-radius: 3px;
+  padding: 0 0.4ch;
+  font: 600 14px / 21px var(--mono);
   white-space: nowrap;
+  background: none;
 }
 .s-blocked {
   color: var(--blocked);
-  background: var(--blocked-bg);
 }
 .s-working {
   color: var(--working);
-  background: var(--working-bg);
 }
 .s-needs_you {
-  color: var(--waiting);
-  background: var(--waiting-bg);
+  color: var(--needs);
 }
 .s-in_progress {
   color: var(--progress);
-  background: var(--progress-bg);
 }
 .s-done {
   color: var(--done);
-  background: var(--done-bg);
 }
 .s-unsummarized {
-  color: var(--muted);
-  background: var(--surface-2);
+  color: var(--dim);
 }
-/* Out of sight: no fill, only an outline. */
+/* Out of sight: dim, in an outline. */
 .s-silenced {
-  color: var(--muted);
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--dim);
+  box-shadow: inset 0 0 0 1px var(--edge);
 }
 /* A row's status badge opens the status menu. */
 button.badge {
@@ -512,60 +686,14 @@ button.badge {
   cursor: pointer;
 }
 button.badge:hover {
-  outline: 1px solid currentColor;
+  background: var(--sel);
 }
-/* Above the table. main.ts sets top and left. */
-.status-menu {
-  position: absolute;
-  inset: auto;
-  margin: 0;
-  padding: 6px;
-  color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
-}
-/* Not on .status-menu itself: that would beat the browser's rule that hides a closed popover. */
-.status-menu:popover-open {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-}
-.status-menu .badge {
-  padding: 3px 10px;
-}
-/* Not a status: an outline in the color of the unread tag, or, in the blocked color, for Stop of a working agent. */
-.status-menu .mark-unread,
-.status-menu .stop-turn {
-  color: var(--accent);
-  background: transparent;
-  box-shadow: inset 0 0 0 1px currentColor;
-}
-.status-menu .stop-turn {
-  color: var(--blocked);
-}
-.status-menu .stop-turn[hidden] {
-  display: none;
-}
-.status-menu .mark-unread:disabled {
-  color: var(--muted);
-  cursor: default;
-  outline: none;
-}
-@media (pointer: coarse) {
-  .status-menu .badge {
-    min-height: 44px;
-  }
-}
-
 .tag {
   display: inline-block;
-  font-size: 11px;
-  color: var(--stale);
-  border: 1px solid var(--border);
-  border-radius: 4px;
+  font: 400 13px / 1.4 var(--mono);
+  color: var(--dim);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
   padding: 0 5px;
   margin-left: 4px;
 }
@@ -574,10 +702,9 @@ button.badge:hover {
    in both themes. */
 .label-chip {
   display: inline-block;
-  font-size: 11px;
-  font-weight: 400;
-  border-radius: 999px;
-  padding: 0 7px;
+  font: 400 13px / 1.4 var(--mono);
+  border-radius: 3px;
+  padding: 0 0.6ch;
   white-space: nowrap;
   color: color-mix(in srgb, hsl(var(--hue) 75% 45%) 65%, var(--text));
   background: color-mix(in srgb, hsl(var(--hue) 75% 50%) 16%, transparent);
@@ -588,58 +715,12 @@ button.badge:hover {
     color-mix(in srgb, hsl(var(--hue) 75% 45%) 60%, transparent);
   outline-offset: -1px;
 }
-/* The label filter's chips are as large as the status chips. */
-.chip.label-chip {
-  font-size: 13px;
-  padding: 3px 10px;
-}
-#label-chips {
-  margin: -6px 0 16px;
-}
-#label-chips[hidden] {
-  display: none;
-}
-/* A row's labels, in the Status column, apart from the status. */
-td .labels {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 3px;
-  margin-top: 8px;
-}
-/* Herdr's states that want a look, in Herdr's colors: unread (Herdr's
-   "done") in rows and group headers, blocked and working in group headers.
-   They stand out, as an unread mail does. */
-.tag.unread,
-.tag.blocked,
-.tag.working {
-  border-color: currentColor;
-  font-weight: 600;
-}
-.tag.unread::before,
-.tag.blocked::before,
-.tag.working::before {
-  content: "● ";
-}
-.tag.unread {
-  color: var(--accent);
-}
-.tag.blocked {
-  color: var(--blocked);
-}
-.tag.working {
-  color: var(--herdr-working);
-}
-/* After a group's name, as far from it as the counts. */
-tr.group .group-toggle + .tag {
-  margin-left: 8px;
-}
 .note .links {
   margin-top: 2px;
 }
 /* A Claude agent's open tasks and background tasks (tasksLine in view.ts). */
 .note .tasks {
   color: var(--working);
-  font-size: 12px;
   margin-bottom: 2px;
 }
 .note .links a {
@@ -649,10 +730,7 @@ tr.group .group-toggle + .tag {
 .empty {
   padding: 24px;
   text-align: center;
-  color: var(--muted);
-}
-td.actions {
-  white-space: nowrap;
+  color: var(--dim);
 }
 .panel button,
 .agent-panel button,
@@ -661,13 +739,16 @@ button.refresh,
 .button,
 .icon {
   font: inherit;
-  font-size: 13px;
   color: var(--text);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 2px 8px;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  padding: 0 1ch;
   cursor: pointer;
+}
+:is(.panel, .agent-panel, .modal) button:hover:not(:disabled),
+:is(button.refresh, .button, .icon):hover:not(:disabled) {
+  background: var(--sel);
 }
 /* Icon buttons fit a line of text. On a touch screen they grow to a size a finger can hit. */
 .icon {
@@ -715,7 +796,7 @@ button:disabled {
   display: inline-flex;
   vertical-align: middle;
   margin-left: 6px;
-  color: var(--muted);
+  color: var(--dim);
 }
 .progress-mark[data-progress="running"] {
   color: var(--progress);
@@ -735,35 +816,27 @@ button:disabled {
 }
 button:focus-visible,
 a.work:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
-#refreshing {
-  text-transform: none;
-  letter-spacing: normal;
-  font-size: 13px;
-}
-/* The AI line belongs to the header above: indented under the name, smaller, and muted. */
+/* The AI line belongs to the heading above: indented under the name, and muted. */
 .ws-line {
-  font-weight: 400;
-  font-size: 13px;
-  line-height: 1.35;
-  color: var(--muted);
-  margin: 2px 0 0 14px;
+  font: 400 15px / 22px var(--prose);
+  color: var(--dim);
+  margin: 4px 0 0 calc(2.4ch + 14px);
 }
 .note .ran {
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--dim);
   margin-top: 2px;
 }
 .error {
   color: var(--blocked);
-  font-size: 12px;
+  font: 13px / 1.5 var(--mono);
   font-weight: 400;
   margin-top: 2px;
 }
 tr.group .error {
-  margin-left: 14px;
+  margin-left: calc(2.4ch + 14px);
 }
 /* The Start dialog's profile buttons sit in its row of buttons, before Cancel. */
 #start-profiles {
@@ -787,9 +860,9 @@ tr.group .error {
   max-width: min(420px, calc(100vw - 32px));
   margin: 0;
   padding: 10px 14px;
-  background: var(--surface);
+  background: var(--menu);
   border: 1px solid var(--blocked);
-  border-radius: 8px;
+  border-radius: 3px;
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
   overflow-wrap: anywhere;
 }
@@ -809,10 +882,11 @@ tr.group .error {
   max-height: calc(100vh - 32px);
   overflow: auto;
   z-index: 10;
-  background: var(--surface);
+  --dim: var(--dim-raised);
+  background: var(--menu);
   color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  border: 1px solid var(--edge);
+  border-radius: 3px;
   padding: 12px;
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
 }
@@ -837,30 +911,30 @@ tr.group .error {
 .agent-panel input,
 #start-dialog input,
 #fork-dialog input {
-  font: inherit;
   color: var(--text);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 5px 8px;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  padding: 2px 1ch;
 }
 /*
  * The prompt box frames OverType's editor and the Send button in its
- * bottom-right corner. agent-panel.ts keeps the text clear of the button. Its
- * background is the panel's, so code blocks stand out in --code-bg.
+ * bottom-right corner. agent-panel.ts keeps the text clear of the button.
+ * It holds its text in Iosevka (agent-panel.ts).
  */
 .agent-panel .prompt-box,
 .block-editor .prompt-box {
   position: relative;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  background: var(--bg);
+  border: 1px solid var(--dim);
+  border-radius: 3px;
 }
 .agent-panel .prompt-box:focus-within,
 .block-editor .prompt-box:focus-within {
-  border-color: var(--accent);
+  outline: 2px solid var(--focus);
+  outline-offset: -1px;
 }
-/* With emacs-selection, the cursor is a block in the accent color that does
+/* With emacs-selection, the cursor is a block in the focus color that does
    not blink, as in Emacs. Chrome 155 draws it; Firefox 158 knows no
    caret-shape and keeps its line. The prompt box draws its text behind a
    transparent field, so a solid block would hide the character under it.
@@ -870,7 +944,7 @@ tr.group .error {
   :root[data-emacs-selection] .block-editor textarea {
     caret-shape: block;
     caret-animation: manual;
-    --cursor: color-mix(in srgb, var(--accent) 70%, transparent);
+    --cursor: color-mix(in srgb, var(--focus) 70%, transparent);
     caret-color: var(--cursor);
   }
 }
@@ -887,11 +961,11 @@ tr.group .error {
   overflow: auto;
   margin-bottom: 4px;
   padding: 4px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
+  --dim: var(--dim-raised);
+  background: var(--menu);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  font: 13px / 1.5 var(--mono);
 }
 .agent-panel .completion [role="option"],
 .block-editor .completion [role="option"],
@@ -899,14 +973,14 @@ tr.group .error {
   display: flex;
   gap: 12px;
   padding: 3px 6px;
-  border-radius: 4px;
+  border-radius: 3px;
   cursor: pointer;
   white-space: nowrap;
 }
 .agent-panel .completion [aria-selected="true"],
 .block-editor .completion [aria-selected="true"],
 #start-dialog .completion [aria-selected="true"] {
-  background: var(--selected-bg);
+  background: var(--sel);
 }
 .agent-panel .completion .name,
 .block-editor .completion .name,
@@ -918,7 +992,7 @@ tr.group .error {
 #start-dialog .completion .description {
   overflow: hidden;
   text-overflow: ellipsis;
-  color: var(--muted);
+  color: var(--dim);
 }
 /*
  * Copilot's suggestion (copilot.ts) sits in OverType's copy of the box's
@@ -927,7 +1001,7 @@ tr.group .error {
 .agent-panel .overtype-preview .copilot,
 .block-editor .overtype-preview .copilot {
   /* biome-ignore lint/complexity/noImportantStyles: OverType's theme colors the copy's elements with !important */
-  color: var(--muted) !important;
+  color: var(--dim) !important;
   font-weight: normal;
   font-style: normal;
   white-space: pre-wrap;
@@ -954,15 +1028,15 @@ tr.group .error {
 .agent-panel .overtype-preview .snippet-field,
 .block-editor .overtype-preview .snippet-field {
   border-radius: 2px;
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  outline: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--working) 18%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--working) 45%, transparent);
 }
 /* The prompts that a runner's agent queued, one line each (agent-panel.ts). */
 .agent-panel .queue {
   margin: 4px 0 0;
   padding: 0;
   list-style: none;
-  font-size: 12px;
+  font-size: 13px;
 }
 .agent-panel .queue li {
   display: flex;
@@ -979,7 +1053,7 @@ tr.group .error {
 /* How many prompts the agent has staged (agent-panel.ts). */
 .agent-panel .staged {
   margin: 2px 0 0;
-  font-size: 12px;
+  font-size: 13px;
 }
 /*
  * The images of the prompt (agent-panel.ts): thumbnails above the box, each
@@ -1002,8 +1076,8 @@ tr.group .error {
   height: 64px;
   max-width: 160px;
   object-fit: cover;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  border: 1px solid var(--edge);
+  border-radius: 3px;
 }
 .agent-panel .prompt-image .icon {
   position: absolute;
@@ -1019,9 +1093,9 @@ tr.group .error {
   max-width: 160px;
   padding: 0 26px 0 8px;
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  font-size: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
 /* The attachment's number in its placeholder, such as [Image #2]. */
@@ -1030,10 +1104,10 @@ tr.group .error {
   bottom: 3px;
   left: 3px;
   padding: 0 4px;
-  border-radius: 4px;
+  border-radius: 3px;
   background: var(--bg);
   color: var(--text);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
 }
 /* Room for the 44 px button. */
@@ -1085,15 +1159,22 @@ tr.group .error {
     display: none;
   }
 }
-.agent-panel .send {
-  color: var(--surface);
-  background: var(--accent);
-  border-color: var(--accent);
+.agent-panel .send,
+.agent-panel button.next {
+  color: var(--ml-text);
+  background: var(--ml);
+  border-color: var(--ml-sep);
+  font-weight: 600;
+}
+.agent-panel .send:hover:not(:disabled),
+.agent-panel button.next:hover:not(:disabled) {
+  background: var(--ml-hover);
 }
 /* With immediate-send off, RET does not press Send, so the button is only an outline (agent-panel.ts). */
 .agent-panel .send.outline:not(.sent) {
-  color: var(--accent);
+  color: var(--text);
   background: none;
+  border-color: var(--edge);
 }
 /* Above Send on the conversation page: inserts a recommended reply (agent-panel.ts). */
 .agent-panel .recommend {
@@ -1123,6 +1204,7 @@ tr.group .error {
 }
 /* A prompt went out: the button shows a check for a moment (agent-panel.ts). */
 .agent-panel .send.sent {
+  color: var(--bg);
   background: var(--done);
   border-color: var(--done);
 }
@@ -1145,8 +1227,8 @@ tr.group .error {
   margin: 6px 0;
 }
 .agent-panel .question-tab[aria-selected="true"] {
-  border-color: var(--accent);
-  background: var(--selected-bg);
+  border-color: var(--focus);
+  background: var(--sel);
 }
 /* A circle until the question has an answer, then a check, in the same width. */
 .question-tab::before {
@@ -1154,7 +1236,7 @@ tr.group .error {
   display: inline-block;
   width: 1em;
   margin-right: 2px;
-  color: var(--muted);
+  color: var(--dim);
 }
 .question-tab.answered::before {
   content: "✓";
@@ -1184,15 +1266,31 @@ tr.group .error {
   margin: 6px 0 8px;
   font-weight: 600;
 }
+/* The question and its choices are prose. */
+.question-text,
+.question-plan,
+.option-body {
+  font: 16px / 25px var(--prose);
+}
+.question-text {
+  font-weight: 600;
+}
+@media (max-width: 480px) {
+  .question-text,
+  .question-plan,
+  .option-body {
+    line-height: 24px;
+  }
+}
 /* A runner's plan approval: the plan's Markdown, framed. The overview has no conversation.css, so it gets the few rules that a plan needs here. */
 .question-plan {
   margin: 6px 0 8px;
   padding: 6px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
 }
 .question-plan :is(h1, h2, h3, h4) {
-  font-size: 15px;
+  font: 600 16px / 1.4 var(--prose);
   margin: 10px 0 6px;
 }
 .question-plan :is(p, ul, ol, pre) {
@@ -1207,8 +1305,8 @@ tr.group .error {
 .question-plan pre {
   padding: 6px 8px;
   overflow: auto;
-  background: var(--code-bg);
-  border-radius: 4px;
+  background: var(--code);
+  border-radius: 3px;
 }
 /* The conversation page copies code from its entries only. */
 .question-plan [data-copy-code] {
@@ -1220,19 +1318,19 @@ tr.group .error {
   gap: 8px;
   margin: 4px 0;
   padding: 6px 8px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
   cursor: pointer;
 }
 .option:has(.pick:checked) {
-  border-color: var(--accent);
-  background: var(--selected-bg);
+  border-color: var(--focus);
+  background: var(--sel);
 }
 .option .pick {
   flex: none;
-  margin: 3px 0 0;
-  accent-color: var(--accent);
+  margin: 6px 0 0;
+  accent-color: var(--focus);
 }
 .option-body {
   flex: 1;
@@ -1242,29 +1340,26 @@ tr.group .error {
   gap: 2px;
 }
 .option-description {
-  color: var(--muted);
-  font-size: 13px;
+  color: var(--dim);
+  font-size: 15px;
 }
 .option-preview {
   margin: 4px 0 0;
   padding: 6px 8px;
   max-height: 12em;
   overflow: auto;
-  font-size: 12px;
-  background: var(--code-bg);
-  border-radius: 4px;
+  font: 13px / 1.5 var(--mono);
+  background: var(--code);
+  border-radius: 3px;
 }
 .option-key {
   flex: none;
-  padding: 0 5px;
-  font:
-    11px / 18px ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    monospace;
-  color: var(--muted);
-  border: 1px solid var(--border);
-  border-radius: 4px;
+  margin-top: 2px;
+  padding: 0 0.4ch;
+  font: 13px / 20px var(--mono);
+  color: var(--dim);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
 }
 .agent-panel .option .other-text {
   flex: none;
@@ -1276,11 +1371,6 @@ tr.group .error {
   justify-content: flex-end;
   margin-bottom: 0;
 }
-.agent-panel button.next {
-  color: var(--surface);
-  background: var(--accent);
-  border-color: var(--accent);
-}
 /* A finger needs larger targets, and digits need a keyboard. */
 @media (pointer: coarse) {
   .option {
@@ -1290,6 +1380,11 @@ tr.group .error {
     display: none;
   }
   .agent-panel .question-form button {
+    min-height: 44px;
+  }
+}
+@media (max-width: 480px) {
+  .option {
     min-height: 44px;
   }
 }
@@ -1308,10 +1403,11 @@ tr.group .error {
 
 .modal {
   width: min(480px, calc(100vw - 32px));
-  background: var(--surface);
+  --dim: var(--dim-raised);
+  background: var(--menu);
   color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  border: 1px solid var(--edge);
+  border-radius: 3px;
   padding: 16px;
 }
 .modal::backdrop {
@@ -1334,7 +1430,7 @@ tr.group .error {
   display: none;
 }
 .confirm button.danger {
-  color: var(--surface);
+  color: var(--bg);
   background: var(--blocked);
   border-color: var(--blocked);
 }
@@ -1348,13 +1444,12 @@ tr.group .error {
   max-width: calc(100vw - 32px);
   margin: 0;
   padding: 4px 10px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  --dim: var(--dim-raised);
+  background: var(--menu);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
   box-shadow: 0 4px 12px rgb(0 0 0 / 0.15);
-  font:
-    13px / 1.4 ui-monospace,
-    monospace;
+  font: 13px / 1.5 var(--mono);
   white-space: pre-wrap;
 }
 #echo:empty {
@@ -1370,22 +1465,13 @@ tr.group .error {
   right: max(8px, env(safe-area-inset-right));
   z-index: 9;
   border-radius: 50%;
-  background: var(--surface);
+  background: var(--menu);
   box-shadow: 0 4px 12px rgb(0 0 0 / 0.15);
 }
 @media not (pointer: coarse) {
   #palette-button {
     display: none;
   }
-}
-kbd {
-  font:
-    12px ui-monospace,
-    monospace;
-  background: var(--code-bg);
-  border-radius: 4px;
-  padding: 0 4px;
-  white-space: nowrap;
 }
 
 .modal.help {
@@ -1399,10 +1485,9 @@ kbd {
   break-inside: avoid;
 }
 #help-sections h3 {
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--dim);
   margin: 12px 0 4px;
 }
 #help-sections dl {
@@ -1422,12 +1507,11 @@ kbd {
 }
 #palette-input {
   width: 100%;
-  font: inherit;
   color: var(--text);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 6px 8px;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  padding: 4px 1ch;
 }
 #palette-list {
   list-style: none;
@@ -1441,11 +1525,11 @@ kbd {
   justify-content: space-between;
   gap: 12px;
   padding: 4px 8px;
-  border-radius: 6px;
+  border-radius: 3px;
   cursor: pointer;
 }
 #palette-list li[aria-selected="true"] {
-  background: var(--selected-bg);
+  background: var(--sel);
 }
 /* An entry that is on or off, as in the label pickers: a check mark leads it. */
 #palette-list li[aria-checked] {
@@ -1480,15 +1564,15 @@ kbd {
 }
 #palette-list .label small {
   display: block;
-  color: var(--muted);
+  color: var(--dim);
 }
 #palette-more {
   margin: 6px 8px 0;
 }
 
 footer {
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--dim);
+  font-size: 13px;
   margin-top: 16px;
 }
 
@@ -1497,9 +1581,6 @@ footer {
   input[type="search"] {
     min-width: 0;
     width: 100%;
-  }
-  .field.search {
-    flex: 1 1 100%;
   }
   table,
   tbody,
@@ -1512,41 +1593,22 @@ footer {
     display: none;
   }
   tr.agent {
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--rule);
     padding: 8px 0;
   }
   tr.agent td {
     border: 0;
     padding: 3px 12px;
   }
-  /* On a card, the tab shares the workspace's line. */
-  td .tab {
-    display: inline;
-  }
-  td .tab::before {
-    content: " · ";
-  }
-  /* In the workspace grouping, the tab heads the Pane cell. */
-  td.pane .tab {
-    display: block;
-  }
-  td.pane .tab::before {
-    content: none;
-  }
   tr.agent td::before {
     content: attr(data-label);
     display: block;
-    font-size: 11px;
-    color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-  }
-  tr.group td {
-    border-bottom: 1px solid var(--border);
+    font: 13px var(--mono);
+    color: var(--dim);
   }
   /* A card stacks its cells, so the card itself carries the selection. */
   tr.agent.selected {
-    background-image: linear-gradient(var(--selected-bg), var(--selected-bg));
+    background-image: linear-gradient(var(--sel), var(--sel));
     box-shadow: inset 3px 0 var(--selected-bar);
   }
   tr.agent.selected td {
@@ -1589,16 +1651,13 @@ tr.compact .line .what {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* The dot shows the status, so an unread agent's mark is its name's color. */
-tr.compact.unread .line .who {
-  color: var(--accent);
-}
+/* The dot shows the status, so an unread agent's mark is its bold work. */
 tr.compact.unread .line .what {
   font-weight: 600;
 }
 tr.compact .line .age {
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--dim);
+  font-size: 13px;
   text-align: right;
 }
 tr.compact .line .dot {
@@ -1623,53 +1682,438 @@ tr.compact .line .dot {
   }
 }
 
-/* A compact group header: one line with the name, the counts, the buttons,
-   and the age, and the AI line under it. The name gives way first. */
-tr.group.compact > td {
-  padding: 6px 10px 6px 16px;
+/* ---------------------------------------------------------------------------
+   The overview (index.html): the mode line and the chip line stay at the top,
+   and the table of agents fills the width. main.ts sets --top-height to
+   their height, so the table's column names stick under them, and the
+   page's scroll padding to both, so a row scrolls into view under them. */
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 3;
 }
-tr.group.compact .head {
+.top + main {
+  padding: 0 0 48px;
+}
+#mode-line .zone {
+  flex-wrap: wrap;
+}
+.top + main :is(.banner, .notice) {
+  margin: 8px 2ch;
+}
+.top + main footer {
+  padding: 0 2ch;
+}
+/* The connection is down: the mode line says so in the color of Blocked. */
+.mode-line .segment.down {
+  color: var(--bg);
+  background: var(--blocked);
+}
+.mode-line .dim,
+.mode-line .warn {
+  color: var(--ml-dim);
+  font-weight: 400;
+}
+.chip-line .chips {
+  display: contents;
+}
+.filter-chip .value {
   display: flex;
   align-items: center;
-  gap: 8px;
+  padding: 0 1ch;
+}
+.chip-line .tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 1ch;
+  margin-left: auto;
+}
+/* Only the chip line's buttons: a call's tool name on the conversation page is a .tool too. */
+.tools > .tool {
+  display: flex;
+  align-items: center;
+  gap: 1ch;
+  height: 26px;
+  padding: 0 1ch;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.tools > .tool:hover {
+  background: var(--sel);
+}
+/* The overview's table and the closed page's share their columns' widths
+   and alignment. Without the table's overflow, its column names stick to the
+   window. */
+:is(#agents, #closed) {
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+}
+:is(#agents, #closed) th {
+  top: var(--top-height, 0px);
+  padding: 4px 1ch;
+}
+:is(#agents, #closed) td {
+  padding: 8px 1ch;
+}
+:is(#agents, #closed) :is(th, td):first-child {
+  padding-left: 2ch;
+}
+:is(#agents, #closed) :is(th, td):last-child {
+  padding-right: 2ch;
+}
+:is(#agents, #closed) :is(th, td).when {
+  text-align: right;
+}
+/* The lines under a cell's first line: the harness's state, the agent's ID,
+   the model and folder, when the summary ran, and the age. */
+#agents .meta {
+  display: block;
+  color: var(--dim);
+  font: 13px / 1.5 var(--mono);
+  overflow-wrap: anywhere;
+}
+#agents .unread {
+  color: var(--text);
+  font-weight: 600;
+}
+#agents td.status {
   white-space: nowrap;
 }
-tr.group.compact .group-toggle {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+#agents td.status .badge {
+  padding: 0;
 }
-tr.group.compact .counts {
+#agents .flags {
   display: flex;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 4px;
 }
-tr.group.compact .count {
-  font-size: 12px;
-  font-weight: 600;
-  border-radius: 999px;
-  padding: 0 6px;
-}
-tr.group.compact .head > :not(.group-toggle) {
-  flex: none;
-}
-tr.group.compact .age {
-  margin-left: auto;
-  font-weight: 400;
-  font-size: 12px;
-  color: var(--muted);
-}
-tr.group.compact .counts .tag {
+#agents .flags .tag {
   margin-left: 0;
 }
-tr.group.compact .ws-line {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* Wide enough for a name of about 14 characters and a label, such as
+   "storm upgrade :urgent:". The minimum keeps the table from taking the room
+   for the work and the next step, whose prose wraps. */
+:is(#agents, #closed) td.pane {
+  width: 27ch;
+  min-width: 27ch;
 }
-@media (pointer: coarse) {
-  tr.group.compact .icon {
-    width: 32px;
+#agents td.pane .tab {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+#agents td.pane .name {
+  color: var(--dim);
+}
+/* An agent's labels, as Org writes tags: ":ama:urgent:". */
+#agents .labels {
+  color: var(--dim);
+  margin-left: 1ch;
+  white-space: nowrap;
+}
+.labels .label-chip {
+  padding: 0;
+  font: inherit;
+  background: none;
+}
+/* A label that only the AI summary gave. */
+.labels .label-chip.ai {
+  font-style: italic;
+  outline: 0;
+}
+/* A row's actions: one ⋯ button, at the selected row and under the
+   pointer, and always on a touch screen. */
+#agents td.more {
+  width: 1%;
+  padding-left: 0;
+}
+button.more {
+  visibility: hidden;
+  width: 4ch;
+  height: 26px;
+  color: inherit;
+  background: none;
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  cursor: pointer;
+}
+button.more:hover {
+  background: var(--bg);
+}
+tr.agent:is(:hover, .selected, :focus-within) button.more,
+button.more[aria-expanded="true"] {
+  visibility: visible;
+}
+@media (pointer: coarse), (max-width: 480px) {
+  button.more {
+    visibility: visible;
+    width: 44px;
+    height: 44px;
+  }
+}
+/* A group's heading: a small mode line, with space above it. A click on it
+   folds or unfolds the group. */
+#agents tr.group td {
+  padding: 16px 0 0;
+  border-bottom: 1px solid var(--rule);
+  cursor: pointer;
+}
+#agents tr.group:first-child td {
+  padding-top: 8px;
+}
+/* Folded workspaces stack: one folded heading right under another. */
+#agents tr.group.folded + tr.group.folded td {
+  padding-top: 0;
+}
+/* A folded workspace's AI line sits in its heading, on one line, and ends in
+   "…" where the room runs out. Its title holds the whole line. */
+/* A folded workspace's heading never wraps: its AI line is a segment of its
+   own that takes the free room and shrinks first, ending in "…". */
+tr.group.folded .mode-line.heading {
+  flex-wrap: nowrap;
+}
+.heading .ws-segment {
+  flex: 1 1 0;
+  min-width: 0;
+  /* Its text must not widen the table's column: it fills only the room left. */
+  contain: inline-size;
+}
+.heading .ws-line {
+  margin: 0;
+  padding: 0;
+  white-space: nowrap;
+  font-size: 14px;
+}
+.heading .group-toggle {
+  gap: 1ch;
+  padding-left: 2ch;
+}
+.heading .fold-mark {
+  width: 14px;
+  font-size: 9px;
+  color: var(--dim);
+}
+.heading .machine,
+.heading .when {
+  color: var(--dim);
+}
+.heading .counts {
+  gap: 2.5ch;
+}
+.heading .count {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6ch;
+}
+.heading .count.unread {
+  font-weight: 600;
+}
+.heading .progress-mark {
+  margin: 0;
+}
+tr.group td > .ws-line,
+tr.group .error {
+  padding-bottom: 6px;
+}
+/* Where the agents are cards, the top lines take too much of the screen to stick. */
+@media (max-width: 1050px) {
+  .top {
+    position: static;
+  }
+  .heading .counts,
+  .heading .when {
+    display: none;
+  }
+  .top + main :is(#agents, #closed) tr.agent td {
+    padding: 3px 12px;
+  }
+  /* The ⋯ button sits at the card's top right. */
+  #agents tr.agent {
+    position: relative;
+  }
+  .top + main #agents td.more {
+    position: absolute;
+    top: 8px;
+    right: 12px;
+    width: auto;
+    padding: 0;
+  }
+}
+/* The phone's thumb bar (thumbBarHtml in main.ts) shows only on a phone. */
+.thumb-bar {
+  display: none;
+}
+/*
+ * The overview on a phone (docs/ui-redesign.org, "The phone"). The mode
+ * line's counts and summaries go under the thumb, into the thumb bar, the
+ * show chip, and the palette. A thin top line keeps ama, the machines, and
+ * the connection, and stays in view. The chips scroll sideways under it.
+ * Each agent stacks: its name and age, its status, its next step, then its
+ * work, dim.
+ */
+@media (max-width: 480px) {
+  .top {
+    display: contents;
+  }
+  #mode-line {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+  }
+  #mode-line .segment {
     height: 32px;
+  }
+  #mode-line
+    :is(
+      .count,
+      [data-ctl="unread"],
+      [data-ctl="refresh-all"],
+      [data-ctl="refresh-options"]
+    ) {
+    display: none;
+  }
+  .chip-line {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .chip-line :is(.filter-chip, .tool, .tools, .filter-text) {
+    flex: none;
+  }
+  .filter-chip,
+  .tools > .tool,
+  .chip-line .filter-text {
+    height: 44px;
+  }
+  .chip-line .filter-text {
+    width: 34ch;
+  }
+  .chip-line .tools {
+    flex-wrap: nowrap;
+  }
+  /* The thumb bar has Commands. */
+  .chip-line .tool[data-ctl="commands"] {
+    display: none;
+  }
+  .thumb-bar {
+    display: flex;
+    flex-wrap: nowrap;
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 8;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  #thumb-bar .segment {
+    flex: 1 1 auto;
+    justify-content: center;
+    height: 44px;
+    padding: 0 1ch;
+  }
+  .top + main {
+    padding-bottom: calc(68px + env(safe-area-inset-bottom));
+  }
+  #echo {
+    bottom: calc(52px + env(safe-area-inset-bottom));
+  }
+  /* A heading spans the width. */
+  #agents tr.group td {
+    padding-inline: 0;
+  }
+  #agents tr.agent:not(.compact) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "name when more"
+      "status status more"
+      "workspace workspace workspace"
+      "note note note"
+      "work work work";
+    column-gap: 1ch;
+    padding: 10px 2ch 12px;
+  }
+  .top + main #agents tr.agent:not(.compact) td {
+    padding: 0;
+  }
+  #agents tr.agent td::before {
+    content: none;
+  }
+  /* The row carries the selection's bar, not its first cell, which is the status's line. */
+  #agents tr.agent.selected td:first-child {
+    box-shadow: none;
+  }
+  #agents td.pane {
+    grid-area: name;
+    width: auto;
+    min-width: 0;
+  }
+  #agents td.when {
+    grid-area: when;
+  }
+  .top + main #agents td.more {
+    grid-area: more;
+    position: static;
+  }
+  #agents td.status {
+    grid-area: status;
+    white-space: normal;
+  }
+  #agents td.workspace {
+    grid-area: workspace;
+  }
+  #agents td.note {
+    grid-area: note;
+  }
+  #agents td.work {
+    grid-area: work;
+    color: var(--dim);
+  }
+  /* The ID follows the name, and the harness's state the status, on their lines. */
+  #agents :is(td.pane, td.status) .meta {
+    display: inline;
+    margin-left: 1ch;
+  }
+  #agents td.when .date {
+    display: none;
+  }
+  #agents td.status .flags {
+    display: inline-flex;
+    margin: 0 0 0 1ch;
+    vertical-align: middle;
+  }
+  /* A finger hits the status, the heading's buttons, and Restart. The
+     status's target reaches into the lines above and below it, which keep
+     their places. */
+  #agents td.status .badge {
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin: -11px 0;
+    vertical-align: middle;
+  }
+  #agents .mode-line.heading .segment {
+    height: 44px;
+  }
+  #agents .error .button {
+    min-height: 44px;
+  }
+  /* The compact row's dot keeps its size, and a finger hits 44 px around it. */
+  tr.compact .line .dot {
+    position: relative;
+  }
+  tr.compact .line .dot::after {
+    content: "";
+    position: absolute;
+    inset: -17px;
+  }
+  /* Each page has its own Commands on a phone. */
+  #palette-button {
+    display: none;
   }
 }
 /* The side panel (side-panel.ts): an agent's conversation page docked at the
@@ -1691,7 +2135,7 @@ iframe.side-panel {
   width: var(--side-panel);
   height: 100%;
   border: 0;
-  border-left: 1px solid var(--border);
+  border-left: 1px solid var(--edge);
   background: var(--bg);
 }
 .side-panel-drag iframe.side-panel {
@@ -1709,10 +2153,10 @@ iframe.side-panel {
   transform: translateY(-50%) rotate(180deg);
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 12px;
-  color: var(--muted);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--dim-raised);
+  background: var(--hdr);
+  border: 1px solid var(--edge);
   border-left: 0;
   border-radius: 0 6px 6px 0;
   cursor: pointer;

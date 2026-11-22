@@ -27,6 +27,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { summaryKey } from "../src/server/state.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
   cdp,
@@ -36,6 +37,7 @@ import {
   load,
   press,
   prevented,
+  refreshes,
   selected,
   startChrome,
   startTestDashboard,
@@ -141,6 +143,19 @@ async function writeSubagent(id: string, meta: object) {
 
 /** The data-keys of the blocks that show, in order. */
 const blocks = () => keysOf("#entries > [data-key]:not([hidden])");
+/** Opens the name's menu. */
+const openNameMenu = async () => {
+  await js(`document.getElementById("name").click()`);
+  await until(`document.querySelector(".menu")?.matches(":popover-open")`);
+};
+/** The name's menu's item with the label, as a JS expression. */
+const nameMenuItem = (label: string) =>
+  `[...document.querySelectorAll(".menu-item")].find((b) => b.querySelector(".label").textContent === ${JSON.stringify(label)})`;
+/** Picks an item of the name's menu by its label. */
+const pickFromName = async (label: string) => {
+  await openNameMenu();
+  await js(`${nameMenuItem(label)}.click()`);
+};
 // The places of some blocks while the context and the run's calls do not show.
 const CALL = 1;
 const REPLY = 2;
@@ -251,14 +266,13 @@ afterAll(async () => {
 }, 30_000);
 
 // The stand-in runs in the folder of its workspace.
-test("the header names the working directory, and a click or w d copies it", async () => {
+test("the mode line names the machine and the working directory, and a click or w d copies it", async () => {
   const cwd = realpathSync("/tmp");
-  const folder = `[...document.querySelectorAll("#state button.tag")].find((t) => t.textContent === ${JSON.stringify(cwd)})`;
   await until(
-    `${folder}?.title === ${JSON.stringify(`Copy the working directory\n${cwd}`)}`,
+    `document.getElementById("folder-path").textContent === ${JSON.stringify(`local:${cwd}`)}`,
   );
   await js(`navigator.clipboard.writeText("")`);
-  await js(`${folder}.click()`);
+  await js(`document.getElementById("folder").click()`);
   await untilClipboard(cwd);
   await js(`navigator.clipboard.writeText("")`);
   await press("w d");
@@ -270,6 +284,118 @@ test("w p copies the pane ID, and w s the session ID", async () => {
   await untilClipboard(pane);
   await press("w s");
   await untilClipboard(sessionId);
+});
+
+test("the name's menu lists the agent's details and copies its IDs, with the keys of those commands", async () => {
+  await js(`document.getElementById("name").click()`);
+  await until(`document.querySelector(".menu")?.matches(":popover-open")`);
+  expect(await text(".menu-note")).toContain(`ID        ${pane}`);
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll(".menu-item")].map((b) => b.textContent)`,
+    ),
+  ).toEqual([
+    "Labels…l",
+    "Copy the pane IDw p",
+    "Copy the session IDw s",
+    "Copy the folderw d",
+    "Refresh the summaryg",
+    "View",
+    "✓Show summaryt s",
+    "Show contextt c",
+    "Expand allS-TAB",
+  ]);
+  await js(`navigator.clipboard.writeText("")`);
+  await press("C-n");
+  await press("RET");
+  await untilClipboard(pane);
+  expect(await isFocused("#name")).toBe(true);
+  // The closed menu draws nothing, although the header line's .toggles rule
+  // once matched it and kept it under the head.
+  expect(
+    await js<string>(
+      `getComputedStyle(document.querySelector(".menu")).display`,
+    ),
+  ).toBe("none");
+  await js(`document.activeElement.blur()`);
+});
+
+test("the status's menu sets the status by hand and says how long that lasts", async () => {
+  await js(`document.getElementById("status").click()`);
+  await until(`document.querySelector(".menu")?.matches(":popover-open")`);
+  expect(await text(".menu-note")).toBe(
+    "A status set by hand lasts until the next summary, and ends a silence.",
+  );
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll(".menu-item")].map((b) => b.textContent)`,
+    ),
+  ).toEqual(["Needs you", "In progress", "Done", "Silence"]);
+  await press("C-n");
+  await press("RET");
+  await until(
+    `document.querySelector("#status .word").textContent === "In progress"`,
+  );
+  await js(`document.activeElement.blur()`);
+});
+
+test("the line under the prompt box names its keys, and its Commands and Keys open the palette and the help", async () => {
+  expect(await text("#dock .hints .keys")).toBe(
+    "RET send C-j newline C-c C-r reply M-r history",
+  );
+  await js(`document.querySelector('#dock [data-command="palette"]').click()`);
+  await until(`document.getElementById("palette").open`);
+  await press("C-g");
+  expect(await isOpen("palette")).toBe(false);
+  await js(`document.querySelector('#dock [data-command="help"]').click()`);
+  expect(await isOpen("help")).toBe(true);
+  await press("ESC");
+  expect(await isOpen("help")).toBe(false);
+});
+
+test("on a phone, the top line holds back, the name, the status, and Commands, and the model and the subagents sit above the prompt box", async () => {
+  const parent = (id: string) =>
+    js<string>(
+      `document.getElementById("${id}").parentElement.closest("[id], .zone").id || "mode line"`,
+    );
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width: 390,
+    height: 844,
+    deviceScaleFactor: 1,
+    mobile: true,
+  });
+  try {
+    await waitFor(
+      async () => (await parent("model")) === "dock-line",
+      "the line above the box",
+    );
+    expect(await parent("subagents-button")).toBe("dock-line");
+    expect(
+      await js<string[]>(
+        `["back", "name", "status", "commands", "folder"].map((id) => getComputedStyle(document.getElementById(id)).display)`,
+      ),
+    ).toEqual(["flex", "flex", "flex", "flex", "none"]);
+    // One top line, which stays as the transcript scrolls.
+    expect(
+      await js<number>(
+        `document.querySelector(".page-head .mode-line").getBoundingClientRect().height`,
+      ),
+    ).toBeLessThan(40);
+    await js(`document.getElementById("commands").click()`);
+    await until(`document.getElementById("palette").open`);
+    await press("C-g");
+    expect(
+      await js<boolean>(
+        "document.documentElement.scrollWidth <= document.documentElement.clientWidth",
+      ),
+    ).toBe(true);
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
+  await waitFor(
+    async () => (await parent("model")) !== "dock-line",
+    "the mode line",
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -401,6 +527,11 @@ test("S-TAB expands all when all blocks are folded, and else collapses all", asy
   await press("S-TAB");
   expect(await count("#entries details[open]")).toBe(0);
   expect(await selected()).toEqual([run]);
+  // The name's menu does the same, and names what it does now.
+  await pickFromName("Expand all");
+  expect(await count("#entries details:not([open])")).toBe(0);
+  await pickFromName("Collapse all");
+  expect(await count("#entries details[open]")).toBe(0);
 });
 
 test("t c shows the context, and the selection stays", async () => {
@@ -408,13 +539,117 @@ test("t c shows the context, and the selection stays", async () => {
   await press("t");
   expect(await text("#echo")).toContain("t-");
   await press("c");
-  expect(
-    await js<boolean>(`document.getElementById("show-context").checked`),
-  ).toBe(true);
   expect(await blocks()).toHaveLength(7);
   expect(await selected()).toEqual(before);
   await press("t c");
   expect(await blocks()).toHaveLength(6);
+});
+
+test("g and the summary's time ask for a new summary, also without new activity, and the time shows its progress", async () => {
+  refreshes.length = 0;
+  const request = {
+    scope: "agent",
+    machine: "local",
+    pane_id: pane,
+    force: true,
+  };
+  await press("g");
+  await waitFor(() => refreshes.length === 1, "g's refresh", 3_000);
+  expect(refreshes[0]).toMatchObject(request);
+  expect(await text("#summary-time")).toBe("summarize");
+  await js(`document.getElementById("summary-time").click()`);
+  await waitFor(() => refreshes.length === 2, "the click's refresh", 3_000);
+  expect(refreshes[1]).toMatchObject(request);
+  // The server shows the summary's progress, as on the overview.
+  const store = dashboard?.store;
+  const agent = store
+    ?.state()
+    .targets[0]?.agents?.find((a) => a.record.id === pane);
+  if (!store || !agent) throw new Error("no agent");
+  const key = summaryKey("local", agent.record);
+  try {
+    store.setProgress(key, "queued");
+    await until(
+      `document.getElementById("summary-time").textContent === "waiting…"`,
+    );
+    store.setProgress(key, "running");
+    await until(
+      `document.getElementById("summary-time").textContent === "summarizing…"`,
+    );
+  } finally {
+    store.setProgress(key, null);
+  }
+  await until(
+    `document.getElementById("summary-time").textContent === "summarize"`,
+  );
+});
+
+test("t s hides the header line on every conversation page, and the name's menu shows it again with the view's other toggles", async () => {
+  const shows = () =>
+    js<boolean>(`!document.getElementById("header-line").hidden`);
+  const headHeight = () =>
+    js<number>(`document.querySelector("header").offsetHeight`);
+  const tall = await headHeight();
+  await press("t s");
+  expect(await shows()).toBe(false);
+  expect(await headHeight()).toBeLessThan(tall - 20);
+  // The choice holds over a reload, for every conversation page.
+  await js("window.beforeReload = true");
+  await cdp("Page.reload");
+  await waitFor(
+    () =>
+      js<boolean>("!window.beforeReload && document.readyState === 'complete'"),
+    "the reload",
+  );
+  await waitFor(async () => (await blocks()).length >= 6, "the blocks");
+  expect(await shows()).toBe(false);
+  await leavePromptBox();
+  // The view's toggles are in the name's menu, with a check mark while on.
+  const shown = (await blocks()).length;
+  await pickFromName("Show context");
+  expect(await blocks()).toHaveLength(shown + 1);
+  await openNameMenu();
+  expect(
+    await js<string>(
+      `${nameMenuItem("Show context")}.getAttribute("aria-checked")`,
+    ),
+  ).toBe("true");
+  await press("ESC");
+  await pickFromName("Show context");
+  expect(await blocks()).toHaveLength(shown);
+  await pickFromName("Expand all");
+  expect(await count("#entries details:not([open])")).toBe(0);
+  await pickFromName("Show summary");
+  expect(await shows()).toBe(true);
+  await pickFromName("Show summary");
+  expect(await shows()).toBe(false);
+  await press("t s");
+  expect(await shows()).toBe(true);
+  expect(
+    await js<string | null>(`localStorage.getItem("herdr-dashboard-summary")`),
+  ).toBe(null);
+});
+
+test("nothing of the transcript draws over the head while the page scrolls up", async () => {
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width: 1060,
+    height: 700,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  try {
+    // #top's line starts 10 px from the window's top, under the head.
+    const covered = await js<boolean>(`(() => {
+      const top = document.getElementById("top");
+      scrollTo(0, top.getBoundingClientRect().top + scrollY - 10);
+      const box = top.getBoundingClientRect();
+      const at = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      return Boolean(at?.closest("header"));
+    })()`);
+    expect(covered).toBe(true);
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
 });
 
 test("RET goes to the prompt box, C-c C-c sends, and ESC leaves the box", async () => {
@@ -535,8 +770,7 @@ test("the reply shows while the agent writes it, and its transcript entry takes 
       async () => (await streamed()).includes("Alpha beta"),
       "the reply while it grows",
     );
-    // It may turn out a progress note, so it claims no "Reply" yet.
-    expect(await text("#streamed .head")).toBe("Writing");
+    expect(await text("#streamed .head")).toBe("writing");
     await waitFor(
       async () => (await streamed()).includes(words),
       "the whole reply",
@@ -634,7 +868,7 @@ test("a question that comes while Robert types in the prompt box takes the focus
   await until(`document.querySelector("#dock .question-form").hidden`);
 });
 
-test("with immediate-send off, RET starts a new line, C-RET sends, and the Send button is an outline", async () => {
+test("with immediate-send off, RET starts a new line, C-RET sends, the Send button is an outline, and the line under the box says so", async () => {
   const box = "#dock textarea";
   const prompt = () => js<string>(`document.querySelector("${box}").value`);
   const outline = () =>
@@ -657,6 +891,9 @@ test("with immediate-send off, RET starts a new line, C-RET sends, and the Send 
     "immediate-send is off: RET starts a new line",
   );
   expect(await outline()).toBe(true);
+  expect(await text("#dock .hints .keys")).toBe(
+    "C-RET send RET newline C-c C-r reply M-r history",
+  );
   await press("RET");
   await type("two");
   expect(await prompt()).toBe("one\ntwo");
@@ -670,6 +907,9 @@ test("with immediate-send off, RET starts a new line, C-RET sends, and the Send 
   );
   await run("immediate-send on", "immediate-send is on: RET sends the prompt");
   expect(await outline()).toBe(false);
+  expect(await text("#dock .hints .keys")).toBe(
+    "RET send C-j newline C-c C-r reply M-r history",
+  );
   await type("three");
   await press("RET");
   await waitFor(async () => (await prompt()) === "", "the sent prompt");
@@ -1923,11 +2163,12 @@ test("e opens the selected prompt in the block editor, the prompt box's own edit
   const shortText = await js<string>(`${editor}.value`);
   await js(`(() => {
     const field = ${editor};
-    field.value = "line\\n".repeat(10);
+    field.value = "line\\n".repeat(4);
     field.dispatchEvent(new Event("input", { bubbles: true }));
   })()`);
-  // Taller than OverType's default of 100 px. The headless window is short.
-  await until(`${editor}.clientHeight > 150`);
+  // Taller than OverType's default of 100 px, at 25 px a line. The headless
+  // window is short, and the mode line and the header line take their part.
+  await until(`${editor}.clientHeight > 120`);
   expect(await fits()).toBe(true);
   await js(`(() => {
     const field = ${editor};
@@ -2423,7 +2664,12 @@ test("a subagent's page is read-only, lists the agent's subagents, and q goes ba
   expect(
     await js<string>(`document.querySelector("#summary a").pathname`),
   ).toBe(new URL(page).pathname);
-  expect(await text("#subagents-button")).toBe("Subagents (1)");
+  expect(await text("#subagents-button")).toBe("1 subagent ▾");
+  expect(await text("#status")).toBe("Subagent");
+  expect(await js<boolean>(`document.getElementById("status").disabled`)).toBe(
+    true,
+  );
+  expect(await text("#back")).toBe("◀ Parent agent");
   expect(
     await js<string>(
       `document.querySelector('#subagents [aria-current="page"]').pathname`,
@@ -2528,7 +2774,7 @@ test("the page marks an unread agent read when it opens, on a key, and when a tu
   await waitFor(async () => (await herdrStatus()) === "idle", "read again");
 });
 
-test("m picks a model and then its effort in the palette, and the agent gets its commands", async () => {
+test("a click on the model's segment picks a model and then its effort in its menu, the agent gets its commands, and m lists the models in the palette", async () => {
   await session.workspace("switcher", "switcher", "/tmp");
   const switcher = await session.agent("switcher", "switcher", {
     folder: "/tmp",
@@ -2545,18 +2791,25 @@ test("m picks a model and then its effort in the palette, and the agent gets its
     new URL(`agents/local/${encodeURIComponent(switcher)}`, base).href,
   );
   await leavePromptBox();
-  const entries = () =>
+  const items = () =>
     js<string[]>(
-      `[...document.querySelectorAll("#palette-list li")].map((li) => li.textContent)`,
+      `[...document.querySelectorAll(".menu-item .label")].map((l) => l.textContent)`,
     );
   const active = () =>
     js<string | null>(
-      `document.querySelector('#palette-list li[aria-selected="true"]')?.textContent ?? null`,
+      `document.activeElement.closest(".menu-item")?.querySelector(".label").textContent ?? null`,
     );
+  const menuOpen = () =>
+    js<boolean>(`!!document.querySelector(".menu:popover-open")`);
+  // A click opens the menu under the segment, and a second click closes it.
+  await js(`document.getElementById("model").click()`);
+  await until(`document.querySelector(".menu:popover-open")`);
+  await js(`document.getElementById("model").click()`);
+  expect(await menuOpen()).toBe(false);
   // The agent's record names no model yet, so the list starts at its top.
-  await press("m");
-  await until(`document.getElementById("palette").open`);
-  expect(await entries()).toEqual([
+  await js(`document.getElementById("model").click()`);
+  await until(`document.querySelector(".menu:popover-open")`);
+  expect(await items()).toEqual([
     "opus (claude-opus-5-5)",
     "haiku (claude-haiku-5-5)",
   ]);
@@ -2564,22 +2817,45 @@ test("m picks a model and then its effort in the palette, and the agent gets its
   // The efforts start on the model's default.
   await press("RET");
   await until(
-    `document.querySelector("#palette-list li")?.textContent === "low"`,
+    `document.querySelector(".menu-item .label")?.textContent === "low"`,
   );
-  expect(await entries()).toEqual(["low", "high · default"]);
+  expect(await items()).toEqual(["low", "high · default"]);
   expect(await active()).toBe("high · default");
   await press("RET");
   await until(
     `document.getElementById("echo").textContent === "Switched to opus with high"`,
   );
+  expect(await menuOpen()).toBe(false);
+  expect(await isFocused("#model")).toBe(true);
   // The runner sets them, and its record names them.
   const record = JSON.parse(
     await session.ama(["agent", "call", switcher], '{"type":"get"}'),
   ).record;
   expect([record.model, record.effort]).toEqual(["opus", "high"]);
+
+  // m lists the models in the palette, where typing filters them.
+  const entries = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#palette-list li")].map((li) => li.textContent)`,
+    );
+  await press("m");
+  await until(`document.getElementById("palette").open`);
+  // Whether the list names opus current yet depends on when the agent's
+  // program reports the switch, so the check reads only the models.
+  await waitFor(async () => (await entries()).length === 2, "the models");
+  expect((await entries()).map((e) => e.replace(" · current", ""))).toEqual([
+    "opus (claude-opus-5-5)",
+    "haiku (claude-haiku-5-5)",
+  ]);
+  await type("haiku");
+  expect(await entries()).toEqual(["haiku (claude-haiku-5-5)"]);
+  await press("C-g");
+  expect(await js<boolean>(`document.getElementById("palette").open`)).toBe(
+    false,
+  );
 });
 
-test("l labels the agent in the palette, and the header shows its labels", async () => {
+test("l labels the agent in the palette, and the mode line shows its labels", async () => {
   const entries = () =>
     js<string[]>(
       `[...document.querySelectorAll("#palette-list li")].map((li) => (li.ariaChecked === "true" ? "✓ " : "") + li.textContent)`,
@@ -2590,32 +2866,28 @@ test("l labels the agent in the palette, and the header shows its labels", async
   expect(await entries()).toEqual(["Create review"]);
   await press("RET");
   expect(await entries()).toEqual(["✓ review"]);
-  await until(
-    `document.querySelector("#state .label-chip")?.textContent === "review"`,
-  );
+  await until(`document.getElementById("labels").textContent === ":review:"`);
   // RET turns the label off again, and the picker stays open.
   await press("RET");
   expect(await entries()).toEqual(["review"]);
-  await until(`!document.querySelector("#state .label-chip")`);
+  await until(`document.getElementById("labels").textContent === ""`);
   await press("ESC");
   expect(await isOpen("palette")).toBe(false);
 
-  // The header shows a label of the agent's workspace too, and the picker
+  // The mode line shows a label of the agent's workspace too, and the picker
   // says where it comes from.
   const change = (body: object) =>
     js<number>(
       `fetch("/api/workspaces/local/${workspace}/labels", { method: "POST", headers: { "Content-Type": "application/json" }, body: ${JSON.stringify(JSON.stringify(body))} }).then((res) => res.status)`,
     );
   expect(await change({ add: ["chat"] })).toBe(200);
-  await until(
-    `document.querySelector("#state .label-chip")?.textContent === "chat"`,
-  );
+  await until(`document.getElementById("labels").textContent === ":chat:"`);
   await press("l");
   await until(`document.getElementById("palette").open`);
   expect(await entries()).toEqual(["✓ chatfrom the workspace"]);
   await press("ESC");
   expect(await change({ remove: ["chat"] })).toBe(200);
-  await until(`!document.querySelector("#state .label-chip")`);
+  await until(`document.getElementById("labels").textContent === ""`);
 });
 
 test("M-r lists the prompts of the agent's folder, M-r again those of all folders, and RET puts one in the box", async () => {
@@ -2809,7 +3081,7 @@ test("an agent without a transcript has no Subagents button, and s says why", as
 
 test("a call that starts a subagent loads the list again, and the call links to its subagent", async () => {
   await until(
-    `document.getElementById("subagents-button").textContent === "Subagents (1)"`,
+    `document.getElementById("subagents-button").textContent === "1 subagent ▾"`,
   );
   await writeSubagent("a2", {
     agentType: "general-purpose",
@@ -2819,7 +3091,7 @@ test("a call that starts a subagent loads the list again, and the call links to 
   });
   appendFileSync(transcript, call("t9", "Agent"));
   await until(
-    `document.getElementById("subagents-button").textContent === "Subagents (2)"`,
+    `document.getElementById("subagents-button").textContent === "2 subagents ▾"`,
   );
   await until(
     `document.querySelector(".open-subagent")?.pathname === ${JSON.stringify(`${new URL(page).pathname}/subagents/a2`)}`,

@@ -4,6 +4,7 @@
 // the overview, and each change fetches the first page again. Keys drive it
 // as BRIEF.org's "Keyboard" says; the selected item is an entry.
 
+import { errorMessage } from "../shared/errors.ts";
 import {
   type ClosedAgentJson,
   type ClosedAgentsJson,
@@ -28,10 +29,12 @@ import {
   type Run,
   restoreDialog,
   selectedItem,
+  showCommandKeys,
   startKeys,
   updateSelection,
 } from "./keyboard.ts";
 import { CLOSED } from "./keys.ts";
+import { closeMenu, menuAnchor, showMenu } from "./menu.ts";
 import type { PaletteEntry } from "./palette.ts";
 import { restored, savedPart, saveOnReload } from "./reload.ts";
 import {
@@ -50,7 +53,7 @@ showSavedMaxWidth("overview");
 const byId = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
 const searchBox = byId<HTMLInputElement>("q");
-const machineSelect = byId<HTMLSelectElement>("machine");
+const machineButton = byId<HTMLButtonElement>("machine");
 const olderButton = byId<HTMLButtonElement>("older");
 
 // ---------------------------------------------------------------------------
@@ -107,7 +110,7 @@ async function load(older: boolean): Promise<void> {
     if (res.ok) answer = reply;
     else error = reply.error ?? `HTTP ${res.status}`;
   } catch (err) {
-    error = err instanceof Error ? err.message : String(err);
+    error = errorMessage(err);
   }
   if (request !== requests) return;
   loading = false;
@@ -130,6 +133,11 @@ async function load(older: boolean): Promise<void> {
 // ---------------------------------------------------------------------------
 // Rendering
 
+/** Escapes a text, such as a folder or a close reason that names one, so that its paths break only after a slash. */
+function breakPaths(text: string): string {
+  return esc(text).replaceAll("/", "/<wbr>");
+}
+
 function rowHtml(e: ClosedAgentJson, now: number): string {
   const closedAt = Date.parse(e.closedAt);
   const time = new Date(closedAt).toLocaleTimeString("en-GB", {
@@ -138,17 +146,17 @@ function rowHtml(e: ClosedAgentJson, now: number): string {
   });
   const how =
     e.reason !== null
-      ? `<span class="tag" title="Why its runner closed it.">${esc(e.reason)}</span>`
+      ? `<span class="detail" title="Why its runner closed it.">${breakPaths(e.reason)}</span>`
       : e.closedBy === "dashboard"
-        ? `<span class="tag" title="The dashboard's Close action closed it.">dashboard</span>`
-        : `<span class="tag" title="It closed in Herdr, or its program ended.">herdr</span>`;
+        ? `<span class="detail" title="The dashboard's Close action closed it.">dashboard</span>`
+        : `<span class="detail" title="It closed in Herdr, or its program ended.">herdr</span>`;
   const agent = [
     esc(e.agent ?? "—"),
     e.name ? `<span class="detail">${esc(e.name)}</span>` : "",
     e.session
       ? `<span class="detail" title="${esc(`Session ${e.session.kind === "path" ? "file" : "ID"}: ${e.session.value}`)}">session ${esc(shortSession(e.session))}</span>`
       : "",
-    e.cwd ? `<span class="detail">${esc(e.cwd)}</span>` : "",
+    e.cwd ? `<span class="detail">${breakPaths(e.cwd)}</span>` : "",
     // Under the working directory, as on the overview.
     e.labels.length
       ? `<span class="detail">${e.labels.map((l) => labelChip(l)).join(" ")}</span>`
@@ -188,12 +196,12 @@ function rowHtml(e: ClosedAgentJson, now: number): string {
           : ""
       }`;
   return `<tr class="agent" data-key="${esc(e.id)}">
-    <td data-label="Closed" class="when">${time} ${how}<br><span class="age">${age(closedAt, now)}</span></td>
+    <td data-label="Closed" class="closed">${time}<br><span class="age">${age(closedAt, now)}</span>${how}</td>
     <td data-label="Workspace">${esc(e.workspaceLabel ?? "—")}<span class="tag">${esc(e.machine)}</span><span class="detail">tab ${esc(e.tabLabel)}</span></td>
-    <td data-label="Agent">${agent}</td>
-    <td data-label="What it worked on">${work}</td>
-    <td data-label="Last activity" class="when">${last}</td>
+    <td data-label="Agent" class="pane">${agent}</td>
+    <td data-label="What it worked on" class="work">${work}</td>
     <td data-label="State and next step" class="note">${note}</td>
+    <td data-label="Last activity" class="when">${last}</td>
     <td data-label="Actions" class="actions">${reopen} ${iconButton("close", "Forget this agent", `data-act="forget" ${id}`)}</td>
   </tr>`;
 }
@@ -217,16 +225,7 @@ function render(): void {
         )
         .join("")
     : `<tr><td colspan="7" class="empty">${empty}</td></tr>`;
-  // A filter for a machine that the server does not list still shows, so "All" can clear it.
-  const names = ["all", ...machines];
-  if (!names.includes(filters.machine)) names.push(filters.machine);
-  machineSelect.innerHTML = names
-    .map(
-      (name) =>
-        `<option value="${esc(name)}">${name === "all" ? "All" : esc(name)}</option>`,
-    )
-    .join("");
-  machineSelect.value = filters.machine;
+  machineButton.innerHTML = `${filters.machine === "all" ? "all machines" : `${esc(filters.machine)} only`} <span class="drop">▾</span>`;
   byId("count").textContent = countText();
   olderButton.hidden = before === null;
   olderButton.disabled = loading;
@@ -244,9 +243,32 @@ searchBox.addEventListener("input", () => {
     filtersChanged();
   }, 250);
 });
-machineSelect.addEventListener("change", () => {
-  filters.machine = machineSelect.value;
+/** The machine filter's choices: all machines, then each that the server lists, and the filter's own. */
+function machineChoices(): { label: string; machine: string }[] {
+  // A filter for a machine that the server does not list still shows, so "All machines" can clear it.
+  const names = ["all", ...machines];
+  if (!names.includes(filters.machine)) names.push(filters.machine);
+  return names.map((machine) => ({
+    machine,
+    label: machine === "all" ? "All machines" : machine,
+  }));
+}
+
+function setMachine(machine: string): void {
+  filters.machine = machine;
   filtersChanged();
+}
+
+machineButton.addEventListener("click", () => {
+  if (menuAnchor() === machineButton) return closeMenu();
+  showMenu(
+    machineButton,
+    machineChoices().map(({ label, machine }) => ({
+      label,
+      checked: machine === filters.machine,
+      run: () => setMachine(machine),
+    })),
+  );
 });
 olderButton.addEventListener("click", loadOlder);
 
@@ -393,7 +415,7 @@ async function forget(button: HTMLButtonElement, id: string): Promise<void> {
       error = reply?.error ?? `HTTP ${res.status}`;
     }
   } catch (err) {
-    error = err instanceof Error ? err.message : String(err);
+    error = errorMessage(err);
   }
   if (error) {
     button.disabled = false;
@@ -536,13 +558,12 @@ const RUN: Run<typeof CLOSED> = {
 
 /** The palette's entries after the commands. A choice works as if Robert made it on the page. */
 function paletteEntries(): PaletteEntry[] {
-  const choices: PaletteEntry[] = [...machineSelect.options].map((option) => ({
-    label: `Machine: ${option.text}`,
-    run: () => {
-      machineSelect.value = option.value;
-      machineSelect.dispatchEvent(new Event("change"));
-    },
-  }));
+  const choices: PaletteEntry[] = machineChoices().map(
+    ({ label, machine }) => ({
+      label: `Machine: ${label}`,
+      run: () => setMachine(machine),
+    }),
+  );
   if (before !== null) choices.push({ label: "Load older", run: loadOlder });
   return choices;
 }
@@ -558,6 +579,7 @@ startKeys({
 // The page does not follow config.yaml live: it takes the keys that the
 // overview saw last.
 bindKeys(savedKeys("closed"), savedKeys("palette"));
+showCommandKeys();
 
 searchBox.value = filters.search;
 void restore().finally(restored);

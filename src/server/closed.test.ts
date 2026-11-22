@@ -1043,7 +1043,8 @@ test("an agent from before the cutover resumes as a new runner agent on its conv
     effort: "high",
     "permission-mode": DEFAULT_CONFIG.profiles.claude?.permissionMode,
   });
-  expect(options.id).toMatch(/^[0-9a-f]{12}$/);
+  // The ID comes from the agent's name, with random characters after it.
+  expect(options.id).toMatch(/^1-[2-9a-hjkmnp-z]{5}$/);
   await rm(folder, { recursive: true });
 });
 

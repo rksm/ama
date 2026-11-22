@@ -6,6 +6,7 @@
 // This module adds the dialog to the page, so no page holds its markup.
 
 import type { ClosePlan } from "../server/actions.ts";
+import { errorMessage } from "../shared/errors.ts";
 import { act, agentUrl } from "./agent-panel.ts";
 import { echo } from "./keyboard.ts";
 
@@ -68,7 +69,7 @@ export async function askClose(
     if (res.ok) plan = reply;
     else error = reply.error ?? `HTTP ${res.status}`;
   } catch (err) {
-    error = err instanceof Error ? err.message : String(err);
+    error = errorMessage(err);
   }
   if (ask !== asks || closeDialog.open) return;
   if (!plan) {

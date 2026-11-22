@@ -24,6 +24,7 @@ import type {
   SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
 import { type Answer, pendingQuestion } from "../conversation/question.ts";
+import { errorMessage } from "../shared/errors.ts";
 import type {
   Adapter,
   AdapterEvent,
@@ -344,7 +345,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
           effort: settings.applied?.effort,
         });
       } catch (err) {
-        log(`cannot read Claude's state: ${errorText(err)}`);
+        log(`cannot read Claude's state: ${errorMessage(err)}`);
       }
     }
 
@@ -495,7 +496,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
             const text = reason;
             reason = null;
             send({ text, images: [] }).catch((err) =>
-              log(`cannot send the reason of a deny: ${errorText(err)}`),
+              log(`cannot send the reason of a deny: ${errorMessage(err)}`),
             );
             return;
           }
@@ -530,12 +531,12 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
             onMessage(message);
           } catch (err) {
             log(
-              `claude: cannot read ${JSON.stringify(message).slice(0, 500)}: ${errorText(err)}`,
+              `claude: cannot read ${JSON.stringify(message).slice(0, 500)}: ${errorMessage(err)}`,
             );
           }
         }
       } catch (err) {
-        log(`claude: ${errorText(err)}`);
+        log(`claude: ${errorMessage(err)}`);
       }
       q.close();
       endPrompts();
@@ -603,7 +604,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       if (!rewound) throw err;
       // The agent goes on where the conversation ends, as after a refused
       // rewind.
-      log(`Claude refused to resume at the rewind: ${errorText(err)}`);
+      log(`Claude refused to resume at the rewind: ${errorMessage(err)}`);
       rewound = null;
       run = owner = open({ resume: current });
       await run.ready;
@@ -680,7 +681,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       // where it was (the SDK's typings of resumeDropsTurn).
       live = owner = open({ resume: current });
       await live.ready.catch(() => {});
-      throw new Error(`Claude refused the rewind: ${errorText(err)}`);
+      throw new Error(`Claude refused the rewind: ${errorMessage(err)}`);
     }
   }
   let rewinding: Promise<void> = Promise.resolve();
@@ -908,9 +909,6 @@ function title(input: unknown): string {
     fields.description ?? fields.command ?? fields.file_path ?? fields.pattern;
   return typeof text === "string" ? text : "";
 }
-
-const errorText = (err: unknown) =>
-  err instanceof Error ? err.message : String(err);
 
 /**
  * A canUseTool call as a request: its kind, its question for the page's

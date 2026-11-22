@@ -17,6 +17,7 @@ import { isObject, PROTO } from "../runner/record.ts";
 import type { ReplyLine, ReplyPart } from "../runner/runner.ts";
 import { SELF } from "../runner/units.ts";
 import type { WatchLine } from "../runner/watch.ts";
+import { errorMessage } from "../shared/errors.ts";
 
 /** A machine and the way to reach it. */
 export interface Target {
@@ -400,8 +401,4 @@ function callerEnv(): Record<string, string> {
         !["AMA_AGENT", "AMA_SESSION", "AMA_WORKSPACE"].includes(key),
     ),
   ) as Record<string, string>;
-}
-
-export function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }

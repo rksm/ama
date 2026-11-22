@@ -1897,6 +1897,38 @@ export function bindKeys(keys: KeyConfig, paletteKeys: KeyConfig): void {
   bindPaletteKeys(paletteKeys);
 }
 
+/** Runs the page's command `name`, as its key does, such as for a button of the chip line. */
+export function runCommand(name: string): void {
+  commands[name]?.(false);
+}
+
+/**
+ * Names the keys of the page's commands in each kbd[data-key], as they bind
+ * now, and lets each button with data-command run its command as its key
+ * does. Call it once, after bindKeys.
+ */
+export function showCommandKeys(): void {
+  for (const kbd of document.querySelectorAll<HTMLElement>("kbd[data-key]"))
+    kbd.textContent = keyOf(kbd.dataset.key ?? "") ?? "";
+  for (const button of document.querySelectorAll<HTMLElement>("[data-command]"))
+    button.addEventListener("click", () =>
+      runCommand(button.dataset.command ?? ""),
+    );
+}
+
+/** The first key of the page's command `name`, with config.yaml's keys, as a menu shows it. */
+export function keyOf(name: string): string | undefined {
+  return keysOf(name)[0];
+}
+
+/** All keys that bind the command `name` now, first the one that the page names. */
+export function keysOf(name: string): readonly string[] {
+  return (
+    table.flatMap((section) => section.commands).find((c) => c.name === name)
+      ?.keys ?? []
+  );
+}
+
 /**
  * Starts the page's keys with the table's keys, until bindKeys. Call it
  * once, before the page's first render. The page takes a key only where its

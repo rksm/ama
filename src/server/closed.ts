@@ -20,6 +20,7 @@ import {
   shellQuote,
 } from "../conversation/read.ts";
 import { HARNESSES } from "../runner/record.ts";
+import { errorMessage } from "../shared/errors.ts";
 import {
   type ClosedAgentJson,
   type ClosedAgentsJson,
@@ -36,7 +37,7 @@ import {
 } from "../view/view.ts";
 import { checkAction, errorResponse } from "./checks.ts";
 import { type ConversationReader, serveTranscript } from "./conversation.ts";
-import { errorMessage, type MachineClient, type Target } from "./machine.ts";
+import type { MachineClient, Target } from "./machine.ts";
 import type { RecordView } from "./records.ts";
 import { type Refresher, SummariesOff } from "./refresh.ts";
 import { continueClosed, reopenRunner } from "./resume.ts";

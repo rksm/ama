@@ -38,7 +38,6 @@
 // changes nothing more.
 
 import { EditRefused, writeEditedCopy } from "../conversation/edited-copy.ts";
-import { newId } from "../runner/paths.ts";
 import { PERMISSION_MODES } from "../runner/profiles.ts";
 import type {
   Conversation,
@@ -46,6 +45,8 @@ import type {
   QueuedPrompt,
   Workspace,
 } from "../runner/record.ts";
+import { errorMessage } from "../shared/errors.ts";
+import { agentId } from "../shared/ids.ts";
 import { placeholder } from "../view/attachments.ts";
 import { canMarkUnread, isUnread } from "../view/view.ts";
 import {
@@ -59,7 +60,6 @@ import { checkAction, errorResponse } from "./checks.ts";
 import type { Cleaner } from "./cleanup.ts";
 import type { ConversationReader } from "./conversation.ts";
 import {
-  errorMessage,
   type MachineClient,
   type RunnerAnswer,
   type Target,
@@ -399,11 +399,9 @@ export async function runnerRoute(
       }
       // The answer waits for the new agent's first state.
       server.timeout(req, 0);
-      // The new agent's ID comes from the page's ID, as newId makes one.
-      const fromPage = String(made.id ?? "")
-        .replaceAll("-", "")
-        .slice(0, 12);
-      const id = /^[0-9a-f]{12}$/.test(fromPage) ? fromPage : newId();
+      // The request's ID seeds the new agent's ID, so a fork that is sent
+      // twice starts one agent.
+      const id = agentId(tabLabel ?? "", { seed: String(made.id ?? "") });
       return forkRunner(
         found.agent.record,
         tabLabel?.trim() || null,

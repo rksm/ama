@@ -23,6 +23,7 @@ import {
 } from "../conversation/question.ts";
 import { liveMain, runningCode } from "../live/code.ts";
 import { evaluate, importAnswer } from "../live/eval.ts";
+import { errorMessage } from "../shared/errors.ts";
 import type {
   Adapter,
   AdapterEvent,
@@ -203,7 +204,7 @@ export async function runCommand(args: string[], env: Env): Promise<number> {
     }
     runner = await startRunner(id, session, env, await linkToHolder());
   } catch (err) {
-    console.error(`ama run: ${message(err)}`);
+    console.error(`ama run: ${errorMessage(err)}`);
     return 1;
   }
   process.on("SIGTERM", () => runner.terminate());
@@ -321,7 +322,7 @@ export async function startRunner(
     return saving;
   };
   const saveAndLog = () =>
-    save().catch((err) => log(`cannot write the record: ${message(err)}`));
+    save().catch((err) => log(`cannot write the record: ${errorMessage(err)}`));
 
   // The holder listens on the socket. A logic in a test's process listens
   // itself, after a check that no other runner does.
@@ -366,7 +367,7 @@ export async function startRunner(
       idle.delete(conn);
       conn.removeAllListeners("data");
       inOrder(() => answerLine(text.slice(0, end)))
-        .catch((err) => refuse("failed", message(err)))
+        .catch((err) => refuse("failed", errorMessage(err)))
         .then((a) => {
           if (a.ok && a.stream === true) follow(conn, a);
           else conn.end(`${JSON.stringify(a)}\n`);
@@ -606,11 +607,11 @@ export async function startRunner(
     try {
       await harness[how]({ text: prompt.text, images: prompt.images });
     } catch (err) {
-      log(`cannot send the prompt ${prompt.id}: ${message(err)}`);
+      log(`cannot send the prompt ${prompt.id}: ${errorMessage(err)}`);
       if (closing) return null;
       // The harness lives and refused the prompt, so no turn runs for it.
       if (how === "prompt") setActivity("idle");
-      return message(err);
+      return errorMessage(err);
     }
     record.queue = record.queue.filter((p) => p !== prompt);
     await saveAndLog();
@@ -748,7 +749,7 @@ export async function startRunner(
       // the unit.
       if (adapter && by !== "exit") {
         await inTime(adapter.stop()).catch((err) =>
-          log(`cannot stop the harness: ${message(err)}`),
+          log(`cannot stop the harness: ${errorMessage(err)}`),
         );
       }
       record.activity = "closed";
@@ -932,7 +933,7 @@ export async function startRunner(
         const answer = await accept(r, ok({ prompts }));
         if (adapter && record.activity === "working") {
           await inTime(adapter.interrupt()).catch((err) =>
-            log(`cannot interrupt: ${message(err)}`),
+            log(`cannot interrupt: ${errorMessage(err)}`),
           );
         }
         return answer;
@@ -970,7 +971,7 @@ export async function startRunner(
         const answer = await accept(r);
         await adapter
           ?.answer(request.harnessId, answers)
-          .catch((err) => log(`cannot answer: ${message(err)}`));
+          .catch((err) => log(`cannot answer: ${errorMessage(err)}`));
         pump();
         return answer;
       },
@@ -1054,7 +1055,7 @@ export async function startRunner(
         void old
           .stop()
           .then(() => startHarness({ conversation: to, fork: false }))
-          .catch((err) => close("error", message(err)));
+          .catch((err) => close("error", errorMessage(err)));
         return answer;
       },
     },
@@ -1161,7 +1162,7 @@ export async function startRunner(
     // with the same answer, without a second try.
     return handler
       .run(request)
-      .catch((err) => accept(request, refuse("failed", message(err))));
+      .catch((err) => accept(request, refuse("failed", errorMessage(err))));
   }
 
   const own = record.conversation;
@@ -1207,7 +1208,7 @@ export async function startRunner(
     await startHarness(
       old ? own && { conversation: own, fork: false } : (params?.from ?? null),
     );
-  })().catch((err) => close("error", message(err)));
+  })().catch((err) => close("error", errorMessage(err)));
 
   return {
     done,
@@ -1282,7 +1283,7 @@ async function readStart(dir: string): Promise<StartParams> {
   try {
     return JSON.parse(await readFile(file, "utf8"));
   } catch (err) {
-    throw new Error(`no record and no start parameters: ${message(err)}`);
+    throw new Error(`no record and no start parameters: ${errorMessage(err)}`);
   }
 }
 
@@ -1397,8 +1398,4 @@ function answerFits(answer: QuestionAnswer, question: Question): boolean {
       ? fieldError(question.field, answer) === null
       : answer.picks.length + (answer.text ? 1 : 0) > 0)
   );
-}
-
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }

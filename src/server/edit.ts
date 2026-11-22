@@ -7,8 +7,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Server } from "bun";
+import { errorMessage } from "../shared/errors.ts";
 import { errorResponse } from "./checks.ts";
-import { errorMessage } from "./machine.ts";
 
 /**
  * The command that runs the editor, without the files, which come as its

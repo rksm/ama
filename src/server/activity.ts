@@ -23,7 +23,8 @@ import { readTranscript, type Transcript } from "../ai/transcript.ts";
 import { type ModelSetting, readModel } from "../conversation/model.ts";
 import { readTasks } from "../conversation/read.ts";
 import type { Tasks } from "../conversation/tasks.ts";
-import { errorMessage, type Target } from "./machine.ts";
+import { errorMessage } from "../shared/errors.ts";
+import type { Target } from "./machine.ts";
 import type { RecordView } from "./records.ts";
 import { type Store, summaryKey } from "./state.ts";
 

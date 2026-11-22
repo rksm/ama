@@ -39,9 +39,10 @@ import {
 } from "../runner/record.ts";
 import { type ClosedEntry, closedFile } from "../server/closed.ts";
 import { readConfig } from "../server/config.ts";
-import { errorMessage, sshTarget, type Target } from "../server/machine.ts";
+import { sshTarget, type Target } from "../server/machine.ts";
 import { savedFile } from "../server/saved.ts";
 import { isSubAgentTab, lineKey } from "../server/state.ts";
+import { errorMessage } from "../shared/errors.ts";
 import { convertConfig } from "./config.ts";
 import {
   type HerdrAgent,
@@ -59,7 +60,8 @@ const USAGE = `Usage:
 The first form turns the agents of this machine's Herdr session NAME into
 closed agents of the ama session NAME: one record for each agent with a
 conversation of Claude Code, Codex, or Pi, and one workspace file for each
-Herdr workspace. The session is NAME, or $AMA_SESSION, or else default.
+Herdr workspace. It skips the agents in a sub-agent's tab, such as
+"[sub cl] review". The session is NAME, or $AMA_SESSION, or else default.
 
 With --from-herdr-dashboard, it also copies the saved state of the
 herdr-dashboard whose state folder is OLD, such as
@@ -92,7 +94,6 @@ export interface Imported {
   cwd: string;
   /** The imported workspace's ID. */
   workspace: string;
-  parent: string | null;
 }
 
 /** An agent's ID, from its conversation. */
@@ -104,8 +105,11 @@ const hash = (text: string) =>
 
 /**
  * The snapshot's agents that the import turns into records, in Herdr's
- * order, and the others with the reason. A sub-agent's tab names no parent,
- * so its parent is the one other agent of its workspace, if there is one.
+ * order, and the others with the reason. An agent in a sub-agent's tab is a
+ * worker of a delegation that ended with its caller's move, and its tab
+ * names no parent, so the import leaves it out, as the old dashboard's
+ * closed list did. `ama agent start --continue` still brings its
+ * conversation back.
  */
 export function importable(snap: LayoutSnapshot): {
   agents: Imported[];
@@ -114,7 +118,6 @@ export function importable(snap: LayoutSnapshot): {
   const tabs = new Map(snap.tabs.map((t) => [t.tab_id, t.label]));
   const agents: Imported[] = [];
   const skipped: { agent: HerdrAgent; reason: string }[] = [];
-  const subAgents = new Set<Imported>();
   for (const agent of snap.agents) {
     const { agent_session: session, cwd } = agent;
     const skip = (reason: string) => skipped.push({ agent, reason });
@@ -139,23 +142,18 @@ export function importable(snap: LayoutSnapshot): {
       continue;
     }
     const tab = tabs.get(agent.tab_id) || agent.name || basename(cwd);
-    const imported: Imported = {
+    if (isSubAgentTab(tab)) {
+      skip(`its tab "${tab}" is a sub-agent's`);
+      continue;
+    }
+    agents.push({
       agent: { ...agent, agent_session: session },
       id: agentId(session.value),
       harness,
       name: tab,
       cwd,
       workspace: workspaceId(agent.workspace_id),
-      parent: null,
-    };
-    agents.push(imported);
-    if (isSubAgentTab(tab)) subAgents.add(imported);
-  }
-  for (const sub of subAgents) {
-    const others = agents.filter(
-      (a) => a.workspace === sub.workspace && !subAgents.has(a),
-    );
-    if (others.length === 1) sub.parent = others[0]?.id ?? null;
+    });
   }
   return { agents, skipped };
 }
@@ -208,7 +206,7 @@ export function recordOf(
       name: workspace.name,
       folder: workspace.folder,
     },
-    parent: item.parent,
+    parent: null,
     createdAt: now,
     // Resume goes on with them, as Resume in Herdr did.
     model: model.model,
@@ -378,7 +376,7 @@ export async function importAgents(
       options.now,
     );
     print(
-      `${writes} the agent ${item.id} "${item.name}" (${item.agent.pane_id}): ${item.harness} ${record.conversation?.value}${record.model ? ` on ${record.model}` : ""}, in ${item.cwd}, workspace "${workspace.name}"${item.parent ? `, sub-agent of ${item.parent}` : ""}`,
+      `${writes} the agent ${item.id} "${item.name}" (${item.agent.pane_id}): ${item.harness} ${record.conversation?.value}${record.model ? ` on ${record.model}` : ""}, in ${item.cwd}, workspace "${workspace.name}"`,
     );
     changes++;
     if (dryRun) continue;

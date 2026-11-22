@@ -19,9 +19,10 @@ import {
   type Ssh,
   shellQuote,
 } from "../conversation/read.ts";
+import { errorMessage } from "../shared/errors.ts";
 import { findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
-import { errorMessage, type Target } from "./machine.ts";
+import type { Target } from "./machine.ts";
 import { type ProgramRun, programRun, talk } from "./programs.ts";
 import type { AgentView, Store } from "./state.ts";
 

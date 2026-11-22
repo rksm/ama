@@ -13,6 +13,7 @@ import type {
   TargetInfo,
   WorkspaceView,
 } from "../server/state.ts";
+import { agentId, randomId } from "../shared/ids.ts";
 import {
   ALL_STATUSES,
   age,
@@ -28,7 +29,9 @@ import {
   filtersQuery,
   findMachine,
   findWorkspace,
+  GROUPS,
   type Group,
+  herdrLabel,
   isUnread,
   labelError,
   MANUAL_STATUSES,
@@ -40,6 +43,7 @@ import {
   type Row,
   type RowGroup,
   readLabelTerm,
+  SORTS,
   type Sort,
   STATUS,
   type Status,
@@ -47,6 +51,7 @@ import {
   shortSession,
   statusOf,
   tasksLine,
+  unknownNames,
   when,
   workspaceFilterStands,
 } from "../view/view.ts";
@@ -73,22 +78,23 @@ import {
   fmt,
   herdrTag,
   ICONS,
-  iconButton,
   labelChip,
-  labelHue,
   noteHtml,
   setByHand,
+  UNREAD_TITLE,
   workLink,
 } from "./html.ts";
 import {
   bindKeys,
   cancel,
   echo,
+  keyOf,
   moveSelection,
   openLinks,
   type Run,
   recenter,
   restoreDialog,
+  runCommand,
   select,
   selectedItem,
   shownItems,
@@ -97,6 +103,7 @@ import {
 } from "./keyboard.ts";
 import { type KeyConfig, type KeySection, move, OVERVIEW } from "./keys.ts";
 import { editLabels, removeLabel, renameLabel } from "./labels.ts";
+import { closeMenu, type MenuItem, menuOpen, showMenu } from "./menu.ts";
 import { moves } from "./motion.ts";
 import { openActions, openPalette, type PaletteEntry } from "./palette.ts";
 import { restored, savedPart, saveOnReload } from "./reload.ts";
@@ -112,6 +119,8 @@ import {
 } from "./runner-actions.ts";
 import { showInSidePanel } from "./side-panel.ts";
 import {
+  type Column,
+  DEFAULT_COLUMN,
   DEFAULT_PROMPT_HEIGHT,
   type MaxWidth,
   type PromptHeight,
@@ -164,6 +173,7 @@ function apply(change: Change): void {
     settings = { showSubAgents, autoSummaries };
   } else if (change.type === "config") {
     view.maxWidth = change.config.maxWidth;
+    view.column = change.config.column;
     view.promptHeight = change.config.promptHeight;
     agentPanel.setHeight(view.promptHeight);
     view.keys = change.config.keys;
@@ -232,14 +242,14 @@ interface View extends Filters {
    * list grows large or a new workspace starts out collapsed.
    */
   collapsed: string[];
-  /** Machines whose "unreachable" banner Robert hid. */
-  hiddenWarnings: string[];
   /**
    * config.yaml's max-width, as the server last sent it, or null before it
    * did. Kept here, so the next load and the other pages start with it
    * instead of jumping.
    */
   maxWidth: MaxWidth | null;
+  /** config.yaml's conversation-column, as the server last sent it. Kept here for the conversation page (see showSavedColumn). */
+  column: Column;
   /** config.yaml's prompt-min-height and prompt-max-height, as the server last sent them. Kept here for the next load and the conversation page. */
   promptHeight: PromptHeight;
   /**
@@ -265,8 +275,8 @@ const DEFAULTS: View = {
   ...DEFAULT_FILTERS,
   theme: "auto",
   collapsed: [],
-  hiddenWarnings: [],
   maxWidth: null,
+  column: DEFAULT_COLUMN,
   promptHeight: DEFAULT_PROMPT_HEIGHT,
   keys: null,
   openFiles: true,
@@ -286,8 +296,7 @@ try {
 /**
  * The saved view's fields as JSON, as this tab last read or wrote them. Every
  * tab saves at each render, so save writes only the fields that the tab
- * changed since: a tab that sat open undoes no other tab's theme or hidden
- * warnings.
+ * changed since: a tab that sat open undoes no other tab's theme.
  */
 const tabSaved = new Map(
   Object.entries(view).map(([key, value]) => [key, JSON.stringify(value)]),
@@ -376,11 +385,19 @@ function asks({ questions }: Pick<PendingQuestion, "questions">): string {
   return `Asks: ${questions[0]?.question ?? ""}${rest}`;
 }
 
+/** An agent's labels as Org writes tags, such as ":ama:urgent:". */
+function labelTags(labels: readonly string[], fromAi: readonly string[] = []) {
+  if (!labels.length) return "";
+  const tags = labels.map((l) => labelChip(l, fromAi.includes(l))).join(":");
+  return `<span class="labels">:${tags}:</span>`;
+}
+
 function rowHtml(row: Row, group: string): string {
   const { record, progress, error, outdated } = row.agent;
   const stored = row.agent.summary;
   const summary = stored?.summary;
   const stale = row.stale;
+  const unread = isUnread(row.agent);
   const classes = [
     "agent",
     stale ? "stale" : "",
@@ -406,7 +423,7 @@ function rowHtml(row: Row, group: string): string {
   // A runner's newest note, such as a request that it declined.
   const told = record.runner?.notes.at(-1);
   const runnerNote = told
-    ? `<div class="muted">Note, ${esc(age(told.at, Date.now()))}: ${esc(told.text)}</div>`
+    ? `<div class="meta">Note, ${esc(age(told.at, Date.now()))}: ${esc(told.text)}</div>`
     : "";
   // A runner's agent whose permission mode may stop it for a permission.
   const mode = record.runner?.asks
@@ -424,67 +441,83 @@ function rowHtml(row: Row, group: string): string {
   const date =
     row.date === null
       ? `<span class="muted">—</span>`
-      : `${when(row.date)}<br><span class="age">${age(row.date, Date.now())}</span>`;
-  const ids = `data-id="${esc(`${row.target.id}/${record.id}`)}" data-machine="${esc(row.target.id)}" data-pane="${esc(record.id)}"`;
+      : `<span class="date">${when(row.date)}</span><span class="meta age">${age(row.date, Date.now())}</span>`;
+  const id = `${row.target.id}/${record.id}`;
+  const ids = `data-id="${esc(id)}" data-machine="${esc(row.target.id)}" data-pane="${esc(record.id)}"`;
   // A runner that was too old for an action, or did not answer.
   const restart = row.agent.restart
     ? `<div class="error">${esc(row.agent.restart)} <button type="button" class="button" data-act="restart" ${ids}>Restart</button></div>`
     : "";
-  const answerOrPrompt =
-    record.status === "blocked"
-      ? "Answer this agent's question"
-      : "Prompt this agent";
-  const id = `${row.target.id}/${record.id}`;
   const session = record.conversation;
-  // The session reference names the agent program, so the tag next to the pane ID shows only without one.
+  // The session reference names the agent program, so the harness shows only without one.
   const sessionRef = session
-    ? `<span class="session">${copyButton("copy-session", id, `Copy session ${session.kind === "path" ? "file" : "ID"}\n${session.value}`, session.value, `${esc(session.agent)} ${esc(shortSession(session))}`)}</span>`
-    : record.harness && record.harness !== "claude"
-      ? `<span class="tag">${esc(record.harness)}</span>`
+    ? copyButton(
+        "copy-session",
+        id,
+        `Copy session ${session.kind === "path" ? "file" : "ID"}\n${session.value}`,
+        session.value,
+        `${esc(session.agent)} ${esc(shortSession(session))}`,
+      )
+    : record.harness
+      ? esc(record.harness)
       : "";
-  // In the workspace grouping, the group header names the workspace and its
-  // machine. So the row leaves out the Workspace column, and the Pane column
-  // shows the tab first and the folder last.
-  const tab = row.agent.tabLabel
-    ? `<span class="tab" title="Tab">${esc(row.agent.tabLabel)}</span>`
-    : "";
+  const model = [record.runner?.model, record.runner?.effort]
+    .filter(Boolean)
+    .join(" ");
   // A path breaks only after a slash.
   const folder = record.cwd
     ? `<span class="folder">${copyButton("copy-folder", id, `Copy the working directory\n${record.cwd}`, record.cwd, esc(shortFolder(record.cwd)).replaceAll("/", "/<wbr>"))}</span>`
     : "";
-  // A workspace's header shows the labels that all its agents have.
+  // A workspace's heading shows the labels that all its agents have.
   const byWorkspace = view.group === "workspace";
   const ownLabels = byWorkspace
     ? row.labels.filter((l) => !row.workspaceLabels.includes(l))
     : row.labels;
-  const fromAi = aiOnly(row.agent, row.workspace);
-  const labels = ownLabels.length
-    ? `<span class="labels">${ownLabels.map((l) => labelChip(l, fromAi.includes(l))).join(" ")}</span>`
-    : "";
-  // N and P jump between the agents that wait for Robert: those of the preset "Needs you".
+  const labels = labelTags(ownLabels, aiOnly(row.agent, row.workspace));
+  // N and P jump between the agents that wait for Robert: those of the preset "Needs attention".
   const you: readonly Status[] = PRESETS.you;
   const waiting = you.includes(row.status) ? " data-waiting" : "";
+  const status = STATUS[row.status].label;
+  const statusMenu = `data-act="status" data-ctl="status ${esc(id)}" ${ids} aria-haspopup="menu" aria-expanded="false"`;
   // The compact row: a dot in the status's color, the name and the work in
   // one link to the conversation, and the age.
   if (view.compact) {
     const name = byWorkspace
       ? row.agent.tabLabel || record.id
       : `${row.workspaceLabel}${row.agent.tabLabel ? ` · ${row.agent.tabLabel}` : ""}`;
-    const label = STATUS[row.status].label;
     const ago =
       row.date === null
         ? ""
         : `<span title="${esc(when(row.date))}">${shortAge(row.date)}</span>`;
-    return `<tr class="${classes} compact${isUnread(row.agent) ? " unread" : ""}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}><td colspan="${columnCount()}"><div class="line"><button type="button" class="dot s-${row.status}" title="${label}. Set the status by hand, until the next summary." aria-label="${label}" popovertarget="status-menu" data-act="status" ${ids}></button>${workLink(conversationUrl(row), `<span class="who">${esc(name)}</span><span class="what">${work}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${ago}</span></div></td></tr>`;
+    return `<tr class="${classes} compact${unread ? " unread" : ""}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}><td colspan="${columnCount()}"><div class="line"><button type="button" class="dot s-${row.status}" title="${status}. Set the status by hand, until the next summary." aria-label="${status}" ${statusMenu}></button>${workLink(conversationUrl(row), `<span class="who">${esc(name)}</span><span class="what">${work}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${ago}</span></div></td></tr>`;
   }
+  // Under the status, the harness's state, as Herdr names it: "unread" is
+  // an idle agent with a turn that nobody has read.
+  const harness = unread
+    ? `idle, <b class="unread" title="${esc(UNREAD_TITLE)}">unread</b>`
+    : esc(herdrLabel(record.status));
+  const flags = [
+    modeTag,
+    row.agent.manualStatus && !row.agent.silenced
+      ? setByHand("The next summary replaces it")
+      : "",
+    cleaning,
+    progressMark(progress),
+  ].join("");
+  // The agent's name: its tab, or else its runner's name or its ID.
+  const name = row.agent.tabLabel || record.name || record.id;
+  const otherName =
+    record.name && record.name !== name
+      ? ` <span class="name">${esc(record.name)}</span>`
+      : "";
   return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}>
-    <td data-label="Status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" popovertarget="status-menu" data-act="status" ${ids}>${STATUS[row.status].label}</button>${herdrTag(row.agent)}${modeTag}${row.agent.manualStatus && !row.agent.silenced ? setByHand("The next summary replaces it") : ""}${cleaning}${progressMark(progress)}${labels}</td>
-    ${byWorkspace ? "" : `<td data-label="Workspace">${esc(row.workspaceLabel)}${row.target.id !== "local" ? `<span class="tag">${esc(row.target.label)}</span>` : ""}${tab}${folder}</td>`}
-    <td data-label="Pane" class="pane">${byWorkspace ? tab : ""}${copyButton("copy-pane", id, "Copy pane ID", record.id, `<code>${esc(record.id)}</code>`)} ${sessionRef}${record.name ? `<span class="name">${esc(record.name)}</span>` : ""}${byWorkspace ? folder : ""}</td>
-    <td data-label="What it works on">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}</td>
-    <td data-label="Last activity" class="when">${date}${stale ? `<span class="tag">stale</span>` : ""}</td>
+    <td data-label="Status" class="status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" ${statusMenu}>${status}</button><span class="meta">${harness}</span>${flags ? `<span class="flags">${flags}</span>` : ""}</td>
+    ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}<span class="meta">${esc(row.target.label)}</span></td>`}
+    <td data-label="Agent" class="pane"><span class="tab" title="Tab">${esc(name)}</span>${labels}<span class="meta">${copyButton("copy-pane", id, "Copy pane ID", record.id, esc(record.id))}${otherName}</span></td>
+    <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
     <td data-label="State and next step" class="note">${asked}${runnerNote}${restart}${tasks}${note}${failed}</td>
-    <td data-label="Actions" class="actions">${iconButton("prompt", answerOrPrompt, `data-act="open" ${ids}`)} ${iconButton("silence", "Silence this agent until it does something", `data-act="silence" ${ids}`)} ${iconButton("power", "Close this agent", `data-act="close" ${ids}`)}</td>
+    <td data-label="Last activity" class="when">${date}${stale ? `<span class="meta">stale</span>` : ""}</td>
+    <td class="more"><button type="button" class="more" title="Actions: prompt, status, silence, close" aria-label="Actions" data-act="more" data-ctl="more ${esc(id)}" ${ids} aria-haspopup="menu" aria-expanded="false">⋯</button></td>
   </tr>`;
 }
 
@@ -503,101 +536,63 @@ function copyButton(
   return `<button type="button" class="copy" data-act="${act}" data-id="${esc(id)}" data-copy="${esc(value)}" title="${esc(copied ? "Copied" : title)}"${copied ? " data-copied" : ""}>${content}</button>`;
 }
 
-/** A group's header. The whole header collapses or expands the group; its button makes that reachable by keyboard. */
+/** A status count, such as "■ 2 working", with its square in the status's color. */
+function statusCount(status: Status, count: number, on = true): string {
+  return `<span class="square s-${status}${on ? "" : " off"}"></span>${count} ${STATUS[status].label.toLowerCase()}`;
+}
+
+/**
+ * A group's heading: a small mode line with the fold mark and the name, the
+ * machine, a count per status and of the unread agents, the workspace's
+ * labels, the last activity, and for a workspace its buttons + agent and
+ * silence. Under it, the workspace's AI line and a failed refresh. A click
+ * anywhere on the heading, except on its buttons, folds or unfolds the group.
+ */
 function groupHtml(
   { key, label, rows, date }: RowGroup,
   open: boolean,
 ): string {
-  // Herdr's states that want a look, as badges in Herdr's colors right after
-  // the group's name, so a folded group shows them too. Each counts the
-  // group's agents in that state. The gray counts leave out Blocked and
-  // Working, which the badges show.
-  const inHerdr = (state: string) =>
-    rows.filter((r) => r.agent.record.status === state).length;
-  const herdrStates = [
-    ["blocked", inHerdr("blocked"), "waits for an answer"],
-    ["working", inHerdr("working"), "runs a turn"],
-    ["unread", countUnread(rows), "finished a turn that nobody has read since"],
-  ] as const;
-  const herdrBadge = (
-    [state, count, what]: (typeof herdrStates)[number],
-    text: string,
-  ) =>
-    count
-      ? `<span class="tag ${state}" title="${count === 1 ? "An agent" : `${count} agents`} of this group ${what}">${text}</span>`
-      : "";
-  // The group's first status in the status order colors the bar on its left.
-  const first = rows.reduce(
-    (a, r) => (STATUS[r.status].order < STATUS[a].order ? r.status : a),
-    rows[0]?.status ?? "unsummarized",
-  );
   const workspace = view.group === "workspace" ? rows[0] : undefined;
-  // A compact header leaves out the name of this machine.
-  const name =
-    view.compact && workspace?.target.id === "local"
-      ? workspace.workspaceLabel
-      : label;
-  const toggle = `<button type="button" class="group-toggle" data-act="toggle" data-id="${esc(key)}" aria-expanded="${open}" title="Collapse or expand. Alt-click: all groups.">${esc(name)}</button>`;
-  const { buttons, progress, line, failed } = workspaceParts(workspace);
-  const start = `<tr class="group${view.compact ? " compact" : ""}" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="${columnCount()}"><span class="mark s-${first}" aria-hidden="true"></span>`;
-
-  // The compact header: one line with the name, a count per status in the
-  // status's color, the unread count, the workspace's buttons, and the age,
-  // and under it the workspace's AI line, cut to one line.
-  if (view.compact) {
-    const counts = Object.entries(countStatuses(rows))
-      .filter(([, n]) => n)
-      .map(
-        ([s, n]) =>
-          `<span class="count s-${s}" title="${n} ${STATUS[s as Status].label.toLowerCase()}">${n}</span>`,
-      )
-      .join("");
-    const unread = herdrStates[2];
-    const last =
-      date === null
-        ? ""
-        : `<span class="age" title="last activity ${esc(when(date))}">${shortAge(date)}</span>`;
-    return `${start}<div class="head">${toggle}<span class="counts">${counts}${herdrBadge(unread, String(unread[1]))}</span>${progress}${buttons}${last}</div>${line}${failed}</td></tr>`;
-  }
-
-  const badges = herdrStates
-    .map((state) => herdrBadge(state, `${state[1]} ${state[0]}`))
-    .join("");
   const counts = Object.entries(countStatuses(rows))
-    .filter(([s, n]) => n && s !== "blocked" && s !== "working")
-    .map(([s, n]) => `${n} ${STATUS[s as Status].label.toLowerCase()}`)
-    .join(", ");
+    .filter(([, n]) => n)
+    .map(
+      ([s, n]) =>
+        `<span class="count" data-count="${s}">${statusCount(s as Status, n)}</span>`,
+    );
+  const unread = countUnread(rows);
+  if (unread)
+    counts.push(
+      `<span class="count unread" title="${unread === 1 ? "An agent" : `${unread} agents`} of this group finished a turn that nobody has read since">${unread} unread</span>`,
+    );
+  const name = workspace?.workspaceLabel ?? label ?? "";
+  const machine = workspace
+    ? ` <span class="machine">${esc(workspace.target.label)}</span>`
+    : "";
+  const toggle = `<button type="button" class="segment group-toggle" data-act="toggle" data-id="${esc(key)}" aria-expanded="${open}" title="Fold or unfold. Alt-click: all groups."><span class="fold-mark" aria-hidden="true">${open ? "▼" : "▶"}</span><span class="title clip" title="${esc(name)}">${esc(name)}</span>${machine}</button>`;
+  const labels = workspace?.workspaceLabels.length
+    ? `<span class="segment"><span class="clip" title="${esc(`:${workspace.workspaceLabels.join(":")}:`)}">${labelTags(workspace.workspaceLabels)}</span></span>`
+    : "";
   const last =
     date === null
       ? ""
-      : `<span title="${esc(when(date))}">last activity ${age(date, Date.now())}</span>`;
-  const meta = [counts, last].filter(Boolean).join(" · ");
-  const labels = (workspace?.workspaceLabels ?? [])
-    .map((l) => ` ${labelChip(l)}`)
-    .join("");
-  return `${start}${toggle}${labels}${badges}<span class="meta">${meta}</span>${workspace ? ` ${buttons}${progress}${line}${failed}` : ""}</td></tr>`;
-}
-
-/**
- * The parts of a workspace's group header: the buttons New agent and
- * Silence, the progress mark, the AI line, and a failed refresh. Empty
- * without a workspace.
- */
-function workspaceParts(row: Row | undefined) {
-  if (!row) return { buttons: "", progress: "", line: "", failed: "" };
-  const id = row.agent.record.workspaceId;
-  const { workspace } = row;
-  const ids = `data-id="${esc(`${row.target.id}/${id}`)}" data-machine="${esc(row.target.id)}" data-workspace="${esc(id)}"`;
-  return {
-    buttons: `${iconButton("plus", "Start an agent in a new tab of this workspace", `data-act="new-agent" ${ids}`)} ${iconButton("silence", "Silence this workspace's agents until they do something", `data-act="silence-workspace" ${ids}`)}`,
-    progress: progressMark(workspace?.progress),
-    line: workspace?.line
-      ? `<div class="ws-line">${fmt(workspace.line.line)}</div>`
-      : "",
-    failed: workspace?.error
-      ? `<div class="error">Refresh failed: ${esc(workspace.error)}</div>`
-      : "",
-  };
+      : `<span class="segment when" title="last activity ${esc(age(date, Date.now()))}">${when(date)}</span>`;
+  let buttons = "";
+  let below = "";
+  // A folded workspace shows its AI line in the heading, so that folded
+  // workspaces stack one line each.
+  let inline = "";
+  if (workspace) {
+    const id = workspace.agent.record.workspaceId;
+    const ids = `data-id="${esc(`${workspace.target.id}/${id}`)}" data-machine="${esc(workspace.target.id)}" data-workspace="${esc(id)}"`;
+    const { workspace: shown } = workspace;
+    const progress = progressMark(shown?.progress);
+    buttons = `${progress ? `<span class="segment">${progress}</span>` : ""}<button type="button" class="segment" title="Start an agent in a new tab of this workspace" data-act="new-agent" ${ids}>+ agent</button><button type="button" class="segment" title="Silence this workspace's agents until they do something" data-act="silence-workspace" ${ids}>silence</button>`;
+    const line = shown?.line?.line;
+    if (line && !open)
+      inline = `<span class="segment ws-segment"><span class="ws-line clip" title="${esc(line)}">${fmt(line)}</span></span>`;
+    below = `${line && open ? `<div class="ws-line">${fmt(line)}</div>` : ""}${shown?.error ? `<div class="error">Refresh failed: ${esc(shown.error)}</div>` : ""}`;
+  }
+  return `<tr class="group${open ? "" : " folded"}" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="${columnCount()}"><div class="mode-line heading head">${toggle}<span class="segment counts">${counts.join("")}</span>${labels}${inline}<span class="spacer"></span>${last}${buttons}</div>${below}</td></tr>`;
 }
 
 /** An age without "ago", such as "3 h" or "now", for the compact view. */
@@ -641,75 +636,290 @@ function bodyHtml(groups: RowGroup[]): string {
     .join("");
 }
 
-function headerHtml(): { sub: string; banners: string } {
-  if (serverDown) {
-    return {
-      sub: "Not connected.",
-      banners: `<div class="banner">The dashboard server is unreachable. Retrying…</div>`,
-    };
-  }
-  if (targets.size === 0) return { sub: "Connecting…", banners: "" };
-  const parts: string[] = [];
-  const banners: string[] = [];
-  let hidden = 0;
-  for (const { info, agents } of targets.values()) {
-    if (info.status === "connecting")
-      parts.push(`connecting to ${esc(info.label)}`);
-    else if (info.status === "offline" && agents.size === 0)
-      parts.push(`${esc(info.label)} unreachable`);
-    else
-      parts.push(
-        `${agents.size} ${agents.size === 1 ? "agent" : "agents"} on ${esc(info.label)}`,
-      );
-    if (info.status === "offline" && view.hiddenWarnings.includes(info.id)) {
-      hidden++;
-    } else if (info.status === "offline") {
-      const retry =
-        info.retryAt && info.retryAt > Date.now()
-          ? ` Retrying at ${new Date(info.retryAt).toLocaleTimeString("en-GB")}.`
-          : " Retrying now.";
-      banners.push(
-        `<div class="banner"><span><strong>${esc(info.label)}</strong> is unreachable: ${esc(info.error ?? "unknown error")}.${retry}</span>${iconButton("close", "Hide this warning", `data-hide="${esc(info.id)}"`)}</div>`,
-      );
-    } else if (info.status === "online" && info.error) {
-      // An online machine of runners says what is wrong with it, such as an
-      // ama that needs a deploy (records.ts).
-      banners.push(
-        `<div class="banner"><span><strong>${esc(info.label)}</strong> ${esc(info.error)}.</span></div>`,
-      );
-    }
-  }
-  if (configError) {
-    banners.push(
-      `<div class="banner"><span>${esc(configError)}. The dashboard keeps the settings it had before.</span></div>`,
-    );
-  }
-  for (const problem of snippetProblems) {
-    banners.push(`<div class="banner"><span>${esc(problem)}.</span></div>`);
-  }
-  if (hidden) {
-    banners.push(
-      `<button type="button" class="show-warnings" title="Show the hidden warnings again">${hidden} hidden ${hidden === 1 ? "warning" : "warnings"}</button>`,
-    );
-  }
-  const sub = `Live: ${parts.join(", ")}. Last activity is the newest message of each transcript, or, without one, the last status change this server saw.`;
-  return { sub, banners: banners.join("") };
+/** The warnings over the table: a config.yaml that the server refused, and snippet files that it skipped. */
+function bannersHtml(): string {
+  const banners = configError
+    ? [`${esc(configError)}. The dashboard keeps the settings it had before.`]
+    : [];
+  for (const problem of snippetProblems) banners.push(`${esc(problem)}.`);
+  return banners
+    .map((b) => `<div class="banner"><span>${b}</span></div>`)
+    .join("");
 }
 
-/** The options each select shows now. Rebuilding the options would close an open list. */
-const shownOptions = new Map<string, string>();
+/** The connection, as the menu of ama says it: live, with the agents of each machine, or not. */
+function connectionNote(): string {
+  if (serverDown) return "Not connected to the dashboard server. Retrying…";
+  if (targets.size === 0) return "Connecting…";
+  const parts = [...targets.values()].map(({ info, agents }) =>
+    info.status === "online"
+      ? `${agents.size} ${agents.size === 1 ? "agent" : "agents"} on ${info.label}`
+      : `${info.label} ${info.status}`,
+  );
+  return `Live: ${parts.join(", ")}.`;
+}
 
-function setOptions(id: string, options: [value: string, text: string][]) {
-  const select = byId<HTMLSelectElement>(id);
-  const html = options
-    .map(
-      ([value, text]) => `<option value="${esc(value)}">${esc(text)}</option>`,
-    )
-    .join("");
-  if (shownOptions.get(id) !== html) {
-    select.innerHTML = html;
-    shownOptions.set(id, html);
+/** What a machine's menu entry says under its name: its state, its agents, and its error. */
+function machineDetail(info: TargetInfo, agents: number): string {
+  const count = `${agents} ${agents === 1 ? "agent" : "agents"}`;
+  const error = info.error ? `: ${info.error}` : "";
+  if (info.status === "connecting") return `connecting…, ${count}`;
+  if (info.status === "offline") {
+    const retry =
+      info.retryAt && info.retryAt > Date.now()
+        ? `retrying at ${new Date(info.retryAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`
+        : "retrying now";
+    return `offline, ${retry}${error}`;
   }
+  return `online, ${count}${error}`;
+}
+
+/**
+ * The machine segment's label: "3 machines", "2 of 3 machines" with the
+ * offline one, a machine that connects, or the machine of the filter, with a
+ * warning mark while a machine is offline or reports an error.
+ */
+function machineLabel(): string {
+  const all = [...targets.values()];
+  const infos = all.map((t) => t.info);
+  const warn = infos.some((t) => t.status === "offline" || t.error)
+    ? ` <span class="warn" title="A machine is offline or reports an error">⚠</span>`
+    : "";
+  const filtered =
+    view.machine === "all" ? undefined : findMachine(infos, view.machine);
+  if (filtered) return `${esc(filtered.label)} only${warn}`;
+  const connecting = all.find((t) => t.info.status === "connecting");
+  if (connecting)
+    return `${esc(connecting.info.label)} ${connecting.agents.size ? "reconnecting…" : "connecting…"}`;
+  const offline = infos.filter((t) => t.status === "offline");
+  const machines = `${infos.length} ${infos.length === 1 ? "machine" : "machines"}`;
+  if (!offline.length) return `${machines}${warn}`;
+  const which =
+    offline.length === 1
+      ? `${esc(offline[0]?.label)} offline`
+      : `${offline.length} offline`;
+  return `${infos.length - offline.length} of ${machines} <span class="dim">${which}</span>`;
+}
+
+/** The state that the mode line and the chip line show, from the last render. */
+interface Shown {
+  counts: Record<Status, number>;
+  unread: number;
+  /** The newest summary of the listed agents, or null. */
+  newest: number | null;
+  running: number;
+  queued: number;
+}
+let shownState: Shown = {
+  counts: countStatuses([]),
+  unread: 0,
+  newest: null,
+  running: 0,
+  queued: 0,
+};
+
+/** A segment that opens a menu, with `data-ctl` naming it across renders. */
+function menuSegment(ctl: string, content: string, title: string): string {
+  return `<button type="button" class="segment" data-ctl="${ctl}" aria-haspopup="menu" aria-expanded="false" title="${esc(title)}">${content} <span class="drop">▾</span></button>`;
+}
+
+/**
+ * The mode line. On the left, what wants attention: ama's menu, a count per
+ * status, which turns the status on or off in the filter, and the unread
+ * agents. On the right, the summaries and the machines: Refresh all and its
+ * options, the machine segment, and the connection.
+ */
+function modeLineHtml(): string {
+  const { counts, unread, newest, running, queued } = shownState;
+  // Not summarized and Silenced show only while an agent has them; the
+  // show chip's menu toggles them always.
+  const statuses = ALL_STATUSES.filter(
+    (s) => (s !== "unsummarized" && s !== "silenced") || counts[s],
+  ).map((s) => {
+    const on = view.statuses.includes(s);
+    const key = keyOf(`chip-${s}`);
+    return `<button type="button" class="segment count" data-ctl="status-${s}" data-status="${s}" aria-pressed="${on}" title="${STATUS[s].label} on or off${key ? ` (${key})` : ""}. Ctrl-click: only this status, or all again.">${statusCount(s, counts[s], on)}</button>`;
+  });
+  const unreadKey = keyOf("unread-only");
+  const summaries =
+    running || queued
+      ? `summarizing ${running}, ${queued} queued`
+      : `auto ${settings.autoSummaries ? "✓" : "off"}${newest === null ? "" : ` <span class="dim">${age(newest, Date.now())}</span>`}`;
+  const refreshKey = keyOf("refresh-all");
+  const connection = serverDown
+    ? `<span class="segment down" role="status">reconnecting…</span>`
+    : `<span class="segment" role="status">${targets.size ? "live" : "connecting…"}</span>`;
+  return `<span class="zone">${menuSegment("app", `<span class="title">ama</span>`, "The connection, the theme, compact rows, Recently closed, and the keys")}${statuses.join("")}<button type="button" class="segment toggle" data-ctl="unread" aria-pressed="${view.unreadOnly}" title="Show only the unread agents${unreadKey ? ` (${unreadKey})` : ""}">${unread} unread</button></span><span class="spacer"></span><span class="zone quiet"><button type="button" class="segment" data-ctl="refresh-all" title="Ask for new summaries of the agents that the filters show">Refresh all${refreshKey ? ` <kbd>${esc(refreshKey)}</kbd>` : ""}</button>${menuSegment("refresh-options", summaries, "Refresh also without new activity, auto summaries, and the summaries' age")}${menuSegment("machines", machineLabel(), "The machines, their state, and the machine filter")}${connection}</span>`;
+}
+
+/**
+ * The phone's thumb bar, which takes the mode line's place at the bottom
+ * (style.css): the agents that need attention, which toggles that preset,
+ * the filter words, the search, and the palette.
+ */
+function thumbBarHtml(): string {
+  const { counts } = shownState;
+  const waiting = counts.blocked + counts.needs_you;
+  const on = presetOf(view.statuses) === "you";
+  const status = counts.blocked ? "blocked" : "needs_you";
+  return `<button type="button" class="segment toggle" data-ctl="attention" aria-pressed="${on}" title="Show only the agents that need attention, or all again"><span class="square s-${status}${waiting ? "" : " off"}"></span>Needs attention ${waiting}</button><button type="button" class="segment" data-ctl="filters" aria-haspopup="menu" aria-expanded="false" title="The filter words">Filters</button><button type="button" class="segment" data-ctl="search" title="Type a filter word or search">Search</button><button type="button" class="segment" data-ctl="commands" title="The command palette">Commands</button>`;
+}
+
+/** The names of the sorts: short in the sort chip, long in its menu and the palette. */
+const SORT_NAMES: Record<Sort, [short: string, long: string]> = {
+  "date-desc": ["newest", "Newest activity first"],
+  "date-asc": ["oldest", "Oldest activity first"],
+  status: ["status", "Status"],
+  workspace: ["workspace", "Workspace"],
+  herdr: ["Herdr's order", "Herdr's order"],
+  "workspace-activity": [
+    "workspace activity",
+    "Workspace activity, then Herdr's order",
+  ],
+};
+const GROUP_NAMES: Record<Group, string> = {
+  workspace: "Workspace",
+  status: "Status",
+  machine: "Machine",
+  none: "None",
+};
+/** The show presets, in the order of their keys 1 to 5. */
+const PRESET_NAMES: Record<Preset, string> = {
+  all: "All",
+  open: "Not done",
+  turn: "Your turn",
+  done: "Done",
+  you: "Needs attention",
+};
+const THEMES = ["auto", "light", "dark"] as const;
+
+/**
+ * The filter words that "+ filter" adds as chips, which show then though
+ * they filter nothing yet, so that their menus can pick a value. × removes
+ * them again.
+ */
+const added = new Set<"machine" | "workspace" | "label">();
+
+/** A chip of the chip line: a word with its value, a ▾ for its menu, and × to remove it. */
+function chipHtml(
+  word: string,
+  value: string,
+  options: { menu?: string; remove?: string; title?: string },
+): string {
+  const text = `<span class="word">${word}:</span>${value}`;
+  const main = options.menu
+    ? `<button type="button" data-ctl="${options.menu}" aria-haspopup="menu" aria-expanded="false" title="${esc(options.title ?? "")}">${text} <span class="drop">▾</span></button>`
+    : `<span class="value">${word === value ? value : text}</span>`;
+  const remove = options.remove
+    ? `<button type="button" class="remove" data-ctl="${options.remove}" aria-label="Remove ${esc(word)}" title="Remove this filter">×</button>`
+    : "";
+  return `<span class="filter-chip">${main}${remove}</span>`;
+}
+
+/** The chip line's chips: "+ filter", show, group, and sort, and each filter that is on. */
+function chipsHtml(): string {
+  const infos = [...targets.values()].map((t) => t.info);
+  const preset = presetOf(view.statuses);
+  const shown = preset
+    ? PRESET_NAMES[preset].toLowerCase()
+    : view.statuses.map((s) => STATUS[s].label.toLowerCase()).join(", ") ||
+      "nothing";
+  const chips = [
+    `<span class="filter-chip add"><button type="button" data-ctl="add-filter" aria-haspopup="menu" aria-expanded="false" title="Add a filter">+ filter</button></span>`,
+    chipHtml("show", esc(shown), {
+      menu: "show",
+      title: "The presets, 1 to 5, and the statuses",
+    }),
+    chipHtml("group", GROUP_NAMES[view.group].toLowerCase(), {
+      menu: "group",
+      title: "Group by, and fold all",
+    }),
+    chipHtml("sort", esc(SORT_NAMES[view.sort][0]), {
+      menu: "sort",
+      title: "Sort by",
+    }),
+  ];
+  if (view.machine !== "all" || added.has("machine")) {
+    const machine = findMachine(infos, view.machine);
+    chips.push(
+      chipHtml("machine", esc(machine?.label ?? view.machine), {
+        menu: "machine",
+        remove: "remove-machine",
+      }),
+    );
+  }
+  if (view.workspace !== "all" || added.has("workspace")) {
+    const found = findWorkspace(infos, view.workspace);
+    const name = found
+      ? `${found.target.label} · ${found.workspace.label}`
+      : view.workspace;
+    chips.push(
+      chipHtml("workspace", esc(name), {
+        menu: "workspace",
+        remove: "remove-workspace",
+      }),
+    );
+  }
+  if (view.labels.length || added.has("label")) {
+    const terms = view.labels
+      .map(readLabelTerm)
+      .map(
+        ({ label, excluded }) =>
+          `${excluded ? "−" : ""}${label === NO_LABEL ? "no label" : label}`,
+      );
+    chips.push(
+      chipHtml("label", esc(terms.join(", ") || "any"), {
+        menu: "label",
+        remove: "remove-label",
+      }),
+    );
+  }
+  if (view.hideStale)
+    chips.push(chipHtml("stale", "hide", { remove: "remove-stale" }));
+  if (view.unreadOnly)
+    chips.push(chipHtml("unread", "unread", { remove: "remove-unread" }));
+  if (settings.showSubAgents)
+    chips.push(
+      chipHtml("sub-agents", "sub-agents", { remove: "remove-sub-agents" }),
+    );
+  return chips.join("");
+}
+
+/** The page's commands at the end of the chip line, with their keys. */
+function toolsHtml(): string {
+  const tool = (ctl: string, text: string, command: string, title: string) => {
+    const key = keyOf(command);
+    return `<button type="button" class="tool" data-ctl="${ctl}" title="${esc(title)}">${text}${key ? ` <kbd>${esc(key)}</kbd>` : ""}</button>`;
+  };
+  return [
+    tool(
+      "new-workspace",
+      "New workspace",
+      "new-workspace",
+      "Start an agent in a new workspace, after the selected row's workspace",
+    ),
+    tool("commands", "Commands", "palette", "The command palette"),
+    tool("keys", "Keys", "help", "All keys of this page"),
+  ].join("");
+}
+
+/** The HTML that each element shows now, so that a render replaces only what changed. */
+const shownHtml = new Map<HTMLElement, string>();
+
+/**
+ * Shows `html` in `element`, if it changed. The focus stays on the control
+ * with the same data-ctl, so a live update does not take it away.
+ */
+function setHtml(element: HTMLElement, html: string): void {
+  if (shownHtml.get(element) === html) return;
+  shownHtml.set(element, html);
+  const focus = document.activeElement as HTMLElement | null;
+  const ctl = element.contains(focus) ? focus?.dataset.ctl : undefined;
+  element.innerHTML = html;
+  if (ctl)
+    element
+      .querySelector<HTMLElement>(`[data-ctl="${CSS.escape(ctl)}"]`)
+      ?.focus();
 }
 
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -760,64 +970,10 @@ function render(animate = false): void {
     const selector = `[data-act="${CSS.escape(focused.act)}"][data-id="${CSS.escape(focused.id)}"]`;
     byId("rows").querySelector<HTMLElement>(selector)?.focus();
   }
-  placeStatusMenu();
   updateSelection();
   shownGroups = table.groups;
   listedRows = table.rows;
   updatePanel();
-  // The toolbar's button does what S-TAB does, for a phone without keys.
-  const fold = foldState();
-  const foldButton = byId("fold-all");
-  foldButton.hidden = !fold.groups.length;
-  foldButton.textContent = fold.allFolded ? "Expand all" : "Collapse all";
-
-  const counts = countStatuses(table.rows);
-  byId("chips").innerHTML = ALL_STATUSES.map(
-    (s) =>
-      `<button type="button" class="chip s-${s}" data-status="${s}" aria-pressed="${view.statuses.includes(s)}" title="Ctrl-click: only this status, or all again">${STATUS[s].label} ${counts[s]}</button>`,
-  ).join("");
-  // The label chips, absent while no agent has a label and the filter names none.
-  const counted = countLabels(table.rows, view.labels);
-  const labelChips = byId("label-chips");
-  labelChips.hidden = !counted.labels.length && !view.labels.length;
-  // An excluded label's chip shows a minus and strikes its text through.
-  const labelChip = (
-    label: string,
-    text: string,
-    kind: string,
-    style: string,
-    title: string,
-  ) => {
-    const choice = labelChoice(label);
-    const excluded = choice === "exclude";
-    return `<button type="button" class="chip ${kind}${excluded ? " excluded" : ""}" style="${style}" title="${title}" data-label="${esc(label)}" aria-pressed="${choice !== "off"}">${excluded ? "−" : ""}${text}</button>`;
-  };
-  labelChips.innerHTML = [
-    ...counted.labels.map(([label, count]) =>
-      labelChip(
-        label,
-        `${esc(label)} ${count}`,
-        "label-chip",
-        labelHue(label),
-        "Click: only the agents with this label, then all but those, then all again",
-      ),
-    ),
-    labelChip(
-      NO_LABEL,
-      `No label ${counted.none}`,
-      "s-unsummarized",
-      "",
-      "Click: only the agents without a label, then only those with one, then all again",
-    ),
-  ].join("");
-  for (const button of document.querySelectorAll<HTMLElement>(
-    "#preset button",
-  )) {
-    button.setAttribute(
-      "aria-pressed",
-      String(button.dataset.preset === presetOf(view.statuses)),
-    );
-  }
   for (const th of document.querySelectorAll<HTMLElement>("th.sortable")) {
     const key = th.dataset.sort;
     if (key === "workspace") th.hidden = view.group === "workspace";
@@ -830,58 +986,48 @@ function render(animate = false): void {
         `<span class="arrow">${view.sort === "date-asc" ? "↑" : "↓"}</span>`,
       );
   }
-
-  // The selects name machines by label, as the URL does.
-  setOptions("machine", [
-    ["all", "All"],
-    ...state.targets.map((t): [string, string] => [t.label, t.label]),
-  ]);
-  byId<HTMLSelectElement>("machine").value =
-    findMachine(state.targets, view.machine)?.label ?? "all";
-  // A filter can name a workspace that its machine has not listed yet. The
-  // select shows it, so the filter in effect is visible and "All" clears it.
-  const workspace = findWorkspace(state.targets, view.workspace);
-  const workspaceOptions: [string, string][] = [["all", "All"]];
-  for (const t of state.targets) {
-    for (const w of t.workspaces)
-      workspaceOptions.push([`${t.label}:${w.id}`, `${t.label} · ${w.label}`]);
-  }
-  if (view.workspace !== "all" && !workspace)
-    workspaceOptions.push([view.workspace, `${view.workspace} (not listed)`]);
-  setOptions("workspace", workspaceOptions);
-  byId<HTMLSelectElement>("workspace").value = workspace
-    ? `${workspace.target.label}:${workspace.workspace.id}`
-    : view.workspace;
-  byId<HTMLSelectElement>("group").value = view.group;
-  byId<HTMLSelectElement>("sort").value = view.sort;
-  byId<HTMLSelectElement>("theme").value = view.theme;
-  byId<HTMLInputElement>("hideStale").checked = view.hideStale;
-  byId<HTMLInputElement>("unreadOnly").checked = view.unreadOnly;
-  byId<HTMLInputElement>("compact").checked = view.compact;
+  const ran = table.rows.flatMap((r) => r.agent.summary?.ranAt ?? []);
+  shownState = {
+    counts: countStatuses(table.rows),
+    unread: countUnread(table.rows),
+    newest: ran.length ? Math.max(...ran) : null,
+    running: table.rows.filter((r) => r.agent.progress === "running").length,
+    queued: table.rows.filter((r) => r.agent.progress === "queued").length,
+  };
+  setHtml(byId("mode-line"), modeLineHtml());
+  setHtml(byId("chips"), chipsHtml());
+  setHtml(byId("tools"), toolsHtml());
+  setHtml(byId("thumb-bar"), thumbBarHtml());
+  // A menu follows its anchor's new element.
+  showOpenMenu();
   document.body.classList.toggle("compact", view.compact);
-  byId("unreadCount").textContent = String(countUnread(table.rows));
-  byId<HTMLInputElement>("showSubAgents").checked = settings.showSubAgents;
-  byId<HTMLInputElement>("autoSummaries").checked = settings.autoSummaries;
-  byId("staleDays").textContent = String(staleDays);
   showTheme(view.theme);
   showMaxWidth(view.maxWidth?.overview);
   showEmacsSelection(view.emacsSelection);
-
-  const running = table.rows.filter(
-    (r) => r.agent.progress === "running",
-  ).length;
-  const queued = table.rows.filter((r) => r.agent.progress === "queued").length;
-  byId("refreshing").textContent =
-    running || queued ? `Refreshing ${running}, ${queued} queued` : "";
-
-  const header = headerHtml();
-  byId("sub").innerHTML = header.sub;
-  byId("banners").innerHTML = header.banners;
+  setHtml(byId("banners"), bannersHtml());
   byId("footer").textContent =
     `Showing ${table.shown.length} of ${table.rows.length} agents.`;
   save();
   openStarted(table.rows, table.groups);
   selectClosedIn(state, table.groups);
+}
+
+// The column names stick under the mode line and the chip line, whose
+// height changes as they wrap, and a row that the keys select scrolls into
+// view under both. Where the agents are cards, nothing sticks (style.css).
+const top = document.querySelector<HTMLElement>("header.top");
+const columnNames = document.querySelector<HTMLElement>("#agents thead");
+if (top && columnNames) {
+  const sticks = new ResizeObserver(() => {
+    const root = document.documentElement.style;
+    const sticky = getComputedStyle(top).position === "sticky";
+    root.setProperty("--top-height", `${top.offsetHeight}px`);
+    root.scrollPaddingTop = sticky
+      ? `${top.offsetHeight + columnNames.offsetHeight}px`
+      : "";
+  });
+  sticks.observe(top);
+  sticks.observe(columnNames);
 }
 
 // Every change rebuilds the whole table. Nothing in it holds typed text: that
@@ -906,7 +1052,13 @@ function byId<T extends HTMLElement = HTMLElement>(id: string): T {
 // ---------------------------------------------------------------------------
 // Controls
 
-/** Turns a status chip on or off. `solo` selects only that chip, or the chips of "All" again. */
+/** Changes the view and shows it. */
+function setView(change: Partial<View>): void {
+  Object.assign(view, change);
+  render();
+}
+
+/** Turns a status on or off in the filter. `solo` selects only that status, or the statuses of "All" again. */
 function toggleChip(status: Status, solo: boolean): void {
   if (solo) view.statuses = soloChip(view.statuses, status, PRESETS.all);
   else if (view.statuses.includes(status))
@@ -943,7 +1095,7 @@ function setLabel(label: string, choice: LabelChoice): void {
   render();
 }
 
-/** A click on a label chip: off, then include, then exclude, then off again. */
+/** A click on a label in the label menu: off, then include, then exclude, then off again. */
 const NEXT_CHOICE: Record<LabelChoice, LabelChoice> = {
   off: "include",
   include: "exclude",
@@ -955,70 +1107,456 @@ function showPreset(name: Preset): void {
   render();
 }
 
-byId("chips").addEventListener("click", (e) => {
-  const status = (e.target as HTMLElement).closest<HTMLElement>(".chip")
-    ?.dataset.status as Status | undefined;
-  // Cmd-click on macOS, where ctrl-click opens the context menu.
-  if (status) toggleChip(status, e.ctrlKey || e.metaKey);
-});
-byId("label-chips").addEventListener("click", (e) => {
-  const label = (e.target as HTMLElement).closest<HTMLElement>(".chip")?.dataset
-    .label;
-  if (label) setLabel(label, NEXT_CHOICE[labelChoice(label)]);
-});
-byId("preset").addEventListener("click", (e) => {
-  const name = (e.target as HTMLElement).closest<HTMLElement>("button")?.dataset
-    .preset;
-  if (name && name in PRESETS) showPreset(name as Preset);
-});
-byId<HTMLSelectElement>("group").addEventListener("change", (e) => {
-  view.group = (e.target as HTMLSelectElement).value as Group;
-  render();
-});
-byId<HTMLSelectElement>("sort").addEventListener("change", (e) => {
-  view.sort = (e.target as HTMLSelectElement).value as Sort;
-  render();
-});
-byId<HTMLSelectElement>("machine").addEventListener("change", (e) => {
-  view.machine = (e.target as HTMLSelectElement).value;
-  render();
-});
-byId<HTMLSelectElement>("workspace").addEventListener("change", (e) => {
-  view.workspace = (e.target as HTMLSelectElement).value;
-  render();
-});
-byId<HTMLSelectElement>("theme").addEventListener("change", (e) => {
-  view.theme = (e.target as HTMLSelectElement).value as View["theme"];
-  render();
-});
-byId<HTMLInputElement>("hideStale").addEventListener("change", (e) => {
-  view.hideStale = (e.target as HTMLInputElement).checked;
-  render();
-});
-byId<HTMLInputElement>("compact").addEventListener("change", (e) => {
-  view.compact = (e.target as HTMLInputElement).checked;
-  render();
-});
-byId<HTMLInputElement>("unreadOnly").addEventListener("change", (e) => {
-  view.unreadOnly = (e.target as HTMLInputElement).checked;
-  render();
-});
-// The server owns these switches, so each checkbox follows what the server says.
-for (const name of ["showSubAgents", "autoSummaries"] as const) {
-  byId<HTMLInputElement>(name).addEventListener("change", async (e) => {
-    const on = (e.target as HTMLInputElement).checked;
-    (e.target as HTMLInputElement).checked = settings[name];
-    try {
-      await postJson("/api/settings", { [name]: on });
-    } catch (err) {
-      byId("notice").textContent = `Could not change the setting: ${err}`;
-    }
+/** Sets a switch that the server owns. The page shows it once the server sends it back. */
+async function setSetting(name: keyof Settings, on: boolean): Promise<void> {
+  try {
+    await postJson("/api/settings", { [name]: on });
+  } catch (err) {
+    byId("notice").textContent = `Could not change the setting: ${err}`;
+  }
+}
+
+/** Whether every refresh also summarizes agents without new activity. Off at each load. */
+let force = false;
+
+// ---------------------------------------------------------------------------
+// Menus. A segment, a chip, or a row's button with ▾ opens its menu
+// (menu.ts). menuFor names the open menu's anchor by its data-ctl, so that
+// each render shows the menu again under the anchor's new element, with the
+// items as they are now. The menus live outside the table, like the panel,
+// so a live update does not close them.
+
+interface PageMenu {
+  items: () => MenuItem[];
+  note?: () => string | undefined;
+}
+let menuFor: ({ ctl: string } & PageMenu) | null = null;
+
+/** Opens the menu of the control `ctl`, or closes it when it is open. */
+function openMenu(ctl: string, menu: PageMenu): void {
+  if (menuFor?.ctl === ctl && menuOpen()) {
+    closeMenu();
+    return;
+  }
+  menuFor = { ctl, ...menu };
+  showOpenMenu();
+}
+
+/** Shows the open menu under its anchor, or closes it when the anchor is gone. */
+function showOpenMenu(): void {
+  const shown = menuFor;
+  if (!shown) return;
+  const anchor = document.querySelector<HTMLElement>(
+    `[data-ctl="${CSS.escape(shown.ctl)}"]`,
+  );
+  if (!anchor) {
+    closeMenu(false);
+    return;
+  }
+  showMenu(anchor, shown.items(), {
+    note: shown.note?.(),
+    onClose: () => {
+      if (menuFor === shown) menuFor = null;
+    },
   });
 }
-byId<HTMLInputElement>("q").addEventListener("input", (e) => {
-  view.search = (e.target as HTMLInputElement).value;
+
+/** ama's menu: the theme, compact rows, Recently closed, and the keys, under the connection. */
+function appItems(): MenuItem[] {
+  return [
+    ...THEMES.map((theme) => ({
+      label: `Theme: ${theme}`,
+      checked: view.theme === theme,
+      run: () => setView({ theme }),
+    })),
+    {
+      label: "Compact rows",
+      key: keyOf("compact"),
+      checked: view.compact,
+      run: () => setView({ compact: !view.compact }),
+    },
+    {
+      label: "Recently closed",
+      key: keyOf("recently-closed"),
+      run: () => location.assign("/closed"),
+    },
+    { label: "Keys", key: keyOf("help"), run: () => runCommand("help") },
+  ];
+}
+
+/** Refresh all's options: also without new activity, the force switch, and Auto summaries. */
+function refreshItems(): MenuItem[] {
+  const g = keyOf("refresh-all");
+  const prefix = keyOf("prefix-argument");
+  return [
+    { label: "Refresh all", key: g, run: () => refreshShown() },
+    {
+      label: "Refresh all, also without new activity",
+      key: g && prefix ? `${prefix} ${g}` : undefined,
+      run: () => refreshShown(true),
+    },
+    {
+      label: "Force every refresh",
+      title:
+        "Refresh all and r also summarize agents that did nothing since their last summary",
+      checked: force,
+      run: () => {
+        force = !force;
+        render();
+      },
+    },
+    {
+      label: "Auto summaries",
+      title: "Summarize each agent by itself when it starts or ends a turn",
+      checked: settings.autoSummaries,
+      run: () => setSetting("autoSummaries", !settings.autoSummaries),
+    },
+  ];
+}
+
+/** The summaries' age, and their progress while they run. */
+function refreshNote(): string {
+  const { newest, running, queued } = shownState;
+  const ran =
+    newest === null
+      ? "No agent has a summary yet."
+      : `The newest summary is from ${age(newest, Date.now())}.`;
+  return running || queued
+    ? `${ran} Summarizing ${running}, ${queued} queued.`
+    : ran;
+}
+
+/** All machines, then each machine with its state and agents. A pick filters to it. */
+function machineItems(): MenuItem[] {
+  const infos = [...targets.values()].map((t) => t.info);
+  const filtered = findMachine(infos, view.machine);
+  return [
+    {
+      label: "All machines",
+      checked: view.machine === "all",
+      run: () => setView({ machine: "all" }),
+    },
+    ...[...targets.values()].map(({ info, agents }) => ({
+      label: info.label,
+      detail: machineDetail(info, agents.size),
+      checked: filtered?.id === info.id,
+      run: () => setView({ machine: info.label }),
+    })),
+  ];
+}
+
+/** All workspaces, then each machine's workspaces. A pick filters to it. */
+function workspaceItems(): MenuItem[] {
+  const infos = [...targets.values()].map((t) => t.info);
+  const found = findWorkspace(infos, view.workspace);
+  const items: MenuItem[] = [
+    {
+      label: "All workspaces",
+      checked: view.workspace === "all",
+      run: () => setView({ workspace: "all" }),
+    },
+  ];
+  for (const t of infos) {
+    for (const w of t.workspaces) {
+      items.push({
+        label: `${t.label} · ${w.label}`,
+        checked: found?.target.id === t.id && found.workspace.id === w.id,
+        run: () => setView({ workspace: `${t.label}:${w.id}` }),
+      });
+    }
+  }
+  // A filter can name a workspace that its machine has not listed yet. The
+  // menu shows it, so the filter in effect is visible.
+  if (view.workspace !== "all" && !found)
+    items.push({
+      label: `${view.workspace} (not listed)`,
+      checked: true,
+      run: () => {},
+    });
+  return items;
+}
+
+/** Every label of a listed agent with its count, and No label. A pick cycles it, and the menu stays. */
+function labelItems(): MenuItem[] {
+  const { labels, none } = countLabels(listedRows, view.labels);
+  const item = (label: string, text: string): MenuItem => {
+    const choice = labelChoice(label);
+    return {
+      label: text,
+      checked: choice === "exclude" ? "excluded" : choice === "include",
+      keepOpen: true,
+      run: () => setLabel(label, NEXT_CHOICE[choice]),
+    };
+  };
+  return [
+    ...labels.map(([label, n]) => item(label, `${label} · ${n}`)),
+    item(NO_LABEL, `No label · ${none}`),
+  ];
+}
+
+/** The presets with their keys, then each status, which turns on or off and keeps the menu open. */
+function showItems(): MenuItem[] {
+  const preset = presetOf(view.statuses);
+  return [
+    ...(Object.keys(PRESET_NAMES) as Preset[]).map((name) => ({
+      label: PRESET_NAMES[name],
+      key: keyOf(`show-${name}`),
+      checked: name === preset,
+      run: () => showPreset(name),
+    })),
+    ...ALL_STATUSES.map((status) => ({
+      label: STATUS[status].label,
+      key: keyOf(`chip-${status}`),
+      checked: view.statuses.includes(status),
+      className: status === "silenced" ? undefined : `s-${status}`,
+      keepOpen: true,
+      run: () => toggleChip(status, false),
+    })),
+  ];
+}
+
+/** The groupings, then Collapse all or Expand all. */
+function groupItems(): MenuItem[] {
+  const fold = foldState();
+  return [
+    ...GROUPS.map((group) => ({
+      label: GROUP_NAMES[group],
+      checked: view.group === group,
+      run: () => setView({ group }),
+    })),
+    {
+      label:
+        fold.groups.length && fold.allFolded ? "Expand all" : "Collapse all",
+      key: keyOf("toggle-fold-all"),
+      disabled: !fold.groups.length,
+      run: foldAll,
+    },
+  ];
+}
+
+function sortItems(): MenuItem[] {
+  return SORTS.map((sort) => ({
+    label: SORT_NAMES[sort][1],
+    checked: view.sort === sort,
+    run: () => setView({ sort }),
+  }));
+}
+
+/**
+ * "+ filter": the filter words that the chip line lacks. A word with values
+ * adds its chip and opens its menu; a switch turns on. "status" opens the
+ * show chip's menu, which holds the statuses.
+ */
+function addFilterItems(): MenuItem[] {
+  const items: MenuItem[] = [
+    { label: "status", title: "The statuses", run: () => openChip("show") },
+  ];
+  const word = (name: "machine" | "workspace" | "label", on: boolean) => {
+    if (!on && !added.has(name))
+      items.push({
+        label: name,
+        run: () => {
+          added.add(name);
+          render();
+          openChip(name);
+        },
+      });
+  };
+  word("machine", view.machine !== "all");
+  word("workspace", view.workspace !== "all");
+  word("label", view.labels.length > 0);
+  if (!view.hideStale)
+    items.push({
+      label: `stale: hide the agents idle over ${staleDays} days`,
+      run: () => setView({ hideStale: true }),
+    });
+  if (!view.unreadOnly)
+    items.push({
+      label: "unread: only the unread agents",
+      key: keyOf("unread-only"),
+      run: () => setView({ unreadOnly: true }),
+    });
+  if (!settings.showSubAgents)
+    items.push({
+      label: "sub-agents: show them",
+      run: () => setSetting("showSubAgents", true),
+    });
+  return items;
+}
+
+/**
+ * The phone's Filters: every filter word. A word with values opens its
+ * chip's menu, adding the chip first, as "+ filter" does; a switch turns on
+ * or off.
+ */
+function filterItems(): MenuItem[] {
+  const open = (word: string, run?: () => void) => ({
+    label: word,
+    run: () => {
+      run?.();
+      openChip(word);
+    },
+  });
+  const add = (word: "machine" | "workspace" | "label") =>
+    open(word, () => {
+      added.add(word);
+      render();
+    });
+  return [
+    open("show"),
+    open("group"),
+    open("sort"),
+    add("machine"),
+    add("workspace"),
+    add("label"),
+    {
+      label: `stale: hide the agents idle over ${staleDays} days`,
+      checked: view.hideStale,
+      run: () => setView({ hideStale: !view.hideStale }),
+    },
+    {
+      label: "unread: only the unread agents",
+      key: keyOf("unread-only"),
+      checked: view.unreadOnly,
+      run: () => setView({ unreadOnly: !view.unreadOnly }),
+    },
+    {
+      label: "sub-agents: show them",
+      checked: settings.showSubAgents,
+      run: () => setSetting("showSubAgents", !settings.showSubAgents),
+    },
+  ];
+}
+
+/** The menus of the mode line, the chip line, and the thumb bar, by their anchors' data-ctl. */
+const MENUS: Record<string, PageMenu> = {
+  app: { items: appItems, note: connectionNote },
+  "refresh-options": { items: refreshItems, note: refreshNote },
+  machines: { items: machineItems },
+  machine: { items: machineItems },
+  workspace: { items: workspaceItems },
+  label: {
+    items: labelItems,
+    note: () =>
+      "A click: only the agents with the label, then all but those, then all again.",
+  },
+  show: { items: showItems },
+  group: { items: groupItems },
+  sort: { items: sortItems },
+  "add-filter": { items: addFilterItems },
+  filters: { items: filterItems },
+};
+
+function openChip(ctl: string): void {
+  const menu = MENUS[ctl];
+  if (menu) openMenu(ctl, menu);
+}
+
+/** What the mode line's and the chip line's controls without a menu do, by their data-ctl. */
+const CONTROLS: Record<string, () => void> = {
+  unread: () => setView({ unreadOnly: !view.unreadOnly }),
+  "refresh-all": () => refreshShown(),
+  "remove-machine": () => {
+    added.delete("machine");
+    setView({ machine: "all" });
+  },
+  "remove-workspace": () => {
+    added.delete("workspace");
+    setView({ workspace: "all" });
+  },
+  "remove-label": () => {
+    added.delete("label");
+    setView({ labels: [] });
+  },
+  "remove-stale": () => setView({ hideStale: false }),
+  "remove-unread": () => setView({ unreadOnly: false }),
+  "remove-sub-agents": () => setSetting("showSubAgents", false),
+  "new-workspace": () => askNewWorkspace(),
+  commands: () => runCommand("palette"),
+  keys: () => runCommand("help"),
+  attention: () =>
+    showPreset(presetOf(view.statuses) === "you" ? "all" : "you"),
+  // The text field sits in the chip line, which scrolls sideways on a
+  // phone: the focus brings it into view.
+  search: () => byId("q").focus(),
+};
+
+for (const bar of [byId("top"), byId("thumb-bar")])
+  bar.addEventListener("click", (e) => {
+    const control = (e.target as Element).closest<HTMLElement>("[data-ctl]");
+    const ctl = control?.dataset.ctl;
+    if (!ctl) return;
+    const status = control.dataset.status as Status | undefined;
+    // Cmd-click on macOS, where ctrl-click opens the context menu.
+    if (status) toggleChip(status, e.ctrlKey || e.metaKey);
+    else if (MENUS[ctl]) openChip(ctl);
+    else CONTROLS[ctl]?.();
+  });
+
+/**
+ * The words of the URL's query that the text field takes, such as
+ * "machine:agent-1". The view module's parseFilters reads them, so the page,
+ * the API, and the CLI share one vocabulary.
+ */
+const FILTER_WORDS = {
+  show: "statuses",
+  status: "statuses",
+  machine: "machine",
+  workspace: "workspace",
+  stale: "hideStale",
+  unread: "unreadOnly",
+  label: "labels",
+  sort: "sort",
+  group: "group",
+} as const satisfies Record<string, keyof Filters>;
+
+/**
+ * Applies a typed filter word, such as "label:urgent", or says why not. A
+ * label adds to the label filter; every other word replaces its filter.
+ */
+function applyWord(name: keyof typeof FILTER_WORDS, value: string): string {
+  const { filters, errors } = parseFilters(
+    new URLSearchParams([[name, value]]),
+  );
+  const infos = [...targets.values()].map((t) => t.info);
+  const problems = [...errors, ...unknownNames(filters, infos)];
+  if (problems.length) return problems.join("; ");
+  if (name === "label") {
+    for (const { label, excluded } of filters.labels.map(readLabelTerm))
+      setLabel(label, excluded ? "exclude" : "include");
+    return "";
+  }
+  const field = FILTER_WORDS[name];
+  Object.assign(view, { [field]: filters[field] });
   render();
-});
+  return "";
+}
+
+/**
+ * Takes the complete filter words out of the text field into the chips. A
+ * word is complete once a space follows it, or at `end`, as when the field
+ * loses the focus. The rest of the text is the search.
+ */
+function takeWords(end: boolean): void {
+  const field = byId<HTMLInputElement>("q");
+  const words = field.value.split(" ");
+  const kept = words.filter((word, i) => {
+    const [, name, value] = /^([a-z]+):(.+)$/.exec(word) ?? [];
+    if (!name || !value || !(name in FILTER_WORDS)) return true;
+    if (i === words.length - 1 && !end) return true;
+    const problem = applyWord(name as keyof typeof FILTER_WORDS, value);
+    if (problem) echo(problem);
+    return problem !== "";
+  });
+  const text = kept.join(" ");
+  if (text !== field.value) field.value = text;
+  view.search = text;
+  render();
+}
+byId("q").addEventListener("input", () => takeWords(false));
+// RET leaves the field (keyboard.ts), so the last word completes then.
+byId("q").addEventListener("blur", () => takeWords(true));
+
 for (const th of document.querySelectorAll<HTMLElement>("th.sortable")) {
   th.addEventListener("click", () => {
     const key = th.dataset.sort;
@@ -1131,15 +1669,12 @@ byId("rows").addEventListener("click", (e) => {
   const first = shownGroups.find((g) => g.key === group)?.rows[0];
   if (action === "new-agent" && first) return askNewAgent(first);
   if (!pane) return;
-  if (action === "open") return openPanel(machine, pane);
-  if (action === "close") {
-    const label = targets.get(machine)?.info.label ?? machine;
-    return askClose(machine, pane, "close", label);
+  if (action === "status") return openStatusMenu(machine, pane);
+  if (action === "more") {
+    return openMenu(`more ${machine}/${pane}`, {
+      items: () => actionItems(machine, pane),
+    });
   }
-  if (action === "silence") {
-    return setStatus(agentUrl(machine, pane, "status"), "silenced");
-  }
-  if (action === "status") return aimStatusMenu(machine, pane);
   if (action === "restart") {
     const agent = targets.get(machine)?.agents.get(pane);
     return agent && restartAgent(machine, agent);
@@ -1165,82 +1700,84 @@ async function copy(value: string, button?: HTMLElement | null): Promise<void> {
   render();
 }
 
-byId("refresh-all").addEventListener("click", () => refreshShown());
-byId("fold-all").addEventListener("click", foldAll);
-byId("new-workspace").addEventListener("click", () => askNewWorkspace());
-
 // ---------------------------------------------------------------------------
-// Setting a status by hand. A click on a row's status badge opens a menu of
-// the statuses the AI gives, and Silenced. The badge is the menu's
-// popovertarget, so the browser opens and closes the menu. The menu lives
-// outside the table, like the panel, so a live update does not close it;
-// each render moves it under its agent's new badge. The keys S y, S i, S d,
-// and S s set a status without the menu, also for a whole workspace. The
-// Silence buttons of an agent row and a workspace header silence the agent
-// or the workspace. The menu's Mark unread entry, and S u, mark the agent
-// unread. While the agent works, its last entry, and C-c C-k, stop
-// its turn in the agent panel.
+// Setting a status by hand. A click on a row's status opens a menu of the
+// statuses that the AI gives, Silence, and Mark unread. The keys S y, S i,
+// S d, and S s set a status without the menu, also for a whole workspace.
+// A workspace heading's silence silences its agents. While the agent works,
+// the menu's last entry, and C-c C-k, stop its turn in the agent panel. The
+// row's ⋯ menu holds its actions.
 
-const statusMenu = byId("status-menu");
-const statusEntries = MANUAL_STATUSES.map(
-  (s) =>
-    `<button type="button" class="badge s-${s}" data-status="${s}">${STATUS[s].label}</button>`,
-).join("");
-statusMenu.innerHTML = `${statusEntries}<button type="button" class="badge mark-unread" data-unread title="Only an idle agent can be marked unread">Mark unread</button><button type="button" class="badge stop-turn" data-stop title="Stop the agent's turn">Stop</button>`;
-const unreadEntry = statusMenu.querySelector(
-  "[data-unread]",
-) as HTMLButtonElement;
-const stopEntry = statusMenu.querySelector("[data-stop]") as HTMLButtonElement;
-/** The agent whose status the open menu sets. */
-let statusFor: { machine: string; pane: string } | null = null;
-
-/**
- * Runs on a badge click, before the browser toggles the menu. A click while
- * the menu is open only closes it, as with a select.
- */
-function aimStatusMenu(machine: string, pane: string): void {
-  if (statusMenu.matches(":popover-open")) return;
-  statusFor = { machine, pane };
-  placeStatusMenu();
+function openStatusMenu(machine: string, pane: string): void {
+  openMenu(`status ${machine}/${pane}`, {
+    items: () => statusItems(machine, pane),
+    note: () =>
+      "A status set by hand lasts until the next summary, and ends a silence.",
+  });
 }
 
-/** Puts the open menu under its agent's badge, or closes it when the badge is gone. */
-function placeStatusMenu(): void {
-  if (!statusFor) return;
-  const id = `${statusFor.machine}/${statusFor.pane}`;
-  const badge = byId("rows").querySelector(
-    `[data-act="status"][data-id="${CSS.escape(id)}"]`,
-  );
-  if (!badge) {
-    statusMenu.hidePopover();
-    return;
-  }
-  const agent = targets.get(statusFor.machine)?.agents.get(statusFor.pane);
-  unreadEntry.disabled = !agent || !canMarkUnread(agent);
-  stopEntry.hidden = agent?.record.status !== "working";
-  const rect = badge.getBoundingClientRect();
-  statusMenu.style.top = `${rect.bottom + scrollY + 4}px`;
-  statusMenu.style.left = `${rect.left + scrollX}px`;
+function statusItems(machine: string, pane: string): MenuItem[] {
+  const agent = targets.get(machine)?.agents.get(pane);
+  const url = agentUrl(machine, pane, "status");
+  const items: MenuItem[] = MANUAL_STATUSES.map((status) => ({
+    label: status === "silenced" ? "Silence" : STATUS[status].label,
+    key: keyOf(`status-${status}`),
+    className: status === "silenced" ? undefined : `s-${status}`,
+    run: () => setStatus(url, status),
+  }));
+  items.push({
+    label: "Mark unread",
+    key: keyOf("mark-unread"),
+    disabled: !agent || !canMarkUnread(agent),
+    title: "Only an idle agent can be marked unread",
+    run: () => markUnread(machine, pane),
+  });
+  if (agent?.record.status === "working")
+    items.push({
+      label: "Stop",
+      key: keyOf("stop"),
+      className: "s-blocked",
+      title: "Stop the agent's turn",
+      run: () => stopAgent(machine, pane),
+    });
+  return items;
 }
 
-statusMenu.addEventListener("toggle", (e) => {
-  if ((e as ToggleEvent).newState === "closed") statusFor = null;
-  // A render puts the focus on a new badge, so keyboard users start in the menu.
-  else statusMenu.querySelector("button")?.focus();
-});
-
-statusMenu.addEventListener("click", (e) => {
-  const button = (e.target as Element).closest<HTMLElement>("button");
-  if (!button || !statusFor) return;
-  const { machine, pane } = statusFor;
-  statusMenu.hidePopover();
-  if (button.dataset.unread !== undefined) return markUnread(machine, pane);
-  if (button.dataset.stop !== undefined) return stopAgent(machine, pane);
-  setStatus(
-    agentUrl(machine, pane, "status"),
-    button.dataset.status as ManualStatus | "silenced",
-  );
-});
+/** A row's ⋯ menu: prompt or answer, set the status, silence, mark unread, and close. */
+function actionItems(machine: string, pane: string): MenuItem[] {
+  const agent = targets.get(machine)?.agents.get(pane);
+  const label = targets.get(machine)?.info.label ?? machine;
+  return [
+    {
+      label:
+        agent?.record.status === "blocked"
+          ? "Answer the question"
+          : "Prompt the agent",
+      key: keyOf("open"),
+      run: () => openPanel(machine, pane),
+    },
+    { label: "Set the status…", run: () => openStatusMenu(machine, pane) },
+    {
+      label: "Silence",
+      key: keyOf("status-silenced"),
+      title: "Silence the agent until it does something",
+      run: () => setStatus(agentUrl(machine, pane, "status"), "silenced"),
+    },
+    {
+      label: "Mark unread",
+      key: keyOf("mark-unread"),
+      disabled: !agent || !canMarkUnread(agent),
+      title: "Only an idle agent can be marked unread",
+      run: () => markUnread(machine, pane),
+    },
+    {
+      label: "Close",
+      key: keyOf("close"),
+      className: "s-blocked",
+      run: () => askClose(machine, pane, "close", label),
+    },
+  ];
+}
 
 /**
  * Stops an agent's turn in the agent panel, which shows how the stop goes
@@ -1280,22 +1817,9 @@ async function unsilenceAll(): Promise<void> {
   else echo("Unsilenced all agents");
 }
 
-// Hiding a banner only hides the banner. The machine's agents and the machine filter stay.
-byId("banners").addEventListener("click", (e) => {
-  const button = (e.target as Element).closest<HTMLElement>("button");
-  if (button?.dataset.hide) {
-    view.hiddenWarnings = [...view.hiddenWarnings, button.dataset.hide];
-  } else if (button?.classList.contains("show-warnings")) {
-    view.hiddenWarnings = [];
-  } else {
-    return;
-  }
-  render();
-});
-
 // ---------------------------------------------------------------------------
-// Starting an agent: in a new tab of a workspace (a workspace header's +
-// button, or a on its rows), or in a new workspace (the toolbar's New
+// Starting an agent: in a new tab of a workspace (a workspace heading's +
+// agent button, or a on its rows), or in a new workspace (the chip line's New
 // workspace button, or A). The dialog asks for the agent's name and its
 // profile, and for a new workspace its name and folder. It also asks for
 // labels: a new workspace gets them, and in a new tab the agent. The server
@@ -1363,16 +1887,14 @@ function showProfiles(
 let started: { key: string; until: number } | null = null;
 /**
  * Where the open Start dialog starts its agent: in a workspace, or in a new
- * workspace after `after`. The IDs of the agent and of a new workspace come
- * with the dialog, so a start that is sent twice starts one agent.
+ * workspace after `after`. A new workspace's ID comes with the dialog, and
+ * the agent's ID with its first send, from the tab's name, so a start that
+ * is sent twice starts one agent.
  */
 let starting:
-  | { machine: string; workspace: string; id: string }
-  | { machine: string; after: string | null; id: string; workspaceId: string }
+  | { machine: string; workspace: string; id?: string }
+  | { machine: string; after: string | null; id?: string; workspaceId: string }
   | null = null;
-
-/** A new ID for an agent or a workspace, as newId in src/runner/paths.ts makes it, which the page cannot import. */
-const newId = () => crypto.randomUUID().replaceAll("-", "").slice(0, 12);
 
 /**
  * Opens the Start dialog with empty names, no labels, and the given folder.
@@ -1388,9 +1910,7 @@ function askStart(
   folder: string,
 ): void {
   starting =
-    "workspace" in start
-      ? { ...start, id: newId() }
-      : { ...start, id: newId(), workspaceId: newId() };
+    "workspace" in start ? { ...start } : { ...start, workspaceId: randomId() };
   byId("start-title").textContent = title;
   byId("start-where").textContent = where;
   byId("start-workspace-field").hidden = "workspace" in start;
@@ -1446,6 +1966,7 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
   const agent = (e.submitter as HTMLButtonElement | null)?.value;
   const start = starting;
   if (!start || !agent || agent === "cancel") return;
+  start.id ??= agentId(tabField.value);
   const machine = encodeURIComponent(start.machine);
   const folder = folderField.value.trim();
   const labels = typedLabels();
@@ -1498,7 +2019,7 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
 async function startMetaAgent(): Promise<void> {
   echo("Starting a meta agent…");
   try {
-    const body = { id: newId(), workspaceId: newId() };
+    const body = { id: agentId("", { meta: true }), workspaceId: randomId() };
     const { pane } = await postJson<{ pane: string }>("/api/meta-agents", body);
     started = { key: `agent local/${pane}`, until: Date.now() + 60_000 };
     echo("Started a meta agent. Its conversation opens once its row shows.");
@@ -1565,22 +2086,22 @@ function selectClosedIn(state: State, groups: RowGroup[]): void {
 }
 
 /** Asks the server for summaries of the agents that the filters show. */
-const refreshShown = (force = false) =>
-  refresh({ scope: "all" }, force, `?${filtersQuery(view)}`);
+const refreshShown = (forced = false) =>
+  refresh({ scope: "all" }, forced, `?${filtersQuery(view)}`);
 
 /**
  * Asks the server for summaries. The SSE stream then shows their progress.
- * `force` forces this request also while the force switch is off.
+ * `forced` forces this request also while the force switch is off.
  */
 async function refresh(
   request: object,
-  force = false,
+  forced = false,
   query = "",
 ): Promise<void> {
   try {
     await postJson(`/api/refresh${query}`, {
       ...request,
-      force: force || byId<HTMLInputElement>("force").checked,
+      force: force || forced,
     });
   } catch (err) {
     byId("notice").textContent = `Refresh failed: ${err}`;
@@ -1857,17 +2378,17 @@ const RUN: Run<typeof OVERVIEW> = {
     if (selectedItem()?.header) foldGroup();
     else withAgent((r) => openPanel(r.target.id, r.agent.record.id));
   },
-  refresh: (force) => {
+  refresh: (forced) => {
     const agent = selectedAgent();
     const workspace = selectedWorkspaceHeader();
     if (agent) {
       const pane_id = agent.agent.record.id;
-      refresh({ scope: "agent", machine: agent.target.id, pane_id }, force);
+      refresh({ scope: "agent", machine: agent.target.id, pane_id }, forced);
     } else if (workspace) {
       const workspace_id = workspace.agent.record.workspaceId;
       refresh(
         { scope: "workspace", machine: workspace.target.id, workspace_id },
-        force,
+        forced,
       );
     } else if (selectedItem())
       echo("Only agents and workspace headers refresh");
@@ -1972,11 +2493,12 @@ const RUN: Run<typeof OVERVIEW> = {
   },
   "reset-filters": () => {
     view = { ...view, ...DEFAULT_FILTERS };
+    added.clear();
     byId<HTMLInputElement>("q").value = "";
     render();
   },
 
-  "refresh-all": (force) => refreshShown(force),
+  "refresh-all": (forced) => refreshShown(forced),
   "show-all": () => showPreset("all"),
   "show-open": () => showPreset("open"),
   "show-turn": () => showPreset("turn"),
@@ -1994,14 +2516,15 @@ const RUN: Run<typeof OVERVIEW> = {
     render();
   },
   // The server owns the switch, which its checkbox sends.
-  "sub-agents": () => byId<HTMLInputElement>("showSubAgents").click(),
+  "sub-agents": () => void setSetting("showSubAgents", !settings.showSubAgents),
   compact: () => {
     view.compact = !view.compact;
     render();
   },
   "filter-label": () => filterByLabel(),
-  "group-by": () => pickOption("group", "Group by"),
-  "sort-by": () => pickOption("sort", "Sort by"),
+  "group-by": () =>
+    pickOption(groupItems().slice(0, GROUPS.length), "Group by"),
+  "sort-by": () => pickOption(sortItems(), "Sort by"),
   search: () => byId<HTMLInputElement>("q").select(),
   "recently-closed": () => location.assign("/closed"),
 
@@ -2029,23 +2552,19 @@ const RUN: Run<typeof OVERVIEW> = {
   "previous-agent": () => stepPanel("previous-agent"),
 };
 
-/**
- * Lists the options of the toolbar's select `id` in the palette, with the
- * current one checked. A pick works as if Robert made it in the select.
- */
-function pickOption(id: string, placeholder: string): void {
-  const field = byId<HTMLSelectElement>(id);
-  const entries = [...field.options].map((option) => ({
-    label: option.text,
-    checked: option.selected,
-    run: () => {
-      field.value = option.value;
-      field.dispatchEvent(new Event("change"));
-    },
+/** Lists a menu's choices in the palette, with the current one checked. */
+function pickOption(items: MenuItem[], placeholder: string): void {
+  const entries = items.map((item) => ({
+    label: item.label,
+    checked: item.checked === true,
+    run: item.run,
   }));
   openPalette(entries, placeholder, {
-    start: field.selectedIndex,
-    resume: () => pickOption(id, placeholder),
+    start: Math.max(
+      0,
+      entries.findIndex((e) => e.checked),
+    ),
+    resume: () => pickOption(items, placeholder),
   });
 }
 
@@ -2058,55 +2577,61 @@ const copyButtonOf = (act: "copy-pane" | "copy-session" | "copy-folder") =>
  * without keys of their own.
  */
 function paletteEntries(): PaletteEntry[] {
-  const entries: PaletteEntry[] = [];
-  // The toolbar's selects and switches. A choice works as if Robert made it
-  // there. Names keep their case; the other choices read as plain words, such
-  // as "Group by status" and "Theme: dark".
-  const selects = {
-    group: "Group by ",
-    sort: "Sort by ",
-    machine: "Machine: ",
-    workspace: "Workspace: ",
-    theme: "Theme: ",
-  };
-  for (const [id, setting] of Object.entries(selects)) {
-    const field = byId<HTMLSelectElement>(id);
-    const names = id === "machine" || id === "workspace";
-    for (const option of field.options) {
-      entries.push({
-        label: setting + (names ? option.text : option.text.toLowerCase()),
-        run: () => {
-          field.value = option.value;
-          field.dispatchEvent(new Event("change"));
-        },
-      });
-    }
-  }
-  const switches = {
-    force: "Force refresh",
-    hideStale: "Hide stale agents",
-    showSubAgents: "Show sub-agents",
-    autoSummaries: "Auto summaries",
-  };
-  for (const [id, setting] of Object.entries(switches)) {
-    const box = byId<HTMLInputElement>(id);
+  // The choices of the chips' menus, and the switches. A choice works as if
+  // Robert made it there. Names keep their case; the other choices read as
+  // plain words, such as "Group by status" and "Theme: dark".
+  const entries: PaletteEntry[] = [
+    ...GROUPS.map((group) => ({
+      label: `Group by ${GROUP_NAMES[group].toLowerCase()}`,
+      run: () => setView({ group }),
+    })),
+    ...SORTS.map((sort) => ({
+      label: `Sort by ${SORT_NAMES[sort][1].toLowerCase()}`,
+      run: () => setView({ sort }),
+    })),
+    ...machineItems().map((item) => ({
+      label: `Machine: ${item.label === "All machines" ? "All" : item.label}`,
+      run: item.run,
+    })),
+    ...workspaceItems().map((item) => ({
+      label: `Workspace: ${item.label === "All workspaces" ? "All" : item.label}`,
+      run: item.run,
+    })),
+    ...THEMES.map((theme) => ({
+      label: `Theme: ${theme}`,
+      run: () => setView({ theme }),
+    })),
+  ];
+  const switches: [string, boolean, (on: boolean) => void][] = [
+    [
+      "Force refresh",
+      force,
+      (on) => {
+        force = on;
+        render();
+      },
+    ],
+    ["Hide stale agents", view.hideStale, (on) => setView({ hideStale: on })],
+    [
+      "Show sub-agents",
+      settings.showSubAgents,
+      (on) => setSetting("showSubAgents", on),
+    ],
+    [
+      "Auto summaries",
+      settings.autoSummaries,
+      (on) => setSetting("autoSummaries", on),
+    ],
+  ];
+  for (const [setting, now, set] of switches) {
     for (const on of [true, false]) {
       entries.push({
         label: `${setting}: ${on ? "on" : "off"}`,
         run: () => {
-          if (box.checked !== on) box.click();
+          if (now !== on) set(on);
         },
       });
     }
-  }
-  if (view.hiddenWarnings.length) {
-    entries.push({
-      label: "Show the hidden warnings",
-      run: () => {
-        view.hiddenWarnings = [];
-        render();
-      },
-    });
   }
   const silenced = [...targets.values()].some((t) =>
     [...t.agents.values()].some((a) => a.silenced),

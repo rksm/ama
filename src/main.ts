@@ -17,8 +17,9 @@ import { runCommand } from "./runner/runner.ts";
 import { SKILLS } from "./runner/skills.ts";
 import type { Tailnet } from "./server/checks.ts";
 import { readConfig } from "./server/config.ts";
-import { errorMessage, sshPrefix, type Target } from "./server/machine.ts";
+import { sshPrefix, type Target } from "./server/machine.ts";
 import { startDashboard } from "./server/server.ts";
+import { errorMessage } from "./shared/errors.ts";
 
 const args = process.argv.slice(2);
 if (args[0] === "run") {

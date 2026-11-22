@@ -12,6 +12,7 @@
 
 import { isName } from "../runner/paths.ts";
 import type { Workspace } from "../runner/record.ts";
+import { errorMessage } from "../shared/errors.ts";
 import { findMachine } from "../view/view.ts";
 import { isLabel, MAX_LABEL_LENGTH } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
@@ -76,6 +77,6 @@ export async function workspaceRoute(
   try {
     return Response.json(JSON.parse(await machine.run(args, stdin)));
   } catch (err) {
-    return errorResponse(502, err instanceof Error ? err.message : String(err));
+    return errorResponse(502, errorMessage(err));
   }
 }

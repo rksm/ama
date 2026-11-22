@@ -15,8 +15,22 @@
 max-width:
   # The overview and the Recently closed page.
   overview: 1600
-  # An agent's conversation page.
+  # An agent's conversation page: the most that its gutter, column, and
+  # right margin (conversation-column) take together. Where it is narrower,
+  # the column gives way.
   conversation: 1100
+
+# The conversation page's layout, in pixels: one column of text, centered
+# with a margin at each side. The left margin is the gutter, with each
+# entry's time and who speaks, and the right one holds the selected block's
+# commands. Narrower than the column and both
+# margins, the column takes the window. The conversation page takes them as
+# the overview last saw them, at its next load.
+conversation-column:
+  # The column's width.
+  width: 680
+  # The width of each margin.
+  margin: 124
 
 # The height of the agent panel's empty prompt box, in lines, from 1 to 100.
 # The conversation page takes the height that the overview last saw, at its
@@ -506,11 +520,13 @@ keys:
     copy-block: [w w]
     copy-block-part: [w b]
     view-block: [C-g]
+    show-summary: [t s]
     show-context: [t c]
     prompt: [RET, s-n]
     back: [q]
     subagents: [s]
     model: [m]
+    refresh-summary: [g]
     edit-block: [e]
     rewind: [r]
     generate-recommended-reply: [C-c C-r]

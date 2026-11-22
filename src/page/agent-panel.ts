@@ -43,6 +43,7 @@ import type { QueuedPrompt, RequestView } from "../runner/record.ts";
 import type { OlderPage, PromptHistory } from "../server/conversation.ts";
 import type { AgentStatus } from "../server/records.ts";
 import type { OtherMessages } from "../server/words.ts";
+import { errorMessage } from "../shared/errors.ts";
 import {
   type Attachment,
   type Mark,
@@ -96,37 +97,42 @@ declare module "overtype" {
 /**
  * The prompt box's colors are the page's, so they follow its light and dark
  * theme. OverType puts a theme's colors into CSS variables on its container,
- * and three of its names are the page's own with the same meaning: --text,
- * --border, and --code-bg. The theme leaves them out, so the box inherits
- * the page's. `--text: var(--text)` would refer to itself and be invalid.
+ * and one of its names is the page's own with the same meaning: --text.
+ * The theme leaves it out, so the box inherits the page's: `--text:
+ * var(--text)` would refer to itself and be invalid. OverType's --code is
+ * the color of inline code's text, not the page's code background.
  */
 const PAGE_THEME = {
   name: "page",
   colors: {
     bgSecondary: "transparent",
-    h1: "var(--accent)",
-    h2: "var(--accent)",
-    h3: "var(--accent)",
+    h1: "var(--text)",
+    h2: "var(--text)",
+    h3: "var(--text)",
     strong: "var(--text)",
     em: "var(--text)",
-    del: "var(--muted)",
-    link: "var(--accent)",
+    del: "var(--dim)",
+    link: "var(--text)",
     code: "var(--text)",
-    blockquote: "var(--muted)",
-    hr: "var(--muted)",
-    syntaxMarker: "var(--muted)",
-    listMarker: "var(--muted)",
+    codeBg: "var(--inline)",
+    blockquote: "var(--dim)",
+    hr: "var(--dim)",
+    syntaxMarker: "var(--dim)",
+    listMarker: "var(--dim)",
     cursor: "var(--text)",
-    selection: "color-mix(in srgb, var(--accent) 30%, transparent)",
-    placeholder: "var(--muted)",
+    selection: "color-mix(in srgb, var(--working) 30%, transparent)",
+    placeholder: "var(--dim)",
   },
 };
-const LINE_HEIGHT = 1.45;
-// A touch screen gets 16 px text, since iOS Safari zooms into a text field
-// with smaller text, and a larger Send button. The text keeps clear of the
-// button on the right: style.css sizes it as an icon button, 22 or 44 px.
+// The box sets its text in Iosevka 16/25, or 16/24 on a touch screen. At
+// 16 px, iOS Safari does not zoom in when the box takes the focus. Iosevka's
+// letters keep their widths in every weight and in italic, so OverType's
+// bold and italic copy of the text stays in line with the textarea. A touch screen
+// gets a larger Send button. The text keeps clear of the button on the
+// right: style.css sizes it as an icon button, 22 or 44 px.
 const touch = matchMedia("(pointer: coarse)").matches;
-const fontSize = touch ? 16 : 13;
+const fontSize = 16;
+const LINE_HEIGHT = touch ? 1.5 : 25 / 16;
 const padding = touch ? 8 : 6;
 const RECOMMEND = "Insert a recommended reply";
 /**
@@ -309,7 +315,7 @@ export async function post(
     await postJson(url, body);
     return undefined;
   } catch (err) {
-    return err instanceof Error ? err.message : String(err);
+    return errorMessage(err);
   }
 }
 
@@ -620,7 +626,7 @@ export function createTextEditor(options: {
   let drawLayers = () => {};
   OverType.setTheme(PAGE_THEME);
   const [editor] = new OverType(options.parent, {
-    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+    fontFamily: "var(--mono)",
     fontSize: `${fontSize}px`,
     lineHeight: LINE_HEIGHT,
     padding: options.padding ?? `${padding}px ${padding + 2}px`,
@@ -671,10 +677,16 @@ export function createTextEditor(options: {
   // puts it in its block. So it measures again when it shows, which changes
   // its width from 0, and when a new width wraps the text anew.
   let width = 0;
+  // The box fits at the next frame: a new height inside the observer's
+  // callback resizes the box and the panel around it in the same frame, which
+  // Firefox reports as a ResizeObserver loop, as when the web font loads after
+  // the first layout and widens the text column.
+  let fitting = 0;
   const resized = new ResizeObserver(([entry]) => {
     if (!entry || entry.contentRect.width === width) return;
     width = entry.contentRect.width;
-    fit();
+    cancelAnimationFrame(fitting);
+    fitting = requestAnimationFrame(fit);
   });
   resized.observe(editor.container);
   fit();
@@ -820,7 +832,7 @@ export function createTextEditor(options: {
     try {
       await loadSnippets();
     } catch (err) {
-      const why = err instanceof Error ? err.message : String(err);
+      const why = errorMessage(err);
       return echo(`Reading the snippets failed: ${why}`);
     }
     if (options.owner() !== owner) return;
@@ -839,6 +851,7 @@ export function createTextEditor(options: {
     destroy() {
       ended.abort();
       resized.disconnect();
+      cancelAnimationFrame(fitting);
       editor.destroy();
     },
     reset() {
@@ -882,7 +895,7 @@ export function createTextEditor(options: {
                   `${created ? "Made" : "The snippet exists:"} ${file}. It is open in the editor`,
                 );
               } catch (err) {
-                const why = err instanceof Error ? err.message : String(err);
+                const why = errorMessage(err);
                 echo(`Making the snippet failed: ${why}`);
               }
             },
@@ -957,6 +970,11 @@ export function createAgentPanel(options: {
    * box, by a take-out or a stop, so that no transcript will record them.
    */
   onTakenBack?: (prompts: Prompt[]) => void;
+  /**
+   * Learns whether RET sends (immediate-send), at the start and at each
+   * change, so a page can name RET's job next to the box.
+   */
+  onImmediateSend?: (on: boolean) => void;
   /**
    * What the transcript says after a stop or a rewind (stopText): which of
    * the turn's prompts it has not recorded, and the newest prompt, given the
@@ -1234,11 +1252,13 @@ export function createAgentPanel(options: {
     immediateSend() ? "Send (RET)" : "Send (RET starts a new line)";
   /**
    * The Send button is filled while RET presses it, and only an outline
-   * while immediate-send is off (style.css). Its title says what RET does.
+   * while immediate-send is off (style.css). Its title says what RET does,
+   * and so does the page (onImmediateSend).
    */
   function showImmediateSend(): void {
     sendButton.classList.toggle("outline", !immediateSend());
     if (!sendButton.classList.contains("sent")) sendButton.title = sendTitle();
+    options.onImmediateSend?.(immediateSend());
   }
   showImmediateSend();
   function setImmediateSend(on: boolean): void {
@@ -1538,7 +1558,7 @@ export function createAgentPanel(options: {
       });
     } catch (err) {
       if (stopping.get(key) === timer) endStop(key);
-      error = err instanceof Error ? err.message : String(err);
+      error = errorMessage(err);
       if (err instanceof AnswerError) reply = err.reply;
     }
     const moved = Array.isArray(reply?.prompts)
@@ -1644,7 +1664,7 @@ export function createAgentPanel(options: {
     try {
       reply = await postJson(agentUrl(machine, pane, "rewind"), { at, files });
     } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
+      error = errorMessage(err);
       if (err instanceof AnswerError) reply = err.reply;
     } finally {
       rewinding.delete(key);
@@ -1733,7 +1753,7 @@ export function createAgentPanel(options: {
     try {
       reply = await postJson("/api/edit", { text: promptBox.value });
     } catch (err) {
-      reply = { error: err instanceof Error ? err.message : String(err) };
+      reply = { error: errorMessage(err) };
     }
     editing = null;
     echo("");
@@ -1763,7 +1783,7 @@ export function createAgentPanel(options: {
         draft: promptBox.value,
       });
     } catch (err) {
-      reply = { error: err instanceof Error ? err.message : String(err) };
+      reply = { error: errorMessage(err) };
     }
     recommending = false;
     if (recommendButton) recommendButton.disabled = false;
@@ -1815,7 +1835,7 @@ export function createAgentPanel(options: {
       if (!res.ok) throw new Error(reply.error ?? `HTTP ${res.status}`);
       history = reply;
     } catch (err) {
-      const why = err instanceof Error ? err.message : String(err);
+      const why = errorMessage(err);
       return echo(`Reading the prompts failed: ${why}`);
     }
     echo("");
@@ -1971,7 +1991,7 @@ export function createAgentPanel(options: {
       },
       (err) => {
         if (err instanceof AnswerError && err.status < 500) retries.delete(key);
-        return err instanceof Error ? err.message : String(err);
+        return errorMessage(err);
       },
     );
     options.onPrompt?.(mark, sent);

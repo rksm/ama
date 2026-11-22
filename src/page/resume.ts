@@ -6,6 +6,7 @@
 // it, as it shows any new conversation.
 
 import type { SessionsAnswer } from "../server/sessions.ts";
+import { errorMessage } from "../shared/errors.ts";
 import { age } from "../view/view.ts";
 import { agentUrl, postJson } from "./agent-panel.ts";
 import { echo } from "./keyboard.ts";
@@ -49,7 +50,7 @@ async function pickSession(machine: string, pane: string): Promise<void> {
     answer = reply;
   } catch (err) {
     echo("");
-    return notice(`Listing the conversations failed: ${message(err)}`);
+    return notice(`Listing the conversations failed: ${errorMessage(err)}`);
   }
   echo("");
   const { program, sessions } = answer;
@@ -80,14 +81,11 @@ async function resume(machine: string, pane: string, session: Listed) {
     echo(`Resumed "${name}"`);
   } catch (err) {
     echo("");
-    notice(`Resuming failed: ${message(err)}`);
+    notice(`Resuming failed: ${errorMessage(err)}`);
   }
 }
 
 const firstLine = (text: string) => text.trim().split("\n")[0] ?? "";
-
-const message = (err: unknown) =>
-  err instanceof Error ? err.message : String(err);
 
 /** Both pages have a notice for errors. */
 function notice(text: string): void {

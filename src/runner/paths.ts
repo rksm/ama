@@ -96,9 +96,6 @@ const NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
 /** Whether the name works as a session's name or an agent's ID. */
 export const isName = (name: string): boolean => NAME.test(name);
 
-/** A new ID for an agent or a workspace, which keeps to NAME. */
-export const newId = () => crypto.randomUUID().replaceAll("-", "").slice(0, 12);
-
 export function checkName(what: string, name: string): void {
   if (!isName(name)) {
     throw new Error(

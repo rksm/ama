@@ -36,7 +36,7 @@ These steps wait for Robert:
 - E5, last box :: Name a machine for the test of a logout and of a NixOS switch with a running agent.
 - S5.3 :: Look at the new Pi questionnaire in =docs/runtime/S5.3/= and install it. Without it, Pi's choice questions do not work for a runner agent.
 - S7.9 :: Use the dashboard on storm for a day. =~/configs/all-my-agents/= is in use and not committed.
-- S7.12 :: Say when to move from Herdr. The import still works without the Herdr code (=LIVE.org=, L0.2).
+- S7.12 :: All of Herdr's agents on storm and agent-1 run here since 2026-11-22. Say when Herdr's hooks and the old dashboard's service go.
 - [[*Open points]] :: Each one is a choice of Robert's. The code has a default for each.
 
 * Goal
@@ -216,7 +216,7 @@ Each feature has an ID. A step names the features that it delivers.
 - F90 :: Linux machines with systemd user units. macOS after the cutover.
 - F91 :: The dashboard tells when a machine's package or an agent's runner is older than an action needs.
 - F92 :: After a reboot, the agents that were open show as closed by the restart. One action resumes them all. A setting resumes them without the action, once per boot.
-- F93 :: A one-time import turns Herdr's open agents into closed agents, with their saved state, and converts Robert's =config.yaml=.
+- F93 :: A one-time import turns Herdr's open agents into closed agents, with their saved state, and converts Robert's =config.yaml=. It leaves out the agents in a sub-agent's tab.
 - F94 :: Tests and checks touch no agent of Robert's sessions.
 
 ** What goes away
@@ -694,7 +694,7 @@ A stand-in program for the tests. It speaks a few JSON lines: it takes a prompt,
 
 | Command | Does |
 |---------+------|
-| ~ama agent start~ | Writes the start parameters, starts the runner's unit, waits for the first state, and prints the record. The caller can name the agent's ID, so a start that is tried again finds the agent and starts no second one. Takes the profile, folder, name, workspace, parent, model, effort, permission mode, and a conversation to continue or to fork. |
+| ~ama agent start~ | Writes the start parameters, starts the runner's unit, waits for the first state, and prints the record. The caller can name the agent's ID, so a start that is tried again finds the agent and starts no second one. A new ID is the words of the agent's name, or two random words without a name, with five random characters after them, and ~ama-~ in front for a meta agent, as in ~ui-redesign-k7m2x~ (=src/shared/ids.ts=). Takes the profile, folder, name, workspace, parent, model, effort, permission mode, and a conversation to continue or to fork. |
 | ~ama agent watch~ | Prints a snapshot of the open agents and the workspaces, and then a line for each change. It ends when its input closes. With ~--once~ it prints the snapshot only, and ~ama agent list~ is that. |
 | ~ama agent call <id>~ | Sends one request from stdin to the runner and prints the answer. |
 | ~ama agent stream <id>~ | Prints the lines of the runner's ~stream~, until its input closes or the agent closes. After a reload of the logic, it connects again. |
@@ -1473,12 +1473,12 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 - [X] It adds to a state that this project's dashboard already filled, and keeps what is there.
 - [X] A dry run prints what it would write, and a second run changes nothing. Test it on a copy of storm's state.
 
-*** TODO S7.12 The move from Herdr [1/5]
+*** DOING S7.12 The move from Herdr [3/5]
 - Needs: S7.9, S7.11
-- Who:
-- Result:
-- [ ] Robert says when. Run ~ama import-herdr --dry-run~ and then the import on each machine, with the session of that machine and the state folder of each old dashboard. Stop this project's dashboard for the import, since it saves its own state over the import's. Its agents run on.
-- [ ] Robert closes the agents in Herdr, and resumes the ones that he wants from this project's dashboard.
+- Who: Claude (the supervisor), 2026-11-22
+- Result: Robert said to start on 2026-11-22: skip the agents in sub-agent tabs, skip tuxedo, and move the agents by workspace. A rehearsal with copies of both dashboards' state passed first. On storm the import wrote 62 agents and 31 workspaces, skipped 18 sub-agent tabs, and copied the saved state of 95 agents and workspaces and 293 closed agents. On agent-1 it wrote 2 agents and 1 workspace, and its 2 sub-agent tabs were left out by hand, since agent-1's build was older. Each of the 64 agents shows on the Recently closed page with its summary, and Resume is offered. The dashboard dropped one old closed entry by itself: the conversation that already runs here. A copy of the dashboard's state from before is in =~/.local/state/all-my-agents/backup-2026-11-22-import/=. An agent that starts in Herdr after this needs a second run, which changes nothing else. The same day Robert said to move every workspace and to resume every agent that ran in Herdr. Each agent's pane closed in Herdr first, the sub-agent tabs of its workspace too, and then the dashboard's Resume brought it back: 62 on storm and 2 on agent-1, each on its conversation, with its model and effort. Each one's last activity equals what the old dashboard showed before, which is saved with the backup. Three things needed a hand. Two worktrees' =.envrc= were not allowed, so the resume refused them until ~direnv allow~, and both files equal ones that Robert allowed in a sibling checkout. Seven agents ran without Claude's flag that skips permissions, so their records got the mode ~auto~ of his settings. And one terminal had attached to a Claude background session, so its record named an empty session: it now names the session that the terminal showed. A resume makes the summary outdated, so the "auto" switch summarized all 64 again, and 9 statuses changed. Herdr keeps 6 workspaces with shells and no agent.
+- [X] Robert says when. Run ~ama import-herdr --dry-run~ and then the import on each machine, with the session of that machine and the state folder of each old dashboard. Stop this project's dashboard for the import, since it saves its own state over the import's. Its agents run on.
+- [X] Robert closes the agents in Herdr, and resumes the ones that he wants from this project's dashboard.
 - [ ] Take Herdr's hooks out of the harness configs, and the Pi extension =herdr-blocked.ts=.
 - [ ] Robert says when the old dashboard's service and its lines in =/etc/nixos= go.
 - [X] Robert says when the cherry-picks end. He did on 2026-11-19: before the live work of =LIVE.org=, whose step L0.1 takes the last ones.
@@ -1544,7 +1544,6 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 - =config.linux.yaml= is one file for storm and tuxedo, but its ~machines~ lists the other machines, so it differs for each. The file of S7.8 is right for storm. Either each desktop gets a file of its own, or the server skips the entry that names its own machine.
 - Whether the import should bring the old dashboard's closed list. It does (S7.11): without it, an agent that closed before the move would not show.
 - Whether "close" should also close an agent's sub-agents, now that the parent is a field.
-- The import gives a sub-agent a parent only when its workspace has one main agent: 3 of 25 on storm. The others show as closed agents of their own.
 - Which session a shell outside any agent uses. Without ~AMA_SESSION~ it is ~default~, while a dashboard follows the session that its ~--session~ names, such as ~storm~. So Robert's shells need ~AMA_SESSION~, or the dashboards follow ~default~.
 - Flags for one start only, such as Codex's ~--search~. Today a flag needs a profile of its own in =config.yaml=.
 - Whether a worker on another machine should get its caller as parent. The variables do not cross machines, so today it has none, and the "Show sub-agents" switch does not hide it.
@@ -1555,6 +1554,7 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 
 * Log
 
+- [2026-11-22 Sun] :: The import ran on storm and agent-1 (S7.12), and then all 64 of Herdr's agents moved here: closed in Herdr, resumed from this dashboard, each with its last activity as before. The agents in sub-agent tabs stayed out, and tuxedo too, both by Robert's word.
 - [2026-11-21 Sat] :: S6.6 passed with tuxedo as the second machine. ~just deploy storm tuxedo agent-1~ brought cb07376 to all three, and the skills repo took what it still needed of its branch ~ama~ (S7.9).
 - [2026-11-21 Sat] :: A test command over SSH lost its words and ran a bare ~ama~ on tuxedo, which started a second server on port 4781 next to Robert's for 11 minutes, and the kernel split the requests between them. Robert decided: ~ama serve~ starts the server, a bare ~ama~ starts nothing, and a server fails on a taken port.
 - [2026-11-20 Fri] :: The conversation page shows the reply while the harness writes it, and the transcript's entry takes its place (S8.2, F77). Claude agents that started before need a Restart to stream.

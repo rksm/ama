@@ -11,9 +11,10 @@
 
 import type { ModelSetting } from "../conversation/model.ts";
 import type { Harness } from "../runner/record.ts";
+import { errorMessage } from "../shared/errors.ts";
 import { findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
-import { errorMessage, type Target } from "./machine.ts";
+import type { Target } from "./machine.ts";
 import {
   type ModelChoice,
   type ProgramAsker,

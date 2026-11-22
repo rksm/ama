@@ -1,10 +1,30 @@
-/* The conversation page. style.css holds the colors, themes, badges, tags, and buttons it shares with the overview.
+/* The conversation page. style.css holds the colors, themes, badges, tags, buttons, mode lines, and menus it shares with the overview.
    The import puts it first, so the rules here win over it. */
 @import "./style.css";
 
-/* config.yaml's max-width.conversation replaces this default (showMaxWidth in start.ts). */
+/*
+ * The frame (docs/ui-redesign.org): the gutter with the time and who speaks,
+ * after the 15 px of the selected block's bar, the column of text, and the
+ * right margin with the selected block's commands, centered in the window. The header line, the transcript, and the
+ * dock share it. config.yaml's conversation-column and max-width.conversation
+ * replace these defaults (showSavedColumn in start.ts).
+ */
 :root {
-  --max-width: 1100px;
+  --frame: 928px;
+  --margin: 124px;
+  --gutter-start: 15px;
+  --gutter: var(--margin);
+  --end: var(--margin);
+  /* Where the frame starts, and where it ends at the right. */
+  --page-inset: max(0px, calc((100% - var(--frame)) / 2));
+  /* The gap between the column and what stands in a margin beside it. */
+  --head-gap: 18px;
+}
+/* Narrower than the frame (conversation.ts), the column takes the room, 16 px from the window's edges. */
+.narrow {
+  --gutter: var(--gutter-start);
+  --end: 4px;
+  --page-inset: 16px;
 }
 /* main fills the window, so the panel at the bottom sits at the window's bottom even when the conversation is short. */
 body {
@@ -12,114 +32,317 @@ body {
   flex-direction: column;
   min-height: 100dvh;
 }
+/* main is a stacking context of its own, below the head and the panel at the bottom, so nothing in the transcript draws over them. */
 main {
   flex: 1;
   width: 100%;
+  max-width: var(--frame);
   margin: 0 auto;
+  padding-inline: 0;
   padding-top: 12px;
   padding-bottom: 16px;
+  isolation: isolate;
 }
 
-/* The bar stays on top. Its padding lines its content up with main's. */
-.bar {
+/* The mode line and the header line stay on top. */
+.page-head {
   position: sticky;
   top: 0;
   z-index: 2;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
-  padding: 8px max(16px, calc((100% - var(--max-width)) / 2 + 16px));
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
 }
-.bar h1 {
-  font-size: 16px;
+/* A segment's display would show it while hidden. */
+.mode-line .segment[hidden] {
+  display: none;
+}
+/* The zone of the agent's state and its facts takes the rest of the line,
+   and its spacer pushes the folder to the right. Where the line has too
+   little room left for the facts, they take a line of their own. */
+.mode-line .facts {
+  flex: 1 1 auto;
+}
+.mode-line h1 {
   margin: 0;
-  overflow-wrap: anywhere;
 }
-.bar .back {
-  white-space: nowrap;
+.mode-line .workspace {
+  font-family: var(--prose);
+  color: var(--dim);
 }
-.bar .tag {
-  margin-left: 0;
+.mode-line .labels {
+  color: var(--dim);
+  font-weight: 400;
 }
-/* The working directory's tag copies it on a click. */
-.bar button.tag {
-  font-family: inherit;
+.mode-line .status .word {
+  font-weight: 600;
+}
+.mode-line .muted {
+  font-weight: 400;
+}
+/* A closed agent's, a gone agent's, and a subagent's status has no menu. */
+.mode-line .segment:disabled {
+  cursor: default;
+}
+.mode-line .segment:disabled:hover {
   background: none;
-  cursor: copy;
 }
-#state {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
+/* How full the context is, as a gauge. */
+.gauge {
+  display: inline-block;
+  width: 8ch;
+  height: 8px;
+  background: var(--ml-sep);
 }
+.gauge > span {
+  display: block;
+  height: 100%;
+  background: var(--ml-text);
+}
+.mode-line .connection {
+  color: var(--needs);
+}
+
+/* The name's menu lists the agent's details in lines, as a table. */
+.menu-note {
+  white-space: pre-wrap;
+}
+
+/* The header line: the summary in the column, and when it ran in the gutter. */
+.header-line {
+  display: grid;
+  grid-template-columns:
+    calc(var(--gutter) - var(--gutter-start)) minmax(0, 1fr)
+    var(--end);
+  align-items: baseline;
+  padding: 10px var(--page-inset) 11px
+    calc(var(--page-inset) + var(--gutter-start));
+  --dim: var(--dim-raised);
+  background: var(--hdr);
+  border-bottom: 1px solid var(--hdr-sep);
+}
+/* t s hides the line (conversation.ts), and its display would show it. */
+.header-line[hidden] {
+  display: none;
+}
+/* The summary's time, or its progress, is a button that refreshes it. It
+   stands where an entry's head does. */
+.header-line .gutter {
+  justify-self: start;
+  margin-left: max(
+    0px,
+    calc(var(--gutter) - var(--gutter-start) - var(--head-gap) - 13ch)
+  );
+  padding: 0;
+  font: inherit;
+  color: var(--dim);
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.header-line .gutter:enabled:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+.header-line .gutter:disabled {
+  cursor: default;
+}
+.summary .work {
+  font-weight: 600;
+}
+
 /*
- * A key move scrolls the selected block clear of the bar and the panel at the
- * bottom. conversation.ts measures them. The panel's room is the blocks'
+ * A key move scrolls the selected block clear of the head and the panel at
+ * the bottom. conversation.ts measures them. Their room is the blocks'
  * margin, not the page's padding: Chrome keeps the caret clear of the page's
  * padding too, and the caret in the panel never is, so each key in the
- * prompt box would scroll the page down.
+ * prompt box would scroll the page down. And a focused button in the head
+ * would scroll the page to its top.
  */
-html {
-  scroll-padding-top: var(--bar-height, 0px);
-}
 #entries > * {
+  scroll-margin-top: var(--bar-height, 0px);
   scroll-margin-bottom: var(--dock-height, 0px);
 }
 /* The echo area (see style.css) sits above the panel, so it covers no part of the prompt box. */
 #echo {
   bottom: calc(var(--dock-height, 0px) + 16px);
 }
-/* On a phone the bar would take a sixth of the screen, so it scrolls away. */
-@media (max-width: 600px) {
-  .bar {
-    position: static;
-  }
-  html {
-    scroll-padding-top: 0;
-  }
-}
-/* Room for the palette's button at the top right (style.css). */
-@media (pointer: coarse) {
-  .bar {
-    padding-right: max(60px, calc((100% - var(--max-width)) / 2 + 16px));
-  }
-}
-.bar .controls {
-  margin-left: auto;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
+
+/* Every block of the transcript fills the column. A prompt's and a reply's head stand in the gutter. */
+#entries > *,
+#streamed > *,
+#sent > *,
+#top,
+#tasks,
+#end {
+  padding-left: var(--gutter);
+  padding-right: var(--end);
 }
 
-.summary p {
-  margin: 0 0 2px;
+/*
+ * The selected block's commands, in the right margin beside its top. Where
+ * the browser cannot place them, or narrower than the frame, they do not
+ * show: their keys and the palette still work. Edit works on a prompt and a
+ * reply only.
+ */
+.block-commands {
+  display: none;
 }
-.summary .work {
-  font-weight: 600;
+@supports (anchor-name: --a) {
+  #entries > .selected {
+    anchor-name: --selected-block;
+  }
+  :root:not(.narrow) main:has(#entries > .selected) .block-commands {
+    position: absolute;
+    position-anchor: --selected-block;
+    top: calc(anchor(top) + 4px);
+    left: calc(anchor(right) - var(--end));
+    width: var(--end);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 0 8px 0 var(--head-gap);
+    font-size: 13px;
+  }
+  main:not(:has(#entries > :is(.prompt, .reply).selected))
+    .block-commands
+    .edit {
+    display: none;
+  }
 }
-.summary .next {
-  color: var(--muted);
+.block-commands button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1ch;
+  padding: 2px 0;
+  font: inherit;
+  color: var(--dim);
+  background: none;
+  border: 0;
+  cursor: pointer;
 }
-.summary:not(:empty) {
-  margin-bottom: 12px;
+.block-commands button:hover {
+  color: var(--text);
+}
+
+/* Narrower than the frame, as in the side panel, the mode line takes two lines and the head of an entry its own line. */
+.narrow .mode-line > .zone {
+  flex-basis: 100%;
+}
+.narrow .mode-line > .zone + .zone {
+  border-left: 0;
+  border-top: 1px solid var(--ml-sep);
+}
+.narrow .mode-line .segment {
+  height: 32px;
+  padding: 0 1ch;
+}
+.narrow .mode-line .name {
+  flex: 1;
+}
+.narrow .wide {
+  display: none;
+}
+/* The summary takes the first line, and its time the second. */
+.narrow .header-line {
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 2ch;
+  row-gap: 6px;
+}
+:where(.narrow) .summary {
+  grid-column: 1 / -1;
+  order: -1;
+}
+.narrow .header-line .gutter {
+  align-self: center;
+}
+/* The phone's Commands segment, and the line above the prompt box while it holds nothing. */
+#commands,
+#dock-line:empty {
+  display: none;
+}
+/*
+ * On a phone (docs/ui-redesign.org, "The phone"), the mode line is one top
+ * line that stays: back, the name, the status, and Commands, and under it
+ * the connection while it is down.
+ * The folder is in the name's menu. The summary scrolls away. The model, the
+ * context, and the subagents sit in a line above the prompt box (placeFacts
+ * in conversation.ts), which hides while the on-screen keyboard is open. The
+ * keys' hints hide: Commands moved to the top line. A live agent's status
+ * leaves out the harness's state, so the name keeps its room; a closed
+ * agent's keeps when it closed.
+ */
+@media (max-width: 480px) {
+  .page-head {
+    display: contents;
+  }
+  .page-head > .mode-line {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+  }
+  .mode-line > .zone {
+    display: contents;
+  }
+  #commands {
+    display: flex;
+  }
+  /* A closed, a gone, or a subagent's status says more, on a line of its own. */
+  .page-head #status:disabled {
+    order: 1;
+    flex-basis: 100%;
+    border-left: 0;
+    border-top: 1px solid var(--ml-sep);
+  }
+  .page-head #connection {
+    order: 1;
+    flex-basis: 100%;
+    border-left: 0;
+    border-top: 1px solid var(--ml-sep);
+  }
+  #folder,
+  #dock .hints,
+  #status:enabled .muted {
+    display: none;
+  }
+  #entries > * {
+    scroll-margin-top: 40px;
+  }
+  #dock-line {
+    flex-wrap: nowrap;
+    max-width: none;
+    margin: -8px calc(-1 * (var(--page-inset) + var(--end))) 8px
+      calc(-1 * (var(--page-inset) + var(--gutter)));
+  }
+  #dock-line .segment {
+    flex: 1 1 auto;
+    justify-content: center;
+    height: 44px;
+  }
+  .keyboard-open #dock-line {
+    display: none;
+  }
+  .dock {
+    padding-bottom: calc(8px + env(safe-area-inset-bottom));
+  }
+}
+/* Room for the palette's button at the top right (style.css), which a phone does not show. */
+@media (pointer: coarse) and (min-width: 481px) {
+  .mode-line {
+    padding-right: 52px;
+  }
 }
 
 /* Older entries go in below everything above the entries, so the scroll anchor must be an entry. */
-.bar,
-.summary,
-.top {
+.page-head,
+#top {
   overflow-anchor: none;
 }
-.top {
-  color: var(--muted);
+#top {
+  color: var(--dim);
   font-size: 13px;
   text-align: center;
-  padding: 4px 0 16px;
+  padding-top: 4px;
+  padding-bottom: 16px;
 }
 
 /* Each block lays out only near the view. "auto" keeps the size it had when it last rendered. */
@@ -137,28 +360,50 @@ html {
 }
 
 .head {
-  font-size: 12px;
-  color: var(--muted);
+  font-size: 13px;
+  color: var(--dim);
   margin-bottom: 2px;
 }
 .head .who {
   font-weight: 600;
   color: var(--text);
 }
-/* The background color only, so the selection's tint (a background image) shows. */
+/* A prompt's and a reply's head stand in the gutter, next to the column, with its marks under them. */
+.prompt,
+.reply {
+  position: relative;
+}
+.prompt > .head,
+.reply > .head {
+  position: absolute;
+  left: max(var(--gutter-start), calc(var(--gutter) - var(--head-gap) - 13ch));
+  width: 13ch;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 1ch;
+  font-size: 14px;
+  line-height: 25px;
+}
+/* The agent's replies name its harness, which the page learns from the agent's view (renderHeader). */
+.head .harness::before {
+  content: var(--harness);
+}
+:where(.narrow) :is(.prompt, .reply) > .head {
+  position: static;
+  width: auto;
+}
+/* A prompt starts a turn: a rule above it, and its text a little heavier. */
 .prompt {
-  background-color: var(--surface);
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--accent);
-  border-radius: 8px;
-  padding: 8px 12px;
+  border-top: 1px solid var(--rule);
+  padding: 12px 4px 4px 15px;
   margin-top: 16px;
 }
 .reply {
   padding: 4px 4px 4px 15px;
 }
 .reply.progress {
-  color: var(--muted);
+  color: var(--dim);
 }
 
 /* Collapsed blocks: one line each, with a turning arrow like the overview's group headers. */
@@ -171,7 +416,7 @@ html {
   white-space: nowrap;
   text-overflow: ellipsis;
   padding: 3px 6px;
-  border-radius: 6px;
+  border-radius: 3px;
   cursor: pointer;
   list-style: none;
 }
@@ -185,7 +430,7 @@ html {
   content: "▸";
   display: inline-block;
   width: 14px;
-  color: var(--muted);
+  color: var(--dim);
 }
 #entries details[open] > summary::before,
 #tasks details[open] > summary::before,
@@ -195,17 +440,17 @@ html {
 #entries summary:hover,
 #tasks summary:hover,
 .run-toggle:hover {
-  background: var(--surface-2);
+  background: var(--hdr);
 }
 #entries summary:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
 /* A run's label is all it shows, so it wraps instead of being cut. */
 .run-toggle {
   white-space: normal;
   font: inherit;
-  color: var(--muted);
+  color: var(--dim);
   text-align: left;
   background: none;
   border: 0;
@@ -227,8 +472,6 @@ details > .body {
 }
 .call .title {
   margin-left: 8px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12.5px;
 }
 .call .failed {
   color: var(--blocked);
@@ -236,7 +479,7 @@ details > .body {
   margin-left: 8px;
 }
 .preview {
-  color: var(--muted);
+  color: var(--dim);
 }
 details[open] > summary .preview {
   display: none;
@@ -246,8 +489,8 @@ details[open] > summary .preview {
 .divider .text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  color: var(--muted);
-  font-size: 13px;
+  color: var(--dim);
+  font: 15px / 22px var(--prose);
 }
 
 .divider {
@@ -257,41 +500,40 @@ details[open] > summary .preview {
   display: flex;
   align-items: center;
   gap: 8px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 .divider > .head::before,
 .divider > .head::after {
   content: "";
   flex: 1;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--rule);
 }
 #entries .divider summary {
   text-align: center;
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--dim);
+  font-size: 13px;
 }
 
 .large {
-  border: 1px dashed var(--border);
-  border-radius: 8px;
+  border: 1px dashed var(--edge);
+  border-radius: 3px;
   padding: 6px 10px;
-  color: var(--muted);
+  color: var(--dim);
 }
 
+/* Code stays in Iosevka 14/21, also inside prose. */
 pre {
-  background: var(--code-bg);
-  border-radius: 6px;
-  padding: 8px 10px;
-  margin: 0 0 8px;
+  background: var(--code);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  padding: 9px 1.5ch;
+  margin: 0 0 12px;
   overflow-x: auto;
-  font-size: 12.5px;
-  line-height: 1.4;
+  font: 14px / 21px var(--mono);
 }
 pre code {
   background: none;
   padding: 0;
-  font-size: inherit;
+  font: inherit;
 }
 /* A code block's Copy button sits at its top right. It shows on hover, and always on a touch screen. */
 .code-block {
@@ -322,7 +564,7 @@ pre.diff {
 /* A call's input is framed, its output filled, so the two read apart. */
 pre.input {
   background: none;
-  border: 1px solid var(--border);
+  border-color: var(--edge);
 }
 pre.output.error {
   box-shadow: inset 3px 0 var(--blocked);
@@ -338,15 +580,15 @@ pre.output.error {
 }
 .diff .file {
   font-weight: 600;
-  color: var(--muted);
+  color: var(--dim);
 }
 #entries img,
 #sent img {
   display: block;
   max-width: 100%;
   max-height: 480px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  border: 1px solid var(--edge);
+  border-radius: 3px;
   margin: 4px 0 8px;
 }
 
@@ -359,23 +601,56 @@ pre.output.error {
 .markdown > :last-child {
   margin-bottom: 0;
 }
+/* The summary, the prompts, and the replies are prose. */
+.summary,
+.prompt > .markdown,
+.reply > .markdown,
+.block-editor {
+  font: 16px / 25px var(--prose);
+}
+@media (max-width: 480px) {
+  .summary,
+  .prompt > .markdown,
+  .reply > .markdown,
+  .block-editor {
+    line-height: 24px;
+  }
+}
+/* A prompt's text is a little heavier than a reply's. */
+.prompt > .markdown {
+  font-weight: 500;
+}
+/* Blocks sit half a line apart. */
 .markdown p,
 .markdown ul,
 .markdown ol,
 .markdown blockquote {
-  margin: 0 0 8px;
+  margin: 0 0 12px;
 }
-.markdown h1,
-.markdown h2,
-.markdown h3,
-.markdown h4 {
-  font-size: 15px;
-  margin: 12px 0 6px;
+/* Numerals stand inside the column, and items follow each other without a gap. */
+.markdown :is(ul, ol) {
+  padding-left: 2.5ch;
+}
+/* Headings are Ama Sans semibold: the size alone shows the level. A
+   heading gets a line of space above it and none below. */
+.markdown :is(h1, h2, h3, h4) {
+  font-family: var(--prose);
+  font-weight: 600;
+  line-height: 1.3;
+  margin: 25px 0 0;
+}
+.markdown h1 {
+  font-size: 21px;
+}
+.markdown h2 {
+  font-size: 18px;
+}
+.markdown :is(h3, h4) {
+  font-size: 16px;
 }
 .markdown blockquote {
-  border-left: 3px solid var(--border);
-  padding-left: 10px;
-  color: var(--muted);
+  padding-left: 2.5ch;
+  font-style: italic;
 }
 /* style.css styles the overview's table, and turns it into cards on narrow screens. Tables in Markdown stay plain tables. */
 .markdown table {
@@ -399,29 +674,35 @@ pre.output.error {
   display: table-row;
   width: auto;
 }
-/* A cell keeps its words whole: with .markdown's overflow-wrap, the table
-   layout would shrink a column to a few letters. A wide table scrolls. */
+/* A table stays in Iosevka, as in an Org table: a rule at each column's
+   edge, and one under the head. A cell keeps its words whole: with
+   .markdown's overflow-wrap, the table layout would shrink a column to a few
+   letters. A wide table scrolls. */
+.markdown table {
+  font: 14px / 21px var(--mono);
+}
 .markdown th,
 .markdown td {
   display: table-cell;
   width: auto;
   position: static;
-  border: 1px solid var(--border);
-  padding: 4px 8px;
+  border: 0;
+  border-inline: 1px solid var(--edge);
+  padding: 2px 1.5ch;
   overflow-wrap: normal;
+  vertical-align: baseline;
 }
 .markdown th {
-  font-size: inherit;
-  text-transform: none;
-  letter-spacing: normal;
+  font-weight: 600;
   color: var(--text);
+  border-bottom: 1px solid var(--edge);
 }
 
 /* A Claude agent's task list and background tasks, above the end line. */
 .tasks-panel:not(:empty) {
   margin-top: 12px;
   padding-top: 8px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--rule);
 }
 .tasks-panel ol {
   list-style: none;
@@ -433,7 +714,7 @@ pre.output.error {
 }
 .task.pending::before {
   content: "○";
-  color: var(--muted);
+  color: var(--dim);
 }
 .task.in_progress {
   font-weight: 600;
@@ -443,7 +724,7 @@ pre.output.error {
   color: var(--working);
 }
 .task.completed {
-  color: var(--muted);
+  color: var(--dim);
 }
 .task.completed::before {
   content: "✓";
@@ -452,12 +733,8 @@ pre.output.error {
   font-weight: 600;
   margin-right: 8px;
 }
-.bg-task .title {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12.5px;
-}
 .bg-task .state {
-  color: var(--muted);
+  color: var(--dim);
   margin-left: 8px;
 }
 .bg-task.running .state {
@@ -472,15 +749,15 @@ pre.output.error {
   overflow: auto;
   margin: 4px 0 8px 20px;
   padding: 6px 8px;
-  border-radius: 6px;
-  background: var(--surface);
+  border-radius: 3px;
+  background: var(--code);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .end {
-  color: var(--muted);
+  color: var(--dim);
   margin: 12px 0 0;
 }
 .end:empty {
@@ -512,13 +789,13 @@ pre.output.error {
 
 /* A prompt sent from this page that the transcript has not recorded yet. */
 .prompt.sent {
-  border-style: dashed;
-  border-left-style: solid;
+  border-top-style: dashed;
 }
 
 /*
  * The prompt and answer panel (agent-panel.ts) stays at the bottom, like the
- * bar at the top, and lines its content up with main's. The prompt box and
+ * head at the top. It starts and ends at the column's edges, as the prose of
+ * the transcript does. The prompt box and
  * the answer screen limit their own heights. The panel's limit only keeps it
  * inside a short window.
  */
@@ -529,9 +806,36 @@ pre.output.error {
   max-height: 100vh;
   overflow-y: auto;
   overflow-anchor: none;
-  padding: 8px max(16px, calc((100% - var(--max-width)) / 2 + 16px));
-  background: var(--surface);
-  border-top: 1px solid var(--border);
+  padding: 8px calc(var(--page-inset) + var(--end)) 0
+    calc(var(--page-inset) + var(--gutter));
+  background: var(--bg);
+  border-top: 1px solid var(--rule);
+}
+/* The line of key hints under the prompt box, with the page's commands and keys at its right. */
+.hints {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 3ch;
+  padding: 5px 0 7px;
+  font-size: 13px;
+  color: var(--dim);
+}
+.hints .commands {
+  display: flex;
+  gap: 2ch;
+  margin-left: auto;
+}
+.hints .hint {
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.hints .hint:hover {
+  color: var(--text);
 }
 .dock .result {
   margin: 6px 0 0;
@@ -555,7 +859,7 @@ pre.output.error {
 .hljs-template-variable,
 .hljs-type,
 .hljs-built_in {
-  color: var(--waiting);
+  color: var(--needs);
 }
 .hljs-title,
 .hljs-section,
@@ -570,28 +874,27 @@ pre.output.error {
 .hljs-comment,
 .hljs-quote,
 .hljs-meta {
-  color: var(--muted);
+  color: var(--dim);
 }
 .hljs-deletion {
   color: var(--blocked);
 }
 
 /* ---------------------------------------------------------------------------
-   The Subagents list (conversation.ts). It opens under its button, at the right edge of the bar's content, so it fits a phone's width too. conversation.ts sets top. */
+   The list of subagents (conversation.ts). It opens under its segment, within the window. conversation.ts sets top and left. */
 .subagents {
   position: fixed;
   inset: auto;
-  right: max(16px, calc((100% - var(--max-width)) / 2 + 16px));
   margin: 0;
   width: min(560px, calc(100vw - 32px));
   max-height: 70vh;
   overflow-y: auto;
   padding: 6px;
+  --dim: var(--dim-raised);
   color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
+  background: var(--menu);
+  border: 1px solid var(--ml-sep);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.3);
 }
 /* Not on .subagents itself: that would beat the browser's rule that hides a closed popover. */
 .subagents:popover-open {
@@ -604,15 +907,15 @@ pre.output.error {
   display: flex;
   flex-direction: column;
   padding: 5px 8px 5px calc(8px + var(--level, 0) * 20px);
-  border-radius: 6px;
+  border-radius: 3px;
   color: var(--text);
   text-decoration: none;
 }
 .subagent:hover {
-  background: var(--surface-2);
+  background: var(--sel);
 }
 .subagent[aria-current="page"] {
-  background: var(--selected-bg);
+  background: var(--sel);
   box-shadow: inset 3px 0 var(--selected-bar);
 }
 .subagent .label {
@@ -623,8 +926,8 @@ pre.output.error {
   overflow-wrap: anywhere;
 }
 .subagent .facts {
-  font-size: 12px;
-  color: var(--muted);
+  font-size: 13px;
+  color: var(--dim);
 }
 .subagents .error {
   margin: 4px 8px;
@@ -646,7 +949,7 @@ pre.output.error {
  */
 .prompt .rewind {
   float: right;
-  font-size: 12px;
+  font-size: 13px;
   visibility: hidden;
 }
 .prompt:hover .rewind,
@@ -686,7 +989,7 @@ body:not([data-rewind]) .prompt .rewind {
   align-items: center;
   gap: 8px;
   margin-top: 6px;
-  font-size: 12px;
+  font: 13px / 1.5 var(--mono);
 }
 .editor-bar .muted {
   flex: 1;

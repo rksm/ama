@@ -235,6 +235,31 @@ test("/ goes to the search field and selects its text, RET leaves it, ESC emptie
   expect(await selected()).toEqual(["resumable"]);
 });
 
+test("the machine segment's menu filters by machine, and the chip line's Commands and Keys open the palette and the help", async () => {
+  const items = () =>
+    js<string[]>(
+      `[...document.querySelectorAll(".menu .menu-item .label")].map((l) => l.textContent)`,
+    );
+  expect(await text("#machine")).toBe("all machines ▾");
+  await js(`document.getElementById("machine").click()`);
+  await until(`document.querySelector(".menu:popover-open")`);
+  expect(await items()).toEqual(["All machines", "local"]);
+  await press("C-n");
+  await press("RET");
+  await until(`location.search.includes("machine=local")`);
+  expect(await text("#machine")).toBe("local only ▾");
+  await js(`document.getElementById("machine").click()`);
+  await until(`document.querySelector(".menu:popover-open")`);
+  await press("RET");
+  await until(`!location.search.includes("machine=")`);
+  await js(`document.querySelector('[data-command="palette"]').click()`);
+  await until(`document.getElementById("palette").open`);
+  await press("C-g");
+  await js(`document.querySelector('[data-command="help"]').click()`);
+  expect(await isOpen("help")).toBe(true);
+  await press("ESC");
+});
+
 test("w r copies the resume command, or says that the entry has none, and w d the working directory", async () => {
   const [entry] = (await closedJson()).entries;
   expect(entry?.resume).toContain("pi --session");
@@ -386,6 +411,16 @@ test("RET opens the entry's conversation, read-only, and q there goes back to it
   await until(`location.pathname === "/closed/resumable"`);
   // The conversation page, once it shows the transcript's entries.
   await until(`!!document.querySelector("#entries > [data-key]")`);
+  // The mode line says that the agent closed, and offers no status menu
+  // and no model.
+  expect(await text("#back")).toBe("◀ Recently closed");
+  expect(await text("#status .word")).toBe("Closed");
+  expect(await js<boolean>(`document.getElementById("status").disabled`)).toBe(
+    true,
+  );
+  expect(await js<boolean>(`document.getElementById("model").hidden`)).toBe(
+    true,
+  );
   // No panel: RET has nowhere to go.
   await press("RET");
   expect(await js<boolean>("document.activeElement === document.body")).toBe(
@@ -405,8 +440,9 @@ test("rename-tab names the browser tab on each page of the tab, and an empty nam
   await type("Reviews");
   await press("RET");
   expect(await title()).toBe("Reviews");
-  await js("location.reload()");
-  await until(`!!document.querySelector("#rows tr[data-key]")`);
+  // The old page's rows do not count: the new page shows its own title until its script runs.
+  await js("window.old = true; location.reload()");
+  await until(`!window.old && !!document.querySelector("#rows tr[data-key]")`);
   expect(await title()).toBe("Reviews");
   // The conversation page sets its own title after it loads.
   await press("n");

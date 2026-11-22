@@ -7,6 +7,7 @@ import { DEFAULT_URL } from "../cli.ts";
 import { type Env, sessionsDir } from "../runner/paths.ts";
 import { shownRecord } from "../runner/units.ts";
 import type { OpenPage } from "../server/page-streams.ts";
+import { errorMessage } from "../shared/errors.ts";
 import {
   apply,
   LiveError,
@@ -52,7 +53,7 @@ export async function liveCommand(args: string[], env: Env): Promise<number> {
     flags = parse(args[0], args.slice(1));
   } catch (err) {
     console.error(
-      `ama live: ${message(err)}\nRun ama live --help for the usage.`,
+      `ama live: ${errorMessage(err)}\nRun ama live --help for the usage.`,
     );
     return 2;
   }
@@ -170,7 +171,7 @@ async function status(
     });
     server = shown(((await res.json()) as { code?: string }).code);
   } catch (err) {
-    server = `does not answer at ${service.url}: ${message(err)}`;
+    server = `does not answer at ${service.url}: ${errorMessage(err)}`;
   }
   say(`server    ${server}`);
   try {
@@ -207,6 +208,3 @@ async function list(dir: string): Promise<string[]> {
     return [];
   }
 }
-
-const message = (err: unknown) =>
-  err instanceof Error ? err.message : String(err);

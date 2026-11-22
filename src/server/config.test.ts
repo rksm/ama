@@ -33,6 +33,20 @@ test("config.yaml sets each page's max-width in pixels, or none for the full win
   expect(parseConfig("")).toEqual(DEFAULT_CONFIG);
 });
 
+test("config.yaml sets the conversation page's column and margin in pixels", () => {
+  expect(DEFAULT_CONFIG.column).toEqual({ width: 680, margin: 124 });
+  expect(parseConfig("conversation-column:\n  width: 720\n").column).toEqual({
+    width: 720,
+    margin: 124,
+  });
+  expect(() => parseConfig("conversation-column:\n  margin: none\n")).toThrow(
+    "conversation-column.margin must be",
+  );
+  expect(() => parseConfig("conversation-column:\n  gutter: 100\n")).toThrow(
+    'unknown key "conversation-column.gutter"',
+  );
+});
+
 test("config.yaml sets prompt-min-height in lines and prompt-max-height in percent of the window", () => {
   expect(DEFAULT_CONFIG.promptHeight).toEqual({ min: 3, max: 50 });
   expect(parseConfig("prompt-max-height: 80\n").promptHeight).toEqual({

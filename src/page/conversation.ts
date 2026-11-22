@@ -37,17 +37,18 @@ import type {
 } from "../server/conversation.ts";
 import type { ModelsAnswer } from "../server/models.ts";
 import type { ModelChoice } from "../server/programs.ts";
-import type { AgentView, State } from "../server/state.ts";
+import type { AgentView, ManualStatus, State } from "../server/state.ts";
+import { errorMessage } from "../shared/errors.ts";
 import { type ClosedAgentJson, cutOffText } from "../view/closed.ts";
 import {
   buildView,
-  contextLabel,
   contextTitle,
   countLabels,
   DEFAULT_FILTERS,
   findMachine,
   herdrLabel,
   isUnread,
+  MANUAL_STATUSES,
   STATUS,
   shortFolder,
   statusOf,
@@ -83,17 +84,13 @@ import {
   closeDialogKey,
 } from "./close-dialog.ts";
 import { askFork, forkDialogKey } from "./fork-dialog.ts";
-import {
-  CLEANUP_TITLE,
-  cleanupLabel,
-  ICONS,
-  labelHue,
-  UNREAD_TITLE,
-} from "./html.ts";
+import { CLEANUP_TITLE, cleanupLabel, ICONS, UNREAD_TITLE } from "./html.ts";
 import {
   bindKeys,
   cancel,
+  keyOf as commandKey,
   echo,
+  keysOf,
   moveSelection,
   openLinks,
   type Run,
@@ -101,6 +98,7 @@ import {
   restoreDialog,
   select,
   selectedItem,
+  showCommandKeys,
   shownItems,
   showTitle,
   startKeys,
@@ -109,6 +107,7 @@ import {
 import { CONVERSATION, COPILOT, keyName } from "./keys.ts";
 import { editLabels } from "./labels.ts";
 import * as markdown from "./markdown.ts";
+import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
 import { openPalette } from "./palette.ts";
 import { restored, savedPart, saveOnReload } from "./reload.ts";
 import { openResume, resumeCommand } from "./resume.ts";
@@ -128,7 +127,7 @@ import {
   savedOpenFiles,
   savedPromptHeight,
   showEmacsSelection,
-  showSavedMaxWidth,
+  showSavedColumn,
   showSavedTheme,
 } from "./start.ts";
 import { openStream } from "./stream.ts";
@@ -137,7 +136,14 @@ import { subagentRows } from "./subagents.ts";
 
 refuseFrame();
 showSavedTheme();
-showSavedMaxWidth("conversation");
+// Narrower than the frame of the gutter, the column, and the right margin,
+// the column takes the room: each entry's head goes above it, and the right
+// margin goes (conversation.css).
+const narrow = matchMedia(`(width < ${showSavedColumn()}px)`);
+const showNarrow = () =>
+  document.documentElement.classList.toggle("narrow", narrow.matches);
+narrow.addEventListener("change", showNarrow);
+showNarrow();
 showEmacsSelection(savedEmacsSelection());
 // In the side panel, the back link leaves as the back command does.
 document.getElementById("back")?.addEventListener("click", (e) => {
@@ -413,119 +419,233 @@ async function getJson<T>(url: string): Promise<T> {
   return reply as T;
 }
 
-const errorText = (err: unknown) =>
-  err instanceof Error ? err.message : String(err);
-
 // ---------------------------------------------------------------------------
 // The header
 
-function renderHeader(): void {
-  if (subagentId !== null) {
-    renderSubagentHeader();
-    return;
-  }
-  const agent = agentMessage?.agent;
-  // A closed agent shows its entry, without the pane: its ID names nothing
-  // any more, and Herdr can reuse it. A listed agent shows the live
-  // stream's last agent message, and the names in the URL until it comes.
-  const shown = closedEntry
-    ? {
-        machine: closedEntry.machine,
-        workspace: closedEntry.workspaceLabel,
-        tab: closedEntry.tabLabel,
-        pane: null,
-        name: closedEntry.name,
-        work: closedEntry.work,
-        next: closedEntry.next,
-      }
-    : {
-        machine: agentMessage?.machine ?? machine,
-        workspace: agentMessage?.workspace ?? null,
-        tab: agentMessage?.tab ?? null,
-        pane,
-        name: agent?.record.name ?? null,
-        work: agent?.summary?.summary.work ?? null,
-        next: agent?.summary?.summary.next ?? null,
-      };
-  const where = [shown.workspace, shown.tab, shown.pane].filter((part) => part);
-  byId("title").textContent = where.join(" · ");
-  showTitle(
-    [shown.name || shown.pane, shown.workspace ?? shown.machine]
-      .filter((part) => part)
-      .join(" · "),
-  );
+/**
+ * What the mode line and the header line show of the page's agent. A
+ * closed agent shows its entry, without the pane: its ID names nothing any
+ * more. A listed agent shows the live stream's last agent message, and the
+ * names in the URL until it comes. A subagent shows its label and
+ * description from the agent's list of subagents, and until that loads,
+ * its ID.
+ */
+interface Shown {
+  machine: string;
+  workspace: string | null;
+  tab: string | null;
+  pane: string | null;
+  name: string;
+  /** Who speaks in the replies, such as claude. */
+  harness: string | null;
+  labels: string[];
+  /** The status's class (s-*), word, details, and title. */
+  status: { kind: string; word: string; detail: string; title: string };
+  summary: Node[];
+  /** When the summary ran, or null. */
+  summarized: number | null;
+}
 
-  const state: (Node | string)[] = [];
+function shownAgent(): Shown {
+  if (subagentId !== null) {
+    const list = subagentList;
+    const subagent = list?.subagents.find((s) => s.id === subagentId);
+    const parent = el(
+      "a",
+      "",
+      [list?.workspace, list?.tab, pane].filter((part) => part).join(" · "),
+    );
+    parent.href = agentPage();
+    const of = el("p", "next");
+    of.append("A subagent of ", parent);
+    const done = subagent?.done;
+    return {
+      machine: list?.machine ?? machine,
+      workspace: list?.workspace ?? null,
+      tab: list?.tab ?? null,
+      pane,
+      name: subagent?.label || subagentId,
+      harness: null,
+      labels: [],
+      status: {
+        kind: "s-unsummarized",
+        word: "Subagent",
+        detail: done == null ? "" : done ? "done" : "not done",
+        title: "Whether the subagent finished, when its records say",
+      },
+      // The description comes from the transcript, so it goes in as text.
+      summary: [
+        ...(subagent?.description
+          ? [el("p", "work", subagent.description)]
+          : []),
+        of,
+      ],
+      summarized: null,
+    };
+  }
   if (closedEntry) {
     const how =
       closedEntry.reason ??
       (closedEntry.closedBy === "dashboard" ? "by the dashboard" : "in Herdr");
-    state.push(el("span", "badge s-unsummarized", "Closed"));
-    state.push(
-      tag(
-        `${when(Date.parse(closedEntry.closedAt))}, ${how}`,
-        "When and how the agent closed",
-      ),
-    );
-  } else if (gone) {
-    state.push(el("span", "badge s-unsummarized", "Gone"));
-  } else if (agent) {
-    const status = statusOf(agent);
-    state.push(el("span", `badge s-${status}`, STATUS[status].label));
-    const unread = isUnread(agent);
-    const stateTag = tag(
-      herdrLabel(agent.record.status),
-      unread ? UNREAD_TITLE : "Herdr state",
-    );
-    stateTag.classList.toggle("unread", unread);
-    state.push(stateTag);
-    if (agent.cleanup) {
-      const { error } = agent.cleanup;
-      const title = error
-        ? `${CLEANUP_TITLE}. Its last check failed: ${error}`
-        : CLEANUP_TITLE;
-      state.push(tag(cleanupLabel(agent.cleanup), title));
-    }
-    if (agent.context) {
-      state.push(tag(contextLabel(agent.context), contextTitle(agent.context)));
-    }
-    if (agent.model) {
-      const { model, effort } = agent.model;
-      const text = [model, effort && `effort ${effort}`].filter((p) => p);
-      state.push(
-        tag(
-          text.join(" · "),
-          "The model and effort that the transcript names last, read at the agent's last status change",
-        ),
+    const at = closedEntry.summarizedAt && Date.parse(closedEntry.summarizedAt);
+    return {
+      machine: closedEntry.machine,
+      workspace: closedEntry.workspaceLabel,
+      tab: closedEntry.tabLabel,
+      pane: null,
+      name: closedEntry.name || closedEntry.tabLabel,
+      harness: closedEntry.agent,
+      labels: closedEntry.labels,
+      status: {
+        kind: "s-unsummarized",
+        word: "Closed",
+        detail: `${when(Date.parse(closedEntry.closedAt))}, ${how}`,
+        title: "When and how the agent closed",
+      },
+      summary: summaryLines(closedEntry.work, closedEntry.next),
+      summarized: at || null,
+    };
+  }
+  const agent = agentMessage?.agent;
+  const status = agent && !gone ? statusOf(agent) : null;
+  // Herdr's state, unless the status says it already, as Blocked and Working do.
+  const herdr = agent && !gone ? herdrLabel(agent.record.status) : "";
+  const details = herdr && herdr !== status ? [herdr] : [];
+  if (agent?.cleanup && !gone) details.push(cleanupLabel(agent.cleanup));
+  const title = !agent
+    ? ""
+    : agent.cleanup
+      ? `${CLEANUP_TITLE}${agent.cleanup.error ? `. Its last check failed: ${agent.cleanup.error}` : ""}`
+      : isUnread(agent)
+        ? UNREAD_TITLE
+        : "Set the status";
+  const tab = agentMessage?.tab ?? null;
+  return {
+    machine: agentMessage?.machine ?? machine,
+    workspace: agentMessage?.workspace ?? null,
+    tab,
+    pane,
+    name: agent?.record.name || tab || pane,
+    harness: agent?.record.harness ?? null,
+    labels: agentMessage?.labels ?? [],
+    status: status
+      ? {
+          kind: `s-${status}`,
+          word: STATUS[status].label,
+          detail: details.join(", "),
+          title,
+        }
+      : {
+          kind: "s-unsummarized",
+          word: gone ? "Gone" : "…",
+          detail: "",
+          title: gone ? "The agent is gone" : "",
+        },
+    summary: summaryLines(
+      agent?.summary?.summary.work ?? null,
+      agent?.summary?.summary.next ?? null,
+    ),
+    summarized: agent?.summary?.ranAt ?? null,
+  };
+}
+
+/** The summary's work and next step, as Markdown that the summary may hold. */
+function summaryLines(work: string | null, next: string | null): Node[] {
+  if (!work) return [];
+  return [
+    html("work", markdown.inline(work)),
+    ...(next ? [html("next", markdown.inline(next))] : []),
+  ];
+}
+
+/** A time in the gutter: the clock today, and else the day and the clock. */
+function clock(ms: number): string {
+  const date = new Date(ms);
+  const time = date.toLocaleTimeString("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  if (date.toDateString() === new Date().toDateString()) return time;
+  return `${date.toLocaleDateString("en-GB", { day: "numeric", month: "short" })} ${time}`;
+}
+
+function renderHeader(): void {
+  const shown = shownAgent();
+  const agent = gone || readOnly ? null : (agentMessage?.agent ?? null);
+  showTitle(
+    [shown.name, shown.workspace ?? shown.machine]
+      .filter((part) => part)
+      .join(" · "),
+  );
+  // The mode line may shorten these (.clip), so their titles say them in full.
+  showFull(byId("workspace"), shown.workspace ? `${shown.workspace} /` : "");
+  showFull(byId("title"), shown.name);
+  showFull(
+    byId("labels"),
+    shown.labels.length ? `:${shown.labels.join(":")}:` : "",
+  );
+  // The replies' gutter names the harness (see head).
+  document.body.style.setProperty(
+    "--harness",
+    JSON.stringify(shown.harness ?? "agent"),
+  );
+
+  const status = byId<HTMLButtonElement>("status");
+  status.disabled = !agent;
+  status.title = shown.status.title;
+  status.replaceChildren(
+    el("span", `square ${shown.status.kind}`),
+    el("span", "word", shown.status.word),
+    ...(shown.status.detail ? [el("span", "muted", shown.status.detail)] : []),
+    ...(agent ? [el("span", "drop", "▾")] : []),
+  );
+
+  const model = byId<HTMLButtonElement>("model");
+  model.hidden = !agent;
+  const setting = agent?.model;
+  const modelText = el("span", "clip");
+  showFull(
+    modelText,
+    [setting?.model ?? "model", setting?.effort].filter((p) => p).join(" "),
+  );
+  model.replaceChildren(modelText, el("span", "drop", "▾"));
+
+  const context = byId("context");
+  const use = agent?.context;
+  context.hidden = !use;
+  if (use) {
+    context.title = contextTitle(use);
+    const k = (tokens: number) => `${Math.round(tokens / 1000)}k`;
+    // Narrower than the frame, the gauge says it alone, so the line fits.
+    const parts: (Node | string)[] = [el("span", "wide", "context")];
+    if (use.window) {
+      const percent = Math.round((100 * use.tokens) / use.window);
+      const gauge = el("span", "gauge");
+      gauge.append(el("span"));
+      (gauge.firstChild as HTMLElement).style.width =
+        `${Math.min(100, percent)}%`;
+      parts.push(
+        gauge,
+        `${percent}%`,
+        el("span", "muted wide", `${k(use.tokens)} of ${k(use.window)}`),
       );
-    }
-    for (const label of agentMessage?.labels ?? []) {
-      const chip = el("span", "label-chip", label);
-      chip.style.cssText = labelHue(label);
-      state.push(chip);
-    }
+    } else parts.push(`${k(use.tokens)} tokens`);
+    context.replaceChildren(...parts);
   }
-  state.push(tag(shown.machine, "Machine"));
-  if (shown.name) state.push(tag(shown.name, "Pane name"));
-  const cwd = agentCwd();
-  if (cwd) {
-    const folder = el("button", "tag", shortFolder(cwd));
-    folder.type = "button";
-    folder.title = `Copy the working directory\n${cwd}`;
-    folder.addEventListener("click", copyFolder);
-    state.push(folder);
-  }
+
   // The server ends the stream on purpose to read again, so a closed
   // stream that the browser reopens is normal.
-  if (!connected && !gone) state.push(tag("reconnecting", "Live stream"));
-  byId("state").replaceChildren(...state);
-  byId("model-button").hidden = readOnly || gone || !agent;
+  byId("connection").hidden = connected || gone || readOnly;
+  const cwd = agentCwd();
+  byId("folder").hidden = !cwd;
+  const path = byId("folder-path");
+  path.textContent = `${shown.machine}:${cwd ? shortFolder(cwd) : ""}`;
+  path.title = `${shown.machine}:${cwd ?? ""}`;
 
-  byId("summary").innerHTML = shown.work
-    ? `<p class="work">${markdown.inline(shown.work)}</p>${shown.next ? `<p class="next">${markdown.inline(shown.next)}</p>` : ""}`
-    : "";
+  byId("summary").replaceChildren(...shown.summary);
+  renderSummaryTime(shown.summarized, agent);
 
-  const working = !gone && agent?.record.status === "working";
+  const working = !gone && agentMessage?.agent?.record.status === "working";
   const end = byId("end");
   end.textContent = gone
     ? "This agent is gone. The page keeps what it loaded."
@@ -533,38 +653,195 @@ function renderHeader(): void {
       ? "Working…"
       : "";
   end.classList.toggle("working", working);
+  // An open menu shows the agent as it is now.
+  if (menuAnchor() === status) showStatusMenu();
+  else if (menuAnchor() === byId("name")) showDetails();
 }
 
 /**
- * A subagent's header: its label and description, and the agent that it
- * belongs to, with a link to that agent's page. The names come from the
- * agent's list of subagents. Until it loads, the header shows the IDs.
+ * The summary's time in the gutter: a button that refreshes the summary, as
+ * g does, which shows the summary's progress as the overview does. A closed
+ * agent, a gone agent, and a subagent have no refresh.
  */
-function renderSubagentHeader(): void {
-  const list = subagentList;
-  const subagent = list?.subagents.find((s) => s.id === subagentId);
-  const label = subagent?.label || (subagentId ?? "");
-  byId("title").textContent = label;
-  showTitle([label, list?.workspace || list?.machine || machine].join(" · "));
+function renderSummaryTime(
+  summarized: number | null,
+  agent: AgentView | null,
+): void {
+  const time = byId<HTMLButtonElement>("summary-time");
+  const ran = summarized === null ? "" : when(summarized);
+  const key = commandKey("refresh-summary");
+  const refresh = `Refresh the summary${key ? ` (${key})` : ""}`;
+  time.disabled = !agent;
+  if (agent?.progress) {
+    time.textContent =
+      agent.progress === "running" ? "summarizing…" : "waiting…";
+    time.title =
+      agent.progress === "running" ? "Summarizing…" : "Waiting to summarize";
+  } else if (agent?.error) {
+    time.textContent = "refresh failed";
+    time.title = `The last refresh failed: ${agent.error}. ${refresh}.`;
+  } else if (agent) {
+    time.textContent =
+      summarized === null ? "summarize" : `summary ${clock(summarized)}`;
+    time.title = ran ? `${refresh}. It ran ${ran}.` : refresh;
+  } else {
+    time.textContent =
+      summarized === null ? "" : `summary ${clock(summarized)}`;
+    time.title = ran;
+  }
+}
 
-  const state = [el("span", "badge s-unsummarized", "Subagent")];
-  if (subagent && subagent.done !== null) state.push(doneTag(subagent.done));
-  state.push(tag(list?.machine ?? machine, "Machine"));
-  byId("state").replaceChildren(...state);
+/** Asks the server for a new summary of the agent, also without new activity. The gutter shows its progress. */
+async function refreshSummary(): Promise<void> {
+  if (readOnly || gone || !agentMessage?.agent) {
+    echo("Only an open agent's page refreshes its summary");
+    return;
+  }
+  try {
+    await postJson("/api/refresh", {
+      scope: "agent",
+      machine,
+      pane_id: pane,
+      force: true,
+    });
+    echo("Asked for a new summary");
+  } catch (err) {
+    notice(`Refresh failed: ${errorMessage(err)}`);
+  }
+}
+byId("summary-time").addEventListener("click", () => void refreshSummary());
 
-  const parent = el(
-    "a",
-    "",
-    [list?.workspace, list?.tab, pane].filter((part) => part).join(" · "),
+/** The localStorage key that holds "hidden" while t s hides the header line, on every conversation page. */
+const SUMMARY_HIDDEN = "herdr-dashboard-summary";
+function summaryHidden(): boolean {
+  try {
+    return localStorage.getItem(SUMMARY_HIDDEN) === "hidden";
+  } catch {
+    return false;
+  }
+}
+/** Shows or hides the header line, and keeps the choice for every conversation page. */
+function showSummary(show: boolean): void {
+  try {
+    if (show) localStorage.removeItem(SUMMARY_HIDDEN);
+    else localStorage.setItem(SUMMARY_HIDDEN, "hidden");
+  } catch {
+    // Without storage, the choice lasts until the page loads again.
+  }
+  byId("header-line").hidden = !show;
+}
+byId("header-line").hidden = summaryHidden();
+const summaryShows = () => !byId("header-line").hidden;
+
+// ---------------------------------------------------------------------------
+// The mode line's menus: the details under the name, and the status.
+
+byId("name").addEventListener("click", () => toggleMenu("name", showDetails));
+byId("status").addEventListener("click", () =>
+  toggleMenu("status", showStatusMenu),
+);
+byId("model").addEventListener("click", () =>
+  toggleMenu("model", () => void pickModel("menu")),
+);
+byId("folder").addEventListener("click", copyFolder);
+
+/** Opens a segment's menu, or closes it when it is open. */
+function toggleMenu(id: string, open: () => void): void {
+  if (menuAnchor() === byId(id)) closeMenu();
+  else open();
+}
+
+/** The name's menu: where the agent runs, its labels, and its IDs to copy. */
+function showDetails(): void {
+  const shown = shownAgent();
+  const session = closedEntry
+    ? closedEntry.session
+    : agentMessage?.agent?.record.conversation;
+  const facts: [string, string | null][] = [
+    ["workspace", shown.workspace],
+    ["tab", shown.tab],
+    ["ID", subagentId ?? shown.pane],
+    ["machine", shown.machine],
+    ["folder", agentCwd()],
+    ["labels", shown.labels.join(", ") || null],
+  ];
+  const note = facts
+    .filter(([, value]) => value)
+    .map(([fact, value]) => `${fact.padEnd(10)}${value}`)
+    .join("\n");
+  const command = (
+    name: keyof typeof RUN,
+    label: string,
+    disabled = false,
+  ) => ({
+    label,
+    key: commandKey(name),
+    disabled,
+    run: () => RUN[name](false),
+  });
+  const toggle = (name: keyof typeof RUN, label: string, on: boolean) => ({
+    ...command(name, label),
+    checked: on,
+  });
+  showMenu(
+    byId("name"),
+    [
+      command("edit-labels", "Labels…", readOnly || gone),
+      command("copy-pane", "Copy the pane ID", closedId !== null),
+      command("copy-session", "Copy the session ID", !session),
+      command("copy-folder", "Copy the folder", !agentCwd()),
+      // A closed agent and a subagent have no refresh.
+      ...(readOnly
+        ? []
+        : [command("refresh-summary", "Refresh the summary", gone)]),
+      { label: "View", className: "part", disabled: true, run: () => {} },
+      toggle("show-summary", "Show summary", summaryShows()),
+      toggle("show-context", "Show context", showContext),
+      command(
+        "toggle-fold-all",
+        container.querySelector(OPEN_BLOCK) ? "Collapse all" : "Expand all",
+      ),
+    ],
+    { note },
   );
-  parent.href = agentPage();
-  const of = el("p", "next");
-  of.append("A subagent of ", parent);
-  // The description comes from the transcript, so it goes in as text.
-  const description = subagent?.description
-    ? [el("p", "work", subagent.description)]
-    : [];
-  byId("summary").replaceChildren(...description, of);
+}
+
+/**
+ * The status menu, as on the overview: the statuses that Robert sets by
+ * hand, and Stop while the agent works. Mark unread is not here: the page
+ * marks its agent read at the next key or click.
+ */
+function showStatusMenu(): void {
+  const agent = gone || readOnly ? null : agentMessage?.agent;
+  if (!agent) {
+    closeMenu(false);
+    return;
+  }
+  const items: MenuItem[] = MANUAL_STATUSES.map((status) => ({
+    label: status === "silenced" ? "Silence" : STATUS[status].label,
+    className: status === "silenced" ? undefined : `s-${status}`,
+    run: () => void setStatus(status),
+  }));
+  if (agent.record.status === "working")
+    items.push({
+      label: "Stop",
+      key: commandKey("stop"),
+      className: "s-blocked",
+      title: "Stop the agent's turn",
+      run: () => agentPanel.stop(),
+    });
+  showMenu(byId("status"), items, {
+    note: "A status set by hand lasts until the next summary, and ends a silence.",
+  });
+}
+
+async function setStatus(status: ManualStatus | "silenced"): Promise<void> {
+  try {
+    await postJson(api("status"), { status });
+    echo(`Status set to ${STATUS[status].label}`);
+  } catch (err) {
+    notice(`Setting the status failed: ${errorMessage(err)}`);
+  }
 }
 
 /** Whether a subagent finished, when its records say. */
@@ -695,7 +972,7 @@ async function loadOutput(id: string): Promise<void> {
     outputs.set(id, answer.output);
   } catch (err) {
     // Such as a task that left the view meanwhile.
-    outputs.set(id, `Could not read the output: ${errorText(err)}`);
+    outputs.set(id, `Could not read the output: ${errorMessage(err)}`);
   }
   // Task IDs hold only letters and digits.
   const pre = byId("tasks").querySelector<HTMLElement>(
@@ -765,7 +1042,7 @@ function render(): void {
     else delete node.dataset.group;
     const context = block.kind === "entry" && block.entry.kind === "context";
     node.hidden =
-      (run !== null && !isExpanded(run)) || (context && !showContext.checked);
+      (run !== null && !isExpanded(run)) || (context && !showContext);
     order.add(node);
   };
   for (const block of blocks(sorted)) {
@@ -947,7 +1224,7 @@ function entryNode(entry: EntryBlock["entry"]): HTMLElement {
           ]
         : [];
       node.append(
-        head("Prompt", entry.time, ...absorbed, rewindButton(entry.at)),
+        head("you", entry.time, ...absorbed, rewindButton(entry.at)),
         html("markdown", markdown.prompt(entry.text)),
         ...images(entry.images),
         ...imageLineButton(entry),
@@ -958,8 +1235,10 @@ function entryNode(entry: EntryBlock["entry"]): HTMLElement {
     case "reply": {
       // A reply that is not final is a progress note, such as Codex's commentary.
       const node = el("article", entry.final ? "reply" : "reply progress");
+      const top = head(null, entry.time);
+      if (!entry.final) top.title = "A progress note";
       node.append(
-        head(entry.final ? "Reply" : "Progress note", entry.time),
+        top,
         html("markdown", markdown.reply(entry.text)),
         ...showAll([entry]),
       );
@@ -1006,16 +1285,26 @@ function entryNode(entry: EntryBlock["entry"]): HTMLElement {
   }
 }
 
-/** An entry's first line: who, and when. */
-function head(who: string, time: string | null, ...extra: Node[]): HTMLElement {
+/**
+ * An entry's first line: when, and who. A prompt's and a reply's stand in
+ * the gutter (conversation.css). Who is null for the agent: the gutter
+ * names its harness, which the page may learn only after the entries
+ * (renderHeader).
+ */
+function head(
+  who: string | null,
+  time: string | null,
+  ...extra: Node[]
+): HTMLElement {
   const node = el("div", "head");
-  node.append(el("span", "who", who));
   const ms = time === null ? Number.NaN : Date.parse(time);
   if (!Number.isNaN(ms)) {
-    const stamp = el("time", "", when(ms));
+    const stamp = el("time", "", clock(ms));
     stamp.dateTime = time ?? "";
-    node.append(" ", stamp);
+    stamp.title = when(ms);
+    node.append(stamp);
   }
+  node.append(el("span", who === null ? "who harness" : "who", who ?? ""));
   node.append(...extra);
   return node;
 }
@@ -1107,6 +1396,12 @@ function size(bytes: number): string {
   if (bytes < 1000) return `${bytes} B`;
   if (bytes < 1e6) return `${Math.round(bytes / 1000)} kB`;
   return `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
+}
+
+/** Sets a part's text, and its title to the same, which shows the text in full where the line shortens it. */
+function showFull(part: HTMLElement, text: string): void {
+  part.textContent = text;
+  part.title = text;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -1221,12 +1516,11 @@ function setAll(open: boolean): void {
   for (const node of container.querySelectorAll("details")) setOpen(node, open);
   render();
 }
-byId("expand-all").addEventListener("click", () => setAll(true));
-byId("collapse-all").addEventListener("click", () => setAll(false));
+/** What S-TAB matches: an open block. */
+const OPEN_BLOCK = "details[open], .run-toggle[aria-expanded=true]";
 
-// Context blocks show only with the switch on (see render).
-const showContext = byId<HTMLInputElement>("show-context");
-showContext.addEventListener("change", () => render());
+/** Whether context blocks show (see render): t c and the name's menu switch it, and each load starts without. */
+let showContext = false;
 
 /**
  * Loads one transcript line in full and puts its entries in place of the
@@ -1249,7 +1543,7 @@ async function loadLine(at: number, previous?: number): Promise<boolean> {
     render();
     return true;
   } catch (err) {
-    notice(`Could not load the whole entry: ${errorText(err)}`);
+    notice(`Could not load the whole entry: ${errorMessage(err)}`);
     return false;
   }
 }
@@ -1314,7 +1608,7 @@ async function loadOlder(): Promise<void> {
   } catch (err) {
     if (started !== epoch) return;
     loadingOlder = false;
-    olderError = errorText(err);
+    olderError = errorMessage(err);
     renderTop();
   }
 }
@@ -1346,8 +1640,27 @@ let sent: Prompt[] = [];
 
 /** config.yaml's completion section, as the overview saw it last. */
 const completionSettings = savedCompletion();
+/** Whether RET in the prompt box sends now (immediate-send), as the panel says. */
+let retSends = true;
+/**
+ * The hint line's keys to send and to start a new line: with immediate-send
+ * off, RET starts a new line, and send's other keys send.
+ */
+function showSendHints(): void {
+  const send = keysOf("send");
+  byId("send-key").textContent =
+    (retSends ? send[0] : send.find((k) => k !== "RET")) ?? "";
+  byId("newline-key").textContent = retSends
+    ? (commandKey("newline") ?? "")
+    : "RET";
+}
+
 const agentPanel = createAgentPanel({
   notice,
+  onImmediateSend: (on) => {
+    retSends = on;
+    showSendHints();
+  },
   onPrompt: async (mark, error) => {
     sentFrom.set(mark, lastAt());
     sent = [...sent, mark];
@@ -1387,7 +1700,7 @@ const agentPanel = createAgentPanel({
   recommendButton: true,
   resume: openResume,
 });
-byId("dock").append(agentPanel.node);
+byId("dock-line").after(agentPanel.node);
 
 /** Where the transcript stood when the page sent each prompt: the offset of the last loaded entry. */
 const sentFrom = new WeakMap<Prompt, number>();
@@ -1415,10 +1728,28 @@ agentPanel.open(readOnly ? null : { machine, pane });
  */
 let focusPanel = !matchMedia("(pointer: coarse)").matches;
 
+/**
+ * On a phone, the model, the context, and the subagents sit in a line above
+ * the prompt box while it shows (docs/ui-redesign.org, "The phone"), and
+ * otherwise in the mode line.
+ */
+const phone = matchMedia("(max-width: 480px)");
+function placeFacts(): void {
+  const facts = [byId("model"), byId("context"), byId("subagents-button")];
+  const line = byId("dock-line");
+  const below = phone.matches && !byId("dock").hidden;
+  // A move takes the focus from a segment, so they move only when their place changes.
+  if (below === line.contains(facts[0] ?? null)) return;
+  if (below) line.append(...facts);
+  else document.querySelector(".mode-line .facts .spacer")?.before(...facts);
+}
+phone.addEventListener("change", placeFacts);
+
 /** Shows the prompt form or the answer view by the agent's status, and no panel while there is no agent. */
 function renderPanel(): void {
   const status = herdrStatus();
   byId("dock").hidden = status === null;
+  placeFacts();
   const agent = agentMessage?.agent;
   agentPanel.update(
     status,
@@ -1468,7 +1799,7 @@ function renderSent(): void {
     ...sent.map((prompt) => {
       const node = el("article", "prompt sent");
       node.append(
-        head("Prompt", null, tag("sent", title)),
+        head("you", null, tag("sent", title)),
         html("markdown", markdown.prompt(prompt.text)),
         ...images(prompt.images.flatMap((url) => imageFromUrl(url) ?? [])),
         ...prompt.files.map((file) => el("p", "muted", `File: ${file.name}`)),
@@ -1502,9 +1833,9 @@ function renderStreamed(): void {
     return;
   }
   // As a reply entry, so that the entry takes its place without a jump. It
-  // may turn out a progress note, so it claims no "Reply" yet.
+  // may turn out a progress note.
   const node = el("article", "reply");
-  const top = head("Writing", null);
+  const top = head(null, null, el("span", "muted", "writing"));
   top.title =
     "The agent writes this now. Its entry takes its place once the transcript holds it.";
   node.append(top, html("markdown", markdown.reply(text)));
@@ -1553,6 +1884,17 @@ new ResizeObserver(() => {
   glide = false;
 }).observe(document.body);
 
+// The line above the prompt box hides while a phone's on-screen keyboard is
+// open (conversation.css), which leaves the visual viewport shorter than the
+// window. The scale keeps a pinch zoom from counting as the keyboard.
+const viewport = window.visualViewport;
+viewport?.addEventListener("resize", () =>
+  root.classList.toggle(
+    "keyboard-open",
+    innerHeight - viewport.height * viewport.scale > 100,
+  ),
+);
+
 // The bar and the panel stay in view over the entries. Their heights set the
 // page's scroll padding (see conversation.css), so a key move scrolls the
 // selected block clear of them.
@@ -1587,7 +1929,7 @@ async function loadSubagents(): Promise<void> {
   try {
     list = await getJson<SubagentList>(agentUrl(machine, pane, "subagents"));
   } catch (err) {
-    error = errorText(err);
+    error = errorMessage(err);
   }
   if (load !== subagentLoads) return;
   // A failed load keeps the last list.
@@ -1621,9 +1963,14 @@ const listsSubagents = () => subagentId !== null || transcript === true;
 function renderSubagents(error: string | null): void {
   const listed = subagentList?.subagents ?? [];
   subagentsButton.hidden = !listsSubagents();
-  subagentsButton.textContent = subagentList
-    ? `Subagents (${listed.length})`
-    : "Subagents";
+  const count = !subagentList
+    ? "subagents"
+    : listed.length === 0
+      ? "no subagents"
+      : listed.length === 1
+        ? "1 subagent"
+        : `${listed.length} subagents`;
+  subagentsButton.replaceChildren(count, " ", el("span", "drop", "▾"));
   const rows = subagentRows(listed).map(({ subagent, level }) => {
     const row = el("a", "subagent");
     row.href = agentPage("subagents", subagent.id);
@@ -1688,12 +2035,16 @@ function startsSubagent(arrived: Entry[]): boolean {
   return false;
 }
 
-// The browser opens and closes the list, as the button's popovertarget. It
-// opens under the button (see conversation.css).
+// The browser opens and closes the list, as the segment's popovertarget. It
+// opens under the segment, within the window (see conversation.css).
 subagentsMenu.addEventListener("beforetoggle", (e) => {
-  if ((e as ToggleEvent).newState !== "open") return;
-  const { bottom } = subagentsButton.getBoundingClientRect();
-  subagentsMenu.style.top = `${bottom + 4}px`;
+  const open = (e as ToggleEvent).newState === "open";
+  subagentsButton.setAttribute("aria-expanded", String(open));
+  if (!open) return;
+  const { bottom, left } = subagentsButton.getBoundingClientRect();
+  subagentsMenu.style.top = `${bottom}px`;
+  // As far right as the list's width (conversation.css) lets it stay in the window.
+  subagentsMenu.style.left = `min(${left}px, 100vw - min(560px, 100vw - 32px) - 16px)`;
   void loadSubagents();
 });
 
@@ -1736,7 +2087,7 @@ function selectedEntries(): Entry[] | null {
     : [...runs].filter(([, run]) => run.dataset.key === key).map(([i]) => i);
   return items
     .flatMap((item) => nodes.get(item)?.shows ?? [])
-    .filter((entry) => entry.kind !== "context" || showContext.checked);
+    .filter((entry) => entry.kind !== "context" || showContext);
 }
 
 /**
@@ -1796,7 +2147,7 @@ async function copyLong(text: string, what: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
   } catch (err) {
-    notice(`Could not copy the ${what}: ${errorText(err)}`);
+    notice(`Could not copy the ${what}: ${errorMessage(err)}`);
     return false;
   }
   echo(`Copied ${text.length.toLocaleString("en-US")} characters`);
@@ -1813,7 +2164,7 @@ async function viewBlock(): Promise<void> {
     });
     echo(`Opened ${file}`);
   } catch (err) {
-    notice(`Could not open the block: ${errorText(err)}`);
+    notice(`Could not open the block: ${errorMessage(err)}`);
   }
 }
 
@@ -2013,7 +2364,7 @@ async function saveEdit() {
     editor.busy = null;
     text.box.readOnly = false;
     echo("");
-    notice(`Edit failed: ${errorText(err)}`);
+    notice(`Edit failed: ${errorMessage(err)}`);
   }
 }
 
@@ -2037,7 +2388,7 @@ async function editInEditor(editor: NonNullable<typeof blockEditor>) {
     if (reply.text !== undefined) text.editor.setValue(reply.text);
     if (reply.error) notice(`Editing in $EDITOR failed: ${reply.error}`);
   } catch (err) {
-    notice(`Editing in $EDITOR failed: ${errorText(err)}`);
+    notice(`Editing in $EDITOR failed: ${errorMessage(err)}`);
   }
   editor.busy = null;
   text.box.readOnly = false;
@@ -2057,7 +2408,7 @@ async function copyValue(value: string, what: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(value);
   } catch (err) {
-    return notice(`Could not copy the ${what}: ${errorText(err)}`);
+    return notice(`Could not copy the ${what}: ${errorMessage(err)}`);
   }
   echo(`Copied ${value}`);
 }
@@ -2246,7 +2597,7 @@ async function pickLabels(): Promise<void> {
   try {
     state = await getJson<State>("/api/state");
   } catch (err) {
-    return notice(`Listing the labels failed: ${errorText(err)}`);
+    return notice(`Listing the labels failed: ${errorMessage(err)}`);
   }
   const { rows } = buildView(state, DEFAULT_FILTERS, Date.now());
   const target = findMachine(state.targets, machine);
@@ -2262,12 +2613,44 @@ async function pickLabels(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// The model switch: m and the Model button. The server asks the agent's
-// program for its models (src/server/models.ts). The palette picks a model,
-// then one of its efforts, and the server types the program's own slash
-// commands. Each list starts on what the transcript names now.
+// The model switch: m and the model's segment. The server asks the agent's
+// program for its models (src/server/models.ts). m lists them in the palette,
+// where typing filters them, and a click on the segment in its menu. Either
+// picks a model, then one of its efforts, and the server types the program's
+// own slash commands. Each list starts on what the transcript names now.
 
-async function pickModel(): Promise<void> {
+/** Where the model switch lists its choices: the palette (m) or the segment's menu (a click). */
+type ListIn = "palette" | "menu";
+
+/** Lists `items` in the palette or in the model segment's menu, the current one checked. */
+function listModelChoices(
+  listIn: ListIn,
+  items: { label: string; current: boolean; run: () => void }[],
+  note: string,
+  start: number,
+): void {
+  if (listIn === "palette")
+    openPalette(
+      items.map(({ label, current, run }) => ({
+        label: current ? `${label} · current` : label,
+        run,
+      })),
+      note,
+      { start },
+    );
+  else
+    showMenu(
+      byId("model"),
+      items.map(({ label, current, run }) => ({
+        label,
+        checked: current,
+        run,
+      })),
+      { note, start },
+    );
+}
+
+async function pickModel(listIn: ListIn): Promise<void> {
   if (closedId !== null) return echo("A closed agent has no model to switch");
   if (subagentId !== null) return echo("Switch the model on the agent's page");
   if (herdrStatus() === null) return echo("The agent is gone");
@@ -2276,7 +2659,7 @@ async function pickModel(): Promise<void> {
   try {
     answer = await getJson<ModelsAnswer>(api("models"));
   } catch (err) {
-    return notice(`Listing the models failed: ${errorText(err)}`);
+    return notice(`Listing the models failed: ${errorMessage(err)}`);
   } finally {
     echo("");
   }
@@ -2286,35 +2669,37 @@ async function pickModel(): Promise<void> {
   const now = models.findIndex(
     (m) => m.model === current.model || m.id === current.model,
   );
-  const entries = models.map((m, i) => {
-    const name = m.id === m.model ? m.id : `${m.id} (${m.model})`;
-    return {
-      label: i === now ? `${name} · current` : name,
-      run: () => pickEffort(m, current.effort),
-    };
-  });
-  openPalette(entries, `Switch ${program} to a model`, {
-    start: Math.max(0, now),
-  });
+  const items = models.map((m, i) => ({
+    label: m.id === m.model ? m.id : `${m.id} (${m.model})`,
+    current: i === now,
+    run: () => pickEffort(listIn, m, current.effort),
+  }));
+  listModelChoices(
+    listIn,
+    items,
+    `Switch ${program} to a model`,
+    Math.max(0, now),
+  );
 }
 
 /** Picks an effort of the model, starting on the agent's effort now, or else on the model's default. */
-function pickEffort(model: ModelChoice, effort: string | null): void {
+function pickEffort(
+  listIn: ListIn,
+  model: ModelChoice,
+  effort: string | null,
+): void {
   const { efforts, defaultEffort } = model;
   if (!efforts.length) return void switchModel(model, null);
-  const start = [effort, defaultEffort]
-    .map((e) => efforts.indexOf(e ?? ""))
-    .find((i) => i >= 0);
-  const entries = efforts.map((e) => ({
-    label:
-      e === effort
-        ? `${e} · current`
-        : e === defaultEffort
-          ? `${e} · default`
-          : e,
+  const start =
+    [effort, defaultEffort]
+      .map((e) => efforts.indexOf(e ?? ""))
+      .find((i) => i >= 0) ?? 0;
+  const items = efforts.map((e) => ({
+    label: e === defaultEffort ? `${e} · default` : e,
+    current: e === effort,
     run: () => void switchModel(model, e),
   }));
-  openPalette(entries, `Effort for ${model.id}`, { start });
+  listModelChoices(listIn, items, `Effort for ${model.id}`, start);
 }
 
 async function switchModel(
@@ -2333,11 +2718,9 @@ async function switchModel(
         : `Switched to ${model.id}${effort ? ` with ${effort}` : ""}`,
     );
   } catch (err) {
-    notice(`Switching the model failed: ${errorText(err)}`);
+    notice(`Switching the model failed: ${errorMessage(err)}`);
   }
 }
-
-byId("model-button").addEventListener("click", () => void pickModel());
 
 // ---------------------------------------------------------------------------
 // Rewind: each prompt's Rewind button and e. The dialog says what the agent
@@ -2570,7 +2953,7 @@ async function openConversationLinks(): Promise<void> {
     failed =
       err instanceof Error && err.name === "TimeoutError"
         ? `Checking the files took more than ${FILE_CHECK_MS / 1000} s`
-        : `Checking the files failed: ${errorText(err)}`;
+        : `Checking the files failed: ${errorMessage(err)}`;
   }
   openLinks(
     conversationLinks(),
@@ -2617,11 +3000,8 @@ const RUN: Run<typeof CONVERSATION> = {
       if (toggle) toggle.click();
       else echo(block ? "This block does not fold" : "No block selected");
     }),
-  // As the buttons do: Collapse all, or Expand all when nothing is open.
-  "toggle-fold-all": () => {
-    const open = "details[open], .run-toggle[aria-expanded=true]";
-    setAll(!container.querySelector(open));
-  },
+  // As the header line's button does: Collapse all, or Expand all when nothing is open.
+  "toggle-fold-all": () => setAll(!container.querySelector(OPEN_BLOCK)),
 
   "copy-block": () => void copyBlock(),
   "copy-block-part": () => void copyBlockPart(),
@@ -2640,7 +3020,12 @@ const RUN: Run<typeof CONVERSATION> = {
   "copy-folder": copyFolder,
   "view-block": () => void viewBlock(),
 
-  "show-context": () => showContext.click(),
+  "show-summary": () => showSummary(!summaryShows()),
+  "show-context": () => {
+    showContext = !showContext;
+    render();
+  },
+  "refresh-summary": () => void refreshSummary(),
 
   // A closed or gone agent and a subagent have no panel, so RET does nothing there.
   prompt: () => agentPanel.focus(),
@@ -2664,7 +3049,7 @@ const RUN: Run<typeof CONVERSATION> = {
     }
   },
   "open-link": () => void openConversationLinks(),
-  model: () => void pickModel(),
+  model: () => void pickModel("palette"),
   "edit-labels": () => void pickLabels(),
   stop: () => {
     if (readOnly) echo("Only a live agent's page stops its agent");
@@ -2762,6 +3147,8 @@ startKeys({
 // The page does not follow config.yaml live: it takes the keys that the
 // overview saw last.
 bindKeys(savedKeys("conversation"), savedKeys("palette"));
+showCommandKeys();
+showSendHints();
 
 renderTop();
 
@@ -2826,11 +3213,11 @@ async function openReadOnly(): Promise<void> {
   const back = byId<HTMLAnchorElement>("back");
   if (closedId === null) {
     back.href = agentPage();
-    back.textContent = "← Parent agent";
+    byId("back-label").textContent = "Parent agent";
     renderHeader();
   } else {
     back.href = "/closed";
-    back.textContent = "← Recently closed";
+    byId("back-label").textContent = "Recently closed";
   }
   let page: OlderPage | null = null;
   if (closedId === null || (await loadClosedEntry())) {
@@ -2839,7 +3226,7 @@ async function openReadOnly(): Promise<void> {
     } catch (err) {
       // A 404 here can also mean that the closed agent was forgotten, or
       // that the agent went, meanwhile.
-      notice(`Could not read the transcript: ${errorText(err)}`, true);
+      notice(`Could not read the transcript: ${errorMessage(err)}`, true);
     }
   }
   receive({ type: "page", session: null, page });
@@ -2853,7 +3240,7 @@ async function loadClosedEntry(): Promise<boolean> {
     notice(
       err instanceof RequestError && err.status === 404
         ? "This agent is not in the list of recently closed agents. It was forgotten, or it closed more than 365 days ago."
-        : `Could not load the closed agent: ${errorText(err)}`,
+        : `Could not load the closed agent: ${errorMessage(err)}`,
       true,
     );
     return false;
