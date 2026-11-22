@@ -577,7 +577,6 @@ export function serve(options: ServeOptions): Server<undefined> {
           closed,
           store,
           targets,
-          conversations,
           machines,
           save,
         ),

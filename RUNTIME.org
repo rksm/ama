@@ -217,7 +217,7 @@ Each feature has an ID. A step names the features that it delivers.
 - F90 :: Linux machines with systemd user units. macOS after the cutover.
 - F91 :: The dashboard tells when a machine's package or an agent's runner is older than an action needs.
 - F92 :: After a reboot, the agents that were open show as closed by the restart. One action resumes them all. A setting resumes them without the action, once per boot.
-- F93 :: A one-time import turns Herdr's open agents into closed agents, with their saved state, and converts Robert's =config.yaml=. It leaves out the agents in a sub-agent's tab.
+- F93 :: A one-time import turns Herdr's open agents into closed agents, with their saved state, and converts Robert's =config.yaml=. It leaves out the agents in a sub-agent's tab. It ran on 2026-11-22 (S7.12), and its code went with S9.2.
 - F94 :: Tests and checks touch no agent of Robert's sessions.
 
 ** What goes away
@@ -807,7 +807,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 
 This project began from the branch ~runtime~ of ~herdr-dashboard~, at that branch's commit 36439c4, with its whole history. ~herdr-dashboard~ stays Robert's dashboard for Herdr and keeps getting features. Until 2026-11-19, Robert took some of them over by cherry-pick. The last commit of ~herdr-dashboard~'s ~main~ that this project took or left out on purpose is fda2d8a. The cherry-picks ended then (=LIVE.org=, L0.1), so a later feature of ~herdr-dashboard~ gets ported by hand, into this project's own code.
 
-* Steps [66/79]
+* Steps [67/79]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -1524,7 +1524,7 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 - [ ] ~ama agent prune~ deletes the folders of agents that closed long ago, with their prompt files.
 - [ ] The dashboard runs it once a day per machine.
 
-** Phase 9: the Herdr leftovers [1/5]
+** Phase 9: the Herdr leftovers [2/5]
 
 The dashboard took over Herdr's data model and put the runners' records into it. Since the move of 2026-11-22 (S7.12), no agent comes from Herdr, so the model keeps only what a record says. Robert decided this on 2026-11-22, and an agent that he named oversees the steps. They run in order. S9.5 can run at any time.
 
@@ -1535,18 +1535,18 @@ The dashboard took over Herdr's data model and put the runners' records into it.
 - [X] The view, the pages, and the CLI read the agent's name from its record. The snapshot has no tabs, and an agent has no tab ID. The JSON keeps its names until S9.4.
 - [X] The code that only an open agent without a record ran goes: the keys by session and by pane, the move of a pane's labels, Herdr's closes, the sub-agent tabs, the context from the transcript, and the copy of Herdr's fields.
 
-*** DOING S9.2 The old closed entries become closed records [0/4]
+*** DONE S9.2 The old closed entries become closed records [4/4]
 - Needs: S9.1
 - Who: Claude (meta agent e1ff0222fd72), 2026-11-22
-- Result:
-- [ ] A one-time conversion writes a closed record on its machine for each closed agent from before the move that has a conversation. The record keeps the closed time, the last activity, the name, the summary, the status, and the labels. A record that exists wins, and of several entries with one conversation the newest stays. A rehearsal on copies comes first, and the supervisor checks it.
-- [ ] Resume of such an agent still finds the first workspace of its old name, or makes a new one. The conversion names the first workspace of the old name that the machine has, or a new ID without a file. Resume makes a workspace that is gone, under its ID and with its old name.
-- [ ] The closed list, the store, and the view drop the branches for agents without a record, and a record's fields are required.
-- [ ] =src/import-herdr/= and the conversion go.
+- Result: 0f70b81, 20e318d, 5e63963, and the commit that removes the code. A rehearsal on copies came first, and the supervisor checked it. The real run on 2026-11-22 stopped the service for 12 s. Of =closed.json='s 307 entries, 15 were of runner agents and 292 from before the move. 288 became closed records: 272 on storm, and 16 on agent-1, copied there with tar over SSH, which overwrites no file. 267 closed on request and 21 in Herdr. 84 got their terminal title as their name, since Herdr's tab had only a number and the title named more than the program or the folder. The 4 without a conversation went. No record held one of their conversations, and no two entries shared one. Each entry kept its closed time, last activity, summary, status, and labels, and =summaries.json= got 270 summaries, 111 label sets, and 1 status set by hand under the new keys. 245 records name an existing workspace of their old name, and 43 a new ID without a file, under 23 names. ~ama agent closed~ listed every new record on both machines before the service started. After the connect, the 15 entries of runner agents were unchanged, and the 288 differed only in the name, the reason, and the title, which records do not have. 69 agents stayed open, with the same units. The backup is =~/.local/state/all-my-agents/backup-2026-11-22-s92/=. tuxedo's dashboard follows agent-1 too, so once tuxedo is online, its closed list gets the 16 agents of agent-1, without their summaries.
+- [X] A one-time conversion writes a closed record on its machine for each closed agent from before the move that has a conversation. The record keeps the closed time, the last activity, the name, the summary, the status, and the labels. A record that exists wins, and of several entries with one conversation the newest stays. A rehearsal on copies comes first, and the supervisor checks it.
+- [X] Resume of such an agent still finds the first workspace of its old name, or makes a new one. The conversion names the first workspace of the old name that the machine has, or a new ID without a file. Resume makes a workspace that is gone, under its ID and with its old name.
+- [X] The closed list, the store, and the view drop the branches for agents without a record, and a record's fields are required.
+- [X] =src/import-herdr/= and the conversion go.
 
-*** TODO S9.3 The status words [0/3]
+*** DOING S9.3 The status words [0/3]
 - Needs: S9.2
-- Who:
+- Who: Claude (meta agent e1ff0222fd72), 2026-11-22
 - Result:
 - [ ] Status and unread are apart: a record's status is idle, working, or blocked, and ~unread~ says whether Robert read its last turn.
 - [ ] A closed entry says why the agent closed from its record, without ~closedBy~.

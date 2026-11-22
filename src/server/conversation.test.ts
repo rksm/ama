@@ -16,9 +16,15 @@ import type {
   SubagentList,
   TaskOutput,
 } from "./conversation.ts";
+import { record } from "./fixtures/record.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import { PageStreams } from "./page-streams.ts";
-import type { RecordView, RunnerFields, Snapshot } from "./records.ts";
+import {
+  agentOf,
+  type RecordView,
+  type RunnerFields,
+  type Snapshot,
+} from "./records.ts";
 import { type RefreshClient, Refresher } from "./refresh.ts";
 import { serve } from "./server.ts";
 import { Store } from "./state.ts";
@@ -37,6 +43,7 @@ function agent(pane: string, session: string | null): RecordView {
       ? { source: "herdr:claude", agent: "claude", kind: "id", value: session }
       : undefined,
     seq: 1,
+    runner: agentOf(record({})).runner,
   };
 }
 

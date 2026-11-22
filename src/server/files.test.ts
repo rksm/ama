@@ -19,7 +19,9 @@ import {
   openBlock,
   openFile,
 } from "./files.ts";
+import { record } from "./fixtures/record.ts";
 import type { Target } from "./machine.ts";
+import { agentOf } from "./records.ts";
 import { Store } from "./state.ts";
 
 let dir: string;
@@ -247,6 +249,7 @@ test("GET files lists the files in the agent's folder, and their folders, as git
       status: "idle" as const,
       seq: 1,
       cwd,
+      runner: agentOf(record({})).runner,
     })),
   });
   store.applySnapshot("local", snapshot([repo, plain, join(dir, "gone")]));
@@ -286,6 +289,7 @@ test("GET files?folder= lists what an absolute folder holds, hidden files too", 
         status: "idle" as const,
         seq: 1,
         cwd: dir,
+        runner: agentOf(record({})).runner,
       },
     ],
   });
@@ -339,6 +343,7 @@ test("GET files?folder= expands ~/ and environment variables, and $ lists the va
         status: "idle" as const,
         seq: 1,
         cwd: home,
+        runner: agentOf(record({})).runner,
       },
     ],
   });

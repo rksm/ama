@@ -194,7 +194,7 @@ export function currentProfile(
   agent: RecordView,
   profiles: Record<string, ProfileConfig>,
 ): ProfileConfig | undefined {
-  const name = agent.runner?.profile ?? "";
+  const name = agent.runner.profile;
   const profile = Object.hasOwn(profiles, name) ? profiles[name] : undefined;
   return profile?.harness === agent.harness ? profile : undefined;
 }

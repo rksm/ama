@@ -3,12 +3,12 @@
 // /api/closed, the resume command and the Resume action, the refresh of a
 // summary, the transcript check, and the routes under /api/closed/<id>. See BRIEF.org, "Recently closed agents".
 //
-// A runner's agent keeps its record on its machine after it closes, and
-// that record is the truth (RUNTIME.org, "Closed agents, Resume, Restart,
-// and a reboot"). For such agents, closed.json is the dashboard's index for
-// the search: one entry per agent, with its final record as `herdr` and what
-// the dashboard knew about it. records.ts feeds it from the watch and from
-// `ama agent closed` at each connect. Forget deletes the agent's folder.
+// An agent keeps its record on its machine after it closes, and that record
+// is the truth (RUNTIME.org, "Closed agents, Resume, Restart, and a reboot").
+// closed.json is the dashboard's index for the search: one entry per agent,
+// with its final record and what the dashboard knew about it. records.ts
+// feeds it from the watch and from `ama agent closed` at each connect.
+// Forget deletes the agent's folder.
 
 import { basename, join } from "node:path";
 import type { Server } from "bun";
@@ -19,7 +19,6 @@ import {
   runScript,
   shellQuote,
 } from "../conversation/read.ts";
-import { HARNESSES } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
   type ClosedAgentJson,
@@ -40,7 +39,7 @@ import { type ConversationReader, serveTranscript } from "./conversation.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import type { RecordView } from "./records.ts";
 import { type Refresher, SummariesOff } from "./refresh.ts";
-import { continueClosed, reopenRunner } from "./resume.ts";
+import { reopenRunner } from "./resume.ts";
 import { isManualStatus, isStoredSummary, isTime, loadJson } from "./saved.ts";
 import type { ManualStatus, Store, StoredSummary } from "./state.ts";
 
@@ -93,49 +92,34 @@ export class ClosedList {
   }
 
   /**
-   * Adds the entry. A runner's agent has one entry: a later close of it
-   * replaces the entry, and the same close again changes nothing.
+   * Adds the entry. An agent has one entry: a later close of it replaces the
+   * entry, and the same close again changes nothing.
    */
   add(entry: Omit<ClosedEntry, "id">): void {
     this.prune();
-    if (entry.record.runner) {
-      const same = (e: ClosedEntry) =>
-        e.target === entry.target &&
-        e.record.runner !== undefined &&
-        e.record.id === entry.record.id;
-      if (this.entries.some((e) => same(e) && e.closedAt === entry.closedAt))
-        return;
-      this.entries = this.entries.filter((e) => !same(e));
-    }
+    const same = (e: ClosedEntry) =>
+      e.target === entry.target && e.record.id === entry.record.id;
+    if (this.entries.some((e) => same(e) && e.closedAt === entry.closedAt))
+      return;
+    this.entries = this.entries.filter((e) => !same(e));
     this.entries.push({ id: crypto.randomUUID(), ...entry });
     this.save();
   }
 
-  /**
-   * Drops the entries of the agents that the machine lists open again: a
-   * runner's agent by its ID, as after a resume, and an agent of Herdr by
-   * its session, as after a Herdr restart.
-   */
+  /** Drops the entries of the agents that the machine lists open again, as after a resume. */
   reopened(target: string, agents: RecordView[]): void {
-    const sessions = new Set(agents.map((a) => a.conversation?.value));
-    const runners = new Set(agents.filter((a) => a.runner).map((a) => a.id));
-    const kept = this.entries.filter((e) => {
-      const session = e.record.conversation?.value;
-      return (
-        e.target !== target ||
-        (e.record.runner
-          ? !runners.has(e.record.id)
-          : session === undefined || !sessions.has(session))
-      );
-    });
+    const open = new Set(agents.map((a) => a.id));
+    const kept = this.entries.filter(
+      (e) => e.target !== target || !open.has(e.record.id),
+    );
     if (kept.length === this.entries.length) return;
     this.entries = kept;
     this.save();
   }
 
-  /** The entries of the agents of the machine's runners. */
-  runners(target: string): ClosedEntry[] {
-    return this.entries.filter((e) => e.target === target && e.record.runner);
+  /** The entries of the machine's agents. */
+  ofMachine(target: string): ClosedEntry[] {
+    return this.entries.filter((e) => e.target === target);
   }
 
   find(id: string): ClosedEntry | undefined {
@@ -231,7 +215,6 @@ function searchText(e: ClosedEntry): string {
   return [
     summary?.work,
     summary?.next,
-    e.record.title,
     e.record.name,
     e.workspaceLabel,
     e.tabLabel,
@@ -256,43 +239,14 @@ export function loadClosed(file: string): Promise<ClosedEntry[]> {
     if (!Array.isArray(data)) throw new Error("not a list");
     // As in summaries.json, a status set by hand that is missing, as in
     // files from before it, or wrong counts as none. So do the labels.
-    return data
-      .map(renamed)
-      .filter(isClosedEntry)
-      .map((e) => ({
-        ...e,
-        manualStatus: isManualStatus(e.manualStatus) ? e.manualStatus : null,
-        labels: Array.isArray(e.labels)
-          ? e.labels.filter((l) => labelError(l) === null)
-          : [],
-      }));
+    return data.filter(isClosedEntry).map((e) => ({
+      ...e,
+      manualStatus: isManualStatus(e.manualStatus) ? e.manualStatus : null,
+      labels: Array.isArray(e.labels)
+        ? e.labels.filter((l) => labelError(l) === null)
+        : [],
+    }));
   });
-}
-
-/**
- * An entry of a closed.json from before 2026-11-19, which names the agent
- * `herdr`, under Herdr's field names, as the entry of today. Any other
- * value as it is.
- */
-function renamed(value: unknown): unknown {
-  const { herdr, ...entry } = (value ?? {}) as Record<string, unknown>;
-  if (herdr === null || typeof herdr !== "object") return value;
-  const old = herdr as Record<string, unknown>;
-  return {
-    ...entry,
-    record: {
-      id: old.pane_id,
-      workspaceId: old.workspace_id,
-      harness: old.agent,
-      name: old.name,
-      status: old.agent_status,
-      conversation: old.agent_session,
-      cwd: old.cwd,
-      title: old.terminal_title_stripped,
-      seq: old.state_change_seq,
-      runner: old.runner,
-    },
-  };
 }
 
 /** Checks the fields that the list, the JSON, and the shell commands read. */
@@ -308,6 +262,8 @@ function isClosedEntry(value: unknown): value is ClosedEntry {
     (v.workspaceLabel === null || typeof v.workspaceLabel === "string") &&
     typeof v.tabLabel === "string" &&
     typeof v.record?.id === "string" &&
+    typeof v.record.runner === "object" &&
+    v.record.runner !== null &&
     (v.record.cwd === undefined || typeof v.record.cwd === "string") &&
     (session === undefined ||
       (typeof session?.agent === "string" &&
@@ -339,7 +295,7 @@ export function resumeCommand(record: RecordView): string | null {
   const session = record.conversation;
   const args = session && RESUME_ARGS.get(session.agent);
   if (!session || !args) return null;
-  const configDir = record.runner && runnerConfigDir(record);
+  const configDir = runnerConfigDir(record);
   const variable = CONFIG_VARIABLES[session.agent];
   const command = `${configDir && variable ? `${variable}=${shellQuote(configDir)} ` : ""}${session.agent} ${args(shellQuote(session.value))}`;
   return record.cwd ? `cd ${shellQuote(record.cwd)} && ${command}` : command;
@@ -352,10 +308,8 @@ function runnerConfigDir(record: RecordView): string {
 }
 
 /**
- * POST /api/closed/<id>/resume: starts the closed agent again. A runner's
- * agent resumes with its ID, and the watch drops the entry. An agent from
- * before the cutover starts as a new agent on its conversation (resume.ts).
- * The caller has checked the request.
+ * POST /api/closed/<id>/resume: starts the closed agent again under its ID,
+ * and the watch drops the entry. The caller has checked the request.
  */
 export async function resumeClosed(
   req: Request,
@@ -364,7 +318,6 @@ export async function resumeClosed(
   closed: ClosedList,
   store: Store,
   targets: Target[],
-  reader: Pick<ConversationReader, "readModel">,
   machines: Map<string, MachineClient>,
   save: () => void,
 ): Promise<Response> {
@@ -375,11 +328,8 @@ export async function resumeClosed(
     return errorResponse(404, `the dashboard no longer lists ${entry.machine}`);
   const machine = machines.get(target.id);
   if (!machine) return errorResponse(502, "the machine has no client");
-  // ama agent start waits for direnv and the harness.
+  // ama agent resume waits for direnv and the harness.
   server.timeout(req, 0);
-  if (!entry.record.runner) {
-    return continueClosed(entry, target, machine, store, reader);
-  }
   // A record can name a workspace whose file is gone, as those of Herdr's
   // closed agents do. Then the agent resumes in a new workspace of the old
   // name. A create with the ID of a workspace that exists changes nothing.
@@ -551,21 +501,19 @@ export async function handleClosedRequest(
     if (rejected) return rejected;
     const entry = closed.find(id);
     if (!entry) return errorResponse(404, "no such closed agent");
-    if (entry.record.runner) {
-      const machine = machines.get(entry.target);
-      if (!machine)
-        return errorResponse(
-          404,
-          `the dashboard no longer lists ${entry.machine}`,
-        );
-      try {
-        await machine.run(["agent", "forget", entry.record.id]);
-      } catch (err) {
-        // Another dashboard forgot it already, and the watch missed that.
-        const text = errorMessage(err);
-        if (!text.endsWith(`no agent ${entry.record.id}`)) {
-          return errorResponse(502, text);
-        }
+    const machine = machines.get(entry.target);
+    if (!machine)
+      return errorResponse(
+        404,
+        `the dashboard no longer lists ${entry.machine}`,
+      );
+    try {
+      await machine.run(["agent", "forget", entry.record.id]);
+    } catch (err) {
+      // Another dashboard forgot it already, and the watch missed that.
+      const text = errorMessage(err);
+      if (!text.endsWith(`no agent ${entry.record.id}`)) {
+        return errorResponse(502, text);
       }
     }
     closed.forget(id);
@@ -604,8 +552,8 @@ async function runnerLog(
   const entry = closed.find(id);
   if (!entry) return errorResponse(404, "no such closed agent");
   const machine = machines.get(entry.target);
-  if (!entry.record.runner || !machine)
-    return errorResponse(409, "only an agent of a runner has a log");
+  if (!entry.record.runner.run || !machine)
+    return errorResponse(409, "only an agent whose runner ran has a log");
   try {
     return Response.json({
       log: await machine.run(["agent", "log", entry.record.id]),
@@ -647,15 +595,16 @@ async function entriesJson(
       // A runner that wrote shutdown, or that died before the machine's
       // last boot (units.ts), closed for the restart.
       reason:
-        record.runner?.closed?.by === "shutdown"
+        record.runner.closed?.by === "shutdown"
           ? "closed by the restart"
-          : (record.runner?.closed?.reason ?? null),
+          : (record.runner.closed?.reason ?? null),
       machine: target?.label ?? e.machine,
       workspaceLabel: e.workspaceLabel,
       tabLabel: e.tabLabel,
       agent: record.harness ?? null,
       name: record.name ?? null,
-      title: record.title || null,
+      // A record has no title. S9.4 drops the field.
+      title: null,
       cwd: record.cwd ?? null,
       labels: e.labels,
       session: sessionJson(record.conversation),
@@ -669,17 +618,10 @@ async function entriesJson(
       outdated: e.outdated,
       lastActivity: iso(e.lastActivity),
       resume: gone ? null : resumeCommand(record),
-      resumable:
-        !gone &&
-        target !== undefined &&
-        machines.has(target.id) &&
-        (record.runner !== undefined ||
-          (HARNESSES as readonly string[]).includes(
-            record.conversation?.agent ?? "",
-          )),
+      resumable: !gone && target !== undefined && machines.has(target.id),
       // A record that the move from Herdr wrote never had a runner.
       log:
-        record.runner?.run && target && machines.has(target.id)
+        record.runner.run && target && machines.has(target.id)
           ? `/api/closed/${encodeURIComponent(e.id)}/log`
           : null,
       // The conversation routes read only on a machine the dashboard lists.
@@ -688,7 +630,7 @@ async function entriesJson(
           ? `/closed/${encodeURIComponent(e.id)}`
           : null,
       transcriptDeleted: gone,
-      cutOff: record.runner?.closed?.turn
+      cutOff: record.runner.closed?.turn
         ? { call: record.runner.closed.call }
         : null,
     };

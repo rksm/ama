@@ -293,7 +293,7 @@ esac
   const client = followMachine(target, store, list, { retryMs: 1_000 });
   await Bun.sleep(1_000);
   client.stop();
-  expect(list.runners("box")).toEqual([]);
+  expect(list.ofMachine("box")).toEqual([]);
   await rm(dir, { recursive: true });
 });
 
@@ -338,6 +338,8 @@ esac
   const client = followMachine(target, store, list, { retryMs: 1_000 });
   await Bun.sleep(600);
   client.stop();
-  expect(list.runners("box").map((e) => e.workspaceLabel)).toEqual(["renamed"]);
+  expect(list.ofMachine("box").map((e) => e.workspaceLabel)).toEqual([
+    "renamed",
+  ]);
   await rm(dir, { recursive: true });
 });

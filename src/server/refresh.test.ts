@@ -33,6 +33,7 @@ function agent(pane: string, patch: Partial<RecordView> = {}): RecordView {
       value: `session-${pane}`,
     },
     seq: 1,
+    runner: agentOf(record({})).runner,
     ...patch,
   };
 }
@@ -477,10 +478,8 @@ test("an agent without a transcript gets no summary", async () => {
   expect(store.agent("local", "w1:p1")?.summary).toBeNull();
 });
 
-test("the summary gets the first prompt and the agent's terminal title", async () => {
-  const { ai, refresher } = setup([
-    agent("w1:p1", { title: "GmbH seat move" }),
-  ]);
+test("the summary gets the first prompt", async () => {
+  const { ai, refresher } = setup([agent("w1:p1")]);
   ai.transcripts.set("w1:p1", {
     lastActivity: null,
     excerpt: "User:\nBook the photo test.",
@@ -495,7 +494,6 @@ test("the summary gets the first prompt and the agent's terminal title", async (
   });
   await settle(ai);
   expect(ai.inputs[0]?.firstPrompt).toBe("Move the GmbH seat to Berlin.");
-  expect(ai.inputs[0]?.agent.title).toBe("GmbH seat move");
   expect(ai.inputs[0]?.workspace).toBe("first");
 });
 

@@ -1,13 +1,13 @@
 // Keyboard check of the Recently closed page in headless Chrome. `just keys`
 // runs it with the other key checks.
 //
-// No agent has to close: the check writes the dashboard's closed.json before
-// the dashboard starts. It holds a Pi agent whose session file is a test
-// fixture, so the entry has a resume command and a conversation; an omp
-// agent without a session, which has neither; a fake agent, which Resume
-// starts again; and older omp agents, enough for a second page. The
-// dashboard follows the check's own session of fake agents
-// (test/fake-session.ts), which holds no agents.
+// No agent has to close: the check writes closed records into its own
+// session of fake agents (test/fake-session.ts), and the dashboard's
+// closed.json with their entries, before the dashboard starts. They are a
+// Pi agent whose session file is a test fixture, so the entry has a resume
+// command and a conversation; an agent without a conversation, which has
+// neither; a fake agent, which Resume starts again; and older agents,
+// enough for a second page. The session holds no open agents.
 
 import {
   afterAll,
@@ -19,8 +19,10 @@ import {
 } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import type { AgentRecord } from "../src/runner/record.ts";
 import type { ClosedEntry } from "../src/server/closed.ts";
-import type { RecordView } from "../src/server/records.ts";
+import { record } from "../src/server/fixtures/record.ts";
+import { agentOf } from "../src/server/records.ts";
 import type { StoredSummary } from "../src/server/state.ts";
 import type { ClosedAgentsJson } from "../src/view/closed.ts";
 import type { AgentsJson } from "../src/view/view.ts";
@@ -60,28 +62,44 @@ const PI_SESSION = join(
 );
 const NOW = Date.now();
 
-/** A closed omp agent, as closed.json holds it, that closed `minutes` ago. */
+/** The records of the closed agents, which the check writes into its session. */
+const RECORDS: AgentRecord[] = [];
+
+/**
+ * A closed agent that closed `minutes` ago, in a workspace "keys" whose file
+ * is gone: its record, and its entry as closed.json holds it.
+ */
 function entry(
   id: string,
   minutes: number,
-  record: Partial<RecordView> = {},
+  fields: Partial<AgentRecord> = {},
   summary: StoredSummary | null = null,
 ): ClosedEntry {
+  const closedAt = NOW - minutes * 60_000;
+  const closed = record({
+    id,
+    session: session.name,
+    name: id,
+    cwd: "/tmp",
+    workspace: { id: "keys", name: "keys", folder: "/tmp" },
+    activity: "closed",
+    closed: {
+      at: closedAt,
+      by: "request",
+      reason: "closed on request",
+      turn: false,
+      call: null,
+    },
+    ...fields,
+  });
+  RECORDS.push(closed);
   return {
     id,
-    closedAt: NOW - minutes * 60_000,
-    closedBy: "herdr",
+    closedAt,
+    closedBy: "dashboard",
     target: "local",
     machine: "local",
-    record: {
-      id: `w1:${id}`,
-      workspaceId: "w1",
-      harness: "omp",
-      status: "idle",
-      cwd: "/tmp",
-      seq: 1,
-      ...record,
-    },
+    record: agentOf(closed),
     workspaceLabel: "keys",
     labels: [],
     tabLabel: id,
@@ -103,11 +121,13 @@ const ENTRIES = [
     1,
     {
       harness: "pi",
+      profile: { name: "pi", command: "pi", args: [], env: {} },
       conversation: {
-        source: "herdr:pi",
+        source: "ama:pi",
         agent: "pi",
         kind: "path",
         value: PI_SESSION,
+        configDir: "",
       },
     },
     {
@@ -126,12 +146,12 @@ const ENTRIES = [
   ),
   entry("plain", 2),
   entry("fake", 3, {
-    harness: "fake",
     conversation: {
       source: "ama:fake",
       agent: "fake",
       kind: "id",
       value: "4c1f0e7a-5b2d-4e8a-9f3c-6d7e8f9a0b1c",
+      configDir: "",
     },
   }),
   ...Array.from({ length: 98 }, (_, i) => entry(`older-${i}`, 10 + i)),
@@ -157,6 +177,7 @@ beforeAll(async () => {
     `profiles:\n  pi: ${fakeConfigProfile()}\n  fake: ${fakeConfigProfile()}\n`,
   );
   mkdirSync(join(session.dir, "state"));
+  for (const closed of RECORDS) await session.closedRecord(closed);
   await Bun.write(
     join(session.dir, "state", "closed.json"),
     JSON.stringify(ENTRIES),
@@ -279,11 +300,8 @@ test("r says why it cannot summarize an entry without a transcript", async () =>
   expect(await text("#echo")).toBe("This agent has no transcript to summarize");
 });
 
-test("R resumes the agent in a new workspace of its old name and opens its conversation, or says why it cannot", async () => {
-  await press("n n");
-  await press("R");
-  expect(await text("#echo")).toBe("This agent has no resume command");
-  await press("n");
+test("R resumes the agent in a new workspace of its old name and opens its conversation", async () => {
+  await press("n n n");
   await press("R");
   // The session has no workspace "keys" yet, so Resume makes one.
   await waitFor(

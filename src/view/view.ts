@@ -654,7 +654,6 @@ function searchText({ agent, workspaceLabel, labels }: Row): string {
     record.id,
     record.name,
     record.harness,
-    record.title,
     record.cwd,
     summary?.work,
     summary?.next,
@@ -951,7 +950,8 @@ function agentJson(row: Row): AgentJson {
     context: row.agent.context,
     tasks: row.agent.tasks,
     unread: isUnread(row.agent),
-    title: record.title || null,
+    // A record has no title. S9.4 drops the field.
+    title: null,
     session: sessionJson(record.conversation),
     cwd: record.cwd ?? null,
     work: summary?.summary.work ?? null,

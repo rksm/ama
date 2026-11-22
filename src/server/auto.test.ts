@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { startAutoSummaries } from "./auto.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
-import type { AgentStatus, RecordView } from "./records.ts";
+import { record } from "./fixtures/record.ts";
+import { type AgentStatus, agentOf, type RecordView } from "./records.ts";
 import type { RefreshRequest } from "./refresh.ts";
 import { Store, type StoredSummary, summaryKey } from "./state.ts";
 
@@ -22,6 +23,7 @@ function agent(pane: string, status: AgentStatus, seq: number): RecordView {
     harness: "claude",
     status: status,
     seq: seq,
+    runner: agentOf(record({})).runner,
   };
 }
 

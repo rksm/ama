@@ -209,7 +209,7 @@ let local: {
  * own rewind once the transcript's entries alone drop the picked prompt.
  */
 function settleLocal(): void {
-  const kept = agentMessage?.agent?.record.runner?.rewind;
+  const kept = agentMessage?.agent?.record.runner.rewind;
   const prompt = [...entries.values()].find(
     (e) => e.kind === "prompt" && e.id === kept,
   );
@@ -1755,7 +1755,7 @@ function renderPanel(): void {
     status,
     agent?.question ?? null,
     agent?.record.harness,
-    agent?.record.runner?.queue ?? [],
+    agent?.record.runner.queue ?? [],
   );
   document.body.toggleAttribute("data-rewind", canRewind());
   if (status !== null && focusPanel) {
@@ -1821,7 +1821,7 @@ let streamedText: string | null = null;
 
 /** Whether the agent's harness runs a turn, also while a request waits. */
 const working = () =>
-  !gone && agentMessage?.agent?.record.runner?.activity === "working";
+  !gone && agentMessage?.agent?.record.runner.activity === "working";
 
 function renderStreamed(): void {
   const text =

@@ -4,8 +4,9 @@ import { expect, test } from "bun:test";
 import type { Entry } from "../conversation/entries.ts";
 import { type ClosedEntry, ClosedList } from "./closed.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
+import { record } from "./fixtures/record.ts";
 import type { Target } from "./machine.ts";
-import type { RecordView, Snapshot } from "./records.ts";
+import { agentOf, type RecordView, type Snapshot } from "./records.ts";
 import { Store } from "./state.ts";
 import { type OtherMessages, otherWords } from "./words.ts";
 
@@ -25,6 +26,7 @@ function agent(pane: string, session: string | null, cwd: string): RecordView {
       : undefined,
     cwd,
     seq: 1,
+    runner: agentOf(record({})).runner,
   };
 }
 

@@ -106,7 +106,7 @@ export class Cleaner {
       pane: view.record.id,
       key,
       request,
-      turns: view.record.runner?.turns ?? 0,
+      turns: view.record.runner.turns,
       session: view.record.conversation?.value ?? null,
       check: null,
       again: false,
@@ -186,7 +186,7 @@ export class Cleaner {
       return;
     }
     const turns = p.turns;
-    p.turns = view.record.runner?.turns ?? 0;
+    p.turns = view.record.runner.turns;
     // The watch looks twice a second, so it can miss a short turn's
     // working. The record counts the turns that ended instead.
     const ended = p.again || p.turns > turns;

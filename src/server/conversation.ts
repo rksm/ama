@@ -425,7 +425,7 @@ function liveStream(
       /** The runner's stream of the reply, while a turn runs. */
       let replies: { stop(): void } | null = null;
       const followReply = (view: AgentView) => {
-        const turn = view.record.runner?.activity === "working";
+        const turn = view.record.runner.activity === "working";
         if (turn && !replies && machine) {
           replies = machine.stream(pane, (reply) =>
             send({ type: "reply", reply }),

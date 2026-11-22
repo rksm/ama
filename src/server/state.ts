@@ -447,7 +447,7 @@ export class Store {
     agent: RecordView,
     reason: string | null,
   ): void {
-    const pid = agent.runner?.run?.pid;
+    const pid = agent.runner.run?.pid;
     if (pid === undefined) return;
     const key = summaryKey(targetId, agent);
     if (reason !== null) this.restarts.set(key, { reason, pid });
@@ -461,12 +461,12 @@ export class Store {
    */
   private restartOffer(key: string, record: RecordView): string | null {
     const offer = this.restarts.get(key);
-    if (offer && offer.pid === record.runner?.run?.pid) return offer.reason;
-    const proto = record.runner?.proto ?? PROTO;
+    if (offer && offer.pid === record.runner.run?.pid) return offer.reason;
+    const proto = record.runner.proto;
     if (proto < PROTO) {
       return `Its runner is older than the dashboard: protocol ${proto}, not ${PROTO}.`;
     }
-    const why = record.runner?.needsRestart;
+    const why = record.runner.needsRestart;
     return why ? `A code change needs a Restart: ${why}.` : null;
   }
 
@@ -746,7 +746,7 @@ export class Store {
     workspaceLabel: string,
   ): void {
     const runner = record.runner;
-    if (!runner?.closed || runner.parent !== null) return;
+    if (!runner.closed || runner.parent !== null) return;
     const target = this.entry(targetId);
     const view =
       target.agents.get(record.id) ?? this.agentView(targetId, record, 0, null);
@@ -772,9 +772,9 @@ export class Store {
    * The prompt search reads their prompts from their transcripts.
    */
   runnerAgents(targetId: string): RecordView[] {
-    const closed = this.closed?.runners(targetId).map((e) => e.record) ?? [];
+    const closed = this.closed?.ofMachine(targetId).map((e) => e.record) ?? [];
     return [...this.entry(targetId).polled, ...closed].filter(
-      (a) => a.runner?.parent === null,
+      (a) => a.runner.parent === null,
     );
   }
 
@@ -784,7 +784,7 @@ export class Store {
     target.polled = agents;
     const shown = this.settings.showSubAgents
       ? agents
-      : agents.filter((a) => (a.runner?.parent ?? null) === null);
+      : agents.filter((a) => a.runner.parent === null);
     const next = new Map<string, AgentView>();
     const upsert: AgentView[] = [];
     for (const [order, record] of shown.entries()) {
@@ -863,7 +863,7 @@ export class Store {
     const silence = this.silences.get(key);
     if (
       silence &&
-      !record.runner?.closed &&
+      !record.runner.closed &&
       !silenceHolds(silence, lastActivity, record)
     ) {
       this.silences.delete(key);
@@ -880,13 +880,7 @@ export class Store {
       aiLabels: (summary?.summary.labels ?? []).filter(
         (l) => !this.removedLabels.get(key)?.includes(l),
       ),
-      ...(record.runner
-        ? runnerUse(record, record.runner, this.models.get(key))
-        : {
-            question: null,
-            context: null,
-            model: this.models.get(key) ?? null,
-          }),
+      ...runnerUse(record, record.runner, this.models.get(key)),
       tasks: this.tasks.get(key) ?? null,
       cleanup: this.cleanups.get(key) ?? null,
       restart: this.restartOffer(key, record),
@@ -912,8 +906,8 @@ export class Store {
       workspace?.label,
     );
     // A worker that a meta agent started has its profile, and is none.
-    if ((record.runner?.parent ?? null) !== null) labels.push("worker");
-    else if (record.runner?.profile === "meta") labels.push("meta");
+    if (record.runner.parent !== null) labels.push("worker");
+    else if (record.runner.profile === "meta") labels.push("meta");
     return [...new Set(labels)].sort();
   }
 

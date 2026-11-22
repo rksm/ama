@@ -64,7 +64,7 @@ function session(agent: string, value: string, kind: "id" | "path" = "id") {
 let count = 0;
 function entry(
   patch: Partial<ClosedEntry> = {},
-  record: Partial<RecordView> = {},
+  fields: Partial<RecordView> = {},
 ): ClosedEntry {
   count++;
   return {
@@ -80,9 +80,9 @@ function entry(
       status: "idle",
       conversation: session("claude", "kept"),
       cwd: "/home/sample/projects/demo",
-      title: "Fix the build",
       seq: 3,
-      ...record,
+      runner: agentOf(record({})).runner,
+      ...fields,
     },
     workspaceLabel: "demo",
     tabLabel: "1",
@@ -102,8 +102,9 @@ test("an added entry gets a random ID and saves", () => {
   let saves = 0;
   const list = new ClosedList([], () => saves++);
   const { id: _, ...fresh } = entry();
+  const { id: __, ...other } = entry();
   list.add(fresh);
-  list.add(fresh);
+  list.add(other);
   const [first, second, ...rest] = list.saved();
   expect(rest).toEqual([]);
   expect(first).toMatchObject({ ...fresh, id: expect.any(String) });
@@ -173,14 +174,14 @@ test("a runner's agent has one entry: a later close replaces it, and it leaves w
   expect(list.saved()).toEqual([first as ClosedEntry]);
   add(NOW - 1_000);
   expect(list.saved().map((e) => e.closedAt)).toEqual([NOW - 1_000]);
-  expect(list.runners("local")).toHaveLength(1);
-  expect(list.runners("m1")).toEqual([]);
+  expect(list.ofMachine("local")).toHaveLength(1);
+  expect(list.ofMachine("m1")).toEqual([]);
 
-  // An agent of Herdr in the same pane stays. Its session holds another agent.
-  const old = entry({}, { id: "a1", conversation: session("x", "y") });
-  list.add(old);
+  // It leaves when its machine lists it open again, as after a resume.
+  list.reopened("m1", [agentOf(record({ id: "a1" }))]);
+  expect(list.saved()).toHaveLength(1);
   list.reopened("local", [agentOf(record({ id: "a1" }))]);
-  expect(list.saved()).toEqual([old]);
+  expect(list.saved()).toEqual([]);
 });
 
 test("the store records a runner's close with its view, or else with its saved state, and no sub-agent", () => {
@@ -273,7 +274,6 @@ test("the query filters by machine and by search text, newest first", () => {
   for (const search of [
     "port THE",
     "merge pr",
-    "fix the build",
     "blake",
     "DEMO",
     "[review]",
@@ -421,27 +421,13 @@ test("closed.json loads like the summaries file", async () => {
       [],
     ]);
 
-    // An entry from before the rename names the agent under Herdr's names.
-    const runner = agentOf(
-      record({ id: "w1:p9", parent: null, name: "porter" }),
-    ).runner;
-    const { record: view, ...rest } = entry({}, { name: "porter", runner });
-    const herdr = {
-      pane_id: view.id,
-      workspace_id: view.workspaceId,
-      agent: view.harness,
-      name: view.name,
-      agent_status: view.status,
-      agent_session: view.conversation,
-      cwd: view.cwd,
-      terminal_title_stripped: view.title,
-      state_change_seq: view.seq,
-      runner: view.runner,
-    };
-    await writeFile(file, JSON.stringify([{ ...rest, herdr }]));
-    const [loaded] = await loadClosed(file);
-    expect(loaded).toEqual({ ...rest, record: view });
-    expect(loaded?.record.runner?.profile).toBe("fake");
+    // An entry without the record's fields is none.
+    const { record: view, ...rest } = entry();
+    await writeFile(
+      file,
+      JSON.stringify([{ ...rest, record: { ...view, runner: undefined } }]),
+    );
+    expect(await loadClosed(file)).toEqual([]);
 
     // A file that does not parse, or is no list, is moved aside.
     for (const text of ['[{"id": "half', '{"entries": []}']) {
@@ -628,7 +614,10 @@ function setup(
   client = {} as RefreshClient,
   // A machine that no test drives still has a client, as each does in a dashboard.
   machines = new Map<string, MachineClient>(
-    targets.map((t) => [t.id, {} as MachineClient]),
+    targets.map((t) => [
+      t.id,
+      { run: async () => "" } as unknown as MachineClient,
+    ]),
   ),
 ) {
   const closed = new ClosedList(entries);
@@ -720,7 +709,7 @@ test("GET /api/closed lists the entries with their actions", async () => {
     tabLabel: "1",
     agent: "claude",
     name: "porter",
-    title: "Fix the build",
+    title: null,
     cwd: "/home/sample/projects/demo",
     labels: ["herdr"],
     session: { agent: "claude", kind: "id", value: "kept" },
@@ -995,99 +984,6 @@ test("a runner's agent that closed in a turn names the turn and the call that ra
     ),
   );
   expect(cutOffs).toEqual([{ call }, { call: null }, null]);
-});
-
-test("an agent from before the cutover resumes as a new runner agent on its conversation, in the workspace of its name", async () => {
-  const folder = await mkdtemp(join(tmpdir(), "herdr-dashboard-test-"));
-  const old = entry({ labels: ["mine"] }, { cwd: folder });
-  const runs: { args: string[]; stdin: unknown }[] = [];
-  const client: MachineClient = {
-    call: async () => ({ ok: true }),
-    async run(args, stdin) {
-      runs.push({ args, stdin });
-      if (args[1] === "list") {
-        return JSON.stringify({
-          workspaces: [
-            { id: "w9", name: "other", folder, order: 0 },
-            { id: "w7", name: "demo", folder, order: 1 },
-          ],
-        });
-      }
-      throw new Error(
-        "Cannot change this thread's model provider from `openai` to `cli_proxy_api` on resume.",
-      );
-    },
-    stream: () => ({ stop() {} }),
-    stop() {},
-  };
-  const { post } = setup(
-    [old],
-    [machine, remote],
-    {} as RefreshClient,
-    new Map([["local", client]]),
-  );
-  // The start fails here, as Codex refuses an old thread, which says why.
-  const [status, text] = await error(
-    await post(`/api/closed/${old.id}/resume`),
-  );
-  expect(status).toBe(502);
-  expect(text).toStartWith("This profile cannot continue the Codex thread");
-  const start = runs.find((r) => r.args[1] === "start");
-  expect(start?.args).toEqual(["agent", "start", "--json"]);
-  const options = JSON.parse(String(start?.stdin));
-  expect(options).toMatchObject({
-    profile: { harness: "claude", name: "claude", command: "claude" },
-    folder,
-    workspace: "w7",
-    name: "1",
-    continue: "kept",
-    model: "claude-opus-5-5",
-    effort: "high",
-    "permission-mode": DEFAULT_CONFIG.profiles.claude?.permissionMode,
-  });
-  // The ID comes from the agent's name, with random characters after it.
-  expect(options.id).toMatch(/^1-[2-9a-hjkmnp-z]{5}$/);
-  await rm(folder, { recursive: true });
-});
-
-test("an agent from before the cutover keeps its labels when the watch lists it before the start answers", async () => {
-  const folder = await mkdtemp(join(tmpdir(), "herdr-dashboard-test-"));
-  const old = entry({ labels: ["mine"] }, { cwd: folder });
-  let store: Store | undefined;
-  let id = "";
-  const client: MachineClient = {
-    call: async () => ({ ok: true }),
-    async run(args, stdin) {
-      if (args[1] === "list") {
-        return JSON.stringify({
-          workspaces: [{ id: "w7", name: "demo", folder, order: 1 }],
-        });
-      }
-      id = JSON.parse(String(stdin)).id;
-      const started = record({
-        id,
-        workspace: { id: "w7", name: "demo", folder },
-      });
-      // A quiet machine brings no later snapshot.
-      store?.applySnapshot("local", {
-        workspaces: [{ id: "w7", label: "demo", number: 1 }],
-        agents: [agentOf(started)],
-      });
-      return JSON.stringify(started);
-    },
-    stream: () => ({ stop() {} }),
-    stop() {},
-  };
-  const set = setup(
-    [old],
-    [machine],
-    {} as RefreshClient,
-    new Map([["local", client]]),
-  );
-  store = set.store;
-  expect((await set.post(`/api/closed/${old.id}/resume`)).status).toBe(200);
-  expect(store.agent("local", id)?.labels).toEqual(["mine"]);
-  await rm(folder, { recursive: true });
 });
 
 test("refresh summarizes a closed agent from its transcript and saves the summary in its entry", async () => {

@@ -24,7 +24,6 @@ export async function restartAgent(
   agent: AgentView,
 ): Promise<void> {
   const pane = agent.record.id;
-  if (!agent.record.runner) return echo("Only an agent of a runner restarts");
   const key = `${machine}/${pane}`;
   if (restarting.has(key)) return echo("The restart runs already");
   restarting.add(key);
@@ -62,10 +61,6 @@ export async function resumeAfterRestart(): Promise<void> {
 
 /** Asks for the agent's new name in the palette, and sends it. */
 export function renameAgent(machine: string, agent: AgentView): void {
-  if (!agent.record.runner) {
-    echo("Only an agent of a runner renames");
-    return;
-  }
   const now = agent.record.name ?? agent.record.id;
   askName(`Rename the agent (now ${now})`, "Rename the agent to", (name) =>
     send(agentUrl(machine, agent.record.id, "rename"), { name }, "Rename"),
@@ -77,7 +72,6 @@ export async function moveAgent(
   machine: string,
   agent: AgentView,
 ): Promise<void> {
-  if (!agent.record.runner) return echo("Only an agent of a runner moves");
   const { id: pane, workspaceId: current } = agent.record;
   let workspaces: { id: string; name: string }[];
   try {
@@ -113,9 +107,6 @@ export async function switchMode(
   machine: string,
   agent: AgentView,
 ): Promise<void> {
-  if (!agent.record.runner) {
-    return echo("Only an agent of a runner switches its permission mode");
-  }
   const pane = agent.record.id;
   let modes: { current: string | null; modes: string[]; asksNothing: string };
   try {

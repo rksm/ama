@@ -17,6 +17,7 @@ function agent(paneId: string, patch: Partial<RecordView> = {}): RecordView {
     harness: "claude",
     status: "idle",
     seq: 1,
+    runner: agentOf(record({})).runner,
     ...patch,
   };
 }

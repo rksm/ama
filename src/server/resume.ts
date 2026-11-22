@@ -1,34 +1,21 @@
-// Resume and Restart of a runner's agent, and the Resume of a closed agent
-// from before the cutover, through the machine client (machine.ts), in
-// place of the Herdr calls of resumeClosed in closed.ts. RUNTIME.org,
-// "Closed agents, Resume, Restart, and a reboot", is the design.
+// Resume and Restart of an agent through the machine client (machine.ts).
+// RUNTIME.org, "Closed agents, Resume, Restart, and a reboot", is the design.
 //
-// A runner's agent comes back under its ID, so its labels, its summary, and
-// its workspace hang on it as before. Its runner counts its resume as a
-// status change, which would end a silence, so the silence moves to the
-// resumed record's count. Resume and Restart send the profile as
-// config.yaml has it now, unless config.yaml no longer names it.
-//
-// A closed agent from before the cutover has no folder on the machine. Its
-// Resume starts a new agent on its conversation, with the default profile
-// of its harness, in the first workspace of its old name, or in a new one.
+// An agent comes back under its ID, so its labels, its summary, and its
+// workspace hang on it as before. Its runner counts its resume as a status
+// change, which would end a silence, so the silence moves to the resumed
+// record's count. Resume and Restart send the profile as config.yaml has it
+// now, unless config.yaml no longer names it.
 //
 // A fork starts a new agent on a copy of an open agent's conversation, in
 // the agent's workspace, with its profile, model, and effort.
 
-import { basename } from "node:path";
-import { type AgentRecord, HARNESSES } from "../runner/record.ts";
-import { errorMessage } from "../shared/errors.ts";
-import { agentId, randomId } from "../shared/ids.ts";
-import { findFolder } from "./actions.ts";
+import type { AgentRecord } from "../runner/record.ts";
 import { errorResponse } from "./checks.ts";
-import type { ClosedEntry } from "./closed.ts";
-import type { ConversationReader } from "./conversation.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import type { RecordView } from "./records.ts";
 import { currentProfile, failedStart, runnerProfile } from "./start.ts";
 import { type Store, summaryKey } from "./state.ts";
-import { machineWorkspaces } from "./workspaces.ts";
 
 /** How long a resume waits for the watch to list the agent. */
 const LISTED_WAIT_MS = 10_000;
@@ -49,7 +36,7 @@ export async function reopenRunner(
   const id = agent.id;
   const key = summaryKey(target.id, agent);
   const silence = store.silenceOf(key);
-  const name = agent.runner?.profile ?? "";
+  const name = agent.runner.profile;
   // Without one, the record's own profile stays.
   const current = currentProfile(agent, store.getConfig().profiles);
   let record: AgentRecord;
@@ -67,78 +54,6 @@ export async function reopenRunner(
     save();
   }
   return started(store, target, record.workspace.id, id);
-}
-
-/**
- * Starts a new agent on the conversation of a closed agent from before the
- * cutover, with the default profile of its harness and the model and effort
- * that its transcript names last. Its labels go with it.
- */
-export async function continueClosed(
-  entry: ClosedEntry,
-  target: Target,
-  machine: MachineClient,
-  store: Store,
-  reader: Pick<ConversationReader, "readModel">,
-): Promise<Response> {
-  const { record } = entry;
-  const session = record.conversation;
-  const { profiles } = store.getConfig();
-  if (
-    !session ||
-    !record.cwd ||
-    !(HARNESSES as readonly string[]).includes(session.agent)
-  ) {
-    return errorResponse(409, "the dashboard cannot resume this agent");
-  }
-  const harness = session.agent;
-  const profile = profiles[harness];
-  if (profile?.harness !== harness) {
-    return errorResponse(
-      409,
-      `config.yaml's profile ${harness} runs ${profile?.harness}, not ${harness}`,
-    );
-  }
-  let cwd: string | null;
-  try {
-    cwd = await findFolder(target, record.cwd);
-  } catch (err) {
-    return errorResponse(502, errorMessage(err));
-  }
-  if (cwd === null) {
-    return errorResponse(409, `${target.label} has no folder ${record.cwd}`);
-  }
-  const id = agentId(entry.tabLabel ?? "");
-  try {
-    const workspace = await workspaceNamed(
-      machine,
-      entry.workspaceLabel ?? basename(cwd),
-      cwd,
-    );
-    // config.yaml's agent-models are for new agents only, as for Resume in Herdr.
-    const { model, effort } = await reader.readModel(record, target.ssh);
-    // Before the start: the watch can list the agent before it answers.
-    if (entry.labels.length) store.labelStarted(target.id, id, entry.labels);
-    await machine.run(
-      ["agent", "start", "--json"],
-      JSON.stringify({
-        id,
-        profile: runnerProfile(harness, profile),
-        folder: cwd,
-        workspace,
-        name: entry.tabLabel,
-        continue: session.value,
-        ...(model && { model }),
-        ...(effort && { effort }),
-        ...(profile.permissionMode && {
-          "permission-mode": profile.permissionMode,
-        }),
-      }),
-    );
-    return started(store, target, workspace, id);
-  } catch (err) {
-    return failedStart(machine, id, err);
-  }
 }
 
 /**
@@ -162,7 +77,7 @@ export async function forkRunner(
   if (!conversation || !agent.cwd) {
     return errorResponse(409, "the agent names no conversation to fork yet");
   }
-  const profileName = agent.runner?.profile ?? "";
+  const profileName = agent.runner.profile;
   const profile = currentProfile(agent, store.getConfig().profiles);
   if (!profile) {
     return errorResponse(
@@ -170,7 +85,7 @@ export async function forkRunner(
       `config.yaml no longer names the profile ${profileName} for ${agent.harness}`,
     );
   }
-  const { model, effort } = agent.runner ?? {};
+  const { model, effort } = agent.runner;
   try {
     await machine.run(
       ["agent", "start", "--json"],
@@ -192,22 +107,6 @@ export async function forkRunner(
     return failedStart(machine, id, err);
   }
   return started(store, target, agent.workspaceId, id);
-}
-
-/** The ID of the machine's first workspace of the name, or of a new one at the end. */
-async function workspaceNamed(
-  machine: MachineClient,
-  name: string,
-  folder: string,
-): Promise<string> {
-  const found = (await machineWorkspaces(machine)).find((w) => w.name === name);
-  if (found) return found.id;
-  const id = randomId();
-  await machine.run(
-    ["workspace", "create", "--json"],
-    JSON.stringify({ id, name, folder }),
-  );
-  return id;
 }
 
 /**

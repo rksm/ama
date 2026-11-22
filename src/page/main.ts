@@ -403,10 +403,7 @@ function rowHtml(row: Row, group: string): string {
     stale ? "stale" : "",
     row.target.status === "offline" ? "offline" : "",
   ].join(" ");
-  // Without a summary, the terminal title is the best hint: Claude sets it to the session's topic.
-  const work = summary
-    ? fmt(summary.work)
-    : `<span class="muted">${esc(record.title || "—")}</span>`;
+  const work = summary ? fmt(summary.work) : `<span class="muted">—</span>`;
   const note = stored
     ? noteHtml(
         stored.summary.next,
@@ -421,12 +418,12 @@ function rowHtml(row: Row, group: string): string {
     ? `<div>${"kind" in question && question.kind === "plan" ? "Asks to approve its plan." : fmt(asks(question))}</div>`
     : "";
   // A runner's newest note, such as a request that it declined.
-  const told = record.runner?.notes.at(-1);
+  const told = record.runner.notes.at(-1);
   const runnerNote = told
     ? `<div class="meta">Note, ${esc(age(told.at, Date.now()))}: ${esc(told.text)}</div>`
     : "";
   // A runner's agent whose permission mode may stop it for a permission.
-  const mode = record.runner?.asks
+  const mode = record.runner.asks
     ? (record.runner.permissionMode ?? "default")
     : null;
   const modeTag = mode
@@ -461,7 +458,7 @@ function rowHtml(row: Row, group: string): string {
     : record.harness
       ? esc(record.harness)
       : "";
-  const model = [record.runner?.model, record.runner?.effort]
+  const model = [record.runner.model, record.runner.effort]
     .filter(Boolean)
     .join(" ");
   // A path breaks only after a slash.
@@ -1636,7 +1633,7 @@ function updatePanel(): void {
     agent?.record.status ?? null,
     agent?.question ?? null,
     agent?.record.harness,
-    agent?.record.runner?.queue ?? [],
+    agent?.record.runner.queue ?? [],
   );
 }
 
@@ -2314,7 +2311,7 @@ function jump(): void {
       ];
       return {
         key: agentKey(row),
-        label: summary?.summary.work || record.title || record.id,
+        label: summary?.summary.work || record.name || record.id,
         detail: where.filter(Boolean).join(" · "),
         group: group.key,
       };

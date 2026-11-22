@@ -3,8 +3,8 @@
 // No page scrolls sideways, at any width, with any content. The check gives
 // one fake agent (test/fake-session.ts) long values: its name, workspace,
 // labels, and folder, and through a Claude transcript that the check writes,
-// a long model name and a full context. A closed agent in closed.json gets
-// long values too. It loads each page, and the conversation page in the
+// a long model name and a full context. A closed agent, its record in the
+// session and its entry in closed.json, gets long values too. It loads each page, and the conversation page in the
 // overview's side panel, at widths from 360 to 1920 px, and asserts that the
 // page is no wider than its window. It stops only its own units.
 
@@ -12,6 +12,8 @@ import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { ClosedEntry } from "../src/server/closed.ts";
+import { record as recordOf } from "../src/server/fixtures/record.ts";
+import { agentOf } from "../src/server/records.ts";
 import { summaryKey } from "../src/server/state.ts";
 import {
   cdp,
@@ -70,21 +72,30 @@ const TRANSCRIPT = [
   }),
 ].join("");
 
-/** A closed agent with long values, as closed.json holds it. */
+/** A closed agent with long values: its record, and its entry as closed.json holds it. */
+const CLOSED_AT = Date.now() - 60_000;
+const CLOSED_RECORD = recordOf({
+  id: "long-closed",
+  session: session.name,
+  name: NAME,
+  cwd: FOLDER,
+  workspace: { id: "gone", name: WORKSPACE, folder: FOLDER },
+  activity: "closed",
+  closed: {
+    at: CLOSED_AT,
+    by: "request",
+    reason: "closed on request",
+    turn: false,
+    call: null,
+  },
+});
 const CLOSED: ClosedEntry = {
   id: "long-closed",
-  closedAt: Date.now() - 60_000,
-  closedBy: "herdr",
+  closedAt: CLOSED_AT,
+  closedBy: "dashboard",
   target: "local",
   machine: "local",
-  record: {
-    id: "w1:long-closed",
-    workspaceId: "w1",
-    harness: "omp",
-    status: "idle",
-    cwd: FOLDER,
-    seq: 1,
-  },
+  record: agentOf(CLOSED_RECORD),
   workspaceLabel: WORKSPACE,
   labels: LABELS,
   tabLabel: NAME,
@@ -111,6 +122,7 @@ beforeAll(async () => {
     continue: sessionId,
     transcript: { agent: "claude", configDir: CLAUDE_DIR },
   });
+  await session.closedRecord(CLOSED_RECORD);
   await Bun.write(
     join(session.dir, "state", "closed.json"),
     JSON.stringify([CLOSED]),

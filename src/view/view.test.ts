@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import type { AgentSummary } from "../ai/summary.ts";
 import type { TaskStatus } from "../conversation/tasks.ts";
-import type { RecordView } from "../server/records.ts";
+import { record } from "../server/fixtures/record.ts";
+import { agentOf, type RecordView } from "../server/records.ts";
 import type { AgentView, State, TargetView } from "../server/state.ts";
 import {
   buildView,
@@ -39,6 +40,7 @@ function agent(
       harness: "claude",
       status: "idle",
       seq: 1,
+      runner: agentOf(record({})).runner,
       ...patch,
     },
     order: 0,

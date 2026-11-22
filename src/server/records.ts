@@ -47,10 +47,9 @@ export interface RecordView {
   status: AgentStatus;
   conversation?: ConversationRef;
   cwd?: string;
-  title?: string;
   seq: number;
-  /** The record's own fields. A closed agent from before the cutover has none. */
-  runner?: RunnerFields;
+  /** The record's own fields. */
+  runner: RunnerFields;
 }
 
 export interface SnapshotWorkspace {
@@ -65,7 +64,7 @@ export interface Snapshot {
   agents: RecordView[];
 }
 
-/** The fields of a runner's record that Herdr's agent has no name for. */
+/** The record's own fields, which the view keeps apart from its names. */
 export interface RunnerFields {
   /**
    * What the harness does. Unlike the status, it says whether a turn runs
@@ -148,7 +147,7 @@ export function followMachine(
     const since = String(Date.now() - KEEP_MS);
     // An entry that a close or a resume replaces or drops meanwhile is
     // newer than the listing, so only these can go.
-    const known = closed.runners(target.id);
+    const known = closed.ofMachine(target.id);
     const gone = new Set<string>();
     listings.add(gone);
     let output: string;
@@ -223,7 +222,7 @@ export function followMachine(
           if (unreadable.delete(event.id)) showProblems();
           records.delete(event.id);
           for (const gone of listings) gone.add(event.id);
-          for (const entry of closed.runners(target.id)) {
+          for (const entry of closed.ofMachine(target.id)) {
             if (entry.record.id === event.id) closed.forget(entry.id);
           }
           return apply();

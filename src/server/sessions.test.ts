@@ -9,8 +9,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { record } from "./fixtures/record.ts";
 import type { Target } from "./machine.ts";
-import type { RecordView } from "./records.ts";
+import { agentOf, type RecordView } from "./records.ts";
 import {
   answerSessions,
   claudeProject,
@@ -186,19 +187,20 @@ function setup(
     { id: B, title: null, prompt: "Newer work", updatedAt: 2 },
   ],
 ) {
-  const record: RecordView[] = agents.map((patch, i) => ({
+  const records: RecordView[] = agents.map((patch, i) => ({
     id: `w1:p${i + 1}`,
     workspaceId: "w1",
     harness: "claude",
     status: "idle",
     seq: 1,
     cwd: "/work/app",
+    runner: agentOf(record({})).runner,
     ...patch,
   })) as RecordView[];
   const store = new Store(7, [local]);
   store.applySnapshot("local", {
     workspaces: [{ id: "w1", label: "alpha", number: 1 }],
-    agents: record,
+    agents: records,
   });
   const listed: string[] = [];
   const list: SessionLister = async (program, target, cwd) => {

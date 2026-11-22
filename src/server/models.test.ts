@@ -14,7 +14,7 @@ const local: Target = { id: "local", label: "storm", ssh: null };
 function setup(agents: Partial<RecordView>[]) {
   const store = new Store(7, [local]);
   // Without a session, the transcript's model is unknown, and no read runs.
-  const record = agents.map(
+  const records = agents.map(
     (patch, i): RecordView => ({
       id: `w1:p${i + 1}`,
       workspaceId: "w1",
@@ -22,12 +22,13 @@ function setup(agents: Partial<RecordView>[]) {
       status: "idle",
       seq: 1,
       cwd: "/home/sample/project",
+      runner: agentOf(record({})).runner,
       ...patch,
     }),
   );
   store.applySnapshot("local", {
     workspaces: [{ id: "w1", label: "alpha", number: 1 }],
-    agents: record,
+    agents: records,
   });
   const models: ModelChoice[] = [
     {
