@@ -583,7 +583,7 @@ function groupHtml(
     buttons = `${progress ? `<span class="segment">${progress}</span>` : ""}<button type="button" class="segment" title="Start an agent in a new tab of this workspace" data-act="new-agent" ${ids}>+ agent</button><button type="button" class="segment" title="Silence this workspace's agents until they do something" data-act="silence-workspace" ${ids}>silence</button>`;
     const line = shown?.line?.line;
     if (line && !open)
-      inline = `<span class="ws-line clip" title="${esc(line)}">${fmt(line)}</span>`;
+      inline = `<span class="segment ws-segment"><span class="ws-line clip" title="${esc(line)}">${fmt(line)}</span></span>`;
     below = `${line && open ? `<div class="ws-line">${fmt(line)}</div>` : ""}${shown?.error ? `<div class="error">Refresh failed: ${esc(shown.error)}</div>` : ""}`;
   }
   return `<tr class="group${open ? "" : " folded"}" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="${columnCount()}"><div class="mode-line heading head">${toggle}<span class="segment counts">${counts.join("")}</span>${labels}${inline}<span class="spacer"></span>${last}${buttons}</div>${below}</td></tr>`;

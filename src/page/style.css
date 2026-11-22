@@ -1871,10 +1871,21 @@ button.more[aria-expanded="true"] {
 }
 /* A folded workspace's AI line sits in its heading, on one line, and ends in
    "…" where the room runs out. Its title holds the whole line. */
-.heading .ws-line {
-  flex: 0 1 auto;
+/* A folded workspace's heading never wraps: its AI line is a segment of its
+   own that takes the free room and shrinks first, ending in "…". */
+tr.group.folded .mode-line.heading {
+  flex-wrap: nowrap;
+}
+.heading .ws-segment {
+  flex: 1 1 0;
+  min-width: 0;
+  /* Its text must not widen the table's column: it fills only the room left. */
+  contain: inline-size;
+}
+/* tr.group, to win over the padding of the AI line under an open heading. */
+tr.group .heading .ws-line {
   margin: 0;
-  padding: 0 2ch;
+  padding: 0;
   white-space: nowrap;
   font-size: 14px;
 }
