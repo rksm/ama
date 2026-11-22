@@ -27,7 +27,9 @@ The steps of one phase run in order unless a step's "Needs" says otherwise. [[*S
 
 Since 2026-11-19 this is a project of its own, in =~/projects/ai/all-my-agents=. It began from the branch ~runtime~ of ~herdr-dashboard~, with that branch's whole history. The dashboard runs agents through runners only, and no route calls Herdr. Claude, Codex, and Pi each passed a live pass through the dashboard: =docs/runtime/live-pass.org=. The feature matrix is =docs/runtime/MATRIX.md=. Two reviews by fresh workers found bugs, and the fixes are in: =docs/runtime/review-runner.org= and =docs/runtime/review-server.org=.
 
-The project has its own names, service module, and deploy, and it is pushed to the private GitHub repo ~rksm/all-my-agents~. Since 2026-11-19 its dashboard runs on storm, on port 4781 and on the tailnet's port 8443, with no agents yet. agent-1 and tuxedo do not have it. ~herdr-dashboard~ runs on as before, on port 4780, and keeps getting features. [[*This project and herdr-dashboard]] says how its commits come over. [[*Phase 7: a project of its own]] has the steps that make this project stand alone, and the steps of the first deploy and of the move from Herdr.
+The project has its own names, service module, and deploy, and it is pushed to the private GitHub repo ~rksm/all-my-agents~. Its dashboard runs on storm, on port 4781 and on the tailnet's port 8443, and since the move of 2026-11-22 (S7.12) all of Robert's agents run in it, on storm and agent-1. agent-1 and tuxedo have the package since 2026-11-21. ~herdr-dashboard~ runs on port 4780 until Robert says that it goes (S7.12), and a feature of it comes over only by hand. [[*Phase 7: a project of its own]] has the steps that made this project stand alone, the first deploy, and the move from Herdr.
+
+Since Phase 9 (2026-11-22) the data model keeps only what a record says: an agent has a name and no tab, a state and a separate unread mark, and the API's names say so (F74). Herdr's closed agents are closed records on storm and agent-1. tuxedo's dashboard follows agent-1 too, so once tuxedo is online, its closed list gets the 16 converted agents of agent-1, without their summaries.
 
 The next change has a plan of its own, =LIVE.org=: the app takes changes to its code while it runs, and meta agents make them. By Robert's decision of 2026-11-19, the cherry-picks from ~herdr-dashboard~ ended, and the Herdr code went (S7.6), before that work.
 
@@ -808,7 +810,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 
 This project began from the branch ~runtime~ of ~herdr-dashboard~, at that branch's commit 36439c4, with its whole history. ~herdr-dashboard~ stays Robert's dashboard for Herdr and keeps getting features. Until 2026-11-19, Robert took some of them over by cherry-pick. The last commit of ~herdr-dashboard~'s ~main~ that this project took or left out on purpose is fda2d8a. The cherry-picks ended then (=LIVE.org=, L0.1), so a later feature of ~herdr-dashboard~ gets ported by hand, into this project's own code.
 
-* Steps [69/79]
+* Steps [70/79]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -1525,7 +1527,7 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 - [ ] ~ama agent prune~ deletes the folders of agents that closed long ago, with their prompt files.
 - [ ] The dashboard runs it once a day per machine.
 
-** Phase 9: the Herdr leftovers [4/5]
+** Phase 9: the Herdr leftovers [5/5]
 
 The dashboard took over Herdr's data model and put the runners' records into it. Since the move of 2026-11-22 (S7.12), no agent comes from Herdr, so the model keeps only what a record says. Robert decided this on 2026-11-22, and an agent that he named oversees the steps. They run in order. S9.5 can run at any time.
 
@@ -1539,24 +1541,24 @@ The dashboard took over Herdr's data model and put the runners' records into it.
 *** DONE S9.2 The old closed entries become closed records [4/4]
 - Needs: S9.1
 - Who: Claude (meta agent e1ff0222fd72), 2026-11-22
-- Result: 0f70b81, 20e318d, 5e63963, and the commit that removes the code. A rehearsal on copies came first, and the supervisor checked it. The real run on 2026-11-22 stopped the service for 12 s. Of =closed.json='s 307 entries, 15 were of runner agents and 292 from before the move. 288 became closed records: 272 on storm, and 16 on agent-1, copied there with tar over SSH, which overwrites no file. 267 closed on request and 21 in Herdr. 84 got their terminal title as their name, since Herdr's tab had only a number and the title named more than the program or the folder. The 4 without a conversation went. No record held one of their conversations, and no two entries shared one. Each entry kept its closed time, last activity, summary, status, and labels, and =summaries.json= got 270 summaries, 111 label sets, and 1 status set by hand under the new keys. 245 records name an existing workspace of their old name, and 43 a new ID without a file, under 23 names. ~ama agent closed~ listed every new record on both machines before the service started. After the connect, the 15 entries of runner agents were unchanged, and the 288 differed only in the name, the reason, and the title, which records do not have. 69 agents stayed open, with the same units. The backup is =~/.local/state/all-my-agents/backup-2026-11-22-s92/=. tuxedo's dashboard follows agent-1 too, so once tuxedo is online, its closed list gets the 16 agents of agent-1, without their summaries.
+- Result: 0f70b81, 2cd1f32 (the one-time conversion, deleted again), 20e318d, 5e63963, d5c459d, and 012f7d4. A rehearsal on copies came first, and the supervisor checked it. The real run on 2026-11-22 stopped the service for 12 s. Of =closed.json='s 307 entries, 15 were of runner agents and 292 from before the move. 288 became closed records: 272 on storm, and 16 on agent-1, copied there with tar over SSH, which overwrites no file. 267 closed on request and 21 in Herdr. 84 got their terminal title as their name, since Herdr's tab had only a number and the title named more than the program or the folder. The 4 without a conversation went. No record held one of their conversations, and no two entries shared one. Each entry kept its closed time, last activity, summary, status, and labels, and =summaries.json= got 270 summaries, 111 label sets, and 1 status set by hand under the new keys. 245 records name an existing workspace of their old name, and 43 a new ID without a file, under 23 names. ~ama agent closed~ listed every new record on both machines before the service started. After the connect, the 15 entries of runner agents were unchanged, and the 288 differed only in the name, the reason, and the title, which records do not have. 69 agents stayed open, with the same units. The backup is =~/.local/state/all-my-agents/backup-2026-11-22-s92/=. tuxedo's dashboard follows agent-1 too, so once tuxedo is online, its closed list gets the 16 agents of agent-1, without their summaries.
 - [X] A one-time conversion writes a closed record on its machine for each closed agent from before the move that has a conversation. The record keeps the closed time, the last activity, the name, the summary, the status, and the labels. A record that exists wins, and of several entries with one conversation the newest stays. A rehearsal on copies comes first, and the supervisor checks it.
 - [X] Resume of such an agent still finds the first workspace of its old name, or makes a new one. The conversion names the first workspace of the old name that the machine has, or a new ID without a file. Resume makes a workspace that is gone, under its ID and with its old name.
 - [X] The closed list, the store, and the view drop the branches for agents without a record, and a record's fields are required.
 - [X] =src/import-herdr/= and the conversion go.
 
-*** DOING S9.3 The status words [2/3]
+*** DONE S9.3 The status words [3/3]
 - Needs: S9.2
 - Who: Claude (meta agent e1ff0222fd72), 2026-11-22
-- Result: S9.2's last commits were d5c459d and 012f7d4. A record view's ~status~ is idle, working, or blocked, and ~unread~ is a field of its own. The page, the CLI, the cleanup, and the automatic summaries follow, and "Herdr state" is "the agent's state". A closed entry keeps no ~closedBy~: the page, the CLI, and the conversation page show the record's reason, and the JSON's ~closedBy~ comes from the record until S9.4 drops it. The summary, cleanup, and reply prompts give the state without Herdr's words and without the terminal title, which no record has. The default instructions of the summary and the reply, in the code and in =config.yaml=, still say that Robert runs his agents in Herdr, and the summary's still names the terminal title. The runner's logic bundles these defaults through =config.ts=, so their change reloads the logic of every agent. It waits for the supervisor's word.
+- Result: e1f1c4c, 32d068c, and c82ffdc. A record view's ~status~ is idle, working, or blocked, and ~unread~ is a field of its own. The page, the CLI, the cleanup, and the automatic summaries follow, and "Herdr state" is "the agent's state". A closed entry keeps no ~closedBy~: the page, the CLI, and the conversation page show the record's reason, and the JSON's ~closedBy~ comes from the record until S9.4 drops it. The summary, cleanup, and reply prompts give the state without Herdr's words and without the terminal title, which no record has. c82ffdc took Herdr and the terminal title out of the default instructions of the summary and the reply, in the code and in =config.yaml=, which Robert's own file does not replace. The runner's logic bundles these defaults through =config.ts=, so that apply gave all 67 runners on storm the new logic. Each kept its unit, its holder, and its harness process, no agent closed, and none was offered a Restart.
 - [X] Status and unread are apart: a record's status is idle, working, or blocked, and ~unread~ says whether Robert read its last turn.
 - [X] A closed entry says why the agent closed from its record, without ~closedBy~.
-- [ ] The AI prompts no longer name Herdr.
+- [X] The AI prompts no longer name Herdr.
 
 *** DONE S9.4 The names [3/3]
 - Needs: S9.3
 - Who: Claude (meta agent e1ff0222fd72), 2026-11-22
-- Result: The JSON of ~GET /api/agents~ names the agent's ID ~agentId~ and its state ~state~, and drops ~tabLabel~ and ~title~. ~GET /api/closed~ drops ~closedBy~, ~tabLabel~, and ~title~, and closed.json keeps no tab label. The close plan is ~{agent, session, agentId, name, work, workspaceLabel}~. The start, fork, and resume routes take ~name~ and answer ~agentId~, the live stream and the subagent list name the agent ~name~, and ~POST /api/refresh~ takes ~agent_id~. The CLI's tables lose the tab, which the name repeated, and its help names ~MACHINE:ID~. The sort ~herdr~ is ~workspace-order~: ~readSort~ in =src/view/view.ts= reads the old name for a link, the tab's query, and the saved view. The code's own variables still say pane in places: they are no part of the API. BRIEF.org's HTTP API follows, without the routes screen, keys, and focus, which went with Herdr.
+- Result: 923f065 and 06be1e8. The JSON of ~GET /api/agents~ names the agent's ID ~agentId~ and its state ~state~, and drops ~tabLabel~ and ~title~. ~GET /api/closed~ drops ~closedBy~, ~tabLabel~, and ~title~, and closed.json keeps no tab label. The close plan is ~{agent, session, agentId, name, work, workspaceLabel}~. The start, fork, and resume routes take ~name~ and answer ~agentId~, the live stream and the subagent list name the agent ~name~, and ~POST /api/refresh~ takes ~agent_id~. The CLI's tables lose the tab, which the name repeated, and its help names ~MACHINE:ID~. The sort ~herdr~ is ~workspace-order~: ~readSort~ in =src/view/view.ts= reads the old name for a link, the tab's query, and the saved view. The code's own variables still say pane in places: they are no part of the API. BRIEF.org's HTTP API follows, without the routes screen, keys, and focus, which went with Herdr.
 - [X] The HTTP API, the pages' JSON, and the CLI name the agent's ID and its name without "pane" and "tab", and F74 says so.
 - [X] The sort ~herdr~ gets a name of its own.
 - [X] A saved view with an old name, such as the sort ~herdr~, still loads.
@@ -1564,7 +1566,7 @@ The dashboard took over Herdr's data model and put the runners' records into it.
 *** DONE S9.5 A resume keeps an up-to-date summary [1/1]
 - Needs: S7.12
 - Who: Claude (meta agent e1ff0222fd72), 2026-11-22
-- Result: A Resume of a closed agent and a Restart of an open one put a summary that was up to date at the resumed record's status count, as they do with a silence (~carrySummary~ in =src/server/state.ts=). The "auto" switch checks again when its timer fires, so it skips such an agent. A summary that was outdated stays so. The resume after a reboot, ~ama agent resume-after-boot~, runs on the machine and still makes the summaries of the agents that it resumes outdated.
+- Result: b0855c4. A Resume of a closed agent and a Restart of an open one put a summary that was up to date at the resumed record's status count, as they do with a silence (~carrySummary~ in =src/server/state.ts=). The "auto" switch checks again when its timer fires, so it skips such an agent. A summary that was outdated stays so. The resume after a reboot, ~ama agent resume-after-boot~, runs on the machine and still makes the summaries of the agents that it resumes outdated.
 - [X] A resume carries over a summary that was up to date, as it carries over a silence, so the "auto" switch asks for no new summary.
 
 * Risks
@@ -1598,6 +1600,7 @@ The dashboard took over Herdr's data model and put the runners' records into it.
 
 * Log
 
+- [2026-11-22 Sun] :: Phase 9 is done. The data model keeps only what a record says: no tab, no Herdr status words, the API's new names, and Herdr's 288 closed agents as closed records on storm and agent-1. =src/import-herdr/= is gone.
 - [2026-11-22 Sun] :: Robert decided that the data model drops what only Herdr needed (Phase 9).
 - [2026-11-22 Sun] :: The import ran on storm and agent-1 (S7.12), and then all 64 of Herdr's agents moved here: closed in Herdr, resumed from this dashboard, each with its last activity as before. The agents in sub-agent tabs stayed out, and tuxedo too, both by Robert's word.
 - [2026-11-21 Sat] :: S6.6 passed with tuxedo as the second machine. ~just deploy storm tuxedo agent-1~ brought cb07376 to all three, and the skills repo took what it still needed of its branch ~ama~ (S7.9).
