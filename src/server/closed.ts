@@ -677,8 +677,9 @@ async function entriesJson(
           (HARNESSES as readonly string[]).includes(
             record.conversation?.agent ?? "",
           )),
+      // A record that the move from Herdr wrote never had a runner.
       log:
-        record.runner && target && machines.has(target.id)
+        record.runner?.run && target && machines.has(target.id)
           ? `/api/closed/${encodeURIComponent(e.id)}/log`
           : null,
       // The conversation routes read only on a machine the dashboard lists.

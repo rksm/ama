@@ -152,6 +152,7 @@ const closedRunner = (
       id,
       name: `agent ${id}`,
       activity: "closed",
+      run: { pid: 7, version: "v", startedAt: at - 1_000, bootId: "b" },
       closed: { at, by, reason: `reason ${at}`, turn: false, call: null },
     }),
   );
