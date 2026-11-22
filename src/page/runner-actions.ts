@@ -7,6 +7,7 @@
 // reboot" and "The machine commands", is the design.
 
 import type { AgentView, WorkspaceView } from "../server/state.ts";
+import { errorMessage } from "../shared/errors.ts";
 import { agentUrl, post, postJson } from "./agent-panel.ts";
 import { echo } from "./keyboard.ts";
 import { openPalette } from "./palette.ts";
@@ -49,7 +50,7 @@ export async function resumeAfterRestart(): Promise<void> {
     ));
   } catch (err) {
     echo("");
-    return notice(`Resume failed: ${message(err)}`);
+    return notice(`Resume failed: ${errorMessage(err)}`);
   }
   const resumed = machines.reduce((n, m) => n + m.resumed.length, 0);
   echo(`Resumed ${resumed} ${resumed === 1 ? "agent" : "agents"}`);
@@ -85,7 +86,7 @@ export async function moveAgent(
     if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
     workspaces = reply.workspaces;
   } catch (err) {
-    return echo(`Listing the workspaces failed: ${message(err)}`);
+    return echo(`Listing the workspaces failed: ${errorMessage(err)}`);
   }
   const others = workspaces.filter((w) => w.id !== current);
   if (!others.length) return echo("The machine has no other workspace");
@@ -123,7 +124,7 @@ export async function switchMode(
     if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
     modes = reply;
   } catch (err) {
-    return echo(`Listing the permission modes failed: ${message(err)}`);
+    return echo(`Listing the permission modes failed: ${errorMessage(err)}`);
   }
   const { current, asksNothing } = modes;
   openPalette(
@@ -205,8 +206,4 @@ function workspaceUrl(machine: string, workspace: string, action: string) {
 function notice(text: string): void {
   const element = document.getElementById("notice");
   if (element) element.textContent = text;
-}
-
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }

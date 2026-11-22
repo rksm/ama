@@ -17,13 +17,14 @@
 // the agent's workspace, with its profile, model, and effort.
 
 import { basename } from "node:path";
-import { newId } from "../runner/paths.ts";
 import { type AgentRecord, HARNESSES } from "../runner/record.ts";
+import { errorMessage } from "../shared/errors.ts";
+import { agentId, randomId } from "../shared/ids.ts";
 import { findFolder } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
 import type { ClosedEntry } from "./closed.ts";
 import type { ConversationReader } from "./conversation.ts";
-import { errorMessage, type MachineClient, type Target } from "./machine.ts";
+import type { MachineClient, Target } from "./machine.ts";
 import type { RecordView } from "./records.ts";
 import { currentProfile, failedStart, runnerProfile } from "./start.ts";
 import { type Store, summaryKey } from "./state.ts";
@@ -107,7 +108,7 @@ export async function continueClosed(
   if (cwd === null) {
     return errorResponse(409, `${target.label} has no folder ${record.cwd}`);
   }
-  const id = newId();
+  const id = agentId(entry.tabLabel ?? "");
   try {
     const workspace = await workspaceNamed(
       machine,
@@ -201,7 +202,7 @@ async function workspaceNamed(
 ): Promise<string> {
   const found = (await machineWorkspaces(machine)).find((w) => w.name === name);
   if (found) return found.id;
-  const id = newId();
+  const id = randomId();
   await machine.run(
     ["workspace", "create", "--json"],
     JSON.stringify({ id, name, folder }),

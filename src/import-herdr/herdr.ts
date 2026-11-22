@@ -5,7 +5,8 @@
 // bridge.
 
 import { hostname } from "node:os";
-import { errorMessage, sshPrefix, type Target } from "../server/machine.ts";
+import { sshPrefix, type Target } from "../server/machine.ts";
+import { errorMessage } from "../shared/errors.ts";
 
 /** An entry of the snapshot's `agents`: the fields that the import reads, under Herdr's names. */
 export interface HerdrAgent {

@@ -18,6 +18,7 @@ import {
   sessionPaths,
 } from "../runner/paths.ts";
 import type { PageStreams } from "../server/page-streams.ts";
+import { errorMessage } from "../shared/errors.ts";
 import { answerOf, type EvalAnswer } from "./answer.ts";
 import { LiveError, log, type Service } from "./apply.ts";
 
@@ -52,7 +53,7 @@ export async function evaluate(
   } catch (err) {
     answer = {
       ok: false,
-      error: err instanceof Error ? err.message : String(err),
+      error: errorMessage(err),
     };
   }
   // String: a page's answer has its shape checked, but not its result.

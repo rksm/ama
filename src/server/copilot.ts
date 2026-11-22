@@ -16,9 +16,9 @@
 
 import type { CompletionSettings } from "../page/completion.ts";
 import { MAX_BEFORE } from "../page/copilot.ts";
+import { errorMessage } from "../shared/errors.ts";
 import { errorResponse } from "./checks.ts";
 import { askLlama } from "./llama.ts";
-import { errorMessage } from "./machine.ts";
 import type { Store } from "./state.ts";
 
 /** What the page asks about: the document before and after the draft, the draft, and the cursor's place in it. */

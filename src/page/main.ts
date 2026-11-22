@@ -13,6 +13,7 @@ import type {
   TargetInfo,
   WorkspaceView,
 } from "../server/state.ts";
+import { agentId, randomId } from "../shared/ids.ts";
 import {
   ALL_STATUSES,
   age,
@@ -1363,16 +1364,14 @@ function showProfiles(
 let started: { key: string; until: number } | null = null;
 /**
  * Where the open Start dialog starts its agent: in a workspace, or in a new
- * workspace after `after`. The IDs of the agent and of a new workspace come
- * with the dialog, so a start that is sent twice starts one agent.
+ * workspace after `after`. A new workspace's ID comes with the dialog, and
+ * the agent's ID with its first send, from the tab's name, so a start that
+ * is sent twice starts one agent.
  */
 let starting:
-  | { machine: string; workspace: string; id: string }
-  | { machine: string; after: string | null; id: string; workspaceId: string }
+  | { machine: string; workspace: string; id?: string }
+  | { machine: string; after: string | null; id?: string; workspaceId: string }
   | null = null;
-
-/** A new ID for an agent or a workspace, as newId in src/runner/paths.ts makes it, which the page cannot import. */
-const newId = () => crypto.randomUUID().replaceAll("-", "").slice(0, 12);
 
 /**
  * Opens the Start dialog with empty names, no labels, and the given folder.
@@ -1388,9 +1387,7 @@ function askStart(
   folder: string,
 ): void {
   starting =
-    "workspace" in start
-      ? { ...start, id: newId() }
-      : { ...start, id: newId(), workspaceId: newId() };
+    "workspace" in start ? { ...start } : { ...start, workspaceId: randomId() };
   byId("start-title").textContent = title;
   byId("start-where").textContent = where;
   byId("start-workspace-field").hidden = "workspace" in start;
@@ -1446,6 +1443,7 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
   const agent = (e.submitter as HTMLButtonElement | null)?.value;
   const start = starting;
   if (!start || !agent || agent === "cancel") return;
+  start.id ??= agentId(tabField.value);
   const machine = encodeURIComponent(start.machine);
   const folder = folderField.value.trim();
   const labels = typedLabels();
@@ -1498,7 +1496,7 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
 async function startMetaAgent(): Promise<void> {
   echo("Starting a meta agent…");
   try {
-    const body = { id: newId(), workspaceId: newId() };
+    const body = { id: agentId("", { meta: true }), workspaceId: randomId() };
     const { pane } = await postJson<{ pane: string }>("/api/meta-agents", body);
     started = { key: `agent local/${pane}`, until: Date.now() + 60_000 };
     echo("Started a meta agent. Its conversation opens once its row shows.");

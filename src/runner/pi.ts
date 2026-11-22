@@ -9,6 +9,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { piMessageId } from "../conversation/pi.ts";
 import type { Answer } from "../conversation/question.ts";
+import { errorMessage } from "../shared/errors.ts";
 import type {
   Adapter,
   AdapterOptions,
@@ -258,7 +259,7 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
         });
       }
     } catch (err) {
-      log(`cannot read Pi's context: ${message(err)}`);
+      log(`cannot read Pi's context: ${errorMessage(err)}`);
     }
   }
 
@@ -332,7 +333,9 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
         const line = JSON.parse(text);
         if (line && typeof line === "object") onLine(line, at);
       } catch (err) {
-        log(`pi: cannot read the line ${text.slice(0, 200)}: ${message(err)}`);
+        log(
+          `pi: cannot read the line ${text.slice(0, 200)}: ${errorMessage(err)}`,
+        );
       }
     }
     exited = true;
@@ -370,7 +373,7 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
     await ended;
     const { code, signal } = await child.exited;
     throw new Error(
-      `pi did not start (exit code ${code}, signal ${signal}): ${message(err)}`,
+      `pi did not start (exit code ${code}, signal ${signal}): ${errorMessage(err)}`,
     );
   }
   if (!attach) {
@@ -518,8 +521,4 @@ function callTitle(line: Line): string {
         ? args.path
         : String(line.toolName);
   return title.slice(0, 200);
-}
-
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }

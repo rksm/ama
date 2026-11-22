@@ -4,6 +4,7 @@
 // the overview, and each change fetches the first page again. Keys drive it
 // as BRIEF.org's "Keyboard" says; the selected item is an entry.
 
+import { errorMessage } from "../shared/errors.ts";
 import {
   type ClosedAgentJson,
   type ClosedAgentsJson,
@@ -107,7 +108,7 @@ async function load(older: boolean): Promise<void> {
     if (res.ok) answer = reply;
     else error = reply.error ?? `HTTP ${res.status}`;
   } catch (err) {
-    error = err instanceof Error ? err.message : String(err);
+    error = errorMessage(err);
   }
   if (request !== requests) return;
   loading = false;
@@ -393,7 +394,7 @@ async function forget(button: HTMLButtonElement, id: string): Promise<void> {
       error = reply?.error ?? `HTTP ${res.status}`;
     }
   } catch (err) {
-    error = err instanceof Error ? err.message : String(err);
+    error = errorMessage(err);
   }
   if (error) {
     button.disabled = false;

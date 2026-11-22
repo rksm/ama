@@ -38,6 +38,7 @@ import type {
 import type { ModelsAnswer } from "../server/models.ts";
 import type { ModelChoice } from "../server/programs.ts";
 import type { AgentView, State } from "../server/state.ts";
+import { errorMessage } from "../shared/errors.ts";
 import { type ClosedAgentJson, cutOffText } from "../view/closed.ts";
 import {
   buildView,
@@ -413,9 +414,6 @@ async function getJson<T>(url: string): Promise<T> {
   return reply as T;
 }
 
-const errorText = (err: unknown) =>
-  err instanceof Error ? err.message : String(err);
-
 // ---------------------------------------------------------------------------
 // The header
 
@@ -695,7 +693,7 @@ async function loadOutput(id: string): Promise<void> {
     outputs.set(id, answer.output);
   } catch (err) {
     // Such as a task that left the view meanwhile.
-    outputs.set(id, `Could not read the output: ${errorText(err)}`);
+    outputs.set(id, `Could not read the output: ${errorMessage(err)}`);
   }
   // Task IDs hold only letters and digits.
   const pre = byId("tasks").querySelector<HTMLElement>(
@@ -1249,7 +1247,7 @@ async function loadLine(at: number, previous?: number): Promise<boolean> {
     render();
     return true;
   } catch (err) {
-    notice(`Could not load the whole entry: ${errorText(err)}`);
+    notice(`Could not load the whole entry: ${errorMessage(err)}`);
     return false;
   }
 }
@@ -1314,7 +1312,7 @@ async function loadOlder(): Promise<void> {
   } catch (err) {
     if (started !== epoch) return;
     loadingOlder = false;
-    olderError = errorText(err);
+    olderError = errorMessage(err);
     renderTop();
   }
 }
@@ -1587,7 +1585,7 @@ async function loadSubagents(): Promise<void> {
   try {
     list = await getJson<SubagentList>(agentUrl(machine, pane, "subagents"));
   } catch (err) {
-    error = errorText(err);
+    error = errorMessage(err);
   }
   if (load !== subagentLoads) return;
   // A failed load keeps the last list.
@@ -1796,7 +1794,7 @@ async function copyLong(text: string, what: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
   } catch (err) {
-    notice(`Could not copy the ${what}: ${errorText(err)}`);
+    notice(`Could not copy the ${what}: ${errorMessage(err)}`);
     return false;
   }
   echo(`Copied ${text.length.toLocaleString("en-US")} characters`);
@@ -1813,7 +1811,7 @@ async function viewBlock(): Promise<void> {
     });
     echo(`Opened ${file}`);
   } catch (err) {
-    notice(`Could not open the block: ${errorText(err)}`);
+    notice(`Could not open the block: ${errorMessage(err)}`);
   }
 }
 
@@ -2013,7 +2011,7 @@ async function saveEdit() {
     editor.busy = null;
     text.box.readOnly = false;
     echo("");
-    notice(`Edit failed: ${errorText(err)}`);
+    notice(`Edit failed: ${errorMessage(err)}`);
   }
 }
 
@@ -2037,7 +2035,7 @@ async function editInEditor(editor: NonNullable<typeof blockEditor>) {
     if (reply.text !== undefined) text.editor.setValue(reply.text);
     if (reply.error) notice(`Editing in $EDITOR failed: ${reply.error}`);
   } catch (err) {
-    notice(`Editing in $EDITOR failed: ${errorText(err)}`);
+    notice(`Editing in $EDITOR failed: ${errorMessage(err)}`);
   }
   editor.busy = null;
   text.box.readOnly = false;
@@ -2057,7 +2055,7 @@ async function copyValue(value: string, what: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(value);
   } catch (err) {
-    return notice(`Could not copy the ${what}: ${errorText(err)}`);
+    return notice(`Could not copy the ${what}: ${errorMessage(err)}`);
   }
   echo(`Copied ${value}`);
 }
@@ -2246,7 +2244,7 @@ async function pickLabels(): Promise<void> {
   try {
     state = await getJson<State>("/api/state");
   } catch (err) {
-    return notice(`Listing the labels failed: ${errorText(err)}`);
+    return notice(`Listing the labels failed: ${errorMessage(err)}`);
   }
   const { rows } = buildView(state, DEFAULT_FILTERS, Date.now());
   const target = findMachine(state.targets, machine);
@@ -2276,7 +2274,7 @@ async function pickModel(): Promise<void> {
   try {
     answer = await getJson<ModelsAnswer>(api("models"));
   } catch (err) {
-    return notice(`Listing the models failed: ${errorText(err)}`);
+    return notice(`Listing the models failed: ${errorMessage(err)}`);
   } finally {
     echo("");
   }
@@ -2333,7 +2331,7 @@ async function switchModel(
         : `Switched to ${model.id}${effort ? ` with ${effort}` : ""}`,
     );
   } catch (err) {
-    notice(`Switching the model failed: ${errorText(err)}`);
+    notice(`Switching the model failed: ${errorMessage(err)}`);
   }
 }
 
@@ -2570,7 +2568,7 @@ async function openConversationLinks(): Promise<void> {
     failed =
       err instanceof Error && err.name === "TimeoutError"
         ? `Checking the files took more than ${FILE_CHECK_MS / 1000} s`
-        : `Checking the files failed: ${errorText(err)}`;
+        : `Checking the files failed: ${errorMessage(err)}`;
   }
   openLinks(
     conversationLinks(),
@@ -2839,7 +2837,7 @@ async function openReadOnly(): Promise<void> {
     } catch (err) {
       // A 404 here can also mean that the closed agent was forgotten, or
       // that the agent went, meanwhile.
-      notice(`Could not read the transcript: ${errorText(err)}`, true);
+      notice(`Could not read the transcript: ${errorMessage(err)}`, true);
     }
   }
   receive({ type: "page", session: null, page });
@@ -2853,7 +2851,7 @@ async function loadClosedEntry(): Promise<boolean> {
     notice(
       err instanceof RequestError && err.status === 404
         ? "This agent is not in the list of recently closed agents. It was forgotten, or it closed more than 365 days ago."
-        : `Could not load the closed agent: ${errorText(err)}`,
+        : `Could not load the closed agent: ${errorMessage(err)}`,
       true,
     );
     return false;

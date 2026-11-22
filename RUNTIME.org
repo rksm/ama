@@ -694,7 +694,7 @@ A stand-in program for the tests. It speaks a few JSON lines: it takes a prompt,
 
 | Command | Does |
 |---------+------|
-| ~ama agent start~ | Writes the start parameters, starts the runner's unit, waits for the first state, and prints the record. The caller can name the agent's ID, so a start that is tried again finds the agent and starts no second one. Takes the profile, folder, name, workspace, parent, model, effort, permission mode, and a conversation to continue or to fork. |
+| ~ama agent start~ | Writes the start parameters, starts the runner's unit, waits for the first state, and prints the record. The caller can name the agent's ID, so a start that is tried again finds the agent and starts no second one. A new ID is the words of the agent's name, or two random words without a name, with five random characters after them, and ~ama-~ in front for a meta agent, as in ~ui-redesign-k7m2x~ (=src/shared/ids.ts=). Takes the profile, folder, name, workspace, parent, model, effort, permission mode, and a conversation to continue or to fork. |
 | ~ama agent watch~ | Prints a snapshot of the open agents and the workspaces, and then a line for each change. It ends when its input closes. With ~--once~ it prints the snapshot only, and ~ama agent list~ is that. |
 | ~ama agent call <id>~ | Sends one request from stdin to the runner and prints the answer. |
 | ~ama agent stream <id>~ | Prints the lines of the runner's ~stream~, until its input closes or the agent closes. After a reload of the logic, it connects again. |

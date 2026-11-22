@@ -6,9 +6,10 @@
 
 import type { ReplyInput, ReplyOptions } from "../ai/reply.ts";
 import { readTranscript } from "../ai/transcript.ts";
+import { errorMessage } from "../shared/errors.ts";
 import { findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
-import { errorMessage, type Target } from "./machine.ts";
+import type { Target } from "./machine.ts";
 import type { Store } from "./state.ts";
 
 /** Writes a reply. Tests pass a stand-in, so no harness runs. */

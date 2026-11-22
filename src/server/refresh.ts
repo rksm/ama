@@ -28,8 +28,9 @@ import {
   summarizeWorkspace,
 } from "../ai/summary.ts";
 import { readTranscript, type Transcript } from "../ai/transcript.ts";
+import { errorMessage } from "../shared/errors.ts";
 import { buildView, DEFAULT_FILTERS, type Filters } from "../view/view.ts";
-import { errorMessage, type Target } from "./machine.ts";
+import type { Target } from "./machine.ts";
 import type { RecordView } from "./records.ts";
 import {
   type AgentView,

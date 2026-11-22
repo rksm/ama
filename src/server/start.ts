@@ -19,10 +19,11 @@
 import { basename } from "node:path";
 import { isName } from "../runner/paths.ts";
 import type { ProfileConfig } from "../runner/profiles.ts";
+import { errorMessage } from "../shared/errors.ts";
 import { findMachine, labelError } from "../view/view.ts";
 import { findFolder, isFolder, isLabel, MAX_LABEL_LENGTH } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
-import { errorMessage, type MachineClient, type Target } from "./machine.ts";
+import type { MachineClient, Target } from "./machine.ts";
 import type { RecordView } from "./records.ts";
 import { lineKey, type Store } from "./state.ts";
 

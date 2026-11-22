@@ -20,6 +20,7 @@
 
 import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { errorMessage } from "../shared/errors.ts";
 import { type Env, sessionPaths } from "./paths.ts";
 import {
   type AgentRecord,
@@ -113,7 +114,7 @@ export async function watch(
         record = await readRecord(dir);
       } catch (err) {
         agents.delete(id);
-        unreadable.set(id, { file, reason: message(err) });
+        unreadable.set(id, { file, reason: errorMessage(err) });
         changed.push(id);
         continue;
       }
@@ -237,8 +238,4 @@ export async function closedAgents(
 
 function print(line: WatchLine): void {
   process.stdout.write(`${JSON.stringify(line)}\n`);
-}
-
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }

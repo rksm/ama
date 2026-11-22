@@ -9,6 +9,7 @@ import { existsSync, readFileSync, readlinkSync } from "node:fs";
 import { mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type Env, stateDir } from "../runner/paths.ts";
+import { errorMessage } from "../shared/errors.ts";
 
 export type Pointer = "current" | "last-good";
 
@@ -205,7 +206,7 @@ export async function tryRun(
   } catch (err) {
     // Bun.spawn throws for a program that is not on the PATH, which a shell
     // answers with 127.
-    const stderr = err instanceof Error ? err.message : String(err);
+    const stderr = errorMessage(err);
     return { code: 127, stdout: "", stderr, bytes: new Uint8Array() };
   }
 }

@@ -13,7 +13,8 @@
 // restart runs again at the agent's next sight.
 
 import { classifyCleanup } from "../ai/summary.ts";
-import { errorMessage, type MachineClient, type Target } from "./machine.ts";
+import { errorMessage } from "../shared/errors.ts";
+import type { MachineClient, Target } from "./machine.ts";
 import type { AgentStatus } from "./records.ts";
 import {
   codexOptions,

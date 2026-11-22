@@ -22,8 +22,9 @@ import { join } from "node:path";
 import { LiveError, liveHead } from "../live/apply.ts";
 import { git, tryRun } from "../live/code.ts";
 import { type Env, isName } from "../runner/paths.ts";
+import { errorMessage } from "../shared/errors.ts";
 import { errorResponse } from "./checks.ts";
-import { errorMessage, type MachineClient, type Target } from "./machine.ts";
+import type { MachineClient, Target } from "./machine.ts";
 import { startAgent } from "./start.ts";
 import type { Store } from "./state.ts";
 

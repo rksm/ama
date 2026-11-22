@@ -43,6 +43,7 @@ import type { QueuedPrompt, RequestView } from "../runner/record.ts";
 import type { OlderPage, PromptHistory } from "../server/conversation.ts";
 import type { AgentStatus } from "../server/records.ts";
 import type { OtherMessages } from "../server/words.ts";
+import { errorMessage } from "../shared/errors.ts";
 import {
   type Attachment,
   type Mark,
@@ -309,7 +310,7 @@ export async function post(
     await postJson(url, body);
     return undefined;
   } catch (err) {
-    return err instanceof Error ? err.message : String(err);
+    return errorMessage(err);
   }
 }
 
@@ -820,7 +821,7 @@ export function createTextEditor(options: {
     try {
       await loadSnippets();
     } catch (err) {
-      const why = err instanceof Error ? err.message : String(err);
+      const why = errorMessage(err);
       return echo(`Reading the snippets failed: ${why}`);
     }
     if (options.owner() !== owner) return;
@@ -882,7 +883,7 @@ export function createTextEditor(options: {
                   `${created ? "Made" : "The snippet exists:"} ${file}. It is open in the editor`,
                 );
               } catch (err) {
-                const why = err instanceof Error ? err.message : String(err);
+                const why = errorMessage(err);
                 echo(`Making the snippet failed: ${why}`);
               }
             },
@@ -1538,7 +1539,7 @@ export function createAgentPanel(options: {
       });
     } catch (err) {
       if (stopping.get(key) === timer) endStop(key);
-      error = err instanceof Error ? err.message : String(err);
+      error = errorMessage(err);
       if (err instanceof AnswerError) reply = err.reply;
     }
     const moved = Array.isArray(reply?.prompts)
@@ -1644,7 +1645,7 @@ export function createAgentPanel(options: {
     try {
       reply = await postJson(agentUrl(machine, pane, "rewind"), { at, files });
     } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
+      error = errorMessage(err);
       if (err instanceof AnswerError) reply = err.reply;
     } finally {
       rewinding.delete(key);
@@ -1733,7 +1734,7 @@ export function createAgentPanel(options: {
     try {
       reply = await postJson("/api/edit", { text: promptBox.value });
     } catch (err) {
-      reply = { error: err instanceof Error ? err.message : String(err) };
+      reply = { error: errorMessage(err) };
     }
     editing = null;
     echo("");
@@ -1763,7 +1764,7 @@ export function createAgentPanel(options: {
         draft: promptBox.value,
       });
     } catch (err) {
-      reply = { error: err instanceof Error ? err.message : String(err) };
+      reply = { error: errorMessage(err) };
     }
     recommending = false;
     if (recommendButton) recommendButton.disabled = false;
@@ -1815,7 +1816,7 @@ export function createAgentPanel(options: {
       if (!res.ok) throw new Error(reply.error ?? `HTTP ${res.status}`);
       history = reply;
     } catch (err) {
-      const why = err instanceof Error ? err.message : String(err);
+      const why = errorMessage(err);
       return echo(`Reading the prompts failed: ${why}`);
     }
     echo("");
@@ -1971,7 +1972,7 @@ export function createAgentPanel(options: {
       },
       (err) => {
         if (err instanceof AnswerError && err.status < 500) retries.delete(key);
-        return err instanceof Error ? err.message : String(err);
+        return errorMessage(err);
       },
     );
     options.onPrompt?.(mark, sent);

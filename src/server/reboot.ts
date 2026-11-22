@@ -10,6 +10,7 @@
 //   the IDs of the agents that each machine resumed, and why some did not.
 
 import type { AgentRecord } from "../runner/record.ts";
+import { errorMessage } from "../shared/errors.ts";
 import { CommandFailed, type MachineClient, type Target } from "./machine.ts";
 
 /**
@@ -54,7 +55,7 @@ export async function resumeAllRoute(
     try {
       results.push({ label: target.label, ...(await run) });
     } catch (err) {
-      const error = err instanceof Error ? err.message : String(err);
+      const error = errorMessage(err);
       results.push({ label: target.label, resumed: [], error });
     }
   }

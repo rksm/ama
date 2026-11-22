@@ -11,12 +11,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findFiles } from "../conversation/files.ts";
 import { runScript, shellQuote } from "../conversation/read.ts";
+import { errorMessage } from "../shared/errors.ts";
 import { findMachine } from "../view/view.ts";
 import { findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
 import { editorCommand } from "./edit.ts";
 import { runOpener } from "./links.ts";
-import { errorMessage, sshTarget, type Target } from "./machine.ts";
+import { sshTarget, type Target } from "./machine.ts";
 import type { Store } from "./state.ts";
 
 /** The most paths that one check takes. The page sends the newest first. */

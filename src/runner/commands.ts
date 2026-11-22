@@ -25,13 +25,14 @@ import {
 import type { Answer } from "../conversation/question.ts";
 import { type Config, readConfig } from "../server/config.ts";
 import { sshPrefix } from "../server/machine.ts";
+import { errorMessage } from "../shared/errors.ts";
+import { agentId, randomId } from "../shared/ids.ts";
 import { lines } from "./lines.ts";
 import {
   agentDir,
   checkName,
   configFile,
   type Env,
-  newId,
   type SessionPaths,
   sessionName,
   sessionPaths,
@@ -42,6 +43,7 @@ import {
   type Conversation,
   HARNESSES,
   type Harness,
+  isObject,
   isProfile,
   type Profile,
   readRecord,
@@ -78,8 +80,10 @@ export const USAGE = `Usage:
                   [--effort E] [--permission-mode MODE]
                   [--continue CONVERSATION | --fork CONVERSATION]
       Starts an agent as the systemd user unit ama-agent-SESSION_ID, waits
-      until its harness runs, and prints its record. A start with the ID of
-      an agent that exists starts nothing and prints that agent. --profile
+      until its harness runs, and prints its record. Without --id, the ID is
+      the name's words with random characters after them, or two random
+      words without a name. A start with the ID of an agent that exists
+      starts nothing and prints that agent. --profile
       NAME takes a profile of this machine's config.yaml, or the default
       profile of claude, codex, or pi, whose permission mode asks nothing;
       --profile - reads the profile from stdin as JSON with harness, name,
@@ -224,7 +228,7 @@ export async function machineCommand(
       );
       return 2;
     }
-    console.error(`ama ${group} ${name}: ${message(err)}`);
+    console.error(`ama ${group} ${name}: ${errorMessage(err)}`);
     return 1;
   }
 }
@@ -251,7 +255,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
     const { values, profile } = await jsonOptions(flags.values, options);
     const standalone = flags.values.standalone === true;
     const { session, paths } = sessionOf(values, env);
-    const id = values.id ?? newId();
+    const id = values.id ?? agentId(values.name ?? "");
     const dir = agentDir(paths, id);
     // An agent that exists, also one that is still starting, starts no
     // second time.
@@ -596,7 +600,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
       failed++;
       const why =
         result.status === "rejected"
-          ? message(result.reason)
+          ? errorMessage(result.reason)
           : record?.closed?.reason;
       console.error(`the agent ${ids[i]} did not resume: ${why}`);
     });
@@ -634,7 +638,7 @@ const WORKSPACE_COMMANDS: Record<string, Command> = {
     const { paths } = sessionOf(values, env);
     if (!values.name) throw new UsageError("create needs --name");
     if (!values.folder) throw new UsageError("create needs --folder");
-    const id = values.id ?? newId();
+    const id = values.id ?? randomId();
     checkName("workspace ID", id);
     const all = await readWorkspaces(paths.workspaces);
     const existing = all.find((w) => w.id === id);
@@ -1079,7 +1083,7 @@ function machineConfig(env: Env): Config {
   try {
     return readConfig(file);
   } catch (err) {
-    throw new Error(`${file}: ${message(err)}`);
+    throw new Error(`${file}: ${errorMessage(err)}`);
   }
 }
 
@@ -1187,7 +1191,7 @@ function parse<T extends NonNullable<ParseArgsConfig["options"]>>(
       allowPositionals: true,
     });
   } catch (err) {
-    throw new UsageError(message(err));
+    throw new UsageError(errorMessage(err));
   }
 }
 
@@ -1222,11 +1226,4 @@ const exists = (path: string) =>
 async function checkFolder(folder: string): Promise<void> {
   const found = await stat(folder).catch(() => null);
   if (!found?.isDirectory()) throw new Error(`no folder ${folder}`);
-}
-
-const isObject = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
