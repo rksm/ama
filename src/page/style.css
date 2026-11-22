@@ -418,7 +418,11 @@ kbd {
 .menu.fixed {
   position: fixed;
 }
-/* Not on .menu itself: that would beat the browser's rule that hides a closed popover. */
+/* Not on .menu itself: that would beat the browser's rule that hides a closed popover.
+   A closed menu never shows, also when another rule of a page matches it. */
+.menu:not(:popover-open) {
+  display: none;
+}
 .menu:popover-open {
   display: flex;
   flex-direction: column;
@@ -477,7 +481,7 @@ kbd {
   display: none;
   width: 1.5ch;
 }
-.menu.toggles .menu-item .check {
+.menu.checks .menu-item .check {
   display: inline-block;
 }
 /* On a phone, a menu is a bottom sheet of at most half the screen, with rows a finger can hit. */

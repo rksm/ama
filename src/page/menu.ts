@@ -163,7 +163,7 @@ export function showMenu(
       ]
     : [];
   box.classList.toggle(
-    "toggles",
+    "checks",
     items.some((i) => i.checked !== undefined),
   );
   box.replaceChildren(...note, ...items.map(itemButton));

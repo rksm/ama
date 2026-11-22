@@ -297,6 +297,13 @@ test("the name's menu lists the agent's details and copies its IDs, with the key
   await press("RET");
   await untilClipboard(pane);
   expect(await isFocused("#name")).toBe(true);
+  // The closed menu draws nothing, although the header line's .toggles rule
+  // once matched it and kept it under the head.
+  expect(
+    await js<string>(
+      `getComputedStyle(document.querySelector(".menu")).display`,
+    ),
+  ).toBe("none");
   await js(`document.activeElement.blur()`);
 });
 
