@@ -342,7 +342,15 @@ export async function resumeClosed(
       return errorResponse(502, errorMessage(err));
     }
   }
-  return reopenRunner("resume", entry.record, target, machine, store, save);
+  return reopenRunner(
+    "resume",
+    entry.record,
+    entry.summary !== null && !entry.outdated,
+    target,
+    machine,
+    store,
+    save,
+  );
 }
 
 /**

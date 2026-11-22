@@ -406,10 +406,21 @@ test("a machine that SSH cannot reach makes no offer of Restart", async () => {
   expect(offline.store.agent("local", "a1")?.restart).toBeNull();
 });
 
-test("Restart sends the profile as config.yaml has it now, and keeps a silence", async () => {
+const summary = (stateChangeSeq: number) => ({
+  summary: { work: "w", status: "done" as const, next: "n", links: [] },
+  ranAt: 1,
+  lastActivity: null,
+  stateChangeSeq,
+  effort: "low",
+  runMs: 1,
+});
+
+test("Restart sends the profile as config.yaml has it now, and keeps a silence and a summary that was up to date", async () => {
   const { route, runs, store } = setup({ seq: 4 });
+  store.setSummary("local a1", summary(4));
   const view = store.agent("local", "a1");
   if (!view) throw new Error("no agent");
+  expect(view.outdated).toBe(false);
   store.silence("local a1", view);
   const res = await route("restart");
   expect(res?.status).toBe(200);
@@ -420,9 +431,20 @@ test("Restart sends the profile as config.yaml has it now, and keeps a silence",
   });
   // The default config has no profile "fake", so the record's own stays.
   expect(runs).toEqual([{ args: ["agent", "restart", "a1"], stdin: "" }]);
-  // The runner counts the restart as status changes; the silence moves on.
+  // The runner counts the restart as status changes; the silence and the
+  // summary move on.
   store.applySnapshot("local", snapshot({ seq: 9 }));
   expect(store.agent("local", "a1")?.silenced).toBe(true);
+  expect(store.agent("local", "a1")?.outdated).toBe(false);
+});
+
+test("a summary that was outdated before a restart stays outdated", async () => {
+  const { route, store } = setup({ seq: 4 });
+  store.setSummary("local a1", summary(3));
+  expect(store.agent("local", "a1")?.outdated).toBe(true);
+  expect((await route("restart"))?.status).toBe(200);
+  store.applySnapshot("local", snapshot({ seq: 9 }));
+  expect(store.agent("local", "a1")?.outdated).toBe(true);
 });
 
 test("rename and move send the runner's set request, and GET move lists the machine's workspaces", async () => {

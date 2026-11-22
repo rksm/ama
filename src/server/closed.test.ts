@@ -32,7 +32,7 @@ import { agentOf, type RecordView } from "./records.ts";
 import { type RefreshClient, Refresher } from "./refresh.ts";
 import { saver } from "./saved.ts";
 import { serve } from "./server.ts";
-import { Store } from "./state.ts";
+import { Store, type StoredSummary } from "./state.ts";
 
 const DAY = 86_400_000;
 const NOW = Date.now();
@@ -858,9 +858,18 @@ test("one entry, and forget with the checks of an action", async () => {
 });
 
 test("a runner's closed agent resumes under its ID, shows its log, and forget deletes it on its machine", async () => {
+  const summary: StoredSummary = {
+    summary: { work: "w", status: "done", next: "n", links: [] },
+    ranAt: 1,
+    lastActivity: null,
+    stateChangeSeq: 1,
+    effort: "low",
+    runMs: 1,
+  };
   const runner = entry({
     closedAt: NOW - 1_000,
     record: closedRunner(NOW - 1_000),
+    summary,
   });
   const other = entry({
     closedAt: NOW - 2_000,
@@ -911,6 +920,7 @@ test("a runner's closed agent resumes under its ID, shows its log, and forget de
 
   // The answer waits until the watch lists the agent again. The default
   // config names no profile "fake", so the record's own stays.
+  store.setSummary("local a1", summary);
   let answered = false;
   const resumed = post(`/api/closed/${runner.id}/resume`).finally(() => {
     answered = true;
@@ -927,6 +937,8 @@ test("a runner's closed agent resumes under its ID, shows its log, and forget de
     agentId: "a1",
     conversation: "/agents/storm/a1",
   });
+  // Its summary was up to date, so it stays so, at the new status count.
+  expect(store.agent("local", "a1")?.outdated).toBe(false);
   // A workspace that is gone comes back under its ID, with the old name.
   expect(runs).toEqual([
     ["agent", "log", "a1"],

@@ -4,8 +4,9 @@
 // An agent comes back under its ID, so its labels, its summary, and its
 // workspace hang on it as before. Its runner counts its resume as a status
 // change, which would end a silence, so the silence moves to the resumed
-// record's count. Resume and Restart send the profile as config.yaml has it
-// now, unless config.yaml no longer names it.
+// record's count, and so does a summary that was up to date. Resume and
+// Restart send the profile as config.yaml has it now, unless config.yaml no
+// longer names it.
 //
 // A fork starts a new agent on a copy of an open agent's conversation, in
 // the agent's workspace, with its profile, model, and effort.
@@ -23,11 +24,13 @@ const LISTED_WAIT_MS = 10_000;
  * Starts the runner of the agent again: `resume` for a closed agent, and
  * `restart` for an open one, whose runner may hang or be too old. Answers
  * where the agent runs, with its conversation page's path, or the reason
- * with the end of the runner's log.
+ * with the end of the runner's log. `summaryCurrent` says whether the
+ * agent's summary was up to date.
  */
 export async function reopenRunner(
   how: "resume" | "restart",
   agent: RecordView,
+  summaryCurrent: boolean,
   target: Target,
   machine: MachineClient,
   store: Store,
@@ -49,10 +52,9 @@ export async function reopenRunner(
   } catch (err) {
     return failedStart(machine, id, err);
   }
-  if (silence) {
-    store.carrySilence(key, silence, record.seq);
-    save();
-  }
+  if (silence) store.carrySilence(key, silence, record.seq);
+  if (summaryCurrent) store.carrySummary(key, record.seq);
+  if (silence || summaryCurrent) save();
   return started(store, target, record.workspace.id, id);
 }
 

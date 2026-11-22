@@ -808,7 +808,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 
 This project began from the branch ~runtime~ of ~herdr-dashboard~, at that branch's commit 36439c4, with its whole history. ~herdr-dashboard~ stays Robert's dashboard for Herdr and keeps getting features. Until 2026-11-19, Robert took some of them over by cherry-pick. The last commit of ~herdr-dashboard~'s ~main~ that this project took or left out on purpose is fda2d8a. The cherry-picks ended then (=LIVE.org=, L0.1), so a later feature of ~herdr-dashboard~ gets ported by hand, into this project's own code.
 
-* Steps [68/79]
+* Steps [69/79]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -1525,7 +1525,7 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 - [ ] ~ama agent prune~ deletes the folders of agents that closed long ago, with their prompt files.
 - [ ] The dashboard runs it once a day per machine.
 
-** Phase 9: the Herdr leftovers [3/5]
+** Phase 9: the Herdr leftovers [4/5]
 
 The dashboard took over Herdr's data model and put the runners' records into it. Since the move of 2026-11-22 (S7.12), no agent comes from Herdr, so the model keeps only what a record says. Robert decided this on 2026-11-22, and an agent that he named oversees the steps. They run in order. S9.5 can run at any time.
 
@@ -1561,11 +1561,11 @@ The dashboard took over Herdr's data model and put the runners' records into it.
 - [X] The sort ~herdr~ gets a name of its own.
 - [X] A saved view with an old name, such as the sort ~herdr~, still loads.
 
-*** TODO S9.5 A resume keeps an up-to-date summary [0/1]
+*** DONE S9.5 A resume keeps an up-to-date summary [1/1]
 - Needs: S7.12
-- Who:
-- Result:
-- [ ] A resume carries over a summary that was up to date, as it carries over a silence, so the "auto" switch asks for no new summary.
+- Who: Claude (meta agent e1ff0222fd72), 2026-11-22
+- Result: A Resume of a closed agent and a Restart of an open one put a summary that was up to date at the resumed record's status count, as they do with a silence (~carrySummary~ in =src/server/state.ts=). The "auto" switch checks again when its timer fires, so it skips such an agent. A summary that was outdated stays so. The resume after a reboot, ~ama agent resume-after-boot~, runs on the machine and still makes the summaries of the agents that it resumes outdated.
+- [X] A resume carries over a summary that was up to date, as it carries over a silence, so the "auto" switch asks for no new summary.
 
 * Risks
 

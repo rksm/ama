@@ -412,6 +412,7 @@ export async function runnerRoute(
       return reopenRunner(
         "restart",
         found.agent.record,
+        found.agent.summary !== null && !found.agent.outdated,
         found.target,
         machine,
         store,
