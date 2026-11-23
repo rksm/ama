@@ -115,7 +115,7 @@ The struck rows are decisions that a later row of =BRIEF.org='s "Decisions" repl
 
 This project began from the branch ~runtime~ of ~herdr-dashboard~, at that branch's commit 36439c4, with its whole history. ~herdr-dashboard~ stays Robert's dashboard for Herdr and keeps getting features. Until 2026-11-19, Robert took some of them over by cherry-pick. The last commit of ~herdr-dashboard~'s ~main~ that this project took or left out on purpose is fda2d8a. The cherry-picks ended then (=LIVE.org=, L0.1), so a later feature of ~herdr-dashboard~ gets ported by hand, into this project's own code.
 
-* Steps [70/79]
+* Steps [71/79]
 :PROPERTIES:
 :COOKIE_DATA: todo recursive
 :END:
@@ -678,7 +678,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] The Recently closed page's "R resumes" check runs with an entry of a fake agent.
 - [X] =test/skipped.ts= then lists only checks that a runner agent cannot have, for the cutover to delete.
 
-** Phase 7: a project of its own [9/13]
+** Phase 7: a project of its own [10/13]
 
 *** DONE S7.1 Port what main added [2/2]
 - Needs: phases 2 to 6
@@ -735,13 +735,13 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 - [X] The readers of Claude's attached session and of dialogs on the screen.
 - [X] ~just check~, ~just test~, ~just smoke~, ~just keys~, and ~nix flake check~ pass.
 
-*** TODO S7.7 One spec [0/3]
+*** DONE S7.7 One spec [3/3]
 - Needs: S7.6
-- Who:
-- Result:
-- [ ] Fold this file's features, facts, and design and =BRIEF.org='s remaining sections into a new =BRIEF.org=.
-- [ ] Rewrite =AGENTS.md=: the ground rules, the layout, and the lessons that still apply.
-- [ ] Move this file's steps and results to =docs/= as the record of the change.
+- Who: Claude worker (Opus 5.5) for the agent a72370e1cf42, 2026-11-23, on the branch ~spec~
+- Result: 522dd77, 0d0f7b4, and 493c6ef. =BRIEF.org= is the one spec: =RUNTIME.org='s and =LIVE.org='s goal, terms, decisions, features, facts, and design moved there next to its own sections, which stayed in place. =LIVE.org= folded in too, since a second spec would make the step's title false. Headings that both plans used got names of their own, such as "The server across an apply", and each pointer between the files became a link. Where a design section and an app section said the same, the app section stayed. The steps, risks, open points, and logs became this file and =docs/live/steps.org=, with what only the plans needed, such as the replaced decisions and "What went away". =AGENTS.md= names the one spec, states the rule for the next plan, and drops the lessons about the programs' terminal screens. Every comment that named a section of the two files names its place in =BRIEF.org= or in a steps file. The reports in =docs/runtime/= and =docs/live/= still name the two files as they were when the reports were written.
+- [X] Fold this file's features, facts, and design and =BRIEF.org='s remaining sections into a new =BRIEF.org=.
+- [X] Rewrite =AGENTS.md=: the ground rules, the layout, and the lessons that still apply.
+- [X] Move this file's steps and results to =docs/= as the record of the change.
 
 *** DONE S7.8 The service [3/3]
 - Needs: S7.5
@@ -906,6 +906,7 @@ The dashboard took over Herdr's data model and put the runners' records into it.
 
 * Log
 
+- [2026-11-23 Mon] :: One spec (S7.7): =BRIEF.org= holds the spec of the runners and of the live changes, and this file and =docs/live/steps.org= hold their steps. =RUNTIME.org= and =LIVE.org= are gone.
 - [2026-11-23 Mon] :: =BRIEF.org= describes the app as it runs, without Herdr: each section was checked against the code on ~live~, and it points to this file and =LIVE.org= where they hold a rule. S7.7 stays open: this file's features, facts, and design still live here.
 - [2026-11-22 Sun] :: Phase 9 is done. The data model keeps only what a record says: no tab, no Herdr status words, the API's new names, and Herdr's 288 closed agents as closed records on storm and agent-1. =src/import-herdr/= is gone.
 - [2026-11-22 Sun] :: Robert decided that the data model drops what only Herdr needed (Phase 9).
