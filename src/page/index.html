@@ -55,7 +55,7 @@
     <!-- On a phone, the thumb bar at the bottom takes the mode line's place (style.css). main.ts renders it. -->
     <nav class="mode-line thumb-bar" id="thumb-bar" aria-label="Commands"></nav>
 
-    <!-- The dialog that starts an agent: in a new tab of a workspace, or in a new workspace, which also asks
+    <!-- The dialog that starts an agent: in a workspace, or in a new workspace, which also asks
          for its name and folder. An empty name leaves the default. The labels go on the new workspace, or on the new
          tab's agent. main.ts makes a button for each profile of config.yaml, the default-agent's first. The
          first button is the form's default, so RET in a text field starts it. Each profile button's data-key
@@ -69,7 +69,7 @@
           <input type="text" id="start-workspace" maxlength="100" placeholder="optional" spellcheck="false" autocomplete="off" />
         </label>
         <label>
-          Tab name
+          Name
           <input type="text" id="start-tab" maxlength="100" placeholder="optional" spellcheck="false" autocomplete="off" />
         </label>
         <label>

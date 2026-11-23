@@ -17,7 +17,7 @@ forkDialog.innerHTML = `
     <strong id="fork-title">Fork this agent</strong>
     <p id="fork-where" class="muted"></p>
     <label>
-      Tab name
+      Name
       <input type="text" id="fork-tab" maxlength="100" placeholder="optional" spellcheck="false" autocomplete="off" />
     </label>
     <div class="panel-row">

@@ -296,7 +296,7 @@ test("the name's menu lists the agent's details and copies its IDs, with the key
     ),
   ).toEqual([
     "Labels…l",
-    "Copy the pane IDw p",
+    "Copy the agent's IDw p",
     "Copy the session IDw s",
     "Copy the folderw d",
     "Refresh the summaryg",

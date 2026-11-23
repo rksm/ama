@@ -410,13 +410,13 @@ export const RESUME = {
 } as const;
 
 /**
- * Forks the agent into a new tab of its workspace, after the Fork dialog
+ * Forks the agent into a new agent of its workspace, after the Fork dialog
  * (fork-dialog.ts), and opens the new agent's conversation page. The
  * overview and the conversation page bind it.
  */
 export const FORK = {
   name: "fork",
-  label: "Fork the agent into a new tab",
+  label: "Fork the agent into a new agent of its workspace",
   keys: ["F"],
 } as const;
 
@@ -812,7 +812,7 @@ export const OVERVIEW = [
       EDIT_LABELS,
       {
         name: "new-agent",
-        label: "Start an agent in a new tab of the row's workspace",
+        label: "Start an agent in the row's workspace",
         keys: ["a"],
       },
       {
@@ -840,7 +840,7 @@ export const OVERVIEW = [
         label: "Resume all that the restart closed",
         keys: [],
       },
-      { name: "copy-pane", label: "Copy the pane ID", keys: ["w p"] },
+      { name: "copy-pane", label: "Copy the agent's ID", keys: ["w p"] },
       { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
       {
         name: "copy-folder",
@@ -950,7 +950,7 @@ export const OVERVIEW = [
     commands: [
       {
         name: "send",
-        label: "Send the prompt, or the typed keys while the agent is blocked",
+        label: "Send the prompt",
         keys: ["RET", "C-RET", "s-RET", "C-c C-c"],
       },
       STEER,
@@ -1042,7 +1042,7 @@ export const CONVERSATION = [
         label: "Copy the block, or a code block, quote, or table of it",
         keys: ["w b"],
       },
-      { name: "copy-pane", label: "Copy the pane ID", keys: ["w p"] },
+      { name: "copy-pane", label: "Copy the agent's ID", keys: ["w p"] },
       { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
       {
         name: "copy-folder",
@@ -1149,7 +1149,7 @@ export const CONVERSATION = [
     commands: [
       {
         name: "send",
-        label: "Send the prompt, or the typed keys while the agent is blocked",
+        label: "Send the prompt",
         keys: ["RET", "C-RET", "s-RET", "C-c C-c"],
       },
       STEER,

@@ -580,7 +580,7 @@ function groupHtml(
     const ids = `data-id="${esc(`${workspace.target.id}/${id}`)}" data-machine="${esc(workspace.target.id)}" data-workspace="${esc(id)}"`;
     const { workspace: shown } = workspace;
     const progress = progressMark(shown?.progress);
-    buttons = `${progress ? `<span class="segment">${progress}</span>` : ""}<button type="button" class="segment" title="Start an agent in a new tab of this workspace" data-act="new-agent" ${ids}>+ agent</button><button type="button" class="segment" title="Silence this workspace's agents until they do something" data-act="silence-workspace" ${ids}>silence</button>`;
+    buttons = `${progress ? `<span class="segment">${progress}</span>` : ""}<button type="button" class="segment" title="Start an agent in this workspace" data-act="new-agent" ${ids}>+ agent</button><button type="button" class="segment" title="Silence this workspace's agents until they do something" data-act="silence-workspace" ${ids}>silence</button>`;
     const line = shown?.line?.line;
     if (line && !open)
       inline = `<span class="segment ws-segment"><span class="ws-line clip" title="${esc(line)}">${fmt(line)}</span></span>`;
@@ -1812,11 +1812,11 @@ async function unsilenceAll(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// Starting an agent: in a new tab of a workspace (a workspace heading's +
+// Starting an agent: in a workspace (a workspace heading's +
 // agent button, or a on its rows), or in a new workspace (the chip line's New
 // workspace button, or A). The dialog asks for the agent's name and its
 // profile, and for a new workspace its name and folder. It also asks for
-// labels: a new workspace gets them, and in a new tab the agent. The server
+// labels: a new workspace gets them, and in a workspace the agent. The server
 // starts the agent with that profile of config.yaml (start.ts), and the
 // page opens the agent's conversation once its row shows.
 
@@ -1893,7 +1893,7 @@ let starting:
 /**
  * Opens the Start dialog with empty names, no labels, and the given folder.
  * For a new workspace, it asks for the workspace's name too. The first
- * field has the focus: the workspace's name, or for a new tab the tab's.
+ * field has the focus: the workspace's name, or else the agent's.
  */
 function askStart(
   start:
@@ -1919,11 +1919,11 @@ function askStart(
   startDialog.showModal();
 }
 
-/** The new tab goes in the row's workspace, and starts in its agent's folder. */
+/** The new agent goes in the row's workspace, and starts in its agent's folder. */
 function askNewAgent(row: Row): void {
   askStart(
     { machine: row.target.id, workspace: row.agent.record.workspaceId },
-    "Start an agent in a new tab",
+    "Start an agent in this workspace",
     `In workspace "${row.workspaceLabel}" on ${row.target.label}.`,
     row.agent.record.cwd ?? "~",
   );

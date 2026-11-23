@@ -774,7 +774,7 @@ function showDetails(): void {
     byId("name"),
     [
       command("edit-labels", "Labels…", readOnly || gone),
-      command("copy-pane", "Copy the pane ID", closedId !== null),
+      command("copy-pane", "Copy the agent's ID", closedId !== null),
       command("copy-session", "Copy the session ID", !session),
       command("copy-folder", "Copy the folder", !agentCwd()),
       // A closed agent and a subagent have no refresh.
@@ -3010,10 +3010,11 @@ const RUN: Run<typeof CONVERSATION> = {
 
   "copy-block": () => void copyBlock(),
   "copy-block-part": () => void copyBlockPart(),
-  // A subagent's page copies its agent's pane, as f focuses it.
+  // A subagent's page copies its agent's ID.
   "copy-pane": () => {
-    if (closedId !== null) echo("A closed agent has no pane");
-    else void copyValue(pane, "pane ID");
+    if (closedId !== null)
+      echo("A closed agent's page has no agent ID to copy");
+    else void copyValue(pane, "agent's ID");
   },
   "copy-session": () => {
     const session = closedEntry

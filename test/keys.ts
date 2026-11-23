@@ -1837,7 +1837,7 @@ test("a and a workspace header's + button start an agent in a new tab, in the fo
   await select(agentKey(pane.idle));
   await press("a");
   await until(`document.getElementById("start-dialog").open`);
-  expect(await text("#start-title")).toBe("Start an agent in a new tab");
+  expect(await text("#start-title")).toBe("Start an agent in this workspace");
   expect(await text("#start-where")).toContain(`"frontend"`);
   expect(
     await js<boolean>(
