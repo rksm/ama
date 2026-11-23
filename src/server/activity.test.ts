@@ -219,6 +219,7 @@ test("a runner's agent takes its request, context, and model from its record", a
         activity: "working",
         requests: requests as never,
         queue: [],
+        rev: 1,
         turns: 1,
         readTurns: 1,
         parent: null,

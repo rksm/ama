@@ -77,6 +77,8 @@ export interface RunnerFields {
   /** The pending requests, oldest first. The form shows the oldest. */
   requests: AgentRecord["requests"];
   queue: AgentRecord["queue"];
+  /** The record's write, which grows with every write. */
+  rev: number;
   turns: number;
   readTurns: number;
   /** The ID of the agent that started this one, or null. */
@@ -287,6 +289,7 @@ export function agentOf(record: AgentRecord): RecordView {
       activity: record.activity,
       requests: record.requests,
       queue: record.queue,
+      rev: record.rev,
       turns: record.turns,
       readTurns: record.readTurns,
       parent: record.parent,

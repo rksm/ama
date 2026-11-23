@@ -1,6 +1,7 @@
 // The prompts that the conversation page sent and the transcript has not
-// recorded yet. The page shows them below the entries, marked "sent", until
-// the live stream brings an entry that records each one. The agent panel
+// recorded yet. The page shows each below the entries, marked "sent", from
+// when it reached the agent until the live stream brings an entry that
+// records it. The agent panel
 // keeps the prompts that it sent during a turn (createTurn), and after a
 // stop or a rewind takes their text back from the program's prompt box
 // (stopText).

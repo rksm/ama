@@ -41,7 +41,7 @@ import { type Entry, IMAGE_TYPES } from "../conversation/entries.ts";
 import type { Answer, PendingQuestion } from "../conversation/question.ts";
 import type { QueuedPrompt, RequestView } from "../runner/record.ts";
 import type { OlderPage, PromptHistory } from "../server/conversation.ts";
-import type { AgentStatus } from "../server/records.ts";
+import type { AgentStatus, RunnerFields } from "../server/records.ts";
 import type { OtherMessages } from "../server/words.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
@@ -444,14 +444,14 @@ export interface AgentPanel {
    * Shows the agent's status and the question it waits on: the question
    * form while it is blocked, the prompt form while it lives otherwise, and
    * neither when it is gone (null). The program, such as "claude", says
-   * what a stop does with queued prompts. `queue` holds the prompts that
-   * the agent queued.
+   * what a stop does with queued prompts. `runner` holds the prompts that
+   * the agent queued, and the write of the record that they come from.
    */
   update(
     status: AgentStatus | null,
     question: PendingQuestion | RequestView | null,
     program: string | undefined,
-    queue: QueuedPrompt[],
+    runner: Pick<RunnerFields, "queue" | "rev"> | undefined,
   ): void;
   /** Puts the focus in the question form while the agent is blocked, else in the prompt box. */
   focus(): void;
@@ -960,16 +960,14 @@ export function createAgentPanel(options: {
   /** Shows a failed send whose agent the panel no longer shows. */
   notice: (text: string) => void;
   /**
-   * Learns of each prompt as it sets off, with its text trimmed, and the
-   * promise of its error. The prompt is the object that a stop's or a
-   * rewind's copy of the turn holds (fromTranscript).
+   * Learns of each prompt as it sets off, with its text trimmed. `reached`
+   * turns true once the agent's harness took the prompt: at the send's
+   * answer, or for a prompt that the runner queued, once the queue lets it
+   * go. It turns false for a failed send and for a prompt
+   * that a take-out or a stop moved into the box. The prompt is the object
+   * that a stop's or a rewind's copy of the turn holds (fromTranscript).
    */
-  onPrompt?: (prompt: Prompt, error: Promise<string | undefined>) => void;
-  /**
-   * Learns of the prompts of onPrompt that left a runner's queue for the
-   * box, by a take-out or a stop, so that no transcript will record them.
-   */
-  onTakenBack?: (prompts: Prompt[]) => void;
+  onPrompt?: (prompt: Prompt, reached: Promise<boolean>) => void;
   /**
    * Learns whether RET sends (immediate-send), at the start and at each
    * change, so a page can name RET's job next to the box.
@@ -1108,18 +1106,27 @@ export function createAgentPanel(options: {
    */
   const retries = new Map<string, { typed: string; id: string; at: number }>();
   /**
-   * The newest prompts that the panel sent to runners, by their IDs, with
-   * their images and files, which a runner's queue holds only as paths on
-   * its machine. A stop or a take-out puts such a prompt back into the box.
-   * lessismore: a queued prompt older than the newest SENT_KEPT sends comes
-   * back without its images. Revisit when a queue holds that many prompts.
+   * The prompts that the panel sent and a runner queued, by their IDs in
+   * the queue, with their agent, their images and files, which the queue
+   * holds only as paths on its machine, the record's write from which on
+   * the queue holds them, and the end of onPrompt's `reached`. A stop or a
+   * take-out puts such a prompt back into the box.
    */
-  const sentById = new Map<string, Prompt>();
-  const SENT_KEPT = 20;
+  const queuedSent = new Map<
+    string,
+    {
+      agent: string;
+      prompt: Prompt;
+      rev: number;
+      reached: (yes: boolean) => void;
+    }
+  >();
   /** The send that runs now steers (steer). */
   let steering = false;
   /** The prompts that the runner's agent queued, as the last update named them. */
   let queue: QueuedPrompt[] = [];
+  /** The record's write that `queue` comes from, or 0 before the first update. */
+  let queueRev = 0;
   /** The prompts the panel sent to its agent during its turn (see createTurn). */
   const turn = createTurn();
   /** The last prompt that reached the agent, the newest prompt where no transcript says. */
@@ -1580,16 +1587,30 @@ export function createAgentPanel(options: {
    * null for none. A prompt that this panel sent keeps its images and files.
    */
   function queuedPrompt(list: unknown[]): Prompt | null {
-    const own: Prompt[] = [];
     const prompts = list.flatMap((item): Prompt[] => {
       const { id, text } = (item ?? {}) as Partial<QueuedPrompt>;
       if (typeof text !== "string") return [];
-      const sent = typeof id === "string" ? sentById.get(id) : undefined;
-      if (sent) own.push(sent);
-      return [sent ?? { text, images: [], files: [] }];
+      const sent = typeof id === "string" ? queuedSent.get(id) : undefined;
+      if (!sent) return [{ text, images: [], files: [] }];
+      queuedSent.delete(id as string);
+      sent.reached(false);
+      return [sent.prompt];
     });
-    if (own.length) options.onTakenBack?.(own);
     return prompts.length ? joinPrompts(prompts) : null;
+  }
+
+  /**
+   * Lets each prompt of queuedSent go once the shown agent's queue no
+   * longer holds it, in a record from the write that queued it on: the
+   * runner handed it to the harness. An older record may not hold it yet.
+   */
+  function followQueue(): void {
+    for (const [id, sent] of queuedSent) {
+      if (sent.agent !== agentKey() || queueRev < sent.rev) continue;
+      if (queue.some((p) => p.id === id)) continue;
+      queuedSent.delete(id);
+      sent.reached(true);
+    }
   }
 
   /** Takes a prompt out of the runner's queue, into the box. */
@@ -1975,27 +1996,32 @@ export function createAgentPanel(options: {
         ? retry
         : { typed, id: crypto.randomUUID(), at: Date.now() };
     retries.set(key, made);
-    sentById.set(made.id, mark);
-    for (const id of [...sentById.keys()].slice(0, -SENT_KEPT))
-      sentById.delete(id);
     const { id, at } = made;
-    const sent = postJson(agentUrl(machine, pane, "prompt"), {
-      ...prompt,
-      id,
-      at,
-      mode,
-    }).then(
-      () => {
+    const reached = Promise.withResolvers<boolean>();
+    options.onPrompt?.(mark, reached.promise);
+    const { error, queued } = await postJson<{
+      queued?: { id: string; rev: number };
+    }>(agentUrl(machine, pane, "prompt"), { ...prompt, id, at, mode }).then(
+      ({ queued }) => {
         retries.delete(key);
-        return undefined;
+        return { error: undefined, queued };
       },
       (err) => {
         if (err instanceof AnswerError && err.status < 500) retries.delete(key);
-        return errorMessage(err);
+        return { error: errorMessage(err), queued: undefined };
       },
     );
-    options.onPrompt?.(mark, sent);
-    const error = await sent;
+    // A prompt that the runner queued reaches the agent when the queue
+    // lets it go (followQueue), which may have happened already.
+    if (queued) {
+      queuedSent.set(queued.id, {
+        agent: key,
+        prompt: mark,
+        rev: queued.rev,
+        reached: reached.resolve,
+      });
+      followQueue();
+    } else reached.resolve(!error);
     sending.delete(key);
     showStop();
     if (error) turn.failed(mark);
@@ -2035,6 +2061,7 @@ export function createAgentPanel(options: {
       turn.status(null);
       lastSent = null;
       asked = null;
+      queueRev = 0;
       showQueue([]);
       refocus = null;
       questionForm.clear();
@@ -2056,9 +2083,11 @@ export function createAgentPanel(options: {
       markSent(false);
       showStop();
     },
-    update(status, question, program, queued) {
+    update(status, question, program, runner) {
       if (!agent) return;
-      showQueue(queued);
+      queueRev = runner?.rev ?? 0;
+      showQueue(runner?.queue ?? []);
+      followQueue();
       const blocked = status === "blocked";
       const next = blocked ? question : null;
       // A new question gets a fresh form. The same one keeps its picks.

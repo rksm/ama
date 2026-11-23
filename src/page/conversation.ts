@@ -1614,13 +1614,14 @@ function watchTop(): void {
 
 // ---------------------------------------------------------------------------
 // The prompt and answer panel at the bottom (agent-panel.ts). A prompt sent
-// from it shows at once below the entries, marked "sent", until the live
-// stream brings an entry that records it (sent.ts).
+// from it shows below the entries, marked "sent", once it reached the agent,
+// until the live stream brings an entry that records it (sent.ts). While it
+// waits in the runner's queue, only the panel's queue shows it.
 
 /**
- * The prompts this page sent that the transcript has not recorded yet, with
- * trimmed texts, oldest first. For an agent without a transcript, they stay
- * until the page reloads.
+ * The prompts this page sent that reached the agent and that the transcript
+ * has not recorded yet, with trimmed texts, oldest first. For an agent
+ * without a transcript, they stay until the page reloads.
  */
 let sent: Prompt[] = [];
 
@@ -1647,22 +1648,17 @@ const agentPanel = createAgentPanel({
     retSends = on;
     showSendHints();
   },
-  onPrompt: async (mark, error) => {
+  onPrompt: async (mark, reached) => {
     sentFrom.set(mark, lastAt());
-    sent = [...sent, mark];
     // Robert wants to see what he sent, and what follows: the page follows
     // the bottom again, and glides there instead of jumping.
     pinned = true;
     glide = true;
-    renderSent();
-    // A failed send shows its error in the panel, and no mark.
-    if (await error) {
-      sent = sent.filter((p) => p !== mark);
-      renderSent();
-    }
-  },
-  onTakenBack: (prompts) => {
-    sent = sent.filter((p) => !prompts.includes(p));
+    // A failed send shows its error in the panel, and no mark. The entry
+    // that records the prompt can come before the mark.
+    if (!(await reached) || !unrecorded([mark], entriesAfter(mark)).length)
+      return;
+    sent = [...sent, mark];
     renderSent();
   },
   // After a stop or a rewind, the program's box may hold the turn's prompts
@@ -1670,13 +1666,9 @@ const agentPanel = createAgentPanel({
   // sent.ts). Only entries after a send can record its prompt: an older
   // prompt with the same text does not.
   fromTranscript: (turn, last) => {
-    const after = (prompt: Prompt | undefined) => {
-      const from = prompt ? (sentFrom.get(prompt) ?? -1) : -1;
-      return [...entries.values()].filter((e) => e.at > from);
-    };
-    const pending = last && unrecorded([last], after(last)).length > 0;
+    const pending = last && unrecorded([last], entriesAfter(last)).length > 0;
     return {
-      unrecorded: unrecorded(turn, after(turn[0])),
+      unrecorded: unrecorded(turn, entriesAfter(turn[0])),
       newest: pending ? last : (newestPrompt() ?? last),
     };
   },
@@ -1692,6 +1684,12 @@ byId("dock-line").after(agentPanel.node);
 const sentFrom = new WeakMap<Prompt, number>();
 
 const lastAt = () => Math.max(-1, ...[...entries.values()].map((e) => e.at));
+
+/** The loaded entries after the page sent the prompt: only these can record it. */
+function entriesAfter(prompt: Prompt | undefined): Entry[] {
+  const from = prompt ? (sentFrom.get(prompt) ?? -1) : -1;
+  return [...entries.values()].filter((e) => e.at > from);
+}
 
 /** The newest prompt of the transcript that no rewind dropped, with the images that the page loaded. */
 function newestPrompt(): Prompt | null {
@@ -1741,7 +1739,7 @@ function renderPanel(): void {
     status,
     agent?.question ?? null,
     agent?.record.harness,
-    agent?.record.runner.queue ?? [],
+    agent?.record.runner,
   );
   document.body.toggleAttribute("data-rewind", canRewind());
   if (status !== null && focusPanel) {

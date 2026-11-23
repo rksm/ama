@@ -602,7 +602,7 @@ One JSON line per connection, and one JSON line back, as Herdr's socket does tod
 |---------+------|
 | ~get~ | Returns the record. |
 | ~stream~ | Keeps the connection, and sends the reply that the harness writes now: how it is, and then what each change adds, at most every 100 ms. See [[*The streamed reply]]. |
-| ~prompt~ | Sends text, images, and files. The mode ~queue~ waits for the turn's end, and ~steer~ goes into the running turn. An idle agent starts a turn either way. |
+| ~prompt~ | Sends text, images, and files. The mode ~queue~ waits for the turn's end, and ~steer~ goes into the running turn. An idle agent starts a turn either way. A prompt that waits in the queue answers ~queued~ with its ID there and the record's ~rev~ from which on the queue holds it. |
 | ~dequeue~ | Takes a prompt out of the queue. |
 | ~interrupt~ | Empties the queue first and returns its prompts, then ends the turn. So the turn's end cannot send a prompt that was just stopped. |
 | ~answer~ | Answers a request by its ID. A request that is gone answers ~request_gone~. |

@@ -894,6 +894,8 @@ export async function startRunner(
         };
         record.queue.push(prompt);
         const answer = await accept(r);
+        // From this write on, the record's queue holds the prompt.
+        const rev = record.rev;
         // A prompt that goes to the harness now gets the harness's refusal
         // as its answer. A later one becomes held, with a note.
         const how =
@@ -911,7 +913,9 @@ export async function startRunner(
           );
         }
         pump();
-        return answer;
+        // A prompt that waits in the queue says so, so that the page shows
+        // it as sent only once a newer record's queue no longer holds it.
+        return how ? answer : accept(r, ok({ queued: { id: prompt.id, rev } }));
       },
     },
     dequeue: {

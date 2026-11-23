@@ -701,7 +701,7 @@ test("RET goes to the prompt box, C-c C-c sends, and ESC leaves the box", async 
   await press("ESC");
 });
 
-test("a prompt queued during a turn leaves its sent mark when M-↑ (Take out) or a stop moves it into the box", async () => {
+test("a prompt queued during a turn shows its sent mark only once the queue hands it to the agent, and none after M-↑ (Take out) or a stop moves it into the box", async () => {
   const box = "#dock textarea";
   const queued = () =>
     js<string[]>(
@@ -727,7 +727,8 @@ test("a prompt queued during a turn leaves its sent mark when M-↑ (Take out) o
       `${prompt} in the queue`,
     );
   }
-  expect(await marks()).toEqual(["work 20000", "later one", "later two"]);
+  // Only the panel's queue shows a queued prompt.
+  expect(await marks()).toEqual(["work 20000"]);
   // M-↑ takes the newest one out, as its Take out button does.
   await press("M-<up>");
   await waitFor(
@@ -737,7 +738,7 @@ test("a prompt queued during a turn leaves its sent mark when M-↑ (Take out) o
   expect(await js<string>(`document.querySelector("${box}").value`)).toBe(
     "later two",
   );
-  expect(await marks()).toEqual(["work 20000", "later one"]);
+  expect(await marks()).toEqual(["work 20000"]);
   await press("C-x h");
   await press("C-w");
   await press("C-c C-k");
@@ -748,6 +749,36 @@ test("a prompt queued during a turn leaves its sent mark when M-↑ (Take out) o
     "the queued prompt in the box",
   );
   expect(await marks()).toEqual(["work 20000"]);
+  // A queued prompt gets its mark when the turn's end sends it. The panel
+  // sends again once it learned that the stop took.
+  await waitFor(
+    () => js<boolean>(`document.querySelector("#dock button.stop").hidden`),
+    "the end of the stop",
+    5_000,
+  );
+  await press("C-x h");
+  await press("C-w");
+  await type("work 1500");
+  await press("C-c C-c");
+  await waitFor(
+    async () => (await marks()).includes("work 1500"),
+    "the mark of work 1500",
+    5_000,
+  );
+  await type("after the turn");
+  await press("C-c C-c");
+  await waitFor(
+    async () => (await queued()).includes("Queued: after the turn"),
+    "after the turn in the queue",
+    5_000,
+  );
+  expect(await marks()).toEqual(["work 20000", "work 1500"]);
+  await waitFor(
+    async () => (await marks()).includes("after the turn"),
+    "the mark of after the turn",
+    5_000,
+  );
+  expect(await queued()).toEqual([]);
 });
 
 test("the reply shows while the agent writes it, and its transcript entry takes its place once, without a jump", async () => {

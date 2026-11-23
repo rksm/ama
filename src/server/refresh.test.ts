@@ -445,6 +445,7 @@ test("an agent without a transcript gets no summary", async () => {
     activity: "idle" as const,
     requests: [],
     queue: [],
+    rev: 1,
     turns: 0,
     readTurns: 0,
     parent: null,

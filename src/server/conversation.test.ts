@@ -460,6 +460,7 @@ const runnerAgent = (activity: RunnerFields["activity"]): RecordView => ({
     activity,
     requests: [],
     queue: [],
+    rev: 1,
     turns: 0,
     readTurns: 0,
     parent: null,

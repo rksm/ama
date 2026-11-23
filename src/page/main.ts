@@ -1635,7 +1635,7 @@ function updatePanel(): void {
     agent?.record.status ?? null,
     agent?.question ?? null,
     agent?.record.harness,
-    agent?.record.runner.queue ?? [],
+    agent?.record.runner,
   );
 }
 

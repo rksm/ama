@@ -115,6 +115,7 @@ type Reply = {
   error?: string;
   record?: AgentRecord;
   prompt?: QueuedPrompt;
+  queued?: { id: string; rev: number };
   prompts?: QueuedPrompt[];
   result?: unknown;
 };
@@ -687,8 +688,19 @@ test("queued prompts run one per turn, in order, and a steer joins the turn", as
 
 test("dequeue takes a prompt out of the queue", async () => {
   const { agent } = await idleAgent();
-  await call(agent, { type: "prompt", text: "work 300" });
-  await call(agent, { type: "prompt", id: "q1", text: "hi" });
+  expect(await call(agent, { type: "prompt", text: "work 300" })).toEqual({
+    ok: true,
+  });
+  // A prompt that waits in the queue answers its ID there, and the write
+  // of the record from which on the queue holds it.
+  const queued = await call(agent, { type: "prompt", id: "q1", text: "hi" });
+  expect(queued).toEqual({
+    ok: true,
+    queued: { id: "q1", rev: expect.any(Number) },
+  });
+  const { record } = await call(agent, { type: "get" });
+  expect(record?.queue.map((p) => p.id)).toEqual(["q1"]);
+  expect(record?.rev).toBeGreaterThanOrEqual(queued.queued?.rev ?? Infinity);
   expect(await call(agent, { type: "dequeue", prompt: "q1" })).toEqual({
     ok: true,
     prompt: { id: "q1", text: "hi", images: [], held: false },
@@ -998,7 +1010,10 @@ test("a runner that dies loses no accepted prompt and runs none twice", async ()
   await call(agent, long);
   await until(agent, (r) => r.activity === "working" && r.queue.length === 0);
   const queued = prompt("p3", "hi");
-  expect(await call(agent, queued)).toEqual({ ok: true });
+  expect(await call(agent, queued)).toEqual({
+    ok: true,
+    queued: { id: "p3", rev: expect.any(Number) },
+  });
   await kill(agent, runner);
   runner = await runProcess(agent);
   const held = { id: "p3", text: "hi", images: [], held: true };
@@ -1008,9 +1023,13 @@ test("a runner that dies loses no accepted prompt and runs none twice", async ()
     turns: 1,
     queue: [held],
   });
-  for (const request of [first, long, queued]) {
+  for (const request of [first, long]) {
     expect(await call(agent, request)).toEqual({ ok: true });
   }
+  expect(await call(agent, queued)).toEqual({
+    ok: true,
+    queued: { id: "p3", rev: expect.any(Number) },
+  });
   expect((await nextTurnIsOurs(agent, 1)).queue).toEqual([held]);
 
   // Killed after the harness took the prompt: the repeat runs nothing.
