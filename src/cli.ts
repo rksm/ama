@@ -357,6 +357,12 @@ function post(url: URL, body: unknown): RequestInit {
   };
 }
 
+/** How the service of nix/module.nix starts: a systemd user unit, or a launchd agent. */
+const START_SERVICE =
+  process.platform === "darwin"
+    ? `launchctl kickstart gui/${process.getuid?.()}/org.nix-community.home.all-my-agents`
+    : "systemctl --user start all-my-agents";
+
 /** Calls the dashboard and returns its JSON. Bad arguments exit with 2, everything else with 1. */
 async function call(
   url: URL,
@@ -370,7 +376,7 @@ async function call(
     });
   } catch (err) {
     throw new Failure(
-      `The dashboard at ${url.origin} does not answer: ${(err as Error).message}\nStart it with \`systemctl --user start all-my-agents\`, or name another one with --url.`,
+      `The dashboard at ${url.origin} does not answer: ${(err as Error).message}\nStart it with \`${START_SERVICE}\`, or name another one with --url.`,
       1,
     );
   }

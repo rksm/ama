@@ -3,6 +3,7 @@
 // runtime folder, which holds the runners' sockets. AMA_STATE_DIR and
 // AMA_RUNTIME_DIR move both, so a test never reads or writes Robert's.
 
+import { lstatSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -80,17 +81,42 @@ export function configFile(env: Env): string {
   );
 }
 
-/** This machine's runtime folder: the runners' sockets, and the server's eval socket. */
+/**
+ * This machine's runtime folder: the runners' sockets, and the server's eval
+ * socket. On Linux it is in $XDG_RUNTIME_DIR. macOS has no such folder, and
+ * a socket's path there must fit into 104 bytes, which $TMPDIR leaves too
+ * little room for. So it is /tmp/ama-<uid> there, which it makes for Robert
+ * only, and refuses when another user made it first. launchd gives a job no
+ * XDG_RUNTIME_DIR, so macOS ignores that variable.
+ */
 export function runtimeDir(env: Env): string {
   if (env.AMA_RUNTIME_DIR) return env.AMA_RUNTIME_DIR;
-  if (!env.XDG_RUNTIME_DIR) throw new Error("XDG_RUNTIME_DIR is not set");
-  return join(env.XDG_RUNTIME_DIR, "ama");
+  if (process.platform !== "darwin") {
+    if (!env.XDG_RUNTIME_DIR) throw new Error("XDG_RUNTIME_DIR is not set");
+    return join(env.XDG_RUNTIME_DIR, "ama");
+  }
+  const dir = `/tmp/ama-${process.getuid?.()}`;
+  try {
+    mkdirSync(dir, { mode: 0o700 });
+  } catch (err) {
+    if ((err as { code?: string }).code !== "EEXIST") throw err;
+  }
+  const folder = lstatSync(dir);
+  if (
+    !folder.isDirectory() ||
+    folder.uid !== process.getuid?.() ||
+    (folder.mode & 0o077) !== 0
+  ) {
+    throw new Error(`${dir} is not a folder for this user only`);
+  }
+  return dir;
 }
 
 // A session name and an agent ID become file names, a socket's name, and a
-// systemd unit's name, so they keep to characters that all of these take.
+// systemd unit's or launchd job's name, so they keep to characters that all of these take.
 // Lowercase only, since macOS's file system ignores case. The length keeps a
-// socket's path below the 104 bytes that macOS allows.
+// socket's path below the 104 bytes that macOS allows, with the default
+// runtime folder there (runtimeDir).
 const NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
 /** Whether the name works as a session's name or an agent's ID. */

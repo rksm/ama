@@ -1,6 +1,6 @@
 // The IDs of new agents and workspaces, which the pages, the server, and the
-// runner make. An ID becomes a folder's, a socket's, and a systemd unit's
-// name, so it keeps to isName's rule in src/runner/paths.ts: 1 to 32
+// runner make. An ID becomes a folder's, a socket's, and a systemd unit's or
+// launchd job's name, so it keeps to isName's rule in src/runner/paths.ts: 1 to 32
 // lowercase letters, digits, and "-".
 
 /** Letters and digits without look-alikes, such as 0 and o, or 1 and l. */

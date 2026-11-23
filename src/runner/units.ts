@@ -1,15 +1,22 @@
-// A runner's systemd user unit, and whether a runner lives. Each runner runs
-// as the transient unit ama-agent-<session>_<id>, which exists once in the
-// user's systemd. An agent's ID is unique only in its session, so the name
-// holds both, joined by "_", which neither can hold. BRIEF.org, "The runner", says who lives, and docs/runtime/E5.org
-// holds the facts about units.
+// A runner's unit, and whether a runner lives. A unit is what keeps a runner
+// alive on its machine apart from whoever started it: a transient systemd
+// user unit on Linux, and a launchd job in the user's Background domain on
+// macOS. Each runner runs as the unit ama-agent-<session>_<id>, which exists
+// once for the user. An agent's ID is unique only in its session, so the
+// name holds both, joined by "_", which neither can hold. This file is the
+// only one that knows systemd or launchd. BRIEF.org, "The runner", says who
+// lives, docs/runtime/E5.org holds the facts about systemd's units, and
+// docs/runtime/E11.org those about launchd's jobs.
 
 import { existsSync, readFileSync, rmdirSync } from "node:fs";
-import { stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { join } from "node:path";
 import { agentDir, type Env, sessionPaths, socketFile } from "./paths.ts";
 import { type AgentRecord, RECORD, readRecord } from "./record.ts";
+
+/** macOS runs each runner as a launchd job, and Linux as a systemd user unit. */
+const LAUNCHD = process.platform === "darwin";
 
 /**
  * The agent's record as every reader shows it: an open record whose runner
@@ -55,27 +62,72 @@ export function asDead(
   };
 }
 
+/** The machine's boot ID, which no process outlives. */
+let machineBoot: string | null = null;
+
 /**
- * The machine's boot ID, which changes with each boot. AMA_BOOT_ID takes its
- * place, so that a test can fake a reboot.
+ * The machine's boot ID, which changes with each boot: Linux's boot_id, and
+ * macOS's kern.bootsessionuuid. AMA_BOOT_ID takes its place, so that a test
+ * can fake a reboot. Empty when the machine names none.
  */
 export function bootId(env: Env): string {
   if (env.AMA_BOOT_ID) return env.AMA_BOOT_ID;
-  try {
-    return readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
-  } catch {
-    return "";
+  machineBoot ??= LAUNCHD
+    ? Bun.spawnSync(["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"])
+        .stdout.toString()
+        .trim()
+    : (() => {
+        try {
+          return readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+        } catch {
+          return "";
+        }
+      })();
+  return machineBoot;
+}
+
+/**
+ * Why a runner got SIGTERM: a shutdown, or another signal. On Linux, the
+ * user's systemd says "stopping" during a shutdown (E5), and no answer
+ * counts as a shutdown too. On macOS, launchd sends it at a shutdown, and
+ * also for a restart of the agent or a stop by hand, which launchd does not
+ * tell apart. So every SIGTERM counts as a shutdown there, since a reboot's
+ * agents must resume, and a restart resumes its agent anyway. The reason
+ * names kern.willshutdown, which may tell a shutdown (E11).
+ */
+export async function terminatedBy(
+  env: Env,
+): Promise<{ by: "shutdown" | "signal"; reason: string }> {
+  if (LAUNCHD) {
+    const flag = Bun.spawnSync(["/usr/sbin/sysctl", "-n", "kern.willshutdown"])
+      .stdout.toString()
+      .trim();
+    return {
+      by: "shutdown",
+      reason: `SIGTERM from launchd, while kern.willshutdown was ${flag || "unknown"}`,
+    };
   }
+  const state = await systemState(env);
+  return {
+    by: state === "stopping" || state === null ? "shutdown" : "signal",
+    reason: `SIGTERM while the user's systemd was ${state ?? "not answering"}`,
+  };
 }
 
 /** The states in which the unit's main process, the runner, runs or starts. */
 const LIVE_STATES = ["active", "activating", "reloading"];
 
-/** How long a killed unit may take to go away. E5 measured 5 ms. */
+/** How long a killed unit may take to go away. E5 measured 5 ms, and E11 18 ms. */
 const GONE_WAIT_MS = 10_000;
 
+/**
+ * How long launchd waits after its SIGTERM before it kills the job. The
+ * runner waits up to 10 s for its harness to stop, and then closes the agent.
+ */
+const EXIT_TIMEOUT_S = 20;
+
 export const unitName = (session: string, id: string) =>
-  `ama-agent-${session}_${id}.service`;
+  `ama-agent-${session}_${id}${LAUNCHD ? "" : ".service"}`;
 
 /**
  * Whether the agent's runner lives: its socket accepts a connection, or its
@@ -101,15 +153,28 @@ export async function unitRuns(
 }
 
 /**
- * What `systemctl --user is-active` says of the unit: active, activating,
- * deactivating, inactive, or failed. "inactive" also for a unit that is gone,
- * and on a machine without systemctl, which runs no units.
+ * The unit's state, as `systemctl --user is-active` says it: active,
+ * activating, deactivating, inactive, or failed. "inactive" also for a unit
+ * that is gone, and on a machine without systemctl, which runs no units. A
+ * launchd job is "active" while it runs, "activating" while launchd is about
+ * to start it for the first time, and "failed" when it stays loaded without
+ * a process, as after a holder that crashed, or a program that launchd could
+ * not start and tries again (E11).
  */
 export async function unitState(
   session: string,
   id: string,
   env: Env,
 ): Promise<string> {
+  if (LAUNCHD) {
+    const { stdout } = await launchctl(["print", job(session, id)], env);
+    // Its own lines come first, at one tab, before those of its parts.
+    const state = /^\tstate = (.*)$/m.exec(stdout)?.[1];
+    if (state === undefined) return "inactive";
+    if (state === "running") return "active";
+    const ran = !/^\tlast exit code = \(never exited\)$/m.test(stdout);
+    return state === "spawn scheduled" && !ran ? "activating" : "failed";
+  }
   return (
     (await systemctl(["is-active", unitName(session, id)], env)).trim() ||
     "inactive"
@@ -129,18 +194,27 @@ export async function startUnit(
   cwd: string,
   env: Env,
 ): Promise<void> {
+  const vars = Object.fromEntries(
+    ["AMA_STATE_DIR", "AMA_RUNTIME_DIR", "AMA_BOOT_ID", "AMA_BUILD", "AMA_BUN"]
+      .filter((key) => env[key])
+      .map((key) => [key, env[key] as string]),
+  );
+  const command = [
+    // The holder, from the package's build that the launcher names, so that
+    // it changes only with the package (BRIEF.org, "The runner: holder and
+    // logic").
+    ...(env.AMA_BUILD ? [env.AMA_BUILD] : SELF),
+    "run",
+    id,
+    "--session",
+    session,
+  ];
+  if (LAUNCHD) return startJob(session, id, cwd, vars, command, env);
   const systemdRun = Bun.which("systemd-run", { PATH: env.PATH ?? "" });
   if (!systemdRun) throw new Error("systemd-run is not in the PATH");
   // A runner of another start or resume keeps the name, and systemd-run
   // fails for it below.
   await cgroupFree(session, id, env);
-  const vars = [
-    "AMA_STATE_DIR",
-    "AMA_RUNTIME_DIR",
-    "AMA_BOOT_ID",
-    "AMA_BUILD",
-    "AMA_BUN",
-  ].flatMap((key) => (env[key] ? [`--setenv=${key}=${env[key]}`] : []));
   const child = Bun.spawn(
     [
       systemdRun,
@@ -151,15 +225,8 @@ export async function startUnit(
       // Where cgroupFree looks for the cgroup of an earlier run.
       "--slice=app.slice",
       `--working-directory=${cwd}`,
-      ...vars,
-      // The holder, from the package's build that the launcher names, so
-      // that it changes only with the package (BRIEF.org, "The runner:
-      // holder and logic").
-      ...(env.AMA_BUILD ? [env.AMA_BUILD] : SELF),
-      "run",
-      id,
-      "--session",
-      session,
+      ...Object.entries(vars).map(([key, value]) => `--setenv=${key}=${value}`),
+      ...command,
     ],
     { env: env as Record<string, string>, stdout: "ignore", stderr: "pipe" },
   );
@@ -172,10 +239,95 @@ export async function startUnit(
 }
 
 /**
+ * Starts the runner as a launchd job of the user's Background domain, which
+ * outlives the session that started it, the dashboard's own job in the GUI
+ * domain, and, as launchctl(1) says, a logout (E11). The job's definition
+ * goes into the agent's folder, and its output into its log there. launchd
+ * gives a job none of the shell's variables, so it gets the PATH that
+ * nix-darwin gives a shell, to find the harnesses, git, and direnv. A job
+ * that a crash left loaded keeps the name, so it goes first.
+ */
+async function startJob(
+  session: string,
+  id: string,
+  cwd: string,
+  vars: Record<string, string>,
+  command: string[],
+  env: Env,
+): Promise<void> {
+  if (!Bun.which("launchctl", { PATH: env.PATH ?? "" })) {
+    throw new Error("launchctl is not in the PATH");
+  }
+  const dir = agentDir(sessionPaths(session, env), id);
+  const home = env.HOME ?? "";
+  const user = env.USER ?? "";
+  const definition = join(dir, "launchd.plist");
+  await writePlist(definition, {
+    Label: unitName(session, id),
+    ProgramArguments: command,
+    WorkingDirectory: cwd,
+    EnvironmentVariables: {
+      ...vars,
+      // As nix/module.nix gives the dashboard's launchd agent.
+      PATH: [
+        `${home}/.nix-profile/bin`,
+        `/etc/profiles/per-user/${user}/bin`,
+        "/run/current-system/sw/bin",
+        "/nix/var/nix/profiles/default/bin",
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        "/usr/bin",
+        "/bin",
+        "/usr/sbin",
+        "/sbin",
+      ].join(":"),
+    },
+    // Without it, launchd refuses the job in the Background domain.
+    LimitLoadToSessionType: "Background",
+    RunAtLoad: true,
+    ExitTimeOut: EXIT_TIMEOUT_S,
+    StandardOutPath: join(dir, JOB_LOG),
+    StandardErrorPath: join(dir, JOB_LOG),
+  });
+  const bootstrap = () =>
+    launchctl(["bootstrap", `user/${process.getuid?.()}`, definition], env);
+  let loaded = await bootstrap();
+  // lessismore: a resume that runs at the same moment may have started its
+  // job meanwhile, which this bootout then ends. A holder removes its own
+  // job when it ends, so only a crash leaves one. Revisit when two resumes
+  // meet a crashed runner.
+  if (loaded.code !== 0 && (await unitState(session, id, env)) === "failed") {
+    await launchctl(["bootout", job(session, id)], env);
+    loaded = await bootstrap();
+  }
+  if (loaded.code === 0 || (await unitRuns(session, id, env))) return;
+  throw new Error(`launchctl bootstrap failed: ${loaded.stderr.trim()}`);
+}
+
+/**
+ * Removes the runner's own launchd job when its holder ends, as systemd's
+ * --collect does with a unit, so that the name is free for the next run.
+ * The bootout sends the holder a SIGTERM, which it no longer heeds, and
+ * returns before the holder exits (E11). launchd names the job in
+ * XPC_SERVICE_NAME, so a holder that runs by hand removes no job. Does
+ * nothing on Linux.
+ */
+export async function endOwnUnit(
+  session: string,
+  id: string,
+  env: Env,
+): Promise<void> {
+  if (LAUNCHD && env.XPC_SERVICE_NAME === unitName(session, id)) {
+    await launchctl(["bootout", job(session, id)], env);
+  }
+}
+
+/**
  * Ends the agent's unit at once, with every process in it, and waits until
- * systemd has let it go. A start waits for its cgroup (cgroupFree). A plain
- * stop waits up to 90 s for leftovers that ignore SIGTERM (E5). Does
- * nothing when no unit is there.
+ * systemd or launchd has let it go. A start waits for its cgroup
+ * (cgroupFree). A plain stop waits up to 90 s for leftovers that ignore
+ * SIGTERM (E5). On macOS, a process that left the job's process group
+ * outlives the kill. Does nothing when no unit is there.
  */
 export async function killUnit(
   session: string,
@@ -183,7 +335,23 @@ export async function killUnit(
   env: Env,
 ): Promise<void> {
   if ((await unitState(session, id, env)) === "inactive") return;
-  await systemctl(["kill", "--signal=KILL", unitName(session, id)], env);
+  if (LAUNCHD) {
+    // The holder leads the job's process group, and launchd would send the
+    // rest of it only SIGTERM, which a logic that hangs never takes (E11).
+    // So the whole group goes, and the bootout frees the name.
+    const { stdout } = await launchctl(["print", job(session, id)], env);
+    const pid = /^\tpid = (\d+)$/m.exec(stdout)?.[1];
+    if (pid) {
+      try {
+        process.kill(-Number(pid), "SIGKILL");
+      } catch {
+        // It ended meanwhile.
+      }
+    }
+    await launchctl(["bootout", job(session, id)], env);
+  } else {
+    await systemctl(["kill", "--signal=KILL", unitName(session, id)], env);
+  }
   const deadline = Date.now() + GONE_WAIT_MS;
   while ((await unitState(session, id, env)) !== "inactive") {
     if (Date.now() > deadline) {
@@ -238,18 +406,33 @@ export async function terminateRunner(
   id: string,
   env: Env,
 ): Promise<void> {
+  if (LAUNCHD) {
+    await launchctl(["kill", "SIGTERM", job(session, id)], env);
+    return;
+  }
   await systemctl(
     ["kill", "--kill-whom=main", "--signal=TERM", unitName(session, id)],
     env,
   );
 }
 
-/** The last lines that the unit wrote to the journal, such as a runner's failure before its log. */
+/** The file in the agent's folder that takes a launchd job's output. */
+const JOB_LOG = "launchd.log";
+
+/**
+ * The last lines that the unit wrote to the journal, or the job to its log,
+ * such as a runner's failure before its own log.
+ */
 export async function journal(
   session: string,
   id: string,
   env: Env,
 ): Promise<string> {
+  if (LAUNCHD) {
+    const file = join(agentDir(sessionPaths(session, env), id), JOB_LOG);
+    const text = await readFile(file, "utf8").catch(() => "");
+    return text.trimEnd().split("\n").slice(-20).join("\n");
+  }
   const journalctl = Bun.which("journalctl", { PATH: env.PATH ?? "" });
   if (!journalctl) return "";
   const args = ["--user", "-u", unitName(session, id), "-n", "20", "-o", "cat"];
@@ -284,6 +467,77 @@ async function systemctl(args: string[], env: Env): Promise<string> {
     child.exited,
   ]);
   return stdout;
+}
+
+/**
+ * What `systemctl --user is-system-running` says, or null when it gives no
+ * answer. During a shutdown the user's systemd is "stopping" (E5).
+ */
+async function systemState(env: Env): Promise<string | null> {
+  const command = Bun.which("systemctl", { PATH: env.PATH ?? "" });
+  if (!command) return null;
+  try {
+    const child = Bun.spawn([command, "--user", "is-system-running"], {
+      env: env as Record<string, string>,
+      stdout: "pipe",
+      stderr: "ignore",
+      timeout: 2000,
+    });
+    // Its exit code is not 0 for most states, so only the text counts.
+    const state = (await new Response(child.stdout).text()).trim();
+    return state || null;
+  } catch {
+    return null;
+  }
+}
+
+/** The agent's job in launchd: user/<uid>/<label>. */
+const job = (session: string, id: string) =>
+  `user/${process.getuid?.()}/${unitName(session, id)}`;
+
+/**
+ * Runs launchctl and returns its exit code and output. A test's PATH can
+ * leave it out, as it can systemd-run, and then nothing runs.
+ */
+async function launchctl(
+  args: string[],
+  env: Env,
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  const command = Bun.which("launchctl", { PATH: env.PATH ?? "" });
+  if (!command) {
+    return { code: 127, stdout: "", stderr: "launchctl is not in the PATH" };
+  }
+  const child = Bun.spawn([command, ...args], {
+    env: env as Record<string, string>,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  return { code, stdout, stderr };
+}
+
+/**
+ * Writes a launchd property list of the JSON value, through macOS's plutil,
+ * which takes JSON on stdin.
+ */
+async function writePlist(file: string, value: object): Promise<void> {
+  const child = Bun.spawn(
+    ["/usr/bin/plutil", "-convert", "xml1", "-o", file, "-"],
+    {
+      stdin: new TextEncoder().encode(JSON.stringify(value)),
+      stdout: "ignore",
+      stderr: "pipe",
+    },
+  );
+  const [stderr, code] = await Promise.all([
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  if (code !== 0) throw new Error(`plutil failed: ${stderr.trim()}`);
 }
 
 /** Whether the socket takes a connection, which a live runner's does (E5). */

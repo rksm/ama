@@ -341,10 +341,10 @@ export async function hold(
  * A listening Unix socket that no event loop watches, from libc's socket,
  * bind, and listen. Bun's own listeners accept by themselves, and the holder
  * must leave each connection to the logic (docs/live/E-socket.org, F1).
- * Linux only, as are the runner's units.
  */
 function listenFd(path: string): number {
-  const libc = dlopen("libc.so.6", {
+  const darwin = process.platform === "darwin";
+  const libc = dlopen(darwin ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", {
     socket: {
       args: [FFIType.i32, FFIType.i32, FFIType.i32],
       returns: FFIType.i32,
@@ -359,15 +359,22 @@ function listenFd(path: string): number {
   const SOCK_STREAM = 1;
   const fd = libc.symbols.socket(AF_UNIX, SOCK_STREAM, 0);
   if (fd < 0) throw new Error("socket() failed");
-  // struct sockaddr_un: the family, then the path, which ends with a NUL.
-  const address = new Uint8Array(110);
-  new DataView(address.buffer).setUint16(0, AF_UNIX, true);
-  address.set(new TextEncoder().encode(path), 2);
+  // struct sockaddr_un, then the path, which ends with a NUL: on Linux a
+  // 16-bit family and 108 bytes, on macOS a byte for the length, a byte for
+  // the family, and 104 bytes.
+  const address = new Uint8Array(darwin ? 106 : 110);
+  const name = new TextEncoder().encode(path);
+  if (name.length >= address.length - 2) {
+    throw new Error(`the socket's path is too long: ${path}`);
+  }
+  if (darwin) address.set([address.length, AF_UNIX]);
+  else new DataView(address.buffer).setUint16(0, AF_UNIX, true);
+  address.set(name, 2);
   if (libc.symbols.bind(fd, ptr(address), address.length) !== 0) {
     throw new Error(`bind() failed for ${path}`);
   }
   // The most connections that wait while no logic runs. Linux caps it at
-  // net.core.somaxconn.
+  // net.core.somaxconn, and macOS at kern.ipc.somaxconn.
   if (libc.symbols.listen(fd, 511) !== 0) throw new Error("listen() failed");
   libc.close();
   return fd;

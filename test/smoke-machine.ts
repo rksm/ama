@@ -1,7 +1,6 @@
-// The smoke check of the machine layer: fake agents as real systemd user
-// units, driven and watched as a dashboard will, through `ama` behind an SSH
-// prefix. Run it with `just smoke-machine`. Linux only, since it needs
-// systemd.
+// The smoke check of the machine layer: fake agents as real units
+// (src/runner/units.ts), driven and watched as a dashboard will, through
+// `ama` behind an SSH prefix. Run it with `just smoke-machine`.
 //
 // The prefix stands in for ["ssh", …, "host"], as in the transcript tests: a
 // machine whose home and folders are this check's own. Each command names
@@ -16,7 +15,7 @@ import { join } from "node:path";
 import { FAKE_HARNESS } from "../src/runner/fake.ts";
 import { agentDir, sessionPaths } from "../src/runner/paths.ts";
 import { type AgentRecord, readRecord } from "../src/runner/record.ts";
-import { unitName } from "../src/runner/units.ts";
+import { killUnit } from "../src/runner/units.ts";
 
 const MAIN = new URL("../src/main.ts", import.meta.url).pathname;
 /** How long the watch may take to see that a runner died: it checks every 30 s. */
@@ -42,14 +41,7 @@ let watcher: ReturnType<typeof startWatch> | null = null;
 
 afterAll(async () => {
   watcher?.child.kill();
-  for (const id of started) {
-    // A unit that ended is gone already, since it ran with --collect.
-    const child = Bun.spawn(
-      ["systemctl", "--user", "kill", "--signal=KILL", unitName(session, id)],
-      { stderr: "ignore" },
-    );
-    await child.exited;
-  }
+  for (const id of started) await killUnit(session, id, callerEnv);
   await rm(root, { recursive: true });
 });
 
@@ -205,25 +197,19 @@ test("fake agents run as units, and the watch follows them", async () => {
   expect(closed.map((line) => JSON.parse(line).id)).toEqual(["a2"]);
 
   // A runner that dies writes nothing, and its agent shows as closed.
-  const kill = Bun.spawn([
-    "systemctl",
-    "--user",
-    "kill",
-    "--kill-whom=main",
-    "--signal=KILL",
-    unitName(session, "a1"),
-  ]);
-  expect(await kill.exited).toBe(0);
+  // The holder alone, as a crash of it would.
+  const paths = sessionPaths(session, {
+    AMA_STATE_DIR: join(root, "state"),
+    AMA_RUNTIME_DIR: join(root, "run"),
+  });
+  const holder = (await readRecord(agentDir(paths, "a1")))?.run?.holder;
+  process.kill(holder?.pid as number, "SIGKILL");
   const died = await until(
     agentLine("a1", (a) => a.closed?.reason === "the runner died"),
     0,
     DEATH_MS,
   );
   const diedAt = Date.now();
-  const paths = sessionPaths(session, {
-    AMA_STATE_DIR: join(root, "state"),
-    AMA_RUNTIME_DIR: join(root, "run"),
-  });
   expect(await readRecord(agentDir(paths, "a1"))).toMatchObject({
     closed: null,
   });

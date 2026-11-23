@@ -177,8 +177,8 @@ test("edit-snippet opens snippets by their file names, which can differ from the
     );
   try {
     await mkdir(dir);
-    await writeFile(join(dir, "one"), "# name: One\n# --\nx\n");
-    await writeFile(join(dir, "two"), "# name: Two\n# --\ny\n");
+    await writeFile(join(dir, "one"), "# name: First\n# --\nx\n");
+    await writeFile(join(dir, "two"), "# name: Second\n# --\ny\n");
     const files = readSnippets(dir).snippets.map((s) => s.file);
     expect(files).toEqual(["one", "two"]);
     const ok = await post({ files });
@@ -189,7 +189,8 @@ test("edit-snippet opens snippets by their file names, which can differ from the
       `${join(dir, "one")} ${join(dir, "two")}\n`,
     );
     // The name is no file.
-    expect((await post({ files: ["One"] })).status).toBe(404);
+    // Not only by its case, since macOS's file system ignores case.
+    expect((await post({ files: ["First"] })).status).toBe(404);
     expect((await post({ files: ["../one"] })).status).toBe(400);
     expect((await post({ files: [] })).status).toBe(400);
   } finally {

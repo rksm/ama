@@ -141,7 +141,10 @@ function call(
     conn.on("data", (chunk) => {
       text += chunk;
     });
-    conn.on("end", () => resolve(JSON.parse(text)));
+    // A runner that dies resets the connection on Linux, and ends it on macOS.
+    conn.on("end", () =>
+      text ? resolve(JSON.parse(text)) : reject(new Error("no answer")),
+    );
     conn.on("error", reject);
   });
 }
@@ -603,10 +606,12 @@ test("SIGTERM closes with shutdown while systemd stops, else with signal", async
     const { agent, runner } = await idleAgent({}, { systemState });
     runner.terminate();
     const closed = await runner.done;
-    expect(closed.by).toBe(by);
+    // On macOS, every SIGTERM counts as a shutdown (terminatedBy in units.ts).
+    const shown = process.platform === "darwin" ? "shutdown" : by;
+    expect(closed.by).toBe(shown);
     expect(closed.turn).toBe(false);
     await rm(join(root, "bin"), { recursive: true });
-    expect((await readRecord(agent.dir))?.closed?.by).toBe(by);
+    expect((await readRecord(agent.dir))?.closed?.by).toBe(shown);
   }
 });
 

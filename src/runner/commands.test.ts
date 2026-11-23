@@ -122,7 +122,7 @@ async function startAgent(id: string, extra: Env = {}): Promise<AgentRecord> {
     fakeProfile,
     extra,
   );
-  expect(start.stderr).toContain("systemd-run is not in the PATH");
+  expect(start.stderr).toMatch(/(systemd-run|launchctl) is not in the PATH/);
   const runner = await startRunner(id, env.AMA_SESSION as string, env);
   runners.push(runner);
   return until(id, (r) => r.activity === "idle");
@@ -342,7 +342,7 @@ test("--json takes the options of a start and a create from stdin, with any text
       "permission-mode": "plan",
     }),
   );
-  expect(start.stderr).toContain("systemd-run is not in the PATH");
+  expect(start.stderr).toMatch(/(systemd-run|launchctl) is not in the PATH/);
   const params: StartParams = JSON.parse(
     await readFile(
       join(agentDir(sessionPaths(env.AMA_SESSION as string, env), "a1"), START),
@@ -483,12 +483,13 @@ test("--machine runs a command on a machine of config.yaml, over SSH", async () 
   await startAgent("a1");
   const bin = env.PATH as string;
   // Stands in for ssh: it drops the options and the target, and hands the
-  // rest to the login shell as one line, as ssh does.
+  // rest to the login shell as one line, as ssh does. LOGIN_SHELL can hold
+  // the shell's options.
   await writeScript(
     join(bin, "ssh"),
     `while [ "$1" = -T ] || [ "$1" = -o ]; do [ "$1" = -o ] && shift; shift; done
 shift
-exec "$LOGIN_SHELL" -c "$*"`,
+exec $LOGIN_SHELL -c "$*"`,
   );
   await writeScript(join(bin, "ama"), `exec ${process.execPath} ${MAIN} "$@"`);
   const config = join(root, "config.yaml");
@@ -510,8 +511,15 @@ exec "$LOGIN_SHELL" -c "$*"`,
   );
   expect(get.json().record.id).toBe("a1");
 
-  // Every word arrives as it was, in sh and in fish.
-  const shells = ["/bin/sh", Bun.which("fish")].filter((s) => s !== null);
+  // Every word arrives as it was, in sh, in zsh, macOS's login shell, and in
+  // fish, Robert's. Without their config, which can set another PATH.
+  const fish = Bun.which("fish");
+  const zsh = Bun.which("zsh");
+  const shells = [
+    "/bin/sh",
+    ...(zsh ? [`${zsh} -f`] : []),
+    ...(fish ? [`${fish} --no-config`] : []),
+  ];
   for (const [i, shell] of shells.entries()) {
     const name = `it's a \\ "$HOME" \`x\` *\nin ${shell}`;
     const created = await ama(
@@ -789,8 +797,8 @@ test("resume-after-boot tries the agents that a reboot closed, once per boot unl
   // The PATH has no systemd-run, so each resume fails, and says so.
   const first = await ama(["agent", "resume-after-boot"]);
   expect([first.code, first.stdout]).toEqual([1, ""]);
-  expect(first.stderr.trim()).toBe(
-    "the agent a3 did not resume: systemd-run is not in the PATH",
+  expect(first.stderr.trim()).toMatch(
+    /^the agent a3 did not resume: (systemd-run|launchctl) is not in the PATH$/,
   );
   // The marker keeps the boot that the reboot ended.
   const marker = join(paths.boots, live.run?.bootId as string);

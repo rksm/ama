@@ -1,6 +1,7 @@
-// The machine commands with real systemd user units and the fake harness.
-// Run it with `just units`. Its name keeps it out of `just test`, since
-// `nix flake check` runs without systemd.
+// The machine commands with real units and the fake harness: systemd user
+// units on Linux, and launchd jobs on macOS (src/runner/units.ts). Run it
+// with `just units`. Its name keeps it out of `just test`, since `nix flake
+// check` runs without either.
 //
 // Each test has its own session, state folder, and runtime folder. Each
 // agent's ID is ama-test-<pid>-<n>, so its unit's name is unique to this run,
@@ -15,6 +16,7 @@ import { fakeTools } from "../src/runner/fixtures/tools.ts";
 import { agentDir, sessionPaths, socketFile } from "../src/runner/paths.ts";
 import { type AgentRecord, readRecord } from "../src/runner/record.ts";
 import { startRunner } from "../src/runner/runner.ts";
+import { killUnit, unitState } from "../src/runner/units.ts";
 
 const MAIN = new URL("../src/main.ts", import.meta.url).pathname;
 
@@ -55,22 +57,14 @@ beforeEach(async () => {
   ]);
 });
 afterEach(async () => {
-  for (const id of started.splice(0)) {
-    await systemctl(["kill", "--signal=KILL", unit(id)]);
-  }
+  for (const id of started.splice(0)) await kill(id);
   await rm(root, { recursive: true });
 });
 
 const name = () => `ama-test-${process.pid}-${++count}`;
-const unit = (id: string) => `ama-agent-${env.AMA_SESSION}_${id}.service`;
-
-async function systemctl(args: string[]): Promise<string> {
-  const child = Bun.spawn(["systemctl", "--user", ...args], {
-    stdout: "pipe",
-    stderr: "ignore",
-  });
-  return (await new Response(child.stdout).text()).trim();
-}
+const state = (id: string) => unitState(env.AMA_SESSION as string, id, env);
+/** Kills the agent's unit with its processes, as a crash of all would. */
+const kill = (id: string) => killUnit(env.AMA_SESSION as string, id, env);
 
 async function ama(args: string[], stdin = "", extra: Env = {}) {
   const child = Bun.spawn([process.execPath, MAIN, ...args], {
@@ -97,18 +91,29 @@ const fake = (vars: Env = {}) => ({
 
 /**
  * A fake that leaves a process behind which ignores SIGTERM, so that its
- * unit stops for 90 s after the runner ends (E5).
+ * unit stops for 90 s after the runner ends (E5), and writes its PID to the
+ * file. On macOS it outlives its job (E11).
  */
-const leaving = {
+const leaving = (file: string) => ({
   ...fake(),
   command: "sh",
   args: [
     "-c",
-    `(trap "" TERM; exec sleep 600 </dev/null >/dev/null 2>&1) & exec "$0" "$@"`,
+    `(trap "" TERM; exec sh -c 'echo $$ > "$1"; exec sleep 600' sh ${file} </dev/null >/dev/null 2>&1) & exec "$0" "$@"`,
     process.execPath,
     FAKE_HARNESS,
   ],
-};
+});
+
+/** Whether a process lives. */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** Starts a fake agent as a unit and returns its record. */
 async function start(
@@ -140,39 +145,37 @@ async function start(
 const recordOf = async (id: string) =>
   readRecord(agentDir(sessionPaths(env.AMA_SESSION as string, env), id));
 
-/** The PID of the agent's fake harness, from the processes of its unit. */
+/** The PID of the agent's fake harness: the child of its holder that runs it. */
 async function harnessPid(id: string): Promise<string> {
-  const group = await systemctl([
-    "show",
-    "-p",
-    "ControlGroup",
-    "--value",
-    unit(id),
-  ]);
-  const pids = (
-    await readFile(`/sys/fs/cgroup${group}/cgroup.procs`, "utf8")
-  ).split("\n");
-  for (const pid of pids.filter(Boolean)) {
-    const cmdline = await readFile(`/proc/${pid}/cmdline`, "utf8");
-    if (cmdline.includes(FAKE_HARNESS)) return pid;
+  const holder = String((await recordOf(id))?.run?.holder?.pid);
+  const ps = Bun.spawn(["ps", "-A", "-o", "pid=,ppid=,command="], {
+    stdout: "pipe",
+  });
+  for (const line of (await new Response(ps.stdout).text()).split("\n")) {
+    const [pid, ppid] = line.trim().split(/\s+/);
+    if (ppid === holder && line.includes(FAKE_HARNESS)) return pid as string;
   }
-  throw new Error(`no fake harness in ${unit(id)}`);
+  throw new Error(`no fake harness under the holder ${holder}`);
 }
 
-/** The variables of the agent's fake harness. */
-async function harnessEnv(id: string): Promise<Env> {
-  const environ = await readFile(
-    `/proc/${await harnessPid(id)}/environ`,
-    "utf8",
-  );
+/**
+ * A fake that writes its variables to the file, as `env` prints them, so
+ * that a check reads them on every system.
+ */
+const telling = (file: string) => ({
+  ...fake(),
+  command: "sh",
+  args: ["-c", `env > ${file}; exec "$0" "$@"`, process.execPath, FAKE_HARNESS],
+});
+
+/** The variables that a telling fake wrote. */
+async function harnessEnv(file: string): Promise<Env> {
+  const lines = (await readFile(file, "utf8")).split("\n").filter(Boolean);
   return Object.fromEntries(
-    environ
-      .split("\0")
-      .filter(Boolean)
-      .map((line) => {
-        const i = line.indexOf("=");
-        return [line.slice(0, i), line.slice(i + 1)];
-      }),
+    lines.map((line) => {
+      const i = line.indexOf("=");
+      return [line.slice(0, i), line.slice(i + 1)];
+    }),
   );
 }
 
@@ -192,10 +195,11 @@ async function until(
 }
 
 test("an agent runs in its own unit, with its variables and its parent", async () => {
-  const first = await start();
+  const told = join(root, "harness.env");
+  const first = await start({ profile: telling(told) });
   expect(first).toMatchObject({ activity: "idle", parent: null, closed: null });
-  expect(await systemctl(["is-active", unit(first.id)])).toBe("active");
-  expect(await harnessEnv(first.id)).toMatchObject({
+  expect(await state(first.id)).toBe("active");
+  expect(await harnessEnv(told)).toMatchObject({
     AMA_AGENT: first.id,
     AMA_SESSION: env.AMA_SESSION,
     AMA_WORKSPACE: "w1",
@@ -227,6 +231,11 @@ test("an agent runs in its own unit, with its variables and its parent", async (
   expect((await ama(["agent", "wait", first.id])).json().closed.by).toBe(
     "request",
   );
+  // The unit goes with its runner, so its name is free again.
+  for (let i = 0; (await state(first.id)) !== "inactive"; i++) {
+    if (i > 100) throw new Error("the unit stayed after the close");
+    await Bun.sleep(20);
+  }
 });
 
 test("a logic that dies comes back to the harness: idle, in a turn, and with a request", async () => {
@@ -348,11 +357,13 @@ test("ama live eval runner/ID runs a module in the agent's logic", async () => {
 });
 
 test("a resume ends an old unit that still stops, and takes a new profile", async () => {
-  const agent = await start({ profile: leaving });
+  const leftover = join(root, "leftover.pid");
+  const agent = await start({ profile: leaving(leftover) });
   await ama(["agent", "close", agent.id]);
+  // launchd keeps no job to stop the leftover (E11).
   for (
     let i = 0;
-    (await systemctl(["is-active", unit(agent.id)])) !== "deactivating";
+    process.platform === "linux" && (await state(agent.id)) !== "deactivating";
     i++
   ) {
     if (i > 100) throw new Error("the unit did not stay to stop its leftover");
@@ -383,6 +394,9 @@ test("a resume ends an old unit that still stops, and takes a new profile", asyn
   ).toBe(2);
   expect((await ama(["agent", "forget", agent.id])).code).toBe(0);
   expect(await recordOf(agent.id)).toBeNull();
+  // systemd ended the leftover with its unit, and launchd leaves it.
+  const pid = Number(await readFile(leftover, "utf8"));
+  if (alive(pid)) process.kill(pid, "SIGKILL");
 });
 
 test("of two resumes at once, the second kills no runner of the first", async () => {
@@ -406,14 +420,20 @@ test("a restart moves a running agent and one whose runner hangs", async () => {
   expect(restarted.json()).toMatchObject({ activity: "idle", closed: null });
   const pid = restarted.json().run.pid;
   expect(pid).not.toBe(agent.run?.pid);
+  // launchd's SIGTERM counts as a shutdown (terminatedBy in units.ts).
   expect((await ama(["agent", "log", agent.id])).stdout).toContain(
-    "closed by signal",
+    process.platform === "darwin" ? "closed by shutdown" : "closed by signal",
   );
 
   process.kill(pid, "SIGSTOP");
   const hung = await ama(["agent", "restart", agent.id]);
   expect(hung.json()).toMatchObject({ activity: "idle", closed: null });
   expect(hung.json().run.pid).not.toBe(pid);
+  // The kill took the logic that hung, not only its holder.
+  for (let i = 0; alive(pid); i++) {
+    if (i > 100) throw new Error("the logic that hung outlived the restart");
+    await Bun.sleep(20);
+  }
 }, 30_000);
 
 test("a conversation stays held while the holder's unit runs, also without its socket", async () => {
@@ -473,7 +493,7 @@ test("resume-after-boot resumes the agents that the last reboot closed, once per
     JSON.stringify(fake()),
     { PATH: tools.PATH },
   );
-  expect(written.stderr).toContain("systemd-run is not in the PATH");
+  expect(written.stderr).toMatch(/(systemd-run|launchctl) is not in the PATH/);
   const runner = await startRunner(orderly, env.AMA_SESSION as string, tools);
   // One whose runner the shutdown kills, and one closed on request.
   const killed = await start({ extra: boot(1) });
@@ -485,7 +505,7 @@ test("resume-after-boot resumes the agents that the last reboot closed, once per
   }
   runner.terminate();
   expect((await runner.done).by).toBe("shutdown");
-  await systemctl(["kill", "--signal=KILL", unit(killed.id)]);
+  await kill(killed.id);
 
   // Boot 2. Both closes show as the reboot's.
   const shown = (await ama(["agent", "closed"], "", boot(2))).stdout
@@ -516,7 +536,7 @@ test("resume-after-boot resumes the agents that the last reboot closed, once per
       closed: null,
       run: { bootId: boot(2).AMA_BOOT_ID },
     });
-    expect(await systemctl(["is-active", unit(id)])).toBe("active");
+    expect(await state(id)).toBe("active");
     const log = (await ama(["agent", "log", id])).stdout;
     expect(log.match(/resumes the agent/g)?.length).toBe(1);
   }
@@ -527,7 +547,6 @@ test("resume-after-boot resumes only the last reboot's agents, also with --force
   const boot = (n: number) => ({
     AMA_BOOT_ID: `ama-test-${process.pid}-boot${n}`,
   });
-  const kill = (id: string) => systemctl(["kill", "--signal=KILL", unit(id)]);
   const resumedBy = async (args: string[], n: number) => {
     const run = await ama(["agent", "resume-after-boot", ...args], "", boot(n));
     expect(run.code).toBe(0);

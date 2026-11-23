@@ -1,5 +1,5 @@
-// The runner: `ama run <id> --session <session>`. It runs as a systemd user
-// unit of its own, whose main process is the holder (holder.ts), which owns
+// The runner: `ama run <id> --session <session>`. It runs as a unit of its
+// own (units.ts), whose main process is the holder (holder.ts), which owns
 // the agent's harness process and the socket. This file is the runner's
 // logic, which the holder starts as `ama run … --logic`: it speaks the
 // harness's protocol through the harness's adapter, is the only writer of
@@ -7,7 +7,7 @@
 // one at a time. A new logic attaches to the harness that runs, so that a
 // change of the code reaches a running agent (BRIEF.org, "The runner: holder
 // and logic"). When the agent closes, the logic and the holder exit, so that
-// systemd ends what the harness left in the unit. BRIEF.org, "The runner"
+// systemd or launchd ends what the harness left in the unit. BRIEF.org, "The runner"
 // and "The runner's requests", is the spec.
 
 import { appendFileSync } from "node:fs";
@@ -70,7 +70,14 @@ import {
   writeRecord,
 } from "./record.ts";
 import { writeSkills } from "./skills.ts";
-import { accepts, bootId, runnerLives, SELF } from "./units.ts";
+import {
+  accepts,
+  bootId,
+  endOwnUnit,
+  runnerLives,
+  SELF,
+  terminatedBy,
+} from "./units.ts";
 
 const ADAPTERS: { [H in Harness]?: StartAdapter } = {
   claude: startClaude,
@@ -189,11 +196,11 @@ export async function runCommand(args: string[], env: Env): Promise<number> {
     console.error("usage: ama run <agent ID> --session <session>");
     return 2;
   }
-  let runner: Runner;
-  try {
-    if (!values.logic) {
+  if (!values.logic) {
+    let code = 1;
+    try {
       // The live commit at each start, or else the holder's own code.
-      return await hold(id, session, env, () => [
+      code = await hold(id, session, env, () => [
         ...(liveMain(env) ?? SELF),
         "run",
         id,
@@ -201,7 +208,16 @@ export async function runCommand(args: string[], env: Env): Promise<number> {
         session,
         "--logic",
       ]);
+    } catch (err) {
+      console.error(`ama run: ${errorMessage(err)}`);
     }
+    // After the error's line: its SIGTERM can end a holder that has no
+    // handler yet.
+    await endOwnUnit(session, id, env);
+    return code;
+  }
+  let runner: Runner;
+  try {
     runner = await startRunner(id, session, env, await linkToHolder());
   } catch (err) {
     console.error(`ama run: ${errorMessage(err)}`);
@@ -1234,12 +1250,7 @@ export async function startRunner(
     terminate() {
       // The next logic owns the harness.
       if (reloading) return;
-      void systemState(env).then((state) =>
-        close(
-          state === "stopping" || state === null ? "shutdown" : "signal",
-          `SIGTERM while the user's systemd was ${state ?? "not answering"}`,
-        ),
-      );
+      void terminatedBy(env).then(({ by, reason }) => close(by, reason));
     },
   };
 }
@@ -1339,28 +1350,6 @@ async function conversationHolder(
 
 const heldBy = (holder: AgentRecord) =>
   `the agent "${holder.name}" (${holder.session}:${holder.id}) holds the conversation ${holder.conversation?.value}`;
-
-/**
- * What `systemctl --user is-system-running` says, or null when it gives no
- * answer. During a shutdown the user's systemd is "stopping" (E5).
- */
-async function systemState(env: Env): Promise<string | null> {
-  const systemctl = Bun.which("systemctl", { PATH: env.PATH ?? "" });
-  if (!systemctl) return null;
-  try {
-    const child = Bun.spawn([systemctl, "--user", "is-system-running"], {
-      env: env as Record<string, string>,
-      stdout: "pipe",
-      stderr: "ignore",
-      timeout: 2000,
-    });
-    // Its exit code is not 0 for most states, so only the text counts.
-    const state = (await new Response(child.stdout).text()).trim();
-    return state || null;
-  } catch {
-    return null;
-  }
-}
 
 /** The harness's call, or a failure after HARNESS_LIMIT_MS. */
 function inTime(call: Promise<void>): Promise<void> {

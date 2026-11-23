@@ -66,6 +66,19 @@ const LOG = "log.jsonl";
 /** How long the health check waits for the restarted server. */
 const HEALTH_MS = 10_000;
 
+/**
+ * Refuses an apply or an undo on a machine other than Linux: there the app
+ * runs the installed build, and no systemd service restarts on a new commit
+ * (BRIEF.org, "Live changes on other machines").
+ */
+function linuxOnly(): void {
+  if (process.platform !== "linux") {
+    throw new LiveError(
+      "the live changes run on Linux only, and this machine runs the installed build",
+    );
+  }
+}
+
 /** Applies the worktree's HEAD. Returns the exit code. */
 export async function apply(
   dir: string,
@@ -73,6 +86,7 @@ export async function apply(
   env: Env,
   say: (line: string) => void,
 ): Promise<number> {
+  linuxOnly();
   const release = await lock(env, say);
   try {
     return await applyLocked(dir, service, env, say, "apply");
@@ -92,6 +106,7 @@ export async function undo(
   env: Env,
   say: (line: string) => void,
 ): Promise<number> {
+  linuxOnly();
   const release = await lock(env, say);
   try {
     const last = (await readLog(env)).findLast(

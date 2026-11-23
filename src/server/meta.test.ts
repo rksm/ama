@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { allowEnvrc, nextName } from "./meta.ts";
@@ -8,7 +14,8 @@ let dir: string;
 let env: Record<string, string>;
 
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), "ama-meta-test-"));
+  // Real, since direnv names the folder as $PWD has it, and macOS's /tmp is a link.
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "ama-meta-test-")));
   // A stand-in for direnv, which notes its arguments and its folder.
   const direnv = join(dir, "direnv");
   await Bun.write(direnv, `#!/bin/sh\necho "$* in $PWD" >> "${dir}/calls"\n`);

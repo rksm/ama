@@ -565,7 +565,9 @@ test("the server's errors and silence give clear messages and exit codes", async
   expect(down.stderr).toStartWith(
     `The dashboard at ${old.url} does not answer:`,
   );
-  expect(down.stderr).toContain("systemctl --user start all-my-agents");
+  expect(down.stderr).toMatch(
+    /systemctl --user start all-my-agents|launchctl kickstart gui\/\d+\/org.nix-community.home.all-my-agents/,
+  );
 }, 20_000);
 
 // ---------------------------------------------------------------------------

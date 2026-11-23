@@ -25,8 +25,18 @@ test("without them, the folders sit in the home and the runtime folder", () => {
   expect(paths.agents).toBe(
     `${homedir()}/.local/state/all-my-agents/sessions/storm/agents`,
   );
-  expect(paths.sockets).toBe("/run/user/1000/ama/storm");
-  expect(() => sessionPaths("storm", {})).toThrow("XDG_RUNTIME_DIR");
+  if (process.platform !== "darwin") {
+    expect(paths.sockets).toBe("/run/user/1000/ama/storm");
+    expect(() => sessionPaths("storm", {})).toThrow("XDG_RUNTIME_DIR");
+    return;
+  }
+  // macOS ignores XDG_RUNTIME_DIR, which launchd gives no job.
+  const own = `/tmp/ama-${process.getuid?.()}`;
+  expect(paths.sockets).toBe(`${own}/storm`);
+  // The longest names' socket fits into macOS's 104 bytes, with a NUL, also
+  // for the largest user ID.
+  const longest = socketFile(sessionPaths("s".repeat(32), {}), "a".repeat(32));
+  expect(longest.replace(own, "/tmp/ama-4294967295").length).toBeLessThan(104);
 });
 
 test("a bad session name or agent ID never becomes a path", () => {
