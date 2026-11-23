@@ -86,7 +86,9 @@ in
 
     # Each agent's runner is a systemd user unit, and without lingering
     # systemd stops them all at the user's last logout. Home-manager cannot
-    # turn lingering on, so the module warns when NixOS leaves it off.
+    # turn lingering on, so the module warns when NixOS leaves it off. On
+    # macOS a runner is a launchd job of the user's Background domain, which
+    # needs nothing here (docs/runtime/E11.org).
     warnings =
       let
         user = config.home.username;

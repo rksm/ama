@@ -225,7 +225,7 @@ Each feature has an ID. A step of =docs/runtime/steps.org= or =docs/live/steps.o
 
 ** Operation
 
-- F90 :: Linux machines with systemd user units. macOS is still open (=docs/runtime/steps.org=, S8.1).
+- F90 :: Linux machines with systemd user units, and Macs with launchd jobs (=docs/runtime/steps.org=, S8.1). The live changes run on Linux only.
 - F91 :: The dashboard tells when a machine's package or an agent's runner is older than an action needs.
 - F92 :: After a reboot, the agents that were open show as closed by the restart. One action resumes them all. A setting resumes them without the action, once per boot.
 - F93 :: A one-time import turns Herdr's open agents into closed agents, with their saved state, and converts Robert's =config.yaml=. It leaves out the agents in a sub-agent's tab. It ran on 2026-11-22 (S7.12), and its code went with S9.2.
@@ -461,6 +461,21 @@ Checked on 2026-11-18 on storm, and by SSH on agent-1.
 - ~systemctl --user is-active~ prints ~inactive~, with exit code 4, for a unit that does not exist (S1.6, 2026-11-18).
 - ~systemctl --user kill --kill-whom=main --signal=TERM~ reaches the runner alone. A runner stopped with ~SIGSTOP~ took no ~SIGTERM~, and its restart went on after 5 s with a kill of the unit (S1.6, 2026-11-18).
 
+** launchd and the Macs
+
+Checked on 2026-11-23 on airy, macOS 26.6.2, over SSH from storm (E11, =docs/runtime/E11.org=).
+
+- A job of the user's Background domain, ~user/<uid>~, loads with ~launchctl bootstrap~ only when its definition says ~LimitLoadToSessionType = Background~. Without it, the load fails with error 5. It loads so from SSH, from a job of the GUI domain ~gui/<uid>~ (as the dashboard's launchd agent is), and from another job of ~user/<uid>~ (as an agent's runner is). Its parent is PID 1 each time.
+- A job outlives its starter and the SSH session that loaded it. launchctl(1) says that a user domain "may exist independently of a logged-in user", while a GUI domain exists for a GUI login. Nobody logged out to see it.
+- A label exists once in a domain. A second ~bootstrap~ fails with error 5, also while the job does not run: a job that exits stays loaded until a ~bootout~. A job can ~bootout~ itself, which sends it ~SIGTERM~ and returns before it exits. launchd names the job's label in its ~XPC_SERVICE_NAME~: a runner's harness saw it there, and ~launchctl print~ shows it, though the bash stand-in of E11 printed ~0~.
+- A job's main process leads its process group. When it ends, launchd sends the rest of the group ~SIGTERM~. A process that ignores ~SIGTERM~, or that left the group with ~setsid~, lived on after its job ended and went away. What a shutdown does to them, nobody saw. After a Claude agent and a Codex agent closed, none of their processes was left.
+- A job's output goes to the files of its ~StandardOutPath~ and ~StandardErrorPath~, or nowhere. A job without ~ExitTimeOut~ gets ~SIGKILL~ 5 s after its ~SIGTERM~.
+- A job gets ~PATH=/usr/bin:/bin:/usr/sbin:/sbin~, ~HOME~, ~USER~, ~SHELL~, ~TMPDIR~, ~XPC_SERVICE_NAME~, and its definition's variables, and no ~LANG~. A job of ~user/<uid>~ has no ~SSH_AUTH_SOCK~, and a job of ~gui/<uid>~ has macOS's own agent there.
+- ~sysctl -n kern.bootsessionuuid~ names the boot. ~kern.willshutdown~ was 0. A job gets the same ~SIGTERM~ from a ~bootout~, a ~launchctl kill~, and, by launchd.plist(5), a shutdown.
+- ~$TMPDIR~ is 49 bytes long, so =$TMPDIR/ama/<session>/<id>.sock= takes up to 123 of the 104 bytes that a socket's path may have. =/tmp/ama-<uid>/<session>/<id>.sock= takes at most 90. macOS's =/usr/libexec/tmp_cleaner= deletes only regular files and empty folders of =/tmp= that nobody used for 3 days, so a socket stays.
+- Over SSH, zsh reads nix-darwin's =/etc/zshenv=, whose ~PATH~ finds ~claude~, ~codex~, ~pi~, ~git~, and ~direnv~ in the Nix profiles.
+- A job without ~ProcessType~ ran a CPU loop and a write with ~fsync~ as fast as an SSH session did.
+
 ** A harness that dies in a turn
 
 Checked on 2026-11-18 with ~SIGKILL~ on each harness (E4, =docs/runtime/E4.org=).
@@ -513,13 +528,14 @@ Nobody has checked these yet.
 
 - A death while a request waits, during a file edit, and in a sub-agent. ~SIGTERM~ for Claude and Codex in a turn.
 - Whether a runner's unit survives a logout and a NixOS switch that changes systemd, and what a real reboot tells a runner (E5, not run: it needs a machine that Robert names).
+- On macOS: a logout, a reboot, and whether ~kern.willshutdown~ is 1 when the reboot's ~SIGTERM~ comes; a runner's job before the first GUI login after a boot; a job over days of sleep; an agent whose ~git~ needs ~SSH_AUTH_SOCK~ (E11).
 - Whether a running Pi keeps its package in the Nix store, since Pi runs as scripts under Node.
 - Codex: an approval for network access, and a secret question in a live run.
 - Pi: the start time with Robert's extensions and MCP servers, the real questionnaire under RPC, and images in a steer.
 - Claude: whether ~rewindFiles()~ deletes a file that Claude made and follows changes made through Bash, and a rewind over a turn that took a steered prompt.
 - Whether ~SessionStart~ hooks run again at a resume, and what a resume does to the prompt cache.
 - Codex's hook trust under the app-server, with Robert's hooks.
-- ~ama agent --machine~ against a real remote machine. fish reads a backslash inside single quotes unlike sh, and SSH runs a command through the remote login shell, so the CLI quotes each word for both (S6.7).
+- ~ama agent --machine~ against a real remote machine whose login shell is fish. fish reads a backslash inside single quotes unlike sh, and SSH runs a command through the remote login shell, so the CLI quotes each word for both (S6.7). Against airy, whose login shell is zsh, it worked on 2026-11-23 (S8.1).
 - The memory of a runner over a long, busy conversation.
 - Claude: Robert's own hooks next to the SDK's ~canUseTool~, such as his ~PermissionRequest~ hook.
 - Claude: an edit's copy of a running agent, and a death after a turn that followed a rewind. Both may meet the branch that the ~last-prompt~ line names.
@@ -622,7 +638,7 @@ machine    ~/.local/state/all-my-agents/sessions/<session>/
            ama agent call <id>          one request to the runner's socket
                  │
                  v
-           runner: ama run <id>         systemd user unit ama-agent-<session>_<id>
+           runner: ama run <id>         unit ama-agent-<session>_<id>: systemd or launchd
                  │ stdio
                  v
            claude  |  codex app-server  |  pi --mode rpc
@@ -668,7 +684,7 @@ Only the runner writes the record. It writes to a temporary file and renames it,
 
 A closed agent's record does not change until a runner opens it again. The move from Herdr wrote closed records for agents that never had a runner (=docs/runtime/steps.org=, S7.12 and S9.2), with the reason ~import~.
 
-An agent's ID and a session's name are at most 32 lowercase letters, digits, and hyphens, and start with a letter or a digit. So they work as file names on macOS, and a socket's path stays short. The state folder is =~/.local/state/all-my-agents=, or ~AMA_STATE_DIR~. The socket folder is =$XDG_RUNTIME_DIR/ama=, or ~AMA_RUNTIME_DIR~. Times in a record are milliseconds since 1970.
+An agent's ID and a session's name are at most 32 lowercase letters, digits, and hyphens, and start with a letter or a digit. So they work as file names on macOS, and a socket's path stays short. The state folder is =~/.local/state/all-my-agents=, or ~AMA_STATE_DIR~. The socket folder is the runtime folder: =$XDG_RUNTIME_DIR/ama= on Linux, =/tmp/ama-<uid>= on macOS, or ~AMA_RUNTIME_DIR~. macOS has no ~XDG_RUNTIME_DIR~, and its ~$TMPDIR~ is too long for a socket's path. =/tmp= is open to every user, so ~ama~ makes the folder for Robert only, and refuses one that another user made. Times in a record are milliseconds since 1970.
 
 The folder also holds the runner's log and the files of the agent's prompts. A workspace is =workspaces/<id>.json= with its name, its folder, and a number for its place in the order. A move gives a workspace a number between its new neighbors, so each change writes one file, and no lock is needed.
 
@@ -680,7 +696,7 @@ The unit's main process is the holder, which owns the harness's process and the 
 
 ~ama run <id> --session <session>~ then does this:
 
-1. Make the socket folder =$XDG_RUNTIME_DIR/ama/<session>= for Robert only. Listen on the socket =<id>.sock= there, after removing a socket file that an earlier runner left.
+1. Make the socket folder =<runtime folder>/<session>= for Robert only. Listen on the socket =<id>.sock= there, after removing a socket file that an earlier runner left.
 2. Read the start parameters, or the closed record for a resume. Write the record with the activity ~starting~.
 3. Refuse when another open agent of the machine holds the same conversation.
 4. Build the environment: the unit's, then the folder's direnv environment, then the profile's variables, then ~AMA_AGENT~, ~AMA_SESSION~, and ~AMA_WORKSPACE~. ~direnv status --json~ tells the folder's state. An =.envrc= that is not allowed fails the start with that reason. A denied one, or none, leaves direnv out. An allowed one gives its changes through ~direnv export json~, which can take half a minute on a new flake.
@@ -688,7 +704,7 @@ The unit's main process is the holder, which owns the harness's process and the 
 6. Turn the adapter's events into the record: activity, conversation, requests, turn counters, context.
 7. Answer requests on the socket, one at a time.
 8. When a turn ends and no request waits that a prompt does not end, send the next prompt of the queue.
-9. When the harness ends, or on a ~close~, write ~closed~ with the reason, stop listening, and exit, so that systemd ends what the harness left in the unit. On ~SIGTERM~ the runner asks ~systemctl --user is-system-running~: ~stopping~, or no answer, gives the reason ~shutdown~, and anything else ~signal~.
+9. When the harness ends, or on a ~close~, write ~closed~ with the reason, stop listening, and exit, so that systemd ends what the harness left in the unit. On ~SIGTERM~ the runner asks ~systemctl --user is-system-running~: ~stopping~, or no answer, gives the reason ~shutdown~, and anything else ~signal~. On macOS every ~SIGTERM~ gives ~shutdown~, since launchd sends the same one at a shutdown and at a stop, and a restart resumes its agent anyway. The reason names ~kern.willshutdown~, so a real reboot shows whether that tells a shutdown.
 
 These rules say who lives and who writes:
 
@@ -696,9 +712,18 @@ These rules say who lives and who writes:
 - A busy runner with more than 512 waiting connections refuses too. So a reader that gets a refusal counts the runner as dead only when its unit is not active either.
 - An open record whose socket refuses connections and whose unit is not active belongs to a runner that died. Readers show it as closed, with the record's last write as the time. They never write that into the record, so no reader can overwrite a runner that was just resumed.
 - When the boot ID of such a record's ~run~ is not the machine's, the reboot closed the agent.
-- One agent never has two runners: the unit ~ama-agent-<session>_<id>~ exists once in the user's systemd. An ID is unique only in its session, so the name holds both, and "_" between them, which neither can hold. A start or a resume that finds the old unit still stopping its leftover processes kills that unit and then starts the new one.
+- One agent never has two runners: the unit ~ama-agent-<session>_<id>~ exists once in the user's systemd, or in launchd's user domain. An ID is unique only in its session, so the name holds both, and "_" between them, which neither can hold. A start or a resume that finds the old unit still stopping its leftover processes kills that unit and then starts the new one.
 
 The runner starts as a transient systemd user unit, with ~systemd-run --user --collect~. So it is a sibling of every other unit, and no child of the dashboard, of an SSH session, or of the agent that asked for it. When the runner exits, systemd ends what is left in its group: background shells, MCP servers, and monitors. The unit runs the executable by its full store path, so it keeps the code it started with, and Nix keeps that path while the runner lives. The unit gets its folder and its variables from ~systemd-run~'s options, since it inherits nothing from its caller.
+
+On macOS the runner is a launchd job of the user's Background domain, ~user/<uid>~, with the label ~ama-agent-<session>_<id>~ (E11). =units.ts= is the one file that knows systemd and launchd, behind the same functions. ~ama agent start~ writes the job's definition to =agents/<id>/launchd.plist= and loads it with ~launchctl bootstrap~. The job outlives the dashboard's launchd agent of the GUI domain, an SSH session, and, as launchctl(1) says, a logout. Its definition gives it:
+
+- the agent's folder, the ~AMA_*~ variables that ~systemd-run~ passes, and a ~PATH~ of the Nix profiles and the system, as nix-darwin's shells have it, since launchd gives a job none of the shell's variables. Unlike a Linux unit, it has no ~LANG~ and no ~SSH_AUTH_SOCK~ ([[*launchd and the Macs]]);
+- ~LimitLoadToSessionType = Background~, without which launchd refuses the job in that domain;
+- ~ExitTimeOut~ of 20 s, so that the runner has its 10 s for the harness at a ~SIGTERM~;
+- its output in =agents/<id>/launchd.log=, which ~journal~ reads where Linux reads the journal.
+
+A job that ends stays loaded, and its label stays taken, so the holder removes its own job with ~launchctl bootout~ when it ends. A start removes a job without a process that a crash left, and one that launchd cannot start and tries again. A kill sends ~SIGKILL~ to the job's process group, which the holder leads, and boots the job out. When the holder ends, launchd sends its process group ~SIGTERM~ but no ~SIGKILL~. So a process that the harness left, and that ignores ~SIGTERM~ or left the group, outlives the agent, where systemd ends it. The boot ID is ~kern.bootsessionuuid~.
 
 ** The runner's requests
 
@@ -1060,7 +1085,7 @@ Several meta agents work side by side. The apply's lock puts their commits in an
 
 ** Live changes on other machines
 
-The first version changes storm only. agent-1 and tuxedo get ~main~ through the Nix package, as today. Their runners have the holder since the deploy of cb07376 on 2026-11-21 (=docs/runtime/steps.org=, S7.9). Phase L6 of =docs/live/steps.org= brings a commit to them. The dashboard then sends the snapshot over the SSH prefix that it already has, and each machine's pointer follows.
+The first version changes storm only. agent-1 and tuxedo get ~main~ through the Nix package, as today. Their runners have the holder since the deploy of cb07376 on 2026-11-21 (=docs/runtime/steps.org=, S7.9). Phase L6 of =docs/live/steps.org= brings a commit to them. The dashboard then sends the snapshot over the SSH prefix that it already has, and each machine's pointer follows. The Macs run the installed build too, and ~ama live apply~ and ~undo~ refuse to run there, since no systemd service restarts on a new commit (S8.1).
 
 * The app
 
@@ -2112,14 +2137,15 @@ The other commands need no dashboard:
 - ~ama agent~ and ~ama workspace~ start and drive agents on a machine ([[*The machine commands]]). ~ama agent --help~ prints their usage, and ~ama skill spawn~ shows how an agent starts and drives another.
 - ~ama live~ changes the code that the running app runs ([[*Design of the live changes]]).
 - ~ama skill NAME~ prints one of the app's own skills: ~spawn~, which tells an agent how it starts another agent, and ~live~, which tells a meta agent how it changes the running app.
-- ~ama run~ is an agent's runner, which only its systemd unit starts.
+- ~ama run~ is an agent's runner, which only its unit starts.
 
 ** User service
 
 - The flake exports a home-manager module with options for ~enable~, ~package~, ~session~, ~port~, ~configFile~, and ~tailnet~ (=nix/module.nix=). ~configFile~ is a string, not a Nix path: a path would copy the file into the store, and edits would not reach the service.
 - The module also puts the package on Robert's ~PATH~, for the CLI and the machine commands.
 - It runs ~ama serve~ as a systemd user service on Linux and a launchd agent on macOS. The service must find ~codex~ and ~ssh~, and use Robert's SSH config and Codex login. The macOS agent uses the Nix profile's programs and starts at login. Its log is =~/Library/Logs/all-my-agents.log=. The Linux service starts and stops with the desktop session (~graphical-session.target~): the desktop's opener needs its display variables, and a service that started before the desktop, as at boot with lingering, lacks them.
-- Each agent's runner is a systemd user unit of its own, so a restart of the service touches no agent ([[*The runner]]). Without lingering, systemd stops the runners at the user's last logout, so the module warns when NixOS leaves lingering off.
+- Each agent's runner is a unit of its own, so a restart of the service touches no agent ([[*The runner]]). On Linux it is a systemd user unit. Without lingering, systemd stops the runners at the user's last logout, so the module warns when NixOS leaves lingering off. On macOS it is a launchd job of the user's Background domain, which needs nothing from the module.
+- ~ama live apply~ and ~undo~ refuse to run on macOS: the Macs run the installed build ([[*Live changes on other machines]]).
 - The service runs the live code through a launcher, and a rollback after a failed run ([[*The server across an apply]]).
 - The package includes the GNU tools that its transcript scripts need, also on macOS.
 - =/etc/nixos= enables the module for storm, with the machine's name as the session, and runs ~tailscale serve~ for it (see [[*Tailscale]]).
@@ -2145,7 +2171,7 @@ Robert opens the dashboard from his other machines at =https://storm.example.ts.
 
 - Unit tests run the runner's code in the test process with the fake harness, without a unit.
 - Unit tests of an adapter replay recorded protocol lines through a fake child process and check the record and the answers. The lines are fixtures under =src/runner/fixtures/<harness>/=.
-- The smoke check and the browser checks start fake agents as real units. So they run on Linux only until macOS has a runner.
+- The smoke check and the browser checks start fake agents as real units: systemd user units on Linux, and launchd jobs on macOS. ~just live~ runs on Linux only, as the live changes do.
 - A test stops only the units that it started, by the names it gave them.
 - A live check runs a real harness in a scratch folder, with copies of the configs (~CLAUDE_CONFIG_DIR~, ~CODEX_HOME~, ~PI_CODING_AGENT_DIR~), in a session of its own.
 

@@ -79,10 +79,10 @@ export const USAGE = `Usage:
                   [--workspace ID] [--parent ID] [--standalone] [--model M]
                   [--effort E] [--permission-mode MODE]
                   [--continue CONVERSATION | --fork CONVERSATION]
-      Starts an agent as the systemd user unit ama-agent-SESSION_ID, waits
-      until its harness runs, and prints its record. Without --id, the ID is
-      the name's words with random characters after them, or two random
-      words without a name. A start with the ID of an agent that exists
+      Starts an agent as the unit ama-agent-SESSION_ID: a systemd user unit,
+      or on macOS a launchd job. It waits until its harness runs, and prints
+      its record. Without --id, the ID is the name's words with random
+      characters after them, or two random words without a name. A start with the ID of an agent that exists
       starts nothing and prints that agent. --profile
       NAME takes a profile of this machine's config.yaml, or the default
       profile of claude, codex, or pi, whose permission mode asks nothing;

@@ -1,0 +1,5 @@
+ssh1 cpu 0.35 write+fsync 1.59 read 0.02
+st21 cpu 0.35 write+fsync 1.24 read 0.04
+ssh2 cpu 0.35 write+fsync 1.54 read 0.02
+int2 cpu 0.35 write+fsync 1.16 read 0.03
+st22 cpu 0.36 write+fsync 1.20 read 0.39

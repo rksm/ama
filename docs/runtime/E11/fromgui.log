@@ -1,0 +1,17 @@
+start 1795455305 pid=80721 ppid=1 pgid=80721 manager=Background cwd=/
+env E11=/Users/sample/ama-macos.qlLWrn/e11
+env HOME=/Users/sample
+env LOGNAME=robert
+env OSLogRateLimit=64
+env PATH=/usr/bin:/bin:/usr/sbin:/sbin
+env PWD=/
+env SHELL=/bin/zsh
+env SHLVL=1
+env TMPDIR=/var/folders/1m/y6j3__kj06qdgjz95h46wsg80000gn/T/
+env USER=robert
+env XPC_FLAGS=0x0
+env XPC_SERVICE_NAME=0
+env _=/usr/bin/env
+child-same-group 80740
+child-setsid 80741
+TERM 1795455618 willshutdown=0

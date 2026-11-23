@@ -1,4 +1,4 @@
-// A session of fake agents as real systemd user units, for the checks that
+// A session of fake agents as real units (src/runner/units.ts), for the checks that
 // run a dashboard against agents: test/smoke.ts and the key checks,
 // test/keys*.ts.
 //
@@ -23,7 +23,7 @@ import { FAKE_HARNESS } from "../src/runner/fake.ts";
 import { agentDir, sessionPaths } from "../src/runner/paths.ts";
 import { type AgentRecord, writeRecord } from "../src/runner/record.ts";
 import { LOG } from "../src/runner/runner.ts";
-import { SELF, unitName } from "../src/runner/units.ts";
+import { killUnit, SELF } from "../src/runner/units.ts";
 import type { Target } from "../src/server/machine.ts";
 
 /** Waits until `check` holds. */
@@ -228,12 +228,7 @@ export function fakeSession(recipe: string) {
         // No agent started.
       }
       for (const id of agents) {
-        // A unit that ended is gone already, since it ran with --collect.
-        const kill = Bun.spawn(
-          ["systemctl", "--user", "kill", "--signal=KILL", unitName(name, id)],
-          { stdout: "ignore", stderr: "ignore" },
-        );
-        await kill.exited;
+        await killUnit(name, id, process.env).catch(() => {});
       }
       rmSync(dir, { recursive: true, force: true });
     },

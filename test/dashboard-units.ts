@@ -1,7 +1,7 @@
-// The dashboard on the machine layer: fake agents as real systemd user
-// units, and a dashboard that follows their session. Run it with
-// `just dashboard-units`. Its name keeps it out of `just test`, since it
-// needs systemd.
+// The dashboard on the machine layer: fake agents as real units
+// (src/runner/units.ts), and a dashboard that follows their session. Run it
+// with `just dashboard-units`. Its name keeps it out of `just test`, since
+// it needs systemd or launchd.
 //
 // The session is ama-test-<pid>-1, and the state and runtime folders are
 // this check's own, so the check never sees Robert's agents. It kills
@@ -15,7 +15,7 @@ import { FAKE_HARNESS } from "../src/runner/fake.ts";
 import { agentDir, sessionPaths } from "../src/runner/paths.ts";
 import { PROTO } from "../src/runner/record.ts";
 import { START } from "../src/runner/runner.ts";
-import { unitName, unitState } from "../src/runner/units.ts";
+import { killUnit, unitName, unitState } from "../src/runner/units.ts";
 import type { ClosePlan } from "../src/server/actions.ts";
 import { startDashboard } from "../src/server/server.ts";
 import type { State } from "../src/server/state.ts";
@@ -46,14 +46,7 @@ let dashboard: Awaited<ReturnType<typeof startDashboard>> | null = null;
 
 afterAll(async () => {
   await dashboard?.stop();
-  for (const id of started) {
-    // A unit that ended is gone already, since it ran with --collect.
-    const child = Bun.spawn(
-      ["systemctl", "--user", "kill", "--signal=KILL", unitName(session, id)],
-      { stderr: "ignore" },
-    );
-    await child.exited;
-  }
+  for (const id of started) await killUnit(session, id, env);
   await rm(root, { recursive: true });
 });
 
@@ -489,14 +482,7 @@ test("the closed list holds the closed agents, also those that closed or went wh
   dashboard = null;
   await ama(["agent", "close", "unread"]);
   await ama(["agent", "forget", "idle"]);
-  const kill = Bun.spawn([
-    "systemctl",
-    "--user",
-    "kill",
-    "--signal=KILL",
-    unitName(session, "blocked"),
-  ]);
-  expect(await kill.exited).toBe(0);
+  await killUnit(session, "blocked", env);
   await waitFor(
     async () => JSON.parse(await ama(["agent", "get", "blocked"])).closed,
     "the runner's death",
@@ -677,16 +663,9 @@ test("the palette and resume-after-restart resume the agents that a reboot close
     process.env.AMA_BOOT_ID = env.AMA_BOOT_ID;
   };
   const kill = async (id: string) => {
-    const child = Bun.spawn([
-      "systemctl",
-      "--user",
-      "kill",
-      "--signal=KILL",
-      unitName(session, id),
-    ]);
-    expect(await child.exited).toBe(0);
+    await killUnit(session, id, env);
     // As after the kill above: a resume after a boot takes only the agents
-    // that read as closed, and systemctl returns before the runner is gone.
+    // that read as closed.
     await waitFor(
       async () => JSON.parse(await ama(["agent", "get", id])).closed,
       "the runner's death",
@@ -735,6 +714,8 @@ test("the palette and resume-after-restart resume the agents that a reboot close
 }, 60_000);
 
 test("an older runner's agent shows, offers Restart, and moves to the current code; a record that the watch cannot read shows on the machine", async () => {
+  // It starts the older runner with systemd-run.
+  if (process.platform !== "linux") return;
   await start("old", "w1");
   await ama(["agent", "close", "old"]);
   await waitFor(async () => !(await agentView("old")), "the close");

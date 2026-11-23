@@ -1,0 +1,18 @@
+start 1795455285 pid=80562 ppid=1 pgid=80562 manager=Aqua cwd=/
+env E11=/Users/sample/ama-macos.qlLWrn/e11
+env HOME=/Users/sample
+env LOGNAME=robert
+env OSLogRateLimit=64
+env PATH=/usr/bin:/bin:/usr/sbin:/sbin
+env PWD=/
+env SHELL=/bin/zsh
+env SHLVL=1
+env SSH_AUTH_SOCK=/var/run/com.apple.launchd.gSVefoy7S2/Listeners
+env TMPDIR=/var/folders/1m/y6j3__kj06qdgjz95h46wsg80000gn/T/
+env USER=robert
+env XPC_FLAGS=0x0
+env XPC_SERVICE_NAME=0
+env _=/usr/bin/env
+child-same-group 80573
+child-setsid 80574
+TERM 1795455618 willshutdown=0

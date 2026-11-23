@@ -11,7 +11,7 @@ This file is the record of the change that made the app run agents itself, witho
 - S5.3, last box :: Robert reads the new Pi questionnaire in =S5.3/= and says whether it goes into =/etc/nixos=. Until then, Pi's choice questions do not work for a runner's agent.
 - S7.9, fourth box :: Robert says whether the use since the move from Herdr counts as the day of real use with each harness.
 - S7.12, last two boxes :: tuxedo and the Macs still need their switch, and tuxedo its own hook files removed, once each is online. Robert pushes =/etc/nixos= for the Macs.
-- S8.1 :: Runners on macOS. A worker can build it when Robert asks for it. The deploy of the Macs waits for his word.
+- S8.1, last box :: The deploy of the Macs, by hand, waits for Robert's word. The runners on macOS are built.
 - S8.3 :: Rate limits and Claude's suggested prompts. A worker can build them when Robert asks for them.
 - S8.4 :: Old closed agents. A worker can build the prune when Robert asks for it. Robert says how long a closed agent's folder stays.
 - [[*Open points]] :: Each one is Robert's choice. The code has a default for each.
@@ -801,13 +801,13 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 
 ** Phase 8: after the cutover [1/4]
 
-*** TODO S8.1 macOS [0/3]
+*** DOING S8.1 macOS [2/3]
 - Needs: S7.9
-- Who:
-- Result:
+- Who: Claude (Opus 5.5), 2026-11-23, in the worktree =all-my-agents.macos= on the branch ~macos~, on Robert's request through the agent a72370e1cf42.
+- Result: A runner on macOS is a launchd job of the user's Background domain, behind the same functions of =units.ts= as a systemd unit on Linux (E11, [[file:../../BRIEF.org::*The runner][BRIEF.org, "The runner"]]). On airy, ~just test~, ~just units~, ~just smoke-machine~, ~just dashboard-units~, and ~just smoke~ passed with fake agents as launchd jobs. Claude on ~haiku~ and Codex on ~gpt-6-luna~ started, answered, closed, and resumed from the compiled package, and a dashboard on storm drove a fake agent on airy over SSH. Not checked: a logout and a reboot of a Mac (E11, "Not checked").
 - Features: F90
-- [ ] A runner that outlives the dashboard's launchd agent and a logout, and that exists once per agent.
-- [ ] A socket path within the 104 characters that macOS allows.
+- [X] A runner that outlives the dashboard's launchd agent and a logout, and that exists once per agent. The logout rests on launchctl(1), not on a test.
+- [X] A socket path within the 104 characters that macOS allows: =/tmp/ama-<uid>/<session>/<id>.sock= takes at most 90 bytes.
 - [ ] Deploy both Macs, by hand, after Robert confirms.
 
 *** DONE S8.2 The reply while it streams [2/2]
@@ -886,7 +886,7 @@ The dashboard took over Herdr's data model and put the runners' records into it.
 - Pi's limits :: Pi's own questionnaire needs the terminal until S5.3 changes it. Pi tells the client nothing when a dialog goes away, so a request can stay on the page a moment too long.
 - A long-lived runner and the Nix store :: A garbage collection cannot remove a running runner's code: Nix counts a running executable as a root (E5). A harness that runs scripts through an interpreter, as Pi does, has no such root. Nobody checked whether that hurts.
 - One conversation, two writers :: The runner refuses a conversation that another open agent holds, but two starts in the same instant can both pass that check. Nothing stops a terminal from continuing a conversation that a runner holds. The hand-off closes the agent first.
-- The checks need systemd :: The smoke check and the browser checks of the branch run on Linux only, until S8.1.
+- The checks need a unit :: The smoke check and the browser checks start fake agents as systemd units on Linux and as launchd jobs on macOS (S8.1). ~just live~ runs on Linux only.
 
 * Open points
 
@@ -906,6 +906,7 @@ The dashboard took over Herdr's data model and put the runners' records into it.
 
 * Log
 
+- [2026-11-23 Mon] :: S8.1 is built: on macOS a runner is a launchd job (E11). The deploy of the Macs waits for Robert.
 - [2026-11-23 Mon] :: The old dashboard is retired: =/etc/nixos= no longer has it for any machine, and storm is switched (S7.12). Herdr stays as Robert's terminal, and its hooks stay only where agents still run in Herdr: on agent-1, for the reviews, and on the Macs.
 - [2026-11-23 Mon] :: One spec (S7.7): =BRIEF.org= holds the spec of the runners and of the live changes, and this file and =docs/live/steps.org= hold their steps. =RUNTIME.org= and =LIVE.org= are gone.
 - [2026-11-23 Mon] :: =BRIEF.org= describes the app as it runs, without Herdr: each section was checked against the code on ~live~, and it points to this file and =LIVE.org= where they hold a rule. S7.7 stays open: this file's features, facts, and design still live here.
