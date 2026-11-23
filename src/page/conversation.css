@@ -3,7 +3,7 @@
 @import "./style.css";
 
 /*
- * The frame (docs/ui-redesign.org): the gutter with the time and who speaks,
+ * The frame (BRIEF.org, "Agent conversation page"): the gutter with the time and who speaks,
  * after the 15 px of the selected block's bar, the column of text, and the
  * right margin with the selected block's commands, centered in the window. The header line, the transcript, and the
  * dock share it. config.yaml's conversation-column and max-width.conversation
@@ -277,7 +277,7 @@ main {
   display: none;
 }
 /*
- * On a phone (docs/ui-redesign.org, "The phone"), the mode line is one top
+ * On a phone (BRIEF.org, "Agent conversation page"), the mode line is one top
  * line that stays: back, the name, the status, and Commands, and under it
  * the connection while it is down.
  * The folder is in the name's menu. The summary scrolls away. The model, the

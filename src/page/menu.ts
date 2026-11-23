@@ -1,5 +1,5 @@
 // The menu that a segment or a chip with ▾ opens under itself
-// (docs/ui-redesign.org, "Menus"). It lists choices, each with its key at
+// (BRIEF.org, "Look"). It lists choices, each with its key at
 // the right where it has one, and a check mark for a toggle. It closes on a
 // pick, on ESC or C-g, and on a click outside, and gives the focus back to
 // its anchor. ↓ and C-n, ↑ and C-p, and TAB and S-TAB move in it, and RET

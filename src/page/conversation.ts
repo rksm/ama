@@ -1716,7 +1716,7 @@ let focusPanel = !matchMedia("(pointer: coarse)").matches;
 
 /**
  * On a phone, the model, the context, and the subagents sit in a line above
- * the prompt box while it shows (docs/ui-redesign.org, "The phone"), and
+ * the prompt box while it shows (BRIEF.org, "Agent conversation page"), and
  * otherwise in the mode line.
  */
 const phone = matchMedia("(max-width: 480px)");

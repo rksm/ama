@@ -1,5 +1,5 @@
 /*
- * The palette of docs/ui-redesign.org: cool grey in light, slate in dark.
+ * The palette: cool grey in light, slate in dark (BRIEF.org, "Look").
  * Each color holds its light and its dark value. The theme that the overview
  * saves sets data-theme, and without it the page follows the system's.
  */
@@ -199,7 +199,7 @@ kbd {
   white-space: nowrap;
 }
 /* ---------------------------------------------------------------------------
-   The chrome of docs/ui-redesign.org: the mode line and its segments, the
+   The chrome (BRIEF.org, "Look"): the mode line and its segments, the
    chip line and its chips, and the menus of menu.ts. */
 
 /*
@@ -1945,7 +1945,7 @@ tr.group .error {
   display: none;
 }
 /*
- * The overview on a phone (docs/ui-redesign.org, "The phone"). The mode
+ * The overview on a phone (BRIEF.org, "Page"). The mode
  * line's counts and summaries go under the thumb, into the thumb bar, the
  * show chip, and the palette. A thin top line keeps ama, the machines, and
  * the connection, and stays in view. The chips scroll sideways under it.
