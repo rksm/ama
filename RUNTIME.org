@@ -1600,6 +1600,7 @@ The dashboard took over Herdr's data model and put the runners' records into it.
 
 * Log
 
+- [2026-11-23 Mon] :: =BRIEF.org= describes the app as it runs, without Herdr: each section was checked against the code on ~live~, and it points to this file and =LIVE.org= where they hold a rule. S7.7 stays open: this file's features, facts, and design still live here.
 - [2026-11-22 Sun] :: Phase 9 is done. The data model keeps only what a record says: no tab, no Herdr status words, the API's new names, and Herdr's 288 closed agents as closed records on storm and agent-1. =src/import-herdr/= is gone.
 - [2026-11-22 Sun] :: Robert decided that the data model drops what only Herdr needed (Phase 9).
 - [2026-11-22 Sun] :: The import ran on storm and agent-1 (S7.12), and then all 64 of Herdr's agents moved here: closed in Herdr, resumed from this dashboard, each with its last activity as before. The agents in sub-agent tabs stayed out, and tuxedo too, both by Robert's word.
