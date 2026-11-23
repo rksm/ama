@@ -149,9 +149,14 @@ export function fakeSession(recipe: string) {
         folder?: string;
         continue?: string;
         transcript?: { agent: string; configDir: string };
+        /** The agent that started it, which makes it a sub-agent. */
+        parent?: string;
       } = {},
     ) {
-      const more = options.continue ? ["--continue", options.continue] : [];
+      const more = [
+        ...(options.continue ? ["--continue", options.continue] : []),
+        ...(options.parent ? ["--parent", options.parent] : []),
+      ];
       await ama(
         [
           "agent",

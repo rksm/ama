@@ -20,7 +20,13 @@ import type { Session } from "./sessions.ts";
 import { Store } from "./state.ts";
 
 const local: Target = { id: "local", label: "box", ssh: null, session: "s1" };
-const server = { timeout() {} };
+/** The requests whose time limit a route lifted (server.timeout). */
+const unlimited: Request[] = [];
+const server = {
+  timeout(req: Request, seconds: number) {
+    if (seconds === 0) unlimited.push(req);
+  },
+};
 
 /** The machine as a watch shows it, with the agent of `fields`. */
 const snapshot = (fields: Partial<AgentRecord>) => ({
@@ -322,7 +328,11 @@ test("a prompt saves its files on the machine, and sends their paths with the pa
 
 test("stop sends interrupt with the page's ID, and dequeue names the prompt", async () => {
   const { calls, route } = setup({ activity: "working" });
+  unlimited.length = 0;
   expect((await route("stop", { id: "s1", at: 5 }))?.status).toBe(200);
+  // The runner waits up to 10 s for the harness's interrupt, as long as
+  // Bun waits for a request without traffic.
+  expect(unlimited).toHaveLength(1);
   expect((await route("dequeue", { prompt: "p1" }))?.status).toBe(200);
   expect(calls.map((c) => c.request)).toMatchObject([
     { type: "interrupt", id: "s1", at: 5 },

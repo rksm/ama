@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Keys of a registered page</title>
+    <script type="module" src="./keys-register.ts"></script>
+  </head>
+  <body>
+    <main id="root" class="buffer">
+      <ul>
+        <li data-key="a">a</li>
+        <li data-key="b">b</li>
+      </ul>
+      <button type="button" data-command="count">count <kbd data-key="count"></kbd></button>
+    </main>
+    <ul id="outside">
+      <li data-key="b">b, outside the page's root</li>
+    </ul>
+  </body>
+</html>

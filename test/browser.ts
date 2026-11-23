@@ -121,10 +121,9 @@ export const refreshes: unknown[] = [];
  */
 export async function startChrome(dir: string, origin: string): Promise<void> {
   // Bun's dev server bundles a page at its first request, and then reloads
-  // the pages that are open. So every page is bundled before Chrome opens
-  // one: Chrome asks for "/" by itself, for the web app manifest.
-  for (const path of ["/", "/closed", "/agents/local/none"])
-    await fetch(new URL(path, origin));
+  // the pages that are open. So the frame, the one page that every route
+  // serves, is bundled before Chrome opens it.
+  await fetch(new URL("/", origin));
   chromeDir = dir;
   const temp = join(dir, "tmp");
   mkdirSync(temp, { recursive: true });
@@ -242,6 +241,16 @@ export async function js<T>(expression: string): Promise<T> {
   }
   return result.value;
 }
+
+/** The element that the page scrolls in, its root, in place of the document (src/page/scroller.ts). */
+export const SCROLLER = `document.querySelector(".buffer")`;
+
+/** Whether the page fits its window's width, and the document does not scroll at all. */
+export const FITS = `(() => {
+  const view = ${SCROLLER};
+  const doc = document.documentElement;
+  return view.scrollWidth <= view.clientWidth && doc.scrollWidth <= doc.clientWidth && doc.scrollHeight <= doc.clientHeight;
+})()`;
 
 /** Waits until an expression in the page is true. */
 export const until = (expression: string) =>

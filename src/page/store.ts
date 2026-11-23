@@ -1,0 +1,97 @@
+// The tab's copy of the server's store, which the frame's stream of
+// /api/events keeps current (frame.ts), and the theme. A buffer reads it at
+// its mount and at each change that the frame passes on. The frame saves
+// config.yaml's settings for the pages in the saved view (start.ts), and the
+// pages read them there.
+
+import type { Config } from "../server/config.ts";
+import type {
+  AgentView,
+  Change,
+  Settings,
+  TargetInfo,
+} from "../server/state.ts";
+import {
+  savedTheme,
+  saveView,
+  showEmacsSelection,
+  showTheme,
+} from "./start.ts";
+
+/** The store as the frame heard it last. */
+export const store = {
+  /** Whether the first state came. */
+  loaded: false,
+  /** Whether the stream has been down for a while (stream.ts). */
+  down: false,
+  staleDays: 7,
+  /** The server's switches. While "Show sub-agents" is off, the server sends no sub-agents. */
+  settings: { showSubAgents: false, autoSummaries: false } as Settings,
+  targets: new Map<
+    string,
+    { info: TargetInfo; agents: Map<string, AgentView> }
+  >(),
+  /** config.yaml as the server sent it last, or null before. */
+  config: null as Config | null,
+  /** Why the server refused config.yaml, if it did. */
+  configError: null as string | null,
+  /** The problem of each snippet file that the server skipped, as the server words it. */
+  snippetProblems: [] as string[],
+  /** The theme that the overview's menu picked. */
+  theme: savedTheme(),
+};
+
+/** Applies a change of the stream. */
+export function apply(change: Change): void {
+  if (change.type === "state") {
+    store.loaded = true;
+    store.staleDays = change.state.staleDays;
+    const { showSubAgents, autoSummaries } = change.state;
+    store.settings = { showSubAgents, autoSummaries };
+    store.targets.clear();
+    for (const { agents, ...info } of change.state.targets) {
+      store.targets.set(info.id, {
+        info,
+        agents: new Map(agents.map((a) => [a.record.id, a])),
+      });
+    }
+  } else if (change.type === "target") {
+    const target = store.targets.get(change.target.id);
+    if (target) target.info = change.target;
+  } else if (change.type === "settings") {
+    const { showSubAgents, autoSummaries } = change;
+    store.settings = { showSubAgents, autoSummaries };
+  } else if (change.type === "config") {
+    const { config } = change;
+    store.config = config;
+    store.configError = change.error;
+    // The pages read these through start.ts, and so does the next load.
+    saveView({
+      maxWidth: config.maxWidth,
+      column: config.column,
+      promptHeight: config.promptHeight,
+      keys: config.keys,
+      openFiles: config.openFiles,
+      openLinks: config.openLinks,
+      filtersPerTab: config.filtersPerTab,
+      completion: config.completion,
+      emacsSelection: config.emacsSelection,
+    });
+    showEmacsSelection(config.emacsSelection);
+  } else if (change.type === "snippets") {
+    store.snippetProblems = change.problems;
+  } else {
+    const target = store.targets.get(change.target);
+    if (!target) return;
+    for (const agent of change.upsert)
+      target.agents.set(agent.record.id, agent);
+    for (const paneId of change.remove) target.agents.delete(paneId);
+  }
+}
+
+/** Shows the theme "auto", "light", or "dark", and saves it for every page and the next load. */
+export function setTheme(theme: "auto" | "light" | "dark"): void {
+  store.theme = theme;
+  showTheme(theme);
+  saveView({ theme });
+}

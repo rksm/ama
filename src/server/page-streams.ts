@@ -1,10 +1,11 @@
-// What every page's event stream shares: a short retry time, the event
-// "code" that names the code of the page, the event "config" with the pages'
-// copy of config.yaml, and the list of the open pages.
+// What the page's event stream adds to the store's changes: a short retry
+// time, the event "code" that names the code of the page, and the list of
+// the open pages. The page is the frame (src/page/frame.ts), the one
+// document of a browser tab, and its stream is /api/events.
 //
 // A restart of the server is how new code arrives (BRIEF.org, "The
-// pages across an apply").
-// So each stream starts with a retry time of 300 ms, and a page connects
+// pages across an apply"). So the stream starts with a retry time of
+// 300 ms, and a page connects
 // again right after a restart. Its first events name the hash of the page's
 // script and of its stylesheet, and a page whose own hashes differ takes the
 // new code (src/page/reload.ts). The hashes go over the files' bytes, since
@@ -30,8 +31,12 @@ import type { Server } from "bun";
 import type { EvalAnswer } from "../live/answer.ts";
 import { runningCode } from "../live/code.ts";
 
-/** The pages, by the stream that each one opens. */
-export type PageName = "overview" | "conversation" | "closed";
+/**
+ * The pages, by the stream that each one opens: only the frame, whose
+ * buffers are the overview, the Recently closed page, and the
+ * conversations. GET /api/pages and ama live status still name it.
+ */
+export type PageName = "frame";
 
 /** The code of one page, as the server serves it. */
 export interface PageCode {
@@ -60,9 +65,7 @@ export interface OpenPage {
 
 /** A path of each page, for the server's own read of it. */
 const PATHS: Record<PageName, string> = {
-  overview: "/",
-  conversation: "/agents/-/-",
-  closed: "/closed",
+  frame: "/closed",
 };
 
 /** How long an evaluation waits for the page's answer. */
@@ -79,8 +82,6 @@ export class PageStreams {
   /** What `code` resolved to, or null before. */
   private served: Record<PageName, PageCode> | null = null;
   private readonly open = new Set<OpenEntry>();
-  /** The event "config" that every stream gets at its start, or "" before setConfig. */
-  private config = "";
   /** The evaluations that wait for a page's answer, by token. */
   private readonly evals = new Map<
     string,
@@ -106,18 +107,8 @@ export class PageStreams {
   }
 
   /**
-   * Sends the pages' copy of config.yaml to every open page, and to each
-   * page whose stream starts later, so that every page follows it.
-   */
-  setConfig(config: unknown): void {
-    this.config = `event: config\ndata: ${JSON.stringify(config)}\n\n`;
-    for (const entry of this.open) entry.write(this.config);
-  }
-
-  /**
-   * Starts a page's stream with `write`: the retry time, config.yaml, and
-   * the page's code once the server read it. Lists the page until `end`
-   * runs.
+   * Starts a page's stream with `write`: the retry time, and the page's code
+   * once the server read it. Lists the page until `end` runs.
    */
   start(
     page: PageName,
@@ -133,12 +124,7 @@ export class PageStreams {
       write,
     };
     this.open.add(entry);
-    write(RETRY);
-    if (this.config) write(this.config);
-    void this.code.promise.then((code) => {
-      if (code && this.open.has(entry))
-        write(`event: code\ndata: ${JSON.stringify(code[page])}\n\n`);
-    });
+    this.writeCode(write, () => this.open.has(entry));
     return {
       end: () => {
         this.open.delete(entry);
@@ -151,6 +137,58 @@ export class PageStreams {
         }
       },
     };
+  }
+
+  /**
+   * Writes the retry time, and the frame's code once the server read it,
+   * while `open()` holds. Unlike start(), it lists no page.
+   */
+  writeCode(write: (text: string) => void, open: () => boolean): void {
+    write(RETRY);
+    void this.code.promise.then((code) => {
+      if (code && open())
+        write(`event: code\ndata: ${JSON.stringify(code.frame)}\n\n`);
+    });
+  }
+
+  /**
+   * GET /api/code: a stream that only names the frame's code, and stays
+   * open until the page goes.
+   * lessismore: tabs that ran live's code at phase 1's apply. Revisit when
+   * phase 2 applies. Their Recently closed page and their read-only
+   * conversations heard of new code only on this stream, so they see the
+   * frame's hash and reload into the frame.
+   */
+  codeStream(
+    req: Request,
+    server: Pick<Server<undefined>, "timeout">,
+  ): Response {
+    // The stream writes only at its start, so it must not time out.
+    server.timeout(req, 0);
+    const encoder = new TextEncoder();
+    let open = true;
+    const body = new ReadableStream<Uint8Array>({
+      start: (controller) =>
+        this.writeCode(
+          (text) => {
+            try {
+              controller.enqueue(encoder.encode(text));
+            } catch {
+              open = false; // the client went away
+            }
+          },
+          () => open,
+        ),
+      cancel: () => {
+        open = false;
+      },
+    });
+    return new Response(body, {
+      headers: {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-store",
+      },
+    });
   }
 
   /**
@@ -226,44 +264,6 @@ export class PageStreams {
           : null,
     }));
     return { served, open };
-  }
-
-  /**
-   * GET /api/code?page=<name>: a stream that only names the page's code, for
-   * the pages that have no stream of their own. It stays open, so that the
-   * page lists as open and hears of the next start.
-   */
-  stream(req: Request, server: Pick<Server<undefined>, "timeout">): Response {
-    const page = new URL(req.url).searchParams.get("page");
-    if (!page || !Object.hasOwn(PATHS, page)) {
-      return Response.json(
-        { error: `page must be one of ${Object.keys(PATHS).join(", ")}` },
-        { status: 400 },
-      );
-    }
-    // The stream writes only at its start, so it must not time out.
-    server.timeout(req, 0);
-    const encoder = new TextEncoder();
-    let end = () => {};
-    const body = new ReadableStream<Uint8Array>({
-      start: (controller) => {
-        ({ end } = this.start(page as PageName, req, (text) => {
-          try {
-            controller.enqueue(encoder.encode(text));
-          } catch {
-            end(); // the client went away
-          }
-        }));
-      },
-      cancel: () => end(),
-    });
-    req.signal.addEventListener("abort", () => end());
-    return new Response(body, {
-      headers: {
-        "Content-Type": "text/event-stream",
-        "Cache-Control": "no-store",
-      },
-    });
   }
 }
 

@@ -30,6 +30,7 @@ import {
   js,
   load,
   press,
+  SCROLLER,
   selected,
   startChrome,
   stopChrome,
@@ -129,14 +130,18 @@ async function restart(change?: () => void, downMs = 0): Promise<void> {
   await startServer();
 }
 
-const versions = new Map<string, number>();
-/** Changes a page's script: it sets codeVersion to the next number, which it returns. */
+/** The number of the newest change of a page's script, across all scripts. */
+let lastVersion = 0;
+/**
+ * Changes a page's script: it sets codeVersion to the next number, which it
+ * returns. The frame's bundle holds several changed scripts, so the newest
+ * change wins in any order of their modules.
+ */
 function changeScript(file: string): number {
-  const version = (versions.get(file) ?? 0) + 1;
-  versions.set(file, version);
+  const version = ++lastVersion;
   appendFileSync(
     join(COPY, "src", "page", file),
-    `\n(globalThis as Record<string, unknown>).codeVersion = ${version};\n`,
+    `\n(globalThis as Record<string, unknown>).codeVersion = Math.max(Number((globalThis as Record<string, unknown>).codeVersion ?? 0), ${version});\n`,
   );
   return version;
 }
@@ -342,7 +347,7 @@ async function loadConversation(url: string, blocks: number): Promise<void> {
 /** Scrolls the conversation page to its top until it loaded all older pages, and counts the blocks. */
 async function loadOlder(): Promise<number> {
   await waitFor(async () => {
-    await js("scrollTo(0, 0)");
+    await js(`${SCROLLER}.scrollTop = 0`);
     return js<boolean>(
       `document.getElementById("top").textContent === "The start of the conversation."`,
     );
@@ -360,7 +365,7 @@ const isDown = () => js<boolean>(DOWN);
 test("the overview stays across a restart behind a proxy that answers 502, and says the server is down only after 3 s", async () => {
   await load(`${origin}/`);
   await until(`document.querySelectorAll("#rows tr[data-key]").length >= 2`);
-  await untilPageOpen("overview");
+  await untilPageOpen("frame");
   await js("window.alive = true");
   seen.length = 0;
 
@@ -369,7 +374,7 @@ test("the overview stays across a restart behind a proxy that answers 502, and s
   await Bun.sleep(1_000);
   expect(await isDown()).toBe(false);
   await startServer();
-  await untilPageOpen("overview");
+  await untilPageOpen("frame");
   expect(await isDown()).toBe(false);
 
   await stopServer();
@@ -377,7 +382,7 @@ test("the overview stays across a restart behind a proxy that answers 502, and s
   expect(await isDown()).toBe(true);
   await startServer();
   await until(`!(${DOWN})`);
-  await untilPageOpen("overview");
+  await untilPageOpen("frame");
   expect(await js<boolean>("window.alive === true")).toBe(true);
   expect(seen.filter((s) => s.startsWith("page "))).toEqual([]);
 });
@@ -388,7 +393,7 @@ test("the conversation page resumes its stream after a restart behind the proxy,
   const loaded = await loadOlder();
   await js("window.alive = true");
   await restart(undefined, 1_000);
-  await untilPageOpen("conversation");
+  await untilPageOpen("frame");
   // A fresh page would have dropped the older pages.
   await Bun.sleep(500);
   expect(await blockCount()).toBe(loaded);
@@ -468,7 +473,7 @@ test("the overview takes new code only after a pause in the typing, and keeps th
   const version = changeScript("main.ts");
   let heard = false;
   const restarted = restart()
-    .then(() => untilPageOpen("overview", true))
+    .then(() => untilPageOpen("frame", true))
     .then(() => {
       heard = true;
     });
@@ -611,7 +616,7 @@ test("the conversation page keeps its older pages, its open run, the block at th
   const edited = await js<string>("document.activeElement.value");
   expect(edited).toEndWith(". More");
   const loaded = await loadOlder();
-  await js("scrollTo(0, 600)");
+  await js(`${SCROLLER}.scrollTop = 600`);
   await Bun.sleep(300);
   const top = await firstShown();
   const version = changeScript("conversation.ts");
@@ -638,12 +643,62 @@ test("the closed page keeps its older entries and its scroll position across new
   await js(`document.getElementById("older").click()`);
   await waitFor(async () => (await rows()) > first, "the older entries");
   const all = await rows();
-  await js("scrollTo(0, document.body.scrollHeight)");
-  const scrolled = await js<number>("scrollY");
+  await js(`${SCROLLER}.scrollTop = ${SCROLLER}.scrollHeight`);
+  const scrolled = await js<number>(`${SCROLLER}.scrollTop`);
   expect(scrolled).toBeGreaterThan(0);
   const version = changeScript("closed.ts");
   await restart();
   await waitFor(async () => (await codeVersion()) === version, "the new code");
   await waitFor(async () => (await rows()) === all, "the older entries");
-  await until(`scrollY === ${scrolled}`);
+  await until(`${SCROLLER}.scrollTop === ${scrolled}`);
+});
+
+// lessismore: tabs that ran live's code at phase 1's apply. Revisit when
+// phase 2 applies. Before the frame, the Recently closed page and the
+// read-only conversations heard of new code on /api/code, a conversation on
+// its live stream, and each page saved its reload part under its own name.
+test("the streams of the pages before the frame name the frame's code and list no page, and the frame does not reload", async () => {
+  await loadConversation(chatPage, 10);
+  await untilPageOpen("frame");
+  await js("window.alive = true");
+  const pages = await backend<Pages>("/api/pages");
+  const codes = await js<string[]>(`Promise.all(
+    ["/api/code?page=closed", "/api/agents/local/chat/live"].map(
+      (path) => new Promise((done) => {
+        const source = new EventSource(path);
+        (window.oldStreams ??= []).push(source);
+        source.addEventListener("code", (e) => done(JSON.parse(e.data).script));
+        setTimeout(() => done("no code event"), 5000);
+      }),
+    ),
+  )`);
+  const frame = pages?.served?.frame?.script ?? "no code";
+  expect(codes).toEqual([frame, frame]);
+  expect((await backend<Pages>("/api/pages"))?.open.length).toBeLessThanOrEqual(
+    pages?.open.length ?? 0,
+  );
+  await js("for (const source of window.oldStreams) source.close()");
+  // A page waits 2 s without input before it reloads.
+  await Bun.sleep(3_000);
+  expect(await js<boolean>("window.alive === true")).toBe(true);
+});
+
+test("the frame restores the Recently closed page's reload part from before the frame", async () => {
+  const detour = `${origin}/not-a-page`;
+  await load(detour);
+  await until(`location.href === ${JSON.stringify(detour)}`);
+  await js(`sessionStorage.setItem("ama-reload", JSON.stringify({
+    version: 1,
+    path: "/closed",
+    parts: { closed: { count: 150, scrollY: 400 } },
+  }))`);
+  await cdp("Page.navigate", { url: `${origin}/closed` });
+  await waitFor(
+    () =>
+      js<boolean>(
+        `document.querySelectorAll("#rows tr[data-key]").length === 150`,
+      ),
+    "the older entries",
+  );
+  await until(`${SCROLLER}.scrollTop === 400`);
 });

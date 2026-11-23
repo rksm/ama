@@ -33,6 +33,7 @@ import {
   keysOf,
   load,
   press,
+  SCROLLER,
   selected,
   startChrome,
   startTestDashboard,
@@ -214,6 +215,20 @@ test("n, p, and the arrows move the selection", async () => {
     expect(await selected(), `after ${key}`).toEqual([entry]);
   }
   expect(await keysOf('#rows tr[aria-current="true"]')).toEqual(["resumable"]);
+});
+
+test("SPC and S-SPC, which no command binds, scroll the page without a click into it", async () => {
+  const top = () => js<number>(`${SCROLLER}.scrollTop`);
+  expect(await top()).toBe(0);
+  await press("SPC");
+  await until(`${SCROLLER}.scrollTop > 0`);
+  await press("S-SPC");
+  await until(`${SCROLLER}.scrollTop === 0`);
+  // In a text field, SPC types.
+  await press("/");
+  await press("SPC");
+  expect(await js<string>(`document.getElementById("q").value`)).toBe(" ");
+  expect(await top()).toBe(0);
 });
 
 test("n on the last loaded entry loads older entries, and the next n goes on", async () => {
@@ -493,6 +508,129 @@ test("g loads the list again", async () => {
   expect(await rows()).toContain("older-0");
   await press("g");
   await until(`!document.querySelector('#rows tr[data-key="older-0"]')`);
+});
+
+// ---------------------------------------------------------------------------
+// The frame (src/page/frame.ts): /closed is its buffer, and a link to it
+// mounts the buffer again in the same document.
+
+/** Clicks a link to `href` that a buffer could hold, as a plain click does. */
+const clickLink = (href: string) =>
+  js(`(() => {
+    const link = document.createElement("a");
+    link.href = ${JSON.stringify(href)};
+    document.querySelector(".buffer main").append(link);
+    link.click();
+  })()`);
+
+/** Counts the page's requests of GET /api/closed in window.loads. */
+const COUNT_LOADS = `(() => {
+  window.loads = 0;
+  const fetch = window.fetch;
+  window.fetch = (url, init) => {
+    if (String(url).startsWith("/api/closed?")) window.loads++;
+    return fetch(url, init);
+  };
+})()`;
+
+test("a link to the closed page with a filter mounts it again in the same document, and Back and Forward step through both", async () => {
+  await js(`window.sameDocument = true; ${COUNT_LOADS}`);
+  // The palette's table has a "Next entry" too.
+  const nextInHelp = async () => {
+    await press("?");
+    const count = await js<number>(
+      `[...document.querySelectorAll("#help dd")].filter((dd) => dd.textContent === "Next entry").length`,
+    );
+    await press("ESC");
+    return count;
+  };
+  const inHelp = await nextInHelp();
+  await press("n");
+  expect(await selected()).toEqual(["resumable"]);
+  const length = await js<number>("history.length");
+
+  await clickLink("/closed?search=fixture");
+  await until(`location.search === "?search=fixture"`);
+  await until(`document.querySelectorAll("#rows tr[data-key]").length === 1`);
+  expect(await js<boolean>("window.sameDocument")).toBe(true);
+  expect(await js<number>("history.length")).toBe(length + 1);
+  expect(await js<string>(`document.getElementById("q").value`)).toBe(
+    "fixture",
+  );
+  expect(await js<number>(`document.querySelectorAll(".buffer").length`)).toBe(
+    1,
+  );
+  expect(await js<string>("document.title")).toBe("Recently closed agents");
+  // The new buffer keeps the place of the old one, which shows the same path.
+  expect(await selected()).toEqual(["resumable"]);
+
+  await js("history.back()");
+  await until(`location.search === ""`);
+  await until(`document.querySelectorAll("#rows tr[data-key]").length > 1`);
+  expect(await js<string>(`document.getElementById("q").value`)).toBe("");
+  // Each key, listener, and selection runs once, as before the remounts.
+  await press("n");
+  expect(await selected()).toEqual(["plain"]);
+  const loads = await js<number>("window.loads");
+  await press("g");
+  await until(`window.loads === ${loads + 1}`);
+  expect(await nextInHelp()).toBe(inHelp);
+  // The scroll keys go to the new root.
+  await press("SPC");
+  await until(`${SCROLLER}.scrollTop > 0`);
+
+  await js("history.forward()");
+  await until(`location.search === "?search=fixture"`);
+  await until(`document.querySelectorAll("#rows tr[data-key]").length === 1`);
+  // A filter that changes puts the address in place of the entry, and
+  // fetches once.
+  const before = await js<number>("window.loads");
+  await press("/");
+  await type("x");
+  await until(`location.search === "?search=x"`);
+  await until(`window.loads === ${before + 1}`);
+  expect(await js<number>("history.length")).toBe(length + 1);
+  expect(await js<boolean>("window.sameDocument")).toBe(true);
+});
+
+test("a link with a modifier key, or to an address that is no buffer, loads its own document", async () => {
+  await js("window.sameDocument = true");
+  await js(`(() => {
+    const link = document.createElement("a");
+    link.href = "/closed?search=fixture";
+    document.querySelector(".buffer main").append(link);
+    link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }));
+  })()`);
+  // Chrome opens a C-click in a new tab, and this tab stays.
+  expect(await js<string>("location.search")).toBe("");
+  // The server's 404 page.
+  await clickLink("/not-a-page");
+  await until(`location.pathname === "/not-a-page"`);
+  await until("!window.sameDocument");
+});
+
+test("rename-tab's name wins over the title of a buffer that mounts", async () => {
+  await press("M-x");
+  await type("name the browser tab");
+  await press("RET");
+  await type("Reviews");
+  await press("RET");
+  await clickLink("/closed?machine=local");
+  await until(`location.search === "?machine=local"`);
+  expect(await js<string>("document.title")).toBe("Reviews");
+});
+
+test("ama live eval page/<id> reaches the mounted buffer's live object", async () => {
+  await clickLink("/closed?search=fixture");
+  await until(`document.querySelectorAll("#rows tr[data-key]").length === 1`);
+  const open = () =>
+    dashboard?.pages.list().open.filter((p) => p.page === "frame") ?? [];
+  await waitFor(() => open().length === 1, "the frame's stream");
+  const answer = await dashboard?.pages.evaluate(
+    open()[0]?.id ?? "",
+    "export default (live) => [live.filters.search, live.entries.map((e) => e.id)];\n",
+  );
+  expect(answer).toEqual({ ok: true, result: ["fixture", ["resumable"]] });
 });
 
 // Runs last, after the tests that need "plain".

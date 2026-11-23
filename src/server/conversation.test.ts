@@ -688,6 +688,26 @@ test("when the agent leaves, the stream sends null and ends", async () => {
   expect(followers[0]?.stopped).toBe(true);
 });
 
+test("when the store only hides the agent, the stream says so and ends", async () => {
+  const { get, store } = setup();
+  store.setSettings({ showSubAgents: true });
+  const worker = {
+    ...agent("w1:p4", null),
+    runner: agentOf(record({ parent: "w1:p1" })).runner,
+  };
+  store.applyAgents("local", [agent("w1:p1", "s1"), worker]);
+  const next = events(await get("storm/w1:p4/live"));
+  await next();
+  await next();
+  store.setSettings({ showSubAgents: false });
+  expect((await next())?.message).toMatchObject({
+    type: "agent",
+    agent: null,
+    hidden: true,
+  });
+  expect(await next()).toBeNull();
+});
+
 test("when its follower ends, the stream sends the reason and ends, so the browser resumes", async () => {
   const { get, followers } = setup();
   const next = events(await get("storm/w1:p1/live"));

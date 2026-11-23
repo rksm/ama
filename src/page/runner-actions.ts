@@ -3,7 +3,8 @@
 // mode. The overview
 // also renames and moves a workspace, and resumes the agents that a reboot
 // closed. Each asks in the palette and sends one request; the live state
-// then shows the change. BRIEF.org, "Closed agents, Resume, Restart, and a
+// then shows the change. A failure shows in the notice that the calling
+// page passes. BRIEF.org, "Closed agents, Resume, Restart, and a
 // reboot" and "The machine commands", is the design.
 
 import type { AgentView, WorkspaceView } from "../server/state.ts";
@@ -17,9 +18,12 @@ const restarting = new Set<string>();
 
 /**
  * Restarts the agent's runner with the current code, also one that hangs.
- * A failure shows in the page's notice, with the end of the runner's log.
+ * A failure shows in `notice`, with the end of the runner's log. The echo
+ * area says nothing more after the buffer's `signal` aborted.
  */
 export async function restartAgent(
+  notice: (text: string) => void,
+  signal: AbortSignal,
   machine: string,
   agent: AgentView,
 ): Promise<void> {
@@ -27,10 +31,10 @@ export async function restartAgent(
   const key = `${machine}/${pane}`;
   if (restarting.has(key)) return echo("The restart runs already");
   restarting.add(key);
-  echo(`Restarting ${agent.record.name ?? pane}…`, true);
+  echo(`Restarting ${agent.record.name ?? pane}…`, true, signal);
   const error = await post(agentUrl(machine, pane, "restart"), {});
   restarting.delete(key);
-  echo(error ? "" : "Restarted");
+  echo(error ? "" : "Restarted", false, signal);
   if (error) notice(`Restart failed: ${error}`);
 }
 
@@ -38,7 +42,9 @@ export async function restartAgent(
  * Resumes on every machine the agents that its last reboot closed and that
  * are still closed. The overview then lists them again.
  */
-export async function resumeAfterRestart(): Promise<void> {
+export async function resumeAfterRestart(
+  notice: (text: string) => void,
+): Promise<void> {
   echo("Resuming the agents that the restart closed…", true);
   type Result = { label: string; resumed: string[]; error: string | null };
   let machines: Result[];
@@ -60,15 +66,30 @@ export async function resumeAfterRestart(): Promise<void> {
 }
 
 /** Asks for the agent's new name in the palette, and sends it. */
-export function renameAgent(machine: string, agent: AgentView): void {
+export function renameAgent(
+  notice: (text: string) => void,
+  machine: string,
+  agent: AgentView,
+): void {
   const now = agent.record.name ?? agent.record.id;
   askName(`Rename the agent (now ${now})`, "Rename the agent to", (name) =>
-    send(agentUrl(machine, agent.record.id, "rename"), { name }, "Rename"),
+    send(
+      notice,
+      agentUrl(machine, agent.record.id, "rename"),
+      { name },
+      "Rename",
+    ),
   );
 }
 
-/** Lists the machine's other workspaces in the palette, and moves the agent to the picked one. */
+/**
+ * Lists the machine's other workspaces in the palette, and moves the agent
+ * to the picked one. After the buffer's `signal` aborted, the list does not
+ * open.
+ */
 export async function moveAgent(
+  notice: (text: string) => void,
+  signal: AbortSignal,
   machine: string,
   agent: AgentView,
 ): Promise<void> {
@@ -80,30 +101,37 @@ export async function moveAgent(
     if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
     workspaces = reply.workspaces;
   } catch (err) {
-    return echo(`Listing the workspaces failed: ${errorMessage(err)}`);
+    const why = errorMessage(err);
+    return echo(`Listing the workspaces failed: ${why}`, false, signal);
   }
   const others = workspaces.filter((w) => w.id !== current);
-  if (!others.length) return echo("The machine has no other workspace");
+  if (!others.length)
+    return echo("The machine has no other workspace", false, signal);
   openPalette(
     others.map((w) => ({
       label: w.name,
       detail: w.id,
       run: () =>
         send(
+          notice,
           agentUrl(machine, pane, "move"),
           { workspace: w.id },
           `Move to ${w.name}`,
         ),
     })),
     "Move the agent to the workspace",
+    { signal },
   );
 }
 
 /**
  * Lists the permission modes of the agent's harness in the palette, and
- * switches the agent to the picked one.
+ * switches the agent to the picked one. After the buffer's `signal`
+ * aborted, the list does not open.
  */
 export async function switchMode(
+  notice: (text: string) => void,
+  signal: AbortSignal,
   machine: string,
   agent: AgentView,
 ): Promise<void> {
@@ -115,7 +143,8 @@ export async function switchMode(
     if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
     modes = reply;
   } catch (err) {
-    return echo(`Listing the permission modes failed: ${errorMessage(err)}`);
+    const why = errorMessage(err);
+    return echo(`Listing the permission modes failed: ${why}`, false, signal);
   }
   const { current, asksNothing } = modes;
   openPalette(
@@ -123,15 +152,21 @@ export async function switchMode(
       label: mode === current ? `${mode} · current` : mode,
       detail: mode === asksNothing ? "asks nothing" : "may ask",
       run: () =>
-        send(agentUrl(machine, pane, "mode"), { mode }, `Switch to ${mode}`),
+        send(
+          notice,
+          agentUrl(machine, pane, "mode"),
+          { mode },
+          `Switch to ${mode}`,
+        ),
     })),
     "Switch the agent's permission mode",
-    { start: Math.max(0, modes.modes.indexOf(current ?? "")) },
+    { start: Math.max(0, modes.modes.indexOf(current ?? "")), signal },
   );
 }
 
 /** Asks for the workspace's new name in the palette, and sends it. */
 export function renameWorkspace(
+  notice: (text: string) => void,
   machine: string,
   workspace: WorkspaceView,
 ): void {
@@ -139,7 +174,12 @@ export function renameWorkspace(
     `Rename the workspace (now ${workspace.label})`,
     "Rename the workspace to",
     (name) =>
-      send(workspaceUrl(machine, workspace.id, "rename"), { name }, "Rename"),
+      send(
+        notice,
+        workspaceUrl(machine, workspace.id, "rename"),
+        { name },
+        "Rename",
+      ),
   );
 }
 
@@ -148,6 +188,7 @@ export function renameWorkspace(
  * `workspaces` in the palette, and moves it to the picked one.
  */
 export function moveWorkspace(
+  notice: (text: string) => void,
   machine: string,
   workspace: WorkspaceView,
   workspaces: WorkspaceView[],
@@ -160,7 +201,12 @@ export function moveWorkspace(
   const move = (after: string | null, label: string) => ({
     label,
     run: () =>
-      send(workspaceUrl(machine, workspace.id, "move"), { after }, "Move"),
+      send(
+        notice,
+        workspaceUrl(machine, workspace.id, "move"),
+        { after },
+        "Move",
+      ),
   });
   openPalette(
     [move(null, "First"), ...others.map((w) => move(w.id, `After ${w.label}`))],
@@ -184,17 +230,17 @@ function askName(
   });
 }
 
-/** Sends the change. A failure shows in the page's notice. */
-async function send(url: string, body: object, what: string): Promise<void> {
+/** Sends the change. A failure shows in `notice`. */
+async function send(
+  notice: (text: string) => void,
+  url: string,
+  body: object,
+  what: string,
+): Promise<void> {
   const error = await post(url, body);
   if (error) notice(`${what} failed: ${error}`);
 }
 
 function workspaceUrl(machine: string, workspace: string, action: string) {
   return `/api/workspaces/${encodeURIComponent(machine)}/${encodeURIComponent(workspace)}/${action}`;
-}
-
-function notice(text: string): void {
-  const element = document.getElementById("notice");
-  if (element) element.textContent = text;
 }

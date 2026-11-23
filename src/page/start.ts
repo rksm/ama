@@ -1,14 +1,12 @@
-// What every page does first: it refuses to run in a frame, and it shows the
-// theme that the overview saved. Every page also shares config.yaml's
-// max-width, the conversation page its column, the overview and the
-// conversation page their prompt
-// height, its completion settings, and its emacs-selection, and every page
-// its keys, its open-files, and its open-links. The saved view holds them:
-// the overview saves them from its stream, and the other pages from theirs
-// (saveConfig). A page takes them at load, and the other pages again at
-// each change.
+// What the frame does first: it refuses to run in a frame of another page,
+// and it shows the theme that the overview's menu saved. The pages also
+// share config.yaml's max-width, the conversation page its column, the
+// overview and the conversation page their prompt height, its completion
+// settings, and its emacs-selection, and every page its keys, its
+// open-files, and its open-links. The frame (frame.ts) saves them in the
+// saved view each time the server sends config.yaml, and the pages read
+// them there.
 
-import type { Config } from "../server/config.ts";
 import { type CompletionSettings, DEFAULT_COMPLETION } from "./completion.ts";
 import type { KeyConfig, KeySection } from "./keys.ts";
 
@@ -25,7 +23,7 @@ export function refuseFrame(): void {
   throw new Error("the page refuses to run inside a frame");
 }
 
-/** The localStorage key of the overview's saved view, which holds the theme. */
+/** The localStorage key of the saved view: the theme, the overview's filters, and config.yaml's settings that the pages share. */
 export const SAVED_VIEW = "herdr-dashboard-view";
 
 /** Shows the theme "light" or "dark". Anything else follows the system's theme. */
@@ -37,8 +35,10 @@ export function showTheme(theme: unknown): void {
   }
 }
 
-export function showSavedTheme(): void {
-  showTheme(savedView().theme);
+/** The theme that the overview's menu picked last: "auto", "light", or "dark". */
+export function savedTheme(): "auto" | "light" | "dark" {
+  const { theme } = savedView();
+  return theme === "light" || theme === "dark" ? theme : "auto";
 }
 
 /** config.yaml's max-width section: the widest each page gets, in pixels, or null for the full window. */
@@ -48,22 +48,24 @@ export interface MaxWidth {
 }
 
 /**
- * Sets a page's max-width as the CSS variable --max-width: pixels, or the
- * full window for null. Anything else, such as a width that an older page
- * saved in another form, keeps the page's CSS default.
+ * Sets a page's max-width as the CSS variable --max-width on its root:
+ * pixels, or the full window for null. Anything else, such as a width that
+ * an older page saved in another form, keeps the page's CSS default.
  */
-export function showMaxWidth(width: unknown): void {
+function showMaxWidth(root: HTMLElement, width: unknown): void {
   if (typeof width === "number")
-    document.documentElement.style.setProperty("--max-width", `${width}px`);
-  else if (width === null)
-    document.documentElement.style.setProperty("--max-width", "100%");
+    root.style.setProperty("--max-width", `${width}px`);
+  else if (width === null) root.style.setProperty("--max-width", "100%");
 }
 
-/** Sets the page's max-width as the saved view holds it. */
-export function showSavedMaxWidth(page: keyof MaxWidth): void {
+/** Sets the root's max-width as the saved view holds it, which the frame keeps current. */
+export function showSavedMaxWidth(
+  root: HTMLElement,
+  page: keyof MaxWidth,
+): void {
   const saved = savedView().maxWidth;
   if (typeof saved === "object" && saved !== null)
-    showMaxWidth((saved as Partial<MaxWidth>)[page]);
+    showMaxWidth(root, (saved as Partial<MaxWidth>)[page]);
 }
 
 /**
@@ -80,11 +82,12 @@ export interface Column {
 export const DEFAULT_COLUMN: Column = { width: 680, margin: 124 };
 
 /**
- * Lays the conversation page out as the overview saw config.yaml last: sets
+ * Lays the conversation page out as the frame saw config.yaml last: sets
  * the CSS variables --frame, the width of the margins and the column, which
- * max-width.conversation caps, and --margin. Returns the frame's width.
+ * max-width.conversation caps, and --margin on the page's root. Returns the
+ * frame's width.
  */
-export function showSavedColumn(): number {
+export function showSavedColumn(root: HTMLElement): number {
   const view = savedView();
   const saved = (view.column ?? {}) as Partial<Column>;
   const width =
@@ -96,9 +99,8 @@ export function showSavedColumn(): number {
     width + 2 * margin,
     typeof cap === "number" ? cap : Infinity,
   );
-  const root = document.documentElement.style;
-  root.setProperty("--frame", `${frame}px`);
-  root.setProperty("--margin", `${margin}px`);
+  root.style.setProperty("--frame", `${frame}px`);
+  root.style.setProperty("--margin", `${margin}px`);
   return frame;
 }
 
@@ -113,7 +115,7 @@ export interface PromptHeight {
 
 export const DEFAULT_PROMPT_HEIGHT: PromptHeight = { min: 3, max: 50 };
 
-/** The prompt box's height limits, as the overview saw them last. The conversation page takes them at load. */
+/** The prompt box's height limits, as the frame saw them last. The conversation page takes them at load. */
 export function savedPromptHeight(): PromptHeight {
   const saved = savedView().promptHeight;
   return typeof saved === "object"
@@ -122,7 +124,7 @@ export function savedPromptHeight(): PromptHeight {
 }
 
 /**
- * config.yaml's keys for a page or the palette, as the overview saw them
+ * config.yaml's keys for a page or the palette, as the frame saw them
  * last. A page binds them at load. The saved view may come from an older
  * page, so only lists of strings count.
  */
@@ -139,13 +141,13 @@ export function savedKeys(section: KeySection): KeyConfig {
   );
 }
 
-/** config.yaml's open-files, as the overview saw it last: whether o offers files. On by default. */
+/** config.yaml's open-files, as the frame saw it last: whether o offers files. On by default. */
 export function savedOpenFiles(): boolean {
   return savedView().openFiles !== false;
 }
 
 /**
- * config.yaml's open-links, as the overview saw it last: whether a link to
+ * config.yaml's open-links, as the frame saw it last: whether a link to
  * another site opens with the desktop's opener on the server's machine. Off
  * by default.
  */
@@ -158,13 +160,13 @@ export function showEmacsSelection(on: boolean): void {
   document.documentElement.toggleAttribute("data-emacs-selection", on);
 }
 
-/** config.yaml's emacs-selection, as the overview saw it last: whether the panel's text fields have a mark. Off by default. */
+/** config.yaml's emacs-selection, as the frame saw it last: whether the panel's text fields have a mark. Off by default. */
 export function savedEmacsSelection(): boolean {
   return savedView().emacsSelection === true;
 }
 
 /**
- * config.yaml's completion section, as the overview saw it last. The
+ * config.yaml's completion section, as the frame saw it last. The
  * conversation page takes it at load. A setting that an older page did not
  * save keeps its default.
  */
@@ -175,45 +177,19 @@ export function savedCompletion(): CompletionSettings {
     : DEFAULT_COMPLETION;
 }
 
-/** config.yaml's settings that the saved view holds for every page, by their names in both. */
-const SHARED = [
-  "maxWidth",
-  "column",
-  "promptHeight",
-  "keys",
-  "openFiles",
-  "openLinks",
-  "completion",
-  "emacsSelection",
-] as const;
+/** config.yaml's filters-per-tab, as the frame saw it last. On by default. */
+export function savedFiltersPerTab(): boolean {
+  return savedView().filtersPerTab !== false;
+}
 
-const sharedJson = (settings: Partial<Record<string, unknown>>) =>
-  JSON.stringify(SHARED.map((key) => settings[key]));
-
-/** The shared settings that the page shows: those it loaded, or else those that saveConfig saved last. */
-let shown = sharedJson(savedView());
-
-/**
- * Saves config.yaml's settings that the page's stream brought into the
- * saved view, as the overview saves those of its own stream. Returns whether
- * they differ from the ones that the page shows, which it then shows again
- * from the saved view.
- */
-export function saveConfig(
-  config: Pick<Config, (typeof SHARED)[number]>,
-): boolean {
-  const settings = Object.fromEntries(SHARED.map((key) => [key, config[key]]));
+/** Puts these fields into the saved view, and keeps its other fields. */
+export function saveView(fields: Record<string, unknown>): void {
   try {
     const saved = JSON.parse(localStorage.getItem(SAVED_VIEW) ?? "null");
-    localStorage.setItem(SAVED_VIEW, JSON.stringify({ ...saved, ...settings }));
+    localStorage.setItem(SAVED_VIEW, JSON.stringify({ ...saved, ...fields }));
   } catch {
-    // Storage is unavailable: the page keeps the settings that it has.
-    return false;
+    // Storage is unavailable: the settings last until the page reloads.
   }
-  const next = sharedJson(settings);
-  if (next === shown) return false;
-  shown = next;
-  return true;
 }
 
 function savedView(): {
@@ -226,6 +202,7 @@ function savedView(): {
   openLinks?: unknown;
   completion?: unknown;
   emacsSelection?: unknown;
+  filtersPerTab?: unknown;
 } {
   try {
     return JSON.parse(localStorage.getItem(SAVED_VIEW) ?? "{}") ?? {};

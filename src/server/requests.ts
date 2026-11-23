@@ -217,6 +217,9 @@ export async function runnerRoute(
       });
     }
     case "stop":
+      // The runner answers after the harness's interrupt, which can take up
+      // to its 10 s limit, as long as Bun waits for a request without traffic.
+      server.timeout(req, 0);
       // The answer holds the prompts that the queue held, for the box.
       return call({ type: "interrupt", ...made });
     case "dequeue":

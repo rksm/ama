@@ -125,7 +125,7 @@ async function readEvents<T>(
         buffer = buffer.slice(end + 2);
         const field = (name: string) =>
           lines.find((l) => l.startsWith(`${name}: `))?.slice(name.length + 2);
-        // A named event, such as "config" or "code", is no message, as
+        // A named event, such as "code", is no message, as
         // for the pages (src/page/stream.ts).
         const data = field("data");
         if (data && !field("event")) onEvent(JSON.parse(data), field("id"));

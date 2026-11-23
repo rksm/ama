@@ -653,11 +653,15 @@ test("a refresh without wait answers at once, as the page expects", async () => 
   expect(await res.json()).toEqual({ queued: 2 });
 });
 
-test("a closed agent's page and a subagent's page are the conversation page", async () => {
+test("an agent's, a closed agent's, and a subagent's conversation are the frame's", async () => {
   const { get } = setup();
-  for (const path of ["/closed/c1", "/agents/storm/w1:p1/subagents/a1"]) {
+  for (const path of [
+    "/agents/storm/w1:p1",
+    "/closed/c1",
+    "/agents/storm/w1:p1/subagents/a1",
+  ]) {
     const res = await get(path);
     expect(res.status).toBe(200);
-    expect(await res.text()).toContain("<title>Agent conversation</title>");
+    expect(await res.text()).toContain("/_bun/client/frame-");
   }
 });

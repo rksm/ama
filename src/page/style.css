@@ -125,10 +125,37 @@ body {
   color: var(--text);
   font: 14px / 21px var(--mono);
 }
-/* Iosevka is narrow, so the phone's chrome is a size larger. A .roomy
-   part of a segment, such as "All agents" after the back arrow, leaves room. */
+/* The document does not scroll. A window, which the frame splits later,
+   holds a page's root, .buffer, and the root scrolls (scroller.ts).
+   The window is a size container: a page's width rules follow it
+   (@container), and its sizes use its units, cqw and cqh. Its layout
+   containment makes it the containing block of a page's fixed overlays,
+   such as a toast, so they stay in the window while the root scrolls.
+   It also makes the window a stacking context: the frame's own overlays,
+   such as the echo area, stay above every page. */
+html {
+  overflow: hidden;
+}
+.window {
+  height: 100dvh;
+  container-type: size;
+  contain: layout;
+}
+.buffer {
+  height: 100%;
+  overflow-y: auto;
+}
+/* Iosevka is narrow, so the phone's chrome is a size larger: the
+   document's, such as a dialog's, on a phone's screen, and a page's in a
+   window as narrow as a phone. A .roomy part of a segment, such as "All
+   agents" after the back arrow, leaves room. */
 @media (max-width: 480px) {
   body {
+    font-size: 15px;
+  }
+}
+@container (max-width: 480px) {
+  .buffer {
     font-size: 15px;
   }
   .roomy {
@@ -390,14 +417,45 @@ kbd {
 .chip-line .filter-text::placeholder {
   color: var(--dim);
 }
+.chip-line .chips {
+  display: contents;
+}
+.filter-chip .value {
+  display: flex;
+  align-items: center;
+  padding: 0 1ch;
+}
+.chip-line .tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 1ch;
+  margin-left: auto;
+}
+/* Only the chip line's buttons: a call's tool name on the conversation page is a .tool too. */
+.tools > .tool {
+  display: flex;
+  align-items: center;
+  gap: 1ch;
+  height: 26px;
+  padding: 0 1ch;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.tools > .tool:hover {
+  background: var(--sel);
+}
 
 /*
  * A menu (menu.ts), under its anchor. menu.ts sets --menu-top and
- * --menu-left. A long list scrolls inside it. The check marks' column shows
- * only in a menu with toggles.
+ * --menu-left in the window, and again as the page scrolls. A long list
+ * scrolls inside it. The check marks' column shows only in a menu with
+ * toggles.
  */
 .menu {
-  position: absolute;
+  position: fixed;
   inset: auto;
   top: var(--menu-top, 0);
   left: var(--menu-left, 0);
@@ -414,10 +472,6 @@ kbd {
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.3);
   font: 400 14px / 21px var(--mono);
 }
-/* Under an anchor that stays in the window, such as a segment of a sticky mode line (menu.ts). */
-.menu.fixed {
-  position: fixed;
-}
 /* Not on .menu itself: that would beat the browser's rule that hides a closed popover.
    A closed menu never shows, also when another rule of a page matches it. */
 .menu:not(:popover-open) {
@@ -427,11 +481,14 @@ kbd {
   display: flex;
   flex-direction: column;
 }
+/* A note keeps its lines, such as the details of the agent that the
+   conversation page's name menu lists as a table. */
 .menu-note {
   max-width: 40ch;
   margin: 0 0 4px;
   padding: 2px 2ch 6px;
   font-size: 13px;
+  white-space: pre-wrap;
   color: var(--dim);
   border-bottom: 1px solid var(--rule);
 }
@@ -508,57 +565,48 @@ kbd {
     display: none;
   }
 }
-
-.banner {
-  border: 1px solid var(--blocked);
-  background: color-mix(in srgb, var(--blocked) 12%, var(--bg));
-  color: var(--text);
-  border-radius: 3px;
-  padding: 8px 12px;
-  margin-bottom: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-table {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  background: var(--bg);
-  border: 1px solid var(--rule);
-  border-radius: 3px;
-  overflow: hidden;
-}
-th,
-td {
-  text-align: left;
-  vertical-align: top;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--rule);
-}
-th {
-  font-weight: 400;
-  color: var(--dim);
-  background: var(--bg);
-  position: sticky;
-  top: 0;
-  z-index: 1;
-}
-th.sortable {
-  cursor: pointer;
-  user-select: none;
-}
-th.sortable:hover {
-  color: var(--text);
-}
-th .arrow {
-  margin-left: 4px;
-}
-tr.stale td,
-tr.offline td {
-  color: var(--dim);
+/* The table of the list pages, the overview and the Recently closed page.
+   :where() adds no specificity, so a page's own rules, which its @scope
+   puts closer, win over these. */
+:where(.overview, .recently-closed) {
+  table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    background: var(--bg);
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  th,
+  td {
+    text-align: left;
+    vertical-align: top;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--rule);
+  }
+  th {
+    font-weight: 400;
+    color: var(--dim);
+    background: var(--bg);
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+  th.sortable {
+    cursor: pointer;
+    user-select: none;
+  }
+  th.sortable:hover {
+    color: var(--text);
+  }
+  th .arrow {
+    margin-left: 4px;
+  }
+  tr.stale td,
+  tr.offline td {
+    color: var(--dim);
+  }
 }
 /* The selected item on any page (see keyboard.ts): the selection's tint,
    and a bar on its left edge. */
@@ -578,50 +626,10 @@ tr.selected td {
 tr.selected td:first-child {
   box-shadow: inset 3px 0 var(--selected-bar);
 }
-/* The overview's selected group heading gets an outline instead of the
-   bar, on the heading itself, not on the space above it. */
-tr.group.selected td {
-  background-image: none;
-  box-shadow: none;
-}
-tr.group.selected .heading {
-  outline: 2px solid var(--selected-bar);
-  outline-offset: -2px;
-}
 /* While the keys go to the agent panel or a text field, the bar turns gray,
    like the cursor of an inactive Emacs window. */
-body.keys-elsewhere {
+.keys-elsewhere {
   --selected-bar: var(--dim);
-}
-/* An agent's work text links to its conversation. It reads as text. */
-a.work {
-  display: block;
-  color: inherit;
-  text-decoration: none;
-}
-/* What an agent works on and its next step are prose. The lines under them,
-   such as when the summary ran, stay in the face of the chrome. */
-td.work,
-td.note {
-  font: 15px / 22px var(--prose);
-}
-@media (max-width: 480px) {
-  td.work,
-  td.note {
-    font-size: 16px;
-    line-height: 24px;
-  }
-}
-.note .links,
-.note .ran,
-.note .tasks {
-  font: 13px / 1.5 var(--mono);
-}
-a.work:hover {
-  text-decoration: underline;
-}
-td.when {
-  white-space: nowrap;
 }
 /* The pane ID copies itself on click. It still reads as text. */
 button.copy {
@@ -715,23 +723,6 @@ button.badge:hover {
     color-mix(in srgb, hsl(var(--hue) 75% 45%) 60%, transparent);
   outline-offset: -1px;
 }
-.note .links {
-  margin-top: 2px;
-}
-/* A Claude agent's open tasks and background tasks (tasksLine in view.ts). */
-.note .tasks {
-  color: var(--working);
-  margin-bottom: 2px;
-}
-.note .links a {
-  margin-right: 10px;
-  white-space: nowrap;
-}
-.empty {
-  padding: 24px;
-  text-align: center;
-  color: var(--dim);
-}
 .panel button,
 .agent-panel button,
 .modal button,
@@ -784,9 +775,6 @@ button.refresh,
     height: 20px;
   }
 }
-.banner button.icon {
-  flex: none;
-}
 button:disabled {
   opacity: 0.5;
   cursor: default;
@@ -819,28 +807,11 @@ a.work:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
-/* The AI line belongs to the heading above: indented under the name, and muted. */
-.ws-line {
-  font: 400 15px / 22px var(--prose);
-  color: var(--dim);
-  margin: 4px 0 0 calc(2.4ch + 14px);
-}
-.note .ran {
-  color: var(--dim);
-  margin-top: 2px;
-}
 .error {
   color: var(--blocked);
   font: 13px / 1.5 var(--mono);
   font-weight: 400;
   margin-top: 2px;
-}
-tr.group .error {
-  margin-left: calc(2.4ch + 14px);
-}
-/* The Start dialog's profile buttons sit in its row of buttons, before Cancel. */
-#start-profiles {
-  display: contents;
 }
 .notice:empty {
   display: none;
@@ -857,7 +828,7 @@ tr.group .error {
   right: 16px;
   z-index: 12;
   width: max-content;
-  max-width: min(420px, calc(100vw - 32px));
+  max-width: min(420px, calc(100cqw - 32px));
   margin: 0;
   padding: 10px 14px;
   background: var(--menu);
@@ -873,23 +844,7 @@ tr.group .error {
   color: var(--text);
   border-color: var(--done);
 }
-
-.panel {
-  position: fixed;
-  inset: auto 16px 16px auto;
-  margin: 0;
-  width: min(640px, calc(100vw - 32px));
-  max-height: calc(100vh - 32px);
-  overflow: auto;
-  z-index: 10;
-  --dim: var(--dim-raised);
-  background: var(--menu);
-  color: var(--text);
-  border: 1px solid var(--edge);
-  border-radius: 3px;
-  padding: 12px;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
-}
+/* The head of the overview's panel and of the help. */
 .panel-head {
   display: flex;
   justify-content: space-between;
@@ -957,7 +912,7 @@ tr.group .error {
 .agent-panel .completion,
 .block-editor .completion,
 #start-dialog .completion {
-  max-height: min(40vh, 300px);
+  max-height: min(40cqh, 300px);
   overflow: auto;
   margin-bottom: 4px;
   padding: 4px;
@@ -1245,7 +1200,7 @@ tr.group .error {
 /* Its own height limit, so the conversation page's panel leaves room for the conversation. */
 .question-pages {
   display: grid;
-  max-height: 50vh;
+  max-height: 50cqh;
   overflow-y: auto;
 }
 .question-page {
@@ -1275,7 +1230,7 @@ tr.group .error {
 .question-text {
   font-weight: 600;
 }
-@media (max-width: 480px) {
+@container (max-width: 480px) {
   .question-text,
   .question-plan,
   .option-body {
@@ -1429,7 +1384,7 @@ tr.group .error {
     min-height: 44px;
   }
 }
-@media (max-width: 480px) {
+@container (max-width: 480px) {
   .option {
     min-height: 44px;
   }
@@ -1517,6 +1472,14 @@ tr.group .error {
 @media not (pointer: coarse) {
   #palette-button {
     display: none;
+  }
+}
+/* A window is a stacking context, so the button stays above a page's
+   overlays. Where it shows, the toasts keep clear of it, and so does the
+   overview's panel (overview.css). */
+@media (pointer: coarse) and (min-width: 481px) {
+  .toast {
+    top: 60px;
   }
 }
 
@@ -1615,248 +1578,10 @@ tr.group .error {
 #palette-more {
   margin: 6px 8px 0;
 }
-
-footer {
-  color: var(--dim);
-  font-size: 13px;
-  margin-top: 16px;
-}
-
-/* The seven columns need about 1030 px; below that, each agent becomes a card. */
-@media (max-width: 1050px) {
-  input[type="search"] {
-    min-width: 0;
-    width: 100%;
-  }
-  table,
-  tbody,
-  tr,
-  td {
-    display: block;
-    width: 100%;
-  }
-  thead {
-    display: none;
-  }
-  tr.agent {
-    border-bottom: 1px solid var(--rule);
-    padding: 8px 0;
-  }
-  tr.agent td {
-    border: 0;
-    padding: 3px 12px;
-  }
-  tr.agent td::before {
-    content: attr(data-label);
-    display: block;
-    font: 13px var(--mono);
-    color: var(--dim);
-  }
-  /* A card stacks its cells, so the card itself carries the selection. */
-  tr.agent.selected {
-    background-image: linear-gradient(var(--sel), var(--sel));
-    box-shadow: inset 3px 0 var(--selected-bar);
-  }
-  tr.agent.selected td {
-    background-image: none;
-  }
-}
-
-/* The compact view: one line per agent, in one cell over the whole row. A
-   dot shows the status. The name takes what it needs, up to half the line,
-   and the work the rest; each ends with an ellipsis. */
-body.compact thead {
-  display: none;
-}
-tr.agent.compact > td {
-  padding: 4px 10px;
-}
-tr.compact .line {
-  display: grid;
-  grid-template-columns: 10px minmax(0, 1fr) auto;
-  align-items: baseline;
-  gap: 10px;
-  white-space: nowrap;
-}
-tr.compact .line a.work {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-}
-tr.compact .line .who {
-  flex: 0 1 auto;
-  max-width: 50%;
-  font-weight: 600;
-}
-tr.compact .line .what {
-  flex: 1 1 0;
-}
-tr.compact .line .who,
-tr.compact .line .what {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-/* The dot shows the status, so an unread agent's mark is its bold work. */
-tr.compact.unread .line .what {
-  font-weight: 600;
-}
-tr.compact .line .age {
-  color: var(--dim);
-  font-size: 13px;
-  text-align: right;
-}
-tr.compact .line .dot {
-  width: 10px;
-  height: 10px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: currentColor;
-  cursor: pointer;
-  align-self: center;
-}
-@media (max-width: 1050px) {
-  tr.agent.compact {
-    padding: 0;
-  }
-  tr.agent.compact > td {
-    padding: 8px 12px;
-  }
-  tr.agent.compact > td::before {
-    content: none;
-  }
-}
-
-/* ---------------------------------------------------------------------------
-   The overview (index.html): the mode line and the chip line stay at the top,
-   and the table of agents fills the width. main.ts sets --top-height to
-   their height, so the table's column names stick under them, and the
-   page's scroll padding to both, so a row scrolls into view under them. */
-.top {
-  position: sticky;
-  top: 0;
-  z-index: 3;
-}
-.top + main {
-  padding: 0 0 48px;
-}
-#mode-line .zone {
-  flex-wrap: wrap;
-}
-.top + main :is(.banner, .notice) {
-  margin: 8px 2ch;
-}
-.top + main footer {
-  padding: 0 2ch;
-}
-/* The connection is down: the mode line says so in the color of Blocked. */
-.mode-line .segment.down {
-  color: var(--bg);
-  background: var(--blocked);
-}
 .mode-line .dim,
 .mode-line .warn {
   color: var(--ml-dim);
   font-weight: 400;
-}
-.chip-line .chips {
-  display: contents;
-}
-.filter-chip .value {
-  display: flex;
-  align-items: center;
-  padding: 0 1ch;
-}
-.chip-line .tools {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 1ch;
-  margin-left: auto;
-}
-/* Only the chip line's buttons: a call's tool name on the conversation page is a .tool too. */
-.tools > .tool {
-  display: flex;
-  align-items: center;
-  gap: 1ch;
-  height: 26px;
-  padding: 0 1ch;
-  color: inherit;
-  background: var(--bg);
-  border: 1px solid var(--edge);
-  border-radius: 3px;
-  cursor: pointer;
-}
-.tools > .tool:hover {
-  background: var(--sel);
-}
-/* The overview's table and the closed page's share their columns' widths
-   and alignment. Without the table's overflow, its column names stick to the
-   window. */
-:is(#agents, #closed) {
-  overflow: visible;
-  border: 0;
-  border-radius: 0;
-}
-:is(#agents, #closed) th {
-  top: var(--top-height, 0px);
-  padding: 4px 1ch;
-}
-:is(#agents, #closed) td {
-  padding: 8px 1ch;
-}
-:is(#agents, #closed) :is(th, td):first-child {
-  padding-left: 2ch;
-}
-:is(#agents, #closed) :is(th, td):last-child {
-  padding-right: 2ch;
-}
-:is(#agents, #closed) :is(th, td).when {
-  text-align: right;
-}
-/* The lines under a cell's first line: the harness's state, the agent's ID,
-   the model and folder, when the summary ran, and the age. */
-#agents .meta {
-  display: block;
-  color: var(--dim);
-  font: 13px / 1.5 var(--mono);
-  overflow-wrap: anywhere;
-}
-#agents .unread {
-  color: var(--text);
-  font-weight: 600;
-}
-#agents td.status {
-  white-space: nowrap;
-}
-#agents td.status .badge {
-  padding: 0;
-}
-#agents .flags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 3px;
-  margin-top: 4px;
-}
-#agents .flags .tag {
-  margin-left: 0;
-}
-/* Wide enough for a name of about 14 characters and a label, such as
-   "storm upgrade :urgent:". The minimum keeps the table from taking the room
-   for the work and the next step, whose prose wraps. */
-:is(#agents, #closed) td.pane {
-  width: 27ch;
-  min-width: 27ch;
-}
-#agents td.pane .name {
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-/* An agent's labels, as Org writes tags: ":ama:urgent:". */
-#agents .labels {
-  color: var(--dim);
-  margin-left: 1ch;
-  white-space: nowrap;
 }
 .labels .label-chip {
   padding: 0;
@@ -1868,294 +1593,200 @@ tr.compact .line .dot {
   font-style: italic;
   outline: 0;
 }
-/* A row's actions: one ⋯ button, at the selected row and under the
-   pointer, and always on a touch screen. */
-#agents td.more {
-  width: 1%;
-  padding-left: 0;
-}
-button.more {
-  visibility: hidden;
-  width: 4ch;
-  height: 26px;
-  color: inherit;
-  background: none;
-  border: 1px solid var(--edge);
-  border-radius: 3px;
-  cursor: pointer;
-}
-button.more:hover {
-  background: var(--bg);
-}
-tr.agent:is(:hover, .selected, :focus-within) button.more,
-button.more[aria-expanded="true"] {
-  visibility: visible;
-}
-@media (pointer: coarse), (max-width: 480px) {
-  button.more {
-    visibility: visible;
-    width: 44px;
-    height: 44px;
-  }
-}
-/* A group's heading: a small mode line, with space above it. A click on it
-   folds or unfolds the group. */
-#agents tr.group td {
-  padding: 16px 0 0;
-  border-bottom: 1px solid var(--rule);
-  cursor: pointer;
-}
-#agents tr.group:first-child td {
-  padding-top: 8px;
-}
-/* Folded workspaces stack: one folded heading right under another. */
-#agents tr.group.folded + tr.group.folded td {
-  padding-top: 0;
-}
-/* A folded workspace's AI line sits in its heading, on one line, and ends in
-   "…" where the room runs out. Its title holds the whole line. */
-/* A folded workspace's heading never wraps: its AI line is a segment of its
-   own that takes the free room and shrinks first, ending in "…". */
-tr.group.folded .mode-line.heading {
-  flex-wrap: nowrap;
-}
-.heading .ws-segment {
-  flex: 1 1 0;
-  min-width: 0;
-  /* Its text must not widen the table's column: it fills only the room left. */
-  contain: inline-size;
-}
-.heading .ws-line {
-  margin: 0;
-  padding: 0;
-  white-space: nowrap;
-  font-size: 14px;
-}
-.heading .group-toggle {
-  gap: 1ch;
-  padding-left: 2ch;
-}
-.heading .fold-mark {
-  width: 14px;
-  font-size: 9px;
-  color: var(--dim);
-}
-.heading .machine,
-.heading .when {
-  color: var(--dim);
-}
-.heading .counts {
-  gap: 2.5ch;
-}
-.heading .count {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.6ch;
-}
-.heading .count.unread {
-  font-weight: 600;
-}
-.heading .progress-mark {
-  margin: 0;
-}
-tr.group td > .ws-line,
-tr.group .error {
-  padding-bottom: 6px;
-}
-/* Where the agents are cards, the top lines take too much of the screen to stick. */
-@media (max-width: 1050px) {
-  .top {
-    position: static;
-  }
-  .heading .counts,
-  .heading .when {
+@media (max-width: 480px) {
+  /* Each page has its own Commands on a phone. */
+  #palette-button {
     display: none;
   }
-  .top + main :is(#agents, #closed) tr.agent td {
-    padding: 3px 12px;
-  }
-  /* The ⋯ button sits at the card's top right. */
-  #agents tr.agent {
-    position: relative;
-  }
-  .top + main #agents td.more {
-    position: absolute;
-    top: 8px;
-    right: 12px;
-    width: auto;
-    padding: 0;
-  }
 }
-/* The phone's thumb bar (thumbBarHtml in main.ts) shows only on a phone. */
-.thumb-bar {
-  display: none;
-}
-/*
- * The overview on a phone (BRIEF.org, "Page"). The mode
- * line's counts and summaries go under the thumb, into the thumb bar, the
- * show chip, and the palette. A thin top line keeps ama, the machines, and
- * the connection, and stays in view. The chips scroll sideways under it.
- * Each agent stacks: its name and age, its status, its next step, then its
- * work, dim.
- */
-@media (max-width: 480px) {
+
+/* ---------------------------------------------------------------------------
+   The rest of the list pages: their rows, which turn into cards in a narrow
+   window, their top lines, and their footer. */
+:where(.overview, .recently-closed) {
+  /* An agent's work text links to its conversation. It reads as text. */
+  a.work {
+    display: block;
+    color: inherit;
+    text-decoration: none;
+  }
+  /* What an agent works on and its next step are prose. The lines under them,
+     such as when the summary ran, stay in the face of the chrome. */
+  td.work,
+  td.note {
+    font: 15px / 22px var(--prose);
+  }
+  @container (max-width: 480px) {
+    td.work,
+    td.note {
+      font-size: 16px;
+      line-height: 24px;
+    }
+  }
+  .note .links,
+  .note .ran,
+  .note .tasks {
+    font: 13px / 1.5 var(--mono);
+  }
+  a.work:hover {
+    text-decoration: underline;
+  }
+  td.when {
+    white-space: nowrap;
+  }
+  .note .links {
+    margin-top: 2px;
+  }
+  /* A Claude agent's open tasks and background tasks (tasksLine in view.ts). */
+  .note .tasks {
+    color: var(--working);
+    margin-bottom: 2px;
+  }
+  .note .links a {
+    margin-right: 10px;
+    white-space: nowrap;
+  }
+  .empty {
+    padding: 24px;
+    text-align: center;
+    color: var(--dim);
+  }
+  .note .ran {
+    color: var(--dim);
+    margin-top: 2px;
+  }
+  footer {
+    color: var(--dim);
+    font-size: 13px;
+    margin-top: 16px;
+  }
+
+  /* The seven columns need about 1030 px; below that, each agent becomes a card. */
+  @container (max-width: 1050px) {
+    input[type="search"] {
+      min-width: 0;
+      width: 100%;
+    }
+    table,
+    tbody,
+    tr,
+    td {
+      display: block;
+      width: 100%;
+    }
+    thead {
+      display: none;
+    }
+    tr.agent {
+      border-bottom: 1px solid var(--rule);
+      padding: 8px 0;
+    }
+    tr.agent td {
+      border: 0;
+      padding: 3px 12px;
+    }
+    tr.agent td::before {
+      content: attr(data-label);
+      display: block;
+      font: 13px var(--mono);
+      color: var(--dim);
+    }
+    /* A card stacks its cells, so the card itself carries the selection. */
+    tr.agent.selected {
+      background-image: linear-gradient(var(--sel), var(--sel));
+      box-shadow: inset 3px 0 var(--selected-bar);
+    }
+    tr.agent.selected td {
+      background-image: none;
+    }
+  }
+  /* The mode line and the chip line stay at the top, and the table fills the
+     width. The overview's main.ts sets --top-height to their height, so the
+     table's column names stick under them, and the page's scroll padding to
+     both, so a row scrolls into view under them. */
   .top {
-    display: contents;
-  }
-  #mode-line {
     position: sticky;
     top: 0;
     z-index: 3;
   }
-  #mode-line .segment {
-    height: 32px;
-  }
-  #mode-line
-    :is(
-      .count,
-      [data-ctl="unread"],
-      [data-ctl="refresh-all"],
-      [data-ctl="refresh-options"]
-    ) {
-    display: none;
-  }
-  .chip-line {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .chip-line :is(.filter-chip, .tool, .tools, .filter-text) {
-    flex: none;
-  }
-  .filter-chip,
-  .tools > .tool,
-  .chip-line .filter-text {
-    height: 44px;
-  }
-  .chip-line .filter-text {
-    width: 34ch;
-  }
-  .chip-line .tools {
-    flex-wrap: nowrap;
-  }
-  /* The thumb bar has Commands. */
-  .chip-line .tool[data-ctl="commands"] {
-    display: none;
-  }
-  .thumb-bar {
-    display: flex;
-    flex-wrap: nowrap;
-    position: fixed;
-    inset: auto 0 0;
-    z-index: 8;
-    padding-bottom: env(safe-area-inset-bottom);
-  }
-  #thumb-bar .segment {
-    flex: 1 1 auto;
-    justify-content: center;
-    height: 44px;
-    padding: 0 1ch;
-  }
   .top + main {
-    padding-bottom: calc(68px + env(safe-area-inset-bottom));
+    padding: 0 0 48px;
   }
-  #echo {
-    bottom: calc(52px + env(safe-area-inset-bottom));
+  .top + main :is(.banner, .notice) {
+    margin: 8px 2ch;
   }
-  /* A heading spans the width. */
-  #agents tr.group td {
-    padding-inline: 0;
+  .top + main footer {
+    padding: 0 2ch;
   }
-  #agents tr.agent:not(.compact) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    grid-template-areas:
-      "name when more"
-      "status status more"
-      "workspace workspace workspace"
-      "note note note"
-      "work work work";
-    column-gap: 1ch;
-    padding: 10px 2ch 12px;
+  /* The overview's table and the closed page's share their columns' widths
+     and alignment. Without the table's overflow, its column names stick to the
+     window. */
+  :is(#agents, #closed) {
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
   }
-  .top + main #agents tr.agent:not(.compact) td {
-    padding: 0;
+  :is(#agents, #closed) th {
+    top: var(--top-height, 0px);
+    padding: 4px 1ch;
   }
-  #agents tr.agent td::before {
-    content: none;
+  :is(#agents, #closed) td {
+    padding: 8px 1ch;
   }
-  /* The row carries the selection's bar, not its first cell, which is the status's line. */
-  #agents tr.agent.selected td:first-child {
-    box-shadow: none;
+  :is(#agents, #closed) :is(th, td):first-child {
+    padding-left: 2ch;
   }
-  #agents td.pane {
-    grid-area: name;
-    width: auto;
-    min-width: 0;
+  :is(#agents, #closed) :is(th, td):last-child {
+    padding-right: 2ch;
   }
-  #agents td.when {
-    grid-area: when;
+  :is(#agents, #closed) :is(th, td).when {
+    text-align: right;
   }
-  .top + main #agents td.more {
-    grid-area: more;
-    position: static;
+  /* Wide enough for a name of about 14 characters and a label, such as
+     "storm upgrade :urgent:". The minimum keeps the table from taking the room
+     for the work and the next step, whose prose wraps. */
+  :is(#agents, #closed) td.pane {
+    width: 27ch;
+    min-width: 27ch;
   }
-  #agents td.status {
-    grid-area: status;
-    white-space: normal;
+  /* Where the agents are cards, the top lines take too much of the screen to stick. */
+  @container (max-width: 1050px) {
+    .top {
+      position: static;
+    }
+    .top + main :is(#agents, #closed) tr.agent td {
+      padding: 3px 12px;
+    }
   }
-  #agents td.workspace {
-    grid-area: workspace;
-  }
-  #agents td.note {
-    grid-area: note;
-  }
-  #agents td.work {
-    grid-area: work;
-    color: var(--dim);
-  }
-  /* The ID follows the name, and the harness's state the status, on their lines. */
-  #agents :is(td.pane, td.status) .meta {
-    display: inline;
-    margin-left: 1ch;
-  }
-  #agents td.when .date {
-    display: none;
-  }
-  #agents td.status .flags {
-    display: inline-flex;
-    margin: 0 0 0 1ch;
-    vertical-align: middle;
-  }
-  /* A finger hits the status, the heading's buttons, and Restart. The
-     status's target reaches into the lines above and below it, which keep
-     their places. */
-  #agents td.status .badge {
-    position: relative;
-    z-index: 1;
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-    margin: -11px 0;
-    vertical-align: middle;
-  }
-  #agents .mode-line.heading .segment {
-    height: 44px;
-  }
-  #agents .error .button {
-    min-height: 44px;
-  }
-  /* The compact row's dot keeps its size, and a finger hits 44 px around it. */
-  tr.compact .line .dot {
-    position: relative;
-  }
-  tr.compact .line .dot::after {
-    content: "";
-    position: absolute;
-    inset: -17px;
-  }
-  /* Each page has its own Commands on a phone. */
-  #palette-button {
-    display: none;
+  /* On a phone, the top lines stop sticking as one: the overview keeps its
+     mode line in view (overview.css). The chips scroll sideways, with targets
+     a finger can hit, and the end of the page leaves room for the overview's
+     thumb bar. */
+  @container (max-width: 480px) {
+    .top {
+      display: contents;
+    }
+    .chip-line {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .chip-line :is(.filter-chip, .tool, .tools, .filter-text) {
+      flex: none;
+    }
+    .filter-chip,
+    .tools > .tool,
+    .chip-line .filter-text {
+      height: 44px;
+    }
+    .chip-line .filter-text {
+      width: 34ch;
+    }
+    .chip-line .tools {
+      flex-wrap: nowrap;
+    }
+    .top + main {
+      padding-bottom: calc(68px + env(safe-area-inset-bottom));
+    }
   }
 }

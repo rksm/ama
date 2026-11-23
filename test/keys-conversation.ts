@@ -31,6 +31,7 @@ import { summaryKey } from "../src/server/state.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
   cdp,
+  FITS,
   isOpen,
   js,
   keysOf,
@@ -38,6 +39,7 @@ import {
   press,
   prevented,
   refreshes,
+  SCROLLER,
   selected,
   startChrome,
   startTestDashboard,
@@ -168,7 +170,7 @@ const count = (selector: string) =>
 /** The height between the bar and the panel. */
 const screenHeight = () =>
   js<number>(
-    `document.documentElement.clientHeight - document.querySelector("header").offsetHeight - document.getElementById("dock").offsetHeight`,
+    `${SCROLLER}.clientHeight - document.querySelector("header").offsetHeight - document.getElementById("dock").offsetHeight`,
   );
 /** Whether some of the selected block shows between the bar and the panel. */
 const selectedInView = () =>
@@ -339,6 +341,32 @@ test("the status's menu sets the status by hand and says how long that lasts", a
   await js(`document.activeElement.blur()`);
 });
 
+test("config.yaml's keys rebind the conversation without a reload, and the line under the prompt box names them", async () => {
+  // The server checks the file each second, so each step presses its key
+  // until it works.
+  const file = join(session.dir, "config.yaml");
+  const saved = await Bun.file(file).text();
+  const moves = async (key: string) => {
+    const before = await selected();
+    await press(key);
+    return JSON.stringify(await selected()) !== JSON.stringify(before);
+  };
+  await Bun.write(
+    file,
+    `${saved}keys:\n  conversation:\n    previous-block: [j]\n    send: [C-RET, C-c C-c]\n`,
+  );
+  try {
+    await waitFor(() => moves("j"), "j to move the selection");
+    expect(await moves("p")).toBe(false);
+    expect(await text("#send-key")).toBe("C-RET");
+  } finally {
+    await Bun.write(file, saved);
+  }
+  // The other tests expect the default keys.
+  await waitFor(() => moves("p"), "p to move the selection again");
+  expect(await text("#send-key")).toBe("RET");
+});
+
 test("the line under the prompt box names its keys, and its Commands and Keys open the palette and the help", async () => {
   expect(await text("#dock .hints .keys")).toBe(
     "RET send C-j newline C-c C-r reply M-r history",
@@ -384,11 +412,7 @@ test("on a phone, the top line holds back, the name, the status, and Commands, a
     await js(`document.getElementById("commands").click()`);
     await until(`document.getElementById("palette").open`);
     await press("C-g");
-    expect(
-      await js<boolean>(
-        "document.documentElement.scrollWidth <= document.documentElement.clientWidth",
-      ),
-    ).toBe(true);
+    expect(await js<boolean>(FITS)).toBe(true);
   } finally {
     await cdp("Emulation.clearDeviceMetricsOverride");
   }
@@ -641,7 +665,7 @@ test("nothing of the transcript draws over the head while the page scrolls up", 
     // #top's line starts 10 px from the window's top, under the head.
     const covered = await js<boolean>(`(() => {
       const top = document.getElementById("top");
-      scrollTo(0, top.getBoundingClientRect().top + scrollY - 10);
+      ${SCROLLER}.scrollTop += top.getBoundingClientRect().top - 10;
       const box = top.getBoundingClientRect();
       const at = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
       return Boolean(at?.closest("header"));
@@ -651,6 +675,48 @@ test("nothing of the transcript draws over the head while the page scrolls up", 
     await cdp("Emulation.clearDeviceMetricsOverride");
   }
 });
+
+test("the view stays still while a block above it grows, as the page scrolls in its window", () =>
+  expectViewStill());
+
+/**
+ * Checks that Chrome's scroll anchoring keeps the view still while a block
+ * above it grows, and makes the block as it was again.
+ */
+async function expectViewStill(): Promise<void> {
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width: 1060,
+    height: 400,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  try {
+    // Robert reads a little above the bottom, so the page does not follow it.
+    await js(
+      `${SCROLLER}.scrollTop = ${SCROLLER}.scrollHeight - ${SCROLLER}.clientHeight - 100`,
+    );
+    await nextFrames();
+    const tops = () =>
+      js<number[]>(`(() => {
+        const blocks = document.querySelectorAll("#entries > [data-key]");
+        return [blocks[0], blocks[blocks.length - 1]].map((b) => b.getBoundingClientRect().top - ${SCROLLER}.getBoundingClientRect().top);
+      })()`);
+    const [first = 0, last = 0] = await tops();
+    expect(first).toBeLessThan(0);
+    // The first block grows, as when its images load. Chrome's scroll
+    // anchoring keeps the last one in place.
+    await js(
+      `document.querySelector("#entries > [data-key]").style.paddingBottom = "500px"`,
+    );
+    await nextFrames();
+    expect((await tops())[1]).toBe(last);
+  } finally {
+    await js(
+      `document.querySelector("#entries > [data-key]").style.paddingBottom = ""`,
+    );
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
+}
 
 test("RET goes to the prompt box, C-c C-c sends, and ESC leaves the box", async () => {
   await press("RET");
@@ -729,26 +795,41 @@ test("a prompt queued during a turn shows its sent mark only once the queue hand
   }
   // Only the panel's queue shows a queued prompt.
   expect(await marks()).toEqual(["work 20000"]);
-  // M-↑ takes the newest one out, as its Take out button does.
-  await press("M-<up>");
-  await waitFor(
-    async () => (await queued()).length === 1,
-    "the queue without later two",
-  );
-  expect(await js<string>(`document.querySelector("${box}").value`)).toBe(
-    "later two",
-  );
-  expect(await marks()).toEqual(["work 20000"]);
-  await press("C-x h");
-  await press("C-w");
-  await press("C-c C-k");
-  await waitFor(
-    async () =>
-      (await js<string>(`document.querySelector("${box}").value`)) ===
-      "later one",
-    "the queued prompt in the box",
-  );
-  expect(await marks()).toEqual(["work 20000"]);
+  // A real harness can take seconds to stop, and the runner saves its empty
+  // queue before it answers: the watch then reports the queue first.
+  await js(`(() => {
+    window.realFetch = window.fetch;
+    window.fetch = async (url, init) => {
+      const reply = await window.realFetch(url, init);
+      if (/\\/(stop|dequeue)$/.test(String(url)))
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      return reply;
+    };
+  })()`);
+  try {
+    // M-↑ takes the newest one out, as its Take out button does.
+    await press("M-<up>");
+    await waitFor(
+      async () =>
+        (await js<string>(`document.querySelector("${box}").value`)) ===
+        "later two",
+      "later two in the box",
+    );
+    expect(await queued()).toEqual(["Queued: later one"]);
+    expect(await marks()).toEqual(["work 20000"]);
+    await press("C-x h");
+    await press("C-w");
+    await press("C-c C-k");
+    await waitFor(
+      async () =>
+        (await js<string>(`document.querySelector("${box}").value`)) ===
+        "later one",
+      "the queued prompt in the box",
+    );
+    expect(await marks()).toEqual(["work 20000"]);
+  } finally {
+    await js(`window.fetch = window.realFetch`);
+  }
   // A queued prompt gets its mark when the turn's end sends it. The panel
   // sends again once it learned that the stop took.
   await waitFor(
@@ -781,6 +862,74 @@ test("a prompt queued during a turn shows its sent mark only once the queue hand
   expect(await queued()).toEqual([]);
 });
 
+test("a rewind of a working agent puts its queued prompts into the box, and marks none of them sent", async () => {
+  const box = "#dock textarea";
+  const queued = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#dock ul.queue li")].map((li) => li.firstChild.textContent)`,
+    );
+  const marks = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#sent .prompt.sent .markdown")].map((m) => m.textContent.trim())`,
+    );
+  await press("RET");
+  await type("work 20001");
+  await press("C-c C-c");
+  await waitFor(
+    () =>
+      js<boolean>(`document.querySelector("#dock .send").ariaLabel === "Sent"`),
+    "the check on Send",
+  );
+  await type("queued here");
+  await press("C-c C-c");
+  await waitFor(
+    async () => (await queued()).includes("Queued: queued here"),
+    "queued here in the queue",
+  );
+  // The stand-in rewinds as the server does, with a harness that refuses:
+  // the real stop empties the queue, and the answer comes once the watch
+  // has reported the empty queue, as after a harness's slow rewind.
+  await js(`(() => {
+    window.realFetch = window.fetch;
+    window.fetch = async (url, init) => {
+      if (!String(url).endsWith("/rewind")) return window.realFetch(url, init);
+      const stop = await window.realFetch(String(url).replace(/rewind$/, "stop"), {
+        ...init,
+        body: JSON.stringify({ id: crypto.randomUUID(), at: Date.now() }),
+      });
+      const { prompts } = await stop.json();
+      while (document.querySelector("#dock ul.queue li"))
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      return Response.json({ error: "Claude refused", prompts }, { status: 409 });
+    };
+  })()`);
+  try {
+    await js(`document.querySelectorAll("#entries .rewind")[0].click()`);
+    await until(`document.getElementById("rewind-dialog").open`);
+    await js(
+      `document.querySelector("#rewind-dialog button[value=rewind]").click()`,
+    );
+    await waitFor(
+      async () =>
+        (await js<string>(`document.querySelector("${box}").value`)) ===
+        "queued here",
+      "the queued prompt in the box",
+    );
+    expect(await text("#notice")).toBe("Rewind failed: Claude refused");
+    expect(await marks()).not.toContain("queued here");
+  } finally {
+    await js(`window.fetch = window.realFetch`);
+  }
+  await waitFor(
+    () => js<boolean>(`document.querySelector("#dock button.stop").hidden`),
+    "the end of the stop",
+    5_000,
+  );
+  await press("C-x h");
+  await press("C-w");
+  await press("ESC");
+});
+
 test("the reply shows while the agent writes it, and its transcript entry takes its place once, without a jump", async () => {
   const words = "Alpha beta gamma delta epsilon zeta.";
   const streamed = () =>
@@ -807,13 +956,13 @@ test("the reply shows while the agent writes it, and its transcript entry takes 
       "the whole reply",
     );
     // Robert reads further up, so the page does not follow the bottom.
-    await js("document.documentElement.scrollTop -= 100");
+    await js(`${SCROLLER}.scrollTop -= 100`);
     await nextFrames();
     /** Where the reply's block lies, and how the page scrolls. */
     const place = (block: string) =>
       js<number[]>(`(() => {
         const { top, height } = ${block}.getBoundingClientRect();
-        const root = document.documentElement;
+        const root = ${SCROLLER};
         return [top, height, root.scrollTop, root.scrollHeight];
       })()`);
     const before = await place(`document.querySelector("#streamed article")`);
@@ -1237,214 +1386,229 @@ test("config.yaml's keys reach an open conversation page without a reload, with 
 });
 
 test("Copilot's suggestion shows at the cursor after a pause, the accept commands and on a touch screen the accept button put it in, and ESC, C-g, and a move of the cursor drop it", async () => {
-  // The open page takes config.yaml's completion settings and its
-  // emacs-selection.
+  // The frame saves config.yaml's settings for its buffers, and the open
+  // page takes the emacs-selection. The server checks the file each second.
   const file = join(session.dir, "config.yaml");
-  const before = await Bun.file(file).text();
+  const saved = await Bun.file(file).text();
+  const savedSetting = (name: string) =>
+    js<unknown>(
+      `JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}").${name}`,
+    );
   await Bun.write(
     file,
-    `emacs-selection: true\n${before.replace("  copilot: true\n", "  copilot: true\n  copilot-idle-delay: 50\n")}`,
+    saved.replace(
+      "completion:\n  copilot: true\n",
+      "completion:\n  copilot: true\n  copilot-idle-delay: 50\nemacs-selection: true\n",
+    ),
   );
-  await waitFor(
-    () =>
-      js<boolean>(
-        `document.documentElement.hasAttribute("data-emacs-selection")`,
-      ),
-    "the page with emacs-selection",
-    5_000,
-  );
-  // The reload starts after the command returns, so a mark tells the old
-  // page from the new one.
-  await js("window.old = true");
-  await cdp("Page.reload");
-  await waitFor(
-    () =>
-      js<boolean>(
-        `!window.old && document.getElementById("dock")?.hidden === false`,
-      ),
-    "the panel of the reloaded page",
-  );
-  const box = "#dock textarea";
-  const prompt = () => js<string>(`document.querySelector("${box}").value`);
-  const copy = () => text("#dock .overtype-preview");
-  const shows = (rest: string | null) =>
-    waitFor(
-      async () => (await text("#dock .copilot")) === rest,
-      `the suggestion ${rest}`,
-      3_000,
+  try {
+    await waitFor(
+      async () =>
+        (await savedSetting("emacsSelection")) === true &&
+        (await js<boolean>(
+          `document.documentElement.hasAttribute("data-emacs-selection")`,
+        )),
+      "the page with emacs-selection",
     );
-  await waitFor(async () => (await blocks()).length >= 6, "the blocks");
-  await press("RET");
-  await waitFor(() => isFocused(box), "the focus in the box");
-  // Without a suggestion, → stays with the box.
-  expect(await prevented("<right>")).toBe(false);
-  // The stand-in saw the conversation's replies.
-  await type("Say");
-  await shows(" one two\nthree seen");
-  expect(await prompt()).toBe("Say");
-  // The copy grew for the suggestion's second line.
-  expect(
-    await js<boolean>(`(() => {
+    // The reload starts after the command returns, so a mark tells the old
+    // page from the new one.
+    await js("window.old = true");
+    await cdp("Page.reload");
+    await waitFor(
+      () =>
+        js<boolean>(
+          `!window.old && document.getElementById("dock")?.hidden === false`,
+        ),
+      "the panel of the reloaded page",
+    );
+    const box = "#dock textarea";
+    const prompt = () => js<string>(`document.querySelector("${box}").value`);
+    const copy = () => text("#dock .overtype-preview");
+    const shows = (rest: string | null) =>
+      waitFor(
+        async () => (await text("#dock .copilot")) === rest,
+        `the suggestion ${rest}`,
+        3_000,
+      );
+    await waitFor(async () => (await blocks()).length >= 6, "the blocks");
+    await press("RET");
+    await waitFor(() => isFocused(box), "the focus in the box");
+    // Without a suggestion, → stays with the box.
+    expect(await prevented("<right>")).toBe(false);
+    // The stand-in saw the conversation's replies.
+    await type("Say");
+    await shows(" one two\nthree seen");
+    expect(await prompt()).toBe("Say");
+    // The copy grew for the suggestion's second line.
+    expect(
+      await js<boolean>(`(() => {
       const copy = document.querySelector("#dock .overtype-preview");
       return copy.scrollHeight <= copy.clientHeight;
     })()`),
-  ).toBe(true);
-  // A word, then typed on, then the rest of the line.
-  await press("C-M-<right>");
-  await shows(" two\nthree seen");
-  expect(await prompt()).toBe("Say one");
-  await type(" t");
-  await shows("wo\nthree seen");
-  await press("C-c q l");
-  await shows("\nthree seen");
-  expect(await prompt()).toBe("Say one two");
-  // The first move to another suggestion asks for more, at the cursor.
-  await press("C-c q n");
-  await shows(" one two\nthree seen");
-  await press("C-c q n");
-  await shows(" uno dos");
-  await press("C-c q p");
-  await shows(" one two\nthree seen");
-  await press("C-c q p");
-  await shows(" uno dos");
-  // → puts all of it in, and after the pause the next one shows.
-  await press("<right>");
-  expect(await prompt()).toBe("Say one two uno dos");
-  await shows(" one two\nthree seen");
-  // ESC drops it and does nothing else: the box keeps the focus.
-  expect(await prevented("ESC")).toBe(true);
-  await shows(null);
-  expect(await isFocused(box)).toBe(true);
-  // The accept set the mark where its text went in, without the region, so
-  // C-x C-x selects it. C-x C-x and C-g go back to the end.
-  const selection = () =>
-    js(
-      `[document.querySelector("${box}")].flatMap((f) => [f.selectionStart, f.selectionEnd, f.selectionDirection])`,
-    );
-  await press("C-x C-x");
-  expect(await selection()).toEqual([11, 19, "backward"]);
-  await press("C-x C-x");
-  await press("C-g");
-  expect(await selection()).toEqual([19, 19, "forward"]);
-  // After a prefix, ESC drops the suggestion and the prefix.
-  await type("w");
-  await shows(" one two\nthree seen");
-  await press("C-c q");
-  await press("ESC");
-  await shows(null);
-  await type("n");
-  expect(await prompt()).toBe("Say one two uno doswn");
-  // C-g drops it too, and opens no editor.
-  await type("x");
-  await shows(" one two\nthree seen");
-  await press("C-g");
-  await shows(null);
-  await nextFrames();
-  expect(await prompt()).toBe("Say one two uno doswnx");
-  // A move of the cursor drops it. In the middle of the text, the
-  // suggestion moves the copy's text after the cursor aside.
-  await type("y");
-  await shows(" one two\nthree seen");
-  await press("<left>");
-  await shows(null);
-  await type("z");
-  await shows(" one two\nthree seen");
-  expect(await copy()).toBe("Say one two uno doswnxz one two\nthree seeny");
-  expect(await prompt()).toBe("Say one two uno doswnxzy");
-  // In a list item, in a code block, and on an empty line, the suggestion
-  // sits at the cursor's place in the copy's line.
-  const lineAt = async (value: string, cursor: number) => {
-    await js(`{
+    ).toBe(true);
+    // A word, then typed on, then the rest of the line.
+    await press("C-M-<right>");
+    await shows(" two\nthree seen");
+    expect(await prompt()).toBe("Say one");
+    await type(" t");
+    await shows("wo\nthree seen");
+    await press("C-c q l");
+    await shows("\nthree seen");
+    expect(await prompt()).toBe("Say one two");
+    // The first move to another suggestion asks for more, at the cursor.
+    await press("C-c q n");
+    await shows(" one two\nthree seen");
+    await press("C-c q n");
+    await shows(" uno dos");
+    await press("C-c q p");
+    await shows(" one two\nthree seen");
+    await press("C-c q p");
+    await shows(" uno dos");
+    // → puts all of it in, and after the pause the next one shows.
+    await press("<right>");
+    expect(await prompt()).toBe("Say one two uno dos");
+    await shows(" one two\nthree seen");
+    // ESC drops it and does nothing else: the box keeps the focus.
+    expect(await prevented("ESC")).toBe(true);
+    await shows(null);
+    expect(await isFocused(box)).toBe(true);
+    // The accept set the mark where its text went in, without the region, so
+    // C-x C-x selects it. C-x C-x and C-g go back to the end.
+    const selection = () =>
+      js(
+        `[document.querySelector("${box}")].flatMap((f) => [f.selectionStart, f.selectionEnd, f.selectionDirection])`,
+      );
+    await press("C-x C-x");
+    expect(await selection()).toEqual([11, 19, "backward"]);
+    await press("C-x C-x");
+    await press("C-g");
+    expect(await selection()).toEqual([19, 19, "forward"]);
+    // After a prefix, ESC drops the suggestion and the prefix.
+    await type("w");
+    await shows(" one two\nthree seen");
+    await press("C-c q");
+    await press("ESC");
+    await shows(null);
+    await type("n");
+    expect(await prompt()).toBe("Say one two uno doswn");
+    // C-g drops it too, and opens no editor.
+    await type("x");
+    await shows(" one two\nthree seen");
+    await press("C-g");
+    await shows(null);
+    await nextFrames();
+    expect(await prompt()).toBe("Say one two uno doswnx");
+    // A move of the cursor drops it. In the middle of the text, the
+    // suggestion moves the copy's text after the cursor aside.
+    await type("y");
+    await shows(" one two\nthree seen");
+    await press("<left>");
+    await shows(null);
+    await type("z");
+    await shows(" one two\nthree seen");
+    expect(await copy()).toBe("Say one two uno doswnxz one two\nthree seeny");
+    expect(await prompt()).toBe("Say one two uno doswnxzy");
+    // In a list item, in a code block, and on an empty line, the suggestion
+    // sits at the cursor's place in the copy's line.
+    const lineAt = async (value: string, cursor: number) => {
+      await js(`{
       const box = document.querySelector("${box}");
       box.value = ${JSON.stringify(value)};
       box.setSelectionRange(${cursor}, ${cursor});
       box.dispatchEvent(new Event("input", { bubbles: true }));
     }`);
-    await shows(" one two\nthree seen");
-    return js<string>(
-      `document.querySelector("#dock .copilot").parentElement.closest("li, pre, div").textContent.replaceAll("\\u00a0", " ")`,
-    );
-  };
-  const lines = "- item\n\n```\nab\ncd\n```\n";
-  const rest = " one two\nthree seen";
-  expect(await lineAt(lines, 6)).toBe(`- item${rest}`);
-  expect(await lineAt(lines, 7)).toBe(`${rest} `);
-  expect(await lineAt(lines, 14)).toBe(`ab${rest}\ncd`);
-  expect(await lineAt(lines, 17)).toBe(`ab\ncd${rest}`);
-  expect(await lineAt("  # Title *b*", 6)).toBe(`  # Ti${rest}tle *b*`);
-  // On a touch screen, the accept button takes the paperclip's place while
-  // the suggestion shows, and a press on it puts all of it in and leaves the
-  // focus in the box.
-  const shown = (selector: string) =>
-    js<boolean>(
-      `getComputedStyle(document.querySelector("#dock ${selector}")).display !== "none"`,
-    );
-  await cdp("Emulation.setTouchEmulationEnabled", { enabled: true });
-  expect([await shown(".accept"), await shown(".attach")]).toEqual([
-    true,
-    false,
-  ]);
-  const [x, y] = await js<[number, number]>(`(() => {
+      await shows(" one two\nthree seen");
+      return js<string>(
+        `document.querySelector("#dock .copilot").parentElement.closest("li, pre, div").textContent.replaceAll("\\u00a0", " ")`,
+      );
+    };
+    const lines = "- item\n\n```\nab\ncd\n```\n";
+    const rest = " one two\nthree seen";
+    expect(await lineAt(lines, 6)).toBe(`- item${rest}`);
+    expect(await lineAt(lines, 7)).toBe(`${rest} `);
+    expect(await lineAt(lines, 14)).toBe(`ab${rest}\ncd`);
+    expect(await lineAt(lines, 17)).toBe(`ab\ncd${rest}`);
+    expect(await lineAt("  # Title *b*", 6)).toBe(`  # Ti${rest}tle *b*`);
+    // On a touch screen, the accept button takes the paperclip's place while
+    // the suggestion shows, and a press on it puts all of it in and leaves the
+    // focus in the box.
+    const shown = (selector: string) =>
+      js<boolean>(
+        `getComputedStyle(document.querySelector("#dock ${selector}")).display !== "none"`,
+      );
+    await cdp("Emulation.setTouchEmulationEnabled", { enabled: true });
+    expect([await shown(".accept"), await shown(".attach")]).toEqual([
+      true,
+      false,
+    ]);
+    const [x, y] = await js<[number, number]>(`(() => {
     const r = document.querySelector("#dock .accept").getBoundingClientRect();
     return [r.left + r.width / 2, r.top + r.height / 2];
   })()`);
-  await cdp("Input.dispatchTouchEvent", {
-    type: "touchStart",
-    touchPoints: [{ x, y }],
-  });
-  await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  await nextFrames();
-  expect(await prompt()).toBe(`  # Ti${rest}tle *b*`);
-  expect(
-    await js<number>(`document.querySelector("${box}").selectionStart`),
-  ).toBe(6 + rest.length);
-  expect(await isFocused(box)).toBe(true);
-  // Without a suggestion, the paperclip is back. The insert asks for the
-  // next one, so a blur drops it.
-  await js(`document.querySelector("${box}").blur()`);
-  expect([await shown(".accept"), await shown(".attach")]).toEqual([
-    false,
-    true,
-  ]);
-  await js(`document.querySelector("${box}").focus()`);
-  await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
-  await js(`{
+    await cdp("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x, y }],
+    });
+    await cdp("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+    await nextFrames();
+    expect(await prompt()).toBe(`  # Ti${rest}tle *b*`);
+    expect(
+      await js<number>(`document.querySelector("${box}").selectionStart`),
+    ).toBe(6 + rest.length);
+    expect(await isFocused(box)).toBe(true);
+    // Without a suggestion, the paperclip is back. The insert asks for the
+    // next one, so a blur drops it.
+    await js(`document.querySelector("${box}").blur()`);
+    expect([await shown(".accept"), await shown(".attach")]).toEqual([
+      false,
+      true,
+    ]);
+    await js(`document.querySelector("${box}").focus()`);
+    await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
+    await js(`{
     const box = document.querySelector("${box}");
     box.value = "Say one two uno doswnxzy";
     box.setSelectionRange(23, 23);
     box.dispatchEvent(new Event("input", { bubbles: true }));
   }`);
-  await shows(" one two\nthree seen");
-  // The completion's list takes the suggestion's place.
-  await press("C-M-i");
-  await shows(null);
-  await press("ESC");
-  // A pause after the box got empty asks nothing.
-  await press("C-a");
-  await press("C-k");
-  await Bun.sleep(300);
-  expect(await text("#dock .copilot")).toBeNull();
-  // copilot-mode turns the suggestions off for this browser.
-  await press("M-x");
-  await type("Turn Copilot");
-  await press("RET");
+    await shows(" one two\nthree seen");
+    // The completion's list takes the suggestion's place.
+    await press("C-M-i");
+    await shows(null);
+    await press("ESC");
+    // A pause after the box got empty asks nothing.
+    await press("C-a");
+    await press("C-k");
+    await Bun.sleep(300);
+    expect(await text("#dock .copilot")).toBeNull();
+    // copilot-mode turns the suggestions off for this browser.
+    await press("M-x");
+    await type("Turn Copilot");
+    await press("RET");
+    await waitFor(
+      async () =>
+        (await text("#echo")) ===
+        "Copilot's suggestions are off in this browser",
+      "the echo of copilot-mode",
+    );
+    await js(`document.querySelector("${box}").focus()`);
+    await type("q");
+    await Bun.sleep(300);
+    expect(await text("#dock .copilot")).toBeNull();
+  } finally {
+    await Bun.write(file, saved);
+  }
+  // The other tests expect no mark.
   await waitFor(
     async () =>
-      (await text("#echo")) === "Copilot's suggestions are off in this browser",
-    "the echo of copilot-mode",
-  );
-  await js(`document.querySelector("${box}").focus()`);
-  await type("q");
-  await Bun.sleep(300);
-  expect(await text("#dock .copilot")).toBeNull();
-  await Bun.write(file, before);
-  await waitFor(
-    () =>
-      js<boolean>(
-        `!document.documentElement.hasAttribute("data-emacs-selection")`,
-      ),
+      (await savedSetting("emacsSelection")) === false &&
+      !(await js<boolean>(
+        `document.documentElement.hasAttribute("data-emacs-selection")`,
+      )),
     "the page without emacs-selection",
-    5_000,
   );
 });
 
@@ -1848,28 +2012,29 @@ test("C-c C-r and the button above Send insert a recommended reply at the cursor
 test("PgUp and PgDn in the prompt box scroll the conversation, and the focus and the selection stay, also while Robert types", async () => {
   const keys = await blocks();
   await press("RET");
-  const bottom = await js<number>("scrollY");
+  const bottom = await js<number>(`${SCROLLER}.scrollTop`);
   await press("PgUp");
-  const up = await js<number>("scrollY");
+  const up = await js<number>(`${SCROLLER}.scrollTop`);
   expect(Math.abs(bottom - up - (await screenHeight()))).toBeLessThanOrEqual(1);
   expect(await isFocused("#dock textarea")).toBe(true);
   expect(await selected()).toEqual([keys[LAST]]);
   await type("abc");
-  expect(await js<number>("scrollY")).toBe(up);
+  expect(await js<number>(`${SCROLLER}.scrollTop`)).toBe(up);
   await js(`{
     const box = document.querySelector("#dock textarea");
     box.value = "";
     box.dispatchEvent(new Event("input", { bubbles: true }));
   }`);
   await press("PgDn");
-  expect(await js<number>("scrollY")).toBe(bottom);
+  expect(await js<number>(`${SCROLLER}.scrollTop`)).toBe(bottom);
   expect(await isFocused("#dock textarea")).toBe(true);
 });
 
 test("S-<up> and S-<down> scroll the conversation a few lines, in the list and in the prompt box, and the focus and the selection stay", async () => {
   const keys = await blocks();
-  const bottom = await js<number>("scrollY");
-  const scrolled = async () => bottom - (await js<number>("scrollY"));
+  const bottom = await js<number>(`${SCROLLER}.scrollTop`);
+  const scrolled = async () =>
+    bottom - (await js<number>(`${SCROLLER}.scrollTop`));
   await press("S-<up>");
   expect(Math.abs((await scrolled()) - 60)).toBeLessThanOrEqual(1);
   await press("RET");
@@ -1909,7 +2074,9 @@ test("the prompt box grows with its text up to half the window, keeps its height
   await reload();
   expect(await height()).toBe(eight);
   await fill("line\n".repeat(200));
-  expect(await height()).toBe(Math.floor(await js<number>("innerHeight / 2")));
+  expect(await height()).toBe(
+    Math.floor(await js<number>(`${SCROLLER}.clientHeight / 2`)),
+  );
   await fill("");
   expect(await height()).toBe(empty);
 });
@@ -2079,9 +2246,9 @@ test("C-v, PgDn, and M-v scroll one screen, and a reply taller than the screen k
   await selectBlock(REPLY);
   // The reply's top just below the bar.
   await js(`document.querySelector("#entries > .selected").scrollIntoView()`);
-  const before = await js<number>("scrollY");
+  const before = await js<number>(`${SCROLLER}.scrollTop`);
   await press("C-v");
-  const moved = (await js<number>("scrollY")) - before;
+  const moved = (await js<number>(`${SCROLLER}.scrollTop`)) - before;
   expect(Math.abs(moved - (await screenHeight()))).toBeLessThanOrEqual(1);
   expect(await selected()).toEqual([keys[REPLY]]);
   // The next screens go on to the block after the reply, and skip none.
@@ -2701,7 +2868,7 @@ test("new entries below show a marker while the page does not follow the bottom,
     js<boolean>(`!document.getElementById("new-below").hidden`);
   const atBottom = () =>
     js<boolean>(
-      "innerHeight + scrollY >= document.documentElement.scrollHeight - 40",
+      `${SCROLLER}.scrollTop + ${SCROLLER}.clientHeight >= ${SCROLLER}.scrollHeight - 40`,
     );
   const queued = () =>
     js<string[]>(
@@ -2732,7 +2899,7 @@ test("new entries below show a marker while the page does not follow the bottom,
       js<boolean>(`document.querySelector("#dock .send").ariaLabel === "Sent"`),
     "the check on Send",
   );
-  await js("scrollTo(0, 0)");
+  await js(`${SCROLLER}.scrollTo(0, 0)`);
   await waitFor(async () => !(await atBottom()), "the page at the top");
   await type("then this");
   await press("C-c C-c");
@@ -2825,7 +2992,7 @@ test("a subagent's page is read-only, lists the agent's subagents, and q goes ba
   const requested = await js<string[]>("window.requested");
   expect(
     [...new Set(requested)].filter((r) => r.includes(" /api/")).sort(),
-  ).toEqual([`GET ${api}`, `GET ${api}/a1/conversation`, "SSE /api/code"]);
+  ).toEqual([`GET ${api}`, `GET ${api}/a1/conversation`, "SSE /api/events"]);
 
   await press("q");
   await until(
@@ -2847,6 +3014,233 @@ test("s opens the list of subagents with the focus on its first row, and RET ope
   await press("RET");
   await until(`location.pathname === ${JSON.stringify(subagentPath())}`);
 });
+
+/**
+ * Counts, before the page's own scripts run, the event streams that are open
+ * (window.streams), and the listeners on the window, the document, and the
+ * visual viewport that no abort or removal ended (window.listeners()).
+ */
+const TRACK = `
+  window.streams = new Set();
+  window.EventSource = class extends EventSource {
+    constructor(url, options) {
+      super(url, options);
+      streams.add(this);
+    }
+    close() {
+      streams.delete(this);
+      super.close();
+    }
+  };
+  const active = new Set();
+  window.listeners = () => active.size;
+  const capture = (options) =>
+    typeof options === "object" ? !!options?.capture : !!options;
+  const add = EventTarget.prototype.addEventListener;
+  EventTarget.prototype.addEventListener = function (type, listener, options) {
+    const signal = typeof options === "object" ? options?.signal : undefined;
+    if ([window, document, visualViewport].includes(this) && !signal?.aborted) {
+      const entry = { target: this, type, listener, capture: capture(options) };
+      active.add(entry);
+      signal?.addEventListener("abort", () => active.delete(entry));
+    }
+    return add.call(this, type, listener, options);
+  };
+  const remove = EventTarget.prototype.removeEventListener;
+  EventTarget.prototype.removeEventListener = function (type, listener, options) {
+    for (const entry of active)
+      if (entry.target === this && entry.type === type && entry.listener === listener && entry.capture === capture(options))
+        active.delete(entry);
+    return remove.call(this, type, listener, options);
+  };`;
+const openStreams = () =>
+  js<number>(
+    "[...window.streams].filter((s) => s.readyState !== EventSource.CLOSED).length",
+  );
+
+test("the conversation mounts again in the same document after a subagent's and the Recently closed page, through links, Back, and Forward, with one stream, key, and listener each, and it follows the bottom and keeps the view still", async () => {
+  await cdp("Page.enable");
+  const { identifier } = await cdp<{ identifier: string }>(
+    "Page.addScriptToEvaluateOnNewDocument",
+    { source: TRACK },
+  );
+  try {
+    await load(page);
+    await waitFor(async () => (await blocks()).length >= 6, "the blocks");
+    await leavePromptBox();
+  } finally {
+    await cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+    await cdp("Page.disable");
+  }
+  await js("window.sameDocument = true");
+  // The frame's stream of new code, and the agent's live stream.
+  expect(await openStreams()).toBe(2);
+  const keys = await blocks();
+  const title = await js<string>("document.title");
+  const agentPath = new URL(page).pathname;
+  /** Comes back to the agent's conversation, and checks that it is whole once. */
+  const backOnTheAgent = async () => {
+    await until(`location.pathname === ${JSON.stringify(agentPath)}`);
+    await waitFor(
+      async () => (await blocks()).length === keys.length,
+      "the blocks",
+    );
+    await leavePromptBox();
+    expect(await js<boolean>("window.sameDocument")).toBe(true);
+    expect(await count(".buffer")).toBe(1);
+    expect(await count("#dock textarea")).toBe(1);
+    expect(await openStreams()).toBe(2);
+    expect(await js<string>("document.title")).toBe(title);
+  };
+
+  // The list of subagents links to a1.
+  await press("s");
+  await until(`document.activeElement.matches("#subagents .subagent")`);
+  await press("RET");
+  await until(`location.pathname === ${JSON.stringify(subagentPath())}`);
+  await waitFor(async () => (await blocks()).length === 2, "the subagent");
+  // A read-only conversation has no stream of its own.
+  expect(await openStreams()).toBe(1);
+  expect(await js<string>("document.title")).toStartWith("Explore");
+  // q follows the back link to the agent, as a new entry of the history.
+  await press("q");
+  await backOnTheAgent();
+  const listeners = await js<number>("window.listeners()");
+
+  // The Recently closed page, and Back to the agent and the subagent.
+  await press("M-x");
+  await type("Open the Recently closed page");
+  await press("RET");
+  await until(`!!document.querySelector(".buffer.recently-closed")`);
+  expect(await openStreams()).toBe(1);
+  await js("history.back()");
+  await backOnTheAgent();
+  await js("history.back()");
+  await until(`location.pathname === ${JSON.stringify(subagentPath())}`);
+  await waitFor(async () => (await blocks()).length === 2, "the subagent");
+  await js("history.forward()");
+  await backOnTheAgent();
+  expect(await js<number>("window.listeners()")).toBe(listeners);
+
+  // Each key moves the selection once.
+  expect(await selected()).toEqual([keys.at(-1)]);
+  await press("p");
+  expect(await selected()).toEqual([keys.at(-2)]);
+  await press("n");
+  expect(await selected()).toEqual([keys.at(-1)]);
+
+  await expectViewStill();
+  // At the bottom, the page follows a new entry.
+  await press("End");
+  const saved = await Bun.file(transcript).text();
+  try {
+    appendFileSync(transcript, reply(LONG));
+    await waitFor(
+      async () => (await blocks()).length === keys.length + 1,
+      "the new entry",
+    );
+    await nextFrames();
+    expect(
+      await js<boolean>(
+        `${SCROLLER}.scrollTop + ${SCROLLER}.clientHeight >= ${SCROLLER}.scrollHeight - 1`,
+      ),
+    ).toBe(true);
+  } finally {
+    await Bun.write(transcript, saved);
+  }
+});
+
+test("when the agent closes, the window goes back to the buffer before its conversation", async () => {
+  const leaver = await session.agent("leaver", workspace, { folder: "/tmp" });
+  await waitFor(async () => {
+    const res = await fetch(new URL("api/agents", base));
+    const view = (await res.json()) as AgentsJson;
+    return view.groups.some((g) => g.agents.some((a) => a.agentId === leaver));
+  }, "the agent on the list");
+  await load(new URL("/closed", base).href);
+  await until(`!!document.querySelector(".buffer.recently-closed")`);
+  await js("window.sameDocument = true");
+  await js(`(() => {
+    const link = document.createElement("a");
+    link.href = "/agents/local/${encodeURIComponent(leaver)}";
+    document.querySelector(".buffer main").append(link);
+    link.click();
+  })()`);
+  await until(`!document.getElementById("dock")?.hidden`);
+  // As a close by another dashboard.
+  await session.ama(["agent", "close", leaver]);
+  await until(`location.pathname === "/closed"`);
+  await until(`!!document.querySelector(".buffer.recently-closed")`);
+  expect(await js<boolean>("window.sameDocument")).toBe(true);
+});
+
+test("when the store only hides a worker, its conversation stays and says so, and comes back when the store lists it again, or says that it closed meanwhile", async () => {
+  const setSubAgents = (on: boolean) =>
+    js(`fetch("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ showSubAgents: ${on} }),
+    }).then((res) => res.ok)`);
+  expect(await setSubAgents(true)).toBe(true);
+  const worker = await session.agent("worker", workspace, {
+    folder: "/tmp",
+    parent: pane,
+  });
+  let closed = false;
+  try {
+    await waitFor(async () => {
+      const res = await fetch(new URL("api/agents", base));
+      const view = (await res.json()) as AgentsJson;
+      return view.groups.some((g) =>
+        g.agents.some((a) => a.agentId === worker),
+      );
+    }, "the worker on the list");
+    await load(
+      new URL(`agents/local/${encodeURIComponent(worker)}`, base).href,
+    );
+    await until(
+      `location.pathname === "/agents/local/${worker}" && !document.getElementById("dock").hidden`,
+    );
+    await js("window.sameBuffer = document.querySelector('.buffer')");
+    expect(await setSubAgents(false)).toBe(true);
+    await until(
+      `document.getElementById("end").textContent.startsWith("The dashboard hides this agent")`,
+    );
+    await Bun.sleep(300);
+    expect(
+      await js<boolean>(
+        `window.sameBuffer === document.querySelector(".buffer")`,
+      ),
+    ).toBe(true);
+    // A new mount opens the worker's stream and its panel again.
+    expect(await setSubAgents(true)).toBe(true);
+    await until(
+      `window.sameBuffer !== document.querySelector(".buffer") && !document.getElementById("dock").hidden`,
+    );
+    expect(await js<string>("location.pathname")).toBe(
+      `/agents/local/${worker}`,
+    );
+    expect(await text("#end")).not.toStartWith("The dashboard hides");
+    // A worker that closed while hidden: the new mount says that it is gone.
+    expect(await setSubAgents(false)).toBe(true);
+    await until(
+      `document.getElementById("end").textContent.startsWith("The dashboard hides this agent")`,
+    );
+    await session.ama(["agent", "close", worker]);
+    closed = true;
+    // The store never lists a hidden worker, not even as closed. The server's
+    // watch reads the record every 500 ms.
+    await Bun.sleep(2_000);
+    await js("window.sameBuffer = document.querySelector('.buffer')");
+    expect(await setSubAgents(true)).toBe(true);
+    await until(
+      `window.sameBuffer !== document.querySelector(".buffer") && document.getElementById("end").textContent.startsWith("This agent is gone")`,
+    );
+  } finally {
+    await setSubAgents(false);
+    if (!closed) await session.ama(["agent", "close", worker]);
+  }
+}, 30_000);
 
 // Herdr takes reported states from an omp stand-in. It watches a Claude
 // stand-in itself, so this check starts an agent of its own.
@@ -3229,7 +3623,7 @@ test("↓, ↑, C-n, and C-p move the focus over the list of subagents, and the 
   await leavePromptBox();
   await press("s");
   await until(`document.activeElement.matches("#subagents .subagent")`);
-  const scrollY = await js<number>("scrollY");
+  const scrollY = await js<number>(`${SCROLLER}.scrollTop`);
   const focusedSubagent = () =>
     js<string>(`document.activeElement.pathname.split("/").at(-1)`);
   expect(await focusedSubagent()).toBe("a1");
@@ -3244,13 +3638,204 @@ test("↓, ↑, C-n, and C-p move the focus over the list of subagents, and the 
   expect(await focusedSubagent()).toBe("a2");
   await press("C-p");
   expect(await focusedSubagent()).toBe("a1");
-  expect(await js<number>("scrollY")).toBe(scrollY);
+  expect(await js<number>(`${SCROLLER}.scrollTop`)).toBe(scrollY);
   expect(await listOpen()).toBe(true);
   await press("ESC");
 });
 
 // ---------------------------------------------------------------------------
 // Closing. Runs last: y closes the stand-in, which the other checks use.
+
+test("a late fork or close plan and an open Fork or Close dialog stay with the buffer that asked", async () => {
+  // The fork's answer and the close plan wait until the check lets them go.
+  await js(`(() => {
+    window.realFetch = window.fetch;
+    window.fetch = (url, init) => {
+      const action = String(url).split("/").at(-1);
+      if (action === "fork")
+        return new Promise((done) => {
+          window.answer = () => done(Response.json({ conversation: "/agents/local/forked" }));
+        });
+      if (action === "close" && !init?.method)
+        return new Promise((done) => {
+          window.answer = () => window.realFetch(url, init).then(done);
+        });
+      return window.realFetch(url, init);
+    };
+  })()`);
+  const away = async () => {
+    await js(`document.getElementById("back").click()`);
+    await until(`location.pathname === "/"`);
+  };
+  const toPage = async () => {
+    await js("history.back()");
+    await until(
+      `location.href === ${JSON.stringify(page)} && !!document.getElementById("fork-dialog")`,
+    );
+    // The conversation's mount puts the focus in its prompt box.
+    await until(`document.activeElement?.matches("#dock textarea")`);
+    await press("ESC");
+  };
+
+  await press("F");
+  await until(`document.getElementById("fork-dialog").open`);
+  await press("RET");
+  await until(`typeof window.answer === "function"`);
+  await away();
+  await js("window.answer(); delete window.answer");
+  await Bun.sleep(500);
+  expect(await js<string>("location.pathname")).toBe("/");
+
+  await toPage();
+  await press("k");
+  await until(`typeof window.answer === "function"`);
+  await away();
+  await js("window.answer(); delete window.answer");
+  await Bun.sleep(500);
+  expect(await isOpen("close-dialog")).toBe(false);
+
+  // Forward and Back end the buffer under an open dialog.
+  await toPage();
+  await press("F");
+  await until(`document.getElementById("fork-dialog").open`);
+  await js("history.forward()");
+  await until(`location.pathname === "/"`);
+  expect(await isOpen("fork-dialog")).toBe(false);
+  await toPage();
+  await press("k");
+  await until(`typeof window.answer === "function"`);
+  await js("window.answer(); delete window.answer");
+  await until(`document.getElementById("close-dialog").open`);
+  await js("history.forward()");
+  await until(`location.pathname === "/"`);
+  expect(await isOpen("close-dialog")).toBe(false);
+});
+
+test("a late list and an open palette stay with the buffer that asked", async () => {
+  // The conversations that R lists wait until the check lets them go.
+  await js(`(() => {
+    window.realFetch = window.fetch;
+    window.fetch = (url, init) =>
+      String(url).endsWith("/sessions")
+        ? new Promise((done) => {
+            window.answer = () => done(Response.json({
+              program: "claude",
+              sessions: [{ id: "s1", title: "Old", prompt: null, updatedAt: Date.now(), running: false }],
+            }));
+          })
+        : window.realFetch(url, init);
+  })()`);
+  await press("R");
+  await until(`typeof window.answer === "function"`);
+  await js(`document.getElementById("back").click()`);
+  await until(`location.pathname === "/"`);
+  await js("window.answer(); delete window.answer");
+  await Bun.sleep(500);
+  expect(await isOpen("palette")).toBe(false);
+
+  // An open M-x closes when Back ends its buffer.
+  await js("history.back()");
+  await until(
+    `location.href === ${JSON.stringify(page)} && !!document.querySelector("#dock textarea")`,
+  );
+  await until(`document.activeElement?.matches("#dock textarea")`);
+  await press("ESC");
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  await js("history.forward()");
+  await until(`location.pathname === "/"`);
+  expect(await isOpen("palette")).toBe(false);
+});
+
+test("the prompt box's late answer writes nothing into the echo area of the next buffer", async () => {
+  // The prompts that M-r lists wait until the check lets them go.
+  await js(`(() => {
+    window.realFetch = window.fetch;
+    window.fetch = (url, init) =>
+      String(url).endsWith("/prompts")
+        ? new Promise((done) => {
+            window.answer = () => done(Response.json({ folder: "/tmp", prompts: [] }));
+          })
+        : window.realFetch(url, init);
+  })()`);
+  await js(`document.querySelector("#dock textarea").focus()`);
+  await press("M-r");
+  await until(`typeof window.answer === "function"`);
+  await js(`document.getElementById("back").click()`);
+  await until(`location.pathname === "/"`);
+  await js(`document.getElementById("echo").textContent = "The overview's"`);
+  await js("window.answer(); delete window.answer");
+  await Bun.sleep(300);
+  expect(await text("#echo")).toBe("The overview's");
+});
+
+test("a buffer's sticky echo goes with the buffer, and another text stays", async () => {
+  // The prompts that M-r lists never come.
+  await js(`(() => {
+    window.realFetch = window.fetch;
+    window.fetch = (url, init) =>
+      String(url).endsWith("/prompts")
+        ? new Promise(() => {})
+        : window.realFetch(url, init);
+  })()`);
+  await js(`document.querySelector("#dock textarea").focus()`);
+  await press("M-r");
+  await until(
+    `document.getElementById("echo").textContent === "Reading the prompts…"`,
+  );
+  await js(`document.getElementById("back").click()`);
+  await until(`location.pathname === "/"`);
+  expect(await text("#echo")).toBe("");
+
+  // A text that replaced the sticky one is no longer the buffer's.
+  await js("history.back()");
+  await until(
+    `location.href === ${JSON.stringify(page)} && document.getElementById("dock")?.hidden === false`,
+  );
+  await js(`document.querySelector("#dock textarea").focus()`);
+  await press("M-r");
+  await until(
+    `document.getElementById("echo").textContent === "Reading the prompts…"`,
+  );
+  await press("ESC");
+  await press("w p");
+  await until(
+    `document.getElementById("echo").textContent.startsWith("Copied")`,
+  );
+  await js(`document.getElementById("back").click()`);
+  await until(`location.pathname === "/"`);
+  expect(await text("#echo")).toStartWith("Copied");
+});
+
+test("resume-list forgets the lists of a buffer that went, and keeps M-x", async () => {
+  await js(`(() => {
+    window.realFetch = window.fetch;
+    window.fetch = (url, init) =>
+      String(url).endsWith("/prompts")
+        ? Promise.resolve(Response.json({ folder: "/tmp", prompts: [] }))
+        : window.realFetch(url, init);
+  })()`);
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  await press("C-g");
+  await js(`document.querySelector("#dock textarea").focus()`);
+  await press("M-r");
+  await until(
+    `document.getElementById("palette-input").placeholder === "Prompts sent in /tmp"`,
+  );
+  await press("C-g");
+  await js(`document.getElementById("back").click()`);
+  await until(`location.pathname === "/"`);
+  await press("C-u s-R");
+  await until(
+    `document.getElementById("palette-input").placeholder === "Resume a list"`,
+  );
+  const lists = await js<string[]>(
+    `[...document.querySelectorAll("#palette-list .label")].map((l) => l.firstChild.textContent)`,
+  );
+  expect(lists).toContain("M-x");
+  expect(lists).not.toContain("Prompts sent in /tmp");
+});
 
 // K only asks: a confirmed cleanup would prompt the stand-in and call Codex.
 test("F asks for a tab name, forks the agent into a new tab of its workspace, and opens the new agent's conversation", async () => {

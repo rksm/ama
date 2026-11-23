@@ -17,6 +17,7 @@ import { agentOf } from "../src/server/records.ts";
 import { summaryKey } from "../src/server/state.ts";
 import {
   cdp,
+  FITS,
   js,
   load,
   startChrome,
@@ -149,22 +150,28 @@ afterAll(async () => {
   await session.stop();
 }, 30_000);
 
-/** The widths at which the document of `doc` is wider than its window. */
-async function tooWide(doc: string): Promise<number[]> {
+/** Gives the page a window of this width, and waits until it rendered twice. */
+async function setWidth(width: number) {
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await nextFrames();
+}
+
+const nextFrames = () =>
+  js(
+    "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
+  );
+
+/** The widths at which the page is wider than its window, or the document scrolls. */
+async function tooWide(): Promise<number[]> {
   const wide: number[] = [];
   for (const width of WIDTHS) {
-    await cdp("Emulation.setDeviceMetricsOverride", {
-      width,
-      height: 900,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
-    await js(
-      "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
-    );
-    const fits = await js<boolean>(
-      `${doc}.documentElement.scrollWidth <= ${doc}.documentElement.clientWidth`,
-    );
+    await setWidth(width);
+    const fits = await js<boolean>(FITS);
     if (!fits) wide.push(width);
   }
   return wide;
@@ -197,6 +204,6 @@ for (const [name, path, loaded] of PAGES) {
   test(`${name} never scrolls sideways`, async () => {
     await load(new URL(path(), base).href);
     await until(loaded);
-    expect(await tooWide("document")).toEqual([]);
+    expect(await tooWide()).toEqual([]);
   });
 }

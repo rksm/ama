@@ -119,6 +119,14 @@ function menu(): HTMLElement {
     },
     true,
   );
+  // A scroll event does not bubble, so the menu hears it on its way down.
+  document.addEventListener(
+    "scroll",
+    () => {
+      if (menuOpen() && anchor) place(made, anchor);
+    },
+    { capture: true, passive: true },
+  );
   document.body.append(made);
   element = made;
   return made;
@@ -220,10 +228,10 @@ function itemButton(item: MenuItem): HTMLButtonElement {
 }
 
 /**
- * Puts the menu under its anchor, within the window's width. Under an
- * anchor that stays in the window as the page scrolls, such as a segment of
- * a sticky mode line, the menu stays in the window too. Else it scrolls with
- * the page.
+ * Puts the menu under its anchor, within the window's width. The document
+ * does not scroll (scroller.ts), so this is a place in the window, and the
+ * menu takes its place again when the page scrolls: it stays in the window
+ * under a segment of a sticky mode line, and scrolls with any other anchor.
  */
 function place(box: HTMLElement, at: HTMLElement): void {
   const rect = at.getBoundingClientRect();
@@ -231,22 +239,8 @@ function place(box: HTMLElement, at: HTMLElement): void {
     0,
     Math.min(rect.left, document.documentElement.clientWidth - box.offsetWidth),
   );
-  const fixed = stays(at);
-  box.classList.toggle("fixed", fixed);
-  box.style.setProperty(
-    "--menu-top",
-    `${rect.bottom + (fixed ? 0 : scrollY)}px`,
-  );
-  box.style.setProperty("--menu-left", `${left + (fixed ? 0 : scrollX)}px`);
-}
-
-/** Whether the element sits in a sticky or fixed box. */
-function stays(at: HTMLElement): boolean {
-  for (let node: HTMLElement | null = at; node; node = node.parentElement) {
-    const { position } = getComputedStyle(node);
-    if (position === "sticky" || position === "fixed") return true;
-  }
-  return false;
+  box.style.setProperty("--menu-top", `${rect.bottom}px`);
+  box.style.setProperty("--menu-left", `${left}px`);
 }
 
 /**

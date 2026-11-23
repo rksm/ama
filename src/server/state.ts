@@ -350,6 +350,16 @@ export class Store {
     return this.targets.get(targetId)?.agents.get(paneId);
   }
 
+  /** Whether the machine lists the agent, but the store hides it: a sub-agent while "Show sub-agents" is off. */
+  hides(targetId: string, paneId: string): boolean {
+    const target = this.targets.get(targetId);
+    return (
+      !!target &&
+      !target.agents.has(paneId) &&
+      target.polled.some((a) => a.id === paneId)
+    );
+  }
+
   /** All the agent's labels: its own and its workspace's. */
   agentLabels(targetId: string, agent: AgentView): string[] {
     const workspace = this.entry(targetId).info.workspaces.find(
@@ -659,7 +669,7 @@ export class Store {
     return this.config;
   }
 
-  configChange(): Extract<Change, { type: "config" }> {
+  configChange(): Change {
     // A profile's environment can hold a key, so the pages get only the
     // names of its variables.
     const profiles = Object.fromEntries(

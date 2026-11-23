@@ -156,9 +156,19 @@ export async function withoutReload<T>(work: () => Promise<T>): Promise<T> {
 
 const savers = new Map<string, () => unknown>();
 
-/** Names a part of the snapshot and how to save it. */
-export function saveOnReload(name: string, save: () => unknown): void {
+/**
+ * Names a part of the snapshot and how to save it, until `signal` aborts,
+ * as a buffer's signal does when the buffer goes (frame.ts).
+ */
+export function saveOnReload(
+  name: string,
+  save: () => unknown,
+  signal?: AbortSignal,
+): void {
   savers.set(name, save);
+  signal?.addEventListener("abort", () => {
+    if (savers.get(name) === save) savers.delete(name);
+  });
 }
 
 function saveSnapshot(): void {
@@ -217,6 +227,13 @@ export function restored(): void {
 /** A part that the last reload saved, or undefined. */
 export function savedPart<T>(name: string): T | undefined {
   return saved[name] as T | undefined;
+}
+
+/** A part that the last reload saved, for its first reader only, or undefined. */
+export function takePart<T>(name: string): T | undefined {
+  const part = saved[name] as T | undefined;
+  delete saved[name];
+  return part;
 }
 
 /**

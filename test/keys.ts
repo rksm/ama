@@ -24,6 +24,7 @@ import type { AgentView } from "../src/server/state.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
   cdp,
+  FITS,
   focused,
   isOpen,
   js,
@@ -32,6 +33,7 @@ import {
   press,
   prevented,
   refreshes,
+  SCROLLER,
   selected,
   startChrome,
   startTestDashboard,
@@ -225,16 +227,17 @@ test("C-l scrolls the selected row to the center, the top, and the bottom, and a
     mobile: false,
   });
   try {
-    await js(`document.body.style.paddingBottom = "1000px"`);
+    await js(`document.querySelector("main").style.paddingBottom = "1000px"`);
     await select((await rows())[2] ?? "");
     /** Where the selected row is in the window, or else its top edge. */
     const place = () =>
       js<string>(`(() => {
         const { top, bottom } = document.querySelector("#rows tr.selected").getBoundingClientRect();
+        const view = ${SCROLLER}.getBoundingClientRect();
         const near = (a, b) => Math.abs(a - b) < 1;
-        if (near((top + bottom) / 2, innerHeight / 2)) return "center";
-        if (near(top, 0)) return "top";
-        if (near(bottom, innerHeight)) return "bottom";
+        if (near((top + bottom) / 2, (view.top + view.bottom) / 2)) return "center";
+        if (near(top, view.top)) return "top";
+        if (near(bottom, view.bottom)) return "bottom";
         return \`top at \${top}\`;
       })()`);
     for (const want of ["center", "top", "bottom", "center", "top"]) {
@@ -462,6 +465,29 @@ test("s-R opens the last list of M-x or M-j again with its typed words and entry
   await press("C-g");
 });
 
+test("a resumable list leaves no abort listener on its buffer's signal", async () => {
+  // Counts the abort listeners that stay until their signal aborts: those
+  // without a signal of their own to remove them.
+  await js(`(() => {
+    window.realAdd = AbortSignal.prototype.addEventListener;
+    window.staying = 0;
+    AbortSignal.prototype.addEventListener = function (type, listener, options) {
+      if (type === "abort" && !options?.signal) window.staying++;
+      return window.realAdd.call(this, type, listener, options);
+    };
+  })()`);
+  try {
+    for (let i = 0; i < 5; i++) {
+      await press("M-j");
+      expect(await isOpen("palette")).toBe(true);
+      await press("C-g");
+    }
+    expect(await js<number>("window.staying")).toBe(0);
+  } finally {
+    await js("AbortSignal.prototype.addEventListener = window.realAdd");
+  }
+});
+
 test("s-R opens the filter lists of t g and t l again", async () => {
   const activeLabel = () =>
     js<string | null>(
@@ -520,11 +546,7 @@ test("on a touch screen, a button opens the palette, and fields have 16 px text,
       deviceScaleFactor: 1,
       mobile: true,
     });
-    expect(
-      await js<boolean>(
-        "document.documentElement.scrollWidth <= document.documentElement.clientWidth",
-      ),
-    ).toBe(true);
+    expect(await js<boolean>(FITS)).toBe(true);
   } finally {
     await cdp("Emulation.clearDeviceMetricsOverride");
     await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
@@ -592,11 +614,7 @@ test("on a phone, a thumb bar takes the mode line's counts: Needs attention show
         `[...document.querySelectorAll("#rows tr.agent")].slice(0, 1).flatMap((tr) => [tr.querySelector("button.badge"), tr.querySelector("button.more")].map((b) => b.getBoundingClientRect().height))`,
       ),
     ).toEqual([44, 44]);
-    expect(
-      await js<boolean>(
-        "document.documentElement.scrollWidth <= document.documentElement.clientWidth",
-      ),
-    ).toBe(true);
+    expect(await js<boolean>(FITS)).toBe(true);
   } finally {
     await cdp("Emulation.clearDeviceMetricsOverride");
   }
@@ -660,7 +678,7 @@ test("a tab keeps its own filters, folds, and compact switch at /, a new tab sta
       `JSON.parse(localStorage.getItem("herdr-dashboard-view")).collapsed`,
     );
   const compact = () =>
-    js<boolean>(`document.body.classList.contains("compact")`);
+    js<boolean>(`${SCROLLER}.classList.contains("compact")`);
 
   await show("show=done&search=zzz");
   // "/", as from a conversation page's "All agents".
@@ -893,6 +911,29 @@ test("while an agent works, its status menu offers Stop, and C-c C-k stops it in
   await until(`!document.querySelector('${rowOf(pi)}')`);
 });
 
+test("a status menu stays under its badge while the page scrolls", async () => {
+  const badge = `document.querySelector('${rowOf(pane.closable)} [data-act="status"]')`;
+  await js(`document.querySelector("main").style.paddingBottom = "1000px"`);
+  try {
+    await js(`${badge}.click()`);
+    await until(`document.querySelector(".menu").matches(":popover-open")`);
+    const gap = () =>
+      js<number>(
+        `document.querySelector(".menu").getBoundingClientRect().top - ${badge}.getBoundingClientRect().bottom`,
+      );
+    expect(await gap()).toBe(0);
+    await js(`${SCROLLER}.scrollTop += 50`);
+    await js(
+      "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
+    );
+    expect(await js<number>(`${SCROLLER}.scrollTop`)).toBeGreaterThan(0);
+    expect(await gap()).toBe(0);
+    await press("C-g");
+  } finally {
+    await js(`document.querySelector("main").style.paddingBottom = ""`);
+  }
+});
+
 test("a status menu moves with C-n, C-p, and the arrows, RET picks, and C-g and a click outside close it", async () => {
   const badge = `${rowOf(pane.closable)} [data-act="status"]`;
   const open = `document.querySelector(".menu").matches(":popover-open")`;
@@ -995,8 +1036,8 @@ test("Back from the conversation page selects the row again, and scrolls to wher
   });
   try {
     await select(agentKey(pane.other));
-    await js("scrollTo(0, document.documentElement.scrollHeight)");
-    const bottom = await js<number>("scrollY");
+    await js(`${SCROLLER}.scrollTop = ${SCROLLER}.scrollHeight`);
+    const bottom = await js<number>(`${SCROLLER}.scrollTop`);
     expect(bottom).toBeGreaterThan(0);
     await press("RET");
     await until(`location.pathname !== "/"`);
@@ -1006,7 +1047,7 @@ test("Back from the conversation page selects the row again, and scrolls to wher
     // With a fractional page height, Chrome reports the bottom as the next
     // whole pixel, but scrollTo that value lands on the pixel before it.
     expect(
-      Math.abs((await js<number>("scrollY")) - bottom),
+      Math.abs((await js<number>(`${SCROLLER}.scrollTop`)) - bottom),
     ).toBeLessThanOrEqual(1);
   } finally {
     await cdp("Emulation.clearDeviceMetricsOverride");
@@ -1995,14 +2036,11 @@ test("config.yaml's open-links: desktop has the server open a link to another si
       async () => (await opened()).split("\n").length === 3,
       "the opener to get the link again",
     );
-    // The window listener runs after the page's, and keeps the page here.
-    const kept = await js<boolean>(`(() => {
-      let prevented;
-      addEventListener("click", (e) => { prevented = e.defaultPrevented; e.preventDefault(); }, { once: true });
-      document.getElementById("home").click();
-      return prevented;
-    })()`);
-    expect(kept).toBe(false);
+    // A link of the dashboard stays in the tab, where the frame shows its
+    // buffer, and the opener does not get it.
+    await js(`document.getElementById("home").click()`);
+    await until(`location.pathname === "/closed"`);
+    expect((await opened()).split("\n")).toHaveLength(3);
   } finally {
     await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
   }
@@ -2737,6 +2775,102 @@ test("a snippet file that does not parse shows in a banner, until it is fixed", 
   rmSync(dir, { recursive: true });
 });
 
+// ---------------------------------------------------------------------------
+// The frame (src/page/frame.ts): the overview and the closed page are its
+// buffers, and a switch between them loads no document.
+
+test("the overview and the closed page switch both ways in one document, Back and Forward step through them, and the overview's keys, selection, and listeners run once after a remount", async () => {
+  await js("window.sameDocument = true");
+  const frames = () =>
+    dashboard?.pages.list().open.filter((p) => p.page === "frame").length;
+  await waitFor(() => frames() === 1, "the frame's stream");
+  const nextRowInHelp = async () => {
+    await press("?");
+    const count = await js<number>(
+      `[...document.querySelectorAll("#help dd")].filter((dd) => dd.textContent === "Next row").length`,
+    );
+    await press("ESC");
+    return count;
+  };
+  const inHelp = await nextRowInHelp();
+  // A filter goes into the address.
+  await js(`document.querySelector('th[data-sort="status"]').click()`);
+  await until(`location.search.includes("sort=status")`);
+  const overview = await js<string>("location.search");
+  await press("n n");
+  const before = await selected();
+
+  await press("M-x");
+  await type("recently closed");
+  await press("RET");
+  await until(`location.pathname === "/closed"`);
+  await until(`document.querySelector(".buffer.recently-closed")`);
+  // The overview's renders end with it: the address keeps no query.
+  await Bun.sleep(100);
+  expect(await js<string>("location.search")).toBe("");
+  expect(await js<number>(`document.querySelectorAll(".buffer").length`)).toBe(
+    1,
+  );
+  // The panel and the dialogs went with the overview's root.
+  expect(await js<boolean>(`!document.getElementById("panel")`)).toBe(true);
+
+  // q goes back to the overview, which takes the tab's view.
+  await press("q");
+  await until(`location.pathname === "/"`);
+  await until(`document.querySelectorAll("#rows tr[data-key]").length > 0`);
+  expect(await js<string>("location.search")).toBe(overview);
+  expect(await selected()).toEqual(before);
+  // Back and Forward step through both.
+  await js("history.back()");
+  await until(`location.pathname === "/closed"`);
+  await until(`document.querySelector(".buffer.recently-closed")`);
+  await js("history.back()");
+  await until(`location.pathname === "/"`);
+  await until(`document.querySelectorAll("#rows tr[data-key]").length > 0`);
+  expect(await js<string>("location.search")).toBe(overview);
+  await js("history.forward()");
+  await until(`location.pathname === "/closed"`);
+  await js("history.forward()");
+  await until(`location.pathname === "/"`);
+  await until(`document.querySelectorAll("#rows tr[data-key]").length > 0`);
+  expect(await js<boolean>("window.sameDocument")).toBe(true);
+  expect(frames()).toBe(1);
+
+  // Each key, listener, and selection runs once, as before the remounts.
+  expect(await selected()).toEqual(before);
+  const shown = await rows();
+  await press("n");
+  expect(await selected()).toEqual([shown[shown.indexOf(before[0] ?? "") + 1]]);
+  expect(await nextRowInHelp()).toBe(inHelp);
+  const pressed = `document.querySelector('[data-ctl="unread"]').ariaPressed`;
+  await clickCtl("unread");
+  await until(`${pressed} === "true"`);
+  await Bun.sleep(100);
+  expect(await js<string>(pressed)).toBe("true");
+  await clickCtl("unread");
+  await until(`${pressed} === "false"`);
+  // The agent panel sits in the overview's root.
+  expect(
+    await js<boolean>(
+      `document.querySelector(".buffer.overview").contains(document.getElementById("panel"))`,
+    ),
+  ).toBe(true);
+});
+
+test("a hash #workspace= selects the workspace's header, and leaves the address", async () => {
+  const workspace = (await targetState()).agents.find(
+    (a) => a.record.id === pane.other,
+  )?.record.workspaceId;
+  await load(new URL(`/#workspace=local:${workspace}`, base).href);
+  await until(`document.querySelector("#rows tr.selected")`);
+  const shown = await rows();
+  const header = shown
+    .slice(0, shown.indexOf(agentKey(pane.other)))
+    .findLast((key) => key.startsWith("group "));
+  expect(await selected()).toEqual([header]);
+  expect(await js<string>("location.hash")).toBe("");
+});
+
 // Only asks: a confirmed cleanup would prompt the stand-in and call Codex.
 test("ama live eval page/<id> runs a module against the live object of the overview, the conversation page, and the closed page", async () => {
   if (!dashboard) throw new Error("no dashboard");
@@ -2754,16 +2888,18 @@ test("ama live eval page/<id> runs a module against the live object of the overv
   );
   try {
     for (const [path, page, names] of [
-      ["/", "overview", ["view", "settings", "targets"]],
+      // The frame serves the overview, the conversation, and the closed page
+      // as its buffers.
+      ["/", "frame", ["view", "settings", "targets"]],
       [
         `/agents/local/${pane.idle}`,
-        "conversation",
+        "frame",
         [
           ...["machine", "pane", "closedId", "subagentId", "session"],
           ...["agentMessage", "closedEntry", "entries"],
         ],
       ],
-      ["/closed", "closed", ["entries", "machines"]],
+      ["/closed", "frame", ["entries", "machines", "filters"]],
     ] as const) {
       const since = Date.now();
       await load(new URL(path, base).href);

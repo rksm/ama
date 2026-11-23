@@ -241,7 +241,7 @@ test("a commit that fails the gate changes nothing", async () => {
       "just check",
     ],
     [
-      "src/page/closed.html",
+      "src/page/frame.html",
       '<script type="module" src="./missing.ts"></script>\n',
       "the build of the pages",
     ],

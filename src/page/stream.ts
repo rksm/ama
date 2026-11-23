@@ -16,7 +16,6 @@
 import type { PageCode } from "../server/page-streams.ts";
 import { evaluate } from "./eval.ts";
 import { runningScript, takeCode } from "./reload.ts";
-import { saveConfig } from "./start.ts";
 
 const DOWN_MS = 3_000;
 /** The page's ID for ama live eval, which each of its streams names until the page loads again. */
@@ -37,12 +36,6 @@ export function openStream(
     state: (up: boolean) => void;
     /** The page's live object, which ama live eval hands to a module. */
     live: () => unknown;
-    /**
-     * Shows config.yaml's settings again from the saved view, after the
-     * stream brought a change of them (saveConfig). The overview takes them
-     * from its own events instead.
-     */
-    config?: () => void;
   },
 ): PageStream {
   let source: EventSource | undefined;
@@ -73,10 +66,6 @@ export function openStream(
       void takeCode(
         JSON.parse((event as MessageEvent<string>).data) as PageCode,
       );
-    });
-    opened.addEventListener("config", (event) => {
-      const config = JSON.parse((event as MessageEvent<string>).data);
-      if (on.config && saveConfig(config)) on.config();
     });
     opened.addEventListener("eval", (event) => {
       void evaluate((event as MessageEvent<string>).data, on.live);
