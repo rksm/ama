@@ -310,7 +310,7 @@ From the typings of =@anthropic-ai/claude-agent-sdk= 0.3.327 and the docs under 
   - ~AskUserQuestion~ and ~ExitPlanMode~ come through ~canUseTool~, also in the mode ~bypassPermissions~. Without ~canUseTool~, the session has neither tool and no plan mode at all.
   - ~ExitPlanMode~ reaches the host only in plan mode, with the plan's text and its file. Its ~allow~ returns to the mode from before, or to the mode of a ~setMode~ in ~updatedPermissions~.
   - "Chat about this" is an ~allow~ with empty answers and ~unanswered: 'replied_in_chat'~ for each question. Claude then asks in its reply and ends the turn.
-  - In the mode ~default~, allow, deny, deny with ~interrupt~, and a remembered suggestion all work. Claude gets a deny's message but ignores an instruction in it, as =docs/hooks.org= found for hooks. A deny with ~interrupt~ ends the turn, and the query stays open for the next prompt.
+  - In the mode ~default~, allow, deny, deny with ~interrupt~, and a remembered suggestion all work. Claude gets a deny's message but ignores an instruction in it, as a live test of a hook on 2026-11-10 found. A deny with ~interrupt~ ends the turn, and the query stays open for the next prompt.
   - A remembered rule with ~destination: localSettings~ goes into =.claude/settings.local.json= at the git root of the agent's folder. With ~destination: session~ it writes no file and lasts until the process ends.
   - A permission and a question each took their answer after 15 minutes. ~dialogExpiry~, ~askUserQuestionTimeout~, and ~CLAUDE_CODE_USER_DIALOG_TIMEOUT_MS~ end no request of an SDK host, also at 60 s.
   - ~interrupt()~ aborts a pending request's ~signal~, and a late answer then does nothing.
@@ -340,7 +340,7 @@ From the typings of =@anthropic-ai/claude-agent-sdk= 0.3.327 and the docs under 
 - The transcript of an SDK conversation is the same kind of file as a terminal's: =<config folder>/projects/<folder name>/<id>.jsonl=. The docs say that a conversation moves to another machine as that file plus its =<id>/= folder.
 - Claude's own background sessions (~claude --bg~, ~claude agents --json~, ~claude attach~) run under a daemon with an undocumented protocol. No call answers a background session's permission prompt, and an idle one stops after about an hour. Remote Control and the SDK's ~bridge~ need a claude.ai login. So none of them is a base for the runner.
 - Found by the live pass on 2026-11-18 (S7.4, =docs/runtime/live-pass.org=): for a shell command that makes a file, such as ~touch~, Claude 2.1.327 suggests the mode ~acceptEdits~ as the permission to remember, not a rule for the command. That mode then also runs ~rm~ in the agent's folder without a question. After it refused a bare ~sleep 30~, Haiku 5.5 also refused a Python sleep as a way around the block.
-- A live test on 2026-11-10 (=docs/hooks.org=) found that Claude does not follow the ~message~ of a ~PermissionRequest~ hook's ~deny~: it said the text "isn't from you". A ~deny~ with ~interrupt~ ended the turn as "No" does in the terminal. E2 found the same for ~canUseTool~.
+- A live test on 2026-11-10 of a ~PermissionRequest~ hook found that Claude does not follow the ~message~ of a ~PermissionRequest~ hook's ~deny~: it said the text "isn't from you". A ~deny~ with ~interrupt~ ended the turn as "No" does in the terminal. E2 found the same for ~canUseTool~.
 
 ** Codex
 
