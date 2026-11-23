@@ -390,8 +390,8 @@ export function postJson<T>(
 
 /**
  * A failed request's error, with the server's whole answer. A failed stop
- * or rewind's answer can hold the text that the server took out of the
- * program's prompt box, and the prompt's text after a rewind.
+ * or rewind's answer can hold the prompts that the stop took out of the
+ * queue, and the prompt's text after a rewind.
  */
 export class AnswerError extends Error {
   constructor(
@@ -444,7 +444,7 @@ export interface AgentPanel {
    * Shows the agent's status and the question it waits on: the question
    * form while it is blocked, the prompt form while it lives otherwise, and
    * neither when it is gone (null). The program, such as "claude", says
-   * what a stop does with queued prompts. `runner` holds the prompts that
+   * whether /resume opens the dashboard's list (resume). `runner` holds the prompts that
    * the agent queued, and the write of the record that they come from.
    */
   update(
@@ -479,9 +479,8 @@ export interface AgentPanel {
    * Rewinds the agent to the prompt at byte offset `at` (POST rewind), and
    * for Claude restores the files when `files` is set. Send and Stop wait
    * meanwhile, as Send and Stop wait for each other. On success, the
-   * prompt's text goes after the draft in the prompt box, then the text
-   * that the program's box held, by the stop's rule, and the box takes the
-   * focus. An error answer can hold both, and they go into the box too.
+   * prompt's text goes after the draft in the prompt box, then the prompts
+   * that the stop took out of the queue, and the box takes the focus. An error answer can hold both, and they go into the box too.
    * `images` are the prompt's images as data URLs, which join the draft's
    * images. Resolves with the error, if any, and whether the rewind
    * happened.
@@ -1451,9 +1450,8 @@ export function createAgentPanel(options: {
 
   /**
    * Shows the Stop button while the agent works. It spins while its stop
-   * waits. Stop, Send, and a rewind wait for each other, so the copy of the
-   * turn that a stop or a rewind takes holds every prompt that reached the
-   * agent, and no prompt lands in the program's rewind menu.
+   * waits. Stop, Send, and a rewind wait for each other, so a prompt on its
+   * way cannot reach the queue after a stop emptied it.
    */
   function showStop(): void {
     const shows = agent?.status === "working";
@@ -1919,7 +1917,7 @@ export function createAgentPanel(options: {
     const { machine, pane } = agent;
     const typed = promptBox.value;
     if (!typed.trim()) return;
-    // The program's own picker would show only in its terminal.
+    // The harness's own picker has no screen to show on.
     if (
       typed.trim() === "/resume" &&
       options.resume(machine, pane, agent.program)
